@@ -1,0 +1,32 @@
+const weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+function clock(date) {
+  return date.getHours() + ":" + String(date.getMinutes()).padStart(2, "0");
+}
+
+function dayAt(now, days, hour) {
+  const date = new Date(now);
+  date.setDate(date.getDate() + days);
+  date.setHours(hour, 0, 0, 0);
+  return date;
+}
+
+function snoozeTimes(now) {
+  const today = new Date(now).getDate();
+  const time = (id, title, until) => ({
+    id,
+    title,
+    until,
+    when: until.getDate() === today ? clock(until) : weekdays[until.getDay()] + " " + clock(until),
+  });
+  const untilMonday = (8 - new Date(now).getDay()) % 7 || 7;
+  return [
+    time("1h", "In 1 hour", new Date(now + 3600000)),
+    time("3h", "In 3 hours", new Date(now + 3 * 3600000)),
+    time("evening", "This evening", dayAt(now, 0, 18)),
+    time("tomorrow", "Tomorrow", dayAt(now, 1, 9)),
+    time("next-week", "Next week", dayAt(now, untilMonday, 9)),
+  ].filter((entry) => entry.until.getTime() > now);
+}
+
+module.exports = { snoozeTimes };

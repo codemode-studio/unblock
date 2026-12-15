@@ -1,0 +1,1277 @@
+use crate::{icons, images, theme::Theme, window::Window};
+use rune::{Align, Anim, El, Shadow, Side, Spring, Transition, el};
+use rune_psychoscript::{
+    Data, HostCtx, HostNode, JsFn, Press, Script, ScriptOptions, Sources, Val,
+};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    rc::Rc,
+    sync::{Arc, Weak},
+    time::Duration,
+};
+
+pub struct View {
+    pub script: Script,
+    pub(crate) motion: Rc<Motion>,
+    shortcuts: Shortcuts,
+    released: Released,
+    drawings: RefCell<HashMap<String, Drawing>>,
+    generation: Cell<u64>,
+}
+
+struct Drawing {
+    last_used: u64,
+    mounted: Weak<()>,
+    version: u64,
+    reduced: bool,
+    args: Vec<Data>,
+    node: El,
+}
+
+const FOLD_SPRING: Spring = Spring::new(0.19, 0.);
+
+#[derive(Default)]
+pub(crate) struct Motion {
+    lists: RefCell<HashMap<String, ListState>>,
+    offsets: RefCell<HashMap<String, f32>>,
+    height: Cell<f32>,
+    now: Cell<f64>,
+    reduced: Cell<bool>,
+    revision: Cell<u64>,
+}
+
+struct ListState {
+    offset: Rc<Cell<f32>>,
+    count: usize,
+    key: JsFn,
+    reveal: Option<Reveal>,
+    mounted: Weak<()>,
+}
+
+impl ListState {
+    fn insertion(
+        &self,
+        ctx: &mut HostCtx<'_>,
+        key: &JsFn,
+        added: usize,
+    ) -> Result<Option<usize>, Val> {
+        let mut matches = |i, j| {
+            let mut read = |key: &JsFn, index: usize| {
+                let v = ctx.call_fn_val(key.val(ctx), Val::UNDEFINED, &[Val::from(index)])?;
+                Ok::<_, Val>(ctx.as_str(v).or_else(|| v.as_f64().map(|n| n.to_string())))
+            };
+            Ok::<_, Val>(read(&self.key, i)? == read(key, j)?)
+        };
+        let mut low = 0;
+        let mut high = self.count;
+        while low < high {
+            let mid = (high + low) / 2;
+            if matches(mid, mid)? {
+                low = mid + 1;
+            } else {
+                high = mid;
+            }
+        }
+        Ok((low < self.count && matches(low, low + added)?).then_some(low))
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Reveal {
+    at: usize,
+    skip: usize,
+    due: f64,
+}
+
+impl Motion {
+    pub fn set_viewport(&self, height: f32, reduced: bool) {
+        self.height.set(height);
+        self.reduced.set(reduced);
+    }
+
+    pub fn revision(&self) -> u64 {
+        self.revision.get()
+    }
+
+    fn invalidate(&self) {
+        self.revision.set(self.revision.get().wrapping_add(1));
+    }
+
+    pub fn poll(&self, now: f64, tx: &mut rune::Tx) {
+        self.now.set(now);
+        self.lists.borrow_mut().retain(|id, state| {
+            if state.mounted.strong_count() == 0 {
+                self.offsets
+                    .borrow_mut()
+                    .insert(id.clone(), state.offset.get());
+                return false;
+            }
+            if let Some(Reveal { due, .. }) = state.reveal {
+                if now >= due {
+                    state.reveal = None;
+                    self.invalidate();
+                } else {
+                    tx.wake_at(due);
+                }
+            }
+            true
+        });
+    }
+
+    fn prepare(&self, ctx: &mut HostCtx<'_>, list: Val, switching: bool) -> Result<Val, Val> {
+        let Some(id) = ctx.obj_get_str(list, "key").and_then(|k| ctx.as_str(k)) else {
+            return Ok(Val::UNDEFINED);
+        };
+        let Some(key) = ctx
+            .obj_get_str(list, "rowKey")
+            .and_then(|k| JsFn::pin(ctx, k))
+        else {
+            return Ok(Val::UNDEFINED);
+        };
+        let number = |name| {
+            ctx.obj_get_str(list, name)
+                .and_then(|v| v.as_f64())
+                .unwrap_or_default()
+        };
+        let count = number("count") as usize;
+        let estimate = number("estimatedRowHeight") as f32;
+        if count > 1_000_000 || estimate < 1. {
+            return Ok(Val::UNDEFINED);
+        }
+        let screen = ((self.height.get() / estimate) as usize).max(1);
+        let previous = self.lists.borrow_mut().remove(&id);
+        let offset = previous
+            .as_ref()
+            .map(|s| s.offset.clone())
+            .unwrap_or_default();
+        let mut reveal = None;
+        if !switching
+            && !self.reduced.get()
+            && let Some(old) = previous
+        {
+            if count == old.count {
+                reveal = old.reveal;
+            } else if count.saturating_sub(old.count) > screen {
+                let added = count - old.count;
+                if let Some(start) = old.insertion(ctx, &key, added)? {
+                    reveal = Some(Reveal {
+                        at: start + screen,
+                        skip: added - screen,
+                        due: self.now.get() + 0.14,
+                    });
+                }
+            }
+        }
+        self.lists.borrow_mut().insert(
+            id,
+            ListState {
+                offset,
+                count,
+                key,
+                reveal,
+                mounted: Weak::new(),
+            },
+        );
+        let Some(Reveal { at, skip, .. }) = reveal else {
+            return Ok(Val::UNDEFINED);
+        };
+        if let Some(versions) = ctx
+            .obj_get_str(list, "rowVersions")
+            .filter(|v| ctx.array_len(*v) == Some(count))
+        {
+            let trimmed = ctx.new_array(count - skip);
+            for i in (0..at).chain(at + skip..count) {
+                let v = ctx.array_get(versions, i).unwrap_or(Val::UNDEFINED);
+                ctx.array_push(trimmed, v);
+            }
+            ctx.obj_set_str(list, "rowVersions", trimmed);
+        }
+        ctx.obj_set_str(list, "count", Val::from(count - skip));
+        Ok(ctx.new_array_from(&[Val::from(at), Val::from(skip)]))
+    }
+}
+
+fn virtual_rows(motion: Rc<Motion>) -> HostNode {
+    HostNode::new("virtualRows", move |args| {
+        let mut children = std::mem::take(&mut args.children);
+        let mut list = children.pop().ok_or("Expected a virtual list")?;
+        let mut viewport = rune::col()
+            .w_full()
+            .grow(1.)
+            .min_h(0.)
+            .shrink()
+            .scroll(rune::ScrollSpec {
+                stick_bottom: args.flag("stickBottom"),
+            })
+            .on_wheel(|window: &mut Window, _, tx| {
+                window.dismiss_preview(tx);
+                tx.release_wheel_owner();
+                true
+            });
+        let mut overscan = 0.35;
+        if let Some(id) = args.string("list")
+            && let Some(state) = motion.lists.borrow_mut().get_mut(id)
+        {
+            let key = format!("{id}-viewport");
+            let offset = state.offset.clone();
+            viewport = viewport
+                .key(&key)
+                .on_scroll_offset(move |p| offset.set(p.offset[1]));
+            if let Some(saved) = motion.offsets.borrow_mut().remove(id).filter(|y| *y > 0.) {
+                let restore = Cell::new(true);
+                viewport = viewport.on_layout_tx(move |_: &mut Window, _, tx| {
+                    if restore.replace(false) {
+                        tx.scroll_to_instant(key.clone(), 0., saved);
+                    }
+                    tx.live_only();
+                });
+            }
+            let mounted = Arc::new(());
+            state.mounted = Arc::downgrade(&mounted);
+            list = list.data(mounted);
+            if let Some(reveal) = state.reveal {
+                overscan = 1.15;
+                list = list.on_layout_tx(move |_: &mut Window, _, tx| {
+                    tx.wake_at(reveal.due);
+                    tx.live_only();
+                });
+            }
+        }
+        list = list.virtual_overscan(overscan, 0.15);
+        if let Some(query) = args.string("navigate").map(str::to_owned) {
+            list = list
+                .role("list")
+                .focus_group()
+                .focusable(true)
+                .tab_index(-1)
+                .on_key(move |window: &mut Window, event, tx| {
+                    if tx.key_on_focused() && window.resume_list(&query, event, tx) {
+                        return true;
+                    }
+                    tx.live_only();
+                    false
+                });
+        }
+        let list = if args.flag("switching") {
+            list.no_scroll_anchor()
+                .instant_changes()
+                .child_exit(Transition::opacity())
+                .child_exit_motion(Spring::new(0.09, 0.))
+        } else if args.reduced_motion() {
+            list.instant_changes()
+        } else {
+            list.child_exit(Transition::opacity())
+                .child_exit_motion(Spring::new(0.15, 0.))
+                .animated_changes()
+                .growth(rune::GrowthSpec {
+                    spring: FOLD_SPRING,
+                    ..Default::default()
+                })
+        };
+        children.push(list);
+        Ok(viewport.children(children))
+    })
+    .props(|p| matches!(p, "navigate" | "switching" | "list" | "stickBottom"))
+}
+
+fn fold() -> HostNode {
+    HostNode::new("fold", |args| {
+        let mut children = std::mem::take(&mut args.children);
+        let order = args
+            .number("order")
+            .unwrap_or_default()
+            .clamp(i16::MIN as f64, i16::MAX as f64) as i16;
+        if children.is_empty() {
+            return Ok(rune::col().paint_order(order).arrives_whole());
+        }
+        let edge = if args.flag("edge") {
+            children
+                .pop()
+                .map(|edge| edge.key("edge").paint_order(i16::MAX).ride_bottom(0.))
+        } else {
+            None
+        };
+        let fade_contents = args.flag("fadeContents");
+        let contents = children.split_off(1);
+        let toggle = args.on_press(children.remove(0), "onPress");
+        let toggle = if let Some(key) = args.string("keepOnScreen").map(str::to_owned) {
+            let viewport = args.string("list").map(|list| format!("{list}-viewport"));
+            toggle
+                .press_on_down()
+                .chain_on_press(move |_: &mut Window, tx: &mut rune::Tx| {
+                    tx.animated();
+                    if let Some(viewport) = &viewport {
+                        tx.release_stick_bottom(viewport.clone());
+                    }
+                    tx.keep_on_screen(key.clone());
+                })
+        } else {
+            toggle
+        };
+        let row = rune::col()
+            .paint_order(order)
+            .animated_changes()
+            .child(toggle.instant_changes());
+        let row = if contents.is_empty() {
+            row
+        } else {
+            row.child(
+                rune::col()
+                    .key("contents")
+                    .w_full()
+                    .growth(rune::GrowthSpec {
+                        spring: FOLD_SPRING,
+                        ..Default::default()
+                    })
+                    .animated_changes()
+                    .transition(if fade_contents {
+                        Transition::opacity()
+                    } else {
+                        Transition::identity().fade_last(0.01)
+                    })
+                    .transition_motion(
+                        FOLD_SPRING,
+                        if fade_contents {
+                            Spring::new(0.1, 0.)
+                        } else {
+                            FOLD_SPRING
+                        },
+                    )
+                    .children(contents.into_iter().map(El::instant_changes)),
+            )
+        };
+        let row = match edge {
+            Some(edge) => row.child(edge.instant_changes()),
+            None => row,
+        };
+        let row = if let Some(list) = args.string("focusReturn") {
+            row.focus_return(list)
+                .on_focus_within_change(|window: &mut Window, focused, tx| {
+                    if focused {
+                        window.row_focused(tx);
+                    } else {
+                        tx.live_only();
+                    }
+                })
+        } else {
+            row
+        };
+        Ok(if args.reduced_motion() {
+            row
+        } else {
+            row.fold_glide(FOLD_SPRING).fold_feather(0.)
+        })
+    })
+    .props(|p| {
+        matches!(
+            p,
+            "onPress" | "order" | "keepOnScreen" | "focusReturn" | "edge" | "fadeContents" | "list"
+        )
+    })
+}
+
+fn motion() -> HostNode {
+    HostNode::new("motion", |args| {
+        let children = std::mem::take(&mut args.children);
+        let move_frame = args.flag("moveFrame");
+        let child = if move_frame {
+            rune::col().children(children)
+        } else {
+            rune::col().children(children.into_iter().map(El::instant_changes))
+        };
+        let child = if args.flag("directionalFocus") {
+            child.directional_focus()
+        } else {
+            child
+        };
+        let child = if args.flag("instantEntrances") {
+            child.instant_entrances()
+        } else {
+            child
+        };
+        if args.reduced_motion() || args.flag("resizing") {
+            return Ok(child
+                .animated_changes()
+                .frame_motion(Anim::INSTANT)
+                .transition(Transition::opacity())
+                .transition_motion(Spring::new(0.1, 0.), Spring::new(0.1, 0.)));
+        }
+        let spring = if args.flag("slide") {
+            Spring::new(0.3, 0.)
+        } else if args.flag("foldPace") {
+            FOLD_SPRING
+        } else {
+            Spring::new(0.16, 0.)
+        };
+        let child = child
+            .animated_changes()
+            .motion(spring)
+            .transition(Transition::none());
+        Ok(if move_frame {
+            child
+        } else {
+            child.frame_motion(Anim::INSTANT)
+        })
+    })
+    .props(|p| {
+        matches!(
+            p,
+            "moveFrame"
+                | "instantEntrances"
+                | "directionalFocus"
+                | "foldPace"
+                | "slide"
+                | "resizing"
+        )
+    })
+}
+
+fn reveal_target(target: String, revision: &str) -> El {
+    el().key(format!("reveal-{target}-{revision}"))
+        .pin(Some(0.), Some(0.), None, None)
+        .size(0., 0.)
+        .on_mount(move |_: &mut Window, tx| {
+            tx.scroll_into_view(target.clone());
+            tx.live_only();
+        })
+}
+
+fn reveal() -> HostNode {
+    HostNode::new("reveal", |args| {
+        let [child]: [El; 1] = std::mem::take(&mut args.children)
+            .try_into()
+            .map_err(|_| "Expected one child")?;
+        let target = args.string("target").ok_or("Missing scroll target")?;
+        Ok(child.child(reveal_target(target.to_owned(), "")))
+    })
+    .props(|p| p == "target")
+}
+
+fn scroll_strip() -> HostNode {
+    HostNode::new("scrollStrip", |args| {
+        let [strip]: [El; 1] = std::mem::take(&mut args.children)
+            .try_into()
+            .map_err(|_| "Expected one row")?;
+        let active = args
+            .string("active")
+            .ok_or("Missing active tab")?
+            .to_owned();
+        let reveal = reveal_target(active.clone(), args.string("revision").unwrap_or_default());
+        Ok(strip
+            .scroll_x()
+            .scroll_x_wheel(true)
+            .scroll_fade(rune::ScrollFade::feather(12.))
+            .scroll_margin(12.)
+            .on_layout_tx(move |_: &mut Window, _, tx| {
+                tx.scroll_into_view(active.clone());
+                tx.live_only();
+            })
+            .child(reveal))
+    })
+    .props(|p| matches!(p, "active" | "revision"))
+}
+
+fn scroll_origin() -> HostNode {
+    HostNode::new("scrollOrigin", |args| {
+        let [child]: [El; 1] = std::mem::take(&mut args.children)
+            .try_into()
+            .map_err(|_| "Expected one child")?;
+        let key = Rc::new(std::cell::OnceCell::new());
+        let path = key.clone();
+        let child = child.bind_path(move |id, _| {
+            path.get_or_init(|| id.to_owned());
+        });
+        Ok(
+            child.on_layout_tx(move |window: &mut Window, [_, y, _, _], tx| {
+                if key.get().is_some_and(|path| window.origin_moved(path, y)) {
+                    window.dismiss_preview(tx);
+                } else {
+                    tx.live_only();
+                }
+            }),
+        )
+    })
+}
+
+fn hover_intent() -> HostNode {
+    HostNode::new("hoverIntent", |args| {
+        let [child]: [El; 1] = std::mem::take(&mut args.children)
+            .try_into()
+            .map_err(|_| "Expected one child")?;
+        let id = args.string("id").ok_or("Missing hover id")?.to_owned();
+        let leaving = id.clone();
+        let open = args.number("openDelay").unwrap_or_default() / 1000.;
+        let close = args.number("closeDelay").unwrap_or_default() / 1000.;
+        let child = if args.flag("pressOnDown") {
+            child.press_on_down()
+        } else {
+            child
+        };
+        Ok(child
+            .on_pointer_move_local(move |window: &mut Window, _, tx| {
+                window.hover(&id, open, tx);
+            })
+            .on_hover_change(move |window: &mut Window, inside, tx| {
+                if !inside {
+                    window.leave(&leaving, close, tx);
+                } else {
+                    tx.live_only();
+                }
+            }))
+    })
+    .props(|p| matches!(p, "id" | "openDelay" | "closeDelay" | "pressOnDown"))
+}
+
+fn plain(event: &rune::KeyEvent) -> bool {
+    event.mods == rune::Mods::default()
+}
+
+fn menu_row() -> HostNode {
+    HostNode::new("menuRow", |args| {
+        let [child]: [El; 1] = std::mem::take(&mut args.children)
+            .try_into()
+            .map_err(|_| "Expected one child")?;
+        let submenu = args.string("submenu").map(str::to_owned);
+        let opens = args.press_later("onRest");
+        let mut child = child;
+        if let Some(rest) = opens.clone() {
+            let row = Rc::<str>::from(args.string("id").ok_or("Missing menu item id")?);
+            let leaving = row.clone();
+            let delay = args.number("delay").unwrap_or(120.) / 1000.;
+            child = child
+                .on_pointer_move_local(move |window: &mut Window, _, tx| {
+                    window.hover_menu_item(&row, &rest, delay, tx);
+                })
+                .on_hover_change(move |window: &mut Window, inside, tx| {
+                    if inside {
+                        tx.live_only();
+                    } else {
+                        window.leave_menu_item(&leaving, tx);
+                    }
+                });
+        }
+        let Some(submenu) = submenu else {
+            return Ok(child);
+        };
+        Ok(child
+            .chain_on_press(Window::cancel_menu_hover)
+            .chain_on_key(move |window: &mut Window, event, tx| {
+                if event.key != rune::Key::Right || !plain(event) {
+                    return false;
+                }
+                if let Some(open) = &opens {
+                    open.run(window, tx, vec![]);
+                }
+                tx.focus_when_shown(submenu.clone(), true);
+                true
+            }))
+    })
+    .props(|p| matches!(p, "id" | "submenu" | "delay" | "onRest"))
+}
+
+pub(crate) const FLOATING: rune::OverlayTarget = rune::OverlayTarget::new("floating");
+
+fn anchored() -> HostNode {
+    HostNode::new("anchored", |args| {
+        let [child]: [El; 1] = std::mem::take(&mut args.children)
+            .try_into()
+            .map_err(|_| "Expected one floating child")?;
+        let anchor = args
+            .string("anchor")
+            .filter(|key| !key.is_empty())
+            .ok_or("Missing anchor")?;
+        let side = match args.string("side") {
+            Some("left") => Side::Left,
+            Some("right") => Side::Right,
+            Some("top") => Side::Top,
+            Some("bottom") => Side::Bottom,
+            _ => return Err("Invalid anchor side".into()),
+        };
+        let gap = args.number("gap").ok_or("Missing gap")? as f32;
+        if !gap.is_finite() || gap < 0. {
+            return Err("Invalid gap".into());
+        }
+        let align = match args.string("align") {
+            None | Some("start") => Align::Start,
+            Some("end") => Align::End,
+            _ => return Err("Invalid anchor align".into()),
+        };
+        let mut child = child
+            .directional_focus()
+            .anchored_fit(anchor, side, align, gap);
+        if let Some(key) = args.string("focusReturn").filter(|key| !key.is_empty()) {
+            child = child.focus_return(key);
+        }
+        let back = match side {
+            Side::Right => Some(rune::Key::Left),
+            Side::Left => Some(rune::Key::Right),
+            _ => None,
+        };
+        let child = match (args.press_later("onDismiss"), args.press_later("onClose")) {
+            (Some(dismiss), _) => child
+                .raise()
+                .chain_on_key_preview(|window: &mut Window, _, tx| {
+                    window.cancel_menu_hover(tx);
+                    false
+                })
+                .modal_tx(true, move |window: &mut Window, tx: &mut rune::Tx| {
+                    dismiss.run(window, tx, vec![]);
+                }),
+            (None, Some(close)) => {
+                let anchor = anchor.to_owned();
+                child.key_layer(move |window: &mut Window, event, tx| {
+                    window.cancel_menu_hover(tx);
+                    let closes =
+                        event.key == rune::Key::Escape || Some(&event.key) == back.as_ref();
+                    if !closes || !plain(event) || tx.key_repeat() {
+                        return false;
+                    }
+                    close.run(window, tx, vec![]);
+                    tx.focus(anchor.clone(), true);
+                    true
+                })
+            }
+            (None, None) => child,
+        };
+        Ok(el().absolute(0., 0.).portal(FLOATING, child))
+    })
+    .props(|p| {
+        matches!(
+            p,
+            "anchor" | "side" | "gap" | "align" | "onDismiss" | "onClose" | "focusReturn"
+        )
+    })
+}
+
+fn window_drag() -> HostNode {
+    HostNode::new("windowDrag", |args| {
+        let [child]: [El; 1] = std::mem::take(&mut args.children)
+            .try_into()
+            .map_err(|_| "Expected one child")?;
+        Ok(child.window_drag())
+    })
+}
+
+fn image() -> HostNode {
+    HostNode::new("image", |args| {
+        let fallback = std::mem::take(&mut args.children).into_iter().next();
+        let src = args.string("src").ok_or("Missing image src")?;
+        let size = args.number("size").ok_or("Missing image size")? as f32;
+        let radius = args.number("radius").unwrap_or(0.) as f32;
+        match images::get(src) {
+            Some(pixels) => Ok(el().size(size, size).radius(radius).pixels(pixels)),
+            None => fallback.ok_or_else(|| format!("No image at {src}")),
+        }
+    })
+    .props(|p| matches!(p, "src" | "size" | "radius"))
+}
+
+fn hide_on_hover() -> HostNode {
+    HostNode::new("hideOnHover", |args| {
+        let [child]: [El; 1] = std::mem::take(&mut args.children)
+            .try_into()
+            .map_err(|_| "Expected one child")?;
+        Ok(child.group_opacity(1., 0.))
+    })
+}
+
+#[derive(Clone)]
+pub(crate) enum ShortcutAction {
+    Fire(Press, usize),
+    Copy(String),
+}
+
+impl ShortcutAction {
+    pub(crate) fn run(self, window: &mut Window, tx: &mut rune::Tx) {
+        match self {
+            Self::Fire(press, index) => {
+                press.run(window, tx, vec![("index", Data::Number(index as f64))]);
+            }
+            Self::Copy(text) => tx.copy(text),
+        }
+    }
+}
+
+struct Binding {
+    letter: char,
+    shift: bool,
+    action: ShortcutAction,
+}
+
+impl Binding {
+    fn parse(key: &Data, local: bool, press: Option<&Press>, index: usize) -> Result<Self, String> {
+        let (key, action) = match key {
+            Data::String(key) => (
+                key,
+                ShortcutAction::Fire(press.ok_or("Missing shortcut handler")?.clone(), index),
+            ),
+            Data::Map(item) if !local => {
+                let (Some(Data::String(key)), Some(Data::String(text))) =
+                    (item.get("key"), item.get("copy"))
+                else {
+                    return Err("Invalid copy shortcut".into());
+                };
+                (key, ShortcutAction::Copy(text.clone()))
+            }
+            _ => return Err("Invalid shortcut".into()),
+        };
+        let invalid = || format!("Invalid shortcut {key}");
+        let (letter, shift) = if local {
+            (key.as_str(), false)
+        } else if let Some(c) = key.strip_prefix("mod+shift+") {
+            (c, true)
+        } else {
+            (key.strip_prefix("mod+").ok_or_else(invalid)?, false)
+        };
+        let mut chars = letter.chars();
+        let (Some(letter), None) = (chars.next(), chars.next()) else {
+            return Err(invalid());
+        };
+        Ok(Self {
+            letter,
+            shift,
+            action,
+        })
+    }
+}
+
+struct Shortcut {
+    keys: Vec<Binding>,
+    region: rune::RetainedRegion,
+    built: u64,
+}
+
+type Shortcuts = Rc<RefCell<Vec<Shortcut>>>;
+
+fn shortcuts(registry: Shortcuts) -> HostNode {
+    HostNode::new("shortcuts", move |args| {
+        let [child]: [El; 1] = std::mem::take(&mut args.children)
+            .try_into()
+            .map_err(|_| "Expected one child")?;
+        let press = args.press_later("onPress");
+        let focus = args.string("focus").map(str::to_owned);
+        let keys = match args.data("keys") {
+            Some(Data::List(keys)) => keys
+                .iter()
+                .enumerate()
+                .map(|(index, key)| Binding::parse(key, focus.is_some(), press.as_ref(), index))
+                .collect::<Result<Vec<_>, _>>()?,
+            _ => return Err("Missing keys".into()),
+        };
+        if let Some(target) = focus {
+            return Ok(child
+                .on_mount(move |_: &mut Window, tx| tx.focus(target.clone(), false))
+                .chain_on_key(move |window: &mut Window, event, tx| {
+                    let rune::Key::Text(text) = &event.key else {
+                        return false;
+                    };
+                    if !plain(event) || tx.key_repeat() {
+                        return false;
+                    }
+                    let Some(binding) = keys.iter().find(|b| text.chars().eq([b.letter])) else {
+                        return false;
+                    };
+                    binding.action.clone().run(window, tx);
+                    true
+                }));
+        }
+        let built = rune::runtime_commit_generation();
+        let region = rune::RetainedRegion::new();
+        let host = rune::col().retained(&region, move |_: &Window, _| child.clone());
+        let mut registry = registry.borrow_mut();
+        registry.retain(|s| s.region.is_mounted() || s.built == built);
+        registry.push(Shortcut {
+            keys,
+            region,
+            built,
+        });
+        Ok(host)
+    })
+    .props(|p| matches!(p, "keys" | "focus" | "onPress"))
+}
+
+fn copy_text() -> HostNode {
+    HostNode::new("copyText", |args| {
+        let [child]: [El; 1] = std::mem::take(&mut args.children)
+            .try_into()
+            .map_err(|_| "Expected one child")?;
+        let text = args.string("text").ok_or("Missing text")?.to_owned();
+        Ok(child.chain_on_press(move |_: &mut Window, tx: &mut rune::Tx| tx.copy(text.clone())))
+    })
+    .props(|p| p == "text")
+}
+
+fn drag_handle() -> HostNode {
+    HostNode::new("dragHandle", |args| {
+        let [child]: [El; 1] = std::mem::take(&mut args.children)
+            .try_into()
+            .map_err(|_| "Expected one child")?;
+        let pitch = args
+            .number("pitch")
+            .filter(|p| p.is_finite() && *p > 0.)
+            .ok_or("Missing pitch")? as f32;
+        let Some(on_move) = args.press_later("onMove") else {
+            return Ok(child);
+        };
+        let horizontal = args.flag("horizontal");
+        let child = if horizontal {
+            child.cursor(rune::Cursor::ResizeEw)
+        } else {
+            child
+        };
+        let by_key = on_move.clone();
+        let step = |phase: &'static str, steps: f32| {
+            vec![
+                ("phase", Data::String(phase.into())),
+                ("steps", Data::Number(f64::from(steps))),
+            ]
+        };
+        Ok(child
+            .on_drag(move |window: &mut Window, drag: &mut rune::Drag, tx| {
+                let fields = match drag.phase {
+                    rune::Phase::Down => {
+                        drag.data = 0.;
+                        return tx.live_only();
+                    }
+                    rune::Phase::Up if drag.cancelled() => step("cancel", 0.),
+                    rune::Phase::Up => step("drop", drag.data),
+                    rune::Phase::Move => {
+                        let distance = if horizontal { drag.dx } else { drag.dy };
+                        let steps = (distance / pitch).round();
+                        if steps == drag.data {
+                            return tx.live_only();
+                        }
+                        drag.data = steps;
+                        step("move", steps)
+                    }
+                };
+                on_move.run(window, tx, fields);
+            })
+            .on_key(move |window: &mut Window, event, tx| {
+                let steps = match (horizontal, &event.key) {
+                    (false, rune::Key::Up) | (true, rune::Key::Left) if event.mods.alt => -1.,
+                    (false, rune::Key::Down) | (true, rune::Key::Right) if event.mods.alt => 1.,
+                    _ => return false,
+                };
+                for phase in ["move", "drop"] {
+                    let mut fields = step(phase, steps);
+                    fields.push(("keyboard", Data::Bool(true)));
+                    by_key.run(window, tx, fields);
+                }
+                true
+            }))
+    })
+    .props(|p| matches!(p, "pitch" | "horizontal" | "onMove"))
+}
+
+#[derive(Default)]
+struct TextField {
+    region: rune::RetainedRegion,
+    on_submit: Option<Press>,
+    on_change: Option<Press>,
+    on_blank: Option<Press>,
+    on_escape: Option<Press>,
+    on_history: Option<Press>,
+    transient: bool,
+    built: u64,
+}
+
+type TextFields = Rc<RefCell<HashMap<String, TextField>>>;
+type Released = Rc<RefCell<Vec<(String, bool)>>>;
+
+fn submit(fields: &TextFields, id: &str, window: &mut Window, tx: &mut rune::Tx) {
+    let Some(edit) = window
+        .text_fields
+        .get_mut(id)
+        .filter(|edit| !edit.text.trim().is_empty())
+    else {
+        let blank = fields.borrow().get(id).and_then(|f| f.on_blank.clone());
+        return match blank {
+            Some(blank) => blank.run(window, tx, vec![]),
+            None => tx.live_only(),
+        };
+    };
+    let Some(on_submit) = fields.borrow().get(id).and_then(|f| f.on_submit.clone()) else {
+        return tx.live_only();
+    };
+    let text = std::mem::take(&mut edit.text);
+    edit.clear();
+    on_submit.run(window, tx, vec![("text", Data::String(text))]);
+}
+
+fn changed(fields: &TextFields, id: &str, window: &mut Window, tx: &mut rune::Tx) {
+    let Some(on_change) = fields.borrow().get(id).and_then(|f| f.on_change.clone()) else {
+        return tx.live_only();
+    };
+    let text = window
+        .text_fields
+        .get(id)
+        .map(|edit| edit.text.clone())
+        .unwrap_or_default();
+    on_change.run(window, tx, vec![("text", Data::String(text))]);
+}
+
+fn text_field(fields: TextFields, released: Released) -> HostNode {
+    HostNode::new("textField", move |args| {
+        let id = args
+            .string("id")
+            .filter(|id| !id.is_empty())
+            .ok_or("Missing text field id")?
+            .to_owned();
+        let placeholder = args.string("placeholder").unwrap_or_default().to_owned();
+        let name = args.string("name").unwrap_or(&placeholder).to_owned();
+        let max_lines = match args.number("maxLines") {
+            Some(n) if n >= 1. && n.fract() == 0. => Some(n as usize),
+            Some(_) => return Err("Invalid maxLines".into()),
+            None => None,
+        };
+        let [text, hint] = ["text-strong", "text-weaker"].map(|name| args.palette(name));
+        let (Some(text), Some(hint)) = (text, hint) else {
+            return Err("Missing text colors".into());
+        };
+        let style = if args.flag("mono") {
+            rune::TextStyle::new(13., 400.).mono().lh(21.)
+        } else {
+            rune::TextStyle::new(14., 400.).lh(22.)
+        };
+        let built = rune::runtime_commit_generation();
+        let mut registry = fields.borrow_mut();
+        registry.retain(|key, field| {
+            let keep = *key == id || field.region.is_mounted() || field.built == built;
+            if !keep {
+                released.borrow_mut().push((key.clone(), field.transient));
+            }
+            keep
+        });
+        let field = registry.entry(id.clone()).or_default();
+        field.built = built;
+        field.transient = args.flag("transient");
+        field.on_submit = args.press_later("onSubmit");
+        field.on_change = args.press_later("onChange");
+        field.on_blank = args.press_later("onSubmitBlank");
+        field.on_escape = args.press_later("onEscape");
+        field.on_history = args.press_later("onHistory");
+        let focus = args.flag("autoFocus");
+        let select = args.flag("selectAll");
+        let initial = field
+            .transient
+            .then(|| args.string("initial").unwrap_or_default().to_owned());
+        let down = args.string("downTo").map(str::to_owned);
+        let fields = fields.clone();
+        let blank = rune::TextEdit::default();
+        let container = rune::col().key(format!("{id}-field")).w_full();
+        let mounting = id.clone();
+        let container = if focus || initial.is_some() {
+            container.on_mount(move |window: &mut Window, tx: &mut rune::Tx| {
+                if let Some(initial) = &initial {
+                    let mut edit = rune::TextEdit::new(initial);
+                    if select {
+                        edit.set_selection(0, initial.len());
+                    }
+                    window.text_fields.insert(mounting.clone(), edit);
+                }
+                if focus {
+                    tx.focus(mounting.clone(), false);
+                }
+            })
+        } else {
+            container
+        };
+        Ok(
+            container.retained(&field.region, move |window: &Window, _| {
+                let edit = window.text_fields.get(&id).unwrap_or(&blank);
+                let [editing, submitting, changing, escaping] =
+                    [id.clone(), id.clone(), id.clone(), id.clone()];
+                let [fields, watched, escapes] = [fields.clone(), fields.clone(), fields.clone()];
+                let down = down.clone();
+                let input = rune::text_input(edit, style)
+                    .key(&id)
+                    .w_full()
+                    .color(text)
+                    .label(&name)
+                    .placeholder(placeholder.clone(), hint)
+                    .on_edit(move |window: &mut Window| {
+                        window.text_fields.entry(editing.clone()).or_default()
+                    })
+                    .on_submit(move |window: &mut Window, tx: &mut rune::Tx| {
+                        submit(&fields, &submitting, window, tx);
+                    })
+                    .on_input_change(move |window: &mut Window, tx: &mut rune::Tx| {
+                        changed(&watched, &changing, window, tx);
+                    })
+                    .on_input_key(move |window: &mut Window, key, tx: &mut rune::Tx| {
+                        if key.key == rune::Key::Down
+                            && max_lines.is_none()
+                            && let Some(down) = &down
+                        {
+                            tx.scroll_into_view(down.clone());
+                            tx.focus_when_shown(down.clone(), true);
+                            return true;
+                        }
+                        if matches!(key.key, rune::Key::Up | rune::Key::Down)
+                            && plain(key)
+                            && let Some(handler) = escapes
+                                .borrow()
+                                .get(&escaping)
+                                .and_then(|f| f.on_history.clone())
+                        {
+                            let step = if key.key == rune::Key::Up { -1. } else { 1. };
+                            handler.run(window, tx, vec![("step", Data::Number(step))]);
+                            return true;
+                        }
+                        if key.key != rune::Key::Escape || tx.key_repeat() {
+                            return false;
+                        }
+                        let handler = escapes.borrow().get(&escaping).and_then(|f| f.on_escape.clone());
+                        match handler {
+                            Some(handler) => {
+                                handler.run(window, tx, vec![]);
+                                true
+                            }
+                            None => false,
+                        }
+                    });
+                match max_lines {
+                    Some(lines) => rune::auto_grow(input, 1, lines),
+                    None => input,
+                }
+            }),
+        )
+    })
+    .props(|p| {
+        matches!(
+            p,
+            "id" | "name"
+                | "placeholder"
+                | "onSubmit"
+                | "onSubmitBlank"
+                | "onHistory"
+                | "mono"
+                | "onChange"
+                | "onEscape"
+                | "autoFocus"
+                | "selectAll"
+                | "maxLines"
+                | "transient"
+                | "initial"
+                | "downTo"
+        )
+    })
+}
+
+fn submit_field(fields: TextFields) -> HostNode {
+    HostNode::new("submitField", move |args| {
+        let [child]: [El; 1] = std::mem::take(&mut args.children)
+            .try_into()
+            .map_err(|_| "Expected one child")?;
+        let id = args
+            .string("field")
+            .filter(|id| !id.is_empty())
+            .ok_or("Missing field")?
+            .to_owned();
+        let fields = fields.clone();
+        Ok(
+            child.on_press(move |window: &mut Window, tx: &mut rune::Tx| {
+                submit(&fields, &id, window, tx);
+                tx.focus(id.clone(), false);
+            }),
+        )
+    })
+    .props(|p| p == "field")
+}
+
+impl View {
+    pub fn load(name: &str, sources: Sources, theme: &Theme, slot: Option<HostNode>) -> Self {
+        let colors = theme.palette();
+        let highlight = colors["surface-hover"];
+        let edge = colors["border-strong"];
+        let ring = edge.alpha(0.16);
+        let shine = colors["border-base"];
+        let shade = rune::Color::BLACK.alpha(0.3);
+        let contact = rune::Color::BLACK.alpha(0.4);
+        let animations = Rc::new(Motion::default());
+        let state = animations.clone();
+        let fields = TextFields::default();
+        let released = Released::default();
+        let keys = Shortcuts::default();
+        let mut options = ScriptOptions::new()
+            .setup(move |host| {
+                state.lists.borrow_mut().clear();
+                state.offsets.borrow_mut().clear();
+                let state = state.clone();
+                let prepare = host.ctx().new_local_fn("prepareRows", move |ctx, args| {
+                    state.prepare(ctx, args.get(0), args.get(1).as_bool().unwrap_or_default())
+                });
+                host.register_module("@unblock/prepareRows", prepare);
+                Ok(())
+            })
+            .time_limit(Duration::from_millis(50))
+            .memory_limit(16 * 1024 * 1024)
+            .palette(Rc::new(move |key, _| colors.get(key).copied()))
+            .shadows(Rc::new(move |name, _| {
+                let shadow = |y, blur, spread, color| Shadow {
+                    x: 0.,
+                    y,
+                    blur,
+                    spread,
+                    color,
+                    inset: false,
+                };
+                let (top, rim) = match name {
+                    "ring" => return Some(vec![shadow(0., 0., 0.5, ring)]),
+                    "button" => (shine, edge),
+                    "primary" => (edge.alpha(0.3), edge.alpha(0.4)),
+                    _ => (highlight, ring),
+                };
+                let mut layers = Vec::with_capacity(4);
+                layers.push(shadow(-0.5, 0., 0., top));
+                layers.push(shadow(0., 0., 0.5, rim));
+                match name {
+                    "button" | "primary" => layers.push(shadow(1., 2., 0., contact)),
+                    "input" => layers.push(Shadow {
+                        inset: true,
+                        ..shadow(1., 2., 0., contact)
+                    }),
+                    "track" => {}
+                    "raised" | "floating" | "overlay" => {
+                        let y = match name {
+                            "raised" => 1.,
+                            "floating" => 4.,
+                            _ => 8.,
+                        };
+                        layers.push(shadow(y, y * 2., 0., shade));
+                        layers.push(shadow(y * 2., y * 4., 0., shade));
+                    }
+                    _ => return None,
+                }
+                Some(layers)
+            }))
+            .node(motion())
+            .node(virtual_rows(animations.clone()))
+            .node(fold())
+            .node(scroll_origin())
+            .node(scroll_strip())
+            .node(reveal())
+            .node(hover_intent())
+            .node(menu_row())
+            .node(anchored())
+            .node(window_drag())
+            .node(image())
+            .node(hide_on_hover())
+            .node(text_field(fields.clone(), released.clone()))
+            .node(submit_field(fields))
+            .node(shortcuts(keys.clone()))
+            .node(drag_handle())
+            .node(copy_text())
+            .node(icons::node());
+        if let Some(node) = slot {
+            options = options.node(node);
+        }
+        let sources = sources
+            .with("view.js", include_str!("../views/view.js"))
+            .with("time.js", include_str!("../views/time.js"))
+            .with(
+                "platform.js",
+                format!(
+                    "module.exports = {{ mac: {} }};",
+                    cfg!(target_os = "macos")
+                ),
+            )
+            .with(
+                "radius.js",
+                format!(
+                    "module.exports = {};",
+                    serde_json::to_string(&theme.radius).unwrap()
+                ),
+            );
+        Self {
+            motion: animations,
+            shortcuts: keys,
+            released,
+            script: Script::with_options(name, sources, options),
+            drawings: RefCell::default(),
+            generation: Cell::default(),
+        }
+    }
+
+    pub(crate) fn shortcut(&self, event: &rune::KeyEvent) -> Option<ShortcutAction> {
+        if event.mods.alt {
+            return None;
+        }
+        self.shortcuts
+            .borrow()
+            .iter()
+            .rev()
+            .filter(|s| s.region.is_mounted())
+            .flat_map(|s| &s.keys)
+            .find(|b| b.shift == event.mods.shift && event.is_command(b.letter))
+            .map(|b| b.action.clone())
+    }
+
+    pub(crate) fn released_fields(&self) -> Vec<(String, bool)> {
+        std::mem::take(&mut *self.released.borrow_mut())
+    }
+
+    pub fn begin_frame(&self) {
+        let current = rune::runtime_commit_generation();
+        let previous = self.generation.replace(current);
+        if current != previous {
+            self.drawings
+                .borrow_mut()
+                .retain(|_, d| d.last_used == previous || d.mounted.strong_count() > 0);
+        }
+    }
+
+    pub fn slot(&self, entry: &str, key: &str, args: &[Data]) -> El {
+        self.begin_frame();
+        let cached = self.drawings.borrow_mut().get_mut(key).and_then(|d| {
+            d.last_used = self.generation.get();
+            (d.version == self.script.version()
+                && d.reduced == self.script.reduced_motion()
+                && d.args == args)
+                .then(|| d.node.clone())
+        });
+        let node = cached.unwrap_or_else(|| self.draw(entry, key, args));
+        let mut drawings = self.drawings.borrow_mut();
+        let Some(drawing) = drawings.get_mut(key) else {
+            return node;
+        };
+        let mounted = drawing.mounted.upgrade().unwrap_or_default();
+        drawing.mounted = Arc::downgrade(&mounted);
+        node.data(mounted)
+    }
+
+    pub fn draw(&self, entry: &str, key: &str, args: &[Data]) -> El {
+        let render = self.script.module().and_then(|module| {
+            self.script
+                .with_ctx(|ctx| module.get_fn(ctx, entry))
+                .flatten()
+        });
+        if let Some(render) = render {
+            match self.script.try_render_fn::<Window>(true, &render, args) {
+                Ok(node) => {
+                    let drawing = node.unwrap_or_else(el);
+                    self.drawings.borrow_mut().insert(
+                        key.to_owned(),
+                        Drawing {
+                            last_used: self.generation.get(),
+                            mounted: Weak::new(),
+                            version: self.script.version(),
+                            reduced: self.script.reduced_motion(),
+                            args: args.to_vec(),
+                            node: drawing.clone(),
+                        },
+                    );
+                    return drawing;
+                }
+                Err(err) => eprintln!("{key}: {}", err.message),
+            }
+        }
+        self.drawings
+            .borrow()
+            .get(key)
+            .map(|d| d.node.clone())
+            .unwrap_or_else(el)
+    }
+}

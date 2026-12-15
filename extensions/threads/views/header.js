@@ -1,0 +1,589 @@
+const {
+  anchored,
+  box,
+  button,
+  chord,
+  col,
+  copyText,
+  icon,
+  iconButton,
+  label,
+  menu,
+  menuLayout,
+  menuDivider,
+  menuItem,
+  menuItems,
+  radius,
+  row,
+  textField,
+  tile,
+} = require("./view");
+const { snoozeTimes } = require("./time");
+const { git, patch, usage } = require("./thread");
+
+let open = null;
+let sub = null;
+let renaming = null;
+let target = null;
+const pinnedFrom = new Map();
+const snoozedFrom = new Map();
+const neverSettles = new Set();
+
+function tokens(count) {
+  return count >= 1000 ? (count / 1000).toFixed(1).replace(/\.0$/, "") + "K" : String(count);
+}
+
+function toggle(name) {
+  open = open === name ? null : name;
+  sub = null;
+}
+
+function close() {
+  open = null;
+  sub = null;
+}
+
+function waitsOnYou(thread) {
+  return ["approval", "input", "request"].includes(thread.needsYou);
+}
+
+function chevron(direction = "right") {
+  return row({ w: 10, h: 10, center: true, rotate: direction === "down" ? 90 : 0 }, [
+    icon("right", "text-weaker", 10),
+  ]);
+}
+
+function pullRequest(pr, threadId) {
+  const passed = pr.checks === "passed";
+  const failed = pr.checks === "failed";
+  const merged = pr.state === "merged";
+  return menuItem({
+    key: "pull-request",
+    leading: icon(
+      merged ? "merge" : "pull-request",
+      merged ? "text-interactive" : "status-success",
+      15,
+    ),
+    title: pr.title,
+    detail:
+      "#" +
+      pr.number +
+      "  ·  " +
+      (merged
+        ? "Merged"
+        : passed
+          ? "Checks passed"
+          : failed
+            ? "Checks failed"
+            : "Checks in progress"),
+    trailing: [
+      merged
+        ? null
+        : passed
+          ? icon("passed", "status-success", 14)
+          : failed
+            ? icon("failed", "status-danger", 14)
+            : icon("working", "text-interactive", 14),
+    ],
+    onPress: act(() => patch(threadId, { openPanel: "pull-request" })),
+  });
+}
+
+function projectScripts(threadId, scripts) {
+  return menu(
+    { key: "details-script-menu", width: 214, label: "Project scripts" },
+    scripts.map((script) =>
+      menuItem({
+        key: "script-" + script.id,
+        symbol: script.icon === "lint" ? "check" : script.icon,
+        title: script.name,
+        detail: script.command,
+        onPress: act(() =>
+          patch(threadId, {
+            openPanel: { kind: "terminal", title: script.name, command: script.command },
+          }),
+        ),
+      }),
+    ),
+  );
+}
+
+function detailsMenu(machine, repo, threadId) {
+  const changes = repo && (repo.additions || repo.deletions);
+  const option = menuItems(sub, (key) => (sub = key));
+  return menu({ key: "thread-details-menu", width: 300, label: "Thread details" }, [
+    menuItem({
+      key: "details-machine",
+      symbol: "laptop",
+      title: machine.name,
+      height: 34,
+      trailing: [box({ w: 6, h: 6, radius: 3, fill: "status-success" })],
+    }),
+    menuItem({
+      key: "details-folder",
+      symbol: "folder",
+      title: "Open folder",
+      height: 34,
+      onPress: act(() => patch(threadId, { openPanel: "files" })),
+    }),
+    option({
+      key: "details-script",
+      symbol: "terminal",
+      title: "Run project script",
+      height: 34,
+      submenu: "script",
+    }),
+    repo ? menuDivider() : null,
+    repo
+      ? menuItem({
+          key: "details-branch",
+          symbol: "branch",
+          title: repo.branch,
+          height: 34,
+          trailing: [chevron("down")],
+        })
+      : null,
+    repo?.pullRequest ? pullRequest(repo.pullRequest, threadId) : null,
+    repo
+      ? menuItem({
+          key: "details-commit",
+          symbol: "commit",
+          title: "Commit",
+          height: 34,
+          disabled: !repo.uncommitted,
+          trailing: [
+            label(
+              repo.uncommitted
+                ? repo.uncommitted + (repo.uncommitted === 1 ? " file" : " files")
+                : "Nothing to commit",
+              "meta",
+            ),
+          ],
+        })
+      : null,
+    changes
+      ? menuItem({
+          key: "details-changes",
+          onPress: act(() => patch(threadId, { openPanel: "diff" })),
+          symbol: "diff",
+          title: "Changes vs " + repo.base,
+          height: 34,
+          trailing: [
+            repo.additions
+              ? label("+" + repo.additions, "reference", { color: "status-success" })
+              : null,
+            repo.deletions
+              ? label("−" + repo.deletions, "reference", { color: "status-danger" })
+              : null,
+          ],
+        })
+      : null,
+  ]);
+}
+
+function act(run) {
+  return () => {
+    run();
+    close();
+  };
+}
+
+function options(thread) {
+  const threadId = thread.threadId;
+  const departed = thread.move?.state === "departed";
+  const pinned = thread.section === "pinned";
+  const option = menuItems(sub, (key) => (sub = key));
+  const item = (key, symbol, title, onPress) =>
+    option({ key: "options-" + key, symbol, title, onPress });
+  const more = (key, symbol, title, disabled) =>
+    option({ key: "options-" + key, symbol, title, submenu: key, disabled });
+  return menu({ key: "thread-options-menu", width: 280, label: "Thread options" }, [
+    option({
+      key: "options-find",
+      symbol: "find",
+      title: "Find in thread",
+      trailing: [label(chord("F"), "reference", { size: 11, lineHeight: 14 })],
+    }),
+    menuDivider(),
+    item(
+      "pin",
+      "pin",
+      pinned ? "Unpin thread" : "Pin thread",
+      act(() => {
+        if (pinned) patch(threadId, { section: pinnedFrom.get(threadId) ?? "active" });
+        else {
+          pinnedFrom.set(threadId, thread.section);
+          patch(threadId, { section: "pinned" });
+        }
+      }),
+    ),
+    item(
+      "unread",
+      "unread",
+      thread.unread ? "Mark as read" : "Mark as unread",
+      act(() => patch(threadId, { unread: !thread.unread })),
+    ),
+    thread.section === "snoozed"
+      ? item(
+          "wake",
+          "snoozed",
+          "Wake thread",
+          act(() =>
+            patch(threadId, { section: snoozedFrom.get(threadId) ?? "active", wakesAt: null }),
+          ),
+        )
+      : more("snooze", "snoozed", "Snooze", waitsOnYou(thread)),
+    item(
+      "settle",
+      "settled",
+      "Settle thread",
+      thread.section === "settled" || thread.working || waitsOnYou(thread)
+        ? undefined
+        : act(() => patch(threadId, { section: "settled" })),
+    ),
+    more("auto-settle", "clock", "Auto-settle behavior"),
+    menuDivider(),
+    item(
+      "rename",
+      "rename",
+      "Rename title",
+      departed
+        ? undefined
+        : act(() => {
+            renaming = threadId;
+          }),
+    ),
+    item("regenerate", "regenerate", "Regenerate title"),
+    more("move", "move", "Move to project", thread.working || departed),
+    menuDivider(),
+    item(
+      "handoff",
+      "handoff",
+      "Continue on another machine",
+      thread.working || waitsOnYou(thread) || thread.move
+        ? undefined
+        : () => {
+            open = "handoff";
+            sub = null;
+            target = null;
+          },
+    ),
+    more("copy", "copy", "Copy"),
+    menuDivider(),
+    option({
+      key: "options-delete",
+      symbol: "delete",
+      title: "Delete",
+      danger: true,
+      onPress: thread.working
+        ? undefined
+        : () => {
+            open = "delete";
+            sub = null;
+          },
+    }),
+  ]);
+}
+
+function submenu(thread, projects, now) {
+  const threadId = thread.threadId;
+  const key = "options-" + sub + "-menu";
+  if (sub === "snooze")
+    return menu(
+      { key, width: 220, label: "Snooze" },
+      snoozeTimes(Date.parse(now)).map((time) =>
+        menuItem({
+          key: "snooze-" + time.id,
+          title: time.title,
+          trailing: [label(time.when, "meta")],
+          onPress: act(() => {
+            snoozedFrom.set(threadId, thread.section);
+            patch(threadId, { section: "snoozed", wakesAt: time.until.toISOString() });
+          }),
+        }),
+      ),
+    );
+  if (sub === "auto-settle") {
+    const never = neverSettles.has(threadId);
+    const choose = (on) =>
+      act(() => {
+        if (on) neverSettles.delete(threadId);
+        else neverSettles.add(threadId);
+      });
+    return menu({ key, width: 200, label: "Auto-settle behavior" }, [
+      menuItem({
+        key: "auto-settle-follow",
+        title: "Follow settings",
+        marked: !never,
+        onPress: choose(true),
+      }),
+      menuItem({ key: "auto-settle-never", title: "Never", marked: never, onPress: choose(false) }),
+    ]);
+  }
+  if (sub === "move")
+    return menu(
+      { key, width: 220, label: "Move to project" },
+      projects.map((project) =>
+        menuItem({
+          key: "move-" + project.id,
+          leading: tile(project, 16),
+          title: project.title,
+          marked: project.id === thread.projectId,
+          onPress: act(() => {
+            if (project.id !== thread.projectId) patch(threadId, { projectId: project.id });
+          }),
+        }),
+      ),
+    );
+  if (sub === "copy") {
+    const copy = (id, symbol, title, text) =>
+      text
+        ? copyText({ text }, [
+            menuItem({ key: "copy-" + id, symbol, title, onPress: act(() => {}) }),
+          ])
+        : null;
+    return menu({ key, width: 200, label: "Copy" }, [
+      copy("path", "folder", "Path", thread.worktreePath),
+      copy("branch", "branch", "Branch", thread.branch),
+      copy("thread-id", "hash", "Thread ID", threadId),
+    ]);
+  }
+  return null;
+}
+
+function confirmDelete(thread) {
+  return col(
+    {
+      key: "delete-confirm",
+      role: "alertdialog",
+      label: "Delete thread",
+      w: 300,
+      pad: 14,
+      gap: 12,
+      fill: "surface-floating",
+      radius: radius.panel,
+      shadow: "overlay",
+    },
+    [
+      col({ w: "full", gap: 6 }, [
+        label("Delete “" + thread.title + "”?", "control", {
+          color: "text-strong",
+          weight: 500,
+          wrap: true,
+        }),
+        thread.worktreePath
+          ? label("Its worktree and branch are deleted too.", "meta", { wrap: true })
+          : null,
+      ]),
+      row({ w: "full", gap: 8, justify: "end" }, [
+        button({ key: "delete-cancel", title: "Cancel", onPress: close }),
+        button({
+          key: "delete-confirmed",
+          title: "Delete",
+          danger: true,
+          onPress: act(() => patch(thread.threadId, { deleted: true })),
+        }),
+      ]),
+    ],
+  );
+}
+
+function handoff(thread, project, machines) {
+  const chosen =
+    machines.find((link) => link.usable && link.name === target) ??
+    machines.find((link) => link.usable);
+  return col(
+    {
+      key: "handoff",
+      role: "dialog",
+      label: "Continue on another machine",
+      w: 320,
+      pad: menuLayout.pad,
+      gap: 8,
+      fill: "surface-floating",
+      radius: radius.panel,
+      shadow: "overlay",
+    },
+    [
+      col({ w: "full", px: menuLayout.rowPad, pt: 6 }, [
+        label("Continue on another machine", "control", { color: "text-strong", weight: 500 }),
+      ]),
+      col(
+        { w: "full", gap: 2 },
+        machines.map((link) =>
+          menuItem({
+            key: "handoff-" + link.name,
+            symbol: link.symbol,
+            title: link.name,
+            detail: link.usable
+              ? undefined
+              : link.name + " has no checkout of " + project.title + ".",
+            wrapDetail: true,
+            marked: link === chosen,
+            onPress: link.usable
+              ? () => {
+                  target = link.name;
+                }
+              : undefined,
+          }),
+        ),
+      ),
+      chosen
+        ? col({ w: "full", px: menuLayout.rowPad }, [
+            label(
+              "Moving sends " +
+                chosen.name +
+                " this thread's conversation and its work, committed or not, and " +
+                chosen.name +
+                "'s owner can read all of it. This copy becomes read-only.",
+              "meta",
+              { wrap: true },
+            ),
+          ])
+        : null,
+      row({ w: "full", gap: 8, justify: "end", px: menuLayout.rowPad, pb: 6 }, [
+        button({ key: "handoff-cancel", title: "Cancel", onPress: close }),
+        button({
+          key: "handoff-move",
+          title: chosen ? "Move to " + chosen.name : "Move thread",
+          primary: true,
+          onPress: chosen
+            ? act(() =>
+                patch(thread.threadId, { move: { state: "departed", machine: chosen.name } }),
+              )
+            : undefined,
+        }),
+      ]),
+    ],
+  );
+}
+
+function threadTitle(thread) {
+  const threadId = thread.threadId;
+  if (renaming !== threadId)
+    return label(thread.title, "card", { minW: 0, shrink: true, truncate: true });
+  const stop = () => {
+    renaming = null;
+  };
+  return col({ key: "rename-" + threadId + "-frame", grow: 1, minW: 0, maxW: 420 }, [
+    textField({
+      id: "rename-" + threadId,
+      placeholder: thread.title,
+      initial: thread.title,
+      transient: true,
+      autoFocus: true,
+      onSubmit: ({ text }) => {
+        patch(threadId, { title: text.trim() });
+        stop();
+      },
+      onSubmitBlank: stop,
+      onEscape: stop,
+    }),
+  ]);
+}
+
+function popover(anchor, align, child) {
+  return anchored(
+    { key: "popover-" + anchor, anchor, side: "bottom", align, gap: 4, onDismiss: close },
+    [child],
+  );
+}
+
+module.exports = function header(
+  view,
+  { thread, project, projects, compact },
+  machine,
+  { now, machines, scripts },
+) {
+  if (renaming !== thread.threadId) renaming = null;
+  const context = usage(thread.threadId);
+  return row(
+    {
+      key: "header-" + thread.threadId,
+      enter: "none",
+      exit: "none",
+      grow: 1,
+      minW: 0,
+      align: "center",
+      gap: 8,
+    },
+    [
+      tile(project, 16),
+      compact
+        ? null
+        : label(project.title, "body", { color: "text-weaker", maxW: 160, truncate: true }),
+      compact ? null : label("/", "body", { color: "icon-weaker", shrink: false }),
+      threadTitle(thread),
+      iconButton({
+        key: "thread-options",
+        title: "Thread options",
+        symbol: "more",
+        color: "text-weak",
+        onPress: () => toggle("options"),
+      }),
+      box({ grow: 1 }),
+      context && !compact
+        ? row(
+            {
+              key: "context",
+              role: "button",
+              label: "Context used: " + context.usedTokens + " of " + context.maxTokens + " tokens",
+              h: 28,
+              px: 8,
+              gap: 6,
+              align: "center",
+              shrink: false,
+            },
+            [icon("context", "text-weak", 14), label(tokens(context.usedTokens), "reference")],
+          )
+        : null,
+      row({ shrink: false }, [
+        iconButton({
+          key: "thread-details",
+          title: "Thread details",
+          symbol: "details",
+          onPress: () => toggle("details"),
+        }),
+      ]),
+      open === "options" ? popover("thread-options", "start", options(thread)) : null,
+      open === "options" && sub
+        ? anchored(
+            {
+              anchor: "options-" + sub,
+              onClose: () => (sub = null),
+              side: "right",
+              align: "start",
+              gap: 4,
+            },
+            [submenu(thread, projects, now)],
+          )
+        : null,
+      open === "delete" ? popover("thread-options", "start", confirmDelete(thread)) : null,
+      open === "handoff"
+        ? popover("thread-options", "start", handoff(thread, project, machines))
+        : null,
+      open === "details" && machine
+        ? popover(
+            "thread-details",
+            "end",
+            detailsMenu(machine, git(thread.threadId), thread.threadId),
+          )
+        : null,
+      open === "details" && sub === "script"
+        ? anchored(
+            {
+              key: "project-scripts",
+              anchor: "details-script",
+              onClose: () => {
+                sub = null;
+              },
+              side: "right",
+              align: "start",
+              gap: 4,
+            },
+            [projectScripts(thread.threadId, scripts)],
+          )
+        : null,
+    ],
+  );
+};

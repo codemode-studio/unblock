@@ -1,0 +1,775 @@
+const ui = require("@rune/ui");
+const prepareRows = require("@unblock/prepareRows");
+const radius = require("./radius");
+const platform = require("./platform");
+
+const type = {
+  title: { size: 19, lineHeight: 25, weight: 600, color: "text-strong" },
+  card: { size: 14, lineHeight: 18, weight: 500, color: "text-strong" },
+  control: { size: 13, lineHeight: 16, weight: 400, color: "text-weak" },
+  reference: { size: 12, lineHeight: 16, weight: 400, mono: true, color: "text-weaker" },
+  body: { size: 14, lineHeight: 22, weight: 400, color: "text-weak" },
+  section: { size: 12, lineHeight: 16, weight: 500, color: "text-weaker" },
+  meta: { size: 12, lineHeight: 16, weight: 400, color: "text-weaker" },
+};
+
+const card = { pad: 2, radius: radius.xl };
+const inner = 10;
+const control = { h: 32, radius: radius.lg, shadow: "button", px: 12, gap: 6, align: "center" };
+const track = { pad: 2, fill: "bg-weak", radius: control.radius, shadow: "track" };
+const tabSize = control.h - 2 * track.pad;
+const toolbarLayout = { size: 28, gap: 4, groupGap: 8 };
+const menuLayout = { pad: 4, rowPad: 6 };
+const sidebarLayout = {
+  edge: 10,
+  inner,
+  rowPad: 1,
+  card,
+  groupCard: { radius: card.radius - card.pad, pad: inner - card.pad },
+  gap: { status: 2, projects: 4 },
+};
+
+function label(content, style = "body", props = {}) {
+  return ui.text(content, { ...type[style], ...props });
+}
+
+function icon(name, color = "icon-base", size = 16, animate = true) {
+  return ui.icon({
+    name,
+    color,
+    size,
+    ...(animate && name === "working" ? { loop: "spin:1" } : {}),
+  });
+}
+
+function face(key, pin, corner, fill) {
+  return [
+    fill
+      ? ui.box({
+          key: "selection-" + key,
+          pin,
+          radius: corner,
+          fill,
+          shadow: "raised",
+          enter: "none",
+          exit: "none",
+        })
+      : null,
+    ui.box({
+      key: "highlight-" + key,
+      pin,
+      radius: corner,
+      fill: "surface-hover",
+      revealOnHover: true,
+      hoverTransition: 0.075,
+    }),
+  ];
+}
+
+function item(key, title, selected, onPress, children, options = {}) {
+  const {
+    inset = 0,
+    pad = sidebarLayout.inner,
+    selectedFill = "surface-1",
+    preview,
+    height = 32,
+    top = 1,
+    bottom = 1,
+    before = 0,
+    after = 0,
+    end = "inner",
+  } = options;
+  const node = ui.row(
+    {
+      key,
+      selected,
+      focusable: true,
+      radius: radius.lg,
+      hoverGroup: true,
+      hoverTransition: 0.075,
+      label: title,
+      role: "button",
+      onPress,
+      w: "full",
+      h: height + top + bottom + before + after,
+      mt: -top,
+      mb: -bottom,
+      pt: top + before,
+      pb: bottom + after,
+      shrink: false,
+      pl: pad,
+      pr: end === "outer" ? 0 : pad,
+      gap: 10,
+      align: "center",
+    },
+    [
+      ...face(
+        key,
+        { left: inset, right: inset, top: top + before, bottom: bottom + after },
+        radius.lg,
+        selected && selectedFill,
+      ),
+      ...children,
+    ],
+  );
+  return preview
+    ? ui.hoverIntent({ id: key, pressOnDown: true, openDelay: 350, closeDelay: 80 }, [node])
+    : node;
+}
+
+function chord(key, shift = false) {
+  return platform.mac ? (shift ? "⇧⌘" : "⌘") + key : (shift ? "Ctrl Shift " : "Ctrl ") + key;
+}
+
+function titlebar(children) {
+  return ui.row(
+    { key: "titlebar", w: "full", h: 48, shrink: false, align: "center", gap: toolbarLayout.gap },
+    children,
+  );
+}
+
+function menu({ key, width, label: name }, children) {
+  return ui.col(
+    {
+      key,
+      role: "menu",
+      label: name,
+      w: width,
+      minH: 0,
+      shrink: true,
+      scrollY: true,
+      pad: menuLayout.pad,
+      fill: "surface-floating",
+      radius: radius.panel,
+      shadow: "floating",
+    },
+    children,
+  );
+}
+
+function menuItem({
+  key,
+  symbol,
+  title,
+  detail,
+  wrapDetail,
+  leading,
+  trailing,
+  danger,
+  warning,
+  disabled,
+  marked,
+  active,
+  height = 32,
+  onPress,
+}) {
+  const inert = disabled || !onPress;
+  const tone = inert ? null : danger ? "status-danger" : warning ? "status-warning" : null;
+  const ink = tone ?? (inert ? "text-weaker" : "text-strong");
+  const glyph =
+    leading ??
+    (symbol
+      ? icon(symbol, tone ?? (marked ? "text-strong" : inert ? "text-weaker" : "text-weak"), 15)
+      : null);
+  return ui.row(
+    {
+      key,
+      role: "menuitem",
+      label: title,
+      selected: marked,
+      ...action(inert ? undefined : onPress),
+      w: "full",
+      ...(detail ? { py: 7 } : { h: height }),
+      shrink: false,
+      px: menuLayout.rowPad,
+      gap: 10,
+      align: detail ? "start" : "center",
+      radius: radius.md,
+      fill: active ? "surface-hover" : undefined,
+      hover: inert ? undefined : "surface-hover",
+    },
+    [
+      detail && glyph ? ui.row({ h: 16, center: true, shrink: false }, [glyph]) : glyph,
+      detail
+        ? ui.col({ grow: 1, minW: 0, gap: 2 }, [
+            label(title, "control", { truncate: true, color: ink, weight: marked ? 500 : 400 }),
+            label(detail, "meta", wrapDetail ? { wrap: true } : { truncate: true }),
+          ])
+        : label(title, "control", {
+            grow: 1,
+            truncate: true,
+            color: ink,
+            weight: marked ? 500 : 400,
+          }),
+      ...(trailing ?? []),
+      marked ? icon("check", "text-interactive", 13) : null,
+    ],
+  );
+}
+
+function menuItems(open, setOpen) {
+  return ({ submenu, ...props }) => {
+    const target = props.disabled ? null : (submenu ?? null);
+    const active = target && open === target;
+    const row = menuItem({
+      ...props,
+      active,
+      ...(submenu
+        ? {
+            trailing: [ui.row({ w: 10, h: 10, center: true }, [icon("right", "text-weaker", 10)])],
+            onPress: () => setOpen(active ? null : target),
+          }
+        : {}),
+    });
+    if (!open && !target) return row;
+    return ui.menuRow(
+      {
+        id: props.key,
+        submenu: target ? props.key + "-menu" : undefined,
+        onRest: open === target ? undefined : () => setOpen(target),
+      },
+      [row],
+    );
+  };
+}
+
+function menuDivider() {
+  return ui.box({ w: "full", py: 4, shrink: false }, [
+    ui.box({ w: "full", h: 1, fill: "border-weak" }),
+  ]);
+}
+
+function action(onPress) {
+  return onPress
+    ? { onPress, focusable: true, hoverTransition: 0.1, pressScale: 0.97 }
+    : { disabled: true };
+}
+
+function button({
+  key,
+  title,
+  symbol,
+  primary = false,
+  quiet = false,
+  compact = false,
+  selected = false,
+  danger = false,
+  disabled = false,
+  onPress,
+}) {
+  const ghost = quiet || danger;
+  const ink = disabled
+    ? "text-weaker"
+    : danger
+      ? "status-danger"
+      : primary
+        ? "text-on-inverse"
+        : quiet
+          ? "text-weak"
+          : "text-strong";
+  const size = compact ? 28 : control.h;
+  return ui.row(
+    {
+      key,
+      role: "button",
+      label: title,
+      selected,
+      ...action(disabled ? undefined : onPress),
+      center: true,
+      ...control,
+      ...(symbol ? { w: size, px: 0 } : { px: compact ? 10 : control.px }),
+      shadow: ghost ? undefined : primary ? "primary" : control.shadow,
+      h: size,
+      fill: ghost ? undefined : primary ? "surface-inverse" : "surface-hover",
+      hover: disabled
+        ? undefined
+        : ghost
+          ? "surface-hover"
+          : primary
+            ? "surface-inverse-hover"
+            : "surface-2",
+      press: primary ? "surface-inverse-hover" : "surface-press",
+    },
+    [
+      symbol
+        ? icon(symbol, ink)
+        : label(title, "control", { weight: quiet ? 400 : 500, color: ink }),
+    ],
+  );
+}
+
+function iconButton({
+  key,
+  title,
+  symbol,
+  onPress,
+  color = "icon-base",
+  size = toolbarLayout.size,
+  pressed,
+}) {
+  return ui.row(
+    {
+      key,
+      role: "button",
+      label: title,
+      ...action(onPress),
+      w: size,
+      h: size,
+      center: true,
+      shrink: false,
+      radius: size < 28 ? radius.md : radius.lg,
+      fill: pressed ? "surface-press" : undefined,
+      hover: "surface-hover",
+      press: "surface-press",
+    },
+    [icon(symbol, pressed ? "icon-strong" : color, size < 28 ? 14 : 16)],
+  );
+}
+
+function toolbarActions(children) {
+  return ui.row({ align: "center", shrink: false, gap: toolbarLayout.gap }, children);
+}
+
+function toolbar(children, key = "surface-toolbar") {
+  return ui.row(
+    { key, w: "full", h: 44, px: 10, align: "center", gap: toolbarLayout.groupGap, shrink: false },
+    children,
+  );
+}
+
+function searchField(field, clear) {
+  return ui.row(
+    {
+      ...control,
+      key: field.id + "-search",
+      fill: "bg-base",
+      shadow: "track",
+      grow: 1,
+      minW: 0,
+      px: 9,
+    },
+    [
+      icon("find", "icon-weak", 14),
+      ui.col({ grow: 1, minW: 0 }, [ui.textField({ transient: true, ...field })]),
+      clear
+        ? iconButton({
+            key: field.id + "-clear",
+            title: "Clear search",
+            symbol: "close",
+            size: 20,
+            onPress: clear,
+          })
+        : null,
+    ],
+  );
+}
+
+function findButton(key, title, find, setFind) {
+  function show() {
+    setFind(
+      find
+        ? { ...find, revision: find.revision + 1 }
+        : { query: "", index: 0, matches: [], revision: 0 },
+    );
+  }
+  return ui.shortcuts({ keys: ["mod+f"], onPress: show }, [
+    iconButton({
+      key,
+      title,
+      symbol: "find",
+      pressed: !!find,
+      onPress: find ? () => setFind(null) : show,
+    }),
+  ]);
+}
+
+function findBar(key, find, lines, dismiss) {
+  const count = find.matches.length;
+  function step(delta) {
+    if (count) find.index = (find.index + count + delta) % count;
+  }
+  return toolbar(
+    [
+      searchField({
+        id: "find-" + key + "-" + find.revision,
+        placeholder: "Find",
+        autoFocus: true,
+        initial: find.query,
+        onChange: ({ text }) => {
+          const needle = text.toLowerCase();
+          find.query = text;
+          find.matches = [];
+          find.index = 0;
+          if (needle)
+            lines.forEach((line, index) => {
+              if (line.toLowerCase().includes(needle)) find.matches.push(index + 1);
+            });
+        },
+        onSubmit: () => {
+          step(1);
+          find.revision++;
+        },
+        onEscape: dismiss,
+      }),
+      find.query
+        ? label((count ? find.index + 1 : 0) + " / " + count, "meta", { key: "match-count" })
+        : null,
+      toolbarActions([
+        iconButton({
+          key: "find-previous",
+          title: "Previous match",
+          symbol: "left",
+          onPress: count ? () => step(-1) : undefined,
+        }),
+        iconButton({
+          key: "find-next",
+          title: "Next match",
+          symbol: "right",
+          onPress: count ? () => step(1) : undefined,
+        }),
+        iconButton({
+          key: "find-dismiss",
+          title: "Close search",
+          symbol: "close",
+          onPress: dismiss,
+        }),
+      ]),
+    ],
+    "find-bar",
+  );
+}
+
+function disclosureEnd(count, open) {
+  return ui.row({ align: "center", gap: 6, shrink: false }, [
+    label(String(count), "meta"),
+    ui.row({ w: 10, h: 10, center: true, rotate: open ? 90 : 0 }, [icon("right", "icon-weak", 10)]),
+  ]);
+}
+
+function disclosure(key, title, count, open, leading) {
+  return ui.row(
+    {
+      key,
+      focusable: true,
+      role: "button",
+      label: title,
+      radius: radius.lg,
+      w: "full",
+      h: 26,
+      shrink: false,
+      px: sidebarLayout.inner,
+      gap: 6,
+      align: "center",
+    },
+    [leading, label(title, "section", { grow: 1, truncate: true }), disclosureEnd(count, open)],
+  );
+}
+
+function segments(options, value, onChange, group) {
+  return ui.row(
+    { ...track, h: control.h, ...(group ? { key: group, grow: 1, role: "radiogroup" } : {}) },
+    options.map(({ key, title }, index) => {
+      const selected = key === value;
+      const id = group ? group + "-" + key : key;
+      const pin = {
+        left: index ? 1 : 0,
+        right: index + 1 < options.length ? 1 : 0,
+        top: 0,
+        bottom: 0,
+      };
+      return ui.row(
+        {
+          key: id,
+          role: group ? "radio" : "button",
+          label: title,
+          selected,
+          h: tabSize,
+          ...(group ? { grow: 1, px: 5 } : { px: 11 }),
+          center: true,
+          focusable: true,
+          radius: radius.md,
+          press: "surface-press",
+          hoverGroup: true,
+          hoverTransition: 0.075,
+          onPress() {
+            onChange(key);
+          },
+        },
+        [
+          ...face(id, pin, radius.md, selected && "surface-2"),
+          label(title, "control", {
+            color: selected ? "text-strong" : "text-weak",
+            weight: selected ? 500 : 400,
+          }),
+        ],
+      );
+    }),
+  );
+}
+
+function badge(value) {
+  return ui.row({ minW: 18, h: 18, px: 5, center: true, fill: "accent", radius: radius.xl }, [
+    label(String(value), "meta", { color: "text-on-accent", weight: 600 }),
+  ]);
+}
+
+const agentIcons = { claudeAgent: "claude", codex: "codex", grokBuild: "grokBuild" };
+
+function agentIcon(driver, size = 16, fallback = driver) {
+  const name = agentIcons[driver];
+  if (name) return icon(name, "icon-strong", size);
+  return tile({ title: fallback, projectIcon: null }, size);
+}
+
+function providerIcon(thread, driver, size = 16) {
+  return agentIcon(driver, size, thread.providerInstanceId);
+}
+
+const nameColors = [
+  "gray",
+  "red",
+  "orange",
+  "amber",
+  "yellow",
+  "lime",
+  "green",
+  "emerald",
+  "teal",
+  "cyan",
+  "sky",
+  "blue",
+  "indigo",
+  "violet",
+  "purple",
+  "fuchsia",
+  "pink",
+  "rose",
+];
+
+const avatarOf = {
+  gray: "gray",
+  red: "red",
+  rose: "red",
+  orange: "orange",
+  amber: "orange",
+  yellow: "yellow",
+  lime: "yellow",
+  green: "green",
+  emerald: "green",
+  teal: "cyan",
+  cyan: "cyan",
+  sky: "cyan",
+  blue: "blue",
+  indigo: "blue",
+  violet: "purple",
+  purple: "purple",
+  fuchsia: "pink",
+  pink: "pink",
+};
+
+function nameColor(name) {
+  const seed = name.normalize("NFKC").trim().toLowerCase() || "project";
+  let index = 0;
+  for (const glyph of seed) index = (index * 31 + glyph.codePointAt(0)) % nameColors.length;
+  return nameColors[index];
+}
+
+function monogram(name) {
+  const words =
+    name
+      .normalize("NFKC")
+      .trim()
+      .match(/[\p{L}\p{N}][\p{L}\p{N}\p{M}]*/gu) ?? [];
+  const first = words[0];
+  if (!first) return "PR";
+  const glyphs = first.match(/\P{M}\p{M}*/gu);
+  if (/^[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{scx=Hangul}]/u.test(glyphs[0]))
+    return glyphs[0];
+  const second =
+    glyphs.slice(1).find((glyph) => /\p{N}/u.test(glyph)) ??
+    (words.length > 1 ? words.at(-1).match(/\P{M}\p{M}*/u)[0] : glyphs.at(-1));
+  return (glyphs[0] + second).toUpperCase();
+}
+
+const marks = new Map();
+
+function mark(title) {
+  let value = marks.get(title);
+  if (!value) {
+    value = { color: nameColor(title), letter: monogram(title).match(/\P{M}\p{M}*/u)[0] };
+    marks.set(title, value);
+  }
+  return value;
+}
+
+const pickable = new Set(["folder", "search", "inbox", "branch", "machines"]);
+
+function tile(project, size = 20) {
+  const src = project.faviconPath && project.workspaceRoot + "/" + project.faviconPath;
+  return identityTile(project.title, size, project.projectIcon, src);
+}
+
+function tileRadius(size) {
+  return size <= 16 ? radius.sm : radius.md;
+}
+
+function avatarFill(color) {
+  return {
+    fill: "avatar-" + avatarOf[color],
+    gradient: ["avatar-sheen", "avatar-shade"],
+    angle: 180,
+  };
+}
+
+function identityTile(name, size, chosen, src) {
+  const corner = tileRadius(size);
+  if (chosen?.kind === "emoji") {
+    return ui.row({ w: size, h: size, center: true, shrink: false }, [
+      ui.text(chosen.emoji, { size: Math.floor(size * 0.75), lineHeight: size }),
+    ]);
+  }
+  const ring = ui.box({
+    pin: { left: 0, right: 0, top: 0, bottom: 0 },
+    radius: corner,
+    border: "avatar-ring",
+    borderWidth: 0.5,
+  });
+  const color = chosen?.color ?? mark(name).color;
+  const glyph =
+    chosen?.kind === "lucide" && pickable.has(chosen.name)
+      ? icon(chosen.name, "avatar-text", Math.round(size * 0.6))
+      : ui.text(
+          chosen?.kind === "monogram" ? chosen.text.match(/\P{M}\p{M}*/u)[0] : mark(name).letter,
+          {
+            size: 10,
+            lineHeight: 12,
+            weight: 700,
+            color: "avatar-text",
+          },
+        );
+  const letter = ui.row(
+    {
+      w: size,
+      h: size,
+      center: true,
+      radius: corner,
+      ...avatarFill(color),
+    },
+    [glyph],
+  );
+  const picture = !chosen && src ? ui.image({ src, size, radius: corner }, [letter]) : letter;
+  return ui.box({ w: size, h: size, shrink: false }, [picture, ring]);
+}
+
+function spaceTile(space, size, options) {
+  const content = identityTile(space.name, size, space.avatar);
+  return options ? withStatus(content, size, tileRadius(size), options) : content;
+}
+
+function avatar(name, color, size, options) {
+  const content = ui.row(
+    { w: size, h: size, center: true, radius: size / 2, ...avatarFill(color) },
+    [ui.text(name[0], { size: 10, lineHeight: 12, weight: 600, color: "avatar-text" })],
+  );
+  return withStatus(content, size, size / 2, options);
+}
+
+function withStatus(content, size, corner, { working = false, needsYou = false, halo = 0 } = {}) {
+  const around = (inset, props) =>
+    ui.box({
+      pin: { left: -inset, right: -inset, top: -inset, bottom: -inset },
+      radius: corner + inset,
+      ...props,
+    });
+  return ui.box({ w: size, h: size, shrink: false }, [
+    halo ? around(halo, { fill: "bg-weak" }) : null,
+    content,
+    working ? around(2, { border: "text-interactive", borderWidth: 1 }) : null,
+    needsYou
+      ? ui.box({
+          pin: { right: -4, top: -4 },
+          w: 12,
+          h: 12,
+          radius: 6,
+          fill: "status-warning",
+          border: "bg-weak",
+          borderWidth: 2,
+        })
+      : null,
+  ]);
+}
+
+function lead(child) {
+  return ui.row({ w: 22, center: true, shrink: false }, [child]);
+}
+
+function virtualRows(props, source, before = []) {
+  const list = { ...source };
+  const gap = prepareRows(list, props.switching);
+  if (gap) {
+    const { rowKey, renderRow } = list;
+    const index = (i) => (i < gap[0] ? i : i + gap[1]);
+    list.rowKey = (i) => rowKey(index(i));
+    list.renderRow = (i) => renderRow(index(i));
+  }
+  return ui.virtualRows({ ...props, list: list.key }, [...before, ui.virtualList(list)]);
+}
+
+module.exports = {
+  type,
+  chord,
+  sidebarLayout,
+  titlebar,
+  label,
+  icon,
+  item,
+  disclosure,
+  disclosureEnd,
+  tile,
+  spaceTile,
+  avatar,
+  lead,
+  providerIcon,
+  agentIcon,
+  badge,
+  control,
+  track,
+  tabSize,
+  segments,
+  radius,
+  button,
+  iconButton,
+  virtualList: ui.virtualList,
+  motion: ui.motion,
+  virtualRows,
+  fold: ui.fold,
+  scrollOrigin: ui.scrollOrigin,
+  scrollStrip: ui.scrollStrip,
+  reveal: ui.reveal,
+  hoverIntent: ui.hoverIntent,
+  row: ui.row,
+  rich: ui.rich,
+  image: ui.image,
+  textField: ui.textField,
+  toolbar,
+  toolbarLayout,
+  toolbarActions,
+  searchField,
+  findButton,
+  findBar,
+  menu,
+  menuLayout,
+  menuItem,
+  menuItems,
+  menuDivider,
+  submitField: ui.submitField,
+  copyText: ui.copyText,
+  shortcuts: ui.shortcuts,
+  dragHandle: ui.dragHandle,
+  col: ui.col,
+  box: ui.box,
+  slot: ui.slot,
+  anchored: ui.anchored,
+  windowDrag: ui.windowDrag,
+  hideOnHover: ui.hideOnHover,
+};

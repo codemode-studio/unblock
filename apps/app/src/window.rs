@@ -1,0 +1,2678 @@
+use crate::{theme::Theme, view::View};
+use rune::{AppSpec, Chrome, Cx, El, memo::memo};
+use rune_psychoscript::{Data, HostNode, Sources};
+use std::rc::Rc;
+
+pub struct Window {
+    shell: View,
+    rows: Rc<View>,
+    hover: Hover,
+    menu_hover: Option<MenuHover>,
+    focused_row: Option<String>,
+    pub(crate) text_fields: std::collections::HashMap<String, rune::TextEdit>,
+    patched: std::cell::Cell<(u64, f64)>,
+}
+
+#[derive(Default)]
+struct Hover {
+    target: Option<String>,
+    shown: Option<String>,
+    due: Option<f64>,
+    origins: std::collections::HashMap<String, f32>,
+}
+
+struct MenuHover {
+    row: Rc<str>,
+    due: f64,
+    press: rune_psychoscript::Press,
+}
+
+const MENU_WAKE: rune::WakeKey = rune::WakeKey::new(0x6d65_6e75);
+
+impl Window {
+    pub(crate) fn hover_menu_item(
+        &mut self,
+        row: &Rc<str>,
+        press: &rune_psychoscript::Press,
+        delay: f64,
+        tx: &mut rune::Tx,
+    ) {
+        let due = tx.clock() + delay;
+        tx.wake_at_key(MENU_WAKE, due);
+        self.menu_hover = Some(MenuHover {
+            row: row.clone(),
+            due,
+            press: press.clone(),
+        });
+        tx.live_only();
+    }
+
+    pub(crate) fn leave_menu_item(&mut self, row: &str, tx: &mut rune::Tx) {
+        if self
+            .menu_hover
+            .as_ref()
+            .is_some_and(|hover| &*hover.row == row)
+        {
+            self.cancel_menu_hover(tx);
+        }
+        tx.live_only();
+    }
+
+    pub(crate) fn cancel_menu_hover(&mut self, tx: &mut rune::Tx) {
+        if self.menu_hover.take().is_some() {
+            tx.cancel_wake(MENU_WAKE);
+        }
+    }
+
+    pub(crate) fn row_focused(&mut self, tx: &mut rune::Tx) {
+        self.focused_row = tx.focused().map(str::to_owned);
+        tx.live_only();
+    }
+
+    pub(crate) fn resume_list(
+        &self,
+        query: &str,
+        event: &rune::KeyEvent,
+        tx: &mut rune::Tx,
+    ) -> bool {
+        let direction = match event.key {
+            rune::Key::Down => 1.,
+            rune::Key::Up => -1.,
+            _ => return false,
+        };
+        let Some(id) = &self.focused_row else {
+            return false;
+        };
+        let Ok(Data::String(key)) = self
+            .shell
+            .script
+            .query(query, [Data::String(id.clone()), Data::Number(direction)])
+        else {
+            return false;
+        };
+        tx.scroll_into_view(key.clone());
+        tx.focus_when_shown(key, true);
+        true
+    }
+
+    fn patch_sidebar(&self) {
+        let (seen, applied) = self.patched.get();
+        if self.rows.script.version() == seen {
+            return;
+        }
+        let mut now = applied;
+        if let Ok(Data::Map(mut changes)) =
+            self.rows.script.query("changes", [Data::Number(applied)])
+        {
+            let version = match changes.get("version") {
+                Some(Data::Integer(version)) => *version as f64,
+                Some(Data::Number(version)) => *version,
+                _ => applied,
+            };
+            match changes.remove("patches").map(|p| self.shell.script.query("patch", [p])) {
+                Some(Ok(_)) => now = version,
+                Some(Err(error)) => eprintln!("patch: {}", error.message),
+                None => {}
+            }
+        }
+        self.patched.set((self.rows.script.version(), now));
+    }
+
+    pub(crate) fn origin_moved(&mut self, key: &str, y: f32) -> bool {
+        self.hover
+            .origins
+            .insert(key.to_owned(), y)
+            .is_some_and(|old| old != y)
+    }
+
+    pub(crate) fn dismiss_preview(&mut self, tx: &mut rune::Tx) {
+        if self.hover.shown.take().is_some() {
+            tx.instant();
+        } else {
+            tx.live_only();
+        }
+        self.hover.target = None;
+        self.hover.due = None;
+    }
+
+    pub(crate) fn leave(&mut self, id: &str, delay: f64, tx: &mut rune::Tx) {
+        if self.hover.target.as_deref() == Some(id) {
+            self.hover.target = None;
+            self.hover.due = self.hover.shown.as_ref().map(|_| tx.clock() + delay);
+            if let Some(due) = self.hover.due {
+                tx.wake_at(due);
+            }
+        }
+        tx.live_only();
+    }
+
+    pub(crate) fn hover(&mut self, id: &str, delay: f64, tx: &mut rune::Tx) {
+        if self.hover.target.as_deref() == Some(id) {
+            return tx.live_only();
+        }
+        self.hover.target = Some(id.to_owned());
+        if self.hover.shown.is_some() {
+            self.hover.shown = self.hover.target.clone();
+            self.hover.due = None;
+            tx.instant();
+        } else {
+            let due = tx.clock() + delay;
+            self.hover.due = Some(due);
+            tx.wake_at(due);
+            tx.live_only();
+        }
+    }
+}
+
+fn desktop() -> Sources {
+    Sources::single(include_str!("../views/shell/window.js"))
+}
+
+fn init() -> Window {
+    with_shell(desktop())
+}
+
+pub fn with_shell(sources: Sources) -> Window {
+    Window::new(
+        sources,
+        serde_json::from_str(include_str!("../fixtures/threads.sidebar.json"))
+            .expect("threads.sidebar"),
+        serde_json::from_str(include_str!("../fixtures/bots.list.json")).expect("bots.list"),
+    )
+}
+
+impl Window {
+    fn new(sources: Sources, sidebar: serde_json::Value, bots: serde_json::Value) -> Self {
+        let theme = Theme::fixture();
+        let rows = Rc::new(View::load(
+            "threads",
+            Sources::single(include_str!("../../../extensions/threads/views/row.js"))
+                .with("workspace.js", include_str!("../views/workspace.js"))
+                .with(
+                    "source-control-fixture.js",
+                    include_str!("../views/source-control-fixture.js"),
+                )
+                .with(
+                    "pull-request.js",
+                    include_str!("../../../extensions/source-control/views/pull-request.js"),
+                )
+                .with(
+                    "review-actions.js",
+                    include_str!("../../../extensions/source-control/views/review-actions.js"),
+                )
+                .with(
+                    "review-items.js",
+                    include_str!("../../../extensions/source-control/views/review-items.js"),
+                )
+                .with(
+                    "build-issue.js",
+                    include_str!("../../../extensions/source-control/views/build-issue.js"),
+                )
+                .with(
+                    "linked.js",
+                    include_str!("../../../extensions/source-control/views/linked.js"),
+                )
+                .with(
+                    "preview-page.js",
+                    include_str!("../fixtures/preview-page.js"),
+                )
+                .with(
+                    "browser.js",
+                    include_str!("../../../extensions/browser/views/browser.js"),
+                )
+                .with(
+                    "terminal-fixture.js",
+                    include_str!("../views/terminal-fixture.js"),
+                )
+                .with(
+                    "terminal.js",
+                    include_str!("../../../extensions/terminal/views/terminal.js"),
+                )
+                .with(
+                    "files.js",
+                    include_str!("../../../extensions/projects/views/files.js"),
+                )
+                .with(
+                    "code.js",
+                    include_str!("../../../extensions/projects/views/code.js"),
+                )
+                .with(
+                    "diff.js",
+                    include_str!("../../../extensions/git/views/diff.js"),
+                )
+                .with(
+                    "preview.js",
+                    include_str!("../../../extensions/threads/views/preview.js"),
+                )
+                .with(
+                    "header.js",
+                    include_str!("../../../extensions/threads/views/header.js"),
+                )
+                .with(
+                    "thread.js",
+                    include_str!("../../../extensions/threads/views/thread.js"),
+                )
+                .with(
+                    "request.js",
+                    include_str!("../../../extensions/threads/views/request.js"),
+                )
+                .with(
+                    "pickers.js",
+                    include_str!("../../../extensions/threads/views/pickers.js"),
+                ),
+            theme,
+            None,
+        ));
+        let transcripts: serde_json::Value =
+            serde_json::from_str(include_str!("../fixtures/threads.thread.json"))
+                .expect("threads.thread");
+        let session: serde_json::Value =
+            serde_json::from_str(include_str!("../fixtures/session.json")).expect("session");
+        let changes: serde_json::Value =
+            serde_json::from_str(include_str!("../fixtures/git.diff.json")).expect("diff fixtures");
+        let panels = [
+            (
+                "terminals",
+                include_str!("../fixtures/terminal.sessions.json"),
+            ),
+            ("reviews", include_str!("../fixtures/source-control.json")),
+            ("projects", include_str!("../fixtures/projects.files.json")),
+            (
+                "revisions",
+                include_str!("../fixtures/git.fileContents.json"),
+            ),
+        ]
+        .into_iter()
+        .map(|(key, json)| {
+            (
+                key.to_owned(),
+                Data::from_json(&serde_json::from_str(json).expect(key)),
+            )
+        })
+        .collect();
+        if let Err(error) = rows.script.call(
+            "initialize",
+            [
+                Data::from_json(&transcripts),
+                Data::from_json(&session),
+                Data::from_json(&changes),
+                Data::Map(panels),
+            ],
+        ) {
+            eprintln!("threads initialize: {}", error.message);
+        }
+        let [machine, providers, spaces] = [
+            include_str!("../fixtures/machines.status.json"),
+            include_str!("../fixtures/threads.providers.json"),
+            include_str!("../fixtures/spaces.list.json"),
+        ]
+        .map(|json| Data::from_json(&serde_json::from_str(json).expect("fixture snapshot")));
+        let sidebar = Data::from_json(&sidebar);
+        let data = [
+            sidebar,
+            providers.clone(),
+            Data::from_json(&bots),
+            spaces,
+            Data::from_json(&session["now"]),
+            Data::from_json(&session["previews"]),
+        ];
+        let renderer = rows.clone();
+        let slot = HostNode::new("slot", move |args| {
+            let key = args
+                .string("id")
+                .filter(|id| !id.is_empty())
+                .ok_or("Missing slot id")?;
+            let Some(input @ Data::Map(_)) = args.data("input") else {
+                return Err("Expected a slot input object".into());
+            };
+            match args.string("name") {
+                Some("sidebar.thread-row") => Ok(renderer.slot("render", key, &[input])),
+                Some("panel.right") => Ok(renderer.slot("panel", key, &[input])),
+                Some("git.summary") => Ok(renderer.slot("summary", key, &[input])),
+                Some("thread.header") => {
+                    Ok(renderer.slot("header", key, &[input, machine.clone()]))
+                }
+                Some("thread.content") => {
+                    Ok(renderer.slot("thread", key, &[input, providers.clone()]))
+                }
+                Some("thread.draft") => {
+                    Ok(renderer.slot("draft", key, &[input, providers.clone()]))
+                }
+                Some("sidebar.thread-preview") => {
+                    Ok(renderer.slot("preview", key, &[input, machine.clone(), providers.clone()]))
+                }
+                _ => Err("Unknown slot".into()),
+            }
+        })
+        .props(|p| matches!(p, "name" | "id" | "input"));
+        let shell = View::load(
+            "shell",
+            sources
+                .with("panel.js", include_str!("../views/shell/panel.js"))
+                .with("sidebar.js", include_str!("../views/shell/sidebar.js")),
+            theme,
+            Some(slot),
+        );
+        if let Err(error) = shell.script.call("initialize", data) {
+            eprintln!("initialize: {}", error.message);
+            if let Err(error) = shell.script.reload(shell.script.sources()) {
+                eprintln!("reload: {}", error.message);
+            }
+        }
+        Window {
+            shell,
+            rows,
+            hover: Hover::default(),
+            menu_hover: None,
+            focused_row: None,
+            text_fields: Default::default(),
+            patched: Default::default(),
+        }
+    }
+}
+
+fn view(state: &Window, cx: &mut Cx<Window>) -> El {
+    cx.press_on_return();
+    cx.focus_ring(
+        1.5,
+        -1.,
+        rune::color::hex(&Theme::fixture().colors["border-focus"]).unwrap(),
+    );
+    let reduced = cx.is_reduced_motion();
+    let inset = cx.titlebar_inset();
+    let (width, height) = cx.window_size();
+    state.shell.script.set_reduced_motion(reduced);
+    state.rows.script.set_reduced_motion(reduced);
+    state.rows.begin_frame();
+    state.patch_sidebar();
+    state.shell.motion.set_viewport(height, reduced);
+    state.rows.motion.set_viewport(height, reduced);
+    let window = memo(
+        "window",
+        (
+            state.shell.script.version(),
+            state.rows.script.version(),
+            reduced,
+            inset.to_bits(),
+            width.to_bits(),
+            height.to_bits(),
+            state.shell.motion.revision(),
+            state.rows.motion.revision(),
+        ),
+        || {
+            let chrome = Data::from_json(
+                &serde_json::json!({ "titlebarInset": inset, "height": height, "width": width }),
+            );
+            state
+                .shell
+                .draw("render", "window", &[chrome])
+                .instant_changes()
+        },
+    );
+    let mut root = rune::col()
+        .w_full()
+        .h_full()
+        .child(window)
+        .child(
+            rune::el()
+                .pin(Some(0.), Some(0.), Some(0.), Some(0.))
+                .overlay_target(crate::view::FLOATING),
+        )
+        .on_any_press(|window: &mut Window, _, _, tx| {
+            window.cancel_menu_hover(tx);
+            window.hover.due = None;
+            if window.hover.shown.take().is_none() {
+                tx.live_only();
+            }
+        })
+        .instant_changes();
+    if let Some(id) = &state.hover.shown {
+        root = root.child(memo(
+            "overlay",
+            (
+                id,
+                reduced,
+                state.shell.script.version(),
+                state.rows.script.version(),
+            ),
+            || {
+                state
+                    .shell
+                    .draw("overlay", "overlay", &[Data::String(id.clone())])
+            },
+        ));
+    }
+    root
+}
+
+/// The traffic lights sit centered in the sidebar's 48-point titlebar, which starts 8 below the top.
+pub const CHROME: Chrome = Chrome {
+    full_size_content: true,
+    traffic_lights: Some((20., 25.)),
+    drag_regions: true,
+};
+
+pub fn spec() -> AppSpec<Window> {
+    let mut spec = AppSpec::new("Unblock", (1440., 900.), init, view);
+    #[cfg(not(target_arch = "wasm32"))]
+    rune::text::add_font(include_bytes!("../fonts/IBMPlexMono-Regular.ttf").as_slice());
+    let fonts = &Theme::fixture().fonts;
+    spec.families = (&fonts["sans"], &fonts["mono"]);
+    spec.min_size = Some((820., 480.));
+    spec.poll = Some(|s, t, tx| {
+        for (id, transient) in [s.shell.released_fields(), s.rows.released_fields()].concat() {
+            if transient || s.text_fields.get(&id).is_some_and(|edit| edit.text.is_empty()) {
+                s.text_fields.remove(&id);
+            }
+        }
+        let due = s.hover.due.is_some_and(|due| t >= due);
+        if due {
+            s.hover.shown = s.hover.target.clone();
+            s.hover.due = None;
+        }
+        let rested = s.menu_hover.take_if(|hover| t >= hover.due);
+        if let Some(rest) = &rested {
+            rest.press.run(s, tx, vec![]);
+        }
+        let mut moved = false;
+        for motion in [&s.shell.motion, &s.rows.motion] {
+            let before = motion.revision();
+            motion.poll(t, tx);
+            moved |= motion.revision() != before;
+        }
+        let changed =
+            due | rested.is_some() | moved | s.shell.script.poll(t, tx) | s.rows.script.poll(t, tx);
+        if changed {
+            tx.animated();
+        }
+        changed
+    });
+    spec.on_key = Some(|s, event, tx| {
+        if tx.key_repeat() {
+            return false;
+        }
+        let found = s.rows.shortcut(event).or_else(|| s.shell.shortcut(event));
+        let Some(action) = found else {
+            return false;
+        };
+        action.run(s, tx);
+        true
+    });
+    spec.setup = Some(|s, w| {
+        s.shell.script.set_waker(w.clone());
+        s.rows.script.set_waker(w);
+    });
+    spec
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rune::{Env, Runtime};
+    use tear_pbt::prelude::*;
+
+    fn press(list: &mut Runtime<Window>, key: rune::Key) {
+        let event = rune::KeyEvent {
+            key,
+            mods: rune::Mods::default(),
+        };
+        list.key(event.clone());
+        list.key_up(event);
+        list.frame(0.016);
+    }
+
+    fn focused(rt: &Runtime<Window>) -> Option<String> {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.focused)
+            .and_then(|e| e.key)
+    }
+
+    fn desktop_runtime() -> Runtime<Window> {
+        runtime(init())
+    }
+
+    fn runtime(window: Window) -> Runtime<Window> {
+        runtime_with_spec(window, spec())
+    }
+
+    fn runtime_with_spec(window: Window, spec: AppSpec<Window>) -> Runtime<Window> {
+        let mut rt = Runtime::new(window, spec.view, spec.size, Env::new(true, 1.));
+        rt.poll = spec.poll;
+        rt.on_key = spec.on_key;
+        rt.frame(0.);
+        rt
+    }
+
+    #[test]
+    fn shell_selection_survives_collapsing_the_threads_view() {
+        let mut rt = desktop_runtime();
+        assert!(rt.find("content-thread-002").is_some());
+        rt.click("thread-002");
+        assert!(rt.find("selection-thread-002").is_some());
+        rt.click("active");
+        assert!(rt.find("content-thread-002").is_none());
+        rt.click("active");
+        assert!(rt.find("content-thread-002").is_some());
+        assert!(rt.find("selection-thread-002").is_some());
+        rt.click("Inbox");
+        rt.click("collapse");
+        assert!(rt.find("thread-002").is_none());
+        assert!(rt.find("thread-006").is_none());
+        rt.click("expand");
+        assert!(rt.find("thread-006").is_some());
+        assert!(rt.find("thread-008").is_some());
+        rt.click("toggle");
+        assert!(rt.find("thread-002").is_none());
+        rt.click("toggle");
+        assert!(rt.find("thread-002").is_some());
+        if rt.find("bot-chief").is_none() {
+            rt.click("bots");
+            rt.frame(0.5);
+        }
+        rt.click("bot-chief");
+        rt.frame(0.5);
+        assert!(rt.find("selection-bot-chief").is_some());
+        let titled = rt.elements().into_iter().any(|e| {
+            e.text.as_deref() == Some("Chief of Staff") && e.rect[1] < 60. && !e.exiting
+        });
+        assert!(titled, "the page header names the bot");
+    }
+
+    #[test]
+    fn groups_keep_the_kernel_order_and_collapse_together() {
+        let mut rt = desktop_runtime();
+        let y = |key| rt.find(key).unwrap().1;
+        assert!(y("thread-002") < y("thread-006"));
+        assert!(y("thread-006") < y("thread-005"));
+        assert!(y("thread-005") < y("thread-003"));
+        rt.click("active-group-rune-client");
+        for id in ["thread-002", "thread-005", "thread-006"] {
+            assert!(rt.find(id).is_none());
+        }
+        assert!(rt.find("thread-003").is_some());
+        rt.click("active-group-release");
+        assert!(rt.find("thread-004").is_some());
+        assert!(rt.find("thread-018").is_some());
+    }
+
+    fn icon_and_title(elements: &[rune::ElementInfo], row: &rune::ElementInfo) -> (f32, f32) {
+        let prefix = format!("{}/", row.path);
+        let mut children = elements.iter().filter(|e| e.path.starts_with(&prefix));
+        let icon_or_tile = children
+            .find(|e| e.role == "icon" || e.rect[2] == e.rect[3])
+            .unwrap();
+        let inside_tile = format!("{}/", icon_or_tile.path);
+        let title = children
+            .find(|e| e.text == row.label && !e.path.starts_with(&inside_tile))
+            .unwrap();
+        (
+            icon_or_tile.rect[0] + icon_or_tile.rect[2] / 2.,
+            title.rect[0],
+        )
+    }
+
+    const PROJECTS: [&str; 6] = [
+        "unblock",
+        "monodrive",
+        "vorea",
+        "fsearch",
+        "bot-box",
+        "configs",
+    ];
+    const SECTIONS: [&str; 5] = ["pinned", "active", "working", "snoozed", "settled"];
+    const NEEDS_YOU: [&str; 5] = ["approval", "input", "request", "failed", "limited"];
+    const BOTS: [&str; 4] = ["Chief of Staff", "Shipwright", "Courier", "Radar"];
+    const AVATARS: [&str; 4] = ["green", "blue", "pink", "orange"];
+    const BOT_STATES: [&str; 5] = ["idle", "working", "watching", "needsYou", "scheduled"];
+    const GROUPS: [(&str, &str); 2] = [("rune-client", "Rune client"), ("release", "Release prep")];
+    const TIMES: [&str; 5] = [
+        "2026-12-11T14:58:00.000Z",
+        "2026-12-11T14:48:00.000Z",
+        "2026-12-11T13:00:00.000Z",
+        "2026-12-10T15:00:00.000Z",
+        "2026-12-01T09:30:00.000Z",
+    ];
+
+    fn title() -> Gen<String> {
+        r#gen::frequency([
+            (
+                3,
+                r#gen::constant_from(["Name the app", "Port the file manager to Linux", "x"])
+                    .map(String::from),
+            ),
+            (2, r#gen::alphanumeric().min_len(1).max_len(120)),
+            (1, r#gen::string_of(r#gen::char_range('ぁ'..='ゖ'), 1..=40)),
+        ])
+    }
+
+    fn project_icon() -> Gen<serde_json::Value> {
+        let color =
+            r#gen::constant_from(["gray", "amber", "lime", "teal", "sky", "violet", "rose"]);
+        r#gen::frequency([
+            (3, r#gen::constant(serde_json::Value::Null)),
+            (
+                2,
+                r#gen::tuple((r#gen::constant_from(["V", "M", "WW", "ゆ", "A1"]), color.clone()))
+                    .map(|(text, color)| serde_json::json!({ "kind": "monogram", "text": text, "color": color })),
+            ),
+            (1, r#gen::constant(serde_json::json!({ "kind": "emoji", "emoji": "🚀" }))),
+            (
+                1,
+                color.map(|color| serde_json::json!({ "kind": "lucide", "name": "folder", "color": color })),
+            ),
+        ])
+    }
+
+    fn sidebar_snapshot() -> Gen<serde_json::Value> {
+        let project = r#gen::tuple((r#gen::option(title()), project_icon(), r#gen::bool()));
+        let row = r#gen::tuple((
+            r#gen::usize_range(0..=5),
+            r#gen::usize_range(0..=4),
+            r#gen::option(r#gen::usize_range(0..=1)),
+            r#gen::option(r#gen::usize_range(0..=4)),
+            r#gen::bool(),
+            title(),
+            r#gen::u8_range(0..=9),
+            r#gen::usize_range(0..=4),
+        ));
+        let bot = r#gen::tuple((r#gen::usize_range(0..=3), r#gen::usize_range(0..=4)));
+        r#gen::tuple((
+            r#gen::vec(row, 0..=12),
+            r#gen::vec(project, 6),
+            r#gen::vec(bot, 0..=4),
+        ))
+        .map(|(rows, generated, bots)| {
+            let rows: Vec<_> = rows
+                .into_iter()
+                .enumerate()
+                .map(|(i, (project, section, group, needs_you, working, title, order, time))| {
+                    let working = working || SECTIONS[section] == "working";
+                    serde_json::json!({
+                        "threadId": format!("thread-{i:03}"),
+                        "projectId": format!("project-{}", PROJECTS[project]),
+                        "title": title,
+                        "section": SECTIONS[section],
+                        "orderKey": format!("a{order}"),
+                        "needsYou": needs_you.map(|n| NEEDS_YOU[n]),
+                        "unread": false,
+                        "woke": false,
+                        "working": working,
+                        "workingSince": working.then_some(TIMES[time]),
+                        "updatedAt": TIMES[time],
+                        "wakesAt": null,
+                        "settledAt": (SECTIONS[section] == "settled").then_some(TIMES[time]),
+                        "branch": null,
+                        "worktreePath": null,
+                        "modelSelection": { "instanceId": "claudeAgent", "model": "claude-opus-5-5" },
+                        "providerInstanceId": "claudeAgent",
+                        "runtimeMode": "auto-accept-edits",
+                        "group": group.map(|g| serde_json::json!({ "id": GROUPS[g].0, "name": GROUPS[g].1 })),
+                    })
+                })
+                .collect();
+            let projects: Vec<_> = PROJECTS
+                .iter()
+                .zip(generated)
+                .map(|(name, (title, icon, discovered))| {
+                    serde_json::json!({
+                        "id": format!("project-{name}"),
+                        "title": title.as_deref().unwrap_or(name),
+                        "workspaceRoot": format!("/home/donnes/Work/donnes/{name}"),
+                        "faviconPath": discovered.then_some("public/favicon.png"),
+                        "projectIcon": icon,
+                    })
+                })
+                .collect();
+            let bots: Vec<_> = bots
+                .into_iter()
+                .enumerate()
+                .map(|(i, (color, state))| {
+                    serde_json::json!({
+                        "id": format!("bot-{i}"),
+                        "name": BOTS[i],
+                        "avatar": { "color": AVATARS[color] },
+                        "state": match BOT_STATES[state] {
+                            "watching" => serde_json::json!({ "kind": "watching", "subject": "#212" }),
+                            "scheduled" => serde_json::json!({ "kind": "scheduled", "nextRun": "Mon 8:00" }),
+                            kind => serde_json::json!({ "kind": kind }),
+                        },
+                    })
+                })
+                .collect();
+            serde_json::json!({
+                "kind": "snapshot",
+                "rows": rows,
+                "projects": projects,
+                "olderSettled": [],
+                "bots": { "bots": bots },
+            })
+        })
+    }
+
+    fn window(mut snapshot: serde_json::Value) -> Window {
+        let bots = snapshot["bots"].take();
+        Window::new(desktop(), snapshot, bots)
+    }
+
+    #[tear_pbt::test]
+    fn every_thread_shows_once_inside_the_sidebar_on_shared_columns() {
+        property(sidebar_snapshot(), |cx, snapshot| {
+            let ids: Vec<String> = snapshot["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|row| row["threadId"].as_str().unwrap().to_owned())
+                .collect();
+            cx.collect(if ids.is_empty() {
+                "no threads"
+            } else {
+                "threads"
+            });
+            if ids.len() == 1 {
+                let mut broken = snapshot.clone();
+                broken["rows"] = "x".repeat(500_000).into();
+                let mut recovering = runtime(window(broken));
+                prop_assert!(recovering.find("Inbox").is_some());
+                let rows = Data::from_json(&snapshot);
+                recovering.update(move |window, _| {
+                    window
+                        .shell
+                        .script
+                        .call(
+                            "initialize",
+                            [rows.clone(), Data::from_json(&serde_json::json!([]))],
+                        )
+                        .unwrap();
+                });
+                recovering.frame(0.016);
+                recovering.click("Inbox");
+                recovering.click("expand");
+                prop_assert!(recovering.find(&ids[0]).is_some());
+            }
+            if (2..=5).contains(&ids.len()) {
+                let mut tall = snapshot.clone();
+                let rows = tall["rows"].as_array_mut().unwrap();
+                let mut thread = rows[0].clone();
+                thread["group"] = serde_json::Value::Null;
+                rows.clear();
+                for i in 0..80 {
+                    thread["section"] = if i < 30 { "active" } else { "settled" }.into();
+                    thread["threadId"] = format!("thread-{i:03}").into();
+                    thread["orderKey"] = format!("{i:03}").into();
+                    rows.push(thread.clone());
+                }
+                if ids.len() == 5 {
+                    for row in &mut rows[30..77] {
+                        row["section"] = "active".into();
+                        row["working"] = true.into();
+                        row["group"] = serde_json::json!({"id": GROUPS[0].0, "name": GROUPS[0].1});
+                    }
+                }
+                let mut list = runtime(window(tall));
+                list.click("Inbox");
+                list.set_wheel_glide(false);
+                list.wheel(140., 400., -3000.);
+                list.frame(0.016);
+                if ids.len() != 5 {
+                    list.click("settled");
+                    list.frame(0.5);
+                    list.wheel(140., 400., -500.);
+                }
+                list.frame(0.016);
+                if ids.len() == 2 {
+                    list.update(|_, tx| tx.focus("settled", true));
+                    list.frame(0.016);
+                    press(&mut list, rune::Key::Enter);
+                    list.frame(0.5);
+                    prop_assert!(list.find("thread-030").is_none());
+                    prop_assert_eq!(list.presented_focus_key(), Some("settled"));
+                    press(&mut list, rune::Key::Enter);
+                    list.frame(0.5);
+                    prop_assert!(list.find("thread-030").is_some());
+                } else if ids.len() == 5 {
+                    let group = format!("active-group-{}", GROUPS[0].0);
+                    let (_, top) = list.find(&group).unwrap();
+                    let ([_, view_top, _, view_height], _) =
+                        list.presented("sidebar-rows-viewport").unwrap();
+                    list.wheel(140., 400., view_top + view_height - 60. - top);
+                    list.frame(0.016);
+                    let (x, y) = list.find(&group).unwrap();
+                    list.pointer_move(x, y);
+                    for click in 0..2 {
+                        list.pointer_down(x, y);
+                        list.pointer_up(x, y);
+                        for _ in 0..5 {
+                            list.frame(0.016);
+                        }
+                        if click == 0 {
+                            prop_assert!(
+                                list.find("thread-030").is_none(),
+                                "first click missed the group"
+                            );
+                        }
+                    }
+                    list.frame(0.5);
+                    prop_assert!(
+                        list.find("thread-030").is_some(),
+                        "second click missed the group"
+                    );
+                } else {
+                    let reopen = ids.len() == 3;
+                    list.click("settled");
+                    list.frame(0.05);
+                    list.click(if reopen { "settled" } else { "by-project" });
+                    list.frame(0.5);
+                    let next = list
+                        .state
+                        .shell
+                        .script
+                        .query(
+                            "adjacentRow",
+                            [Data::String("settled".into()), Data::Number(1.)],
+                        )
+                        .unwrap();
+                    if reopen {
+                        prop_assert!(
+                            matches!(next, Data::String(_)),
+                            "double tap left Settled closed"
+                        );
+                    } else {
+                        prop_assert!(
+                            !matches!(next, Data::String(_)),
+                            "layout switch lost the close"
+                        );
+                    }
+                }
+            }
+            if ids.len() == 12 {
+                let mut long = snapshot.clone();
+                let rows = long["rows"].as_array_mut().unwrap();
+                let mut thread = rows[0].clone();
+                thread["section"] = "active".into();
+                thread["group"] = serde_json::Value::Null;
+                rows.clear();
+                for i in 0..120 {
+                    thread["threadId"] = format!("thread-{i:03}").into();
+                    thread["orderKey"] = format!("{i:03}").into();
+                    rows.push(thread.clone());
+                }
+                for row in &mut rows[90..] {
+                    row["section"] = "working".into();
+                }
+                let has_bots = long["bots"]["bots"]
+                    .as_array()
+                    .is_some_and(|b| !b.is_empty());
+                let mut list = runtime(window(long));
+                prop_assert!(list.find("thread-000").is_some());
+                prop_assert!(list.find("thread-119").is_none(), "built offscreen threads");
+                list.click("active");
+                list.frame(0.5);
+                let top = list.presented("working").unwrap().0[1];
+                list.click("active");
+                prop_assert!(
+                    list.presented("working").is_some_and(|(rect, opacity)| {
+                        rect[1] > top && rect[1] < top + 150. && opacity == 1.
+                    }),
+                    "following shelf vanished or jumped during expansion"
+                );
+                list.frame(0.5);
+                list.set_wheel_glide(false);
+                let (x, y) = list.find("thread-003").unwrap();
+                list.pointer_move(x, y);
+                list.frame(0.016);
+                list.frame(0.4);
+                prop_assert!(list.find("preview-thread-003").is_some());
+                for _ in 0..4 {
+                    list.wheel_event(rune::WheelEvent::new(0., -34.).at(140., 80.));
+                    list.frame(0.016);
+                    prop_assert!(
+                        list.state.hover.shown.is_none(),
+                        "preview followed a wheel scroll"
+                    );
+                }
+                list.frame(0.4);
+                prop_assert!(
+                    list.state.hover.shown.is_none(),
+                    "resting pointer reopened preview"
+                );
+                list.pointer_move(x + 1., y);
+                list.frame(0.016);
+                list.frame(0.4);
+                prop_assert!(list.find("preview-thread-007").is_some());
+                list.pointer_move(600., 400.);
+                let before = list.find("thread-007").unwrap();
+                list.click("toggle");
+                list.frame(0.5);
+                list.frame(0.016);
+                list.click("toggle");
+                list.frame(0.5);
+                list.frame(0.016);
+                prop_assert_eq!(list.find("thread-007"), Some(before));
+                list.update(|_, tx| tx.focus("thread-007", true));
+                list.frame(0.016);
+                press(&mut list, rune::Key::Enter);
+                prop_assert!(list.find("selection-thread-007").is_some());
+                press(&mut list, rune::Key::Down);
+                prop_assert_eq!(list.presented_focus_key(), Some("thread-008"));
+                press(&mut list, rune::Key::Up);
+                prop_assert_eq!(list.presented_focus_key(), Some("thread-007"));
+                press(&mut list, rune::Key::Tab);
+                prop_assert_eq!(list.presented_focus_key(), Some("spaces"));
+                list.update(|_, tx| tx.focus("thread-007", true));
+                list.frame(0.016);
+                list.wheel(140., 400., -6000.);
+                list.frame(0.016);
+                prop_assert!(list.find("thread-119").is_some(), "last thread unreachable");
+                list.frame(0.016);
+                prop_assert_eq!(list.presented_focus_key(), Some("sidebar-rows"));
+                press(&mut list, rune::Key::Down);
+                list.frame(0.5);
+                prop_assert_eq!(list.presented_focus_key(), Some("thread-008"));
+                list.wheel(140., 400., 6000.);
+                list.frame(0.016);
+                list.click("Inbox");
+                list.click("collapse");
+                list.frame(0.5);
+                list.update(|_, tx| tx.focus("sidebar-rows", true));
+                press(&mut list, rune::Key::Down);
+                prop_assert_eq!(
+                    list.presented_focus_key(),
+                    Some(if has_bots { "bots" } else { "active" })
+                );
+            }
+            let spinning = snapshot["bots"]["bots"]
+                .as_array()
+                .is_some_and(|bots| bots.iter().any(|b| b["state"]["kind"] == "working"));
+            let mut rt = runtime(window(snapshot));
+            rt.set_viewport((spec().size.0, 700. + ids.len() as f32 * 80.), 1.);
+            rt.frame(0.);
+            if ids.is_empty() && !spinning {
+                rt.frame(1.);
+                prop_assert!(!rt.frame(0.016), "empty sidebar kept animating");
+            }
+            rt.click("Inbox");
+            rt.click("expand");
+            rt.frame(0.5);
+            for layout in ["by-status", "by-project"] {
+                let inbox = rt.find("Inbox");
+                rt.click(layout);
+                rt.frame(1. / 60.);
+                prop_assert_eq!(rt.find("Inbox"), inbox);
+                let elements: Vec<_> = rt.elements().into_iter().filter(|e| !e.exiting).collect();
+                let key = |e: &rune::ElementInfo, k: &str| e.key.as_deref() == Some(k);
+                let sidebar = elements.iter().find(|e| key(e, "sidebar")).unwrap();
+                let (left, right) = (sidebar.rect[0], sidebar.rect[0] + sidebar.rect[2]);
+                for id in &ids {
+                    let shown = elements.iter().filter(|e| key(e, id)).count();
+                    prop_assert_eq!(shown, 1, "{layout}: {id} shown {shown} times");
+                }
+                let inside = format!("{}/", sidebar.path);
+                for e in elements.iter().filter(|e| e.path.starts_with(&inside)) {
+                    prop_assert!(
+                        e.rect[0] >= left && e.rect[0] + e.rect[2] <= right,
+                        "{layout}: {} spans {:?}, outside {left}..{right}",
+                        e.path,
+                        e.rect
+                    );
+                }
+                let page = elements.iter().find(|e| key(e, "page")).unwrap();
+                let header = elements.iter().find(|e| key(e, "page-header")).unwrap();
+                let in_header = format!("{}/", header.path);
+                for e in elements.iter().filter(|e| e.path.starts_with(&in_header)) {
+                    prop_assert!(
+                        e.rect[0] >= page.rect[0]
+                            && e.rect[0] + e.rect[2] <= page.rect[0] + page.rect[2],
+                        "{layout}: {} spans {:?}, outside the page {:?}",
+                        e.path,
+                        e.rect,
+                        page.rect
+                    );
+                }
+                let tiles = elements.iter().filter(|e| {
+                    e.path.starts_with(&inside)
+                        && e.role != "icon"
+                        && e.rect[2] == e.rect[3]
+                        && e.rect[2] >= 14.
+                });
+                for tile in tiles {
+                    let prefix = format!("{}/", tile.path);
+                    for text in elements
+                        .iter()
+                        .filter(|e| e.path.starts_with(&prefix) && e.text.is_some())
+                    {
+                        prop_assert!(
+                            text.rect[0] >= tile.rect[0]
+                                && text.rect[0] + text.rect[2] <= tile.rect[0] + tile.rect[2],
+                            "{layout}: {:?} spans {:?}, past its tile at {:?}",
+                            text.text,
+                            text.rect,
+                            tile.rect
+                        );
+                    }
+                }
+                let mut previous = None;
+                for row in elements.iter().filter(|e| {
+                    e.role == "button"
+                        && e.path.starts_with(&inside)
+                        && (e.rect[2] == 260. || e.path.contains("/group-card-") && e.rect[2] == 256.)
+                }) {
+                    if row.path.contains("/project-row-") {
+                        if let Some(end) = previous {
+                            prop_assert_eq!(end, row.rect[1], "gap before {}", row.path);
+                        }
+                        previous = Some(row.rect[1] + row.rect[3]);
+                    } else {
+                        previous = None;
+                    }
+                    let prefix = format!("{}/", row.path);
+                    let title = elements
+                        .iter()
+                        .find(|e| {
+                            e.path.starts_with(&prefix) && e.text == row.label && e.rect[2] > 22.
+                        })
+                        .unwrap();
+                    let section = row
+                        .key
+                        .as_deref()
+                        .is_some_and(|k| SECTIONS.contains(&k) || k == "bots");
+                    let first = elements
+                        .iter()
+                        .filter(|e| e.path.starts_with(&prefix) && e.rect[2] > 0.)
+                        .filter(|e| e.text.is_some() || e.role == "icon" || e.fill.a > 0.)
+                        .map(|e| e.rect[0])
+                        .fold(f32::INFINITY, f32::min);
+                    if section {
+                        prop_assert_eq!(first, left + 20., "section start in {}", row.path);
+                    } else {
+                        prop_assert_eq!(title.rect[0], left + 52., "title in {}", row.path);
+                    }
+                    if row.key.as_deref().is_some_and(|k| {
+                        k.starts_with("thread-")
+                            || k.contains("-group-")
+                            || k.starts_with("project-")
+                    }) {
+                        prop_assert_eq!(
+                            icon_and_title(&elements, row),
+                            (left + 31., left + 52.),
+                            "columns in {}",
+                            row.path
+                        );
+                    }
+                }
+            }
+        })
+        .check();
+    }
+
+    #[test]
+    fn the_project_menu_pins_and_starts_a_thread_there() {
+        let mut rt = desktop_runtime();
+        rt.click("Inbox");
+        rt.click("by-project");
+        rt.frame(0.5);
+        let top = |rt: &Runtime<Window>, key: &str| rt.find(key).map(|(_, y)| y).unwrap();
+        assert!(top(&rt, "project-monodrive") > top(&rt, "project-vorea"));
+        rt.click("options-project-monodrive");
+        rt.frame(0.3);
+        rt.click("project-pin");
+        rt.frame(0.5);
+        assert!(top(&rt, "project-monodrive") < top(&rt, "project-vorea"), "pinned first");
+        rt.click("options-project-monodrive");
+        rt.frame(0.3);
+        rt.click("project-new-thread");
+        rt.frame(0.5);
+        assert!(rt.find("project-options-menu").is_none());
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.key.as_deref() == Some("draft-project") && !e.exiting)
+        );
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.text.as_deref() == Some("monodrive") && e.rect[0] > 300. && !e.exiting),
+            "the draft starts in monodrive"
+        );
+
+        rt.click("options-project-unblock-group-rune-client");
+        rt.frame(0.3);
+        rt.click("group-new-thread");
+        rt.frame(0.3);
+        rt.click("composer-draft");
+        rt.paste("Measure the scroll budget");
+        press(&mut rt, rune::Key::Enter);
+        rt.frame(0.5);
+        let group = rt.find("project-unblock-group-rune-client").unwrap().1;
+        let created = rt.find("thread-new-1").unwrap().1;
+        let next = rt.find("thread-002").unwrap().1;
+        assert!(group < created && created < next, "the thread starts in its group");
+
+        rt.click("options-project-unblock-group-rune-client");
+        rt.frame(0.3);
+        rt.click("group-snooze");
+        rt.frame(0.3);
+        assert!(rt.find("group-snooze-menu").is_none(), "a group that waits on you stays awake");
+        press(&mut rt, rune::Key::Escape);
+        rt.frame(0.3);
+
+        let shows = |rt: &Runtime<Window>, key: &str| {
+            rt.elements().iter().any(|e| e.key.as_deref() == Some(key) && !e.exiting)
+        };
+        rt.click("options-project-vorea-group-release");
+        rt.frame(0.3);
+        rt.click("group-snooze");
+        rt.frame(0.3);
+        let (menu, _) = rt.find("group-options-menu").unwrap();
+        let (times, _) = rt.find("group-snooze-menu").expect("the times open beside the menu");
+        assert!(times > menu, "to its right");
+        let edge = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("group-snooze-tomorrow"))
+            .map(|e| [e.rect[0] + e.rect[2] - 4., e.rect[1] + e.rect[3] / 2.])
+            .unwrap();
+        let hit = rt
+            .element_at_with(edge[0], edge[1], rune::Pick::default().interactive(true))
+            .and_then(|e| e.key().map(str::to_owned));
+        assert_eq!(hit.as_deref(), Some("group-snooze-tomorrow"), "past the sidebar's edge");
+        rt.click("group-snooze-tomorrow");
+        rt.frame(0.5);
+        assert!(!shows(&rt, "group-options-menu") && !shows(&rt, "group-snooze-menu"));
+        assert!(!shows(&rt, "project-vorea-group-release"), "the group leaves its project");
+        rt.click("snoozed");
+        rt.frame(0.5);
+        rt.click("options-snoozed-group-release");
+        rt.frame(0.3);
+        assert!(shows(&rt, "group-wake"), "for Snoozed, where it wakes");
+        rt.click("group-wake");
+        rt.frame(0.5);
+        rt.click("options-project-vorea-group-release");
+        rt.frame(0.3);
+        assert!(shows(&rt, "group-snooze"), "and woke");
+        press(&mut rt, rune::Key::Escape);
+        rt.frame(0.3);
+
+        rt.click("options-project-unblock-group-rune-client");
+        rt.frame(0.3);
+        rt.click("group-ungroup");
+        rt.frame(0.5);
+        assert!(rt.find("project-unblock-group-rune-client").is_none(), "ungrouped");
+        assert!(rt.find("thread-002").is_some());
+    }
+
+    #[test]
+    fn project_layout_moves_work_into_its_project() {
+        let mut rt = desktop_runtime();
+        rt.click("Inbox");
+        rt.click("by-project");
+        rt.click("thread-007");
+        assert!(rt.find("selection-thread-007").is_some());
+        assert!(rt.find("working").is_none());
+        assert!(rt.find("project-unblock-group-rune-client").is_some());
+        rt.click("project-monodrive");
+        assert!(rt.find("thread-007").is_none());
+        assert!(rt.find("thread-003").is_none());
+        assert!(rt.find("thread-006").is_some());
+        rt.click("Inbox");
+        rt.click("by-status");
+        assert!(rt.find("working").is_some());
+    }
+
+    #[test]
+    fn adjacent_rows_and_segments_leave_no_unclickable_pixels() {
+        let mut rt = desktop_runtime();
+        rt.click("Inbox");
+        let hit = |x, y| rt.element_at_with(x, y, rune::Pick::default().interactive(true));
+        for (first, last) in [
+            ("Inbox", "Machines"),
+            ("active", "active-group-release"),
+            ("working", "settled"),
+        ] {
+            let start = rt.find(first).unwrap().1 as i32;
+            let end = rt.find(last).unwrap().1 as i32;
+            for y in start..end {
+                for x in [12., 140., 268.] {
+                    let target =
+                        hit(x, y as f32 + 0.5).unwrap_or_else(|| panic!("dead zone at {x}, {y}"));
+                    assert_ne!(target.key(), Some("sidebar"), "dead zone at {x}, {y}");
+                }
+            }
+        }
+        let (x, y) = rt.find("by-status").unwrap();
+        let end = rt.find("by-project").unwrap().0;
+        for x in x as i32..end as i32 {
+            let target = hit(x as f32 + 0.5, y).unwrap();
+            assert!(matches!(target.key(), Some("by-status" | "by-project")));
+        }
+    }
+
+    #[test]
+    fn hovering_previews_one_thread_without_selecting_it_or_moving_the_list() {
+        let mut rt = desktop_runtime();
+        let first = rt.find("thread-002").unwrap();
+        let next = rt.find("thread-007").unwrap();
+        rt.pointer_move(first.0, first.1);
+        rt.frame(0.1);
+        assert!(rt.find("preview-thread-002").is_none());
+        rt.frame(0.4);
+        let ([x, y, width, height], _) = rt.presented("preview-thread-002").unwrap();
+        let ([group_x, _, group_width, _], _) =
+            rt.presented("entry-active-group-rune-client").unwrap();
+        let ([row_x, _, row_width, _], _) = rt.presented("highlight-thread-002").unwrap();
+        let group_end = group_x + group_width;
+        assert_eq!(row_x - group_x, 2.);
+        assert_eq!(group_end - (row_x + row_width), 2.);
+        assert_eq!(x - group_end, 4.);
+        let (window_width, window_height) = spec().size;
+        assert!(x + width <= window_width && y >= 0. && y + height <= window_height);
+        assert_eq!(rt.find("thread-002"), Some(first));
+        rt.pointer_move(next.0, next.1);
+        rt.frame(0.016);
+        assert!(rt.find("preview-thread-002").is_none());
+        let ([next_x, next_y, _, next_height], _) = rt.presented("preview-thread-007").unwrap();
+        assert_eq!(x, next_x);
+        assert!(next_y + next_height <= window_height);
+        assert!(rt.find("selection-thread-001").is_some());
+        rt.click("thread-007");
+        rt.frame(0.5);
+        assert!(rt.find("preview-thread-007").is_none());
+        assert!(rt.find("selection-thread-007").is_some());
+        rt.pointer_move(600., 400.);
+        rt.frame(0.016);
+        rt.pointer_move(next.0, next.1);
+        rt.frame(0.016);
+        rt.frame(0.3);
+        assert!(rt.find("preview-thread-007").is_none());
+        rt.frame(0.1);
+        assert!(rt.find("preview-thread-007").is_some());
+    }
+
+    #[test]
+    fn unchanged_frame_skips_both_scripts() {
+        let mut rt = desktop_runtime();
+        let calls = |window: &Window| {
+            (
+                window.shell.script.metrics().vm_calls,
+                window.rows.script.metrics().vm_calls,
+            )
+        };
+        let initial = calls(&rt.state);
+        assert!(initial.0 > 0 && initial.1 > 0);
+        rt.update(|_, _| {});
+        rt.frame(1. / 60.);
+        assert_eq!(initial, calls(&rt.state));
+    }
+
+    #[test]
+    fn broken_row_renderer_preserves_each_row_and_shell_input() {
+        let mut rt = desktop_runtime();
+        rt.state
+            .rows
+            .script
+            .reload(Sources::single(
+                "module.exports={render(){throw new Error('broken row')}}",
+            ))
+            .unwrap();
+        rt.click("thread-002");
+        assert!(rt.find("content-thread-001").is_some());
+        assert!(rt.find("content-thread-002").is_some());
+        assert!(rt.find("selection-thread-002").is_some());
+    }
+
+    fn sidebar_surfaces(rt: &Runtime<Window>) -> Vec<rune::ElementInfo> {
+        surfaces_of(rt.elements())
+    }
+
+    fn surfaces_of(elements: Vec<rune::ElementInfo>) -> Vec<rune::ElementInfo> {
+        let list = elements
+            .iter()
+            .find(|e| e.key.as_deref() == Some("sidebar"))
+            .map(|e| format!("{}/", e.path))
+            .unwrap();
+        elements
+            .into_iter()
+            .filter(|e| e.path.starts_with(&list) && !e.exiting)
+            .collect()
+    }
+
+    fn face<'a>(surfaces: &'a [rune::ElementInfo], key: &str) -> Option<&'a rune::ElementInfo> {
+        let key = format!("highlight-{key}");
+        surfaces.iter().find(|e| e.key.as_deref() == Some(&key))
+    }
+
+    fn rows_stay_apart(elements: &[rune::ElementInfo]) -> Result<(), String> {
+        rows_of_list_stay_apart(elements, "sidebar-rows")
+    }
+
+    fn rows_of_list_stay_apart(elements: &[rune::ElementInfo], key: &str) -> Result<(), String> {
+        let list = elements
+            .iter()
+            .position(|e| e.key.as_deref() == Some(key))
+            .ok_or("no list")?;
+        let shows = |e: &rune::ElementInfo| {
+            let [_, y, _, h] = e.visible;
+            e.opacity > 0.01 && h > 0.5 && (e.text.is_some() || e.fill.a > 0.) && y.is_finite()
+        };
+        let mut rows: Vec<_> = elements
+            .iter()
+            .filter(|e| e.parent == Some(list) && e.opacity > 0.01 && e.rect[3] > 0.5)
+            .collect();
+        rows.sort_by(|a, b| a.rect[1].total_cmp(&b.rect[1]));
+        for pair in rows.windows(2) {
+            let [_, y, _, h] = pair[0].rect;
+            if pair[1].rect[1] < y + h - 0.5 {
+                return Err(format!("{} overlaps {}", pair[1].path, pair[0].path));
+            }
+        }
+        for row in rows.iter().filter(|r| r.radius == 10.) {
+            let [_, top, _, height] = row.rect;
+            let inside = format!("{}/", row.path);
+            for e in elements
+                .iter()
+                .filter(|e| e.path.starts_with(&inside) && shows(e))
+            {
+                let [_, y, _, h] = e.visible;
+                if y < top - 1. || y + h > top + height + 1. {
+                    return Err(format!("{} shows outside its card {}", e.path, row.path));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[tear_pbt::test]
+    fn sidebar_surfaces_nest_and_keep_their_shape() {
+        let cases = r#gen::tuple((sidebar_snapshot(), r#gen::usize_range(0..=usize::MAX)));
+        property(cases, |_, (snapshot, choice)| {
+            let threads = snapshot["rows"].as_array().unwrap().len();
+            let mut spec = spec();
+            spec.size.1 = 700. + threads as f32 * 80.;
+            let mut rt = runtime_with_spec(window(snapshot), spec);
+            rt.click("Inbox");
+            rt.click("expand");
+            for layout in ["by-status", "by-project"] {
+                rt.click(layout);
+                rt.frame(0.5);
+                let surfaces = sidebar_surfaces(&rt);
+                let group_card = |e: &rune::ElementInfo| {
+                    e.key
+                        .as_deref()
+                        .is_some_and(|k| k.starts_with("group-card-"))
+                };
+                let cards: Vec<_> = surfaces
+                    .iter()
+                    .filter(|e| {
+                        (e.radius == 10. && e.path.contains("/sidebar-rows/")) || group_card(e)
+                    })
+                    .collect();
+                let bottom = |key: &str| {
+                    surfaces
+                        .iter()
+                        .find(|e| e.key.as_deref() == Some(key))
+                        .map(|e| e.rect[1] + e.rect[3])
+                };
+                prop_assert_eq!(
+                    bottom("sidebar-rows"),
+                    bottom("sidebar-rows-viewport"),
+                    "{layout}: the rows' heights put the shelves off the bottom"
+                );
+                for g in cards.iter().filter(|e| group_card(e)) {
+                    let [x, y, w, h] = g.rect;
+                    let c = cards
+                        .iter()
+                        .find(|c| g.path.starts_with(&format!("{}/", c.path)) && !group_card(c))
+                        .expect("a group card sits in its project's card");
+                    let [cx, cy, cw, ch] = c.rect;
+                    let side = x - cx;
+                    prop_assert_eq!(cx + cw - x - w, side, "{layout}: {} inset unevenly", g.path);
+                    prop_assert_eq!(g.radius, c.radius - side, "{layout}: {} corner", g.path);
+                    let bottom = cy + ch - y - h;
+                    if bottom < c.radius {
+                        prop_assert_eq!(bottom, side, "{layout}: {} inset at its bottom", g.path);
+                    }
+                }
+                let faces = surfaces.iter().filter(|e| {
+                    e.key
+                        .as_deref()
+                        .is_some_and(|k| k.starts_with("highlight-") || k.starts_with("selection-"))
+                });
+                for f in faces {
+                    let [x, y, w, h] = f.rect;
+                    for c in &cards {
+                        let [cx, cy, cw, ch] = c.rect;
+                        if x < cx || x + w > cx + cw || y < cy || y + h > cy + ch {
+                            continue;
+                        }
+                        let side = x - cx;
+                        prop_assert_eq!(
+                            cx + cw - x - w,
+                            side,
+                            "{layout}: {} inset unevenly at its sides",
+                            f.path
+                        );
+                        for (edge, at) in [("top", y - cy), ("bottom", cy + ch - y - h)] {
+                            if at < c.radius {
+                                prop_assert_eq!(
+                                    at,
+                                    side,
+                                    "{layout}: {} inset unevenly at its {edge}",
+                                    f.path
+                                );
+                                prop_assert_eq!(
+                                    f.radius,
+                                    c.radius - side,
+                                    "{layout}: {} corner",
+                                    f.path
+                                );
+                            }
+                        }
+                    }
+                }
+                let right = |key: &str| {
+                    surfaces
+                        .iter()
+                        .find(|e| e.key.as_deref() == Some(key))
+                        .map(|e| e.rect[0] + e.rect[2])
+                };
+                prop_assert_eq!(
+                    right("new-thread"),
+                    right("sidebar-rows"),
+                    "{layout}: the titlebar's last button ends off the rows' edge"
+                );
+                prop_assert_eq!(
+                    right("inbox-count"),
+                    right("sidebar-rows"),
+                    "{layout}: the Inbox count ends off the rows' edge"
+                );
+                let outer = right("sidebar-rows").unwrap();
+                let inner = outer - 10.;
+                let in_group_card = |e: &rune::ElementInfo| {
+                    cards.iter().any(|g| {
+                        group_card(g)
+                            && e.path.starts_with(&format!("{}/", g.path))
+                            && e.rect[0] == g.rect[0]
+                            && e.rect[2] == g.rect[2]
+                    })
+                };
+                for row in surfaces.iter().filter(|e| {
+                    e.role == "button"
+                        && (e.rect[2] == 260. && e.rect[0] + e.rect[2] == outer || in_group_card(e))
+                }) {
+                    let prefix = format!("{}/", row.path);
+                    let inside: Vec<_> = surfaces
+                        .iter()
+                        .filter(|e| e.path.starts_with(&prefix) && e.opacity > 0.01)
+                        .collect();
+                    let Some(title) = inside.iter().find(|e| e.text == row.label) else {
+                        continue;
+                    };
+                    let title_end = title.rect[0] + title.rect[2];
+                    let trailing = inside
+                        .iter()
+                        .filter(|e| e.rect[0] >= title_end && e.rect[2] > 0.)
+                        .filter(|e| e.text.is_some() || e.role == "icon" || e.fill.a > 0.)
+                        .map(|e| e.rect[0] + e.rect[2])
+                        .fold(f32::NEG_INFINITY, f32::max);
+                    if trailing.is_finite() {
+                        let edge = if row.key.as_deref() == Some("Inbox") {
+                            outer
+                        } else {
+                            inner
+                        };
+                        prop_assert!(
+                            (trailing - edge).abs() < 0.01,
+                            "{layout}: {}'s trailing items end at {trailing}, off {edge}",
+                            row.path
+                        );
+                    }
+                }
+                let buttons: Vec<_> = surfaces.iter().filter(|e| e.role == "button").collect();
+                for a in &buttons {
+                    for b in &buttons {
+                        let [ax, ay, aw, ah] = a.rect;
+                        let [bx, by, _, bh] = b.rect;
+                        let beside = bx >= ax + aw && ay < by + bh && by < ay + ah;
+                        if beside {
+                            prop_assert!(
+                                bx - (ax + aw) >= 4.,
+                                "{layout}: {} touches {}",
+                                a.path,
+                                b.path
+                            );
+                        }
+                    }
+                }
+                let headers: Vec<_> = surfaces
+                    .iter()
+                    .filter_map(|e| e.key.as_deref()?.strip_prefix("highlight-"))
+                    .filter(|key| key.starts_with("project-") || key.contains("-group-"))
+                    .collect();
+                if headers.is_empty() {
+                    continue;
+                }
+                let header = headers[choice % headers.len()];
+                let pinned_to_bottom = ["working-", "snoozed-", "settled-"]
+                    .iter()
+                    .any(|shelf| header.starts_with(shelf));
+                let shape = |surfaces: &[rune::ElementInfo]| {
+                    face(surfaces, header).map(|f| {
+                        let [x, y, w, h] = f.rect;
+                        ([x, if pinned_to_bottom { 0. } else { y }, w, h], f.radius)
+                    })
+                };
+                let before = shape(&surfaces);
+                for _ in 0..2 {
+                    rt.click(header);
+                    for step in [1. / 60., 3. / 60., 4. / 60., 0.5] {
+                        rt.frame(step);
+                        let elements = rt.elements();
+                        if let Err(problem) = rows_stay_apart(&elements) {
+                            prop_assert!(false, "{layout}: toggling {header}: {problem}");
+                        }
+                        prop_assert_eq!(
+                            shape(&surfaces_of(elements)),
+                            before,
+                            "{layout}: toggling {header} moved or reshaped it"
+                        );
+                    }
+                }
+            }
+        })
+        .check();
+    }
+
+    fn transcript() -> Gen<serde_json::Value> {
+        let item = r#gen::tuple((
+            r#gen::usize_range(0..=5),
+            r#gen::usize_range(0..=2),
+            title(),
+            r#gen::usize_range(0..=3),
+        ));
+        let run = r#gen::tuple((title(), r#gen::vec(item, 0..=8), r#gen::bool()));
+        r#gen::vec(run, 1..=4).map(|runs| {
+            let count = runs.len();
+            let mut items = Vec::new();
+            let mut messages = Vec::new();
+            for (r, (ask, work, finished)) in runs.into_iter().enumerate() {
+                let live = r + 1 == count && !finished;
+                let run_id = format!("run-{r}");
+                let mut push = |item: serde_json::Value| {
+                    let n = items.len();
+                    let mut item = item;
+                    item["id"] = format!("item-{n}").into();
+                    item["runId"] = run_id.clone().into();
+                    item["ordinal"] = n.into();
+                    item["title"] = item.get("title").cloned().unwrap_or(serde_json::Value::Null);
+                    item["startedAt"] = format!("2026-12-11T14:{:02}:00.000Z", n % 60).into();
+                    if item.get("completedAt").is_none() {
+                        item["completedAt"] = format!("2026-12-11T14:{:02}:30.000Z", n % 60).into();
+                    }
+                    items.push(serde_json::json!({ "position": n, "visibility": "local", "item": item }));
+                };
+                messages.push(serde_json::json!({ "id": format!("m-{r}"), "role": "user", "text": ask }));
+                push(serde_json::json!({ "type": "user_message", "status": "completed", "messageId": format!("m-{r}"), "text": ask }));
+                for (i, (kind, status, text, size)) in work.into_iter().enumerate() {
+                    let status = if live && i % 2 == 0 { "running" } else { ["completed", "completed", "failed"][status] };
+                    push(match kind {
+                        0 => serde_json::json!({ "type": "command_execution", "status": status, "input": text, "exitCode": if status == "failed" { 1 } else { 0 } }),
+                        1 => serde_json::json!({ "type": "file_change", "status": status, "fileName": format!("apps/app/{text}.rs"), "additions": size * 7, "deletions": size }),
+                        2 => serde_json::json!({ "type": "file_search", "status": status, "pattern": text }),
+                        3 => serde_json::json!({ "type": "reasoning", "status": status, "text": text, "streaming": false }),
+                        _ => serde_json::json!({ "type": "assistant_message", "status": "completed", "phase": "commentary", "messageId": format!("c-{r}-{i}"), "text": text, "streaming": false }),
+                    });
+                }
+                push(serde_json::json!({
+                    "type": "assistant_message",
+                    "status": if live { "running" } else { "completed" },
+                    "phase": "final_answer",
+                    "messageId": format!("a-{r}"),
+                    "text": format!("{ask}\n\nDone with `run-{r}` and **checked** it."),
+                    "streaming": live,
+                }));
+            }
+            serde_json::json!({ "messages": messages, "visibleTurnItems": items })
+        })
+    }
+
+    #[tear_pbt::test]
+    fn transcripts_stay_in_their_column_and_folds_keep_rows_apart() {
+        property(transcript(), |_, detail| {
+            let live = detail["visibleTurnItems"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|v| v["item"]["status"] == "running");
+            let mut rt = runtime(init());
+            rt.state
+                .rows
+                .script
+                .call(
+                    "initialize",
+                    [Data::from_json(
+                        &serde_json::json!({ "threads": { "thread-003": detail } }),
+                    )],
+                )
+                .unwrap();
+            rt.click("thread-003");
+            rt.frame(0.5);
+            let list = "transcript-thread-003";
+            let column = |rt: &Runtime<Window>| {
+                let composer = rt.presented("composer").unwrap().0;
+                (composer[0], composer[0] + composer[2])
+            };
+            let (left, right) = column(&rt);
+            prop_assert!(right - left <= 744.);
+            let check = |rt: &Runtime<Window>, moment: &str| -> Result<(), String> {
+                let elements = rt.elements();
+                rows_of_list_stay_apart(&elements, list).map_err(|e| format!("{moment}: {e}"))?;
+                let Some(at) = elements.iter().position(|e| e.key.as_deref() == Some(list)) else {
+                    return Err(format!("{moment}: no transcript"));
+                };
+                let inside = format!("{}/", elements[at].path);
+                for e in elements.iter().filter(|e| {
+                    e.path.starts_with(&inside)
+                        && e.opacity > 0.01
+                        && e.text.is_some()
+                        && e.visible[3] > 0.
+                }) {
+                    if e.rect[0] < left - 0.5 || e.rect[0] + e.rect[2] > right + 0.5 {
+                        return Err(format!("{moment}: {} leaves the column", e.path));
+                    }
+                }
+                Ok(())
+            };
+            if let Err(problem) = check(&rt, "open") {
+                prop_assert!(false, "{problem}");
+            }
+            let folds: Vec<String> = rt
+                .elements()
+                .into_iter()
+                .filter_map(|e| e.key)
+                .filter(|k| k.starts_with("fold-"))
+                .collect();
+            rt.set_wheel_glide(false);
+            let reveal = |rt: &mut Runtime<Window>, fold: &str| {
+                for _ in 0..4 {
+                    let Some((_, y)) = rt.find(fold) else { break };
+                    if y > 120. && y < 600. {
+                        break;
+                    }
+                    rt.wheel(800., 400., 300. - y);
+                    rt.frame(0.016);
+                }
+                rt.frame(0.5);
+                rt.find(fold)
+            };
+            let tried = if live { 0 } else { folds.len() };
+            for fold in folds.into_iter().take(tried) {
+                let Some(before) = reveal(&mut rt, &fold) else {
+                    continue;
+                };
+                for _ in 0..2 {
+                    rt.click(&fold);
+                    for step in [1. / 60., 3. / 60., 6. / 60., 0.5] {
+                        rt.frame(step);
+                        if let Err(problem) = check(&rt, &fold) {
+                            prop_assert!(false, "{problem}");
+                        }
+                    }
+                }
+                prop_assert_eq!(rt.find(&fold), Some(before), "{fold} moved");
+            }
+        })
+        .check();
+    }
+
+    #[test]
+    fn composer_keeps_each_threads_draft_until_it_is_sent() {
+        let mut rt = desktop_runtime();
+        rt.click("thread-007");
+        rt.frame(0.5);
+        let draft = |rt: &Runtime<Window>| {
+            rt.elements()
+                .into_iter()
+                .find(|e| e.role == "textbox" && !e.exiting)
+                .map(|e| e.text.unwrap_or_default())
+        };
+        let write = |rt: &mut Runtime<Window>, text: &str| {
+            for c in text.chars() {
+                press(rt, rune::Key::Text(c.into()));
+            }
+        };
+        rt.click("composer-thread-007");
+        write(&mut rt, "Port the sidebar");
+        assert_eq!(draft(&rt).as_deref(), Some("Port the sidebar"));
+        press(&mut rt, rune::Key::Enter);
+        assert_eq!(draft(&rt).as_deref(), Some(""));
+        write(&mut rt, "Check the fold");
+        rt.click("send");
+        assert_eq!(draft(&rt).as_deref(), Some(""));
+        rt.frame(0.5);
+        for sent in ["Port the sidebar", "Check the fold"] {
+            assert!(
+                rt.elements()
+                    .into_iter()
+                    .any(|e| e.text.as_deref() == Some(sent) && !e.exiting),
+                "{sent} shows in the transcript"
+            );
+        }
+        write(&mut rt, "Unsent");
+        rt.click("thread-002");
+        rt.frame(0.5);
+        assert_eq!(draft(&rt).as_deref(), Some(""));
+        rt.click("thread-007");
+        rt.frame(0.5);
+        assert_eq!(draft(&rt).as_deref(), Some("Unsent"));
+    }
+
+    #[test]
+    fn the_composer_asks_what_the_agent_waits_on_until_it_is_answered() {
+        let mut rt = desktop_runtime();
+        rt.click("thread-001");
+        rt.frame(0.5);
+        assert!(rt.find("send").is_none());
+        assert!(rt.find("decide-accept").is_some());
+        assert!(rt.find("needs-you-thread-001").is_some());
+        rt.click("decide-acceptForSession");
+        rt.frame(0.5);
+        assert!(rt.find("decide-accept").is_none());
+        assert!(rt.find("send").is_some());
+        assert!(
+            rt.find("needs-you-thread-001").is_none(),
+            "the sidebar stops asking for the answered thread"
+        );
+
+        let shows = |rt: &Runtime<Window>, text: &str| {
+            rt.elements()
+                .into_iter()
+                .any(|e| e.text.as_deref() == Some(text) && !e.exiting)
+        };
+        for thread in ["thread-002", "thread-003", "thread-002"] {
+            rt.click(thread);
+            rt.frame(0.5);
+        }
+        rt.paste("Both themes");
+        rt.frame(0.3);
+        rt.click("choice-1");
+        rt.click("answer");
+        rt.frame(0.5);
+        assert!(rt.find("answer").is_none());
+        assert!(rt.find("send").is_some());
+        assert!(shows(&rt, "Both themes"), "a typed answer wins over the choice");
+        assert!(!shows(&rt, "Daylight"));
+    }
+
+    #[test]
+    fn header_menus_open_above_the_thread_and_close_on_escape_or_outside() {
+        let mut rt = desktop_runtime();
+        rt.click("thread-001");
+        rt.frame(0.5);
+        rt.click("thread-options");
+        rt.frame(0.3);
+        assert!(rt.find("options-delete").is_some());
+        let menu = rt.presented("thread-options-menu").unwrap().0;
+        let elements = rt.elements();
+        let at = elements
+            .iter()
+            .position(|e| e.key.as_deref() == Some("thread-options-menu"))
+            .unwrap();
+        let covered = elements.iter().enumerate().any(|(i, e)| {
+            let [x, y, w, h] = e.visible;
+            let overlaps = x < menu[0] + menu[2]
+                && menu[0] < x + w
+                && y < menu[1] + menu[3]
+                && menu[1] < y + h;
+            overlaps
+                && e.text.is_some()
+                && !e.path.starts_with(&elements[at].path)
+                && (e.raised || i > at)
+                && !elements[at].raised
+        });
+        assert!(!covered, "something paints over the menu");
+        assert_eq!(focused(&rt).as_deref(), Some("options-pin"), "the first action takes focus");
+        let settle = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("options-settle"));
+        assert!(
+            settle.is_some_and(|e| !e.focusable),
+            "a thread that waits on you can't be settled"
+        );
+        press(&mut rt, rune::Key::Down);
+        assert_eq!(focused(&rt).as_deref(), Some("options-unread"), "Down walks the menu");
+        let (x, y) = rt.find("options-pin").unwrap();
+        let topmost = rt
+            .element_at_with(x, y, rune::Pick::default().interactive(true))
+            .and_then(|e| e.key().map(str::to_owned));
+        assert_eq!(topmost.as_deref(), Some("options-pin"));
+        press(&mut rt, rune::Key::Escape);
+        rt.frame(0.3);
+        assert!(rt.find("options-delete").is_none());
+
+        rt.click("thread-details");
+        rt.frame(0.3);
+        assert!(rt.find("details-commit").is_some());
+        let before = rt.find("selection-thread-001");
+        rt.pointer_down(700., 600.);
+        rt.pointer_up(700., 600.);
+        rt.frame(0.3);
+        assert!(rt.find("details-commit").is_none());
+        assert_eq!(rt.find("selection-thread-001"), before);
+
+        rt.click("thread-003");
+        rt.frame(0.5);
+        assert!(rt.find("pinned").is_none());
+        rt.click("thread-options");
+        rt.frame(0.3);
+        rt.click("options-pin");
+        rt.frame(0.5);
+        assert!(rt.find("options-pin").is_none(), "the menu closes");
+        assert!(rt.find("pinned").is_some(), "the thread moves to Pinned");
+        let rename = |rt: &mut Runtime<Window>, text: &str, key: rune::Key| {
+            rt.click("thread-options");
+            rt.frame(0.3);
+            rt.click("options-rename");
+            rt.frame(0.3);
+            let field = rt
+                .elements()
+                .into_iter()
+                .find(|e| e.focused)
+                .and_then(|e| e.text);
+            let all = rune::KeyEvent {
+                key: rune::Key::Command('a'),
+                mods: rune::Mods {
+                    ctrl: true,
+                    ..Default::default()
+                },
+            };
+            rt.key(all.clone());
+            rt.key_up(all);
+            for c in text.chars() {
+                press(rt, rune::Key::Text(c.into()));
+            }
+            press(rt, key);
+            rt.frame(0.5);
+            field
+        };
+        let opened = rename(&mut rt, "Abandoned", rune::Key::Escape);
+        assert_eq!(opened.as_deref(), Some("Review the Effect 4 upgrade"), "starts at the title");
+        let reopened = rename(&mut rt, "Ship it", rune::Key::Enter);
+        assert_eq!(
+            reopened.as_deref(),
+            Some("Review the Effect 4 upgrade"),
+            "a cancelled rename leaves nothing behind"
+        );
+        let titles = rt
+            .elements()
+            .into_iter()
+            .filter(|e| e.text.as_deref() == Some("Ship it") && !e.exiting)
+            .count();
+        assert_eq!(titles, 2, "the header and the sidebar row take the new title");
+        rt.click("thread-options");
+        rt.frame(0.3);
+        rt.click("options-rename");
+        rt.frame(0.3);
+        assert!(rt.find("rename-thread-003").is_some());
+        rt.click("thread-002");
+        rt.frame(0.5);
+        rt.click("thread-003");
+        rt.frame(0.5);
+        assert!(rt.find("rename-thread-003").is_none(), "leaving a thread ends its rename");
+    }
+
+    #[test]
+    fn the_thread_menu_copies_moves_snoozes_and_deletes() {
+        let mut rt = desktop_runtime();
+        rt.click("thread-003");
+        rt.frame(0.5);
+        let open = |rt: &mut Runtime<Window>, item: &str| {
+            rt.click("thread-options");
+            rt.frame(0.3);
+            rt.click(item);
+            rt.frame(0.3);
+        };
+        let showing = |rt: &Runtime<Window>, key: &str| {
+            rt.elements()
+                .iter()
+                .any(|e| e.key.as_deref() == Some(key) && !e.exiting)
+        };
+        let hover = |rt: &mut Runtime<Window>, key: &str| {
+            let (x, y) = rt.find(key).unwrap();
+            rt.pointer_move(x, y);
+            rt.frame(0.);
+            (x, y)
+        };
+        rt.click("thread-options");
+        rt.frame(0.3);
+        press(&mut rt, rune::Key::Down);
+        press(&mut rt, rune::Key::Down);
+        assert_eq!(focused(&rt).as_deref(), Some("options-snooze"));
+        hover(&mut rt, "options-auto-settle");
+        press(&mut rt, rune::Key::Right);
+        rt.frame(0.3);
+        assert_eq!(
+            focused(&rt).as_deref(),
+            Some("snooze-1h"),
+            "Right opens and enters it"
+        );
+        press(&mut rt, rune::Key::Left);
+        rt.frame(0.3);
+        assert!(!showing(&rt, "options-snooze-menu"), "Left closes it");
+        assert_eq!(
+            focused(&rt).as_deref(),
+            Some("options-snooze"),
+            "and returns to its item"
+        );
+        press(&mut rt, rune::Key::Right);
+        rt.frame(0.3);
+        press(&mut rt, rune::Key::Escape);
+        rt.frame(0.3);
+        assert!(
+            !showing(&rt, "options-snooze-menu"),
+            "Escape closes the submenu"
+        );
+        assert!(showing(&rt, "thread-options-menu"), "and only the submenu");
+        assert_eq!(focused(&rt).as_deref(), Some("options-snooze"));
+        press(&mut rt, rune::Key::Escape);
+        rt.frame(0.3);
+        assert!(!showing(&rt, "thread-options-menu"));
+
+        rt.click("thread-options");
+        rt.frame(0.3);
+        hover(&mut rt, "options-auto-settle");
+        rt.frame(0.05);
+        assert!(
+            !showing(&rt, "options-auto-settle-menu"),
+            "a pass opens nothing"
+        );
+        rt.frame(0.1);
+        assert!(showing(&rt, "options-auto-settle-menu"), "a rest opens it");
+        let (x, y) = hover(&mut rt, "options-snooze");
+        rt.frame(0.05);
+        assert!(showing(&rt, "options-auto-settle-menu"));
+        rt.frame(0.1);
+        assert!(
+            showing(&rt, "options-snooze-menu"),
+            "resting on another item switches"
+        );
+        assert!(!showing(&rt, "options-auto-settle-menu"));
+        let (to_x, to_y) = rt.find("snooze-next-week").unwrap();
+        for step in 1..=24 {
+            let t = step as f32 / 24.;
+            rt.pointer_move(x + (to_x - x) * t, y + (to_y - y) * t);
+            rt.frame(0.05);
+            assert!(
+                showing(&rt, "options-snooze-menu"),
+                "heading for the submenu keeps it"
+            );
+        }
+        rt.frame(0.3);
+        assert!(showing(&rt, "options-snooze-menu"));
+        hover(&mut rt, "options-pin");
+        rt.frame(0.2);
+        assert!(
+            !showing(&rt, "options-snooze-menu"),
+            "resting on a plain item closes it"
+        );
+        assert!(showing(&rt, "thread-options-menu"));
+        hover(&mut rt, "options-copy");
+        rt.frame(0.2);
+        assert!(showing(&rt, "options-copy-menu"));
+        press(&mut rt, rune::Key::Escape);
+        rt.frame(0.3);
+        assert!(!showing(&rt, "options-copy-menu"));
+        assert_eq!(focused(&rt).as_deref(), Some("options-copy"));
+        press(&mut rt, rune::Key::Escape);
+        rt.frame(0.3);
+
+        open(&mut rt, "options-copy");
+        rt.click("options-snooze");
+        rt.frame(0.3);
+        assert!(rt.find("snooze-tomorrow").is_some(), "one press moves to another submenu");
+        rt.click("options-copy");
+        rt.frame(0.3);
+        rt.click("copy-thread-id");
+        rt.frame(0.3);
+        let copied = rt.take_copy_request().map(|w| w.content().text().to_owned());
+        assert_eq!(copied.as_deref(), Some("thread-003"));
+        assert!(rt.find("options-copy").is_none(), "copying closes the menu");
+
+        let shows = |rt: &Runtime<Window>, text: &str| {
+            rt.elements()
+                .iter()
+                .any(|e| e.text.as_deref() == Some(text) && !e.exiting)
+        };
+        assert!(!shows(&rt, "vorea"));
+        open(&mut rt, "options-move");
+        rt.click("move-project-vorea");
+        rt.frame(0.5);
+        assert!(shows(&rt, "vorea"), "the header names the new project");
+
+        open(&mut rt, "options-handoff");
+        rt.click("handoff-move");
+        rt.frame(0.5);
+        assert!(rt.find("moved").is_some(), "the composer points to bot-box");
+        assert!(rt.find("composer").is_none());
+
+        open(&mut rt, "options-snooze");
+        rt.click("snooze-tomorrow");
+        rt.frame(0.5);
+        assert!(rt.find("thread-003").is_none(), "the row moves to the folded Snoozed");
+        open(&mut rt, "options-wake");
+        assert!(rt.find("thread-003").is_some(), "waking brings it back");
+
+        open(&mut rt, "options-delete");
+        rt.click("delete-cancel");
+        rt.frame(0.3);
+        assert!(rt.find("delete-confirm").is_none());
+        assert!(rt.find("thread-003").is_some(), "Cancel keeps the thread");
+        open(&mut rt, "options-delete");
+        rt.click("delete-confirmed");
+        rt.frame(0.5);
+        assert!(rt.find("thread-003").is_none(), "the row is gone");
+        assert!(rt.find("header-thread-003").is_none(), "another thread opens");
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.key.as_deref().is_some_and(|k| k.starts_with("header-thread-"))),
+            "a neighbouring thread opens"
+        );
+    }
+
+    #[test]
+    fn a_new_thread_starts_in_the_project_chosen_and_opens() {
+        let mut rt = desktop_runtime();
+        rt.click("thread-003");
+        rt.frame(0.5);
+        rt.click("new-thread");
+        rt.frame(0.5);
+        rt.click("draft-workspace");
+        rt.frame(0.3);
+        press(&mut rt, rune::Key::Escape);
+        rt.frame(0.3);
+        let focused = rt.elements().into_iter().find(|e| e.focused).and_then(|e| e.key);
+        assert_eq!(focused.as_deref(), Some("composer-draft"), "Escape returns to the field");
+        rt.click("draft-project");
+        rt.frame(0.3);
+        rt.click("draft-project-project-vorea");
+        rt.frame(0.3);
+        rt.paste("Plan the sync engine");
+        press(&mut rt, rune::Key::Enter);
+        rt.frame(0.5);
+        assert!(rt.find("thread-new-1").is_some(), "its row is in the sidebar");
+        assert!(rt.find("header-thread-new-1").is_some(), "and it opens");
+        let shows = |text: &str| {
+            rt.elements()
+                .iter()
+                .any(|e| e.text.as_deref() == Some(text) && !e.exiting)
+        };
+        assert!(shows("vorea"));
+        assert!(shows("Plan the sync engine"));
+    }
+
+    #[test]
+    fn requests_answer_to_return_and_escape() {
+        let mut rt = desktop_runtime();
+        rt.click("thread-001");
+        rt.frame(0.5);
+        rt.click("request-request-001-012");
+        for key in [rune::Key::Enter, rune::Key::Escape] {
+            rt.repeat_key(rune::KeyEvent {
+                key,
+                mods: rune::Mods::default(),
+            });
+            rt.frame(0.3);
+        }
+        assert!(rt.find("decide-accept").is_some(), "a held key answers nothing");
+        press(&mut rt, rune::Key::Enter);
+        rt.frame(0.3);
+        assert!(rt.find("decide-accept").is_none(), "Return allowed");
+        assert!(
+            rt.elements()
+                .into_iter()
+                .any(|e| e.text.as_deref() == Some("Allow once") && !e.exiting)
+        );
+        rt.click("thread-002");
+        rt.frame(0.5);
+        rt.click("request-request-002-016");
+        press(&mut rt, rune::Key::Escape);
+        rt.frame(0.3);
+        assert!(rt.find("answer").is_none(), "Escape skipped");
+        assert!(
+            rt.elements()
+                .into_iter()
+                .any(|e| e.text.as_deref() == Some("Skipped") && !e.exiting)
+        );
+    }
+
+    #[test]
+    fn the_model_and_access_pickers_change_what_the_composer_sends_with() {
+        let mut rt = desktop_runtime();
+        rt.click("thread-003");
+        rt.frame(0.5);
+        let shows = |rt: &Runtime<Window>, text: &str| {
+            rt.elements()
+                .into_iter()
+                .any(|e| e.text.as_deref() == Some(text) && !e.exiting)
+        };
+        rt.click("model");
+        rt.frame(0.3);
+        let elements = rt.elements();
+        let control = |key: &str| {
+            elements
+                .iter()
+                .find(|e| e.key.as_deref() == Some(key))
+                .unwrap()
+        };
+        let effort = control("effort");
+        let mode = control("mode");
+        assert_eq!(effort.rect[1], mode.rect[1]);
+        for outer in [effort, mode] {
+            assert_eq!((outer.rect[3], outer.radius), (32., 8.));
+        }
+        let selected = elements
+            .iter()
+            .find(|e| {
+                e.key
+                    .as_deref()
+                    .is_some_and(|key| key.starts_with("selection-effort-"))
+            })
+            .expect("the active effort has a visible selection");
+        assert_eq!(
+            (
+                selected.rect[1] - effort.rect[1],
+                selected.rect[3],
+                selected.radius
+            ),
+            (2., 28., 6.)
+        );
+        let rail = control("model-rail");
+        let tab = control("rail-presets");
+        assert_eq!((rail.rect[2], tab.rect[2], tab.rect[3]), (32., 28., 28.));
+        let focused = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.focused)
+            .and_then(|e| e.key);
+        assert_eq!(
+            focused.as_deref(),
+            Some("model-search-0"),
+            "search takes focus"
+        );
+        rt.click("rail-codex");
+        rt.frame(0.3);
+        assert!(rt.find("model-gpt-6.1-sol").is_some());
+        rt.click("model-search-0");
+        rt.paste("astra");
+        rt.frame(0.3);
+        assert!(rt.find("model-gpt-6.1-sol").is_none(), "a pasted search filters");
+        rt.click("rail-claudeAgent");
+        rt.frame(0.3);
+        assert!(!shows(&rt, "astra"), "a tab clears the search");
+        assert!(rt.find("model-claude-sonnet-5-5").is_some(), "and shows its own models");
+        rt.click("model-search-1");
+        rt.paste("astra");
+        rt.frame(0.3);
+        press(&mut rt, rune::Key::Down);
+        let focused = rt.elements().into_iter().find(|e| e.focused).and_then(|e| e.key);
+        assert_eq!(focused.as_deref(), Some("preset-3"), "Down leaves search for the first result");
+        rt.click("model-gpt-6.3-astra");
+        rt.frame(0.3);
+        assert!(rt.find("model-menu").is_none());
+        assert!(shows(&rt, "GPT-6.3 Astra"));
+        let field = |rt: &Runtime<Window>| {
+            rt.elements().into_iter().find(|e| e.focused).and_then(|e| e.key)
+        };
+        assert_eq!(field(&rt).as_deref(), Some("composer-thread-003"), "a choice returns to the field");
+        rt.click("model");
+        rt.frame(0.3);
+        assert!(!shows(&rt, "astra"), "a closed picker forgets its search");
+        assert!(rt.find("model-claude-sonnet-5-5").is_some(), "and its filter");
+        press(&mut rt, rune::Key::Escape);
+        rt.frame(0.3);
+        assert_eq!(field(&rt).as_deref(), Some("composer-thread-003"), "and so does Escape");
+        rt.click("access");
+        rt.frame(0.3);
+        rt.click("access-full-access");
+        rt.frame(0.3);
+        assert!(rt.find("access-menu").is_none());
+        assert_eq!(field(&rt).as_deref(), Some("composer-thread-003"));
+        let access = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("access"))
+            .and_then(|e| e.label);
+        assert_eq!(access.as_deref(), Some("Access: Full access"));
+    }
+
+    #[test]
+    fn presets_follow_their_shortcuts_through_a_reorder_and_carry_their_mode() {
+        let mut rt = desktop_runtime();
+        rt.click("thread-003");
+        rt.frame(0.5);
+        let model = |rt: &Runtime<Window>| {
+            rt.elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some("model") && !e.exiting)
+                .and_then(|e| e.label)
+                .unwrap_or_default()
+        };
+        let chord = |rt: &mut Runtime<Window>, c: char| {
+            let event = rune::KeyEvent {
+                key: rune::Key::Command(c),
+                mods: rune::Mods {
+                    ctrl: true,
+                    ..Default::default()
+                },
+            };
+            rt.key(event.clone());
+            rt.key_up(event);
+            rt.frame(0.3);
+        };
+        chord(&mut rt, '2');
+        assert_eq!(model(&rt), "Model: Fable 5.2, Max · Ultracode");
+        rt.click("model");
+        rt.frame(0.3);
+        rt.click("presets-edit");
+        rt.frame(0.3);
+        let (x, y) = rt.find("preset-1-grip").unwrap();
+        rt.pointer_down(x, y);
+        for step in 1..=8 {
+            rt.pointer_move(x, y + step as f32 * 10.);
+            rt.frame(0.016);
+        }
+        rt.pointer_up(x, y + 80.);
+        rt.frame(0.3);
+        let (x, y) = rt.find("preset-3-grip").unwrap();
+        rt.pointer_down(x, y);
+        for step in 1..=12 {
+            rt.pointer_move(x, y - step as f32 * 10.);
+            rt.frame(0.016);
+        }
+        press(&mut rt, rune::Key::Escape);
+        rt.pointer_up(x, y - 120.);
+        rt.frame(0.3);
+        rt.click("presets-done");
+        rt.frame(0.3);
+        chord(&mut rt, '2');
+        assert_eq!(model(&rt), "Model: GPT-6.3 Astra, High · Fast", "a cancelled drag puts it back");
+        chord(&mut rt, '1');
+        assert_eq!(model(&rt), "Model: Fable 5.2, Max · Ultracode", "the dragged preset moved down");
+        chord(&mut rt, '3');
+        assert_eq!(model(&rt), "Model: Opus 5.5, High", "and keeps its own options");
+        assert!(rt.find("model-menu").is_some(), "Done goes back to the picker");
+        rt.click("mode");
+        rt.frame(0.3);
+        rt.click("mode-menu-fast");
+        rt.frame(0.3);
+        assert_eq!(model(&rt), "Model: Opus 5.5, High · Fast");
+        assert!(rt.find("mode-menu").is_none());
+        rt.click("presets-edit");
+        rt.frame(0.3);
+        assert!(rt.find("presets-undo").is_none());
+        assert!(rt.find("preset-6-model").is_none());
+        rt.click("presets-add");
+        rt.frame(0.3);
+        assert!(rt.find("preset-6-model").is_some());
+        rt.click("preset-2-delete");
+        rt.frame(0.3);
+        assert!(rt.find("preset-2-model").is_none());
+        rt.click("presets-reset");
+        rt.frame(0.3);
+        rt.click("presets-done");
+        rt.frame(0.3);
+        chord(&mut rt, '1');
+        assert_eq!(
+            model(&rt),
+            "Model: Opus 5.5, High",
+            "reset restores the default order"
+        );
+
+        press(&mut rt, rune::Key::Escape);
+        rt.frame(0.3);
+        if rt.find("bot-chief").is_none() {
+            rt.click("bots");
+            rt.frame(0.5);
+        }
+        rt.click("bot-chief");
+        rt.frame(0.5);
+        chord(&mut rt, '2');
+        rt.click("thread-003");
+        rt.frame(0.5);
+        assert_eq!(model(&rt), "Model: Opus 5.5, High", "a hidden thread ignores shortcuts");
+    }
+
+    #[test]
+    fn a_thread_keeps_its_reading_position_across_visits() {
+        let spec = spec();
+        let mut rt = Runtime::new(init(), spec.view, (820., 640.), Env::new(true, 1.));
+        rt.poll = spec.poll;
+        rt.on_key = spec.on_key;
+        rt.frame(0.);
+        rt.click("thread-003");
+        rt.frame(0.5);
+        rt.click("fold-run-003-1");
+        rt.frame(1.);
+        let rows = |rt: &Runtime<Window>| {
+            rt.elements()
+                .into_iter()
+                .filter(|e| e.key.as_deref().is_some_and(|k| k.starts_with("row-")) && !e.exiting)
+                .map(|e| (e.key.unwrap(), e.rect[1].round()))
+                .collect::<Vec<_>>()
+        };
+        let before = rows(&rt);
+        rt.wheel(560., 300., -220.);
+        for _ in 0..30 {
+            rt.frame(0.016);
+        }
+        rt.frame(1.);
+        let read = rows(&rt);
+        assert_ne!(before, read, "the wheel scrolls the transcript");
+        rt.click("thread-002");
+        rt.frame(0.5);
+        rt.click("thread-003");
+        rt.frame(0.5);
+        assert_eq!(rows(&rt), read, "coming back keeps the place");
+    }
+
+    fn rect(rt: &Runtime<Window>, key: &str) -> [f32; 4] {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(key) && !e.exiting)
+            .unwrap_or_else(|| panic!("Missing {key}"))
+            .rect
+    }
+
+    #[test]
+    fn the_panel_resizes_and_keeps_its_tabs_with_their_thread() {
+        let mut rt = desktop_runtime();
+        rt.click("thread-003");
+        let toggle = rt.find("right-panel").unwrap();
+        rt.click("right-panel");
+        rt.frame(0.08);
+        assert_eq!(rt.find("right-panel"), Some(toggle));
+        rt.frame(0.4);
+        assert_eq!(rect(&rt, "panel")[2..], [520., 884.]);
+        assert_eq!(rect(&rt, "panel-header")[3], 48.);
+        assert_eq!(rect(&rt, "panel-tabs")[3], 32.);
+        assert_eq!(rect(&rt, "surface-diff")[2..], [320., 36.]);
+        press(&mut rt, rune::Key::Text("d".into()));
+        rt.frame(0.3);
+        assert!(rt.find("diff-scope").is_some());
+        let (x, y) = rt.find("panel-resize").unwrap();
+        rt.pointer_down(x, y);
+        for i in 1..=5 {
+            rt.pointer_move(x - i as f32 * 16., y);
+            rt.frame(0.016);
+        }
+        rt.pointer_up(x - 80., y);
+        rt.frame(0.3);
+        assert_eq!(rect(&rt, "panel")[2], 600.);
+        rt.click("panel-new");
+        rt.frame(0.3);
+        assert!(rt.find("surface-diff").is_some());
+        rt.click("thread-001");
+        rt.frame(0.3);
+        assert!(rt.find("panel").is_none());
+        rt.click("thread-003");
+        rt.frame(0.3);
+        rt.click("panel-tab-diff");
+        rt.frame(0.3);
+        assert!(rt.find("diff-scope").is_some());
+        rt.click("panel-expand");
+        rt.frame(1.0);
+        assert_eq!(rect(&rt, "panel")[2], 1424.);
+        rt.click("panel-expand");
+        rt.frame(1.0);
+        rt.set_viewport((820., 480.), 1.);
+        rt.frame(0.016);
+        rt.frame(1.0);
+        let [left, _, width, _] = rect(&rt, "page");
+        let panel = rect(&rt, "panel");
+        assert!(width >= 400.);
+        assert!(left + width <= panel[0]);
+        assert_eq!(panel[0] + panel[2], 812.);
+        rt.click("panel-close-diff");
+        rt.frame(0.3);
+        rt.click("panel-close-picker");
+        rt.frame(0.4);
+        assert!(rt.find("panel").is_none());
+    }
+
+    #[test]
+    fn file_tabs_leave_room_to_close_and_open_another_surface() {
+        let mut rt = desktop_runtime();
+        rt.click("thread-003");
+        rt.click("right-panel");
+        rt.frame(0.45);
+        press(&mut rt, rune::Key::Text("f".into()));
+        rt.frame(0.3);
+        rt.paste("ftrel");
+        rt.frame(0.1);
+        press(&mut rt, rune::Key::Enter);
+        rt.frame(0.3);
+        assert!(rt.find("code-view").is_some());
+        rt.set_viewport((820., 640.), 1.);
+        rt.frame(0.016);
+        rt.frame(0.5);
+        let [left, _, width, _] = rect(&rt, "panel-close-code-website/scripts/fetch-releases.ts");
+        assert!(
+            left + width <= rect(&rt, "panel-new")[0],
+            "Close overlaps new tab"
+        );
+        rt.click("code-reveal");
+        rt.frame(0.4);
+        rt.click("entry-README.md");
+        rt.frame(0.4);
+        assert!(rt.find("markdown-preview").is_some());
+        let plus = rect(&rt, "panel-new");
+        let [x, y, w, h] = rect(&rt, "panel-tabs");
+        let visible = rect(&rt, "tab-code-README.md");
+        assert!(visible[0] >= x && visible[0] + visible[2] <= plus[0]);
+        let hidden = rect(&rt, "tab-files");
+        assert!(hidden[0] < x, "Tabs should scroll instead of shrinking");
+        rt.wheel_xy(x + w * 0.5, y + h * 0.5, 600., 0.);
+        rt.frame(0.5);
+        assert_eq!(rect(&rt, "panel-new").map(f32::round), plus.map(f32::round));
+        assert!(rect(&rt, "tab-files")[0] >= x);
+        rt.click("panel-tab-files");
+        rt.frame(0.3);
+        assert!(rt.find("files-view").is_some());
+        rt.click("panel-new");
+        rt.frame(0.3);
+        rt.click("surface-terminal");
+        rt.frame(0.3);
+        rt.click("terminal-menu");
+        rt.frame(0.3);
+        rt.click("terminal-rename");
+        rt.frame(0.3);
+        rt.paste("Testing the website release scripts in the worktree");
+        press(&mut rt, rune::Key::Enter);
+        rt.frame(0.5);
+        let renamed = rect(&rt, "tab-terminal-1");
+        assert!(
+            renamed[0] >= x && renamed[0] + renamed[2] <= rect(&rt, "panel-new")[0],
+            "The close button must stay visible when the active tab gets wider"
+        );
+    }
+
+    #[test]
+    fn copy_shortcuts_follow_the_visible_issue_or_pr_and_release_on_close() {
+        let mut rt = desktop_runtime();
+        let clipboard = rune::clipboard::memory();
+        rt.use_clipboard(&clipboard);
+        let chord = |rt: &mut Runtime<Window>, c, shift| {
+            let event = rune::KeyEvent {
+                key: rune::Key::Command(c),
+                mods: rune::Mods {
+                    ctrl: true,
+                    shift,
+                    ..Default::default()
+                },
+            };
+            rt.key(event.clone());
+            rt.key_up(event);
+            rt.frame(0.1);
+        };
+        let copied = || clipboard.content().map(|content| content.text().to_owned());
+        rt.click("thread-003");
+        rt.click("right-panel");
+        rt.frame(0.45);
+        rt.click("surface-pull-request");
+        rt.frame(0.3);
+        rt.click("pr-actions");
+        rt.frame(0.3);
+        rt.click("pr-copy-number");
+        rt.frame(0.3);
+        assert_eq!(copied().as_deref(), Some("218"));
+        chord(&mut rt, 'c', false);
+        assert_eq!(copied().as_deref(), Some("218"));
+        chord(&mut rt, 'c', true);
+        assert_eq!(
+            copied().as_deref(),
+            Some("https://github.com/donnes/monodrive/pull/218")
+        );
+        rt.click("panel-new");
+        rt.frame(0.3);
+        rt.click("surface-link");
+        rt.frame(0.3);
+        rt.click("linked-issue-MON-42");
+        rt.frame(0.3);
+        rt.click("issue-actions");
+        rt.frame(0.3);
+        rt.click("issue-copy-link");
+        rt.frame(0.3);
+        assert_eq!(
+            copied().as_deref(),
+            Some("https://linear.app/monodrive/issue/MON-42")
+        );
+        chord(&mut rt, 'k', true);
+        assert_eq!(copied().as_deref(), Some("MON-42"));
+        rt.click("issue-back");
+        rt.frame(0.3);
+        chord(&mut rt, 'c', true);
+        assert_eq!(copied().as_deref(), Some("MON-42"));
+        rt.click("linked-issue-208");
+        rt.frame(0.3);
+        chord(&mut rt, 'k', true);
+        assert_eq!(copied().as_deref(), Some("208"));
+        rt.click("issue-back");
+        rt.frame(0.3);
+        rt.click("linked-pr-212");
+        rt.frame(0.3);
+        chord(&mut rt, 'k', true);
+        assert_eq!(copied().as_deref(), Some("212"));
+        rt.click("right-panel");
+        rt.frame(0.5);
+        chord(&mut rt, 'c', true);
+        assert_eq!(copied().as_deref(), Some("212"));
+    }
+
+    fn narrow_panel(rt: &mut Runtime<Window>) {
+        let (x, y) = rt.find("panel-resize").unwrap();
+        rt.pointer_down(x, y);
+        for i in 1..=6 {
+            rt.pointer_move(x + i as f32 * 32., y);
+            rt.frame(0.016);
+        }
+        rt.pointer_up(x + 192., y);
+        rt.frame(0.4);
+        assert_eq!(rect(rt, "panel")[2], 340.);
+    }
+
+    #[test]
+    fn a_narrow_panel_shows_the_target_branch_before_confirming_a_merge() {
+        let mut rt = desktop_runtime();
+        rt.click("thread-001");
+        rt.click("right-panel");
+        rt.frame(0.5);
+        rt.click("surface-pull-request");
+        rt.frame(0.3);
+        narrow_panel(&mut rt);
+        rt.click("merge");
+        rt.frame(0.3);
+        let question = rt
+            .elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.text.as_deref().is_some_and(|s| s.contains("main?")))
+            .expect("the confirmation names the target branch");
+        assert!(!question.text_cut, "the target branch is hidden");
+        rt.click("pr-actions");
+        rt.frame(0.3);
+        assert!(rt.find("merge-confirm").is_none());
+    }
+
+    #[test]
+    fn build_stays_reachable_beside_an_attached_issue_in_a_narrow_panel() {
+        let mut rt = desktop_runtime();
+        rt.click("thread-003");
+        rt.click("right-panel");
+        rt.frame(0.5);
+        rt.click("surface-link");
+        rt.frame(0.3);
+        rt.click("linked-issue-MON-42");
+        rt.frame(0.3);
+        narrow_panel(&mut rt);
+        let [left, _, width, _] = rect(&rt, "panel");
+        let [build, _, w, _] = rect(&rt, "issue-build-MON-42");
+        let [more, _, size, _] = rect(&rt, "issue-actions");
+        assert!(build + w <= more && more + size <= left + width);
+        rt.click("issue-actions");
+        rt.frame(0.3);
+        let [x, _, w, _] = rect(&rt, "issue-menu");
+        assert!(x >= left && x + w <= left + width);
+        rt.click("issue-ask");
+        rt.frame(0.3);
+        rt.click("issue-build-MON-42");
+        rt.frame(0.3);
+        assert_eq!(focused(&rt).as_deref(), Some("build-in-project-monodrive"));
+        press(&mut rt, rune::Key::Enter);
+        rt.frame(0.5);
+        assert!(rt.find("header-thread-new-1").is_some());
+        assert!(rt.find("linked-issue-MON-42").is_some());
+        assert!(rt.find("review-comment-0").is_none());
+        assert!(
+            rt.elements().iter().any(|e| {
+                e.key.as_deref() == Some("composer-thread-new-1")
+                    && e.text
+                        .as_deref()
+                        .is_some_and(|text| text.contains("MON-42"))
+            }),
+            "Build should leave the first message editable"
+        );
+        rt.click("thread-003");
+        rt.frame(0.4);
+        assert!(rt.find("review-comment-0").is_some());
+    }
+
+    #[test]
+    fn every_key_on_screen_names_one_element() {
+        let mut rt = desktop_runtime();
+        for thread in ["thread-001", "thread-002", "thread-003", "thread-007"] {
+            rt.click(thread);
+            rt.frame(0.5);
+            for menu in ["", "model", "access", "thread-options", "thread-details"] {
+                if !menu.is_empty() {
+                    if rt.find(menu).is_none() {
+                        continue;
+                    }
+                    rt.click(menu);
+                    rt.frame(0.3);
+                }
+                let mut seen = std::collections::HashMap::new();
+                for e in rt.elements().into_iter().filter(|e| !e.exiting) {
+                    if let Some(key) = e.key.filter(|k| k != "contents" && k != "edge")
+                        && let Some(other) = seen.insert(key.clone(), e.path.clone())
+                    {
+                        panic!("{thread} {menu}: {key} names {other} and {}", e.path);
+                    }
+                }
+                if !menu.is_empty() {
+                    press(&mut rt, rune::Key::Escape);
+                    rt.frame(0.3);
+                }
+            }
+        }
+    }
+}

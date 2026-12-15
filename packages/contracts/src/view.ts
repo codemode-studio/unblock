@@ -1,0 +1,191 @@
+import * as Schema from "effect/Schema";
+import * as Struct from "effect/Struct";
+
+import { ThemeColors } from "./theme.ts";
+
+export const ViewIcon = Schema.Struct({
+  name: Schema.NonEmptyString,
+  size: Schema.Finite.check(Schema.isGreaterThan(0)),
+  color: Schema.Literals(Struct.keys(ThemeColors.fields)),
+});
+export type ViewIcon = typeof ViewIcon.Type;
+
+/** A slot instance keeps its last good drawing under its id. Its view owns the input shape. */
+export const ViewSlot = Schema.Struct({
+  name: Schema.NonEmptyString,
+  id: Schema.NonEmptyString,
+  input: Schema.JsonObject,
+});
+export type ViewSlot = typeof ViewSlot.Type;
+
+/**
+ * Position a single floating child beside a keyed element in the window, its `align` edge
+ * lined up with the anchor's. It draws in a layer over the whole window, so no clip around it
+ * cuts it off: a sidebar's submenu reaches over the page. With `onDismiss` it is a popover: the
+ * rest of the window takes no input while it shows, and a press outside it or Escape calls
+ * `onDismiss`. With `focusReturn`, focus inside it goes to that keyed element when it closes,
+ * however it closes, instead of back to what opened it: a composer's menu hands focus back to
+ * its text field. A submenu uses `onClose` instead of `onDismiss`. Escape or the arrow back
+ * toward its anchor closes just the submenu and focuses the anchor.
+ */
+export const ViewAnchor = Schema.Struct({
+  anchor: Schema.NonEmptyString,
+  side: Schema.Literals(["top", "right", "bottom", "left"]),
+  gap: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
+  align: Schema.optionalKey(Schema.Literals(["start", "end"])),
+  focusReturn: Schema.optionalKey(Schema.NonEmptyString),
+});
+export type ViewAnchor = typeof ViewAnchor.Type;
+
+/**
+ * Calls `onRest` after the pointer rests on the item named `id` for `delay` milliseconds
+ * (default 120). If `submenu` names a menu, Right calls `onRest` immediately and focuses
+ * its first available item. An already open item can omit `onRest`.
+ */
+export const ViewMenuRow = Schema.Struct({
+  id: Schema.NonEmptyString,
+  submenu: Schema.optionalKey(Schema.NonEmptyString),
+  delay: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))),
+});
+export type ViewMenuRow = typeof ViewMenuRow.Type;
+
+/** Lets the empty parts of its single child move the window, as a titlebar does. */
+export const ViewWindowDrag = Schema.Struct({});
+export type ViewWindowDrag = typeof ViewWindowDrag.Type;
+
+/** An image the host holds, `size` points square, drawn in its children's place when it has none at `src`. */
+export const ViewImage = Schema.Struct({
+  src: Schema.NonEmptyString,
+  size: Schema.Finite.check(Schema.isGreaterThan(0)),
+  radius: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))),
+});
+export type ViewImage = typeof ViewImage.Type;
+
+/** Fades its single child out while the nearest hover group is under the pointer. */
+export const ViewHideOnHover = Schema.Struct({});
+export type ViewHideOnHover = typeof ViewHideOnHover.Type;
+
+/**
+ * Animates layout changes inside it on one short spring; under reduced motion it only fades.
+ * `moveFrame` moves its own frame too, `instantEntrances` shows new children at once, and
+ * `directionalFocus` moves focus between its children with the arrow keys.
+ */
+export const ViewMotion = Schema.Struct({
+  moveFrame: Schema.optionalKey(Schema.Boolean),
+  instantEntrances: Schema.optionalKey(Schema.Boolean),
+  directionalFocus: Schema.optionalKey(Schema.Boolean),
+});
+export type ViewMotion = typeof ViewMotion.Type;
+
+/**
+ * A scrolling area whose last child is a virtual list keyed `list`, with any children before it
+ * scrolling above the list. It builds only the rows near the viewport, glides the rows after
+ * one that grows or shrinks on a short spring, fades out rows that leave, and keeps the rows
+ * after a large insertion in place while they are revealed. It keeps its scroll offset while it
+ * is hidden. A view makes one with the kit's `virtualRows(props, list, before)`, which sets
+ * `list`. `switching` says the list
+ * now shows another arrangement of the same rows, which crossfade in place. With `navigate`,
+ * the list is one Tab stop: Up and Down ask the view's export of that name for the key of the
+ * row after or before the last focused one, given its key and 1 or -1, and focus it. With
+ * `stickBottom`, it opens at its end and stays there while rows are added, until the person
+ * scrolls away from it.
+ */
+export const ViewVirtualRows = Schema.Struct({
+  list: Schema.NonEmptyString,
+  stickBottom: Schema.optionalKey(Schema.Boolean),
+  navigate: Schema.optionalKey(Schema.NonEmptyString),
+  switching: Schema.optionalKey(Schema.Boolean),
+});
+export type ViewVirtualRows = typeof ViewVirtualRows.Type;
+
+/**
+ * A row of a virtual list that opens and closes in place, gliding the rows after it; with no
+ * children it is a spacer. Its first child is the toggle, and `onPress` is the toggle's handler,
+ * called at once. The children after it are what the fold opens: as it shuts they stay drawn
+ * where they were, cut off by its rising bottom edge, and a fold among them glides the same
+ * way; with `fadeContents` they fade out quickly instead, for a toggle that shows a summary of
+ * them while shut. The fold's own fill and border follow that edge, and with `edge` its last
+ * child rides it, so a card can keep what it cuts off clear of its border. With `keepOnScreen`, pressing the
+ * toggle keeps that key on screen while the list changes. `focusReturn` names the list that
+ * remembers this row while focus is in it. `order` is its paint order among its siblings, so a
+ * row gliding up can cover one fading out.
+ */
+export const ViewFold = Schema.Struct({
+  edge: Schema.optionalKey(Schema.Boolean),
+  list: Schema.optionalKey(Schema.NonEmptyString),
+  fadeContents: Schema.optionalKey(Schema.Boolean),
+  keepOnScreen: Schema.optionalKey(Schema.NonEmptyString),
+  focusReturn: Schema.optionalKey(Schema.NonEmptyString),
+  order: Schema.optionalKey(
+    Schema.Int.check(Schema.isBetween({ minimum: -32768, maximum: 32767 })),
+  ),
+});
+export type ViewFold = typeof ViewFold.Type;
+
+/** Marks its single child as the top of a scrolling area: when it moves, the hovered id clears. */
+export const ViewScrollOrigin = Schema.Struct({});
+export type ViewScrollOrigin = typeof ViewScrollOrigin.Type;
+
+/**
+ * Makes `id` the hovered one once the pointer has rested on its single child for `openDelay`
+ * milliseconds, and clears it `closeDelay` milliseconds after the pointer leaves. While one is
+ * shown, moving to another shows it at once. A scroll or any press in the window hides it, and
+ * it opens again only once the pointer moves and rests. The view's `overlay` export draws the hovered
+ * id, so hovering never runs the view's `render`. `pressOnDown` presses on pointer down.
+ */
+export const ViewHoverIntent = Schema.Struct({
+  id: Schema.NonEmptyString,
+  openDelay: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))),
+  closeDelay: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))),
+  pressOnDown: Schema.optionalKey(Schema.Boolean),
+});
+export type ViewHoverIntent = typeof ViewHoverIntent.Type;
+
+/**
+ * A text field the host keeps under `id`, so what is typed in it outlives a render and the view
+ * that showed it. It is one line tall and grows a line at a time with its text, up to `maxLines`
+ * when given, then scrolls. Return sends it and Shift+Return starts a new line: `onSubmit` is
+ * called with an event whose `text` is what was typed, and the field empties. A blank field sends
+ * nothing; `onSubmitBlank` is called instead when given. `onChange` is called with the same event
+ * each time typing changes the text, and `onEscape` when Escape is pressed in it. With
+ * `autoFocus`, the field takes focus the first time it shows.
+ */
+export const ViewTextField = Schema.Struct({
+  id: Schema.NonEmptyString,
+  placeholder: Schema.String,
+  maxLines: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
+  autoFocus: Schema.optionalKey(Schema.Boolean),
+});
+export type ViewTextField = typeof ViewTextField.Type;
+
+/** Sends the text field `field` when its single child is pressed, as Return in it does, and focuses the field. */
+export const ViewSubmitField = Schema.Struct({
+  field: Schema.NonEmptyString,
+});
+export type ViewSubmitField = typeof ViewSubmitField.Type;
+
+/** Copies `text` to the clipboard when its single child is pressed, after the child's own press. */
+export const ViewCopyText = Schema.Struct({
+  text: Schema.String,
+});
+export type ViewCopyText = typeof ViewCopyText.Type;
+
+/**
+ * Calls `onPress` with `{ index }` when the command chord of `keys[index]` is pressed while its
+ * single child is on screen and the focused control does not take the key. A key is `mod+` and
+ * one character: Command on macOS, Control elsewhere.
+ */
+export const ViewShortcuts = Schema.Struct({
+  keys: Schema.Array(Schema.String.check(Schema.isPattern(/^mod\+.$/u))),
+});
+export type ViewShortcuts = typeof ViewShortcuts.Type;
+
+/**
+ * Lets its single child be dragged up and down a list of rows `pitch` points apart, or moved a
+ * row at a time with Alt+Up and Alt+Down. `onMove` is called with `phase` `move` and the rows
+ * moved so far in `steps`, then `drop`, or `cancel` when Escape ends the drag.
+ */
+export const ViewDragHandle = Schema.Struct({
+  pitch: Schema.Finite.check(Schema.isGreaterThan(0)),
+});
+export type ViewDragHandle = typeof ViewDragHandle.Type;

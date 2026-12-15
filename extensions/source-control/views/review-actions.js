@@ -1,0 +1,188 @@
+const {
+  anchored,
+  chord,
+  copyText,
+  iconButton,
+  label,
+  menu,
+  menuDivider,
+  menuItem,
+  shortcuts,
+} = require("./view");
+
+const destinations = {
+  github: "Open on GitHub",
+  gitlab: "Open on GitLab",
+  linear: "Open in Linear",
+  jira: "Open in Jira",
+};
+
+module.exports = (input, state, issue) => {
+  const { request, primary, reverted, issues } = input.review;
+  const target = issue ?? request;
+  const tracker = issue?.tracker ?? "github";
+  const prefix = issue ? "issue" : "pr";
+  const title = issue ? "Issue actions" : "Pull request actions";
+  const anchor = prefix + "-actions";
+  const commands = [
+    { key: "mod+shift+c", copy: target.url, id: "link", title: "Copy link" },
+    {
+      key: "mod+shift+k",
+      copy: issue?.key ?? String(request.number),
+      id: "number",
+      title: !issue
+        ? "Copy PR number"
+        : issue.displayKey.startsWith("#")
+          ? "Copy issue number"
+          : "Copy issue ID",
+    },
+  ];
+  const trigger = shortcuts({ keys: commands.map(({ key, copy }) => ({ key, copy })) }, [
+    iconButton({
+      key: anchor,
+      title,
+      symbol: "more",
+      pressed: state.menu,
+      onPress: () => {
+        state.confirm = false;
+        state.menu = true;
+      },
+    }),
+  ]);
+  if (!state.menu) return { trigger };
+
+  const dismiss = () => {
+    state.menu = false;
+    state.reverting = false;
+  };
+  function action(id, symbol, name, run, detail) {
+    return menuItem({
+      key: prefix + "-" + id,
+      symbol,
+      title: name,
+      detail,
+      onPress: () => {
+        dismiss();
+        run();
+      },
+    });
+  }
+  function attach(text) {
+    const entry = {
+      title: issue?.displayKey ?? "#" + request.number,
+      symbol: issue?.tracker ?? "pull-request",
+      url: target.url,
+      text,
+    };
+    const index = input.comments.findIndex((item) => item.url === target.url);
+    if (index >= 0) input.comments[index] = entry;
+    else input.comments.push(entry);
+  }
+  function openRevert() {
+    const revert = input.review.revert();
+    dismiss();
+    input.open({
+      kind: "pull-request",
+      id: "request-" + revert.url,
+      url: revert.url,
+      title: "#" + revert.number,
+    });
+  }
+  const linked = issue ? issues.includes(issue) : primary;
+  const linkAction = issue
+    ? action(
+        linked ? "unlink" : "relink",
+        "link",
+        linked ? "Unlink from this thread" : "Link to this thread",
+        () => input.review.setIssueLinked(issue, !linked),
+      )
+    : primary
+      ? action("unlink", "link", "Unlink from this thread", input.review.unlink)
+      : null;
+  const merged = !issue && request.state === "merged";
+  const overlay = anchored(
+    {
+      anchor,
+      side: "bottom",
+      align: "end",
+      gap: 4,
+      focusReturn: "composer-" + input.threadId,
+      onDismiss: dismiss,
+    },
+    [
+      menu({ key: prefix + "-menu", label: title, width: 304 }, [
+        linkAction,
+        action(
+          "refresh",
+          "reload",
+          "Refresh",
+          issue ? () => input.review.refreshIssue(issue) : input.review.refresh,
+        ),
+        menuDivider(),
+        action(
+          "ask",
+          "comment",
+          "Ask a question",
+          () => attach(target.title),
+          issue ? "Add this issue to the composer." : "Add this pull request to the composer.",
+        ),
+        issue
+          ? action(
+              "explain",
+              "book",
+              "Explain this issue",
+              () =>
+                attach("Explain the problem, expected behavior and open questions in this issue."),
+              "Summarize the problem and expected result.",
+            )
+          : action(
+              "explain",
+              "book",
+              "Explain this PR",
+              () => attach("Explain the changes in this pull request and where to look closely."),
+              "Walk through the diff and what to review.",
+            ),
+        issue
+          ? action("plan", "compose", "Plan in this thread", () =>
+              attach("Plan how to implement and verify this issue."),
+            )
+          : action("fix", "hammer", "Fix findings in this thread", () =>
+              attach(
+                "Fix the outstanding review findings and failing checks on this pull request.",
+              ),
+            ),
+        menuDivider(),
+        action(tracker, "open-file", destinations[tracker] ?? "Open in browser", () =>
+          input.open({ kind: "browser", url: target.url }),
+        ),
+        ...commands.map(({ id, title: name, key, copy }) =>
+          copyText({ text: copy }, [
+            menuItem({
+              key: prefix + "-copy-" + id,
+              symbol: id === "link" ? "link" : "copy",
+              title: name,
+              trailing: [label(chord(key.slice(-1).toUpperCase(), true), "reference")],
+              onPress: dismiss,
+            }),
+          ]),
+        ),
+        merged ? menuDivider() : null,
+        !merged
+          ? null
+          : reverted
+            ? action("reverted", "pull-request", "View revert #" + reverted.number, openRevert)
+            : menuItem({
+                key: "pr-revert",
+                symbol: "revert",
+                title: state.reverting ? "Confirm revert" : "Revert changes",
+                danger: state.reverting,
+                onPress: () => {
+                  if (state.reverting) openRevert();
+                  else state.reverting = true;
+                },
+              }),
+      ]),
+    ],
+  );
+  return { trigger, overlay };
+};

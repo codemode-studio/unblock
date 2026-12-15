@@ -111,25 +111,46 @@ Inter for everything. IBM Plex Mono only for a reference, a branch, a path, a co
 ### Space, shape and elevation
 
 - **Space** is a 4px base: 4, 8, 12, 16, 24, 32.
-- **Radius** tokens: `xs` 2, `sm` 4, `md` 6, `lg` 8, `xl` 10, `panel` 12. A segment is 6, a button 8, a card and a panel 12.
-- **Elevation** has three levels a view can ask for by name, `raised`, `floating` and `overlay`, and the app owns their shadows; an input draws its own inset. Paper has no overlay yet. Each is a half-pixel top highlight (`#FFFFFF0F`, offset -0.5px), a half-pixel ring (`#FFFFFF29`), and a shadow:
+- **Radius** tokens: `xs` 2, `sm` 4, `md` 6, `lg` 8, `xl` 10, `panel` 12. A segment is 6, a button and a row 8, a card in the sidebar 10, a panel and a floating card 12.
+- **A shape inside another is concentric:** its inset is the same on every side, and its radius is the outer radius minus that inset. A row's hover shape inside a sidebar card is inset 2 at radius 8.
+- **Elevation** comes from named shadows shared by Paper and the app. Each surface has a top highlight offset by −0.5px and a 0.5px ring. The table gives their white opacity in the dark theme. Shadow dimensions are vertical offset and blur in pixels. Keep clipping on inner content so the outer shadow can paint.
 
-  | Level    | For                          | Fill                           | Shadow                                            |
-  | -------- | ---------------------------- | ------------------------------ | ------------------------------------------------- |
-  | Inset    | Inputs                       | `bg-base`                      | Inside: 0 1 2 `#00000066`                         |
-  | Raised   | Cards, rows, panels          | `surface-1`, a panel `bg-base` | 0 1 2 and 0 2 4, each `#0000004D`                 |
-  | Floating | Menus, popovers, hover cards | `surface-floating`             | Raised, plus 0 8 16 and 0 16 32, each `#0000004D` |
+  | Shadow     | Use                             | Highlight | Ring | Black shadow          |
+  | ---------- | ------------------------------- | --------- | ---- | --------------------- |
+  | `button`   | Neutral buttons and selects     | 10%       | 20%  | 1/2 at 40%            |
+  | `primary`  | Primary buttons and Send        | 30%       | 40%  | 1/2 at 40%            |
+  | `input`    | Text fields                     | 6%        | 16%  | Inset 1/2 at 40%      |
+  | `track`    | Tab tracks                      | 6%        | 16%  | None                  |
+  | `raised`   | Active tabs, cards and panels   | 6%        | 16%  | 1/2 and 2/4 at 30%    |
+  | `floating` | Menus, popovers and hover cards | 6%        | 16%  | 4/8 and 8/16 at 30%   |
+  | `overlay`  | Dialogs                         | 6%        | 16%  | 8/16 and 16/32 at 30% |
 
 - The ring is a region's edge. Regions are not separated by drawn borders, and the sidebar has no dividers.
 - A surface is earned by being a thing the user opens, moves or selects. Don't box a group that spacing and a section label already separate.
 
 ### Buttons
 
-- **Primary:** fill `surface-inverse`, label and icon `text-on-inverse`. It is the one creating action of a page ("New automation", "Pair") or of a box ("Create", "Build"). A header has at most one.
-- **Neutral:** fill `surface-hover`, label `text-strong`, with the ring. Everything else that needs to look like a button.
+- **Primary:** fill `surface-inverse`, label and icon `text-on-inverse`, with the `primary` shadow. It is the one creating action of a page ("New automation", "Pair") or of a box ("Create", "Build"). A header has at most one.
+- **Destructive:** use ghost buttons with `status-danger` icons and labels, including confirmations. Keep the background transparent and omit the ring at rest. On hover use `surface-hover`. Keep the trash button’s target 32px square. Reset stays neutral, with a plain `icon-base` arrow for inline resets.
+- **Neutral:** fill `surface-hover`, label `text-strong`, with the `button` shadow. Everything else that needs to look like a button.
 - **Icon button:** a square neutral button, the icon in `icon-base`. The "⋯" button has no fill.
-- A button is 32 high alone and 28 high inside a 48px header or the titlebar.
+- Use 32px buttons for page and dialog actions, including in their headers. Keep titlebar icons, thread toolbar actions and composer triggers at 28px. The space switcher, usage and update buttons fill the 30px sidebar footer. Leave 4px between adjacent toolbar buttons and 8px between distinct groups. Measure from the edges of the click targets.
+- Standalone buttons, selects, and tab tracks share a 32px height, 8px corners and the half-pixel ring. Neutral buttons and selects have 12px horizontal padding. Use the `track` shadow on the dark track and the `raised` shadow on the active tab.
+- The active tab is 28px high with 6px corners, inset 2px from the track. Leave 2px between tab faces and keep their click targets touching. Vertical tabs use a 32px-wide track and 28px square faces. Apply these dimensions to the model picker's effort control, mode dropdown and provider rail.
+- Panel tabs keep their width and scroll horizontally with a wheel or trackpad. Fade the clipped edges and hide the scrollbar. Keep the new tab, expand and collapse buttons fixed. Reveal the active tab and its close button on selection, rename and resize.
+- Issue and pull request headers keep one primary action (Build or View diff) beside the same trailing ellipsis menu, even at the minimum panel width. Put composer actions, tracker links and copy shortcuts in that menu.
 - A split button keeps its most likely action on the face and the rest in its menu ("Start thread" holds Fix it, Plan a fix, Ask a question).
+
+### Settings
+
+- On a two-line row, align the avatar or logo with the first line. Keep the trailing action centered on the row.
+- Separate settings groups with the muted section labels used in Threads. Use 13/18 at weight 500 in `text-weak` for these labels.
+- Prefer one overview for settings that fit together. Keep Project, New threads, Checkouts and Scripts on the same project page. Put Add checkout and Add script beside their section labels.
+- Keep single settings editable in place. Open a self-contained form with Save and Cancel in a dialog over the current page. On the project overview, use a 14/18 medium breadcrumb with a muted parent, a slash and the current project. The parent takes you back.
+- Use Components › Pages › Settings dialogs. Center the floating dialog on the Settings window over a scrim. The raised form has a 56px header with one 14/18 medium title and a close button. The 64px footer stays visible below the form. Align destructive actions with the left edge of the fields and Cancel and the primary action with the right. Use 24px side padding and 8px between actions.
+- Stack each script’s command below its name. Align the icon with the name and center the shortcut at the right. Add script and Edit script use a 536px dialog with a full-width command field. Always show Automation as a standard settings section.
+- Use the same recorder wherever people assign keyboard shortcuts. Show only the keycaps for an assigned shortcut and “Set shortcut” for an empty one. Activating either replaces it in place with a recording dot, “Record key” and an Esc keycap. Esc cancels and Backspace clears the binding.
+- Use Components › Pages › Settings controls. Selects and dropdowns share the neutral button's fill, padding and ring. Text-only tabs and segmented controls share its height, radius and outer ring. Keep the dark track and raised selection.
 
 ## The window
 
@@ -143,25 +164,51 @@ Inter for everything. IBM Plex Mono only for a reference, a branch, a path, a co
 
 Copy the artboard "Sidebar · one line" on the Components page, then mark the open thread, bot or page as selected. Every screen shows the same sidebar.
 
-- **Titlebar:** traffic lights, the sidebar toggle, then at the right a search icon and the new-thread button (a light square with a square-and-pen icon), each 28. Search is an icon, not an input.
+- **Titlebar:** traffic lights, the sidebar toggle, then Search and New thread on the right. Both are 28px icon buttons with no fill at rest. New thread uses the square-and-pen icon.
 - **Navigation:** Inbox, Automations, Machines, each 30 high, with a count badge when it has one.
-- **Bots:** rows when expanded (a 22 avatar, the name, a status icon), a stack of avatars when collapsed. Always visible.
+- **Bots:** rows when expanded (a 22 avatar, the name, a status icon), a stack of avatars when collapsed. Always visible. Collapsing flies each avatar from its row into the stack while the names fade and the block closes; expanding flies them back.
 - **Sections:** Active, Working, Snoozed, Settled, in that order, each with a count. Snoozed (moon) and Settled (check in a circle) collapse to one line at the bottom.
+- **Edges.** Two vertical lines run down each side of the sidebar, and everything starts and ends on one of them:
+  - The **outer edge**, 10 in from the sidebar's side. Rows' hover shapes, cards, the selected row, the titlebar's last button and the Inbox count end on it. The artboard "Sidebar · one line" and the Threads screens still put the new-thread button 6 and the Inbox count 10 further in; they are stale there.
+  - The **inner edge**, 10 in from the outer one. Lead slots start on it and trailing items (a count, a status icon, an age, a chevron) end on it, inside a card or out of one.
+- **Containers.** The sidebar is built from four parts, and each one owns its height, padding, radius and slots, so a screen composes them and never sets a padding or an offset of its own: the titlebar (48 high), the row (32, or 30 for navigation, with 10 of padding on each side), the section header (26, the label on the inner edge), and the card (padding 2, radius 10, its rows padded 8 so their content stays on the inner edge).
+- **Gaps.** Rows, cards and headers in a section are 2 apart, and under Projects 4 apart, whatever their kind. A closed project keeps the place and shape of an open one's header row; only the card around it goes.
 - **Every row leads with a 22-wide slot**, then a gap of 10, so titles share one line down the sidebar. A 16 navigation icon, a 20 project tile, a 22 bot avatar and a 14 agent icon each sit centered in it.
 - **How threads are grouped is a setting:** by status or by project.
 - **Grouped by status,** a thread row is one line, 32 high: its project's tile at 20, the title, then at the right either the needs-you icon, a spinner with the run's time, or the thread's age. The same tile repeating down the list is intended.
-- **Grouped by project,** the list sits under a "Projects" label with a "+" that adds a project. Each project is a row, 32 high: its tile at 22, its name, then at the right its most urgent status and how many threads it has. A project on another machine adds that machine's name after its own in `text-weaker`, and the machine icon at the right. Under the pointer the right side becomes "+" and "⋯". An open project is a faintly filled card holding its row and its threads, each thread leading with the agent's icon. Several projects can be open, and there is no Working section.
+- **Grouped by project,** the list sits under a "Projects" label with a "+" that adds a project. Each project is a row, 32 high: its tile at 22, its name, then at the right its most urgent status and how many threads it has. A project on another machine adds that machine's name after its own in `text-weaker`, and the machine icon at the right. Under the pointer the right side becomes "⋯", which stays, pressed, while its menu is open. An open project is a faintly filled card holding its row and its threads, each thread leading with the agent's icon. Several projects can be open, and there is no Working section.
+- A project's "⋯" holds New thread, Copy path and Pin project. Pinned projects lead the list.
+- A group header does the same: under the pointer its status, age and count become "⋯", whose menu holds New thread in group, Pin group, Snooze group (Wake group once all of it sleeps), Settle group, Rename group and Ungroup threads.
 - **A project's tile** shows the first of these the project has: the icon its owner picked in the icon picker (a monogram or an icon on a color, or an emoji with no fill at three quarters of the tile), the icon discovered in its repository, a monogram of its name. A tile shows one glyph: the first of the monogram, whether picked or from the name. The tile has radius 6 and a half-pixel inner ring in `avatar-ring`. A colored tile carries a gradient over its color, from `avatar-sheen` at the top to `avatar-shade` at the bottom, and its glyph is in `avatar-text`: the letter, or a picked icon at 60% of the tile. A discovered image fills the tile and is drawn as it is.
+- **Space tiles** use the same rounded square, gradient, glyph and inner ring as project tiles. Keep the same identity in Settings, the switcher and the sidebar. Both kinds of tile use radius 4 at 16 and smaller.
+- **Bot avatars** are round with the same gradient as colored tiles. Keep the 22-pixel avatar and its 26-pixel working ring identical in the list and collapsed stack. The blue ring is 1 pixel wide with a 1-pixel gap. The row highlight shows selection.
 - **Needs you is an icon on the row.** It is never its own section.
-- **A thread group** is a faintly filled card in the list: a header (stack icon, name, its most urgent status, count, chevron) over one-line rows. Collapsed, it is the header alone. A thread stays in its group while it works. Inside an open project it is its header row over its rows, with no card of its own.
+- **A thread group** is a faintly filled card in the list: a header (stack icon, name, its most urgent status, count, chevron) over one-line rows. Collapsed, it is the header alone. A thread stays in its group while it works. Inside an open project, an open group is a card in the card: `surface-1` with a `border-weak` hairline, set where the project's rows highlight, its rows' highlights filling it to its corners and its rows keeping the project's columns. Closed, it is a plain row.
 - **Hovering a row** opens a floating card: title, repository, machine, branch, worktree, model, then linked pull requests.
-- **Footer:** the spaces' avatars at the left (avatars only, even with one space; a space that needs you carries a dot), then Usage; Update at the far right. Settings lives in the spaces menu.
+- **Footer.** Overlap the 18-pixel space tiles on the left with the current space in front. Show only the tile even with one space. A space that needs you carries a dot. Usage follows the tiles and Update sits at the far right. Settings lives in the spaces menu.
+
+## Menus
+
+- Dropdowns and submenus have 4px of outer padding. Give each row 6px of horizontal padding so content sits 10px from the menu edge. Search fields and headings in a menu share that edge. In the model picker, measure from the divider beside the provider rail.
+- A menu is grouped by what its items act on, with a divider between groups: finding in the thread; its attention (pin, unread, snooze, settle); its name and place; where it goes (another machine, copy); delete last, in `status-danger`.
+- Every item leads with its 15 icon, and a label names the thing it acts on: "Pin thread", "Rename title". Delete is just "Delete".
+- No label ends with "…". An item that opens a submenu ends with a chevron; a shortcut sits at the right in mono.
+- A submenu opens to the right of its item on click, Right or a brief hover. The item stays highlighted as the pointer moves diagonally into the submenu. Left or Escape closes just the submenu and returns focus to its item.
+- A snooze time shows when it wakes at the right.
+- A group's menu snoozes and wakes all its threads at once, and can't snooze while one of them waits on you.
+- Delete asks first, in place of the menu, naming the thread and what goes with it; Cancel and Delete are its only actions.
+- Move to project is a submenu of the projects, the current one checked. Continue on another machine replaces the menu like Delete: the linked machines, one that can't take the thread greyed with the reason under its name, what moving sends, and Cancel and Move to <machine>. A moved thread's composer becomes one line naming where it continues.
+- The chosen item of a menu or dropdown carries a check at its right in `text-interactive`, never a dot before its icon.
+- Closing a composer's menu, by a choice or Escape, puts focus back in its field, so typing goes on.
 
 ## Thread
 
 - **Header:** the title, then at the right "⋯" for the thread's options, a thread-details icon, and the right-panel toggle. Details open in a popover from the header. The header never repeats the thread's machine.
 - **Composer:** a compact model picker with the agent's icon, an access picker, and a send button that is a rounded square. No Build or Plan modes and no microphone.
-- **Model picker:** a rail of agents with Favorites (a star) first, a model list, and a segmented Low, Medium, High, Max effort control in the footer. ⌘1 to ⌘9 belong to favorites.
+- **New thread:** the compose button and New thread in a project's or group's menu open an empty thread, its composer at the bottom and under it the project and where the thread works (New worktree or Current checkout). Sending starts the thread and opens it.
+- **Model picker:** the rail starts with Presets (a bookmark), followed by providers. A preset shows the provider icon, model, effort and mode. ⌘1 to ⌘9 select presets in list order. The footer holds the effort and mode controls.
+- **Providers:** keep the list on the left and the selected provider’s settings on the right. Both panes share a minimum height of 304px. Scroll extra presets within their list so adding a preset keeps the provider panes and model defaults in place. Show the logo, name, version and plan or sign-in status once in the list. Start the scrolling pane with the Enabled switch, followed by account settings, Runtime and Models. Mask personal account details. Each model has a drag handle and a “Show in picker” switch. Hidden models stay in Settings. Reordering models leaves preset shortcuts unchanged.
+- **Presets:** edit the space’s presets directly below the provider split. Reuse the model picker’s rows with a drag handle, shortcut, model, effort, mode and delete button. Dragging a preset changes its shortcut in both places. Keep Reset to defaults and Add preset in the section header. Follow Presets with a New threads section containing separate Default model and Fallback model rows.
 - **Access picker:** Ask for approval, Accept edits, Approve for me, Full access. Full access is in `status-warning`.
 - **Turns rail:** on the right edge of the transcript, one bar of the same size per message, the turns in view brighter with a thin accent line beside them.
 - **Rich content** renders in the thread: the user's images, prototype previews with labelled options and one selected, simulator screenshots.
@@ -231,8 +278,11 @@ Each was tried and rejected. When a design reaches for one, rework the part so i
 
 - **In Paper:** use the file's tokens as CSS variables, put a new component on the Components artboard for the place it lives, and copy an existing part before drawing one. Screens are 1440 by 900.
 - **In a prototype:** keep the surrounding app recognizable by building on the real sidebar and frame. Show labelled options side by side when the direction is not settled here.
+- **In the native catalog:** run `cargo run --locked --example components` from `apps/app`. Add each implemented component and its variants to [the standalone example](apps/app/examples/components/) using the same helpers as the app.
 - **In a view:** name tokens and node properties only. A need the contract lacks becomes a token, a slot or a reusable node in `packages/contracts`, and Paper gets the same token.
 - **Before handing back:** look at the result at full size. Check that a long title is cut and does not wrap, that icons and trailing items share a vertical line across rows, that every string you added is needed, and that nothing in "Refuse these" came back.
+- **Measure, don't eyeball.** Read the artboard's numbers from Paper (padding, gap, radius, size), draw the outer and inner edges over a snapshot of the app at 2x, and compare it with the artboard part by part. An edge, gap or radius that differs from Paper is a bug unless this file decided it. Something that opens, closes or moves is checked frame by frame, not only where it lands.
+- **A visual bug becomes a rule.** When a review finds one, the fix adds the rule here or on the Components page, and to the app's geometry test, so the same kind of bug fails a test next time.
 
 ## Changing this file
 

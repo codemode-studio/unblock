@@ -1,0 +1,575 @@
+{
+  "thread-001": {
+    "preview": {
+      "cwd": "/home/donnes/Work/donnes/vorea/.un/worktrees/thread-001",
+      "generatedAt": "2026-12-11T14:58:00.000Z",
+      "sources": [
+        {
+          "id": "branch-range",
+          "kind": "branch-range",
+          "title": "Branch vs main",
+          "baseRef": "main",
+          "headRef": "un/001c41e2a9",
+          "diff": "diff --git a/admin/src/hooks/use-last-workspace.ts b/admin/src/hooks/use-last-workspace.ts\n--- a/admin/src/hooks/use-last-workspace.ts\n+++ b/admin/src/hooks/use-last-workspace.ts\n@@ -12,3 +12,4 @@\n export function useLastWorkspace() {\n-  return useWorkspace()\n+  const id = useDeviceId()\n+  return useWorkspace(id)\n }\ndiff --git a/admin/src/routes/__root.tsx b/admin/src/routes/__root.tsx\n--- a/admin/src/routes/__root.tsx\n+++ b/admin/src/routes/__root.tsx\n@@ -31,3 +31,4 @@\n function Root() {\n+  useLastWorkspace()\n   return <Outlet />\n }\n",
+          "diffHash": "b9d8f10fb2e67017db5ac626b8b39f29871fd766af11b19a6b72ccfad479fc82",
+          "truncated": false,
+          "files": [
+            {
+              "path": "admin/src/hooks/use-last-workspace.ts",
+              "previousPath": null,
+              "additions": 2,
+              "deletions": 1
+            },
+            {
+              "path": "admin/src/routes/__root.tsx",
+              "previousPath": null,
+              "additions": 1,
+              "deletions": 0
+            }
+          ]
+        },
+        {
+          "id": "working-tree",
+          "kind": "working-tree",
+          "title": "Uncommitted",
+          "baseRef": "HEAD",
+          "headRef": null,
+          "diff": "diff --git a/admin/src/hooks/use-last-workspace.ts b/admin/src/hooks/use-last-workspace.ts\n--- a/admin/src/hooks/use-last-workspace.ts\n+++ b/admin/src/hooks/use-last-workspace.ts\n@@ -12,3 +12,4 @@\n export function useLastWorkspace() {\n-  return useWorkspace()\n+  const id = useDeviceId()\n+  return useWorkspace(id)\n }\n",
+          "diffHash": "925e304a785d3a76e4ea361e38b4030fc53477dc052f92bdacf0eece7aeea438",
+          "truncated": false,
+          "files": [
+            {
+              "path": "admin/src/hooks/use-last-workspace.ts",
+              "previousPath": null,
+              "additions": 2,
+              "deletions": 1
+            }
+          ]
+        },
+        {
+          "id": "b9d8f10f",
+          "kind": "commit",
+          "title": "Remember the last workspace",
+          "baseRef": "HEAD~1",
+          "headRef": "b9d8f10f",
+          "diff": "diff --git a/admin/src/routes/__root.tsx b/admin/src/routes/__root.tsx\n--- a/admin/src/routes/__root.tsx\n+++ b/admin/src/routes/__root.tsx\n@@ -31,3 +31,4 @@\n function Root() {\n+  useLastWorkspace()\n   return <Outlet />\n }\n",
+          "diffHash": "772bb55c702a197e96a16e8a0083cbb07f14d29a2f85d9a7e4cb93683705eed3",
+          "truncated": false,
+          "files": [
+            {
+              "path": "admin/src/routes/__root.tsx",
+              "previousPath": null,
+              "additions": 1,
+              "deletions": 0
+            }
+          ],
+          "commitSubject": "Remember the last workspace"
+        }
+      ]
+    },
+    "lastTurn": {
+      "threadId": "thread-001",
+      "fromTurnCount": 0,
+      "toTurnCount": 1,
+      "diff": "diff --git a/admin/src/hooks/use-last-workspace.ts b/admin/src/hooks/use-last-workspace.ts\n--- a/admin/src/hooks/use-last-workspace.ts\n+++ b/admin/src/hooks/use-last-workspace.ts\n@@ -12,3 +12,4 @@\n export function useLastWorkspace() {\n-  return useWorkspace()\n+  const id = useDeviceId()\n+  return useWorkspace(id)\n }\n"
+    }
+  },
+  "thread-002": {
+    "preview": {
+      "cwd": "/home/donnes/Work/donnes/unblock/.un/worktrees/thread-002",
+      "generatedAt": "2026-12-11T14:55:00.000Z",
+      "sources": [
+        {
+          "id": "branch-range",
+          "kind": "branch-range",
+          "title": "Branch vs main",
+          "baseRef": "main",
+          "headRef": "un/002c41e2a9",
+          "diff": "diff --git a/apps/app/src/window.rs b/apps/app/src/window.rs\n--- a/apps/app/src/window.rs\n+++ b/apps/app/src/window.rs\n@@ -34,1 +34,1 @@\n-    let title = \"ADE\";\n+    let title = \"Unblock\";\ndiff --git a/apps/app/Cargo.toml b/apps/app/Cargo.toml\n--- a/apps/app/Cargo.toml\n+++ b/apps/app/Cargo.toml\n@@ -1,2 +1,2 @@\n [package]\n-name = \"ade\"\n+name = \"unblock\"\n",
+          "diffHash": "5a5fb705d56d266fe79581e679890d6319ae868e38459f4f501e1e43ef07ddd6",
+          "truncated": false,
+          "files": [
+            {
+              "path": "apps/app/src/window.rs",
+              "previousPath": null,
+              "additions": 1,
+              "deletions": 1
+            },
+            {
+              "path": "apps/app/Cargo.toml",
+              "previousPath": null,
+              "additions": 1,
+              "deletions": 1
+            }
+          ]
+        },
+        {
+          "id": "working-tree",
+          "kind": "working-tree",
+          "title": "Uncommitted",
+          "baseRef": "HEAD",
+          "headRef": null,
+          "diff": "diff --git a/apps/app/src/window.rs b/apps/app/src/window.rs\n--- a/apps/app/src/window.rs\n+++ b/apps/app/src/window.rs\n@@ -34,1 +34,1 @@\n-    let title = \"ADE\";\n+    let title = \"Unblock\";\n",
+          "diffHash": "5c8c11db891d4d36be46f7f969a18a8f9fb19f7e71b6890a7b5bd7a2848ce20d",
+          "truncated": false,
+          "files": [
+            {
+              "path": "apps/app/src/window.rs",
+              "previousPath": null,
+              "additions": 1,
+              "deletions": 1
+            }
+          ]
+        },
+        {
+          "id": "5a5fb705",
+          "kind": "commit",
+          "title": "Rename the desktop client",
+          "baseRef": "HEAD~1",
+          "headRef": "5a5fb705",
+          "diff": "diff --git a/apps/app/Cargo.toml b/apps/app/Cargo.toml\n--- a/apps/app/Cargo.toml\n+++ b/apps/app/Cargo.toml\n@@ -1,2 +1,2 @@\n [package]\n-name = \"ade\"\n+name = \"unblock\"\n",
+          "diffHash": "05b33f971f649a457ffc67a5d788ab39ee72907fca6a4135cd8de55eeca697d7",
+          "truncated": false,
+          "files": [
+            {
+              "path": "apps/app/Cargo.toml",
+              "previousPath": null,
+              "additions": 1,
+              "deletions": 1
+            }
+          ],
+          "commitSubject": "Rename the desktop client"
+        }
+      ]
+    },
+    "lastTurn": {
+      "threadId": "thread-002",
+      "fromTurnCount": 1,
+      "toTurnCount": 2,
+      "diff": "diff --git a/apps/app/src/window.rs b/apps/app/src/window.rs\n--- a/apps/app/src/window.rs\n+++ b/apps/app/src/window.rs\n@@ -34,1 +34,1 @@\n-    let title = \"ADE\";\n+    let title = \"Unblock\";\n"
+    }
+  },
+  "thread-003": {
+    "preview": {
+      "cwd": "/home/donnes/Work/donnes/monodrive/.un/worktrees/thread-003",
+      "generatedAt": "2026-12-11T14:48:00.000Z",
+      "sources": [
+        {
+          "id": "branch-range",
+          "kind": "branch-range",
+          "title": "Branch vs main",
+          "baseRef": "main",
+          "headRef": "un/003c41e2a9",
+          "diff": "diff --git a/website/scripts/fetch-releases.ts b/website/scripts/fetch-releases.ts\n--- a/website/scripts/fetch-releases.ts\n+++ b/website/scripts/fetch-releases.ts\n@@ -18,8 +18,11 @@\n const releases = client.list().pipe(\n-  Effect.retry({ times: 3 }),\n-  Effect.catchAll(() => Effect.succeed([])),\n+  Effect.retry({\n+    times: 3,\n+    schedule: Schedule.exponential(\"250 millis\"),\n+  }),\n+  Effect.catch(() => Effect.succeed([])),\n )\n \n export const latest = releases.pipe(\n   Effect.map((items) => items.at(0)),\n )\ndiff --git a/website/scripts/changelog.ts b/website/scripts/changelog.ts\n--- a/website/scripts/changelog.ts\n+++ b/website/scripts/changelog.ts\n@@ -42,4 +42,6 @@\n const entries = yield* readChangelog()\n-const versions = entries.map(format)\n+const versions = entries\n+  .filter((entry) => !entry.draft)\n+  .map(format)\n \n yield* writeIndex(versions)\ndiff --git a/website/scripts/og-images.ts b/website/scripts/og-images.ts\n--- a/website/scripts/og-images.ts\n+++ b/website/scripts/og-images.ts\n@@ -6,7 +6,10 @@\n import { Effect } from \"effect\"\n-import { NodeRuntime } from \"@effect/platform-node\"\n+import * as NodeRuntime from \"@effect/platform-node/NodeRuntime\"\n \n const build = Effect.gen(function* () {\n   const posts = yield* readPosts()\n-  yield* Effect.all(posts.map(render))\n+  yield* Effect.forEach(posts, render, {\n+    concurrency: 4,\n+    discard: true,\n+  })\n })\n",
+          "diffHash": "ffb961a6aff6558b9fdd6bc304f0dbc850ddecf307eaa54f9cb4edc249629b5a",
+          "truncated": false,
+          "files": [
+            {
+              "path": "website/scripts/fetch-releases.ts",
+              "previousPath": null,
+              "additions": 5,
+              "deletions": 2
+            },
+            {
+              "path": "website/scripts/changelog.ts",
+              "previousPath": null,
+              "additions": 3,
+              "deletions": 1
+            },
+            {
+              "path": "website/scripts/og-images.ts",
+              "previousPath": null,
+              "additions": 5,
+              "deletions": 2
+            }
+          ]
+        },
+        {
+          "id": "working-tree",
+          "kind": "working-tree",
+          "title": "Uncommitted",
+          "baseRef": "HEAD",
+          "headRef": null,
+          "diff": "diff --git a/website/scripts/fetch-releases.ts b/website/scripts/fetch-releases.ts\n--- a/website/scripts/fetch-releases.ts\n+++ b/website/scripts/fetch-releases.ts\n@@ -18,8 +18,11 @@\n const releases = client.list().pipe(\n-  Effect.retry({ times: 3 }),\n-  Effect.catchAll(() => Effect.succeed([])),\n+  Effect.retry({\n+    times: 3,\n+    schedule: Schedule.exponential(\"250 millis\"),\n+  }),\n+  Effect.catch(() => Effect.succeed([])),\n )\n \n export const latest = releases.pipe(\n   Effect.map((items) => items.at(0)),\n )\ndiff --git a/website/scripts/changelog.ts b/website/scripts/changelog.ts\n--- a/website/scripts/changelog.ts\n+++ b/website/scripts/changelog.ts\n@@ -42,4 +42,6 @@\n const entries = yield* readChangelog()\n-const versions = entries.map(format)\n+const versions = entries\n+  .filter((entry) => !entry.draft)\n+  .map(format)\n \n yield* writeIndex(versions)\n",
+          "diffHash": "6f0633200e552805a17e11a3026f565368cf4f33c427002d43722652ae203f9a",
+          "truncated": false,
+          "files": [
+            {
+              "path": "website/scripts/fetch-releases.ts",
+              "previousPath": null,
+              "additions": 5,
+              "deletions": 2
+            },
+            {
+              "path": "website/scripts/changelog.ts",
+              "previousPath": null,
+              "additions": 3,
+              "deletions": 1
+            }
+          ]
+        },
+        {
+          "id": "ffb961a6",
+          "kind": "commit",
+          "title": "Update the Open Graph generator",
+          "baseRef": "HEAD~1",
+          "headRef": "ffb961a6",
+          "diff": "diff --git a/website/scripts/og-images.ts b/website/scripts/og-images.ts\n--- a/website/scripts/og-images.ts\n+++ b/website/scripts/og-images.ts\n@@ -6,7 +6,10 @@\n import { Effect } from \"effect\"\n-import { NodeRuntime } from \"@effect/platform-node\"\n+import * as NodeRuntime from \"@effect/platform-node/NodeRuntime\"\n \n const build = Effect.gen(function* () {\n   const posts = yield* readPosts()\n-  yield* Effect.all(posts.map(render))\n+  yield* Effect.forEach(posts, render, {\n+    concurrency: 4,\n+    discard: true,\n+  })\n })\n",
+          "diffHash": "17e70cdb193fb7426a681ac7c7a55c29ab71651059f2295bf9a5e6210711c63c",
+          "truncated": false,
+          "files": [
+            {
+              "path": "website/scripts/og-images.ts",
+              "previousPath": null,
+              "additions": 5,
+              "deletions": 2
+            }
+          ],
+          "commitSubject": "Update the Open Graph generator"
+        }
+      ]
+    },
+    "lastTurn": {
+      "threadId": "thread-003",
+      "fromTurnCount": 0,
+      "toTurnCount": 1,
+      "diff": "diff --git a/website/scripts/fetch-releases.ts b/website/scripts/fetch-releases.ts\n--- a/website/scripts/fetch-releases.ts\n+++ b/website/scripts/fetch-releases.ts\n@@ -18,8 +18,11 @@\n const releases = client.list().pipe(\n-  Effect.retry({ times: 3 }),\n-  Effect.catchAll(() => Effect.succeed([])),\n+  Effect.retry({\n+    times: 3,\n+    schedule: Schedule.exponential(\"250 millis\"),\n+  }),\n+  Effect.catch(() => Effect.succeed([])),\n )\n \n export const latest = releases.pipe(\n   Effect.map((items) => items.at(0)),\n )\n"
+    }
+  },
+  "thread-004": {
+    "preview": {
+      "cwd": "/home/donnes/Work/donnes/vorea/.un/worktrees/thread-004",
+      "generatedAt": "2026-12-11T13:00:00.000Z",
+      "sources": [
+        {
+          "id": "branch-range",
+          "kind": "branch-range",
+          "title": "Branch vs main",
+          "baseRef": "main",
+          "headRef": "un/004c41e2a9",
+          "diff": "diff --git a/admin/RELEASE.md b/admin/RELEASE.md\n--- a/admin/RELEASE.md\n+++ b/admin/RELEASE.md\n@@ -1,3 +1,6 @@\n # Release notes\n \n+Reopen your last workspace on this device.\n+Catalog filters and selection are restored.\n+\n ## Fixes\n",
+          "diffHash": "1122e3914488d69cb5c6ce6821cd9ddec040f939ba36b18f269b630af5c4e381",
+          "truncated": false,
+          "files": [
+            {
+              "path": "admin/RELEASE.md",
+              "previousPath": null,
+              "additions": 3,
+              "deletions": 0
+            }
+          ]
+        },
+        {
+          "id": "working-tree",
+          "kind": "working-tree",
+          "title": "Uncommitted",
+          "baseRef": "HEAD",
+          "headRef": null,
+          "diff": "",
+          "diffHash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "truncated": false,
+          "files": []
+        },
+        {
+          "id": "1122e391",
+          "kind": "commit",
+          "title": "Document workspace restore",
+          "baseRef": "HEAD~1",
+          "headRef": "1122e391",
+          "diff": "diff --git a/admin/RELEASE.md b/admin/RELEASE.md\n--- a/admin/RELEASE.md\n+++ b/admin/RELEASE.md\n@@ -1,3 +1,6 @@\n # Release notes\n \n+Reopen your last workspace on this device.\n+Catalog filters and selection are restored.\n+\n ## Fixes\n",
+          "diffHash": "1122e3914488d69cb5c6ce6821cd9ddec040f939ba36b18f269b630af5c4e381",
+          "truncated": false,
+          "files": [
+            {
+              "path": "admin/RELEASE.md",
+              "previousPath": null,
+              "additions": 3,
+              "deletions": 0
+            }
+          ],
+          "commitSubject": "Document workspace restore"
+        }
+      ]
+    },
+    "lastTurn": {
+      "threadId": "thread-004",
+      "fromTurnCount": 0,
+      "toTurnCount": 1,
+      "diff": "diff --git a/admin/RELEASE.md b/admin/RELEASE.md\n--- a/admin/RELEASE.md\n+++ b/admin/RELEASE.md\n@@ -1,3 +1,6 @@\n # Release notes\n \n+Reopen your last workspace on this device.\n+Catalog filters and selection are restored.\n+\n ## Fixes\n"
+    }
+  },
+  "thread-005": {
+    "preview": {
+      "cwd": "/home/donnes/Work/donnes/unblock/.un/worktrees/thread-005",
+      "generatedAt": "2026-12-10T15:00:00.000Z",
+      "sources": [
+        {
+          "id": "branch-range",
+          "kind": "branch-range",
+          "title": "Branch vs main",
+          "baseRef": "main",
+          "headRef": "un/005c41e2a9",
+          "diff": "diff --git a/apps/app/src/main.rs b/apps/app/src/main.rs\n--- a/apps/app/src/main.rs\n+++ b/apps/app/src/main.rs\n@@ -14,4 +14,6 @@\n fn main() {\n+    let started = Instant::now();\n     let spec = window::spec();\n+    report_startup(started);\n     run(spec);\n }\n",
+          "diffHash": "94c439ceaebfdc83b54cdee8c111d77ce6a7a1b6d0a826e5ba7469615a934278",
+          "truncated": false,
+          "files": [
+            {
+              "path": "apps/app/src/main.rs",
+              "previousPath": null,
+              "additions": 2,
+              "deletions": 0
+            }
+          ]
+        },
+        {
+          "id": "working-tree",
+          "kind": "working-tree",
+          "title": "Uncommitted",
+          "baseRef": "HEAD",
+          "headRef": null,
+          "diff": "",
+          "diffHash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "truncated": false,
+          "files": []
+        },
+        {
+          "id": "94c439ce",
+          "kind": "commit",
+          "title": "Measure first frame",
+          "baseRef": "HEAD~1",
+          "headRef": "94c439ce",
+          "diff": "diff --git a/apps/app/src/main.rs b/apps/app/src/main.rs\n--- a/apps/app/src/main.rs\n+++ b/apps/app/src/main.rs\n@@ -14,4 +14,6 @@\n fn main() {\n+    let started = Instant::now();\n     let spec = window::spec();\n+    report_startup(started);\n     run(spec);\n }\n",
+          "diffHash": "94c439ceaebfdc83b54cdee8c111d77ce6a7a1b6d0a826e5ba7469615a934278",
+          "truncated": false,
+          "files": [
+            {
+              "path": "apps/app/src/main.rs",
+              "previousPath": null,
+              "additions": 2,
+              "deletions": 0
+            }
+          ],
+          "commitSubject": "Measure first frame"
+        }
+      ]
+    },
+    "lastTurn": {
+      "threadId": "thread-005",
+      "fromTurnCount": 0,
+      "toTurnCount": 1,
+      "diff": "diff --git a/apps/app/src/main.rs b/apps/app/src/main.rs\n--- a/apps/app/src/main.rs\n+++ b/apps/app/src/main.rs\n@@ -14,4 +14,6 @@\n fn main() {\n+    let started = Instant::now();\n     let spec = window::spec();\n+    report_startup(started);\n     run(spec);\n }\n"
+    }
+  },
+  "thread-006": {
+    "preview": {
+      "cwd": "/home/donnes/Work/donnes/unblock/.un/worktrees/thread-006",
+      "generatedAt": "2026-12-11T15:00:00.000Z",
+      "sources": [
+        {
+          "id": "branch-range",
+          "kind": "branch-range",
+          "title": "Branch vs main",
+          "baseRef": "main",
+          "headRef": "un/006c41e2a9",
+          "diff": "diff --git a/extensions/threads/views/thread.js b/extensions/threads/views/thread.js\n--- a/extensions/threads/views/thread.js\n+++ b/extensions/threads/views/thread.js\n@@ -91,3 +91,4 @@\n   return col({ grow: 1 }, [\n+    timeline(thread),\n     composer(thread),\n   ]);\ndiff --git a/apps/app/src/window.rs b/apps/app/src/window.rs\n--- a/apps/app/src/window.rs\n+++ b/apps/app/src/window.rs\n@@ -132,1 +132,1 @@\n-        let page = empty();\n+        let page = thread.render();\n",
+          "diffHash": "9b144b62a19d19e7fef4e7a85f53ba5c222bf54eb606edd0b57f9b4a5fd76ae5",
+          "truncated": false,
+          "files": [
+            {
+              "path": "extensions/threads/views/thread.js",
+              "previousPath": null,
+              "additions": 1,
+              "deletions": 0
+            },
+            {
+              "path": "apps/app/src/window.rs",
+              "previousPath": null,
+              "additions": 1,
+              "deletions": 1
+            }
+          ]
+        },
+        {
+          "id": "working-tree",
+          "kind": "working-tree",
+          "title": "Uncommitted",
+          "baseRef": "HEAD",
+          "headRef": null,
+          "diff": "diff --git a/extensions/threads/views/thread.js b/extensions/threads/views/thread.js\n--- a/extensions/threads/views/thread.js\n+++ b/extensions/threads/views/thread.js\n@@ -91,3 +91,4 @@\n   return col({ grow: 1 }, [\n+    timeline(thread),\n     composer(thread),\n   ]);\n",
+          "diffHash": "c5b04a7bb383d42c9e083d6c541e5035aa97d3d9b1388cfd76e3dbaa0f80d886",
+          "truncated": false,
+          "files": [
+            {
+              "path": "extensions/threads/views/thread.js",
+              "previousPath": null,
+              "additions": 1,
+              "deletions": 0
+            }
+          ]
+        },
+        {
+          "id": "9b144b62",
+          "kind": "commit",
+          "title": "Show the thread timeline",
+          "baseRef": "HEAD~1",
+          "headRef": "9b144b62",
+          "diff": "diff --git a/apps/app/src/window.rs b/apps/app/src/window.rs\n--- a/apps/app/src/window.rs\n+++ b/apps/app/src/window.rs\n@@ -132,1 +132,1 @@\n-        let page = empty();\n+        let page = thread.render();\n",
+          "diffHash": "021ad0faabfadd75ec94c116111074f65e7c5f021ca36ffe18edc878d9f837a2",
+          "truncated": false,
+          "files": [
+            {
+              "path": "apps/app/src/window.rs",
+              "previousPath": null,
+              "additions": 1,
+              "deletions": 1
+            }
+          ],
+          "commitSubject": "Show the thread timeline"
+        }
+      ]
+    },
+    "lastTurn": {
+      "threadId": "thread-006",
+      "fromTurnCount": 0,
+      "toTurnCount": 1,
+      "diff": "diff --git a/extensions/threads/views/thread.js b/extensions/threads/views/thread.js\n--- a/extensions/threads/views/thread.js\n+++ b/extensions/threads/views/thread.js\n@@ -91,3 +91,4 @@\n   return col({ grow: 1 }, [\n+    timeline(thread),\n     composer(thread),\n   ]);\n"
+    }
+  },
+  "thread-007": {
+    "preview": {
+      "cwd": "/home/donnes/Work/donnes/monodrive/.un/worktrees/thread-007",
+      "generatedAt": "2026-12-11T14:59:00.000Z",
+      "sources": [
+        {
+          "id": "branch-range",
+          "kind": "branch-range",
+          "title": "Branch vs main",
+          "baseRef": "main",
+          "headRef": "un/007c41e2a9",
+          "diff": "diff --git a/packaging/aur/PKGBUILD b/packaging/aur/PKGBUILD\n--- a/packaging/aur/PKGBUILD\n+++ b/packaging/aur/PKGBUILD\n@@ -1,2 +1,3 @@\n pkgname=monodrive\n-pkgrel=1\n+pkgrel=2\n+arch=('x86_64')\ndiff --git a/packaging/linux/monodrive.desktop b/packaging/linux/monodrive.desktop\n--- a/packaging/linux/monodrive.desktop\n+++ b/packaging/linux/monodrive.desktop\n@@ -1,2 +1,4 @@\n [Desktop Entry]\n Name=Monodrive\n+Exec=monodrive %U\n+Icon=monodrive\n",
+          "diffHash": "d4760f089235f6cca2166689717d30b314d7a330fb6df993093daa1935761f62",
+          "truncated": false,
+          "files": [
+            {
+              "path": "packaging/aur/PKGBUILD",
+              "previousPath": null,
+              "additions": 2,
+              "deletions": 1
+            },
+            {
+              "path": "packaging/linux/monodrive.desktop",
+              "previousPath": null,
+              "additions": 2,
+              "deletions": 0
+            }
+          ]
+        },
+        {
+          "id": "working-tree",
+          "kind": "working-tree",
+          "title": "Uncommitted",
+          "baseRef": "HEAD",
+          "headRef": null,
+          "diff": "diff --git a/packaging/aur/PKGBUILD b/packaging/aur/PKGBUILD\n--- a/packaging/aur/PKGBUILD\n+++ b/packaging/aur/PKGBUILD\n@@ -1,2 +1,3 @@\n pkgname=monodrive\n-pkgrel=1\n+pkgrel=2\n+arch=('x86_64')\n",
+          "diffHash": "5cd6e66739b2e4dd45e11dc5b0d0daafcd1ece17c84ba53bb4f322fe32e3d6f6",
+          "truncated": false,
+          "files": [
+            {
+              "path": "packaging/aur/PKGBUILD",
+              "previousPath": null,
+              "additions": 2,
+              "deletions": 1
+            }
+          ]
+        },
+        {
+          "id": "d4760f08",
+          "kind": "commit",
+          "title": "Add Linux launcher",
+          "baseRef": "HEAD~1",
+          "headRef": "d4760f08",
+          "diff": "diff --git a/packaging/linux/monodrive.desktop b/packaging/linux/monodrive.desktop\n--- a/packaging/linux/monodrive.desktop\n+++ b/packaging/linux/monodrive.desktop\n@@ -1,2 +1,4 @@\n [Desktop Entry]\n Name=Monodrive\n+Exec=monodrive %U\n+Icon=monodrive\n",
+          "diffHash": "9aa2302688380563707c07ea4a33faba2048f671e02cce206c74c02187411f3a",
+          "truncated": false,
+          "files": [
+            {
+              "path": "packaging/linux/monodrive.desktop",
+              "previousPath": null,
+              "additions": 2,
+              "deletions": 0
+            }
+          ],
+          "commitSubject": "Add Linux launcher"
+        }
+      ]
+    },
+    "lastTurn": {
+      "threadId": "thread-007",
+      "fromTurnCount": 2,
+      "toTurnCount": 3,
+      "diff": "diff --git a/packaging/aur/PKGBUILD b/packaging/aur/PKGBUILD\n--- a/packaging/aur/PKGBUILD\n+++ b/packaging/aur/PKGBUILD\n@@ -1,2 +1,3 @@\n pkgname=monodrive\n-pkgrel=1\n+pkgrel=2\n+arch=('x86_64')\n"
+    }
+  },
+  "thread-018": {
+    "preview": {
+      "cwd": "/home/donnes/Work/donnes/vorea/.un/worktrees/thread-018",
+      "generatedAt": "2026-12-10T12:00:00.000Z",
+      "sources": [
+        {
+          "id": "branch-range",
+          "kind": "branch-range",
+          "title": "Branch vs main",
+          "baseRef": "main",
+          "headRef": "un/018c41e2a9",
+          "diff": "diff --git a/admin/src/lib/format.test.ts b/admin/src/lib/format.test.ts\n--- a/admin/src/lib/format.test.ts\n+++ b/admin/src/lib/format.test.ts\n@@ -9,2 +9,5 @@\n describe(\"currency\", () => {\n+  it(\"formats zero\", () => {\n+    expect(currency(0)).toBe(\"$0.00\")\n+  })\n })\n",
+          "diffHash": "01d667623d4126f5d547a85b4c93909eae127e218dc297e710b302614ff645e1",
+          "truncated": false,
+          "files": [
+            {
+              "path": "admin/src/lib/format.test.ts",
+              "previousPath": null,
+              "additions": 3,
+              "deletions": 0
+            }
+          ]
+        },
+        {
+          "id": "working-tree",
+          "kind": "working-tree",
+          "title": "Uncommitted",
+          "baseRef": "HEAD",
+          "headRef": null,
+          "diff": "",
+          "diffHash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "truncated": false,
+          "files": []
+        },
+        {
+          "id": "01d66762",
+          "kind": "commit",
+          "title": "Test zero amounts",
+          "baseRef": "HEAD~1",
+          "headRef": "01d66762",
+          "diff": "diff --git a/admin/src/lib/format.test.ts b/admin/src/lib/format.test.ts\n--- a/admin/src/lib/format.test.ts\n+++ b/admin/src/lib/format.test.ts\n@@ -9,2 +9,5 @@\n describe(\"currency\", () => {\n+  it(\"formats zero\", () => {\n+    expect(currency(0)).toBe(\"$0.00\")\n+  })\n })\n",
+          "diffHash": "01d667623d4126f5d547a85b4c93909eae127e218dc297e710b302614ff645e1",
+          "truncated": false,
+          "files": [
+            {
+              "path": "admin/src/lib/format.test.ts",
+              "previousPath": null,
+              "additions": 3,
+              "deletions": 0
+            }
+          ],
+          "commitSubject": "Test zero amounts"
+        }
+      ]
+    },
+    "lastTurn": {
+      "threadId": "thread-018",
+      "fromTurnCount": 0,
+      "toTurnCount": 1,
+      "diff": "diff --git a/admin/src/lib/format.test.ts b/admin/src/lib/format.test.ts\n--- a/admin/src/lib/format.test.ts\n+++ b/admin/src/lib/format.test.ts\n@@ -9,2 +9,5 @@\n describe(\"currency\", () => {\n+  it(\"formats zero\", () => {\n+    expect(currency(0)).toBe(\"$0.00\")\n+  })\n })\n"
+    }
+  }
+}

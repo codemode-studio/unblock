@@ -1,0 +1,52 @@
+{
+  "sessions": {
+    "thread-003": {
+      "threadId": "thread-003",
+      "terminalId": "terminal-1",
+      "cwd": "/home/donnes/Work/donnes/monodrive/.un/worktrees/thread-003",
+      "worktreePath": "/home/donnes/Work/donnes/monodrive/.un/worktrees/thread-003",
+      "status": "running",
+      "pid": 494,
+      "history": "$ git status --short\n \u001b[33mM\u001b[0m website/scripts/changelog.ts\n \u001b[33mM\u001b[0m website/scripts/fetch-releases.ts\n\n$ pnpm test\n\n\u001b[36m RUN \u001b[0m  website\n\n \u001b[32m✓\u001b[0m website/scripts/releases.test.ts (4 tests) 33ms\n\n Test Files  \u001b[32m1 passed\u001b[0m (1)\n      Tests  \u001b[32m4 passed\u001b[0m (4)\n   Duration  386ms\n\n$ pnpm dev\n\n  \u001b[32mVITE\u001b[0m   ready in 214 ms\n\n  Local   http://localhost:5173/\n  \u001b[90mPress h for help\u001b[0m\n^C\n",
+      "label": "Terminal",
+      "exitCode": null,
+      "exitSignal": null,
+      "updatedAt": "2026-12-11T14:58:00.000Z"
+    },
+    "thread-001": {
+      "threadId": "thread-001",
+      "terminalId": "terminal-1",
+      "cwd": "/home/donnes/Work/donnes/vorea/.un/worktrees/thread-001",
+      "worktreePath": "/home/donnes/Work/donnes/vorea/.un/worktrees/thread-001",
+      "status": "running",
+      "pid": 492,
+      "history": "$ pnpm dev\n\n  \u001b[32mVITE\u001b[0m   ready in 182 ms\n\n  Local   http://localhost:3000/produtos/legging-flare-move\n^C\n",
+      "label": "Terminal",
+      "exitCode": null,
+      "exitSignal": null,
+      "updatedAt": "2026-12-11T14:58:00.000Z"
+    },
+    "thread-004": {
+      "threadId": "thread-004",
+      "terminalId": "terminal-1",
+      "cwd": "/home/donnes/Work/donnes/vorea/.un/worktrees/thread-004",
+      "worktreePath": "/home/donnes/Work/donnes/vorea/.un/worktrees/thread-004",
+      "status": "running",
+      "pid": 495,
+      "history": "$ pnpm dev\n\n  \u001b[32mVITE\u001b[0m   ready in 182 ms\n\n  Local   http://localhost:3000/produtos/legging-flare-move\n^C\n",
+      "label": "Terminal",
+      "exitCode": null,
+      "exitSignal": null,
+      "updatedAt": "2026-12-11T14:58:00.000Z"
+    }
+  },
+  "responses": {
+    "pnpm test": "\u001b[32m✓\u001b[0m Unit tests passed\n\u001b[32m✓\u001b[0m Integration tests passed\n\n\u001b[32m12 passed\u001b[0m  386 ms",
+    "pnpm dev": "\u001b[32mReady\u001b[0m in 214 ms\n\n  Local   http://localhost:5173/",
+    "pnpm install": "Lockfile is up to date\n\u001b[32mAlready up to date\u001b[0m",
+    "pnpm check": "\u001b[32m✓\u001b[0m Types checked\n\u001b[32m✓\u001b[0m No lint errors",
+    "cargo test": "running 22 tests\n\u001b[32mtest result: ok.\u001b[0m 22 passed; 0 failed",
+    "node --version": "v24.13.0",
+    "whoami": "donnes"
+  }
+}

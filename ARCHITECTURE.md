@@ -44,7 +44,7 @@ Built-ins use the same SDK as extensions in a user's space. A folder's name is i
 
 [`apps/cli/`](apps/cli/src/) is both the Node host and a client. [`serve.ts`](apps/cli/src/serve.ts) builds the kernel's Effect layers. [`cli.ts`](apps/cli/src/cli.ts) and [`mcp.ts`](apps/cli/src/mcp.ts) adapt requests to the protocol. Keep server imports off the client startup path.
 
-[`scripts/`](scripts/) owns development tooling, including isolated kernels, port verification and benchmarks. Desktop, web and phone are planned clients. Their [view model](#views) keeps business logic in extensions.
+[`scripts/`](scripts/) owns development tooling, including isolated kernels, port verification and benchmarks. The [desktop app](apps/app/) uses Rune. Its [view model](#views) keeps business logic in extensions. Web and phone clients are planned.
 
 ## Choosing a layer
 
@@ -74,7 +74,9 @@ The generated command returns `"Hello, Ana"`. To customize it, edit `src/index.t
 
 ### Views
 
-The planned Rust client uses Rune on desktop and web. The home kernel supplies the views, layout and theme for a window. Remote machines supply data. The smaller Expo phone app uses the same protocol and native encrypted channel with its own screens.
+The desktop bundles its [shell](apps/app/views/shell/) and [thread views](extensions/threads/views/) in separate `rune-psychoscript` VMs. The shared [kit](apps/app/views/) builds Rune elements. The host places icons and slots such as `sidebar.thread-row` using the [view contract](packages/contracts/src/view.ts). The [fixtures](apps/app/fixtures/) supply sample data for visual tests.
+
+The home kernel will supply views, layout and theme for a window. Remote machines supply data. The smaller Expo phone app uses the same protocol and native encrypted channel with its own screens.
 
 | Client layer       | When to use it                              | What belongs there                                                                                         |
 | ------------------ | ------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
@@ -215,9 +217,10 @@ Timing runs separately. Compare against the preceding commit with the [Blacksmit
 
 - **Spaces.** Keep accounts, credentials, extensions and conversations separate. Sync setup changes as commits. Threads stay on their machine unless moved. The owner signs membership changes and caps permissions. Guests suggest messages in a single thread.
 - **Extension UI, locales and settings.** Every built-in and space extension ships a `locales/` folder (`en.json` baseline, flat keys, `{{name}}` placeholders and CLDR plurals) used by views and declarative metadata, verified by `extensions.check`. Extensions contribute to the Settings modal in two tiers: declarative UI metadata on `Setting.declare` for standard rows across user, space, project and machine scopes, and a Settings UI extension point for custom sections inside existing pages or dedicated settings pages. Keep state and validation in commands and settings so CLI and phone clients keep working. See [Writing an extension](docs/writing-an-extension.md).
+- **Model presets.** Store the provider, model and options together. Each space owns its presets, model order and visibility. Projects can override the space’s default model.
 - **Extension trust.** Require approval of exact files from a project or imported space. Isolate community code from Node, grant capabilities explicitly and verify catalog artifacts by hash. Preserve a CLI recovery path for broken built-in overrides.
 - **Other clients.** Scope extension routes by owner, default to loopback and authenticate before dispatch. Run the integrated browser beside the project. Access to the user's signed-in browser is opt-in. Provision remote computers on the user's account.
-- **Bots and imports.** Reuse threads and automations for bots. Keep memory editable in the space. Import by stable id without modifying source data. Leave imported schedules off and start fresh provider sessions.
+- **Bots and imports.** Reuse threads and automations for bots. Keep memory editable in the space. Import by stable id without modifying source data. Preserve model preferences and MCP server settings where they map. Leave imported schedules off and start fresh provider sessions.
 - **Distribution.** Update on request and retain the old runtime and data until migration succeeds. Keep diagnostics local. No telemetry.
 
 Open work includes proving the encrypted channel and view engine in WebAssembly, testing the timeline and composer under load, and validating desktop capture and input. Forced cancellation and worktree retention after a move still need a final policy. The intended license is MIT, pending the owner's copyright and trademark notice.

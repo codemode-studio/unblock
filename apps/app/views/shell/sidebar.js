@@ -1,0 +1,1101 @@
+const {
+  anchored,
+  fold,
+  motion,
+  scrollOrigin,
+  virtualRows,
+  box,
+  copyText,
+  iconButton,
+  row,
+  windowDrag,
+  col,
+  label,
+  icon,
+  tile,
+  spaceTile,
+  avatar,
+  item,
+  menu,
+  menuDivider,
+  menuItem,
+  menuItems,
+  badge,
+  disclosure,
+  hideOnHover,
+  lead,
+  slot,
+  textField,
+  radius,
+  sidebarLayout,
+  toolbarLayout,
+  titlebar: titlebarRow,
+} = require("./view");
+const { snoozeTimes } = require("./time");
+
+const { rowPad } = sidebarLayout;
+const cardPad = sidebarLayout.card.pad;
+const navigationHeight = 3 * 30 + 2;
+const navigationGap = 12;
+const footerGap = 12;
+const footerPad = 10;
+const sections = ["pinned", "active", "working", "snoozed", "settled"];
+const expanded = new Map();
+let expandDefault;
+
+let generation = 0;
+
+function toggle(key, open) {
+  expanded.set(key, !open);
+  generation++;
+}
+
+function expandAll(open) {
+  generation++;
+  expanded.clear();
+  expandDefault = open;
+}
+
+function isOpen(key, initial) {
+  return expanded.get(key) ?? expandDefault ?? initial;
+}
+
+function ageOf(thread, now) {
+  const since = thread.workingSince || thread.settledAt || thread.updatedAt;
+  const minutes = Math.floor((now - Date.parse(since)) / 60000);
+  if (minutes >= 1440) return Math.floor(minutes / 1440) + "d";
+  if (minutes >= 60)
+    return Math.floor(minutes / 60) + "h" + (minutes % 60 ? " " + (minutes % 60) + "m" : "");
+  return minutes + "m";
+}
+
+function compare(a, b) {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function buckets(entries, key) {
+  const result = new Map();
+  for (const entry of entries) {
+    const id = key(entry);
+    if (!result.has(id)) result.set(id, []);
+    result.get(id).push(entry);
+  }
+  return result;
+}
+
+const cardFrame = {
+  fill: "bg-base",
+  radius: sidebarLayout.card.radius,
+  border: "border-base",
+  borderWidth: 0.5,
+};
+
+function gapBefore(children, i) {
+  const isCard = (j) => Boolean(children[j]?.children);
+  return i < children.length && (isCard(i) || isCard(i - 1)) ? cardPad : 0;
+}
+
+function cardLip() {
+  return box({ pin: { left: 0, right: 0, bottom: 0 }, h: cardPad, clip: true }, [
+    box({ ...cardFrame, pin: { left: 0, right: 0, bottom: 0 }, h: sidebarLayout.card.radius * 2 }),
+  ]);
+}
+
+function quietStatus(glyph, text, mono) {
+  return row({ align: "center", gap: 5, shrink: false }, [
+    glyph,
+    label(text, mono ? "reference" : "meta"),
+  ]);
+}
+
+function botStatus(state) {
+  switch (state.kind) {
+    case "working":
+      return icon("working", "text-interactive", 14);
+    case "needsYou":
+      return icon("attention", "status-warning", 14);
+    case "watching":
+      return quietStatus(icon("eye", "icon-weak", 14), state.subject, true);
+    case "scheduled":
+      return quietStatus(icon("clock", "icon-weak", 13), state.nextRun);
+    default:
+      return null;
+  }
+}
+
+const botSize = 22;
+const botStep = 18;
+
+function botAvatar(bot, index) {
+  const stacked = index !== undefined;
+  const position = stacked ? { pin: { left: index * botStep - 2, top: -2 } } : { m: -2 };
+  return motion({ ...position, pad: 2, matched: "bot-avatar-" + bot.id, foldPace: true }, [
+    avatar(bot.name, bot.avatar.color, botSize, {
+      halo: stacked ? 2 : 0,
+      working: bot.state.kind === "working",
+      needsYou: stacked && bot.state.kind === "needsYou",
+    }),
+  ]);
+}
+
+function botRow(bot, selected, onPress, options) {
+  return item(
+    bot.id,
+    bot.name,
+    selected,
+    onPress,
+    [
+      lead(botAvatar(bot)),
+      label(bot.name, "body", {
+        grow: 1,
+        truncate: true,
+        color: selected ? "text-strong" : "text-weak",
+      }),
+      botStatus(bot.state),
+    ],
+    options,
+  );
+}
+
+function botStack(bots) {
+  const width = (bots.length - 1) * botStep + botSize;
+  return row({ h: 32, shrink: false, align: "center", ml: sidebarLayout.inner }, [
+    box({ w: width, h: botSize, shrink: false }, bots.map(botAvatar).toReversed()),
+  ]);
+}
+
+function botsHeading({ open, working }) {
+  return row(
+    {
+      w: "full",
+      h: 26,
+      shrink: false,
+      align: "center",
+      gap: 6,
+      px: sidebarLayout.inner,
+    },
+    [
+      row({ w: 10, h: 10, center: true, rotate: open ? 90 : 0 }, [icon("right", "icon-weak", 10)]),
+      label("Bots", "section", { grow: 1 }),
+      !open && working ? label(working + " working", "meta") : null,
+    ],
+  );
+}
+
+let spacesOpen = false;
+let currentSpace;
+let projectMenu = null;
+let groupMenu = null;
+let groupSub = null;
+let renamingGroup = null;
+const pinnedProjects = new Set();
+const snoozedFrom = new Map();
+
+function closeMenu() {
+  projectMenu = null;
+  groupMenu = null;
+  groupSub = null;
+}
+
+function waitsOnYou(thread) {
+  return ["approval", "input", "request"].includes(thread.needsYou);
+}
+
+function each(members, fields) {
+  return Object.fromEntries(members.map((thread) => [thread.threadId, fields(thread)]));
+}
+
+function groupOptions({ key, members }, select, edit) {
+  const first = members[0];
+  const pinned = members.every((thread) => thread.section === "pinned");
+  const busy = members.some((thread) => thread.working || thread.needsYou);
+  const snoozed = members.every((thread) => thread.section === "snoozed");
+  const act = (run) => () => {
+    closeMenu();
+    run();
+  };
+  const option = menuItems(groupSub, (next) => (groupSub = next));
+  return anchored(
+    { anchor: "options-" + key, side: "bottom", align: "end", gap: 4, onDismiss: closeMenu },
+    [
+      menu({ key: "group-options-menu", width: 220, label: "Group options" }, [
+        option({
+          key: "group-new-thread",
+          symbol: "compose",
+          title: "New thread in group",
+          onPress: act(() => select("new:" + first.projectId + "/" + first.group.id)),
+        }),
+        menuDivider(),
+        option({
+          key: "group-pin",
+          symbol: "pin",
+          title: pinned ? "Unpin group" : "Pin group",
+          onPress: act(() =>
+            edit(each(members, () => ({ section: pinned ? "active" : "pinned" }))),
+          ),
+        }),
+        snoozed
+          ? option({
+              key: "group-wake",
+              symbol: "snoozed",
+              title: "Wake group",
+              onPress: act(() =>
+                edit(
+                  each(members, (thread) => ({
+                    section: snoozedFrom.get(thread.threadId) ?? "active",
+                    wakesAt: null,
+                  })),
+                ),
+              ),
+            })
+          : option({
+              key: "group-snooze",
+              symbol: "snoozed",
+              title: "Snooze group",
+              submenu: "snooze",
+              disabled: members.some(waitsOnYou),
+            }),
+        option({
+          key: "group-settle",
+          symbol: "settled",
+          title: "Settle group",
+          onPress: busy
+            ? undefined
+            : act(() => edit(each(members, () => ({ section: "settled" })))),
+        }),
+        menuDivider(),
+        option({
+          key: "group-rename",
+          symbol: "rename",
+          title: "Rename group",
+          onPress: act(() => {
+            renamingGroup = key;
+          }),
+        }),
+        option({
+          key: "group-ungroup",
+          symbol: "group",
+          title: "Ungroup threads",
+          onPress: act(() => edit(each(members, () => ({ group: null })))),
+        }),
+      ]),
+    ],
+  );
+}
+
+function groupSnooze({ members }, edit, now) {
+  return anchored(
+    {
+      anchor: "group-snooze",
+      side: "right",
+      align: "start",
+      gap: 4,
+      onClose: () => (groupSub = null),
+    },
+    [
+      menu(
+        { key: "group-snooze-menu", width: 220, label: "Snooze group" },
+        snoozeTimes(now).map((time) =>
+          menuItem({
+            key: "group-snooze-" + time.id,
+            title: time.title,
+            trailing: [label(time.when, "meta")],
+            onPress: () => {
+              closeMenu();
+              for (const thread of members) snoozedFrom.set(thread.threadId, thread.section);
+              edit(
+                each(members, () => ({ section: "snoozed", wakesAt: time.until.toISOString() })),
+              );
+            },
+          }),
+        ),
+      ),
+    ],
+  );
+}
+
+function hoverActions(status, actions, held) {
+  return row(
+    { minW: 22, h: 22, shrink: false, align: "center", justify: "end" },
+    held
+      ? actions(true)
+      : [
+          hideOnHover([row({ align: "center", gap: 6 }, status)]),
+          row(
+            {
+              pin: { left: 0, right: 0, top: 0, bottom: 0 },
+              align: "center",
+              justify: "end",
+              gap: 4,
+              hoverTransition: 0.075,
+              revealOnHover: true,
+            },
+            actions(false),
+          ),
+        ],
+  );
+}
+
+function projectOptions(project, select) {
+  const pinned = pinnedProjects.has(project.id);
+  return anchored(
+    { anchor: "options-" + project.id, side: "bottom", align: "end", gap: 4, onDismiss: closeMenu },
+    [
+      menu({ key: "project-options-menu", width: 220, label: "Project options" }, [
+        menuItem({
+          key: "project-new-thread",
+          symbol: "compose",
+          title: "New thread",
+          onPress: () => {
+            closeMenu();
+            select("new:" + project.id);
+          },
+        }),
+        copyText({ text: project.workspaceRoot }, [
+          menuItem({
+            key: "project-copy-path",
+            symbol: "copy",
+            title: "Copy path",
+            onPress: closeMenu,
+          }),
+        ]),
+        menuItem({
+          key: "project-pin",
+          symbol: "pin",
+          title: pinned ? "Unpin project" : "Pin project",
+          onPress: () => {
+            if (pinned) pinnedProjects.delete(project.id);
+            else pinnedProjects.add(project.id);
+            generation++;
+            closeMenu();
+          },
+        }),
+      ]),
+    ],
+  );
+}
+
+function spacesMenu(spaces) {
+  return anchored(
+    {
+      anchor: "spaces",
+      side: "top",
+      align: "start",
+      gap: 6,
+      onDismiss: () => {
+        spacesOpen = false;
+      },
+    },
+    [
+      menu(
+        { key: "spaces-menu", width: 220, label: "Spaces" },
+        spaces.map((space) =>
+          menuItem({
+            key: "space-" + space.id,
+            title: space.name,
+            leading: spaceTile(space, 18),
+            marked: space.id === currentSpace,
+            trailing: space.needsYou ? [icon("attention", "status-warning", 13)] : [],
+            onPress:
+              space.id === currentSpace
+                ? () => {
+                    spacesOpen = false;
+                  }
+                : undefined,
+          }),
+        ),
+      ),
+    ],
+  );
+}
+
+function footer({ spaces, current, updateReady }) {
+  const step = 16;
+  currentSpace ??= current;
+  const ordered = spaces.toSorted((a, b) => (b.id === currentSpace) - (a.id === currentSpace));
+  const faces = ordered.map((space, i) =>
+    box({ pin: { left: i * step, top: 0 } }, [
+      spaceTile(space, 18, {
+        halo: i === 0 ? 1.5 : 0,
+        needsYou: space.needsYou,
+      }),
+    ]),
+  );
+  const switcher = row(
+    {
+      key: "spaces",
+      role: "button",
+      label: "Switch space",
+      focusable: true,
+      onPress: () => {
+        spacesOpen = !spacesOpen;
+      },
+      fill: spacesOpen ? "surface-press" : undefined,
+      h: 30,
+      shrink: false,
+      radius: radius.lg,
+      hover: "surface-hover",
+      press: "surface-press",
+      align: "center",
+      gap: 5,
+      pl: sidebarLayout.inner,
+      pr: 6,
+    },
+    [
+      box({ w: (ordered.length - 1) * step + 18, h: 18, shrink: false }, faces.toReversed()),
+      row({ w: 10, h: 10, center: true, rotate: 180 }, [icon("down", "icon-weak", 10)]),
+    ],
+  );
+  const update = box({ w: 30, h: 30, shrink: false }, [
+    iconButton({ key: "update", title: "Update", symbol: "update", size: 30 }),
+    updateReady
+      ? box({
+          pin: { right: 3, top: 3 },
+          w: 11,
+          h: 11,
+          radius: 5.5,
+          fill: "accent",
+          border: "bg-weak",
+          borderWidth: 2,
+        })
+      : null,
+  ]);
+  return row(
+    {
+      key: "footer",
+      w: "full",
+      h: 30,
+      shrink: false,
+      align: "center",
+      gap: toolbarLayout.gap,
+      mt: footerGap,
+    },
+    [
+      switcher,
+      iconButton({ key: "usage", title: "Usage", symbol: "usage", size: 30 }),
+      box({ grow: 1 }),
+      update,
+      spacesOpen ? spacesMenu(spaces) : null,
+    ],
+  );
+}
+
+function rowList(model, drawRow, switching, expanding) {
+  const enter = switching || expanding ? "fade spring:0.1" : "none";
+  const { entries, versions } = model;
+  const rowFill = switching ? undefined : "bg-weak";
+  function cardRow(entry, order) {
+    const { key, open, children, above, below } = entry;
+    const painted = !entry.project || open;
+    const inset = cardPad;
+    const end = cardPad + below;
+    const isCard = (i) => Boolean(children[i]?.children);
+    const contents = children.flatMap((child, i) => {
+      const bottom = i === children.length - 1 ? end : 0;
+      if (!child.children) {
+        const before = gapBefore(children, i);
+        const after = isCard(i + 1) ? gapBefore(children, i + 1) : 0;
+        return drawRow(child, { top: 0, bottom, before, after, inset });
+      }
+      const members = child.children;
+      const nested = { inset: 0, pad: sidebarLayout.groupCard.pad };
+      const top = isCard(i - 1) ? gapBefore(children, i) : 0;
+      const card = fold(
+        {
+          key: "group-card-" + child.key,
+          keepOnScreen: child.key,
+          mx: cardPad,
+          radius: sidebarLayout.groupCard.radius,
+          borderWidth: cardFrame.borderWidth,
+          fill: child.open ? "surface-1" : cardFrame.fill,
+          border: child.open ? "border-weak" : cardFrame.fill,
+        },
+        [
+          drawRow(child, { ...nested, top, bottom: members.length ? 0 : bottom }),
+          ...members.map((member, j) =>
+            drawRow(member, {
+              ...nested,
+              top: 0,
+              bottom: j === members.length - 1 ? bottom : 0,
+              selectedFill: "surface-2",
+            }),
+          ),
+        ],
+      );
+      return top ? [box({ w: "full", h: top, shrink: false }), card] : card;
+    });
+    return fold(
+      {
+        focusReturn: "sidebar-rows",
+        order,
+        keepOnScreen: key,
+        enter,
+        exit: "none",
+        w: "full",
+        pt: cardPad,
+        pb: cardPad,
+        ...(painted ? cardFrame : { ...cardFrame, fill: rowFill, border: "bg-weak" }),
+        edge: painted,
+      },
+      [
+        drawRow(entry, {
+          top: cardPad + above,
+          bottom: children.length ? 0 : end,
+          after: gapBefore(children, 0),
+          inset,
+        }),
+        ...contents,
+        ...(painted ? [cardLip()] : []),
+      ],
+    );
+  }
+  return {
+    key: "sidebar-rows",
+    scrollY: false,
+    shrink: false,
+    count: entries.length,
+    estimatedRowHeight: 34,
+    version: [model.layout, model.revision, Boolean(switching)],
+    rowKey: (index) => entries[index].rowKey,
+    rowVersions: versions,
+    renderRow(index) {
+      const entry = entries[index];
+      const order = switching ? 0 : entry.order;
+      if (entry.spacer) return fold({ order, fill: rowFill, h: entry.spacer, w: "full" }, []);
+      if (entry.section) {
+        const { key, count, open, gap } = entry;
+        const leading = key === "snoozed" || key === "settled" ? icon(key, "icon-weak", 13) : null;
+        const heading = entry.bots
+          ? botsHeading(entry)
+          : key === "projects"
+            ? row(
+                {
+                  w: "full",
+                  h: 26,
+                  shrink: false,
+                  align: "center",
+                  gap: 6,
+                  px: sidebarLayout.inner,
+                },
+                [
+                  label("Projects", "section", { grow: 1 }),
+                  iconButton({
+                    key: "add-project",
+                    title: "Add project",
+                    symbol: "plus",
+                    size: 22,
+                  }),
+                ],
+              )
+            : disclosure(key, key[0].toUpperCase() + key.slice(1), count, open, leading);
+        return fold(
+          {
+            focusReturn: "sidebar-rows",
+            fill: "bg-weak",
+            order,
+            onPress: key === "projects" ? undefined : () => toggle(key, open),
+            keepOnScreen: key === "projects" ? undefined : key,
+            enter,
+            exit: "none",
+            w: "full",
+            pt: gap,
+            pb: entry.pb,
+          },
+          [heading],
+        );
+      }
+      if (entry.children) return cardRow(entry, order);
+      if (entry.botsBlock) {
+        const { bots, open } = entry;
+        const below = (child) => box({ w: "full", pt: sidebarLayout.gap.status }, [child]);
+        return fold(
+          {
+            focusReturn: "sidebar-rows",
+            fill: "bg-weak",
+            order,
+            onPress: () => toggle("bots", open),
+            keepOnScreen: "bots",
+            fadeContents: true,
+            enter,
+            exit: "none",
+            w: "full",
+          },
+          [
+            motion(
+              {
+                key: "bots",
+                focusable: true,
+                role: "button",
+                label: "Bots",
+                w: "full",
+                moveFrame: true,
+              },
+              [botsHeading(entry), open ? null : below(botStack(bots))],
+            ),
+            ...(open
+              ? bots.map((bot) => below(drawRow({ key: bot.id, bot }, { top: 1, bottom: 0 })))
+              : []),
+          ],
+        );
+      }
+      return fold(
+        {
+          focusReturn: "sidebar-rows",
+          fill: "bg-weak",
+          order,
+          enter,
+          exit: "none",
+          w: "full",
+          pt: entry.pt,
+          pb: entry.pb,
+        },
+        [drawRow(entry, { top: entry.pt, bottom: entry.pb })],
+      );
+    },
+  };
+}
+
+function header(key, members, project) {
+  const needsYou = members.some((t) => t.needsYou);
+  const working = members.some((t) => t.working);
+  return { key, members, project, needsYou, working, open: isOpen(key, needsYou || working) };
+}
+
+function threadsOf(entries, scope) {
+  const groups = buckets(
+    entries.filter((t) => t.group),
+    (t) => t.group.id,
+  );
+  const result = [];
+  for (const thread of entries) {
+    if (!thread.group) {
+      result.push({ key: thread.threadId, thread });
+      continue;
+    }
+    const members = groups.get(thread.group.id);
+    if (members[0] !== thread) continue;
+    const group = header(scope + "-group-" + thread.group.id, members);
+    const children = group.open ? members.map((t) => ({ key: t.threadId, thread: t })) : [];
+    result.push({ ...group, children });
+  }
+  return result;
+}
+
+function heightOf(entry) {
+  if (entry.spacer) return entry.spacer;
+  if (entry.section) return (entry.h ?? 26) + entry.gap + entry.pb;
+  if (entry.botsBlock)
+    return 26 + (32 + sidebarLayout.gap.status) * (entry.open ? entry.bots.length : 1);
+  if (!entry.children) return 32 + entry.pt + entry.pb;
+  const rows = entry.children.reduce((n, child) => n + 1 + (child.children?.length ?? 0), 1);
+  const gaps = entry.children.reduce((n, _, i, all) => n + gapBefore(all, i), 0);
+  return rows * 32 + 2 * cardPad + gaps;
+}
+
+function versionOf(entry) {
+  if (entry.spacer) return entry.spacer;
+  if (entry.section) return (entry.open ? 1 : 0) + entry.gap * 2;
+  if (entry.botsBlock) return entry.open ? 1 : 0;
+  if (!entry.children) return 0;
+  return entry.children.reduce(
+    (bits, child, i) => bits + (child.open ? 2 << i : 0),
+    entry.open ? 1 : 0,
+  );
+}
+
+function buildList(snapshot, layout, height) {
+  const entries = [];
+
+  let gap = sidebarLayout.gap.status;
+  function push(entry) {
+    const previous = entries.at(-1);
+    entry.above = entry.below = 0;
+    if (entry.section) entry.pb ??= 1;
+    else if (!entry.children) {
+      entry.pt ??= rowPad;
+      entry.pb ??= rowPad;
+    }
+    if (previous && !previous.spacer && !entry.section) {
+      const room = gap - (previous.pb ?? 0) - (entry.pt ?? 0);
+      if (room > 0) {
+        const shared = previous.children && entry.children ? room / 2 : room;
+        if (previous.children) previous.below = shared;
+        if (entry.children) entry.above = room - (previous.children ? shared : 0);
+        entries.push({ key: "gap-" + entry.key, spacer: room });
+      }
+    }
+    entries.push(entry);
+  }
+  function shelf(key, sectionGap) {
+    const rows = snapshot.bySection.get(key) ?? [];
+    const extra = key === "settled" ? snapshot.olderSettled.reduce((n, p) => n + p.count, 0) : 0;
+    if (!rows.length && !extra) return;
+    const open = isOpen(key, key !== "snoozed" && key !== "settled");
+    push({ key, section: true, open, count: rows.length + extra, gap: sectionGap });
+    if (open) threadsOf(rows, key).forEach(push);
+  }
+  const bots = snapshot.bots;
+  if (bots.length) {
+    const open = isOpen("bots", true);
+    const working = bots.filter((bot) => bot.state.kind === "working").length;
+    push({ key: "bots", botsBlock: true, bots, open, working, pt: 0, pb: 0 });
+  }
+  shelf("pinned", entries.length ? 12 : 0);
+  if (layout === "by-project") {
+    push({ key: "projects", section: true, gap: entries.length ? 12 : 0 });
+    gap = sidebarLayout.gap.projects;
+    const projectOrder = [...snapshot.projectRows].toSorted(
+      ([a], [b]) => Number(pinnedProjects.has(b)) - Number(pinnedProjects.has(a)),
+    );
+    projectOrder.forEach(([id, rows]) => {
+      const project = header(id, rows, snapshot.projectById.get(id));
+      push({ ...project, children: project.open ? threadsOf(rows, id) : [] });
+    });
+  } else shelf("active", entries.length ? 12 : 0);
+  const bottom = entries.length;
+  entries.push({ key: "spacer", spacer: 24 });
+  gap = sidebarLayout.gap.status;
+  if (layout !== "by-project") shelf("working", 0);
+  shelf("snoozed", 0);
+  shelf("settled", 0);
+
+  const positions = new Map();
+  const focusOrder = [];
+  const base = [];
+  let total = 0;
+  let inProject = false;
+  entries.forEach((entry, i) => {
+    entry.order = i + 1;
+    if (entry.section) inProject = entry.key === "projects";
+    entry.rowKey = entry.spacer ? entry.key : (inProject ? "project-row-" : "entry-") + entry.key;
+    total += heightOf(entry);
+    base.push(versionOf(entry));
+    if (entry.spacer || entry.key === "projects") return;
+    focusOrder.push({ id: entry.key, target: entry.rowKey });
+    if (entry.thread) positions.set(entry.key, i);
+    for (const bot of entry.open ? (entry.bots ?? []) : []) {
+      positions.set(bot.id, i);
+      focusOrder.push({ id: bot.id, target: bot.id });
+    }
+    for (const member of entry.members ?? []) positions.set(member.threadId, i);
+    for (const child of entry.children ?? []) {
+      focusOrder.push({ id: child.key, target: child.key });
+      for (const member of child.children ?? [])
+        focusOrder.push({ id: member.key, target: member.key });
+    }
+  });
+  if (height > total) {
+    entries[bottom].spacer += height - total;
+    base[bottom] = entries[bottom].spacer;
+  }
+  return {
+    layout,
+    revision: snapshot.revision,
+    height,
+    generation,
+    entries,
+    positions,
+    focusOrder,
+    base,
+    versions: base.map((version) => version * 4096),
+    stamp: 0,
+  };
+}
+
+function indexSidebar(snapshot, providers, bots, spaces, now) {
+  const bySection = buckets(snapshot.rows, (thread) => thread.section);
+  const threads = new Map();
+  const projectRows = new Map();
+  for (const section of sections) {
+    const rows = bySection.get(section);
+    if (!rows) continue;
+    rows.sort((a, b) => compare(a.orderKey, b.orderKey) || compare(a.threadId, b.threadId));
+    for (const thread of rows) {
+      threads.set(thread.threadId, thread);
+      if (section !== "active" && section !== "working") continue;
+      let project = projectRows.get(thread.projectId);
+      if (!project) {
+        project = [];
+        projectRows.set(thread.projectId, project);
+      }
+      project.push(thread);
+    }
+  }
+  return {
+    ...snapshot,
+    now: Date.parse(now),
+    revision: ++generation,
+    drivers: new Map(providers.map((p) => [p.id, p.driver])),
+    bots: bots?.bots ?? [],
+    spaces: spaces ?? { spaces: [] },
+    threads,
+    projectById: new Map(snapshot.projects.map((p) => [p.id, p])),
+    bySection,
+    projectRows,
+  };
+}
+
+function overlay(snapshot, id) {
+  const thread = snapshot.threads.get(id);
+  if (!thread) return null;
+  const project = snapshot.projectById.get(thread.projectId);
+  const driver = snapshot.drivers.get(thread.providerInstanceId);
+  return anchored({ anchor: id, side: "right", gap: 4 }, [
+    motion(
+      {
+        origin: { x: 0, y: 0 },
+        enter: "fade scale:0.98 spring:0.16",
+        exit: "fade scale:0.99 spring:0.11",
+      },
+      [
+        slot({
+          name: "sidebar.thread-preview",
+          id: "preview-" + id,
+          input: { thread, project, driver },
+        }),
+      ],
+    ),
+  ]);
+}
+
+function render(snapshot, layout, selection, select, sidebarHeight, reducedMotion, edit) {
+  const height = Math.floor(
+    sidebarHeight - 48 - navigationHeight - 12 - navigationGap - footerGap - 30 - footerPad,
+  );
+  const projects = snapshot.projectById;
+  let model = snapshot.list;
+  const switching = model && model.layout !== layout;
+  const previousCount = model?.entries.length;
+  if (
+    !model ||
+    model.generation !== generation ||
+    model.layout !== layout ||
+    model.height !== height
+  ) {
+    model = snapshot.list = buildList(snapshot, layout, height);
+  }
+  if (model.selection !== selection) {
+    const previous = model.positions.get(model.selection);
+    const next = model.positions.get(selection);
+    if (previous !== undefined) model.versions[previous] = model.base[previous] * 4096;
+    if (next !== undefined)
+      model.versions[next] = model.base[next] * 4096 + (model.stamp++ % 4095) + 1;
+    model.selection = selection;
+  }
+  const touched = (projectMenu ?? groupMenu?.key ?? "") + "|" + (renamingGroup ?? "");
+  if (model.touched !== touched) {
+    for (const key of [...(model.touched ?? "").split("|"), ...touched.split("|")]) {
+      const at = key
+        ? model.entries.findIndex(
+            (entry) => entry.key === key || entry.children?.some((child) => child.key === key),
+          )
+        : -1;
+      if (at >= 0) model.versions[at] = model.base[at] * 4096 + (model.stamp++ % 4095) + 1;
+    }
+    model.touched = touched;
+  }
+  const byProject = layout === "by-project";
+  function drawRow(entry, options) {
+    const { key, thread, project, members, needsYou, working, open } = entry;
+    if (entry.bot) return botRow(entry.bot, selection === key, () => select(key), options);
+    if (thread) {
+      const selected = selection === key;
+      const input = {
+        thread,
+        project: projects.get(thread.projectId),
+        driver: snapshot.drivers.get(thread.providerInstanceId),
+        selected,
+        age: ageOf(thread, snapshot.now),
+        byProject,
+      };
+      return item(
+        key,
+        thread.title,
+        selected,
+        () => select(key),
+        [slot({ name: "sidebar.thread-row", id: key, input })],
+        { ...options, preview: true },
+      );
+    }
+    const selected = !open && members.some((t) => t.threadId === selection);
+    const urgent = needsYou
+      ? icon("attention", "status-warning", 13)
+      : working
+        ? icon("working", "text-interactive", 11)
+        : null;
+    const actions = (menuOpen, toggleMenu) => (held) => [
+      iconButton({
+        key: "options-" + key,
+        title: project ? "Project options" : "Group options",
+        symbol: "more",
+        size: 22,
+        pressed: held && menuOpen,
+        onPress: toggleMenu,
+      }),
+    ];
+    if (!project) {
+      const first = members[0];
+      const title = first.group.name;
+      if (renamingGroup === key) {
+        const stop = () => {
+          renamingGroup = null;
+        };
+        return row(
+          {
+            key,
+            w: "full",
+            h: 32,
+            shrink: false,
+            align: "center",
+            gap: 10,
+            px: options.pad ?? sidebarLayout.inner,
+          },
+          [
+            lead(icon("group", "icon-base", 14)),
+            col({ grow: 1, minW: 0 }, [
+              textField({
+                id: "rename-" + key,
+                placeholder: title,
+                initial: title,
+                transient: true,
+                autoFocus: true,
+                onSubmit: ({ text }) => {
+                  const name = text.trim();
+                  if (name) edit(each(members, () => ({ group: { ...first.group, name } })));
+                  stop();
+                },
+                onSubmitBlank: stop,
+                onEscape: stop,
+              }),
+            ]),
+          ],
+        );
+      }
+      const menuOpen = groupMenu?.key === key;
+      return item(
+        key,
+        title,
+        selected,
+        () => toggle(key, open),
+        [
+          lead(icon("group", "icon-base", 14)),
+          label(title, "body", { grow: 1, color: "text-strong", weight: 500, truncate: true }),
+          hoverActions(
+            [
+              urgent ?? label(ageOf(first, snapshot.now), "meta"),
+              label(String(members.length), "meta"),
+            ],
+            actions(menuOpen, () => {
+              groupMenu = groupMenu?.key === key ? null : { key, members };
+              projectMenu = null;
+            }),
+            menuOpen,
+          ),
+          row({ w: 10, h: 10, center: true, rotate: open ? 90 : 0, shrink: false }, [
+            icon("right", "icon-weak", 10),
+          ]),
+        ],
+        options,
+      );
+    }
+    const menuOpen = projectMenu === key;
+    const trailing = hoverActions(
+      [urgent, label(String(members.length), "meta")],
+      actions(menuOpen, () => {
+        projectMenu = projectMenu === key ? null : key;
+        groupMenu = null;
+      }),
+      menuOpen,
+    );
+    return item(
+      key,
+      project.title,
+      selected,
+      () => toggle(key, open),
+      [
+        lead(tile(project, 22)),
+        label(project.title, "body", {
+          grow: 1,
+          truncate: true,
+          color: open ? "text-strong" : "text-weak",
+        }),
+        trailing,
+      ],
+      options,
+    );
+  }
+
+  const body = virtualRows(
+    {
+      switching,
+      navigate: "adjacentRow",
+      w: "full",
+      grow: 1,
+      minH: 0,
+      pt: 12,
+    },
+    rowList(model, drawRow, switching, model.entries.length > previousCount),
+    [
+      scrollOrigin([
+        col(
+          { w: "full", shrink: false, gap: 1, mb: navigationGap },
+          ["Inbox", "Automations", "Machines"].map((name) =>
+            item(
+              name,
+              name,
+              selection === name,
+              () => select(name),
+              [
+                lead(icon(name.toLowerCase())),
+                label(name, "body", {
+                  grow: 1,
+                  color: selection === name ? "text-strong" : "text-weak",
+                }),
+                name === "Inbox" ? row({ key: "inbox-count" }, [badge(3)]) : null,
+              ],
+              { height: 30, top: 0, end: name === "Inbox" ? "outer" : "inner" },
+            ),
+          ),
+        ),
+      ]),
+    ],
+  );
+  const titlebar = windowDrag([
+    titlebarRow([
+      box({ grow: 1 }),
+      iconButton({ key: "search", title: "Search", symbol: "search" }),
+      iconButton({
+        key: "new-thread",
+        title: "New thread",
+        symbol: "compose",
+        onPress: () => select("new"),
+      }),
+    ]),
+  ]);
+  const sidebar = motion(
+    {
+      enter: "fade spring:0.2",
+      exit: reducedMotion ? "none" : "fade spring:0.2",
+      shrink: false,
+      key: "sidebar",
+      fill: "bg-weak",
+      directionalFocus: true,
+      w: 280,
+      h: "full",
+      px: sidebarLayout.edge,
+      pb: footerPad,
+    },
+    [
+      titlebar,
+      body,
+      footer(snapshot.spaces),
+      projectMenu && layout === "by-project" && snapshot.projectById.has(projectMenu)
+        ? projectOptions(snapshot.projectById.get(projectMenu), select)
+        : null,
+      groupMenu ? groupOptions(groupMenu, select, edit) : null,
+      groupMenu && groupSub === "snooze" ? groupSnooze(groupMenu, edit, snapshot.now) : null,
+    ],
+  );
+  return sidebar;
+}
+module.exports = { indexSidebar, render, expandAll, overlay };

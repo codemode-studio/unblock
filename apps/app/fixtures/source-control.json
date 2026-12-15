@@ -1,0 +1,690 @@
+{
+  "thread-003": {
+    "pullRequest": {
+      "number": 218,
+      "title": "Upgrade release scripts to Effect 4",
+      "url": "https://github.com/donnes/monodrive/pull/218",
+      "state": "open",
+      "isDraft": false,
+      "author": {
+        "login": "donnes",
+        "name": "Donald",
+        "avatarUrl": null
+      },
+      "headBranch": "un/003c41e2a9",
+      "baseBranch": "main",
+      "updatedAt": "2026-12-11T14:41:00.000Z",
+      "reviewDecision": "review-required",
+      "checksState": "failing",
+      "body": "Retry release requests on transient failures and keep drafts out of the changelog.",
+      "mergeability": "mergeable",
+      "additions": 13,
+      "deletions": 5,
+      "changedFiles": 3,
+      "createdAt": "2026-12-10T10:28:00.000Z",
+      "mergedAt": null,
+      "closedAt": null,
+      "labels": [],
+      "reviewers": [
+        {
+          "login": "mira",
+          "name": "Mira",
+          "avatarUrl": null
+        }
+      ],
+      "checks": [
+        {
+          "name": "Release tests",
+          "status": "failure",
+          "description": "Failed",
+          "url": "https://github.com/donnes/monodrive/pull/218/checks?check_run_id=2180",
+          "required": true
+        },
+        {
+          "name": "Type check",
+          "status": "success",
+          "description": "Passed",
+          "url": "https://github.com/donnes/monodrive/pull/218/checks?check_run_id=2181",
+          "required": true
+        },
+        {
+          "name": "Build website",
+          "status": "success",
+          "description": "Passed",
+          "url": "https://github.com/donnes/monodrive/pull/218/checks?check_run_id=2182",
+          "required": true
+        }
+      ],
+      "reviews": [],
+      "reviewThreads": [
+        {
+          "id": "218-line",
+          "path": "website/scripts/fetch-releases.ts",
+          "line": 19,
+          "side": "right",
+          "isResolved": false,
+          "isOutdated": false,
+          "comments": [
+            {
+              "id": "218-note",
+              "author": {
+                "login": "mira",
+                "name": "Mira",
+                "avatarUrl": null
+              },
+              "body": "Does the first request count toward the three attempts? The test sees four.",
+              "createdAt": "2026-12-11T14:41:00.000Z",
+              "url": "https://github.com/donnes/monodrive/pull/218#discussion_r218"
+            }
+          ],
+          "canResolve": true
+        }
+      ],
+      "commentCount": 1
+    },
+    "checkLogs": [
+      {
+        "name": "Release tests",
+        "url": "https://github.com/donnes/monodrive/pull/218/checks?check_run_id=2180",
+        "log": "$ pnpm test releases\nFAIL  fetch-releases.test.ts:42\nExpected 3 attempts, received 4\n1 failed · 17 passed",
+        "truncated": false,
+        "detail": "Failed"
+      },
+      {
+        "name": "Type check",
+        "url": "https://github.com/donnes/monodrive/pull/218/checks?check_run_id=2181",
+        "log": "$ pnpm typecheck\nNo errors",
+        "truncated": false,
+        "detail": "Passed"
+      },
+      {
+        "name": "Build website",
+        "url": "https://github.com/donnes/monodrive/pull/218/checks?check_run_id=2182",
+        "log": "$ pnpm build\nBuilt 12 pages",
+        "truncated": false,
+        "detail": "Passed"
+      }
+    ],
+    "issues": [
+      {
+        "tracker": "github",
+        "host": "github.com",
+        "scope": "donnes/monodrive",
+        "key": "208",
+        "displayKey": "#208",
+        "title": "Retry failed release downloads",
+        "url": "https://github.com/donnes/monodrive/issues/208",
+        "author": {
+          "login": "mira",
+          "name": "Mira",
+          "avatarUrl": null
+        },
+        "state": {
+          "category": "open",
+          "name": "Open"
+        },
+        "createdAt": "2026-12-10T10:28:00.000Z",
+        "updatedAt": "2026-12-11T14:41:00.000Z",
+        "closedAt": null,
+        "assignees": [
+          {
+            "login": "donnes",
+            "name": "Donald",
+            "avatarUrl": null
+          }
+        ],
+        "labels": [],
+        "commentCount": 1,
+        "projectId": "project-monodrive",
+        "projectTitle": "monodrive",
+        "writable": true,
+        "capabilities": {
+          "create": true,
+          "edit": true,
+          "comment": true,
+          "labels": true,
+          "assignees": true,
+          "reactions": true,
+          "templates": false,
+          "linkedPullRequests": true,
+          "events": false,
+          "search": true
+        },
+        "viewerPermissions": {
+          "setState": true,
+          "comment": true,
+          "edit": true,
+          "labels": true,
+          "assignees": true
+        },
+        "states": [
+          {
+            "category": "open",
+            "name": "Open"
+          },
+          {
+            "category": "closed",
+            "name": "Closed"
+          }
+        ],
+        "viewer": "donnes",
+        "body": "The release feed sometimes returns 503. Give it three attempts before failing the build.",
+        "comments": [
+          {
+            "id": "208-comment",
+            "author": {
+              "login": "donnes",
+              "name": "Donald",
+              "avatarUrl": null
+            },
+            "body": "The release job needs a predictable upper bound.",
+            "createdAt": "2026-12-11T14:41:00.000Z",
+            "url": null
+          }
+        ],
+        "commentsCursor": null,
+        "events": [],
+        "linkedPullRequests": [
+          {
+            "repository": "donnes/monodrive",
+            "number": 212,
+            "title": "Port the file manager to Linux",
+            "url": "https://github.com/donnes/monodrive/pull/212",
+            "state": "open",
+            "isDraft": false,
+            "closesIssue": false
+          }
+        ]
+      },
+      {
+        "tracker": "linear",
+        "host": "linear.app",
+        "scope": "monodrive",
+        "key": "MON-42",
+        "displayKey": "MON-42",
+        "title": "Keep draft builds out of release notes",
+        "url": "https://linear.app/monodrive/issue/MON-42",
+        "author": {
+          "login": "mira",
+          "name": "Mira",
+          "avatarUrl": null
+        },
+        "state": {
+          "category": "open",
+          "name": "In progress"
+        },
+        "createdAt": "2026-12-10T10:28:00.000Z",
+        "updatedAt": "2026-12-11T14:41:00.000Z",
+        "closedAt": null,
+        "assignees": [
+          {
+            "login": "donnes",
+            "name": "Donald",
+            "avatarUrl": null
+          }
+        ],
+        "labels": [],
+        "commentCount": 0,
+        "projectId": "project-monodrive",
+        "projectTitle": "monodrive",
+        "writable": true,
+        "capabilities": {
+          "create": true,
+          "edit": true,
+          "comment": true,
+          "labels": true,
+          "assignees": true,
+          "reactions": true,
+          "templates": false,
+          "linkedPullRequests": true,
+          "events": false,
+          "search": true
+        },
+        "viewerPermissions": {
+          "setState": true,
+          "comment": true,
+          "edit": true,
+          "labels": true,
+          "assignees": true
+        },
+        "states": [
+          {
+            "category": "open",
+            "name": "In progress"
+          },
+          {
+            "category": "closed",
+            "name": "Closed"
+          }
+        ],
+        "viewer": "donnes",
+        "body": "Only include public releases in the changelog and the desktop update feed.",
+        "comments": [],
+        "commentsCursor": null,
+        "events": [],
+        "linkedPullRequests": []
+      }
+    ]
+  },
+  "thread-001": {
+    "pullRequest": {
+      "number": 41,
+      "title": "Restore the last workspace after a restart",
+      "url": "https://github.com/donnes/vorea/pull/41",
+      "state": "open",
+      "isDraft": false,
+      "author": {
+        "login": "donnes",
+        "name": "Donald",
+        "avatarUrl": null
+      },
+      "headBranch": "un/001c41e2a9",
+      "baseBranch": "main",
+      "updatedAt": "2026-12-11T14:54:00.000Z",
+      "reviewDecision": "approved",
+      "checksState": "passing",
+      "body": "Remember the workspace separately on each device.",
+      "mergeability": "mergeable",
+      "additions": 3,
+      "deletions": 1,
+      "changedFiles": 2,
+      "createdAt": "2026-12-10T10:28:00.000Z",
+      "mergedAt": null,
+      "closedAt": null,
+      "labels": [],
+      "reviewers": [
+        {
+          "login": "mira",
+          "name": "Mira",
+          "avatarUrl": null
+        }
+      ],
+      "checks": [
+        {
+          "name": "Workspace tests",
+          "status": "success",
+          "description": "Passed",
+          "url": "https://github.com/donnes/vorea/pull/41/checks?check_run_id=410",
+          "required": true
+        },
+        {
+          "name": "Type check",
+          "status": "success",
+          "description": "Passed",
+          "url": "https://github.com/donnes/vorea/pull/41/checks?check_run_id=411",
+          "required": true
+        }
+      ],
+      "reviews": [],
+      "reviewThreads": [
+        {
+          "id": "41-line",
+          "path": "admin/src/hooks/use-last-workspace.ts",
+          "line": 14,
+          "side": "right",
+          "isResolved": true,
+          "isOutdated": false,
+          "comments": [
+            {
+              "id": "41-note",
+              "author": {
+                "login": "mira",
+                "name": "Mira",
+                "avatarUrl": null
+              },
+              "body": "What happens before the device registers?",
+              "createdAt": "2026-12-11T14:41:00.000Z",
+              "url": "https://github.com/donnes/vorea/pull/41#discussion_r41"
+            },
+            {
+              "id": "41-reply",
+              "author": {
+                "login": "donnes",
+                "name": "Donald",
+                "avatarUrl": null
+              },
+              "body": "It uses a local workspace until we have a device ID.",
+              "createdAt": "2026-12-11T14:54:00.000Z",
+              "url": "https://github.com/donnes/vorea/pull/41#discussion_r51"
+            }
+          ],
+          "canResolve": true
+        }
+      ],
+      "commentCount": 2
+    },
+    "checkLogs": [
+      {
+        "name": "Workspace tests",
+        "url": "https://github.com/donnes/vorea/pull/41/checks?check_run_id=410",
+        "log": "$ pnpm test\n24 tests passed",
+        "truncated": false,
+        "detail": "Passed"
+      },
+      {
+        "name": "Type check",
+        "url": "https://github.com/donnes/vorea/pull/41/checks?check_run_id=411",
+        "log": "$ pnpm typecheck\nNo errors",
+        "truncated": false,
+        "detail": "Passed"
+      }
+    ],
+    "issues": [
+      {
+        "tracker": "github",
+        "host": "github.com",
+        "scope": "donnes/vorea",
+        "key": "35",
+        "displayKey": "#35",
+        "title": "Remember the last open workspace",
+        "url": "https://github.com/donnes/vorea/issues/35",
+        "author": {
+          "login": "mira",
+          "name": "Mira",
+          "avatarUrl": null
+        },
+        "state": {
+          "category": "open",
+          "name": "Open"
+        },
+        "createdAt": "2026-12-10T10:28:00.000Z",
+        "updatedAt": "2026-12-11T14:41:00.000Z",
+        "closedAt": null,
+        "assignees": [
+          {
+            "login": "donnes",
+            "name": "Donald",
+            "avatarUrl": null
+          }
+        ],
+        "labels": [],
+        "commentCount": 1,
+        "projectId": "project-vorea",
+        "projectTitle": "vorea",
+        "writable": true,
+        "capabilities": {
+          "create": true,
+          "edit": true,
+          "comment": true,
+          "labels": true,
+          "assignees": true,
+          "reactions": true,
+          "templates": false,
+          "linkedPullRequests": true,
+          "events": false,
+          "search": true
+        },
+        "viewerPermissions": {
+          "setState": true,
+          "comment": true,
+          "edit": true,
+          "labels": true,
+          "assignees": true
+        },
+        "states": [
+          {
+            "category": "open",
+            "name": "Open"
+          },
+          {
+            "category": "closed",
+            "name": "Closed"
+          }
+        ],
+        "viewer": "donnes",
+        "body": "Opening the dashboard after a restart takes me back to the first workspace.",
+        "comments": [
+          {
+            "id": "35-comment",
+            "author": {
+              "login": "donnes",
+              "name": "Donald",
+              "avatarUrl": null
+            },
+            "body": "Store the preference per device.",
+            "createdAt": "2026-12-11T14:41:00.000Z",
+            "url": null
+          }
+        ],
+        "commentsCursor": null,
+        "events": [],
+        "linkedPullRequests": []
+      }
+    ]
+  },
+  "thread-007": {
+    "pullRequest": {
+      "number": 212,
+      "title": "Port the file manager to Linux",
+      "url": "https://github.com/donnes/monodrive/pull/212",
+      "state": "open",
+      "isDraft": false,
+      "author": {
+        "login": "donnes",
+        "name": "Donald",
+        "avatarUrl": null
+      },
+      "headBranch": "un/007c41e2a9",
+      "baseBranch": "main",
+      "updatedAt": "2026-12-11T14:41:00.000Z",
+      "reviewDecision": "review-required",
+      "checksState": "pending",
+      "body": "Package the desktop app for Arch and register its file associations.",
+      "mergeability": "mergeable",
+      "additions": 4,
+      "deletions": 1,
+      "changedFiles": 2,
+      "createdAt": "2026-12-10T10:28:00.000Z",
+      "mergedAt": null,
+      "closedAt": null,
+      "labels": [],
+      "reviewers": [
+        {
+          "login": "mira",
+          "name": "Mira",
+          "avatarUrl": null
+        }
+      ],
+      "checks": [
+        {
+          "name": "Build Linux package",
+          "status": "pending",
+          "description": "In progress",
+          "url": "https://github.com/donnes/monodrive/pull/212/checks?check_run_id=2120",
+          "required": true
+        },
+        {
+          "name": "Type check",
+          "status": "success",
+          "description": "Passed",
+          "url": "https://github.com/donnes/monodrive/pull/212/checks?check_run_id=2121",
+          "required": true
+        }
+      ],
+      "reviews": [],
+      "reviewThreads": [
+        {
+          "id": "212-line",
+          "path": "packaging/aur/PKGBUILD",
+          "line": 2,
+          "side": "right",
+          "isResolved": false,
+          "isOutdated": false,
+          "comments": [
+            {
+              "id": "212-note",
+              "author": {
+                "login": "mira",
+                "name": "Mira",
+                "avatarUrl": null
+              },
+              "body": "Can you confirm a clean install picks up the desktop entry?",
+              "createdAt": "2026-12-11T14:41:00.000Z",
+              "url": "https://github.com/donnes/monodrive/pull/212#discussion_r212"
+            }
+          ],
+          "canResolve": true
+        }
+      ],
+      "commentCount": 1
+    },
+    "checkLogs": [
+      {
+        "name": "Build Linux package",
+        "url": "https://github.com/donnes/monodrive/pull/212/checks?check_run_id=2120",
+        "log": "$ makepkg\nBuilding monodrive…",
+        "truncated": false,
+        "detail": "In progress"
+      },
+      {
+        "name": "Type check",
+        "url": "https://github.com/donnes/monodrive/pull/212/checks?check_run_id=2121",
+        "log": "$ pnpm typecheck\nNo errors",
+        "truncated": false,
+        "detail": "Passed"
+      }
+    ],
+    "issues": [
+      {
+        "tracker": "linear",
+        "host": "linear.app",
+        "scope": "monodrive",
+        "key": "MON-38",
+        "displayKey": "MON-38",
+        "title": "Publish an Arch package",
+        "url": "https://linear.app/monodrive/issue/MON-38",
+        "author": {
+          "login": "mira",
+          "name": "Mira",
+          "avatarUrl": null
+        },
+        "state": {
+          "category": "open",
+          "name": "In progress"
+        },
+        "createdAt": "2026-12-10T10:28:00.000Z",
+        "updatedAt": "2026-12-11T14:41:00.000Z",
+        "closedAt": null,
+        "assignees": [
+          {
+            "login": "donnes",
+            "name": "Donald",
+            "avatarUrl": null
+          }
+        ],
+        "labels": [],
+        "commentCount": 0,
+        "projectId": "project-monodrive",
+        "projectTitle": "monodrive",
+        "writable": true,
+        "capabilities": {
+          "create": true,
+          "edit": true,
+          "comment": true,
+          "labels": true,
+          "assignees": true,
+          "reactions": true,
+          "templates": false,
+          "linkedPullRequests": true,
+          "events": false,
+          "search": true
+        },
+        "viewerPermissions": {
+          "setState": true,
+          "comment": true,
+          "edit": true,
+          "labels": true,
+          "assignees": true
+        },
+        "states": [
+          {
+            "category": "open",
+            "name": "In progress"
+          },
+          {
+            "category": "closed",
+            "name": "Closed"
+          }
+        ],
+        "viewer": "donnes",
+        "body": "Ship the file manager with a desktop entry and a high-resolution icon.",
+        "comments": [],
+        "commentsCursor": null,
+        "events": [],
+        "linkedPullRequests": []
+      }
+    ]
+  },
+  "thread-002": {
+    "issues": [
+      {
+        "tracker": "linear",
+        "host": "linear.app",
+        "scope": "unblock",
+        "key": "UN-12",
+        "displayKey": "UN-12",
+        "title": "Automate release notes",
+        "url": "https://linear.app/unblock/issue/UN-12",
+        "author": {
+          "login": "mira",
+          "name": "Mira",
+          "avatarUrl": null
+        },
+        "state": {
+          "category": "open",
+          "name": "In progress"
+        },
+        "createdAt": "2026-12-10T10:28:00.000Z",
+        "updatedAt": "2026-12-11T14:41:00.000Z",
+        "closedAt": null,
+        "assignees": [
+          {
+            "login": "donnes",
+            "name": "Donald",
+            "avatarUrl": null
+          }
+        ],
+        "labels": [],
+        "commentCount": 0,
+        "projectId": "project-unblock",
+        "projectTitle": "unblock",
+        "writable": true,
+        "capabilities": {
+          "create": true,
+          "edit": true,
+          "comment": true,
+          "labels": true,
+          "assignees": true,
+          "reactions": true,
+          "templates": false,
+          "linkedPullRequests": true,
+          "events": false,
+          "search": true
+        },
+        "viewerPermissions": {
+          "setState": true,
+          "comment": true,
+          "edit": true,
+          "labels": true,
+          "assignees": true
+        },
+        "states": [
+          {
+            "category": "open",
+            "name": "In progress"
+          },
+          {
+            "category": "closed",
+            "name": "Closed"
+          }
+        ],
+        "viewer": "donnes",
+        "body": "Collect changes from settled threads before publishing.",
+        "comments": [],
+        "commentsCursor": null,
+        "events": [],
+        "linkedPullRequests": []
+      }
+    ]
+  }
+}

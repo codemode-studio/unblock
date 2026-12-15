@@ -1,0 +1,13 @@
+{
+  "current": "space-personal",
+  "spaces": [
+    {
+      "id": "space-personal",
+      "name": "Personal",
+      "avatar": { "color": "blue" },
+      "needsYou": false
+    },
+    { "id": "space-work", "name": "Work", "avatar": { "color": "green" }, "needsYou": true }
+  ],
+  "updateReady": true
+}
