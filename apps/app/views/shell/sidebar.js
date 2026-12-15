@@ -10,7 +10,6 @@ const {
   iconButton,
   row,
   windowDrag,
-  progress,
   col,
   label,
   icon,
@@ -1065,7 +1064,6 @@ function render(
         live.connected && !live.paging ? live.moreSettled : undefined,
         [
           label(title, "body", { color: "text-weak", shrink: false }),
-          live.paging ? progress("settled-progress", "Loading older threads") : null,
           live.settledError
             ? label(live.settledError, "meta", { color: "status-danger", truncate: true, minW: 0 })
             : null,

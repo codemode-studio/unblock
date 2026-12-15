@@ -56,6 +56,7 @@ function approval(item, answer) {
     reply: refusal ? (note) => answer(refusal.decision, note) : undefined,
     actions: options.map((option) =>
       button({
+        compact: true,
         key: "decide-" + option.decision,
         title: option.label,
         primary: option.decision === "accept",
@@ -115,6 +116,7 @@ function question(item, answer, choice, choose, field) {
     reply: (note) => answer("answer", note),
     actions: [
       button({
+        compact: true,
         key: "skip",
         title: "Skip",
         quiet: true,
@@ -122,6 +124,7 @@ function question(item, answer, choice, choose, field) {
       }),
       submitField({ field }, [
         button({
+          compact: true,
           key: "answer",
           title: "Answer",
           primary: true,

@@ -218,6 +218,12 @@ export type ViewPickFiles = typeof ViewPickFiles.Type;
 export const ViewPickFolder = Schema.Struct({});
 export type ViewPickFolder = typeof ViewPickFolder.Type;
 
+/** Opens an absolute local directory in the system file manager on an explicit child press. */
+export const ViewOpenFolder = Schema.Struct({
+  folder: Schema.String,
+});
+export type ViewOpenFolder = typeof ViewOpenFolder.Type;
+
 /**
  * Copies `text` to the clipboard after the child's own press. The optional `onCopied` handler
  * runs only when the clipboard accepts the text.

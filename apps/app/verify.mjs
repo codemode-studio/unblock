@@ -484,6 +484,15 @@ await withApp([], out, async (call) => {
   const readyToMerge = await capture("merge-ready");
   assert(find(readyToMerge, "merge").focusable);
   await tap("merge");
+  const confirmMerge = await capture("merge-confirm");
+  assert.deepEqual(
+    find(confirmMerge, "merge-actions").rect,
+    find(readyToMerge, "merge-actions").rect,
+  );
+  const [cancelLeft, , cancelWidth, cancelHeight] = find(confirmMerge, "merge-cancel").rect;
+  const [confirmLeft, , , confirmHeight] = find(confirmMerge, "merge-confirm").rect;
+  assert.deepEqual([cancelHeight, confirmHeight], [28, 28]);
+  assert(Math.abs(confirmLeft - cancelLeft - cancelWidth - 4) < 0.02);
   await tap("merge-cancel");
   assert(shows(await screen(), "request-heading", "Open"));
   await tap("merge");
@@ -563,16 +572,15 @@ await withApp([], out, async (call) => {
   assert(!find(presets, "presets-editor").clips);
   destructiveButton(presets, "preset-1-delete", 32);
   assert.equal(find(presets, "presets-reset").fill, "#00000000");
-  for (const key of [
-    "preset-1-model",
-    "preset-1-effort",
-    "preset-1-mode",
-    "presets-add",
-    "presets-done",
-  ]) {
+  for (const key of ["presets-add", "presets-done", "presets-reset"]) {
+    assert.equal(find(presets, key).rect[3], 28, key);
+  }
+  assert.deepEqual(find(presets, "presets-add").shadows, neutral);
+  assert.deepEqual(find(presets, "presets-done").shadows, primary);
+  for (const key of ["preset-1-model", "preset-1-effort", "preset-1-mode"]) {
     const control = find(presets, key);
     assert.equal(control.rect[3], 32, key);
-    assert.deepEqual(control.shadows, key === "presets-done" ? primary : neutral, key);
+    assert.deepEqual(control.shadows, neutral, key);
   }
   await tap("presets-done");
   await tap("rail-codex");

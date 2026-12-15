@@ -8,7 +8,7 @@ const {
   fieldAction,
   findBar,
   pickFiles,
-  progress,
+  dialogActions,
   fold,
   icon,
   iconButton,
@@ -770,7 +770,7 @@ function requestComposer(
         onSubmitBlank: card.primary,
         onEscape: card.dismiss,
       }),
-      row({ w: "full", align: "center", gap: 8, justify: "end" }, card.actions),
+      dialogActions(card.actions),
     ],
     { key: "request-card-" + request.requestId, enter: "fade scale:0.98 spring:0.18" },
   );
@@ -962,35 +962,41 @@ function draft(view, input, providers, actions) {
     drafting.open = null;
   };
   const toolbar = row(
-    { key: "draft-toolbar", w: "full", maxW: column, gap: toolbarLayout.gap, pt: 6, px: 4 },
-    actions?.loadError
+    {
+      key: "draft-toolbar",
+      w: "full",
+      maxW: column,
+      h: toolbarLayout.size + 6,
+      gap: toolbarLayout.gap,
+      pt: 6,
+      px: 4,
+    },
+    !project || actions?.loadError
       ? []
-      : !project
-        ? [progress("projects-loading", "Loading projects", { h: 28, px: 8 })]
-        : [
-            toolbarButton(
-              "draft-project",
-              project.title,
-              tile(project, 14),
-              toggleMenu("draft-project"),
-            ),
-            project.noProject
-              ? null
-              : toolbarButton(
-                  "draft-workspace",
-                  worktree ? "New worktree" : "Current checkout",
-                  icon(worktree ? "branch" : "folder", "text-weaker", 13),
-                  toggleMenu("draft-workspace"),
-                ),
-            group
-              ? toolbarButton(
-                  "draft-group",
-                  drafting.group ? drafting.group.name : "No group",
-                  icon("group", "text-weaker", 13),
-                  toggleMenu("draft-group"),
-                )
-              : null,
-          ],
+      : [
+          toolbarButton(
+            "draft-project",
+            project.title,
+            tile(project, 14),
+            toggleMenu("draft-project"),
+          ),
+          project.noProject
+            ? null
+            : toolbarButton(
+                "draft-workspace",
+                worktree ? "New worktree" : "Current checkout",
+                icon(worktree ? "branch" : "folder", "text-weaker", 13),
+                toggleMenu("draft-workspace"),
+              ),
+          group
+            ? toolbarButton(
+                "draft-group",
+                drafting.group ? drafting.group.name : "No group",
+                icon("group", "text-weaker", 13),
+                toggleMenu("draft-group"),
+              )
+            : null,
+        ],
   );
   const overlay =
     !project || !projects.length
@@ -1149,7 +1155,7 @@ function composer(thread, request, providers, actions, draftControls) {
     key: "attach",
     title: "Attach files",
     symbol: "attach",
-    color: "text-weak",
+    color: actions?.uploading ? "icon-weaker" : "text-weak",
   });
   const hasFiles = !!actions?.attachments.length;
   const recovery = actions?.recovery;
@@ -1191,11 +1197,7 @@ function composer(thread, request, providers, actions, draftControls) {
               : undefined,
       }),
       row({ w: "full", align: "center", gap: toolbarLayout.gap }, [
-        actions?.uploading
-          ? progress("uploading-files", "Attaching files", { w: 28, h: 28, center: true })
-          : actions
-            ? pickFiles({ onPick: actions.pick }, [attach])
-            : attach,
+        actions && !actions.uploading ? pickFiles({ onPick: actions.pick }, [attach]) : attach,
         picked.access,
         box({ grow: 1 }),
         picked.model,

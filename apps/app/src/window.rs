@@ -968,7 +968,11 @@ mod tests {
         rt.frame(1. / 60.);
         if cfg!(debug_assertions) {
             rt.click("developer");
-            progress(&rt, "kernel-connecting");
+            assert_eq!(
+                element(&rt, "kernel-status").label.as_deref(),
+                Some("Connecting")
+            );
+            assert!(!shows(&rt, "Connecting"));
             press(&mut rt, rune::Key::Escape);
         }
         connect_thread(&mut rt, &rx);
@@ -992,7 +996,11 @@ mod tests {
         }
         rt.frame(0.2);
         assert!(!rx.try_iter().any(|e| e["params"]["id"] == "projects.list"));
-        progress(&rt, "projects-loading");
+        assert_eq!(
+            element(&rt, "draft-project").label.as_deref(),
+            Some("Project")
+        );
+        assert!(rt.find("projects-loading").is_none());
         let area = rect(&rt, "composer");
         rt.click("composer-new");
         rt.paste("Keep typing");
@@ -1089,7 +1097,7 @@ mod tests {
         );
         let id = first["id"].as_str().unwrap();
         assert_ne!(id, "1");
-        assert!(rt.find("settled-progress").is_some());
+        assert!(shows(&rt, "Show older threads") && rt.find("settled-progress").is_none());
         rt.click("settled-more");
         rt.frame(0.2);
         assert!(rx.try_recv().is_err());
@@ -2133,14 +2141,21 @@ mod tests {
         rt.click("model");
         rt.frame(0.1);
         let retry = rx.try_recv().unwrap();
-        progress(&rt, "models-loading");
+        assert!(rt.find("empty-models").is_none() && rt.find("model").is_some());
         assert!(!shows(&rt, "No models available"));
+        assert_eq!(rect(&rt, "model-menu")[2..], [412., 42.]);
+        let search = focused(&rt).unwrap();
+        assert!(search.starts_with("model-search-"));
+        rt.paste("fre");
+        rt.frame(0.05);
         reply(
             &mut rt,
             &retry,
-            json!([{"id":"agent","driver":"codex","available":true,"models":[{"slug":"fresh","name":"Fresh"}]}]),
+            json!([{"id":"agent","driver":"codex","available":true,"models":[{"slug":"fresh","name":"Fresh"},{"slug":"other","name":"Other"}]}]),
         );
-        assert!(rt.find("model-fresh").is_some());
+        assert!(rt.find("model-fresh").is_some() && rt.find("model-other").is_none());
+        assert_eq!(focused(&rt).as_ref(), Some(&search));
+        rt.update(|s, _| assert_eq!(s.text_fields.get(&search).unwrap().text, "fre"));
     }
 
     #[test]
@@ -2233,7 +2248,7 @@ mod tests {
             rt.frame(0.1);
         };
         let begin = next(&mut rt);
-        progress(&rt, "uploading-files");
+        assert!(!element(&rt, "attach").focusable && rt.find("send").is_none());
         assert_eq!(begin["params"]["id"], "threads.attachmentBegin");
         assert_eq!(begin["params"]["input"]["name"], "attach.svg");
         assert_eq!(
@@ -2709,7 +2724,11 @@ mod tests {
         assert!(rt.find("kernel-reconnecting").is_none());
         if cfg!(debug_assertions) {
             rt.click("developer");
-            progress(&rt, "kernel-reconnecting");
+            assert_eq!(
+                element(&rt, "kernel-status").label.as_deref(),
+                Some("Reconnecting")
+            );
+            assert!(!shows(&rt, "Reconnecting"));
             press(&mut rt, rune::Key::Escape);
         }
         assert!(rt.find("composer-t").is_some() && rt.find("send").is_none());
@@ -2769,12 +2788,7 @@ mod tests {
         let pixels = |rt: &mut Runtime<Window>, key: &str| {
             rt.capture_subtree_pixels(key).unwrap().to_rgba().unwrap().2
         };
-        let sidebar = pixels(&mut rt, "spinner-t");
-        rt.frame(0.25);
-        assert!(
-            sidebar != pixels(&mut rt, "spinner-t"),
-            "frozen sidebar spinner"
-        );
+        assert!(rt.find("spinner-t").is_none());
         let bounds = element(&rt, "working-label").target;
         let mut sweep = Vec::new();
         for _ in 0..36 {
@@ -4279,13 +4293,10 @@ mod tests {
                     Some(if has_bots { "bots" } else { "active" })
                 );
             }
-            let spinning = snapshot["bots"]["bots"]
-                .as_array()
-                .is_some_and(|bots| bots.iter().any(|b| b["state"]["kind"] == "working"));
             let mut rt = runtime(window(snapshot));
             rt.set_viewport((spec().size.0, 700. + ids.len() as f32 * 80.), 1.);
             rt.frame(0.);
-            if ids.is_empty() && !spinning {
+            if ids.is_empty() {
                 rt.frame(1.);
                 prop_assert!(!rt.frame(0.016), "empty sidebar kept animating");
             }
@@ -5610,7 +5621,7 @@ mod tests {
     fn started_terminal() -> (Runtime<Window>, Receiver<Value>, String, Value) {
         let (mut rt, rx) = live_header();
         open_surface(&mut rt, "surface-terminal");
-        progress(&rt, "terminal-loading");
+        assert!(rt.find("terminal-loading").is_none() && rt.find("terminal-new").is_none());
         let list = rx.try_recv().unwrap();
         reply(&mut rt, &list, json!({"terminals":[]}));
         let open = rx.try_recv().expect(
@@ -5770,7 +5781,8 @@ mod tests {
         checkout_read(&rx, "/worktree");
         open_surface(&mut rt, "surface-folder");
         let list = rx.try_recv().unwrap();
-        progress(&rt, "files-loading");
+        assert!(rt.find("files-loading").is_none() && !shows(&rt, "No files"));
+        assert!(element(&rt, "files-query-t-0").focusable);
         assert_eq!(
             list["params"],
             json!({"id":"projects.listEntries","input":{"cwd":"/worktree"}})
@@ -5815,7 +5827,10 @@ mod tests {
         assert!(rt.find("entry-unexpected").is_none());
         rt.click("entry-uploads.ts");
         rt.frame(0.3);
-        progress(&rt, "file-loading");
+        assert!(
+            rt.find("file-loading").is_none() && rt.find("panel-tab-code-uploads.ts").is_some()
+        );
+        assert!(rt.find("code-reveal").is_some() && rt.find("code-copy").is_none());
         let read = rx.try_recv().unwrap();
         assert_eq!(
             read["params"],
@@ -7207,6 +7222,23 @@ diff --git a/unresolved "b/\377"
         request
     }
 
+    fn compact_delete_actions(rt: &Runtime<Window>, action: &str) {
+        let [left, _, width, _] = rect(rt, "delete-confirm");
+        let [cancel, top, cancel_width, height] = rect(rt, "delete-cancel");
+        let [x, y, w, h] = rect(rt, action);
+        assert_eq!((height, h), (28., 28.));
+        assert_eq!(top, y);
+        assert!(
+            (x - cancel - cancel_width - 4.).abs() < 0.1,
+            "button gap {}",
+            x - cancel - cancel_width
+        );
+        assert!(
+            (left + width - x - w - 14.).abs() < 0.1,
+            "action not right aligned"
+        );
+    }
+
     fn delete_check(rt: &mut Runtime<Window>, rx: &Receiver<Value>) -> Value {
         let request = menu_check(rx, "t");
         assert!(rt.find("thread-options-menu").is_none() && rt.find("delete-confirm").is_some());
@@ -7237,9 +7269,39 @@ diff --git a/unresolved "b/\377"
         deliver(&mut rt, &stream, run("completed"));
         deliver(&mut rt, &stream, run("completed"));
         let idle = menu_check(&rx, "t");
-        header_action(&mut rt, "options-delete");
+        rt.click("thread-options");
+        rt.frame(0.3);
+        rt.click("options-delete");
+        rt.frame(1. / 60.);
+        assert!(rt.find("thread-options-menu").is_none());
         assert!(rx.try_recv().is_err() && !element(&rt, "delete-confirmed").focusable);
-        progress(&rt, "delete-checking");
+        let description = element(&rt, "delete-description");
+        assert!(description.text.unwrap().contains("permanently") && !description.text_cut);
+        assert_eq!(
+            description.text_color,
+            rune::color::hex(&Theme::fixture().colors["text-weaker"])
+        );
+        assert!(rt.find("delete-checking").is_none());
+        compact_delete_actions(&rt, "delete-confirmed");
+        let before = rt
+            .capture_subtree_pixels("delete-confirm")
+            .unwrap()
+            .to_rgba()
+            .unwrap()
+            .2;
+        rt.frame(1.3);
+        assert!(
+            before
+                == rt
+                    .capture_subtree_pixels("delete-confirm")
+                    .unwrap()
+                    .to_rgba()
+                    .unwrap()
+                    .2
+        );
+        rt.click("delete-confirmed");
+        rt.frame(0.1);
+        assert!(rx.try_recv().is_err());
         let reason = "This would erase 1 commit in un/616cbc1d. Save a copy first.";
         reply(&mut rt, &idle, json!({"allowed":false,"reason":reason}));
         for message in [reason, "Access denied."] {
@@ -7294,18 +7356,30 @@ diff --git a/unresolved "b/\377"
     fn live_delete_anyway_only_submits_the_checked_checkout_once_and_revokes_it_on_refusal() {
         let (mut rt, rx) = live_header();
         let offer = dirty_checkout();
+        header_action(&mut rt, "options-delete");
+        let check = delete_check(&mut rt, &rx);
+        compact_delete_actions(&rt, "delete-confirmed");
+        let [left, top, width, _] = rect(&rt, "delete-cancel");
+        rt.pointer_down(left + width - 4., top + 14.);
+        reply(&mut rt, &check, offer.clone());
+        compact_delete_actions(&rt, "delete-anyway");
+        rt.pointer_up(left + width - 4., top + 14.);
+        rt.frame(0.3);
+        assert!(
+            rx.try_recv().is_err() && rt.find("delete-confirm").is_none(),
+            "releasing Cancel must never confirm deletion"
+        );
+
         let show = |rt: &mut Runtime<Window>| {
             header_action(rt, "options-delete");
             let check = delete_check(rt, &rx);
             let before = rect(rt, "delete-confirm");
-            let [left, _, width, _] = rect(rt, "delete-cancel");
+            compact_delete_actions(rt, "delete-anyway");
+            assert!(!element(rt, "delete-anyway").focusable);
             reply(rt, &check, offer.clone());
             rt.frame(0.5);
             assert_eq!(rect(rt, "delete-confirm"), before);
-            assert!(
-                left + width <= rect(rt, "delete-anyway")[0],
-                "destructive action moved under Cancel"
-            );
+            compact_delete_actions(rt, "delete-anyway");
             assert_eq!(focused(rt).as_deref(), Some("delete-cancel"));
             assert!(rt.find("delete-recheck").is_none() && rt.find("delete-confirmed").is_none());
             let warning = element(rt, "delete-warning");
@@ -7315,9 +7389,6 @@ diff --git a/unresolved "b/\377"
                 warning.text_color,
                 rune::color::hex(&Theme::fixture().colors["text-weaker"])
             );
-            for key in ["delete-cancel", "delete-anyway"] {
-                assert_eq!(rect(rt, key)[3], 28., "{key}");
-            }
             let action = element(rt, "delete-anyway");
             assert_eq!(action.label.as_deref(), Some("Delete anyway"));
             assert_eq!(action.fill.a, 0.);
@@ -7421,6 +7492,7 @@ diff --git a/unresolved "b/\377"
         press(&mut rt, rune::Key::Enter);
         assert!(rt.find("thread-options-menu").is_none());
         assert!(element(&rt, "delete-confirmed").focusable);
+        compact_delete_actions(&rt, "delete-confirmed");
         assert!(shows(&rt, "Delete “Live”?"));
         assert_eq!(focused(&rt).as_deref(), Some("delete-cancel"));
         press(&mut rt, rune::Key::Enter);
@@ -7532,12 +7604,15 @@ diff --git a/unresolved "b/\377"
         );
         rt.click("other");
         rt.frame(0.3);
+        let composer = rect(&rt, "composer");
         receive(&mut rt, fail(&next, "Cleanup failed."));
         assert!(!shows(&rt, "Cleanup failed."));
         sidebar_change(&mut rt, json!({"kind":"row.removed","threadId":"t"}));
         assert!(shows(&rt, "Cleanup failed.") && rt.find("kernel-error").is_none());
         assert!(element(&rt, "delete-error").label.unwrap().contains("Live"));
         assert!(rt.find("header-other").is_some());
+        assert_eq!(rect(&rt, "composer"), composer);
+        assert!(rect(&rt, "delete-error")[2] <= 356. && rt.find("delete-open-folder").is_none());
         rt.click("delete-error-dismiss");
         rt.frame(0.3);
         assert!(!shows(&rt, "Cleanup failed."));
@@ -7546,6 +7621,16 @@ diff --git a/unresolved "b/\377"
     #[test]
     fn live_delete_reports_late_cleanup_when_no_thread_remains() {
         let (mut rt, rx) = live_header();
+        sidebar_change(
+            &mut rt,
+            json!({"kind":"row.updated","row":{
+                "threadId":"t","projectId":"p","title":"Live","section":"active","orderKey":"a",
+                "updatedAt":"2026-12-15T10:10:00Z","branch":"un/616cbc1d","worktreePath":"/repo/checkout 1"
+            }}),
+        );
+        let prefetch = menu_check(&rx, "t");
+        checkout_read(&rx, "/repo/checkout 1");
+        reply(&mut rt, &prefetch, json!({"allowed":true}));
         header_action(&mut rt, "options-delete");
         let check = delete_check(&mut rt, &rx);
         reply(&mut rt, &check, json!({"allowed":true}));
@@ -7554,7 +7639,8 @@ diff --git a/unresolved "b/\377"
         let request = rx.try_recv().unwrap();
         sidebar_change(&mut rt, json!({"kind":"row.removed","threadId":"t"}));
         assert!(shows(&rt, "No threads") && rt.find("delete-error").is_none());
-        let reason = "Thread t is deleted, but its worktree could not be removed.";
+        let reason =
+            "Thread t is deleted, but Could not remove the worktree of thread t. Git said: locked.";
         receive(
             &mut rt,
             Data::from_json(&json!({
@@ -7562,7 +7648,23 @@ diff --git a/unresolved "b/\377"
                 "error":{"data":[{"_tag":"Fail","error":{"_tag":"CommandFailed","reason":reason}}]}
             })),
         );
-        assert!(shows(&rt, reason) && rt.find("delete-error-dismiss").is_some());
+        assert!(shows(&rt, "Thread deleted") && rt.find("delete-error-dismiss").is_some());
+        assert!(shows(&rt, "Couldn’t remove worktree un/616cbc1d."));
+        let [x, _, width, _] = rect(&rt, "delete-error");
+        let [left, _, button_width, height] = rect(&rt, "delete-open-folder");
+        assert_eq!((width, left - x, height), (356., 12., 28.));
+        assert!(
+            button_width < width / 2.,
+            "Open folder should fit its label"
+        );
+        assert!(rt.take_path_requests().is_empty());
+        rt.click("delete-open-folder");
+        rt.frame(0.2);
+        let requests = rt.take_path_requests();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].action, rune::PathAction::Open);
+        assert_eq!(requests[0].path, std::path::Path::new("/repo/checkout 1"));
+        assert!(rx.try_recv().is_err());
     }
 
     #[test]

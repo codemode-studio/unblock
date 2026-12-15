@@ -210,11 +210,9 @@ function files({ threadId, tab, workspace, open }) {
               }),
               retry ? ui.button({ key: "files-retry", title: "Try again", onPress: retry }) : null,
             ])
-          : loading
-            ? ui.progress("files-loading", "Loading files", { pad: 12 })
-            : !entries.length
-              ? label(state.query ? "No matching files" : "No files", "control", { pad: 12 })
-              : null,
+          : !loading && !entries.length
+            ? label(state.query ? "No matching files" : "No files", "control", { pad: 12 })
+            : null,
         truncated ? label("Refine your search to see more files.", "control", { pad: 12 }) : null,
       ],
     ),

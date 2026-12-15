@@ -1,4 +1,4 @@
-const { icon, iconButton, label, menu, menuDivider, menuItem, progress, row } = require("./view");
+const { icon, iconButton, label, menu, menuDivider, menuItem, row } = require("./view");
 
 function trigger(pressed, onPress) {
   return iconButton({
@@ -22,9 +22,7 @@ function kernel(live) {
   return row({ key: "kernel-status", label: status, h: 32, px: 6, gap: 10, align: "center" }, [
     icon("terminal", "text-weak", 15),
     label("Kernel", "control", { grow: 1 }),
-    live.connected || live.error
-      ? label(status, "control")
-      : progress("kernel-" + status.toLowerCase(), status),
+    label(live.connected || live.error ? status : "Offline", "control"),
   ]);
 }
 

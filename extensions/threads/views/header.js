@@ -14,7 +14,7 @@ const {
   menuDivider,
   menuItem,
   menuItems,
-  progress,
+  dialogActions,
   progressRing,
   radius,
   row,
@@ -428,21 +428,19 @@ function confirmDelete(thread, invoke, deletion, busy) {
           weight: 500,
           wrap: true,
         }),
-        checking && !warning && !deletion.allowed
-          ? progress("delete-checking", "Checking the worktree", { h: 32 })
-          : label(
-              warning ??
-                "This permanently deletes the thread, related chats and unshared Unblock worktrees.",
-              "meta",
-              {
-                key: warning ? "delete-warning" : "delete-description",
-                wrap: true,
-                enter: "none",
-                exit: "none",
-              },
-            ),
+        label(
+          warning ??
+            "This permanently deletes the thread, related chats and unshared Unblock worktrees.",
+          "meta",
+          {
+            key: warning ? "delete-warning" : "delete-description",
+            wrap: true,
+            enter: "none",
+            exit: "none",
+          },
+        ),
       ]),
-      row({ w: "full", gap: 8, justify: "end" }, [
+      dialogActions([
         menuRow({ id: "delete-cancel", autoFocus: true }, [
           button({
             key: "delete-cancel",
@@ -454,21 +452,19 @@ function confirmDelete(thread, invoke, deletion, busy) {
         ]),
         blocked
           ? null
-          : row({ minW: checking ? 120 : undefined, justify: "center" }, [
-              button({
-                key: discardWorktree ? "delete-anyway" : "delete-confirmed",
-                title: discardWorktree ? "Delete anyway" : "Delete",
-                compact: true,
-                danger: true,
-                disabled: busy || checking || (!!invoke && !deletion?.allowed && !discardWorktree),
-                onPress: () => {
-                  if (open !== "delete") return;
-                  if (invoke) return invoke("threads.delete", { discardWorktree });
-                  patch(thread.threadId, { deleted: true });
-                  close();
-                },
-              }),
-            ]),
+          : button({
+              key: discardWorktree ? "delete-anyway" : "delete-confirmed",
+              title: discardWorktree ? "Delete anyway" : "Delete",
+              compact: true,
+              danger: true,
+              disabled: busy || checking || (!!invoke && !deletion?.allowed && !discardWorktree),
+              onPress: () => {
+                if (open !== "delete") return;
+                if (invoke) return invoke("threads.delete", { discardWorktree });
+                patch(thread.threadId, { deleted: true });
+                close();
+              },
+            }),
       ]),
     ],
   );
@@ -527,19 +523,23 @@ function handoff(thread, project, machines) {
             ),
           ])
         : null,
-      row({ w: "full", gap: 8, justify: "end", px: menuLayout.rowPad, pb: 6 }, [
-        button({ key: "handoff-cancel", title: "Cancel", onPress: close }),
-        button({
-          key: "handoff-move",
-          title: chosen ? "Move to " + chosen.name : "Move thread",
-          primary: true,
-          onPress: chosen
-            ? act(() =>
-                patch(thread.threadId, { move: { state: "departed", machine: chosen.name } }),
-              )
-            : undefined,
-        }),
-      ]),
+      dialogActions(
+        [
+          button({ key: "handoff-cancel", compact: true, title: "Cancel", onPress: close }),
+          button({
+            key: "handoff-move",
+            compact: true,
+            title: chosen ? "Move to " + chosen.name : "Move thread",
+            primary: true,
+            onPress: chosen
+              ? act(() =>
+                  patch(thread.threadId, { move: { state: "departed", machine: chosen.name } }),
+                )
+              : undefined,
+          }),
+        ],
+        { px: menuLayout.rowPad, pb: 6 },
+      ),
     ],
   );
 }

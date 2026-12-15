@@ -77,9 +77,10 @@ function prompt(state, id, expanded, live, prefix) {
     return col({ w: "full", gap: 8, shrink: false, pt: 10 }, [
       label("Run multiple commands?", "card"),
       label(state.pending, "reference", { wrap: true, color: "text-strong" }),
-      row({ gap: 8 }, [
+      ui.dialogActions([
         button({
           key: "terminal-cancel",
+          compact: true,
           title: "Cancel",
           onPress: () => {
             state.pending = null;
@@ -87,6 +88,7 @@ function prompt(state, id, expanded, live, prefix) {
         }),
         button({
           key: "terminal-run",
+          compact: true,
           title: "Run commands",
           primary: true,
           onPress: () => run(state.pending),

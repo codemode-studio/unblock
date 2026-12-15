@@ -222,10 +222,16 @@ function editor(state, comments, anchor) {
           cancel();
         },
       }),
-      row({ w: "full", gap: 6, justify: "end" }, [
-        button({ key: "comment-cancel", title: "Cancel", quiet: true, onPress: cancel }),
+      ui.dialogActions([
+        button({
+          key: "comment-cancel",
+          compact: true,
+          title: "Cancel",
+          quiet: true,
+          onPress: cancel,
+        }),
         ui.submitField({ field: id }, [
-          button({ key: "comment-add", title: "Add comment", primary: true }),
+          button({ key: "comment-add", compact: true, title: "Add comment", primary: true }),
         ]),
       ]),
     ],

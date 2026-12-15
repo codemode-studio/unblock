@@ -47,7 +47,6 @@ pub(crate) struct Motion {
     epoch: std::cell::OnceCell<f64>,
     timers: RefCell<Vec<Elapsed>>,
     entrance: RefCell<Option<Entrance>>,
-    spinners: RefCell<Vec<rune::RetainedRegion>>,
     tick: Rc<Cell<u64>>,
     reduced: Cell<bool>,
     opaque: Cell<bool>,
@@ -56,14 +55,14 @@ pub(crate) struct Motion {
 
 const MOTION_FPS: f64 = 30.;
 
-fn ring_canvas(phase: f32, fraction: f32, track: rune::Color, arc: rune::Color) -> El {
+fn ring_canvas(fraction: f32, track: rune::Color, arc: rune::Color) -> El {
     rune::canvas_with(move |[w, h], _| {
         let size = w.min(h);
         let points = |part: f32| {
             let segments = (part * 32.).ceil().max(1.);
             (0..=segments as u32)
                 .map(|i| {
-                    let angle = std::f32::consts::TAU * (phase + part * i as f32 / segments);
+                    let angle = std::f32::consts::TAU * (part * i as f32 / segments);
                     [
                         w * 0.5 + size * 0.375 * angle.sin(),
                         h * 0.5 - size * 0.375 * angle.cos(),
@@ -87,31 +86,9 @@ fn progress_ring(track: rune::Color) -> HostNode {
             .filter(|v| (0.0..=1.0).contains(v))
             .ok_or("Expected a fraction from 0 to 1")?;
         let arc = args.palette("text-weak").ok_or("Missing ring color")?;
-        Ok(ring_canvas(0., fraction as f32, track, arc))
+        Ok(ring_canvas(fraction as f32, track, arc))
     })
     .props(|p| p == "fraction")
-}
-
-fn spinner(motion: Rc<Motion>) -> HostNode {
-    HostNode::new("spinner", move |args| {
-        let color = args
-            .palette("text-interactive")
-            .ok_or("Missing spinner color")?;
-        let reduced = args.reduced_motion();
-        let tick = motion.tick.clone();
-        let region = rune::RetainedRegion::new();
-        let node = rune::el().retained(&region, move |_: &Window, _| {
-            let phase = if reduced { 0 } else { tick.get() % 27 };
-            ring_canvas(phase as f32 / 27., 0.25, color.alpha(0.16), color)
-                .w_full()
-                .h_full()
-        });
-        motion.spinners.borrow_mut().push(region);
-        Ok(node.on_mount(|_: &mut Window, tx| {
-            tx.wake_after(Duration::from_secs_f64(1. / MOTION_FPS));
-            tx.live_only();
-        }))
-    })
 }
 
 const SHIMMER_RADIUS: f32 = 24.;
@@ -284,16 +261,9 @@ impl Motion {
                 tx.wake_at(now + 1. / 60.);
             }
         }
-        let mut spinners = self.spinners.borrow_mut();
-        spinners.retain(|s| s.is_mounted());
         let tick = (now * MOTION_FPS) as u64;
         let advance = self.tick.replace(tick) != tick && !self.reduced.get();
-        let mut animating = !spinners.is_empty();
-        if advance {
-            for spinner in spinners.iter() {
-                tx.invalidate_region(spinner.token());
-            }
-        }
+        let mut animating = false;
         self.timers.borrow_mut().retain(|timer| {
             if !timer.region.is_mounted() {
                 return false;
@@ -1616,7 +1586,6 @@ impl View {
             }))
             .node(motion())
             .node(progress_ring(ring))
-            .node(spinner(animations.clone()))
             .node(elapsed(animations.clone()))
             .node(backdrop(animations.clone()))
             .node(virtual_rows(animations.clone()))
@@ -1638,6 +1607,7 @@ impl View {
             .node(copy_text())
             .node(picker.node())
             .node(crate::files::pick_folder())
+            .node(crate::files::open_folder())
             .node(icons::node());
         if let Some(node) = slot {
             options = options.node(node);

@@ -190,9 +190,9 @@ module.exports = (input) => {
   if (!cache.has(key)) {
     const body = tab.side === "old" ? workspace.fileContents(path)?.oldContents : file?.contents;
     const lines = (body ?? "").replace(/\r?\n$/, "").split(/\r?\n/);
-    cache.set(key, { key, lines, body, markdown: /\.md$/i.test(path) });
+    if (!file?.loading) cache.set(key, { key, lines, body, markdown: /\.md$/i.test(path) });
   }
-  const doc = cache.get(key);
+  const doc = cache.get(key) ?? { lines: [] };
   if (doc.serial !== tab.serial) {
     doc.serial = tab.serial;
     if (tab.line) {
@@ -220,33 +220,35 @@ module.exports = (input) => {
         selectable: true,
       }),
       tab.side === "old" ? label("Before", "meta") : null,
-      ui.toolbarActions([
-        doc.markdown
-          ? iconButton({
-              key: "code-preview",
-              title: preview ? "View source" : "Preview Markdown",
-              symbol: preview ? "code" : "eye",
-              onPress: () => {
-                doc.source = !doc.source;
-                doc.find = null;
-              },
-            })
-          : null,
-        doc.body !== undefined
-          ? ui.findButton("code-find", "Find in file", find, (next) => {
-              doc.source = true;
-              doc.find = next;
-            })
-          : null,
-        ui.copyText({ text: doc.body ?? path }, [
-          iconButton({
-            key: "code-copy",
-            title: doc.body === undefined ? "Copy path" : "Copy file contents",
-            symbol: "copy",
-            onPress: () => {},
-          }),
-        ]),
-      ]),
+      file?.loading
+        ? null
+        : ui.toolbarActions([
+            doc.markdown
+              ? iconButton({
+                  key: "code-preview",
+                  title: preview ? "View source" : "Preview Markdown",
+                  symbol: preview ? "code" : "eye",
+                  onPress: () => {
+                    doc.source = !doc.source;
+                    doc.find = null;
+                  },
+                })
+              : null,
+            doc.body !== undefined
+              ? ui.findButton("code-find", "Find in file", find, (next) => {
+                  doc.source = true;
+                  doc.find = next;
+                })
+              : null,
+            ui.copyText({ text: doc.body ?? path }, [
+              iconButton({
+                key: "code-copy",
+                title: doc.body === undefined ? "Copy path" : "Copy file contents",
+                symbol: "copy",
+                onPress: () => {},
+              }),
+            ]),
+          ]),
     ]),
     find
       ? ui.findBar(key, find, doc.lines, () => {
@@ -254,6 +256,6 @@ module.exports = (input) => {
         })
       : null,
     file?.truncated ? label("Showing the first 1 MiB", "meta", { px: 14, pb: 8 }) : null,
-    content(input, doc, file, line),
+    file?.loading ? null : content(input, doc, file, line),
   ]);
 };

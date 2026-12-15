@@ -1,5 +1,16 @@
 const rpc = require("./rpc");
-const { row, col, label, iconButton, motion, slot, windowDrag } = require("./view");
+const {
+  row,
+  col,
+  label,
+  button,
+  iconButton,
+  openFolder,
+  motion,
+  radius,
+  slot,
+  windowDrag,
+} = require("./view");
 const sidebar = require("./sidebar");
 const panels = require("./panel");
 let data = { rows: [], projects: [], olderSettled: [] };
@@ -171,10 +182,56 @@ function update(entries, key, id, item) {
   else entries.splice(at, 1);
 }
 
+function deleteToast() {
+  for (const [id, failure] of deleteErrors) {
+    if (snapshot.threads.has(id)) continue;
+    const { branch, folder } = failure;
+    const title = folder ? "Thread deleted" : "Delete “" + failure.title + "”";
+    const message = folder ? "Couldn’t remove worktree " + (branch || folder) + "." : failure.error;
+    return col(
+      {
+        key: "delete-error",
+        role: "alert",
+        label: title,
+        raise: true,
+        pin: { right: 12, top: 61 },
+        align: "start",
+        w: 356,
+        pad: 12,
+        gap: 8,
+        radius: radius.panel,
+        shadow: "overlay",
+        fill: "surface-floating",
+      },
+      [
+        row({ w: "full", align: "start", gap: 8 }, [
+          col({ grow: 1, minW: 0, gap: 4 }, [
+            label(title, "control", { color: "text-strong", weight: 500, wrap: true }),
+            label(message, "control", { wrap: true }),
+          ]),
+          iconButton({
+            key: "delete-error-dismiss",
+            title: "Dismiss",
+            symbol: "close",
+            size: 24,
+            onPress: () => deleteErrors.delete(id),
+          }),
+        ]),
+        folder
+          ? openFolder({ folder }, [
+              button({ key: "delete-open-folder", title: "Open folder", compact: true }),
+            ])
+          : null,
+      ],
+    );
+  }
+  return null;
+}
+
 function editNotice(key, edits) {
   for (const [id, failure] of edits) {
-    if (!failure.error || (edits === deleteErrors && snapshot.threads.has(id))) continue;
-    const title = edits === deleteErrors ? "Delete “" + failure.title + "”" : failure.title;
+    if (!failure.error) continue;
+    const title = failure.title;
     return row(
       {
         key,
@@ -451,7 +508,6 @@ module.exports = {
         ),
       ]),
       row({ w: "full", h: 1, fill: "border-weak" }),
-      editNotice("delete-error", deleteErrors),
       editNotice("group-error", groupEdits),
       editNotice("project-error", projectEdits),
       listError && (draft || layout === "by-project")
@@ -482,6 +538,7 @@ module.exports = {
           : row({ grow: 1, w: "full", center: true }, [
               connected ? label("No threads", "body") : null,
             ]),
+      deleteToast(),
     ]);
   },
 };

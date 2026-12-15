@@ -471,7 +471,13 @@ function finishEdit(threadId, edit, error, interrupted = false) {
     if (error) {
       edit.deletion.discardWorktree = undefined;
       edit.deletion.warning = error;
-      timeline.patch(threadId, { deleteError: { title: edit.deletion.title, error } });
+      const { title, branch } = edit.deletion;
+      const removalFailed = error.startsWith(
+        `Thread ${threadId} is deleted, but Could not remove the worktree of thread ${threadId}.`,
+      );
+      timeline.patch(threadId, {
+        deleteError: { title, error, branch, folder: removalFailed ? edit.worktreePath : null },
+      });
     }
   }
   if (error && (!edit.deletion || interrupted)) edits.set(threadId, { error });
@@ -701,7 +707,7 @@ function draftInput({ project, projects, draftVersion, group }) {
   return {
     group,
     draftVersion,
-    project: projects ? target : null,
+    project: projects ? target : project,
     projects: projects ? [noProject, ...projects] : [],
   };
 }
@@ -892,7 +898,11 @@ module.exports = {
           timeline.patch(threadId, { deleteError: null });
           check.allowed = false;
           const params = discardWorktree ? { threadId, discardWorktree } : { threadId };
-          edits.set(threadId, { key: call("command.invoke", id, params), deletion: check });
+          edits.set(threadId, {
+            key: call("command.invoke", id, params),
+            deletion: check,
+            worktreePath: input.thread.worktreePath,
+          });
         } else {
           if (id === "threads.setAutoSettle" && (!current || !loaded)) return;
           edits.set(threadId, { key: call("command.invoke", id, { threadId, ...fields }) });

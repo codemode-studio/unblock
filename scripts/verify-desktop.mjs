@@ -300,7 +300,7 @@ await verify(async (socket) => {
       );
       await inspectConnection();
       await un("stop");
-      await wait({ key: "kernel-reconnecting" });
+      await wait({ key: "kernel-status", text: "Reconnecting" });
       await input({ type: "key", name: "Escape" }, { type: "key-up", name: "Escape" });
       const offline = await capture("offline");
       once(offline, folders);

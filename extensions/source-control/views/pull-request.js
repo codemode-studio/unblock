@@ -155,9 +155,11 @@ function reply(input, state, thread) {
         },
       }),
     ]),
-    row({ w: "full", gap: 6, justify: "end" }, [
-      button({ key: "cancel-reply", title: "Cancel", quiet: true, onPress: cancel }),
-      ui.submitField({ field }, [button({ key: "send-reply", title: "Reply", primary: true })]),
+    ui.dialogActions([
+      button({ key: "cancel-reply", compact: true, title: "Cancel", quiet: true, onPress: cancel }),
+      ui.submitField({ field }, [
+        button({ key: "send-reply", compact: true, title: "Reply", primary: true }),
+      ]),
     ]),
   ]);
 }
@@ -193,7 +195,7 @@ function discussion(input, state, thread, index) {
     ...thread.comments.map((comment) => note(comment, input.now)),
     state.reply === thread.id
       ? reply(input, state, thread)
-      : row({ key: "comment-actions", w: "full", align: "center", gap: 6, pl: 30 }, [
+      : row({ key: "comment-actions", w: "full", align: "center", gap: 4, pl: 30 }, [
           button({
             key: "reply-" + index,
             title: "Reply",
@@ -219,36 +221,43 @@ function merge(input, state) {
   const { request, blocked } = input.review;
   const approved = request.reviewDecision === "approved";
   const confirm = state.confirm && !blocked;
-  return row({ key: "merge-actions", w: "full", shrink: false, align: "center", gap: 8, pad: 14 }, [
-    icon(blocked ? "attention" : "passed", blocked ? "icon-weak" : "status-success"),
-    label(
-      confirm
-        ? "Merge into " + request.baseBranch + "?"
-        : blocked || (approved ? "Approved" : "Ready to merge"),
-      "control",
-      { grow: 1, minW: 0, wrap: true },
-    ),
-    confirm
-      ? button({
-          key: "merge-cancel",
-          title: "Cancel",
-          quiet: true,
+  return row(
+    { key: "merge-actions", w: "full", minH: 60, shrink: false, align: "center", gap: 8, pad: 14 },
+    [
+      icon(blocked ? "attention" : "passed", blocked ? "icon-weak" : "status-success"),
+      label(
+        confirm
+          ? "Merge into " + request.baseBranch + "?"
+          : blocked || (approved ? "Approved" : "Ready to merge"),
+        "control",
+        { grow: 1, minW: 0, wrap: true },
+      ),
+      ui.toolbarActions([
+        confirm
+          ? button({
+              compact: true,
+              key: "merge-cancel",
+              title: "Cancel",
+              quiet: true,
+              onPress: () => {
+                state.confirm = false;
+              },
+            })
+          : null,
+        button({
+          compact: confirm,
+          key: confirm ? "merge-confirm" : "merge",
+          title: confirm ? "Confirm merge" : "Merge",
+          primary: !blocked,
+          disabled: !!blocked,
           onPress: () => {
-            state.confirm = false;
+            if (confirm) input.review.merge();
+            state.confirm = !confirm;
           },
-        })
-      : null,
-    button({
-      key: confirm ? "merge-confirm" : "merge",
-      title: confirm ? "Confirm merge" : "Merge",
-      primary: !blocked,
-      disabled: !!blocked,
-      onPress: () => {
-        if (confirm) input.review.merge();
-        state.confirm = !confirm;
-      },
-    }),
-  ]);
+        }),
+      ]),
+    ],
+  );
 }
 
 module.exports = (input) => {

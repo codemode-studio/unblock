@@ -33,20 +33,8 @@ function label(content, style = "body", props = {}) {
   return ui.text(content, { ...type[style], ...props });
 }
 
-function icon(name, color = "icon-base", size = 16, animate = true) {
-  if (animate && name === "working") return spinner(undefined, size);
+function icon(name, color = "icon-base", size = 16) {
   return ui.icon({ name, color, size });
-}
-
-function spinner(key, size) {
-  return ui.spinner({ key, w: size, h: size, shrink: false });
-}
-
-function progress(key, title, props = {}) {
-  return ui.row(
-    { key, label: title, role: "status", align: "center", enter: "none", exit: "none", ...props },
-    [spinner(undefined, 14)],
-  );
 }
 
 function elapsed(key, since, style = "meta", { shimmer = null, ...props } = {}) {
@@ -348,6 +336,13 @@ function iconButton({
       press: "surface-press",
     },
     [icon(symbol, color, iconSize)],
+  );
+}
+
+function dialogActions(children, props = {}) {
+  return ui.row(
+    { w: "full", align: "center", justify: "end", gap: toolbarLayout.gap, ...props },
+    children,
   );
 }
 
@@ -836,6 +831,7 @@ module.exports = {
   toolbar,
   toolbarLayout,
   toolbarActions,
+  dialogActions,
   searchField,
   findButton,
   findBar,
@@ -845,8 +841,6 @@ module.exports = {
   menuItem,
   menuItems,
   menuDivider,
-  spinner,
-  progress,
   progressRing: ui.progressRing,
   elapsed,
   fieldAction: ui.fieldAction,
@@ -854,6 +848,7 @@ module.exports = {
   copyText: ui.copyText,
   pickFiles: ui.pickFiles,
   pickFolder: ui.pickFolder,
+  openFolder: ui.openFolder,
   shortcuts: ui.shortcuts,
   dragHandle: ui.dragHandle,
   col: ui.col,

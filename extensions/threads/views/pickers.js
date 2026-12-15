@@ -13,7 +13,6 @@ const {
   label,
   menu,
   menuLayout,
-  progress,
   menuDivider,
   menuItem,
   menuRow,
@@ -487,14 +486,42 @@ function dropdown(anchor, side, align, child) {
   );
 }
 
+function modelSearch(first) {
+  return row(
+    {
+      key: "model-query",
+      w: "full",
+      h: 34,
+      px: menuLayout.rowPad,
+      gap: 8,
+      align: "center",
+      shrink: false,
+    },
+    [
+      icon("find", "text-weaker", 14),
+      col({ grow: 1, minW: 0 }, [
+        textField({
+          id: "model-search-" + searches,
+          autoFocus: true,
+          transient: true,
+          downTo: first,
+          placeholder: "Search all models",
+          onChange: ({ text }) => {
+            query = text;
+          },
+        }),
+      ]),
+    ],
+  );
+}
+
 function modelMenu(pick, providers, change, pending) {
-  if (!providers.length)
+  const ready = providers.length > 0;
+  if (!ready && !pending)
     return menu({ key: "empty-models", width: 220, label: "Model" }, [
-      pending
-        ? progress("models-loading", "Loading models", { h: 32, px: 10 })
-        : row({ pad: 8 }, [label("No models available", "control")]),
+      row({ pad: 8 }, [label("No models available", "control")]),
     ]);
-  if (change && !providers.some((p) => p.id === tab))
+  if (ready && change && !providers.some((p) => p.id === tab))
     tab = providers.find((p) => p.id === pick.provider)?.id ?? providers[0]?.id;
   const entries = entriesOf(providers);
   const current = entryOf(providers, pick.provider, pick.slug);
@@ -513,7 +540,8 @@ function modelMenu(pick, providers, change, pending) {
     provider.name.toLowerCase().includes(needle);
   let list;
   let first;
-  if (needle) {
+  if (!ready) list = null;
+  else if (needle) {
     const found = presets
       .map((chosen, index) => ({
         chosen,
@@ -600,53 +628,54 @@ function modelMenu(pick, providers, change, pending) {
     },
     [
       row({ key: "model-catalog", w: "full", minH: 0, shrink: true }, [
-        col({ w: 48, py: 10, align: "center", shrink: false }, [
-          col({ ...track, key: "model-rail", role: "tablist", gap: 2, w: control.h }, [
-            change
-              ? null
-              : railButton(
-                  "presets",
-                  icon("preset", "text-weak", 15),
-                  tab === "presets",
-                  "Presets",
+        ready
+          ? col({ w: 48, py: 10, align: "center", shrink: false }, [
+              col({ ...track, key: "model-rail", role: "tablist", gap: 2, w: control.h }, [
+                change
+                  ? null
+                  : railButton(
+                      "presets",
+                      icon("preset", "text-weak", 15),
+                      tab === "presets",
+                      "Presets",
+                    ),
+                ...providers.map((p) =>
+                  railButton(p.id, agentIcon(p.driver, 16), tab === p.id, p.name),
                 ),
-            ...providers.map((p) =>
-              railButton(p.id, agentIcon(p.driver, 16), tab === p.id, p.name),
-            ),
-          ]),
-        ]),
-        box({ w: 1, fill: "border-weak", shrink: false }),
-        col({ grow: 1, minW: 0, minH: 0, shrink: true, pad: menuLayout.pad, gap: 1 }, [
-          row({ w: "full", h: 34, px: menuLayout.rowPad, gap: 8, align: "center", shrink: false }, [
-            icon("find", "text-weaker", 14),
-            col({ grow: 1, minW: 0 }, [
-              textField({
-                id: "model-search-" + searches,
-                autoFocus: true,
-                transient: true,
-                downTo: first,
-                placeholder: "Search all models",
-                onChange: ({ text }) => {
-                  query = text;
-                },
-              }),
-            ]),
-          ]),
-          box({ w: "full", h: 1, fill: "border-weak", shrink: false }),
-          col(
-            {
-              key: needle ? "model-results" : "model-list-" + tab,
-              w: "full",
-              h: Math.min(tallest, catalogRows * rowPitch) + 4,
-              minH: 0,
-              shrink: true,
-              scrollY: true,
-              pt: 4,
-              gap: 1,
-            },
-            list,
-          ),
-        ]),
+              ]),
+            ])
+          : null,
+        ready ? box({ w: 1, fill: "border-weak", shrink: false }) : null,
+        col(
+          {
+            key: "model-column",
+            grow: 1,
+            minW: 0,
+            minH: 0,
+            shrink: true,
+            pad: menuLayout.pad,
+            gap: 1,
+          },
+          [
+            modelSearch(first),
+            ready ? box({ w: "full", h: 1, fill: "border-weak", shrink: false }) : null,
+            ready
+              ? col(
+                  {
+                    key: needle ? "model-results" : "model-list-" + tab,
+                    w: "full",
+                    h: Math.min(tallest, catalogRows * rowPitch) + 4,
+                    minH: 0,
+                    shrink: true,
+                    scrollY: true,
+                    pt: 4,
+                    gap: 1,
+                  },
+                  list,
+                )
+              : null,
+          ],
+        ),
       ]),
       showOptions
         ? box({ key: "model-divider", w: "full", h: 1, fill: "border-weak", shrink: false })
@@ -840,6 +869,7 @@ function presetsEditor(pick, providers) {
         label("Edit presets", "card", { grow: 1 }),
         button({
           key: "presets-done",
+          compact: true,
           title: "Done",
           primary: true,
           onPress() {
@@ -856,9 +886,10 @@ function presetsEditor(pick, providers) {
         ),
       ]),
       box({ w: "full", h: 1, fill: "border-weak", shrink: false }),
-      row({ w: "full", pad: 8, gap: 6, align: "center", shrink: false }, [
+      row({ w: "full", pad: 8, gap: 4, align: "center", shrink: false }, [
         button({
           key: "presets-add",
+          compact: true,
           title: "Add preset",
           onPress:
             presets.length < limit
@@ -870,6 +901,7 @@ function presetsEditor(pick, providers) {
         box({ grow: 1 }),
         button({
           key: "presets-reset",
+          compact: true,
           title: "Reset to defaults",
           quiet: true,
           onPress() {

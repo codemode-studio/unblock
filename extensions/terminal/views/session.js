@@ -1,6 +1,6 @@
 const rpc = require("./rpc");
 const terminal = require("./terminal");
-const { motion, col, label, button, progress } = require("./view");
+const { motion, col, label, button } = require("./view");
 
 module.exports = function session({ threadId, cwd, startIfEmpty }, call, interrupt) {
   const invoke = (name, fields = {}) =>
@@ -246,15 +246,15 @@ module.exports = function session({ threadId, cwd, startIfEmpty }, call, interru
               select: watch,
               create: opening ? undefined : create,
             })
-          : col({ key: "terminal-empty", grow: 1, w: "full", center: true }, [
-              list || opening
-                ? progress("terminal-loading", opening ? "Starting terminal" : "Loading terminals")
-                : button({
-                    key: "terminal-new",
-                    title: "New terminal",
-                    onPress: create,
-                  }),
-            ]),
+          : list || opening
+            ? null
+            : col({ key: "terminal-empty", grow: 1, w: "full", center: true }, [
+                button({
+                  key: "terminal-new",
+                  title: "New terminal",
+                  onPress: create,
+                }),
+              ]),
       ]);
     },
   };

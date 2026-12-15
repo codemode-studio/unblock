@@ -1,7 +1,7 @@
 const rpc = require("./rpc");
 const files = require("./files");
 const code = require("./code");
-const { col, label, button, progress } = require("./view");
+const { col, label, button } = require("./view");
 
 module.exports = function checkout({ threadId, cwd, tab }, call) {
   const requests = new Map();
@@ -63,7 +63,6 @@ module.exports = function checkout({ threadId, cwd, tab }, call) {
       const context = { ...input, workspace, open };
       if (tab.kind === "files") return files(context);
       file ??= read("projects.readFile", { relativePath: tab.path });
-      if (file.loading) return progress("file-loading", "Loading file", { pad: 16 });
       if (file.error)
         return col({ w: "full", pad: 16, gap: 10 }, [
           label(file.error, "body", { key: "file-error", wrap: true, color: "status-danger" }),

@@ -10,6 +10,25 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+pub fn open_folder() -> HostNode {
+    HostNode::new("openFolder", |args| {
+        let [child]: [El; 1] = std::mem::take(&mut args.children)
+            .try_into()
+            .map_err(|_| "Expected one child")?;
+        let path = Path::new(args.string("folder").ok_or("Missing folder")?);
+        if !path.is_absolute() || path.as_os_str().as_encoded_bytes().contains(&0) {
+            return Err("Expected an absolute folder path".into());
+        }
+        let folder = path.join("");
+        Ok(child.disabled(false).focusable(true).on_press(
+            move |_: &mut Window, tx: &mut rune::Tx| {
+                let _ = tx.open_path(&folder);
+            },
+        ))
+    })
+    .props(|p| p == "folder")
+}
+
 pub fn pick_folder() -> HostNode {
     HostNode::new("pickFolder", |args| {
         let [child]: [El; 1] = std::mem::take(&mut args.children)
