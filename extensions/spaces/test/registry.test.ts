@@ -3,6 +3,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import * as Effect from "effect/Effect";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { afterEach, describe, expect, it } from "vite-plus/test";
@@ -26,6 +27,50 @@ afterEach(() => {
 });
 
 describe("spaces registry", () => {
+  it("reports a stop when a subscriber first saw a running space between file notifications", async () => {
+    const home = makeHome();
+    const id = SpaceId.make("work");
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const probes = yield* Queue.unbounded<SocketState>();
+          let state: SocketState = "stopped";
+          const registry = yield* SpaceRegistry.make({
+            home,
+            currentSpace: SpaceId.make("default"),
+            probeSpace: () =>
+              Effect.sync(() => {
+                Queue.offerUnsafe(probes, state);
+                return state;
+              }),
+          });
+          const refresh = Effect.gen(function* () {
+            yield* Queue.clear(probes);
+            NodeFS.utimesSync(NodePath.join(home, "spaces.json"), new Date(), new Date());
+            yield* Queue.take(probes);
+          });
+          yield* registry.create({ id });
+          yield* refresh;
+          state = "listening";
+          const pull = yield* Stream.toPull(registry.watch);
+          const [initial] = yield* pull;
+          expect(initial.item).toMatchObject({
+            _tag: "Snapshot",
+            documents: expect.arrayContaining([expect.objectContaining({ id, running: true })]),
+          });
+          state = "stopped";
+          yield* refresh;
+          yield* registry.update({ id, name: "Renamed" });
+          const [next] = yield* pull;
+          expect(next.item).toMatchObject({
+            _tag: "Snapshot",
+            documents: expect.arrayContaining([expect.objectContaining({ id, running: false })]),
+          });
+        }),
+      ),
+    );
+  });
+
   it("seeds default, discovers spaces on disk, creates, updates, watches and enforces removal rules", async () => {
     const home = makeHome();
     NodeFS.mkdirSync(NodePath.join(home, "spaces", "existing-on-disk"), { recursive: true });

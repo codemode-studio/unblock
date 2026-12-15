@@ -384,7 +384,13 @@ describe("spaces", () => {
                   return next.item.setting;
                 }
               }
-            }).pipe(Effect.timeout("10 seconds")),
+            }).pipe(
+              Effect.timeoutOrElse({
+                duration: "10 seconds",
+                orElse: () =>
+                  Effect.die(new Error("Work did not receive the shared settings change.")),
+              }),
+            ),
           );
           expect(propagatedSetting).toMatchObject({
             id: "threads.autoSettleAfterDays",
@@ -417,7 +423,13 @@ describe("spaces", () => {
                 const workEntry = next.item?.documents?.find((s) => s.id === "work");
                 if (workEntry?.running === false) return workEntry;
               }
-            }).pipe(Effect.timeout("10 seconds")),
+            }).pipe(
+              Effect.timeoutOrElse({
+                duration: "10 seconds",
+                orElse: () =>
+                  Effect.die(new Error("The default space did not observe work stopping.")),
+              }),
+            ),
           );
           expect(spaceStopObserved.running).toBe(false);
 

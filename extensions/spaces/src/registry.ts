@@ -355,10 +355,21 @@ export const make = Effect.fnUntraced(function* (options: {
       }),
     );
 
-  // Observe external edits to spaces.json and space socket lifecycle changes from other kernels.
-  // Coalesce concurrent fs events and retry transient lock timeouts within this extension's scope.
-  const refreshQueue = yield* Queue.unbounded<void>();
   let lastPublishedSnapshot: string | undefined;
+  const refresh = withRegistryLock(
+    Effect.gen(function* () {
+      const documents = yield* listLocked;
+      const item: SpaceChange = { _tag: "Snapshot", documents };
+      const fingerprint = JSON.stringify(documents);
+      if (fingerprint !== lastPublishedSnapshot) {
+        lastPublishedSnapshot = fingerprint;
+        yield* emit(item);
+      }
+      return { sequence, item };
+    }),
+  );
+
+  const refreshQueue = yield* Queue.unbounded<void>();
   let retryAttempt = 0;
   const MAX_REFRESH_RETRIES = 10;
 
@@ -366,14 +377,9 @@ export const make = Effect.fnUntraced(function* (options: {
     for (;;) {
       yield* Queue.take(refreshQueue);
       yield* Queue.clear(refreshQueue);
-      const result = yield* Effect.result(list);
+      const result = yield* Effect.result(refresh);
       if (result._tag === "Success") {
         retryAttempt = 0;
-        const fingerprint = JSON.stringify(result.success);
-        if (fingerprint !== lastPublishedSnapshot) {
-          lastPublishedSnapshot = fingerprint;
-          yield* emit({ _tag: "Snapshot", documents: result.success });
-        }
       } else if (retryAttempt < MAX_REFRESH_RETRIES) {
         retryAttempt += 1;
         yield* Effect.sleep(`${250 * retryAttempt} millis`);
@@ -421,17 +427,11 @@ export const make = Effect.fnUntraced(function* (options: {
   const watch: Stream.Stream<SdkStream.Sequenced<SpaceChange>, SpaceRefused> = Stream.unwrap(
     Effect.gen(function* () {
       const subscription = yield* PubSub.subscribe(events);
-      const { snapshot, snapshotSeq } = yield* withRegistryLock(
-        Effect.map(listLocked, (documents) => ({ snapshot: documents, snapshotSeq: sequence })),
-      );
-      const initial: SdkStream.Sequenced<SpaceChange> = {
-        sequence: snapshotSeq,
-        item: { _tag: "Snapshot", documents: snapshot },
-      };
+      const initial = yield* refresh;
       return Stream.concat(
         Stream.make(initial),
         Stream.fromSubscription(subscription).pipe(
-          Stream.filter((event) => event.sequence > snapshotSeq),
+          Stream.filter((event) => event.sequence > initial.sequence),
         ),
       );
     }),
