@@ -28,7 +28,11 @@ const TMP = path.join(SCRATCH, "tmp");
 const MARKER = "bench.json";
 const COMMIT_FILE = ".bench-commit";
 const UNPACKED_FILE = ".bench-unpacked";
-const THREAD_VARIABLES = new Set(["UNBLOCK_THREAD_CREDENTIAL", "UNBLOCK_THREAD_SOCKET"]);
+const THREAD_VARIABLES = new Set([
+  "UNBLOCK_THREAD_CREDENTIAL",
+  "UNBLOCK_THREAD_HOME",
+  "UNBLOCK_THREAD_SOCKET",
+]);
 
 const USAGE = `Usage: vp run bench <command>
   run [--quick] [--runs N] [--only <scenario>]... [--checkout <path>] [--out <file>]
@@ -437,14 +441,22 @@ const exportCommit = (args: string[]) => {
       throw new BenchError(`tar failed: ${unpacked.stderr.toString().trim()}`);
     fs.writeFileSync(unpackedFile, `${sha}\n`);
   }
-  const installed = spawnSync("vp", ["i", "--offline"], {
+  let installed = spawnSync("vp", ["i", "--frozen-lockfile", "--offline"], {
     cwd: dir,
     env: withoutThread(),
     stdio: "inherit",
   });
   if (installed.status !== 0) {
+    console.error("`vp i --frozen-lockfile --offline` failed; retrying with network access...");
+    installed = spawnSync("vp", ["i", "--frozen-lockfile"], {
+      cwd: dir,
+      env: withoutThread(),
+      stdio: "inherit",
+    });
+  }
+  if (installed.status !== 0) {
     throw new BenchError(
-      `\`vp i --offline\` failed in ${dir}: the package store lacks something this commit needs. Run \`vp i\` there once with the network, then rerun export.`,
+      `\`vp i --frozen-lockfile\` failed in ${dir} (exit ${installed.status ?? "unknown"}).`,
     );
   }
   fs.writeFileSync(path.join(dir, COMMIT_FILE), `${sha}\n`);
