@@ -166,6 +166,7 @@ function menuItem({
   warning,
   disabled,
   marked,
+  autoFocus,
   active,
   height = 32,
   onPress,
@@ -178,7 +179,7 @@ function menuItem({
     (symbol
       ? icon(symbol, tone ?? (marked ? "text-strong" : inert ? "text-weaker" : "text-weak"), 15)
       : null);
-  return ui.row(
+  const menuEntry = ui.row(
     {
       key,
       role: "menuitem",
@@ -212,6 +213,7 @@ function menuItem({
       marked ? icon("check", "text-interactive", 13) : null,
     ],
   );
+  return autoFocus ? ui.menuRow({ id: key, autoFocus }, [menuEntry]) : menuEntry;
 }
 
 function menuItems(open, setOpen) {
@@ -767,6 +769,7 @@ module.exports = {
   findBar,
   menu,
   menuLayout,
+  menuRow: ui.menuRow,
   menuItem,
   menuItems,
   menuDivider,

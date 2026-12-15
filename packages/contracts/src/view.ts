@@ -26,7 +26,8 @@ export type ViewSlot = typeof ViewSlot.Type;
  * `onDismiss`. With `focusReturn`, focus inside it goes to that keyed element when it closes,
  * however it closes, instead of back to what opened it: a composer's menu hands focus back to
  * its text field. A submenu uses `onClose` instead of `onDismiss`. Escape or the arrow back
- * toward its anchor closes just the submenu and focuses the anchor.
+ * toward its anchor closes just the submenu and focuses the anchor. A select can use
+ * `onTab` to close its list when the user presses Tab or Shift+Tab.
  */
 export const ViewAnchor = Schema.Struct({
   anchor: Schema.NonEmptyString,
@@ -40,10 +41,13 @@ export type ViewAnchor = typeof ViewAnchor.Type;
 /**
  * Calls `onRest` after the pointer rests on the item named `id` for `delay` milliseconds
  * (default 120). If `submenu` names a menu, Right calls `onRest` immediately and focuses
- * its first available item. An already open item can omit `onRest`.
+ * its first available item. An already open item can omit `onRest`. Up or Down on a
+ * focused trigger calls `onOpen` when supplied. With `autoFocus`, the row takes focus
+ * when the menu opens.
  */
 export const ViewMenuRow = Schema.Struct({
   id: Schema.NonEmptyString,
+  autoFocus: Schema.optionalKey(Schema.Boolean),
   submenu: Schema.optionalKey(Schema.NonEmptyString),
   delay: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))),
 });

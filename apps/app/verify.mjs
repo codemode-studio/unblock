@@ -508,7 +508,7 @@ await withApp([], out, async (call) => {
   await tap("draft-folder");
   await tap("model");
   const models = await capture("models");
-  const track = find(models, "effort").shadows;
+  const track = find(models, "model-rail").shadows;
   assert.deepEqual(
     track.map((s) => [s.y, s.spread]),
     [
@@ -516,8 +516,8 @@ await withApp([], out, async (call) => {
       [-0.5, 0],
     ],
   );
-  assert.deepEqual(find(models, "model-rail").shadows, track);
-  const neutral = find(models, "mode").shadows;
+  const neutral = find(models, "speed").shadows;
+  assert.deepEqual(find(models, "effort").shadows, neutral);
   const primary = find(models, "send").shadows;
   for (const layers of [neutral, primary]) {
     assert.deepEqual(
@@ -531,6 +531,16 @@ await withApp([], out, async (call) => {
   }
   assert.notEqual(primary[1].color, neutral[1].color);
   assert(!find(models, "model-menu").clips);
+  async function checkOptions(key, choice) {
+    await tap(key);
+    const options = await capture(key + "-menu");
+    assert(find(options, choice)?.focused);
+    const [x, y, w, h] = find(options, key + "-menu").rect;
+    assert.deepEqual([x, y + h + 6, w, 32], find(models, key).rect);
+    await press("Escape");
+  }
+  await checkOptions("effort", "effort-high");
+  await checkOptions("speed", "speed-menu-standard");
   await tap("presets-edit");
   const presets = await capture("presets");
   assert(!find(presets, "presets-editor").clips);

@@ -702,7 +702,20 @@ fn menu_row() -> HostNode {
             .map_err(|_| "Expected one child")?;
         let submenu = args.string("submenu").map(str::to_owned);
         let opens = args.press_later("onRest");
-        let mut child = child;
+        let mut child = if args.flag("autoFocus") {
+            child.autofocus()
+        } else {
+            child
+        };
+        if let Some(open) = args.press_later("onOpen") {
+            child = child.chain_on_key(move |window: &mut Window, event, tx| {
+                if !matches!(event.key, rune::Key::Up | rune::Key::Down) || !plain(event) {
+                    return false;
+                }
+                open.run(window, tx, vec![]);
+                true
+            });
+        }
         if let Some(rest) = opens.clone() {
             let row = Rc::<str>::from(args.string("id").ok_or("Missing menu item id")?);
             let leaving = row.clone();
@@ -735,7 +748,12 @@ fn menu_row() -> HostNode {
                 true
             }))
     })
-    .props(|p| matches!(p, "id" | "submenu" | "delay" | "onRest"))
+    .props(|p| {
+        matches!(
+            p,
+            "id" | "submenu" | "delay" | "onRest" | "autoFocus" | "onOpen"
+        )
+    })
 }
 
 pub(crate) const FLOATING: rune::OverlayTarget = rune::OverlayTarget::new("floating");
@@ -765,9 +783,21 @@ fn anchored() -> HostNode {
             Some("end") => Align::End,
             _ => return Err("Invalid anchor align".into()),
         };
-        let mut child = child
-            .directional_focus()
-            .anchored_fit(anchor, side, align, gap);
+        let mut child = child.anchored_fit(anchor, side, align, gap);
+        if let Some(tab) = args.press_later("onTab") {
+            child =
+                child
+                    .focus_group()
+                    .chain_on_key_preview(move |window: &mut Window, event, tx| {
+                        if event.key != rune::Key::Tab {
+                            return false;
+                        }
+                        tab.run(window, tx, vec![]);
+                        true
+                    });
+        } else {
+            child = child.directional_focus();
+        }
         if let Some(key) = args.string("focusReturn").filter(|key| !key.is_empty()) {
             child = child.focus_return(key);
         }
@@ -807,7 +837,7 @@ fn anchored() -> HostNode {
     .props(|p| {
         matches!(
             p,
-            "anchor" | "side" | "gap" | "align" | "onDismiss" | "onClose" | "focusReturn"
+            "anchor" | "side" | "gap" | "align" | "onDismiss" | "onClose" | "focusReturn" | "onTab"
         )
     })
 }

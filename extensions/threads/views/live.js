@@ -18,6 +18,7 @@ let commandError;
 const unknownOutcome = "Connection lost. Check the thread before trying again.";
 let failedText;
 let draftChoice;
+let modelChoice;
 let created;
 let submission;
 let listing;
@@ -35,12 +36,28 @@ function command(id, input, text) {
   if (pending) return;
   commandError = null;
   failedText = null;
-  pending = { key: call("command.invoke", id, input), id, text };
+  pending = { key: call("command.invoke", id, input), id, text, model: input.modelSelection };
+}
+
+function sameModel(a, b) {
+  if (!a || !b || a.instanceId !== b.instanceId || a.model !== b.model) return false;
+  const left = a.options ?? [];
+  const right = b.options ?? [];
+  return (
+    left.length === right.length &&
+    left.every(({ id, value }) => right.some((o) => o.id === id && o.value === value))
+  );
+}
+
+function chooseModel(modelSelection) {
+  modelChoice = modelSelection;
+  if (!pending) command("threads.setModel", { threadId: active, modelSelection });
 }
 
 function resetThread(threadId) {
   stream = null;
   active = threadId;
+  modelChoice = null;
   awaitingRun = null;
   loaded = false;
   items.clear();
@@ -204,19 +221,22 @@ function receive(frame) {
     }
     if (changed && loaded) refresh();
   } else if (pending && frame.id === pending.key) {
-    const { id, text } = pending;
+    const { id, text, model } = pending;
     pending = null;
     if (frame.error) {
       commandError = rpc.interrupted(frame.error)
         ? unknownOutcome
         : rpc.reason(frame.error, "Command failed. Check the thread before trying again.");
       failedText = text;
+      if (id === "threads.setModel") modelChoice = null;
       if (id === "threads.create" || id === "threads.send") {
         attachments.restore(submission);
         submission = null;
         if (id === "threads.create") created = null;
         refresh();
       }
+    } else if (id === "threads.setModel") {
+      if (modelChoice && !sameModel(modelChoice, model)) chooseModel(modelChoice);
     } else if (id === "threads.create") {
       const { threadId } = frame.result;
       created.threadId = threadId;
@@ -309,7 +329,10 @@ function content(view, { thread, connected, draft, source }) {
     return button({ key: "retry", title: "Reconnect", onPress: () => subscribe(threadId) });
   const running = activeRun();
   const current = created?.threadId === threadId ? { ...created, ...thread } : thread;
-  const modelSelection = current.modelSelection ?? running?.modelSelection;
+  const savingModel = pending?.id === "threads.setModel" && !!modelChoice;
+  if (!savingModel && modelChoice && sameModel(modelChoice, current.modelSelection))
+    modelChoice = null;
+  const modelSelection = modelChoice ?? current.modelSelection ?? running?.modelSelection;
   const provider = providers.find((p) => p.id === modelSelection?.instanceId);
   return timeline.render(view, { thread: { ...current, modelSelection } }, providers, {
     refreshModels,
@@ -318,7 +341,8 @@ function content(view, { thread, connected, draft, source }) {
     steering: provider?.capabilities?.turns?.supportsActiveSteering,
     send: (text, primary) => submit(threadId, text, primary),
     stop: () => command("threads.interrupt", { threadId, runId: running.id }),
-    model: (selection) => command("threads.setModel", { threadId, modelSelection: selection }),
+    savingModel,
+    model: chooseModel,
     access: (accessMode) => command("threads.setAccessMode", { threadId, accessMode }),
     answer(request) {
       const base = { threadId, requestId: request.requestId };

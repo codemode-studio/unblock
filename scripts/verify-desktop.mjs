@@ -347,12 +347,30 @@ await verify(async (socket) => {
       await tap("rail-codex");
       await tap("model-gpt-6-luna");
       await wait({ key: "send", text: "Model: GPT-6 Luna" });
-      await capture("changed-model");
+      await tap("model");
+      await wait({ key: "effort" });
+      const options = await capture("model-options");
+      assert.equal(options.find((e) => e.key === "effort")?.role, "button");
+      assert.ok(!options.some((e) => e.key === "speed"), "This model only offers effort");
+      await tap("effort");
+      await wait({ key: "effort-menu" });
+      const choices = await capture("effort-menu");
+      assert.ok(choices.find((e) => e.key === "effort-medium")?.focused);
+      await tap("effort-low");
+      await wait({ key: "send", text: "Model: GPT-6 Luna, Low" });
+      await input({ type: "key", name: "Escape" }, { type: "key-up", name: "Escape" });
+      const changed = await capture("changed-model");
+      assert.ok(changed.find((e) => e.key === "composer-" + created.threadId)?.focused);
       const { projection } = await run("threads.get", { threadId: created.threadId });
       assert.equal(projection.thread.runtimeMode, "approval-required");
       assert.equal(projection.thread.modelSelection.instanceId, "codex");
       assert.equal(projection.thread.modelSelection.model, "gpt-6-luna");
-      passed("The kernel saved the existing thread's model and access changes from the desktop");
+      assert.deepEqual(projection.thread.modelSelection.options, [
+        { id: "reasoningEffort", value: "low" },
+      ]);
+      passed(
+        "The desktop offered only supported controls and the kernel saved model, effort and access",
+      );
     } catch (error) {
       await capture("failure").catch(() => {});
       throw error;

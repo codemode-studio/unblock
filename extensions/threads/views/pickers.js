@@ -2,7 +2,6 @@ const {
   agentIcon,
   chord,
   control,
-  segments,
   tabSize,
   track,
   anchored,
@@ -16,8 +15,10 @@ const {
   menuLayout,
   menuDivider,
   menuItem,
+  menuRow,
   motion,
   radius,
+  reveal,
   row,
   shortcuts,
   textField,
@@ -31,6 +32,11 @@ const access = [
 ];
 
 const limit = 9;
+const pickerWidth = 412;
+const footerPad = 12;
+const footerGap = 10;
+const optionWidth = (pickerWidth - 2 * footerPad - footerGap) / 2;
+const catalogRows = 9;
 const rowPitch = 31;
 const editPitch = 38;
 
@@ -152,13 +158,11 @@ function modeOf(model, options) {
   const speeds = speedsOf(model);
   const speed = speeds.find((s) => s.on(options));
   const ultracode = ultracodeOf(model);
-  const on = [
-    speed && !speed.standard ? { word: speed.title, symbol: speedSymbol(speed) } : null,
-    ultracode && options.ultracode ? { word: ultracode.label, symbol: "ultracode" } : null,
-  ].filter(Boolean);
+  const extra = options.ultracode && ultracode?.label;
   return {
-    words: on.map((mode) => mode.word),
-    symbols: on.length ? on.map((mode) => mode.symbol) : ["mode"],
+    speed,
+    extra,
+    words: [speed?.title, extra].filter(Boolean),
     offered: speeds.length > 0 || Boolean(ultracode),
   };
 }
@@ -324,8 +328,9 @@ function presetRow(chosen, index, pick, providers) {
 function modelRow(entry, pick, choose, withAgent) {
   const { provider, model } = entry;
   const selected = pick.provider === provider.id && pick.slug === model.slug;
-  return choiceRow({
-    key: "model-" + model.slug,
+  const key = "model-" + model.slug;
+  const entryRow = choiceRow({
+    key,
     title: short(model.name),
     selected,
     onPress: () => choose(entry),
@@ -339,6 +344,7 @@ function modelRow(entry, pick, choose, withAgent) {
     ],
     trailing: [withAgent ? label(provider.name, "meta") : null],
   });
+  return selected && !withAgent ? reveal({ target: key }, [entryRow]) : entryRow;
 }
 
 function railButton(key, child, selected, title) {
@@ -369,17 +375,38 @@ function railButton(key, child, selected, title) {
   );
 }
 
-function effortControl(effort, pick, change) {
-  const { options, selected } = effort;
-  if (!options.length) return box({ grow: 1 });
-  return segments(
-    options.map((option) => ({ key: option.id, title: effortLabel(option) })),
-    selected?.id,
-    (id) => {
-      pick.options[effort.id] = id;
-      change?.();
-    },
-    "effort",
+function optionSelect(key, title, value, symbols = []) {
+  return select(
+    key,
+    title + ": " + value,
+    { w: optionWidth, minW: 0, shrink: true, px: 10, gap: 7 },
+    [
+      label(title, "control", { grow: 1, shrink: false }),
+      ...symbols.map((symbol) => icon(symbol, "icon-base", 14)),
+      label(value, "control", { color: "text-strong", weight: 500, minW: 0, truncate: true }),
+    ],
+  );
+}
+
+function optionItem(props) {
+  return menuItem({ height: 30, active: props.marked, autoFocus: props.marked, ...props });
+}
+
+function effortMenu(key, effort, options, width, change) {
+  return menu(
+    { key: key + "-menu", width, label: "Effort" },
+    effort.options.map((choice) =>
+      optionItem({
+        key: key + "-" + choice.id,
+        title: effortLabel(choice),
+        marked: effort.selected?.id === choice.id,
+        onPress() {
+          options[effort.id] = choice.id;
+          change?.();
+          sub = null;
+        },
+      }),
+    ),
   );
 }
 
@@ -389,16 +416,17 @@ function toggleGlyph(on) {
   ]);
 }
 
-function modeMenu(key, model, options, change) {
+function modeMenu(key, model, options, width, change) {
   const speeds = speedsOf(model);
   const ultracode = ultracodeOf(model);
-  return menu({ key, width: 248, label: "Mode" }, [
+  return menu({ key, width, label: speeds.length ? "Speed" : "Mode" }, [
     ...speeds.map((speed) =>
-      menuItem({
+      optionItem({
         key: key + "-" + speed.id,
         symbol: speedSymbol(speed),
         title: speed.title,
         detail: speed.detail,
+        wrapDetail: true,
         marked: speed.on(options),
         onPress() {
           speed.set(options);
@@ -424,9 +452,24 @@ function modeMenu(key, model, options, change) {
   ]);
 }
 
+function dismissDropdown() {
+  sub = null;
+}
+
 function dropdown(anchor, side, align, child) {
   const gap = side === "top" ? 6 : 4;
-  return anchored({ anchor, side, align, gap, onDismiss: () => (sub = null) }, [child]);
+  return anchored(
+    {
+      anchor,
+      side,
+      align,
+      gap,
+      focusReturn: anchor,
+      onDismiss: dismissDropdown,
+      onTab: dismissDropdown,
+    },
+    [child],
+  );
 }
 
 function modelMenu(pick, providers, change) {
@@ -512,29 +555,34 @@ function modelMenu(pick, providers, change) {
     presets.length * rowPitch + 40,
     ...providers.map((provider) => provider.models.length * rowPitch),
   );
-  const words = mode.words.join(" · ") || "Standard";
   const effort = effortOf(current?.model, pick.options);
   const showOptions = mode.offered || effort.options.length > 0;
-  const compactMode = effort.options.length > 5;
-  if (sub === "mode" && mode.offered)
+  if (sub === "effort" && effort.options.length)
     floating = dropdown(
-      "mode",
+      "effort",
+      "top",
+      "start",
+      effortMenu("effort", effort, pick.options, optionWidth, change),
+    );
+  if (sub === "speed" && mode.offered)
+    floating = dropdown(
+      "speed",
       "top",
       "end",
-      modeMenu("mode-menu", current.model, pick.options, change),
+      modeMenu("speed-menu", current.model, pick.options, optionWidth, change),
     );
   return col(
     {
       key: "model-menu",
       role: "dialog",
       label: "Model",
-      w: 412,
+      w: pickerWidth,
       fill: "surface-floating",
       radius: radius.panel,
       shadow: "floating",
     },
     [
-      row({ w: "full", minH: 0, shrink: true }, [
+      row({ key: "model-catalog", w: "full", minH: 0, shrink: true }, [
         col({ w: 48, py: 10, align: "center", shrink: false }, [
           col({ ...track, key: "model-rail", role: "tablist", gap: 2, w: control.h }, [
             change
@@ -569,31 +617,54 @@ function modelMenu(pick, providers, change) {
           ]),
           box({ w: "full", h: 1, fill: "border-weak", shrink: false }),
           col(
-            { w: "full", h: tallest + 4, minH: 0, shrink: true, scrollY: true, pt: 4, gap: 1 },
+            {
+              key: needle ? "model-results" : "model-list-" + tab,
+              w: "full",
+              h: Math.min(tallest, catalogRows * rowPitch) + 4,
+              minH: 0,
+              shrink: true,
+              scrollY: true,
+              pt: 4,
+              gap: 1,
+            },
             list,
           ),
         ]),
       ]),
-      showOptions ? box({ w: "full", h: 1, fill: "border-weak", shrink: false }) : null,
       showOptions
-        ? row({ w: "full", py: 8, px: 10, gap: 8, align: "center", shrink: false }, [
-            effortControl(effort, pick, change),
-            mode.offered
-              ? select("mode", "Mode: " + words, compactMode ? { px: 8, gap: 4 } : {}, [
-                  ...mode.symbols.map((symbol) => icon(symbol, "icon-base", 12)),
-                  compactMode || mode.words.length > 1
-                    ? null
-                    : label(words, "control", { color: "text-strong" }),
-                ])
-              : null,
-          ])
+        ? box({ key: "model-divider", w: "full", h: 1, fill: "border-weak", shrink: false })
+        : null,
+      showOptions
+        ? row(
+            {
+              key: "model-options",
+              w: "full",
+              pad: footerPad,
+              gap: footerGap,
+              align: "center",
+              shrink: false,
+            },
+            [
+              effort.options.length
+                ? optionSelect("effort", "Effort", effortLabel(effort.selected) ?? "Default")
+                : null,
+              mode.speed
+                ? optionSelect("speed", "Speed", mode.speed.title, [
+                    speedSymbol(mode.speed),
+                    ...(mode.extra ? ["ultracode"] : []),
+                  ])
+                : mode.offered
+                  ? optionSelect("speed", "Mode", mode.extra || "Standard")
+                  : null,
+            ],
+          )
         : null,
     ],
   );
 }
 
 function select(key, title, props, children) {
-  return row(
+  const trigger = row(
     {
       key,
       role: "button",
@@ -608,6 +679,7 @@ function select(key, title, props, children) {
     },
     [...children, chevron()],
   );
+  return menuRow({ id: key, onOpen: () => (sub = key) }, [trigger]);
 }
 
 function reorder(id, { phase, steps, keyboard }) {
@@ -667,28 +739,14 @@ function editRow(chosen, index, providers) {
       keys.effort,
       "bottom",
       "start",
-      menu(
-        { key: keys.effort + "-menu", width: 160, label: "Effort" },
-        level.options.map((choice) =>
-          menuItem({
-            key: keys.effort + "-" + choice.id,
-            title: effortLabel(choice),
-            marked: level.selected?.id === choice.id,
-            height: 30,
-            onPress() {
-              chosen.options[level.id] = choice.id;
-              sub = null;
-            },
-          }),
-        ),
-      ),
+      effortMenu(keys.effort, level, chosen.options, 160),
     );
   if (sub === keys.mode)
     floating = dropdown(
       keys.mode,
       "bottom",
       "start",
-      modeMenu(keys.mode + "-menu", entry.model, chosen.options),
+      modeMenu(keys.mode + "-menu", entry.model, chosen.options, 248),
     );
   return row(
     {
@@ -856,7 +914,7 @@ function controls(thread, providers, actions) {
       ? access.filter((a) => provider.supportedRuntimeModes.includes(a.mode))
       : access;
   const change = actions ? () => actions.model(selectionOf(pick).modelSelection) : undefined;
-  const canPick = !actions?.busy;
+  const canPick = !actions?.busy || actions.savingModel;
   const canSetAccess =
     levels.length > 0 &&
     !actions?.busy &&
@@ -922,7 +980,7 @@ function controls(thread, providers, actions) {
           [
             provider ? agentIcon(provider.driver, 15, null) : null,
             label(name, "control", { truncate: true, minW: 0 }),
-            traits ? label(traits, "control", { color: "text-weaker" }) : null,
+            traits ? label(traits, "control", { color: "text-weaker", shrink: false }) : null,
           ],
         ),
       ],

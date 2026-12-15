@@ -931,11 +931,13 @@ mod tests {
         rt.click("model");
         rt.frame(0.3);
         assert!(rt.find("rail-presets").is_none());
+        rt.click("effort");
+        rt.frame(0.2);
         rt.click("effort-high");
         rt.frame(0.3);
-        rt.click("mode");
+        rt.click("speed");
         rt.frame(0.3);
-        rt.click("mode-menu-fast");
+        rt.click("speed-menu-fast");
         rt.frame(0.3);
         assert_eq!(rx.try_recv().unwrap()["params"]["id"], "threads.providers");
         rt.click("model-demo");
@@ -997,7 +999,52 @@ mod tests {
     }
 
     #[test]
-    fn live_reasoning_uses_the_selected_models_descriptor_and_fits_with_mode() {
+    fn live_picker_discards_unsaved_choices_on_thread_change_or_disconnect() {
+        for disconnect in [false, true] {
+            let (mut rt, rx) = live_runtime();
+            let stream = connect(&mut rt, &rx);
+            let snapshot =
+                json!({"kind":"snapshot","projection":{"runs":[],"visibleTurnItems":[]}});
+            deliver(&mut rt, &stream, snapshot.clone());
+            let mut click = |key| {
+                rt.click(key);
+                rt.frame(0.3);
+            };
+            click("model");
+            assert_eq!(rx.try_recv().unwrap()["params"]["id"], "threads.providers");
+            click("model-demo");
+            let first = rx.try_recv().unwrap();
+            assert_eq!(first["params"]["id"], "threads.setModel");
+            click("model");
+            assert_eq!(rx.try_recv().unwrap()["params"]["id"], "threads.providers");
+            click("speed");
+            click("speed-menu-fast");
+            assert!(rx.try_recv().is_err());
+            assert!(element(&rt, "model").label.unwrap().ends_with(" · Fast"));
+            if disconnect {
+                offline(&mut rt);
+                let restored = connect(&mut rt, &rx);
+                deliver(&mut rt, &restored, snapshot);
+                assert!(shows(&rt, "scripted-model"));
+            } else {
+                press(&mut rt, rune::Key::Escape);
+                rt.click("new-thread");
+                rt.frame(0.3);
+                assert!(
+                    rx.try_iter()
+                        .any(|command| command["params"]["id"] == "projects.list")
+                );
+            }
+            reply(&mut rt, &first, json!({}));
+            assert!(
+                !rx.try_iter()
+                    .any(|command| command["params"]["id"] == "threads.setModel")
+            );
+        }
+    }
+
+    #[test]
+    fn live_picker_tracks_inherited_and_explicit_effort_and_speed_across_models() {
         let (mut rt, rx) = live_runtime();
         let stream = connect(&mut rt, &rx);
         deliver(
@@ -1047,16 +1094,23 @@ mod tests {
             }]),
         );
         rt.frame(0.3);
-        assert!(
-            rt.find("selection-effort-medium").is_some(),
-            "missing inherited reasoning effort"
-        );
-        assert_eq!(element(&rt, "mode").label.as_deref(), Some("Mode: Fast"));
+        let effort = element(&rt, "effort");
+        let speed = element(&rt, "speed");
+        assert_eq!(effort.label.as_deref(), Some("Effort: Medium"));
+        assert_eq!(speed.label.as_deref(), Some("Speed: Fast"));
         let menu = element(&rt, "model-menu").target;
-        let mode = element(&rt, "mode").target;
         assert_eq!(menu[2], 412.);
-        assert!(mode[0] + mode[2] <= menu[0] + menu[2]);
-        let mut end = menu[0];
+        assert_eq!(effort.target[0] - menu[0], 12.);
+        assert_eq!(effort.target[2], speed.target[2]);
+        assert_eq!(speed.target[0] - effort.target[0] - effort.target[2], 10.);
+        assert!(rt.find("effort-high").is_none());
+        rt.click("effort");
+        rt.frame(0.3);
+        let choices = element(&rt, "effort-menu").target;
+        assert_eq!(choices[0], effort.target[0]);
+        assert_eq!(choices[2], effort.target[2]);
+        assert_eq!(choices[1] + choices[3] + 6., effort.target[1]);
+        assert_eq!(focused(&rt).as_deref(), Some("effort-medium"));
         for id in [
             "low",
             "medium",
@@ -1066,26 +1120,17 @@ mod tests {
             "ultra",
             "persistent",
         ] {
-            let tab = element(&rt, &format!("effort-{id}"));
-            assert!(tab.target[0] >= end - 0.1);
-            end = tab.target[0] + tab.target[2];
-            let text = rt
-                .elements()
-                .into_iter()
-                .find(|e| {
-                    !e.exiting
-                        && e.text == tab.label
-                        && e.target[1] >= tab.target[1]
-                        && e.target[1] < tab.target[1] + tab.target[3]
-                })
-                .unwrap();
-            assert!(
-                text.target[0] >= tab.target[0] && text.target[0] + text.target[2] <= end + 0.1,
-                "{id} overflows its tab"
-            );
+            assert!(rt.find(&format!("effort-{id}")).is_some());
         }
-        assert!(end <= mode[0]);
-        rt.click("effort-high");
+        press(&mut rt, rune::Key::Home);
+        assert_eq!(focused(&rt).as_deref(), Some("effort-low"));
+        press(&mut rt, rune::Key::Up);
+        assert_eq!(focused(&rt).as_deref(), Some("effort-persistent"));
+        press(&mut rt, rune::Key::Home);
+        press(&mut rt, rune::Key::Down);
+        press(&mut rt, rune::Key::Down);
+        assert_eq!(focused(&rt).as_deref(), Some("effort-high"));
+        press(&mut rt, rune::Key::Enter);
         rt.frame(0.2);
         let set = rx.try_recv().unwrap();
         let chosen = json!({"instanceId":"codex","model":"gpt-6.3-astra","options":[{"id":"reasoningEffort","value":"high"}]});
@@ -1093,44 +1138,123 @@ mod tests {
             set["params"],
             json!({"id":"threads.setModel","input":{"threadId":"t","modelSelection":chosen}})
         );
-        reply(&mut rt, &set, json!({}));
         select(&mut rt, chosen);
-        assert_eq!(
-            element(&rt, "model").label.as_deref(),
-            Some("Model: GPT-6.3-Astra, High · Fast")
-        );
-        rt.click("model");
-        rt.frame(0.3);
-        assert_eq!(rx.try_recv().unwrap()["params"]["id"], "threads.providers");
-        assert!(rt.find("selection-effort-high").is_some());
-        for (tier, label) in [("default", "Mode: Standard"), ("priority", "Mode: Fast")] {
-            rt.click("mode");
+        assert_eq!(focused(&rt).as_deref(), Some("effort"));
+        let speed_menu = |rt: &mut Runtime<Window>, tier: &str| {
+            rt.click("speed");
             rt.frame(0.2);
-            rt.click(&format!("mode-menu-{tier}"));
+            let choices = element(rt, "speed-menu").target;
+            assert_eq!(choices[0], speed.target[0]);
+            assert_eq!(choices[2], speed.target[2]);
+            assert_eq!(choices[1] + choices[3] + 6., speed.target[1]);
+            rt.click(&format!("speed-menu-{tier}"));
             rt.frame(0.2);
-            let set = rx.try_recv().unwrap();
-            let selection = &set["params"]["input"]["modelSelection"];
+        };
+        speed_menu(&mut rt, "default");
+        assert!(rx.try_recv().is_err());
+        reply(&mut rt, &set, json!({}));
+        let standard = rx
+            .try_recv()
+            .expect("save the speed chosen while effort was in flight");
+        let combined = |call: &Value, level: &str, tier: &str| {
+            let selection = &call["params"]["input"]["modelSelection"];
             assert_eq!(
                 selection["options"],
                 json!([
-                    {"id":"reasoningEffort","value":"high"},{"id":"serviceTier","value":tier}
+                    {"id":"reasoningEffort","value":level},{"id":"serviceTier","value":tier}
                 ])
             );
-            reply(&mut rt, &set, json!({}));
-            select(&mut rt, selection.clone());
-            rt.click("model");
-            rt.frame(0.3);
-            assert_eq!(rx.try_recv().unwrap()["params"]["id"], "threads.providers");
-            assert_eq!(element(&rt, "mode").label.as_deref(), Some(label));
-        }
+            selection.clone()
+        };
+        let high = combined(&standard, "high", "default");
+        reply(&mut rt, &standard, json!({}));
+        assert_eq!(
+            element(&rt, "model").label.as_deref(),
+            Some("Model: GPT-6.3-Astra, High · Standard")
+        );
+        rt.click("effort");
+        rt.frame(0.2);
+        rt.click("effort-low");
+        rt.frame(0.2);
+        let low = rx.try_recv().unwrap();
+        let selection = combined(&low, "low", "default");
+        select(&mut rt, high);
+        assert_eq!(element(&rt, "effort").label.as_deref(), Some("Effort: Low"));
+        reply(&mut rt, &low, json!({}));
+        select(&mut rt, selection);
+        speed_menu(&mut rt, "priority");
+        let fast = rx.try_recv().unwrap();
+        let selection = combined(&fast, "low", "priority");
+        reply(&mut rt, &fast, json!({}));
+        select(&mut rt, selection);
+        assert_eq!(element(&rt, "speed").label.as_deref(), Some("Speed: Fast"));
         rt.click("rail-other");
         rt.frame(0.2);
         rt.click("model-other-model");
         rt.frame(0.2);
+        let set = rx.try_recv().unwrap();
+        let selection = &set["params"]["input"]["modelSelection"];
         assert_eq!(
-            rx.try_recv().unwrap()["params"]["input"]["modelSelection"],
-            json!({"instanceId":"other","model":"other-model","options":[{"id":"effort","value":"high"}]})
+            selection,
+            &json!({"instanceId":"other","model":"other-model","options":[{"id":"effort","value":"low"}]})
         );
+        reply(&mut rt, &set, json!({}));
+        select(&mut rt, selection.clone());
+        rt.click("model");
+        rt.frame(0.3);
+        assert_eq!(element(&rt, "effort").label.as_deref(), Some("Effort: Low"));
+        assert!(rt.find("speed").is_none());
+    }
+
+    #[test]
+    fn live_picker_scrolls_long_catalogs_and_reveals_the_selection_on_reopen() {
+        let (mut rt, rx) = live_draft();
+        rt.click("draft-project");
+        rt.frame(0.3);
+        rt.click("draft-project-other");
+        rt.frame(0.3);
+        rt.click("model");
+        rt.frame(0.2);
+        let models = (1..=14)
+            .map(|i| json!({"slug":format!("m{i}"),"name":format!("Model {i}")}))
+            .collect::<Vec<_>>();
+        reply(
+            &mut rt,
+            &rx.try_recv().unwrap(),
+            json!([
+                {"id":"agent","driver":"codex","name":"Short","models":[{"slug":"demo","name":"Demo"}]},
+                {"id":"other","driver":"claudeAgent","name":"Long","models":models}
+            ]),
+        );
+        rt.frame(0.3);
+        let check_last = |rt: &Runtime<Window>| {
+            let menu = element(rt, "model-menu").rect;
+            let last = element(rt, "model-m14").rect;
+            assert!(
+                last[1] >= menu[1] + 40. && last[1] + last[3] <= menu[1] + menu[3],
+                "last model {last:?} outside picker {menu:?}"
+            );
+        };
+        assert_eq!(element(&rt, "model-menu").rect[3], 328.);
+        rt.click("rail-other");
+        rt.frame(0.3);
+        rt.click("model-search-0");
+        for _ in 0..14 {
+            press(&mut rt, rune::Key::Down);
+        }
+        rt.frame(0.4);
+        assert_eq!(focused(&rt).as_deref(), Some("model-m14"));
+        check_last(&rt);
+        press(&mut rt, rune::Key::Enter);
+        rt.frame(0.3);
+        assert_eq!(
+            element(&rt, "model").label.as_deref(),
+            Some("Model: Model 14")
+        );
+        rt.click("model");
+        rt.frame(0.4);
+        assert_eq!(focused(&rt).as_deref(), Some("model-search-0"));
+        check_last(&rt);
     }
 
     #[test]
@@ -3614,40 +3738,35 @@ mod tests {
                 .unwrap()
         };
         let effort = control("effort");
-        let mode = control("mode");
-        assert_eq!(effort.rect[1], mode.rect[1]);
-        for outer in [effort, mode] {
+        let speed = control("speed");
+        assert_eq!(effort.rect[1], speed.rect[1]);
+        for outer in [effort, speed] {
             assert_eq!((outer.rect[3], outer.radius), (32., 8.));
         }
-        let selected = elements
-            .iter()
-            .find(|e| {
-                e.key
-                    .as_deref()
-                    .is_some_and(|key| key.starts_with("selection-effort-"))
-            })
-            .expect("the active effort has a visible selection");
-        assert_eq!(
-            (
-                selected.rect[1] - effort.rect[1],
-                selected.rect[3],
-                selected.radius
-            ),
-            (2., 28., 6.)
-        );
         let rail = control("model-rail");
         let tab = control("rail-presets");
         assert_eq!((rail.rect[2], tab.rect[2], tab.rect[3]), (32., 28., 28.));
-        let focused = rt
-            .elements()
-            .into_iter()
-            .find(|e| e.focused)
-            .and_then(|e| e.key);
         assert_eq!(
-            focused.as_deref(),
+            focused(&rt).as_deref(),
             Some("model-search-0"),
             "search takes focus"
         );
+        rt.click("effort");
+        rt.frame(0.3);
+        assert_eq!(focused(&rt).as_deref(), Some("effort-high"));
+        assert!(rt.find("effort-ultrathink").is_none());
+        press(&mut rt, rune::Key::Escape);
+        rt.frame(0.3);
+        assert_eq!(focused(&rt).as_deref(), Some("effort"));
+        assert!(rt.find("effort-menu").is_none());
+        press(&mut rt, rune::Key::Right);
+        assert_eq!(focused(&rt).as_deref(), Some("speed"));
+        press(&mut rt, rune::Key::Down);
+        rt.frame(0.3);
+        assert_eq!(focused(&rt).as_deref(), Some("speed-menu-standard"));
+        press(&mut rt, rune::Key::Tab);
+        rt.frame(0.3);
+        assert_eq!(focused(&rt).as_deref(), Some("speed"));
         rt.click("rail-codex");
         rt.frame(0.3);
         assert!(rt.find("model-gpt-6.1-sol").is_some());
@@ -3669,13 +3788,8 @@ mod tests {
         rt.paste("astra");
         rt.frame(0.3);
         press(&mut rt, rune::Key::Down);
-        let focused = rt
-            .elements()
-            .into_iter()
-            .find(|e| e.focused)
-            .and_then(|e| e.key);
         assert_eq!(
-            focused.as_deref(),
+            focused(&rt).as_deref(),
             Some("preset-3"),
             "Down leaves search for the first result"
         );
@@ -3786,19 +3900,19 @@ mod tests {
         chord(&mut rt, '3');
         assert_eq!(
             model(&rt),
-            "Model: Opus 5.5, High",
+            "Model: Opus 5.5, High · Standard",
             "and keeps its own options"
         );
         assert!(
             rt.find("model-menu").is_some(),
             "Done goes back to the picker"
         );
-        rt.click("mode");
+        rt.click("speed");
         rt.frame(0.3);
-        rt.click("mode-menu-fast");
+        rt.click("speed-menu-fast");
         rt.frame(0.3);
         assert_eq!(model(&rt), "Model: Opus 5.5, High · Fast");
-        assert!(rt.find("mode-menu").is_none());
+        assert!(rt.find("speed-menu").is_none());
         rt.click("presets-edit");
         rt.frame(0.3);
         assert!(rt.find("presets-undo").is_none());
@@ -3816,7 +3930,7 @@ mod tests {
         chord(&mut rt, '1');
         assert_eq!(
             model(&rt),
-            "Model: Opus 5.5, High",
+            "Model: Opus 5.5, High · Standard",
             "reset restores the default order"
         );
 
@@ -3833,7 +3947,7 @@ mod tests {
         rt.frame(0.5);
         assert_eq!(
             model(&rt),
-            "Model: Opus 5.5, High",
+            "Model: Opus 5.5, High · Standard",
             "a hidden thread ignores shortcuts"
         );
     }
