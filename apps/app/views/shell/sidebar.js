@@ -213,11 +213,69 @@ function each(members, fields) {
   return Object.fromEntries(members.map((thread) => [thread.threadId, fields(thread)]));
 }
 
-function groupOptions({ key, members }, select, edit) {
+function closeGroup() {
+  closeMenu();
+  renamingGroup = null;
+}
+
+function demoGroupActions(members, select, edit, option, act) {
   const first = members[0];
   const pinned = members.every((thread) => thread.section === "pinned");
   const busy = members.some((thread) => thread.working || thread.needsYou);
   const snoozed = members.every((thread) => thread.section === "snoozed");
+  return [
+    option({
+      key: "group-new-thread",
+      symbol: "compose",
+      title: "New thread in group",
+      onPress: act(() => select("new:" + first.projectId + "/" + first.group.id)),
+    }),
+    menuDivider(),
+    option({
+      key: "group-pin",
+      symbol: "pin",
+      title: pinned ? "Unpin group" : "Pin group",
+      onPress: act(() => edit(each(members, () => ({ section: pinned ? "active" : "pinned" })))),
+    }),
+    snoozed
+      ? option({
+          key: "group-wake",
+          symbol: "snoozed",
+          title: "Wake group",
+          onPress: act(() =>
+            edit(
+              each(members, (thread) => ({
+                section: snoozedFrom.get(thread.threadId) ?? "active",
+                wakesAt: null,
+              })),
+            ),
+          ),
+        })
+      : option({
+          key: "group-snooze",
+          symbol: "snoozed",
+          title: "Snooze group",
+          submenu: "snooze",
+          disabled: members.some(waitsOnYou),
+        }),
+    option({
+      key: "group-settle",
+      symbol: "settled",
+      title: "Settle group",
+      onPress: busy ? undefined : act(() => edit(each(members, () => ({ section: "settled" })))),
+    }),
+    menuDivider(),
+  ];
+}
+
+function changeGroup(members, name, live, edit) {
+  const group = members[0].group;
+  if (live) live.editGroup(group, name);
+  else edit(each(members, () => ({ group: name === null ? null : { ...group, name } })));
+}
+
+function groupOptions({ key, members }, select, edit, live) {
+  const disabled = !!live?.groupEdits.get(members[0].group.id)?.key;
   const act = (run) => () => {
     closeMenu();
     run();
@@ -227,64 +285,22 @@ function groupOptions({ key, members }, select, edit) {
     { anchor: "options-" + key, side: "bottom", align: "end", gap: 4, onDismiss: closeMenu },
     [
       menu({ key: "group-options-menu", width: 220, label: "Group options" }, [
-        option({
-          key: "group-new-thread",
-          symbol: "compose",
-          title: "New thread in group",
-          onPress: act(() => select("new:" + first.projectId + "/" + first.group.id)),
-        }),
-        menuDivider(),
-        option({
-          key: "group-pin",
-          symbol: "pin",
-          title: pinned ? "Unpin group" : "Pin group",
-          onPress: act(() =>
-            edit(each(members, () => ({ section: pinned ? "active" : "pinned" }))),
-          ),
-        }),
-        snoozed
-          ? option({
-              key: "group-wake",
-              symbol: "snoozed",
-              title: "Wake group",
-              onPress: act(() =>
-                edit(
-                  each(members, (thread) => ({
-                    section: snoozedFrom.get(thread.threadId) ?? "active",
-                    wakesAt: null,
-                  })),
-                ),
-              ),
-            })
-          : option({
-              key: "group-snooze",
-              symbol: "snoozed",
-              title: "Snooze group",
-              submenu: "snooze",
-              disabled: members.some(waitsOnYou),
-            }),
-        option({
-          key: "group-settle",
-          symbol: "settled",
-          title: "Settle group",
-          onPress: busy
-            ? undefined
-            : act(() => edit(each(members, () => ({ section: "settled" })))),
-        }),
-        menuDivider(),
+        ...(live ? [] : demoGroupActions(members, select, edit, option, act)),
         option({
           key: "group-rename",
+          disabled,
           symbol: "rename",
           title: "Rename group",
           onPress: act(() => {
-            renamingGroup = key;
+            renamingGroup = { key, members };
           }),
         }),
         option({
           key: "group-ungroup",
+          disabled,
           symbol: "group",
           title: "Ungroup threads",
-          onPress: act(() => edit(each(members, () => ({ group: null })))),
+          onPress: act(() => changeGroup(members, null, live, edit)),
         }),
       ]),
     ],
@@ -488,7 +504,7 @@ function footer({ spaces, current, updateReady }) {
   );
 }
 
-function rowList(model, drawRow, switching, expanding) {
+function rowList(model, drawRow, switching, expanding, connected) {
   const exit = "fade spring:0.15";
   const enter = switching || expanding ? "fade spring:0.1" : "none";
   const { entries, versions } = model;
@@ -564,7 +580,7 @@ function rowList(model, drawRow, switching, expanding) {
     shrink: false,
     count: entries.length,
     estimatedRowHeight: 34,
-    version: [model.layout, model.revision, Boolean(switching)],
+    version: [model.layout, model.revision, Boolean(switching), Boolean(connected)],
     rowKey: (index) => entries[index].rowKey,
     rowVersions: versions,
     renderRow(index) {
@@ -877,7 +893,10 @@ function overlay(snapshot, id) {
 
 function render(snapshot, visible, layout, selection, select, sidebarHeight, reducedMotion, edit) {
   snapshot.sidebarVisible = visible;
-  if (!visible) return null;
+  if (!visible) {
+    closeGroup();
+    return null;
+  }
   const live = snapshot.live;
   const height = Math.floor(
     sidebarHeight -
@@ -908,7 +927,13 @@ function render(snapshot, visible, layout, selection, select, sidebarHeight, red
       model.versions[next] = model.base[next] * 4096 + (model.stamp++ % 4095) + 1;
     model.selection = selection;
   }
-  const touched = (projectMenu ?? groupMenu?.key ?? "") + "|" + (renamingGroup ?? "");
+  const editing = renamingGroup ?? groupMenu;
+  if (live && editing) {
+    const entry = model.entries.find((candidate) => candidate.key === editing.key);
+    if (!live.connected || entry?.members?.[0]?.group?.name !== editing.members[0].group.name)
+      closeGroup();
+  }
+  const touched = (projectMenu ?? groupMenu?.key ?? "") + "|" + (renamingGroup?.key ?? "");
   if (model.touched !== touched) {
     for (const key of [...(model.touched ?? "").split("|"), ...touched.split("|")]) {
       const at = key
@@ -951,7 +976,7 @@ function render(snapshot, visible, layout, selection, select, sidebarHeight, red
         ? icon("working", "text-interactive", 11)
         : null;
     const actions = (menuOpen, toggleMenu) => (held) =>
-      live
+      live && (project || !live.connected)
         ? [urgent, label(String(members.length), "meta")]
         : [
             iconButton({
@@ -966,7 +991,7 @@ function render(snapshot, visible, layout, selection, select, sidebarHeight, red
     if (!project) {
       const first = members[0];
       const title = first.group.name;
-      if (renamingGroup === key) {
+      if (renamingGroup?.key === key) {
         const stop = () => {
           renamingGroup = null;
         };
@@ -987,11 +1012,12 @@ function render(snapshot, visible, layout, selection, select, sidebarHeight, red
                 id: "rename-" + key,
                 placeholder: title,
                 initial: title,
+                selectAll: true,
                 transient: true,
                 autoFocus: true,
                 onSubmit: ({ text }) => {
                   const name = text.trim();
-                  if (name) edit(each(members, () => ({ group: { ...first.group, name } })));
+                  if (name && renamingGroup?.key === key) changeGroup(members, name, live, edit);
                   stop();
                 },
                 onSubmitBlank: stop,
@@ -1016,6 +1042,7 @@ function render(snapshot, visible, layout, selection, select, sidebarHeight, red
               label(String(members.length), "meta"),
             ],
             actions(menuOpen, () => {
+              renamingGroup = null;
               groupMenu = groupMenu?.key === key ? null : { key, members };
               projectMenu = null;
             }),
@@ -1064,7 +1091,7 @@ function render(snapshot, visible, layout, selection, select, sidebarHeight, red
       minH: 0,
       pt: 12,
     },
-    rowList(model, drawRow, switching, model.entries.length > previousCount),
+    rowList(model, drawRow, switching, model.entries.length > previousCount, live?.connected),
     live
       ? []
       : [
@@ -1122,21 +1149,27 @@ function render(snapshot, visible, layout, selection, select, sidebarHeight, red
       body,
       live
         ? row(
-            { key: "kernel-status", label: live, h: 30, px: sidebarLayout.inner, align: "center" },
+            {
+              key: "kernel-status",
+              label: live.status,
+              h: 30,
+              px: sidebarLayout.inner,
+              align: "center",
+            },
             [
-              live === "Connecting" || live === "Reconnecting"
-                ? progress("kernel-" + live.toLowerCase(), live)
-                : label(live, "control", { truncate: true }),
+              live.status === "Connecting" || live.status === "Reconnecting"
+                ? progress("kernel-" + live.status.toLowerCase(), live.status)
+                : label(live.status, "control", { truncate: true }),
             ],
           )
         : footer(snapshot.spaces),
       projectMenu && layout === "by-project" && snapshot.projectById.has(projectMenu)
         ? projectOptions(snapshot.projectById.get(projectMenu), select)
         : null,
-      groupMenu ? groupOptions(groupMenu, select, edit) : null,
+      groupMenu ? groupOptions(groupMenu, select, edit, live) : null,
       groupMenu && groupSub === "snooze" ? groupSnooze(groupMenu, edit, snapshot.now) : null,
     ],
   );
   return sidebar;
 }
-module.exports = { indexSidebar, render, expandAll, revealThread, overlay };
+module.exports = { indexSidebar, render, expandAll, revealThread, overlay, closeGroup };

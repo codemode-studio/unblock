@@ -447,14 +447,17 @@ impl Window {
             && let Some(tx) = &kernel.writer
             && kernel.dispatch_at.get() != (self.shell.script.version(), self.rows.script.version())
         {
-            match self.rows.script.query("drain", []) {
-                Ok(Data::List(batch)) => {
-                    for frame in batch {
-                        let _ = tx.send(frame.to_json());
+            let shell_changed = kernel.dispatch_at.get().0 != self.shell.script.version();
+            for view in std::iter::once(&*self.rows).chain(shell_changed.then_some(&self.shell)) {
+                match view.script.query("drain", []) {
+                    Ok(Data::List(batch)) => {
+                        for frame in batch {
+                            let _ = tx.send(frame.to_json());
+                        }
                     }
+                    Err(error) => eprintln!("kernel dispatch: {}", error.message),
+                    _ => {}
                 }
-                Err(error) => eprintln!("kernel dispatch: {}", error.message),
-                _ => {}
             }
             kernel
                 .dispatch_at
@@ -463,6 +466,13 @@ impl Window {
     }
 
     fn thread_frame(&mut self, frame: Data) -> Result<(), rune_psychoscript::ScriptError> {
+        if frame
+            .get("id")
+            .as_str()
+            .is_some_and(|id| id.starts_with("shell:"))
+        {
+            return self.shell.script.call("receive", [frame]);
+        }
         if let Data::String(thread_id) = self.rows.script.query("receive", [frame])? {
             if let Some(draft) = self.text_fields.remove("composer-new") {
                 self.text_fields
@@ -2797,6 +2807,125 @@ mod tests {
             .into_iter()
             .any(|e| e.text.as_deref() == Some("Chief of Staff") && e.rect[1] < 60. && !e.exiting);
         assert!(titled, "the page header names the bot");
+    }
+
+    #[test]
+    fn live_group_edits_apply_once_across_sections_without_reselecting() {
+        let (mut rt, rx) = live_header();
+        let change = |rt: &mut Runtime<Window>, id: &str, section: &str, name: Option<&str>| {
+            sidebar_change(
+                rt,
+                json!({"kind":"row.updated","row":{
+                    "threadId":id,"projectId":"p","title":"Live","section":section,"orderKey":"a",
+                    "updatedAt":"2026-12-15T10:10:00Z","group":name.map(|name|json!({"id":"g","name":name}))
+                }}),
+            );
+        };
+        change(&mut rt, "t", "active", Some("Review"));
+        change(&mut rt, "other", "settled", Some("Review"));
+        rt.click("settled");
+        rt.frame(0.3);
+        rt.click("composer-t");
+        rt.paste("Keep my draft");
+        rt.frame(0.2);
+        let menu = |rt: &mut Runtime<Window>, section: &str| {
+            let key = format!("options-{section}-group-g");
+            assert!(rt.find(&key).is_some(), "missing {key}");
+            rt.click(&key);
+            rt.frame(0.2);
+            assert_eq!(rect(rt, "group-options-menu")[3], 72.);
+            assert!(rt.find("group-pin").is_none() && rt.find("group-new-thread").is_none());
+        };
+        menu(&mut rt, "active");
+        rt.click("group-rename");
+        rt.frame(0.2);
+        rt.paste("Stale");
+        change(&mut rt, "t", "active", Some("Updated elsewhere"));
+        assert!(rt.find("rename-active-group-g").is_none() && rx.try_recv().is_err());
+        change(&mut rt, "other", "settled", Some("Updated elsewhere"));
+        menu(&mut rt, "settled");
+        rt.click("group-rename");
+        rt.frame(0.2);
+        assert_eq!(focused(&rt).as_deref(), Some("rename-settled-group-g"));
+        rt.paste("  Release  ");
+        press(&mut rt, rune::Key::Enter);
+        rt.frame(0.2);
+        let rename = rx.try_recv().unwrap();
+        assert_eq!(rename["method"], "command.invoke");
+        assert_eq!(
+            rename["params"],
+            json!({"id":"threads.editGroup","input":{"groupId":"g","name":"Release"}})
+        );
+        assert!(!shows(&rt, "Release"));
+        menu(&mut rt, "active");
+        for key in ["group-rename", "group-ungroup"] {
+            assert!(!element(&rt, key).focusable);
+        }
+        press(&mut rt, rune::Key::Escape);
+        change(&mut rt, "other", "settled", Some("Release"));
+        change(&mut rt, "t", "active", Some("Release"));
+        reply(&mut rt, &rename, json!({"threadIds":["t","other"]}));
+        assert!(rt.find("t").is_some() && rt.find("other").is_none());
+        assert_eq!(
+            rt.elements()
+                .iter()
+                .filter(|e| !e.exiting && e.text.as_deref() == Some("Release"))
+                .count(),
+            2
+        );
+        menu(&mut rt, "active");
+        rt.click("group-ungroup");
+        rt.frame(0.2);
+        let dissolve = rx.try_recv().unwrap();
+        assert_eq!(
+            dissolve["params"],
+            json!({"id":"threads.editGroup","input":{"groupId":"g","name":null}})
+        );
+        reply(&mut rt, &dissolve, json!({"threadIds":["t","other"]}));
+        assert!(rt.find("active-group-g").is_some());
+        change(&mut rt, "t", "active", None);
+        change(&mut rt, "other", "settled", None);
+        assert!(rt.find("t").is_some() && rt.find("other").is_some());
+        assert!(rt.find("active-group-g").is_none() && rt.find("settled-group-g").is_none());
+        assert!(rt.find("header-t").is_some() && shows(&rt, "Keep my draft"));
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn live_group_edits_report_refusals_and_never_replay_after_disconnect() {
+        let (mut rt, rx) = live_header();
+        let grouped = json!({"kind":"row.updated","row":{"threadId":"t","projectId":"p","title":"Live",
+            "section":"active","orderKey":"a","updatedAt":"2026-12-15T10:10:00Z","group":{"id":"g","name":"Review"}}});
+        sidebar_change(&mut rt, grouped.clone());
+        let ungroup = |rt: &mut Runtime<Window>| {
+            rt.click("options-active-group-g");
+            rt.frame(0.2);
+            rt.click("group-ungroup");
+            rt.frame(0.2);
+            rx.try_recv().unwrap()
+        };
+        let first = ungroup(&mut rt);
+        receive(
+            &mut rt,
+            Data::from_json(&json!({"id":first["id"],"error":{"message":"Permission denied"}})),
+        );
+        assert!(shows(&rt, "Permission denied") && rt.find("active-group-g").is_some());
+        let lost = ungroup(&mut rt);
+        assert!(rt.find("group-error").is_none());
+        offline(&mut rt);
+        assert!(rt.find("group-error").is_some());
+        assert!(rt.find("options-active-group-g").is_none());
+        connect(&mut rt, &rx);
+        sidebar_change(&mut rt, grouped);
+        assert!(rx.try_recv().is_err());
+        let fresh = ungroup(&mut rt);
+        receive(
+            &mut rt,
+            Data::from_json(&json!({"id":lost["id"],"error":{"message":"Old failure"}})),
+        );
+        assert!(!shows(&rt, "Old failure"));
+        reply(&mut rt, &fresh, json!({"threadIds":["t"]}));
+        assert!(rt.find("group-error").is_none() && rx.try_recv().is_err());
     }
 
     #[test]

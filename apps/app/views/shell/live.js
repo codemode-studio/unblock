@@ -10,6 +10,32 @@ let connected = false;
 let status = "Connecting";
 let error;
 const deleteErrors = new Map();
+const groupEdits = new Map();
+const outgoing = [];
+let serial = 0;
+const lostGroupEdit = "Connection lost. Check the group before trying again.";
+
+function editGroup(group, name) {
+  if (!connected || groupEdits.get(group.id)?.key || group.name === name) return;
+  const key = "shell:" + ++serial;
+  const title = (name === null ? "Ungroup" : "Rename") + " “" + group.name + "”";
+  groupEdits.set(group.id, { key, title });
+  outgoing.push({
+    id: key,
+    method: "command.invoke",
+    params: { id: "threads.editGroup", input: { groupId: group.id, name } },
+  });
+}
+
+function disconnect() {
+  connected = false;
+  outgoing.length = 0;
+  sidebar.closeGroup();
+  for (const [id, edit] of groupEdits) {
+    if (edit.key) groupEdits.set(id, { title: edit.title, error: lostGroupEdit });
+  }
+}
+
 function select(id) {
   selection = id;
 }
@@ -22,13 +48,13 @@ function update(entries, key, id, item) {
   else entries.splice(at, 1);
 }
 
-function deletionNotice() {
-  for (const [id, failure] of deleteErrors) {
-    if (snapshot.threads.has(id)) continue;
-    const title = "Delete “" + failure.title + "”";
+function editNotice(key, edits) {
+  for (const [id, failure] of edits) {
+    if (!failure.error || (edits === deleteErrors && snapshot.threads.has(id))) continue;
+    const title = edits === deleteErrors ? "Delete “" + failure.title + "”" : failure.title;
     return row(
       {
-        key: "delete-error",
+        key,
         role: "alert",
         label: title,
         w: "full",
@@ -44,10 +70,10 @@ function deletionNotice() {
           label(failure.error, "body", { color: "status-danger", wrap: true }),
         ]),
         iconButton({
-          key: "delete-error-dismiss",
+          key: key + "-dismiss",
           title: "Dismiss error",
           symbol: "close",
-          onPress: () => deleteErrors.delete(id),
+          onPress: () => edits.delete(id),
         }),
       ],
     );
@@ -57,6 +83,23 @@ function deletionNotice() {
 
 module.exports = {
   select,
+  drain() {
+    return outgoing.splice(0);
+  },
+  receive(frame) {
+    for (const [id, edit] of groupEdits) {
+      if (edit.key !== frame.id) continue;
+      if (frame.error) {
+        groupEdits.set(id, {
+          title: edit.title,
+          error: rpc.interrupted(frame.error)
+            ? lostGroupEdit
+            : rpc.reason(frame.error, "Unable to change the group."),
+        });
+      } else groupEdits.delete(id);
+      return;
+    }
+  },
   patch(patches) {
     for (const [id, patch] of Object.entries(patches)) {
       if (patch.deleteError) deleteErrors.set(id, patch.deleteError);
@@ -66,18 +109,18 @@ module.exports = {
     if (target && connected && snapshot.threads.has(selection)) panels.open(selection, target);
   },
   rejected(reason) {
-    connected = false;
+    disconnect();
     status = "Disconnected";
     error = reason;
   },
   offline() {
-    connected = false;
+    disconnect();
     error = null;
     status = "Reconnecting";
   },
   sidebar(frame) {
     if (!frame.chunk) {
-      connected = false;
+      disconnect();
       error = rpc.interrupted(frame.error)
         ? null
         : rpc.reason(frame.error, "Thread list unavailable. Reopen the app to reconnect.");
@@ -138,7 +181,7 @@ module.exports = {
     const thread =
       known ?? (selection && !draft ? { threadId: selection, title: "New thread" } : null);
     const project = snapshot.projectById.get(thread?.projectId);
-    snapshot.live = status;
+    snapshot.live = { status, connected, editGroup, groupEdits };
     const panel = panels.layout(known, project, chrome, { connected });
     const left = sidebar.render(
       snapshot,
@@ -186,7 +229,8 @@ module.exports = {
         ),
       ]),
       row({ w: "full", h: 1, fill: "border-weak" }),
-      deletionNotice(),
+      editNotice("delete-error", deleteErrors),
+      editNotice("group-error", groupEdits),
       error
         ? row({ key: "kernel-error", pad: 20 }, [
             label(error, "body", { wrap: true, color: "status-danger" }),
