@@ -24,7 +24,7 @@ const column = 744;
 const itemGap = 20;
 let transcripts = {};
 const opened = new Set();
-const answers = new Map();
+let answers = new Map();
 const choices = new Map();
 const local = new Map();
 const unacknowledged = [];
@@ -92,7 +92,15 @@ function firstLine(content) {
   return content.split("\n")[0];
 }
 
-const hidden = new Set(["reasoning", "checkpoint", "user_message"]);
+const hidden = new Set(["reasoning", "checkpoint", "user_message", "run_interrupt_request"]);
+
+function stoppedLabel(status, decision) {
+  if (decision === "decline") return "Declined";
+  if (decision === "skip") return "Skipped";
+  if (status === "interrupted") return "Interrupted";
+  if (status === "cancelled" || decision === "cancel") return "Cancelled";
+  return null;
+}
 
 function toolRow(item) {
   const running = item.status === "running" || item.status === "pending";
@@ -101,10 +109,10 @@ function toolRow(item) {
     item.type === "error" ||
     (item.type === "command_execution" && item.exitCode !== undefined && item.exitCode !== 0);
   const resolution = item.requestId ? answers.get(item.requestId) : undefined;
-  const declined = resolution && ["decline", "cancel", "skip"].includes(resolution.decision);
+  const stopped = stoppedLabel(item.status, resolution?.decision);
   const waiting = waitsOn(item);
-  const glyph = declined
-    ? icon("failed", "text-weaker", 14)
+  const glyph = stopped
+    ? icon("close", "text-weaker", 14)
     : resolution
       ? icon("done", "status-success", 14)
       : waiting
@@ -140,11 +148,10 @@ function toolRow(item) {
     }
     case "approval_request":
       title = item.prompt?.match(/`([^`]+)`/)?.[1] ?? item.prompt ?? item.title ?? "Approval";
-      if (resolution)
-        meta = resolution.note
-          ? "Redirected"
-          : (item.options?.find((option) => option.decision === resolution.decision)?.label ??
-            resolution.decision);
+      if (resolution?.note) meta = "Redirected";
+      else if (resolution?.label) meta = resolution.label;
+      else if (resolution?.decision === "acceptForSession") meta = "Approved for session";
+      else if (resolution?.decision === "accept") meta = "Approved";
       break;
     case "error":
       title = item.failure?.message ?? title ?? "Error";
@@ -158,7 +165,8 @@ function toolRow(item) {
       title ??= item.type.replaceAll("_", " ");
   }
   const took = item.startedAt && item.completedAt ? seconds(item.startedAt, item.completedAt) : 0;
-  if (!meta && took) meta = duration(took);
+  if (stopped && !resolution?.note) meta = stopped === title ? null : stopped;
+  else if (!meta && took) meta = duration(took);
   const changes =
     item.type === "file_change" && (item.additions || item.deletions)
       ? row({ gap: 6, shrink: false }, [
@@ -432,7 +440,8 @@ function derive(threadId) {
 }
 
 function settle(threadId, request, resolution) {
-  answers.set(request.requestId, resolution);
+  const chosen = request.options?.find((option) => option.decision === resolution.decision);
+  answers.set(request.requestId, { ...resolution, label: chosen?.label });
   stateOf(threadId).version++;
   if (!derive(threadId).request) patch(threadId, { needsYou: null });
 }
@@ -859,7 +868,8 @@ module.exports = {
   composerFrame,
   sendButton,
   requestComposer,
-  update(threadId, visibleTurnItems) {
+  update(threadId, visibleTurnItems, decisions) {
+    answers = decisions;
     transcripts = { [threadId]: { visibleTurnItems } };
     stateOf(threadId).version++;
   },

@@ -1,3 +1,4 @@
+const rpc = require("./rpc");
 const { row, col, label, slot, windowDrag, radius } = require("./view");
 const sidebar = require("./sidebar");
 let data = { rows: [], projects: [], olderSettled: [] };
@@ -23,20 +24,23 @@ module.exports = {
   select,
   offline() {
     connected = false;
+    error = null;
     status = "Reconnecting…";
   },
   sidebar(frame) {
     if (!frame.chunk) {
       connected = false;
-      error =
-        frame.error?.data?.[0]?.error?.reason ?? frame.error?.message ?? "Thread list unavailable";
-      status = "Disconnected";
+      error = rpc.interrupted(frame.error)
+        ? null
+        : rpc.reason(frame.error, "Thread list unavailable. Reopen the app to reconnect.");
+      status = error ? "Disconnected" : "Reconnecting…";
       return;
     }
     for (const { item } of frame.result) {
       switch (item.kind) {
         case "snapshot":
           data = item;
+          last = data.rows.find((t) => t.threadId === last?.threadId);
           error = null;
           connected = true;
           status = "Connected";

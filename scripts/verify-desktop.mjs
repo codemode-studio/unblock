@@ -49,7 +49,7 @@ const checkHistory = async (threadId, projectId, messages, runs, resolution) => 
   );
 };
 
-const movingRow = (e) => e.key?.startsWith("thread:") && e.moving;
+const movingContent = (e) => e.moving && (e.text || e.key?.startsWith("thread:"));
 
 function inspector(call) {
   const wait = (params) => call("wait", { timeout: 10, ...params });
@@ -75,7 +75,7 @@ function inspector(call) {
   const settledFrame = async (remaining) => {
     await call("clock", { mode: "virtual", advance: 1 / 30 });
     const { tree } = await call("tree");
-    return remaining && tree.elements.some(movingRow) ? settledFrame(remaining - 1) : tree;
+    return remaining && tree.elements.some(movingContent) ? settledFrame(remaining - 1) : tree;
   };
   const capture = async (label) => {
     const tree = await settledFrame(60);
@@ -88,8 +88,14 @@ function inspector(call) {
       action: "Capture " + label,
       result: { tree: file + ".json", image: file + ".png" },
     });
-    assert.ok(!tree.elements.some(movingRow), "The sidebar did not settle for " + label);
-    return tree.elements.filter((e) => !e.exiting);
+    assert.ok(!tree.elements.some(movingContent), "The window did not settle for " + label);
+    const visible = tree.elements.filter((e) => !e.exiting);
+    const error = visible.find((e) => e.key === "kernel-error");
+    if (error) {
+      const detail = visible.find((e) => e.text && e.path.startsWith(error.path + "/"));
+      assert.fail(label + " showed a kernel error: " + detail?.text);
+    }
+    return visible;
   };
   const decide = async (agent, nativeId, command, decision) => {
     const { requestId } = await run("scripted.approval", {
@@ -160,6 +166,7 @@ await verify(async (socket) => {
       const done = await capture("completed");
       once(done, message);
       once(done, answer);
+      once(done, "Approved");
       assert.ok(
         !done.some(
           (e) => [partial, continued].includes(e.text) || e.key === "request-card-" + approved.id,
@@ -180,8 +187,10 @@ await verify(async (socket) => {
       const interrupted = await send(threadId, followUp, agentFolder);
       await tap("interrupt");
       await waitForRun(interrupted, "interrupted");
-      await wait({ key: "send", text: followUp });
-      await capture("interrupted");
+      await wait({ key: "send", text: "Interrupted" });
+      const stopped = await capture("interrupted");
+      once(stopped, followUp);
+      once(stopped, "Interrupted");
       messages.push(["user", followUp]);
       const runs = ["completed", "completed", "interrupted"];
       await checkHistory(threadId, project.id, messages, runs, approved);
@@ -200,6 +209,8 @@ await verify(async (socket) => {
       const reconnected = await capture("reconnected");
       once(reconnected, answer);
       once(reconnected, resumed);
+      once(reconnected, "Approved");
+      once(reconnected, "Interrupted");
       once(reconnected, "Connected");
       messages.push(["user", resume], ["assistant", resumed]);
       runs.push("completed");
@@ -224,6 +235,8 @@ await verify(async (socket) => {
       await wait({ text: reply, key: created.threadId });
       const draft = await capture("created");
       once(draft, reply);
+      once(draft, "git config --local --list");
+      once(draft, "Declined");
       assert.ok(!draft.some((e) => e.text === resumed));
       await checkHistory(
         created.threadId,
@@ -235,15 +248,22 @@ await verify(async (socket) => {
         ["completed"],
         declined,
       );
-      passed("Decline reached the provider and was recorded only on the new thread");
       assert.equal((await run("threads.list")).total, 2);
       await tap(threadId);
       await wait({ text: resumed });
       const restored = await capture("restored");
       once(restored, resumed);
-      assert.ok(!restored.some((e) => e.text === reply));
+      assert.ok(!restored.some((e) => e.text === reply || e.text === "Declined"));
       passed(
         "A project with no threads used its configured model and switching back restored the original history",
+      );
+      await tap(created.threadId);
+      await wait({ key: "composer-" + created.threadId, text: reply });
+      const reopened = await capture("reopened");
+      once(reopened, reply);
+      once(reopened, "Declined");
+      passed(
+        "Decline reached the provider and stayed visible only on the new thread after reopening it",
       );
     } catch (error) {
       await capture("failure").catch(() => {});

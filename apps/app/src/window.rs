@@ -393,7 +393,8 @@ pub fn live(path: std::path::PathBuf) -> Window {
     let theme = Theme::fixture();
     let rows = Rc::new(View::load(
         "threads",
-        thread_sources(include_str!("../../../extensions/threads/views/live.js")),
+        thread_sources(include_str!("../../../extensions/threads/views/live.js"))
+            .with("rpc.js", include_str!("../views/rpc.js")),
         theme,
         None,
     ));
@@ -411,6 +412,7 @@ pub fn live(path: std::path::PathBuf) -> Window {
     let shell = View::load(
         "shell",
         Sources::single(include_str!("../views/shell/live.js"))
+            .with("rpc.js", include_str!("../views/rpc.js"))
             .with("sidebar.js", include_str!("../views/shell/sidebar.js")),
         theme,
         Some(slot),
@@ -672,18 +674,22 @@ mod tests {
         rt
     }
 
-    #[test]
-    fn live_text_reconciles_mirrors_and_reconnects_without_replaying_commands() {
-        use serde_json::json;
+    use serde_json::{Value, json};
+    use std::sync::mpsc::{Receiver, channel};
+
+    fn live_runtime() -> (Runtime<Window>, Receiver<Value>) {
         let mut window = live("unused.sock".into());
-        let (tx, rx) = std::sync::mpsc::channel();
+        let (tx, rx) = channel();
         window.kernel.as_mut().unwrap().writer = Some(tx);
-        let mut rt = runtime(window);
-        assert!(rt.find("thread-003").is_none());
-        let frame = |id: &str, item: serde_json::Value| {
-            Data::from_json(&json!({"id":id,"chunk":true,"result":[{"sequence":1,"item":item}]}))
-        };
-        let sidebar = frame(
+        (runtime(window), rx)
+    }
+
+    fn chunk(id: &str, item: Value) -> Data {
+        Data::from_json(&json!({"id":id,"chunk":true,"result":[{"sequence":1,"item":item}]}))
+    }
+
+    fn connect(rt: &mut Runtime<Window>, rx: &Receiver<Value>) -> String {
+        let sidebar = chunk(
             "1",
             json!({
                 "kind": "snapshot",
@@ -696,25 +702,182 @@ mod tests {
                 "olderSettled": []
             }),
         );
-        let connect = |rt: &mut Runtime<Window>| {
-            rt.update(|s, _| s.shell.script.call("sidebar", [sidebar.clone()]).unwrap());
-            rt.frame(0.2);
-            assert!(rt.find("t").is_some());
-            let subscribe = rx.try_recv().unwrap();
-            assert_eq!(subscribe["params"]["input"]["threadId"], "t");
-            subscribe["id"].as_str().unwrap().to_owned()
+        rt.update(|s, _| s.shell.script.call("sidebar", [sidebar]).unwrap());
+        rt.frame(0.2);
+        assert!(rt.find("t").is_some());
+        let subscribe = rx.try_recv().unwrap();
+        assert_eq!(subscribe["params"]["input"]["threadId"], "t");
+        subscribe["id"].as_str().unwrap().to_owned()
+    }
+
+    fn receive(rt: &mut Runtime<Window>, frame: Data) {
+        rt.update(|s, _| {
+            s.rows.script.query("receive", [frame]).unwrap();
+        });
+        rt.frame(0.2);
+    }
+
+    fn deliver(rt: &mut Runtime<Window>, id: &str, item: Value) {
+        receive(rt, chunk(id, item));
+    }
+
+    fn offline(rt: &mut Runtime<Window>) {
+        rt.update(|s, _| {
+            s.rows.script.call("offline", []).unwrap();
+            s.shell.script.call("offline", []).unwrap();
+        });
+        rt.frame(0.2);
+    }
+
+    fn shows(rt: &Runtime<Window>, text: &str) -> bool {
+        rt.elements()
+            .iter()
+            .any(|e| !e.exiting && e.text.as_deref() == Some(text))
+    }
+
+    fn interrupted(id: &str) -> Data {
+        let cause = json!([{"_tag":"Interrupt","fiberId":102}]);
+        Data::from_json(&json!({"id":id,"error":{
+            "_tag":"Cause","code":0,"message":cause.to_string(),"data":cause
+        }}))
+    }
+
+    #[test]
+    fn live_shutdown_clears_both_streams_and_keeps_an_uncertain_send_recoverable() {
+        let (mut rt, rx) = live_runtime();
+        let stream = connect(&mut rt, &rx);
+        receive(&mut rt, interrupted(&stream));
+        rt.update(|s, _| s.shell.script.call("sidebar", [interrupted("1")]).unwrap());
+        offline(&mut rt);
+        assert!(
+            rt.find("kernel-error").is_none(),
+            "sidebar leaked a normal shutdown"
+        );
+        let next = connect(&mut rt, &rx);
+        let empty = json!({"kind":"snapshot","projection":{"runs":[],"visibleTurnItems":[]}});
+        deliver(&mut rt, &next, empty.clone());
+        assert!(
+            rt.find("kernel-error").is_none(),
+            "thread kept a stale error"
+        );
+        rt.click("composer-t");
+        rt.paste("Check these edits");
+        press(&mut rt, rune::Key::Enter);
+        let send = rx.try_recv().unwrap();
+        assert_eq!(send["params"]["input"]["text"], "Check these edits");
+        receive(&mut rt, interrupted(send["id"].as_str().unwrap()));
+        receive(&mut rt, interrupted(&next));
+        offline(&mut rt);
+        let restored = connect(&mut rt, &rx);
+        deliver(&mut rt, &restored, empty);
+        assert!(rt.find("copy-unsent").is_some());
+        assert!(shows(
+            &rt,
+            "Connection lost. Check the thread before trying again."
+        ));
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn live_stream_failure_offers_retry_and_clears_on_recovery() {
+        let (mut rt, rx) = live_runtime();
+        let stream = connect(&mut rt, &rx);
+        let reason = "Reopen the project to load the thread.";
+        let cause = json!([
+            {"_tag":"Interrupt","fiberId":102},
+            {"_tag":"Fail","error":{"_tag":"StreamFailed","id":"threads.thread","reason":reason}}
+        ]);
+        receive(
+            &mut rt,
+            Data::from_json(&json!({"id":stream,"error":{
+                "_tag":"Cause","code":0,"message":cause.to_string(),"data":cause
+            }})),
+        );
+        assert!(shows(&rt, reason));
+        rt.click("retry");
+        rt.frame(0.2);
+        let next = rx
+            .try_iter()
+            .find(|f| f["method"] == "stream.subscribe")
+            .unwrap();
+        assert_ne!(next["id"], stream);
+        deliver(
+            &mut rt,
+            next["id"].as_str().unwrap(),
+            json!({
+                "kind":"snapshot","projection":{"runs":[],"visibleTurnItems":[]}
+            }),
+        );
+        assert!(rt.find("kernel-error").is_none());
+        assert!(rt.find("send").is_some());
+    }
+
+    #[test]
+    fn live_decisions_follow_the_request_and_reset_with_the_snapshot() {
+        let (mut rt, rx) = live_runtime();
+        let stream = connect(&mut rt, &rx);
+        let request = json!({
+            "id":"turn-item:runtime-request:runtime-request%3Aread-config", "runId":"r",
+            "status":"cancelled", "title":null, "type":"approval_request",
+            "requestId":"runtime-request:read-config", "requestKind":"command",
+            "prompt":"Run `git config --local --list`?"
+        });
+        let decision =
+            json!({"id":"runtime-request:read-config","status":"resolved","decision":"decline"});
+        let history = |status: &str, requests: Value| {
+            let mut item = request.clone();
+            item["status"] = json!(status);
+            json!({"kind":"snapshot","projection":{
+                "runs":[], "runtimeRequests":requests, "visibleTurnItems":[{"item":item}]
+            }})
         };
-        let stream = connect(&mut rt);
+        for (choice, label) in [
+            ("accept", "Approved"),
+            ("acceptForSession", "Approved for session"),
+        ] {
+            let mut approved = decision.clone();
+            approved["decision"] = json!(choice);
+            deliver(&mut rt, &stream, history("completed", json!([approved])));
+            assert!(shows(&rt, label));
+        }
+        deliver(&mut rt, &stream, history("cancelled", json!([decision])));
+        assert!(shows(&rt, "git config --local --list"));
+        assert!(shows(&rt, "Declined"));
+        deliver(&mut rt, &stream, history("cancelled", json!([])));
+        assert!(shows(&rt, "Cancelled"));
+        assert!(!shows(&rt, "Declined"));
+        deliver(
+            &mut rt,
+            &stream,
+            json!({"kind":"event","event":{
+                "type":"runtime-request.updated","payload":decision
+            }}),
+        );
+        assert!(shows(&rt, "Declined"));
+        deliver(
+            &mut rt,
+            &stream,
+            json!({"kind":"snapshot","projection":{
+                "runs":[], "visibleTurnItems":[
+                    {"item":{"id":"a","type":"run_interrupt_request","status":"completed","title":"Interrupt requested","runId":"r"}},
+                    {"item":{"id":"b","type":"run_interrupt_result","status":"interrupted","title":"Interrupted","runId":"r"}}
+                ]
+            }}),
+        );
+        assert!(shows(&rt, "Interrupted"));
+        assert!(!shows(&rt, "Interrupt requested"));
+        assert!(!shows(&rt, "git config --local --list"));
+    }
+
+    #[test]
+    fn live_text_reconciles_mirrors_and_reconnects_without_replaying_commands() {
+        let (mut rt, rx) = live_runtime();
+        assert!(rt.find("thread-003").is_none());
+        let stream = connect(&mut rt, &rx);
         let snapshot = |text: &str| {
             json!({"kind":"snapshot","projection":{"runs":[{"id":"run","status":"running"}],"visibleTurnItems":[{"item":{
                 "id":"answer","type":"assistant_message","runId":"run","streaming":true,"text":text,"status":"running"
             }}]}})
-        };
-        let deliver = |rt: &mut Runtime<Window>, id: &str, item| {
-            rt.update(|s, _| {
-                s.rows.script.query("receive", [frame(id, item)]).unwrap();
-            });
-            rt.frame(0.2);
         };
         deliver(&mut rt, &stream, snapshot("Hi 🚀"));
         let delta = json!({"kind":"text-delta","live":true,"target":"message","mirrorItemId":"answer","offset":5,"chunk":" there"});
@@ -732,13 +895,9 @@ mod tests {
         let stop = rx.try_recv().unwrap();
         assert_eq!(stop["params"]["id"], "threads.interrupt");
         assert_eq!(stop["params"]["input"]["runId"], "run");
-        rt.update(|s, _| {
-            s.rows.script.call("offline", []).unwrap();
-            s.shell.script.call("offline", []).unwrap();
-        });
-        rt.frame(0.2);
+        offline(&mut rt);
         assert!(rt.find("send").is_none());
-        let next = connect(&mut rt);
+        let next = connect(&mut rt, &rx);
         assert_ne!(next, stream);
         deliver(&mut rt, &next, snapshot("Hi 🚀 there"));
         deliver(&mut rt, &stream, snapshot("stale"));

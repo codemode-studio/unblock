@@ -1,3 +1,4 @@
+const rpc = require("./rpc");
 const {
   box,
   button,
@@ -19,9 +20,12 @@ let active;
 let stream;
 let loaded = false;
 let items = new Map();
+const decisions = new Map();
 let run;
 let pending;
-let error;
+let loadError;
+let commandError;
+const unknownOutcome = "Connection lost. Check the thread before trying again.";
 let failedText;
 let projectId;
 let listing;
@@ -36,18 +40,24 @@ function call(method, id, input) {
 
 function command(id, input, text) {
   if (pending) return;
-  error = null;
+  commandError = null;
   failedText = null;
   pending = { key: call("command.invoke", id, input), id, text };
 }
 
-function subscribe(threadId) {
-  if (stream) outgoing.push({ method: "@effect/rpc/Interrupt", params: { requestId: stream } });
+function resetThread(threadId) {
   stream = null;
   active = threadId;
   loaded = false;
   items.clear();
+  decisions.clear();
+  loadError = null;
   run = null;
+}
+
+function subscribe(threadId) {
+  if (stream) outgoing.push({ method: "@effect/rpc/Interrupt", params: { requestId: stream } });
+  resetThread(threadId);
   if (threadId)
     stream = call("stream.subscribe", "threads.thread", {
       threadId,
@@ -57,8 +67,16 @@ function subscribe(threadId) {
     });
 }
 
+function recordDecision(request) {
+  if (request.decision) decisions.set(request.id, { decision: request.decision });
+  else decisions.delete(request.id);
+}
+
 function apply(item) {
   if (item.kind === "snapshot") {
+    loadError = null;
+    decisions.clear();
+    for (const request of item.projection.runtimeRequests ?? []) recordDecision(request);
     items = new Map(item.projection.visibleTurnItems.map((entry) => [entry.item.id, entry.item]));
     run = item.projection.runs.findLast((r) => !r.queueHeld && r.status !== "queued");
     loaded = true;
@@ -68,6 +86,10 @@ function apply(item) {
     const { type, payload } = item.event;
     if (type === "run.created" || type === "run.updated") {
       if (payload.status !== "queued" && (!run || payload.ordinal >= run.ordinal)) run = payload;
+    }
+    if (type === "runtime-request.updated") {
+      recordDecision(payload);
+      return true;
     }
     if (type !== "turn-item.updated") return false;
     items.set(payload.id, payload);
@@ -90,17 +112,22 @@ function apply(item) {
 }
 
 function receive(frame) {
-  const failure = frame.error?.data?.[0]?.error;
-  const reason = failure?.reason ?? failure?.issue ?? failure?.message ?? frame.error?.message;
   if (listing && frame.id === listing) {
     listing = null;
     if (frame.error) {
-      error = reason ?? "Unable to load projects";
+      loadError = rpc.interrupted(frame.error)
+        ? null
+        : rpc.reason(frame.error, "Unable to load projects. Reopen New thread to try again.");
       projects = [];
-    } else projects = frame.result.projects;
+    } else {
+      loadError = null;
+      projects = frame.result.projects;
+    }
   } else if (stream && frame.id === stream) {
     if (!frame.chunk) {
-      error = reason ?? "Thread stream ended";
+      loadError = rpc.interrupted(frame.error)
+        ? null
+        : rpc.reason(frame.error, "Thread updates stopped.");
       loaded = false;
       return;
     }
@@ -113,12 +140,15 @@ function receive(frame) {
       timeline.update(
         active,
         Array.from(items.values(), (item) => ({ item })),
+        decisions,
       );
   } else if (pending && frame.id === pending.key) {
     const { id, text } = pending;
     pending = null;
     if (frame.error) {
-      error = reason ?? "Command failed";
+      commandError = rpc.interrupted(frame.error)
+        ? unknownOutcome
+        : rpc.reason(frame.error, "Command failed. Check the thread before trying again.");
       failedText = text;
     } else if (id === "threads.create") {
       const { threadId } = frame.result;
@@ -131,17 +161,13 @@ function receive(frame) {
 function offline() {
   if (pending) {
     failedText = pending.text;
-    error = "Connection lost. Check the thread before trying again.";
+    commandError = unknownOutcome;
   }
   pending = null;
   projects = null;
   listing = null;
   outgoing.length = 0;
-  stream = null;
-  active = null;
-  loaded = false;
-  run = null;
-  items.clear();
+  resetThread(null);
 }
 
 function notice(message) {
@@ -153,12 +179,11 @@ function composer(input, request) {
   const threadId = thread?.threadId;
   if (!connected) return notice("Waiting for the kernel…");
   if (!draft && !loaded)
-    return error
+    return loadError
       ? button({
           key: "retry",
           title: "Reconnect",
           onPress() {
-            error = null;
             subscribe(threadId);
           },
         })
@@ -179,7 +204,8 @@ function composer(input, request) {
     source && project?.id === source.projectId
       ? source.modelSelection
       : project?.defaultModelSelection;
-  if (draft && !project) return error ? null : notice("Add a project before starting a thread.");
+  if (draft && !project)
+    return loadError ? null : notice("Add a project before starting a thread.");
 
   const running = !draft && ["preparing", "starting", "running", "waiting"].includes(run?.status);
   const stop = () => command("threads.interrupt", { threadId, runId: run.id });
@@ -282,7 +308,7 @@ module.exports = {
   thread(view, input) {
     const { thread, connected, draft } = input;
     if (connected && (active !== thread?.threadId || (thread && !stream))) {
-      if (!failedText && active !== null) error = null;
+      if (!failedText && active !== null) commandError = null;
       projectId = null;
       choosing = false;
       subscribe(thread?.threadId);
@@ -295,9 +321,12 @@ module.exports = {
     } else if (connected && !projects && !listing)
       listing = call("command.invoke", "projects.list", {});
     return col({ w: "full", minH: 0, grow: 1 }, [
-      error
+      loadError || commandError
         ? col({ key: "kernel-error", w: "full", px: 24, py: 10, gap: 4 }, [
-            label(error, "body", { color: "status-danger", wrap: true }),
+            loadError ? label(loadError, "body", { color: "status-danger", wrap: true }) : null,
+            commandError
+              ? label(commandError, "body", { color: "status-danger", wrap: true })
+              : null,
             failedText
               ? copyText({ text: failedText }, [
                   button({
@@ -306,7 +335,7 @@ module.exports = {
                     compact: true,
                     onPress() {
                       failedText = null;
-                      error = null;
+                      commandError = null;
                     },
                   }),
                 ])
