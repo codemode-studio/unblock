@@ -2,7 +2,6 @@ const {
   anchored,
   box,
   col,
-  spinner,
   elapsed,
   fold,
   icon,
@@ -391,10 +390,10 @@ function drawRow(entry, first, last, threadId) {
   if (entry.working)
     return fold(frame, [
       centered(
-        row({ key: "working-indicator", align: "center", gap: 6, h: 24 }, [
-          spinner("working-spinner", 14),
-          label("Working for", "body"),
-          elapsed("working-elapsed", entry.working.startedAt ?? entry.working.requestedAt, "body"),
+        row({ key: "working-indicator", align: "center", h: 24 }, [
+          elapsed("working-elapsed", entry.working.startedAt ?? entry.working.requestedAt, "body", {
+            shimmer: label("Working for", "body", { key: "working-label" }),
+          }),
         ]),
       ),
     ]);

@@ -42,11 +42,11 @@ function spinner(key, size) {
   return ui.spinner({ key, w: size, h: size, shrink: false });
 }
 
-function elapsed(key, since, style = "meta", props = {}) {
+function elapsed(key, since, style = "meta", { shimmer = null, ...props } = {}) {
   const ms = Date.parse(since);
-  return Number.isFinite(ms)
-    ? ui.elapsed({ since: ms }, [label("0s", style, { key, shrink: false, ...props })])
-    : null;
+  if (!Number.isFinite(ms)) return shimmer;
+  const time = label("0s", style, { key, shrink: false, ...props });
+  return ui.elapsed({ since: ms }, shimmer ? [shimmer, time] : [time]);
 }
 
 function face(key, pin, corner, fill) {

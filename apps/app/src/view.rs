@@ -46,7 +46,7 @@ pub(crate) struct Motion {
     revision: Cell<u64>,
 }
 
-const SPIN_FPS: f64 = 30.;
+const MOTION_FPS: f64 = 30.;
 
 fn spinner(motion: Rc<Motion>) -> HostNode {
     HostNode::new("spinner", move |args| {
@@ -82,13 +82,27 @@ fn spinner(motion: Rc<Motion>) -> HostNode {
         });
         motion.spinners.borrow_mut().push(region);
         Ok(node.on_mount(|_: &mut Window, tx| {
-            tx.wake_after(Duration::from_secs_f64(1. / SPIN_FPS));
+            tx.wake_after(Duration::from_secs_f64(1. / MOTION_FPS));
             tx.live_only();
         }))
     })
 }
 
+const SHIMMER_RADIUS: f32 = 24.;
+const SHIMMER_FRAMES: u64 = (1.8 * MOTION_FPS) as u64;
+
+fn shimmer(label: El, width: f32, center: f32, base: rune::Color, peak: rune::Color) -> El {
+    const STEPS: usize = 12;
+    let stops = std::array::from_fn::<_, { STEPS + 1 }, _>(|i| {
+        let t = i as f32 / STEPS as f32;
+        let k = (1. - (width * t - center).abs() / SHIMMER_RADIUS).max(0.);
+        (t, base.mix(peak, k * k * (3. - 2. * k)))
+    });
+    label.text_gradient(rune::Gradient::linear_deg(90., stops))
+}
+
 struct Elapsed {
+    shimmer: bool,
     start: f64,
     shown: Rc<Cell<u64>>,
     region: rune::RetainedRegion,
@@ -110,6 +124,10 @@ fn duration_label(seconds: u64) -> String {
 fn elapsed(motion: Rc<Motion>) -> HostNode {
     HostNode::new("elapsed", move |args| {
         let child = args.children.pop().ok_or("Expected a label")?;
+        let prefix = args.children.pop();
+        let animate = prefix.is_some() && !args.reduced_motion();
+        let colors = args.palette("text-weak").zip(args.palette("text-strong"));
+        let tick = motion.tick.clone();
         let since = args
             .number("since")
             .filter(|n| n.is_finite())
@@ -128,17 +146,37 @@ fn elapsed(motion: Rc<Motion>) -> HostNode {
         let value = Rc::new(Cell::new(shown));
         let region = rune::RetainedRegion::new();
         let display = value.clone();
-        let node = rune::row().retained(&region, move |_: &Window, _| {
+        let node = rune::row().retained(&region, move |_: &Window, cx| {
             let mut label = child.clone();
             label.set_content(duration_label(display.get()));
-            label
+            let Some(mut prefix) = prefix.clone() else {
+                return label;
+            };
+            const GAP: f32 = 6.;
+            if animate
+                && let Some((base, peak)) = colors
+                && let Some([prefix_width, _]) =
+                    prefix.key_ref().and_then(|key| cx.layout_size(key))
+                && let Some([time_width, _]) = label.key_ref().and_then(|key| cx.layout_size(key))
+            {
+                let phase = (tick.get() % SHIMMER_FRAMES) as f32 / SHIMMER_FRAMES as f32;
+                let offset = prefix_width + GAP;
+                let center = (offset + time_width + 2. * SHIMMER_RADIUS) * phase - SHIMMER_RADIUS;
+                prefix = shimmer(prefix, prefix_width, center, base, peak);
+                label = shimmer(label, time_width, center - offset, base, peak);
+            }
+            rune::row().gap(GAP).children([prefix, label])
         });
         motion.timers.borrow_mut().push(Elapsed {
+            shimmer: animate,
             start,
             shown: value,
             region,
         });
         Ok(node.on_mount(move |_: &mut Window, tx| {
+            if animate {
+                tx.wake_after(Duration::from_secs_f64(1. / MOTION_FPS));
+            }
             tx.wake_at(start + shown as f64 + 1.);
             tx.live_only();
         }))
@@ -207,26 +245,29 @@ impl Motion {
         self.now.set(now);
         let mut spinners = self.spinners.borrow_mut();
         spinners.retain(|s| s.is_mounted());
-        if !spinners.is_empty() && !self.reduced.get() {
-            let tick = (now * SPIN_FPS) as u64;
-            if self.tick.replace(tick) != tick {
-                for spinner in spinners.iter() {
-                    tx.invalidate_region(spinner.token());
-                }
+        let tick = (now * MOTION_FPS) as u64;
+        let advance = self.tick.replace(tick) != tick && !self.reduced.get();
+        let mut animating = !spinners.is_empty();
+        if advance {
+            for spinner in spinners.iter() {
+                tx.invalidate_region(spinner.token());
             }
-            tx.wake_at((tick + 1) as f64 / SPIN_FPS);
         }
-        self.timers.borrow_mut().retain_mut(|timer| {
+        self.timers.borrow_mut().retain(|timer| {
             if !timer.region.is_mounted() {
                 return false;
             }
             let seconds = (now - timer.start) as u64;
-            if seconds != timer.shown.replace(seconds) {
+            animating |= timer.shimmer;
+            if seconds != timer.shown.replace(seconds) || (advance && timer.shimmer) {
                 tx.invalidate_region(timer.region.token());
             }
             tx.wake_at(timer.start + seconds as f64 + 1.);
             true
         });
+        if animating && !self.reduced.get() {
+            tx.wake_at((tick + 1) as f64 / MOTION_FPS);
+        }
         self.lists.borrow_mut().retain(|id, state| {
             if state.mounted.strong_count() == 0 {
                 self.offsets

@@ -988,18 +988,54 @@ mod tests {
         let pixels = |rt: &mut Runtime<Window>, key: &str| {
             rt.capture_subtree_pixels(key).unwrap().to_rgba().unwrap().2
         };
-        let phase = pixels(&mut rt, "working-spinner");
         let sidebar = pixels(&mut rt, "spinner-t");
         rt.frame(0.25);
-        assert!(
-            phase != pixels(&mut rt, "working-spinner"),
-            "frozen timeline spinner"
-        );
         assert!(
             sidebar != pixels(&mut rt, "spinner-t"),
             "frozen sidebar spinner"
         );
-        rt.frame(1.75);
+        let bounds = element(&rt, "working-label").target;
+        let mut sweep = Vec::new();
+        for _ in 0..36 {
+            rt.frame(0.1);
+            assert_eq!(element(&rt, "working-label").target, bounds);
+            let (width, _, rgba) = rt
+                .capture_subtree_pixels("working-label")
+                .unwrap()
+                .to_rgba()
+                .unwrap();
+            let mut brightness = [0u8; 3];
+            for (index, pixel) in rgba.as_chunks::<4>().0.iter().enumerate() {
+                let third = (index % width as usize) * 3 / width as usize;
+                if pixel[3] > 180 {
+                    brightness[third] = brightness[third].max(pixel[0]);
+                }
+            }
+            let brightest = brightness.iter().max().unwrap();
+            if brightest - brightness.iter().min().unwrap() > 16 {
+                let third = brightness.iter().position(|v| v == brightest).unwrap();
+                if sweep.last() != Some(&third) {
+                    sweep.push(third);
+                }
+            }
+        }
+        assert!(
+            sweep.windows(3).any(|w| w == [0, 1, 2]),
+            "no left-to-right text highlight: {sweep:?}"
+        );
+        assert!(rt.find("working-spinner").is_none());
+        rt.set_system_reduced_motion(true);
+        rt.frame(0.1);
+        let still = pixels(&mut rt, "working-label");
+        let reduced = times(&rt);
+        for _ in 0..5 {
+            rt.frame(0.25);
+            assert!(
+                still == pixels(&mut rt, "working-label"),
+                "highlight moves with reduced motion"
+            );
+        }
+        assert_ne!(reduced, times(&rt));
         rt.frame(0.);
         let after = times(&rt);
         assert_ne!(before, after);
