@@ -668,6 +668,14 @@ module.exports = {
     const ready = connected && loaded && active === threadId;
     const current = ready && selectedThread?.id === threadId;
     const subscription = stream;
+    if (
+      deletion &&
+      (!current ||
+        input.thread.working ||
+        deletion.folder !== folder ||
+        deletion.branch !== input.thread.branch)
+    )
+      deletion = null;
     const check = deletion;
     return header(view, { ...input, project }, machine, {
       details,
@@ -686,6 +694,8 @@ module.exports = {
           timeline.patch(threadId, { deleteError: null });
           deletion = {
             title: input.thread.title,
+            folder,
+            branch: input.thread.branch,
             warning: fields?.recheck ? check.warning : null,
             key: call("command.invoke", id, { threadId }),
           };

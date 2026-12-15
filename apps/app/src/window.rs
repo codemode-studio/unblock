@@ -5098,12 +5098,14 @@ mod tests {
         rt.paste("Unsent text");
         rt.frame(0.2);
         header_action(&mut rt, "options-rename");
+        menu_check(&rx, "t");
         assert_eq!(focused(&rt).as_deref(), Some("rename-t"));
         rt.paste("Discard this");
         press(&mut rt, rune::Key::Escape);
         rt.frame(0.3);
         assert!(rx.try_recv().is_err());
         header_action(&mut rt, "options-rename");
+        menu_check(&rx, "t");
         rt.paste("  Plan the release  ");
         press(&mut rt, rune::Key::Enter);
         rt.frame(0.3);
@@ -5135,6 +5137,7 @@ mod tests {
         let (mut rt, rx) = live_header();
         rt.click("thread-options");
         rt.frame(0.3);
+        menu_check(&rx, "t");
         let [x, y, _, h] = rect(&rt, "thread-options");
         let menu = rect(&rt, "thread-options-menu");
         assert_eq!(menu, [x - 15., y + h + 6., 280., 323.]);
@@ -5161,6 +5164,7 @@ mod tests {
             ("unread", "visit", "active"),
         ] {
             header_action(&mut rt, &format!("options-{option}"));
+            menu_check(&rx, "t");
             if option == "snooze" {
                 rt.click("snooze-1h");
                 rt.frame(0.3);
@@ -5243,6 +5247,7 @@ mod tests {
             Some("Thread options")
         );
         header_action(&mut rt, "options-auto-settle");
+        menu_check(&rx, "t");
         assert!(
             selected(&rt, "auto-settle-never"),
             "a reply cannot override the stream"
@@ -5274,28 +5279,33 @@ mod tests {
         reply(&mut rt, &never, json!({}));
         deliver(&mut rt, &stream, change(Value::Null));
         header_action(&mut rt, "options-auto-settle");
+        menu_check(&rx, "other");
         assert!(selected(&rt, "auto-settle-never"));
         assert!(rx.try_recv().is_err());
     }
 
-    fn delete_check(rt: &mut Runtime<Window>, rx: &Receiver<Value>) -> Value {
-        let request = rx.try_recv().expect("check before enabling Delete");
+    fn menu_check(rx: &Receiver<Value>, thread: &str) -> Value {
+        let request = rx
+            .try_recv()
+            .expect("opening eligible options checks deletion once");
         assert_eq!(
             request["params"],
-            json!({"id":"threads.checkDelete","input":{"threadId":"t"}})
+            json!({"id":"threads.checkDelete","input":{"threadId":thread}})
         );
+        request
+    }
+
+    fn delete_check(rt: &mut Runtime<Window>, rx: &Receiver<Value>) -> Value {
+        let request = menu_check(rx, "t");
+        assert!(rt.find("thread-options-menu").is_none() && rt.find("delete-confirm").is_some());
         if rt.find("delete-recheck").is_some() {
             assert!(
                 !element(rt, "delete-recheck").focusable && rt.find("delete-confirmed").is_none()
             );
         } else {
-            assert!(
-                rt.find("thread-options-menu").is_some() && rt.find("delete-confirm").is_none()
-            );
-            assert_eq!(
-                element(rt, "options-delete").label.as_deref(),
-                Some("Checking…")
-            );
+            assert!(!element(rt, "delete-confirmed").focusable);
+            assert_eq!(focused(rt).as_deref(), Some("delete-cancel"));
+            assert!(shows(rt, "Checking the worktree…"));
         }
         request
     }
@@ -5306,7 +5316,7 @@ mod tests {
         header_action(&mut rt, "options-delete");
         let check = delete_check(&mut rt, &rx);
         let reason = "Commit or stash your changes first.";
-        rt.click("options-delete");
+        rt.click("delete-confirmed");
         rt.frame(0.1);
         assert!(rx.try_recv().is_err());
         reply(&mut rt, &check, json!({"allowed":false,"reason":reason}));
@@ -5362,7 +5372,14 @@ mod tests {
         let show = |rt: &mut Runtime<Window>| {
             header_action(rt, "options-delete");
             let check = delete_check(rt, &rx);
+            let before = rect(rt, "delete-confirm");
+            let [left, _, width, _] = rect(rt, "delete-cancel");
             reply(rt, &check, offer.clone());
+            assert_eq!(rect(rt, "delete-confirm"), before);
+            assert!(
+                left + width <= rect(rt, "delete-anyway")[0],
+                "destructive action moved under Cancel"
+            );
             assert_eq!(focused(rt).as_deref(), Some("delete-cancel"));
             assert!(rt.find("delete-recheck").is_none() && rt.find("delete-confirmed").is_none());
             let warning = element(rt, "delete-warning");
@@ -5450,21 +5467,47 @@ mod tests {
             press(&mut rt, rune::Key::Down);
         }
         assert_eq!(focused(&rt).as_deref(), Some("options-delete"));
-        assert!(rx.try_recv().is_err());
-        let bounds = rect(&rt, "thread-options-menu");
-        press(&mut rt, rune::Key::Enter);
-        let first = delete_check(&mut rt, &rx);
+        let first = menu_check(&rx, "t");
+        let bounds = rect(&rt, "options-delete");
+        assert_eq!(
+            element(&rt, "options-delete").label.as_deref(),
+            Some("Delete")
+        );
+        reply(&mut rt, &first, json!({"allowed":true}));
+        assert_eq!(rect(&rt, "options-delete"), bounds);
+        assert_eq!(
+            element(&rt, "options-delete").label.as_deref(),
+            Some("Delete")
+        );
         assert_eq!(focused(&rt).as_deref(), Some("options-delete"));
         press(&mut rt, rune::Key::Enter);
-        assert!(rx.try_recv().is_err());
-        assert_eq!(rect(&rt, "thread-options-menu"), bounds);
-        reply(&mut rt, &first, json!({"allowed":true}));
+        assert!(rt.find("thread-options-menu").is_none());
+        assert!(element(&rt, "delete-confirmed").focusable);
         assert!(shows(&rt, "Delete “Live”?"));
         assert_eq!(focused(&rt).as_deref(), Some("delete-cancel"));
         press(&mut rt, rune::Key::Enter);
         rt.frame(0.3);
         assert!(rt.find("delete-confirm").is_none());
         assert!(rx.try_recv().is_err());
+        rt.click("thread-options");
+        rt.frame(0.3);
+        let prefetched = menu_check(&rx, "t");
+        reply(&mut rt, &prefetched, dirty_checkout());
+        sidebar_change(
+            &mut rt,
+            json!({"kind":"row.updated","row":{"threadId":"t","projectId":"p","title":"Live","branch":"un/other","section":"active","orderKey":"a","updatedAt":"2026-12-15T10:10:00Z"}}),
+        );
+        rt.click("options-delete");
+        rt.frame(0.2);
+        let changed = delete_check(&mut rt, &rx);
+        reply(
+            &mut rt,
+            &changed,
+            json!({"allowed":false,"reason":"Checkout changed."}),
+        );
+        assert!(rt.find("delete-anyway").is_none() && shows(&rt, "Checkout changed."));
+        press(&mut rt, rune::Key::Escape);
+        rt.frame(0.3);
         header_action(&mut rt, "options-delete");
         let escaped = delete_check(&mut rt, &rx);
         press(&mut rt, rune::Key::Escape);
@@ -5478,7 +5521,7 @@ mod tests {
         header_action(&mut rt, "options-delete");
         let stale = delete_check(&mut rt, &rx);
         reply(&mut rt, &cancelled, dirty_checkout());
-        assert!(rt.find("delete-confirm").is_none());
+        assert!(rt.find("delete-anyway").is_none() && !element(&rt, "delete-confirmed").focusable);
         offline(&mut rt);
         let stream = connect(&mut rt, &rx);
         assert!(rt.find("delete-confirm").is_none());
@@ -5494,7 +5537,7 @@ mod tests {
         rt.frame(0.3);
         let check = delete_check(&mut rt, &rx);
         reply(&mut rt, &stale, dirty_checkout());
-        assert!(rt.find("delete-confirm").is_none());
+        assert!(rt.find("delete-anyway").is_none() && !element(&rt, "delete-confirmed").focusable);
         reply(&mut rt, &check, json!({"allowed":true}));
         let (x, y) = rt.find("delete-confirmed").unwrap();
         for _ in 0..2 {
@@ -5586,6 +5629,7 @@ mod tests {
     fn live_header_shows_refusals_and_never_replays_an_interrupted_write() {
         let (mut rt, rx) = live_header();
         header_action(&mut rt, "options-settle");
+        menu_check(&rx, "t");
         let request = rx.try_recv().unwrap();
         sidebar_change(
             &mut rt,

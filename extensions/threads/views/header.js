@@ -213,14 +213,13 @@ function act(run) {
   };
 }
 
-function options(thread, invoke, find, panelSearch, autoSettle, canDelete, checking) {
+function options(thread, invoke, find, panelSearch, autoSettle, canDelete, deletion) {
   const action = (command, fixture) => act(invoke ? () => invoke(command) : fixture);
   const settled = thread.section === "settled";
   const threadId = thread.threadId;
   const departed = thread.move?.state === "departed";
   const pinned = thread.section === "pinned";
   const option = menuItems(sub, (key) => {
-    if (checking && key) open = "options";
     sub = key;
   });
   const item = (key, symbol, title, onPress) =>
@@ -311,12 +310,12 @@ function options(thread, invoke, find, panelSearch, autoSettle, canDelete, check
     option({
       key: "options-delete",
       symbol: "delete",
-      title: checking ? "Checking…" : "Delete",
-      danger: !checking,
+      title: "Delete",
+      danger: true,
       onPress: canDelete
         ? () => {
             if (open !== "options") return;
-            invoke?.("threads.checkDelete");
+            if (!deletion) invoke?.("threads.checkDelete");
             open = "delete";
             sub = null;
           }
@@ -401,6 +400,7 @@ function submenu(thread, projects, now, invoke, autoSettle) {
 
 function confirmDelete(thread, invoke, deletion, busy) {
   const warning = deletion?.warning;
+  const checking = deletion?.key && !warning;
   const discardWorktree = deletion?.discardWorktree;
   const title =
     thread.move?.state === "departed"
@@ -426,11 +426,14 @@ function confirmDelete(thread, invoke, deletion, busy) {
           wrap: true,
         }),
         label(
-          warning ??
-            "This permanently deletes the thread, its side chats, subagent threads and checkpoints. Unblock also removes their unshared managed worktrees, including ignored files and temporary branches.",
+          checking
+            ? "Checking the worktree…"
+            : (warning ??
+                "This permanently deletes the thread, its side chats, subagent threads and checkpoints. Unblock also removes their unshared managed worktrees, including ignored files and temporary branches."),
           "meta",
           {
             key: warning ? "delete-warning" : "delete-description",
+            minH: checking ? 64 : undefined,
             color: warning ? "status-danger" : "text-weaker",
             wrap: true,
             enter: "none",
@@ -442,25 +445,27 @@ function confirmDelete(thread, invoke, deletion, busy) {
         menuRow({ id: "delete-cancel", autoFocus: true }, [
           button({ key: "delete-cancel", title: "Cancel", disabled: busy, onPress: close }),
         ]),
-        warning && !discardWorktree
-          ? button({
-              key: "delete-recheck",
-              title: "Check again",
-              disabled: !!deletion.key,
-              onPress: () => invoke("threads.checkDelete", { recheck: true }),
-            })
-          : button({
-              key: discardWorktree ? "delete-anyway" : "delete-confirmed",
-              title: discardWorktree ? "Delete anyway" : "Delete",
-              danger: true,
-              disabled: busy || (!!invoke && !deletion?.allowed && !discardWorktree),
-              onPress: () => {
-                if (open !== "delete") return;
-                if (invoke) return invoke("threads.delete", { discardWorktree });
-                patch(thread.threadId, { deleted: true });
-                close();
-              },
-            }),
+        row({ minW: checking ? 120 : undefined, justify: "center" }, [
+          warning && !discardWorktree
+            ? button({
+                key: "delete-recheck",
+                title: "Check again",
+                disabled: !!deletion.key,
+                onPress: () => invoke("threads.checkDelete", { recheck: true }),
+              })
+            : button({
+                key: discardWorktree ? "delete-anyway" : "delete-confirmed",
+                title: discardWorktree ? "Delete anyway" : "Delete",
+                danger: true,
+                disabled: busy || (!!invoke && !deletion?.allowed && !discardWorktree),
+                onPress: () => {
+                  if (open !== "delete") return;
+                  if (invoke) return invoke("threads.delete", { discardWorktree });
+                  patch(thread.threadId, { deleted: true });
+                  close();
+                },
+              }),
+        ]),
       ]),
     ],
   );
@@ -673,7 +678,6 @@ module.exports = function header(
   if (sub === "auto-settle" && autoSettle == null) sub = null;
   const canDelete = !thread.working && (!invoke || loaded);
   if (open === "delete" && (!canDelete || (invoke && !deletion))) close();
-  const checking = open === "delete" && deletion?.key && !deletion.warning;
   const panelSearch = panel === "code" || panel === "terminal";
   const optionsButton = iconButton({
     key: "thread-options",
@@ -682,7 +686,12 @@ module.exports = function header(
     iconSize: 14,
     pressed: open === "options" || open === "delete" || open === "handoff",
     color: "text-weak",
-    onPress: busy ? undefined : () => toggle("options"),
+    onPress: busy
+      ? undefined
+      : () => {
+          toggle("options");
+          if (open === "options" && canDelete) invoke?.("threads.checkDelete");
+        },
   });
   return heading(thread.threadId, project, compact, [
     threadTitle(thread, invoke),
@@ -711,8 +720,8 @@ module.exports = function header(
             },
       }),
     ]),
-    open === "options" || checking
-      ? optionsPopover(options(thread, invoke, find, panelSearch, autoSettle, canDelete, checking))
+    open === "options"
+      ? optionsPopover(options(thread, invoke, find, panelSearch, autoSettle, canDelete, deletion))
       : null,
     open === "options" && sub
       ? anchored(
@@ -726,9 +735,7 @@ module.exports = function header(
           [submenu(thread, projects, now, invoke, autoSettle)],
         )
       : null,
-    open === "delete" && !checking
-      ? optionsPopover(confirmDelete(thread, invoke, deletion, busy))
-      : null,
+    open === "delete" ? optionsPopover(confirmDelete(thread, invoke, deletion, busy)) : null,
     open === "handoff" ? optionsPopover(handoff(thread, project, machines)) : null,
     open === "details" && (machine || details)
       ? anchored(
