@@ -1,0 +1,326 @@
+const ui = require("./view");
+const { box, button, col, icon, label, radius, row } = ui;
+const reviews = new Map();
+let fixtures;
+
+function counts(stat) {
+  if (!stat || !(stat.additions || stat.deletions)) return box({});
+  return row({ gap: 8, shrink: false }, [
+    stat.additions ? label("+" + stat.additions, "reference", { color: "status-success" }) : null,
+    stat.deletions ? label("−" + stat.deletions, "reference", { color: "status-danger" }) : null,
+  ]);
+}
+
+function parse(source) {
+  const files = [];
+  let file;
+  let oldLine;
+  let newLine;
+  for (const line of source.diff.split("\n")) {
+    if (line.startsWith("diff --git ")) {
+      const path = line.split(" b/").pop();
+      file = { path, additions: 0, deletions: 0, lines: [] };
+      files.push(file);
+      oldLine = undefined;
+      continue;
+    }
+    if (!file) continue;
+    const hunk = line.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
+    if (hunk) {
+      oldLine = Number(hunk[1]);
+      newLine = Number(hunk[2]);
+      file.lines.push({ header: line });
+      continue;
+    }
+    if (oldLine === undefined || ![" ", "-", "+"].includes(line[0])) continue;
+    const mark = line[0];
+    if (mark === "+") file.additions++;
+    if (mark === "-") file.deletions++;
+    file.lines.push({
+      mark,
+      text: line.slice(1),
+      before: mark === "+" ? null : oldLine++,
+      after: mark === "-" ? null : newLine++,
+    });
+  }
+  return files;
+}
+
+function reviewOf(threadId) {
+  if (!reviews.has(threadId)) {
+    const { preview, lastTurn } = fixtures[threadId] ?? {};
+    const sources = [...(preview?.sources ?? [])];
+    if (lastTurn)
+      sources.push({
+        id: "last-turn",
+        title: "Last turn",
+        diff: lastTurn.diff,
+        truncated: lastTurn.diff.endsWith("\n\n[truncated]"),
+      });
+    reviews.set(threadId, {
+      sources,
+      source: sources[0],
+      menu: false,
+      folded: new Set(),
+      editing: null,
+      drafts: new Map(),
+    });
+  }
+  return reviews.get(threadId);
+}
+
+function toolbar(state) {
+  const { sources, source } = state;
+  const dismiss = () => {
+    state.menu = false;
+  };
+  return row({ w: "full", px: 12, h: 52, gap: 10, align: "center", shrink: false }, [
+    row(
+      {
+        ...ui.control,
+        key: "diff-scope",
+        role: "button",
+        label: source.title,
+        focusable: true,
+        fill: "surface-hover",
+        hover: "surface-2",
+        onPress: () => {
+          state.menu = !state.menu;
+        },
+      },
+      [
+        icon(source.kind === "commit" ? "commit" : "branch", "text-weak", 14),
+        label(source.title, "control", { color: "text-strong", truncate: true, maxW: 160 }),
+        icon("down", "text-weak", 12),
+      ],
+    ),
+    box({ grow: 1 }),
+    label(source.parsed.length + (source.parsed.length === 1 ? " file" : " files"), "meta"),
+    counts(source.totals),
+    state.menu
+      ? ui.anchored(
+          { anchor: "diff-scope", side: "bottom", align: "start", gap: 4, onDismiss: dismiss },
+          [
+            ui.menu(
+              { key: "diff-menu", label: "Compare changes", width: 284 },
+              sources.map((option) =>
+                ui.menuItem({
+                  key: "scope-" + option.id,
+                  title: option.title,
+                  marked: source === option,
+                  symbol:
+                    option.kind === "commit"
+                      ? "commit"
+                      : option.kind === "branch-range"
+                        ? "branch"
+                        : option.kind === "working-tree"
+                          ? "folder"
+                          : "clock",
+                  detail: option.kind === "commit" ? option.headRef : undefined,
+                  trailing: source === option ? [icon("check", "text-weak", 14)] : [],
+                  onPress: () => {
+                    state.source = option;
+                    dismiss();
+                  },
+                }),
+              ),
+            ),
+          ],
+        )
+      : null,
+  ]);
+}
+
+function editor(state, comments, anchor) {
+  const cancel = () => {
+    state.drafts.delete(anchor.id);
+    state.editing = null;
+  };
+  const id = "comment-" + anchor.id;
+  return col(
+    { key: "editing-" + anchor.id, w: "full", gap: 10, pad: 12, fill: "surface-1", shrink: false },
+    [
+      ui.textField({
+        id,
+        placeholder: "Add a comment",
+        maxLines: 5,
+        autoFocus: true,
+        transient: true,
+        initial: state.drafts.get(anchor.id) ?? "",
+        onChange: ({ text }) => state.drafts.set(anchor.id, text),
+        onEscape: cancel,
+        onSubmit: ({ text }) => {
+          comments.push({ ...anchor, text });
+          cancel();
+        },
+      }),
+      row({ w: "full", gap: 6, justify: "end" }, [
+        button({ key: "comment-cancel", title: "Cancel", quiet: true, onPress: cancel }),
+        ui.submitField({ field: id }, [
+          button({ key: "comment-add", title: "Add comment", primary: true }),
+        ]),
+      ]),
+    ],
+  );
+}
+
+function lineView(state, comments, file, line, index, threadId) {
+  if (line.header)
+    return [
+      row(
+        {
+          key: "hunk-" + index + "-" + line.header,
+          w: "full",
+          h: 28,
+          shrink: false,
+          px: 12,
+          align: "center",
+          fill: "surface-1",
+        },
+        [label(line.header, "reference", { truncate: true })],
+      ),
+    ];
+  const { before, after, mark, text } = line;
+  const side = after === null ? "old" : "new";
+  const number = after ?? before;
+  const key = "diff-line-" + index + "-" + side + "-" + number;
+  const id = threadId + "-" + state.source.id + "-" + key;
+  const tone = mark === "+" ? "status-success" : mark === "-" ? "status-danger" : null;
+  const selected = state.editing === id;
+
+  const item = row(
+    {
+      key,
+      role: "button",
+      label: "Comment on " + file.path + " line " + number,
+      focusable: true,
+      w: "full",
+      shrink: false,
+      px: 8,
+      py: 3,
+      gap: 6,
+      align: "start",
+      fill: selected ? "surface-press" : tone ? tone + "-bg" : undefined,
+      hover: "surface-hover",
+      onPress: () => {
+        state.editing = selected ? null : id;
+      },
+    },
+    [
+      ...[before, after].map((n) =>
+        row({ w: 26, shrink: false, justify: "end" }, [label(String(n ?? ""), "reference")]),
+      ),
+      label(mark, "reference", { w: 10, color: tone ?? "text-weaker" }),
+      label(text || " ", "reference", {
+        grow: 1,
+        minW: 0,
+        wrap: true,
+        color: tone ? "text-strong" : "text-weak",
+      }),
+    ],
+  );
+  if (!selected) return [item];
+  return [
+    item,
+    editor(state, comments, { id, path: file.path, number, side, source: state.source.title }),
+  ];
+}
+
+function fileView(state, comments, file, index, threadId) {
+  const id = state.source.id + "/" + file.path;
+  const folded = state.folded.has(id);
+  const split = file.path.lastIndexOf("/") + 1;
+  return col(
+    {
+      key: "file-" + index,
+      w: "full",
+      shrink: false,
+      clip: true,
+      radius: radius.lg,
+      shadow: "ring",
+      fill: "bg-base",
+    },
+    [
+      row(
+        {
+          key: "diff-file-" + index,
+          role: "button",
+          label: file.path,
+          focusable: true,
+          onPress: () => (folded ? state.folded.delete(id) : state.folded.add(id)),
+          w: "full",
+          h: 38,
+          px: 10,
+          gap: 8,
+          shrink: false,
+          align: "center",
+          hover: "surface-hover",
+          fill: "surface-1",
+        },
+        [
+          icon(folded ? "right" : "down", "icon-base", 12),
+          label(file.path.slice(split), "control", {
+            color: "text-strong",
+            weight: 500,
+            truncate: true,
+          }),
+          label(split ? file.path.slice(0, split - 1) : "", "meta", {
+            grow: 1,
+            minW: 0,
+            truncate: true,
+          }),
+          counts(file),
+        ],
+      ),
+      folded ? null : box({ w: "full", h: 1, fill: "border-weak" }),
+      ...(!folded
+        ? file.lines.length
+          ? file.lines.flatMap((line) => lineView(state, comments, file, line, index, threadId))
+          : [label("No text changes", "control", { pad: 12 })]
+        : []),
+    ],
+  );
+}
+
+module.exports = {
+  initialize(data) {
+    fixtures = data;
+    reviews.clear();
+  },
+  counts,
+  render(threadId, comments) {
+    const state = reviewOf(threadId);
+    const source = state.source;
+    if (!source) return col({ grow: 1, w: "full", center: true }, [label("No changes", "body")]);
+    source.parsed ??= parse(source);
+    source.totals ??= source.parsed.reduce(
+      (sum, file) => ({
+        additions: sum.additions + file.additions,
+        deletions: sum.deletions + file.deletions,
+      }),
+      { additions: 0, deletions: 0 },
+    );
+    return col({ key: "diff-view", w: "full", grow: 1, minH: 0 }, [
+      toolbar(state),
+      col(
+        {
+          key: "changes-" + threadId + "-" + source.id,
+          w: "full",
+          grow: 1,
+          minH: 0,
+          scrollY: true,
+          px: 12,
+          pb: 16,
+          gap: 12,
+        },
+        [
+          source.truncated
+            ? label("This diff was truncated.", "control", { color: "status-warning" })
+            : null,
+          !source.parsed.length ? label("No changes", "body", { pt: 24 }) : null,
+          ...source.parsed.map((file, index) => fileView(state, comments, file, index, threadId)),
+        ],
+      ),
+    ]);
+  },
+};

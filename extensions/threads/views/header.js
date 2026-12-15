@@ -81,7 +81,7 @@ function pullRequest(pr) {
   );
 }
 
-function detailsMenu(machine, repo) {
+function detailsMenu(machine, repo, threadId) {
   const changes = repo && (repo.additions || repo.deletions);
   return menu({ key: "thread-details-menu", width: 300, label: "Thread details" }, [
     menuItem({
@@ -136,6 +136,7 @@ function detailsMenu(machine, repo) {
     changes
       ? menuItem({
           key: "details-changes",
+          onPress: act(() => patch(threadId, { openPanel: "diff" })),
           symbol: "diff",
           title: "Changes vs " + repo.base,
           height: 34,
@@ -454,10 +455,18 @@ function threadTitle(thread) {
 }
 
 function popover(anchor, align, child) {
-  return anchored({ anchor, side: "bottom", align, gap: 4, onDismiss: close }, [child]);
+  return anchored(
+    { key: "popover-" + anchor, anchor, side: "bottom", align, gap: 4, onDismiss: close },
+    [child],
+  );
 }
 
-module.exports = function header(view, { thread, project, projects }, machine, { now, machines }) {
+module.exports = function header(
+  view,
+  { thread, project, projects, compact },
+  machine,
+  { now, machines },
+) {
   if (renaming !== thread.threadId) renaming = null;
   const context = usage(thread.threadId);
   return row(
@@ -472,8 +481,10 @@ module.exports = function header(view, { thread, project, projects }, machine, {
     },
     [
       tile(project, 16),
-      label(project.title, "body", { color: "text-weaker", maxW: 160, truncate: true }),
-      label("/", "body", { color: "icon-weaker", shrink: false }),
+      compact
+        ? null
+        : label(project.title, "body", { color: "text-weaker", maxW: 160, truncate: true }),
+      compact ? null : label("/", "body", { color: "icon-weaker", shrink: false }),
       threadTitle(thread),
       iconButton({
         key: "thread-options",
@@ -483,7 +494,7 @@ module.exports = function header(view, { thread, project, projects }, machine, {
         onPress: () => toggle("options"),
       }),
       box({ grow: 1 }),
-      context
+      context && !compact
         ? row(
             {
               key: "context",
@@ -505,11 +516,6 @@ module.exports = function header(view, { thread, project, projects }, machine, {
           symbol: "details",
           onPress: () => toggle("details"),
         }),
-        iconButton({
-          key: "right-panel",
-          title: "Show right panel",
-          symbol: "panel",
-        }),
       ]),
       open === "options" ? popover("thread-options", "start", options(thread)) : null,
       open === "options" && sub
@@ -529,7 +535,11 @@ module.exports = function header(view, { thread, project, projects }, machine, {
         ? popover("thread-options", "start", handoff(thread, project, machines))
         : null,
       open === "details" && machine
-        ? popover("thread-details", "end", detailsMenu(machine, git(thread.threadId)))
+        ? popover(
+            "thread-details",
+            "end",
+            detailsMenu(machine, git(thread.threadId), thread.threadId),
+          )
         : null,
     ],
   );

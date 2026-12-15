@@ -116,6 +116,63 @@ try {
   destructiveButton(await capture("delete-thread"), "delete-confirmed");
   await tap("delete-cancel");
 
+  const toggle = find((await call("tree")).tree.elements, "right-panel").rect;
+  await tap("right-panel");
+  const picker = await capture("surface-picker");
+  assert.deepEqual(find(picker, "right-panel").rect, toggle);
+  assert(find(picker, "surface-diff"));
+  await tap("surface-diff");
+  const diff = await capture("diff");
+  assert(shows(diff, "diff-view", "fetch-releases.ts"));
+  await tap("diff-file-0");
+  assert(!find((await call("tree")).tree.elements, "diff-line-0-new-19"));
+  await tap("diff-file-0");
+  await tap("diff-scope");
+  await tap("scope-working-tree");
+  const working = await capture("uncommitted");
+  assert(shows(working, "diff-view", "changelog.ts"));
+  assert(!shows(working, "diff-view", "og-images.ts"));
+  await tap("diff-scope");
+  const scopes = await capture("scopes");
+  const commit = scopes.find((e) => e.label === "Update the Open Graph generator");
+  await tap(commit.key);
+  const committed = await capture("commit");
+  assert(shows(committed, "diff-view", "og-images.ts"));
+  assert(!shows(committed, "diff-view", "fetch-releases.ts"));
+  await tap("diff-scope");
+  await tap("scope-last-turn");
+  const turn = await capture("last-turn");
+  assert(shows(turn, "diff-view", "fetch-releases.ts"));
+  assert(!shows(turn, "diff-view", "changelog.ts"));
+  await tap("diff-line-0-new-19");
+  const note = "Can we cap the retry delay?";
+  await input({ type: "type", text: note, every: 0 });
+  await tap("right-panel");
+  await tap("right-panel");
+  const writing = await capture("inline-comment");
+  assert(shows(writing, "diff-view", note), "The unfinished comment survives closing the panel");
+  await tap("comment-add");
+  const attached = await capture("attached");
+  assert(shows(attached, "review-comments", note));
+  await tap("thread-001");
+  assert(!find((await call("tree")).tree.elements, "review-comments"));
+  await tap("thread-003");
+  assert(shows((await call("tree")).tree.elements, "review-comments", note));
+  await tap("send");
+  const reviewed = await capture("reviewed");
+  assert(!find(reviewed, "review-comments"));
+  assert(
+    reviewed.some(
+      (e) =>
+        e.path.includes("/transcript-thread-003/") &&
+        e.text?.includes("fetch-releases.ts:19") &&
+        e.text.includes(note),
+    ),
+  );
+  await tap("right-panel");
+  assert.deepEqual(find((await call("tree")).tree.elements, "right-panel").rect, toggle);
+  console.log("PASS panel toggle, file disclosure, scope, inline comment and thread isolation");
+
   await tap("thread-001");
   const approval = await capture("approval");
   assert(find(approval, "decide-accept"));

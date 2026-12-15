@@ -1,5 +1,6 @@
 const ui = require("./view");
 const { label, icon, button, radius } = ui;
+const panels = require("./panel");
 const sidebarView = require("./sidebar");
 let snapshot = sidebarView.indexSidebar({ rows: [], projects: [], olderSettled: [] }, []);
 let source;
@@ -29,6 +30,7 @@ function grouping() {
 
 module.exports = {
   select,
+  openPanel: panels.open,
   get selection() {
     return selection;
   },
@@ -44,7 +46,9 @@ module.exports = {
       const index = order.indexOf(selection);
       selection = order[index + 1] ?? order[index - 1] ?? "Inbox";
     }
-    for (const [threadId, fields] of Object.entries(patches)) {
+    for (const [threadId, { openPanel, ...fields }] of Object.entries(patches)) {
+      if (openPanel) panels.open(threadId, openPanel);
+      if (fields.deleted) panels.remove(threadId);
       if (fields.created && !applied.has(threadId) && selection.startsWith("new"))
         selection = threadId;
       applied.set(threadId, { ...applied.get(threadId), ...fields });
@@ -98,9 +102,13 @@ module.exports = {
         : icon(drafting ? "compose" : selection.toLowerCase());
     const title = bot ? bot.name : drafting ? "New thread" : selection;
     function toggleSidebar() {
-      showSidebar = !showSidebar;
+      if (panel.visible && chrome.width < 1080) {
+        panels.hide(selection);
+        showSidebar = true;
+      } else showSidebar = !showSidebar;
     }
-    const sidebar = showSidebar
+    const panel = panels.layout(current?.threadId, chrome, showSidebar);
+    const sidebar = panel.sidebar
       ? sidebarView.render(
           snapshot,
           layout,
@@ -121,15 +129,20 @@ module.exports = {
         shrink: false,
         align: "center",
         gap: 8,
-        pl: showSidebar ? 20 : toggleLeft + 28,
-        pr: 12,
+        pl: panel.sidebar ? 20 : toggleLeft + 28,
+        pr: current && !panel.visible ? 40 : 12,
       },
       [
         current
           ? ui.slot({
               name: "thread.header",
               id: "header-" + current.threadId,
-              input: { thread: current, project, projects: snapshot.projects },
+              input: {
+                thread: current,
+                project,
+                projects: snapshot.projects,
+                compact: panel.compact,
+              },
             })
           : ui.row({ enter: "none", exit: "none", grow: 1, align: "center", gap: 8 }, [
               glyph(20),
@@ -141,7 +154,7 @@ module.exports = {
       ui.motion(
         {
           key: "sidebar-clip",
-          w: showSidebar ? 280 : 8,
+          w: panel.sidebar ? 280 : 8,
           h: "full",
           shrink: false,
           moveFrame: true,
@@ -149,67 +162,77 @@ module.exports = {
         },
         [sidebar],
       ),
-      ui.motion(
-        {
-          moveFrame: true,
-          instantEntrances: true,
-          key: "page",
-          grow: 1,
-          minW: 0,
-          h: "full",
-          fill: "bg-base",
-          radius: radius.panel,
-          shadow: "raised",
-        },
-        [
-          header,
-          ui.box({ w: "full", h: 1, shrink: false, fill: "border-weak" }),
-          current
-            ? ui.slot({
-                name: "thread.content",
-                id: "thread-" + current.threadId,
-                input: { thread: current, project },
-              })
-            : drafting
-              ? ui.slot({
-                  name: "thread.draft",
-                  id: "draft",
-                  input: {
-                    project: draftProject,
-                    group: draftGroup,
-                    projects: snapshot.projects,
-                    template: {
-                      modelSelection: template.modelSelection,
-                      runtimeMode: template.runtimeMode,
-                    },
-                  },
-                })
-              : selection === "Inbox"
-                ? ui.row({ key: "sidebar-controls", w: "full", pad: 16, gap: 8, align: "center" }, [
-                    grouping(),
-                    ui.box({ grow: 1 }),
-                    button({
-                      key: "expand",
-                      title: "Expand all",
-                      onPress: () => sidebarView.expandAll(true),
-                    }),
-                    button({
-                      key: "collapse",
-                      title: "Collapse all",
-                      onPress: () => sidebarView.expandAll(false),
-                    }),
-                  ])
-                : null,
-        ],
-      ),
-      ui.row({ raise: true, pin: { left: toggleLeft, top: 18 } }, [
-        ui.iconButton({
-          key: "toggle",
-          title: showSidebar ? "Hide sidebar" : "Show sidebar",
-          symbol: "sidebar",
-          onPress: toggleSidebar,
-        }),
-      ]),
+      panel.full
+        ? null
+        : ui.motion(
+            {
+              ...panel.motion,
+              instantEntrances: true,
+              key: "page",
+              grow: 1,
+              minW: 0,
+              h: "full",
+              fill: "bg-base",
+              radius: radius.panel,
+              shadow: "raised",
+            },
+            [
+              header,
+              ui.box({ w: "full", h: 1, shrink: false, fill: "border-weak" }),
+              current
+                ? ui.slot({
+                    name: "thread.content",
+                    id: "thread-" + current.threadId,
+                    input: { thread: current, project },
+                  })
+                : drafting
+                  ? ui.slot({
+                      name: "thread.draft",
+                      id: "draft",
+                      input: {
+                        project: draftProject,
+                        group: draftGroup,
+                        projects: snapshot.projects,
+                        template: {
+                          modelSelection: template.modelSelection,
+                          runtimeMode: template.runtimeMode,
+                        },
+                      },
+                    })
+                  : selection === "Inbox"
+                    ? ui.row(
+                        { key: "sidebar-controls", w: "full", pad: 16, gap: 8, align: "center" },
+                        [
+                          grouping(),
+                          ui.box({ grow: 1 }),
+                          button({
+                            key: "expand",
+                            title: "Expand all",
+                            onPress: () => sidebarView.expandAll(true),
+                          }),
+                          button({
+                            key: "collapse",
+                            title: "Collapse all",
+                            onPress: () => sidebarView.expandAll(false),
+                          }),
+                        ],
+                      )
+                    : null,
+            ],
+          ),
+      panel.divider,
+      panel.frame,
+      panel.toggleButton,
+      panel.full
+        ? null
+        : ui.row({ raise: true, pin: { left: toggleLeft, top: 18 } }, [
+            ui.iconButton({
+              key: "toggle",
+              title: panel.sidebar ? "Hide sidebar" : "Show sidebar",
+              symbol: "sidebar",
+              onPress: toggleSidebar,
+            }),
+          ]),
     ]);
   },
 };

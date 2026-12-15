@@ -390,14 +390,16 @@ fn motion() -> HostNode {
         } else {
             child
         };
-        if args.reduced_motion() {
+        if args.reduced_motion() || args.flag("resizing") {
             return Ok(child
                 .animated_changes()
                 .frame_motion(Anim::INSTANT)
                 .transition(Transition::opacity())
                 .transition_motion(Spring::new(0.1, 0.), Spring::new(0.1, 0.)));
         }
-        let spring = if args.flag("foldPace") {
+        let spring = if args.flag("slide") {
+            Spring::new(0.3, 0.)
+        } else if args.flag("foldPace") {
             FOLD_SPRING
         } else {
             Spring::new(0.16, 0.)
@@ -415,7 +417,12 @@ fn motion() -> HostNode {
     .props(|p| {
         matches!(
             p,
-            "moveFrame" | "instantEntrances" | "directionalFocus" | "foldPace"
+            "moveFrame"
+                | "instantEntrances"
+                | "directionalFocus"
+                | "foldPace"
+                | "slide"
+                | "resizing"
         )
     })
 }
@@ -641,12 +648,13 @@ fn shortcuts(registry: Shortcuts) -> HostNode {
         let Some(press) = args.press_later("onPress") else {
             return Ok(child);
         };
+        let focus = args.string("focus").map(str::to_owned);
         let keys = match args.data("keys") {
             Some(Data::List(keys)) => keys
                 .iter()
                 .map(|key| match key {
                     Data::String(key) => key
-                        .strip_prefix("mod+")
+                        .strip_prefix(if focus.is_some() { "" } else { "mod+" })
                         .and_then(|rest| rest.chars().next().filter(|_| rest.chars().count() == 1))
                         .ok_or_else(|| format!("Invalid shortcut {key}")),
                     _ => Err("Invalid shortcut".to_owned()),
@@ -654,6 +662,23 @@ fn shortcuts(registry: Shortcuts) -> HostNode {
                 .collect::<Result<Vec<_>, _>>()?,
             _ => return Err("Missing keys".into()),
         };
+        if let Some(target) = focus {
+            return Ok(child
+                .on_mount(move |_: &mut Window, tx| tx.focus(target.clone(), false))
+                .chain_on_key(move |window: &mut Window, event, tx| {
+                    let rune::Key::Text(text) = &event.key else {
+                        return false;
+                    };
+                    if !plain(event) || tx.key_repeat() {
+                        return false;
+                    }
+                    let Some(index) = keys.iter().position(|c| text.chars().eq([*c])) else {
+                        return false;
+                    };
+                    press.run(window, tx, vec![("index", Data::Number(index as f64))]);
+                    true
+                }));
+        }
         let built = rune::runtime_commit_generation();
         let region = rune::RetainedRegion::new();
         let host = rune::col().retained(&region, move |_: &Window, _| child.clone());
@@ -667,7 +692,7 @@ fn shortcuts(registry: Shortcuts) -> HostNode {
         });
         Ok(host)
     })
-    .props(|p| matches!(p, "keys" | "onPress"))
+    .props(|p| matches!(p, "keys" | "focus" | "onPress"))
 }
 
 fn copy_text() -> HostNode {
@@ -693,6 +718,12 @@ fn drag_handle() -> HostNode {
         let Some(on_move) = args.press_later("onMove") else {
             return Ok(child);
         };
+        let horizontal = args.flag("horizontal");
+        let child = if horizontal {
+            child.cursor(rune::Cursor::ResizeEw)
+        } else {
+            child
+        };
         let by_key = on_move.clone();
         let step = |phase: &'static str, steps: f32| {
             vec![
@@ -710,7 +741,8 @@ fn drag_handle() -> HostNode {
                     rune::Phase::Up if drag.cancelled() => step("cancel", 0.),
                     rune::Phase::Up => step("drop", drag.data),
                     rune::Phase::Move => {
-                        let steps = (drag.dy / pitch).round();
+                        let distance = if horizontal { drag.dx } else { drag.dy };
+                        let steps = (distance / pitch).round();
                         if steps == drag.data {
                             return tx.live_only();
                         }
@@ -721,9 +753,9 @@ fn drag_handle() -> HostNode {
                 on_move.run(window, tx, fields);
             })
             .on_key(move |window: &mut Window, event, tx| {
-                let steps = match event.key {
-                    rune::Key::Up if event.mods.alt => -1.,
-                    rune::Key::Down if event.mods.alt => 1.,
+                let steps = match (horizontal, &event.key) {
+                    (false, rune::Key::Up) | (true, rune::Key::Left) if event.mods.alt => -1.,
+                    (false, rune::Key::Down) | (true, rune::Key::Right) if event.mods.alt => 1.,
                     _ => return false,
                 };
                 for phase in ["move", "drop"] {
@@ -734,7 +766,7 @@ fn drag_handle() -> HostNode {
                 true
             }))
     })
-    .props(|p| matches!(p, "pitch" | "onMove"))
+    .props(|p| matches!(p, "pitch" | "horizontal" | "onMove"))
 }
 
 #[derive(Default)]

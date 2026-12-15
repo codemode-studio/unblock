@@ -188,6 +188,10 @@ impl Window {
             "threads",
             Sources::single(include_str!("../../../extensions/threads/views/row.js"))
                 .with(
+                    "diff.js",
+                    include_str!("../../../extensions/git/views/diff.js"),
+                )
+                .with(
                     "preview.js",
                     include_str!("../../../extensions/threads/views/preview.js"),
                 )
@@ -215,9 +219,15 @@ impl Window {
                 .expect("threads.thread");
         let session: serde_json::Value =
             serde_json::from_str(include_str!("../fixtures/session.json")).expect("session");
+        let changes: serde_json::Value =
+            serde_json::from_str(include_str!("../fixtures/git.diff.json")).expect("diff fixtures");
         if let Err(error) = rows.script.call(
             "initialize",
-            [Data::from_json(&transcripts), Data::from_json(&session)],
+            [
+                Data::from_json(&transcripts),
+                Data::from_json(&session),
+                Data::from_json(&changes),
+            ],
         ) {
             eprintln!("threads initialize: {}", error.message);
         }
@@ -246,6 +256,8 @@ impl Window {
             };
             match args.string("name") {
                 Some("sidebar.thread-row") => Ok(renderer.slot("render", key, &[input])),
+                Some("panel.right") => Ok(renderer.slot("diff", key, &[input])),
+                Some("git.summary") => Ok(renderer.slot("summary", key, &[input])),
                 Some("thread.header") => {
                     Ok(renderer.slot("header", key, &[input, machine.clone()]))
                 }
@@ -264,7 +276,9 @@ impl Window {
         .props(|p| matches!(p, "name" | "id" | "input"));
         let shell = View::load(
             "shell",
-            sources.with("sidebar.js", include_str!("../views/shell/sidebar.js")),
+            sources
+                .with("panel.js", include_str!("../views/shell/panel.js"))
+                .with("sidebar.js", include_str!("../views/shell/sidebar.js")),
             theme,
             Some(slot),
         );
@@ -295,7 +309,7 @@ fn view(state: &Window, cx: &mut Cx<Window>) -> El {
     );
     let reduced = cx.is_reduced_motion();
     let inset = cx.titlebar_inset();
-    let height = cx.window_size().1;
+    let (width, height) = cx.window_size();
     state.shell.script.set_reduced_motion(reduced);
     state.rows.script.set_reduced_motion(reduced);
     state.rows.begin_frame();
@@ -309,13 +323,15 @@ fn view(state: &Window, cx: &mut Cx<Window>) -> El {
             state.rows.script.version(),
             reduced,
             inset.to_bits(),
+            width.to_bits(),
             height.to_bits(),
             state.shell.motion.revision(),
             state.rows.motion.revision(),
         ),
         || {
-            let chrome =
-                Data::from_json(&serde_json::json!({ "titlebarInset": inset, "height": height }));
+            let chrome = Data::from_json(
+                &serde_json::json!({ "titlebarInset": inset, "height": height, "width": width }),
+            );
             state
                 .shell
                 .draw("render", "window", &[chrome])
@@ -2287,6 +2303,69 @@ mod tests {
         rt.click("thread-003");
         rt.frame(0.5);
         assert_eq!(rows(&rt), read, "coming back keeps the place");
+    }
+
+    #[test]
+    fn the_panel_resizes_and_keeps_its_tabs_with_their_thread() {
+        let mut rt = desktop_runtime();
+        rt.click("thread-003");
+        let toggle = rt.find("right-panel").unwrap();
+        rt.click("right-panel");
+        rt.frame(0.08);
+        assert_eq!(rt.find("right-panel"), Some(toggle));
+        rt.frame(0.4);
+        let rect = |rt: &Runtime<Window>, key: &str| {
+            rt.elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some(key) && !e.exiting)
+                .unwrap_or_else(|| panic!("Missing {key}"))
+                .rect
+        };
+        assert_eq!(rect(&rt, "panel")[2..], [520., 884.]);
+        assert_eq!(rect(&rt, "panel-header")[3], 48.);
+        assert_eq!(rect(&rt, "panel-tabs")[3], 32.);
+        assert_eq!(rect(&rt, "surface-diff")[2..], [320., 36.]);
+        press(&mut rt, rune::Key::Text("d".into()));
+        rt.frame(0.3);
+        assert!(rt.find("diff-scope").is_some());
+        let (x, y) = rt.find("panel-resize").unwrap();
+        rt.pointer_down(x, y);
+        for i in 1..=5 {
+            rt.pointer_move(x - i as f32 * 16., y);
+            rt.frame(0.016);
+        }
+        rt.pointer_up(x - 80., y);
+        rt.frame(0.3);
+        assert_eq!(rect(&rt, "panel")[2], 600.);
+        rt.click("panel-new");
+        rt.frame(0.3);
+        assert!(rt.find("surface-diff").is_some());
+        rt.click("thread-001");
+        rt.frame(0.3);
+        assert!(rt.find("panel").is_none());
+        rt.click("thread-003");
+        rt.frame(0.3);
+        rt.click("panel-tab-diff");
+        rt.frame(0.3);
+        assert!(rt.find("diff-scope").is_some());
+        rt.click("panel-expand");
+        rt.frame(1.0);
+        assert_eq!(rect(&rt, "panel")[2], 1424.);
+        rt.click("panel-expand");
+        rt.frame(1.0);
+        rt.set_viewport((820., 480.), 1.);
+        rt.frame(0.016);
+        rt.frame(1.0);
+        let [left, _, width, _] = rect(&rt, "page");
+        let panel = rect(&rt, "panel");
+        assert!(width >= 400.);
+        assert!(left + width <= panel[0]);
+        assert_eq!(panel[0] + panel[2], 812.);
+        rt.click("panel-close-diff");
+        rt.frame(0.3);
+        rt.click("panel-close-picker");
+        rt.frame(0.4);
+        assert!(rt.find("panel").is_none());
     }
 
     #[test]

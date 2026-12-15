@@ -440,9 +440,9 @@
       "git": {
         "branch": "un/001c41e2a9",
         "base": "main",
-        "additions": 20,
-        "deletions": 0,
-        "uncommitted": 0,
+        "additions": 3,
+        "deletions": 1,
+        "uncommitted": 1,
         "pullRequest": {
           "number": 41,
           "title": "Restore the last workspace after a restart",
@@ -1033,9 +1033,9 @@
       "git": {
         "branch": "un/002c41e2a9",
         "base": "main",
-        "additions": 37,
-        "deletions": 3,
-        "uncommitted": 3
+        "additions": 2,
+        "deletions": 2,
+        "uncommitted": 1
       }
     },
     "thread-003": {
@@ -1289,9 +1289,9 @@
       "git": {
         "branch": "un/003c41e2a9",
         "base": "main",
-        "additions": 54,
-        "deletions": 6,
-        "uncommitted": 0
+        "additions": 13,
+        "deletions": 5,
+        "uncommitted": 2
       }
     },
     "thread-004": {
@@ -1515,9 +1515,9 @@
       "git": {
         "branch": "un/004c41e2a9",
         "base": "main",
-        "additions": 71,
-        "deletions": 9,
-        "uncommitted": 5
+        "additions": 3,
+        "deletions": 0,
+        "uncommitted": 0
       }
     },
     "thread-005": {
@@ -1800,8 +1800,8 @@
       "git": {
         "branch": "un/005c41e2a9",
         "base": "main",
-        "additions": 88,
-        "deletions": 12,
+        "additions": 2,
+        "deletions": 0,
         "uncommitted": 0
       }
     },
@@ -2260,9 +2260,9 @@
       "git": {
         "branch": "un/006c41e2a9",
         "base": "main",
-        "additions": 105,
-        "deletions": 15,
-        "uncommitted": 2
+        "additions": 2,
+        "deletions": 1,
+        "uncommitted": 1
       }
     },
     "thread-007": {
@@ -3697,9 +3697,9 @@
       "git": {
         "branch": "un/007c41e2a9",
         "base": "main",
-        "additions": 122,
-        "deletions": 18,
-        "uncommitted": 7,
+        "additions": 4,
+        "deletions": 1,
+        "uncommitted": 1,
         "pullRequest": {
           "number": 212,
           "title": "Port the file manager to Linux",
@@ -4032,8 +4032,8 @@
       "git": {
         "branch": "un/018c41e2a9",
         "base": "main",
-        "additions": 139,
-        "deletions": 21,
+        "additions": 3,
+        "deletions": 0,
         "uncommitted": 0
       }
     }

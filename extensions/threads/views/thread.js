@@ -55,7 +55,7 @@ function patchesSince(since) {
 function stateOf(threadId) {
   let state = local.get(threadId);
   if (!state) {
-    state = { version: 0, sent: 0, folds: 0, derived: null };
+    state = { comments: [], version: 0, sent: 0, folds: 0, derived: null };
     local.set(threadId, state);
   }
   return state;
@@ -440,6 +440,12 @@ function send(thread, message, selection) {
   const threadId = thread.threadId;
   const detail = (transcripts[threadId] ??= { visibleTurnItems: [] });
   const state = stateOf(threadId);
+  const comments = state.comments.map(
+    ({ path, number, side, source, text: note }) =>
+      path + ":" + number + " (" + side + ", " + source + ") — " + note,
+  );
+  message = [message, ...comments].filter(Boolean).join("\n\n");
+  state.comments.length = 0;
   state.sent++;
   const id = "sent-" + threadId + "-" + state.sent;
   detail.visibleTurnItems.push({
@@ -483,6 +489,7 @@ function requestComposer(threadId, request) {
         { key: "request-body", w: "full", gap: 12, minH: 0, shrink: true, scrollY: true },
         card.body,
       ),
+      commentChips(threadId),
       textField({
         id: field,
         placeholder: card.placeholder,
@@ -738,6 +745,45 @@ function draft(view, { project: asked, group, projects, template }, providers) {
   ]);
 }
 
+function commentChips(threadId) {
+  const comments = stateOf(threadId).comments;
+  if (!comments.length) return null;
+  return col(
+    { key: "review-comments", w: "full", maxH: 108, scrollY: true, gap: 4 },
+    comments.map(({ path, number, text: note }, index) =>
+      row(
+        {
+          key: "review-comment-" + index,
+          w: "full",
+          h: 32,
+          shrink: false,
+          align: "center",
+          px: 6,
+          gap: 8,
+          radius: radius.lg,
+          fill: "surface-2",
+        },
+        [
+          icon("comment", "text-weak", 14),
+          label(path.split("/").pop() + ":" + number, "reference", {
+            color: "text-strong",
+            maxW: 152,
+            truncate: true,
+          }),
+          label(note, "control", { grow: 1, minW: 0, truncate: true }),
+          iconButton({
+            key: "remove-comment-" + index,
+            title: "Remove comment",
+            symbol: "close",
+            size: 20,
+            onPress: () => comments.splice(index, 1),
+          }),
+        ],
+      ),
+    ),
+  );
+}
+
 function composer(thread, request, providers) {
   const threadId = thread.threadId;
   if (thread.move?.state === "departed") return movedNotice(thread);
@@ -745,11 +791,15 @@ function composer(thread, request, providers) {
   const field = "composer-" + threadId;
   const picked = controls(thread, providers);
   return composerFrame([
+    commentChips(threadId),
     textField({
       id: field,
       placeholder: "Ask anything, @ files, $ skills, / commands",
       maxLines: 8,
       onSubmit: ({ text: message }) => send(thread, message, picked.selection()),
+      onSubmitBlank: stateOf(threadId).comments.length
+        ? () => send(thread, "", picked.selection())
+        : undefined,
     }),
     row({ w: "full", align: "center", gap: 4 }, [
       iconButton({ key: "attach", title: "Attach files", symbol: "attach", color: "text-weak" }),
@@ -764,6 +814,9 @@ function composer(thread, request, providers) {
 }
 
 module.exports = {
+  comments(threadId) {
+    return stateOf(threadId).comments;
+  },
   git(threadId) {
     return transcripts[threadId]?.git ?? null;
   },

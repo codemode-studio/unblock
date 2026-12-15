@@ -1,5 +1,6 @@
 const { row, tile, icon, label, lead, providerIcon } = require("./view");
 
+const review = require("./diff");
 const header = require("./header");
 const threadView = require("./thread");
 const { setDefaultPresets } = require("./pickers");
@@ -12,7 +13,14 @@ module.exports = {
   },
   thread: threadView.render,
   draft: threadView.draft,
-  initialize(data, context) {
+  summary(view, { threadId }) {
+    return review.counts(threadView.git(threadId));
+  },
+  diff(view, { threadId }) {
+    return review.render(threadId, threadView.comments(threadId));
+  },
+  initialize(data, context, changes) {
+    if (changes) review.initialize(changes);
     if (context) {
       session = context;
       setDefaultPresets(context.presets);

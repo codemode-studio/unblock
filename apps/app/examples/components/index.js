@@ -59,6 +59,15 @@ const pages = [
   ],
   [
     "Patterns",
+    "Right panel",
+    "panel",
+    "surface picker diff review resize tabs",
+    null,
+    "apps/app/views/shell/panel.js",
+    "thread-003",
+  ],
+  [
+    "Patterns",
     "Threads",
     "details",
     "timeline message header tools preview snooze delete confirmation dialog handoff rename details submenu",
@@ -111,6 +120,7 @@ function open(page) {
   current = page;
   if (page.start) {
     app.select(page.start, page.start === "Inbox");
+    if (page.title === "Right panel") app.openPanel(page.start, "picker");
   }
 }
 
@@ -209,6 +219,7 @@ function pattern(view, chrome) {
   const hint = {
     Sidebar: "Hover a thread to preview it. Use the group menu to manage its threads.",
     Composer: "Open the model picker to edit presets, effort and mode.",
+    "Right panel": "Open Diff, select a line to comment or drag the divider to resize.",
     Threads: "Open thread options or expand a group of completed tools.",
     Requests: "Answer the request. Relaunch the catalog to reset the fixtures.",
   }[current.title];
@@ -218,7 +229,12 @@ function pattern(view, chrome) {
       label(hint, "control", { key: "pattern-hint", grow: 1, wrap: true }),
     ]),
     col({ w: "full", grow: 1, minH: 0, clip: true }, [
-      app.render(view, { ...chrome, titlebarInset: 0, height: chrome.height - 125 }),
+      app.render(view, {
+        ...chrome,
+        width: chrome.width - 230,
+        titlebarInset: 0,
+        height: chrome.height - 125,
+      }),
     ]),
   ]);
 }
