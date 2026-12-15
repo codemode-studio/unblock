@@ -57,14 +57,20 @@ impl Kernel {
             let mut delay = Duration::from_millis(200);
             loop {
                 if let Ok(socket) = UnixStream::connect(&path) {
-                    if let Ok(Some(reason)) = session(socket, emit) {
+                    let result = session(socket, |event| {
+                        if matches!(&event, Event::Message(frame) if frame["id"] == "1" && frame["chunk"] == true)
+                        {
+                            delay = Duration::from_millis(200);
+                        }
+                        emit(event)
+                    });
+                    if let Ok(Some(reason)) = result {
                         if emit(Event::Rejected(reason)).is_err() {
                             break;
                         }
                         offline = true;
                     } else {
                         offline = false;
-                        delay = Duration::from_millis(200);
                     }
                 }
                 if !offline && emit(Event::Offline).is_err() {
@@ -144,12 +150,28 @@ fn rejection(reply: &Value) -> Option<String> {
     None
 }
 
+fn sidebar_reloading(frame: &Value) -> bool {
+    if frame["id"] != "1" || frame["error"]["_tag"] != "Cause" {
+        return false;
+    }
+    let Some([cause]) = frame["error"]["data"].as_array().map(Vec::as_slice) else {
+        return false;
+    };
+    cause["_tag"] == "Fail"
+        && cause["error"]["id"] == "threads.sidebar"
+        && matches!(
+            cause["error"]["_tag"].as_str(),
+            Some("StreamEnded" | "StreamNotFound")
+        )
+}
+
 fn session(
     mut write: UnixStream,
-    emit: impl Fn(Event) -> io::Result<()>,
+    mut emit: impl FnMut(Event) -> io::Result<()>,
 ) -> io::Result<Option<String>> {
     write.set_write_timeout(Some(Duration::from_secs(5)))?;
-    let mut lines = BufReader::new(write.try_clone()?).lines();
+    let mut reader = BufReader::new(write.try_clone()?);
+    let mut lines = (&mut reader).lines();
     let hello =
         json!({"jsonrpc":"2.0", "id":"0", "method":"kernel.hello", "params":{"protocol":PROTOCOL}});
     writeln!(write, "{hello}")?;
@@ -190,7 +212,12 @@ fn session(
         if line.trim().is_empty() {
             continue;
         }
-        emit(Event::Message(serde_json::from_str(&line)?))?;
+        let frame = serde_json::from_str(&line)?;
+        if sidebar_reloading(&frame) {
+            reader.get_ref().shutdown(Shutdown::Both)?;
+            break;
+        }
+        emit(Event::Message(frame))?;
     }
     Ok(None)
 }
@@ -198,6 +225,42 @@ fn session(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sidebar_reload_reconnects_without_delivering_a_fatal_workspace_error() {
+        for (id, stream, tag, reconnect) in [
+            ("1", "threads.sidebar", "StreamEnded", true),
+            ("1", "threads.sidebar", "StreamNotFound", true),
+            ("1", "threads.sidebar", "StreamNotAllowed", false),
+            ("2", "threads.thread", "StreamEnded", false),
+        ] {
+            let (app, mut peer) = UnixStream::pair().unwrap();
+            let hello = json!({"id":"0","result":{"protocol":1,"version":"1","machine":{"id":"m"},
+                "caller":{"who":"person","level":"full-access","fenced":false}}});
+            let failure = json!({"id":id,"error":{"_tag":"Cause","data":[
+                {"_tag":"Fail","error":{"_tag":tag,"id":stream}}
+            ]}});
+            writeln!(peer, "{hello}\n{failure}").unwrap();
+            peer.shutdown(Shutdown::Write).unwrap();
+            let mut frames = Vec::new();
+            let reason = session(app, |event| {
+                frames.push(event);
+                Ok(())
+            })
+            .unwrap();
+            assert!(reason.is_none());
+            assert!(matches!(frames[0], Event::Connected(_)));
+            if reconnect {
+                assert_eq!(
+                    frames.len(),
+                    1,
+                    "{tag} reached the workspace as a permanent error"
+                );
+            } else {
+                assert!(matches!(&frames[1],Event::Message(frame) if *frame==failure));
+            }
+        }
+    }
 
     #[test]
     fn incompatible_kernel_receives_only_the_local_hello() {
