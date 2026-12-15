@@ -515,6 +515,15 @@ const nextAfterWait = (wait: {
                 ? "The run ended without submitting the result it was asked for. A later turn can still submit it: send a message asking for it, then wait again."
                 : `The run is ${wait.status}. Read what it did with threads.read.`;
 
+const Exists = Command.make("threads.exists", {
+  title: "Check whether a thread exists",
+  description: "Includes threads outside the current sidebar page and archived threads.",
+  access: "read",
+  expose: ["palette", "cli"],
+  input: Schema.Struct({ threadId: ThreadId }),
+  output: Schema.Struct({ exists: Schema.Boolean }),
+});
+
 const Get = Command.make("threads.get", {
   title: "Read a thread in full",
   description:
@@ -1540,6 +1549,13 @@ export const register = Effect.fnUntraced(function* (
             : { resultRun: { runId: settled.resultRun.id, status: settled.resultRun.status } }),
         };
       }),
+  );
+
+  yield* Command.handle(Exists, ({ threadId }) =>
+    threads.getThreadShell(threadId).pipe(
+      Effect.mapError(failure),
+      Effect.map((shell) => ({ exists: shell !== null && shell.deletedAt === null })),
+    ),
   );
 
   yield* Command.handle(Get, ({ threadId }) =>
