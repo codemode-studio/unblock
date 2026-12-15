@@ -13,6 +13,7 @@ let serial = 1;
 const outgoing = [];
 let active;
 let meter;
+let autoSettle;
 let details;
 let find;
 let machine;
@@ -73,6 +74,7 @@ function resetThread(threadId) {
   stream = null;
   active = threadId;
   meter = null;
+  autoSettle = null;
   modelChoice = null;
   awaitingRun = null;
   loaded = false;
@@ -119,6 +121,8 @@ function apply(item) {
     for (const r of item.projection.runs) runs.set(r.id, r);
     run = item.projection.runs.findLast((r) => !r.queueHeld && r.status !== "queued");
     meter = context(item.projection, runs);
+    const { thread } = item.projection;
+    autoSettle = thread?.id === active ? thread.autoSettleDisabledAt == null : null;
     loaded = true;
     return true;
   }
@@ -127,6 +131,8 @@ function apply(item) {
     const runChanged = type === "run.created" || type === "run.updated";
     if (runChanged) runs.set(payload.id, payload);
     meter?.update(type, payload);
+    if (type === "thread.auto-settle-set" && payload.id === active)
+      autoSettle = payload.autoSettleDisabledAt == null;
     if (runChanged) {
       if (
         !payload.queueHeld &&
@@ -609,14 +615,17 @@ module.exports = {
       details = null;
       header.reset();
     }
+    const ready = connected && loaded && active === threadId;
     return header(view, { ...input, project }, machine, {
       details,
-      context: connected && loaded && active === threadId ? meter?.usage : null,
+      context: ready ? meter?.usage : null,
+      autoSettle: ready ? autoSettle : null,
       find: connected ? openFind : undefined,
       loadDetails: refreshDetails,
       busy: !connected || !!edits.get(threadId)?.key,
       invoke(id, fields) {
         if (!connected || active !== threadId || edits.get(threadId)?.key) return;
+        if (id === "threads.setAutoSettle" && (!loaded || autoSettle == null)) return;
         edits.set(threadId, { key: call("command.invoke", id, { threadId, ...fields }) });
       },
     });

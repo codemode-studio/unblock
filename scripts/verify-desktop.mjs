@@ -63,8 +63,8 @@ function duration(elements, runId) {
 function inspector(call) {
   const wait = (params) => call("wait", { timeout: 10, ...params });
   const input = (...events) => call("input", { events });
-  const tap = async (key) => {
-    await wait({ key });
+  const tap = async (key, text) => {
+    await wait({ key, text });
     await input({ type: "tap", key });
     steps.push({ action: "Tap", result: key });
   };
@@ -168,6 +168,10 @@ await verify(async (socket) => {
 
   await withApp(["--kernel-socket", socket], out, async (call) => {
     const { wait, tap, type, input, send, capture, decide } = inspector(call);
+    const threadOption = async (action) => {
+      await tap("thread-options", "Thread options");
+      await tap("options-" + action);
+    };
     try {
       await wait({ key: threadId, text: projectTitle });
       await tap(threadId);
@@ -268,8 +272,7 @@ await verify(async (socket) => {
       passed("Steer reached the active run and the queued message started only after Stop");
 
       const renamed = "Offline sync decisions";
-      await tap("thread-options");
-      await tap("options-rename");
+      await threadOption("rename");
       await wait({ key: "rename-" + threadId });
       await input(
         { type: "type", text: renamed, every: 0 },
@@ -277,8 +280,9 @@ await verify(async (socket) => {
         { type: "key-up", name: "Enter" },
       );
       await wait({ key: threadId, text: renamed });
-      await tap("thread-options");
-      await tap("options-snooze");
+      await threadOption("auto-settle");
+      await tap("auto-settle-never");
+      await threadOption("snooze");
       await tap("snooze-1h");
       await wait({ key: "snoozed" });
       const snoozed = await capture("snoozed");
@@ -293,12 +297,14 @@ await verify(async (socket) => {
       const afterRestart = await checkHistory(threadId, project.id, messages, runs, approved);
       await wait({ key: "snoozed", text: renamed });
       assert.equal(afterRestart.title, renamed);
+      assert.ok(afterRestart.autoSettleDisabledAt);
       assert.ok(afterRestart.snoozedUntil);
-      await tap("thread-options");
-      await tap("options-wake");
+      await threadOption("wake");
       await wait({ key: "active", text: renamed });
       assert.equal((await run("threads.get", { threadId })).projection.thread.snoozedUntil, null);
-      passed("The selected thread kept its new title and snooze across restart and woke in place");
+      passed(
+        "The thread kept its title, auto-settle choice and snooze across restart and woke in place",
+      );
       const resume = "Can I keep working offline?";
       const resumed = "Yes, your local edits are safe.";
       await fromCli(threadId, resume, "resumed", resumed);
@@ -319,8 +325,7 @@ await verify(async (socket) => {
         "The same window reconnected to a new kernel and showed a new CLI reply without duplicating history",
       );
 
-      await tap("thread-options");
-      await tap("options-find");
+      await threadOption("find");
       await wait({ key: "thread-find-bar" });
       await input({ type: "type", text: "offline", every: 0 });
       const { totalMatches } = await run("threads.find", { threadId, query: "offline" });

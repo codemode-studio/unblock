@@ -212,7 +212,7 @@ function act(run) {
   };
 }
 
-function options(thread, invoke, find, panelSearch) {
+function options(thread, invoke, find, panelSearch, autoSettle) {
   const action = (command, fixture) => act(invoke ? () => invoke(command) : fixture);
   const settled = thread.section === "settled";
   const threadId = thread.threadId;
@@ -300,7 +300,7 @@ function options(thread, invoke, find, panelSearch) {
                 target = null;
               },
         ),
-    invoke ? null : more("auto-settle", "clock", "Auto-settle behavior"),
+    more("auto-settle", "clock", "Auto-settle behavior", autoSettle == null),
     menuDivider(),
     more("copy", "copy", "Copy"),
     invoke ? null : menuDivider(),
@@ -321,7 +321,7 @@ function options(thread, invoke, find, panelSearch) {
   ]);
 }
 
-function submenu(thread, projects, now, invoke) {
+function submenu(thread, projects, now, invoke, autoSettle) {
   const threadId = thread.threadId;
   const key = "options-" + sub + "-menu";
   if (sub === "snooze")
@@ -342,20 +342,26 @@ function submenu(thread, projects, now, invoke) {
       ),
     );
   if (sub === "auto-settle") {
-    const never = neverSettles.has(threadId);
-    const choose = (on) =>
+    const choose = (enabled) =>
       act(() => {
-        if (on) neverSettles.delete(threadId);
+        if (enabled === autoSettle) return;
+        if (invoke) return invoke("threads.setAutoSettle", { enabled });
+        if (enabled) neverSettles.delete(threadId);
         else neverSettles.add(threadId);
       });
     return menu({ key, width: 200, label: "Auto-settle behavior" }, [
       menuItem({
         key: "auto-settle-follow",
         title: "Follow settings",
-        marked: !never,
+        marked: autoSettle,
         onPress: choose(true),
       }),
-      menuItem({ key: "auto-settle-never", title: "Never", marked: never, onPress: choose(false) }),
+      menuItem({
+        key: "auto-settle-never",
+        title: "Never",
+        marked: !autoSettle,
+        onPress: choose(false),
+      }),
     ]);
   }
   if (sub === "move")
@@ -611,15 +617,17 @@ function contextMeter(context) {
 
 module.exports = function header(
   view,
-  { thread, project, projects, compact, panel },
+  { thread, project, projects, compact, panel, connected },
   machine,
-  { now, machines, scripts, invoke, busy, details, loadDetails, find, context },
+  { now, machines, scripts, invoke, busy, details, loadDetails, find, context, autoSettle },
 ) {
   if (renaming !== thread.threadId) renaming = null;
+  if (!invoke) autoSettle = !neverSettles.has(thread.threadId);
+  if (sub === "auto-settle" && autoSettle == null) sub = null;
   const panelSearch = panel === "code" || panel === "terminal";
   const optionsButton = iconButton({
     key: "thread-options",
-    title: "Thread options",
+    title: busy && connected ? "Saving thread changes" : "Thread options",
     symbol: "more",
     iconSize: 14,
     pressed: open === "options" || open === "delete" || open === "handoff",
@@ -653,7 +661,9 @@ module.exports = function header(
             },
       }),
     ]),
-    open === "options" ? optionsPopover(options(thread, invoke, find, panelSearch)) : null,
+    open === "options"
+      ? optionsPopover(options(thread, invoke, find, panelSearch, autoSettle))
+      : null,
     open === "options" && sub
       ? anchored(
           {
@@ -663,7 +673,7 @@ module.exports = function header(
             align: "start",
             gap: 4,
           },
-          [submenu(thread, projects, now, invoke)],
+          [submenu(thread, projects, now, invoke, autoSettle)],
         )
       : null,
     open === "delete" ? optionsPopover(confirmDelete(thread)) : null,

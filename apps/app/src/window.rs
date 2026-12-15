@@ -4931,7 +4931,7 @@ mod tests {
         rt.frame(0.3);
         let [x, y, _, h] = rect(&rt, "thread-options");
         let menu = rect(&rt, "thread-options-menu");
-        assert_eq!(menu, [x - 15., y + h + 6., 280., 250.]);
+        assert_eq!(menu, [x - 15., y + h + 6., 280., 282.]);
         for (index, key) in ["find", "pin", "settle", "snooze", "unread"]
             .iter()
             .enumerate()
@@ -4989,6 +4989,90 @@ mod tests {
     }
 
     #[test]
+    fn live_auto_settle_follows_the_loaded_thread_even_when_replies_lag() {
+        let (mut rt, rx) = live_runtime();
+        let stream = connect(&mut rt, &rx);
+        let snapshot = |thread| json!({"kind":"snapshot","projection":{"thread":thread,"runs":[],"visibleTurnItems":[]}});
+        let change = |disabled| {
+            json!({"kind":"event","event":{"type":"thread.auto-settle-set",
+            "payload":{"id":"t","autoSettleDisabledAt":disabled}}})
+        };
+        let selected = |rt: &Runtime<Window>, key: &str| {
+            let item = element(rt, key);
+            let marked = rt
+                .elements()
+                .iter()
+                .any(|e| !e.exiting && e.role == "icon" && e.path.starts_with(&item.path));
+            assert_eq!(item.item_selected, marked);
+            marked
+        };
+        rt.click("thread-options");
+        rt.frame(0.3);
+        assert!(!element(&rt, "options-auto-settle").focusable);
+        deliver(&mut rt, &stream, snapshot(json!({"id":"t"})));
+        let parent = rect(&rt, "options-auto-settle");
+        assert_eq!(parent[2..], [272., 32.]);
+        rt.click("options-auto-settle");
+        rt.frame(0.3);
+        assert_eq!(rect(&rt, "options-auto-settle-menu")[2..], [200., 72.]);
+        assert!(selected(&rt, "auto-settle-follow"));
+        let disabled = json!("2026-12-15T16:27:01.650Z");
+        deliver(&mut rt, &stream, change(disabled.clone()));
+        assert!(selected(&rt, "auto-settle-never") && !selected(&rt, "auto-settle-follow"));
+        let bounds = rect(&rt, "thread-options");
+        rt.click("auto-settle-follow");
+        rt.frame(0.3);
+        let follow = rx.try_recv().unwrap();
+        assert_eq!(
+            follow["params"],
+            json!({"id":"threads.setAutoSettle","input":{"threadId":"t","enabled":true}})
+        );
+        let pending = element(&rt, "thread-options");
+        assert_eq!(pending.label.as_deref(), Some("Saving thread changes"));
+        assert_eq!(pending.rect, bounds);
+        assert!(!pending.focusable);
+        reply(&mut rt, &follow, json!({}));
+        assert_eq!(
+            element(&rt, "thread-options").label.as_deref(),
+            Some("Thread options")
+        );
+        header_action(&mut rt, "options-auto-settle");
+        assert!(
+            selected(&rt, "auto-settle-never"),
+            "a reply cannot override the stream"
+        );
+        deliver(&mut rt, &stream, change(Value::Null));
+        assert!(selected(&rt, "auto-settle-follow") && !selected(&rt, "auto-settle-never"));
+        rt.click("auto-settle-never");
+        rt.frame(0.3);
+        let never = rx.try_recv().unwrap();
+        assert_eq!(
+            never["params"],
+            json!({"id":"threads.setAutoSettle","input":{"threadId":"t","enabled":false}})
+        );
+        assert!(!element(&rt, "thread-options").focusable);
+        sidebar_change(
+            &mut rt,
+            json!({"kind":"row.updated","row":{"threadId":"other","projectId":"p","title":"Other","section":"active","orderKey":"b","updatedAt":"2026-12-15T10:10:00Z"}}),
+        );
+        rt.click("other");
+        rt.frame(0.3);
+        assert_eq!(rx.try_recv().unwrap()["method"], "@effect/rpc/Interrupt");
+        let other = rx.try_recv().unwrap();
+        checkout_read(&rx, "/repo");
+        deliver(
+            &mut rt,
+            other["id"].as_str().unwrap(),
+            snapshot(json!({"id":"other","autoSettleDisabledAt":disabled})),
+        );
+        reply(&mut rt, &never, json!({}));
+        deliver(&mut rt, &stream, change(Value::Null));
+        header_action(&mut rt, "options-auto-settle");
+        assert!(selected(&rt, "auto-settle-never"));
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
     fn live_header_shows_refusals_and_never_replays_an_interrupted_write() {
         let (mut rt, rx) = live_header();
         header_action(&mut rt, "options-settle");
@@ -5013,6 +5097,10 @@ mod tests {
             checkout_read(&rx, "/repo");
         }
         assert!(shows(&rt, "A message is queued"));
+        assert_eq!(
+            element(&rt, "thread-options").label.as_deref(),
+            Some("Thread options")
+        );
         assert!(rt.find("active").is_some());
         header_action(&mut rt, "options-pin");
         let pin = rx.try_recv().unwrap();
