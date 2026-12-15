@@ -235,19 +235,11 @@ function closeGroup() {
   renamingGroup = null;
 }
 
-function demoGroupActions(members, select, edit, option, act) {
-  const first = members[0];
+function demoGroupActions(members, edit, option, act) {
   const pinned = members.every((thread) => thread.section === "pinned");
   const busy = members.some((thread) => thread.working || thread.needsYou);
   const snoozed = members.every((thread) => thread.section === "snoozed");
   return [
-    option({
-      key: "group-new-thread",
-      symbol: "compose",
-      title: "New thread in group",
-      onPress: act(() => select("new:" + first.projectId + "/" + first.group.id)),
-    }),
-    menuDivider(),
     option({
       key: "group-pin",
       symbol: "pin",
@@ -292,7 +284,8 @@ function changeGroup(members, name, live, edit) {
 }
 
 function groupOptions({ key, members }, select, edit, live) {
-  const disabled = !!live?.groupEdits.get(members[0].group.id)?.key;
+  const first = members[0];
+  const disabled = !!live?.groupEdits.get(first.group.id)?.key;
   const act = (run) => () => {
     closeMenu();
     run();
@@ -302,7 +295,18 @@ function groupOptions({ key, members }, select, edit, live) {
     { anchor: "options-" + key, side: "bottom", align: "end", gap: 4, onDismiss: closeMenu },
     [
       menu({ key: "group-options-menu", width: 220, label: "Group options" }, [
-        ...(live ? [] : demoGroupActions(members, select, edit, option, act)),
+        option({
+          key: "group-new-thread",
+          symbol: "compose",
+          title: "New thread in group",
+          disabled,
+          onPress: act(() => {
+            if (live) select("new", null, first);
+            else select("new:" + first.projectId + "/" + first.group.id);
+          }),
+        }),
+        menuDivider(),
+        ...(live ? [] : demoGroupActions(members, edit, option, act)),
         option({
           key: "group-rename",
           disabled,

@@ -1,5 +1,6 @@
 import * as NodeCrypto from "node:crypto";
 
+import type { Caller } from "@unblock/contracts/caller";
 import {
   CommandId,
   isListedThreadLineage,
@@ -87,7 +88,7 @@ const groupable = (thread: OrchestrationV2AppThread) =>
 const sameGroup = (left: ThreadGroup | null, right: ThreadGroup | null) =>
   left?.id === right?.id && left?.name === right?.name;
 
-export const register = Effect.fnUntraced(function* ({ mayDrive, dispatch }: Drive) {
+export const membership = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const lock = yield* Semaphore.make(1);
   const members = (groupId: string) =>
@@ -99,6 +100,48 @@ export const register = Effect.fnUntraced(function* ({ mayDrive, dispatch }: Dri
     Effect.provideService(SqlClient.SqlClient, sql),
     Effect.mapError((error) => new Command.Failure({ reason: error.message })),
   );
+  const checkJoin = Effect.fnUntraced(function* (
+    caller: Caller,
+    group: ThreadGroup,
+    others: Effect.Success<ReturnType<typeof members>>,
+  ) {
+    if (others.length >= MAX_MEMBERS) {
+      return yield* refuse(
+        `The group "${group.name}" holds ${MAX_MEMBERS} threads, the most a group can. Take one out first, or start another group.`,
+      );
+    }
+    if (caller.thread !== undefined) {
+      const now = yield* Clock.currentTimeMillis;
+      const awake = others.filter(
+        (member) =>
+          !member.settled &&
+          (member.snoozedUntil === null || Date.parse(member.snoozedUntil) <= now),
+      );
+      if (others.some((member) => !member.settled) && awake.length === 0) {
+        return yield* refuse(
+          `Every unsettled thread in the group "${group.name}" is snoozed, and a thread that joins it is snoozed with them. A person can put this thread there.`,
+        );
+      }
+    }
+  });
+  const forCreate = Effect.fnUntraced(function* (caller: Caller, id: string) {
+    const others = yield* members(id);
+    const first = others[0];
+    if (!first)
+      return yield* refuse("This group no longer exists. Choose No group to start the thread.");
+    const group = { id, name: first.name };
+    yield* checkJoin(caller, group, others);
+    return group;
+  });
+  return { members, groups, checkJoin, forCreate, withLock: Semaphore.withPermit(lock) };
+});
+
+export type Membership = Effect.Success<typeof membership>;
+
+export const register = Effect.fnUntraced(function* (
+  { mayDrive, dispatch }: Drive,
+  { members, groups, checkJoin, withLock }: Membership,
+) {
   const setGroup = (
     threadId: ThreadId,
     group: ThreadGroup | null,
@@ -163,33 +206,16 @@ export const register = Effect.fnUntraced(function* ({ mayDrive, dispatch }: Dri
           `There are ${MAX_GROUPS} groups, the most Unblock keeps. Join one of them, or dissolve one with threads.editGroup.`,
         );
       }
-      if (others.length >= MAX_MEMBERS) {
-        return yield* refuse(
-          `The group "${group.name}" holds ${MAX_MEMBERS} threads, the most a group can. Take one out first, or start another group.`,
-        );
-      }
-      if (caller.thread !== undefined) {
-        const now = yield* Clock.currentTimeMillis;
-        const awake = others.filter(
-          (member) =>
-            !member.settled &&
-            (member.snoozedUntil === null || Date.parse(member.snoozedUntil) <= now),
-        );
-        if (others.some((member) => !member.settled) && awake.length === 0) {
-          return yield* refuse(
-            `Every unsettled thread in the group "${group.name}" is snoozed, and a thread that joins it is snoozed with them. A person can put this thread there.`,
-          );
-        }
-      }
+      yield* checkJoin(caller, group, others);
       yield* setGroup(threadId, group, current);
       return { group };
-    }).pipe(Semaphore.withPermit(lock)),
+    }).pipe(withLock),
   );
 
   yield* Command.handle(EditGroup, (input, caller) =>
     Effect.gen(function* () {
       const found = yield* members(input.groupId);
-      if (found.length === 0) return yield* refuse(`No thread is in group ${input.groupId}.`);
+      if (found.length === 0) return yield* refuse("This group no longer exists.");
       const doing = input.name === null ? "dissolving its group" : "renaming its group";
       const changing = yield* Effect.forEach(found, ({ threadId }) =>
         mayDrive(caller, threadId, doing).pipe(
@@ -211,7 +237,7 @@ export const register = Effect.fnUntraced(function* ({ mayDrive, dispatch }: Dri
         );
       }
       return { threadIds: changing.map(({ threadId }) => threadId) };
-    }).pipe(Semaphore.withPermit(lock)),
+    }).pipe(withLock),
   );
 
   yield* Command.handle(Tag, (input, caller) =>

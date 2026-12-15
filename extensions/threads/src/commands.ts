@@ -67,6 +67,7 @@ import * as Stream from "effect/Stream";
 
 import { ownerOf } from "./attachments.ts";
 import * as Fence from "./fence.ts";
+import type { Membership } from "./groups.ts";
 import * as Provider from "./provider.ts";
 import * as ThreadRead from "./thread-read.ts";
 import { AgentModelSelection } from "./workspaces.ts";
@@ -125,6 +126,9 @@ const Create = Command.make("threads.create", {
     modelSelection: AgentModelSelection,
     accessMode: ThreadCreate.runtimeMode,
     title: Schema.optional(ThreadCreate.title),
+    groupId: Schema.optional(
+      ThreadGroup.fields.id.annotate({ description: "Join an existing group from threads.list." }),
+    ),
     workspace: Schema.optional(ThreadWorkspaces.Workspace),
     owner: Schema.optional(
       ThreadRead.ThreadOwner.annotate({
@@ -706,6 +710,7 @@ export const register = Effect.fnUntraced(function* (
   linkFolders: Effect.Effect<ReadonlyArray<string>>,
   moves: ThreadMoves.ThreadMoves,
   machine: EnvironmentId,
+  groups: Membership,
 ) {
   const failure = (cause: unknown) =>
     new Command.Failure({
@@ -1008,34 +1013,46 @@ export const register = Effect.fnUntraced(function* (
       if (caller.origin !== undefined) {
         yield* underLinkCaps(caller.origin, { starting: true });
       }
+      const { groupId } = input;
+      if (groupId !== undefined) {
+        if (owner) return yield* refuse("A step of a run cannot join a thread group.");
+        yield* groups.forCreate(caller, groupId);
+      }
       const threadId = ThreadId.make(newId("thread"));
       const prepared = yield* workspaces
         .prepare({ folder, workspace })
         .pipe(Effect.mapError(explain));
-      const { sequence } = yield* dispatch({
-        type: "thread.create",
-        ...provenance(caller),
-        commandId: CommandId.make(newId("command")),
-        threadId,
-        projectId: prepared.projectId,
-        title: input.title ?? TrimmedNonEmptyString.make("New thread"),
-        modelSelection: input.modelSelection,
-        runtimeMode: input.accessMode,
-        interactionMode: "default",
-        branch: prepared.branch,
-        worktreePath: prepared.worktreePath,
-        ...stamp(caller),
-        ...(owner === undefined
-          ? {}
-          : {
-              workflowRun: {
-                environmentId: machine,
-                workflow: TrimmedNonEmptyString.make(owner.extension),
-                runId: TrimmedNonEmptyString.make(owner.reference),
-                step: TrimmedNonEmptyString.make(owner.reference),
-              },
-            }),
-      }).pipe(Effect.onError(() => workspaces.discard({ folder, prepared })));
+      const start = (group?: ThreadGroup) =>
+        dispatch({
+          type: "thread.create",
+          ...(group === undefined ? {} : { group }),
+          ...provenance(caller),
+          commandId: CommandId.make(newId("command")),
+          threadId,
+          projectId: prepared.projectId,
+          title: input.title ?? TrimmedNonEmptyString.make("New thread"),
+          modelSelection: input.modelSelection,
+          runtimeMode: input.accessMode,
+          interactionMode: "default",
+          branch: prepared.branch,
+          worktreePath: prepared.worktreePath,
+          ...stamp(caller),
+          ...(owner === undefined
+            ? {}
+            : {
+                workflowRun: {
+                  environmentId: machine,
+                  workflow: TrimmedNonEmptyString.make(owner.extension),
+                  runId: TrimmedNonEmptyString.make(owner.reference),
+                  step: TrimmedNonEmptyString.make(owner.reference),
+                },
+              }),
+        });
+      const { sequence } = yield* (
+        groupId === undefined
+          ? start()
+          : groups.forCreate(caller, groupId).pipe(Effect.flatMap(start), groups.withLock)
+      ).pipe(Effect.onError(() => workspaces.discard({ folder, prepared })));
       return {
         threadId,
         sequence,

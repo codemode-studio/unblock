@@ -249,6 +249,7 @@ function submit(threadId, text, primary) {
   for (const item of items.values()) if (item.type === "user_message") before.add(item.id);
   submission = { threadId, text, before, attachments: attachments.take(threadId) };
   if (threadId === "new") {
+    submission.draftVersion = activeDraft;
     command("threads.create", created.input, text);
   } else {
     sendSubmitted(primary && activeRun());
@@ -575,10 +576,18 @@ function receive(frame) {
       failedSubmission = text ? { text } : null;
       if (id === "threads.setModel") modelChoice = null;
       if (id === "threads.create" || id === "threads.send") {
+        const { threadId, draftVersion } = submission;
         attachments.restore(submission);
         submission = null;
         if (id === "threads.create") created = null;
         refresh();
+        if (
+          text &&
+          !rpc.interrupted(frame.error) &&
+          draftVersion !== undefined &&
+          (id === "threads.create" ? activeDraft === draftVersion : active === threadId)
+        )
+          return { restoreDraft: threadId, text };
       }
     } else if (id === "threads.setModel") {
       if (modelChoice && !sameModel(modelChoice, model)) chooseModel(modelChoice);
@@ -637,10 +646,13 @@ function refreshModels() {
   catalog = call("command.invoke", "threads.providers", {});
 }
 
-function draftInput({ project, projects, draftVersion }) {
+function draftInput({ project, projects, draftVersion, group }) {
+  const target =
+    projects?.find((p) => p.id === project?.id) ?? (group && project ? project : noProject);
   return {
+    group,
     draftVersion,
-    project: projects ? (projects.find((p) => p.id === project?.id) ?? noProject) : null,
+    project: projects ? target : null,
     projects: projects ? [noProject, ...projects] : [],
   };
 }
@@ -671,7 +683,7 @@ function draftComposer(view, input) {
     model(selection) {
       draftChoice.modelSelection = selection;
     },
-    create(selected, worktree, text, { modelSelection, runtimeMode }) {
+    create(selected, worktree, text, { modelSelection, runtimeMode }, groupId) {
       if (pending || !projectReady || !base.projects.includes(selected)) return;
       created = {
         threadId: "new",
@@ -680,6 +692,7 @@ function draftComposer(view, input) {
         project: selected,
         input: {
           folder: selected.noProject ? null : selected.workspaceRoot,
+          ...(groupId && { groupId }),
           modelSelection,
           accessMode: runtimeMode,
           ...(!selected.noProject && { workspace: { type: worktree ? "worktree" : "folder" } }),
@@ -853,16 +866,14 @@ module.exports = {
       else resetThread(thread?.threadId);
     }
     if (connected && (!catalog || (draft && activeDraft !== input.draftVersion))) refreshModels();
+    if (activeDraft !== input.draftVersion) draftChoice = null;
     activeDraft = input.draftVersion;
     if (connected && thread && !details && !draft) {
       machine ??= { key: call("command.invoke", "machines.status", {}) };
       details = { threadId: thread.threadId, folder: input.cwd, noProject: thread.noProject };
       refreshDetails();
     }
-    if (!draft) {
-      draftChoice = null;
-      timeline.resetDraft();
-    }
+    if (!draft) timeline.resetDraft();
     const recovery = uncertain.get(thread?.threadId);
     if (connected && recovery?.checkOnReconnect) {
       recovery.checkOnReconnect = false;

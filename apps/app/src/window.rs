@@ -473,7 +473,8 @@ impl Window {
         if id.is_some_and(|id| id.starts_with("shell:")) {
             return self.shell.script.call("receive", [frame]);
         }
-        if let Data::String(thread_id) = self.rows.script.query("receive", [frame])? {
+        let result = self.rows.script.query("receive", [frame])?;
+        if let Data::String(thread_id) = result {
             if let Some(draft) = self.text_fields.remove("composer-new") {
                 self.text_fields
                     .insert(format!("composer-{thread_id}"), draft);
@@ -481,6 +482,16 @@ impl Window {
             self.shell
                 .script
                 .call("select", [Data::String(thread_id)])?;
+        } else if let Some(id) = result.get("restoreDraft").as_str()
+            && let Some(text) = result.get("text").as_str()
+        {
+            let edit = self
+                .text_fields
+                .entry(format!("composer-{id}"))
+                .or_default();
+            if edit.text.is_empty() {
+                *edit = rune::TextEdit::new(text);
+            }
         }
         Ok(())
     }
@@ -3199,6 +3210,189 @@ mod tests {
     }
 
     #[test]
+    fn live_group_draft_follows_renames_and_recovers_from_a_missing_group() {
+        let (mut rt, rx) = live_header();
+        rt.click("composer-t");
+        rt.paste("Existing thread draft");
+        let member = |name: &str| {
+            json!({"kind":"row.updated","row":{
+                "threadId":"member","projectId":"other","title":"Plan","section":"active","orderKey":"b",
+                "updatedAt":"2026-12-15T10:10:00Z","group":{"id":"g","name":name},
+                "providerInstanceId":"agent","modelSelection":{"instanceId":"agent","model":"demo"}
+            }})
+        };
+        sidebar_change(
+            &mut rt,
+            json!({"kind":"project.updated","project":{"id":"other","title":"Other","workspaceRoot":"/other"}}),
+        );
+        sidebar_change(&mut rt, member("Review"));
+        rt.click("options-active-group-g");
+        rt.frame(0.3);
+        rt.click("group-new-thread");
+        rt.frame(0.3);
+        let refresh = |rt: &mut Runtime<Window>| {
+            let calls = rx.try_iter().collect::<Vec<_>>();
+            let list = calls
+                .iter()
+                .find(|f| f["params"]["id"] == "projects.list")
+                .unwrap();
+            reply(
+                rt,
+                list,
+                json!({"projects":[
+                    {"id":"p","title":"Project","workspaceRoot":"/repo"},
+                    {"id":"other","title":"Other","workspaceRoot":"/other","defaultThreadEnvMode":"worktree"}
+                ]}),
+            );
+        };
+        refresh(&mut rt);
+        assert_eq!(
+            element(&rt, "header-project").text.as_deref(),
+            Some("Other")
+        );
+        assert!(shows(&rt, "Demo model") && shows(&rt, "New worktree"));
+        assert_eq!(focused(&rt).as_deref(), Some("composer-new"));
+        rt.paste("Check this change");
+        rt.click("draft-group");
+        rt.frame(0.3);
+        let [x, y, w, h] = rect(&rt, "draft-group-menu");
+        let button = rect(&rt, "draft-group");
+        assert_eq!([w, h, button[3]], [220., 72., 28.]);
+        assert!((x - button[0]).abs() < 1. && (y + h + 6. - button[1]).abs() < 1.);
+        press(&mut rt, rune::Key::Escape);
+        assert_eq!(focused(&rt).as_deref(), Some("composer-new"));
+        sidebar_change(&mut rt, member("Release"));
+        assert_eq!(
+            element(&rt, "draft-group").label.as_deref(),
+            Some("Release")
+        );
+        rt.click("draft-workspace");
+        rt.frame(0.3);
+        rt.click("draft-folder");
+        rt.frame(0.3);
+        offline(&mut rt);
+        restore_sidebar(&mut rt);
+        refresh(&mut rt);
+        assert!(shows(&rt, "Check this change") && shows(&rt, "Current checkout"));
+        assert_eq!(
+            element(&rt, "draft-group").label.as_deref(),
+            Some("Release")
+        );
+        rt.click("send");
+        rt.frame(0.2);
+        let create = rx.try_recv().unwrap();
+        assert_eq!(
+            create["params"],
+            json!({"id":"threads.create","input":{
+                "folder":"/other","workspace":{"type":"folder"},"accessMode":"approval-required",
+                "modelSelection":{"instanceId":"agent","model":"demo"},"groupId":"g"
+            }})
+        );
+        receive(
+            &mut rt,
+            Data::from_json(&json!({"id":create["id"],"error":{"message":"Group removed"}})),
+        );
+        assert!(shows(&rt, "Group removed") && rt.find("copy-unsent").is_some());
+        assert!(rx.try_recv().is_err());
+        rt.click("draft-group");
+        rt.frame(0.3);
+        rt.click("draft-no-group");
+        rt.frame(0.3);
+        assert_eq!(
+            element(&rt, "draft-group").label.as_deref(),
+            Some("No group")
+        );
+        assert!(shows(&rt, "Check this change"));
+        rt.click("send");
+        rt.frame(0.2);
+        let retry = rx.try_recv().unwrap();
+        assert_eq!(retry["params"]["id"], "threads.create");
+        assert!(retry["params"]["input"].get("groupId").is_none());
+        reply(&mut rt, &retry, json!({"threadId":"fresh"}));
+        let send = rx
+            .try_iter()
+            .find(|f| f["params"]["id"] == "threads.send")
+            .unwrap();
+        assert_send(
+            &send,
+            json!({"threadId":"fresh","text":"Check this change"}),
+        );
+        rt.frame(0.3);
+        rt.click("composer-fresh");
+        rt.frame(0.016);
+        assert_eq!(focused(&rt).as_deref(), Some("composer-fresh"));
+        rt.paste("Newer text");
+        rt.frame(0.016);
+        assert!(shows(&rt, "Newer text"));
+        receive(
+            &mut rt,
+            Data::from_json(&json!({"id":send["id"],"error":{"message":"Send refused"}})),
+        );
+        assert!(shows(&rt, "Send refused") && rt.find("copy-unsent").is_some());
+        for call in rx.try_iter() {
+            assert_ne!(call["params"]["id"], "threads.create");
+            assert_ne!(call["params"]["id"], "threads.send");
+        }
+        rt.update(|s, _| {
+            assert_eq!(s.text_fields["composer-fresh"].text, "Newer text");
+            assert_eq!(s.text_fields["composer-t"].text, "Existing thread draft");
+        });
+    }
+
+    #[test]
+    fn live_group_intent_is_explicit_and_never_leaks_to_other_new_threads() {
+        let (mut rt, rx) = live_header();
+        sidebar_change(
+            &mut rt,
+            json!({"kind":"row.updated","row":{
+                "threadId":"t","projectId":"p","title":"Live","section":"active","orderKey":"a",
+                "updatedAt":"2026-12-15T10:10:00Z","group":{"id":"g","name":"Review"},
+                "providerInstanceId":"agent","modelSelection":{"instanceId":"agent","model":"demo"}
+            }}),
+        );
+        let tap = |rt: &mut Runtime<Window>, key: &str| {
+            rt.click(key);
+            rt.frame(0.4);
+        };
+        tap(&mut rt, "by-project");
+        answer_projects(&mut rt, &rx);
+        for project in [false, true] {
+            tap(&mut rt, "options-p-group-g");
+            tap(&mut rt, "group-new-thread");
+            assert!(rt.find("draft-group").is_some());
+            if !project {
+                rt.click("composer-new");
+                rt.paste("Keep this draft");
+            } else {
+                tap(&mut rt, "options-p");
+            }
+            tap(
+                &mut rt,
+                if project {
+                    "project-new-thread"
+                } else {
+                    "new-thread"
+                },
+            );
+            assert!(rt.find("draft-group").is_none() && shows(&rt, "Keep this draft"));
+        }
+        let calls = rx.try_iter().collect::<Vec<_>>();
+        let list = calls
+            .iter()
+            .find(|f| f["params"]["id"] == "projects.list")
+            .unwrap();
+        reply(
+            &mut rt,
+            list,
+            json!({"projects":[{"id":"p","title":"Project","workspaceRoot":"/repo"}]}),
+        );
+        tap(&mut rt, "send");
+        let plain = rx.try_recv().unwrap();
+        assert_eq!(plain["params"]["id"], "threads.create");
+        assert!(plain["params"]["input"].get("groupId").is_none());
+    }
+
+    #[test]
     fn live_group_edits_apply_once_across_sections_without_reselecting() {
         let (mut rt, rx) = live_header();
         let change = |rt: &mut Runtime<Window>, id: &str, section: &str, name: Option<&str>| {
@@ -3222,8 +3416,8 @@ mod tests {
             assert!(rt.find(&key).is_some(), "missing {key}");
             rt.click(&key);
             rt.frame(0.2);
-            assert_eq!(rect(rt, "group-options-menu")[3], 72.);
-            assert!(rt.find("group-pin").is_none() && rt.find("group-new-thread").is_none());
+            assert_eq!(rect(rt, "group-options-menu")[3], 113.);
+            assert!(rt.find("group-pin").is_none() && rt.find("group-new-thread").is_some());
         };
         menu(&mut rt, "active");
         rt.click("group-rename");
@@ -3247,7 +3441,7 @@ mod tests {
         );
         assert!(!shows(&rt, "Release"));
         menu(&mut rt, "active");
-        for key in ["group-rename", "group-ungroup"] {
+        for key in ["group-new-thread", "group-rename", "group-ungroup"] {
             assert!(!element(&rt, key).focusable);
         }
         press(&mut rt, rune::Key::Escape);

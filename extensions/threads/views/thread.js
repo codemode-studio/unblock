@@ -859,10 +859,10 @@ function draftProject({ project: asked, group, projects, draftVersion }, live = 
     if (live) drafting.worktree = undefined;
     drafting.group = group;
     drafting.open = null;
-  }
+  } else if (drafting.group) drafting.group = group;
   return (
     projects.find((entry) => entry.id === drafting.projectId) ??
-    (live ? projects[0] : null) ??
+    (live && (!group || drafting.projectId !== asked.id) ? projects[0] : null) ??
     asked
   );
 }
@@ -883,7 +883,7 @@ function draft(view, input, providers, actions) {
   const field = "composer-" + thread.threadId;
   const submit = (message, selection) => {
     if (!message.trim() && !actions?.attachments.length) return;
-    if (actions) return actions.create(project, worktree, message, selection);
+    if (actions) return actions.create(project, worktree, message, selection, drafting.group?.id);
     const threadId = startThread(project, firstLine(message.trim()), selection, drafting);
     send({ threadId }, message, selection);
   };
@@ -994,7 +994,11 @@ function draft(view, input, providers, actions) {
             : null;
   return col({ key: "draft", w: "full", grow: 1, minH: 0 }, [
     box({ grow: 1, minH: 0 }),
-    composer(thread, null, providers, actions, { submit, toolbar }),
+    composer(thread, null, providers, actions, {
+      submit,
+      toolbar,
+      listed: projects.includes(project),
+    }),
     overlay
       ? anchored(
           {
@@ -1086,7 +1090,9 @@ function composer(thread, request, providers, actions, draftControls) {
     color: "text-weak",
   });
   const hasFiles = !!actions?.attachments.length;
-  const canSubmit = !actions || (!actions.busy && (!draftControls || thread.modelSelection));
+  const canSubmit =
+    !actions ||
+    (!actions.busy && (!draftControls || (thread.modelSelection && draftControls.listed)));
   const submit = ({ text: message, primary }) => {
     if (draftControls) draftControls.submit(message, picked.selection());
     else if (actions) actions.send(message, primary);

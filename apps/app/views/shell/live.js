@@ -16,6 +16,7 @@ let projects;
 let listing;
 let listError;
 let draftTarget;
+let draftMember;
 let draftVersion = 0;
 const deleteErrors = new Map();
 const projectEdits = new Map();
@@ -151,10 +152,11 @@ function disconnect() {
   }
 }
 
-function select(id, project) {
+function select(id, project, member) {
   if (id === "new") {
-    if (selection !== id || project) {
-      draftTarget = project;
+    if (selection !== id || project || member || draftMember) {
+      draftMember = member;
+      draftTarget = member ? snapshot.projectById.get(member.projectId) : project;
       draftVersion++;
     }
     refreshProjects();
@@ -347,6 +349,11 @@ module.exports = {
           break;
       }
     }
+    if (selection === "new" && draftMember) {
+      const member = data.rows.find((item) => item.group?.id === draftMember.group.id);
+      if (member && member.group.name !== draftMember.group.name)
+        draftMember = { ...draftMember, group: member.group };
+    }
     const previous = snapshot.threads.get(selection);
     if (changedProjects && (layout === "by-project" || selection === "new")) refreshProjects(true);
     reindex();
@@ -376,6 +383,7 @@ module.exports = {
       ? {
           draftVersion,
           project: draftTarget ?? snapshot.projectById.get(last?.projectId),
+          group: draftMember?.group,
           projects: projects ? [...projects.values()] : null,
           projectReady: connected && !listing && !listError && !!projects,
           projectError: !projects && listError,
@@ -470,7 +478,7 @@ module.exports = {
                   panel: panel.active,
                   cwd: thread?.worktreePath ?? project?.workspaceRoot,
                   draft,
-                  source: draft ? last : null,
+                  source: draft ? (draftMember ?? last) : null,
                   ...draftInput,
                 },
               }),

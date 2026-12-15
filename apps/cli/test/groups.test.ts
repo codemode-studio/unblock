@@ -51,13 +51,14 @@ interface Read {
 }
 
 const plain = () => NodePath.join(kernel.home, "plain");
-const create = (title: string, accessMode = "full-access", folder = repo()) =>
+const create = (title: string, accessMode = "full-access", folder = repo(), groupId?: string) =>
   Effect.map(
     invoke<{ threadId: string }>("threads.create", {
       folder,
       modelSelection: scripted,
       accessMode,
       title,
+      ...(groupId === undefined ? {} : { groupId }),
     }),
     ({ threadId }) => threadId,
   );
@@ -223,16 +224,16 @@ describe("thread groups and tags", () => {
   );
 
   it(
-    "pins a whole group with one pinned member, and a dissolved or emptied group is gone everywhere",
+    "starts a thread in its pinned group and refuses a stale draft after the group dissolves",
     SLOW,
     async () => {
       const result = await kernel.run(
         Effect.gen(function* () {
           const first = yield* create("bot-box relay");
-          const second = yield* create("bot-box docs");
           const made = (yield* group(first, { name: "Relay" }))!;
-          yield* group(second, { id: made.id });
           yield* invoke("threads.pin", { threadId: first });
+          const second = yield* create("bot-box docs", "full-access", repo(), made.id);
+          expect((yield* read(second)).thread.group).toEqual(made);
           const pinned = (yield* sidebar)
             .filter((row) => row.group?.id === made.id)
             .map((row) => row.section);
@@ -247,6 +248,9 @@ describe("thread groups and tags", () => {
           yield* group(second, { id: again.id });
           yield* invoke("threads.editGroup", { groupId: again.id, name: null });
           const dissolved = yield* listed({ group: again.id });
+          const before = (yield* sidebar).map((row) => row.threadId);
+          const stale = yield* why(create("bot-box stale", "full-access", repo(), again.id));
+          expect((yield* sidebar).map((row) => row.threadId)).toEqual(before);
           const rows = (yield* sidebar).filter(
             (row) => row.threadId === first || row.threadId === second,
           );
@@ -257,6 +261,7 @@ describe("thread groups and tags", () => {
             rejoin,
             gone,
             dissolved,
+            stale,
             rows: rows.map((r) => r.group),
           };
         }),
@@ -266,8 +271,9 @@ describe("thread groups and tags", () => {
         renamed: expect.objectContaining({ name: "Relay work" }),
         emptied: { ids: [], total: 0 },
         rejoin: expect.stringContaining("Give a name to start it"),
-        gone: expect.stringContaining("No thread is in group"),
+        gone: expect.stringContaining("no longer exists"),
         dissolved: { ids: [], total: 0 },
+        stale: expect.stringContaining("no longer exists"),
         rows: [null, null],
       });
     },
@@ -515,6 +521,7 @@ describe("thread groups and tags", () => {
           yield* group(yield* create(`configs ${n}`, "full-access", plain()), { id: crowd.id });
         }
         const fiftyFirst = yield* why(group(extra, { id: crowd.id }));
+        const full = yield* why(create("configs extra", "full-access", plain(), crowd.id));
         const crowdSize = (yield* listed({ group: crowd.id })).total;
         return {
           ninth,
@@ -528,6 +535,7 @@ describe("thread groups and tags", () => {
           tags,
           past,
           fiftyFirst,
+          full,
           crowdSize,
         };
       }),
@@ -544,6 +552,7 @@ describe("thread groups and tags", () => {
       tags: Array.from({ length: 8 }, (_, n) => `tag-${n + 1}`),
       past: expect.stringContaining("There are 100 groups"),
       fiftyFirst: expect.stringContaining("holds 50 threads"),
+      full: expect.stringContaining("holds 50 threads"),
       crowdSize: 50,
     });
   });
