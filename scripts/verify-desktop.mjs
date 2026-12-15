@@ -168,6 +168,11 @@ await verify(async (socket) => {
 
   await withApp(["--kernel-socket", socket], out, async (call) => {
     const { wait, tap, type, input, send, capture, decide } = inspector(call);
+    const inspectConnection = async () => {
+      await tap("spaces");
+      await tap("developer");
+      await wait({ key: "kernel-status", text: "Connected" });
+    };
     const threadOption = async (action) => {
       await tap("thread-options", "Thread options");
       await tap("options-" + action);
@@ -289,15 +294,23 @@ await verify(async (socket) => {
       assert.ok(snoozed.some((e) => e.key === "selection-" + threadId));
       once(snoozed, folders);
 
+      assert.ok(
+        !snoozed.some((e) =>
+          ["sidebar-controls", "by-project", "kernel-status", "developer"].includes(e.key),
+        ),
+      );
+      await inspectConnection();
       await un("stop");
       await wait({ key: "kernel-reconnecting" });
+      await input({ type: "key", name: "Escape" }, { type: "key-up", name: "Escape" });
       const offline = await capture("offline");
       once(offline, folders);
       assert.ok(offline.some((e) => e.key === "composer-" + threadId));
       await un("serve", "--detach");
       assert.notEqual(await status(), firstPid);
       const afterRestart = await checkHistory(threadId, project.id, messages, runs, approved);
-      await wait({ key: "kernel-status", text: "Connected" });
+      await inspectConnection();
+      await input({ type: "key", name: "Escape" }, { type: "key-up", name: "Escape" });
       await wait({ key: "snoozed", text: renamed });
       assert.equal(afterRestart.title, renamed);
       assert.ok(afterRestart.autoSettleDisabledAt);
@@ -320,7 +333,7 @@ await verify(async (socket) => {
       assert.equal(duration(reconnected, next.runId), queuedDuration);
       once(reconnected, "Approved");
       once(reconnected, "Interrupted");
-      once(reconnected, "Connected");
+      assert.ok(!reconnected.some((e) => e.key === "kernel-status"));
       messages.push(["user", resume], ["assistant", resumed]);
       runs.push("completed");
       await checkHistory(threadId, project.id, messages, runs, approved);

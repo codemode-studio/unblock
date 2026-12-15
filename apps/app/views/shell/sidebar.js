@@ -23,7 +23,6 @@ const {
   menuDivider,
   menuItem,
   menuItems,
-  segments,
   badge,
   disclosure,
   hideOnHover,
@@ -35,6 +34,7 @@ const {
   toolbarLayout,
   titlebar: titlebarRow,
 } = require("./view");
+const developer = require("./developer");
 const { snoozeTimes } = require("./time");
 
 const { rowPad } = sidebarLayout;
@@ -69,17 +69,6 @@ function revealThread({ section, group, projectId }, layout) {
   expanded.set(scope, true);
   if (group) expanded.set(scope + "-group-" + group.id, true);
   generation++;
-}
-
-function grouping(layout, onChange) {
-  return segments(
-    [
-      { key: "by-status", title: "By status" },
-      { key: "by-project", title: "By project" },
-    ],
-    layout,
-    onChange,
-  );
 }
 
 function isOpen(key, initial) {
@@ -203,7 +192,7 @@ function botsHeading({ open, working }) {
   );
 }
 
-let spacesOpen = false;
+let footerMenu;
 let currentSpace;
 let projectMenu = null;
 let groupMenu = null;
@@ -429,41 +418,54 @@ function projectOptions(project, select, live) {
   );
 }
 
-function spacesMenu(spaces) {
-  return anchored(
-    {
-      anchor: "spaces",
-      side: "top",
-      align: "start",
-      gap: 6,
-      onDismiss: () => {
-        spacesOpen = false;
+function closeFooter() {
+  footerMenu = null;
+}
+
+function spacesMenu(spaces, layout, setLayout, live) {
+  const groupBy = (key, title, symbol) =>
+    menuItem({
+      key,
+      title,
+      symbol,
+      marked: layout === key,
+      onPress: () => {
+        closeFooter();
+        setLayout(key);
       },
-    },
+    });
+  return anchored(
+    { anchor: "spaces", side: "top", align: "start", gap: 6, onDismiss: closeFooter },
     [
-      menu(
-        { key: "spaces-menu", width: 220, label: "Spaces" },
-        spaces.map((space) =>
-          menuItem({
-            key: "space-" + space.id,
-            title: space.name,
-            leading: spaceTile(space, 18),
-            marked: space.id === currentSpace,
-            trailing: space.needsYou ? [icon("attention", "status-warning", 13)] : [],
-            onPress:
-              space.id === currentSpace
-                ? () => {
-                    spacesOpen = false;
-                  }
-                : undefined,
-          }),
-        ),
-      ),
+      footerMenu === "developer" && developer
+        ? developer.menu(live, (open) => {
+            closeFooter();
+            expandAll(open);
+          })
+        : menu({ key: "spaces-menu", width: 220, label: "Workspace" }, [
+            ...spaces.map((space) =>
+              menuItem({
+                key: "space-" + space.id,
+                title: space.name,
+                leading: spaceTile(space, 18),
+                marked: space.id === currentSpace,
+                trailing: space.needsYou ? [icon("attention", "status-warning", 13)] : [],
+                onPress: space.id === currentSpace ? closeFooter : undefined,
+              }),
+            ),
+            spaces.length ? menuDivider() : null,
+            groupBy("by-status", "Group by status", "clock"),
+            groupBy("by-project", "Group by project", "folder"),
+            developer ? menuDivider() : null,
+            developer?.trigger(() => {
+              footerMenu = "developer";
+            }),
+          ]),
     ],
   );
 }
 
-function footer({ spaces, current, updateReady }) {
+function footer({ spaces, current, updateReady }, layout, setLayout, live) {
   const step = 16;
   currentSpace ??= current;
   const ordered = spaces.toSorted((a, b) => (b.id === currentSpace) - (a.id === currentSpace));
@@ -479,12 +481,12 @@ function footer({ spaces, current, updateReady }) {
     {
       key: "spaces",
       role: "button",
-      label: "Switch space",
+      label: spaces.length ? "Switch space" : "Workspace",
       focusable: true,
       onPress: () => {
-        spacesOpen = !spacesOpen;
+        footerMenu = footerMenu ? null : "workspace";
       },
-      fill: spacesOpen ? "surface-press" : undefined,
+      fill: footerMenu ? "surface-press" : undefined,
       h: 30,
       shrink: false,
       radius: radius.lg,
@@ -496,7 +498,9 @@ function footer({ spaces, current, updateReady }) {
       pr: 6,
     },
     [
-      box({ w: (ordered.length - 1) * step + 18, h: 18, shrink: false }, faces.toReversed()),
+      faces.length
+        ? box({ w: (ordered.length - 1) * step + 18, h: 18, shrink: false }, faces.toReversed())
+        : spaceTile({ name: "Unblock" }, 18),
       row({ w: 10, h: 10, center: true, rotate: 180 }, [icon("down", "icon-weak", 10)]),
     ],
   );
@@ -529,7 +533,7 @@ function footer({ spaces, current, updateReady }) {
       iconButton({ key: "usage", title: "Usage", symbol: "usage", size: 30 }),
       box({ grow: 1 }),
       update,
-      spacesOpen ? spacesMenu(spaces) : null,
+      footerMenu ? spacesMenu(spaces, layout, setLayout, live) : null,
     ],
   );
 }
@@ -966,9 +970,20 @@ function overlay(snapshot, id) {
   ]);
 }
 
-function render(snapshot, visible, layout, selection, select, sidebarHeight, reducedMotion, edit) {
+function render(
+  snapshot,
+  visible,
+  layout,
+  selection,
+  select,
+  sidebarHeight,
+  reducedMotion,
+  setLayout,
+  edit,
+) {
   snapshot.sidebarVisible = visible;
   if (!visible) {
+    closeFooter();
     closeGroup();
     return null;
   }
@@ -980,7 +995,7 @@ function render(snapshot, visible, layout, selection, select, sidebarHeight, red
       footerGap -
       30 -
       footerPad -
-      (live ? 32 : navigationHeight + navigationGap),
+      (live ? 0 : navigationHeight + navigationGap),
   );
   const projects = snapshot.projectById;
   let model = snapshot.list;
@@ -1246,27 +1261,7 @@ function render(snapshot, visible, layout, selection, select, sidebarHeight, red
     [
       titlebar,
       body,
-      live
-        ? row({ key: "sidebar-controls", h: 32, shrink: false, px: sidebarLayout.inner }, [
-            grouping(layout, live.setLayout),
-          ])
-        : null,
-      live
-        ? row(
-            {
-              key: "kernel-status",
-              label: live.status,
-              h: 30,
-              px: sidebarLayout.inner,
-              align: "center",
-            },
-            [
-              live.status === "Connecting" || live.status === "Reconnecting"
-                ? progress("kernel-" + live.status.toLowerCase(), live.status)
-                : label(live.status, "control", { truncate: true }),
-            ],
-          )
-        : footer(snapshot.spaces),
+      footer(snapshot.spaces, layout, setLayout, live),
       projectMenu && layout === "by-project" && snapshot.projectById.has(projectMenu)
         ? projectOptions(snapshot.projectById.get(projectMenu), select, live)
         : null,
@@ -1276,4 +1271,4 @@ function render(snapshot, visible, layout, selection, select, sidebarHeight, red
   );
   return sidebar;
 }
-module.exports = { indexSidebar, render, expandAll, revealThread, grouping, overlay, closeGroup };
+module.exports = { indexSidebar, render, revealThread, overlay, closeGroup };

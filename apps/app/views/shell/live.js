@@ -9,7 +9,6 @@ let last;
 let connected = false;
 let connection = 0;
 let revealProject;
-let status = "Connecting";
 let error;
 let layout = "by-status";
 let projects;
@@ -284,13 +283,11 @@ module.exports = {
   },
   rejected(reason) {
     disconnect();
-    status = "Disconnected";
     error = reason;
   },
   offline() {
     disconnect();
     error = null;
-    status = "Reconnecting";
   },
   sidebar(frame) {
     if (paging && frame.id === paging.id) {
@@ -310,7 +307,6 @@ module.exports = {
       error = rpc.interrupted(frame.error)
         ? null
         : rpc.reason(frame.error, "Thread list unavailable. Reopen the app to reconnect.");
-      status = error ? "Disconnected" : "Reconnecting";
       return;
     }
     let changedProjects = false;
@@ -322,7 +318,6 @@ module.exports = {
           error = null;
           if (!connected) {
             connected = true;
-            status = "Connected";
             refreshProjects();
           }
           if (selection !== "new" && !data.rows.some((t) => t.threadId === selection))
@@ -395,14 +390,14 @@ module.exports = {
     snapshot.live = {
       addProject: canAddProject() ? (answer) => addProject(answer, source) : undefined,
       revealProject: target,
-      status,
+      connection,
+      error,
       connected,
       editGroup,
       groupEdits,
       moreSettled,
       paging: !!paging,
       settledError,
-      setLayout,
       listed,
       canPin,
       pinProject,
@@ -416,6 +411,7 @@ module.exports = {
       select,
       chrome.height - 16,
       view.reducedMotion,
+      setLayout,
     );
     return panels.frame(panel, left, [
       windowDrag([

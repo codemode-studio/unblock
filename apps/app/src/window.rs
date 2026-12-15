@@ -213,6 +213,17 @@ fn thread_sources(entry: &'static str) -> Sources {
         )
 }
 
+fn shell_sources(sources: Sources) -> Sources {
+    #[cfg(debug_assertions)]
+    let developer = include_str!("../views/shell/developer.js");
+    #[cfg(not(debug_assertions))]
+    let developer = "module.exports = null;";
+    sources
+        .with("developer.js", developer)
+        .with("panel.js", include_str!("../views/shell/panel.js"))
+        .with("sidebar.js", include_str!("../views/shell/sidebar.js"))
+}
+
 fn desktop() -> Sources {
     Sources::single(include_str!("../views/shell/window.js"))
 }
@@ -223,7 +234,7 @@ fn init() -> Window {
 
 pub fn with_shell(sources: Sources) -> Window {
     Window::new(
-        sources,
+        shell_sources(sources),
         serde_json::from_str(include_str!("../fixtures/threads.sidebar.json"))
             .expect("threads.sidebar"),
         serde_json::from_str(include_str!("../fixtures/bots.list.json")).expect("bots.list"),
@@ -358,14 +369,7 @@ impl Window {
             }
         })
         .props(|p| matches!(p, "name" | "id" | "input"));
-        let shell = View::load(
-            "shell",
-            sources
-                .with("panel.js", include_str!("../views/shell/panel.js"))
-                .with("sidebar.js", include_str!("../views/shell/sidebar.js")),
-            theme,
-            Some(slot),
-        );
+        let shell = View::load("shell", sources, theme, Some(slot));
         if let Err(error) = shell.script.call("initialize", data) {
             eprintln!("initialize: {}", error.message);
             if let Err(error) = shell.script.reload(shell.script.sources()) {
@@ -431,10 +435,8 @@ pub fn live(path: std::path::PathBuf) -> Window {
     .props(|p| matches!(p, "name" | "id" | "input"));
     let shell = View::load(
         "shell",
-        Sources::single(include_str!("../views/shell/live.js"))
-            .with("panel.js", include_str!("../views/shell/panel.js"))
-            .with("rpc.js", include_str!("../views/rpc.js"))
-            .with("sidebar.js", include_str!("../views/shell/sidebar.js")),
+        shell_sources(Sources::single(include_str!("../views/shell/live.js")))
+            .with("rpc.js", include_str!("../views/rpc.js")),
         theme,
         Some(slot),
     );
@@ -888,11 +890,72 @@ mod tests {
         );
     }
 
+    fn workspace_action(rt: &mut Runtime<Window>, key: &str) {
+        rt.click("spaces");
+        if matches!(key, "expand" | "collapse") {
+            rt.click("developer");
+        }
+        rt.click(key);
+    }
+
+    #[test]
+    fn workspace_footer_keeps_test_controls_out_of_the_workspace() {
+        let (mut rt, rx) = live_runtime();
+        for key in [
+            "sidebar-controls",
+            "by-status",
+            "by-project",
+            "kernel-status",
+            "kernel-connecting",
+            "developer",
+            "expand",
+            "collapse",
+        ] {
+            assert!(rt.find(key).is_none(), "{key} leaked into the sidebar");
+        }
+        connect(&mut rt, &rx);
+        for key in ["footer", "spaces", "usage", "update"] {
+            assert!(rt.find(key).is_some(), "missing {key}");
+        }
+        assert_eq!(rect(&rt, "footer")[3], 30.);
+        assert!(
+            !rt.elements()
+                .iter()
+                .any(|e| e.text.as_deref() == Some("Connected"))
+        );
+        rt.click("spaces");
+        assert!(rt.find("by-project").is_some());
+        assert_eq!(rt.find("developer").is_some(), cfg!(debug_assertions));
+        if cfg!(debug_assertions) {
+            rt.click("developer");
+            assert!(rt.find("kernel-status").is_some());
+            assert!(rt.find("expand").is_some());
+        }
+        press(&mut rt, rune::Key::Escape);
+        assert!(rt.find("kernel-status").is_none());
+        assert!(rt.find("by-project").is_none());
+        let mut demo = desktop_runtime();
+        demo.click("Inbox");
+        for key in [
+            "sidebar-controls",
+            "expand",
+            "collapse",
+            "by-project",
+            "by-status",
+        ] {
+            assert!(demo.find(key).is_none(), "{key} leaked into Inbox");
+        }
+    }
+
     #[test]
     fn live_slow_start_keeps_the_draft_editable_without_loading_text() {
         let (mut rt, rx) = live_runtime();
         rt.frame(1. / 60.);
-        progress(&rt, "kernel-connecting");
+        if cfg!(debug_assertions) {
+            workspace_action(&mut rt, "developer");
+            progress(&rt, "kernel-connecting");
+            press(&mut rt, rune::Key::Escape);
+        }
         connect_thread(&mut rt, &rx);
         let listing = rx
             .try_iter()
@@ -1029,7 +1092,7 @@ mod tests {
         rt.click("settled");
         rt.frame(0.5);
         assert!(rx.try_recv().is_err());
-        rt.click("by-project");
+        workspace_action(&mut rt, "by-project");
         rt.frame(0.5);
         answer_projects(&mut rt, &rx);
         rt.update(|_, tx| tx.focus("old", true));
@@ -1088,7 +1151,7 @@ mod tests {
         let (mut rt, rx) = live_draft();
         rt.click("composer-new");
         rt.paste("Keep this draft");
-        rt.click("by-project");
+        workspace_action(&mut rt, "by-project");
         rt.frame(0.4);
         let mut projects = vec![json!({"id":"p","title":"Project","workspaceRoot":"/repo"})];
         projects.extend((0..32).map(|i|json!({"id":format!("p-{i}"),"title":format!("Folder {i}"),"workspaceRoot":format!("/repo-{i}")})));
@@ -1143,7 +1206,7 @@ mod tests {
         reply(&mut rt, &refresh, json!({"projects":projects}));
         rt.frame(0.5);
         let [_, y, _, h] = rect(&rt, "added");
-        assert!(y >= 48. && y + h <= rect(&rt, "sidebar-controls")[1]);
+        assert!(y >= 48. && y + h <= rect(&rt, "footer")[1]);
         assert_eq!(
             element(&rt, "header-project").text.as_deref(),
             Some("Project")
@@ -1154,7 +1217,7 @@ mod tests {
     #[test]
     fn live_add_project_discards_old_picker_answers_and_never_replays_writes() {
         let (mut rt, rx) = live_header();
-        rt.click("by-project");
+        workspace_action(&mut rt, "by-project");
         rt.frame(0.5);
         answer_projects(&mut rt, &rx);
         rt.update(|_, tx| tx.focus("add-project", true));
@@ -1200,6 +1263,7 @@ mod tests {
         );
         rt.click("composer-t");
         rt.paste("Keep my draft");
+        tap(&mut rt, "spaces");
         tap(&mut rt, "by-project");
         let list = rx.try_recv().unwrap();
         assert_eq!(list["params"]["id"], "projects.list");
@@ -1267,7 +1331,9 @@ mod tests {
         tap(&mut rt, "project-pin");
         let retry = rx.try_recv().unwrap();
         assert_eq!(retry["params"], unpin["params"]);
+        tap(&mut rt, "spaces");
         tap(&mut rt, "by-status");
+        tap(&mut rt, "spaces");
         tap(&mut rt, "by-project");
         let stale = rx.try_recv().unwrap();
         let pinned = empty.clone();
@@ -1299,6 +1365,7 @@ mod tests {
         );
         rt.click("composer-new");
         rt.paste("New work");
+        tap(&mut rt, "spaces");
         tap(&mut rt, "by-status");
         assert!(shows(&rt, "New work") && rt.find("active-group-g").is_some());
         tap(&mut rt, "send");
@@ -2624,7 +2691,12 @@ mod tests {
         assert_eq!(stop["params"]["id"], "threads.interrupt");
         assert_eq!(stop["params"]["input"]["runId"], "run");
         offline(&mut rt);
-        progress(&rt, "kernel-reconnecting");
+        assert!(rt.find("kernel-reconnecting").is_none());
+        if cfg!(debug_assertions) {
+            workspace_action(&mut rt, "developer");
+            progress(&rt, "kernel-reconnecting");
+            press(&mut rt, rune::Key::Escape);
+        }
         assert!(rt.find("composer-t").is_some() && rt.find("send").is_none());
         assert_eq!(visible(&rt), 1);
         let next = connect(&mut rt, &rx);
@@ -3393,12 +3465,14 @@ mod tests {
         assert!(rt.find("content-thread-002").is_some());
         assert!(rt.find("selection-thread-002").is_some());
         rt.click("Inbox");
-        rt.click("collapse");
-        assert!(rt.find("thread-002").is_none());
-        assert!(rt.find("thread-006").is_none());
-        rt.click("expand");
-        assert!(rt.find("thread-006").is_some());
-        assert!(rt.find("thread-008").is_some());
+        if cfg!(debug_assertions) {
+            workspace_action(&mut rt, "collapse");
+            assert!(rt.find("thread-002").is_none());
+            assert!(rt.find("thread-006").is_none());
+            workspace_action(&mut rt, "expand");
+            assert!(rt.find("thread-006").is_some());
+            assert!(rt.find("thread-008").is_some());
+        }
         rt.click("toggle");
         assert!(rt.find("thread-002").is_none());
         rt.click("toggle");
@@ -3566,6 +3640,7 @@ mod tests {
             rt.click(key);
             rt.frame(0.4);
         };
+        tap(&mut rt, "spaces");
         tap(&mut rt, "by-project");
         answer_projects(&mut rt, &rx);
         for project in [false, true] {
@@ -3738,7 +3813,7 @@ mod tests {
             ("by-status", "entry-active-group-g"),
             ("by-project", "group-card-p-group-g"),
         ] {
-            rt.click(layout);
+            workspace_action(&mut rt, layout);
             rt.frame(0.5);
             let shape = element(&rt, card);
             let [x, y, w, h] = shape.rect;
@@ -3954,7 +4029,9 @@ mod tests {
 
     fn window(mut snapshot: serde_json::Value) -> Window {
         let bots = snapshot["bots"].take();
-        Window::new(desktop(), snapshot, bots)
+        let sources = shell_sources(desktop())
+            .with("developer.js", include_str!("../views/shell/developer.js"));
+        Window::new(sources, snapshot, bots)
     }
 
     #[tear_pbt::test]
@@ -3989,7 +4066,7 @@ mod tests {
                 });
                 recovering.frame(0.016);
                 recovering.click("Inbox");
-                recovering.click("expand");
+                workspace_action(&mut recovering, "expand");
                 prop_assert!(recovering.find(&ids[0]).is_some());
             }
             if (2..=5).contains(&ids.len()) {
@@ -4063,7 +4140,11 @@ mod tests {
                     let reopen = ids.len() == 3;
                     list.click("settled");
                     list.frame(0.05);
-                    list.click(if reopen { "settled" } else { "by-project" });
+                    if reopen {
+                        list.click("settled");
+                    } else {
+                        workspace_action(&mut list, "by-project");
+                    }
                     list.frame(0.5);
                     let next = list
                         .state
@@ -4174,7 +4255,7 @@ mod tests {
                 list.wheel(140., 400., 6000.);
                 list.frame(0.016);
                 list.click("Inbox");
-                list.click("collapse");
+                workspace_action(&mut list, "collapse");
                 list.frame(0.5);
                 list.update(|_, tx| tx.focus("sidebar-rows", true));
                 press(&mut list, rune::Key::Down);
@@ -4194,11 +4275,11 @@ mod tests {
                 prop_assert!(!rt.frame(0.016), "empty sidebar kept animating");
             }
             rt.click("Inbox");
-            rt.click("expand");
+            workspace_action(&mut rt, "expand");
             rt.frame(0.5);
             for layout in ["by-status", "by-project"] {
                 let inbox = rt.find("Inbox");
-                rt.click(layout);
+                workspace_action(&mut rt, layout);
                 rt.frame(1. / 60.);
                 prop_assert_eq!(rt.find("Inbox"), inbox);
                 let elements: Vec<_> = rt.elements().into_iter().filter(|e| !e.exiting).collect();
@@ -4312,7 +4393,7 @@ mod tests {
     fn the_project_menu_pins_and_starts_a_thread_there() {
         let mut rt = desktop_runtime();
         rt.click("Inbox");
-        rt.click("by-project");
+        workspace_action(&mut rt, "by-project");
         rt.frame(0.5);
         let top = |rt: &Runtime<Window>, key: &str| rt.find(key).map(|(_, y)| y).unwrap();
         assert!(top(&rt, "project-monodrive") > top(&rt, "project-vorea"));
@@ -4431,7 +4512,7 @@ mod tests {
     fn project_layout_moves_work_into_its_project() {
         let mut rt = desktop_runtime();
         rt.click("Inbox");
-        rt.click("by-project");
+        workspace_action(&mut rt, "by-project");
         rt.click("thread-007");
         assert!(rt.find("selection-thread-007").is_some());
         assert!(rt.find("working").is_none());
@@ -4441,12 +4522,12 @@ mod tests {
         assert!(rt.find("thread-003").is_none());
         assert!(rt.find("thread-006").is_some());
         rt.click("Inbox");
-        rt.click("by-status");
+        workspace_action(&mut rt, "by-status");
         assert!(rt.find("working").is_some());
     }
 
     #[test]
-    fn adjacent_rows_and_segments_leave_no_unclickable_pixels() {
+    fn adjacent_sidebar_and_grouping_rows_leave_no_unclickable_pixels() {
         let mut rt = desktop_runtime();
         rt.click("Inbox");
         let hit = |x, y| rt.element_at_with(x, y, rune::Pick::default().interactive(true));
@@ -4465,10 +4546,13 @@ mod tests {
                 }
             }
         }
+        rt.click("spaces");
         let (x, y) = rt.find("by-status").unwrap();
-        let end = rt.find("by-project").unwrap().0;
-        for x in x as i32..end as i32 {
-            let target = hit(x as f32 + 0.5, y).unwrap();
+        let end = rt.find("by-project").unwrap().1;
+        for y in y as i32..end as i32 {
+            let target = rt
+                .element_at_with(x, y as f32 + 0.5, rune::Pick::default().interactive(true))
+                .unwrap();
             assert!(matches!(target.key(), Some("by-status" | "by-project")));
         }
     }
@@ -4747,9 +4831,9 @@ mod tests {
             spec.size.1 = 700. + threads as f32 * 80.;
             let mut rt = runtime_with_spec(window(snapshot), spec);
             rt.click("Inbox");
-            rt.click("expand");
+            workspace_action(&mut rt, "expand");
             for layout in ["by-status", "by-project"] {
-                rt.click(layout);
+                workspace_action(&mut rt, layout);
                 rt.frame(0.5);
                 let surfaces = sidebar_surfaces(&rt);
                 let group_card = |e: &rune::ElementInfo| {

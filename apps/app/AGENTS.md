@@ -10,7 +10,9 @@ Reserve `cua-driver` for third-party apps or OS behavior the inspector cannot ob
 
 The app starts in fixture mode by default. Approvals and messages exercise the UI without running commands or contacting a provider. The terminal replays local output, Browser opens recorded pages and pull request actions change only the running app.
 
-For a manual panel check, open “Review the Effect 4 upgrade.” Open Files and several documents, narrow the panel and scroll the tabs with the wheel. In Linked items, use Build on #208 or MON-42. Choose the suggested project or another one and check the new thread’s project, linked issue and unsent draft. Inbox currently exposes sidebar controls. Report the gap until an inbox item can start a thread.
+Use the workspace menu at the bottom of the sidebar to group threads by status or project. Debug builds add a Developer menu there with Expand all, Collapse all and, in a live workspace, the kernel status.
+
+For a manual panel check, open “Review the Effect 4 upgrade.” Open Files and several documents, narrow the panel and scroll the tabs with the wheel. In Linked items, use Build on #208 or MON-42. Choose the suggested project or another one and check the new thread’s project, linked issue and unsent draft. Report the Inbox gap until an inbox item can start a thread.
 
 ## Scratch kernel
 

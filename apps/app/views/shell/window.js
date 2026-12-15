@@ -1,5 +1,5 @@
 const ui = require("./view");
-const { label, icon, button } = ui;
+const { label, icon } = ui;
 const panels = require("./panel");
 const sidebarView = require("./sidebar");
 let snapshot = sidebarView.indexSidebar({ rows: [], projects: [], olderSettled: [] }, []);
@@ -102,6 +102,9 @@ module.exports = {
       select,
       chrome.height - 16,
       view.reducedMotion,
+      (next) => {
+        layout = next;
+      },
       (patches) => module.exports.patch(patches),
     );
     const header = ui.row(
@@ -158,24 +161,7 @@ module.exports = {
                 },
               },
             })
-          : selection === "Inbox"
-            ? ui.row({ key: "sidebar-controls", w: "full", pad: 16, gap: 8, align: "center" }, [
-                sidebarView.grouping(layout, (value) => {
-                  layout = value;
-                }),
-                ui.box({ grow: 1 }),
-                button({
-                  key: "expand",
-                  title: "Expand all",
-                  onPress: () => sidebarView.expandAll(true),
-                }),
-                button({
-                  key: "collapse",
-                  title: "Collapse all",
-                  onPress: () => sidebarView.expandAll(false),
-                }),
-              ])
-            : null,
+          : null,
     ]);
   },
 };
