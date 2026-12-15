@@ -13,7 +13,7 @@ let serial = 1;
 const outgoing = [];
 let active;
 let meter;
-let autoSettle;
+let selectedThread;
 let details;
 let find;
 let machine;
@@ -74,7 +74,8 @@ function resetThread(threadId) {
   stream = null;
   active = threadId;
   meter = null;
-  autoSettle = null;
+  selectedThread = null;
+  header.reset();
   modelChoice = null;
   awaitingRun = null;
   loaded = false;
@@ -121,8 +122,7 @@ function apply(item) {
     for (const r of item.projection.runs) runs.set(r.id, r);
     run = item.projection.runs.findLast((r) => !r.queueHeld && r.status !== "queued");
     meter = context(item.projection, runs);
-    const { thread } = item.projection;
-    autoSettle = thread?.id === active ? thread.autoSettleDisabledAt == null : null;
+    selectedThread = item.projection.thread;
     loaded = true;
     return true;
   }
@@ -131,8 +131,7 @@ function apply(item) {
     const runChanged = type === "run.created" || type === "run.updated";
     if (runChanged) runs.set(payload.id, payload);
     meter?.update(type, payload);
-    if (type === "thread.auto-settle-set" && payload.id === active)
-      autoSettle = payload.autoSettleDisabledAt == null;
+    if (type === "thread.auto-settle-set" && payload.id === active) selectedThread = payload;
     if (runChanged) {
       if (
         !payload.queueHeld &&
@@ -334,6 +333,14 @@ function refreshDetails() {
   });
 }
 
+function finishEdit(threadId, edit, error) {
+  edits.delete(threadId);
+  if (!error) return;
+  if (edit.deleteTitle !== undefined)
+    timeline.patch(threadId, { deleteError: { title: edit.deleteTitle, error } });
+  else edits.set(threadId, { error });
+}
+
 function receive(frame) {
   if (find?.loading && frame.id === find.loading) return found(frame);
   if (machine?.key && frame.id === machine.key) {
@@ -374,12 +381,17 @@ function receive(frame) {
   if (!frame.chunk && edits.size) {
     for (const [threadId, edit] of edits) {
       if (frame.id !== edit.key) continue;
-      if (frame.error) {
-        const error = rpc.interrupted(frame.error)
+      const error = !frame.error
+        ? null
+        : rpc.interrupted(frame.error)
           ? unknownOutcome
-          : rpc.reason(frame.error, "Could not update the thread.");
-        edits.set(threadId, { error });
-      } else edits.delete(threadId);
+          : rpc.reason(
+              frame.error,
+              edit.deleteTitle !== undefined
+                ? "Could not delete the thread."
+                : "Could not update the thread.",
+            );
+      finishEdit(threadId, edit, error);
       return;
     }
   }
@@ -459,7 +471,7 @@ function offline() {
   comparison = null;
   attachments.offline();
   for (const [id, edit] of edits) {
-    if (edit.key) edits.set(id, { error: unknownOutcome });
+    if (edit.key) finishEdit(id, edit, unknownOutcome);
   }
   if (pending) {
     failedText = pending.text;
@@ -616,17 +628,28 @@ module.exports = {
       header.reset();
     }
     const ready = connected && loaded && active === threadId;
+    const current = ready && selectedThread?.id === threadId;
+    const subscription = stream;
     return header(view, { ...input, project }, machine, {
       details,
       context: ready ? meter?.usage : null,
-      autoSettle: ready ? autoSettle : null,
+      loaded: current,
+      autoSettle: current ? selectedThread.autoSettleDisabledAt == null : null,
       find: connected ? openFind : undefined,
       loadDetails: refreshDetails,
       busy: !connected || !!edits.get(threadId)?.key,
       invoke(id, fields) {
         if (!connected || active !== threadId || edits.get(threadId)?.key) return;
-        if (id === "threads.setAutoSettle" && (!loaded || autoSettle == null)) return;
-        edits.set(threadId, { key: call("command.invoke", id, { threadId, ...fields }) });
+        if (id === "threads.setAutoSettle" || id === "threads.delete") {
+          if (!current || !loaded || stream !== subscription) return;
+        }
+        if (id === "threads.delete") {
+          timeline.patch(threadId, { deleteError: null });
+          edits.set(threadId, {
+            key: call("command.invoke", id, { threadId }),
+            deleteTitle: input.thread.title,
+          });
+        } else edits.set(threadId, { key: call("command.invoke", id, { threadId, ...fields }) });
       },
     });
   },

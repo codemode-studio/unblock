@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { withApp } from "../apps/app/inspector.mjs";
@@ -569,6 +569,20 @@ await verify(async (socket) => {
       assert.ok(withSidebar.some((e) => e.key === "selection-" + threadId));
       assert.ok(withSidebar.some((e) => e.key === "diff-empty"));
       passed("Previewed another worktree and toggled the sidebar without leaving the clean diff");
+
+      await tap(created.threadId);
+      await wait({ key: "composer-" + created.threadId, text: reply });
+      await threadOption("delete");
+      await wait({ key: "delete-confirm" });
+      const confirm = await capture("delete-confirm");
+      assert.ok(confirm.find((e) => e.key === "delete-cancel")?.focused);
+      await tap("delete-confirmed");
+      await wait({ key: "delete-error", text: "uncommitted changes" });
+      const kept = await capture("delete-refused");
+      assert.ok(kept.some((e) => e.key === "selection-" + created.threadId));
+      assert.equal((await run("threads.get", target)).projection.thread.worktreePath, folder);
+      assert.equal(readFileSync(join(folder, relativePath), "utf8"), after + "\n");
+      passed("Delete refused to discard the edited worktree and kept its thread open");
     } catch (error) {
       await capture("failure").catch(() => {});
       throw error;

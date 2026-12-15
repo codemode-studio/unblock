@@ -2934,7 +2934,7 @@ describe("a thread in a Git repository", () => {
         folderRollback: expect.stringMatching(
           /^Thread thread:[0-9a-f-]+ works in its project folder, not in a worktree Unblock made for it, so its files cannot be rolled back\.$/,
         ),
-        keepsChanges: expect.stringMatching(/has changes that are not committed/),
+        keepsChanges: expect.stringContaining("uncommitted changes"),
         removed: {
           threadId: result.created.threadId,
           sequence: expect.any(Number),
@@ -3212,7 +3212,7 @@ describe("a thread in a Git repository", () => {
         files: { byDefault: [], topLevel: ["README.md", "app.txt"] },
         removed: true,
         onGone: false,
-        unpushed: `The worktree of thread ${result.holding.threadId} has 1 commit in its submodule lib that no branch or remote has, which deleting it would lose. Push them or put them on a branch, or pass discardChanges: true to delete them anyway.`,
+        unpushed: `The worktree for ${result.holding.branch} has 1 commit in submodule lib that would be lost. Push it or save it on a branch first.`,
         holdingKept: true,
       });
     },
@@ -3255,15 +3255,24 @@ describe("a thread in a Git repository", () => {
           const leftWork = read(leftWorktree, "work.txt");
           yield* complete(turn.turn);
           yield* thread.waitFor(runEnded(turn.runId, "completed"));
-          return { threadId: created.threadId, rollback, removal, byOwnAgent, notes, leftWork };
+          return {
+            threadId: created.threadId,
+            branch: created.branch,
+            rollback,
+            removal,
+            byOwnAgent,
+            notes,
+            leftWork,
+          };
         }),
       );
 
-      const { threadId } = result;
+      const { threadId, branch } = result;
       expect(result).toEqual({
         threadId,
+        branch,
         rollback: `Thread ${threadId} has a run that has not finished. Stop it before rolling it back.`,
-        removal: `The worktree of thread ${threadId} has changes that are not committed, which deleting it would lose. Commit them, or pass discardChanges: true to delete them anyway.`,
+        removal: `The worktree for ${branch} has uncommitted changes. Commit them or move them out of the worktree first.`,
         byOwnAgent: {
           rollback: {
             text: "threads.rollback failed: A thread's agent cannot roll back its own thread; the person using Unblock does.",
@@ -3325,7 +3334,7 @@ describe("a thread in a Git repository", () => {
           const detached = yield* refusalOf(deleteThread(created.threadId));
           const removed = yield* deleteThread(created.threadId, true);
           return {
-            threadId: created.threadId,
+            branch: created.branch,
             afterRollback,
             afterRestore,
             detached,
@@ -3334,12 +3343,11 @@ describe("a thread in a Git repository", () => {
         }),
       );
 
-      const { threadId } = result;
       expect({ ...result, refs: scratch.checkpointRefs() }).toEqual({
-        threadId,
+        branch: result.branch,
         afterRollback: { notes: "one\n", late: null, kept: true },
         afterRestore: { notes: "edited by hand\n", late: "after the last turn\n", sameRef: true },
-        detached: `The worktree of thread ${threadId} has 1 commit that no other branch or remote has, which deleting it would lose. Push them or put them on another branch, or pass discardChanges: true to delete them anyway.`,
+        detached: `The worktree for ${result.branch} has 1 commit that would be lost. Push it or save it on another branch first.`,
         removed: 3,
         refs: [],
       });
@@ -3899,8 +3907,8 @@ describe("a thread in a Git repository", () => {
         branches: branches().toSorted(),
         refs: scratch.checkpointRefs(),
       }).toEqual({
-        changes: `The worktree of thread ${edited.threadId} has changes that are not committed, which deleting it would lose. Commit them, or pass discardChanges: true to delete them anyway.`,
-        commits: `The worktree of thread ${edited.threadId} has 1 commit that no other branch or remote has, which deleting it would lose. Push them or put them on another branch, or pass discardChanges: true to delete them anyway.`,
+        changes: `The worktree for ${edited.branch} has uncommitted changes. Commit them or move them out of the worktree first.`,
+        commits: `The worktree for ${edited.branch} has 1 commit that would be lost. Push it or save it on another branch first.`,
         afterRefusals: { thread: true, worktree: true, branch: true, refs: 2 },
         discarded: {
           threadId: edited.threadId,
@@ -3910,7 +3918,7 @@ describe("a thread in a Git repository", () => {
         },
         keptDeleted: expect.objectContaining({ worktree: removedWorktree(kept) }),
         cleanDeleted: expect.objectContaining({ worktree: removedWorktree(clean, [".env"]) }),
-        goneCommits: `The worktree of thread ${gone.threadId} has 1 commit that no other branch or remote has, which deleting it would lose. Push them or put them on another branch, or pass discardChanges: true to delete them anyway.`,
+        goneCommits: `The worktree for ${gone.branch} has 1 commit that would be lost. Push it or save it on another branch first.`,
         goneKept: true,
         exists: [false, false, false],
         branches: ["keep", "main"],
@@ -4185,7 +4193,7 @@ describe("a thread in a Git repository", () => {
         ],
         later: expect.objectContaining({ path: orphanPath, threadIds: [], unused: true }),
         refused: {
-          changes: `The worktree at ${NodePath.join(home, "orphan-link")} has changes that are not committed, which deleting it would lose. Commit them, or pass discardChanges: true to delete them anyway.`,
+          changes: `The worktree at ${NodePath.join(home, "orphan-link")} has uncommitted changes. Commit them or move them out of the worktree first.`,
           live: `Thread ${result.live.threadId} works in ${livePath}. Delete the thread to remove its worktree.`,
           outside: expect.stringMatching(
             new RegExp(

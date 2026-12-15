@@ -297,7 +297,15 @@ const ORPHAN_WORKTREE_GRACE_MS = 60 * 60 * 1_000;
 
 const IGNORED_PATHS_SHOWN = 20;
 
-const commits = (count: number) => `${count} commit${count === 1 ? "" : "s"}`;
+const protectCommits = (label: string, count: number, submodule?: string) => {
+  const commits = count === 1 ? "1 commit" : `${count} commits`;
+  const where = submodule ? ` in submodule ${submodule}` : "";
+  const work = count === 1 ? "it" : "them";
+  const branch = submodule ? "a branch" : "another branch";
+  return fail(
+    `${label} has ${commits}${where} that would be lost. Push ${work} or save ${work} on ${branch} first.`,
+  );
+};
 
 const SUBMODULES_OFF: SubmodulesOutcome = {
   status: "off",
@@ -847,7 +855,7 @@ export const make = Effect.gen(function* () {
       const folder = path.join(target.worktreePath, submodule);
       if (yield* uncommitted(folder)) {
         return yield* fail(
-          `${target.label} has changes that are not committed in its submodule ${submodule}, which deleting it would lose. Commit them, or pass discardChanges: true to delete them anyway.`,
+          `${target.label} has uncommitted changes in submodule ${submodule}. Commit them or move them out of the worktree first.`,
         );
       }
       const unpushed = Number(
@@ -860,15 +868,11 @@ export const make = Effect.gen(function* () {
           "--remotes",
         ]),
       );
-      if (unpushed > 0) {
-        return yield* fail(
-          `${target.label} has ${commits(unpushed)} in its submodule ${submodule} that no branch or remote has, which deleting it would lose. Push them or put them on a branch, or pass discardChanges: true to delete them anyway.`,
-        );
-      }
+      if (unpushed > 0) return yield* protectCommits(target.label, unpushed, submodule);
     }
     if (exists && (yield* uncommitted(target.worktreePath))) {
       return yield* fail(
-        `${target.label} has changes that are not committed, which deleting it would lose. Commit them, or pass discardChanges: true to delete them anyway.`,
+        `${target.label} has uncommitted changes. Commit them or move them out of the worktree first.`,
       );
     }
     const deleted = deletedBranch(target.branch);
@@ -892,11 +896,7 @@ export const make = Effect.gen(function* () {
               "--remotes",
             ]),
           );
-    if (onlyHere > 0) {
-      return yield* fail(
-        `${target.label} has ${commits(onlyHere)} that no other branch or remote has, which deleting it would lose. Push them or put them on another branch, or pass discardChanges: true to delete them anyway.`,
-      );
-    }
+    if (onlyHere > 0) return yield* protectCommits(target.label, onlyHere);
     return { submodules: submodules.length > 0 };
   });
 
@@ -977,7 +977,7 @@ export const make = Effect.gen(function* () {
       const real = yield* realOrResolved(worktreePath);
       const family = yield* threadFamily(threadId);
       const usedBy = threadsWorkingIn(yield* threadUses, real).filter((user) => !family.has(user));
-      const target = { label: `The worktree of thread ${threadId}`, cwd, worktreePath, branch };
+      const target = { label: `The worktree for ${branch}`, cwd, worktreePath, branch };
       if (usedBy.length === 0) yield* refuseWhileStarting(real, worktreePath);
       const force = usedBy.length === 0 ? yield* forcedRemoval(target, discardChanges) : false;
       return {

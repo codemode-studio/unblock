@@ -1,5 +1,5 @@
 const rpc = require("./rpc");
-const { row, label, slot, windowDrag } = require("./view");
+const { row, col, label, iconButton, slot, windowDrag } = require("./view");
 const sidebar = require("./sidebar");
 const panels = require("./panel");
 let data = { rows: [], projects: [], olderSettled: [] };
@@ -9,6 +9,7 @@ let last;
 let connected = false;
 let status = "Connecting…";
 let error;
+const deleteErrors = new Map();
 function select(id) {
   selection = id;
 }
@@ -21,9 +22,46 @@ function update(entries, key, id, item) {
   else entries.splice(at, 1);
 }
 
+function deletionNotice() {
+  for (const [id, failure] of deleteErrors) {
+    if (id !== selection && snapshot.threads.has(id)) continue;
+    const title = "Delete “" + failure.title + "”";
+    return row(
+      {
+        key: "delete-error",
+        role: "alert",
+        label: title,
+        w: "full",
+        px: 24,
+        py: 10,
+        gap: 8,
+        align: "start",
+        shrink: false,
+      },
+      [
+        col({ grow: 1, minW: 0, gap: 4 }, [
+          label(title, "control", { color: "text-strong", wrap: true }),
+          label(failure.error, "body", { color: "status-danger", wrap: true }),
+        ]),
+        iconButton({
+          key: "delete-error-dismiss",
+          title: "Dismiss error",
+          symbol: "close",
+          onPress: () => deleteErrors.delete(id),
+        }),
+      ],
+    );
+  }
+  return null;
+}
+
 module.exports = {
   select,
   patch(patches) {
+    for (const [id, patch] of Object.entries(patches)) {
+      if (patch.deleteError) deleteErrors.set(id, patch.deleteError);
+      else if (patch.deleteError === null) deleteErrors.delete(id);
+    }
     const target = patches[selection]?.openPanel;
     if (target && connected && snapshot.threads.has(selection)) panels.open(selection, target);
   },
@@ -150,6 +188,7 @@ module.exports = {
         ),
       ]),
       row({ w: "full", h: 1, fill: "border-weak" }),
+      deletionNotice(),
       error
         ? row({ key: "kernel-error", pad: 20 }, [
             label(error, "body", { wrap: true, color: "status-danger" }),

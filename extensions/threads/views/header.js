@@ -10,6 +10,7 @@ const {
   label,
   menu,
   menuLayout,
+  menuRow,
   menuDivider,
   menuItem,
   menuItems,
@@ -212,7 +213,7 @@ function act(run) {
   };
 }
 
-function options(thread, invoke, find, panelSearch, autoSettle) {
+function options(thread, invoke, find, panelSearch, autoSettle, canDelete) {
   const action = (command, fixture) => act(invoke ? () => invoke(command) : fixture);
   const settled = thread.section === "settled";
   const threadId = thread.threadId;
@@ -303,21 +304,19 @@ function options(thread, invoke, find, panelSearch, autoSettle) {
     more("auto-settle", "clock", "Auto-settle behavior", autoSettle == null),
     menuDivider(),
     more("copy", "copy", "Copy"),
-    invoke ? null : menuDivider(),
-    invoke
-      ? null
-      : option({
-          key: "options-delete",
-          symbol: "delete",
-          title: "Delete",
-          danger: true,
-          onPress: thread.working
-            ? undefined
-            : () => {
-                open = "delete";
-                sub = null;
-              },
-        }),
+    menuDivider(),
+    option({
+      key: "options-delete",
+      symbol: "delete",
+      title: "Delete",
+      danger: true,
+      onPress: canDelete
+        ? () => {
+            open = "delete";
+            sub = null;
+          }
+        : undefined,
+    }),
   ]);
 }
 
@@ -395,12 +394,16 @@ function submenu(thread, projects, now, invoke, autoSettle) {
   return null;
 }
 
-function confirmDelete(thread) {
+function confirmDelete(thread, invoke) {
+  const title =
+    thread.move?.state === "departed"
+      ? "Delete the local copy of “" + thread.title + "”?"
+      : "Delete “" + thread.title + "”?";
   return col(
     {
       key: "delete-confirm",
       role: "alertdialog",
-      label: "Delete thread",
+      label: title,
       w: 300,
       pad: 14,
       gap: 12,
@@ -410,22 +413,30 @@ function confirmDelete(thread) {
     },
     [
       col({ w: "full", gap: 6 }, [
-        label("Delete “" + thread.title + "”?", "control", {
+        label(title, "control", {
           color: "text-strong",
           weight: 500,
           wrap: true,
         }),
-        thread.worktreePath
-          ? label("Its worktree and branch are deleted too.", "meta", { wrap: true })
-          : null,
+        label(
+          "This permanently deletes the thread, its side chats, subagent threads and checkpoints. Unblock also removes their unshared managed worktrees, including ignored files and temporary branches.",
+          "meta",
+          { wrap: true },
+        ),
       ]),
       row({ w: "full", gap: 8, justify: "end" }, [
-        button({ key: "delete-cancel", title: "Cancel", onPress: close }),
+        menuRow({ id: "delete-cancel", autoFocus: true }, [
+          button({ key: "delete-cancel", title: "Cancel", onPress: close }),
+        ]),
         button({
           key: "delete-confirmed",
           title: "Delete",
           danger: true,
-          onPress: act(() => patch(thread.threadId, { deleted: true })),
+          onPress: act(() => {
+            if (open !== "delete") return;
+            if (invoke) invoke("threads.delete");
+            else patch(thread.threadId, { deleted: true });
+          }),
         }),
       ]),
     ],
@@ -619,11 +630,13 @@ module.exports = function header(
   view,
   { thread, project, projects, compact, panel, connected },
   machine,
-  { now, machines, scripts, invoke, busy, details, loadDetails, find, context, autoSettle },
+  { now, machines, scripts, invoke, busy, details, loadDetails, find, context, autoSettle, loaded },
 ) {
   if (renaming !== thread.threadId) renaming = null;
   if (!invoke) autoSettle = !neverSettles.has(thread.threadId);
   if (sub === "auto-settle" && autoSettle == null) sub = null;
+  const canDelete = !thread.working && (!invoke || loaded);
+  if (open === "delete" && !canDelete) close();
   const panelSearch = panel === "code" || panel === "terminal";
   const optionsButton = iconButton({
     key: "thread-options",
@@ -662,7 +675,7 @@ module.exports = function header(
       }),
     ]),
     open === "options"
-      ? optionsPopover(options(thread, invoke, find, panelSearch, autoSettle))
+      ? optionsPopover(options(thread, invoke, find, panelSearch, autoSettle, canDelete))
       : null,
     open === "options" && sub
       ? anchored(
@@ -676,7 +689,7 @@ module.exports = function header(
           [submenu(thread, projects, now, invoke, autoSettle)],
         )
       : null,
-    open === "delete" ? optionsPopover(confirmDelete(thread)) : null,
+    open === "delete" ? optionsPopover(confirmDelete(thread, invoke)) : null,
     open === "handoff" ? optionsPopover(handoff(thread, project, machines)) : null,
     open === "details" && (machine || details)
       ? anchored(

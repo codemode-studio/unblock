@@ -3775,7 +3775,7 @@ mod tests {
         deliver(
             &mut rt,
             &stream,
-            json!({"kind":"snapshot","projection":{"runs":[],"visibleTurnItems":[]}}),
+            json!({"kind":"snapshot","projection":{"thread":{"id":"t"},"runs":[],"visibleTurnItems":[]}}),
         );
         assert!(rt.find("header-t").is_some());
         assert!(
@@ -3788,7 +3788,6 @@ mod tests {
     fn header_action(rt: &mut Runtime<Window>, key: &str) {
         rt.click("thread-options");
         rt.frame(0.3);
-        assert!(rt.find("options-delete").is_none());
         assert!(rt.find("options-move").is_none());
         assert!(rt.find(key).is_some(), "missing {key}");
         rt.click(key);
@@ -4931,7 +4930,7 @@ mod tests {
         rt.frame(0.3);
         let [x, y, _, h] = rect(&rt, "thread-options");
         let menu = rect(&rt, "thread-options-menu");
-        assert_eq!(menu, [x - 15., y + h + 6., 280., 282.]);
+        assert_eq!(menu, [x - 15., y + h + 6., 280., 323.]);
         for (index, key) in ["find", "pin", "settle", "snooze", "unread"]
             .iter()
             .enumerate()
@@ -5070,6 +5069,117 @@ mod tests {
         header_action(&mut rt, "options-auto-settle");
         assert!(selected(&rt, "auto-settle-never"));
         assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn live_delete_requires_fresh_confirmation_and_never_replays() {
+        let (mut rt, rx) = live_header();
+        rt.click("thread-options");
+        rt.frame(0.3);
+        for _ in 0..10 {
+            if focused(&rt).as_deref() == Some("options-delete") {
+                break;
+            }
+            press(&mut rt, rune::Key::Down);
+        }
+        assert_eq!(focused(&rt).as_deref(), Some("options-delete"));
+        press(&mut rt, rune::Key::Enter);
+        rt.frame(0.3);
+        assert!(shows(&rt, "Delete “Live”?"));
+        assert_eq!(focused(&rt).as_deref(), Some("delete-cancel"));
+        press(&mut rt, rune::Key::Enter);
+        rt.frame(0.3);
+        assert!(rt.find("delete-confirm").is_none());
+        assert!(rx.try_recv().is_err());
+        header_action(&mut rt, "options-delete");
+        offline(&mut rt);
+        let stream = connect(&mut rt, &rx);
+        assert!(rt.find("delete-confirm").is_none());
+        rt.click("thread-options");
+        rt.frame(0.3);
+        assert!(!element(&rt, "options-delete").focusable);
+        deliver(
+            &mut rt,
+            &stream,
+            json!({"kind":"snapshot","projection":{"thread":{"id":"t"},"runs":[],"visibleTurnItems":[]}}),
+        );
+        rt.click("options-delete");
+        rt.frame(0.3);
+        let (x, y) = rt.find("delete-confirmed").unwrap();
+        for _ in 0..2 {
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+        }
+        rt.frame(0.3);
+        let request = rx.try_recv().unwrap();
+        assert_eq!(
+            request["params"],
+            json!({"id":"threads.delete","input":{"threadId":"t"}})
+        );
+        assert!(!element(&rt, "thread-options").focusable);
+        assert!(rt.find("t").is_some() && rx.try_recv().is_err());
+        offline(&mut rt);
+        connect(&mut rt, &rx);
+        reply(&mut rt, &request, json!({"threadId":"t"}));
+        assert!(rt.find("t").is_some() && rx.try_recv().is_err());
+        assert!(shows(
+            &rt,
+            "Connection lost. Check the thread before trying again."
+        ));
+    }
+
+    #[test]
+    fn live_delete_keeps_refusals_local_and_reports_cleanup_after_sidebar_removal() {
+        let (mut rt, rx) = live_header();
+        let remove = |rt: &mut Runtime<Window>| {
+            header_action(rt, "options-delete");
+            rt.click("delete-confirmed");
+            rt.frame(0.3);
+            rx.try_recv().unwrap()
+        };
+        let fail = |request: &Value, reason: &str| {
+            Data::from_json(&json!({"id":request["id"],"error":{"message":reason}}))
+        };
+        let request = remove(&mut rt);
+        receive(&mut rt, fail(&request, "Commit your changes first."));
+        assert!(rt.find("t").is_some() && shows(&rt, "Commit your changes first."));
+        let next = remove(&mut rt);
+        assert!(!shows(&rt, "Commit your changes first."));
+        sidebar_change(
+            &mut rt,
+            json!({"kind":"row.updated","row":{"threadId":"other","projectId":"p","title":"Other","section":"active","orderKey":"b","updatedAt":"2026-12-15T10:10:00Z"}}),
+        );
+        rt.click("other");
+        rt.frame(0.3);
+        receive(&mut rt, fail(&next, "Cleanup failed."));
+        assert!(!shows(&rt, "Cleanup failed."));
+        sidebar_change(&mut rt, json!({"kind":"row.removed","threadId":"t"}));
+        assert!(shows(&rt, "Cleanup failed.") && rt.find("kernel-error").is_none());
+        assert!(element(&rt, "delete-error").label.unwrap().contains("Live"));
+        assert!(rt.find("header-other").is_some());
+        rt.click("delete-error-dismiss");
+        rt.frame(0.3);
+        assert!(!shows(&rt, "Cleanup failed."));
+    }
+
+    #[test]
+    fn live_delete_reports_late_cleanup_when_no_thread_remains() {
+        let (mut rt, rx) = live_header();
+        header_action(&mut rt, "options-delete");
+        rt.click("delete-confirmed");
+        rt.frame(0.3);
+        let request = rx.try_recv().unwrap();
+        sidebar_change(&mut rt, json!({"kind":"row.removed","threadId":"t"}));
+        assert!(shows(&rt, "No threads") && rt.find("delete-error").is_none());
+        let reason = "Thread t is deleted, but its worktree could not be removed.";
+        receive(
+            &mut rt,
+            Data::from_json(&json!({
+                "id":request["id"],
+                "error":{"data":[{"_tag":"Fail","error":{"_tag":"CommandFailed","reason":reason}}]}
+            })),
+        );
+        assert!(shows(&rt, reason) && rt.find("delete-error-dismiss").is_some());
     }
 
     #[test]
