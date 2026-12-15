@@ -58,7 +58,7 @@ impl Kernel {
             loop {
                 if let Ok(socket) = UnixStream::connect(&path) {
                     let result = session(socket, |event| {
-                        if matches!(&event, Event::Message(frame) if frame["id"] == "1" && frame["chunk"] == true)
+                        if matches!(&event, Event::Message(frame) if frame["id"].as_str().is_some_and(is_sidebar) && frame["chunk"] == true)
                         {
                             delay = Duration::from_millis(200);
                         }
@@ -150,8 +150,12 @@ fn rejection(reply: &Value) -> Option<String> {
     None
 }
 
+pub fn is_sidebar(id: &str) -> bool {
+    id == "1" || id.starts_with("sidebar:")
+}
+
 fn sidebar_reloading(frame: &Value) -> bool {
-    if frame["id"] != "1" || frame["error"]["_tag"] != "Cause" {
+    if !frame["id"].as_str().is_some_and(is_sidebar) || frame["error"]["_tag"] != "Cause" {
         return false;
     }
     let Some([cause]) = frame["error"]["data"].as_array().map(Vec::as_slice) else {
@@ -231,6 +235,8 @@ mod tests {
         for (id, stream, tag, reconnect) in [
             ("1", "threads.sidebar", "StreamEnded", true),
             ("1", "threads.sidebar", "StreamNotFound", true),
+            ("sidebar:2", "threads.sidebar", "StreamEnded", true),
+            ("sidebar:2", "threads.sidebar", "StreamNotAllowed", false),
             ("1", "threads.sidebar", "StreamNotAllowed", false),
             ("2", "threads.thread", "StreamEnded", false),
         ] {

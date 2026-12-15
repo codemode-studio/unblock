@@ -589,7 +589,8 @@
     {
       "upstream": "apps/server/src/orchestration-v2/ShellStream.ts",
       "local": "src/orchestration/ShellStream.ts",
-      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
+      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0",
+      "patch": "Use the indexed trim for expanded sidebar subscriptions and keep previously shown settled rows on reconnect."
     },
     {
       "upstream": "apps/server/src/orchestration-v2/ThreadCommandExecutor.ts",

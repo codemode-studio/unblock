@@ -1,0 +1,51 @@
+--- a/src/orchestration/ShellStream.ts
++++ b/src/orchestration/ShellStream.ts
+@@ -236,7 +236,15 @@ interface ShellTrimFacts {
+
+ const NEWEST_SETTLED_KEPT = 25;
+
+-function shellTrimFacts(rows: ReadonlyArray<ShellTrimRow>): ShellTrimFacts {
++interface SettledWindow {
++  readonly olderSettledLimit?: number;
++  readonly settledSince?: DateTime.Utc;
++}
++
++function shellTrimFacts(
++  rows: ReadonlyArray<ShellTrimRow>,
++  { olderSettledLimit = 0, settledSince }: SettledWindow = {},
++): ShellTrimFacts {
+   const subagentParentIds = new Set<string>();
+   const subagentThreadIds = new Set<string>();
+   const remoteTaskParentIds = new Set<string>();
+@@ -255,8 +263,11 @@ function shellTrimFacts(rows: ReadonlyArray<ShellTrimRow>): ShellTrimFacts {
+     }
+   }
+   settledTimes.sort((left, right) => right - left);
+-  // With fewer than 25, the oldest one is the cut, so nothing is older.
+-  const olderSettledBeforeMs = settledTimes[NEWEST_SETTLED_KEPT - 1] ?? settledTimes.at(-1);
++  const oldest = settledTimes[NEWEST_SETTLED_KEPT + olderSettledLimit - 1] ?? settledTimes.at(-1);
++  const olderSettledBeforeMs =
++    oldest === undefined || settledSince === undefined
++      ? oldest
++      : Math.min(oldest, DateTime.toEpochMillis(settledSince));
+   const counts = new Map<ProjectId, number>();
+   const nestedSubagentAncestorIds = new Set<string>();
+   for (const row of rows) {
+@@ -396,7 +407,7 @@ export function omitOlderSettledShells(input: {
+   return omitOlderSettledShellsWith(input, shellTrimFacts(input.threads));
+ }
+
+-interface ShellSubscriberOptions {
++interface ShellSubscriberOptions extends SettledWindow {
+   readonly omitIdleSubagents: boolean;
+   readonly omitOlderSettled: boolean;
+ }
+@@ -425,7 +436,7 @@ function selectSubscriberThreads(
+   index: ReadonlyArray<ActiveShellIndexEntry>,
+   options: ShellSubscriberOptions,
+ ) {
+-  const facts = shellTrimFacts(index);
++  const facts = shellTrimFacts(index, options);
+   const keptSubagentIds = subagentChainIds(
+     index,
+     (entry) => !options.omitIdleSubagents || entry.mayBeLive || entry.hasRemoteTasks,

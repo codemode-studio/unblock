@@ -533,7 +533,8 @@ function footer({ spaces, current, updateReady }) {
   );
 }
 
-function rowList(model, drawRow, switching, expanding, connected) {
+function rowList(model, drawRow, switching, expanding, live) {
+  const connected = live?.connected;
   const exit = "fade spring:0.15";
   const enter = switching || expanding ? "fade spring:0.1" : "none";
   const { entries, versions } = model;
@@ -649,7 +650,13 @@ function rowList(model, drawRow, switching, expanding, connected) {
             focusReturn: "sidebar-rows",
             fill: "bg-weak",
             order,
-            onPress: key === "projects" ? undefined : () => toggle(key, open),
+            onPress:
+              key === "projects"
+                ? undefined
+                : () => {
+                    toggle(key, open);
+                    if (!open && entry.firstPage) live.moreSettled();
+                  },
             keepOnScreen: key === "projects" ? undefined : key,
             enter,
             exit: "none",
@@ -787,8 +794,18 @@ function buildList(snapshot, layout, height) {
     const extra = key === "settled" ? snapshot.olderSettled.reduce((n, p) => n + p.count, 0) : 0;
     if (!rows.length && !extra) return;
     const open = isOpen(key, key !== "snoozed" && key !== "settled");
-    push({ key, section: true, open, count: rows.length + extra, gap: sectionGap });
-    if (open) threadsOf(rows, key).forEach(push);
+    const more = snapshot.live && extra > 0;
+    push({
+      key,
+      section: true,
+      open,
+      count: rows.length + extra,
+      gap: sectionGap,
+      firstPage: more && !rows.length,
+    });
+    if (!open) return;
+    threadsOf(rows, key).forEach(push);
+    if (more) push({ key: "settled-more", more: true });
   }
   const bots = snapshot.bots;
   if (bots.length) {
@@ -965,6 +982,8 @@ function render(snapshot, visible, layout, selection, select, sidebarHeight, red
       model.versions[next] = model.base[next] * 4096 + (model.stamp++ % 4095) + 1;
     model.selection = selection;
   }
+  if (model.entries.at(-1)?.more)
+    model.versions[model.entries.length - 1] = live.paging ? 1 : live.settledError ? 2 : 0;
   const editing = renamingGroup ?? groupMenu;
   if (live && editing) {
     const matches = (candidate) => candidate.key === editing.key;
@@ -989,6 +1008,23 @@ function render(snapshot, visible, layout, selection, select, sidebarHeight, red
   const byProject = layout === "by-project";
   function drawRow(entry, options) {
     const { key, thread, project, members, needsYou, working, open } = entry;
+    if (entry.more) {
+      const title = live.settledError ? "Retry" : "Show older threads";
+      return item(
+        key,
+        title,
+        false,
+        live.connected && !live.paging ? live.moreSettled : undefined,
+        [
+          label(title, "body", { color: "text-weak", shrink: false }),
+          live.paging ? progress("settled-progress", "Loading older threads") : null,
+          live.settledError
+            ? label(live.settledError, "meta", { color: "status-danger", truncate: true, minW: 0 })
+            : null,
+        ],
+        options,
+      );
+    }
     if (entry.bot) return botRow(entry.bot, selection === key, () => select(key), options);
     if (thread) {
       const selected = selection === key;
@@ -1132,7 +1168,7 @@ function render(snapshot, visible, layout, selection, select, sidebarHeight, red
       minH: 0,
       pt: 12,
     },
-    rowList(model, drawRow, switching, model.entries.length > previousCount, live?.connected),
+    rowList(model, drawRow, switching, model.entries.length > previousCount, live),
     live
       ? []
       : [

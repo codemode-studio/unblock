@@ -20,6 +20,10 @@ const projectEdits = new Map();
 const groupEdits = new Map();
 const outgoing = [];
 let serial = 0;
+let stream = "1";
+let settledLimit = 0;
+let paging;
+let settledError;
 const lostGroupEdit = "Connection lost. Check the group before trying again.";
 const lostProjectEdit = "Connection lost. Check the project before trying again.";
 
@@ -27,6 +31,25 @@ function invoke(id, input) {
   const key = "shell:" + ++serial;
   outgoing.push({ id: key, method: "command.invoke", params: { id, input } });
   return key;
+}
+
+function subscribe(id = "1", limit = settledLimit) {
+  const input = {};
+  if (limit) {
+    input.olderSettledLimit = limit;
+    for (const { settledAt } of snapshot.bySection.get("settled") ?? []) {
+      if (settledAt && (!input.settledSince || settledAt < input.settledSince))
+        input.settledSince = settledAt;
+    }
+  }
+  return { id, method: "stream.subscribe", params: { id: "threads.sidebar", input } };
+}
+
+function moreSettled() {
+  if (!connected || paging || !data.olderSettled.some((entry) => entry.count > 0)) return;
+  settledError = null;
+  paging = subscribe("sidebar:" + ++serial, settledLimit + 25);
+  outgoing.push(paging);
 }
 
 function reindex() {
@@ -84,6 +107,9 @@ function editGroup(group, name) {
 }
 
 function disconnect() {
+  stream = "1";
+  paging = null;
+  settledError = null;
   connected = false;
   listing = null;
   listError = null;
@@ -151,6 +177,7 @@ function editNotice(key, edits) {
 
 module.exports = {
   select,
+  subscribe,
   drain() {
     return outgoing.splice(0);
   },
@@ -227,6 +254,18 @@ module.exports = {
     status = "Reconnecting";
   },
   sidebar(frame) {
+    if (paging && frame.id === paging.id) {
+      if (!frame.chunk) {
+        paging = null;
+        settledError = rpc.reason(frame.error, "Couldn’t load older threads.");
+        return;
+      }
+      if (frame.result[0]?.item.kind !== "snapshot") return;
+      outgoing.push({ method: "@effect/rpc/Interrupt", params: { requestId: stream } });
+      stream = paging.id;
+      settledLimit = paging.params.input.olderSettledLimit;
+      paging = null;
+    } else if (frame.id != null && frame.id !== stream) return;
     if (!frame.chunk) {
       disconnect();
       error = rpc.interrupted(frame.error)
@@ -242,9 +281,11 @@ module.exports = {
           data = item;
           last = data.rows.find((t) => t.threadId === last?.threadId);
           error = null;
-          connected = true;
-          status = "Connected";
-          refreshProjects();
+          if (!connected) {
+            connected = true;
+            status = "Connected";
+            refreshProjects();
+          }
           if (selection !== "new" && !data.rows.some((t) => t.threadId === selection))
             selection = null;
           break;
@@ -308,6 +349,9 @@ module.exports = {
       connected,
       editGroup,
       groupEdits,
+      moreSettled,
+      paging: !!paging,
+      settledError,
       setLayout,
       listed,
       canPin,

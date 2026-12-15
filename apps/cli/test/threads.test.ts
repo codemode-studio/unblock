@@ -173,6 +173,7 @@ interface Item {
   readonly threadId?: string;
   readonly row?: SidebarRow;
   readonly rows?: ReadonlyArray<SidebarRow>;
+  readonly olderSettled?: ReadonlyArray<{ readonly projectId: string; readonly count: number }>;
   readonly snapshot?: {
     readonly threads: ReadonlyArray<ShellThread>;
     readonly olderSettled?: {
@@ -3712,7 +3713,7 @@ describe("a thread in a Git repository", () => {
   );
 
   it(
-    "leaves the threads settled before the 25 newest settled out of the shell snapshot, counts them per project, and pages them with threads.olderSettled",
+    "keeps the 25 newest settled rows by default and streams older rows as the sidebar expands",
     SLOW,
     async () => {
       const settledFolder = NodePath.join(home, "settled");
@@ -3742,6 +3743,14 @@ describe("a thread in a Git repository", () => {
           const first = yield* page();
           const second = yield* page(first.nextCursor ?? "");
           const settled = yield* listed(true);
+          const sidebar = yield* follow("threads.sidebar", { olderSettledLimit: 1 });
+          const expanded = (yield* sidebar.next).item;
+          const included = expanded.rows?.find((row) => row.threadId === threadIds[1]);
+          expect(included?.section).toBe("settled");
+          const restored = yield* follow("threads.sidebar", { settledSince: included?.settledAt });
+          const reopened = (yield* restored.next).item;
+          yield* invoke("threads.rename", { threadId: threadIds[1], title: "Revised schedule" });
+          const renamed = yield* sidebar.waitFor((item) => item.row?.threadId === threadIds[1]);
           yield* Effect.forEach(threadIds, (threadId) => invoke("threads.delete", { threadId }));
           const inSnapshot = new Set(snapshot?.threads.map((thread) => thread.id));
           return {
@@ -3755,6 +3764,14 @@ describe("a thread in a Git repository", () => {
               more: nextCursor !== null,
             })),
             allSettledListed: threadIds.every((threadId) => settled.includes(threadId)),
+            windows: [expanded, reopened].map((item) => ({
+              visible: threadIds
+                .slice(0, 2)
+                .filter((id) => item.rows?.some((row) => row.threadId === id)),
+              remaining: item.olderSettled?.find((p) => p.projectId === projection.thread.projectId)
+                ?.count,
+            })),
+            updatedTitle: renamed.item.row?.title,
           };
         }),
       );
@@ -3768,6 +3785,11 @@ describe("a thread in a Git repository", () => {
           { threads: [oldest], more: false },
         ],
         allSettledListed: true,
+        windows: [
+          { visible: [secondOldest], remaining: 1 },
+          { visible: [secondOldest], remaining: 1 },
+        ],
+        updatedTitle: "Revised schedule",
       });
     },
   );

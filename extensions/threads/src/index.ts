@@ -142,8 +142,8 @@ const Shell = Stream.make("threads.shell", {
 const SidebarStream = Stream.make("threads.sidebar", {
   title: "Thread list",
   description:
-    "One row per thread with its section (pinned, active, working, snoozed or settled), its orderKey there and what the row shows; the projects the rows are in; and per project how many older settled threads threads.olderSettled lists. A snapshot, then each row, project or count that changed, also when a snooze ends. Resuming with after sends what changed since that sequence and then resumed, or a snapshot when this kernel no longer knows that sequence.",
-  input: Schema.Struct({}),
+    "Threads by section and orderKey, their projects and counts of older settled threads per project. Includes the newest 25 settled threads, plus olderSettledLimit more and any settled since settledSince. A snapshot, then each changed row, project or count, including snooze expiry. Resume with after for changes and resumed, or a fresh snapshot if the sequence expired.",
+  input: Sidebar.Input,
   item: Sidebar.Item,
   access: "read",
   acceptsLinks: true,
@@ -440,8 +440,8 @@ export default Extension.make({
       Effect.provideContext(services),
     );
     const sidebarJournal = yield* Sidebar.makeJournal;
-    yield* Stream.handle(SidebarStream, (_, { after }) =>
-      ShellStream.sidebar(machine, sidebarJournal, after),
+    yield* Stream.handle(SidebarStream, (input, { after }) =>
+      ShellStream.sidebar(machine, sidebarJournal, input, after),
     ).pipe(Effect.provideContext(services));
     yield* Stream.handle(Thread, (input, { after }) => ThreadStream.subscribe(input, after)).pipe(
       Effect.provideContext(services),

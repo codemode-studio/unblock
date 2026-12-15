@@ -1,6 +1,7 @@
 import {
   type EnvironmentId,
   isOlderSettledThreadShell,
+  NonNegativeInt,
   OrchestrationProjectShell,
   OrchestrationV2OlderSettledCount,
   type OrchestrationV2ShellStreamItem,
@@ -20,6 +21,12 @@ import * as Stream from "effect/Stream";
 import * as Struct from "effect/Struct";
 
 import { Row, rows } from "./sidebar-rows.ts";
+
+export const Input = Schema.Struct({
+  olderSettledLimit: Schema.optionalKey(NonNegativeInt),
+  settledSince: Schema.optionalKey(Schema.DateTimeUtcFromString),
+});
+export type Input = typeof Input.Type;
 
 export const Project = OrchestrationProjectShell.mapFields(
   Struct.pick(["id", "title", "workspaceRoot", "faviconPath", "projectIcon"]),

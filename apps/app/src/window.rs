@@ -1,4 +1,4 @@
-use crate::kernel::{Event, Kernel};
+use crate::kernel::{Event, Kernel, is_sidebar};
 use crate::{theme::Theme, view::View};
 use rune::{AppSpec, Chrome, Cx, El, memo::memo};
 use rune_psychoscript::{Data, HostNode, Sources};
@@ -466,11 +466,11 @@ impl Window {
     }
 
     fn thread_frame(&mut self, frame: Data) -> Result<(), rune_psychoscript::ScriptError> {
-        if frame
-            .get("id")
-            .as_str()
-            .is_some_and(|id| id.starts_with("shell:"))
-        {
+        let id = frame.get("id").as_str();
+        if id.is_none_or(is_sidebar) {
+            return self.shell.script.call("sidebar", [frame]);
+        }
+        if id.is_some_and(|id| id.starts_with("shell:")) {
             return self.shell.script.call("receive", [frame]);
         }
         if let Data::String(thread_id) = self.rows.script.query("receive", [frame])? {
@@ -503,22 +503,12 @@ impl Window {
                     self.shell.script.call("rejected", [Data::String(reason)])
                 }
                 Event::Connected(writer) => {
-                    let _ = writer.send(serde_json::json!({
-                        "method": "stream.subscribe",
-                        "id": "1",
-                        "params": {"id": "threads.sidebar", "input": {}}
-                    }));
-                    kernel.writer = Some(writer);
-                    Ok(())
+                    self.shell.script.query("subscribe", []).map(|request| {
+                        let _ = writer.send(request.to_json());
+                        kernel.writer = Some(writer);
+                    })
                 }
-                Event::Message(frame) => {
-                    let data = Data::from_json(&frame);
-                    if frame["id"] == "1" || frame["id"].is_null() {
-                        self.shell.script.call("sidebar", [data])
-                    } else {
-                        self.thread_frame(data)
-                    }
-                }
+                Event::Message(frame) => self.thread_frame(Data::from_json(&frame)),
             };
             if let Err(error) = result {
                 eprintln!("kernel: {}", error.message);
@@ -962,6 +952,110 @@ mod tests {
         );
         rt.frame(0.5);
         (rt, rx)
+    }
+
+    #[test]
+    fn live_settled_pages_in_both_layouts_without_replacing_the_workspace() {
+        let (mut rt, rx) = live_header();
+        let counts = |count| json!([{"projectId":"p","count":count}]);
+        let active = json!({"threadId":"t","title":"Live","projectId":"p","section":"active",
+            "orderKey":"a","providerInstanceId":"scripted","updatedAt":"2026-12-15T10:10:00Z"});
+        let since = "2026-10-01T00:00:00.000Z";
+        let older = json!({"threadId":"old","title":"Earlier","projectId":"p","section":"settled",
+            "orderKey":"b","providerInstanceId":"scripted","settledAt":since,"updatedAt":since});
+        let snapshot = |remaining| {
+            json!({"kind":"snapshot","projects":[{"id":"p","title":"Project","workspaceRoot":"/repo"}],
+            "rows":[active,older],"olderSettled":counts(remaining)})
+        };
+        rt.click("composer-t");
+        rt.paste("Keep writing");
+        sidebar_change(
+            &mut rt,
+            json!({"kind":"olderSettled","olderSettled":counts(26)}),
+        );
+        assert!(rt.find("settled-more").is_none() && rx.try_recv().is_err());
+        rt.click("settled");
+        rt.frame(0.5);
+        let first = rx
+            .try_recv()
+            .expect("expanding a count-only Settled shelf requests its first page");
+        assert_eq!(first["method"], "stream.subscribe");
+        assert_eq!(
+            first["params"],
+            json!({"id":"threads.sidebar","input":{"olderSettledLimit":25}})
+        );
+        let id = first["id"].as_str().unwrap();
+        assert_ne!(id, "1");
+        assert!(rt.find("settled-progress").is_some());
+        rt.click("settled-more");
+        rt.frame(0.2);
+        assert!(rx.try_recv().is_err());
+        deliver(&mut rt, id, snapshot(25));
+        assert_eq!(
+            rx.try_recv().unwrap(),
+            json!({"method":"@effect/rpc/Interrupt","params":{"requestId":"1"}})
+        );
+        receive(&mut rt, interrupted("1"));
+        sidebar_change(&mut rt, json!({"kind":"row.removed","threadId":"old"}));
+        assert!(rt.find("old").is_some() && shows(&rt, "Keep writing"));
+        assert!(shows(&rt, "26") && rt.find("settled-progress").is_none());
+        rt.click("settled");
+        rt.frame(0.5);
+        rt.click("settled");
+        rt.frame(0.5);
+        assert!(rx.try_recv().is_err());
+        rt.click("by-project");
+        rt.frame(0.5);
+        answer_projects(&mut rt, &rx);
+        rt.update(|_, tx| tx.focus("old", true));
+        rt.frame(0.016);
+        press(&mut rt, rune::Key::Down);
+        assert_eq!(rt.presented_focus_key(), Some("settled-more"));
+        press(&mut rt, rune::Key::Enter);
+        let next = rx.try_recv().unwrap();
+        assert_eq!(
+            next["params"]["input"],
+            json!({"olderSettledLimit":50,"settledSince":since})
+        );
+        receive(
+            &mut rt,
+            Data::from_json(&json!({"id":next["id"],"error":{"message":"Unavailable"}})),
+        );
+        assert!(rt.find("old").is_some() && rt.find("kernel-error").is_none());
+        assert!(shows(&rt, "Retry") && shows(&rt, "Unavailable"));
+        rt.click("settled-more");
+        rt.frame(0.2);
+        let retry = rx.try_recv().unwrap();
+        assert_eq!(retry["params"], next["params"]);
+        deliver(&mut rt, retry["id"].as_str().unwrap(), snapshot(0));
+        rt.frame(0.5);
+        assert_eq!(rx.try_recv().unwrap()["params"]["requestId"], id);
+        assert!(rt.find("settled-more").is_none() && shows(&rt, "Keep writing"));
+        let current = retry["id"].as_str().unwrap();
+        deliver(
+            &mut rt,
+            current,
+            json!({"kind":"olderSettled","olderSettled":counts(3)}),
+        );
+        rt.frame(0.5);
+        assert!(rx.try_recv().is_err());
+        rt.click("settled-more");
+        rt.frame(0.2);
+        let pending = rx.try_recv().unwrap();
+        assert_eq!(pending["params"]["input"]["olderSettledLimit"], 75);
+        offline(&mut rt);
+        deliver(&mut rt, pending["id"].as_str().unwrap(), snapshot(0));
+        rt.update(|s, _| {
+            let restore = s.shell.script.query("subscribe", []).unwrap().to_json();
+            assert_eq!(restore["id"], "1");
+            assert_eq!(restore["params"], retry["params"]);
+        });
+        deliver(&mut rt, "1", snapshot(3));
+        assert!(shows(&rt, "Keep writing") && rt.find("old").is_some());
+        assert!(
+            !rx.try_iter()
+                .any(|call| call["params"]["id"] == "threads.sidebar")
+        );
     }
 
     #[test]

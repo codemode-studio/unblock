@@ -59,7 +59,7 @@ const sequenced = (
 };
 
 /** The active threads, the projects, and per project how many older settled threads it leaves out. */
-const boundedSnapshot = Effect.gen(function* () {
+const boundedSnapshot = Effect.fnUntraced(function* (window: Sidebar.Input = {}) {
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   return yield* loadSubscriberShellSnapshot({
     sql: yield* SqlClient.SqlClient,
@@ -74,11 +74,11 @@ const boundedSnapshot = Effect.gen(function* () {
       .pipe(Effect.map((all) => all.filter(isUserProject))),
     latestSequence: (yield* OrchestrationEventStore.OrchestrationEventStore)
       .latestApplicationSequence,
-    options: { omitIdleSubagents: false, omitOlderSettled: true },
+    options: { omitIdleSubagents: false, omitOlderSettled: true, ...window },
   });
 });
 
-const shellItems = (after: number | undefined) =>
+const shellItems = (after: number | undefined, window?: Sidebar.Input) =>
   Stream.unwrap(
     Effect.gen(function* () {
       const threadManagement = yield* ThreadManagementService.ThreadManagementService;
@@ -86,7 +86,7 @@ const shellItems = (after: number | undefined) =>
       const projects = yield* ProjectStore.ProjectStoreV2;
       let subagentThreadIds = new Set<string>();
 
-      const loadSnapshot = Effect.map(boundedSnapshot, (loaded) => {
+      const loadSnapshot = Effect.map(boundedSnapshot(window), (loaded) => {
         subagentThreadIds = loaded.subagentThreadIds;
         return loaded.snapshot;
       });
@@ -255,12 +255,13 @@ const countOlderSettled = Effect.fnUntraced(function* (before: string) {
 export const sidebar = (
   environmentId: EnvironmentId,
   journal: Sidebar.Journal,
+  input: Sidebar.Input,
   after: number | undefined,
 ) =>
   Stream.unwrap(
     Effect.map(Effect.context<ThreadManagementService.ThreadManagementService>(), (services) =>
       Sidebar.fromShell(
-        shellItems(undefined),
+        shellItems(undefined, input),
         {
           environmentId,
           countOlderSettled: (before) =>
@@ -325,7 +326,7 @@ export const register = Command.handle(
       const start =
         cursor === undefined
           ? Option.map(
-              Option.fromNullishOr((yield* boundedSnapshot).snapshot.olderSettled),
+              Option.fromNullishOr((yield* boundedSnapshot()).snapshot.olderSettled),
               (older) => ({ settledAt: older.before }),
             )
           : decodeOlderSettledCursor(cursor);
