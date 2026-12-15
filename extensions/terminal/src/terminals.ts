@@ -3,7 +3,7 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import { type Caller, rank } from "@unblock/contracts/caller";
+import { type Caller, localPerson, rank } from "@unblock/contracts/caller";
 import {
   THREAD_CREDENTIAL_ENV,
   THREAD_HOME_ENV,
@@ -47,6 +47,7 @@ export const Item = Schema.Union([
     type: Schema.Literal("snapshot"),
     terminal: Terminal,
     attachmentId: Schema.String,
+    role: Schema.optionalKey(Schema.Literals(["controller", "observer"])),
     screen: Schema.String,
   }),
   Schema.Struct({ type: Schema.Literal("output"), data: Schema.String }),
@@ -534,7 +535,6 @@ export const make = (options: {
               .subscribe(input.terminalId, {
                 offset: process.output_tail,
                 attachmentId,
-                role: "observer",
               })
               .pipe(Effect.mapError(explain));
             yield* ok({
@@ -672,7 +672,6 @@ export const make = (options: {
               .subscribe(terminal.terminalId, {
                 offset: openedHere ? process.output_head : process.output_tail,
                 attachmentId,
-                role: "observer",
               })
               .pipe(Effect.mapError(explain));
             let foreground = attached.process.pty?.foreground_process ?? null;
@@ -752,13 +751,26 @@ export const make = (options: {
       });
 
     const watch = (
-      input: { threadId: string; terminalId: number; attachmentId?: string | undefined },
+      input: {
+        threadId: string;
+        terminalId: number;
+        attachmentId?: string | undefined;
+        claimIfFree?: boolean | undefined;
+      },
       after: number | undefined,
       caller: Caller,
     ): Stream.Stream<{ sequence: number; item: Item }, Command.Failure> =>
       Stream.unwrap(
         Effect.gen(function* () {
           yield* reach(caller, input.threadId);
+          if (input.claimIfFree) {
+            if (!localPerson(caller))
+              return yield* fail("Only a local person can claim terminal input on open.");
+            if (input.attachmentId !== undefined || after !== undefined)
+              return yield* fail(
+                "Use claimIfFree on a new watch without an attachmentId or offset.",
+              );
+          }
           const current = yield* find(input.threadId, input.terminalId);
           if (input.attachmentId !== undefined) {
             yield* yours(caller, input.terminalId, input.attachmentId);
@@ -767,7 +779,7 @@ export const make = (options: {
           attachments.set(attachmentId, { terminalId: input.terminalId, owner: ownerOf(caller) });
           const attach = (offset: number) =>
             daemon
-              .subscribe(input.terminalId, { offset, attachmentId, role: "observer" })
+              .subscribe(input.terminalId, { offset, attachmentId, claimIfFree: input.claimIfFree })
               .pipe(Effect.mapError(explain));
           const live = (
             start: number,
@@ -838,6 +850,7 @@ export const make = (options: {
               type: "snapshot" as const,
               terminal: toTerminal(snapshot.process),
               attachmentId,
+              ...(input.claimIfFree ? { role: attached.role } : {}),
               screen: snapshot.checkpoint_base64,
             },
           }).pipe(

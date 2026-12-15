@@ -37,6 +37,7 @@ const Item = Schema.Union([
     type: Schema.Literal("snapshot"),
     terminal: Terminal,
     attachmentId: Schema.String,
+    role: Schema.optional(Schema.Literals(["controller", "observer"])),
     screen: Schema.String,
   }),
   Schema.Struct({ type: Schema.Literal("output"), data: Schema.String }),
@@ -123,12 +124,8 @@ const subscription = (input: object, after?: number, caller?: Caller) =>
 
 const watch = (input: object, after?: number) =>
   Effect.gen(function* () {
-    const items = yield* Queue.unbounded<StreamItem>();
     const stream = yield* subscription(input, after);
-    yield* stream.pipe(
-      Stream.runForEach((item) => Queue.offer(items, item)),
-      Effect.forkScoped,
-    );
+    const items = yield* Stream.toQueue(stream, { capacity: "unbounded" });
     const seen: Array<Seen> = [];
     let text = "";
     const next = Effect.map(Queue.take(items), ({ sequence, item }) => {
@@ -329,6 +326,51 @@ describe("a thread's terminal", () => {
   );
 
   it(
+    "gives a free shell to just one of two windows and keeps the other watching",
+    SLOW,
+    async () => {
+      const result = await kernel.run(
+        Effect.gen(function* () {
+          const { threadId } = yield* createThread(kernel.home, "reopen");
+          const { terminalId } = yield* invoke<Terminal>("terminal.open", { threadId });
+          const key = { threadId, terminalId };
+          const claim = { ...key, claimIfFree: true };
+          const connect = Effect.gen(function* () {
+            const window = yield* watch(claim);
+            const { item } = yield* window.waitFor(() => true);
+            if (item.type !== "snapshot") return yield* Effect.die("Expected a terminal snapshot");
+            return { ...item, window };
+          });
+          const windows = yield* Effect.all([connect, connect], { concurrency: 2 });
+          const writer = windows.find((w) => w.role === "controller");
+          const reader = windows.find((w) => w.role === "observer");
+          if (!writer || !reader) {
+            return yield* Effect.die(
+              `Expected one controller and one observer, got ${windows.map((w) => String(w.role))}`,
+            );
+          }
+          const denied = yield* why(
+            invoke("terminal.write", {
+              ...key,
+              attachmentId: reader.attachmentId,
+              data: "echo no\n",
+            }),
+          );
+          yield* invoke("terminal.write", {
+            ...key,
+            attachmentId: writer.attachmentId,
+            data: "printf '%s-%s\\n' keyboard restored\n",
+          });
+          yield* reader.window.shows("keyboard-restored");
+          yield* invoke("terminal.close", key);
+          return denied;
+        }),
+      );
+      expect(result).toContain("does not control terminal");
+    },
+  );
+
+  it(
     "lets nobody but the watcher it was given to use an attachment, so a read-only watcher cannot take over the one in control",
     SLOW,
     async () => {
@@ -345,6 +387,7 @@ describe("a thread's terminal", () => {
             cols: 80,
             rows: 24,
           });
+          const claim = yield* refusal({ ...key, claimIfFree: true }, { level: "read-only" });
           const readOnly = yield* refusal(
             { ...key, attachmentId: controller },
             { level: "read-only" },
@@ -368,12 +411,17 @@ describe("a thread's terminal", () => {
           });
           yield* person.shows("still-mine");
           yield* invoke("terminal.close", key);
-          return { readOnly, agent, control };
+          return { readOnly, agent, control, claim };
         }),
       );
 
       const refused = expect.stringContaining("is not a watcher terminal.output gave you");
-      expect(result).toEqual({ readOnly: refused, agent: refused, control: refused });
+      expect(result).toEqual({
+        readOnly: refused,
+        agent: refused,
+        control: refused,
+        claim: expect.stringContaining("local person"),
+      });
     },
   );
 

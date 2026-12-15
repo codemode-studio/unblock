@@ -471,22 +471,29 @@ await verify(async (socket) => {
       await tap("panel-close-terminal-1");
       await tap("panel-new");
       await tap("surface-terminal");
-      await wait({ key: "terminal-control", text: after });
-      const observer = await capture("terminal-observer");
-      assert.ok(!observer.some((e) => e.key === "terminal-prompt"));
+      await wait({ key: "terminal-prompt", text: after });
+      const shell = await capture("terminal-reopened");
+      assert.ok(shell.some((e) => e.focused && e.key?.startsWith("prompt-")));
+      assert.ok(!shell.some((e) => e.key === "terminal-control"));
+      await input(
+        { type: "type", text: "printf '%s-%s\\n' resumed shell", every: 0 },
+        { type: "key", name: "Enter" },
+        { type: "key-up", name: "Enter" },
+      );
+      await wait({ key: "terminal-view", text: "resumed-shell" });
       const { terminals } = await run("terminal.list", target);
       assert.deepEqual(
         terminals.map((session) => session.terminalId),
         [terminal.terminalId],
       );
-      await tap("terminal-control");
-      await wait({ key: "terminal-prompt" });
       await tap("terminal-menu");
       await tap("terminal-end");
       await wait({ key: "terminal-empty" });
       await wait({ key: "terminal-new" });
       assert.deepEqual((await run("terminal.list", target)).terminals, []);
-      passed("The worktree shell kept its output after detaching and closed only on End session");
+      passed(
+        "Reopening the same worktree shell restored history and keyboard input without a click",
+      );
 
       await tap(threadId);
       await wait({ key: "composer-" + threadId, text: resumed });

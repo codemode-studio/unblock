@@ -135,8 +135,6 @@ export const WireResponse = Schema.Union([
 export type WireResponse = typeof WireResponse.Type;
 export type Attached = Extract<WireResponse, { type: "attached" }>;
 
-export type Role = "controller" | "observer";
-
 export type StreamEvent =
   | {
       readonly type: "output";
@@ -158,7 +156,7 @@ export type StreamEvent =
 export interface SubscribeInput {
   readonly offset: number;
   readonly attachmentId: string;
-  readonly role: Role;
+  readonly claimIfFree?: boolean | undefined;
 }
 
 export class DaemonError extends Data.TaggedError("TerminalDaemonError")<{
@@ -583,6 +581,21 @@ const oneShot = Effect.fnUntraced(function* (registration: Registration, request
 });
 
 async function openSubscription(registration: Registration, id: number, input: SubscribeInput) {
+  if (input.claimIfFree) {
+    const claimed = await attach(registration, id, input, "controller");
+    if (claimed) return claimed;
+  }
+  const observer = await attach(registration, id, input, "observer");
+  if (!observer) throw new Error("the terminal daemon closed before attaching");
+  return observer;
+}
+
+async function attach(
+  registration: Registration,
+  id: number,
+  input: SubscribeInput,
+  role: Attached["role"],
+) {
   const socket = NodeNet.createConnection(registration.socket);
   const frames = decoder(socket);
   try {
@@ -599,13 +612,17 @@ async function openSubscription(registration: Registration, id: number, input: S
           id,
           offset: input.offset,
           attachment_id: input.attachmentId,
-          role: input.role,
+          role,
           takeover: false,
         },
       }),
     );
     const initial = await frames.next();
-    if (initial.done) throw new Error("the terminal daemon closed before attaching");
+    // Protocol 9 closes the subscription without a frame when another client holds control.
+    if (initial.done) {
+      socket.destroy();
+      return;
+    }
     const response = decode(initial.value);
     if (response.type === "error") {
       throw new DaemonError({ kind: "request", message: response.message });

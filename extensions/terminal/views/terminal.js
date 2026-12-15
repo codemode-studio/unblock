@@ -53,11 +53,12 @@ function prompt(state, id, expanded, live, prefix) {
   if (live && live.session.history === undefined) return null;
   if (live && !live.writable) {
     if (live.session.status !== "running") return label("Session ended", "control");
-    return live.canControl
-      ? row({ key: "terminal-observer", pt: 10, enter: "none", exit: "none" }, [
-          button({ key: "terminal-control", title: "Take control", onPress: live.take }),
-        ])
-      : null;
+    if (!live.access) return null;
+    return row({ key: "terminal-observer", pt: 10, enter: "none", exit: "none" }, [
+      live.access === "occupied"
+        ? button({ key: "terminal-control", title: "Take control", onPress: live.take })
+        : button({ key: "terminal-use", title: "Use terminal", onPress: live.use }),
+    ]);
   }
   function edit(value) {
     state.draft = value;

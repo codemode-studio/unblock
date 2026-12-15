@@ -17,15 +17,20 @@ module.exports = function session({ threadId, cwd, startIfEmpty }, call, interru
     current = null;
   }
 
-  function watch(selected, created = false) {
+  function watch(selected, requestInput = false) {
     const info = { ...selected };
-    if (detached || current?.pty.session.terminalId === info.terminalId) return;
+    if (detached || (!requestInput && current?.pty.session.terminalId === info.terminalId)) return;
     detach();
     error = null;
     const { terminalId } = info;
-    let stream = call("stream.subscribe", "terminal.output", { threadId, terminalId });
+    const claimIfFree = info.status === "running" && (requestInput || info.openedBy === "person");
+    let stream = call("stream.subscribe", "terminal.output", {
+      threadId,
+      terminalId,
+      ...(claimIfFree ? { claimIfFree } : {}),
+    });
     let attachmentId;
-    let controller;
+    let role;
     let control;
     let closing;
     let read;
@@ -36,27 +41,32 @@ module.exports = function session({ threadId, cwd, startIfEmpty }, call, interru
       if (read) dirty = true;
       else read = invoke("read", { terminalId, rows: 120 });
     }
-    function release() {
-      controller = null;
+    function release(next) {
+      role = next;
       state.pending = null;
       state.draft = "";
       state.revision++;
     }
-    function take() {
-      if (!pty.canControl || current !== state) return;
-      error = null;
-      const { cols, rows } = pty.session;
-      control = invoke("control", { terminalId, attachmentId, cols, rows });
-    }
     const pty = {
       session: info,
-      get canControl() {
-        return !!stream && !!attachmentId && !control && !closing && info.status === "running";
+      get access() {
+        if (!stream || !attachmentId || control || closing || info.status !== "running")
+          return undefined;
+        return role;
       },
       get writable() {
-        return this.canControl && controller === attachmentId;
+        return this.access === "controller";
       },
-      take,
+      use() {
+        if (current === state && pty.access === "observer") watch(info, true);
+      },
+      take() {
+        if (current !== state || pty.access !== "occupied") return;
+        error = null;
+        role = undefined;
+        const { cols, rows } = info;
+        control = invoke("control", { terminalId, attachmentId, cols, rows });
+      },
       stop() {
         if (stream) interrupt(stream);
         stream = null;
@@ -87,8 +97,11 @@ module.exports = function session({ threadId, cwd, startIfEmpty }, call, interru
                 case "snapshot":
                   Object.assign(info, item.terminal);
                   attachmentId = item.attachmentId;
-                  if (created) take();
-                  created = false;
+                  if (!claimIfFree) role = "observer";
+                  else if (item.role === "controller") role = "controller";
+                  else if (item.role === "observer") role = "occupied";
+                  else if (info.status === "running")
+                    error = "Update the kernel to enable terminal input.";
                   refresh();
                   break;
                 case "output":
@@ -100,8 +113,8 @@ module.exports = function session({ threadId, cwd, startIfEmpty }, call, interru
                   refresh();
                   break;
                 case "controller":
-                  if (item.attachmentId !== attachmentId) release();
-                  else controller = item.attachmentId;
+                  if (item.attachmentId === attachmentId) role = "controller";
+                  else release(item.attachmentId === null ? "observer" : "occupied");
                   break;
                 case "title":
                   info.title = item.title;
@@ -134,7 +147,7 @@ module.exports = function session({ threadId, cwd, startIfEmpty }, call, interru
           }
         } else if (!writes.delete(id)) return false;
         if (frame.error) {
-          release();
+          release(role === "occupied" ? "occupied" : "observer");
           error = rpc.reason(
             frame.error,
             "Terminal request failed. Check the session before trying again.",
@@ -160,15 +173,16 @@ module.exports = function session({ threadId, cwd, startIfEmpty }, call, interru
         if (!frame.error) {
           sessions = frame.result.terminals;
           if (!current) {
-            const running = sessions.findLast((s) => s.status === "running");
-            if (running) watch(running);
+            const running = sessions.filter((s) => s.status === "running");
+            const selected = running.findLast((s) => s.openedBy === "person") ?? running.at(-1);
+            if (selected) watch(selected);
           }
         }
       } else if (frame.id === opening) {
         opening = null;
         if (!frame.error) {
           sessions.push(frame.result);
-          watch(frame.result, true);
+          watch(frame.result);
         }
       } else return current?.pty.receive(frame);
       if (frame.error) error = rpc.reason(frame.error, "Could not open the terminal.");

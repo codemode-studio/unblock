@@ -134,8 +134,12 @@ const Run = Command.make("terminal.run", {
 const Output = Stream.make("terminal.output", {
   title: "A terminal's output",
   description:
-    "A redraw of the screen (snapshot, with this watcher's attachmentId, which only its caller can use to resume or take control), then the output after it, in base64; each sequence is the byte offset reached. Resuming after a sequence the terminal still holds sends only what came after it, else a new snapshot.",
-  input: Schema.Struct({ ...TerminalInput.fields, attachmentId: Schema.optional(AttachmentId) }),
+    "A snapshot with this watcher's attachmentId, then base64 output at byte offsets. Resume with that ID and offset for replay or a fresh snapshot. A local person can set claimIfFree on a new watch to take input only when free. Check the snapshot's role before typing.",
+  input: Schema.Struct({
+    ...TerminalInput.fields,
+    attachmentId: Schema.optional(AttachmentId),
+    claimIfFree: Schema.optional(Schema.Boolean),
+  }),
   item: Item,
   access: "read",
 });
