@@ -69,7 +69,7 @@ function reviewOf(threadId) {
   return reviews.get(threadId);
 }
 
-function toolbar(state) {
+function toolbar(state, refresh) {
   const { sources, source } = state;
   const dismiss = () => {
     state.menu = false;
@@ -97,6 +97,7 @@ function toolbar(state) {
     box({ grow: 1 }),
     label(source.parsed.length + (source.parsed.length === 1 ? " file" : " files"), "meta"),
     counts(source.totals),
+    refresh,
     state.menu
       ? ui.anchored(
           { anchor: "diff-scope", side: "bottom", align: "start", gap: 4, onDismiss: dismiss },
@@ -191,9 +192,17 @@ function lineView(state, file, line, index, { threadId, comments, open }) {
   const item = row(
     {
       key,
-      role: "button",
-      label: "Comment on " + file.path + " line " + number,
-      focusable: true,
+      ...(comments
+        ? {
+            role: "button",
+            label: "Comment on " + file.path + " line " + number,
+            focusable: true,
+            hover: "surface-hover",
+            onPress: () => {
+              state.editing = selected ? null : id;
+            },
+          }
+        : {}),
       w: "full",
       shrink: false,
       px: 8,
@@ -201,10 +210,6 @@ function lineView(state, file, line, index, { threadId, comments, open }) {
       gap: 6,
       align: "start",
       fill: selected ? "surface-press" : tone ? tone + "-bg" : undefined,
-      hover: "surface-hover",
-      onPress: () => {
-        state.editing = selected ? null : id;
-      },
     },
     [
       ...[before, after].map((n, column) => {
@@ -215,7 +220,7 @@ function lineView(state, file, line, index, { threadId, comments, open }) {
             h: 16,
             shrink: false,
             justify: "end",
-            ...(n
+            ...(n && open
               ? {
                   role: "button",
                   key: "open-line-" + index + "-" + revision + "-" + n,
@@ -289,18 +294,20 @@ function fileView(state, file, index, input) {
             truncate: true,
           }),
           counts(file),
-          ui.iconButton({
-            key: "open-file-" + index,
-            title: "Open " + file.path,
-            symbol: "open-file",
-            size: 24,
-            onPress: () =>
-              input.open({
-                kind: "code",
-                path: file.path,
-                line: file.lines.find((line) => line.mark === "+")?.after,
-              }),
-          }),
+          input.open
+            ? ui.iconButton({
+                key: "open-file-" + index,
+                title: "Open " + file.path,
+                symbol: "open-file",
+                size: 24,
+                onPress: () =>
+                  input.open({
+                    kind: "code",
+                    path: file.path,
+                    line: file.lines.find((line) => line.mark === "+")?.after,
+                  }),
+              })
+            : null,
         ],
       ),
       folded ? null : box({ w: "full", h: 1, fill: "border-weak" }),
@@ -321,7 +328,26 @@ module.exports = {
   counts,
   render(input) {
     const { threadId } = input;
-    const state = reviewOf(threadId);
+    const state = input.state ?? reviewOf(threadId);
+    const refresh = input.refresh
+      ? ui.iconButton({
+          key: "diff-refresh",
+          title: "Refresh changes",
+          symbol: "reload",
+          onPress: state.key ? undefined : input.refresh,
+        })
+      : null;
+    if (state.error || (state.key && !state.source)) {
+      return col({ key: "diff-view", grow: 1, w: "full" }, [
+        row({ w: "full", px: 12, h: 52, align: "center", justify: "end" }, [refresh]),
+        label(state.error ?? "Loading changes…", "body", {
+          key: state.error ? "diff-error" : "diff-loading",
+          color: state.error ? "status-danger" : "text-weak",
+          px: 12,
+          wrap: true,
+        }),
+      ]);
+    }
     if (input.tab.branchRange && state.serial !== input.tab.serial) {
       state.source = state.sources.find((source) => source.kind === "branch-range") ?? state.source;
     }
@@ -337,7 +363,7 @@ module.exports = {
       { additions: 0, deletions: 0 },
     );
     return col({ key: "diff-view", w: "full", grow: 1, minH: 0 }, [
-      toolbar(state),
+      toolbar(state, refresh),
       col(
         {
           key: "changes-" + threadId + "-" + source.id,
@@ -353,7 +379,7 @@ module.exports = {
           source.truncated
             ? label("This diff was truncated.", "control", { color: "status-warning" })
             : null,
-          !source.parsed.length ? label("No changes", "body", { pt: 24 }) : null,
+          !source.parsed.length ? label("No changes", "body", { key: "diff-empty", pt: 24 }) : null,
           ...source.parsed.map((file, index) => fileView(state, file, index, input)),
         ],
       ),

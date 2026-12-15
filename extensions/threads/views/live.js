@@ -1,12 +1,14 @@
 const rpc = require("./rpc");
-const { button, col, row, label, copyText } = require("./view");
+const { button, col, row, label, copyText, motion } = require("./view");
 const timeline = require("./thread");
 const header = require("./header");
+const diff = require("./diff");
 const edits = new Map();
 const attachments = require("./attachments");
 let serial = 1;
 const outgoing = [];
 let active;
+let comparison;
 let stream;
 let loaded = false;
 let items = new Map();
@@ -187,7 +189,41 @@ function submit(threadId, text, primary) {
   refresh();
 }
 
+function loadDiff(state) {
+  if (state !== comparison || state.key) return;
+  state.menu = false;
+  state.error = null;
+  state.key = call("command.invoke", "git.diff", { folder: state.folder });
+}
+
+function panel(view, input) {
+  const { threadId, cwd: folder, connected } = input;
+  if (!connected || !folder) {
+    comparison = null;
+    return notice(connected ? "No checkout for this thread." : "Waiting for the kernel…");
+  }
+  if (comparison?.threadId !== threadId || comparison.folder !== folder) {
+    comparison = { threadId, folder, folded: new Set() };
+    loadDiff(comparison);
+  }
+  const state = comparison;
+  return motion({ w: "full", grow: 1, minH: 0 }, [
+    diff.render({ ...input, state, refresh: () => loadDiff(state) }),
+  ]);
+}
+
 function receive(frame) {
+  if (comparison?.key && frame.id === comparison.key) {
+    comparison.key = null;
+    const sources = frame.result?.sources;
+    if (frame.error || !Array.isArray(sources) || !sources.length) {
+      comparison.error = rpc.reason(frame.error, "Could not load changes. Try refreshing.");
+    } else {
+      comparison.sources = sources;
+      comparison.source = sources.find((s) => s.id === comparison.source?.id) ?? sources[0];
+    }
+    return;
+  }
   if (attachments.receive(frame)) return;
   if (!frame.chunk && edits.size) {
     for (const [threadId, edit] of edits) {
@@ -269,6 +305,7 @@ function receive(frame) {
 }
 
 function offline() {
+  comparison = null;
   attachments.offline();
   for (const [id, edit] of edits) {
     if (edit.key) edits.set(id, { error: unknownOutcome });
@@ -384,6 +421,7 @@ function content(view, { thread, connected, draft, source }) {
 
 module.exports = {
   render: require("./line"),
+  panel,
   offline,
   receive,
   drain() {
@@ -405,6 +443,7 @@ module.exports = {
   },
   thread(view, input) {
     const { thread, connected, draft } = input;
+    if (!input.panelOpen || comparison?.threadId !== thread?.threadId) comparison = null;
     if (connected && (active !== thread?.threadId || (thread && !stream))) {
       if (!failedText && active !== null) commandError = null;
       if (active !== null && active !== thread?.threadId) attachments.dismiss(active ?? "new");

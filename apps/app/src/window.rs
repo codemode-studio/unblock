@@ -173,6 +173,10 @@ impl Window {
 fn thread_sources(entry: &'static str) -> Sources {
     Sources::single(entry)
         .with(
+            "diff.js",
+            include_str!("../../../extensions/git/views/diff.js"),
+        )
+        .with(
             "thread.js",
             include_str!("../../../extensions/threads/views/thread.js"),
         )
@@ -265,10 +269,6 @@ impl Window {
                 .with(
                     "code.js",
                     include_str!("../../../extensions/projects/views/code.js"),
-                )
-                .with(
-                    "diff.js",
-                    include_str!("../../../extensions/git/views/diff.js"),
                 )
                 .with(
                     "preview.js",
@@ -411,6 +411,7 @@ pub fn live(path: std::path::PathBuf) -> Window {
             Some("sidebar.thread-row") => "render",
             Some("thread.header") => "header",
             Some("thread.content") => "thread",
+            Some("panel.right") => "panel",
             _ => return Err("Unknown slot".into()),
         };
         Ok(renderer.slot(entry, key, &[args.data("input").ok_or("Missing input")?]))
@@ -419,6 +420,7 @@ pub fn live(path: std::path::PathBuf) -> Window {
     let shell = View::load(
         "shell",
         Sources::single(include_str!("../views/shell/live.js"))
+            .with("panel.js", include_str!("../views/shell/panel.js"))
             .with("rpc.js", include_str!("../views/rpc.js"))
             .with("sidebar.js", include_str!("../views/shell/sidebar.js")),
         theme,
@@ -3562,6 +3564,148 @@ mod tests {
     fn sidebar_change(rt: &mut Runtime<Window>, item: Value) {
         rt.update(|s, _| s.shell.script.call("sidebar", [chunk("1", item)]).unwrap());
         rt.frame(0.5);
+    }
+
+    #[test]
+    fn live_diff_reads_the_selected_checkout_on_demand_and_keeps_only_supported_actions() {
+        let (mut rt, rx) = live_header();
+        assert!(rx.try_recv().is_err());
+        rt.click("right-panel");
+        rt.frame(0.5);
+        let read = rx.try_recv().unwrap();
+        assert_eq!(read["method"], "command.invoke");
+        assert_eq!(
+            read["params"],
+            json!({"id":"git.diff","input":{"folder":"/repo"}})
+        );
+        assert!(rt.find("diff-loading").is_some());
+        assert!(rt.find("panel-tab-diff").is_some());
+        assert!(rt.find("panel-new").is_none());
+        let patch = json!({"cwd":"/repo","sources":[
+            {"id":"working-tree","kind":"working-tree","title":"Uncommitted","diff":"diff --git a/uploads.ts b/uploads.ts\n--- a/uploads.ts\n+++ b/uploads.ts\n@@ -10 +10 @@\n-  return 1000;\n+  return 2000;\n","truncated":false},
+            {"id":"branch-range","kind":"branch-range","title":"Changes vs main","diff":"","truncated":false}
+        ]});
+        rt.update(|s, _| {
+            s.thread_frame(Data::from_json(&json!({"id":read["id"],"result":patch})))
+                .unwrap()
+        });
+        rt.frame(0.016);
+        let overlap = rt
+            .elements()
+            .iter()
+            .any(|e| e.key.as_deref() == Some("diff-loading") && e.opacity > 0.01);
+        rt.frame(0.4);
+        assert!(shows(&rt, "uploads.ts"));
+        rt.set_viewport((768., 620.), 1.);
+        rt.frame(0.5);
+        let [x, _, width, _] = rect(&rt, "panel");
+        let [left, _, size, _] = rect(&rt, "diff-refresh");
+        assert!(
+            left + size <= x + width - 10.,
+            "refresh clipped in {width}px panel"
+        );
+        assert!(!element(&rt, "diff-line-0-new-10").focusable);
+        assert!(rt.find("open-file-0").is_none());
+        assert!(rt.find("open-line-0-new-10").is_none());
+        rt.click("diff-refresh");
+        rt.frame(0.016);
+        let retained = rt.find("diff-line-0-new-10").is_some() && rt.find("diff-loading").is_none();
+        assert!(
+            !overlap && retained,
+            "loading overlaps patch: {overlap}, patch retained: {retained}"
+        );
+        assert!(!element(&rt, "diff-refresh").focusable);
+        reply(&mut rt, &rx.try_recv().unwrap(), patch);
+        rt.click("diff-file-0");
+        rt.frame(0.4);
+        assert!(rt.find("diff-line-0-new-10").is_none());
+        rt.click("diff-scope");
+        rt.frame(0.3);
+        rt.click("scope-branch-range");
+        rt.frame(0.3);
+        assert!(rt.find("diff-empty").is_some());
+        assert!(rx.try_recv().is_err());
+        rt.click("diff-refresh");
+        rt.frame(0.2);
+        let refresh = rx.try_recv().unwrap();
+        receive(
+            &mut rt,
+            Data::from_json(&json!({"id":refresh["id"],"error":{"message":"Not a repository"}})),
+        );
+        assert!(shows(&rt, "Not a repository"));
+        assert!(rt.find("diff-empty").is_none());
+        rt.click("diff-refresh");
+        rt.frame(0.2);
+        let retry = rx.try_recv().unwrap();
+        assert_eq!(retry["params"], read["params"]);
+        reply(
+            &mut rt,
+            &retry,
+            json!({"sources":[
+                {"id":"working-tree","kind":"working-tree","title":"Uncommitted","diff":""},
+                {"id":"branch-range","kind":"branch-range","title":"Changes vs main","diff":""}
+            ]}),
+        );
+        assert!(shows(&rt, "Changes vs main"));
+        assert!(rt.find("diff-error").is_none());
+    }
+
+    #[test]
+    fn live_diff_discards_stale_reads_after_switching_closing_or_reconnecting() {
+        let (mut rt, rx) = live_header();
+        let row = json!({"threadId":"other","projectId":"p","worktreePath":"/worktree","title":"Other","section":"active","orderKey":"b","updatedAt":"2026-12-15T10:10:00Z"});
+        sidebar_change(&mut rt, json!({"kind":"row.updated","row":row}));
+        let open = |rt: &mut Runtime<Window>| {
+            rt.click("right-panel");
+            rt.frame(0.45);
+            rx.try_recv().unwrap()
+        };
+        let first = open(&mut rt);
+        rt.click("other");
+        rt.frame(0.5);
+        assert!(rt.find("panel").is_none());
+        assert!(rx.try_iter().all(|req| req["params"]["id"] != "git.diff"));
+        let other = open(&mut rt);
+        assert_eq!(other["params"]["input"]["folder"], "/worktree");
+        let stale = json!({"sources":[{"id":"working-tree","title":"Stale","diff":""}]});
+        reply(&mut rt, &first, stale.clone());
+        assert!(rt.find("diff-loading").is_some());
+        rt.click("panel-close-diff");
+        rt.frame(0.45);
+        let reopened = open(&mut rt);
+        reply(&mut rt, &other, stale.clone());
+        assert!(rt.find("diff-loading").is_some());
+        offline(&mut rt);
+        assert!(rx.try_recv().is_err());
+        sidebar_change(
+            &mut rt,
+            json!({"kind":"snapshot","rows":[row],"projects":[],"olderSettled":[]}),
+        );
+        let reads = rx
+            .try_iter()
+            .filter(|req| req["params"]["id"] == "git.diff")
+            .collect::<Vec<_>>();
+        let [resumed] = reads.as_slice() else {
+            panic!("expected one read on reconnect: {reads:?}")
+        };
+        assert_eq!(resumed["params"], other["params"]);
+        reply(&mut rt, &reopened, stale);
+        assert!(rt.find("diff-loading").is_some());
+        reply(
+            &mut rt,
+            resumed,
+            json!({"sources":[{"id":"working-tree","title":"Uncommitted","diff":""}]}),
+        );
+        assert!(rt.find("diff-empty").is_some());
+        assert!(!shows(&rt, "Stale"));
+        sidebar_change(
+            &mut rt,
+            json!({"kind":"row.updated","row":{"threadId":"other","projectId":"p","worktreePath":"/new-worktree","title":"Other","section":"active","orderKey":"b","updatedAt":"2026-12-15T10:11:00Z"}}),
+        );
+        let moved = rx.try_recv().unwrap();
+        assert_eq!(moved["params"]["input"]["folder"], "/new-worktree");
+        assert!(rt.find("diff-loading").is_some());
+        assert!(rt.find("diff-empty").is_none());
     }
 
     #[test]

@@ -411,6 +411,30 @@ await verify(async (socket) => {
       passed(
         "The desktop offered only supported controls and the kernel saved model, effort and access",
       );
+
+      const folder = projection.thread.worktreePath;
+      const relativePath = "sync.ts";
+      const before = "export const offline = false;";
+      const after = "export const offline = true;";
+      await run("projects.writeFile", { cwd: folder, relativePath, contents: before + "\n" });
+      await tap("right-panel");
+      await wait({ key: "diff-line-0-new-1", text: before });
+      const patch = await capture("diff");
+      once(patch, relativePath);
+      once(patch, before);
+      await run("projects.writeFile", { cwd: folder, relativePath, contents: after + "\n" });
+      await tap("diff-refresh");
+      await wait({ key: "diff-line-0-new-1", text: after });
+      const refreshed = await capture("diff-refreshed");
+      once(refreshed, after);
+      assert.ok(!refreshed.some((e) => e.text === before));
+      await tap(threadId);
+      await wait({ key: "composer-" + threadId, text: resumed });
+      await tap("right-panel");
+      await wait({ key: "diff-empty" });
+      const clean = await capture("diff-empty");
+      assert.ok(!clean.some((e) => e.text === after || e.key === "diff-file-0"));
+      passed("Diff refreshed the isolated worktree and showed no patch in the clean checkout");
     } catch (error) {
       await capture("failure").catch(() => {});
       throw error;

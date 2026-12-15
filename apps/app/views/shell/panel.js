@@ -69,11 +69,12 @@ function activate(panel, target) {
   select(panel, tab);
 }
 
-function toggle(panel) {
+function toggle(panel, live) {
   if (panel.visible) {
     panel.visible = false;
     panel.full = false;
-  } else if (panel.active) select(panel, panel.active);
+  } else if (live) activate(panel, "diff");
+  else if (panel.active) select(panel, panel.active);
   else activate(panel, "picker");
 }
 
@@ -210,8 +211,8 @@ function tabButton(panel, tab, maxW) {
   );
 }
 
-function tabs(panel, width) {
-  const available = width - 2 * ui.track.pad - ui.tabSize - 2;
+function tabs(panel, width, live) {
+  const available = width - 2 * ui.track.pad - (live ? 0 : ui.tabSize + 2);
   const maxW = Math.max(80, Math.min(220, available - 24));
   return row({ ...ui.track, key: "panel-tabs", align: "center", gap: 2, h: ui.control.h }, [
     ui.scrollStrip({ active: "tab-" + panel.active.id, revision: panel.active.title }, [
@@ -220,16 +221,19 @@ function tabs(panel, width) {
         panel.tabs.map((tab) => tabButton(panel, tab, maxW)),
       ),
     ]),
-    iconButton({
-      key: "panel-new",
-      title: "Open a surface",
-      symbol: "plus",
-      onPress: () => activate(panel, "picker"),
-    }),
+    live
+      ? null
+      : iconButton({
+          key: "panel-new",
+          title: "Open a surface",
+          symbol: "plus",
+          onPress: () => activate(panel, "picker"),
+        }),
   ]);
 }
 
-function layout(thread, project, chrome, showSidebar, preview, projects) {
+function layout(thread, project, chrome, showSidebar, { preview, projects, connected }) {
+  const live = connected !== undefined;
   const threadId = thread?.threadId;
   const panel = threadId && state(threadId);
   const visible = !!panel?.visible;
@@ -296,7 +300,7 @@ function layout(thread, project, chrome, showSidebar, preview, projects) {
               pr: toggleInset,
             },
             [
-              tabs(panel, panelWidth - inset - actionsWidth),
+              tabs(panel, panelWidth - inset - actionsWidth, live),
               box({ grow: 1, minW: ui.toolbarLayout.groupGap }),
               iconButton({
                 key: "panel-expand",
@@ -316,6 +320,7 @@ function layout(thread, project, chrome, showSidebar, preview, projects) {
                 id: "surface-" + threadId + "-" + panel.active.id,
                 input: {
                   threadId,
+                  connected,
                   project,
                   ...(panel.active.kind === "linked"
                     ? {
@@ -351,7 +356,7 @@ function layout(thread, project, chrome, showSidebar, preview, projects) {
           ui.shortcuts(
             {
               keys: ["mod+j", "mod+d"],
-              onPress: ({ index }) => (index === 0 ? toggle(panel) : activate(panel, "diff")),
+              onPress: ({ index }) => (index === 0 ? toggle(panel, live) : activate(panel, "diff")),
             },
             [
               iconButton({
@@ -359,7 +364,7 @@ function layout(thread, project, chrome, showSidebar, preview, projects) {
                 title: visible ? "Hide right panel" : "Show right panel",
                 symbol: "panel",
                 pressed: visible,
-                onPress: () => toggle(panel),
+                onPress: () => toggle(panel, live),
               }),
             ],
           ),
@@ -388,7 +393,44 @@ function layout(thread, project, chrome, showSidebar, preview, projects) {
   };
 }
 
+function frame(panel, sidebar, children, overlay) {
+  return ui.row({ w: "full", h: "full", fill: "bg-weak", py: 8, pr: 8 }, [
+    ui.motion(
+      {
+        key: "sidebar-clip",
+        w: panel.sidebar ? 280 : 8,
+        h: "full",
+        shrink: false,
+        moveFrame: true,
+        clip: true,
+      },
+      [sidebar],
+    ),
+    panel.full
+      ? null
+      : ui.motion(
+          {
+            ...panel.motion,
+            instantEntrances: true,
+            key: "page",
+            grow: 1,
+            minW: 0,
+            h: "full",
+            fill: "bg-base",
+            radius: radius.panel,
+            shadow: "raised",
+          },
+          children,
+        ),
+    panel.divider,
+    panel.frame,
+    panel.toggleButton,
+    panel.full ? null : overlay,
+  ]);
+}
+
 module.exports = {
+  frame,
   layout,
   toggleInset,
   open(id, tab) {

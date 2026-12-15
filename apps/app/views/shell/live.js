@@ -1,6 +1,7 @@
 const rpc = require("./rpc");
-const { row, col, label, slot, windowDrag, radius } = require("./view");
+const { row, label, slot, windowDrag } = require("./view");
 const sidebar = require("./sidebar");
+const panels = require("./panel");
 let data = { rows: [], projects: [], olderSettled: [] };
 let snapshot = sidebar.indexSidebar(data, []);
 let selection;
@@ -57,6 +58,7 @@ module.exports = {
           break;
         case "row.removed":
           update(data.rows, "threadId", item.threadId);
+          panels.remove(item.threadId);
           if (selection === item.threadId) selection = null;
           break;
         case "project.updated":
@@ -92,73 +94,70 @@ module.exports = {
       known ?? (selection && !draft ? { threadId: selection, title: "New thread" } : null);
     const project = snapshot.projectById.get(thread?.projectId);
     snapshot.live = status;
-    return row({ w: "full", h: "full", fill: "bg-weak", py: 8, pr: 8 }, [
-      sidebar.render(
-        snapshot,
-        "by-status",
-        selection,
-        select,
-        chrome.height - 16,
-        view.reducedMotion,
-      ),
-      col(
-        {
-          key: "page",
-          grow: 1,
-          minW: 0,
-          h: "full",
-          radius: radius.panel,
-          fill: "bg-base",
-          shadow: "raised",
-        },
-        [
-          windowDrag([
-            row(
-              {
-                key: "page-header",
-                h: 48,
-                w: "full",
-                px: 20,
-                align: "center",
-                gap: 10,
-                shrink: false,
-              },
-              [
-                known
-                  ? slot({
-                      name: "thread.header",
-                      id: "header-" + selection,
-                      input: {
-                        thread: known,
-                        project,
-                        compact: chrome.width - 296 < 520,
-                        connected,
-                      },
-                    })
-                  : label(draft ? "New thread" : (thread?.title ?? "Threads"), "card", {
-                      truncate: true,
-                      minW: 0,
-                      grow: 1,
-                    }),
-              ],
-            ),
-          ]),
-          row({ w: "full", h: 1, fill: "border-weak" }),
-          error
-            ? row({ key: "kernel-error", pad: 20 }, [
-                label(error, "body", { wrap: true, color: "status-danger" }),
-              ])
-            : thread || draft
+    const panel = panels.layout(known, project, chrome, true, { connected });
+    const left = panel.sidebar
+      ? sidebar.render(
+          snapshot,
+          "by-status",
+          selection,
+          select,
+          chrome.height - 16,
+          view.reducedMotion,
+        )
+      : null;
+    return panels.frame(panel, left, [
+      windowDrag([
+        row(
+          {
+            key: "page-header",
+            h: 48,
+            w: "full",
+            pl: panel.sidebar ? 20 : chrome.titlebarInset + 12,
+            pr: known && !panel.visible ? panels.toggleInset : 12,
+            align: "center",
+            gap: 10,
+            shrink: false,
+          },
+          [
+            known
               ? slot({
-                  name: "thread.content",
-                  id: "thread-" + selection,
-                  input: { thread: thread ?? null, connected, draft, source: draft ? last : null },
+                  name: "thread.header",
+                  id: "header-" + selection,
+                  input: {
+                    thread: known,
+                    project,
+                    compact: panel.compact || chrome.width - 296 < 520,
+                    connected,
+                  },
                 })
-              : row({ grow: 1, w: "full", center: true }, [
-                  label(connected ? "No threads" : status, "body"),
-                ]),
-        ],
-      ),
+              : label(draft ? "New thread" : (thread?.title ?? "Threads"), "card", {
+                  truncate: true,
+                  minW: 0,
+                  grow: 1,
+                }),
+          ],
+        ),
+      ]),
+      row({ w: "full", h: 1, fill: "border-weak" }),
+      error
+        ? row({ key: "kernel-error", pad: 20 }, [
+            label(error, "body", { wrap: true, color: "status-danger" }),
+          ])
+        : thread || draft
+          ? slot({
+              name: "thread.content",
+              id: "thread-" + selection,
+              input: {
+                thread: thread ?? null,
+                connected,
+                panelOpen: panel.visible,
+                draft,
+                source: draft ? last : null,
+              },
+            })
+          : row({ grow: 1, w: "full", center: true }, [
+              label(connected ? "No threads" : status, "body"),
+            ]),
     ]);
   },
 };

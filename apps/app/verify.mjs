@@ -265,6 +265,8 @@ await withApp([], out, async (call) => {
   await tap("surface-diff");
   const diff = await capture("diff");
   assert(shows(diff, "diff-view", "fetch-releases.ts"));
+  assert(find(diff, "open-file-0"));
+  assert(!find(diff, "diff-refresh"));
   await tap("diff-file-0");
   assert(!find((await call("tree")).tree.elements, "diff-line-0-new-19"));
   await tap("diff-file-0");
