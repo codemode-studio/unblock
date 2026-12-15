@@ -1,4 +1,5 @@
 import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeReadline from "node:readline";
@@ -26,6 +27,8 @@ const REPO = NodeURL.fileURLToPath(new URL("../../../", import.meta.url));
 const MAIN = NodePath.join(REPO, "apps/cli/src/main.ts");
 const SCRIPTED = NodeURL.fileURLToPath(new URL("./fixtures/scripted", import.meta.url));
 const SLOW = { timeout: 60_000 };
+const signWebhook = (secret: string, body: string) =>
+  `sha256=${NodeCrypto.createHmac("sha256", secret).update(Buffer.from(body, "utf8")).digest("hex")}`;
 
 let home: string;
 let kernel: NodeChildProcess.ChildProcess;
@@ -972,6 +975,181 @@ describe("automations", () => {
         expect.objectContaining({ status: "waiting", error: null, threadId }),
       ]);
       expect(result.after.map((each) => each.status)).toEqual(["waiting", "succeeded"]);
+    },
+  );
+
+  it(
+    "receives authenticated HMAC webhooks, scrubs credentials, refuses unauthorized callers, survives restart and cleans up on removal",
+    SLOW,
+    async () => {
+      interface WebhookInfo {
+        readonly automationId: string;
+        readonly triggerId: string;
+        readonly listening: boolean;
+        readonly url: string | null;
+        readonly path: string;
+        readonly token: string;
+        readonly hasSigningSecret: boolean;
+      }
+
+      const beforeRestart = await run(
+        Effect.gen(function* () {
+          const { automation: created } = yield* automation({
+            name: "GitHub PR webhook",
+            triggers: [
+              {
+                id: "gh",
+                kind: "webhook",
+                signature: { header: "x-hub-signature-256", prefix: "sha256=", encoding: "hex" },
+                headers: { "x-github-event": "pull_request" },
+                match: { action: "opened" },
+              },
+            ],
+            prompt: "Inspect the opened PR payload.",
+            accessMode: "auto",
+          });
+
+          // List omits secrets.
+          const listed = yield* invoke<{ automations: ReadonlyArray<Automation> }>(
+            "automations.list",
+            {},
+          );
+
+          // Lower-access caller is refused from reading/configuring webhook credentials.
+          const refusedLower = yield* why(
+            invokeAs({ who: "agent", level: "auto-accept-edits" }, "automations.webhook", {
+              automationId: created.id,
+              triggerId: "gh",
+            }),
+          );
+          const refusedReadOnly = yield* why(
+            invokeAs({ who: "person", level: "read-only" }, "automations.webhook", {
+              automationId: created.id,
+              triggerId: "gh",
+            }),
+          );
+
+          const endpoint = yield* invoke<WebhookInfo>("automations.webhook", {
+            automationId: created.id,
+            triggerId: "gh",
+            signingSecret: "kernel-webhook-hmac",
+          });
+          expect(endpoint.listening).toBe(true);
+          expect(endpoint.hasSigningSecret).toBe(true);
+          expect(endpoint.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/webhooks\//);
+          expect(JSON.stringify(listed)).not.toContain(endpoint.token);
+          expect(JSON.stringify(listed)).not.toContain("kernel-webhook-hmac");
+
+          const body = JSON.stringify({
+            action: "opened",
+            pull_request: { number: 7, title: "Webhook support" },
+          });
+
+          // Wrong token is rejected with 401.
+          const badAuth = yield* Effect.promise(() =>
+            fetch(endpoint.url!, {
+              method: "POST",
+              headers: {
+                authorization: "Bearer wrong-token",
+                "content-type": "application/json",
+                "x-github-event": "pull_request",
+                "x-hub-signature-256": signWebhook("kernel-webhook-hmac", body),
+              },
+              body,
+            }),
+          );
+          expect(badAuth.status).toBe(401);
+
+          // Valid signed webhook triggers a run with credentials stripped from prompt data.
+          const accepted = yield* Effect.promise(() =>
+            fetch(`${endpoint.url!}?token=${encodeURIComponent(endpoint.token)}&env=prod`, {
+              method: "POST",
+              headers: {
+                "content-type": "application/json",
+                "x-github-event": "pull_request",
+                "x-github-delivery": "gh-delivery-1",
+                "x-hub-signature-256": signWebhook("kernel-webhook-hmac", body),
+                cookie: "session=secret-cookie",
+              },
+              body,
+            }),
+          );
+          expect(accepted.status).toBe(202);
+
+          const turn = yield* turnOfRun(created.id, (each) => each.triggerId === "gh");
+          yield* complete(turn.turn);
+          yield* untilAutomation(created.id, (each) => each.lastRun?.status === "succeeded");
+
+          return {
+            automationId: created.id,
+            token: endpoint.token,
+            promptText: turn.text,
+            refusedLower,
+            refusedReadOnly,
+          };
+        }),
+      );
+
+      expect(beforeRestart.refusedLower).toContain("needs that level");
+      expect(beforeRestart.refusedReadOnly).toContain("auto-accept-edits");
+      expect(beforeRestart.promptText).toContain("Inspect the opened PR payload.");
+      expect(beforeRestart.promptText).toContain('<trigger-data kind="webhook">');
+      expect(beforeRestart.promptText).toContain("Webhook support");
+      expect(beforeRestart.promptText).not.toContain(beforeRestart.token);
+      expect(beforeRestart.promptText).not.toContain("secret-cookie");
+      expect(beforeRestart.promptText).not.toContain("x-hub-signature-256");
+
+      // Restart the kernel: token & HMAC secret survive and continue authenticating requests.
+      await stopKernel();
+      await startKernel();
+
+      const afterRestart = await run(
+        Effect.gen(function* () {
+          yield* ready;
+          const endpoint = yield* invoke<WebhookInfo>("automations.webhook", {
+            automationId: beforeRestart.automationId,
+            triggerId: "gh",
+          });
+          expect(endpoint.token).toBe(beforeRestart.token);
+          expect(endpoint.hasSigningSecret).toBe(true);
+          expect(endpoint.listening).toBe(true);
+          const url = endpoint.url!;
+
+          const body = JSON.stringify({
+            action: "opened",
+            pull_request: { number: 8, title: "After restart" },
+          });
+          const res = yield* Effect.promise(() =>
+            fetch(url, {
+              method: "POST",
+              headers: {
+                authorization: `Bearer ${beforeRestart.token}`,
+                "content-type": "application/json",
+                "x-github-event": "pull_request",
+                "x-github-delivery": "gh-delivery-2",
+                "x-hub-signature-256": signWebhook("kernel-webhook-hmac", body),
+              },
+              body,
+            }),
+          );
+          expect(res.status).toBe(202);
+          const turn = yield* turnOfRun(
+            beforeRestart.automationId,
+            (each) => each.triggerId === "gh" && each.status === "running",
+          );
+          yield* complete(turn.turn);
+          yield* untilAutomation(
+            beforeRestart.automationId,
+            (each) => each.lastRun?.status === "succeeded" && each.lastRun.threadId !== null,
+          );
+
+          // Removing the automation cleans up and closes the listener.
+          yield* invoke("automations.remove", { automationId: beforeRestart.automationId });
+          return { text: turn.text, url };
+        }),
+      );
+
+      expect(afterRestart.text).toContain("After restart");
     },
   );
 });

@@ -5,6 +5,7 @@ import {
   ExtensionPoint,
   Extensions,
   Machine,
+  Secrets,
   Setting,
   Stream as SdkStream,
 } from "@unblock/sdk";
@@ -20,6 +21,7 @@ import * as Kinds from "./kinds.ts";
 import * as ThreadFinished from "./thread-finished.ts";
 import * as Threads from "./threads.ts";
 import * as Trigger from "./trigger.ts";
+import * as Webhook from "./webhook.ts";
 
 /** A kind another extension adds is named after it, so two never claim one name. */
 const named = (kinds: ReadonlyArray<Engine.Kind>) =>
@@ -36,19 +38,69 @@ const MaxRunning = Setting.make("automations.maxRunning", {
   default: 4,
 });
 
+const WebhookHost = Setting.make("automations.webhookHost", {
+  title: "Webhook bind host",
+  description:
+    "The address the loopback webhook listener binds when a webhook automation is enabled. Defaults to 127.0.0.1.",
+  schema: Schema.String.check(Schema.isTrimmed(), Schema.isMinLength(1), Schema.isMaxLength(255)),
+  default: "127.0.0.1",
+});
+
+const WebhookPort = Setting.make("automations.webhookPort", {
+  title: "Webhook bind port",
+  description:
+    "The TCP port for incoming webhooks when a webhook automation is enabled. 0 chooses an available port automatically.",
+  schema: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 65_535 })),
+  default: 0,
+});
+
 export default Extension.make({
   activate: Effect.gen(function* () {
     yield* Setting.declare(MaxRunning);
+    yield* Setting.declare(WebhookHost);
+    yield* Setting.declare(WebhookPort);
     const calls = yield* Calls.Calls;
     const machine = yield* Machine.Machine;
+    const secrets = yield* Secrets.Secrets;
     const { started } = yield* Extensions.Extensions;
     const context = yield* Effect.context<Extension.Services>();
+
+    const webhookBind = Effect.all({
+      host: Setting.get(WebhookHost).pipe(
+        Effect.orElseSucceed(() => WebhookHost.default),
+        Effect.provideContext(context),
+      ),
+      port: Setting.get(WebhookPort).pipe(
+        Effect.orElseSucceed(() => WebhookPort.default),
+        Effect.provideContext(context),
+      ),
+    });
+    const webhookBindChanges = Stream.unwrap(Setting.changes()).pipe(
+      Stream.filter(
+        ({ item }) =>
+          item._tag === "Changed" &&
+          (item.setting.id === WebhookHost.id || item.setting.id === WebhookPort.id),
+      ),
+      Stream.as(undefined),
+      Stream.catch(() => Stream.empty),
+      Stream.provideContext(context),
+    );
+    const webhooks = yield* Webhook.make({
+      secrets,
+      bind: webhookBind,
+      bindChanges: webhookBindChanges,
+    });
 
     const shellListed = ExtensionPoint.watch(SdkStream.point).pipe(
       Stream.map((all) => all.some((each) => each.descriptor.id === "threads.shell")),
       Stream.provideContext(context),
     );
-    for (const kind of [Kinds.Schedule, ThreadFinished.make(calls, shellListed), Kinds.Manual]) {
+    for (const kind of [
+      Kinds.Schedule,
+      ThreadFinished.make(calls, shellListed),
+      webhooks,
+      Kinds.Manual,
+    ]) {
       yield* ExtensionPoint.contribute(Trigger.point, kind);
     }
     const kinds = ExtensionPoint.contributions(Trigger.point).pipe(
@@ -74,6 +126,7 @@ export default Extension.make({
       kinds,
       named: commandNamed,
       isStream,
+      webhooks,
     });
     yield* Effect.gen(function* () {
       yield* started;

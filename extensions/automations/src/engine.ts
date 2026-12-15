@@ -669,7 +669,7 @@ export const make = Effect.fnUntraced(function* (options: {
         const kind = yield* kindOf(trigger.kind);
         if (kind === undefined) {
           return yield* new Refused({
-            message: `There is no trigger kind ${trigger.kind}. The kinds are schedule, thread-finished, manual and those automations.triggers lists.`,
+            message: `There is no trigger kind ${trigger.kind}. The kinds are schedule, thread-finished, webhook, manual and those automations.triggers lists.`,
           });
         }
         kept.push(

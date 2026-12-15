@@ -16,10 +16,12 @@ import {
   ModelSelection,
   Run,
   ThreadMode,
+  TriggerId,
   TriggerInput,
   Workspace,
 } from "./model.ts";
 import * as Trigger from "./trigger.ts";
+import * as Webhook from "./webhook.ts";
 
 const Id = Schema.Struct({ automationId: AutomationId });
 const One = Schema.Struct({ automation: Automation });
@@ -165,6 +167,31 @@ const Triggers = Command.make("automations.triggers", {
   output: Schema.Struct({ kinds: Schema.Array(Trigger.Descriptor) }),
 });
 
+const WebhookCommand = Command.make("automations.webhook", {
+  title: "Inspect or configure a webhook trigger",
+  description:
+    "Returns a webhook trigger's loopback URL and bearer token, optionally rotating the token or setting its HMAC-SHA256 signing secret.",
+  access: "write",
+  expose: ["palette", "cli", "agent"],
+  input: Schema.Struct({
+    automationId: AutomationId,
+    triggerId: TriggerId,
+    rotateToken: Schema.optional(Schema.Boolean),
+    signingSecret: Schema.optional(Schema.NullOr(Schema.NonEmptyString)),
+  }),
+  output: Schema.Struct({
+    automationId: AutomationId,
+    triggerId: TriggerId,
+    listening: Schema.Boolean,
+    url: Schema.NullOr(Schema.String),
+    path: Schema.String,
+    token: Schema.String,
+    hasSigningSecret: Schema.Boolean,
+    signature: Schema.NullOr(Webhook.WebhookSignature),
+    error: Schema.NullOr(Schema.String),
+  }),
+});
+
 const All = Stream.make("automations.all", {
   title: "Automations",
   description: "Every automation, with its next run and last run: a snapshot, then each change.",
@@ -207,6 +234,7 @@ export const register = Effect.fnUntraced(function* (options: {
   readonly kinds: Effect.Effect<ReadonlyArray<Engine.Kind>>;
   readonly named: CommandAction.Named;
   readonly isStream: (id: string) => Effect.Effect<boolean>;
+  readonly webhooks: Webhook.WebhookService;
 }) {
   const engine = Deferred.await(options.engine);
 
@@ -331,6 +359,13 @@ export const register = Effect.fnUntraced(function* (options: {
       const automation = yield* (yield* engine)
         .update(automationId, change, byOf(caller))
         .pipe(Effect.mapError(explain));
+      for (const trigger of before.triggers) {
+        if (trigger.kind !== "webhook") continue;
+        const stillWebhook = automation.triggers.some(
+          (each) => each.id === trigger.id && each.kind === "webhook",
+        );
+        if (!stillWebhook) yield* options.webhooks.cleanup(automationId, trigger.id);
+      }
       return { automation };
     }),
   );
@@ -347,8 +382,11 @@ export const register = Effect.fnUntraced(function* (options: {
 
   yield* Command.handle(Remove, ({ automationId }, caller) =>
     Effect.gen(function* () {
-      yield* existing(caller, automationId, "Deleting");
+      const before = yield* existing(caller, automationId, "Deleting");
       yield* (yield* engine).remove(automationId).pipe(Effect.mapError(explain));
+      for (const trigger of before.triggers) {
+        if (trigger.kind === "webhook") yield* options.webhooks.cleanup(automationId, trigger.id);
+      }
       return { removed: true };
     }),
   );
@@ -387,6 +425,35 @@ export const register = Effect.fnUntraced(function* (options: {
 
   yield* Command.handle(Triggers, () =>
     Effect.map(options.kinds, (kinds) => ({ kinds: kinds.map((kind) => kind.descriptor) })),
+  );
+
+  yield* Command.handle(WebhookCommand, (input, caller) =>
+    Effect.gen(function* () {
+      const automation = yield* existing(caller, input.automationId, "Configuring a webhook for");
+      const trigger = automation.triggers.find((each) => each.id === input.triggerId);
+      if (trigger === undefined) {
+        return yield* refuse(`Automation ${automation.id} has no trigger ${input.triggerId}.`);
+      }
+      if (trigger.kind !== "webhook") {
+        return yield* refuse(
+          `Trigger ${input.triggerId} on ${automation.name} is ${trigger.kind}, not a webhook trigger.`,
+        );
+      }
+      const info = yield* options.webhooks
+        .endpoint({
+          automationId: automation.id,
+          triggerId: trigger.id,
+          enabled: automation.enabled,
+          trigger,
+          rotateToken: input.rotateToken,
+          signingSecret: input.signingSecret,
+        })
+        .pipe(Effect.mapError(explain));
+      return {
+        ...info,
+        automationId: automation.id,
+      };
+    }),
   );
 
   yield* Stream.handle(All, (_input, { after }) =>
