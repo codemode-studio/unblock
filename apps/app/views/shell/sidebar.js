@@ -982,7 +982,7 @@ function render(snapshot, visible, layout, selection, select, sidebarHeight, red
           },
           [
             lead(icon("group", "icon-base", 14)),
-            col({ grow: 1, minW: 0 }, [
+            col({ key: "group-editor", grow: 1, minW: 0 }, [
               textField({
                 id: "rename-" + key,
                 placeholder: title,

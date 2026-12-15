@@ -2814,6 +2814,14 @@ mod tests {
         rt.click("active-group-release");
         assert!(rt.find("thread-004").is_some());
         assert!(rt.find("thread-018").is_some());
+        rt.click("options-active-group-release");
+        rt.click("group-rename");
+        rt.frame(0.3);
+        assert_eq!(focused(&rt).as_deref(), Some("rename-active-group-release"));
+        press(&mut rt, rune::Key::Escape);
+        rt.frame(0.3);
+        assert!(rt.find("options-active-group-release").is_some());
+        assert!(rt.find("thread-004").is_some());
     }
 
     fn icon_and_title(elements: &[rune::ElementInfo], row: &rune::ElementInfo) -> (f32, f32) {
@@ -5372,9 +5380,26 @@ mod tests {
         rt.click("diff-file-0");
         rt.frame(0.4);
         assert!(rt.find("diff-line-0-new-10").is_none());
-        rt.click("diff-scope");
-        rt.frame(0.3);
-        rt.click("scope-branch-range");
+        for selected in ["scope-working-tree", "scope-branch-range"] {
+            rt.click("diff-scope");
+            rt.click(selected);
+            rt.click("diff-scope");
+            rt.frame(0.3);
+            for key in ["scope-working-tree", "scope-branch-range"] {
+                let prefix = format!("{}/", element(&rt, key).path);
+                let icons = rt
+                    .elements()
+                    .into_iter()
+                    .filter(|e| !e.exiting && e.role == "icon" && e.path.starts_with(&prefix))
+                    .count();
+                assert_eq!(
+                    icons,
+                    1 + usize::from(key == selected),
+                    "extra or missing check on {key}"
+                );
+            }
+            press(&mut rt, rune::Key::Escape);
+        }
         rt.frame(0.3);
         assert!(rt.find("diff-empty").is_some());
         assert!(rx.try_recv().is_err());
@@ -5401,6 +5426,62 @@ mod tests {
         );
         assert!(shows(&rt, "Changes vs main"));
         assert!(rt.find("diff-error").is_none());
+    }
+
+    #[test]
+    fn live_diff_opens_the_renamed_destination_and_never_a_removed_file() {
+        let (mut rt, rx) = live_header();
+        open_surface(&mut rt, "surface-diff");
+        let diff = r#"diff --git a/cover.dat b/cover.dat
+deleted file mode 100644
+Binary files a/cover.dat and /dev/null differ
+diff --git a/guide.md "b/Gu\303\255a de subidas.md"
+similarity index 100%
+rename from guide.md
+rename to "Gu\303\255a de subidas.md"
+diff --git a/gone.md b/gone.md
+diff --git a/notes.md b/notes.md
+--- a/notes.md
++++ b/notes.md
+@@ -1 +1 @@
+-old
++++ /dev/null
+diff --git a/unresolved "b/\377"
+"#;
+        let source = json!({
+            "id":"working-tree","kind":"working-tree","title":"Uncommitted","diff":diff,
+            "files":[
+                {"path":"Guía de subidas.md","previousPath":"guide.md","changeType":"rename-pure"},
+                {"path":"gone.md","changeType":"deleted"},
+                {"path":"notes.md","changeType":"change"}
+            ]
+        });
+        reply(
+            &mut rt,
+            &rx.try_recv().unwrap(),
+            json!({"sources":[source]}),
+        );
+        assert_eq!(
+            [0, 1, 2, 3, 4].map(|i| rt.find(&format!("open-file-{i}")).is_some()),
+            [false, true, false, true, false],
+            "only the renamed file and the modified file can open"
+        );
+        assert_eq!(
+            element(&rt, "diff-file-1").label.as_deref(),
+            Some("Guía de subidas.md")
+        );
+        assert!(
+            rt.find("open-line-3-new-1").is_some(),
+            "hunk text is not a header"
+        );
+        rt.click("open-file-1");
+        rt.frame(0.3);
+        let read = rx.try_recv().unwrap();
+        assert_eq!(read["params"]["id"], "projects.readFile");
+        assert_eq!(
+            read["params"]["input"]["relativePath"],
+            "Guía de subidas.md"
+        );
     }
 
     #[test]

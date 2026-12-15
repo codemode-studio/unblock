@@ -11,21 +11,50 @@ function counts(stat) {
   ]);
 }
 
+function gitPath(raw) {
+  if (!raw.startsWith('"')) return raw;
+  try {
+    const quoted = raw.replace(/%|\\(?:[0-3][0-7]{2}|.)/g, (token) => {
+      if (token === "%") return "%25";
+      if (token === "\\a") return "%07";
+      if (token === "\\v") return "%0b";
+      if (token.length === 4)
+        return "%" + parseInt(token.slice(1), 8).toString(16).padStart(2, "0");
+      return token;
+    });
+    return decodeURIComponent(JSON.parse(quoted));
+  } catch {
+    return null;
+  }
+}
+
+function destination(raw) {
+  const path = gitPath(raw);
+  return path?.startsWith("b/") ? path.slice(2) : null;
+}
+
 function parse(source) {
+  const metadata = new Map((source.files ?? []).map((entry) => [entry.path, entry]));
   const files = [];
   let file;
   let oldLine;
   let newLine;
   for (const line of source.diff.split("\n")) {
     if (line.startsWith("diff --git ")) {
-      const path = line.split(" b/").pop();
+      const header = line.match(/^diff --git (?:"(?:\\.|[^"\\])*"|a\/.*?) ("?b\/.*)$/);
+      const path = header && destination(header[1]);
       file = { path, additions: 0, deletions: 0, lines: [] };
       files.push(file);
       oldLine = undefined;
       continue;
     }
     if (!file) continue;
-    if (oldLine === undefined && line === "+++ /dev/null") file.deleted = true;
+    if (oldLine === undefined) {
+      if (line === "+++ /dev/null" || line.startsWith("deleted file mode ")) file.deleted = true;
+      else if (line.startsWith("+++ ")) file.path = destination(line.slice(4).split("\t")[0]);
+      else if (line.startsWith("rename to ")) file.path = gitPath(line.slice(10));
+      else if (line.startsWith("copy to ")) file.path = gitPath(line.slice(8));
+    }
     const hunk = line.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
     if (hunk) {
       oldLine = Number(hunk[1]);
@@ -43,6 +72,12 @@ function parse(source) {
       before: mark === "+" ? null : oldLine++,
       after: mark === "-" ? null : newLine++,
     });
+  }
+  for (const entry of files) {
+    const path = entry.path;
+    const resolved = path && path.split("/").every((part) => part && part !== "." && part !== "..");
+    entry.canOpen = resolved && !entry.deleted && metadata.get(path)?.changeType !== "deleted";
+    if (!resolved) entry.path = "Unknown file";
   }
   return files;
 }
@@ -119,7 +154,6 @@ function toolbar(state, refresh) {
                           ? "folder"
                           : "clock",
                   detail: option.kind === "commit" ? option.headRef : undefined,
-                  trailing: source === option ? [icon("check", "text-weak", 14)] : [],
                   onPress: () => {
                     state.source = option;
                     dismiss();
@@ -221,7 +255,7 @@ function lineView(state, file, line, index, { threadId, comments, open }) {
             h: 16,
             shrink: false,
             justify: "end",
-            ...(n && open && (comments || column)
+            ...(n && open && file.canOpen && (comments || column)
               ? {
                   role: "button",
                   key: "open-line-" + index + "-" + revision + "-" + n,
@@ -295,7 +329,7 @@ function fileView(state, file, index, input) {
             truncate: true,
           }),
           counts(file),
-          input.open && (input.comments || !file.deleted)
+          input.open && file.canOpen
             ? ui.iconButton({
                 key: "open-file-" + index,
                 title: "Open " + file.path,
