@@ -328,6 +328,7 @@ function iconButton({
   color = pressed ? "icon-strong" : "icon-base",
   size = toolbarLayout.size,
   iconSize = size < 28 ? 14 : 16,
+  rotate,
   corner = size < 28 ? radius.md : radius.lg,
 }) {
   return ui.row(
@@ -341,6 +342,7 @@ function iconButton({
       center: true,
       shrink: false,
       radius: corner,
+      rotate,
       fill: pressed ? "surface-press" : undefined,
       hover: "surface-hover",
       press: "surface-press",
@@ -360,16 +362,15 @@ function toolbar(children, key = "surface-toolbar") {
   );
 }
 
-function searchField(field, clear) {
+function searchField(field, clear, inline = false) {
   return ui.row(
     {
-      ...control,
+      ...(inline
+        ? { gap: 8, align: "center" }
+        : { ...control, fill: "bg-base", shadow: "track", px: 9 }),
       key: field.id + "-search",
-      fill: "bg-base",
-      shadow: "track",
       grow: 1,
       minW: 0,
-      px: 9,
     },
     [
       icon("find", "icon-weak", 14),
@@ -418,12 +419,14 @@ function findBar(key, find, lines, dismiss) {
     if (find.search) find.search(find.query, next);
     else find.index = next;
   }
-  const bar = toolbar(
-    [
-      searchField({
+  const floating = !!find.search;
+  const size = floating ? 24 : toolbarLayout.size;
+  const children = [
+    searchField(
+      {
         id: "find-" + key,
         focusRequest: find.revision,
-        placeholder: "Find",
+        placeholder: floating ? "Find in thread" : "Find",
         autoFocus: true,
         initial: find.query,
         onChange: ({ text }) => {
@@ -439,39 +442,73 @@ function findBar(key, find, lines, dismiss) {
         },
         onHistory: ({ step: delta }) => step(delta, false),
         onEscape: dismiss,
+      },
+      null,
+      floating,
+    ),
+    ui.row({ w: 16 * String(count ?? 0).length + 12, center: true, shrink: false }, [
+      find.query.trim() && count != null
+        ? label((count ? result.index + 1 : 0) + " / " + count, "meta", {
+            key: prefix + "match-count",
+          })
+        : null,
+    ]),
+    toolbarActions([
+      iconButton({
+        key: prefix + "find-previous",
+        title: "Previous match",
+        symbol: floating ? "down" : "left",
+        rotate: floating ? 180 : undefined,
+        size,
+        onPress: canStep ? () => step(-1) : undefined,
       }),
-      ui.row({ w: 16 * String(count ?? 0).length + 12, center: true, shrink: false }, [
-        find.query.trim() && count != null
-          ? label((count ? result.index + 1 : 0) + " / " + count, "meta", {
-              key: prefix + "match-count",
-            })
+      iconButton({
+        key: prefix + "find-next",
+        title: "Next match",
+        symbol: floating ? "down" : "right",
+        size,
+        onPress: canStep ? () => step(1) : undefined,
+      }),
+      iconButton({
+        key: prefix + "find-dismiss",
+        title: "Close search",
+        size,
+        symbol: "close",
+        onPress: dismiss,
+      }),
+    ]),
+  ];
+  if (floating)
+    return ui.col(
+      {
+        key: prefix + "find",
+        w: 280,
+        fill: "surface-floating",
+        radius: radius.panel,
+        shadow: "floating",
+        enter: "none",
+        exit: "none",
+      },
+      [
+        ui.row(
+          {
+            key: prefix + "find-bar",
+            w: "full",
+            h: 40,
+            pl: 10,
+            pr: 6,
+            gap: toolbarLayout.groupGap,
+            align: "center",
+          },
+          children,
+        ),
+        find.error
+          ? label(find.error, "control", { color: "status-danger", px: 10, pb: 10, wrap: true })
           : null,
-      ]),
-      toolbarActions([
-        iconButton({
-          key: prefix + "find-previous",
-          title: "Previous match",
-          symbol: "left",
-          onPress: canStep ? () => step(-1) : undefined,
-        }),
-        iconButton({
-          key: prefix + "find-next",
-          title: "Next match",
-          symbol: "right",
-          onPress: canStep ? () => step(1) : undefined,
-        }),
-        iconButton({
-          key: prefix + "find-dismiss",
-          title: "Close search",
-          symbol: "close",
-          onPress: dismiss,
-        }),
-      ]),
-    ],
-    prefix + "find-bar",
-  );
-  return ui.motion({ key: prefix + "find", w: "full", shrink: false, instantEntrances: true }, [
-    bar,
+      ],
+    );
+  return ui.motion({ key: "find", w: "full", shrink: false, instantEntrances: true }, [
+    toolbar(children, "find-bar"),
   ]);
 }
 

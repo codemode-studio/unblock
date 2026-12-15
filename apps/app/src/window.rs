@@ -5654,6 +5654,63 @@ mod tests {
     }
 
     #[test]
+    fn opening_typing_and_closing_find_keep_the_conversation_still() {
+        let (mut rt, rx) = live_runtime();
+        let stream = connect(&mut rt, &rx);
+        let rows: Vec<_> = (0..16).flat_map(|i| [
+            json!({"item":{"id":format!("p{i}"),"runId":format!("r{i}"),"type":"user_message","text":"How many retries can fit in ten seconds?"}}),
+            json!({"item":{"id":format!("a{i}"),"runId":format!("r{i}"),"type":"assistant_message","text":"Three retries with exponential backoff."}})
+        ]).collect();
+        deliver(
+            &mut rt,
+            &stream,
+            json!({"kind":"snapshot","projection":{"runs":[],"visibleTurnItems":rows}}),
+        );
+        rt.frame(0.5);
+        let sample = |rt: &mut Runtime<Window>| {
+            let (w, h, pixels) = rt
+                .capture_subtree_pixels("thread-t")
+                .unwrap()
+                .to_rgba()
+                .unwrap();
+            let line = w as usize * 4;
+            pixels[(h as usize - 320) * line..(h as usize - 140) * line].to_vec()
+        };
+        let before = sample(&mut rt);
+        assert!(before.iter().step_by(4).any(|v| *v > 140));
+        let still = |rt: &mut Runtime<Window>| {
+            for _ in 0..8 {
+                rt.frame(1. / 30.);
+                assert!(sample(rt) == before, "Find moved conversation text");
+            }
+        };
+        rt.click("composer-t");
+        rt.paste("Keep this draft");
+        still(&mut rt);
+        let shortcut = rune::KeyEvent {
+            key: rune::Key::Command('f'),
+            mods: rune::Mods {
+                ctrl: true,
+                ..Default::default()
+            },
+        };
+        rt.key(shortcut.clone());
+        rt.key_up(shortcut);
+        still(&mut rt);
+        assert_eq!(
+            rect(&rt, "thread-find-bar"),
+            [rect(&rt, "options-anchor")[0], 52., 280., 40.]
+        );
+        rt.paste("retry");
+        still(&mut rt);
+        let call = rx.try_recv().unwrap();
+        assert_eq!(call["params"]["id"], "threads.find");
+        press(&mut rt, rune::Key::Escape);
+        still(&mut rt);
+        assert!(shows(&rt, "Keep this draft"));
+    }
+
+    #[test]
     fn live_thread_find_keeps_the_same_input_and_count_until_each_match_arrives() {
         let (mut rt, rx) = live_runtime();
         let stream = connect(&mut rt, &rx);

@@ -1308,11 +1308,12 @@ module.exports = {
       composer(thread, actions?.unavailable ? null : request, providers, actions),
     );
     return col({ key: "thread-" + threadId, w: "full", grow: 1, minH: 0 }, [
-      find ? findBar("thread", find, null, find.dismiss) : null,
-      find?.error
-        ? label(find.error, "control", { color: "status-danger", px: 14, wrap: true })
-        : null,
       body,
+      find
+        ? anchored({ anchor: "options-anchor", side: "bottom", align: "start", gap: 6 }, [
+            findBar("thread", find, null, find.dismiss),
+          ])
+        : null,
     ]);
   },
 };
