@@ -109,9 +109,19 @@ export const Branches = Schema.Struct({
 });
 export type Branches = typeof Branches.Type;
 
+export const DiscardWorktree = Schema.Struct({
+  worktreePath: Schema.NonEmptyString,
+  branch: Schema.NonEmptyString,
+});
+export type DiscardWorktree = typeof DiscardWorktree.Type;
+
 export class ThreadWorkspaceError extends Schema.TaggedError<ThreadWorkspaceError>()(
   "ThreadWorkspaceError",
-  { message: Schema.String, cause: Schema.optional(Schema.Defect()) },
+  {
+    message: Schema.String,
+    cause: Schema.optional(Schema.Defect()),
+    discardWorktree: Schema.optional(DiscardWorktree),
+  },
 ) {}
 
 export interface PreparedWorkspace {
@@ -232,6 +242,7 @@ export class ThreadWorkspaces extends Context.Service<
     readonly planRemoval: (input: {
       readonly threadId: ThreadId;
       readonly discardChanges: boolean;
+      readonly discardWorktree?: DiscardWorktree | undefined;
     }) => Effect.Effect<PlannedRemoval, ThreadWorkspaceError>;
     /** Removes a planned worktree, the branch Unblock made for it, and the thread's checkpoint refs. */
     readonly remove: (plan: PlannedRemoval) => Effect.Effect<RemovedWorktree, ThreadWorkspaceError>;
@@ -830,15 +841,13 @@ export const make = Effect.gen(function* () {
       (status) => status !== "",
     );
 
-  /**
-   * Refuses a worktree whose removal would lose work: uncommitted changes, or commits that only it
-   * and the branch removal deletes have, in it or in a submodule checked out in it, where a
-   * commit is kept when another local branch or a remote-tracking ref has it. Says whether it has
-   * submodules checked out, which Git refuses to remove unless forced.
-   */
-  const refuseLosingWork = Effect.fn("ThreadWorkspaces.refuseLosingWork")(function* (
+  /** Git requires force for checked-out submodules even after we check each one for work. */
+  const forcedRemoval = Effect.fn("ThreadWorkspaces.forcedRemoval")(function* (
     target: WorktreeTarget,
+    discardChanges: boolean,
+    discardWorktree?: DiscardWorktree,
   ) {
+    if (discardChanges) return true;
     const exists = yield* fileSystem.exists(target.worktreePath);
     const submodules = exists
       ? (yield* bookkeeping("listSubmodules", target.worktreePath, [
@@ -870,11 +879,6 @@ export const make = Effect.gen(function* () {
       );
       if (unpushed > 0) return yield* protectCommits(target.label, unpushed, submodule);
     }
-    if (exists && (yield* uncommitted(target.worktreePath))) {
-      return yield* fail(
-        `${target.label} has uncommitted changes. Commit them or move them out of the worktree first.`,
-      );
-    }
     const deleted = deletedBranch(target.branch);
     const tips = [
       ...(exists ? ["HEAD"] : []),
@@ -897,14 +901,29 @@ export const make = Effect.gen(function* () {
             ]),
           );
     if (onlyHere > 0) return yield* protectCommits(target.label, onlyHere);
-    return { submodules: submodules.length > 0 };
+    const dirty = exists && (yield* uncommitted(target.worktreePath));
+    const branch = dirty ? yield* git.currentBranch(target.worktreePath) : null;
+    const checkout =
+      branch && branch === target.branch
+        ? { worktreePath: target.worktreePath, branch }
+        : undefined;
+    if (discardWorktree) {
+      if (
+        checkout?.worktreePath !== discardWorktree.worktreePath ||
+        checkout.branch !== discardWorktree.branch
+      ) {
+        return yield* fail("The checkout changed. Check the thread again before deleting it.");
+      }
+      return true;
+    }
+    if (dirty) {
+      return yield* new ThreadWorkspaceError({
+        message: `${target.label} has uncommitted changes. Commit them or move them out of the worktree first.`,
+        discardWorktree: checkout,
+      });
+    }
+    return submodules.length > 0;
   });
-
-  /** Whether removing the worktree may skip Git's own refusals, after the checks that stand in for them. */
-  const forcedRemoval = (target: WorktreeTarget, discardChanges: boolean) =>
-    discardChanges
-      ? Effect.succeed(true)
-      : Effect.map(refuseLosingWork(target), ({ submodules }) => submodules);
 
   /** The shallowest ignored files and folders, as Git lists them without looking inside ignored folders. */
   const ignoredFiles = (worktreePath: string) =>
@@ -959,7 +978,7 @@ export const make = Effect.gen(function* () {
   const planRemoval: ThreadWorkspaces["Service"]["planRemoval"] = Effect.fn(
     "ThreadWorkspaces.planRemoval",
   )(
-    function* ({ threadId, discardChanges }) {
+    function* ({ threadId, discardChanges, discardWorktree }) {
       const thread = yield* projections.getThread(threadId);
       const { worktreePath, branch } = thread;
       if (worktreePath === null || branch === null || !(yield* ownsWorktree(thread))) {
@@ -979,7 +998,13 @@ export const make = Effect.gen(function* () {
       const usedBy = threadsWorkingIn(yield* threadUses, real).filter((user) => !family.has(user));
       const target = { label: `The worktree for ${branch}`, cwd, worktreePath, branch };
       if (usedBy.length === 0) yield* refuseWhileStarting(real, worktreePath);
-      const force = usedBy.length === 0 ? yield* forcedRemoval(target, discardChanges) : false;
+      if (discardWorktree && usedBy.length) {
+        return yield* fail(
+          "Another thread now uses this checkout. Check the thread again before deleting it.",
+        );
+      }
+      const force =
+        usedBy.length === 0 ? yield* forcedRemoval(target, discardChanges, discardWorktree) : false;
       return {
         threadId,
         cwd,

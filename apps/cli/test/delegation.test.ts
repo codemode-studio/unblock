@@ -334,8 +334,24 @@ describe("delegation", () => {
           const grandchild = yield* nextTurn(subtask.childThreadId);
           const folders = [child.cwd, grandchild.cwd].flatMap((cwd) => (cwd === null ? [] : [cwd]));
           const foldersExisted = folders.map((cwd) => NodeFS.existsSync(cwd));
+          if (!turn.cwd) throw new Error("Expected the parent's checkout");
+          NodeFS.writeFileSync(NodePath.join(turn.cwd, "parent.md"), "edits");
+          const check = invoke<{ discardWorktree?: { worktreePath: string; branch: string } }>(
+            "threads.checkDelete",
+            { threadId: parentId },
+          );
+          const { discardWorktree } = yield* check;
+          expect(discardWorktree?.worktreePath).toBe(turn.cwd);
           for (const cwd of folders) NodeFS.writeFileSync(NodePath.join(cwd, "draft.md"), "wip");
           const refused = yield* why(invoke("threads.delete", { threadId: parentId }));
+          expect((yield* check).discardWorktree).toBeUndefined();
+          const blocked = yield* why(
+            invoke("threads.delete", { threadId: parentId, discardWorktree }),
+          );
+          for (const id of [task.childThreadId, subtask.childThreadId])
+            expect(blocked).toContain(id);
+          for (const cwd of folders)
+            expect(NodeFS.readFileSync(NodePath.join(cwd, "draft.md"), "utf8")).toBe("wip");
           const deleted = yield* invoke<{ worktree: { removed: boolean } | null }>(
             "threads.delete",
             { threadId: parentId, discardChanges: true },

@@ -208,27 +208,31 @@ const CAPTURED_AFTER = new Set(["completed", "interrupted", "cancelled"]);
 
 const CheckDelete = Command.make("threads.checkDelete", {
   title: "Check a thread before deletion",
-  description:
-    "Check for unsaved work without stopping runs. Requires the same access as threads.delete, which checks again.",
+  description: "Check for work at risk without stopping runs. Requires threads.delete access.",
   access: "read",
   expose: ["cli", "agent"],
   acceptsLinks: true,
   input: Schema.Struct({ threadId: ThreadId }),
   output: Schema.Union([
     Schema.Struct({ allowed: Schema.Literal(true) }),
-    Schema.Struct({ allowed: Schema.Literal(false), reason: Schema.String }),
+    Schema.Struct({
+      allowed: Schema.Literal(false),
+      reason: Schema.String,
+      discardWorktree: Schema.optional(ThreadWorkspaces.DiscardWorktree),
+    }),
   ]),
 });
 
 const Delete = Command.make("threads.delete", {
   title: "Delete a thread",
-  description: `Permanently delete the thread, side chats, subagent threads and checkpoints. Remove unshared managed worktrees, including ignored files, and temporary un/ branches. Keep project folders, shared worktrees and user branches. Uncommitted changes or unique commits block deletion unless discardChanges is set. Keep the thread if a run fails to stop within ${DELETE_WAIT_SECONDS} seconds.`,
+  description: `Delete thread, side chats, subagents, checkpoints, unshared managed worktrees (including ignored files) and temporary un/ branches. Pass discardWorktree from threads.checkDelete only to lose that checkout’s edits. discardChanges also discards unique commits and child work. Refuse if runs don't stop in ${DELETE_WAIT_SECONDS}s.`,
   access: "destructive",
   expose: ["palette", "cli", "agent"],
   acceptsLinks: true,
   input: Schema.Struct({
     threadId: ThreadId,
     discardChanges: Schema.optional(Schema.Boolean),
+    discardWorktree: Schema.optional(ThreadWorkspaces.DiscardWorktree),
   }),
   output: Schema.Struct({
     threadId: ThreadId,
@@ -1579,29 +1583,48 @@ export const register = Effect.fnUntraced(function* (
 
   yield* Command.handle(Worktrees, () => workspaces.worktrees.pipe(Effect.mapError(explain)));
 
-  const prepareDelete = (caller: Caller, threadId: ThreadId, discardChanges: boolean) =>
+  const prepareDelete = (
+    caller: Caller,
+    threadId: ThreadId,
+    discardChanges: boolean,
+    discardWorktree?: ThreadWorkspaces.DiscardWorktree,
+  ) =>
     Effect.gen(function* () {
       yield* notOwnAgent(caller, threadId, "delete");
       const thread = yield* mayDrive(caller, threadId, "deleting it");
       const moved = thread.handoff?.state === "departed" ? thread.handoff : undefined;
-      const planRemoval = workspaces.planRemoval({ threadId, discardChanges }).pipe(
-        Effect.mapError((error) =>
-          moved === undefined
-            ? error
-            : new Command.Failure({
-                reason: `This thread moved to ${moved.label} with its work, and deleting it here removes the copy kept here. ${error.message}`,
-              }),
-        ),
-      );
-      const owned = (yield* workspaces.ownsWorktree(thread))
-        ? yield* planRemoval.pipe(Effect.result)
-        : null;
+      if (discardWorktree && discardChanges) {
+        return yield* refuse("Pass either discardWorktree or discardChanges, not both.");
+      }
+      const owns = yield* workspaces.ownsWorktree(thread);
+      if (discardWorktree && (!owns || moved)) {
+        return yield* refuse("The checkout changed. Check the thread again before deleting it.");
+      }
+      const planRemoval = workspaces
+        .planRemoval({ threadId, discardChanges, discardWorktree })
+        .pipe(
+          Effect.mapError((error) =>
+            moved === undefined
+              ? error
+              : new Command.Failure({
+                  reason: `This thread moved to ${moved.label} with its work, and deleting it here removes the copy kept here. ${error.message}`,
+                }),
+          ),
+        );
+      const owned = owns ? yield* planRemoval.pipe(Effect.result) : null;
       const { planned: tasksOwnWorktrees, losses } = yield* delegatedWorktrees(
         thread,
         discardChanges,
       );
-      if (owned?._tag === "Failure") losses.unshift(owned.failure.message);
-      if (losses.length) return { allowed: false, reason: losses.join(" ") } as const;
+      const refused = owned?._tag === "Failure" ? owned.failure : null;
+      if (refused || losses.length) {
+        const offer =
+          losses.length === 0 && refused instanceof ThreadWorkspaces.ThreadWorkspaceError
+            ? refused.discardWorktree
+            : undefined;
+        if (refused) losses.unshift(refused.message);
+        return { allowed: false, reason: losses.join(" "), offer } as const;
+      }
       return {
         allowed: true,
         thread,
@@ -1619,13 +1642,19 @@ export const register = Effect.fnUntraced(function* (
         "Checking whether a thread can be deleted",
       );
       const check = yield* prepareDelete(caller, threadId, false);
-      return check.allowed ? ({ allowed: true } as const) : check;
+      if (check.allowed) return { allowed: true } as const;
+      if (!check.offer) return { allowed: false, reason: check.reason } as const;
+      return {
+        allowed: false,
+        reason: `The worktree for ${check.offer.branch} has uncommitted changes. Deleting this thread permanently removes that worktree, including these changes and ignored files.`,
+        discardWorktree: check.offer,
+      } as const;
     }).pipe(Effect.mapError(explain)),
   );
 
-  yield* Command.handle(Delete, ({ threadId, discardChanges = false }, caller) =>
+  yield* Command.handle(Delete, ({ threadId, discardChanges = false, discardWorktree }, caller) =>
     Effect.gen(function* () {
-      const check = yield* prepareDelete(caller, threadId, discardChanges);
+      const check = yield* prepareDelete(caller, threadId, discardChanges, discardWorktree);
       if (!check.allowed) return yield* refuse(check.reason);
       const { thread, planRemoval, plan: initial, tasksOwnWorktrees } = check;
       yield* stopTasks(threadId, "Its parent was deleted.");
@@ -1644,7 +1673,7 @@ export const register = Effect.fnUntraced(function* (
                   : Effect.flatMap(threadRecord(member), stopRuns),
               { concurrency: "unbounded" },
             );
-      const plan = stopped.includes(true) ? yield* planRemoval : initial;
+      const plan = discardWorktree || stopped.includes(true) ? yield* planRemoval : initial;
       const checkpoints =
         plan === null ? yield* workspaces.checkpoints(threadId) : plan.checkpoints;
       const { sequence } = yield* dispatch({

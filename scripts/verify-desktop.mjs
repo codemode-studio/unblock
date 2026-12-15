@@ -578,8 +578,16 @@ await verify(async (socket) => {
       const dialog = blocked.find((e) => e.key === "delete-confirm");
       const warning = blocked.find((e) => e.key === "delete-warning");
       assert.ok(dialog && warning?.path.startsWith(dialog.path + "/"));
+      assert.ok(
+        warning.text.includes("permanently") && warning.text.includes(projection.thread.branch),
+      );
       assert.ok(blocked.find((e) => e.key === "delete-cancel")?.focused);
-      assert.ok(!blocked.some((e) => e.key === "delete-confirmed" || e.key === "delete-error"));
+      assert.ok(blocked.find((e) => e.key === "delete-anyway")?.focusable);
+      assert.ok(
+        !blocked.some((e) =>
+          ["delete-description", "delete-confirmed", "delete-error"].includes(e.key),
+        ),
+      );
       await tap("delete-cancel");
       assert.equal((await run("threads.get", target)).projection.thread.worktreePath, folder);
       assert.equal(readFileSync(join(folder, relativePath), "utf8"), after + "\n");

@@ -342,6 +342,7 @@ function finishEdit(threadId, edit, error, interrupted = false) {
   if (edit.deletion) {
     if (!error && deletion === edit.deletion) deletion = null;
     if (error) {
+      edit.deletion.discardWorktree = undefined;
       edit.deletion.warning = error;
       timeline.patch(threadId, { deleteError: { title: edit.deletion.title, error } });
     }
@@ -349,19 +350,37 @@ function finishEdit(threadId, edit, error, interrupted = false) {
   if (error && (!edit.deletion || interrupted)) edits.set(threadId, { error });
 }
 
-function receive(frame) {
-  if (deletion?.key && frame.id === deletion.key) {
-    deletion.key = null;
-    deletion.allowed = !frame.error && frame.result?.allowed === true;
-    if (deletion.allowed) deletion.warning = null;
-    else {
-      const fallback = "Could not verify that this thread can be deleted.";
-      deletion.warning = frame.error
-        ? rpc.reason(frame.error, fallback)
-        : frame.result?.reason || fallback;
-    }
+function nonblank(value) {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
+function checkedDeletion({ result, error }) {
+  deletion.key = null;
+  const fallback = "Could not verify that this thread can be deleted.";
+  if (error) {
+    deletion.warning = rpc.reason(error, fallback);
     return;
   }
+  const { allowed, reason, discardWorktree } = result ?? {};
+  if (allowed === true && discardWorktree === undefined) {
+    deletion.allowed = true;
+    deletion.warning = null;
+    return;
+  }
+  deletion.warning = nonblank(reason) ? reason : fallback;
+  if (
+    allowed === false &&
+    nonblank(reason) &&
+    nonblank(discardWorktree?.worktreePath) &&
+    nonblank(discardWorktree.branch) &&
+    Object.keys(discardWorktree).length === 2
+  ) {
+    deletion.discardWorktree = discardWorktree;
+  }
+}
+
+function receive(frame) {
+  if (deletion?.key && frame.id === deletion.key) return checkedDeletion(frame);
   if (find?.pending && frame.id === find.pending.key) return found(frame);
   if (machine?.key && frame.id === machine.key) {
     machine = frame.error
@@ -671,9 +690,13 @@ module.exports = {
             key: call("command.invoke", id, { threadId }),
           };
         } else if (id === "threads.delete") {
-          if (!current || !loaded || check !== deletion || !check?.allowed) return;
+          if (!current || !loaded || check !== deletion || !check) return;
+          const { discardWorktree } = check;
+          if ((!check.allowed && !discardWorktree) || fields?.discardWorktree !== discardWorktree)
+            return;
           check.allowed = false;
-          edits.set(threadId, { key: call("command.invoke", id, { threadId }), deletion: check });
+          const params = discardWorktree ? { threadId, discardWorktree } : { threadId };
+          edits.set(threadId, { key: call("command.invoke", id, params), deletion: check });
         } else {
           if (id === "threads.setAutoSettle" && (!current || !loaded)) return;
           edits.set(threadId, { key: call("command.invoke", id, { threadId, ...fields }) });

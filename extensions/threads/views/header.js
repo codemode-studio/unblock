@@ -401,6 +401,7 @@ function submenu(thread, projects, now, invoke, autoSettle) {
 
 function confirmDelete(thread, invoke, deletion, busy) {
   const warning = deletion?.warning;
+  const discardWorktree = deletion?.discardWorktree;
   const title =
     thread.move?.state === "departed"
       ? "Delete the local copy of “" + thread.title + "”?"
@@ -441,7 +442,7 @@ function confirmDelete(thread, invoke, deletion, busy) {
         menuRow({ id: "delete-cancel", autoFocus: true }, [
           button({ key: "delete-cancel", title: "Cancel", disabled: busy, onPress: close }),
         ]),
-        warning
+        warning && !discardWorktree
           ? button({
               key: "delete-recheck",
               title: "Check again",
@@ -449,13 +450,13 @@ function confirmDelete(thread, invoke, deletion, busy) {
               onPress: () => invoke("threads.checkDelete", { recheck: true }),
             })
           : button({
-              key: "delete-confirmed",
-              title: "Delete",
+              key: discardWorktree ? "delete-anyway" : "delete-confirmed",
+              title: discardWorktree ? "Delete anyway" : "Delete",
               danger: true,
-              disabled: !!invoke && !deletion?.allowed,
+              disabled: busy || (!!invoke && !deletion?.allowed && !discardWorktree),
               onPress: () => {
                 if (open !== "delete") return;
-                if (invoke) return invoke("threads.delete");
+                if (invoke) return invoke("threads.delete", { discardWorktree });
                 patch(thread.threadId, { deleted: true });
                 close();
               },

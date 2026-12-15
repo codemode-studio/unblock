@@ -3831,6 +3831,35 @@ describe("a thread in a Git repository", () => {
   );
 
   it(
+    "discards edits only in the confirmed checkout, refusing a stale path or branch",
+    SLOW,
+    async () => {
+      const scratch = scratchRepository("confirmed");
+      await run(
+        Effect.gen(function* () {
+          const { threadId, worktreePath, branch } = yield* createIn(scratch.repo);
+          if (!branch || !worktreePath) throw new Error("Expected a managed checkout");
+          const file = NodePath.join(worktreePath, "draft.md");
+          NodeFS.writeFileSync(file, "unsaved");
+          const discardWorktree = { worktreePath, branch };
+          const remove = (target: typeof discardWorktree) =>
+            invoke("threads.delete", { threadId, discardWorktree: target });
+          const changed = expect.stringContaining("checkout changed");
+          expect(yield* refusalOf(remove({ branch, worktreePath: scratch.repo }))).toEqual(changed);
+          expect(yield* refusalOf(remove({ worktreePath, branch: "main" }))).toEqual(changed);
+          gitIn(worktreePath, "switch", "--detach");
+          expect(yield* refusalOf(remove(discardWorktree))).toEqual(changed);
+          expect(NodeFS.readFileSync(file, "utf8")).toBe("unsaved");
+          gitIn(worktreePath, "switch", branch);
+          yield* remove(discardWorktree);
+          expect(NodeFS.existsSync(worktreePath)).toBe(false);
+          expect(yield* listed(false)).not.toContain(threadId);
+        }),
+      );
+    },
+  );
+
+  it(
     "deletes a thread with its worktree, its un/ branch and its checkpoints, refusing before anything is deleted to lose changes or commits no other branch or remote has",
     SLOW,
     async () => {
@@ -3847,10 +3876,16 @@ describe("a thread in a Git repository", () => {
           const thread = yield* watchThread(edited.threadId);
           yield* turnWriting(thread, edited.threadId, 1, { "notes.txt": "one\n" });
           const afterEdit = yield* check;
+          const discardWorktree = { worktreePath: worktree, branch: edited.branch };
           const changes = yield* refusalOf(deleteThread(edited.threadId));
           gitIn(worktree, "add", "-A");
           gitIn(worktree, "commit", "-q", "-m", "only on the thread's branch");
           const commits = yield* refusalOf(deleteThread(edited.threadId));
+          NodeFS.writeFileSync(NodePath.join(worktree, "more.txt"), "two\n");
+          const withCommit = yield* check;
+          const protectedCommit = yield* refusalOf(
+            invoke("threads.delete", { threadId: edited.threadId, discardWorktree }),
+          );
           const afterRefusals = {
             thread: (yield* listed(false)).includes(edited.threadId),
             worktree: NodeFS.existsSync(worktree),
@@ -3885,6 +3920,8 @@ describe("a thread in a Git repository", () => {
             edited,
             beforeEdit,
             afterEdit,
+            withCommit,
+            protectedCommit,
             changes,
             commits,
             afterRefusals,
@@ -3914,7 +3951,15 @@ describe("a thread in a Git repository", () => {
         refs: scratch.checkpointRefs(),
       }).toEqual({
         beforeEdit: { allowed: true },
-        afterEdit: { allowed: false, reason: result.changes },
+        afterEdit: {
+          allowed: false,
+          reason: expect.stringContaining(
+            `The worktree for ${edited.branch} has uncommitted changes.`,
+          ),
+          discardWorktree: { worktreePath: edited.worktreePath, branch: edited.branch },
+        },
+        withCommit: { allowed: false, reason: result.commits },
+        protectedCommit: result.commits,
         changes: `The worktree for ${edited.branch} has uncommitted changes. Commit them or move them out of the worktree first.`,
         commits: `The worktree for ${edited.branch} has 1 commit that would be lost. Push it or save it on another branch first.`,
         afterRefusals: { thread: true, worktree: true, branch: true, refs: 2 },

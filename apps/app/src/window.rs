@@ -5347,6 +5347,97 @@ mod tests {
         assert!(rt.find("delete-confirm").is_none() && rt.find("t").is_some());
     }
 
+    fn dirty_checkout() -> Value {
+        json!({
+            "allowed":false,
+            "reason":"The worktree for un/616cbc1d has uncommitted changes. Deleting this thread permanently removes that worktree, including these changes and ignored files.",
+            "discardWorktree":{"branch":"un/616cbc1d","worktreePath":"/repo/worktrees/616cbc1d"}
+        })
+    }
+
+    #[test]
+    fn live_delete_anyway_only_submits_the_checked_checkout_once_and_revokes_it_on_refusal() {
+        let (mut rt, rx) = live_header();
+        let offer = dirty_checkout();
+        let show = |rt: &mut Runtime<Window>| {
+            header_action(rt, "options-delete");
+            let check = delete_check(rt, &rx);
+            reply(rt, &check, offer.clone());
+            assert_eq!(focused(rt).as_deref(), Some("delete-cancel"));
+            assert!(rt.find("delete-recheck").is_none() && rt.find("delete-confirmed").is_none());
+            let warning = element(rt, "delete-warning");
+            assert_eq!(warning.text.as_deref(), offer["reason"].as_str());
+            assert!(!warning.text_cut);
+            let action = element(rt, "delete-anyway");
+            assert_eq!(action.label.as_deref(), Some("Delete anyway"));
+            assert_eq!(action.fill.a, 0.);
+            let ink = rt
+                .elements()
+                .into_iter()
+                .find(|el| el.text.as_deref() == Some("Delete anyway"))
+                .unwrap()
+                .text_color;
+            assert_eq!(
+                ink,
+                rune::color::hex(&Theme::fixture().colors["status-danger"])
+            );
+        };
+        show(&mut rt);
+        press(&mut rt, rune::Key::Enter);
+        assert!(rx.try_recv().is_err() && rt.find("delete-confirm").is_none());
+        show(&mut rt);
+        let (x, y) = rt.find("delete-anyway").unwrap();
+        for _ in 0..2 {
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+        }
+        rt.frame(0.2);
+        let command = rx.try_recv().unwrap();
+        assert_eq!(
+            command["params"],
+            json!({"id":"threads.delete","input":{"threadId":"t","discardWorktree":offer["discardWorktree"]}})
+        );
+        assert!(!element(&rt, "delete-anyway").focusable && rx.try_recv().is_err());
+        receive(
+            &mut rt,
+            Data::from_json(
+                &json!({"id":command["id"],"error":{"message":"The checkout changed."}}),
+            ),
+        );
+        assert!(rt.find("delete-anyway").is_none() && shows(&rt, "The checkout changed."));
+        for invalid in [
+            json!({"allowed":false,"reason":"Blocked","discardWorktree":{"worktreePath":"/repo/worktrees/1","branch":"  "}}),
+            json!({"allowed":false,"reason":"Blocked","discardWorktree":{"branch":"un/616cbc1d"}}),
+            json!({"allowed":false,"discardWorktree":offer["discardWorktree"]}),
+        ] {
+            rt.click("delete-recheck");
+            rt.frame(0.2);
+            let check = delete_check(&mut rt, &rx);
+            reply(&mut rt, &check, invalid);
+            assert!(rt.find("delete-anyway").is_none() && rt.find("delete-recheck").is_some());
+        }
+        rt.click("delete-recheck");
+        rt.frame(0.2);
+        let stale = delete_check(&mut rt, &rx);
+        sidebar_change(
+            &mut rt,
+            json!({"kind":"row.updated","row":{"threadId":"other","projectId":"p","title":"Other","section":"active","orderKey":"b","updatedAt":"2026-12-15T10:10:00Z"}}),
+        );
+        rt.update(|s, _| {
+            s.shell
+                .script
+                .call("select", [Data::String("other".into())])
+                .unwrap()
+        });
+        rt.frame(0.2);
+        reply(&mut rt, &stale, dirty_checkout());
+        assert!(rt.find("header-other").is_some() && rt.find("delete-confirm").is_none());
+        assert!(
+            !rx.try_iter()
+                .any(|call| call["params"]["id"] == "threads.delete")
+        );
+    }
+
     #[test]
     fn live_delete_requires_fresh_confirmation_and_never_replays() {
         let (mut rt, rx) = live_header();
@@ -5377,7 +5468,7 @@ mod tests {
         header_action(&mut rt, "options-delete");
         let escaped = delete_check(&mut rt, &rx);
         press(&mut rt, rune::Key::Escape);
-        reply(&mut rt, &escaped, json!({"allowed":true}));
+        reply(&mut rt, &escaped, dirty_checkout());
         assert!(rt.find("thread-options-menu").is_none() && rt.find("delete-confirm").is_none());
         header_action(&mut rt, "options-delete");
         let cancelled = delete_check(&mut rt, &rx);
@@ -5386,7 +5477,7 @@ mod tests {
         assert!(rt.find("thread-options-menu").is_none());
         header_action(&mut rt, "options-delete");
         let stale = delete_check(&mut rt, &rx);
-        reply(&mut rt, &cancelled, json!({"allowed":true}));
+        reply(&mut rt, &cancelled, dirty_checkout());
         assert!(rt.find("delete-confirm").is_none());
         offline(&mut rt);
         let stream = connect(&mut rt, &rx);
@@ -5402,7 +5493,7 @@ mod tests {
         rt.click("options-delete");
         rt.frame(0.3);
         let check = delete_check(&mut rt, &rx);
-        reply(&mut rt, &stale, json!({"allowed":true}));
+        reply(&mut rt, &stale, dirty_checkout());
         assert!(rt.find("delete-confirm").is_none());
         reply(&mut rt, &check, json!({"allowed":true}));
         let (x, y) = rt.find("delete-confirmed").unwrap();
