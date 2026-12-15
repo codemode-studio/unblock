@@ -9,6 +9,7 @@ const {
   iconButton,
   label,
   menu,
+  menuLayout,
   menuDivider,
   menuItem,
   menuItems,
@@ -17,6 +18,7 @@ const {
   textField,
   tile,
 } = require("./view");
+const { snoozeTimes } = require("./time");
 const { git, patch, usage } = require("./thread");
 
 let open = null;
@@ -26,8 +28,6 @@ let target = null;
 const pinnedFrom = new Map();
 const snoozedFrom = new Map();
 const neverSettles = new Set();
-const fixtureNow = Date.parse("2026-12-11T15:00:00.000Z");
-const weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 function tokens(count) {
   return count >= 1000 ? (count / 1000).toFixed(1).replace(/\.0$/, "") + "K" : String(count);
@@ -41,48 +41,6 @@ function toggle(name) {
 function close() {
   open = null;
   sub = null;
-}
-
-function clock(date) {
-  return date.getHours() + ":" + String(date.getMinutes()).padStart(2, "0");
-}
-
-function at(days, hour) {
-  const date = new Date(fixtureNow);
-  date.setDate(date.getDate() + days);
-  date.setHours(hour, 0, 0, 0);
-  return date;
-}
-
-function snoozeTimes() {
-  const today = new Date(fixtureNow).getDate();
-  const time = (id, title, until) => ({
-    id,
-    title,
-    until,
-    when: until.getDate() === today ? clock(until) : weekdays[until.getDay()] + " " + clock(until),
-  });
-  const untilMonday = (8 - new Date(fixtureNow).getDay()) % 7 || 7;
-  return [
-    time("1h", "In 1 hour", new Date(fixtureNow + 3600000)),
-    time("3h", "In 3 hours", new Date(fixtureNow + 3 * 3600000)),
-    time("evening", "This evening", at(0, 18)),
-    time("tomorrow", "Tomorrow", at(1, 9)),
-    time("next-week", "Next week", at(untilMonday, 9)),
-  ].filter((entry) => entry.until.getTime() > fixtureNow);
-}
-
-function links(project) {
-  return [
-    { machine: "bot-box", label: "bot-box", symbol: "machines", usable: true },
-    {
-      machine: "donnes-mac",
-      label: "donnes-mac",
-      symbol: "laptop",
-      usable: false,
-      reason: "donnes-mac has no checkout of " + project.title + ".",
-    },
-  ];
 }
 
 function waitsOnYou(thread) {
@@ -101,7 +59,7 @@ function pullRequest(pr) {
       key: "pull-request",
       w: "full",
       py: 8,
-      px: 10,
+      px: menuLayout.rowPad,
       gap: 10,
       radius: radius.md,
       fill: "surface-hover",
@@ -298,13 +256,13 @@ function options(thread) {
   ]);
 }
 
-function submenu(thread, projects) {
+function submenu(thread, projects, now) {
   const threadId = thread.threadId;
   const key = "options-" + sub + "-menu";
   if (sub === "snooze")
     return menu(
       { key, width: 220, label: "Snooze" },
-      snoozeTimes().map((time) =>
+      snoozeTimes(Date.parse(now)).map((time) =>
         menuItem({
           key: "snooze-" + time.id,
           title: time.title,
@@ -375,7 +333,7 @@ function confirmDelete(thread) {
       gap: 12,
       fill: "surface-floating",
       radius: radius.panel,
-      shadow: "floating",
+      shadow: "overlay",
     },
     [
       col({ w: "full", gap: 6 }, [
@@ -389,12 +347,11 @@ function confirmDelete(thread) {
           : null,
       ]),
       row({ w: "full", gap: 8, justify: "end" }, [
-        button({ key: "delete-cancel", title: "Cancel", compact: true, onPress: close }),
+        button({ key: "delete-cancel", title: "Cancel", onPress: close }),
         button({
           key: "delete-confirmed",
           title: "Delete",
           danger: true,
-          compact: true,
           onPress: act(() => patch(thread.threadId, { deleted: true })),
         }),
       ]),
@@ -402,10 +359,9 @@ function confirmDelete(thread) {
   );
 }
 
-function handoff(thread, project) {
-  const machines = links(project);
+function handoff(thread, project, machines) {
   const chosen =
-    machines.find((link) => link.usable && link.machine === target) ??
+    machines.find((link) => link.usable && link.name === target) ??
     machines.find((link) => link.usable);
   return col(
     {
@@ -413,57 +369,58 @@ function handoff(thread, project) {
       role: "dialog",
       label: "Continue on another machine",
       w: 320,
-      pad: 8,
+      pad: menuLayout.pad,
       gap: 8,
       fill: "surface-floating",
       radius: radius.panel,
-      shadow: "floating",
+      shadow: "overlay",
     },
     [
-      col({ w: "full", px: 10, pt: 6 }, [
+      col({ w: "full", px: menuLayout.rowPad, pt: 6 }, [
         label("Continue on another machine", "control", { color: "text-strong", weight: 500 }),
       ]),
       col(
         { w: "full", gap: 2 },
         machines.map((link) =>
           menuItem({
-            key: "handoff-" + link.machine,
+            key: "handoff-" + link.name,
             symbol: link.symbol,
-            title: link.label,
-            detail: link.reason,
+            title: link.name,
+            detail: link.usable
+              ? undefined
+              : link.name + " has no checkout of " + project.title + ".",
             wrapDetail: true,
             marked: link === chosen,
             onPress: link.usable
               ? () => {
-                  target = link.machine;
+                  target = link.name;
                 }
               : undefined,
           }),
         ),
       ),
       chosen
-        ? col({ w: "full", px: 10 }, [
+        ? col({ w: "full", px: menuLayout.rowPad }, [
             label(
               "Moving sends " +
-                chosen.label +
+                chosen.name +
                 " this thread's conversation and its work, committed or not, and " +
-                chosen.label +
+                chosen.name +
                 "'s owner can read all of it. This copy becomes read-only.",
               "meta",
               { wrap: true },
             ),
           ])
         : null,
-      row({ w: "full", gap: 8, justify: "end", px: 6, pb: 6 }, [
-        button({ key: "handoff-cancel", title: "Cancel", compact: true, onPress: close }),
+      row({ w: "full", gap: 8, justify: "end", px: menuLayout.rowPad, pb: 6 }, [
+        button({ key: "handoff-cancel", title: "Cancel", onPress: close }),
         button({
           key: "handoff-move",
-          title: chosen ? "Move to " + chosen.label : "Move thread",
+          title: chosen ? "Move to " + chosen.name : "Move thread",
           primary: true,
-          compact: true,
           onPress: chosen
             ? act(() =>
-                patch(thread.threadId, { move: { state: "departed", machine: chosen.label } }),
+                patch(thread.threadId, { move: { state: "departed", machine: chosen.name } }),
               )
             : undefined,
         }),
@@ -500,7 +457,7 @@ function popover(anchor, align, child) {
   return anchored({ anchor, side: "bottom", align, gap: 4, onDismiss: close }, [child]);
 }
 
-module.exports = function header(view, { thread, project, projects }, machine) {
+module.exports = function header(view, { thread, project, projects }, machine, { now, machines }) {
   if (renaming !== thread.threadId) renaming = null;
   const context = usage(thread.threadId);
   return row(
@@ -522,7 +479,6 @@ module.exports = function header(view, { thread, project, projects }, machine) {
         key: "thread-options",
         title: "Thread options",
         symbol: "more",
-        size: 26,
         color: "text-weak",
         onPress: () => toggle("options"),
       }),
@@ -565,11 +521,13 @@ module.exports = function header(view, { thread, project, projects }, machine) {
               align: "start",
               gap: 4,
             },
-            [submenu(thread, projects)],
+            [submenu(thread, projects, now)],
           )
         : null,
       open === "delete" ? popover("thread-options", "start", confirmDelete(thread)) : null,
-      open === "handoff" ? popover("thread-options", "start", handoff(thread, project)) : null,
+      open === "handoff"
+        ? popover("thread-options", "start", handoff(thread, project, machines))
+        : null,
       open === "details" && machine
         ? popover("thread-details", "end", detailsMenu(machine, git(thread.threadId)))
         : null,

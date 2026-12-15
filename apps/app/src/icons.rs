@@ -71,6 +71,10 @@ static ICONS: &[Icon] = &[
     ),
 ];
 
+pub fn icon_names() -> impl Iterator<Item = &'static str> {
+    ICONS.iter().map(|icon| icon.name)
+}
+
 pub fn node() -> HostNode {
     HostNode::new("icon", |args| {
         let name = args.string("name").ok_or("Missing icon name")?;

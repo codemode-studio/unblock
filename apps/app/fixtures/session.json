@@ -1,0 +1,26 @@
+{
+  "now": "2026-12-11T15:00:00.000Z",
+  "machines": [
+    { "name": "bot-box", "symbol": "machines", "usable": true },
+    { "name": "donnes-mac", "symbol": "laptop", "usable": false }
+  ],
+  "presets": [
+    { "provider": "claudeAgent", "slug": "claude-opus-5-5", "options": { "effort": "high" } },
+    {
+      "provider": "claudeAgent",
+      "slug": "claude-fable-5-2",
+      "options": { "effort": "max", "ultracode": true }
+    },
+    {
+      "provider": "codex",
+      "slug": "gpt-6.3-astra",
+      "options": { "effort": "high", "serviceTier": "priority" }
+    },
+    {
+      "provider": "claudeAgent",
+      "slug": "claude-opus-5-5",
+      "options": { "effort": "medium", "fastMode": true }
+    },
+    { "provider": "grokBuild", "slug": "grok-4.6", "options": { "effort": "low" } }
+  ]
+}

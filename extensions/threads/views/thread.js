@@ -28,7 +28,7 @@ const choices = new Map();
 const local = new Map();
 const unacknowledged = [];
 let patched = 0;
-const fixtureNow = "2026-12-11T15:00:00.000Z";
+let now;
 const drafting = {
   from: null,
   projectId: null,
@@ -531,7 +531,7 @@ function sendButton(field) {
         center: true,
         radius: radius.lg,
         fill: "surface-inverse",
-        shadow: "raised",
+        shadow: "primary",
       },
       [icon("send", "text-on-inverse", 14)],
     ),
@@ -546,8 +546,8 @@ function toolbarButton(key, title, leading, onPress) {
       label: title,
       focusable: true,
       onPress,
-      h: 26,
-      px: 6,
+      h: 28,
+      px: 8,
       gap: 6,
       align: "center",
       radius: radius.md,
@@ -578,8 +578,8 @@ function startThread(project, message, selection) {
     unread: false,
     woke: false,
     working: true,
-    workingSince: fixtureNow,
-    updatedAt: fixtureNow,
+    workingSince: now,
+    updatedAt: now,
     wakesAt: null,
     settledAt: null,
     group: drafting.group,
@@ -770,8 +770,9 @@ module.exports = {
   usage(threadId) {
     return transcripts[threadId]?.contextUsage ?? null;
   },
-  initialize(fixture) {
-    transcripts = fixture?.threads ?? {};
+  initialize(data, timestamp) {
+    transcripts = data.threads;
+    now = timestamp;
   },
   patch,
   draft,

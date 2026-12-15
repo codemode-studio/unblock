@@ -15,6 +15,10 @@ const type = {
 
 const card = { pad: 2, radius: radius.xl };
 const inner = 10;
+const control = { h: 32, radius: radius.lg, shadow: "button", px: 12, gap: 6, align: "center" };
+const track = { pad: 2, fill: "bg-weak", radius: control.radius, shadow: "track" };
+const tabSize = control.h - 2 * track.pad;
+const menuLayout = { pad: 4, rowPad: 6 };
 const sidebarLayout = {
   edge: 10,
   inner,
@@ -133,7 +137,7 @@ function menu({ key, width, label: name }, children) {
       minH: 0,
       shrink: true,
       scrollY: true,
-      pad: 6,
+      pad: menuLayout.pad,
       fill: "surface-floating",
       radius: radius.panel,
       shadow: "floating",
@@ -176,7 +180,7 @@ function menuItem({
       w: "full",
       ...(detail ? { py: 7 } : { h: height }),
       shrink: false,
-      px: 10,
+      px: menuLayout.rowPad,
       gap: 10,
       align: detail ? "start" : "center",
       radius: radius.md,
@@ -251,13 +255,15 @@ function button({
   danger = false,
   onPress,
 }) {
-  const ink = primary
-    ? "text-on-inverse"
-    : danger
-      ? "status-danger"
+  const ghost = quiet || danger;
+  const ink = danger
+    ? "status-danger"
+    : primary
+      ? "text-on-inverse"
       : quiet
         ? "text-weak"
         : "text-strong";
+  const size = compact ? 28 : control.h;
   return ui.row(
     {
       key,
@@ -266,12 +272,12 @@ function button({
       selected,
       ...action(onPress),
       center: true,
-      ...(symbol ? { w: 28 } : { px: compact ? 10 : 12 }),
-      shadow: quiet ? undefined : "raised",
-      h: symbol || compact ? 28 : 32,
-      radius: radius.lg,
-      fill: primary ? "surface-inverse" : quiet ? undefined : "surface-hover",
-      hover: primary ? "surface-inverse-hover" : quiet ? "surface-hover" : "surface-2",
+      ...control,
+      ...(symbol ? { w: size, px: 0 } : { px: compact ? 10 : control.px }),
+      shadow: ghost ? undefined : primary ? "primary" : control.shadow,
+      h: size,
+      fill: ghost ? undefined : primary ? "surface-inverse" : "surface-hover",
+      hover: ghost ? "surface-hover" : primary ? "surface-inverse-hover" : "surface-2",
       press: primary ? "surface-inverse-hover" : "surface-press",
     },
     [
@@ -328,19 +334,26 @@ function disclosure(key, title, count, open, leading) {
   );
 }
 
-function segments(options, value, onChange) {
+function segments(options, value, onChange, group) {
   return ui.row(
-    { pad: 2, fill: "bg-weak", radius: radius.lg },
-    options.map(({ key, title }) => {
+    { ...track, h: control.h, ...(group ? { key: group, grow: 1, role: "radiogroup" } : {}) },
+    options.map(({ key, title }, index) => {
       const selected = key === value;
+      const id = group ? group + "-" + key : key;
+      const pin = {
+        left: index ? 1 : 0,
+        right: index + 1 < options.length ? 1 : 0,
+        top: 0,
+        bottom: 0,
+      };
       return ui.row(
         {
-          key,
-          role: "button",
+          key: id,
+          role: group ? "radio" : "button",
           label: title,
           selected,
-          h: 28,
-          px: 13,
+          h: tabSize,
+          ...(group ? { grow: 1, px: 5 } : { px: 11 }),
           center: true,
           focusable: true,
           radius: radius.md,
@@ -352,13 +365,11 @@ function segments(options, value, onChange) {
           },
         },
         [
-          ...face(
-            key,
-            { left: 1, right: 1, top: 1, bottom: 1 },
-            radius.md,
-            selected && "surface-2",
-          ),
-          label(title, "control", { color: selected ? "text-strong" : "text-weak" }),
+          ...face(id, pin, radius.md, selected && "surface-2"),
+          label(title, "control", {
+            color: selected ? "text-strong" : "text-weak",
+            weight: selected ? 500 : 400,
+          }),
         ],
       );
     }),
@@ -463,8 +474,24 @@ function mark(title) {
 const pickable = new Set(["folder", "search", "inbox", "branch", "machines"]);
 
 function tile(project, size = 20) {
-  const corner = size <= 16 ? radius.sm : radius.md;
-  const chosen = project.projectIcon;
+  const src = project.faviconPath && project.workspaceRoot + "/" + project.faviconPath;
+  return identityTile(project.title, size, project.projectIcon, src);
+}
+
+function tileRadius(size) {
+  return size <= 16 ? radius.sm : radius.md;
+}
+
+function avatarFill(color) {
+  return {
+    fill: "avatar-" + avatarOf[color],
+    gradient: ["avatar-sheen", "avatar-shade"],
+    angle: 180,
+  };
+}
+
+function identityTile(name, size, chosen, src) {
+  const corner = tileRadius(size);
   if (chosen?.kind === "emoji") {
     return ui.row({ w: size, h: size, center: true, shrink: false }, [
       ui.text(chosen.emoji, { size: Math.floor(size * 0.75), lineHeight: size }),
@@ -476,14 +503,12 @@ function tile(project, size = 20) {
     border: "avatar-ring",
     borderWidth: 0.5,
   });
-  const color = chosen ? chosen.color : mark(project.title).color;
+  const color = chosen?.color ?? mark(name).color;
   const glyph =
     chosen?.kind === "lucide" && pickable.has(chosen.name)
       ? icon(chosen.name, "avatar-text", Math.round(size * 0.6))
       : ui.text(
-          chosen?.kind === "monogram"
-            ? chosen.text.match(/\P{M}\p{M}*/u)[0]
-            : mark(project.title).letter,
+          chosen?.kind === "monogram" ? chosen.text.match(/\P{M}\p{M}*/u)[0] : mark(name).letter,
           {
             size: 10,
             lineHeight: 12,
@@ -497,24 +522,28 @@ function tile(project, size = 20) {
       h: size,
       center: true,
       radius: corner,
-      fill: "avatar-" + avatarOf[color],
-      gradient: ["avatar-sheen", "avatar-shade"],
-      angle: 180,
+      ...avatarFill(color),
     },
     [glyph],
   );
-  const picture =
-    !chosen && project.faviconPath
-      ? ui.image({ src: project.workspaceRoot + "/" + project.faviconPath, size, radius: corner }, [
-          letter,
-        ])
-      : letter;
+  const picture = !chosen && src ? ui.image({ src, size, radius: corner }, [letter]) : letter;
   return ui.box({ w: size, h: size, shrink: false }, [picture, ring]);
 }
 
-function avatar(name, color, size, options = {}) {
-  const { square = false, working = false, needsYou = false, halo = 0 } = options;
-  const corner = square ? radius.md : size / 2;
+function spaceTile(space, size, options) {
+  const content = identityTile(space.name, size, space.avatar);
+  return options ? withStatus(content, size, tileRadius(size), options) : content;
+}
+
+function avatar(name, color, size, options) {
+  const content = ui.row(
+    { w: size, h: size, center: true, radius: size / 2, ...avatarFill(color) },
+    [ui.text(name[0], { size: 10, lineHeight: 12, weight: 600, color: "avatar-text" })],
+  );
+  return withStatus(content, size, size / 2, options);
+}
+
+function withStatus(content, size, corner, { working = false, needsYou = false, halo = 0 } = {}) {
   const around = (inset, props) =>
     ui.box({
       pin: { left: -inset, right: -inset, top: -inset, bottom: -inset },
@@ -523,12 +552,8 @@ function avatar(name, color, size, options = {}) {
     });
   return ui.box({ w: size, h: size, shrink: false }, [
     halo ? around(halo, { fill: "bg-weak" }) : null,
-    ui.row({ w: size, h: size, center: true, radius: corner, fill: "avatar-" + color }, [
-      ui.text(name[0], { size: 10, lineHeight: 12, weight: 600, color: "avatar-text" }),
-    ]),
-    working
-      ? around(halo ? 3.5 : 2.5, { border: "text-interactive", borderWidth: halo ? 1.5 : 1 })
-      : null,
+    content,
+    working ? around(2, { border: "text-interactive", borderWidth: 1 }) : null,
     needsYou
       ? ui.box({
           pin: { right: -4, top: -4 },
@@ -560,6 +585,7 @@ function virtualRows(props, source, before = []) {
 }
 
 module.exports = {
+  type,
   chord,
   sidebarLayout,
   titlebar,
@@ -569,11 +595,15 @@ module.exports = {
   disclosure,
   disclosureEnd,
   tile,
+  spaceTile,
   avatar,
   lead,
   providerIcon,
   agentIcon,
   badge,
+  control,
+  track,
+  tabSize,
   segments,
   radius,
   button,
@@ -588,6 +618,7 @@ module.exports = {
   rich: ui.rich,
   textField: ui.textField,
   menu,
+  menuLayout,
   menuItem,
   menuItems,
   menuDivider,

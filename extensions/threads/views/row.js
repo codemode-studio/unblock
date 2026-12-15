@@ -1,12 +1,25 @@
 const { row, tile, icon, label, lead, providerIcon } = require("./view");
 
+const header = require("./header");
+const threadView = require("./thread");
+const { setDefaultPresets } = require("./pickers");
+let session;
+
 module.exports = {
   preview: require("./preview"),
-  header: require("./header"),
-  thread: require("./thread").render,
-  draft: require("./thread").draft,
-  initialize: require("./thread").initialize,
-  changes: require("./thread").changes,
+  header(view, input, machine) {
+    return header(view, input, machine, session);
+  },
+  thread: threadView.render,
+  draft: threadView.draft,
+  initialize(data, context) {
+    if (context) {
+      session = context;
+      setDefaultPresets(context.presets);
+    }
+    threadView.initialize(data, session.now);
+  },
+  changes: threadView.changes,
   render(view, { thread, project, selected, age, byProject, driver }) {
     return row({ key: "content-" + thread.threadId, minW: 0, grow: 1, gap: 10, align: "center" }, [
       lead(byProject ? providerIcon(thread, driver, 14) : tile(project, 20)),

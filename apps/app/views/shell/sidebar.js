@@ -5,7 +5,6 @@ const {
   scrollOrigin,
   virtualRows,
   box,
-  button,
   copyText,
   iconButton,
   row,
@@ -14,6 +13,7 @@ const {
   label,
   icon,
   tile,
+  spaceTile,
   avatar,
   item,
   menu,
@@ -30,6 +30,7 @@ const {
   sidebarLayout,
   titlebar: titlebarRow,
 } = require("./view");
+const { snoozeTimes } = require("./time");
 
 const { rowPad } = sidebarLayout;
 const cardPad = sidebarLayout.card.pad;
@@ -37,7 +38,6 @@ const navigationHeight = 3 * 30 + 2;
 const navigationGap = 12;
 const footerGap = 12;
 const footerPad = 10;
-const fixtureNow = Date.parse("2026-12-11T15:00:00.000Z");
 const sections = ["pinned", "active", "working", "snoozed", "settled"];
 const expanded = new Map();
 let expandDefault;
@@ -59,9 +59,9 @@ function isOpen(key, initial) {
   return expanded.get(key) ?? expandDefault ?? initial;
 }
 
-function ageOf(thread) {
+function ageOf(thread, now) {
   const since = thread.workingSince || thread.settledAt || thread.updatedAt;
-  const minutes = Math.floor((fixtureNow - Date.parse(since)) / 60000);
+  const minutes = Math.floor((now - Date.parse(since)) / 60000);
   if (minutes >= 1440) return Math.floor(minutes / 1440) + "d";
   if (minutes >= 60)
     return Math.floor(minutes / 60) + "h" + (minutes % 60 ? " " + (minutes % 60) + "m" : "");
@@ -122,6 +122,21 @@ function botStatus(state) {
   }
 }
 
+const botSize = 22;
+const botStep = 18;
+
+function botAvatar(bot, index) {
+  const stacked = index !== undefined;
+  const position = stacked ? { pin: { left: index * botStep - 2, top: -2 } } : { m: -2 };
+  return motion({ ...position, pad: 2, matched: "bot-avatar-" + bot.id, foldPace: true }, [
+    avatar(bot.name, bot.avatar.color, botSize, {
+      halo: stacked ? 2 : 0,
+      working: bot.state.kind === "working",
+      needsYou: stacked && bot.state.kind === "needsYou",
+    }),
+  ]);
+}
+
 function botRow(bot, selected, onPress, options) {
   return item(
     bot.id,
@@ -129,11 +144,7 @@ function botRow(bot, selected, onPress, options) {
     selected,
     onPress,
     [
-      lead(
-        motion({ pad: 2.5, m: -2.5, matched: "bot-avatar-" + bot.id, foldPace: true }, [
-          avatar(bot.name, bot.avatar.color, 22, { working: bot.state.kind === "working" }),
-        ]),
-      ),
+      lead(botAvatar(bot)),
       label(bot.name, "body", {
         grow: 1,
         truncate: true,
@@ -146,27 +157,9 @@ function botRow(bot, selected, onPress, options) {
 }
 
 function botStack(bots) {
-  const step = 18;
-  const size = 24;
-  const faces = bots.map((bot, i) =>
-    motion(
-      {
-        pin: { left: i * step - 3.5, top: -3.5 },
-        pad: 3.5,
-        matched: "bot-avatar-" + bot.id,
-        foldPace: true,
-      },
-      [
-        avatar(bot.name, bot.avatar.color, size, {
-          halo: 2,
-          working: bot.state.kind === "working",
-          needsYou: bot.state.kind === "needsYou",
-        }),
-      ],
-    ),
-  );
+  const width = (bots.length - 1) * botStep + botSize;
   return row({ h: 32, shrink: false, align: "center", ml: sidebarLayout.inner }, [
-    box({ w: (bots.length - 1) * step + size, h: size, shrink: false }, faces.toReversed()),
+    box({ w: width, h: botSize, shrink: false }, bots.map(botAvatar).toReversed()),
   ]);
 }
 
@@ -196,41 +189,11 @@ let groupSub = null;
 let renamingGroup = null;
 const pinnedProjects = new Set();
 const snoozedFrom = new Map();
-const weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 function closeMenu() {
   projectMenu = null;
   groupMenu = null;
   groupSub = null;
-}
-
-function clock(date) {
-  return date.getHours() + ":" + String(date.getMinutes()).padStart(2, "0");
-}
-
-function dayAt(days, hour) {
-  const date = new Date(fixtureNow);
-  date.setDate(date.getDate() + days);
-  date.setHours(hour, 0, 0, 0);
-  return date;
-}
-
-function snoozeTimes() {
-  const today = new Date(fixtureNow).getDate();
-  const time = (id, title, until) => ({
-    id,
-    title,
-    until,
-    when: until.getDate() === today ? clock(until) : weekdays[until.getDay()] + " " + clock(until),
-  });
-  const untilMonday = (8 - new Date(fixtureNow).getDay()) % 7 || 7;
-  return [
-    time("1h", "In 1 hour", new Date(fixtureNow + 3600000)),
-    time("3h", "In 3 hours", new Date(fixtureNow + 3 * 3600000)),
-    time("evening", "This evening", dayAt(0, 18)),
-    time("tomorrow", "Tomorrow", dayAt(1, 9)),
-    time("next-week", "Next week", dayAt(untilMonday, 9)),
-  ].filter((entry) => entry.until.getTime() > fixtureNow);
 }
 
 function waitsOnYou(thread) {
@@ -319,7 +282,7 @@ function groupOptions({ key, members }, select, edit) {
   );
 }
 
-function groupSnooze({ members }, edit) {
+function groupSnooze({ members }, edit, now) {
   return anchored(
     {
       anchor: "group-snooze",
@@ -331,7 +294,7 @@ function groupSnooze({ members }, edit) {
     [
       menu(
         { key: "group-snooze-menu", width: 220, label: "Snooze group" },
-        snoozeTimes().map((time) =>
+        snoozeTimes(now).map((time) =>
           menuItem({
             key: "group-snooze-" + time.id,
             title: time.title,
@@ -429,7 +392,7 @@ function spacesMenu(spaces) {
           menuItem({
             key: "space-" + space.id,
             title: space.name,
-            leading: avatar(space.name, space.avatar.color, 18, { square: true }),
+            leading: spaceTile(space, 18),
             marked: space.id === currentSpace,
             trailing: space.needsYou ? [icon("attention", "status-warning", 13)] : [],
             onPress:
@@ -451,8 +414,7 @@ function footer({ spaces, current, updateReady }) {
   const ordered = spaces.toSorted((a, b) => (b.id === currentSpace) - (a.id === currentSpace));
   const faces = ordered.map((space, i) =>
     box({ pin: { left: i * step, top: 0 } }, [
-      avatar(space.name, space.avatar.color, 18, {
-        square: true,
+      spaceTile(space, 18, {
         halo: i === 0 ? 1.5 : 0,
         needsYou: space.needsYou,
       }),
@@ -831,7 +793,7 @@ function buildList(snapshot, layout, height) {
   };
 }
 
-function indexSidebar(snapshot, providers, bots, spaces) {
+function indexSidebar(snapshot, providers, bots, spaces, now) {
   const bySection = buckets(snapshot.rows, (thread) => thread.section);
   const threads = new Map();
   const projectRows = new Map();
@@ -852,6 +814,7 @@ function indexSidebar(snapshot, providers, bots, spaces) {
   }
   return {
     ...snapshot,
+    now: Date.parse(now),
     revision: ++generation,
     drivers: new Map(providers.map((p) => [p.id, p.driver])),
     bots: bots?.bots ?? [],
@@ -933,7 +896,7 @@ function render(snapshot, layout, selection, select, sidebarHeight, reducedMotio
         project: projects.get(thread.projectId),
         driver: snapshot.drivers.get(thread.providerInstanceId),
         selected,
-        age: ageOf(thread),
+        age: ageOf(thread, snapshot.now),
         byProject,
       };
       return item(
@@ -1009,7 +972,10 @@ function render(snapshot, layout, selection, select, sidebarHeight, reducedMotio
           lead(icon("group", "icon-base", 14)),
           label(title, "body", { grow: 1, color: "text-strong", weight: 500, truncate: true }),
           hoverActions(
-            [urgent ?? label(ageOf(first), "meta"), label(String(members.length), "meta")],
+            [
+              urgent ?? label(ageOf(first, snapshot.now), "meta"),
+              label(String(members.length), "meta"),
+            ],
             actions(menuOpen, () => {
               groupMenu = groupMenu?.key === key ? null : { key, members };
               projectMenu = null;
@@ -1089,11 +1055,10 @@ function render(snapshot, layout, selection, select, sidebarHeight, reducedMotio
     titlebarRow([
       box({ grow: 1 }),
       iconButton({ key: "search", title: "Search", symbol: "search" }),
-      button({
+      iconButton({
         key: "new-thread",
         title: "New thread",
         symbol: "compose",
-        primary: true,
         onPress: () => select("new"),
       }),
     ]),
@@ -1119,7 +1084,7 @@ function render(snapshot, layout, selection, select, sidebarHeight, reducedMotio
         ? projectOptions(snapshot.projectById.get(projectMenu), select)
         : null,
       groupMenu ? groupOptions(groupMenu, select, edit) : null,
-      groupMenu && groupSub === "snooze" ? groupSnooze(groupMenu, edit) : null,
+      groupMenu && groupSub === "snooze" ? groupSnooze(groupMenu, edit, snapshot.now) : null,
     ],
   );
   return sidebar;

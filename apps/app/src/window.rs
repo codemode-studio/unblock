@@ -164,8 +164,17 @@ impl Window {
     }
 }
 
+fn desktop() -> Sources {
+    Sources::single(include_str!("../views/shell/window.js"))
+}
+
 fn init() -> Window {
+    with_shell(desktop())
+}
+
+pub fn with_shell(sources: Sources) -> Window {
     Window::new(
+        sources,
         serde_json::from_str(include_str!("../fixtures/threads.sidebar.json"))
             .expect("threads.sidebar"),
         serde_json::from_str(include_str!("../fixtures/bots.list.json")).expect("bots.list"),
@@ -173,30 +182,30 @@ fn init() -> Window {
 }
 
 impl Window {
-    fn new(sidebar: serde_json::Value, bots: serde_json::Value) -> Self {
+    fn new(sources: Sources, sidebar: serde_json::Value, bots: serde_json::Value) -> Self {
         let theme = Theme::fixture();
         let rows = Rc::new(View::load(
             "threads",
-            Sources::single(include_str!("../fixtures/threads/views/row.js"))
+            Sources::single(include_str!("../../../extensions/threads/views/row.js"))
                 .with(
                     "preview.js",
-                    include_str!("../fixtures/threads/views/preview.js"),
+                    include_str!("../../../extensions/threads/views/preview.js"),
                 )
                 .with(
                     "header.js",
-                    include_str!("../fixtures/threads/views/header.js"),
+                    include_str!("../../../extensions/threads/views/header.js"),
                 )
                 .with(
                     "thread.js",
-                    include_str!("../fixtures/threads/views/thread.js"),
+                    include_str!("../../../extensions/threads/views/thread.js"),
                 )
                 .with(
                     "request.js",
-                    include_str!("../fixtures/threads/views/request.js"),
+                    include_str!("../../../extensions/threads/views/request.js"),
                 )
                 .with(
                     "pickers.js",
-                    include_str!("../fixtures/threads/views/pickers.js"),
+                    include_str!("../../../extensions/threads/views/pickers.js"),
                 ),
             theme,
             None,
@@ -204,10 +213,12 @@ impl Window {
         let transcripts: serde_json::Value =
             serde_json::from_str(include_str!("../fixtures/threads.thread.json"))
                 .expect("threads.thread");
-        if let Err(error) = rows
-            .script
-            .call("initialize", [Data::from_json(&transcripts)])
-        {
+        let session: serde_json::Value =
+            serde_json::from_str(include_str!("../fixtures/session.json")).expect("session");
+        if let Err(error) = rows.script.call(
+            "initialize",
+            [Data::from_json(&transcripts), Data::from_json(&session)],
+        ) {
             eprintln!("threads initialize: {}", error.message);
         }
         let [machine, providers, spaces] = [
@@ -217,7 +228,13 @@ impl Window {
         ]
         .map(|json| Data::from_json(&serde_json::from_str(json).expect("fixture snapshot")));
         let sidebar = Data::from_json(&sidebar);
-        let data = [sidebar, providers.clone(), Data::from_json(&bots), spaces];
+        let data = [
+            sidebar,
+            providers.clone(),
+            Data::from_json(&bots),
+            spaces,
+            Data::from_json(&session["now"]),
+        ];
         let renderer = rows.clone();
         let slot = HostNode::new("slot", move |args| {
             let key = args
@@ -247,10 +264,7 @@ impl Window {
         .props(|p| matches!(p, "name" | "id" | "input"));
         let shell = View::load(
             "shell",
-            Sources::single(include_str!("../fixtures/shell/views/window.js")).with(
-                "sidebar.js",
-                include_str!("../fixtures/shell/views/sidebar.js"),
-            ),
+            sources.with("sidebar.js", include_str!("../views/shell/sidebar.js")),
             theme,
             Some(slot),
         );
@@ -427,12 +441,15 @@ mod tests {
             .and_then(|e| e.key)
     }
 
-    fn gallery() -> Runtime<Window> {
+    fn desktop_runtime() -> Runtime<Window> {
         runtime(init())
     }
 
     fn runtime(window: Window) -> Runtime<Window> {
-        let spec = spec();
+        runtime_with_spec(window, spec())
+    }
+
+    fn runtime_with_spec(window: Window, spec: AppSpec<Window>) -> Runtime<Window> {
         let mut rt = Runtime::new(window, spec.view, spec.size, Env::new(true, 1.));
         rt.poll = spec.poll;
         rt.on_key = spec.on_key;
@@ -442,7 +459,7 @@ mod tests {
 
     #[test]
     fn shell_selection_survives_collapsing_the_threads_view() {
-        let mut rt = gallery();
+        let mut rt = desktop_runtime();
         assert!(rt.find("content-thread-002").is_some());
         rt.click("thread-002");
         assert!(rt.find("selection-thread-002").is_some());
@@ -477,7 +494,7 @@ mod tests {
 
     #[test]
     fn groups_keep_the_kernel_order_and_collapse_together() {
-        let mut rt = gallery();
+        let mut rt = desktop_runtime();
         let y = |key| rt.find(key).unwrap().1;
         assert!(y("thread-002") < y("thread-006"));
         assert!(y("thread-006") < y("thread-005"));
@@ -648,7 +665,7 @@ mod tests {
 
     fn window(mut snapshot: serde_json::Value) -> Window {
         let bots = snapshot["bots"].take();
-        Window::new(snapshot, bots)
+        Window::new(desktop(), snapshot, bots)
     }
 
     #[tear_pbt::test]
@@ -1003,7 +1020,7 @@ mod tests {
 
     #[test]
     fn the_project_menu_pins_and_starts_a_thread_there() {
-        let mut rt = gallery();
+        let mut rt = desktop_runtime();
         rt.click("Inbox");
         rt.click("by-project");
         rt.frame(0.5);
@@ -1099,7 +1116,7 @@ mod tests {
 
     #[test]
     fn project_layout_moves_work_into_its_project() {
-        let mut rt = gallery();
+        let mut rt = desktop_runtime();
         rt.click("Inbox");
         rt.click("by-project");
         rt.click("thread-007");
@@ -1117,7 +1134,7 @@ mod tests {
 
     #[test]
     fn adjacent_rows_and_segments_leave_no_unclickable_pixels() {
-        let mut rt = gallery();
+        let mut rt = desktop_runtime();
         rt.click("Inbox");
         let hit = |x, y| rt.element_at_with(x, y, rune::Pick::default().interactive(true));
         for (first, last) in [
@@ -1145,7 +1162,7 @@ mod tests {
 
     #[test]
     fn hovering_previews_one_thread_without_selecting_it_or_moving_the_list() {
-        let mut rt = gallery();
+        let mut rt = desktop_runtime();
         let first = rt.find("thread-002").unwrap();
         let next = rt.find("thread-007").unwrap();
         rt.pointer_move(first.0, first.1);
@@ -1186,7 +1203,7 @@ mod tests {
 
     #[test]
     fn unchanged_frame_skips_both_scripts() {
-        let mut rt = gallery();
+        let mut rt = desktop_runtime();
         let calls = |window: &Window| {
             (
                 window.shell.script.metrics().vm_calls,
@@ -1202,7 +1219,7 @@ mod tests {
 
     #[test]
     fn broken_row_renderer_preserves_each_row_and_shell_input() {
-        let mut rt = gallery();
+        let mut rt = desktop_runtime();
         rt.state
             .rows
             .script
@@ -1279,20 +1296,23 @@ mod tests {
 
     #[tear_pbt::test]
     fn sidebar_surfaces_nest_and_keep_their_shape() {
-        property(sidebar_snapshot(), |_, snapshot| {
+        let cases = r#gen::tuple((sidebar_snapshot(), r#gen::usize_range(0..=usize::MAX)));
+        property(cases, |_, (snapshot, choice)| {
             let threads = snapshot["rows"].as_array().unwrap().len();
-            let mut rt = runtime(window(snapshot));
-            rt.set_viewport((spec().size.0, 700. + threads as f32 * 80.), 1.);
-            rt.frame(0.);
+            let mut spec = spec();
+            spec.size.1 = 700. + threads as f32 * 80.;
+            let mut rt = runtime_with_spec(window(snapshot), spec);
             rt.click("Inbox");
             rt.click("expand");
-            rt.frame(0.5);
             for layout in ["by-status", "by-project"] {
                 rt.click(layout);
                 rt.frame(0.5);
                 let surfaces = sidebar_surfaces(&rt);
-                let group_card =
-                    |e: &rune::ElementInfo| e.key.as_deref().is_some_and(|k| k.starts_with("group-card-"));
+                let group_card = |e: &rune::ElementInfo| {
+                    e.key
+                        .as_deref()
+                        .is_some_and(|k| k.starts_with("group-card-"))
+                };
                 let cards: Vec<_> = surfaces
                     .iter()
                     .filter(|e| {
@@ -1436,42 +1456,38 @@ mod tests {
                         }
                     }
                 }
-                let headers: Vec<String> = surfaces
+                let headers: Vec<_> = surfaces
                     .iter()
-                    .filter_map(|e| e.key.clone())
-                    .filter(|k| {
-                        (layout == "by-project"
-                            && k.starts_with("project-")
-                            && !k.contains("-row-"))
-                            || k.contains("-group-")
-                    })
-                    .filter(|k| face(&surfaces, k).is_some())
+                    .filter_map(|e| e.key.as_deref()?.strip_prefix("highlight-"))
+                    .filter(|key| key.starts_with("project-") || key.contains("-group-"))
                     .collect();
-                for header in headers {
-                    let pinned_to_bottom = ["working-", "snoozed-", "settled-"]
-                        .iter()
-                        .any(|shelf| header.starts_with(shelf));
-                    let shape = |surfaces: &[rune::ElementInfo]| {
-                        face(surfaces, &header).map(|f| {
-                            let [x, y, w, h] = f.rect;
-                            ([x, if pinned_to_bottom { 0. } else { y }, w, h], f.radius)
-                        })
-                    };
-                    let before = shape(&surfaces);
-                    for _ in 0..2 {
-                        rt.click(&header);
-                        for step in [1. / 60., 3. / 60., 4. / 60., 0.5] {
-                            rt.frame(step);
-                            let elements = rt.elements();
-                            if let Err(problem) = rows_stay_apart(&elements) {
-                                prop_assert!(false, "{layout}: toggling {header}: {problem}");
-                            }
-                            prop_assert_eq!(
-                                shape(&surfaces_of(elements)),
-                                before,
-                                "{layout}: toggling {header} moved or reshaped it"
-                            );
+                if headers.is_empty() {
+                    continue;
+                }
+                let header = headers[choice % headers.len()];
+                let pinned_to_bottom = ["working-", "snoozed-", "settled-"]
+                    .iter()
+                    .any(|shelf| header.starts_with(shelf));
+                let shape = |surfaces: &[rune::ElementInfo]| {
+                    face(surfaces, header).map(|f| {
+                        let [x, y, w, h] = f.rect;
+                        ([x, if pinned_to_bottom { 0. } else { y }, w, h], f.radius)
+                    })
+                };
+                let before = shape(&surfaces);
+                for _ in 0..2 {
+                    rt.click(header);
+                    for step in [1. / 60., 3. / 60., 4. / 60., 0.5] {
+                        rt.frame(step);
+                        let elements = rt.elements();
+                        if let Err(problem) = rows_stay_apart(&elements) {
+                            prop_assert!(false, "{layout}: toggling {header}: {problem}");
                         }
+                        prop_assert_eq!(
+                            shape(&surfaces_of(elements)),
+                            before,
+                            "{layout}: toggling {header} moved or reshaped it"
+                        );
                     }
                 }
             }
@@ -1623,7 +1639,7 @@ mod tests {
 
     #[test]
     fn composer_keeps_each_threads_draft_until_it_is_sent() {
-        let mut rt = gallery();
+        let mut rt = desktop_runtime();
         rt.click("thread-007");
         rt.frame(0.5);
         let draft = |rt: &Runtime<Window>| {
@@ -1665,7 +1681,7 @@ mod tests {
 
     #[test]
     fn the_composer_asks_what_the_agent_waits_on_until_it_is_answered() {
-        let mut rt = gallery();
+        let mut rt = desktop_runtime();
         rt.click("thread-001");
         rt.frame(0.5);
         assert!(rt.find("send").is_none());
@@ -1702,7 +1718,7 @@ mod tests {
 
     #[test]
     fn header_menus_open_above_the_thread_and_close_on_escape_or_outside() {
-        let mut rt = gallery();
+        let mut rt = desktop_runtime();
         rt.click("thread-001");
         rt.frame(0.5);
         rt.click("thread-options");
@@ -1820,7 +1836,7 @@ mod tests {
 
     #[test]
     fn the_thread_menu_copies_moves_snoozes_and_deletes() {
-        let mut rt = gallery();
+        let mut rt = desktop_runtime();
         rt.click("thread-003");
         rt.frame(0.5);
         let open = |rt: &mut Runtime<Window>, item: &str| {
@@ -1979,7 +1995,7 @@ mod tests {
 
     #[test]
     fn a_new_thread_starts_in_the_project_chosen_and_opens() {
-        let mut rt = gallery();
+        let mut rt = desktop_runtime();
         rt.click("thread-003");
         rt.frame(0.5);
         rt.click("new-thread");
@@ -2010,7 +2026,7 @@ mod tests {
 
     #[test]
     fn requests_answer_to_return_and_escape() {
-        let mut rt = gallery();
+        let mut rt = desktop_runtime();
         rt.click("thread-001");
         rt.frame(0.5);
         rt.click("request-request-001-012");
@@ -2045,7 +2061,7 @@ mod tests {
 
     #[test]
     fn the_model_and_access_pickers_change_what_the_composer_sends_with() {
-        let mut rt = gallery();
+        let mut rt = desktop_runtime();
         rt.click("thread-003");
         rt.frame(0.5);
         let shows = |rt: &Runtime<Window>, text: &str| {
@@ -2055,8 +2071,48 @@ mod tests {
         };
         rt.click("model");
         rt.frame(0.3);
-        let focused = rt.elements().into_iter().find(|e| e.focused).and_then(|e| e.key);
-        assert_eq!(focused.as_deref(), Some("model-search-0"), "search takes focus");
+        let elements = rt.elements();
+        let control = |key: &str| {
+            elements
+                .iter()
+                .find(|e| e.key.as_deref() == Some(key))
+                .unwrap()
+        };
+        let effort = control("effort");
+        let mode = control("mode");
+        assert_eq!(effort.rect[1], mode.rect[1]);
+        for outer in [effort, mode] {
+            assert_eq!((outer.rect[3], outer.radius), (32., 8.));
+        }
+        let selected = elements
+            .iter()
+            .find(|e| {
+                e.key
+                    .as_deref()
+                    .is_some_and(|key| key.starts_with("selection-effort-"))
+            })
+            .expect("the active effort has a visible selection");
+        assert_eq!(
+            (
+                selected.rect[1] - effort.rect[1],
+                selected.rect[3],
+                selected.radius
+            ),
+            (2., 28., 6.)
+        );
+        let rail = control("model-rail");
+        let tab = control("rail-presets");
+        assert_eq!((rail.rect[2], tab.rect[2], tab.rect[3]), (32., 28., 28.));
+        let focused = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.focused)
+            .and_then(|e| e.key);
+        assert_eq!(
+            focused.as_deref(),
+            Some("model-search-0"),
+            "search takes focus"
+        );
         rt.click("rail-codex");
         rt.frame(0.3);
         assert!(rt.find("model-gpt-6.1-sol").is_some());
@@ -2105,7 +2161,7 @@ mod tests {
 
     #[test]
     fn presets_follow_their_shortcuts_through_a_reorder_and_carry_their_mode() {
-        let mut rt = gallery();
+        let mut rt = desktop_runtime();
         rt.click("thread-003");
         rt.frame(0.5);
         let model = |rt: &Runtime<Window>| {
@@ -2167,12 +2223,24 @@ mod tests {
         assert!(rt.find("mode-menu").is_none());
         rt.click("presets-edit");
         rt.frame(0.3);
-        rt.click("presets-undo");
+        assert!(rt.find("presets-undo").is_none());
+        assert!(rt.find("preset-6-model").is_none());
+        rt.click("presets-add");
+        rt.frame(0.3);
+        assert!(rt.find("preset-6-model").is_some());
+        rt.click("preset-2-delete");
+        rt.frame(0.3);
+        assert!(rt.find("preset-2-model").is_none());
+        rt.click("presets-reset");
         rt.frame(0.3);
         rt.click("presets-done");
         rt.frame(0.3);
         chord(&mut rt, '1');
-        assert_eq!(model(&rt), "Model: Opus 5.5, High", "one Undo takes back one drag");
+        assert_eq!(
+            model(&rt),
+            "Model: Opus 5.5, High",
+            "reset restores the default order"
+        );
 
         press(&mut rt, rune::Key::Escape);
         rt.frame(0.3);
@@ -2223,7 +2291,7 @@ mod tests {
 
     #[test]
     fn every_key_on_screen_names_one_element() {
-        let mut rt = gallery();
+        let mut rt = desktop_runtime();
         for thread in ["thread-001", "thread-002", "thread-003", "thread-007"] {
             rt.click(thread);
             rt.frame(0.5);

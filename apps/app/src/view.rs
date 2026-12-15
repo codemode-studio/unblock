@@ -932,8 +932,11 @@ impl View {
     pub fn load(name: &str, sources: Sources, theme: &Theme, slot: Option<HostNode>) -> Self {
         let colors = theme.palette();
         let highlight = colors["surface-hover"];
-        let ring = colors["border-strong"].alpha(0.16);
-        let shade = colors["bg-weak"].alpha(0.3);
+        let edge = colors["border-strong"];
+        let ring = edge.alpha(0.16);
+        let shine = colors["border-base"];
+        let shade = rune::Color::BLACK.alpha(0.3);
+        let contact = rune::Color::BLACK.alpha(0.4);
         let animations = Rc::new(Motion::default());
         let state = animations.clone();
         let fields = TextFields::default();
@@ -962,17 +965,32 @@ impl View {
                     color,
                     inset: false,
                 };
-                if !matches!(name, "raised" | "floating") {
-                    return None;
-                }
-                let mut layers = vec![
-                    shadow(-0.5, 0., 0., highlight),
-                    shadow(0., 0., 0.5, ring),
-                    shadow(1., 2., 0., shade),
-                    shadow(2., 4., 0., shade),
-                ];
-                if name == "floating" {
-                    layers.extend([shadow(8., 16., 0., shade), shadow(16., 32., 0., shade)]);
+                let (top, rim) = match name {
+                    "ring" => return Some(vec![shadow(0., 0., 0.5, ring)]),
+                    "button" => (shine, edge),
+                    "primary" => (edge.alpha(0.3), edge.alpha(0.4)),
+                    _ => (highlight, ring),
+                };
+                let mut layers = Vec::with_capacity(4);
+                layers.push(shadow(-0.5, 0., 0., top));
+                layers.push(shadow(0., 0., 0.5, rim));
+                match name {
+                    "button" | "primary" => layers.push(shadow(1., 2., 0., contact)),
+                    "input" => layers.push(Shadow {
+                        inset: true,
+                        ..shadow(1., 2., 0., contact)
+                    }),
+                    "track" => {}
+                    "raised" | "floating" | "overlay" => {
+                        let y = match name {
+                            "raised" => 1.,
+                            "floating" => 4.,
+                            _ => 8.,
+                        };
+                        layers.push(shadow(y, y * 2., 0., shade));
+                        layers.push(shadow(y * 2., y * 4., 0., shade));
+                    }
+                    _ => return None,
                 }
                 Some(layers)
             }))
@@ -997,6 +1015,7 @@ impl View {
         }
         let sources = sources
             .with("view.js", include_str!("../views/view.js"))
+            .with("time.js", include_str!("../views/time.js"))
             .with(
                 "platform.js",
                 format!(

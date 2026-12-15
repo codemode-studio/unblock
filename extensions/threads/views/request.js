@@ -58,7 +58,6 @@ function approval(item, answer) {
       button({
         key: "decide-" + option.decision,
         title: option.label,
-        compact: true,
         primary: option.decision === "accept",
         quiet: option.decision === "decline" || option.decision === "cancel",
         onPress: () => answer(option.decision),
@@ -119,7 +118,6 @@ function question(item, answer, choice, choose, field) {
         key: "skip",
         title: "Skip",
         quiet: true,
-        compact: true,
         onPress: () => answer("skip"),
       }),
       submitField({ field }, [
@@ -127,7 +125,6 @@ function question(item, answer, choice, choose, field) {
           key: "answer",
           title: "Answer",
           primary: true,
-          compact: true,
           onPress: () => answer(asked.options[choice]?.label ?? "skip"),
         }),
       ]),

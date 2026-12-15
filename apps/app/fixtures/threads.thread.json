@@ -1662,7 +1662,7 @@
             "completedAt": "2026-12-10T14:57:08.000Z",
             "updatedAt": "2026-12-10T14:57:08.000Z",
             "type": "command_execution",
-            "input": "rg -n \"require\\(|Proxy|async|await\" apps/app/fixtures/shell/views apps/app/fixtures/threads/views | wc -l",
+            "input": "rg -n \"require\\(|Proxy|async|await\" apps/app/views/shell extensions/threads/views | wc -l",
             "output": "38",
             "exitCode": 0
           }
@@ -1760,7 +1760,7 @@
             "completedAt": "2026-12-10T14:58:57.000Z",
             "updatedAt": "2026-12-10T14:58:57.000Z",
             "type": "command_execution",
-            "input": "cargo run -q --release -p engine-probe -- --views apps/app/fixtures/shell/views",
+            "input": "cargo run -q --release -p engine-probe -- --views apps/app/views/shell",
             "output": "engine              startup   first frame   rss\nrune-psychoscript   3.1 ms    6.8 ms        11 MB\nrquickjs            4.4 ms    7.9 ms        14 MB\nboa                 18.2 ms   41.0 ms       29 MB\ndeno_core           38.5 ms   44.3 ms       71 MB",
             "exitCode": 0
           }
@@ -1981,12 +1981,12 @@
             "pattern": "slot\\(\"thread",
             "results": [
               {
-                "fileName": "apps/app/fixtures/shell/views/window.js",
+                "fileName": "apps/app/views/shell/window.js",
                 "line": 112,
                 "preview": "slot(\"thread.header\", { thread, project }),"
               },
               {
-                "fileName": "apps/app/fixtures/shell/views/window.js",
+                "fileName": "apps/app/views/shell/window.js",
                 "line": 118,
                 "preview": "slot(\"thread.body\", { thread }),"
               }
@@ -2046,13 +2046,13 @@
             "completedAt": "2026-12-11T14:48:18.000Z",
             "updatedAt": "2026-12-11T14:48:18.000Z",
             "type": "file_change",
-            "fileName": "apps/app/fixtures/threads/views/transcript.js",
+            "fileName": "extensions/threads/views/thread.js",
             "additions": 142,
             "deletions": 0,
             "changes": [
               {
                 "operation": "added",
-                "path": "apps/app/fixtures/threads/views/transcript.js"
+                "path": "extensions/threads/views/thread.js"
               }
             ]
           }
@@ -2164,13 +2164,13 @@
             "completedAt": "2026-12-11T14:48:57.000Z",
             "updatedAt": "2026-12-11T14:48:57.000Z",
             "type": "file_change",
-            "fileName": "apps/app/fixtures/threads/views/transcript.js",
+            "fileName": "extensions/threads/views/thread.js",
             "additions": 2,
             "deletions": 2,
             "changes": [
               {
                 "operation": "modified",
-                "path": "apps/app/fixtures/threads/views/transcript.js"
+                "path": "extensions/threads/views/thread.js"
               }
             ]
           }

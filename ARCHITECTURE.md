@@ -455,14 +455,18 @@ declarations view authors see, a JSON schema, its docs and the Rust decoders
 in the app are generated from it by the generator copied from opencode-rune
 (see The app), and it only gains entries.
 
-The fixture app in `apps/app` runs the shell and the thread row in separate
-`rune-psychoscript` VMs. The shell places a `sidebar.thread-row` slot for
-each visible thread. Its data comes from a sidebar snapshot bundled with
-the app. The shared kit builds Rune elements in JavaScript. The two nodes
-the host adds, icons and slots, have their input Schemas in
+The desktop app bundles the shell from `apps/app/views/shell` and thread
+views from `extensions/threads/views`. It runs them in separate
+`rune-psychoscript` VMs with the shared kit in `apps/app/views`. The shell
+places a `sidebar.thread-row` slot for each visible thread. Until the kernel
+serves views, the host loads only these bundled views and supplies sample
+data from `apps/app/fixtures`.
+
+The shared kit builds Rune elements in JavaScript. The two nodes the host
+adds, icons and slots, have their input Schemas in
 `packages/contracts/src/view.ts`. This first host is small and hand-written.
 The runtime and generator ports below are deferred until after the fixture
-slice. Only the bundled fixtures run in this host.
+slice.
 
 **A render is kept by a version.** A view wraps what it draws in a memo keyed
 by a version that changes only when the drawing should, so an unchanged frame
@@ -1502,8 +1506,9 @@ Instances belong to a space, so Personal and Work keep separate sign-ins.
 - **A thread stores its selection:** instance, model and options. Changing it
   mid-thread applies on the next turn when the agent can, and otherwise starts
   a new session seeded with the history.
-- **Favorites, hidden models and their order** are space settings. The default
-  model is a space setting a project can override.
+- **Presets** save a provider, model and options together. Each space stores
+  its ordered presets and each provider's model order and visibility separately.
+  The default model is a space setting a project can override.
 - **Usage.** Each turn records its tokens. A thread shows how full its context
   is and an estimated cost from a public price table. Where an agent reports
   subscription limits, the Usage page shows them, and a thread that hits one
@@ -3131,8 +3136,8 @@ must not be empty.
   Monocode and OpenCode.
 - **What comes over:** projects, threads with their titles, models, messages,
   attachments and pinned or settled state, an archived thread coming over
-  settled, favorite models and MCP servers
-  where they map, and scheduled work as automations that stay off until the
+  settled, model preferences and MCP servers where they map, and scheduled
+  work as automations that stay off until the
   user has looked at them.
 - **What does not:** live agent sessions, tool activity and checkpoints, as in
   T3 Code's own migration between its versions.

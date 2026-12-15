@@ -1,5 +1,5 @@
 const ui = require("./view");
-const { label, icon, button, radius, tile } = ui;
+const { label, icon, button, radius } = ui;
 const sidebarView = require("./sidebar");
 let snapshot = sidebarView.indexSidebar({ rows: [], projects: [], olderSettled: [] }, []);
 let source;
@@ -9,17 +9,32 @@ let lastThread = null;
 let showSidebar = true;
 let layout = "by-status";
 
-function sample(title, children) {
-  return ui.col({ w: "full", gap: 12, shrink: false }, [label(title, "section"), ...children]);
+function select(id, sidebarVisible = showSidebar) {
+  selection = id;
+  showSidebar = sidebarVisible;
 }
-function strip(children, gap = 16) {
-  return ui.row({ w: "full", align: "center", gap }, children);
+
+function grouping() {
+  return ui.segments(
+    [
+      { key: "by-status", title: "By status" },
+      { key: "by-project", title: "By project" },
+    ],
+    layout,
+    (value) => {
+      layout = value;
+    },
+  );
 }
 
 module.exports = {
-  initialize(data, agents, bots, spaces) {
-    source = { data, agents, bots, spaces };
-    snapshot = sidebarView.indexSidebar(data, agents, bots, spaces);
+  select,
+  get selection() {
+    return selection;
+  },
+  initialize(data, agents, bots, spaces, now) {
+    source = { data, agents, bots, spaces, now };
+    snapshot = sidebarView.indexSidebar(data, agents, bots, spaces, now);
   },
   patch(patches) {
     if (patches[selection]?.deleted) {
@@ -49,6 +64,7 @@ module.exports = {
       source.agents,
       source.bots,
       source.spaces,
+      source.now,
     );
   },
   adjacentRow(id, direction) {
@@ -89,9 +105,7 @@ module.exports = {
           snapshot,
           layout,
           selection,
-          (id) => {
-            selection = id;
-          },
+          select,
           chrome.height - 16,
           view.reducedMotion,
           (patches) => module.exports.patch(patches),
@@ -123,136 +137,6 @@ module.exports = {
             ]),
       ],
     );
-    const gallery = () =>
-      ui.col({ key: "gallery", w: "full", grow: 1, minH: 0, pad: 32, gap: 24, scrollY: true }, [
-        strip([
-          label("Sidebar components", "title", { grow: 1 }),
-          ui.segments(
-            [
-              { key: "by-status", title: "By status" },
-              { key: "by-project", title: "By project" },
-            ],
-            layout,
-            (value) => {
-              layout = value;
-            },
-          ),
-        ]),
-        ui.col({ key: "samples", shrink: false, w: "full", gap: 24 }, [
-          sample("Type", [
-            strip([label("Thread title"), label("Section", "section"), label("12m", "meta")]),
-          ]),
-          sample("Surfaces", [
-            strip(
-              [
-                "bg-weak",
-                "bg-base",
-                "surface-1",
-                "surface-2",
-                "surface-3",
-                "surface-4",
-                "surface-floating",
-              ].map((name) =>
-                ui.col({ grow: 1, gap: 8 }, [
-                  ui.box({
-                    w: "full",
-                    h: 48,
-                    fill: name,
-                    radius: radius.lg,
-                    border: "border-weak",
-                    borderWidth: 1,
-                  }),
-                  label(name, "meta"),
-                ]),
-              ),
-              8,
-            ),
-          ]),
-          sample("Icons", [
-            strip(
-              [
-                "sidebar",
-                "search",
-                "compose",
-                "group",
-                "inbox",
-                "automations",
-                "machines",
-                "snoozed",
-                "settled",
-                "claude",
-              ].map((name) => icon(name)),
-            ),
-          ]),
-          sample("Project tiles", [
-            strip(snapshot.projects.map((entry) => tile(entry, 22))),
-            strip(snapshot.projects.map((entry) => tile(entry, 16))),
-          ]),
-          sample("Thread states", [
-            strip([
-              ui.row({ align: "center", gap: 8 }, [
-                icon("attention", "status-warning", 13),
-                label("Needs you"),
-              ]),
-              ui.row({ align: "center", gap: 8 }, [
-                icon("working", "text-interactive", 13, false),
-                label("Working"),
-              ]),
-              ui.row({ align: "center", gap: 8 }, [icon("snoozed"), label("Snoozed")]),
-              ui.row({ align: "center", gap: 8 }, [icon("settled"), label("Settled")]),
-            ]),
-          ]),
-          sample("Buttons", [
-            strip(
-              [
-                button({
-                  key: "expand",
-                  title: "Expand all sections",
-                  primary: true,
-                  onPress() {
-                    sidebarView.expandAll(true);
-                  },
-                }),
-                button({
-                  key: "collapse",
-                  title: "Collapse all sections",
-                  onPress() {
-                    sidebarView.expandAll(false);
-                  },
-                }),
-              ],
-              8,
-            ),
-          ]),
-          sample("Selection", [
-            ui.row(
-              {
-                w: "full",
-                align: "center",
-                gap: 10,
-                fill: "surface-1",
-                radius: radius.lg,
-                shadow: "raised",
-                px: 14,
-                h: 44,
-              },
-              [
-                current
-                  ? ui.providerIcon(current, snapshot.drivers.get(current.providerInstanceId))
-                  : glyph(16),
-                label(current ? current.title : title, "body", {
-                  key: "selected-" + selection,
-                  enter: "none",
-                  exit: "none",
-                  color: "text-strong",
-                  grow: 1,
-                  truncate: true,
-                }),
-              ],
-            ),
-          ]),
-        ]),
-      ]);
     return ui.row({ w: "full", h: "full", fill: "bg-weak", py: 8, pr: 8 }, [
       ui.motion(
         {
@@ -300,7 +184,22 @@ module.exports = {
                     },
                   },
                 })
-              : gallery(),
+              : selection === "Inbox"
+                ? ui.row({ key: "sidebar-controls", w: "full", pad: 16, gap: 8, align: "center" }, [
+                    grouping(),
+                    ui.box({ grow: 1 }),
+                    button({
+                      key: "expand",
+                      title: "Expand all",
+                      onPress: () => sidebarView.expandAll(true),
+                    }),
+                    button({
+                      key: "collapse",
+                      title: "Collapse all",
+                      onPress: () => sidebarView.expandAll(false),
+                    }),
+                  ])
+                : null,
         ],
       ),
       ui.row({ raise: true, pin: { left: toggleLeft, top: 18 } }, [

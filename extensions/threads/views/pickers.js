@@ -1,15 +1,19 @@
 const {
   agentIcon,
   chord,
+  control,
+  segments,
+  tabSize,
+  track,
   anchored,
   box,
   button,
   col,
   dragHandle,
   icon,
-  iconButton,
   label,
   menu,
+  menuLayout,
   menuDivider,
   menuItem,
   motion,
@@ -36,18 +40,18 @@ function preset(provider, slug, options) {
   return { id: "preset-" + made, provider, slug, options };
 }
 
+let initial = [];
+let presets = [];
+
 function defaults() {
-  return [
-    preset("claudeAgent", "claude-opus-5-5", { effort: "high" }),
-    preset("claudeAgent", "claude-fable-5-2", { effort: "max", ultracode: true }),
-    preset("codex", "gpt-6.3-astra", { effort: "high", serviceTier: "priority" }),
-    preset("claudeAgent", "claude-opus-5-5", { effort: "medium", fastMode: true }),
-    preset("grokBuild", "grok-4.6", { effort: "low" }),
-  ];
+  return initial.map(({ provider, slug, options }) => preset(provider, slug, { ...options }));
 }
 
-let presets = defaults();
-let history = [];
+function setDefaultPresets(values) {
+  initial = values;
+  presets = defaults();
+}
+
 const picks = new Map();
 let open = null;
 let sub = null;
@@ -79,6 +83,10 @@ function effortsOf(model) {
   const effort = descriptorsOf(model).find((d) => d.id === "effort");
   const injected = new Set(effort?.promptInjectedValues ?? []);
   return (effort?.options ?? []).filter((option) => !injected.has(option.id));
+}
+
+function effortLabel(option) {
+  return option?.id === "xhigh" ? "xHigh" : option?.label;
 }
 
 function speedsOf(model) {
@@ -208,13 +216,9 @@ function toggleSub(kind) {
   sub = sub === kind ? null : kind;
 }
 
-function remember(list = presets) {
-  history.push(list.map((p) => ({ ...p, options: { ...p.options } })));
-}
-
 function traitsOf(model, options) {
   const effort = effortsOf(model).find((o) => o.id === options.effort);
-  return [effort?.label, ...modeOf(model, options).words].filter(Boolean).join(" · ");
+  return [effortLabel(effort), ...modeOf(model, options).words].filter(Boolean).join(" · ");
 }
 
 function shortcutLabel(index) {
@@ -222,7 +226,7 @@ function shortcutLabel(index) {
 }
 
 function section(title) {
-  const props = { w: "full", h: 28, pt: 6, px: 10, align: "center", shrink: false };
+  const props = { w: "full", h: 28, pt: 6, px: menuLayout.rowPad, align: "center", shrink: false };
   return row({ ...props, key: "section-" + title, enter: "none", exit: "none" }, [
     label(title, "section"),
   ]);
@@ -246,7 +250,7 @@ function choiceRow({ key, title, selected, onPress, leading, trailing }) {
       w: "full",
       h: 30,
       shrink: false,
-      px: 10,
+      px: menuLayout.rowPad,
       gap: 8,
       align: "center",
       radius: radius.md,
@@ -321,12 +325,13 @@ function railButton(key, child, selected, title) {
           searches++;
         }
       },
-      w: 32,
-      h: 32,
+      w: tabSize,
+      h: tabSize,
       center: true,
-      radius: radius.lg,
-      fill: selected ? "surface-press" : undefined,
-      hover: "surface-hover",
+      radius: radius.md,
+      fill: selected ? "surface-2" : undefined,
+      shadow: selected ? "raised" : undefined,
+      hover: selected ? undefined : "surface-hover",
     },
     [child],
   );
@@ -335,37 +340,13 @@ function railButton(key, child, selected, title) {
 function effortControl(model, pick) {
   const options = effortsOf(model);
   if (!options.length) return box({ grow: 1 });
-  return row(
-    { key: "effort", grow: 1, pad: 4, fill: "bg-weak", radius: radius.lg, role: "radiogroup" },
-    options.map((choice) => {
-      const selected = pick.options.effort === choice.id;
-      return row(
-        {
-          key: "effort-" + choice.id,
-          role: "radio",
-          label: choice.label,
-          selected,
-          focusable: true,
-          onPress: () => {
-            pick.options.effort = choice.id;
-          },
-          grow: 1,
-          h: 24,
-          px: 8,
-          center: true,
-          radius: radius.md,
-          fill: selected ? "surface-2" : undefined,
-          shadow: selected ? "raised" : undefined,
-          hover: selected ? undefined : "surface-hover",
-        },
-        [
-          label(choice.label, "meta", {
-            color: selected ? "text-strong" : "text-weak",
-            weight: selected ? 500 : 400,
-          }),
-        ],
-      );
-    }),
+  return segments(
+    options.map((option) => ({ key: option.id, title: effortLabel(option) })),
+    pick.options.effort,
+    (id) => {
+      pick.options.effort = id;
+    },
+    "effort",
   );
 }
 
@@ -375,7 +356,7 @@ function toggleGlyph(on) {
   ]);
 }
 
-function modeMenu(key, model, options, change) {
+function modeMenu(key, model, options) {
   const speeds = speedsOf(model);
   const ultracode = ultracodeOf(model);
   return menu({ key, width: 248, label: "Mode" }, [
@@ -387,7 +368,7 @@ function modeMenu(key, model, options, change) {
         detail: speed.detail,
         marked: speed.on(options),
         onPress() {
-          change(() => speed.set(options));
+          speed.set(options);
           sub = null;
         },
       }),
@@ -400,10 +381,8 @@ function modeMenu(key, model, options, change) {
           title: ultracode.label,
           trailing: [toggleGlyph(options.ultracode === true)],
           onPress() {
-            change(() => {
-              if (options.ultracode) delete options.ultracode;
-              else options.ultracode = true;
-            });
+            if (options.ultracode) delete options.ultracode;
+            else options.ultracode = true;
           },
         })
       : null,
@@ -448,7 +427,7 @@ function modelMenu(pick, providers) {
       ...models.map((entry) => modelRow(entry, pick, choose, true)),
       found.length || models.length
         ? null
-        : row({ w: "full", h: 30, px: 10, align: "center" }, [
+        : row({ w: "full", h: 30, px: menuLayout.rowPad, align: "center" }, [
             label("No models match", "control", { color: "text-weaker" }),
           ]),
     ];
@@ -472,7 +451,7 @@ function modelMenu(pick, providers) {
           w: "full",
           h: 30,
           shrink: false,
-          px: 10,
+          px: menuLayout.rowPad,
           gap: 8,
           align: "center",
           radius: radius.md,
@@ -492,12 +471,7 @@ function modelMenu(pick, providers) {
   );
   const words = mode.words.join(" · ") || "Standard";
   if (sub === "mode")
-    floating = dropdown(
-      "mode",
-      "top",
-      "end",
-      modeMenu("mode-menu", current.model, pick.options, (run) => run()),
-    );
+    floating = dropdown("mode", "top", "end", modeMenu("mode-menu", current.model, pick.options));
   return col(
     {
       key: "model-menu",
@@ -507,30 +481,20 @@ function modelMenu(pick, providers) {
       fill: "surface-floating",
       radius: radius.panel,
       shadow: "floating",
-      clip: true,
     },
     [
       row({ w: "full", minH: 0, shrink: true }, [
-        col(
-          {
-            key: "model-rail",
-            role: "tablist",
-            w: 48,
-            py: 10,
-            gap: 6,
-            align: "center",
-            shrink: false,
-          },
-          [
+        col({ w: 48, py: 10, align: "center", shrink: false }, [
+          col({ ...track, key: "model-rail", role: "tablist", gap: 2, w: control.h }, [
             railButton("presets", icon("preset", "text-weak", 15), tab === "presets", "Presets"),
             ...providers.map((p) =>
               railButton(p.id, agentIcon(p.driver, 16), tab === p.id, p.name),
             ),
-          ],
-        ),
+          ]),
+        ]),
         box({ w: 1, fill: "border-weak", shrink: false }),
-        col({ grow: 1, minW: 0, minH: 0, shrink: true, pad: 6, gap: 1 }, [
-          row({ w: "full", h: 34, px: 10, gap: 8, align: "center", shrink: false }, [
+        col({ grow: 1, minW: 0, minH: 0, shrink: true, pad: menuLayout.pad, gap: 1 }, [
+          row({ w: "full", h: 34, px: menuLayout.rowPad, gap: 8, align: "center", shrink: false }, [
             icon("find", "text-weaker", 14),
             col({ grow: 1, minW: 0 }, [
               textField({
@@ -556,30 +520,10 @@ function modelMenu(pick, providers) {
       row({ w: "full", py: 8, px: 10, gap: 8, align: "center", shrink: false }, [
         effortControl(current?.model, pick),
         mode.offered
-          ? row(
-              {
-                key: "mode",
-                role: "button",
-                label: "Mode: " + words,
-                focusable: true,
-                onPress: () => toggleSub("mode"),
-                h: 32,
-                pl: 10,
-                pr: 8,
-                gap: 5,
-                align: "center",
-                shrink: false,
-                radius: radius.lg,
-                fill: sub === "mode" ? "surface-press" : "surface-hover",
-                shadow: "raised",
-                hover: "surface-2",
-              },
-              [
-                ...mode.symbols.map((symbol) => icon(symbol, "text-weak", 12)),
-                mode.words.length > 1 ? null : label(words, "meta", { color: "text-weak" }),
-                chevron(),
-              ],
-            )
+          ? select("mode", "Mode: " + words, {}, [
+              ...mode.symbols.map((symbol) => icon(symbol, "icon-base", 12)),
+              mode.words.length > 1 ? null : label(words, "control", { color: "text-strong" }),
+            ])
           : null,
       ]),
     ],
@@ -594,12 +538,8 @@ function select(key, title, props, children) {
       label: title,
       focusable: true,
       onPress: () => toggleSub(key),
-      h: 28,
-      px: 8,
-      gap: 8,
-      align: "center",
+      ...control,
       shrink: false,
-      radius: radius.md,
       fill: sub === key ? "surface-press" : "surface-hover",
       hover: "surface-2",
       ...props,
@@ -619,12 +559,6 @@ function reorder(id, { phase, steps, keyboard }) {
   }
   dragging = null;
   if (phase === "cancel") presets = order;
-  else if (presets.some((p, i) => p !== order[i])) remember(order);
-}
-
-function edit(run) {
-  remember();
-  run();
 }
 
 function editRow(chosen, index, providers) {
@@ -632,7 +566,7 @@ function editRow(chosen, index, providers) {
   if (!entry) return null;
   const name = short(entry.model.name);
   const efforts = effortsOf(entry.model);
-  const effort = efforts.find((o) => o.id === chosen.options.effort);
+  const effort = effortLabel(efforts.find((o) => o.id === chosen.options.effort)) ?? "Default";
   const mode = modeOf(entry.model, chosen.options);
   const keys = {
     model: chosen.id + "-model",
@@ -656,11 +590,9 @@ function editRow(chosen, index, providers) {
               marked: chosen.provider === provider.id && chosen.slug === model.slug,
               height: 30,
               onPress() {
-                edit(() => {
-                  chosen.provider = provider.id;
-                  chosen.slug = model.slug;
-                  chosen.options = fit(model, chosen.options);
-                });
+                chosen.provider = provider.id;
+                chosen.slug = model.slug;
+                chosen.options = fit(model, chosen.options);
                 sub = null;
               },
             }),
@@ -678,13 +610,11 @@ function editRow(chosen, index, providers) {
         efforts.map((choice) =>
           menuItem({
             key: keys.effort + "-" + choice.id,
-            title: choice.label,
+            title: effortLabel(choice),
             marked: chosen.options.effort === choice.id,
             height: 30,
             onPress() {
-              edit(() => {
-                chosen.options.effort = choice.id;
-              });
+              chosen.options.effort = choice.id;
               sub = null;
             },
           }),
@@ -696,7 +626,7 @@ function editRow(chosen, index, providers) {
       keys.mode,
       "bottom",
       "start",
-      modeMenu(keys.mode + "-menu", entry.model, chosen.options, edit),
+      modeMenu(keys.mode + "-menu", entry.model, chosen.options),
     );
   return row(
     {
@@ -734,25 +664,24 @@ function editRow(chosen, index, providers) {
         agentIcon(entry.provider.driver, 13),
         label(name, "control", { color: "text-strong", grow: 1, truncate: true }),
       ]),
-      select(keys.effort, "Effort: " + (effort?.label ?? "Default"), { w: 92 }, [
-        label(effort?.label ?? "Default", "meta", { color: "text-weak", grow: 1 }),
+      select(keys.effort, "Effort: " + effort, { w: 106 }, [
+        label(effort, "control", { color: "text-strong", grow: 1 }),
       ]),
       mode.offered
         ? select(keys.mode, "Mode: " + (mode.words.join(", ") || "Standard"), { w: 132 }, [
-            label(mode.words.join(" · ") || "Standard", "meta", {
-              color: "text-weak",
+            label(mode.words.join(" · ") || "Standard", "control", {
+              color: "text-strong",
               grow: 1,
               truncate: true,
             }),
           ])
         : row({ w: 132, px: 8, shrink: false }, [label("Standard only", "meta")]),
-      iconButton({
+      button({
         key: chosen.id + "-delete",
         title: "Delete " + name,
         symbol: "delete",
-        color: "text-weak",
+        danger: true,
         onPress() {
-          remember();
           presets.splice(index, 1);
           sub = null;
         },
@@ -771,16 +700,14 @@ function presetsEditor(pick, providers) {
       fill: "surface-floating",
       radius: radius.panel,
       shadow: "floating",
-      clip: true,
     },
     [
-      row({ w: "full", h: 44, pl: 16, pr: 8, gap: 8, align: "center", shrink: false }, [
+      row({ w: "full", h: 48, pl: 16, pr: 8, gap: 8, align: "center", shrink: false }, [
         label("Edit presets", "card", { grow: 1 }),
         button({
           key: "presets-done",
           title: "Done",
           primary: true,
-          compact: true,
           onPress() {
             open = "model";
             sub = null;
@@ -799,35 +726,19 @@ function presetsEditor(pick, providers) {
         button({
           key: "presets-add",
           title: "Add preset",
-          compact: true,
           onPress:
             presets.length < limit
               ? () => {
-                  remember();
                   presets.push(preset(pick.provider, pick.slug, { ...pick.options }));
                 }
               : undefined,
         }),
         box({ grow: 1 }),
         button({
-          key: "presets-undo",
-          title: "Undo",
-          quiet: true,
-          compact: true,
-          onPress: history.length
-            ? () => {
-                presets = history.pop();
-                sub = null;
-              }
-            : undefined,
-        }),
-        button({
           key: "presets-reset",
           title: "Reset to defaults",
           quiet: true,
-          compact: true,
           onPress() {
-            remember();
             presets = defaults();
             sub = null;
           },
@@ -939,4 +850,4 @@ function controls(thread, providers) {
   };
 }
 
-module.exports = { controls };
+module.exports = { controls, setDefaultPresets };
