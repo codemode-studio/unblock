@@ -7,6 +7,7 @@ import { ProjectId, TrimmedNonEmptyString } from "@unblock/orchestration-contrac
 import * as ThreadWorkspaces from "@unblock/orchestration/host/thread-workspaces";
 import * as ProjectStore from "@unblock/orchestration/orchestration/ProjectStore";
 import * as ThreadManagementService from "@unblock/orchestration/orchestration/ThreadManagementService";
+import { isUserProject } from "@unblock/orchestration/project/ManagedProjectFolders";
 import { Command } from "@unblock/sdk";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -126,6 +127,7 @@ export const register = Effect.fnUntraced(function* (
       const recent = (yield* projects.listShells().pipe(Effect.orElseSucceed(() => [])))
         .filter(
           (project) =>
+            isUserProject(project) &&
             lastUsed.has(project.id) &&
             (project.archivedAt ?? null) === null &&
             allowed(project.workspaceRoot),

@@ -798,7 +798,7 @@ function toolbarButton(key, title, leading, onPress) {
       key,
       role: "button",
       label: title,
-      focusable: true,
+      focusable: !!onPress,
       onPress,
       h: 28,
       px: 8,
@@ -849,7 +849,7 @@ function startThread(project, title, selection, { group = null, worktree = true,
 }
 
 function draftProject({ project: asked, group, projects }, live = false) {
-  const from = asked.id + "/" + (group?.id ?? "");
+  const from = live ? "live" : asked.id + "/" + (group?.id ?? "");
   if (drafting.from !== from) {
     drafting.from = from;
     drafting.projectId = asked.id;
@@ -857,7 +857,11 @@ function draftProject({ project: asked, group, projects }, live = false) {
     drafting.group = group;
     drafting.open = null;
   }
-  return projects.find((entry) => entry.id === drafting.projectId) ?? asked;
+  return (
+    projects.find((entry) => entry.id === drafting.projectId) ??
+    (live ? projects[0] : null) ??
+    asked
+  );
 }
 
 function draft(view, input, providers, actions) {
@@ -879,9 +883,12 @@ function draft(view, input, providers, actions) {
     const threadId = startThread(project, firstLine(message.trim()), selection, drafting);
     send({ threadId }, message, selection);
   };
-  const toggleMenu = (key) => () => {
-    drafting.open = drafting.open === key ? null : key;
-  };
+  const toggleMenu = (key) =>
+    projects.length
+      ? () => {
+          drafting.open = drafting.open === key ? null : key;
+        }
+      : undefined;
   const choose = (run) => () => {
     run();
     drafting.open = null;
@@ -891,90 +898,95 @@ function draft(view, input, providers, actions) {
   };
   const toolbar = row(
     { key: "draft-toolbar", w: "full", maxW: column, gap: toolbarLayout.gap, pt: 6, px: 4 },
-    !project
-      ? [progress("projects-loading", "Loading projects", { h: 28, px: 8 })]
-      : [
-          toolbarButton(
-            "draft-project",
-            project.title,
-            tile(project, 14),
-            toggleMenu("draft-project"),
-          ),
-          toolbarButton(
-            "draft-workspace",
-            drafting.worktree ? "New worktree" : "Current checkout",
-            icon(drafting.worktree ? "branch" : "folder", "text-weaker", 13),
-            toggleMenu("draft-workspace"),
-          ),
-          group
-            ? toolbarButton(
-                "draft-group",
-                drafting.group ? drafting.group.name : "No group",
-                icon("group", "text-weaker", 13),
-                toggleMenu("draft-group"),
-              )
-            : null,
-        ],
+    actions?.loadError
+      ? []
+      : !project
+        ? [progress("projects-loading", "Loading projects", { h: 28, px: 8 })]
+        : [
+            toolbarButton(
+              "draft-project",
+              project.title,
+              tile(project, 14),
+              toggleMenu("draft-project"),
+            ),
+            project.noProject
+              ? null
+              : toolbarButton(
+                  "draft-workspace",
+                  drafting.worktree ? "New worktree" : "Current checkout",
+                  icon(drafting.worktree ? "branch" : "folder", "text-weaker", 13),
+                  toggleMenu("draft-workspace"),
+                ),
+            group
+              ? toolbarButton(
+                  "draft-group",
+                  drafting.group ? drafting.group.name : "No group",
+                  icon("group", "text-weaker", 13),
+                  toggleMenu("draft-group"),
+                )
+              : null,
+          ],
   );
-  const overlay = !project
-    ? null
-    : drafting.open === "draft-project"
-      ? menu(
-          { key: "draft-project-menu", width: 220, label: "Project" },
-          projects.map((entry) =>
-            menuItem({
-              key: "draft-project-" + entry.id,
-              leading: tile(entry, 16),
-              title: entry.title,
-              marked: entry.id === project.id,
-              onPress: choose(() => {
-                drafting.projectId = entry.id;
-              }),
-            }),
-          ),
-        )
-      : drafting.open === "draft-workspace"
-        ? menu({ key: "draft-workspace-menu", width: 220, label: "Workspace" }, [
-            menuItem({
-              key: "draft-worktree",
-              symbol: "branch",
-              title: "New worktree",
-              marked: drafting.worktree,
-              onPress: choose(() => {
-                drafting.worktree = true;
-              }),
-            }),
-            menuItem({
-              key: "draft-folder",
-              symbol: "folder",
-              title: "Current checkout",
-              marked: !drafting.worktree,
-              onPress: choose(() => {
-                drafting.worktree = false;
-              }),
-            }),
-          ])
-        : drafting.open === "draft-group" && group
-          ? menu({ key: "draft-group-menu", width: 220, label: "Group" }, [
+  const overlay =
+    !project || !projects.length
+      ? null
+      : drafting.open === "draft-project"
+        ? menu(
+            { key: "draft-project-menu", width: 220, label: "Project" },
+            projects.map((entry) =>
               menuItem({
-                key: "draft-group-" + group.id,
-                symbol: "group",
-                title: group.name,
-                marked: drafting.group !== null,
+                key: "draft-project-" + (entry.noProject ? "none" : entry.id),
+                leading: tile(entry, 16),
+                title: entry.title,
+                marked: entry.id === project.id,
                 onPress: choose(() => {
-                  drafting.group = group;
+                  drafting.projectId = entry.id;
+                }),
+              }),
+            ),
+          )
+        : drafting.open === "draft-workspace"
+          ? menu({ key: "draft-workspace-menu", width: 220, label: "Workspace" }, [
+              menuItem({
+                key: "draft-worktree",
+                symbol: "branch",
+                title: "New worktree",
+                marked: drafting.worktree,
+                onPress: choose(() => {
+                  drafting.worktree = true;
                 }),
               }),
               menuItem({
-                key: "draft-no-group",
-                title: "No group",
-                marked: drafting.group === null,
+                key: "draft-folder",
+                symbol: "folder",
+                title: "Current checkout",
+                marked: !drafting.worktree,
                 onPress: choose(() => {
-                  drafting.group = null;
+                  drafting.worktree = false;
                 }),
               }),
             ])
-          : null;
+          : drafting.open === "draft-group" && group
+            ? menu({ key: "draft-group-menu", width: 220, label: "Group" }, [
+                menuItem({
+                  key: "draft-group-" + group.id,
+                  symbol: "group",
+                  title: group.name,
+                  marked: drafting.group !== null,
+                  onPress: choose(() => {
+                    drafting.group = group;
+                  }),
+                }),
+                menuItem({
+                  key: "draft-no-group",
+                  title: "No group",
+                  marked: drafting.group === null,
+                  onPress: choose(() => {
+                    drafting.group = null;
+                  }),
+                }),
+              ])
+            : null;
   return col({ key: "draft", w: "full", grow: 1, minH: 0 }, [
     box({ grow: 1, minH: 0 }),
     composer(thread, null, providers, actions, { submit, toolbar }),

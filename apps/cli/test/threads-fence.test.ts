@@ -324,6 +324,7 @@ describe("work from a link", () => {
           const throughOutOf = yield* why(create({ folder: outOf }));
           const throughWithin = yield* create({ folder: within });
           const inFolder = yield* why(create({ workspace: { type: "folder" } }));
+          const noProject = yield* why(create({ folder: null }));
           const fromRemote = yield* why(
             create({ workspace: { type: "worktree", fromRemote: true } }),
           );
@@ -360,6 +361,7 @@ describe("work from a link", () => {
             throughOutOf,
             throughWithin: throughWithin.worktreePath !== null,
             inFolder,
+            noProject,
             fromRemote,
             bases,
             fromFeature: gitIn(fromFeature.worktreePath ?? "", "rev-parse", "HEAD") === sha,
@@ -382,6 +384,7 @@ describe("work from a link", () => {
         throughWithin: true,
         inFolder:
           "Work from a link always gets its own worktree: leave out workspace, or pass worktree.",
+        noProject: expect.stringContaining("threads.linkFolders"),
         fromRemote: "Work from a link can't fetch from a remote: leave out fromRemote.",
         bases: {
           stash: notLocalBranch("stash@{0}", repo),

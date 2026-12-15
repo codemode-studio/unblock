@@ -35,6 +35,7 @@ import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
@@ -48,6 +49,7 @@ import * as EventSink from "../orchestration/EventSink.ts";
 import { planProjectCommand } from "../orchestration/ProjectCommands.ts";
 import * as ProjectionStore from "../orchestration/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration/ProjectStore.ts";
+import { scratchFolderRoot, scratchProjectId } from "../project/ManagedProjectFolders.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { CHECKPOINT_REFS_PREFIX } from "../vcs/VcsDriver.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
@@ -181,11 +183,11 @@ export class ThreadWorkspaces extends Context.Service<
   ThreadWorkspaces,
   {
     /**
-     * The project for `folder`, made once, and the thread's own worktree when it gets one. Until
+     * A private folder for No project (`null`), or the project and its optional worktree. Until
      * the scope closes, after the thread is recorded, its folders count as in use.
      */
     readonly prepare: (input: {
-      readonly folder: string;
+      readonly folder: string | null;
       readonly workspace: Workspace | undefined;
     }) => Effect.Effect<PreparedWorkspace, ThreadWorkspaceError, Scope.Scope>;
     /**
@@ -220,7 +222,7 @@ export class ThreadWorkspaces extends Context.Service<
     readonly hasCommit: (folder: string, commit: string) => Effect.Effect<boolean>;
     /** Removes the worktree and branch `prepare` made, for a launch that did not go ahead. */
     readonly discard: (input: {
-      readonly folder: string;
+      readonly folder: string | null;
       readonly prepared: PreparedWorkspace;
     }) => Effect.Effect<void>;
     /** Whether the thread works in a worktree Unblock made for it. */
@@ -387,8 +389,10 @@ export const make = Effect.gen(function* () {
       ? fail(`A thread is being started in ${label}. Try again once it has started.`)
       : Effect.void;
 
-  const ensureProject = Effect.fn("ThreadWorkspaces.ensureProject")(function* (folder: string) {
-    const projectId = ProjectId.make(`project:${folder}`);
+  const ensureProject = Effect.fn("ThreadWorkspaces.ensureProject")(function* (
+    folder: string,
+    projectId = ProjectId.make(`project:${folder}`),
+  ) {
     if (Option.isSome(yield* projects.get(projectId))) return projectId;
     const commandId = CommandId.make(`command:project:${NodeCrypto.randomUUID()}`);
     const planned = planProjectCommand({
@@ -396,7 +400,7 @@ export const make = Effect.gen(function* () {
         type: "project.create",
         commandId,
         projectId,
-        title: path.basename(folder) || folder,
+        title: projectId === scratchProjectId ? "No project" : path.basename(folder) || folder,
         workspaceRoot: folder,
       },
       state: {
@@ -481,8 +485,26 @@ export const make = Effect.gen(function* () {
     return prefix;
   });
 
+  const scratchLock = yield* Semaphore.make(1);
+  const prepareScratch = Effect.gen(function* () {
+    const root = scratchFolderRoot(serverConfig.baseDir, path);
+    yield* fileSystem.makeDirectory(root, { recursive: true });
+    if ((yield* git.repositoryRoot(root)) !== null) {
+      return yield* fail("No project needs an Unblock data folder outside a Git checkout.");
+    }
+    const projectId = yield* scratchLock.withPermits(1)(ensureProject(root, scratchProjectId));
+    const agentFolder = yield* fileSystem.makeTempDirectory({ directory: root, prefix: "thread-" });
+    return { projectId, worktreePath: agentFolder, branch: null, agentFolder, submodules: null };
+  }).pipe(explained("Could not prepare a folder for this conversation."));
+
   const prepare: ThreadWorkspaces["Service"]["prepare"] = Effect.fn("ThreadWorkspaces.prepare")(
     function* ({ folder, workspace }) {
+      if (folder === null) {
+        if (workspace !== undefined) {
+          return yield* fail("Choose a project to use its folder or a worktree.");
+        }
+        return yield* prepareScratch;
+      }
       const folders = [folder];
       yield* Effect.acquireRelease(
         Effect.sync(() => starting.add(folders)),
@@ -671,16 +693,18 @@ export const make = Effect.gen(function* () {
   );
 
   const discard: ThreadWorkspaces["Service"]["discard"] = ({ folder, prepared }) =>
-    prepared.worktreePath === null || prepared.branch === null
-      ? Effect.void
-      : git
-          .removeWorktree({ cwd: folder, path: prepared.worktreePath, force: true })
-          .pipe(
-            Effect.andThen(
-              bookkeeping("deleteBranch", folder, ["branch", "-D", "--", prepared.branch]),
-            ),
-            Effect.ignoreCause({ log: true }),
-          );
+    folder === null
+      ? fileSystem.remove(prepared.agentFolder).pipe(Effect.ignore)
+      : prepared.worktreePath === null || prepared.branch === null
+        ? Effect.void
+        : git
+            .removeWorktree({ cwd: folder, path: prepared.worktreePath, force: true })
+            .pipe(
+              Effect.andThen(
+                bookkeeping("deleteBranch", folder, ["branch", "-D", "--", prepared.branch]),
+              ),
+              Effect.ignoreCause({ log: true }),
+            );
 
   const ownsWorktree: ThreadWorkspaces["Service"]["ownsWorktree"] = (thread) =>
     thread.worktreePath === null || thread.branch === null
@@ -691,6 +715,9 @@ export const make = Effect.gen(function* () {
     "ThreadWorkspaces.agentFolder",
   )(
     function* (thread) {
+      if (thread.projectId === scratchProjectId && thread.worktreePath !== null) {
+        return thread.worktreePath;
+      }
       const project = yield* projects.get(thread.projectId);
       if (thread.worktreePath === null) {
         if (Option.isNone(project)) {

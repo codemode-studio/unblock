@@ -171,9 +171,7 @@ module.exports = {
                     thread: known ?? null,
                     selected: selection,
                     panel: panel.active,
-                    project: draft
-                      ? (snapshot.projectById.get(last?.projectId) ?? data.projects[0])
-                      : project,
+                    project: draft ? snapshot.projectById.get(last?.projectId) : project,
                     compact: panel.compact || chrome.width - (panel.sidebar ? 296 : 24) < 520,
                     connected,
                   },

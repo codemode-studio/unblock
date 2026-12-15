@@ -1,5 +1,5 @@
 const rpc = require("./rpc");
-const { button, col, row, label, copyText, motion } = require("./view");
+const { button, col, row, label, copyText, motion, noProject } = require("./view");
 const timeline = require("./thread");
 const header = require("./header");
 const context = require("./context");
@@ -382,7 +382,7 @@ function found(frame) {
 }
 
 function refreshDetails() {
-  if (!details?.folder || details.gitKey) return;
+  if (!details?.folder || details.noProject || details.gitKey) return;
   details.gitError = null;
   details.gitKey = call("command.invoke", "git.refresh", {
     folder: details.folder,
@@ -518,7 +518,7 @@ function receive(frame) {
       projects = [];
     } else {
       loadError = null;
-      projects = frame.result.projects;
+      projects = [noProject, ...frame.result.projects];
     }
   } else if (stream && frame.id === stream) {
     if (!frame.chunk) {
@@ -603,26 +603,26 @@ function refreshModels() {
   catalog = call("command.invoke", "threads.providers", {});
 }
 
-function draftBase(projectId) {
-  return projects?.find((p) => p.id === projectId) ?? projects?.[0];
+function draftInput(projectId) {
+  if (!projects?.length) return { project: draftChoice?.project, projects: [] };
+  return { project: projects.find((p) => p.id === projectId) ?? noProject, projects };
 }
 
 function draftComposer(view, source) {
-  const project = draftBase(source?.projectId);
-  if (projects && !project)
-    return loadError ? null : notice("Add a project before starting a thread.");
-  return timeline.draft(view, { project, projects }, providers, {
+  return timeline.draft(view, draftInput(source?.noProject ? null : source?.projectId), providers, {
+    loadError,
     refreshModels,
     catalogPending,
-    ...attachments.controls("new", call, !!pending || !project),
+    ...attachments.controls("new", call, !!pending || !projects?.length),
     template(selected) {
-      if (draftChoice?.projectId !== selected.id) {
+      if (draftChoice?.project?.id !== selected.id) {
         draftChoice = {
           threadId: "new",
-          projectId: selected.id,
+          project: selected,
           modelSelection:
-            (selected.id === source?.projectId ? source.modelSelection : null) ??
-            selected.defaultModelSelection,
+            (selected.noProject || selected.id === source?.projectId
+              ? source?.modelSelection
+              : null) ?? selected.defaultModelSelection,
           runtimeMode: "approval-required",
         };
       }
@@ -635,15 +635,15 @@ function draftComposer(view, source) {
       draftChoice.modelSelection = selection;
     },
     create(selected, worktree, text, { modelSelection, runtimeMode }) {
-      if (pending) return;
+      if (pending || !projects?.includes(selected)) return;
       created = {
         ...draftChoice,
         project: selected,
         input: {
-          folder: selected.workspaceRoot,
+          folder: selected.noProject ? null : selected.workspaceRoot,
           modelSelection,
           accessMode: runtimeMode,
-          workspace: { type: worktree ? "worktree" : "folder" },
+          ...(!selected.noProject && { workspace: { type: worktree ? "worktree" : "folder" } }),
         },
       };
       submit("new", text, false);
@@ -715,12 +715,12 @@ module.exports = {
     if (!input.thread) {
       details = null;
       header.reset();
-      const base = draftBase(input.project?.id);
+      const base = draftInput(input.project?.id);
       const project =
         created?.threadId === input.selected
           ? created.project
-          : base
-            ? timeline.draftProject({ project: base, projects }, true)
+          : base.project
+            ? timeline.draftProject(base, true)
             : input.project;
       return header.draft(project, input.compact);
     }
@@ -801,15 +801,16 @@ module.exports = {
       reader?.threadId !== thread?.threadId
     )
       reader = null;
-    if (connected && (active !== thread?.threadId || (thread && !stream))) {
+    if (active !== thread?.threadId || (connected && thread && !stream)) {
       if (!failedText && active !== null) commandError = null;
       if (active !== null && active !== thread?.threadId) attachments.dismiss(active ?? "new");
-      subscribe(thread?.threadId);
+      if (connected) subscribe(thread?.threadId);
+      else resetThread(thread?.threadId);
     }
     if (connected && (!catalog || (draft && !listing && !projects))) refreshModels();
     if (connected && thread && !details && !draft) {
       machine ??= { key: call("command.invoke", "machines.status", {}) };
-      details = { threadId: thread.threadId, folder: input.cwd };
+      details = { threadId: thread.threadId, folder: input.cwd, noProject: thread.noProject };
       refreshDetails();
     }
     if (!draft) {

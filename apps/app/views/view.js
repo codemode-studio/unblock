@@ -641,7 +641,10 @@ function mark(title) {
 
 const pickable = new Set(["folder", "search", "inbox", "branch", "machines"]);
 
+const noProject = { id: null, title: "No project", noProject: true };
+
 function tile(project, size = 20) {
+  if (project.noProject) return icon("folder", "icon-weak", size);
   const src = project.faviconPath && project.workspaceRoot + "/" + project.faviconPath;
   return identityTile(project.title, size, project.projectIcon, src);
 }
@@ -763,6 +766,7 @@ module.exports = {
   disclosure,
   disclosureEnd,
   tile,
+  noProject,
   spaceTile,
   avatar,
   lead,

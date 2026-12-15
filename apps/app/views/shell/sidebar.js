@@ -14,6 +14,7 @@ const {
   label,
   icon,
   tile,
+  noProject,
   spaceTile,
   avatar,
   item,
@@ -819,12 +820,14 @@ function indexSidebar(snapshot, providers, bots, spaces, now) {
   const bySection = buckets(snapshot.rows, (thread) => thread.section);
   const threads = new Map();
   const projectRows = new Map();
+  const projectById = new Map(snapshot.projects.map((p) => [p.id, p]));
   for (const section of sections) {
     const rows = bySection.get(section);
     if (!rows) continue;
     rows.sort((a, b) => compare(a.orderKey, b.orderKey) || compare(a.threadId, b.threadId));
     for (const thread of rows) {
       threads.set(thread.threadId, thread);
+      if (thread.noProject) projectById.set(thread.projectId, noProject);
       if (section !== "active" && section !== "working") continue;
       let project = projectRows.get(thread.projectId);
       if (!project) {
@@ -842,7 +845,7 @@ function indexSidebar(snapshot, providers, bots, spaces, now) {
     bots: bots?.bots ?? [],
     spaces: spaces ?? { spaces: [] },
     threads,
-    projectById: new Map(snapshot.projects.map((p) => [p.id, p])),
+    projectById,
     bySection,
     projectRows,
   };

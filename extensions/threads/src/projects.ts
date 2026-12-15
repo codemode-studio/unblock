@@ -4,6 +4,10 @@ import * as ProjectRecords from "@unblock/orchestration/host/project-records";
 import * as ThreadWorkspaces from "@unblock/orchestration/host/thread-workspaces";
 import * as EventSink from "@unblock/orchestration/orchestration/EventSink";
 import * as ProjectStore from "@unblock/orchestration/orchestration/ProjectStore";
+import {
+  isUserProject,
+  scratchProjectId,
+} from "@unblock/orchestration/project/ManagedProjectFolders";
 import * as RepositoryIdentityResolver from "@unblock/orchestration/project/RepositoryIdentityResolver";
 import { ExtensionPoint } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
@@ -28,17 +32,26 @@ export const register = Effect.fnUntraced(function* (folders: Folders.Keeper) {
   yield* ExtensionPoint.contribute(Store.point, {
     descriptor: { title: "Threads" },
     implementation: {
-      list: projects.listShells().pipe(Effect.mapError(refused)),
+      list: projects.listShells().pipe(
+        Effect.map((all) => all.filter(isUserProject)),
+        Effect.mapError(refused),
+      ),
       get: (projectId) =>
         projects
           .getShell(projectId)
-          .pipe(Effect.map(Option.getOrUndefined), Effect.mapError(refused)),
+          .pipe(
+            Effect.map(Option.filter(isUserProject)),
+            Effect.map(Option.getOrUndefined),
+            Effect.mapError(refused),
+          ),
       add: (folder) => workspaces.ensureProject(folder).pipe(Effect.mapError(refused)),
       update: (projectId, changes) =>
-        ProjectRecords.update(projectId, changes).pipe(
-          Effect.mapError(refused),
-          Effect.provideContext(context),
-        ),
+        projectId === scratchProjectId
+          ? Effect.fail(new Store.Refused({ message: `There is no project ${projectId}.` }))
+          : ProjectRecords.update(projectId, changes).pipe(
+              Effect.mapError(refused),
+              Effect.provideContext(context),
+            ),
       remove: (projectId) =>
         ProjectRecords.remove(projectId).pipe(
           Effect.mapError(refused),

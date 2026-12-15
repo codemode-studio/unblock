@@ -2,6 +2,8 @@ import * as NodeSqliteClient from "@unblock/orchestration-shared/nodeSqliteClien
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { scratchProjectId } from "../project/ManagedProjectFolders.ts";
+
 export interface WorkingFolder {
   readonly path: string;
   readonly kind: "project" | "worktree";
@@ -23,7 +25,7 @@ export const workingFolders = Effect.gen(function* () {
   return yield* sql<WorkingFolder>`
     SELECT workspace_root AS path, 'project' AS kind
     FROM projection_projects
-    WHERE deleted_at IS NULL
+    WHERE deleted_at IS NULL AND project_id <> ${scratchProjectId}
     UNION
     SELECT ${worktree} AS path, 'worktree' AS kind
     FROM orchestration_v2_projection_threads t

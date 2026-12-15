@@ -1555,6 +1555,44 @@ describe("the threads extension", () => {
     },
   );
 
+  it(
+    "keeps each No project conversation in its own folder outside the project list",
+    SLOW,
+    async () => {
+      await run(
+        Effect.gen(function* () {
+          const list = invoke("projects.list", {});
+          const before = yield* list;
+          const [first, second] = yield* Effect.all([createIn(null), createIn(null)], {
+            concurrency: "unbounded",
+          });
+          expect(first).toMatchObject({ worktreePath: first.agentFolder, branch: null });
+          expect(second.agentFolder).not.toBe(first.agentFolder);
+          const sidebar = yield* follow("threads.sidebar", {});
+          const { item } = yield* sidebar.next;
+          expect(item.rows?.find((row) => row.threadId === first.threadId)).toMatchObject({
+            noProject: true,
+            worktreePath: first.agentFolder,
+          });
+          const thread = yield* watchThread(first.threadId);
+          for (const text of ["Plan the upload", "Continue the plan"]) {
+            yield* send(first.threadId, text);
+            const turn = yield* nextTurn(first.threadId);
+            expect(turn.cwd).toBe(first.agentFolder);
+            yield* complete(turn.turn);
+            yield* thread.waitFor(runEnded(turn.runId, "completed"));
+          }
+          expect(yield* list).toEqual(before);
+          expect(yield* refusalOf(createIn(null, { type: "worktree" }))).toMatch(/worktree/i);
+          NodeFS.writeFileSync(NodePath.join(first.agentFolder, "notes.txt"), "draft");
+          yield* invoke("threads.delete", { threadId: first.threadId });
+          expect(read(first.agentFolder, "notes.txt")).toBe("draft");
+          expect(read(second.agentFolder, "notes.txt")).toBeNull();
+        }),
+      );
+    },
+  );
+
   it("takes a thread's folder only as an absolute path to a folder, one project however it is spelled", async () => {
     const result = await run(
       Effect.gen(function* () {
@@ -2301,7 +2339,7 @@ interface Created {
   readonly submodules: { readonly status: string; readonly detail: string } | null;
 }
 
-const createIn = (repo: string, workspace?: object) =>
+const createIn = (repo: string | null, workspace?: object) =>
   invoke<Created>("threads.create", {
     folder: repo,
     modelSelection: { instanceId: "scripted", model: "scripted-model" },

@@ -898,6 +898,138 @@ mod tests {
     }
 
     #[test]
+    fn live_no_project_empty_list_uses_the_catalog_and_sends_without_workspace() {
+        let (mut rt, rx) = live_runtime();
+        sidebar_change(
+            &mut rt,
+            json!({"kind":"snapshot","rows":[],"projects":[],"olderSettled":[]}),
+        );
+        rt.click("new-thread");
+        rt.frame(0.3);
+        for call in rx.try_iter() {
+            match call["params"]["id"].as_str().unwrap() {
+                "projects.list" => reply(&mut rt, &call, json!({"projects":[]})),
+                "threads.providers" => reply(
+                    &mut rt,
+                    &call,
+                    json!([{"id":"agent","driver":"codex","models":[{"slug":"demo","name":"Demo model"}]}]),
+                ),
+                id => panic!("unexpected {id}"),
+            }
+        }
+        assert_eq!(
+            element(&rt, "header-project").text.as_deref(),
+            Some("No project")
+        );
+        assert!(rt.find("draft-workspace").is_none() && rt.find("send").is_none());
+        assert!(shows(&rt, "Choose model"));
+        rt.click("model");
+        rt.frame(0.3);
+        rt.click("model-demo");
+        rt.frame(0.3);
+        rt.click("composer-new");
+        rt.paste("Outline a plan");
+        press(&mut rt, rune::Key::Enter);
+        let create = rx
+            .try_iter()
+            .find(|f| f["params"]["id"] == "threads.create")
+            .unwrap();
+        assert_eq!(
+            create["params"]["input"],
+            json!({"folder":null,"accessMode":"approval-required","modelSelection":{"instanceId":"agent","model":"demo"}})
+        );
+    }
+
+    #[test]
+    fn live_no_project_choice_survives_a_slow_reconnect_with_projects() {
+        let (mut rt, rx) = live_draft();
+        rt.click("draft-project");
+        rt.frame(0.3);
+        rt.click("draft-project-none");
+        rt.frame(0.3);
+        rt.click("composer-new");
+        rt.paste("Keep my choice");
+        offline(&mut rt);
+        assert_eq!(
+            element(&rt, "header-project").text.as_deref(),
+            Some("No project")
+        );
+        restore_sidebar(&mut rt);
+        assert!(shows(&rt, "Keep my choice") && rt.find("send").is_none());
+        assert_eq!(
+            element(&rt, "header-project").text.as_deref(),
+            Some("No project")
+        );
+        let list = rx
+            .try_iter()
+            .find(|f| f["params"]["id"] == "projects.list")
+            .unwrap();
+        reply(
+            &mut rt,
+            &list,
+            json!({"projects":[{"id":"p","title":"Project","workspaceRoot":"/repo"}]}),
+        );
+        assert!(rt.find("draft-workspace").is_none());
+        rt.click("send");
+        rt.frame(0.1);
+        assert_eq!(
+            rx.try_recv().unwrap()["params"]["input"],
+            json!({"folder":null,"accessMode":"approval-required","modelSelection":{"instanceId":"scripted","model":"scripted-model"}})
+        );
+    }
+
+    #[test]
+    fn live_no_project_thread_isolates_history_and_exposes_only_usable_surfaces() {
+        let (mut rt, rx) = live_runtime();
+        let stream = connect(&mut rt, &rx);
+        deliver(
+            &mut rt,
+            &stream,
+            json!({"kind":"snapshot","projection":{"runs":[],"visibleTurnItems":[{"item":{"id":"first","type":"user_message","text":"Only in Live"}}]}}),
+        );
+        let loose = json!({"threadId":"loose","noProject":true,"projectId":"internal","title":"Plan","section":"active","orderKey":"b","updatedAt":"2026-12-15T10:10:00Z","worktreePath":"/isolated","branch":null});
+        sidebar_change(&mut rt, json!({"kind":"row.updated","row":loose}));
+        assert!(shows(&rt, "Only in Live"));
+        offline(&mut rt);
+        rt.click("loose");
+        rt.frame(0.3);
+        assert!(!shows(&rt, "Only in Live") && rx.try_recv().is_err());
+        sidebar_change(
+            &mut rt,
+            json!({"kind":"snapshot","rows":[loose],"projects":[],"olderSettled":[]}),
+        );
+        assert!(!shows(&rt, "Only in Live"));
+        assert_eq!(
+            element(&rt, "header-project").text.as_deref(),
+            Some("No project")
+        );
+        let sub = rx.try_recv().unwrap();
+        assert_eq!(sub["params"]["input"]["threadId"], "loose");
+        deliver(
+            &mut rt,
+            sub["id"].as_str().unwrap(),
+            json!({"kind":"snapshot","projection":{"runs":[],"visibleTurnItems":[]}}),
+        );
+        rt.click("right-panel");
+        rt.frame(0.4);
+        assert!(rt.find("surface-terminal").is_some() && rt.find("surface-diff").is_none());
+        rt.click("surface-folder");
+        rt.frame(0.3);
+        let reads: Vec<_> = rx.try_iter().collect();
+        assert!(!reads.iter().any(|f| f["params"]["id"] == "git.refresh"));
+        assert!(reads.iter().any(
+            |f| f["params"] == json!({"id":"projects.listEntries","input":{"cwd":"/isolated"}})
+        ));
+        rt.click("composer-loose");
+        rt.paste("Continue");
+        press(&mut rt, rune::Key::Enter);
+        assert_eq!(
+            rx.try_recv().unwrap()["params"],
+            json!({"id":"threads.send","input":{"threadId":"loose","text":"Continue"}})
+        );
+    }
+
+    #[test]
     fn live_first_prompt_fades_once_at_full_height_and_respects_reduced_motion() {
         for reduced in [false, true] {
             let (mut rt, rx) = live_draft();

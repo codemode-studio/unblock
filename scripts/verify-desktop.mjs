@@ -595,6 +595,32 @@ await verify(async (socket) => {
       assert.equal((await run("threads.get", target)).projection.thread.worktreePath, folder);
       assert.equal(readFileSync(join(folder, relativePath), "utf8"), after + "\n");
       passed("Delete showed the local changes warning inside the dialog and kept the worktree");
+
+      await tap(threadId);
+      await wait({ key: "composer-" + threadId, text: resumed });
+      const projects = await run("projects.list");
+      await tap("new-thread");
+      const prompt = "How many labels fit on three sheets of eight?";
+      await type("new", prompt);
+      await tap("draft-project");
+      await tap("draft-project-none");
+      const looseDraft = await capture("no-project-draft");
+      assert.ok(looseDraft.some((e) => e.key === "header-project" && e.text === "No project"));
+      assert.ok(!looseDraft.some((e) => e.key === "draft-workspace"));
+      await wait({ key: "send", text: "Model: scripted-model" });
+      await tap("send");
+      const loose = await nextTurn();
+      assert.equal(loose.text, prompt);
+      const detail = await run("threads.get", { threadId: loose.threadId });
+      assert.equal(loose.cwd, realpathSync(detail.agentFolder));
+      assert.ok(
+        ![repo, other, folder, agentFolder].some((path) => realpathSync(path) === loose.cwd),
+      );
+      await finish(loose, "labels", "24 labels.");
+      await wait({ key: "composer-" + loose.threadId, text: "24 labels." });
+      await capture("no-project-answer");
+      assert.deepEqual(await run("projects.list"), projects);
+      passed("No project kept the draft and ran outside the checkouts without adding a project");
     } catch (error) {
       await capture("failure").catch(() => {});
       throw error;

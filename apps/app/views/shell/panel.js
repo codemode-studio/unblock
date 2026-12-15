@@ -89,9 +89,14 @@ function close(panel, tab) {
   if (!panel.active) toggle(panel);
 }
 
-function picker(panel, threadId, height, preview, live) {
-  const available = live ? liveSurfaces : surfaces;
-  const shortcuts = live ? liveSurfaces : choices;
+function picker(panel, thread, height, preview, live) {
+  const { threadId, noProject } = thread;
+  const available = noProject
+    ? liveSurfaces.filter(({ kind }) => kind !== "diff")
+    : live
+      ? liveSurfaces
+      : surfaces;
+  const shortcuts = live ? available : choices;
   function choose(kind) {
     panel.tabs = panel.tabs.filter((tab) => tab.kind !== "picker");
     if (live && kind === "terminal") {
@@ -331,7 +336,7 @@ function layout(thread, project, chrome, { preview, projects, connected }) {
           box({ w: "full", h: 1, shrink: false, fill: "border-weak" }),
           ui.motion({ key: "panel-body", w: "full", grow: 1, minH: 0 }, [
             panel.active.kind === "picker"
-              ? picker(panel, threadId, chrome.height, preview, live)
+              ? picker(panel, thread, chrome.height, preview, live)
               : ui.slot({
                   name: "panel.right",
                   id: "surface-" + threadId + "-" + panel.active.id,
@@ -374,7 +379,7 @@ function layout(thread, project, chrome, { preview, projects, connected }) {
         [
           ui.shortcuts(
             {
-              keys: ["mod+j", "mod+d"],
+              keys: thread.noProject ? ["mod+j"] : ["mod+j", "mod+d"],
               onPress: ({ index }) => (index === 0 ? toggle(panel) : activate(panel, "diff")),
             },
             [

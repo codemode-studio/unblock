@@ -9,6 +9,10 @@ import {
 } from "@unblock/orchestration-contracts";
 import * as OrchestrationEventStore from "@unblock/orchestration/persistence/OrchestrationEventStore";
 import * as ProjectStore from "@unblock/orchestration/orchestration/ProjectStore";
+import {
+  isUserProject,
+  scratchProjectId,
+} from "@unblock/orchestration/project/ManagedProjectFolders";
 import { shellReplayFromChanges } from "@unblock/orchestration/orchestration/ShellChangeLog";
 import {
   applyShellStreamWireOptions,
@@ -65,7 +69,9 @@ const boundedSnapshot = Effect.gen(function* () {
         location: "active",
         ...(threadIds === undefined ? {} : { threadIds }),
       }),
-    listProjects: (yield* ProjectStore.ProjectStoreV2).listShells(),
+    listProjects: (yield* ProjectStore.ProjectStoreV2)
+      .listShells()
+      .pipe(Effect.map((all) => all.filter(isUserProject))),
     latestSequence: (yield* OrchestrationEventStore.OrchestrationEventStore)
       .latestApplicationSequence,
     options: { omitIdleSubagents: false, omitOlderSettled: true },
@@ -112,7 +118,9 @@ const shellItems = (after: number | undefined) =>
       const projectShellItems = Effect.fnUntraced(function* (
         events: ReadonlyArray<ShellApplicationEvent>,
       ) {
-        const coalesced = coalesceShellApplicationEvents(events);
+        const coalesced = coalesceShellApplicationEvents(events).filter(
+          (event) => !("aggregateKind" in event) || event.aggregateId !== scratchProjectId,
+        );
         const threadIds = coalesced.flatMap((stored) =>
           "aggregateKind" in stored ? [] : [stored.event.threadId],
         );

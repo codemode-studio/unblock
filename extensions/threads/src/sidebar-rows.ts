@@ -19,6 +19,7 @@ import {
   ThreadGroup,
   ThreadId,
 } from "@unblock/orchestration-contracts";
+import { scratchProjectId } from "@unblock/orchestration/project/ManagedProjectFolders";
 import { backgroundWorkNeedsUserAction } from "@unblock/orchestration-shared/orchestrationV2PendingBackgroundWork";
 import {
   type EnvironmentThreadShell,
@@ -70,6 +71,7 @@ const RowIssue = ThreadIssue.mapFields(({ url: _url, ...fields }) => fields);
 export const Row = Schema.Struct({
   threadId: ThreadId,
   projectId: ProjectId,
+  noProject: Schema.optional(Schema.Literal(true)),
   title: Schema.String,
   section: Section,
   orderKey: Schema.String.annotate({
@@ -351,6 +353,7 @@ const rowOf = (
   return {
     threadId: thread.id,
     projectId: thread.projectId,
+    ...(thread.projectId === scratchProjectId ? { noProject: true as const } : {}),
     title: thread.title,
     section,
     orderKey,

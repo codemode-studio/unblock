@@ -115,13 +115,13 @@ export const OwnThreadId = Schema.optional(
 const Create = Command.make("threads.create", {
   title: "Start a thread",
   description:
-    "Start with a model from threads.providers. Git defaults to a new branch and worktree unless workspace selects folder. agentFolder is the corresponding folder there. Send the first message with threads.send.",
+    "Start with a model from threads.providers. Set folder to null and omit workspace for No project, with its own persistent agentFolder. A Git folder defaults to a new worktree unless workspace selects folder. Send the first message with threads.send.",
   access: "write",
   expose: ["palette", "cli", "agent"],
   acceptsLinks: true,
   listedToAgents: true,
   input: Schema.Struct({
-    folder: TrimmedNonEmptyString,
+    folder: Schema.NullOr(TrimmedNonEmptyString),
     modelSelection: AgentModelSelection,
     accessMode: ThreadCreate.runtimeMode,
     title: Schema.optional(ThreadCreate.title),
@@ -981,9 +981,15 @@ export const register = Effect.fnUntraced(function* (
       yield* atLeast(caller, input.accessMode, `Starting a thread at ${input.accessMode}`);
       const owner = yield* ownerFor(caller, input.owner);
       yield* checkModel(input.modelSelection);
-      const { folder, workspace } = fenced(caller)
-        ? yield* linkWorkspace(input.folder, input.workspace)
-        : { folder: yield* realFolder(input.folder), workspace: input.workspace };
+      if (input.folder === null && fenced(caller)) {
+        return yield* refuse("Work from a link needs a repository listed in threads.linkFolders.");
+      }
+      const { folder, workspace } =
+        input.folder === null
+          ? input
+          : fenced(caller)
+            ? yield* linkWorkspace(input.folder, input.workspace)
+            : { folder: yield* realFolder(input.folder), workspace: input.workspace };
       if (caller.origin !== undefined) {
         yield* underLinkCaps(caller.origin, { starting: true });
       }
