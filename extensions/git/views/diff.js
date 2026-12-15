@@ -105,6 +105,38 @@ function reviewOf(threadId) {
   return reviews.get(threadId);
 }
 
+function pendingComparison() {
+  const bar = (w) => box({ w, h: 8, radius: radius.sm, fill: "border-weak" });
+  return col(
+    {
+      key: "diff-loading",
+      role: "status",
+      label: "Loading changes",
+      grow: 1,
+      w: "full",
+      px: 12,
+      enter: "none",
+      exit: "none",
+    },
+    [
+      row({ w: "full", h: 52, align: "center" }, [bar(112)]),
+      col(
+        {
+          w: "full",
+          clip: true,
+          radius: radius.lg,
+          shadow: "ring",
+          fill: "bg-base",
+        },
+        [
+          row({ w: "full", h: 38, px: 12, align: "center", fill: "surface-1" }, [bar(88)]),
+          col({ w: "full", pad: 16, gap: 14 }, [bar(148), bar(200), bar(112)]),
+        ],
+      ),
+    ],
+  );
+}
+
 function toolbar(state, refresh) {
   const { sources, source } = state;
   const dismiss = () => {
@@ -364,6 +396,7 @@ module.exports = {
   render(input) {
     const { threadId } = input;
     const state = input.state ?? reviewOf(threadId);
+    if (state.key && !state.source && !state.error) return pendingComparison();
     const refresh = input.refresh
       ? ui.iconButton({
           key: "diff-refresh",
@@ -372,17 +405,15 @@ module.exports = {
           onPress: state.key ? undefined : input.refresh,
         })
       : null;
-    if (state.error || (state.key && !state.source)) {
+    if (state.error) {
       return col({ key: "diff-view", grow: 1, w: "full" }, [
         row({ w: "full", px: 12, h: 52, align: "center", justify: "end" }, [refresh]),
-        state.error
-          ? label(state.error, "body", {
-              key: "diff-error",
-              color: "status-danger",
-              px: 12,
-              wrap: true,
-            })
-          : ui.progress("diff-loading", "Loading changes", { px: 12, h: 22 }),
+        label(state.error, "body", {
+          key: "diff-error",
+          color: "status-danger",
+          px: 12,
+          wrap: true,
+        }),
       ]);
     }
     if (input.tab.branchRange && state.serial !== input.tab.serial) {

@@ -106,18 +106,18 @@ function picker(panel, thread, height, preview, live) {
     activate(panel, kind === "browser" && preview ? { kind, url: preview } : kind);
   }
   const list = col(
-    { w: "full", maxW: 320, gap: 2 },
+    { ...ui.track, key: "surface-list", w: "full", maxW: 320, gap: 2 },
     available.map(({ kind, title, symbol, key }) => {
-      const color = kind ? "text-strong" : "text-weaker";
+      const color = kind ? "text-weak" : "text-weaker";
       return row(
         {
           key: "surface-" + symbol,
-          h: 36,
+          h: ui.tabSize,
           w: "full",
           px: 10,
-          gap: 12,
+          gap: 6,
           align: "center",
-          radius: radius.lg,
+          radius: radius.md,
           ...(kind
             ? {
                 role: "button",
@@ -129,8 +129,8 @@ function picker(panel, thread, height, preview, live) {
             : {}),
         },
         [
-          icon(symbol, kind ? "icon-base" : "icon-weaker", 16),
-          label(title, "body", { color, grow: 1 }),
+          icon(symbol, kind ? "icon-base" : "icon-weaker", 14),
+          label(title, "control", { color, grow: 1 }),
           !live && (kind === "diff" || kind === "pull-request")
             ? ui.slot({
                 name: "git.summary",
@@ -149,13 +149,14 @@ function picker(panel, thread, height, preview, live) {
   return ui.shortcuts(
     {
       keys: shortcuts.map((entry) => entry.key.toLowerCase()),
-      focus: "surface-" + shortcuts[0].symbol,
+      focus: "surface-picker",
       onPress: ({ index }) => choose(shortcuts[index].kind),
     },
     [
       col(
         {
           key: "surface-picker",
+          focusable: true,
           exit: "none",
           w: "full",
           grow: 1,

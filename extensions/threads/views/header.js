@@ -447,6 +447,7 @@ function confirmDelete(thread, invoke, deletion, busy) {
           button({
             key: "delete-cancel",
             title: blocked ? "Close" : "Cancel",
+            compact: true,
             disabled: busy,
             onPress: close,
           }),
@@ -457,6 +458,7 @@ function confirmDelete(thread, invoke, deletion, busy) {
               button({
                 key: discardWorktree ? "delete-anyway" : "delete-confirmed",
                 title: discardWorktree ? "Delete anyway" : "Delete",
+                compact: true,
                 danger: true,
                 disabled: busy || checking || (!!invoke && !deletion?.allowed && !discardWorktree),
                 onPress: () => {

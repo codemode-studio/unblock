@@ -25,12 +25,12 @@ function toolbarSpacing(elements, ...keys) {
   }
 }
 
-function destructiveButton(elements, key) {
+function destructiveButton(elements, key, height) {
   const button = find(elements, key);
   const glyph = elements.find((e) => e.path.startsWith(button.path + "/") && e.color);
   assert.equal(button.fill, "#00000000", key);
   assert.equal(glyph?.color, theme.colors["status-danger"].toLowerCase() + "ff", key);
-  assert.equal(button.rect[3], 32, key);
+  assert.equal(button.rect[3], height, key);
   assert.equal(button.shadows?.length ?? 0, 0, key);
 }
 
@@ -115,7 +115,7 @@ await withApp([], out, async (call) => {
   assert(find(await capture("awake"), "thread-003"));
   await tap("thread-options");
   await tap("options-delete");
-  destructiveButton(await capture("delete-thread"), "delete-confirmed");
+  destructiveButton(await capture("delete-thread"), "delete-confirmed", 28);
   await tap("delete-cancel");
 
   const type = (text) => input({ type: "type", text, every: 0 });
@@ -561,7 +561,7 @@ await withApp([], out, async (call) => {
   await tap("presets-edit");
   const presets = await capture("presets");
   assert(!find(presets, "presets-editor").clips);
-  destructiveButton(presets, "preset-1-delete");
+  destructiveButton(presets, "preset-1-delete", 32);
   assert.equal(find(presets, "presets-reset").fill, "#00000000");
   for (const key of [
     "preset-1-model",

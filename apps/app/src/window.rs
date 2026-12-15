@@ -6439,6 +6439,21 @@ mod tests {
             json!({"id":"git.diff","input":{"folder":"/repo"}})
         );
         progress(&rt, "diff-loading");
+        assert!(rt.find("diff-refresh").is_none());
+        let pending = |rt: &mut Runtime<Window>| {
+            rt.capture_subtree_pixels("diff-loading")
+                .unwrap()
+                .to_rgba()
+                .unwrap()
+                .2
+        };
+        rt.frame(0.5);
+        let initial = pending(&mut rt);
+        rt.frame(0.25);
+        assert!(
+            initial == pending(&mut rt),
+            "the pending comparison animated"
+        );
         assert!(rt.find("panel-tab-diff").is_some());
         assert!(rt.find("panel-new").is_some());
         let patch = json!({"cwd":"/repo","sources":[
@@ -7201,6 +7216,9 @@ diff --git a/unresolved "b/\377"
                 warning.text_color,
                 rune::color::hex(&Theme::fixture().colors["text-weaker"])
             );
+            for key in ["delete-cancel", "delete-anyway"] {
+                assert_eq!(rect(rt, key)[3], 28., "{key}");
+            }
             let action = element(rt, "delete-anyway");
             assert_eq!(action.label.as_deref(), Some("Delete anyway"));
             assert_eq!(action.fill.a, 0.);
@@ -8185,7 +8203,15 @@ diff --git a/unresolved "b/\377"
         assert_eq!(rect(&rt, "panel")[2..], [520., 884.]);
         assert_eq!(rect(&rt, "panel-header")[3], 48.);
         assert_eq!(rect(&rt, "panel-tabs")[3], 32.);
-        assert_eq!(rect(&rt, "surface-diff")[2..], [320., 36.]);
+        let [x, y, w, h] = rect(&rt, "surface-terminal");
+        assert_eq!([w, h], [316., 28.]);
+        assert_eq!(rect(&rt, "surface-folder"), [x, y + 30., w, h]);
+        assert_eq!(rect(&rt, "surface-diff"), [x, y + 60., w, h]);
+        press(&mut rt, rune::Key::Enter);
+        assert!(
+            rt.find("surface-diff").is_some(),
+            "no surface is preselected"
+        );
         press(&mut rt, rune::Key::Text("d".into()));
         rt.frame(0.3);
         assert!(rt.find("diff-scope").is_some());
