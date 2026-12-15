@@ -14,19 +14,6 @@ function select(id, sidebarVisible) {
   if (sidebarVisible !== undefined) panels.setSidebar(sidebarVisible);
 }
 
-function grouping() {
-  return ui.segments(
-    [
-      { key: "by-status", title: "By status" },
-      { key: "by-project", title: "By project" },
-    ],
-    layout,
-    (value) => {
-      layout = value;
-    },
-  );
-}
-
 module.exports = {
   select,
   openPanel: panels.open,
@@ -173,7 +160,9 @@ module.exports = {
             })
           : selection === "Inbox"
             ? ui.row({ key: "sidebar-controls", w: "full", pad: 16, gap: 8, align: "center" }, [
-                grouping(),
+                sidebarView.grouping(layout, (value) => {
+                  layout = value;
+                }),
                 ui.box({ grow: 1 }),
                 button({
                   key: "expand",

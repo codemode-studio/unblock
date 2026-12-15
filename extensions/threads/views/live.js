@@ -3,6 +3,7 @@ const { button, col, row, label, copyText, motion, noProject } = require("./view
 const timeline = require("./thread");
 const header = require("./header");
 const context = require("./context");
+const threadRow = require("./line");
 const threadPreview = require("./preview");
 const diff = require("./diff");
 const checkout = require("./checkout");
@@ -39,11 +40,10 @@ let draftChoice;
 let modelChoice;
 let created;
 let submission;
-let listing;
+let activeDraft;
 let catalog;
 let catalogPending = false;
 let providers = [];
-let projects;
 
 function call(method, id, input) {
   const key = String(++serial);
@@ -546,17 +546,6 @@ function receive(frame) {
     }
     if (frame.error && !rpc.interrupted(frame.error))
       commandError = rpc.reason(frame.error, "Unable to load models.");
-  } else if (listing && frame.id === listing) {
-    listing = null;
-    if (frame.error) {
-      loadError = rpc.interrupted(frame.error)
-        ? null
-        : rpc.reason(frame.error, "Unable to load projects. Reopen New thread to try again.");
-      projects = [];
-    } else {
-      loadError = null;
-      projects = [noProject, ...frame.result.projects];
-    }
   } else if (stream && frame.id === stream) {
     if (!frame.chunk) {
       loadError = rpc.interrupted(frame.error)
@@ -631,10 +620,8 @@ function offline() {
     send.checkOnReconnect = true;
   }
   pending = null;
-  projects = null;
   created = null;
   submission = null;
-  listing = null;
   catalog = null;
   catalogPending = false;
   outgoing.length = 0;
@@ -650,30 +637,33 @@ function refreshModels() {
   catalog = call("command.invoke", "threads.providers", {});
 }
 
-function draftInput(projectId) {
-  if (!projects?.length) return { project: draftChoice?.project, projects: [] };
-  return { project: projects.find((p) => p.id === projectId) ?? noProject, projects };
+function draftInput({ project, projects, draftVersion }) {
+  return {
+    draftVersion,
+    project: projects ? (projects.find((p) => p.id === project?.id) ?? noProject) : null,
+    projects: projects ? [noProject, ...projects] : [],
+  };
 }
 
-function draftComposer(view, source) {
-  return timeline.draft(view, draftInput(source?.noProject ? null : source?.projectId), providers, {
-    loadError,
+function draftComposer(view, input) {
+  const { source, projectReady } = input;
+  const base = draftInput(input);
+  return timeline.draft(view, base, providers, {
+    loadError: input.projectError,
     refreshModels,
     catalogPending,
-    ...attachments.controls("new", call, !!pending || !projects?.length),
+    ...attachments.controls("new", call, !!pending || !projectReady),
     template(selected) {
-      if (draftChoice?.project?.id !== selected.id) {
-        draftChoice = {
-          threadId: "new",
-          project: selected,
-          modelSelection:
-            (selected.noProject || selected.id === source?.projectId
-              ? source?.modelSelection
-              : null) ?? selected.defaultModelSelection,
-          runtimeMode: "approval-required",
-        };
+      if (draftChoice?.projectId !== selected.id) {
+        draftChoice = { projectId: selected.id, runtimeMode: "approval-required" };
       }
-      return draftChoice;
+      const inherited =
+        selected.noProject || selected.id === source?.projectId ? source?.modelSelection : null;
+      return {
+        threadId: "new",
+        runtimeMode: draftChoice.runtimeMode,
+        modelSelection: draftChoice.modelSelection ?? inherited ?? selected.defaultModelSelection,
+      };
     },
     access(mode) {
       draftChoice.runtimeMode = mode;
@@ -682,9 +672,11 @@ function draftComposer(view, source) {
       draftChoice.modelSelection = selection;
     },
     create(selected, worktree, text, { modelSelection, runtimeMode }) {
-      if (pending || !projects?.includes(selected)) return;
+      if (pending || !projectReady || !base.projects.includes(selected)) return;
       created = {
-        ...draftChoice,
+        threadId: "new",
+        modelSelection,
+        runtimeMode,
         project: selected,
         input: {
           folder: selected.noProject ? null : selected.workspaceRoot,
@@ -698,8 +690,9 @@ function draftComposer(view, source) {
   });
 }
 
-function content(view, { thread, connected, draft, source, cwd }) {
-  if (draft && pending?.id !== "threads.create") return draftComposer(view, source);
+function content(view, input) {
+  const { thread, connected, draft, cwd } = input;
+  if (draft && pending?.id !== "threads.create") return draftComposer(view, input);
   const threadId = thread?.threadId ?? "new";
   if (loadError && !loaded)
     return button({ key: "retry", title: "Reconnect", onPress: () => subscribe(threadId) });
@@ -747,7 +740,12 @@ function content(view, { thread, connected, draft, source, cwd }) {
 }
 
 module.exports = {
-  render: require("./line"),
+  render(view, input) {
+    const driver = input.byProject
+      ? providers.find((p) => p.id === input.thread.providerInstanceId)?.driver
+      : null;
+    return threadRow(view, { ...input, driver });
+  },
   preview(view, input) {
     return threadPreview(view, input, machine, providers);
   },
@@ -762,7 +760,7 @@ module.exports = {
     if (!input.thread) {
       details = null;
       header.reset();
-      const base = draftInput(input.project?.id);
+      const base = draftInput(input);
       const project =
         created?.threadId === input.selected
           ? created.project
@@ -854,19 +852,17 @@ module.exports = {
       if (connected) subscribe(thread?.threadId);
       else resetThread(thread?.threadId);
     }
-    if (connected && (!catalog || (draft && !listing && !projects))) refreshModels();
+    if (connected && (!catalog || (draft && activeDraft !== input.draftVersion))) refreshModels();
+    activeDraft = input.draftVersion;
     if (connected && thread && !details && !draft) {
       machine ??= { key: call("command.invoke", "machines.status", {}) };
       details = { threadId: thread.threadId, folder: input.cwd, noProject: thread.noProject };
       refreshDetails();
     }
     if (!draft) {
-      projects = null;
-      listing = null;
       draftChoice = null;
       timeline.resetDraft();
-    } else if (connected && !projects && !listing)
-      listing = call("command.invoke", "projects.list", {});
+    }
     const recovery = uncertain.get(thread?.threadId);
     if (connected && recovery?.checkOnReconnect) {
       recovery.checkOnReconnect = false;

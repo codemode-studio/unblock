@@ -22,6 +22,7 @@ const {
   menuDivider,
   menuItem,
   menuItems,
+  segments,
   badge,
   disclosure,
   hideOnHover,
@@ -58,10 +59,25 @@ function expandAll(open) {
   expandDefault = open;
 }
 
-function revealThread({ section, group }) {
-  expanded.set(section, true);
-  if (group) expanded.set(section + "-group-" + group.id, true);
+function revealThread({ section, group, projectId }, layout) {
+  const scope =
+    layout === "by-project" && (section === "active" || section === "working")
+      ? projectId
+      : section;
+  expanded.set(scope, true);
+  if (group) expanded.set(scope + "-group-" + group.id, true);
   generation++;
+}
+
+function grouping(layout, onChange) {
+  return segments(
+    [
+      { key: "by-status", title: "By status" },
+      { key: "by-project", title: "By project" },
+    ],
+    layout,
+    onChange,
+  );
 }
 
 function isOpen(key, initial) {
@@ -360,10 +376,16 @@ function hoverActions(status, actions, held) {
   );
 }
 
-function projectOptions(project, select) {
-  const pinned = pinnedProjects.has(project.id);
+function projectOptions(project, select, live) {
+  const pinned = live ? !!project.pinnedAt : pinnedProjects.has(project.id);
   return anchored(
-    { anchor: "options-" + project.id, side: "bottom", align: "end", gap: 4, onDismiss: closeMenu },
+    {
+      anchor: "options-" + projectMenu,
+      side: "bottom",
+      align: "end",
+      gap: 4,
+      onDismiss: closeMenu,
+    },
     [
       menu({ key: "project-options-menu", width: 220, label: "Project options" }, [
         menuItem({
@@ -372,28 +394,35 @@ function projectOptions(project, select) {
           title: "New thread",
           onPress: () => {
             closeMenu();
-            select("new:" + project.id);
+            if (live) select("new", project);
+            else select("new:" + project.id);
           },
         }),
-        copyText({ text: project.workspaceRoot }, [
-          menuItem({
-            key: "project-copy-path",
-            symbol: "copy",
-            title: "Copy path",
-            onPress: closeMenu,
-          }),
-        ]),
-        menuItem({
-          key: "project-pin",
-          symbol: "pin",
-          title: pinned ? "Unpin project" : "Pin project",
-          onPress: () => {
-            if (pinned) pinnedProjects.delete(project.id);
-            else pinnedProjects.add(project.id);
-            generation++;
-            closeMenu();
-          },
-        }),
+        project.workspaceRoot
+          ? copyText({ text: project.workspaceRoot }, [
+              menuItem({
+                key: "project-copy-path",
+                symbol: "copy",
+                title: "Copy path",
+                onPress: closeMenu,
+              }),
+            ])
+          : null,
+        !live || live.listed(project)
+          ? menuItem({
+              key: "project-pin",
+              disabled: live && !live.canPin(project),
+              symbol: "pin",
+              title: pinned ? "Unpin project" : "Pin project",
+              onPress: () => {
+                closeMenu();
+                if (live) return live.pinProject(project, !pinned);
+                if (pinned) pinnedProjects.delete(project.id);
+                else pinnedProjects.add(project.id);
+                generation++;
+              },
+            })
+          : null,
       ]),
     ],
   );
@@ -604,12 +633,14 @@ function rowList(model, drawRow, switching, expanding, connected) {
                 },
                 [
                   label("Projects", "section", { grow: 1 }),
-                  iconButton({
-                    key: "add-project",
-                    title: "Add project",
-                    symbol: "plus",
-                    size: 22,
-                  }),
+                  connected === undefined
+                    ? iconButton({
+                        key: "add-project",
+                        title: "Add project",
+                        symbol: "plus",
+                        size: 22,
+                      })
+                    : null,
                 ],
               )
             : disclosure(key, key[0].toUpperCase() + key.slice(1), count, open, leading);
@@ -769,13 +800,20 @@ function buildList(snapshot, layout, height) {
   if (layout === "by-project") {
     push({ key: "projects", section: true, gap: entries.length ? 12 : 0 });
     gap = sidebarLayout.gap.projects;
-    const projectOrder = [...snapshot.projectRows].toSorted(
-      ([a], [b]) => Number(pinnedProjects.has(b)) - Number(pinnedProjects.has(a)),
-    );
-    projectOrder.forEach(([id, rows]) => {
-      const project = header(id, rows, snapshot.projectById.get(id));
+    const projectOrder = snapshot.live
+      ? snapshot.projectRows
+      : [...snapshot.projectRows].toSorted(
+          ([a], [b]) => Number(pinnedProjects.has(b)) - Number(pinnedProjects.has(a)),
+        );
+    for (const [id, rows] of projectOrder) {
+      const entry = snapshot.projectById.get(id);
+      if (!entry) {
+        threadsOf(rows, id).forEach(push);
+        continue;
+      }
+      const project = header(id, rows, entry);
       push({ ...project, children: project.open ? threadsOf(rows, id) : [] });
-    });
+    }
   } else shelf("active", entries.length ? 12 : 0);
   const bottom = entries.length;
   entries.push({ key: "spacer", spacer: 24 });
@@ -905,7 +943,7 @@ function render(snapshot, visible, layout, selection, select, sidebarHeight, red
       footerGap -
       30 -
       footerPad -
-      (live ? 0 : navigationHeight + navigationGap),
+      (live ? 32 : navigationHeight + navigationGap),
   );
   const projects = snapshot.projectById;
   let model = snapshot.list;
@@ -929,7 +967,10 @@ function render(snapshot, visible, layout, selection, select, sidebarHeight, red
   }
   const editing = renamingGroup ?? groupMenu;
   if (live && editing) {
-    const entry = model.entries.find((candidate) => candidate.key === editing.key);
+    const matches = (candidate) => candidate.key === editing.key;
+    const entry =
+      model.entries.find(matches) ??
+      model.entries.find((candidate) => candidate.children?.some(matches))?.children.find(matches);
     if (!live.connected || entry?.members?.[0]?.group?.name !== editing.members[0].group.name)
       closeGroup();
   }
@@ -976,7 +1017,7 @@ function render(snapshot, visible, layout, selection, select, sidebarHeight, red
         ? icon("working", "text-interactive", 11)
         : null;
     const actions = (menuOpen, toggleMenu) => (held) =>
-      live && (project || !live.connected)
+      live && (!live.connected || (project && !project.noProject && !live.listed(project)))
         ? [urgent, label(String(members.length), "meta")]
         : [
             iconButton({
@@ -1148,6 +1189,11 @@ function render(snapshot, visible, layout, selection, select, sidebarHeight, red
       titlebar,
       body,
       live
+        ? row({ key: "sidebar-controls", h: 32, shrink: false, px: sidebarLayout.inner }, [
+            grouping(layout, live.setLayout),
+          ])
+        : null,
+      live
         ? row(
             {
               key: "kernel-status",
@@ -1164,7 +1210,7 @@ function render(snapshot, visible, layout, selection, select, sidebarHeight, red
           )
         : footer(snapshot.spaces),
       projectMenu && layout === "by-project" && snapshot.projectById.has(projectMenu)
-        ? projectOptions(snapshot.projectById.get(projectMenu), select)
+        ? projectOptions(snapshot.projectById.get(projectMenu), select, live)
         : null,
       groupMenu ? groupOptions(groupMenu, select, edit, live) : null,
       groupMenu && groupSub === "snooze" ? groupSnooze(groupMenu, edit, snapshot.now) : null,
@@ -1172,4 +1218,4 @@ function render(snapshot, visible, layout, selection, select, sidebarHeight, red
   );
   return sidebar;
 }
-module.exports = { indexSidebar, render, expandAll, revealThread, overlay, closeGroup };
+module.exports = { indexSidebar, render, expandAll, revealThread, grouping, overlay, closeGroup };

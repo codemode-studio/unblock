@@ -1,5 +1,5 @@
 const rpc = require("./rpc");
-const { row, col, label, iconButton, slot, windowDrag } = require("./view");
+const { row, col, label, iconButton, motion, slot, windowDrag } = require("./view");
 const sidebar = require("./sidebar");
 const panels = require("./panel");
 let data = { rows: [], projects: [], olderSettled: [] };
@@ -9,34 +9,102 @@ let last;
 let connected = false;
 let status = "Connecting";
 let error;
+let layout = "by-status";
+let projects;
+let listing;
+let listError;
+let draftTarget;
+let draftVersion = 0;
 const deleteErrors = new Map();
+const projectEdits = new Map();
 const groupEdits = new Map();
 const outgoing = [];
 let serial = 0;
 const lostGroupEdit = "Connection lost. Check the group before trying again.";
+const lostProjectEdit = "Connection lost. Check the project before trying again.";
+
+function invoke(id, input) {
+  const key = "shell:" + ++serial;
+  outgoing.push({ id: key, method: "command.invoke", params: { id, input } });
+  return key;
+}
+
+function reindex() {
+  snapshot = sidebar.indexSidebar(data, [], null, null, new Date().toISOString());
+  if (layout !== "by-project" || !projects) return;
+  const rows = new Map();
+  for (const project of projects.values()) {
+    snapshot.projectById.set(project.id, project);
+    rows.set(project.id, []);
+  }
+  for (const [id, members] of snapshot.projectRows) rows.set(id, members);
+  snapshot.projectRows = rows;
+}
+
+function refreshProjects(invalidate = false) {
+  if (!connected || (listing && !invalidate)) return;
+  listError = null;
+  listing = invoke("projects.list", {});
+}
+
+function setLayout(next) {
+  if (layout === next) return;
+  sidebar.closeGroup();
+  layout = next;
+  if (layout === "by-project") refreshProjects();
+  reindex();
+  const current = snapshot.threads.get(selection);
+  if (current) sidebar.revealThread(current, layout);
+}
+
+function listed(project) {
+  return projects?.get(project.id) === project;
+}
+
+function canPin(project) {
+  return (
+    connected && listed(project) && !listing && !listError && !projectEdits.get(project.id)?.key
+  );
+}
+
+function pinProject(project, pinned) {
+  if (!canPin(project)) return;
+  const key = invoke("projects.update", { projectId: project.id, pinned });
+  projectEdits.set(project.id, {
+    key,
+    title: (pinned ? "Pin" : "Unpin") + " “" + project.title + "”",
+  });
+}
 
 function editGroup(group, name) {
   if (!connected || groupEdits.get(group.id)?.key || group.name === name) return;
-  const key = "shell:" + ++serial;
+  const key = invoke("threads.editGroup", { groupId: group.id, name });
   const title = (name === null ? "Ungroup" : "Rename") + " “" + group.name + "”";
   groupEdits.set(group.id, { key, title });
-  outgoing.push({
-    id: key,
-    method: "command.invoke",
-    params: { id: "threads.editGroup", input: { groupId: group.id, name } },
-  });
 }
 
 function disconnect() {
   connected = false;
+  listing = null;
+  listError = null;
   outgoing.length = 0;
   sidebar.closeGroup();
+  for (const [id, edit] of projectEdits) {
+    if (edit.key) projectEdits.set(id, { title: edit.title, error: lostProjectEdit });
+  }
   for (const [id, edit] of groupEdits) {
     if (edit.key) groupEdits.set(id, { title: edit.title, error: lostGroupEdit });
   }
 }
 
-function select(id) {
+function select(id, project) {
+  if (id === "new") {
+    if (selection !== id || project) {
+      draftTarget = project;
+      draftVersion++;
+    }
+    refreshProjects();
+  }
   selection = id;
 }
 
@@ -87,6 +155,46 @@ module.exports = {
     return outgoing.splice(0);
   },
   receive(frame) {
+    if (listing && frame.id === listing) {
+      listing = null;
+      if (frame.error) {
+        listError = rpc.reason(
+          frame.error,
+          "Unable to load projects. Reopen New thread to try again.",
+        );
+      } else {
+        projects = new Map();
+        for (const project of frame.result.projects) {
+          projects.set(project.id, {
+            id: project.id,
+            title: project.title,
+            workspaceRoot: project.workspaceRoot,
+            faviconPath: project.faviconPath,
+            projectIcon: project.projectIcon,
+            pinnedAt: project.pinnedAt,
+            defaultThreadEnvMode: project.defaultThreadEnvMode,
+            defaultModelSelection: project.defaultModelSelection,
+          });
+        }
+        reindex();
+      }
+      return;
+    }
+    for (const [id, edit] of projectEdits) {
+      if (edit.key !== frame.id) continue;
+      if (frame.error) {
+        projectEdits.set(id, {
+          title: edit.title,
+          error: rpc.interrupted(frame.error)
+            ? lostProjectEdit
+            : rpc.reason(frame.error, "Unable to change the project."),
+        });
+      } else {
+        projectEdits.delete(id);
+        refreshProjects(true);
+      }
+      return;
+    }
     for (const [id, edit] of groupEdits) {
       if (edit.key !== frame.id) continue;
       if (frame.error) {
@@ -127,6 +235,7 @@ module.exports = {
       status = error ? "Disconnected" : "Reconnecting";
       return;
     }
+    let changedProjects = false;
     for (const { item } of frame.result) {
       switch (item.kind) {
         case "snapshot":
@@ -135,6 +244,7 @@ module.exports = {
           error = null;
           connected = true;
           status = "Connected";
+          refreshProjects();
           if (selection !== "new" && !data.rows.some((t) => t.threadId === selection))
             selection = null;
           break;
@@ -147,9 +257,11 @@ module.exports = {
           if (selection === item.threadId) selection = null;
           break;
         case "project.updated":
+          changedProjects = true;
           update(data.projects, "id", item.project.id, item.project);
           break;
         case "project.removed":
+          changedProjects = true;
           update(data.projects, "id", item.projectId);
           break;
         case "olderSettled":
@@ -158,14 +270,15 @@ module.exports = {
       }
     }
     const previous = snapshot.threads.get(selection);
-    snapshot = sidebar.indexSidebar(data, [], null, null, new Date().toISOString());
+    if (changedProjects && (layout === "by-project" || selection === "new")) refreshProjects(true);
+    reindex();
     selection ??= snapshot.threads.keys().next().value;
     const current = snapshot.threads.get(selection);
     if (
       current &&
       (current.section !== previous?.section || current.group?.id !== previous?.group?.id)
     )
-      sidebar.revealThread(current);
+      sidebar.revealThread(current, layout);
   },
   adjacentRow(id, direction) {
     const order = snapshot.list.focusOrder;
@@ -181,12 +294,30 @@ module.exports = {
     const thread =
       known ?? (selection && !draft ? { threadId: selection, title: "New thread" } : null);
     const project = snapshot.projectById.get(thread?.projectId);
-    snapshot.live = { status, connected, editGroup, groupEdits };
+    const draftInput = draft
+      ? {
+          draftVersion,
+          project: draftTarget ?? snapshot.projectById.get(last?.projectId),
+          projects: projects ? [...projects.values()] : null,
+          projectReady: connected && !listing && !listError && !!projects,
+          projectError: !projects && listError,
+        }
+      : null;
+    snapshot.live = {
+      status,
+      connected,
+      editGroup,
+      groupEdits,
+      setLayout,
+      listed,
+      canPin,
+      pinProject,
+    };
     const panel = panels.layout(known, project, chrome, { connected });
     const left = sidebar.render(
       snapshot,
       panel.sidebar,
-      "by-status",
+      layout,
       selection,
       select,
       chrome.height - 16,
@@ -214,7 +345,8 @@ module.exports = {
                     thread: known ?? null,
                     selected: selection,
                     panel: panel.active,
-                    project: draft ? snapshot.projectById.get(last?.projectId) : project,
+                    project,
+                    ...draftInput,
                     compact: panel.compact || chrome.width - (panel.sidebar ? 296 : 24) < 520,
                     connected,
                   },
@@ -231,23 +363,32 @@ module.exports = {
       row({ w: "full", h: 1, fill: "border-weak" }),
       editNotice("delete-error", deleteErrors),
       editNotice("group-error", groupEdits),
+      editNotice("project-error", projectEdits),
+      listError && (draft || layout === "by-project")
+        ? row({ key: "projects-error", px: 24, py: 10 }, [
+            label(listError, "body", { wrap: true, color: "status-danger" }),
+          ])
+        : null,
       error
         ? row({ key: "kernel-error", pad: 20 }, [
             label(error, "body", { wrap: true, color: "status-danger" }),
           ])
         : thread || draft
-          ? slot({
-              name: "thread.content",
-              id: "thread-" + selection,
-              input: {
-                thread: thread ?? null,
-                connected,
-                panel: panel.active,
-                cwd: thread?.worktreePath ?? project?.workspaceRoot,
-                draft,
-                source: draft ? last : null,
-              },
-            })
+          ? motion({ key: "thread-body", w: "full", grow: 1, minH: 0 }, [
+              slot({
+                name: "thread.content",
+                id: "thread-" + selection,
+                input: {
+                  thread: thread ?? null,
+                  connected,
+                  panel: panel.active,
+                  cwd: thread?.worktreePath ?? project?.workspaceRoot,
+                  draft,
+                  source: draft ? last : null,
+                  ...draftInput,
+                },
+              }),
+            ])
           : row({ grow: 1, w: "full", center: true }, [
               connected ? label("No threads", "body") : null,
             ]),

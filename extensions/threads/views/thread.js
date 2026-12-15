@@ -851,12 +851,12 @@ function startThread(project, title, selection, { group = null, worktree = true,
   return threadId;
 }
 
-function draftProject({ project: asked, group, projects }, live = false) {
-  const from = live ? "live" : asked.id + "/" + (group?.id ?? "");
+function draftProject({ project: asked, group, projects, draftVersion }, live = false) {
+  const from = live ? draftVersion : asked.id + "/" + (group?.id ?? "");
   if (drafting.from !== from) {
     drafting.from = from;
     drafting.projectId = asked.id;
-    if (live) drafting.worktree = false;
+    if (live) drafting.worktree = undefined;
     drafting.group = group;
     drafting.open = null;
   }
@@ -870,6 +870,7 @@ function draftProject({ project: asked, group, projects }, live = false) {
 function draft(view, input, providers, actions) {
   const { group, projects, template } = input;
   const project = input.project && draftProject(input, !!actions);
+  const worktree = drafting.worktree ?? project?.defaultThreadEnvMode === "worktree";
   const thread = actions
     ? project
       ? actions.template(project)
@@ -882,7 +883,7 @@ function draft(view, input, providers, actions) {
   const field = "composer-" + thread.threadId;
   const submit = (message, selection) => {
     if (!message.trim() && !actions?.attachments.length) return;
-    if (actions) return actions.create(project, drafting.worktree, message, selection);
+    if (actions) return actions.create(project, worktree, message, selection);
     const threadId = startThread(project, firstLine(message.trim()), selection, drafting);
     send({ threadId }, message, selection);
   };
@@ -916,8 +917,8 @@ function draft(view, input, providers, actions) {
               ? null
               : toolbarButton(
                   "draft-workspace",
-                  drafting.worktree ? "New worktree" : "Current checkout",
-                  icon(drafting.worktree ? "branch" : "folder", "text-weaker", 13),
+                  worktree ? "New worktree" : "Current checkout",
+                  icon(worktree ? "branch" : "folder", "text-weaker", 13),
                   toggleMenu("draft-workspace"),
                 ),
             group
@@ -943,6 +944,7 @@ function draft(view, input, providers, actions) {
                 title: entry.title,
                 marked: entry.id === project.id,
                 onPress: choose(() => {
+                  if (actions && drafting.projectId !== entry.id) drafting.worktree = undefined;
                   drafting.projectId = entry.id;
                 }),
               }),
@@ -954,7 +956,7 @@ function draft(view, input, providers, actions) {
                 key: "draft-worktree",
                 symbol: "branch",
                 title: "New worktree",
-                marked: drafting.worktree,
+                marked: worktree,
                 onPress: choose(() => {
                   drafting.worktree = true;
                 }),
@@ -963,7 +965,7 @@ function draft(view, input, providers, actions) {
                 key: "draft-folder",
                 symbol: "folder",
                 title: "Current checkout",
-                marked: !drafting.worktree,
+                marked: !worktree,
                 onPress: choose(() => {
                   drafting.worktree = false;
                 }),

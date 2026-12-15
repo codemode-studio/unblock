@@ -752,7 +752,7 @@ mod tests {
                 "rows": [{
                     "threadId": "t", "projectId": "p", "title": "Live",
                     "section": "active", "orderKey": "a", "updatedAt": "2026-12-15T10:10:00Z",
-                    "modelSelection": {"instanceId": "scripted", "model": "scripted-model"}
+                    "providerInstanceId": "scripted", "modelSelection": {"instanceId": "scripted", "model": "scripted-model"}
                 }],
                 "projects": [{"id": "p", "workspaceRoot": "/repo", "title": "Project"}],
                 "olderSettled": []
@@ -772,6 +772,12 @@ mod tests {
     }
 
     fn connect(rt: &mut Runtime<Window>, rx: &Receiver<Value>) -> String {
+        let stream = connect_thread(rt, rx);
+        answer_projects(rt, rx);
+        stream
+    }
+
+    fn connect_thread(rt: &mut Runtime<Window>, rx: &Receiver<Value>) -> String {
         restore_sidebar(rt);
         let subscribe = rx.try_recv().unwrap();
         assert_eq!(subscribe["params"]["input"]["threadId"], "t");
@@ -796,6 +802,16 @@ mod tests {
         reply(rt, &machine, json!({"name":"Studio"}));
         reply(rt, &git, json!({"isRepo":false}));
         subscribe["id"].as_str().unwrap().to_owned()
+    }
+
+    fn answer_projects(rt: &mut Runtime<Window>, rx: &Receiver<Value>) {
+        let projects = rx.try_recv().expect("prefetch projects on connection");
+        assert_eq!(projects["params"], json!({"id":"projects.list","input":{}}));
+        reply(
+            rt,
+            &projects,
+            json!({"projects":[{"id":"p","title":"Project","workspaceRoot":"/repo"}]}),
+        );
     }
 
     fn receive(rt: &mut Runtime<Window>, frame: Data) {
@@ -862,25 +878,51 @@ mod tests {
         let (mut rt, rx) = live_runtime();
         rt.frame(1. / 60.);
         progress(&rt, "kernel-connecting");
-        connect(&mut rt, &rx);
-        rt.click("new-thread");
-        rt.frame(0.2);
+        connect_thread(&mut rt, &rx);
         let listing = rx
             .try_iter()
-            .find(|e| e["params"]["id"] == "projects.list")
+            .find(|f| f["params"]["id"] == "projects.list")
             .unwrap();
+        rt.click("composer-t");
+        rt.paste("Previous composer");
+        rt.click("new-thread");
+        for _ in 0..6 {
+            rt.frame(1. / 60.);
+            assert!(rt.find("composer-new").is_some());
+            assert!(
+                !rt.elements()
+                    .iter()
+                    .any(|e| e.text.as_deref() == Some("Previous composer")
+                        || e.key.as_deref() == Some("composer-t")),
+                "the old composer paints over the draft"
+            );
+        }
+        rt.frame(0.2);
+        assert!(!rx.try_iter().any(|e| e["params"]["id"] == "projects.list"));
         progress(&rt, "projects-loading");
         let area = rect(&rt, "composer");
         rt.click("composer-new");
         rt.paste("Keep typing");
         press(&mut rt, rune::Key::Enter);
         assert!(rx.try_recv().is_err() && rt.find("send").is_none());
-        reply(
-            &mut rt,
-            &listing,
-            json!({"projects":[{"id":"p","title":"Project","workspaceRoot":"/repo"}]}),
+        let list = Data::from_json(
+            &json!({"id":listing["id"],"result":{"projects":[{"id":"p","title":"Project","workspaceRoot":"/repo","defaultThreadEnvMode":"worktree"}]}}),
         );
+        rt.update(|s, _| s.thread_frame(list).unwrap());
+        for _ in 0..8 {
+            rt.frame(1. / 60.);
+            let send = rect(&rt, "send");
+            let model = rect(&rt, "model");
+            assert!(
+                model[0] + model[2] <= send[0],
+                "model crosses Send {model:?} {send:?}"
+            );
+        }
         assert_eq!(rect(&rt, "composer"), area);
+        assert_eq!(
+            element(&rt, "draft-workspace").label.as_deref(),
+            Some("New worktree")
+        );
         assert!(shows(&rt, "Keep typing") && rt.find("projects-loading").is_none());
         assert!(rx.try_recv().is_err());
     }
@@ -899,6 +941,7 @@ mod tests {
             element(&rt, "header-project").text.as_deref(),
             Some("Project")
         );
+        assert!(rt.find("draft-workspace").is_some() && rt.find("projects-loading").is_none());
         assert_eq!(
             element(&rt, "header-title").text.as_deref(),
             Some("New thread")
@@ -914,11 +957,142 @@ mod tests {
             &list,
             json!({"projects":[
                 {"id":"p","title":"Project","workspaceRoot":"/repo"},
-                {"id":"other","title":"Other","workspaceRoot":"/other","defaultModelSelection":{"instanceId":"agent","model":"demo"}}
+                {"id":"other","title":"Other","workspaceRoot":"/other","defaultThreadEnvMode":"worktree","defaultModelSelection":{"instanceId":"agent","model":"demo"}}
             ]}),
         );
         rt.frame(0.5);
         (rt, rx)
+    }
+
+    #[test]
+    fn live_project_sidebar_uses_listed_projects_and_confirmed_pins() {
+        let (mut rt, rx) = live_header();
+        let clipboard = rune::clipboard::memory();
+        rt.use_clipboard(&clipboard);
+        let tap = |rt: &mut Runtime<Window>, key: &str| {
+            rt.click(key);
+            rt.frame(0.45);
+        };
+        sidebar_change(
+            &mut rt,
+            json!({"kind":"row.updated","row":{"threadId":"t","projectId":"p","providerInstanceId":"agent","title":"Live",
+            "section":"active","orderKey":"a","updatedAt":"2026-12-15T10:10:00Z","group":{"id":"g","name":"Review"}}}),
+        );
+        sidebar_change(
+            &mut rt,
+            json!({"kind":"row.updated","row":{"threadId":"loose","projectId":"internal","providerInstanceId":"agent","noProject":true,"title":"Plan",
+            "section":"active","orderKey":"b","updatedAt":"2026-12-15T10:10:00Z"}}),
+        );
+        rt.click("composer-t");
+        rt.paste("Keep my draft");
+        tap(&mut rt, "by-project");
+        let list = rx.try_recv().unwrap();
+        assert_eq!(list["params"]["id"], "projects.list");
+        assert!(rt.find("add-project").is_none());
+        let p = json!({"id":"p","title":"Project","workspaceRoot":"/repo"});
+        let mut empty = json!({"id":"empty","title":"Empty","workspaceRoot":"/empty","defaultThreadEnvMode":"worktree","defaultModelSelection":null});
+        reply(&mut rt, &list, json!({"projects":[p,empty]}));
+        rt.frame(0.5);
+        assert!(rt.find("t").is_some() && rt.find("options-p-group-g").is_some());
+        let row = element(&rt, "content-t").path;
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.path.starts_with(&row) && e.role == "icon" && !e.exiting)
+        );
+        tap(&mut rt, "options-p-group-g");
+        tap(&mut rt, "group-rename");
+        assert_eq!(focused(&rt).as_deref(), Some("rename-p-group-g"));
+        press(&mut rt, rune::Key::Escape);
+        assert!(rect(&rt, "p")[1] < rect(&rt, "empty")[1]);
+        tap(&mut rt, "options-internal");
+        assert!(rt.find("project-new-thread").is_some());
+        assert!(rt.find("project-copy-path").is_none() && rt.find("project-pin").is_none());
+        press(&mut rt, rune::Key::Escape);
+        tap(&mut rt, "options-empty");
+        tap(&mut rt, "project-copy-path");
+        assert_eq!(clipboard.content().unwrap().text(), "/empty");
+        tap(&mut rt, "options-empty");
+        tap(&mut rt, "project-pin");
+        let pin = rx.try_recv().unwrap();
+        assert_eq!(
+            pin["params"],
+            json!({"id":"projects.update","input":{"projectId":"empty","pinned":true}})
+        );
+        tap(&mut rt, "options-empty");
+        assert!(!element(&rt, "project-pin").focusable);
+        press(&mut rt, rune::Key::Escape);
+        assert!(rect(&rt, "p")[1] < rect(&rt, "empty")[1]);
+        empty["pinnedAt"] = json!("2026-12-15T10:12:00Z");
+        reply(&mut rt, &pin, json!({"project":empty}));
+        let order = rx
+            .try_recv()
+            .expect("read the authoritative project order after pinning");
+        assert_eq!(order["params"], list["params"]);
+        reply(&mut rt, &order, json!({"projects":[empty,p]}));
+        rt.frame(0.5);
+        assert!(rect(&rt, "p")[1] > rect(&rt, "empty")[1]);
+        assert!(shows(&rt, "Keep my draft") && rt.find("header-t").is_some());
+        tap(&mut rt, "options-empty");
+        assert!(shows(&rt, "Unpin project"));
+        tap(&mut rt, "project-pin");
+        let unpin = rx.try_recv().unwrap();
+        assert_eq!(
+            unpin["params"]["input"],
+            json!({"projectId":"empty","pinned":false})
+        );
+        receive(
+            &mut rt,
+            Data::from_json(&json!({"id":unpin["id"],"error":{"message":"Pin refused"}})),
+        );
+        assert!(shows(&rt, "Pin refused") && rect(&rt, "p")[1] > rect(&rt, "empty")[1]);
+        tap(&mut rt, "project-error-dismiss");
+        assert!(rx.try_recv().is_err());
+        tap(&mut rt, "options-empty");
+        tap(&mut rt, "project-pin");
+        let retry = rx.try_recv().unwrap();
+        assert_eq!(retry["params"], unpin["params"]);
+        tap(&mut rt, "by-status");
+        tap(&mut rt, "by-project");
+        let stale = rx.try_recv().unwrap();
+        let pinned = empty.clone();
+        empty["pinnedAt"] = Value::Null;
+        reply(&mut rt, &retry, json!({"project":empty}));
+        let updated = rx.try_recv().unwrap();
+        assert_eq!(updated["params"], list["params"]);
+        reply(&mut rt, &updated, json!({"projects":[p,empty]}));
+        reply(&mut rt, &stale, json!({"projects":[pinned,p]}));
+        rt.frame(0.5);
+        assert!(rect(&rt, "p")[1] < rect(&rt, "empty")[1]);
+        tap(&mut rt, "options-empty");
+        assert!(shows(&rt, "Pin project"));
+        tap(&mut rt, "project-new-thread");
+        let refresh = rx
+            .try_iter()
+            .find(|f| f["params"]["id"] == "projects.list")
+            .unwrap();
+        assert!(shows(&rt, "Empty") && shows(&rt, "New worktree"));
+        empty["defaultModelSelection"] = json!({"instanceId":"agent","model":"demo"});
+        reply(&mut rt, &refresh, json!({"projects":[empty,p]}));
+        assert!(
+            shows(&rt, "Demo model"),
+            "the draft kept the prefetch's missing default model"
+        );
+        assert_eq!(
+            element(&rt, "header-project").text.as_deref(),
+            Some("Empty")
+        );
+        rt.click("composer-new");
+        rt.paste("New work");
+        tap(&mut rt, "by-status");
+        assert!(shows(&rt, "New work") && rt.find("active-group-g").is_some());
+        tap(&mut rt, "send");
+        let create = rx.try_recv().unwrap();
+        assert_eq!(create["params"]["id"], "threads.create");
+        assert_eq!(create["params"]["input"]["folder"], "/empty");
+        assert_eq!(create["params"]["input"]["workspace"]["type"], "worktree");
+        assert_eq!(create["params"]["input"]["modelSelection"]["model"], "demo");
+        assert!(rx.try_recv().is_err());
     }
 
     #[test]
@@ -1244,6 +1418,29 @@ mod tests {
             Some("Other")
         );
         assert!(shows(&rt, "Demo model"));
+        assert_eq!(
+            element(&rt, "draft-workspace").label.as_deref(),
+            Some("New worktree")
+        );
+        rt.click("draft-workspace");
+        rt.frame(0.3);
+        rt.click("draft-folder");
+        rt.frame(0.3);
+        offline(&mut rt);
+        restore_sidebar(&mut rt);
+        let listing = rx
+            .try_iter()
+            .find(|f| f["params"]["id"] == "projects.list")
+            .unwrap();
+        reply(
+            &mut rt,
+            &listing,
+            json!({"projects":[{"id":"other","title":"Other","workspaceRoot":"/other","defaultThreadEnvMode":"worktree","defaultModelSelection":{"instanceId":"agent","model":"demo"}}]}),
+        );
+        assert_eq!(
+            element(&rt, "draft-workspace").label.as_deref(),
+            Some("Current checkout")
+        );
         rt.click("draft-workspace");
         rt.frame(0.3);
         rt.click("draft-worktree");
@@ -1819,9 +2016,10 @@ mod tests {
         receive(&mut rt, interrupted(send["id"].as_str().unwrap()));
         receive(&mut rt, interrupted(&next));
         offline(&mut rt);
-        let restored = connect(&mut rt, &rx);
+        let restored = connect_thread(&mut rt, &rx);
         deliver(&mut rt, &restored, empty.clone());
         let check = rx.try_recv().expect("read the receipt on reconnect");
+        answer_projects(&mut rt, &rx);
         assert_eq!(
             check["params"],
             json!({"id":"threads.checkSend","input":{"threadId":"t","messageId":id}})
@@ -1869,9 +2067,10 @@ mod tests {
             press(rt, rune::Key::Enter);
             let send = rx.try_recv().unwrap();
             offline(rt);
-            let stream = connect(rt, &rx);
+            let stream = connect_thread(rt, &rx);
             deliver(rt, &stream, snapshot.clone());
             let check = rx.try_recv().unwrap();
+            answer_projects(rt, &rx);
             assert_eq!(check["params"]["id"], "threads.checkSend");
             assert_eq!(
                 check["params"]["input"]["messageId"],
