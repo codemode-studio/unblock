@@ -3,7 +3,9 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { Store } from "@unblock/sdk";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { afterEach, describe, expect, it } from "vite-plus/test";
@@ -85,8 +87,14 @@ const fakeThreads = () => {
         return { threadId: id, projectId: `proj-mem-${id}` };
       }),
     ensureMemoryProject: (bot) => Effect.sync(() => `proj-mem-${bot.id}`),
-    readRecentMessages: (threadId) =>
-      Effect.sync(() => [...(messagesByThread.get(threadId) ?? [])]),
+    readRecentMessages: (threadId, afterPosition) =>
+      Effect.sync(() =>
+        (messagesByThread.get(threadId) ?? []).filter((message) =>
+          afterPosition === undefined || message.position === undefined
+            ? true
+            : message.position > afterPosition,
+        ),
+      ),
     sendToBot: (bot, threadId, text) =>
       Effect.sync(() => {
         sent.push({ botId: bot.id, threadId, text });
@@ -417,5 +425,444 @@ describe("bots engine", () => {
     expect(result.unowned).toContain("not a routine owned by Radar");
     expect(result.removedRoutines).toEqual([result.r1, result.r2]);
     expect(result.lastPrompt).toContain("Memory consolidation pass");
+  });
+
+  it("retains routine ownership when deletion fails and does not advance consolidation watermark on failed runs", async () => {
+    const dataDir = makeTempDir();
+    let failDelete = true;
+    const runStatuses = new Map<string, string>();
+    const base = fakeThreads();
+    const threads: Engine.Threads = {
+      ...base.threads,
+      removeRoutine: (bot, automationId) =>
+        failDelete
+          ? Effect.fail(new Engine.Refused({ message: "automations unavailable" }))
+          : base.threads.removeRoutine(bot, automationId),
+      readRunStatus: (_threadId, runId) => Effect.sync(() => runStatuses.get(runId) ?? null),
+    };
+
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const engine = yield* Engine.make({ dataDir, threads });
+        yield* engine.start;
+        const bot = yield* engine.create({
+          name: "Resilient",
+          modelSelection: model,
+          accessMode: "auto-accept-edits",
+          machine: "machine-local",
+        });
+        const added = yield* engine.addRoutine({
+          botId: bot.id,
+          name: "Check",
+          triggers: [{ kind: "manual" }],
+          prompt: "Ping",
+        });
+
+        const failedRemoveRoutine = yield* Effect.flip(
+          engine.removeRoutine(bot.id, added.automationId),
+        );
+        const stillOwned = yield* engine.find(bot.id);
+        const failedRemoveBot = yield* Effect.flip(engine.remove(bot.id));
+
+        const sentMsg = yield* engine.send({ target: bot.id, text: "Important decision" });
+        base.messagesByThread.get(sentMsg.threadId)?.push({
+          role: "user",
+          text: "Important decision",
+          createdAt: "2026-12-14T10:00:00Z",
+        });
+        const pass1 = yield* engine.consolidate({ botId: bot.id });
+        runStatuses.set(pass1.runId!, "running");
+        const whileRunning = yield* engine.consolidate({ botId: bot.id });
+        runStatuses.set(pass1.runId!, "failed");
+        const retryAfterFail = yield* engine.consolidate({ botId: bot.id });
+        runStatuses.set(retryAfterFail.runId!, "completed");
+        const afterSuccess = yield* engine.consolidate({ botId: bot.id });
+
+        failDelete = false;
+        yield* engine.remove(bot.id);
+
+        return {
+          failedRemoveRoutine: failedRemoveRoutine.message,
+          stillOwnedRoutines: stillOwned.routines,
+          failedRemoveBot: failedRemoveBot.message,
+          whileRunning,
+          retryAfterFail,
+          afterSuccess,
+        };
+      }).pipe(
+        Effect.scoped,
+        Effect.provideService(Store.Storage, memoryStorage()),
+        Effect.provide(TestClock.layer()),
+      ),
+    );
+
+    expect(result.failedRemoveRoutine).toContain("automations unavailable");
+    expect(result.stillOwnedRoutines).toHaveLength(1);
+    expect(result.failedRemoveBot).toContain("automations unavailable");
+    expect(result.whileRunning.consolidated).toBe(false);
+    expect(result.whileRunning.reason).toContain("still running");
+    expect(result.retryAfterFail.consolidated).toBe(true);
+    expect(result.afterSuccess.consolidated).toBe(false);
+  });
+
+  it("persists pending consolidation across restart, excludes consolidation replies by runId, and rejects concurrent addRoutine during remove", async () => {
+    const dataDir = makeTempDir();
+    const storage = memoryStorage();
+    const runStatuses = new Map<string, string>();
+    const base = fakeThreads();
+    const removeEntered = Deferred.makeUnsafe<void>();
+    const releaseRemove = Deferred.makeUnsafe<void>();
+
+    const threads: Engine.Threads = {
+      ...base.threads,
+      readRunStatus: (_threadId, runId) => Effect.sync(() => runStatuses.get(runId) ?? null),
+      removeRoutine: (bot, automationId) =>
+        Effect.gen(function* () {
+          yield* Deferred.succeed(removeEntered, undefined);
+          yield* Deferred.await(releaseRemove);
+          return yield* base.threads.removeRoutine(bot, automationId);
+        }),
+    };
+
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const engine1 = yield* Engine.make({ dataDir, threads });
+        yield* engine1.start;
+        const bot = yield* engine1.create({
+          name: "Continuity",
+          modelSelection: model,
+          accessMode: "auto-accept-edits",
+          machine: "machine-local",
+        });
+
+        const sent = yield* engine1.send({ target: bot.id, text: "First note" });
+        base.messagesByThread.get(sent.threadId)?.push({
+          role: "user",
+          text: "First note",
+          createdAt: "2026-12-14T10:00:00Z",
+          position: 0,
+          runId: sent.runId,
+        });
+
+        const pass1 = yield* engine1.consolidate({ botId: bot.id });
+        runStatuses.set(pass1.runId!, "running");
+        // Consolidation prompt + assistant reply share pass1.runId
+        base.messagesByThread.get(sent.threadId)?.push(
+          {
+            role: "user",
+            text: "Memory consolidation pass",
+            createdAt: "2026-12-14T10:01:00Z",
+            position: 1,
+            runId: pass1.runId!,
+          },
+          {
+            role: "assistant",
+            text: "Updated index.md",
+            createdAt: "2026-12-14T10:01:05Z",
+            position: 2,
+            runId: pass1.runId!,
+          },
+        );
+
+        // Simulate kernel restart with the same storage.
+        const engine2 = yield* Engine.make({ dataDir, threads });
+        yield* engine2.start;
+
+        // Still running across restart -> refuses duplicate consolidation.
+        const whileRunningAfterRestart = yield* engine2.consolidate({ botId: bot.id });
+
+        // Once completed -> consolidation reply is excluded by runId, nothing new to consolidate.
+        runStatuses.set(pass1.runId!, "completed");
+        const afterComplete = yield* engine2.consolidate({ botId: bot.id });
+
+        // New user message after position 2 -> consolidates only the new message.
+        base.messagesByThread.get(sent.threadId)?.push({
+          role: "user",
+          text: "Second note",
+          createdAt: "2026-12-14T10:02:00Z",
+          position: 3,
+          runId: "run-new",
+        });
+        const pass2 = yield* engine2.consolidate({ botId: bot.id });
+
+        // Add a routine, then start removing the bot and attempt a concurrent addRoutine.
+        yield* engine2.addRoutine({
+          botId: bot.id,
+          name: "Daily",
+          triggers: [{ kind: "manual" }],
+          prompt: "Check",
+        });
+        const removeFiber = yield* Effect.forkScoped(engine2.remove(bot.id));
+        yield* Deferred.await(removeEntered);
+        const concurrentAddFiber = yield* Effect.forkScoped(
+          Effect.flip(
+            engine2.addRoutine({
+              botId: bot.id,
+              name: "Late routine",
+              triggers: [{ kind: "manual" }],
+              prompt: "Too late",
+            }),
+          ),
+        );
+        yield* Deferred.succeed(releaseRemove, undefined);
+        yield* Fiber.join(removeFiber);
+        const concurrentAddError = yield* Fiber.join(concurrentAddFiber);
+
+        return {
+          whileRunningAfterRestart,
+          afterComplete,
+          pass2,
+          concurrentAddError: concurrentAddError.message,
+        };
+      }).pipe(
+        Effect.scoped,
+        Effect.provideService(Store.Storage, storage),
+        Effect.provide(TestClock.layer()),
+      ),
+    );
+
+    expect(result.whileRunningAfterRestart.consolidated).toBe(false);
+    expect(result.whileRunningAfterRestart.reason).toContain("still running");
+    expect(result.afterComplete.consolidated).toBe(false);
+    expect(result.pass2).toMatchObject({ consolidated: true, messageCount: 1 });
+    expect(result.concurrentAddError).toMatch(/There is no bot|being removed/);
+  });
+
+  it("never resurrects a deleted bot during consolidation and resets consolidation state when replacing a deleted thread", async () => {
+    const dataDir = makeTempDir();
+    const storage = memoryStorage();
+    const statusEntered = Deferred.makeUnsafe<void>();
+    const releaseStatus = Deferred.makeUnsafe<void>();
+    const base = fakeThreads();
+    const deletedThreads = new Set<string>();
+    const threads: Engine.Threads = {
+      ...base.threads,
+      exists: (threadId) =>
+        Effect.flatMap(base.threads.exists(threadId), (ok) =>
+          Effect.succeed(ok && !deletedThreads.has(threadId)),
+        ),
+      readRunStatus: (_threadId, _runId) =>
+        Effect.gen(function* () {
+          yield* Deferred.succeed(statusEntered, undefined);
+          yield* Deferred.await(releaseStatus);
+          return "completed";
+        }),
+    };
+
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const engine = yield* Engine.make({ dataDir, threads });
+        yield* engine.start;
+
+        // Part 1: Bot deleted while consolidation awaits readRunStatus must NOT be resurrected.
+        const doomed = yield* engine.create({
+          name: "Doomed",
+          modelSelection: model,
+          accessMode: "auto-accept-edits",
+          machine: "machine-local",
+        });
+        const firstSend = yield* engine.send({ target: doomed.id, text: "Initial msg" });
+        base.messagesByThread.get(firstSend.threadId)?.push({
+          role: "user",
+          text: "Initial msg",
+          createdAt: "2026-12-14T10:00:00Z",
+          position: 0,
+          runId: firstSend.runId,
+        });
+        // Start first consolidation (records pendingConsolidation).
+        yield* engine.consolidate({ botId: doomed.id });
+        // Start second consolidation (blocks inside readRunStatus).
+        const consolidateFiber = yield* Effect.forkScoped(engine.consolidate({ botId: doomed.id }));
+        yield* Deferred.await(statusEntered);
+        yield* engine.remove(doomed.id);
+        const listRightAfterRemove = yield* engine.list;
+        yield* Deferred.succeed(releaseStatus, undefined);
+        const consolidateResult = yield* Fiber.join(consolidateFiber);
+        const listAfterConsolidate = yield* engine.list;
+
+        // Part 2: Replacing a gone thread resets lastConsolidatedPosition so position 0 is consolidated.
+        const phoenix = yield* engine.create({
+          name: "Phoenix",
+          modelSelection: model,
+          accessMode: "auto-accept-edits",
+          machine: "machine-local",
+        });
+        const oldSend = yield* engine.send({ target: phoenix.id, text: "Old thread msg" });
+        base.messagesByThread.get(oldSend.threadId)?.push({
+          role: "user",
+          text: "Old thread msg",
+          createdAt: "2026-12-14T10:00:00Z",
+          position: 5,
+          runId: oldSend.runId,
+        });
+        yield* engine.consolidate({ botId: phoenix.id });
+        // Complete consolidation so lastConsolidatedPosition = 5.
+        yield* engine.consolidate({ botId: phoenix.id });
+        // Delete the old thread and send a new message -> creates replacement thread at position 0.
+        deletedThreads.add(oldSend.threadId);
+        const newSend = yield* engine.send({ target: phoenix.id, text: "Fresh thread msg" });
+        base.messagesByThread.get(newSend.threadId)?.push({
+          role: "user",
+          text: "Fresh thread msg",
+          createdAt: "2026-12-14T10:05:00Z",
+          position: 0,
+          runId: newSend.runId,
+        });
+        const consolidatedFresh = yield* engine.consolidate({ botId: phoenix.id });
+
+        return {
+          listRightAfterRemove: listRightAfterRemove.map((b) => b.name),
+          listAfterConsolidate: listAfterConsolidate.map((b) => b.name),
+          consolidateResult,
+          newThreadDifferent: newSend.threadId !== oldSend.threadId,
+          consolidatedFresh,
+        };
+      }).pipe(
+        Effect.scoped,
+        Effect.provideService(Store.Storage, storage),
+        Effect.provide(TestClock.layer()),
+      ),
+    );
+
+    expect(result.listRightAfterRemove).toEqual([]);
+    expect(result.listAfterConsolidate).toEqual([]);
+    expect(result.consolidateResult.consolidated).toBe(false);
+    expect(result.newThreadDifferent).toBe(true);
+    expect(result.consolidatedFresh).toMatchObject({ consolidated: true, messageCount: 1 });
+  });
+
+  it("excludes continuation run replies when a consolidation run resumes under a new runId (P2-7)", async () => {
+    const dataDir = makeTempDir();
+    const base = fakeThreads();
+    const threads: Engine.Threads = {
+      ...base.threads,
+      readRunStatus: (_threadId, _runId) =>
+        Effect.succeed({ status: "completed", resolvedRunId: "run-continued-99" }),
+    };
+
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const engine = yield* Engine.make({ dataDir, threads });
+        yield* engine.start;
+        const bot = yield* engine.create({
+          name: "Continued",
+          modelSelection: model,
+          accessMode: "auto-accept-edits",
+          machine: "machine-local",
+        });
+        const sent = yield* engine.send({ target: bot.id, text: "Remember X" });
+        base.messagesByThread.get(sent.threadId)?.push({
+          role: "user",
+          text: "Remember X",
+          createdAt: "2026-12-14T10:00:00Z",
+          position: 0,
+          runId: sent.runId,
+        });
+        const pass1 = yield* engine.consolidate({ botId: bot.id });
+        // Restart continuation reply carries resolvedRunId ("run-continued-99"), not pass1.runId!
+        base.messagesByThread.get(sent.threadId)?.push({
+          role: "assistant",
+          text: "Filed X into notes.",
+          createdAt: "2026-12-14T10:01:00Z",
+          position: 2,
+          runId: "run-continued-99",
+        });
+        const pass2 = yield* engine.consolidate({ botId: bot.id });
+        return { pass1, pass2 };
+      }).pipe(
+        Effect.scoped,
+        Effect.provideService(Store.Storage, memoryStorage()),
+        Effect.provide(TestClock.layer()),
+      ),
+    );
+
+    expect(result.pass1.consolidated).toBe(true);
+    expect(result.pass2.consolidated).toBe(false);
+  });
+
+  it("reconciles owned routine access modes when updating bot accessMode and rolls back on failure (P2-6)", async () => {
+    const dataDir = makeTempDir();
+    const base = fakeThreads();
+    const routineModes = new Map<string, string>();
+    let failSecondUpdate = false;
+    let updateCalls = 0;
+    const threads: Engine.Threads = {
+      ...base.threads,
+      createRoutine: (input) =>
+        Effect.map(base.threads.createRoutine(input), (id) => {
+          routineModes.set(id, input.bot.accessMode);
+          return id;
+        }),
+      updateRoutineAccess: (_bot, automationId, accessMode) =>
+        Effect.gen(function* () {
+          updateCalls += 1;
+          if (failSecondUpdate && updateCalls === 2) {
+            return yield* Effect.fail(new Engine.Refused({ message: "routine update failed" }));
+          }
+          routineModes.set(automationId, accessMode);
+        }),
+    };
+
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const engine = yield* Engine.make({ dataDir, threads });
+        yield* engine.start;
+        const bot = yield* engine.create({
+          name: "Guarded",
+          modelSelection: model,
+          accessMode: "full-access",
+          machine: "machine-local",
+        });
+        const r1 = yield* engine.addRoutine({
+          botId: bot.id,
+          name: "R1",
+          triggers: [{ kind: "manual" }],
+          prompt: "One",
+        });
+        const r2 = yield* engine.addRoutine({
+          botId: bot.id,
+          name: "R2",
+          triggers: [{ kind: "manual" }],
+          prompt: "Two",
+        });
+
+        // Failed update on routine 2 rolls routine 1 back to full-access and keeps bot at full-access.
+        failSecondUpdate = true;
+        const failed = yield* Effect.flip(
+          engine.update(bot.id, { accessMode: "auto-accept-edits" }),
+        );
+        const afterFailure = {
+          botMode: (yield* engine.find(bot.id)).accessMode,
+          r1Mode: routineModes.get(r1.automationId),
+          r2Mode: routineModes.get(r2.automationId),
+        };
+
+        // Successful update lowers both owned routines along with the bot.
+        failSecondUpdate = false;
+        const lowered = yield* engine.update(bot.id, { accessMode: "auto-accept-edits" });
+        const afterSuccess = {
+          botMode: lowered.accessMode,
+          r1Mode: routineModes.get(r1.automationId),
+          r2Mode: routineModes.get(r2.automationId),
+        };
+        return { failed: failed.message, afterFailure, afterSuccess };
+      }).pipe(
+        Effect.scoped,
+        Effect.provideService(Store.Storage, memoryStorage()),
+        Effect.provide(TestClock.layer()),
+      ),
+    );
+
+    expect(result.failed).toContain("routine update failed");
+    expect(result.afterFailure).toEqual({
+      botMode: "full-access",
+      r1Mode: "full-access",
+      r2Mode: "full-access",
+    });
+    expect(result.afterSuccess).toEqual({
+      botMode: "auto-accept-edits",
+      r1Mode: "auto-accept-edits",
+      r2Mode: "auto-accept-edits",
+    });
   });
 });

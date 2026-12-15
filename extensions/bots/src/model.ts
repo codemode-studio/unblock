@@ -90,6 +90,17 @@ export const Bot = Schema.Struct({
   routines: Schema.optional(Schema.Array(Schema.String)),
   memoryProjectId: Schema.optional(Schema.NullOr(Schema.String)),
   lastConsolidatedAt: Schema.optional(Schema.NullOr(Schema.Number)),
+  lastConsolidatedPosition: Schema.optional(Schema.NullOr(Schema.Int)),
+  lastConsolidationRunId: Schema.optional(Schema.NullOr(Schema.String)),
+  pendingConsolidation: Schema.optional(
+    Schema.NullOr(
+      Schema.Struct({
+        runId: Schema.String,
+        watermark: Schema.Number,
+        position: Schema.NullOr(Schema.Int),
+      }),
+    ),
+  ),
   createdAt: Schema.Number,
   updatedAt: Schema.Number,
 });

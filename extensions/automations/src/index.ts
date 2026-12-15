@@ -148,6 +148,24 @@ export default Extension.make({
           Stream.map(named),
           Stream.provideContext(context),
         ),
+        beforeTriggersAdded: (automationId, triggers) =>
+          Effect.forEach(
+            triggers.filter((trigger) => trigger.kind === "webhook"),
+            (trigger) =>
+              webhooks
+                .resetCredentials(automationId, trigger.id)
+                .pipe(Effect.mapError((error) => new Engine.Refused({ message: error.message }))),
+            { discard: true },
+          ),
+        afterTriggersRemoved: (automationId, triggers) =>
+          Effect.forEach(
+            triggers.filter((trigger) => trigger.kind === "webhook"),
+            (trigger) =>
+              webhooks
+                .cleanup(automationId, trigger.id)
+                .pipe(Effect.mapError((error) => new Engine.Refused({ message: error.message }))),
+            { discard: true },
+          ),
       });
       yield* ready.start;
       yield* Deferred.succeed(engine, ready);

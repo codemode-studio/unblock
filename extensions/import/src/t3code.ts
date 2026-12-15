@@ -12,27 +12,45 @@ const fail = (message: string) => new Source.SourceError({ message });
 const str = (value: unknown): string => (typeof value === "string" ? value : "");
 const optStr = (value: unknown): string | null => (typeof value === "string" ? value : null);
 
+const LEGACY_PREVIEW_PREFIX = "migration:v1:turn-item:";
+
+const resolveDbInDir = (dir: string): string => {
+  const v2 = NodePath.join(dir, "statev2.sqlite");
+  if (NodeFS.existsSync(v2)) return v2;
+  const legacy = NodePath.join(dir, "state.sqlite");
+  if (NodeFS.existsSync(legacy)) return legacy;
+  throw new Error(
+    `No T3 Code database found inside ${dir} (expected statev2.sqlite or state.sqlite).`,
+  );
+};
+
 const resolveDbPath = (from?: string): string => {
-  const base =
-    from ??
-    (process.env.T3_STATE_DIR
-      ? NodePath.join(process.env.T3_STATE_DIR, "state.sqlite")
-      : NodePath.join(NodeOS.homedir(), ".t3", "userdata", "state.sqlite"));
-  if (!NodeFS.existsSync(base)) {
+  if (from === undefined) {
+    const dir = process.env.T3_STATE_DIR ?? NodePath.join(NodeOS.homedir(), ".t3", "userdata");
+    if (!NodeFS.existsSync(dir)) {
+      throw new Error(
+        `No T3 Code database found in ${dir}. Pass from with the path to statev2.sqlite (or legacy state.sqlite).`,
+      );
+    }
+    return resolveDbInDir(dir);
+  }
+  if (!NodeFS.existsSync(from)) {
     throw new Error(
-      `No T3 Code database found at ${base}. Pass from with the path to state.sqlite.`,
+      `No T3 Code database found at ${from}. Pass from with the path to statev2.sqlite (or legacy state.sqlite).`,
     );
   }
-  const stat = NodeFS.statSync(base);
-  if (stat.isDirectory()) {
-    const nested = NodePath.join(base, "state.sqlite");
-    if (!NodeFS.existsSync(nested)) {
-      throw new Error(`No state.sqlite found inside ${base}.`);
-    }
-    return nested;
-  }
-  return base;
+  const stat = NodeFS.statSync(from);
+  if (stat.isDirectory()) return resolveDbInDir(from);
+  return from;
 };
+
+const columnsOf = (db: DatabaseSync, tableName: string): Set<string> =>
+  new Set(
+    db
+      .prepare(`PRAGMA table_info("${tableName.replaceAll('"', '""')}")`)
+      .all()
+      .map((row) => str(row.name)),
+  );
 
 const parseJson = (raw: unknown): Record<string, unknown> | undefined => {
   if (typeof raw !== "string") return undefined;
@@ -141,9 +159,13 @@ const readDatabase = (options: {
 
     const projects: Array<Source.SourceProject> = [];
     if (tables.has("projection_projects")) {
+      const projectCols = columnsOf(db, "projection_projects");
+      const hasPinnedAt = projectCols.has("pinned_at");
+      const hasDeletedAt = projectCols.has("deleted_at");
+      const hasCreatedAt = projectCols.has("created_at");
       const rows = db
         .prepare(
-          "SELECT project_id, title, workspace_root, pinned_at FROM projection_projects WHERE deleted_at IS NULL ORDER BY created_at ASC, project_id ASC",
+          `SELECT project_id, title, workspace_root${hasPinnedAt ? ", pinned_at" : ""} FROM projection_projects${hasDeletedAt ? " WHERE deleted_at IS NULL" : ""} ORDER BY ${hasCreatedAt ? "created_at ASC, " : ""}project_id ASC`,
         )
         .all();
       for (const row of rows) {
@@ -156,7 +178,7 @@ const readDatabase = (options: {
           sourceId: projectId,
           title,
           folder: workspaceRoot,
-          pinned: optStr(row.pinned_at) !== null,
+          pinned: hasPinnedAt && optStr(row.pinned_at) !== null,
           exists: NodeFS.existsSync(workspaceRoot),
         });
       }
@@ -166,6 +188,21 @@ const readDatabase = (options: {
     const threads: Array<Source.SourceThread> = [];
     if (tables.has("orchestration_v2_projection_threads")) {
       const hasPositions = tables.has("orchestration_v2_turn_item_positions");
+      const unhydratedLegacy = new Set<string>(
+        tables.has("orchestration_v2_legacy_imports")
+          ? db
+              .prepare(
+                "SELECT thread_id FROM orchestration_v2_legacy_imports WHERE transcript_imported_at IS NULL",
+              )
+              .all()
+              .map((row) => str(row.thread_id))
+          : [],
+      );
+      const legacyMsgStmt = tables.has("projection_thread_messages")
+        ? db.prepare(
+            "SELECT role, text, created_at FROM projection_thread_messages WHERE thread_id = ? AND role IN ('user', 'assistant') ORDER BY created_at ASC, message_id ASC",
+          )
+        : undefined;
       const threadRows = db
         .prepare(
           "SELECT thread_id, project_id, title, default_provider, runtime_mode, archived_at, payload_json FROM orchestration_v2_projection_threads WHERE deleted_at IS NULL ORDER BY created_at ASC, thread_id ASC",
@@ -174,7 +211,7 @@ const readDatabase = (options: {
 
       const itemsStmt = hasPositions
         ? db.prepare(`
-            SELECT i.type, i.updated_at, i.payload_json
+            SELECT i.turn_item_id, i.type, i.updated_at, i.payload_json
             FROM orchestration_v2_projection_turn_items AS i
             LEFT JOIN orchestration_v2_turn_item_positions AS p
               ON p.thread_id = i.thread_id AND p.turn_item_id = i.turn_item_id
@@ -182,7 +219,7 @@ const readDatabase = (options: {
             ORDER BY COALESCE(p.ordinal, i.ordinal) ASC, i.turn_item_id ASC
           `)
         : db.prepare(`
-            SELECT type, updated_at, payload_json
+            SELECT turn_item_id, type, updated_at, payload_json
             FROM orchestration_v2_projection_turn_items
             WHERE thread_id = ? AND type IN ('user_message', 'assistant_message')
             ORDER BY ordinal ASC, turn_item_id ASC
@@ -207,11 +244,30 @@ const readDatabase = (options: {
         ) {
           continue;
         }
+        const isUnhydrated = unhydratedLegacy.has(threadId);
+        if (isUnhydrated && legacyMsgStmt === undefined) {
+          warnings.push(
+            `Skipped thread "${title || threadId}" (${threadId}): its migrated V1 transcript is not hydrated yet and legacy message tables are absent in ${dbPath}. Open it in T3 Code once before importing.`,
+          );
+          continue;
+        }
         const itemRows = tables.has("orchestration_v2_projection_turn_items")
           ? itemsStmt.all(threadId)
           : [];
         const messages: Array<Source.SourceMessage> = [];
+        if (isUnhydrated && legacyMsgStmt !== undefined) {
+          for (const msg of legacyMsgStmt.all(threadId)) {
+            const text = str(msg.text);
+            if (text.length === 0) continue;
+            messages.push({
+              role: msg.role === "user" ? "user" : "assistant",
+              text,
+              createdAt: str(msg.created_at),
+            });
+          }
+        }
         for (const item of itemRows) {
+          if (isUnhydrated && str(item.turn_item_id).startsWith(LEGACY_PREVIEW_PREFIX)) continue;
           const itemPayload = parseJson(item.payload_json);
           const text = typeof itemPayload?.text === "string" ? itemPayload.text : "";
           if (text.length === 0) continue;
@@ -242,9 +298,25 @@ const readDatabase = (options: {
         });
       }
     } else if (tables.has("projection_threads")) {
+      const threadCols = columnsOf(db, "projection_threads");
+      const hasModelSelectionJson = threadCols.has("model_selection_json");
+      const hasLegacyModel = threadCols.has("model");
+      const hasDeletedAt = threadCols.has("deleted_at");
+      const hasCreatedAt = threadCols.has("created_at");
+      const hasPinnedAt = threadCols.has("pinned_at");
+      const hasArchivedAt = threadCols.has("archived_at");
+      const extraCols = [
+        hasModelSelectionJson ? "model_selection_json" : undefined,
+        hasLegacyModel ? "model" : undefined,
+        hasPinnedAt ? "pinned_at" : undefined,
+        hasArchivedAt ? "archived_at" : undefined,
+      ]
+        .filter((col): col is string => col !== undefined)
+        .map((col) => `, ${col}`)
+        .join("");
       const threadRows = db
         .prepare(
-          "SELECT thread_id, project_id, title, model, runtime_mode FROM projection_threads WHERE deleted_at IS NULL ORDER BY created_at ASC, thread_id ASC",
+          `SELECT thread_id, project_id, title, runtime_mode${extraCols} FROM projection_threads${hasDeletedAt ? " WHERE deleted_at IS NULL" : ""} ORDER BY ${hasCreatedAt ? "created_at ASC, " : ""}thread_id ASC`,
         )
         .all();
       const msgStmt = tables.has("projection_thread_messages")
@@ -269,14 +341,18 @@ const readDatabase = (options: {
             createdAt: str(msg.created_at),
           });
         }
+        const modelSelection =
+          hasModelSelectionJson && parseJson(row.model_selection_json) !== undefined
+            ? normalizeModel(parseJson(row.model_selection_json), "claude")
+            : { instanceId: "claude", model: (hasLegacyModel ? str(row.model) : "") || "default" };
         threads.push({
           sourceId: threadId,
           projectSourceId: projectId,
           title: str(row.title),
-          modelSelection: { instanceId: "claude", model: str(row.model) || "default" },
+          modelSelection,
           accessMode: normalizeAccessMode(row.runtime_mode),
-          pinned: false,
-          settled: false,
+          pinned: hasPinnedAt && optStr(row.pinned_at) !== null,
+          settled: hasArchivedAt && optStr(row.archived_at) !== null,
           messageCount: messages.length,
           messages,
         });
@@ -334,7 +410,7 @@ export const T3CodeSource: {
     id: "t3code",
     title: "T3 Code",
     description:
-      "Reads projects, threads, conversation messages (archived as settled) and scheduled tasks (imported disabled) from a T3 Code state.sqlite database without modifying it.",
+      "Reads projects, threads, conversation messages (archived as settled) and scheduled tasks (imported disabled) from a T3 Code statev2.sqlite (or legacy state.sqlite) database without modifying it.",
   },
   implementation: {
     inspect: ({ from }) =>

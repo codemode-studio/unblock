@@ -2,9 +2,13 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeHttp from "node:http";
 
 import type { Secrets } from "@unblock/sdk";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as FiberSet from "effect/FiberSet";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
@@ -203,8 +207,10 @@ export const check = Effect.fnUntraced(function* (
     }
   }
   const kept: Record<string, Schema.Json> = { id: trigger.id, kind: trigger.kind };
+  let parsedSignature: WebhookSignature | undefined;
   if (trigger.signature !== undefined) {
-    kept.signature = yield* checkSignature(trigger.signature);
+    parsedSignature = yield* checkSignature(trigger.signature);
+    kept.signature = parsedSignature;
   }
   if (trigger.headers !== undefined) {
     kept.headers = yield* checkHeaders(trigger.headers);
@@ -218,7 +224,11 @@ export const check = Effect.fnUntraced(function* (
         "idempotencyHeader must be an HTTP header name such as x-github-delivery.",
       );
     }
-    kept.idempotencyHeader = trigger.idempotencyHeader.toLowerCase();
+    const lower = trigger.idempotencyHeader.toLowerCase();
+    if (SENSITIVE_HEADERS.has(lower) || parsedSignature?.header === lower) {
+      return yield* invalid(`idempotencyHeader cannot use sensitive or signature header ${lower}.`);
+    }
+    kept.idempotencyHeader = lower;
   }
   return kept as Trigger.Trigger;
 });
@@ -333,6 +343,12 @@ const matchesFilters = (
   return true;
 };
 
+const normalizeDeliveryId = (raw: string): string => {
+  const trimmed = raw.trim();
+  if (trimmed.length <= 128) return trimmed;
+  return `sha256:${NodeCrypto.createHash("sha256").update(trimmed).digest("hex")}`;
+};
+
 const deliveryIdOf = (
   trigger: Trigger.Trigger,
   headers: Readonly<Record<string, string>>,
@@ -341,10 +357,10 @@ const deliveryIdOf = (
     typeof trigger.idempotencyHeader === "string"
       ? headers[trigger.idempotencyHeader.toLowerCase()]
       : undefined;
-  if (custom !== undefined && custom.trim().length > 0) return custom.trim().slice(0, 128);
+  if (custom !== undefined && custom.trim().length > 0) return normalizeDeliveryId(custom);
   for (const name of DEFAULT_IDEMPOTENCY_HEADERS) {
     const value = headers[name];
-    if (value !== undefined && value.trim().length > 0) return value.trim().slice(0, 128);
+    if (value !== undefined && value.trim().length > 0) return normalizeDeliveryId(value);
   }
   return undefined;
 };
@@ -426,7 +442,14 @@ export interface WebhookService {
     readonly rotateToken?: boolean | undefined;
     readonly signingSecret?: string | null | undefined;
   }) => Effect.Effect<EndpointInfo, Secrets.SecretsUnavailable>;
-  readonly cleanup: (automationId: string, triggerId: string) => Effect.Effect<void>;
+  readonly cleanup: (
+    automationId: string,
+    triggerId: string,
+  ) => Effect.Effect<void, Secrets.SecretsUnavailable>;
+  readonly resetCredentials: (
+    automationId: string,
+    triggerId: string,
+  ) => Effect.Effect<void, Secrets.SecretsUnavailable>;
 }
 
 export const make = Effect.fnUntraced(function* (options: {
@@ -436,24 +459,44 @@ export const make = Effect.fnUntraced(function* (options: {
 }): Effect.fn.Return<WebhookService> {
   const armedMap = yield* SubscriptionRef.make<ReadonlyMap<string, Trigger.Armed>>(new Map());
   const state = yield* SubscriptionRef.make<ListenerState>({ status: "idle" });
+  const secretLock = yield* Semaphore.make(1);
   const dedupe = new Map<string, Set<string>>();
+  const inFlight = new Map<string, Map<string, Deferred.Deferred<"committed" | "released">>>();
+  const revisions = new Map<string, number>();
 
-  const recordDelivery = (key: string, deliveryId: string): boolean => {
+  const releaseAllInFlight = (key: string) => {
+    const map = inFlight.get(key);
+    if (map === undefined) return;
+    inFlight.delete(key);
+    for (const waiter of map.values()) {
+      Deferred.doneUnsafe(waiter, Exit.succeed("released"));
+    }
+  };
+
+  const bumpRevision = (key: string) => {
+    revisions.set(key, (revisions.get(key) ?? 0) + 1);
+  };
+  const revisionOf = (key: string) => revisions.get(key) ?? 0;
+
+  const isDuplicate = (key: string, deliveryId: string): boolean => {
+    const seen = dedupe.get(key);
+    return seen !== undefined && seen.has(deliveryId);
+  };
+
+  const commitDelivery = (key: string, deliveryId: string) => {
     let seen = dedupe.get(key);
     if (seen === undefined) {
       seen = new Set();
       dedupe.set(key, seen);
     }
-    if (seen.has(deliveryId)) return true;
     seen.add(deliveryId);
     if (seen.size > MAX_DEDUPE_PER_TRIGGER) {
       const oldest = seen.values().next().value;
       if (oldest !== undefined) seen.delete(oldest);
     }
-    return false;
   };
 
-  const ensureToken = (automationId: string, triggerId: string, rotate = false) =>
+  const ensureTokenLocked = (automationId: string, triggerId: string, rotate = false) =>
     Effect.gen(function* () {
       const key = secretKey(automationId, triggerId, "token");
       if (!rotate) {
@@ -464,6 +507,9 @@ export const make = Effect.fnUntraced(function* (options: {
       yield* options.secrets.set(key, fresh);
       return fresh;
     });
+
+  const ensureToken = (automationId: string, triggerId: string, rotate = false) =>
+    secretLock.withPermit(ensureTokenLocked(automationId, triggerId, rotate));
 
   const handleRequest = (
     req: NodeHttp.IncomingMessage,
@@ -502,6 +548,7 @@ export const make = Effect.fnUntraced(function* (options: {
         sendJson(res, 404, { error: "Webhook endpoint is not active." });
         return;
       }
+      const authRevision = revisionOf(key);
       const headers = normalizeHeaders(req.headers);
       const authHeader = headers.authorization ?? "";
       const bearer = /^Bearer\s+(\S+)$/i.exec(authHeader)?.[1];
@@ -577,28 +624,127 @@ export const make = Effect.fnUntraced(function* (options: {
         return;
       }
 
-      const deliveryId = deliveryIdOf(current.trigger, headers);
-      if (deliveryId !== undefined && recordDelivery(key, deliveryId)) {
-        sendJson(res, 200, { accepted: true, duplicate: true, automationId, triggerId });
-        return;
-      }
-
+      const scrubbedHeaders = scrubHeaders(headers, signature);
+      const deliveryId = deliveryIdOf(current.trigger, scrubbedHeaders);
       const scrubbedQuery = scrubQuery(parsedUrl.searchParams);
       const data: Record<string, Schema.Json> = {
         method: "POST",
         path: `/webhooks/${automationId}/${triggerId}`,
         ...(deliveryId === undefined ? {} : { deliveryId }),
-        headers: scrubHeaders(headers, signature),
+        headers: scrubbedHeaders,
         ...(Object.keys(scrubbedQuery).length > 0 ? { query: scrubbedQuery } : {}),
         body: parsedBody,
       };
-      yield* fire({
-        automationId,
-        triggerId,
-        ...(deliveryId === undefined ? {} : { eventKey: `webhook:${deliveryId}` }),
-        data,
-      });
-      sendJson(res, 202, { accepted: true, automationId, triggerId });
+
+      for (;;) {
+        if (deliveryId !== undefined) {
+          const preCheck = yield* secretLock.withPermit(
+            Effect.sync(() => {
+              if (isDuplicate(key, deliveryId)) return { kind: "duplicate" as const };
+              const waiter = inFlight.get(key)?.get(deliveryId);
+              if (waiter !== undefined) return { kind: "wait" as const, waiter };
+              return { kind: "proceed" as const };
+            }),
+          );
+          if (preCheck.kind === "duplicate") {
+            sendJson(res, 200, { accepted: true, duplicate: true, automationId, triggerId });
+            return;
+          }
+          if (preCheck.kind === "wait") {
+            const prior = yield* Deferred.await(preCheck.waiter);
+            if (prior === "committed") {
+              sendJson(res, 200, { accepted: true, duplicate: true, automationId, triggerId });
+              return;
+            }
+            continue;
+          }
+        }
+
+        const dispatch: {
+          outcome: "accepted" | "duplicate" | "in-flight" | "rejected";
+          waiter?: Deferred.Deferred<"committed" | "released">;
+          reservedWaiter?: Deferred.Deferred<"committed" | "released">;
+        } = { outcome: "rejected" };
+        yield* fire({
+          automationId,
+          triggerId,
+          expectedTrigger: current.trigger,
+          verifyDispatch: () =>
+            secretLock.withPermit(
+              Effect.gen(function* () {
+                const stillArmed = (yield* SubscriptionRef.get(armedMap)).get(key);
+                if (stillArmed === undefined || revisionOf(key) !== authRevision) {
+                  dispatch.outcome = "rejected";
+                  return false;
+                }
+                if (deliveryId !== undefined) {
+                  if (isDuplicate(key, deliveryId)) {
+                    dispatch.outcome = "duplicate";
+                    return false;
+                  }
+                  let activeMap = inFlight.get(key);
+                  const existingWaiter = activeMap?.get(deliveryId);
+                  if (existingWaiter !== undefined) {
+                    dispatch.outcome = "in-flight";
+                    dispatch.waiter = existingWaiter;
+                    return false;
+                  }
+                  if (activeMap === undefined) {
+                    activeMap = new Map();
+                    inFlight.set(key, activeMap);
+                  }
+                  const waiter = Deferred.makeUnsafe<"committed" | "released">();
+                  activeMap.set(deliveryId, waiter);
+                  dispatch.reservedWaiter = waiter;
+                }
+                dispatch.outcome = "accepted";
+                return true;
+              }),
+            ),
+          ...(deliveryId === undefined ? {} : { eventKey: `webhook:${deliveryId}` }),
+          data,
+        }).pipe(
+          Effect.onExit((exit) => {
+            const waiter = dispatch.reservedWaiter;
+            if (waiter === undefined || deliveryId === undefined) return Effect.void;
+            return secretLock.withPermit(
+              Effect.sync(() => {
+                const activeMap = inFlight.get(key);
+                if (activeMap?.get(deliveryId) === waiter) {
+                  activeMap.delete(deliveryId);
+                  if (activeMap.size === 0) inFlight.delete(key);
+                }
+                if (Exit.isSuccess(exit) && dispatch.outcome === "accepted") {
+                  commitDelivery(key, deliveryId);
+                  Deferred.doneUnsafe(waiter, Exit.succeed("committed"));
+                } else {
+                  Deferred.doneUnsafe(waiter, Exit.succeed("released"));
+                }
+              }),
+            );
+          }),
+        );
+        if (dispatch.outcome === "in-flight" && dispatch.waiter !== undefined) {
+          const prior = yield* Deferred.await(dispatch.waiter);
+          if (prior === "committed") {
+            sendJson(res, 200, { accepted: true, duplicate: true, automationId, triggerId });
+            return;
+          }
+          continue;
+        }
+        if (dispatch.outcome === "duplicate") {
+          sendJson(res, 200, { accepted: true, duplicate: true, automationId, triggerId });
+          return;
+        }
+        if (dispatch.outcome !== "accepted") {
+          sendJson(res, 401, {
+            error: "Webhook configuration changed while request was in flight.",
+          });
+          return;
+        }
+        sendJson(res, 202, { accepted: true, automationId, triggerId });
+        return;
+      }
     }).pipe(
       Effect.catchDefect((defect) =>
         Effect.sync(() => {
@@ -613,11 +759,13 @@ export const make = Effect.fnUntraced(function* (options: {
     Effect.scoped(
       Effect.gen(function* () {
         const { host, port } = yield* options.bind;
+        const requestFibers = yield* FiberSet.make<void>();
+        const runRequest = yield* FiberSet.runtime(requestFibers)<never>();
         yield* SubscriptionRef.set(state, { status: "starting" });
         const server = yield* Effect.acquireRelease(
           Effect.callback<NodeHttp.Server, string>((resume) => {
             const created = NodeHttp.createServer((req, res) => {
-              void Effect.runPromise(handleRequest(req, res, fire));
+              runRequest(handleRequest(req, res, fire));
             });
             const onError = (error: Error) => {
               created.off("listening", onListening);
@@ -666,12 +814,24 @@ export const make = Effect.fnUntraced(function* (options: {
         const activeSignal = armed.pipe(
           Stream.tap((list) =>
             Effect.gen(function* () {
+              const previous = yield* SubscriptionRef.get(armedMap);
               const next = new Map<string, Trigger.Armed>();
               for (const each of list) {
-                next.set(routeKey(each.automationId, each.trigger.id), each);
+                const key = routeKey(each.automationId, each.trigger.id);
+                next.set(key, each);
+                const before = previous.get(key);
+                if (
+                  before === undefined ||
+                  JSON.stringify(before.trigger) !== JSON.stringify(each.trigger)
+                ) {
+                  bumpRevision(key);
+                }
                 yield* ensureToken(each.automationId, each.trigger.id).pipe(
                   Effect.catch(() => Effect.void),
                 );
+              }
+              for (const oldKey of previous.keys()) {
+                if (!next.has(oldKey)) bumpRevision(oldKey);
               }
               yield* SubscriptionRef.set(armedMap, next);
             }),
@@ -709,18 +869,27 @@ export const make = Effect.fnUntraced(function* (options: {
 
   const endpoint: WebhookService["endpoint"] = (input) =>
     Effect.gen(function* () {
-      const token = yield* ensureToken(
-        input.automationId,
-        input.triggerId,
-        input.rotateToken === true,
+      const { token, hmac } = yield* secretLock.withPermit(
+        Effect.gen(function* () {
+          const rKey = routeKey(input.automationId, input.triggerId);
+          const resolvedToken = yield* ensureTokenLocked(
+            input.automationId,
+            input.triggerId,
+            input.rotateToken === true,
+          );
+          if (input.rotateToken === true) bumpRevision(rKey);
+          const hmacKey = secretKey(input.automationId, input.triggerId, "hmac");
+          if (input.signingSecret === null) {
+            yield* options.secrets.remove(hmacKey);
+            bumpRevision(rKey);
+          } else if (input.signingSecret !== undefined) {
+            yield* options.secrets.set(hmacKey, input.signingSecret);
+            bumpRevision(rKey);
+          }
+          const resolvedHmac = yield* options.secrets.get(hmacKey);
+          return { token: resolvedToken, hmac: resolvedHmac };
+        }),
       );
-      const hmacKey = secretKey(input.automationId, input.triggerId, "hmac");
-      if (input.signingSecret === null) {
-        yield* options.secrets.remove(hmacKey);
-      } else if (input.signingSecret !== undefined) {
-        yield* options.secrets.set(hmacKey, input.signingSecret);
-      }
-      const hmac = yield* options.secrets.get(hmacKey);
       let current = yield* SubscriptionRef.get(state);
       if (input.enabled) {
         const key = routeKey(input.automationId, input.triggerId);
@@ -758,15 +927,28 @@ export const make = Effect.fnUntraced(function* (options: {
     });
 
   const cleanup: WebhookService["cleanup"] = (automationId, triggerId) =>
-    Effect.gen(function* () {
-      dedupe.delete(routeKey(automationId, triggerId));
-      yield* options.secrets
-        .remove(secretKey(automationId, triggerId, "token"))
-        .pipe(Effect.catch(() => Effect.void));
-      yield* options.secrets
-        .remove(secretKey(automationId, triggerId, "hmac"))
-        .pipe(Effect.catch(() => Effect.void));
-    });
+    secretLock.withPermit(
+      Effect.gen(function* () {
+        const rKey = routeKey(automationId, triggerId);
+        bumpRevision(rKey);
+        dedupe.delete(rKey);
+        releaseAllInFlight(rKey);
+        yield* options.secrets.remove(secretKey(automationId, triggerId, "token"));
+        yield* options.secrets.remove(secretKey(automationId, triggerId, "hmac"));
+      }),
+    );
+
+  const resetCredentials: WebhookService["resetCredentials"] = (automationId, triggerId) =>
+    secretLock.withPermit(
+      Effect.gen(function* () {
+        const rKey = routeKey(automationId, triggerId);
+        bumpRevision(rKey);
+        dedupe.delete(rKey);
+        releaseAllInFlight(rKey);
+        yield* ensureTokenLocked(automationId, triggerId, true);
+        yield* options.secrets.remove(secretKey(automationId, triggerId, "hmac"));
+      }),
+    );
 
   return {
     descriptor: {
@@ -778,5 +960,6 @@ export const make = Effect.fnUntraced(function* (options: {
     implementation,
     endpoint,
     cleanup,
+    resetCredentials,
   };
 });

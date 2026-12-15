@@ -135,6 +135,8 @@ export const Run = Schema.Struct({
   depth: Depth,
   /** What the trigger reported, given to the run's prompt as data. */
   data: Schema.optional(Schema.Json),
+  /** Snapshot digest of the execution configuration when a webhook run was accepted. */
+  configDigest: Schema.optional(Schema.String),
   /** The command a command action ran, set as it starts. */
   command: Schema.optional(Schema.String),
   /** What that command returned, cut at 16 KB. */

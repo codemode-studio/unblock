@@ -539,7 +539,11 @@ describe("bots", () => {
             }),
           );
 
-          // Removing the bot deletes all its owned routines too!
+          // Delete one routine directly via automations.remove (F8): bots.remove must tolerate
+          // already-deleted routines and still clean up remaining owned routines.
+          yield* invoke("automations.remove", { automationId: added.automationId });
+
+          // Removing the bot deletes all its remaining owned routines too!
           yield* invoke("bots.remove", { bot: bot.id });
           const dailyAfter = yield* why(invoke("automations.get", { automationId: dailyId }));
           const routineAfter = yield* why(

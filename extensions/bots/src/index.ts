@@ -28,6 +28,28 @@ const ThreadDetail = Schema.Struct({
     ),
   }),
 });
+const ThreadReadPage = Schema.Struct({
+  items: Schema.Array(
+    Schema.Struct({
+      position: Schema.Int,
+      runId: Schema.NullOr(Schema.String),
+      type: Schema.String,
+      text: Schema.NullOr(Schema.String),
+      updatedAt: Schema.String,
+    }),
+  ),
+  hasMore: Schema.Boolean,
+  nextPosition: Schema.NullOr(Schema.Int),
+});
+const ThreadWaitResult = Schema.Struct({
+  timedOut: Schema.Boolean,
+  resultRun: Schema.optional(
+    Schema.Struct({
+      runId: Schema.String,
+      status: Schema.String,
+    }),
+  ),
+});
 const Project = Schema.Struct({ project: Schema.Struct({ workspaceRoot: Schema.String }) });
 const AddedProject = Schema.Struct({ project: Schema.Struct({ id: Schema.String }) });
 const CreatedAutomation = Schema.Struct({ automation: Schema.Struct({ id: Schema.String }) });
@@ -102,10 +124,93 @@ const makeThreads = (calls: Calls.Calls["Service"]): Engine.Threads => {
           .pipe(Effect.ignore);
         return added.project.id;
       }),
-    readRecentMessages: (threadId) =>
-      call("approval-required", "threads.get", { threadId }, ThreadDetail).pipe(
-        Effect.map(({ projection }) => projection.messages.slice(-40)),
-      ),
+    removeMemoryProject: (bot, projectId) =>
+      calls
+        .run(
+          "projects.remove",
+          { projectId },
+          { who: "bot", level: destructiveLevel(bot.accessMode) },
+        )
+        .pipe(
+          Effect.asVoid,
+          Effect.catch((error) => {
+            if (
+              error._tag === "CallFailed" &&
+              error.error === "CommandFailed" &&
+              error.reason === `projects.remove failed: There is no project ${projectId}.`
+            ) {
+              return Effect.void;
+            }
+            return Effect.fail(
+              new Engine.Refused({
+                message: `Could not clean up bot memory project ${projectId}: ${error.message}`,
+              }),
+            );
+          }),
+        ),
+    readRecentMessages: (threadId, afterPosition) =>
+      Effect.gen(function* () {
+        const collected: Array<Engine.RecentMessage> = [];
+        let cursor = afterPosition ?? -1;
+        for (let pageIndex = 0; pageIndex < 20; pageIndex++) {
+          const page = yield* call(
+            "approval-required",
+            "threads.read",
+            {
+              threadId,
+              view: "messages",
+              afterPosition: cursor,
+              limit: 100,
+              runLimit: 1,
+              maxCharsPerItem: 2_000,
+            },
+            ThreadReadPage,
+          );
+          for (const item of page.items) {
+            collected.push({
+              role: item.type,
+              text: item.text ?? "",
+              createdAt: item.updatedAt,
+              position: item.position,
+              runId: item.runId,
+            });
+          }
+          if (!page.hasMore || page.nextPosition === null || page.nextPosition <= cursor) break;
+          cursor = page.nextPosition;
+        }
+        return collected;
+      }),
+    readRunStatus: (threadId, runId) =>
+      calls
+        .run(
+          "threads.wait",
+          { threadId, runId, timeoutSeconds: 0 },
+          { who: "bot", level: "approval-required" },
+        )
+        .pipe(
+          Effect.flatMap((result) =>
+            Schema.decodeUnknownEffect(ThreadWaitResult)(result).pipe(
+              Effect.mapError((error) => new Engine.Refused({ message: error.message })),
+            ),
+          ),
+          Effect.map(({ timedOut, resultRun }) => {
+            if (resultRun !== undefined) {
+              return { status: resultRun.status, resolvedRunId: resultRun.runId };
+            }
+            return timedOut ? { status: "running" } : null;
+          }),
+          Effect.catch((error) => {
+            if (
+              error._tag === "CallFailed" &&
+              error.error === "CommandFailed" &&
+              error.reason ===
+                `threads.wait failed: Run ${runId} does not belong to thread ${threadId}.`
+            ) {
+              return Effect.succeed(null);
+            }
+            return Effect.fail(new Engine.Refused({ message: error.message }));
+          }),
+        ),
     sendToBot: (bot, threadId, text, options) =>
       call(
         bot.accessMode,
@@ -174,7 +279,49 @@ const makeThreads = (calls: Calls.Calls["Service"]): Engine.Threads => {
           { automationId },
           { who: "bot", level: destructiveLevel(bot.accessMode) },
         )
-        .pipe(Effect.asVoid, Effect.ignore),
+        .pipe(
+          Effect.asVoid,
+          Effect.catch((error) => {
+            if (
+              error._tag === "CallFailed" &&
+              error.error === "CommandFailed" &&
+              error.reason === `automations.remove failed: There is no automation ${automationId}.`
+            ) {
+              return Effect.void;
+            }
+            return Effect.fail(
+              new Engine.Refused({
+                message: `Could not delete routine ${automationId}: ${error.message}`,
+              }),
+            );
+          }),
+        ),
+    updateRoutineAccess: (bot, automationId, accessMode) => {
+      const authority = rank(bot.accessMode) >= rank(accessMode) ? bot.accessMode : accessMode;
+      return calls
+        .run(
+          "automations.update",
+          { automationId, accessMode },
+          { who: "bot", level: runLevel(authority) },
+        )
+        .pipe(
+          Effect.asVoid,
+          Effect.catch((error) => {
+            if (
+              error._tag === "CallFailed" &&
+              error.error === "CommandFailed" &&
+              error.reason === `automations.update failed: There is no automation ${automationId}.`
+            ) {
+              return Effect.void;
+            }
+            return Effect.fail(
+              new Engine.Refused({
+                message: `Could not update routine ${automationId} access mode: ${error.message}`,
+              }),
+            );
+          }),
+        );
+    },
   };
 };
 

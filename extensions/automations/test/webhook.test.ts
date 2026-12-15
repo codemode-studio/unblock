@@ -1,6 +1,7 @@
 import * as NodeCrypto from "node:crypto";
 
 import type { Secrets } from "@unblock/sdk";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as SubscriptionRef from "effect/SubscriptionRef";
@@ -56,6 +57,13 @@ describe("webhook trigger", () => {
       { id: "t1", kind: "webhook", headers: { authorization: "Bearer x" } },
       { id: "t1", kind: "webhook", match: { "__proto__.polluted": true } },
       { id: "t1", kind: "webhook", match: { "a.constructor.b": "x" } },
+      { id: "t1", kind: "webhook", idempotencyHeader: "authorization" },
+      {
+        id: "t1",
+        kind: "webhook",
+        signature: { header: "x-sig" },
+        idempotencyHeader: "X-Sig",
+      },
     ];
     const exits = await Promise.all(cases.map((bad) => Effect.runPromiseExit(Webhook.check(bad))));
     for (const exit of exits) {
@@ -83,8 +91,30 @@ describe("webhook trigger", () => {
           });
           const armed = yield* SubscriptionRef.make<ReadonlyArray<Trigger.Armed>>([]);
           const firings = yield* Queue.unbounded<Trigger.Firing>();
+          let failNextFire = false;
+          let holdNextFire:
+            | {
+                readonly entered: Deferred.Deferred<void>;
+                readonly release: Deferred.Deferred<void>;
+                readonly fail: boolean;
+              }
+            | undefined;
           yield* service.implementation.follow!(SubscriptionRef.changes(armed), (firing) =>
-            Queue.offer(firings, firing).pipe(Effect.asVoid),
+            Effect.gen(function* () {
+              if (firing.verifyDispatch !== undefined && !(yield* firing.verifyDispatch())) return;
+              if (holdNextFire !== undefined) {
+                const hold = holdNextFire;
+                holdNextFire = undefined;
+                yield* Deferred.succeed(hold.entered, undefined);
+                yield* Deferred.await(hold.release);
+                if (hold.fail) return yield* Effect.die("held storage failure");
+              }
+              if (failNextFire) {
+                failNextFire = false;
+                return yield* Effect.die("simulated storage failure");
+              }
+              yield* Queue.offer(firings, firing);
+            }),
           );
 
           // Disabled before arming: not listening, token still minted cleanly.
@@ -259,7 +289,7 @@ describe("webhook trigger", () => {
           );
           expect(tooLarge.status).toBe(413);
 
-          // Rotating token invalidates the previous token.
+          // Rotating token invalidates the previous token without consuming deliveryId.
           const rotated = yield* service.endpoint({
             automationId,
             triggerId: "gh",
@@ -275,12 +305,145 @@ describe("webhook trigger", () => {
                 authorization: `Bearer ${configured.token}`,
                 "content-type": "application/json",
                 "x-github-event": "pull_request",
+                "x-github-delivery": "deliv-retry-200",
                 "x-hub-signature-256": `sha256=${hmac("top-secret-hmac-key", payload)}`,
               },
               body: payload,
             }),
           );
           expect(oldToken.status).toBe(401);
+
+          // Retrying the same deliveryId with the new token succeeds and fires once.
+          const retried = yield* Effect.promise(() =>
+            fetch(url, {
+              method: "POST",
+              headers: {
+                authorization: `Bearer ${rotated.token}`,
+                "content-type": "application/json",
+                "x-github-event": "pull_request",
+                "x-github-delivery": "deliv-retry-200",
+                "x-hub-signature-256": `sha256=${hmac("top-secret-hmac-key", payload)}`,
+              },
+              body: payload,
+            }),
+          );
+          expect(retried.status).toBe(202);
+          const retriedFired = yield* Queue.take(firings);
+          expect(retriedFired.eventKey).toBe("webhook:deliv-retry-200");
+
+          // A storage/dispatch failure after verifyDispatch returns 500 and releases deliveryId so retry succeeds.
+          failNextFire = true;
+          const storageFailed = yield* Effect.promise(() =>
+            fetch(url, {
+              method: "POST",
+              headers: {
+                authorization: `Bearer ${rotated.token}`,
+                "content-type": "application/json",
+                "x-github-event": "pull_request",
+                "x-github-delivery": "deliv-storage-500",
+                "x-hub-signature-256": `sha256=${hmac("top-secret-hmac-key", payload)}`,
+              },
+              body: payload,
+            }),
+          );
+          expect(storageFailed.status).toBe(500);
+          const afterStorageFailure = yield* Effect.promise(() =>
+            fetch(url, {
+              method: "POST",
+              headers: {
+                authorization: `Bearer ${rotated.token}`,
+                "content-type": "application/json",
+                "x-github-event": "pull_request",
+                "x-github-delivery": "deliv-storage-500",
+                "x-hub-signature-256": `sha256=${hmac("top-secret-hmac-key", payload)}`,
+              },
+              body: payload,
+            }),
+          );
+          expect(afterStorageFailure.status).toBe(202);
+          const recoveredFired = yield* Queue.take(firings);
+          expect(recoveredFired.eventKey).toBe("webhook:deliv-storage-500");
+
+          // P2-2: concurrent duplicate arriving while first attempt is in flight and fails (500)
+          // waits for release instead of receiving a false 200 duplicate, then succeeds (202).
+          const entered = Deferred.makeUnsafe<void>();
+          const release = Deferred.makeUnsafe<void>();
+          holdNextFire = { entered, release, fail: true };
+          const req1Promise = fetch(url, {
+            method: "POST",
+            headers: {
+              authorization: `Bearer ${rotated.token}`,
+              "content-type": "application/json",
+              "x-github-event": "pull_request",
+              "x-github-delivery": "deliv-concurrent-race",
+              "x-hub-signature-256": `sha256=${hmac("top-secret-hmac-key", payload)}`,
+            },
+            body: payload,
+          });
+          yield* Deferred.await(entered);
+          const req2Promise = fetch(url, {
+            method: "POST",
+            headers: {
+              authorization: `Bearer ${rotated.token}`,
+              "content-type": "application/json",
+              "x-github-event": "pull_request",
+              "x-github-delivery": "deliv-concurrent-race",
+              "x-hub-signature-256": `sha256=${hmac("top-secret-hmac-key", payload)}`,
+            },
+            body: payload,
+          });
+          yield* Effect.sleep("25 millis");
+          yield* Deferred.succeed(release, undefined);
+          const [res1, res2] = yield* Effect.promise(() => Promise.all([req1Promise, req2Promise]));
+          expect(res1.status).toBe(500);
+          expect(res2.status).toBe(202);
+          const concurrentFired = yield* Queue.take(firings);
+          expect(concurrentFired.eventKey).toBe("webhook:deliv-concurrent-race");
+
+          // P2-8: two distinct delivery IDs sharing the first 128 characters do not collide.
+          const prefix = "d".repeat(130);
+          const long1 = yield* Effect.promise(() =>
+            fetch(url, {
+              method: "POST",
+              headers: {
+                authorization: `Bearer ${rotated.token}`,
+                "content-type": "application/json",
+                "x-github-event": "pull_request",
+                "x-github-delivery": `${prefix}-alpha`,
+                "x-hub-signature-256": `sha256=${hmac("top-secret-hmac-key", payload)}`,
+              },
+              body: payload,
+            }),
+          );
+          const long2 = yield* Effect.promise(() =>
+            fetch(url, {
+              method: "POST",
+              headers: {
+                authorization: `Bearer ${rotated.token}`,
+                "content-type": "application/json",
+                "x-github-event": "pull_request",
+                "x-github-delivery": `${prefix}-beta`,
+                "x-hub-signature-256": `sha256=${hmac("top-secret-hmac-key", payload)}`,
+              },
+              body: payload,
+            }),
+          );
+          expect(long1.status).toBe(202);
+          expect(long2.status).toBe(202);
+          const longFired1 = yield* Queue.take(firings);
+          const longFired2 = yield* Queue.take(firings);
+          expect(longFired1.eventKey).not.toBe(longFired2.eventKey);
+
+          // Resetting credentials rotates token, clears signing secret, and allows reused delivery ids.
+          yield* service.resetCredentials(automationId, "gh");
+          const recreated = yield* service.endpoint({
+            automationId,
+            triggerId: "gh",
+            enabled: true,
+            trigger,
+          });
+          expect(recreated.token).not.toBe(rotated.token);
+          expect(recreated.hasSigningSecret).toBe(false);
 
           // Cleanup removes both secrets.
           yield* service.cleanup(automationId, "gh");

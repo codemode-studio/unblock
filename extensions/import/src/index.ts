@@ -1,3 +1,6 @@
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+
 import { type AccessLevel, type Caller, rank } from "@unblock/contracts/caller";
 import * as Workspaces from "@unblock/extension-threads/workspaces";
 import { Calls, Collection, Command, Extension, ExtensionPoint, Store } from "@unblock/sdk";
@@ -6,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 
 import { ClaudeCodeSource } from "./claude-code.ts";
 import { CodexSource } from "./codex.ts";
@@ -23,7 +27,18 @@ const ImportedSchedules = Collection.make("schedules", {
   key: "id",
 });
 
+const peopleOnly = ["palette", "cli"] as const;
 const everyone = ["palette", "cli", "agent"] as const;
+
+const isPerson = (caller: Caller) =>
+  (caller.who ?? "person") === "person" && caller.thread === undefined;
+
+const requirePerson = (caller: Caller, action: string) =>
+  isPerson(caller)
+    ? Effect.void
+    : Effect.fail(
+        refuse(`Only a person can ${action}; agents cannot access other apps' local histories.`),
+      );
 
 const Counts = Schema.Struct({
   imported: Schema.Int,
@@ -45,7 +60,7 @@ const PreviewCommand = Command.make("import.preview", {
   description:
     "Reads another app's data read-only and lists the projects, threads and schedules available to import.",
   access: "read",
-  expose: everyone,
+  expose: peopleOnly,
   input: Schema.Struct({
     source: Schema.NonEmptyString,
     from: Schema.optional(Schema.NonEmptyString),
@@ -61,7 +76,7 @@ const RunCommand = Command.make("import.run", {
   description:
     "Copies chosen projects, run-less thread histories (archived as settled) and schedules (kept off until enabled) into this space. Safe to run twice: ids derive from the source.",
   access: "write",
-  expose: everyone,
+  expose: peopleOnly,
   input: Schema.Struct({
     source: Schema.NonEmptyString,
     from: Schema.optional(Schema.NonEmptyString),
@@ -82,6 +97,14 @@ const RunCommand = Command.make("import.run", {
   }),
 });
 
+const canonicalFolder = (folder: string) => {
+  try {
+    return NodeFS.realpathSync(folder);
+  } catch {
+    return NodePath.resolve(folder);
+  }
+};
+
 const refuse = (reason: string) => new Command.Failure({ reason });
 
 const capAccess = (requested: Source.AccessMode, ceiling: AccessLevel): Source.AccessMode => {
@@ -98,29 +121,30 @@ const ListedProjects = Schema.Struct({
 });
 const AddedProject = Schema.Struct({ project: Schema.Struct({ id: Schema.String }) });
 const CreatedAutomation = Schema.Struct({ automation: Schema.Struct({ id: Schema.String }) });
-const ListedProviders = Schema.Struct({
-  providers: Schema.Array(
-    Schema.Struct({
-      id: Schema.String,
-      available: Schema.Boolean,
-      models: Schema.Array(Schema.Struct({ slug: Schema.String })),
-    }),
-  ),
-});
+const ListedProviders = Schema.Array(
+  Schema.Struct({
+    id: Schema.String,
+    available: Schema.Boolean,
+    models: Schema.optional(Schema.Array(Schema.Struct({ slug: Schema.String }))),
+  }),
+);
 
 const resolveModel = (
   requested: Source.ModelSelection,
   providers: ReadonlyArray<{
     readonly id: string;
     readonly available: boolean;
-    readonly models: ReadonlyArray<{ readonly slug: string }>;
+    readonly models?: ReadonlyArray<{ readonly slug: string }> | undefined;
   }>,
   fallback: Source.ModelSelection | undefined,
 ): Source.ModelSelection => {
-  const provider = providers.find((each) => each.id === requested.instanceId);
+  const provider = providers.find((each) => each.id === requested.instanceId && each.available);
   if (provider !== undefined) {
-    if (provider.models.some((model) => model.slug === requested.model)) return requested;
-    const firstModel = provider.models[0]?.slug;
+    const models = provider.models ?? [];
+    if (models.length === 0 || models.some((model) => model.slug === requested.model)) {
+      return requested;
+    }
+    const firstModel = models[0]?.slug;
     if (firstModel !== undefined) return { instanceId: provider.id, model: firstModel };
   }
   if (fallback !== undefined) return fallback;
@@ -143,10 +167,19 @@ const findSource = (
     : Effect.succeed(found);
 };
 
-const canKeepAutomation = (calls: Calls.Calls["Service"], automationId: string) =>
+const checkAutomationState = (
+  calls: Calls.Calls["Service"],
+  automationId: string,
+): Effect.Effect<"exists" | "missing" | "unavailable"> =>
   calls.run("automations.get", { automationId }, { who: "automation", level: "read-only" }).pipe(
-    Effect.as(true),
-    Effect.orElseSucceed(() => false),
+    Effect.as("exists" as const),
+    Effect.catch((error) => {
+      const missing =
+        error._tag === "CallFailed" &&
+        error.error === "CommandFailed" &&
+        error.reason.includes("There is no automation");
+      return Effect.succeed(missing ? ("missing" as const) : ("unavailable" as const));
+    }),
   );
 
 export default Extension.make({
@@ -154,6 +187,7 @@ export default Extension.make({
     const calls = yield* Calls.Calls;
     const context = yield* Effect.context<Extension.Services>();
     const scheduleStore = yield* Store.collection(ImportedSchedules);
+    const importLock = yield* Semaphore.make(1);
 
     yield* ExtensionPoint.contribute(Source.point, T3CodeSource);
     yield* ExtensionPoint.contribute(Source.point, ClaudeCodeSource);
@@ -171,8 +205,9 @@ export default Extension.make({
       })),
     );
 
-    yield* Command.handle(PreviewCommand, ({ source, from }) =>
+    yield* Command.handle(PreviewCommand, ({ source, from }, caller: Caller) =>
       Effect.gen(function* () {
+        yield* requirePerson(caller, "preview external app histories");
         const contribution = yield* findSource(yield* sources, source);
         const preview = yield* contribution.implementation
           .inspect({ from })
@@ -183,217 +218,272 @@ export default Extension.make({
 
     yield* Command.handle(RunCommand, (input, caller: Caller) =>
       Effect.gen(function* () {
-        const contribution = yield* findSource(yield* sources, input.source);
-        const offer = yield* workspaces;
-        if (offer?.importThread === undefined) {
-          return yield* refuse("The threads extension is not ready to import conversations.");
-        }
-        const payload = yield* contribution.implementation
-          .read({
-            from: input.from,
-            projectIds: input.projects,
-            threadIds: input.threads,
-            includeSchedules: input.includeSchedules,
-          })
-          .pipe(Effect.mapError(sourceError));
+        yield* requirePerson(caller, "import projects, threads or schedules");
+        return yield* importLock.withPermit(
+          Effect.gen(function* () {
+            const contribution = yield* findSource(yield* sources, input.source);
+            const offer = yield* workspaces;
+            if (offer?.importThread === undefined) {
+              return yield* refuse("The threads extension is not ready to import conversations.");
+            }
+            const payload = yield* contribution.implementation
+              .read({
+                from: input.from,
+                projectIds: input.projects,
+                threadIds: input.threads,
+                includeSchedules: input.includeSchedules,
+              })
+              .pipe(Effect.mapError(sourceError));
 
-        const warnings = [...payload.warnings];
-        const existingProjects = yield* calls
-          .run("projects.list", {}, { who: "automation", level: "read-only" })
-          .pipe(
-            Effect.flatMap(Schema.decodeUnknownEffect(ListedProjects)),
-            Effect.map((list) => new Map(list.projects.map((p) => [p.workspaceRoot, p.id]))),
-            Effect.orElseSucceed(() => new Map<string, string>()),
-          );
-
-        const providers = yield* calls
-          .run("threads.providers", {}, { who: "automation", level: "read-only" })
-          .pipe(
-            Effect.flatMap(Schema.decodeUnknownEffect(ListedProviders)),
-            Effect.map((list) => list.providers),
-            Effect.orElseSucceed(() => []),
-          );
-
-        const projectMap = new Map<string, string>();
-        let projectsImported = 0;
-        let projectsExisting = 0;
-        let projectsSkipped = 0;
-
-        for (const project of payload.projects) {
-          if (!project.exists) {
-            projectsSkipped++;
-            warnings.push(
-              `Skipped project ${project.title}: folder ${project.folder} does not exist.`,
+            const warnings = [...payload.warnings];
+            const listProjects = (archived: boolean) =>
+              calls
+                .run("projects.list", { archived }, { who: "automation", level: "read-only" })
+                .pipe(
+                  Effect.flatMap(Schema.decodeUnknownEffect(ListedProjects)),
+                  Effect.map((list) => list.projects),
+                  Effect.mapError((error) =>
+                    refuse(`Could not list existing projects before importing: ${error.message}`),
+                  ),
+                );
+            const [activeProjects, archivedProjects] = yield* Effect.all(
+              [listProjects(false), listProjects(true)],
+              { concurrency: "unbounded" },
             );
-            continue;
-          }
-          const already = existingProjects.get(project.folder);
-          const added = yield* calls
-            .run(
-              "projects.add",
-              { folder: project.folder, ...(project.title ? { title: project.title } : {}) },
-              { who: "automation", level: "auto-accept-edits" },
-            )
-            .pipe(
-              Effect.flatMap(Schema.decodeUnknownEffect(AddedProject)),
-              Effect.mapError((error) => error.message),
-              Effect.result,
+            const existingProjects = new Map(
+              [...activeProjects, ...archivedProjects].map((p) => [
+                canonicalFolder(p.workspaceRoot),
+                p.id,
+              ]),
             );
-          if (Result.isFailure(added)) {
-            projectsSkipped++;
-            warnings.push(`Skipped project ${project.title}: ${added.failure}`);
-            continue;
-          }
-          projectMap.set(project.sourceId, added.success.project.id);
-          if (already !== undefined) {
-            projectsExisting++;
-          } else {
-            projectsImported++;
-            existingProjects.set(project.folder, added.success.project.id);
-            if (project.pinned) {
-              yield* calls
+
+            const providers = yield* calls
+              .run("threads.providers", {}, { who: "automation", level: "read-only" })
+              .pipe(
+                Effect.flatMap(Schema.decodeUnknownEffect(ListedProviders)),
+                Effect.orElseSucceed(() => []),
+              );
+
+            const projectMap = new Map<string, string>();
+            let projectsImported = 0;
+            let projectsExisting = 0;
+            let projectsSkipped = 0;
+
+            for (const project of payload.projects) {
+              if (!project.exists) {
+                projectsSkipped++;
+                warnings.push(
+                  `Skipped project ${project.title}: folder ${project.folder} does not exist.`,
+                );
+                continue;
+              }
+              const canonical = canonicalFolder(project.folder);
+              const already = existingProjects.get(canonical);
+              if (already !== undefined) {
+                projectMap.set(project.sourceId, already);
+                projectsExisting++;
+                continue;
+              }
+              const added = yield* calls
                 .run(
-                  "projects.update",
-                  { projectId: added.success.project.id, pinned: true },
+                  "projects.add",
+                  { folder: project.folder, ...(project.title ? { title: project.title } : {}) },
                   { who: "automation", level: "auto-accept-edits" },
                 )
-                .pipe(Effect.ignore);
+                .pipe(
+                  Effect.flatMap(Schema.decodeUnknownEffect(AddedProject)),
+                  Effect.mapError((error) => error.message),
+                  Effect.result,
+                );
+              if (Result.isFailure(added)) {
+                projectsSkipped++;
+                warnings.push(`Skipped project ${project.title}: ${added.failure}`);
+                continue;
+              }
+              projectMap.set(project.sourceId, added.success.project.id);
+              projectsImported++;
+              existingProjects.set(canonical, added.success.project.id);
+              if (project.pinned) {
+                yield* calls
+                  .run(
+                    "projects.update",
+                    { projectId: added.success.project.id, pinned: true },
+                    { who: "automation", level: "auto-accept-edits" },
+                  )
+                  .pipe(Effect.ignore);
+              }
             }
-          }
-        }
 
-        let threadsImported = 0;
-        let threadsExisting = 0;
-        let threadsSkipped = 0;
-        const threadIds: Array<string> = [];
+            let threadsImported = 0;
+            let threadsExisting = 0;
+            let threadsSkipped = 0;
+            const threadIds: Array<string> = [];
 
-        for (const thread of payload.threads) {
-          const targetProjectId = projectMap.get(thread.projectSourceId);
-          if (targetProjectId === undefined) {
-            threadsSkipped++;
-            warnings.push(
-              `Skipped thread ${thread.title}: its project (${thread.projectSourceId}) was not imported.`,
-            );
-            continue;
-          }
-          const accessMode = capAccess(thread.accessMode, caller.level);
-          const modelSelection = resolveModel(
-            thread.modelSelection,
-            providers,
-            input.fallbackModel,
-          );
-          const imported = yield* offer
-            .importThread({
-              source: contribution.descriptor.id,
-              sourceThreadId: thread.sourceId,
-              projectId: targetProjectId,
-              title: thread.title,
-              modelSelection,
-              accessMode,
-              pinned: thread.pinned,
-              settled: thread.settled,
-              messages: thread.messages,
-            })
-            .pipe(Effect.result);
-          if (Result.isFailure(imported)) {
-            threadsSkipped++;
-            warnings.push(`Skipped thread ${thread.title}: ${imported.failure}`);
-            continue;
-          }
-          threadIds.push(imported.success.threadId);
-          if (imported.success.created) threadsImported++;
-          else threadsExisting++;
-        }
-
-        let schedulesImported = 0;
-        let schedulesExisting = 0;
-        let schedulesSkipped = 0;
-        const automationIds: Array<string> = [];
-
-        if (input.includeSchedules !== false) {
-          for (const schedule of payload.schedules) {
-            const targetProjectId = projectMap.get(schedule.projectSourceId);
-            if (targetProjectId === undefined) {
-              schedulesSkipped++;
-              warnings.push(
-                `Skipped schedule ${schedule.title}: its project (${schedule.projectSourceId}) was not imported.`,
+            for (const thread of payload.threads) {
+              const targetProjectId = projectMap.get(thread.projectSourceId);
+              if (targetProjectId === undefined) {
+                threadsSkipped++;
+                warnings.push(
+                  `Skipped thread ${thread.title}: its project (${thread.projectSourceId}) was not imported.`,
+                );
+                continue;
+              }
+              const accessMode = capAccess(thread.accessMode, caller.level);
+              const modelSelection = resolveModel(
+                thread.modelSelection,
+                providers,
+                input.fallbackModel,
               );
-              continue;
-            }
-            const key = `import:${contribution.descriptor.id}:${schedule.sourceId}`;
-            const recorded = yield* scheduleStore
-              .get(key)
-              .pipe(Effect.orElseSucceed(() => Option.none()));
-            if (
-              Option.isSome(recorded) &&
-              (yield* canKeepAutomation(calls, recorded.value.automationId))
-            ) {
-              schedulesExisting++;
-              automationIds.push(recorded.value.automationId);
-              continue;
-            }
-            const accessMode = capAccess(schedule.accessMode, caller.level);
-            const modelSelection = resolveModel(
-              schedule.modelSelection,
-              providers,
-              input.fallbackModel,
-            );
-            const created = yield* calls
-              .run(
-                "automations.create",
-                {
-                  name: schedule.title,
-                  triggers: [schedule.trigger],
-                  prompt: schedule.prompt,
+              const imported = yield* offer
+                .importThread({
+                  source: contribution.descriptor.id,
+                  sourceThreadId: thread.sourceId,
                   projectId: targetProjectId,
+                  title: thread.title,
                   modelSelection,
                   accessMode,
-                  workspace: schedule.workspace,
-                  enabled: false,
-                },
-                { who: "automation", level: runLevel(accessMode) },
-              )
-              .pipe(
-                Effect.flatMap(Schema.decodeUnknownEffect(CreatedAutomation)),
-                Effect.mapError((error) => error.message),
-                Effect.result,
-              );
-            if (Result.isFailure(created)) {
-              schedulesSkipped++;
-              warnings.push(`Skipped schedule ${schedule.title}: ${created.failure}`);
-              continue;
+                  pinned: thread.pinned,
+                  settled: thread.settled,
+                  messages: thread.messages,
+                })
+                .pipe(Effect.result);
+              if (Result.isFailure(imported)) {
+                threadsSkipped++;
+                warnings.push(`Skipped thread ${thread.title}: ${imported.failure}`);
+                continue;
+              }
+              threadIds.push(imported.success.threadId);
+              if (imported.success.created) threadsImported++;
+              else threadsExisting++;
             }
-            const now = yield* Clock.currentTimeMillis;
-            yield* scheduleStore
-              .put({ id: key, automationId: created.success.automation.id, importedAt: now })
-              .pipe(Effect.ignore);
-            schedulesImported++;
-            automationIds.push(created.success.automation.id);
-          }
-        }
 
-        return {
-          source: contribution.descriptor.id,
-          from: payload.from,
-          projects: {
-            imported: projectsImported,
-            existing: projectsExisting,
-            skipped: projectsSkipped,
-          },
-          threads: {
-            imported: threadsImported,
-            existing: threadsExisting,
-            skipped: threadsSkipped,
-          },
-          schedules: {
-            imported: schedulesImported,
-            existing: schedulesExisting,
-            skipped: schedulesSkipped,
-          },
-          threadIds,
-          automationIds,
-          warnings,
-        };
+            let schedulesImported = 0;
+            let schedulesExisting = 0;
+            let schedulesSkipped = 0;
+            const automationIds: Array<string> = [];
+
+            if (input.includeSchedules !== false) {
+              for (const schedule of payload.schedules) {
+                const targetProjectId = projectMap.get(schedule.projectSourceId);
+                if (targetProjectId === undefined) {
+                  schedulesSkipped++;
+                  warnings.push(
+                    `Skipped schedule ${schedule.title}: its project (${schedule.projectSourceId}) was not imported.`,
+                  );
+                  continue;
+                }
+                const key = `import:${contribution.descriptor.id}:${schedule.sourceId}`;
+                const recorded = yield* scheduleStore.get(key).pipe(Effect.result);
+                if (Result.isFailure(recorded)) {
+                  schedulesSkipped++;
+                  warnings.push(
+                    `Skipped schedule ${schedule.title}: could not read import record (${recorded.failure.message}).`,
+                  );
+                  continue;
+                }
+                if (Option.isSome(recorded.success)) {
+                  const existingState = yield* checkAutomationState(
+                    calls,
+                    recorded.success.value.automationId,
+                  );
+                  if (existingState === "exists") {
+                    schedulesExisting++;
+                    automationIds.push(recorded.success.value.automationId);
+                    continue;
+                  }
+                  if (existingState === "unavailable") {
+                    schedulesSkipped++;
+                    warnings.push(
+                      `Skipped schedule ${schedule.title}: could not verify existing imported automation ${recorded.success.value.automationId}.`,
+                    );
+                    continue;
+                  }
+                }
+                const accessMode = capAccess(schedule.accessMode, caller.level);
+                const modelSelection = resolveModel(
+                  schedule.modelSelection,
+                  providers,
+                  input.fallbackModel,
+                );
+                const created = yield* calls
+                  .run(
+                    "automations.create",
+                    {
+                      name: schedule.title,
+                      triggers: [schedule.trigger],
+                      prompt: schedule.prompt,
+                      projectId: targetProjectId,
+                      modelSelection,
+                      accessMode,
+                      workspace: schedule.workspace,
+                      enabled: false,
+                    },
+                    { who: "automation", level: runLevel(accessMode) },
+                  )
+                  .pipe(
+                    Effect.flatMap(Schema.decodeUnknownEffect(CreatedAutomation)),
+                    Effect.mapError((error) => error.message),
+                    Effect.result,
+                  );
+                if (Result.isFailure(created)) {
+                  schedulesSkipped++;
+                  warnings.push(`Skipped schedule ${schedule.title}: ${created.failure}`);
+                  continue;
+                }
+                const now = yield* Clock.currentTimeMillis;
+                const saved = yield* scheduleStore
+                  .put({ id: key, automationId: created.success.automation.id, importedAt: now })
+                  .pipe(Effect.result);
+                if (Result.isFailure(saved)) {
+                  const rollbackLevel = rank(accessMode) >= rank("auto") ? accessMode : "auto";
+                  const rollback = yield* calls
+                    .run(
+                      "automations.remove",
+                      { automationId: created.success.automation.id },
+                      { who: "automation", level: rollbackLevel },
+                    )
+                    .pipe(Effect.result);
+                  schedulesSkipped++;
+                  if (Result.isSuccess(rollback)) {
+                    warnings.push(
+                      `Skipped schedule ${schedule.title}: could not save its dedupe record (${saved.failure.message}); rolled back created automation.`,
+                    );
+                  } else {
+                    warnings.push(
+                      `Skipped schedule ${schedule.title}: could not save its dedupe record (${saved.failure.message}); rollback of created automation ${created.success.automation.id} also failed (${rollback.failure.message}). Remove ${created.success.automation.id} manually before retrying.`,
+                    );
+                  }
+                  continue;
+                }
+                schedulesImported++;
+                automationIds.push(created.success.automation.id);
+              }
+            }
+
+            return {
+              source: contribution.descriptor.id,
+              from: payload.from,
+              projects: {
+                imported: projectsImported,
+                existing: projectsExisting,
+                skipped: projectsSkipped,
+              },
+              threads: {
+                imported: threadsImported,
+                existing: threadsExisting,
+                skipped: threadsSkipped,
+              },
+              schedules: {
+                imported: schedulesImported,
+                existing: schedulesExisting,
+                skipped: schedulesSkipped,
+              },
+              threadIds,
+              automationIds,
+              warnings,
+            };
+          }),
+        );
       }),
     );
   }),

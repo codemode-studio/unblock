@@ -305,4 +305,176 @@ describe("t3code import source", () => {
     );
     expect(error.message).toContain("No T3 Code database found");
   });
+
+  it("prefers statev2.sqlite over state.sqlite, reconstructs unhydrated V1 transcripts, warns when legacy messages are absent, and handles older legacy columns", async () => {
+    const dir = makeTempDir();
+    const projectFolder = NodePath.join(dir, "monodrive");
+    NodeFS.mkdirSync(projectFolder, { recursive: true });
+
+    // Legacy state.sqlite (without pinned_at and using model_selection_json instead of model)
+    const legacyPath = NodePath.join(dir, "state.sqlite");
+    const legacyDb = new DatabaseSync(legacyPath);
+    legacyDb.exec(`
+      CREATE TABLE projection_projects (
+        project_id TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        workspace_root TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        deleted_at TEXT
+      );
+      CREATE TABLE projection_threads (
+        thread_id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        model_selection_json TEXT,
+        runtime_mode TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        deleted_at TEXT
+      );
+      CREATE TABLE projection_thread_messages (
+        message_id TEXT PRIMARY KEY,
+        thread_id TEXT NOT NULL,
+        role TEXT NOT NULL,
+        text TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+    `);
+    legacyDb
+      .prepare("INSERT INTO projection_projects VALUES (?, ?, ?, ?, ?)")
+      .run("proj-legacy", "Legacy", projectFolder, "2026-12-01T00:00:00Z", null);
+    legacyDb
+      .prepare("INSERT INTO projection_threads VALUES (?, ?, ?, ?, ?, ?, ?)")
+      .run(
+        "thr-legacy",
+        "proj-legacy",
+        "Legacy chat",
+        JSON.stringify({ provider: "codex", model: "gpt-5.4" }),
+        "auto-accept-edits",
+        "2026-12-01T00:01:00Z",
+        null,
+      );
+    legacyDb
+      .prepare("INSERT INTO projection_thread_messages VALUES (?, ?, ?, ?, ?)")
+      .run("m1", "thr-legacy", "user", "Legacy prompt", "2026-12-01T00:01:00Z");
+    legacyDb.close();
+
+    // Verify reading legacy state.sqlite directly handles missing pinned_at + model_selection_json.
+    const legacyRead = await Effect.runPromise(
+      T3CodeSource.implementation.read({ from: legacyPath }),
+    );
+    expect(legacyRead.projects[0]?.pinned).toBe(false);
+    expect(legacyRead.threads[0]?.modelSelection).toEqual({
+      instanceId: "codex",
+      model: "gpt-5.4",
+    });
+
+    // Now create statev2.sqlite in the same dir with an unhydrated V1 thread + full legacy messages.
+    const v2Path = NodePath.join(dir, "statev2.sqlite");
+    const v2Db = new DatabaseSync(v2Path);
+    v2Db.exec(`
+      CREATE TABLE projection_projects (
+        project_id TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        workspace_root TEXT NOT NULL,
+        pinned_at TEXT,
+        created_at TEXT NOT NULL,
+        deleted_at TEXT
+      );
+      CREATE TABLE orchestration_v2_projection_threads (
+        thread_id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        default_provider TEXT NOT NULL,
+        runtime_mode TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        archived_at TEXT,
+        deleted_at TEXT,
+        payload_json TEXT NOT NULL
+      );
+      CREATE TABLE orchestration_v2_projection_turn_items (
+        turn_item_id TEXT PRIMARY KEY,
+        thread_id TEXT NOT NULL,
+        ordinal INTEGER NOT NULL,
+        type TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        payload_json TEXT NOT NULL
+      );
+      CREATE TABLE orchestration_v2_legacy_imports (
+        thread_id TEXT PRIMARY KEY,
+        transcript_imported_at TEXT
+      );
+      CREATE TABLE projection_thread_messages (
+        message_id TEXT PRIMARY KEY,
+        thread_id TEXT NOT NULL,
+        role TEXT NOT NULL,
+        text TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+    `);
+    v2Db
+      .prepare("INSERT INTO projection_projects VALUES (?, ?, ?, ?, ?, ?)")
+      .run("proj-v2", "V2 Project", projectFolder, null, "2026-12-10T00:00:00Z", null);
+    v2Db
+      .prepare("INSERT INTO orchestration_v2_projection_threads VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(
+        "thr-unhydrated",
+        "proj-v2",
+        "Migrated thread",
+        "claude",
+        "auto-accept-edits",
+        "2026-12-10T00:01:00Z",
+        null,
+        null,
+        "{}",
+      );
+    v2Db
+      .prepare("INSERT INTO orchestration_v2_legacy_imports VALUES (?, ?)")
+      .run("thr-unhydrated", null);
+    // Preview item only in V2 table + newer post-migration V2 message
+    v2Db
+      .prepare("INSERT INTO orchestration_v2_projection_turn_items VALUES (?, ?, ?, ?, ?, ?)")
+      .run(
+        "migration:v1:turn-item:m2",
+        "thr-unhydrated",
+        1,
+        "assistant_message",
+        "2026-12-10T00:02:00Z",
+        JSON.stringify({ text: "Full legacy answer" }),
+      );
+    v2Db
+      .prepare("INSERT INTO orchestration_v2_projection_turn_items VALUES (?, ?, ?, ?, ?, ?)")
+      .run(
+        "v2-item-3",
+        "thr-unhydrated",
+        2,
+        "user_message",
+        "2026-12-10T00:05:00Z",
+        JSON.stringify({ text: "Follow-up in V2", completedAt: "2026-12-10T00:05:00Z" }),
+      );
+    // Complete legacy history in projection_thread_messages
+    v2Db
+      .prepare("INSERT INTO projection_thread_messages VALUES (?, ?, ?, ?, ?)")
+      .run("m1", "thr-unhydrated", "user", "Original legacy prompt", "2026-12-10T00:01:00Z");
+    v2Db
+      .prepare("INSERT INTO projection_thread_messages VALUES (?, ?, ?, ?, ?)")
+      .run("m2", "thr-unhydrated", "assistant", "Full legacy answer", "2026-12-10T00:02:00Z");
+    v2Db.close();
+
+    // Directory discovery prefers statev2.sqlite over state.sqlite and reconstructs full unhydrated history without duplicating preview!
+    const v2Read = await Effect.runPromise(T3CodeSource.implementation.read({ from: dir }));
+    expect(v2Read.from).toBe(v2Path);
+    expect(v2Read.threads[0]?.messages).toEqual([
+      { role: "user", text: "Original legacy prompt", createdAt: "2026-12-10T00:01:00Z" },
+      { role: "assistant", text: "Full legacy answer", createdAt: "2026-12-10T00:02:00Z" },
+      { role: "user", text: "Follow-up in V2", createdAt: "2026-12-10T00:05:00Z" },
+    ]);
+
+    // When legacy message table is absent, unhydrated threads are skipped with a warning instead of truncated.
+    const v2NoLegacy = new DatabaseSync(v2Path);
+    v2NoLegacy.exec("DROP TABLE projection_thread_messages;");
+    v2NoLegacy.close();
+    const skipped = await Effect.runPromise(T3CodeSource.implementation.read({ from: v2Path }));
+    expect(skipped.threads).toEqual([]);
+    expect(skipped.warnings[0]).toContain("not hydrated yet");
+  });
 });

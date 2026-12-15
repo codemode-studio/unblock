@@ -161,13 +161,14 @@ const engineOn = (
   threads: Engine.Threads,
   maxRunning = 4,
   commands = noCommands,
+  extraKinds: ReadonlyArray<Engine.Kind> = [],
 ) =>
   Effect.gen(function* () {
     const scope = yield* Scope.make();
     const engine = yield* Engine.make({
       threads,
       commands,
-      kinds: Effect.succeed(kinds),
+      kinds: Effect.succeed([...kinds, ...extraKinds]),
       kindChanges: Stream.never,
       maxRunning: Effect.succeed(maxRunning),
     }).pipe(Effect.provideService(Store.Storage, storage), Scope.provide(scope));
@@ -933,5 +934,335 @@ describe("automations", () => {
       calledAgain: 0,
       free: "pending",
     });
+  });
+
+  it("rejects firings when verifyDispatch returns false and cancels pending queued webhook runs when disabled or updated", async () => {
+    const webhookKind: Engine.Kind = {
+      extensionId: automations,
+      descriptor: { kind: "webhook", title: "Webhook", description: "Webhook trigger." },
+      implementation: { check: Effect.succeed },
+    };
+    const result = await test(
+      Effect.gen(function* () {
+        const fake = yield* fakeThreads();
+        const { engine } = yield* engineOn(memoryStorage(), fake.threads, 1, noCommands, [
+          webhookKind,
+        ]);
+        const blocker = yield* engine.create(
+          settings({ name: "Blocker", triggers: [{ kind: "manual" }] }),
+          { who: "person" },
+        );
+        const hooked = yield* engine.create(
+          settings({
+            name: "Hooked",
+            triggers: [{ kind: "webhook", id: "wh" }],
+          }),
+          { who: "person" },
+        );
+
+        // verifyDispatch returning false prevents creating any run.
+        yield* engine.fire({
+          automationId: hooked.id,
+          triggerId: "wh",
+          verifyDispatch: () => Effect.succeed(false),
+          data: { ok: false },
+        });
+        const afterReject = yield* engine.runs(hooked.id, 5);
+
+        // Occupy the only concurrency slot so the webhook run queues as pending.
+        yield* engine.runNow(blocker.id);
+        yield* Queue.take(fake.started);
+
+        yield* engine.fire({
+          automationId: hooked.id,
+          triggerId: "wh",
+          verifyDispatch: () => Effect.succeed(true),
+          data: { delivery: 1 },
+        });
+        const queuedStatus = (yield* engine.runs(hooked.id, 5))[0]?.status;
+
+        // Disabling the automation cancels the pending queued webhook run before it starts.
+        yield* engine.update(hooked.id, { enabled: false }, { who: "person" });
+        yield* fake.end("thread-1");
+        const runsAfterDisable = yield* engine.runs(hooked.id, 5);
+
+        // Re-enable, queue another pending webhook run, and update prompt -> cancels pending run.
+        yield* engine.update(hooked.id, { enabled: true }, { who: "person" });
+        yield* engine.runNow(blocker.id);
+        yield* Queue.take(fake.started);
+        yield* TestClock.adjust(1);
+        yield* engine.fire({
+          automationId: hooked.id,
+          triggerId: "wh",
+          verifyDispatch: () => Effect.succeed(true),
+          data: { delivery: 2 },
+        });
+        yield* engine.update(hooked.id, { prompt: "New prompt" }, { who: "person" });
+        yield* fake.end("thread-2");
+        const runsAfterUpdate = yield* engine.runs(hooked.id, 5);
+
+        return {
+          afterRejectCount: afterReject.length,
+          queuedStatus,
+          runsAfterDisable: runsAfterDisable.map((r) => ({ status: r.status, error: r.error })),
+          runsAfterUpdate: runsAfterUpdate.map((r) => ({ status: r.status, error: r.error })),
+          totalStarts: fake.count(),
+        };
+      }),
+    );
+
+    expect(result.afterRejectCount).toBe(0);
+    expect(result.queuedStatus).toBe("pending");
+    expect(result.totalStarts).toBe(2);
+    expect(result.runsAfterDisable).toEqual([
+      { status: "skipped", error: expect.stringContaining("disabled") },
+    ]);
+    expect(result.runsAfterUpdate[0]).toEqual({
+      status: "skipped",
+      error: expect.stringContaining("changed"),
+    });
+  });
+
+  it("updates lastRun summary when cancelling a pending webhook run, clears optional webhook filters, validates configDigest on restart, and refuses update if beforeTriggersAdded fails", async () => {
+    const webhookKind: Engine.Kind = {
+      extensionId: automations,
+      descriptor: { kind: "webhook", title: "Webhook", description: "Webhook trigger." },
+      implementation: { check: Effect.succeed },
+    };
+    const result = await test(
+      Effect.gen(function* () {
+        const storage = memoryStorage();
+        const fake = yield* fakeThreads();
+        let failAdd = false;
+        const scope1 = yield* Scope.make();
+        const engine1 = yield* Engine.make({
+          threads: fake.threads,
+          commands: noCommands,
+          kinds: Effect.succeed([...kinds, webhookKind]),
+          kindChanges: Stream.never,
+          maxRunning: Effect.succeed(1),
+          beforeTriggersAdded: () =>
+            failAdd
+              ? Effect.fail(new Engine.Refused({ message: "Secret store unavailable." }))
+              : Effect.void,
+        }).pipe(Effect.provideService(Store.Storage, storage), Scope.provide(scope1));
+        yield* engine1.start;
+        yield* settle;
+
+        const blocker = yield* engine1.create(
+          settings({ name: "Blocker", triggers: [{ kind: "manual" }] }),
+          { who: "person" },
+        );
+        const hooked = yield* engine1.create(
+          settings({
+            name: "Filtered Hook",
+            triggers: [{ kind: "webhook", id: "wh", match: { headers: { "x-event": "push" } } }],
+          }),
+          { who: "person" },
+        );
+
+        // Optional webhook filter can be cleared by omitting it on update.
+        const cleared = yield* engine1.update(
+          hooked.id,
+          { triggers: [{ kind: "webhook", id: "wh" }] },
+          { who: "person" },
+        );
+
+        // Occupy the concurrency slot, queue a webhook run, then disable: update returns skipped lastRun (not pending).
+        yield* engine1.runNow(blocker.id);
+        yield* Queue.take(fake.started);
+        yield* engine1.fire({
+          automationId: hooked.id,
+          triggerId: "wh",
+          verifyDispatch: () => Effect.succeed(true),
+          data: { n: 1 },
+        });
+        const disabledReturned = yield* engine1.update(
+          hooked.id,
+          { enabled: false },
+          { who: "person" },
+        );
+        const summaryAfterCancel = (yield* engine1.get(hooked.id)).lastRun?.status;
+
+        // Remove webhook trigger, then fail beforeTriggersAdded when recreating it -> update fails and keeps manual trigger.
+        yield* engine1.update(
+          hooked.id,
+          { enabled: true, triggers: [{ kind: "manual", id: "m1" }] },
+          { who: "person" },
+        );
+        failAdd = true;
+        const failedRecreate = yield* Effect.flip(
+          engine1.update(
+            hooked.id,
+            { triggers: [{ kind: "webhook", id: "wh" }] },
+            { who: "person" },
+          ),
+        );
+        const afterFailedRecreate = yield* engine1.get(hooked.id);
+        failAdd = false;
+
+        // Re-add webhook, queue a pending webhook run, then simulate config change + recovered running webhook + missing configDigest before restart.
+        yield* engine1.update(
+          hooked.id,
+          { triggers: [{ kind: "webhook", id: "wh" }] },
+          { who: "person" },
+        );
+        yield* TestClock.adjust(1);
+        yield* engine1.fire({
+          automationId: hooked.id,
+          triggerId: "wh",
+          verifyDispatch: () => Effect.succeed(true),
+          data: { n: 2 },
+        });
+        const runsCol = yield* Store.collection(Engine.Runs).pipe(
+          Effect.provideService(Store.Storage, storage),
+        );
+        // Simulate a running webhook run with a threadId whose prompt changed before restart (P1-1)
+        // AND a pending webhook run missing configDigest (P1-1).
+        yield* Effect.orDie(
+          runsCol.put({
+            id: RunId.make("run-webhook-running-stale"),
+            automationId: hooked.id,
+            triggerId: "wh",
+            triggerKind: "webhook",
+            status: "running",
+            createdAt: 100,
+            scheduledFor: null,
+            startedAt: 100,
+            finishedAt: null,
+            threadId: "thread-stale-wh",
+            error: null,
+            eventKey: null,
+            depth: 0,
+            configDigest: "stale-digest",
+          }),
+        );
+        yield* Effect.orDie(
+          runsCol.put({
+            id: RunId.make("run-webhook-pending-no-digest"),
+            automationId: hooked.id,
+            triggerId: "wh",
+            triggerKind: "webhook",
+            status: "pending",
+            createdAt: 101,
+            scheduledFor: null,
+            startedAt: null,
+            finishedAt: null,
+            threadId: null,
+            error: null,
+            eventKey: null,
+            depth: 0,
+          }),
+        );
+        // Directly mutate persisted automation prompt to simulate a concurrent/pre-restart config change
+        // while the pending run still carries the old configDigest.
+        const autoCol = yield* Store.collection(Engine.Automations).pipe(
+          Effect.provideService(Store.Storage, storage),
+        );
+        const stored = yield* Effect.orDie(autoCol.get(hooked.id));
+        if (stored._tag === "Some") {
+          yield* Effect.orDie(autoCol.put({ ...stored.value, prompt: "REPLACEMENT" }));
+        }
+        yield* Scope.close(scope1, Exit.void);
+
+        const { engine: engine2 } = yield* engineOn(storage, fake.threads, 1, noCommands, [
+          webhookKind,
+        ]);
+        const runsAfterRestart = yield* engine2.runs(hooked.id, 10);
+
+        // P1-2: a burst of 220 skipped webhook deliveries while blocker occupies the slot must NOT evict the pending webhook run.
+        yield* fake.end("thread-1");
+        yield* engine2.runNow(blocker.id);
+        yield* Queue.take(fake.started);
+        yield* TestClock.adjust(1);
+        yield* engine2.fire({
+          automationId: hooked.id,
+          triggerId: "wh",
+          verifyDispatch: () => Effect.succeed(true),
+          data: { burstFirst: true },
+        });
+        for (let i = 0; i < 220; i++) {
+          yield* TestClock.adjust(1);
+          yield* engine2.fire({
+            automationId: hooked.id,
+            triggerId: "wh",
+            verifyDispatch: () => Effect.succeed(true),
+            data: { burstSkip: i },
+          });
+        }
+        yield* fake.end("thread-2");
+        const survivedBurst = yield* Queue.take(fake.started);
+        yield* fake.end("thread-3");
+
+        return {
+          clearedTrigger: cleared.triggers[0],
+          disabledReturnedStatus: disabledReturned.lastRun?.status,
+          summaryAfterCancel,
+          failedRecreate: failedRecreate.message,
+          triggersAfterFailedRecreate: afterFailedRecreate.triggers.map((t) => t.kind),
+          staleRunningAfterRestart: runsAfterRestart.find(
+            (r) => r.id === "run-webhook-running-stale",
+          ),
+          noDigestAfterRestart: runsAfterRestart.find(
+            (r) => r.id === "run-webhook-pending-no-digest",
+          ),
+          resumedCount: fake.resumed.length,
+          survivedBurstData: survivedBurst.run.data,
+          totalStarts: fake.count(),
+        };
+      }),
+    );
+
+    expect(result.clearedTrigger).toEqual({ id: "wh", kind: "webhook" });
+    expect(result.disabledReturnedStatus).toBe("skipped");
+    expect(result.summaryAfterCancel).toBe("skipped");
+    expect(result.failedRecreate).toContain("Secret store unavailable");
+    expect(result.triggersAfterFailedRecreate).toEqual(["manual"]);
+    expect(result.staleRunningAfterRestart?.status).toBe("skipped");
+    expect(result.noDigestAfterRestart?.status).toBe("skipped");
+    expect(result.resumedCount).toBe(1);
+    expect(result.survivedBurstData).toEqual({ burstFirst: true });
+    expect(result.totalStarts).toBe(3);
+  });
+
+  it("allows editing another trigger while retaining an unchanged expired once schedule (P2-7)", async () => {
+    const webhookKind: Engine.Kind = {
+      extensionId: automations,
+      descriptor: { kind: "webhook", title: "Webhook", description: "Webhook trigger." },
+      implementation: { check: Effect.succeed },
+    };
+    const result = await test(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2026-12-10T10:00:00Z"));
+        const fake = yield* fakeThreads();
+        const { engine } = yield* engineOn(memoryStorage(), fake.threads, 2, noCommands, [
+          webhookKind,
+        ]);
+        const created = yield* engine.create(
+          settings({
+            triggers: [
+              { kind: "schedule", id: "one-shot", once: "2026-12-10T10:05:00Z" },
+              { kind: "webhook", id: "wh", match: { headers: { "x-event": "push" } } },
+            ],
+          }),
+          { who: "person" },
+        );
+        // Advance clock past the one-shot schedule so it is now expired.
+        yield* TestClock.setTime(Date.parse("2026-12-10T12:00:00Z"));
+        // Update the webhook trigger while keeping the expired once schedule verbatim.
+        const updated = yield* engine.update(
+          created.id,
+          {
+            triggers: [created.triggers[0]!, { kind: "webhook", id: "wh" }],
+          },
+          { who: "person" },
+        );
+        return updated.triggers;
+      }),
+    );
+
+    expect(result).toHaveLength(2);
+    expect(result[0]).toMatchObject({ id: "one-shot", kind: "schedule" });
+    expect(result[1]).toEqual({ id: "wh", kind: "webhook" });
   });
 });

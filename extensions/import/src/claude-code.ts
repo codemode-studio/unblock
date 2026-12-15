@@ -33,31 +33,48 @@ const resolveRoot = (from?: string): string => {
   return base;
 };
 
-const collectJsonl = (root: string): ReadonlyArray<string> => {
-  const files: Array<string> = [];
+const collectJsonl = (
+  root: string,
+  targetIds?: ReadonlySet<string>,
+): { readonly files: ReadonlyArray<string>; readonly omittedCount: number } => {
+  const candidates: Array<{
+    readonly path: string;
+    readonly name: string;
+    readonly mtimeMs: number;
+  }> = [];
   const walk = (dir: string, depth: number) => {
-    if (depth > 4 || files.length >= MAX_SESSION_FILES) return;
+    if (depth > 4) return;
     const entries = NodeFS.readdirSync(dir, { withFileTypes: true }).toSorted((a, b) =>
-      a.name.localeCompare(b.name),
+      b.name.localeCompare(a.name),
     );
     for (const entry of entries) {
-      if (files.length >= MAX_SESSION_FILES) return;
       if (entry.isSymbolicLink()) continue;
       const full = NodePath.join(dir, entry.name);
       if (entry.isDirectory()) {
         if (entry.name === "subagents") continue;
         walk(full, depth + 1);
       } else if (entry.isFile() && entry.name.endsWith(".jsonl")) {
-        files.push(full);
+        const mtimeMs = NodeFS.statSync(full, { throwIfNoEntry: false })?.mtimeMs ?? 0;
+        candidates.push({ path: full, name: entry.name, mtimeMs });
       }
     }
   };
   if (NodeFS.statSync(root).isFile()) {
-    if (root.endsWith(".jsonl")) files.push(root);
-    return files;
+    return { files: root.endsWith(".jsonl") ? [root] : [], omittedCount: 0 };
   }
   walk(root, 0);
-  return files;
+  candidates.sort((a, b) => b.mtimeMs - a.mtimeMs || b.path.localeCompare(a.path));
+  const files: Array<string> = [];
+  let omittedCount = 0;
+  for (const candidate of candidates) {
+    const stem = candidate.name.slice(0, -".jsonl".length);
+    if (files.length < MAX_SESSION_FILES || targetIds?.has(stem) === true) {
+      files.push(candidate.path);
+    } else {
+      omittedCount += 1;
+    }
+  }
+  return { files, omittedCount };
 };
 
 const extractText = (content: unknown): string => {
@@ -84,9 +101,13 @@ const titleFrom = (messages: ReadonlyArray<Source.SourceMessage>, fallback: stri
   return line.length <= 80 ? line : `${line.slice(0, 79)}…`;
 };
 
-const parseSessionFile = (file: string) => {
+const parseSessionFile = (file: string, oversized: Array<string>) => {
   const stat = NodeFS.statSync(file);
-  if (stat.size === 0 || stat.size > MAX_SESSION_BYTES) return undefined;
+  if (stat.size === 0) return undefined;
+  if (stat.size > MAX_SESSION_BYTES) {
+    oversized.push(NodePath.basename(file));
+    return undefined;
+  }
   const raw = NodeFS.readFileSync(file, "utf8");
   const lines = raw.split("\n");
   let sessionId = NodePath.basename(file, ".jsonl");
@@ -149,15 +170,17 @@ const readClaudeSessions = (options: {
   readonly threadIds?: ReadonlyArray<string> | undefined;
 }): Source.Payload => {
   const root = resolveRoot(options.from);
-  const files = collectJsonl(root);
   const projectFilter = options.projectIds ? new Set(options.projectIds) : undefined;
   const threadFilter = options.threadIds ? new Set(options.threadIds) : undefined;
+  const { files, omittedCount } = collectJsonl(root, threadFilter);
   const projectsByFolder = new Map<string, Source.SourceProject>();
   const threads: Array<Source.SourceThread> = [];
   const seenSessions = new Set<string>();
+  const oversized: Array<string> = [];
+  const warnings: Array<string> = [];
 
   for (const file of files) {
-    const parsed = parseSessionFile(file);
+    const parsed = parseSessionFile(file, oversized);
     if (parsed === undefined) continue;
     if (seenSessions.has(parsed.sourceId)) continue;
     seenSessions.add(parsed.sourceId);
@@ -187,12 +210,23 @@ const readClaudeSessions = (options: {
     });
   }
 
+  if (omittedCount > 0) {
+    warnings.push(
+      `Discovery capped at ${MAX_SESSION_FILES} newest Claude Code session files (${omittedCount} older file(s) omitted). Pass threadIds or a narrower from path to import older sessions.`,
+    );
+  }
+  if (oversized.length > 0) {
+    warnings.push(
+      `Skipped ${oversized.length} oversized Claude Code session file(s) exceeding ${MAX_SESSION_BYTES / (1024 * 1024)} MiB (${oversized.slice(0, 5).join(", ")}${oversized.length > 5 ? ", …" : ""}).`,
+    );
+  }
+
   return {
     from: root,
     projects: [...projectsByFolder.values()].toSorted((a, b) => a.folder.localeCompare(b.folder)),
     threads,
     schedules: [],
-    warnings: [],
+    warnings,
   };
 };
 

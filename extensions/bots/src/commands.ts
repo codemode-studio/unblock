@@ -304,6 +304,11 @@ export const register = Effect.fnUntraced(function* (options: {
     Effect.gen(function* () {
       yield* within(caller, input.accessMode, "This bot");
       yield* onThisMachine(input.machine);
+      if (input.dailyMemory === true && rank(input.accessMode) < rank("auto-accept-edits")) {
+        return yield* refuse(
+          `dailyMemory requires accessMode auto-accept-edits or higher so the daily consolidation routine can run bots.consolidate; this bot has ${input.accessMode}.`,
+        );
+      }
       const ready = yield* engine;
       let bot = yield* ready
         .create({
@@ -324,7 +329,19 @@ export const register = Effect.fnUntraced(function* (options: {
             command: "bots.consolidate",
             enabled: true,
           })
-          .pipe(Effect.mapError(explain));
+          .pipe(
+            Effect.catch((error) =>
+              ready.remove(bot.id, { removeMemoryProject: true, removeMemoryDir: true }).pipe(
+                Effect.matchEffect({
+                  onSuccess: () => Effect.fail(explain(error)),
+                  onFailure: (rollbackError) =>
+                    refuse(
+                      `${error.message} (rollback of bot ${bot.id} also failed: ${rollbackError.message})`,
+                    ),
+                }),
+              ),
+            ),
+          );
         bot = yield* ready.find(bot.id).pipe(Effect.mapError(explain));
       }
       return { bot };

@@ -33,6 +33,17 @@ export const ensureMemoryDir = (memoryPath: string) =>
       }),
   });
 
+export const removeMemoryDir = (botDir: string) =>
+  Effect.try({
+    try: () => {
+      NodeFS.rmSync(botDir, { recursive: true, force: true });
+    },
+    catch: (error) =>
+      new MemoryError({
+        message: `Could not clean up bot memory folder: ${error instanceof Error ? error.message : String(error)}`,
+      }),
+  });
+
 const validateRelative = (notePath: string) => {
   if (
     notePath.length === 0 ||

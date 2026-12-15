@@ -359,13 +359,6 @@ export const register = Effect.fnUntraced(function* (options: {
       const automation = yield* (yield* engine)
         .update(automationId, change, byOf(caller))
         .pipe(Effect.mapError(explain));
-      for (const trigger of before.triggers) {
-        if (trigger.kind !== "webhook") continue;
-        const stillWebhook = automation.triggers.some(
-          (each) => each.id === trigger.id && each.kind === "webhook",
-        );
-        if (!stillWebhook) yield* options.webhooks.cleanup(automationId, trigger.id);
-      }
       return { automation };
     }),
   );
@@ -382,11 +375,8 @@ export const register = Effect.fnUntraced(function* (options: {
 
   yield* Command.handle(Remove, ({ automationId }, caller) =>
     Effect.gen(function* () {
-      const before = yield* existing(caller, automationId, "Deleting");
+      yield* existing(caller, automationId, "Deleting");
       yield* (yield* engine).remove(automationId).pipe(Effect.mapError(explain));
-      for (const trigger of before.triggers) {
-        if (trigger.kind === "webhook") yield* options.webhooks.cleanup(automationId, trigger.id);
-      }
       return { removed: true };
     }),
   );

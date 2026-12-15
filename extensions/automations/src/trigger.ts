@@ -39,6 +39,10 @@ export interface Firing {
   readonly triggerId: string;
   /** Names the event, so the run's history says which one it was. */
   readonly eventKey?: string | undefined;
+  /** When set, dispatch fires only if the automation's armed trigger still matches this exact trigger. */
+  readonly expectedTrigger?: Trigger | undefined;
+  /** Optional atomic verification run inside the engine's dispatch lock immediately before enqueuing. */
+  readonly verifyDispatch?: (() => Effect.Effect<boolean>) | undefined;
   /**
    * What the trigger reports, such as a webhook's body. The run's prompt
    * carries it as data under the automation's own text, marked as not

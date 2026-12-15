@@ -300,17 +300,44 @@ describe("importing from other apps", () => {
             };
           }>("import.preview", { source: "t3code", from: dbPath });
 
+          // F4: agents cannot preview or import other apps' local histories.
+          const refusedPreview = yield* why(
+            invokeAs({ who: "agent", level: "read-only" }, "import.preview", {
+              source: "t3code",
+              from: dbPath,
+            }),
+          );
+          const refusedRun = yield* why(
+            invokeAs({ who: "agent", level: "auto-accept-edits" }, "import.run", {
+              source: "t3code",
+              from: dbPath,
+              fallbackModel: scripted,
+            }),
+          );
+
           // Caller at auto-accept-edits caps imported full-access threads/schedules!
           const first = yield* invokeAs<RunResult>(
             { who: "person", level: "auto-accept-edits" },
             "import.run",
             { source: "t3code", from: dbPath, fallbackModel: scripted },
           );
+          // F14: renaming an existing project is preserved across reimport.
+          const { projects: listedAfterFirst } = yield* invoke<{
+            projects: ReadonlyArray<{ id: string; workspaceRoot: string; title: string }>;
+          }>("projects.list", {});
+          const importedProject = listedAfterFirst.find((p) => p.workspaceRoot === folder)!;
+          yield* invoke("projects.update", {
+            projectId: importedProject.id,
+            title: "Custom Local Title",
+          });
           const second = yield* invokeAs<RunResult>(
             { who: "person", level: "auto-accept-edits" },
             "import.run",
             { source: "t3code", from: dbPath, fallbackModel: scripted },
           );
+          const { project: afterSecond } = yield* invoke<{
+            project: { id: string; title: string };
+          }>("projects.get", { projectId: importedProject.id });
 
           const activeThreadId = first.threadIds[1]!;
           const archivedThreadId = first.threadIds[0]!;
@@ -368,10 +395,16 @@ describe("importing from other apps", () => {
             automation,
             continuedTurnText: turn.text,
             unknownSource,
+            refusedPreview,
+            refusedRun,
+            preservedTitle: afterSecond.title,
           };
         }),
       );
 
+      expect(result.refusedPreview).toContain("import.preview");
+      expect(result.refusedRun).toContain("import.run");
+      expect(result.preservedTitle).toBe("Custom Local Title");
       expect(sha256(dbPath)).toBe(hashBefore);
       expect(result.sources).toContain("t3code");
       expect(result.previewCounts).toEqual({ projects: 2, threads: 2, schedules: 1 });
@@ -401,7 +434,17 @@ describe("importing from other apps", () => {
       expect(result.continuedTurnText).toContain("Continue from the imported history.");
       expect(result.unknownSource).toContain("No import source named nope".toLowerCase().slice(3));
 
-      // MCP access: preview allowed at read-only, run refused at read-only.
+      // MCP access: import_sources is listed, while import_preview and import_run are withheld from agents.
+      const mcpTools = (await overMcp(
+        kernel.home,
+        (req) => req("tools/list", {}),
+        "full-access",
+      )) as { tools: ReadonlyArray<{ name: string }> };
+      const toolNames = mcpTools.tools.map((t) => t.name);
+      expect(toolNames).toContain("import_sources");
+      expect(toolNames).not.toContain("import_preview");
+      expect(toolNames).not.toContain("import_run");
+
       const mcpSources = (await overMcp(
         kernel.home,
         (req) => req("tools/call", { name: "import_sources", arguments: {} }),
@@ -410,13 +453,6 @@ describe("importing from other apps", () => {
       expect(
         JSON.parse(mcpSources.content[0]!.text).sources.map((s: { id: string }) => s.id),
       ).toContain("t3code");
-      const mcpRefused = (await overMcp(
-        kernel.home,
-        (req) =>
-          req("tools/call", { name: "import_run", arguments: { source: "t3code", from: dbPath } }),
-        "read-only",
-      )) as { isError?: boolean } | undefined;
-      expect(mcpRefused?.isError).toBe(true);
 
       // Disable via space override -> import.* disappears; restore -> comes back.
       const override = NodePath.join(kernel.home, "spaces", "default", "extensions", "import");
