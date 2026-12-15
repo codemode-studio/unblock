@@ -1,0 +1,220 @@
+const rpc = require("./rpc");
+const terminal = require("./terminal");
+const { motion, col, label, button } = require("./view");
+
+module.exports = function session({ threadId, cwd, startIfEmpty }, call, interrupt) {
+  const invoke = (name, fields = {}) =>
+    call("command.invoke", "terminal." + name, { threadId, ...fields });
+  let list = invoke("list");
+  let sessions = [];
+  let opening;
+  let current;
+  let error;
+  let detached = false;
+
+  function detach() {
+    current?.pty.stop();
+    current = null;
+  }
+
+  function watch(selected, created = false) {
+    const info = { ...selected };
+    if (detached || current?.pty.session.terminalId === info.terminalId) return;
+    detach();
+    error = null;
+    const { terminalId } = info;
+    let stream = call("stream.subscribe", "terminal.output", { threadId, terminalId });
+    let attachmentId;
+    let controller;
+    let control;
+    let closing;
+    let read;
+    let dirty = false;
+    const writes = new Set();
+
+    function refresh() {
+      if (read) dirty = true;
+      else read = invoke("read", { terminalId, rows: 120 });
+    }
+    function release() {
+      controller = null;
+      state.pending = null;
+      state.draft = "";
+      state.revision++;
+    }
+    function take() {
+      if (!pty.canControl || current !== state) return;
+      error = null;
+      const { cols, rows } = pty.session;
+      control = invoke("control", { terminalId, attachmentId, cols, rows });
+    }
+    const pty = {
+      session: info,
+      get canControl() {
+        return !!stream && !!attachmentId && !control && !closing && info.status === "running";
+      },
+      get writable() {
+        return this.canControl && controller === attachmentId;
+      },
+      take,
+      stop() {
+        if (stream) interrupt(stream);
+        stream = null;
+        release();
+      },
+      submit(value) {
+        if (!this.writable || current !== state) return;
+        error = null;
+        writes.add(
+          invoke("write", { terminalId, attachmentId, data: value.replace(/\r?\n/g, "\r") + "\r" }),
+        );
+      },
+      end() {
+        if (!this.writable || current !== state) return;
+        closing = invoke("close", { terminalId });
+      },
+      receive(frame) {
+        const { id, result } = frame;
+        if (id === stream) {
+          if (!frame.chunk) {
+            stream = null;
+            release();
+            if (info.status === "running" && !closing)
+              error = rpc.reason(frame.error, "Terminal disconnected. Reopen it to reconnect.");
+          } else
+            for (const { item } of result) {
+              switch (item.type) {
+                case "snapshot":
+                  Object.assign(info, item.terminal);
+                  attachmentId = item.attachmentId;
+                  if (created) take();
+                  created = false;
+                  refresh();
+                  break;
+                case "output":
+                  refresh();
+                  break;
+                case "resized":
+                  info.cols = item.cols;
+                  info.rows = item.rows;
+                  refresh();
+                  break;
+                case "controller":
+                  if (item.attachmentId !== attachmentId) release();
+                  else controller = item.attachmentId;
+                  break;
+                case "title":
+                  info.title = item.title;
+                  break;
+                case "exited":
+                  release();
+                  info.status = "exited";
+                  if (!closing) refresh();
+                  break;
+              }
+            }
+          return true;
+        }
+        if (id === read) {
+          read = null;
+          if (!frame.error) {
+            info.history = result.text;
+            info.cursor = result.cursor;
+          }
+          if (dirty) {
+            dirty = false;
+            refresh();
+          }
+        } else if (id === control) control = null;
+        else if (id === closing) {
+          closing = null;
+          if (!frame.error) {
+            detach();
+            list = invoke("list");
+          }
+        } else if (!writes.delete(id)) return false;
+        if (frame.error) {
+          release();
+          error = rpc.reason(
+            frame.error,
+            "Terminal request failed. Check the session before trying again.",
+          );
+        }
+        return true;
+      },
+    };
+    const state = { pty, draft: "", revision: 0 };
+    current = state;
+  }
+
+  return {
+    threadId,
+    cwd,
+    detach() {
+      detached = true;
+      detach();
+    },
+    receive(frame) {
+      if (frame.id === list) {
+        list = null;
+        if (!frame.error) {
+          sessions = frame.result.terminals;
+          if (!current) {
+            const running = sessions.findLast((s) => s.status === "running");
+            if (running) watch(running);
+          }
+        }
+      } else if (frame.id === opening) {
+        opening = null;
+        if (!frame.error) {
+          sessions.push(frame.result);
+          watch(frame.result, true);
+        }
+      } else return current?.pty.receive(frame);
+      if (frame.error) error = rpc.reason(frame.error, "Could not open the terminal.");
+      return true;
+    },
+    render(input) {
+      const create = () => {
+        if (detached || opening || list) return;
+        error = null;
+        opening = invoke("open", {
+          cols: Math.max(1, Math.floor((input.width - 28) / 8)),
+          rows: Math.max(1, Math.floor((input.height - 90) / 21)),
+        });
+      };
+      if (startIfEmpty && !list) {
+        startIfEmpty = false;
+        if (!error && !sessions.length) create();
+      }
+      return motion({ w: "full", grow: 1, minH: 0 }, [
+        error
+          ? label(error, "control", {
+              key: "terminal-error",
+              color: "status-danger",
+              pad: 12,
+              wrap: true,
+            })
+          : null,
+        current
+          ? terminal({
+              ...input,
+              live: current.pty,
+              state: current,
+              sessions,
+              select: watch,
+              create: opening ? undefined : create,
+            })
+          : col({ key: "terminal-empty", grow: 1, w: "full", center: true }, [
+              list || opening
+                ? label(opening ? "Starting terminal…" : "Loading terminals…", "body")
+                : button({
+                    key: "terminal-new",
+                    title: "New terminal",
+                    onPress: create,
+                  }),
+            ]),
+      ]);
+    },
+  };
+};

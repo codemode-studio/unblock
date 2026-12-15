@@ -4,6 +4,7 @@ const timeline = require("./thread");
 const header = require("./header");
 const diff = require("./diff");
 const checkout = require("./checkout");
+const session = require("./session");
 const edits = new Map();
 const attachments = require("./attachments");
 let serial = 1;
@@ -11,6 +12,7 @@ const outgoing = [];
 let active;
 let comparison;
 let reader;
+let terminal;
 let stream;
 let loaded = false;
 let items = new Map();
@@ -74,8 +76,12 @@ function resetThread(threadId) {
   refresh();
 }
 
+function interrupt(requestId) {
+  outgoing.push({ method: "@effect/rpc/Interrupt", params: { requestId } });
+}
+
 function subscribe(threadId) {
-  if (stream) outgoing.push({ method: "@effect/rpc/Interrupt", params: { requestId: stream } });
+  if (stream) interrupt(stream);
   resetThread(threadId);
   if (threadId)
     stream = call("stream.subscribe", "threads.thread", {
@@ -205,6 +211,13 @@ function panel(view, input) {
     reader = null;
     return notice(connected ? "No checkout for this thread." : "Waiting for the kernel…");
   }
+  if (input.tab.kind === "terminal") {
+    if (terminal?.threadId !== threadId || terminal.cwd !== folder) {
+      terminal?.detach();
+      terminal = session(input, call, interrupt);
+    }
+    return terminal.render(input);
+  }
   const open = (openPanel) => timeline.patch(threadId, { openPanel });
   if (input.tab.kind !== "diff") {
     comparison = null;
@@ -224,6 +237,7 @@ function panel(view, input) {
 }
 
 function receive(frame) {
+  if (terminal?.receive(frame)) return;
   if (reader?.receive(frame)) return;
   if (comparison?.key && frame.id === comparison.key) {
     comparison.key = null;
@@ -317,6 +331,8 @@ function receive(frame) {
 }
 
 function offline() {
+  terminal?.detach();
+  terminal = null;
   reader = null;
   comparison = null;
   attachments.offline();
@@ -474,6 +490,16 @@ module.exports = {
   },
   thread(view, input) {
     const { thread, connected, draft } = input;
+    if (
+      terminal &&
+      (!connected ||
+        input.panel !== "terminal" ||
+        thread?.threadId !== terminal.threadId ||
+        input.cwd !== terminal.cwd)
+    ) {
+      terminal.detach();
+      terminal = null;
+    }
     if (input.panel !== "diff" || comparison?.threadId !== thread?.threadId) comparison = null;
     if (
       (input.panel !== "files" && input.panel !== "code") ||

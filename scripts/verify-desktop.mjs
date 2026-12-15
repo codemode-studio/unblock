@@ -453,6 +453,41 @@ await verify(async (socket) => {
       await wait(firstLine);
       passed("The changed line and the file browser both opened the edited worktree file");
 
+      await run("settings.set", { id: "terminal.shell", value: "/bin/sh" });
+      const target = { threadId: created.threadId };
+      await tap("panel-new");
+      await tap("surface-terminal");
+      await wait({ key: "terminal-prompt" });
+      await input(
+        { type: "type", text: "cat " + relativePath, every: 0 },
+        { type: "key", name: "Enter" },
+        { type: "key-up", name: "Enter" },
+      );
+      await wait({ key: "terminal-view", text: after });
+      once(await capture("terminal"), after);
+      const { terminal, text } = await run("terminal.read", target);
+      assert.equal(terminal.cwd, folder);
+      assert.ok(text.includes(after));
+      await tap("panel-close-terminal-1");
+      await tap("panel-new");
+      await tap("surface-terminal");
+      await wait({ key: "terminal-control", text: after });
+      const observer = await capture("terminal-observer");
+      assert.ok(!observer.some((e) => e.key === "terminal-prompt"));
+      const { terminals } = await run("terminal.list", target);
+      assert.deepEqual(
+        terminals.map((session) => session.terminalId),
+        [terminal.terminalId],
+      );
+      await tap("terminal-control");
+      await wait({ key: "terminal-prompt" });
+      await tap("terminal-menu");
+      await tap("terminal-end");
+      await wait({ key: "terminal-empty" });
+      await wait({ key: "terminal-new" });
+      assert.deepEqual((await run("terminal.list", target)).terminals, []);
+      passed("The worktree shell kept its output after detaching and closed only on End session");
+
       await tap(threadId);
       await wait({ key: "composer-" + threadId, text: resumed });
       await openDiff("project-panel");

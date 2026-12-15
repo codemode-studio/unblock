@@ -5,6 +5,7 @@ const actionsWidth = toggleInset + ui.toolbarLayout.size + ui.toolbarLayout.grou
 const panels = new Map();
 let preferredWidth = 520;
 let dragStart;
+let terminalRequest = null;
 
 const surfaces = [
   { kind: "browser", title: "Browser", symbol: "globe", key: "B" },
@@ -16,7 +17,9 @@ const surfaces = [
   { title: "Device", symbol: "phone", key: "M" },
   { title: "Side chat", symbol: "comment", key: "S" },
 ];
-const liveSurfaces = surfaces.filter(({ kind }) => kind === "files" || kind === "diff");
+const liveSurfaces = surfaces.filter(
+  ({ kind }) => kind === "files" || kind === "diff" || kind === "terminal",
+);
 const choices = surfaces.filter((entry) => entry.kind);
 const kinds = new Map(choices.map((entry) => [entry.kind, entry]));
 kinds.set("picker", { title: "New tab", symbol: "grid" });
@@ -90,6 +93,10 @@ function picker(panel, threadId, height, preview, live) {
   const shortcuts = live ? liveSurfaces : choices;
   function choose(kind) {
     panel.tabs = panel.tabs.filter((tab) => tab.kind !== "picker");
+    if (live && kind === "terminal") {
+      terminalRequest = threadId;
+      return activate(panel, { kind, id: "terminal-1" });
+    }
     activate(panel, kind === "browser" && preview ? { kind, url: preview } : kind);
   }
   const list = col(
@@ -143,6 +150,7 @@ function picker(panel, threadId, height, preview, live) {
       col(
         {
           key: "surface-picker",
+          exit: "none",
           w: "full",
           grow: 1,
           minH: 0,
@@ -236,6 +244,8 @@ function layout(thread, project, chrome, showSidebar, { preview, projects, conne
   const live = connected !== undefined;
   const threadId = thread?.threadId;
   const panel = threadId && state(threadId);
+  const startIfEmpty = terminalRequest === threadId;
+  terminalRequest = null;
   const visible = !!panel?.visible;
   const full = visible && panel.full;
   const sidebar = showSidebar && (!visible || (!full && chrome.width >= 1080));
@@ -335,6 +345,7 @@ function layout(thread, project, chrome, showSidebar, { preview, projects, conne
                     cwd: thread.worktreePath ?? project?.workspaceRoot,
                     branch: thread.branch,
                     tab: panel.active,
+                    startIfEmpty,
                     expanded: full,
                     width: panelWidth,
                     height: chrome.height - 65,

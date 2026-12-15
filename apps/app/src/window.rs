@@ -173,6 +173,10 @@ impl Window {
 fn thread_sources(entry: &'static str) -> Sources {
     Sources::single(entry)
         .with(
+            "terminal.js",
+            include_str!("../../../extensions/terminal/views/terminal.js"),
+        )
+        .with(
             "files.js",
             include_str!("../../../extensions/projects/views/files.js"),
         )
@@ -265,10 +269,6 @@ impl Window {
                 .with(
                     "terminal-fixture.js",
                     include_str!("../views/terminal-fixture.js"),
-                )
-                .with(
-                    "terminal.js",
-                    include_str!("../../../extensions/terminal/views/terminal.js"),
                 )
                 .with(
                     "preview.js",
@@ -396,6 +396,10 @@ pub fn live(path: std::path::PathBuf) -> Window {
     let rows = Rc::new(View::load(
         "threads",
         thread_sources(include_str!("../../../extensions/threads/views/live.js"))
+            .with(
+                "session.js",
+                include_str!("../../../extensions/terminal/views/session.js"),
+            )
             .with(
                 "checkout.js",
                 include_str!("../../../extensions/projects/views/checkout.js"),
@@ -712,7 +716,7 @@ mod tests {
         Data::from_json(&json!({"id":id,"chunk":true,"result":[{"sequence":1,"item":item}]}))
     }
 
-    fn connect(rt: &mut Runtime<Window>, rx: &Receiver<Value>) -> String {
+    fn restore_sidebar(rt: &mut Runtime<Window>) {
         let sidebar = chunk(
             "1",
             json!({
@@ -737,6 +741,10 @@ mod tests {
         );
         rt.frame(0.2);
         assert!(rt.find("t").is_some());
+    }
+
+    fn connect(rt: &mut Runtime<Window>, rx: &Receiver<Value>) -> String {
+        restore_sidebar(rt);
         let subscribe = rx.try_recv().unwrap();
         assert_eq!(subscribe["params"]["input"]["threadId"], "t");
         let catalog = rx.try_recv().expect("load real provider labels");
@@ -3643,10 +3651,298 @@ mod tests {
     fn open_surface(rt: &mut Runtime<Window>, key: &str) {
         rt.click("right-panel");
         rt.frame(0.45);
-        assert!(rt.find("surface-terminal").is_none());
+        assert!(rt.find("surface-terminal").is_some());
         assert!(rt.find("surface-globe").is_none());
         rt.click(key);
+        rt.frame(0.016);
+        assert!(
+            !rt.elements()
+                .iter()
+                .any(|e| e.text.as_deref() == Some("Open a surface") && e.opacity > 0.01),
+            "picker overlaps {key}"
+        );
         rt.frame(0.4);
+    }
+
+    #[test]
+    fn live_terminal_detaches_when_another_surface_replaces_it_in_full_screen() {
+        let (mut rt, rx) = live_header();
+        open_surface(&mut rt, "surface-terminal");
+        let list = rx.try_recv().unwrap();
+        reply(
+            &mut rt,
+            &list,
+            json!({"terminals":[{"terminalId":42,"threadId":"t","cwd":"/repo","status":"running"}]}),
+        );
+        let stream = rx.try_recv().unwrap();
+        rt.click("panel-expand");
+        rt.frame(0.5);
+        assert!(rt.find("page").is_none());
+        assert!(rx.try_recv().is_err());
+        rt.click("panel-new");
+        rt.frame(0.3);
+        rt.click("surface-folder");
+        rt.frame(0.3);
+        let calls: Vec<_> = rx.try_iter().collect();
+        assert!(
+            calls.iter().any(|f| f["method"] == "@effect/rpc/Interrupt"
+                && f["params"]["requestId"] == stream["id"]),
+            "hidden terminal still subscribed"
+        );
+        deliver(
+            &mut rt,
+            stream["id"].as_str().unwrap(),
+            json!({"type":"output","data":"YQ=="}),
+        );
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn live_terminal_observes_before_control_and_never_writes_as_a_stale_watcher() {
+        let (mut rt, rx) = live_header();
+        open_surface(&mut rt, "surface-terminal");
+        let list = rx.try_recv().unwrap();
+        assert_eq!(
+            list["params"],
+            json!({"id":"terminal.list","input":{"threadId":"t"}})
+        );
+        let session = json!({"terminalId":42,"threadId":"t","cwd":"/repo","title":"shell","rows":24,"cols":80,"status":"running","openedBy":"agent"});
+        let mut other = session.clone();
+        other["terminalId"] = json!(47);
+        reply(&mut rt, &list, json!({"terminals":[other,session]}));
+        let stream = rx.try_recv().unwrap();
+        assert_eq!(stream["method"], "stream.subscribe");
+        assert_eq!(
+            stream["params"],
+            json!({"id":"terminal.output","input":{"threadId":"t","terminalId":42}})
+        );
+        let id = stream["id"].as_str().unwrap();
+        deliver(
+            &mut rt,
+            id,
+            json!({"type":"snapshot","terminal":session,"attachmentId":"ours","screen":""}),
+        );
+        let read = rx.try_recv().unwrap();
+        assert_eq!(read["params"]["id"], "terminal.read");
+        assert!(rx.try_recv().is_err() && rt.find("terminal-prompt").is_none());
+        assert!(
+            rt.find("terminal-control").is_none(),
+            "Take control jumped ahead of the screen"
+        );
+        for _ in 0..3 {
+            deliver(&mut rt, id, json!({"type":"output","data":"YWJj"}));
+        }
+        assert!(rx.try_recv().is_err(), "parallel PTY reads");
+        reply(&mut rt, &read, json!({"terminal":session,"text":"first"}));
+        let latest = rx.try_recv().unwrap();
+        assert_eq!(latest["params"], read["params"]);
+        reply(
+            &mut rt,
+            &latest,
+            json!({"terminal":session,"text":"real output\nrepo>","cursor":{"x":6,"y":1}}),
+        );
+        assert!(shows(&rt, "real output") && !shows(&rt, "$"));
+        assert!(rx.try_recv().is_err());
+        rt.click("terminal-control");
+        rt.frame(0.1);
+        let take = rx.try_recv().unwrap();
+        assert_eq!(
+            take["params"],
+            json!({"id":"terminal.control","input":{"threadId":"t","terminalId":42,"attachmentId":"ours","cols":80,"rows":24}})
+        );
+        reply(&mut rt, &take, json!({}));
+        deliver(
+            &mut rt,
+            id,
+            json!({"type":"controller","attachmentId":"ours"}),
+        );
+        assert!(rt.find("terminal-prompt").is_some());
+        let prompt = element(&rt, "terminal-prompt");
+        let prefix = rt
+            .elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.text.as_deref() == Some("repo>"))
+            .unwrap();
+        assert_eq!(
+            prefix.rect[1], prompt.rect[1],
+            "input floated below the real prompt"
+        );
+        rt.paste("echo hello");
+        press(&mut rt, rune::Key::Enter);
+        rt.frame(0.1);
+        let write = rx.try_recv().unwrap();
+        assert_eq!(
+            write["params"],
+            json!({"id":"terminal.write","input":{"threadId":"t","terminalId":42,"attachmentId":"ours","data":"echo hello\r"}})
+        );
+        assert!(!shows(&rt, "$ echo hello") && !shows(&rt, "hello"));
+        deliver(
+            &mut rt,
+            id,
+            json!({"type":"controller","attachmentId":"another"}),
+        );
+        reply(&mut rt, &write, json!({}));
+        assert!(rt.find("terminal-prompt").is_none());
+        assert!(rt.find("terminal-control").is_some());
+        rt.click("terminal-menu");
+        rt.frame(0.2);
+        assert!(rt.find("terminal-end").is_none());
+        rt.click("attach-47");
+        rt.frame(0.2);
+        assert!(!shows(&rt, "real output"));
+        let detach = rx.try_recv().unwrap();
+        assert_eq!(detach["method"], "@effect/rpc/Interrupt");
+        assert_eq!(detach["params"]["requestId"], id);
+        let second = rx.try_recv().unwrap();
+        assert_eq!(second["params"]["input"]["terminalId"], 47);
+        deliver(&mut rt, id, json!({"type":"output","data":"YQ=="}));
+        rt.click("panel-close-terminal-1");
+        rt.frame(0.4);
+        assert_eq!(rx.try_recv().unwrap()["params"]["requestId"], second["id"]);
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn live_terminal_does_not_create_after_navigation_list_failure_or_disconnect() {
+        let (mut rt, rx) = live_header();
+        open_surface(&mut rt, "surface-terminal");
+        let old = rx.try_recv().unwrap();
+        rt.click("right-panel");
+        rt.frame(0.4);
+        rt.click("right-panel");
+        rt.frame(0.4);
+        let restored = rx.try_recv().unwrap();
+        assert_eq!(restored["params"]["id"], "terminal.list");
+        reply(&mut rt, &old, json!({"terminals":[]}));
+        reply(&mut rt, &restored, json!({"terminals":[]}));
+        assert!(rt.find("terminal-new").is_some() && rx.try_recv().is_err());
+        let choose = |rt: &mut Runtime<Window>| {
+            rt.click("panel-new");
+            rt.frame(0.3);
+            rt.click("surface-terminal");
+            rt.frame(0.3);
+            rx.try_recv().unwrap()
+        };
+        let failed = choose(&mut rt);
+        receive(
+            &mut rt,
+            Data::from_json(&json!({"id":failed["id"],"error":{"message":"No access"}})),
+        );
+        assert!(shows(&rt, "No access") && rx.try_recv().is_err());
+        let pending = choose(&mut rt);
+        offline(&mut rt);
+        reply(&mut rt, &pending, json!({"terminals":[]}));
+        assert!(rx.try_recv().is_err());
+        restore_sidebar(&mut rt);
+        let calls: Vec<_> = rx.try_iter().collect();
+        assert!(!calls.iter().any(|f| f["params"]["id"] == "terminal.open"));
+        let reconnected = calls
+            .iter()
+            .find(|f| f["params"]["id"] == "terminal.list")
+            .unwrap();
+        reply(&mut rt, reconnected, json!({"terminals":[]}));
+        assert!(rt.find("terminal-new").is_some() && rx.try_recv().is_err());
+    }
+
+    fn started_terminal() -> (Runtime<Window>, Receiver<Value>, String, Value) {
+        let (mut rt, rx) = live_header();
+        open_surface(&mut rt, "surface-terminal");
+        let list = rx.try_recv().unwrap();
+        reply(&mut rt, &list, json!({"terminals":[]}));
+        let open = rx.try_recv().expect(
+            "selecting Terminal in an empty thread should start the shell without another click",
+        );
+        assert!(rx.try_recv().is_err());
+        assert_eq!(open["params"]["id"], "terminal.open");
+        assert_eq!(open["params"]["input"]["threadId"], "t");
+        let session = json!({"terminalId":17,"threadId":"t","cwd":"/repo","title":"shell","cols":70,"rows":22,"status":"running","openedBy":"person"});
+        reply(&mut rt, &open, session.clone());
+        let watcher = rx.try_recv().unwrap();
+        let id = watcher["id"].as_str().unwrap();
+        deliver(
+            &mut rt,
+            id,
+            json!({"type":"snapshot","terminal":session,"attachmentId":"local","screen":""}),
+        );
+        let calls: Vec<_> = rx.try_iter().collect();
+        let take = calls
+            .iter()
+            .find(|f| f["params"]["id"] == "terminal.control")
+            .unwrap();
+        let read = calls
+            .iter()
+            .find(|f| f["params"]["id"] == "terminal.read")
+            .unwrap();
+        deliver(
+            &mut rt,
+            id,
+            json!({"type":"controller","attachmentId":"local"}),
+        );
+        reply(&mut rt, take, json!({}));
+        assert!(
+            rt.find("terminal-prompt").is_none(),
+            "input jumped ahead of the first screen"
+        );
+        reply(
+            &mut rt,
+            read,
+            json!({"terminal":session,"text":"shell ready\n","cursor":{"x":0,"y":1}}),
+        );
+        assert!(
+            (rect(&rt, "terminal-prompt")[1] - rect(&rt, "terminal-line-0")[1] - 21.).abs() < 1.0,
+            "a blank cursor row was printed twice"
+        );
+        (rt, rx, id.to_string(), session)
+    }
+
+    #[test]
+    fn live_terminal_end_allows_only_explicit_restart() {
+        let (mut rt, rx, _, _) = started_terminal();
+        rt.click("terminal-menu");
+        rt.frame(0.2);
+        rt.click("terminal-end");
+        rt.frame(0.2);
+        let close = rx.try_recv().unwrap();
+        assert_eq!(close["params"]["id"], "terminal.close");
+        reply(&mut rt, &close, json!({}));
+        let list = rx
+            .try_iter()
+            .find(|f| f["params"]["id"] == "terminal.list")
+            .unwrap();
+        reply(&mut rt, &list, json!({"terminals":[]}));
+        assert!(rt.find("terminal-new").is_some() && rx.try_recv().is_err());
+        rt.click("terminal-new");
+        rt.frame(0.2);
+        assert_eq!(rx.try_recv().unwrap()["params"]["id"], "terminal.open");
+    }
+
+    #[test]
+    fn live_terminal_picker_starts_an_empty_shell_once_and_disconnect_drops_input() {
+        let (mut rt, rx, watcher, session) = started_terminal();
+        let id = watcher.as_str();
+        rt.paste("echo a");
+        let field = focused(&rt).unwrap();
+        deliver(&mut rt, id, json!({"type":"output","data":"JA=="}));
+        let next = rx.try_recv().unwrap();
+        reply(
+            &mut rt,
+            &next,
+            json!({"terminal":session,"text":"shell ready\n$","cursor":{"x":2,"y":1}}),
+        );
+        assert_eq!(focused(&rt).as_ref(), Some(&field));
+        assert!(shows(&rt, "echo a"), "the arriving prompt erased the draft");
+        rt.paste("\necho b");
+        press(&mut rt, rune::Key::Enter);
+        rt.frame(0.2);
+        assert!(rt.find("terminal-run").is_some() && rx.try_recv().is_err());
+        offline(&mut rt);
+        assert!(rt.find("terminal-run").is_none() && rt.find("terminal-prompt").is_none());
+        deliver(
+            &mut rt,
+            id,
+            json!({"type":"controller","attachmentId":"local"}),
+        );
+        assert!(rx.try_recv().is_err());
     }
 
     #[test]
