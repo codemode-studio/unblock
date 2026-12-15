@@ -13,6 +13,7 @@ const {
   label,
   menu,
   menuLayout,
+  progress,
   menuDivider,
   menuItem,
   menuRow,
@@ -474,10 +475,12 @@ function dropdown(anchor, side, align, child) {
   );
 }
 
-function modelMenu(pick, providers, change) {
+function modelMenu(pick, providers, change, pending) {
   if (!providers.length)
     return menu({ key: "empty-models", width: 220, label: "Model" }, [
-      row({ pad: 8 }, [label("No models available", "control")]),
+      pending
+        ? progress("models-loading", "Loading models", { h: 32, px: 10 })
+        : row({ pad: 8 }, [label("No models available", "control")]),
     ]);
   if (change && !providers.some((p) => p.id === tab))
     tab = providers.find((p) => p.id === pick.provider)?.id ?? providers[0]?.id;
@@ -1002,7 +1005,12 @@ function controls(thread, providers, actions) {
     ),
     overlay:
       open === "model"
-        ? popover("model", "end", field, modelMenu(pick, available, change))
+        ? popover(
+            "model",
+            "end",
+            field,
+            modelMenu(pick, available, change, actions?.catalogPending),
+          )
         : open === "presets"
           ? popover("model", "end", field, presetsEditor(pick, providers))
           : open === "access"

@@ -9,6 +9,7 @@ const {
   iconButton,
   row,
   windowDrag,
+  progress,
   col,
   label,
   icon,
@@ -1117,9 +1118,14 @@ function render(snapshot, visible, layout, selection, select, sidebarHeight, red
       titlebar,
       body,
       live
-        ? row({ key: "kernel-status", h: 30, px: sidebarLayout.inner, align: "center" }, [
-            label(live, "control", { truncate: true }),
-          ])
+        ? row(
+            { key: "kernel-status", label: live, h: 30, px: sidebarLayout.inner, align: "center" },
+            [
+              live === "Connecting" || live === "Reconnecting"
+                ? progress("kernel-" + live.toLowerCase(), live)
+                : label(live, "control", { truncate: true }),
+            ],
+          )
         : footer(snapshot.spaces),
       projectMenu && layout === "by-project" && snapshot.projectById.has(projectMenu)
         ? projectOptions(snapshot.projectById.get(projectMenu), select)

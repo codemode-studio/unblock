@@ -7,7 +7,7 @@ let snapshot = sidebar.indexSidebar(data, []);
 let selection;
 let last;
 let connected = false;
-let status = "Connecting…";
+let status = "Connecting";
 let error;
 const deleteErrors = new Map();
 function select(id) {
@@ -73,7 +73,7 @@ module.exports = {
   offline() {
     connected = false;
     error = null;
-    status = "Reconnecting…";
+    status = "Reconnecting";
   },
   sidebar(frame) {
     if (!frame.chunk) {
@@ -81,7 +81,7 @@ module.exports = {
       error = rpc.interrupted(frame.error)
         ? null
         : rpc.reason(frame.error, "Thread list unavailable. Reopen the app to reconnect.");
-      status = error ? "Disconnected" : "Reconnecting…";
+      status = error ? "Disconnected" : "Reconnecting";
       return;
     }
     for (const { item } of frame.result) {
@@ -207,7 +207,7 @@ module.exports = {
               },
             })
           : row({ grow: 1, w: "full", center: true }, [
-              label(connected ? "No threads" : status, "body"),
+              connected ? label("No threads", "body") : null,
             ]),
     ]);
   },

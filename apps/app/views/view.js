@@ -42,6 +42,13 @@ function spinner(key, size) {
   return ui.spinner({ key, w: size, h: size, shrink: false });
 }
 
+function progress(key, title, props = {}) {
+  return ui.row(
+    { key, label: title, role: "status", align: "center", enter: "none", exit: "none", ...props },
+    [spinner(undefined, 14)],
+  );
+}
+
 function elapsed(key, since, style = "meta", { shimmer = null, ...props } = {}) {
   const ms = Date.parse(since);
   if (!Number.isFinite(ms)) return shimmer;
@@ -794,6 +801,7 @@ module.exports = {
   menuItems,
   menuDivider,
   spinner,
+  progress,
   progressRing: ui.progressRing,
   elapsed,
   fieldAction: ui.fieldAction,

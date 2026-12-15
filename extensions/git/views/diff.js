@@ -341,12 +341,14 @@ module.exports = {
     if (state.error || (state.key && !state.source)) {
       return col({ key: "diff-view", grow: 1, w: "full" }, [
         row({ w: "full", px: 12, h: 52, align: "center", justify: "end" }, [refresh]),
-        label(state.error ?? "Loading changes…", "body", {
-          key: state.error ? "diff-error" : "diff-loading",
-          color: state.error ? "status-danger" : "text-weak",
-          px: 12,
-          wrap: true,
-        }),
+        state.error
+          ? label(state.error, "body", {
+              key: "diff-error",
+              color: "status-danger",
+              px: 12,
+              wrap: true,
+            })
+          : ui.progress("diff-loading", "Loading changes", { px: 12, h: 22 }),
       ]);
     }
     if (input.tab.branchRange && state.serial !== input.tab.serial) {

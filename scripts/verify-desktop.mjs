@@ -290,11 +290,14 @@ await verify(async (socket) => {
       once(snoozed, folders);
 
       await un("stop");
-      await wait({ key: "kernel-status", text: "Reconnecting" });
-      await capture("offline");
+      await wait({ key: "kernel-reconnecting" });
+      const offline = await capture("offline");
+      once(offline, folders);
+      assert.ok(offline.some((e) => e.key === "composer-" + threadId));
       await un("serve", "--detach");
       assert.notEqual(await status(), firstPid);
       const afterRestart = await checkHistory(threadId, project.id, messages, runs, approved);
+      await wait({ key: "kernel-status", text: "Connected" });
       await wait({ key: "snoozed", text: renamed });
       assert.equal(afterRestart.title, renamed);
       assert.ok(afterRestart.autoSettleDisabledAt);

@@ -9,7 +9,7 @@ function mergeStatus(request) {
   if (request.reviewThreads.some((thread) => !thread.isResolved && !thread.isOutdated))
     return "Unresolved comments";
   if (request.reviewDecision === "review-required") return "Review required";
-  if (request.mergeability !== "mergeable") return "Checking mergeability";
+  if (request.mergeability !== "mergeable") return "Merge status unavailable";
 }
 
 function revert(items, request, now) {

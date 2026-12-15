@@ -14,6 +14,7 @@ const {
   menuDivider,
   menuItem,
   menuItems,
+  progress,
   progressRing,
   radius,
   row,
@@ -427,20 +428,19 @@ function confirmDelete(thread, invoke, deletion, busy) {
           weight: 500,
           wrap: true,
         }),
-        label(
-          warning ??
-            (checking && !deletion.allowed
-              ? "Checking the worktree…"
-              : "This permanently deletes the thread, related chats and unshared Unblock worktrees."),
-          "meta",
-          {
-            key: warning ? "delete-warning" : "delete-description",
-            minH: checking ? 32 : undefined,
-            wrap: true,
-            enter: "none",
-            exit: "none",
-          },
-        ),
+        checking && !warning && !deletion.allowed
+          ? progress("delete-checking", "Checking the worktree", { h: 32 })
+          : label(
+              warning ??
+                "This permanently deletes the thread, related chats and unshared Unblock worktrees.",
+              "meta",
+              {
+                key: warning ? "delete-warning" : "delete-description",
+                wrap: true,
+                enter: "none",
+                exit: "none",
+              },
+            ),
       ]),
       row({ w: "full", gap: 8, justify: "end" }, [
         menuRow({ id: "delete-cancel", autoFocus: true }, [

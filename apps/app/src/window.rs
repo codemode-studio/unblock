@@ -819,6 +819,48 @@ mod tests {
         );
     }
 
+    fn progress(rt: &Runtime<Window>, key: &str) {
+        assert!(
+            !rt.elements()
+                .iter()
+                .any(|e| e.text.as_deref().is_some_and(|t| t.ends_with('…'))),
+            "loading text visible at {key}"
+        );
+        let status = element(rt, key);
+        assert!(
+            status.label.is_some() && status.text.is_none(),
+            "{key} needs an accessible, non-text indicator"
+        );
+    }
+
+    #[test]
+    fn live_slow_start_keeps_the_draft_editable_without_loading_text() {
+        let (mut rt, rx) = live_runtime();
+        rt.frame(1. / 60.);
+        progress(&rt, "kernel-connecting");
+        connect(&mut rt, &rx);
+        rt.click("new-thread");
+        rt.frame(0.2);
+        let listing = rx
+            .try_iter()
+            .find(|e| e["params"]["id"] == "projects.list")
+            .unwrap();
+        progress(&rt, "projects-loading");
+        let area = rect(&rt, "composer");
+        rt.click("composer-new");
+        rt.paste("Keep typing");
+        press(&mut rt, rune::Key::Enter);
+        assert!(rx.try_recv().is_err() && rt.find("send").is_none());
+        reply(
+            &mut rt,
+            &listing,
+            json!({"projects":[{"id":"p","title":"Project","workspaceRoot":"/repo"}]}),
+        );
+        assert_eq!(rect(&rt, "composer"), area);
+        assert!(shows(&rt, "Keep typing") && rt.find("projects-loading").is_none());
+        assert!(rx.try_recv().is_err());
+    }
+
     fn live_draft() -> (Runtime<Window>, Receiver<Value>) {
         let (mut rt, rx) = live_runtime();
         let stream = connect(&mut rt, &rx);
@@ -1410,6 +1452,8 @@ mod tests {
         rt.click("model");
         rt.frame(0.1);
         let retry = rx.try_recv().unwrap();
+        progress(&rt, "models-loading");
+        assert!(!shows(&rt, "No models available"));
         reply(
             &mut rt,
             &retry,
@@ -1508,6 +1552,7 @@ mod tests {
             rt.frame(0.1);
         };
         let begin = next(&mut rt);
+        progress(&rt, "uploading-files");
         assert_eq!(begin["params"]["id"], "threads.attachmentBegin");
         assert_eq!(begin["params"]["input"]["name"], "attach.svg");
         assert_eq!(
@@ -1755,7 +1800,9 @@ mod tests {
         assert_eq!(stop["params"]["id"], "threads.interrupt");
         assert_eq!(stop["params"]["input"]["runId"], "run");
         offline(&mut rt);
-        assert!(rt.find("send").is_none());
+        progress(&rt, "kernel-reconnecting");
+        assert!(rt.find("composer-t").is_some() && rt.find("send").is_none());
+        assert_eq!(visible(&rt), 1);
         let next = connect(&mut rt, &rx);
         assert_ne!(next, stream);
         deliver(&mut rt, &next, snapshot("Hi 🚀 there"));
@@ -4111,6 +4158,7 @@ mod tests {
     fn started_terminal() -> (Runtime<Window>, Receiver<Value>, String, Value) {
         let (mut rt, rx) = live_header();
         open_surface(&mut rt, "surface-terminal");
+        progress(&rt, "terminal-loading");
         let list = rx.try_recv().unwrap();
         reply(&mut rt, &list, json!({"terminals":[]}));
         let open = rx.try_recv().expect(
@@ -4212,6 +4260,7 @@ mod tests {
         checkout_read(&rx, "/worktree");
         open_surface(&mut rt, "surface-folder");
         let list = rx.try_recv().unwrap();
+        progress(&rt, "files-loading");
         assert_eq!(
             list["params"],
             json!({"id":"projects.listEntries","input":{"cwd":"/worktree"}})
@@ -4256,6 +4305,7 @@ mod tests {
         assert!(rt.find("entry-unexpected").is_none());
         rt.click("entry-uploads.ts");
         rt.frame(0.3);
+        progress(&rt, "file-loading");
         let read = rx.try_recv().unwrap();
         assert_eq!(
             read["params"],
@@ -4682,6 +4732,25 @@ mod tests {
         assert!(shows(&rt, "Turn 0") && rt.find("history-error").is_none());
         top(&mut rt);
         assert_eq!(rect(&rt, "user-m0")[1] - rect(&rt, "thread-t")[1], 32.);
+        rt.click("composer-t");
+        rt.paste("Unsent note");
+        top(&mut rt);
+        top(&mut rt);
+        let anchored = rect(&rt, "user-m0");
+        offline(&mut rt);
+        assert_eq!(rect(&rt, "user-m0"), anchored);
+        assert!(shows(&rt, "Unsent note") && rt.find("send").is_none());
+        let resumed = connect(&mut rt, &rx);
+        assert_eq!(rect(&rt, "user-m0"), anchored);
+        deliver(
+            &mut rt,
+            &resumed,
+            json!({"kind":"snapshot","hasMoreHistory":true,"historyCursor":"recent",
+            "projection":{"runs":[],"visibleTurnItems":rows(30..60)}}),
+        );
+        settle(&mut rt);
+        assert_eq!(rect(&rt, "user-m0"), anchored);
+        assert!(shows(&rt, "Unsent note") && rx.try_recv().is_err());
         rt.wheel(800., 400., -9000.);
         settle(&mut rt);
         assert!(shows(&rt, "Turn 59") && rx.try_recv().is_err());
@@ -4872,7 +4941,7 @@ mod tests {
             read["params"],
             json!({"id":"git.diff","input":{"folder":"/repo"}})
         );
-        assert!(rt.find("diff-loading").is_some());
+        progress(&rt, "diff-loading");
         assert!(rt.find("panel-tab-diff").is_some());
         assert!(rt.find("panel-new").is_some());
         let patch = json!({"cwd":"/repo","sources":[
@@ -5486,7 +5555,7 @@ mod tests {
         let idle = menu_check(&rx, "t");
         header_action(&mut rt, "options-delete");
         assert!(rx.try_recv().is_err() && !element(&rt, "delete-confirmed").focusable);
-        assert!(shows(&rt, "Checking the worktree…"));
+        progress(&rt, "delete-checking");
         let reason = "This would erase 1 commit in un/616cbc1d. Save a copy first.";
         reply(&mut rt, &idle, json!({"allowed":false,"reason":reason}));
         for message in [reason, "Access denied."] {

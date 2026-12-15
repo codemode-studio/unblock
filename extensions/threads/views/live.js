@@ -40,6 +40,7 @@ let created;
 let submission;
 let listing;
 let catalog;
+let catalogPending = false;
 let providers = [];
 let projects;
 
@@ -73,7 +74,13 @@ function chooseModel(modelSelection) {
 
 function resetThread(threadId) {
   find = null;
-  older = null;
+  const resume = threadId && threadId === active;
+  if (!resume) {
+    older = null;
+    items.clear();
+    decisions.clear();
+    runs.clear();
+  } else if (older) older.key = null;
   stream = null;
   active = threadId;
   meter = null;
@@ -83,11 +90,8 @@ function resetThread(threadId) {
   modelChoice = null;
   awaitingRun = null;
   loaded = false;
-  items.clear();
-  decisions.clear();
   loadError = null;
   run = null;
-  runs.clear();
   refresh();
 }
 
@@ -119,7 +123,15 @@ function activeRun() {
 function apply(item) {
   if (item.kind === "snapshot") {
     loadError = null;
-    older = item.hasMoreHistory && item.historyCursor ? historyPage(item.historyCursor) : null;
+    const first = item.projection.visibleTurnItems[0]?.item.id;
+    if (!item.hasMoreHistory || !item.historyCursor) older = null;
+    else if (!loaded && items.has(first)) {
+      older ??= historyPage(null);
+      for (const [id, message] of items) {
+        if (id === first) break;
+        older.items.set(id, message);
+      }
+    } else older = historyPage(item.historyCursor);
     decisions.clear();
     for (const request of item.projection.runtimeRequests ?? []) recordDecision(request);
     items = new Map(item.projection.visibleTurnItems.map((entry) => [entry.item.id, entry.item]));
@@ -232,7 +244,7 @@ function panel(view, input) {
   if (!connected || !folder) {
     comparison = null;
     reader = null;
-    return notice(connected ? "No checkout for this thread." : "Waiting for the kernel…");
+    return connected ? notice("No checkout for this thread.") : null;
   }
   if (input.tab.kind === "terminal") {
     if (terminal?.threadId !== threadId || terminal.cwd !== folder) {
@@ -489,6 +501,7 @@ function receive(frame) {
     }
   }
   if (catalog && frame.id === catalog) {
+    catalogPending = false;
     providers = frame.result ?? [];
     for (const provider of providers) {
       provider.name ??= provider.id;
@@ -576,9 +589,9 @@ function offline() {
   submission = null;
   listing = null;
   catalog = null;
-  providers = [];
+  catalogPending = false;
   outgoing.length = 0;
-  resetThread(null);
+  resetThread(active);
 }
 
 function notice(message) {
@@ -586,6 +599,7 @@ function notice(message) {
 }
 
 function refreshModels() {
+  catalogPending = true;
   catalog = call("command.invoke", "threads.providers", {});
 }
 
@@ -595,10 +609,12 @@ function draftBase(projectId) {
 
 function draftComposer(view, source) {
   const project = draftBase(source?.projectId);
-  if (!project) return loadError ? null : notice("Add a project before starting a thread.");
+  if (projects && !project)
+    return loadError ? null : notice("Add a project before starting a thread.");
   return timeline.draft(view, { project, projects }, providers, {
     refreshModels,
-    ...attachments.controls("new", call, !!pending),
+    catalogPending,
+    ...attachments.controls("new", call, !!pending || !project),
     template(selected) {
       if (draftChoice?.projectId !== selected.id) {
         draftChoice = {
@@ -636,13 +652,12 @@ function draftComposer(view, source) {
 }
 
 function content(view, { thread, connected, draft, source, cwd }) {
-  if (!connected) return notice("Waiting for the kernel…");
-  if (draft && pending?.id !== "threads.create")
-    return projects ? draftComposer(view, source) : notice("Loading projects…");
+  if (draft && pending?.id !== "threads.create") return draftComposer(view, source);
   const threadId = thread?.threadId ?? "new";
   if (loadError && !loaded)
     return button({ key: "retry", title: "Reconnect", onPress: () => subscribe(threadId) });
-  const running = activeRun();
+  const unavailable = !connected || !loaded;
+  const running = unavailable ? null : activeRun();
   const current = created?.threadId === threadId ? { ...created, ...thread } : thread;
   const savingModel = pending?.id === "threads.setModel" && !!modelChoice;
   if (!savingModel && modelChoice && sameModel(modelChoice, current.modelSelection))
@@ -652,9 +667,11 @@ function content(view, { thread, connected, draft, source, cwd }) {
   return timeline.render(view, { thread: { ...current, modelSelection }, cwd }, providers, {
     refreshModels,
     find,
-    ...attachments.controls(threadId, call, !!pending || !!awaitingRun || !loaded),
+    catalogPending,
+    unavailable,
+    ...attachments.controls(threadId, call, !!pending || !!awaitingRun || unavailable),
     running,
-    older: loaded && older?.cursor ? older : null,
+    older: older?.cursor ? older : null,
     steering: provider?.capabilities?.turns?.supportsActiveSteering,
     send: (text, primary) => submit(threadId, text, primary),
     stop: () => command("threads.interrupt", { threadId, runId: running.id }),
