@@ -39,14 +39,20 @@ const originOf = (linkOrigin: OrchestrationV2LinkOrigin | undefined) =>
         origin: { link, label: linkOrigin.label },
       }));
 
-const callerOfThread = (thread: OrchestrationV2AppThread, machine: EnvironmentId) =>
-  Effect.map(originOf(thread.linkOrigin), (origin) => ({
+const callerOfThread = Effect.fnUntraced(function* (
+  thread: OrchestrationV2AppThread,
+  machine: EnvironmentId,
+) {
+  if (thread.deletedAt !== null)
+    return yield* new ProjectionStore.ProjectionStoreThreadNotFoundError({ threadId: thread.id });
+  return {
     who: "agent" as const,
     thread: thread.id,
     machine,
     level: thread.runtimeMode,
-    ...origin,
-  }));
+    ...(yield* originOf(thread.linkOrigin)),
+  };
+});
 
 /** Who a thread's agent calls the kernel as: the thread's access mode now, and the link that started it. */
 export const agentCaller =

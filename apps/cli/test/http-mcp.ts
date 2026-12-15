@@ -69,12 +69,13 @@ export const connect = async (
     "mcp-session-id": initialized.headers.get("mcp-session-id") ?? "",
     "mcp-protocol-version": "2025-06-18",
   };
-  await post(url, session, { jsonrpc: "2.0", method: "notifications/initialized" });
+  const send = (body: object, signal?: AbortSignal) => post(url, session, body, signal);
+  await send({ jsonrpc: "2.0", method: "notifications/initialized" });
   let nextId = 0;
   const request = async (method: string, params: object = {}, signal?: AbortSignal) => {
     nextId += 1;
     const id = nextId;
-    return replyTo(await post(url, session, { jsonrpc: "2.0", id, method, params }, signal), id);
+    return replyTo(await send({ jsonrpc: "2.0", id, method, params }, signal), id);
   };
   /** Calls tool `name`; aborting `signal` closes the request's connection, as a client that went away. */
   const call = async (name: string, input: object, extra: object = {}, signal?: AbortSignal) => {
@@ -82,6 +83,7 @@ export const connect = async (
     return { text: reply.result?.content?.[0]?.text ?? "", isError: reply.result?.isError };
   };
   return {
+    send,
     tools: async () => ((await request("tools/list")).result?.tools ?? []).map((tool) => tool.name),
     call,
     found: async (query: string) => {

@@ -1771,6 +1771,8 @@ describe("the threads extension", () => {
           return { threadId, ...(yield* nextTurn(threadId)) };
         }),
       );
+      if (own.mcp === undefined) throw new Error("No MCP session.");
+      const agent = await connect(own.mcp.url, own.mcp.authorization);
       const credential = own.environment.UNBLOCK_THREAD_CREDENTIAL ?? "";
       const issuer = own.environment.UNBLOCK_THREAD_SOCKET ?? "";
       const shell = (args: ReadonlyArray<string>, presented = credential, at = home) =>
@@ -1804,10 +1806,13 @@ describe("the threads extension", () => {
       NodeFS.rmSync(other, { recursive: true, force: true });
       await run(complete(own.turn));
       await run(invoke("threads.delete", { threadId: own.threadId }));
+      const denied = await agent.send({ jsonrpc: "2.0", id: 1, method: "tools/list" });
+      await denied.body?.cancel();
       const deleted = await shell(["run", "threads.list"]);
 
       expect({
-        sameAsMcp: own.mcp?.authorization === `Bearer ${credential}`,
+        sameAsMcp: own.mcp.authorization === `Bearer ${credential}`,
+        mcpAfterDeletion: denied.status,
         read: { code: read.code, threadId: JSON.parse(read.stdout).thread.threadId },
         stop,
         linkCode,
@@ -1819,6 +1824,7 @@ describe("the threads extension", () => {
         deleted,
       }).toEqual({
         sameAsMcp: true,
+        mcpAfterDeletion: 401,
         read: { code: 0, threadId: own.threadId },
         stop: {
           code: 1,
