@@ -736,7 +736,7 @@ fn hover_intent() -> HostNode {
         };
         Ok(child
             .on_pointer_move_local(move |window: &mut Window, _, tx| {
-                window.hover(&id, open, tx);
+                window.hover(&id, open, close, tx);
             })
             .on_hover_change(move |window: &mut Window, inside, tx| {
                 if !inside {

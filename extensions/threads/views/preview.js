@@ -1,4 +1,4 @@
-const { col, icon, label, providerIcon, radius, row, tile } = require("./view");
+const { agentIcon, col, icon, label, radius, row, tile } = require("./view");
 
 function detail(symbol, value, mono = false) {
   return row({ w: "full", gap: 10, align: "center" }, [
@@ -8,10 +8,9 @@ function detail(symbol, value, mono = false) {
 }
 
 module.exports = function preview(view, { thread, project, driver }, machine, providers) {
-  const { instanceId, model: slug } = thread.modelSelection;
-  const model = providers
-    .find((provider) => provider.id === instanceId)
-    ?.models.find((candidate) => candidate.slug === slug);
+  const { instanceId, model: slug } = thread.modelSelection ?? {};
+  const provider = providers.find((candidate) => candidate.id === instanceId);
+  const model = provider?.models?.find((candidate) => candidate.slug === slug);
   const worktree = thread.worktreePath?.split("/").slice(-2).join("/");
   return col(
     {
@@ -28,11 +27,20 @@ module.exports = function preview(view, { thread, project, driver }, machine, pr
     [
       label(thread.title, "card", { w: "full", truncate: true }),
       col({ w: "full", gap: 9 }, [
-        detail(tile(project, 16), project.title),
-        detail(icon("machines", "icon-weak"), machine.name),
+        project ? detail(tile(project, 16), project.title) : null,
+        machine?.name ? detail(icon("machines", "icon-weak"), machine.name) : null,
         thread.branch ? detail(icon("branch", "icon-weak"), thread.branch, true) : null,
         worktree ? detail(icon("folder", "icon-weak"), worktree, true) : null,
-        detail(providerIcon(thread, driver, 14), model?.shortName ?? model?.name ?? slug),
+        slug
+          ? detail(
+              agentIcon(
+                driver ?? provider?.driver,
+                14,
+                thread.providerInstanceId ?? instanceId ?? null,
+              ),
+              model?.shortName ?? model?.name ?? slug,
+            )
+          : null,
       ]),
     ],
   );

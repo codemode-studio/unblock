@@ -152,21 +152,20 @@ impl Window {
         tx.live_only();
     }
 
-    pub(crate) fn hover(&mut self, id: &str, delay: f64, tx: &mut rune::Tx) {
+    pub(crate) fn hover(&mut self, id: &str, open: f64, switch: f64, tx: &mut rune::Tx) {
         if self.hover.target.as_deref() == Some(id) {
             return tx.live_only();
         }
         self.hover.target = Some(id.to_owned());
-        if self.hover.shown.is_some() {
-            self.hover.shown = self.hover.target.clone();
-            self.hover.due = None;
-            tx.instant();
-        } else {
-            let due = tx.clock() + delay;
-            self.hover.due = Some(due);
+        self.hover.due = match self.hover.shown.as_deref() {
+            Some(shown) if shown == id => None,
+            Some(_) => Some(tx.clock() + switch),
+            None => Some(tx.clock() + open),
+        };
+        if let Some(due) = self.hover.due {
             tx.wake_at(due);
-            tx.live_only();
         }
+        tx.live_only();
     }
 }
 
@@ -191,6 +190,10 @@ fn thread_sources(entry: &'static str) -> Sources {
         .with(
             "thread.js",
             include_str!("../../../extensions/threads/views/thread.js"),
+        )
+        .with(
+            "preview.js",
+            include_str!("../../../extensions/threads/views/preview.js"),
         )
         .with(
             "header.js",
@@ -269,10 +272,6 @@ impl Window {
                 .with(
                     "terminal-fixture.js",
                     include_str!("../views/terminal-fixture.js"),
-                )
-                .with(
-                    "preview.js",
-                    include_str!("../../../extensions/threads/views/preview.js"),
                 ),
             theme,
             None,
@@ -417,6 +416,7 @@ pub fn live(path: std::path::PathBuf) -> Window {
         let key = args.string("id").ok_or("Missing slot id")?;
         let entry = match args.string("name") {
             Some("sidebar.thread-row") => "render",
+            Some("sidebar.thread-preview") => "preview",
             Some("thread.header") => "header",
             Some("thread.content") => "thread",
             Some("panel.right") => "panel",
@@ -572,6 +572,7 @@ fn view(state: &Window, cx: &mut Cx<Window>) -> El {
             (
                 id,
                 reduced,
+                width.to_bits(),
                 state.shell.script.version(),
                 state.rows.script.version(),
             ),
@@ -617,6 +618,7 @@ pub fn spec() -> AppSpec<Window> {
             }
         }
         let due = s.hover.due.is_some_and(|due| t >= due);
+        let swapping = due && s.hover.shown.is_some() && s.hover.target.is_some();
         if due {
             s.hover.shown = s.hover.target.clone();
             s.hover.due = None;
@@ -637,7 +639,9 @@ pub fn spec() -> AppSpec<Window> {
             | moved
             | s.shell.script.poll(t, tx)
             | s.rows.script.poll(t, tx);
-        if changed {
+        if swapping {
+            tx.instant();
+        } else if changed {
             tx.animated();
         }
         changed
@@ -3062,6 +3066,118 @@ mod tests {
     }
 
     #[test]
+    fn live_sidebar_preview_uses_cached_data_without_selecting_or_loading_a_thread() {
+        let (mut rt, rx) = live_header();
+        sidebar_change(
+            &mut rt,
+            json!({"kind":"project.updated","project":{"id":"other-project","title":"vorea","workspaceRoot":"/vorea"}}),
+        );
+        sidebar_change(
+            &mut rt,
+            json!({"kind":"row.updated","row":{
+                "threadId":"other","projectId":"other-project","title":"Fix retries","section":"active","orderKey":"b",
+                "branch":"retry","worktreePath":"/vorea/worktrees/retry","updatedAt":"2026-12-15T10:10:00Z",
+                "providerInstanceId":"agent","modelSelection":{"instanceId":"agent","model":"demo"}
+            }}),
+        );
+        rt.click("composer-t");
+        rt.paste("unfinished prompt");
+        rt.frame(0.2);
+        let pos = rt.find("other").unwrap();
+        rt.pointer_move(pos.0, pos.1);
+        rt.frame(0.016);
+        rt.frame(0.3);
+        assert!(rt.find("preview-other").is_none());
+        rt.frame(0.1);
+        assert!(
+            rt.find("preview-other").is_some(),
+            "the live row never opened its preview"
+        );
+        for text in ["vorea", "Demo model", "retry", "worktrees/retry"] {
+            assert!(shows(&rt, text), "missing {text}");
+        }
+        assert_eq!(rt.find("other"), Some(pos));
+        assert!(rt.find("selection-t").is_some() && shows(&rt, "unfinished prompt"));
+        assert!(rx.try_recv().is_err());
+        let toggle = rect(&rt, "toggle");
+        rt.click("toggle");
+        rt.frame(0.5);
+        assert!(rt.find("sidebar").is_none() && rt.find("preview-other").is_none());
+        assert_eq!(rect(&rt, "toggle"), toggle);
+        assert!(rect(&rt, "header-project")[0] > toggle[0] + toggle[2]);
+        assert!(shows(&rt, "unfinished prompt"));
+        rt.click("toggle");
+        rt.frame(0.5);
+        assert!(rt.find("preview-other").is_none() && rt.find("selection-t").is_some());
+        assert!(rx.try_recv().is_err());
+
+        let (machine, git) = open_details(&mut rt, &rx, "/repo");
+        reply(&mut rt, &machine, json!({"name":"Studio"}));
+        reply(&mut rt, &git, json!({"isRepo":false}));
+        press(&mut rt, rune::Key::Escape);
+        rt.frame(0.3);
+        rt.click("other");
+        rt.frame(0.5);
+        assert_eq!(rx.try_recv().unwrap()["method"], "@effect/rpc/Interrupt");
+        assert_eq!(
+            rx.try_recv().unwrap()["params"]["input"]["threadId"],
+            "other"
+        );
+        let (x, y) = rt.find("t").unwrap();
+        rt.pointer_move(x, y);
+        rt.frame(0.016);
+        rt.frame(0.4);
+        assert!(rt.find("preview-t").is_some() && shows(&rt, "Studio"));
+        assert!(shows(&rt, "scripted-model") && !shows(&rt, "worktrees/retry"));
+        assert!(rt.find("selection-other").is_some() && rx.try_recv().is_err());
+        offline(&mut rt);
+        assert!(rt.find("preview-t").is_none());
+    }
+
+    #[test]
+    fn live_sidebar_toggle_keeps_the_draft_and_the_open_panel() {
+        let (mut rt, rx) = live_draft();
+        assert!(rt.find("toggle").is_some(), "missing sidebar toggle");
+        rt.click("composer-new");
+        rt.paste("keep this draft");
+        rt.frame(0.2);
+        for _ in 0..2 {
+            rt.click("toggle");
+            rt.frame(0.5);
+            assert!(rt.find("draft-toolbar").is_some() && shows(&rt, "keep this draft"));
+        }
+        assert!(rx.try_recv().is_err());
+        let (mut rt, rx) = live_header();
+        open_surface(&mut rt, "surface-diff");
+        let read = rx.try_recv().unwrap();
+        reply(
+            &mut rt,
+            &read,
+            json!({"sources":[{"id":"working-tree","kind":"working-tree","title":"Uncommitted","diff":""}]}),
+        );
+        for _ in 0..2 {
+            rt.click("toggle");
+            rt.frame(0.5);
+            assert!(rt.find("panel-tab-diff").is_some() && rt.find("diff-empty").is_some());
+        }
+        assert!(rx.try_recv().is_err());
+        let (x, y) = rt.find("t").unwrap();
+        rt.pointer_move(x, y);
+        rt.frame(0.016);
+        rt.frame(0.4);
+        assert!(rt.find("preview-t").is_some());
+        rt.set_viewport((920., 620.), 1.);
+        rt.frame(0.5);
+        assert!(rt.find("sidebar").is_none() && rt.find("preview-t").is_none());
+        rt.click("toggle");
+        rt.frame(0.5);
+        assert!(rt.find("selection-t").is_some() && rt.find("panel").is_none());
+        rt.click("right-panel");
+        rt.frame(0.5);
+        assert!(rt.find("panel-tab-diff").is_some());
+    }
+
+    #[test]
     fn hovering_previews_one_thread_without_selecting_it_or_moving_the_list() {
         let mut rt = desktop_runtime();
         let first = rt.find("thread-002").unwrap();
@@ -3081,8 +3197,22 @@ mod tests {
         let (window_width, window_height) = spec().size;
         assert!(x + width <= window_width && y >= 0. && y + height <= window_height);
         assert_eq!(rt.find("thread-002"), Some(first));
-        rt.pointer_move(next.0, next.1);
-        rt.frame(0.016);
+        rt.frame(0.3);
+        let rested = rt.presented("preview-thread-002").unwrap().0;
+        let between = rt.find("thread-006").unwrap();
+        for (px, py) in [between, next] {
+            rt.pointer_move(px, py);
+            rt.frame(0.016);
+            rt.frame(0.05);
+            assert_eq!(
+                rt.presented("preview-thread-002").map(|card| card.0),
+                Some(rested),
+                "crossing a row moved the open card"
+            );
+            assert!(rt.find("preview-thread-006").is_none());
+            assert!(rt.find("preview-thread-007").is_none());
+        }
+        rt.frame(0.04);
         assert!(rt.find("preview-thread-002").is_none());
         let ([next_x, next_y, _, next_height], _) = rt.presented("preview-thread-007").unwrap();
         assert_eq!(x, next_x);
@@ -3100,6 +3230,15 @@ mod tests {
         assert!(rt.find("preview-thread-007").is_none());
         rt.frame(0.1);
         assert!(rt.find("preview-thread-007").is_some());
+        for (px, py) in [between, first, (600., 400.)] {
+            rt.pointer_move(px, py);
+            rt.frame(0.016);
+            assert!(rt.find("preview-thread-007").is_some());
+            assert!(rt.find("preview-thread-006").is_none());
+            assert!(rt.find("preview-thread-002").is_none());
+        }
+        rt.frame(0.1);
+        assert!(rt.find("preview-thread-007").is_none());
     }
 
     #[test]

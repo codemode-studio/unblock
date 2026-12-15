@@ -2,6 +2,7 @@ const rpc = require("./rpc");
 const { button, col, row, label, copyText, motion } = require("./view");
 const timeline = require("./thread");
 const header = require("./header");
+const threadPreview = require("./preview");
 const diff = require("./diff");
 const checkout = require("./checkout");
 const session = require("./session");
@@ -11,6 +12,7 @@ let serial = 1;
 const outgoing = [];
 let active;
 let details;
+let machine;
 let comparison;
 let reader;
 let terminal;
@@ -249,9 +251,9 @@ function receive(frame) {
   if (details?.machineKey && frame.id === details.machineKey) {
     details.machineKey = null;
     if (frame.error) {
-      details.machine = null;
+      machine = null;
       details.machineError = rpc.reason(frame.error, "Machine unavailable");
-    } else details.machine = { name: frame.result.name };
+    } else machine = { name: frame.result.name };
     return;
   }
   if (details?.gitKey && frame.id === details.gitKey) {
@@ -363,6 +365,7 @@ function receive(frame) {
 }
 
 function offline() {
+  machine = null;
   details = null;
   terminal?.detach();
   terminal = null;
@@ -488,6 +491,9 @@ function content(view, { thread, connected, draft, source, cwd }) {
 
 module.exports = {
   render: require("./line"),
+  preview(view, input) {
+    return threadPreview(view, input, machine, providers);
+  },
   changes: timeline.changes,
   panel,
   offline,
@@ -522,14 +528,13 @@ module.exports = {
       details = null;
       header.reset();
     }
-    return header(view, { ...input, project }, details?.machine, {
+    return header(view, { ...input, project }, machine, {
       details,
       loadDetails() {
         if (!connected || active !== threadId) return;
         details = {
           threadId,
           folder,
-          machine: details?.machine,
           repo:
             details?.repo ??
             (folder

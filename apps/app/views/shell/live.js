@@ -90,6 +90,9 @@ module.exports = {
     const order = snapshot.list.focusOrder;
     return order[order.findIndex((e) => e.id === id) + direction]?.target ?? null;
   },
+  overlay(view, id) {
+    return connected ? sidebar.overlay(snapshot, id) : null;
+  },
   render(view, chrome) {
     const known = snapshot.threads.get(selection);
     if (known) last = known;
@@ -98,17 +101,16 @@ module.exports = {
       known ?? (selection && !draft ? { threadId: selection, title: "New thread" } : null);
     const project = snapshot.projectById.get(thread?.projectId);
     snapshot.live = status;
-    const panel = panels.layout(known, project, chrome, true, { connected });
-    const left = panel.sidebar
-      ? sidebar.render(
-          snapshot,
-          "by-status",
-          selection,
-          select,
-          chrome.height - 16,
-          view.reducedMotion,
-        )
-      : null;
+    const panel = panels.layout(known, project, chrome, { connected });
+    const left = sidebar.render(
+      snapshot,
+      panel.sidebar,
+      "by-status",
+      selection,
+      select,
+      chrome.height - 16,
+      view.reducedMotion,
+    );
     return panels.frame(panel, left, [
       windowDrag([
         row(
@@ -116,7 +118,7 @@ module.exports = {
             key: "page-header",
             h: 48,
             w: "full",
-            pl: panel.sidebar ? 20 : chrome.titlebarInset + 12,
+            pl: panel.headerInset,
             pr: known && !panel.visible ? panels.toggleInset : 12,
             align: "center",
             gap: 10,
@@ -133,7 +135,7 @@ module.exports = {
                     project: draft
                       ? (snapshot.projectById.get(last?.projectId) ?? data.projects[0])
                       : project,
-                    compact: panel.compact || chrome.width - 296 < 520,
+                    compact: panel.compact || chrome.width - (panel.sidebar ? 296 : 24) < 520,
                     connected,
                   },
                 })

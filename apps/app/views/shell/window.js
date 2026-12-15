@@ -7,12 +7,11 @@ let source;
 const applied = new Map();
 let selection;
 let lastThread = null;
-let showSidebar = true;
 let layout = "by-status";
 
-function select(id, sidebarVisible = showSidebar) {
+function select(id, sidebarVisible) {
   selection = id;
-  showSidebar = sidebarVisible;
+  if (sidebarVisible !== undefined) panels.setSidebar(sidebarVisible);
 }
 
 function grouping() {
@@ -103,29 +102,21 @@ module.exports = {
     const glyph = (size) =>
       bot ? ui.avatar(bot.name, bot.avatar.color, size) : icon(selection.toLowerCase());
     const title = bot ? bot.name : selection;
-    function toggleSidebar() {
-      if (panel.visible && chrome.width < 1080) {
-        panels.hide(selection);
-        showSidebar = true;
-      } else showSidebar = !showSidebar;
-    }
     const project = current && snapshot.projectById.get(current.projectId);
-    const panel = panels.layout(current, project, chrome, showSidebar, {
+    const panel = panels.layout(current, project, chrome, {
       preview: source?.previews?.[project?.id],
       projects: snapshot.projects,
     });
-    const sidebar = panel.sidebar
-      ? sidebarView.render(
-          snapshot,
-          layout,
-          selection,
-          select,
-          chrome.height - 16,
-          view.reducedMotion,
-          (patches) => module.exports.patch(patches),
-        )
-      : null;
-    const toggleLeft = chrome.titlebarInset ? chrome.titlebarInset + 8 : 14;
+    const sidebar = sidebarView.render(
+      snapshot,
+      panel.sidebar,
+      layout,
+      selection,
+      select,
+      chrome.height - 16,
+      view.reducedMotion,
+      (patches) => module.exports.patch(patches),
+    );
     const header = ui.row(
       {
         key: "page-header",
@@ -134,7 +125,7 @@ module.exports = {
         shrink: false,
         align: "center",
         gap: 8,
-        pl: panel.sidebar ? 20 : toggleLeft + 28,
+        pl: panel.headerInset,
         pr: current && !panel.visible ? panels.toggleInset : 12,
       },
       [
@@ -156,57 +147,45 @@ module.exports = {
             ]),
       ],
     );
-    return panels.frame(
-      panel,
-      sidebar,
-      [
-        header,
-        ui.box({ w: "full", h: 1, shrink: false, fill: "border-weak" }),
-        current
+    return panels.frame(panel, sidebar, [
+      header,
+      ui.box({ w: "full", h: 1, shrink: false, fill: "border-weak" }),
+      current
+        ? ui.slot({
+            name: "thread.content",
+            id: "thread-" + current.threadId,
+            input: { thread: current, project },
+          })
+        : drafting
           ? ui.slot({
-              name: "thread.content",
-              id: "thread-" + current.threadId,
-              input: { thread: current, project },
-            })
-          : drafting
-            ? ui.slot({
-                name: "thread.draft",
-                id: "draft",
-                input: {
-                  project: draftProject,
-                  group: draftGroup,
-                  projects: snapshot.projects,
-                  template: {
-                    modelSelection: template.modelSelection,
-                    runtimeMode: template.runtimeMode,
-                  },
+              name: "thread.draft",
+              id: "draft",
+              input: {
+                project: draftProject,
+                group: draftGroup,
+                projects: snapshot.projects,
+                template: {
+                  modelSelection: template.modelSelection,
+                  runtimeMode: template.runtimeMode,
                 },
-              })
-            : selection === "Inbox"
-              ? ui.row({ key: "sidebar-controls", w: "full", pad: 16, gap: 8, align: "center" }, [
-                  grouping(),
-                  ui.box({ grow: 1 }),
-                  button({
-                    key: "expand",
-                    title: "Expand all",
-                    onPress: () => sidebarView.expandAll(true),
-                  }),
-                  button({
-                    key: "collapse",
-                    title: "Collapse all",
-                    onPress: () => sidebarView.expandAll(false),
-                  }),
-                ])
-              : null,
-      ],
-      ui.row({ raise: true, pin: { left: toggleLeft, top: 18 } }, [
-        ui.iconButton({
-          key: "toggle",
-          title: panel.sidebar ? "Hide sidebar" : "Show sidebar",
-          symbol: "sidebar",
-          onPress: toggleSidebar,
-        }),
-      ]),
-    );
+              },
+            })
+          : selection === "Inbox"
+            ? ui.row({ key: "sidebar-controls", w: "full", pad: 16, gap: 8, align: "center" }, [
+                grouping(),
+                ui.box({ grow: 1 }),
+                button({
+                  key: "expand",
+                  title: "Expand all",
+                  onPress: () => sidebarView.expandAll(true),
+                }),
+                button({
+                  key: "collapse",
+                  title: "Collapse all",
+                  onPress: () => sidebarView.expandAll(false),
+                }),
+              ])
+            : null,
+    ]);
   },
 };

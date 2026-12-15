@@ -135,10 +135,10 @@ export type ViewScrollOrigin = typeof ViewScrollOrigin.Type;
 
 /**
  * Makes `id` the hovered one once the pointer has rested on its single child for `openDelay`
- * milliseconds, and clears it `closeDelay` milliseconds after the pointer leaves. While one is
- * shown, moving to another shows it at once. A scroll or any press in the window hides it, and
- * it opens again only once the pointer moves and rests. The view's `overlay` export draws the hovered
- * id, so hovering never runs the view's `render`. `pressOnDown` presses on pointer down.
+ * milliseconds. An open preview stays in place until the pointer rests on another row for
+ * `closeDelay` milliseconds or leaves the rows for that long. Scrolling or pressing anywhere
+ * hides the preview until the pointer moves and rests again. The view draws it through its
+ * `overlay` export without calling `render`. `pressOnDown` presses on pointer down.
  */
 export const ViewHoverIntent = Schema.Struct({
   id: Schema.NonEmptyString,

@@ -848,6 +848,7 @@ function indexSidebar(snapshot, providers, bots, spaces, now) {
 }
 
 function overlay(snapshot, id) {
+  if (!snapshot.sidebarVisible) return null;
   const thread = snapshot.threads.get(id);
   if (!thread) return null;
   const project = snapshot.projectById.get(thread.projectId);
@@ -870,7 +871,9 @@ function overlay(snapshot, id) {
   ]);
 }
 
-function render(snapshot, layout, selection, select, sidebarHeight, reducedMotion, edit) {
+function render(snapshot, visible, layout, selection, select, sidebarHeight, reducedMotion, edit) {
+  snapshot.sidebarVisible = visible;
+  if (!visible) return null;
   const live = snapshot.live;
   const height = Math.floor(
     sidebarHeight -
@@ -934,7 +937,7 @@ function render(snapshot, layout, selection, select, sidebarHeight, reducedMotio
         selected,
         () => select(key),
         [slot({ name: "sidebar.thread-row", id: key, input })],
-        { ...options, preview: !live },
+        { ...options, preview: true },
       );
     }
     const selected = !open && members.some((t) => t.threadId === selection);

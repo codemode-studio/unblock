@@ -4,6 +4,7 @@ const toggleInset = 12 + ui.toolbarLayout.size + ui.toolbarLayout.gap;
 const actionsWidth = toggleInset + ui.toolbarLayout.size + ui.toolbarLayout.groupGap;
 const panels = new Map();
 let preferredWidth = 520;
+let showSidebar = true;
 let dragStart;
 let terminalRequest = null;
 
@@ -240,7 +241,7 @@ function tabs(panel, width) {
   ]);
 }
 
-function layout(thread, project, chrome, showSidebar, { preview, projects, connected }) {
+function layout(thread, project, chrome, { preview, projects, connected }) {
   const live = connected !== undefined;
   const threadId = thread?.threadId;
   const panel = threadId && state(threadId);
@@ -249,6 +250,11 @@ function layout(thread, project, chrome, showSidebar, { preview, projects, conne
   const visible = !!panel?.visible;
   const full = visible && panel.full;
   const sidebar = showSidebar && (!visible || (!full && chrome.width >= 1080));
+  const toggleLeft = chrome.titlebarInset ? chrome.titlebarInset + 8 : 14;
+  function toggleSidebar() {
+    if (visible && chrome.width < 1080) toggle(panel);
+    showSidebar = !sidebar;
+  }
   const max = chrome.width - (sidebar ? 280 : 8) - 16 - 400;
   const width = Math.min(max, preferredWidth);
   const resizing = dragStart !== undefined;
@@ -389,6 +395,17 @@ function layout(thread, project, chrome, showSidebar, { preview, projects, conne
     active: visible ? panel.active.kind : null,
     full,
     sidebar,
+    headerInset: sidebar ? 20 : toggleLeft + ui.toolbarLayout.size,
+    sidebarToggle: full
+      ? null
+      : row({ raise: true, pin: { left: toggleLeft, top: 18 } }, [
+          iconButton({
+            key: "toggle",
+            title: sidebar ? "Hide sidebar" : "Show sidebar",
+            symbol: "sidebar",
+            onPress: toggleSidebar,
+          }),
+        ]),
     compact: visible && chrome.width - (sidebar ? 280 : 8) - 16 - width < 520,
     motion,
     divider,
@@ -407,7 +424,7 @@ function layout(thread, project, chrome, showSidebar, { preview, projects, conne
   };
 }
 
-function frame(panel, sidebar, children, overlay) {
+function frame(panel, sidebar, children) {
   return ui.row({ w: "full", h: "full", fill: "bg-weak", py: 8, pr: 8 }, [
     ui.motion(
       {
@@ -439,7 +456,7 @@ function frame(panel, sidebar, children, overlay) {
     panel.divider,
     panel.frame,
     panel.toggleButton,
-    panel.full ? null : overlay,
+    panel.sidebarToggle,
   ]);
 }
 
@@ -454,8 +471,8 @@ module.exports = {
     const tab = state(id).tabs.find((entry) => entry.id === tabId);
     if (tab) tab.title = title;
   },
-  hide(id) {
-    if (state(id).visible) toggle(state(id));
+  setSidebar(visible) {
+    showSidebar = visible;
   },
   remove(id) {
     panels.delete(id);

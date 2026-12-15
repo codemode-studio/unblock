@@ -523,6 +523,23 @@ await verify(async (socket) => {
       const clean = await capture("diff-empty");
       assert.ok(!clean.some((e) => e.text === after || e.key === "diff-file-0"));
       passed("Diff refreshed the isolated worktree and showed no patch in the clean checkout");
+
+      await input({ type: "move", key: created.threadId });
+      await wait({ key: "preview-" + created.threadId, text: projection.thread.branch });
+      const preview = await capture("worktree-preview");
+      assert.ok(preview.some((e) => e.key === "composer-" + threadId));
+      assert.ok(preview.some((e) => e.key === "diff-empty"));
+      await tap("toggle");
+      const hidden = await capture("sidebar-hidden");
+      assert.ok(
+        !hidden.some((e) => e.key === "sidebar" || e.key === "preview-" + created.threadId),
+      );
+      await tap("toggle");
+      await wait({ key: created.threadId, text: resumed });
+      const withSidebar = await capture("sidebar-restored");
+      assert.ok(withSidebar.some((e) => e.key === "selection-" + threadId));
+      assert.ok(withSidebar.some((e) => e.key === "diff-empty"));
+      passed("Previewed another worktree and toggled the sidebar without leaving the clean diff");
     } catch (error) {
       await capture("failure").catch(() => {});
       throw error;
