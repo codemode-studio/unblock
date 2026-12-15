@@ -111,11 +111,6 @@
   ],
   "files": [
     {
-      "upstream": "packages/provider-kiro/src/client.ts",
-      "local": "src/client.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
-    },
-    {
       "upstream": "packages/provider-kiro/src/server/acpSupport.ts",
       "local": "src/server/acpSupport.ts",
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
@@ -134,11 +129,6 @@
     {
       "upstream": "packages/provider-kiro/src/settings.ts",
       "local": "src/settings.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
-    },
-    {
-      "upstream": "packages/provider-kiro/src/testing.ts",
-      "local": "src/testing.ts",
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     }
   ]

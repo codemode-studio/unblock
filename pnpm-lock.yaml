@@ -1201,9 +1201,6 @@ importers:
       '@unblock/provider-kiro':
         specifier: workspace:*
         version: link:../provider-kiro
-      '@unblock/provider-testing':
-        specifier: workspace:*
-        version: link:../provider-testing
       typescript:
         specifier: 'catalog:'
         version: 7.0.2
@@ -1416,9 +1413,6 @@ importers:
       '@types/node':
         specifier: 'catalog:'
         version: 24.12.4
-      '@unblock/provider-testing':
-        specifier: workspace:*
-        version: link:../provider-testing
       typescript:
         specifier: 'catalog:'
         version: 7.0.2
@@ -1484,9 +1478,6 @@ importers:
       '@types/node':
         specifier: 'catalog:'
         version: 24.12.4
-      '@unblock/provider-testing':
-        specifier: workspace:*
-        version: link:../provider-testing
       typescript:
         specifier: 'catalog:'
         version: 7.0.2
@@ -1518,40 +1509,6 @@ importers:
       '@effect/platform-node':
         specifier: 'catalog:'
         version: 4.2.1(effect@4.2.1)(redis@6.4.0)
-      '@effect/vitest':
-        specifier: 'catalog:'
-        version: 4.2.1(effect@4.2.1)(vitest@5.1.2)
-      '@types/node':
-        specifier: 'catalog:'
-        version: 24.12.4
-      '@unblock/provider-testing':
-        specifier: workspace:*
-        version: link:../provider-testing
-      typescript:
-        specifier: 'catalog:'
-        version: 7.0.2
-      vite-plus:
-        specifier: 'catalog:'
-        version: 1.9.0(@types/node@24.12.4)(@vitest/ui@5.1.2)(typescript@7.0.2)(yaml@2.9.0)
-
-  packages/provider-testing:
-    dependencies:
-      '@effect/platform-node':
-        specifier: 'catalog:'
-        version: 4.2.1(effect@4.2.1)(redis@6.4.0)
-      '@unblock/orchestration-contracts':
-        specifier: workspace:*
-        version: link:../orchestration-contracts
-      '@unblock/orchestration-shared':
-        specifier: workspace:*
-        version: link:../orchestration-shared
-      '@unblock/provider-core':
-        specifier: workspace:*
-        version: link:../provider-core
-      effect:
-        specifier: 'catalog:'
-        version: 4.2.1
-    devDependencies:
       '@effect/vitest':
         specifier: 'catalog:'
         version: 4.2.1(effect@4.2.1)(vitest@5.1.2)

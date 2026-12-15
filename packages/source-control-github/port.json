@@ -123,11 +123,6 @@
       "patch": "Errors name our fixes, `source-control.chooseAccount`, `source-control.token` and `gh auth login`, instead of upstream's Settings page, and the access hint no longer tells an agent that the user needs to know."
     },
     {
-      "upstream": "packages/source-control-github/src/server/GitHubIssueTracker.test.ts",
-      "local": "src/server/GitHubIssueTracker.test.ts",
-      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
-    },
-    {
       "upstream": "packages/source-control-github/src/server/GitHubIssueTracker.ts",
       "local": "src/server/GitHubIssueTracker.ts",
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0",
@@ -140,20 +135,10 @@
       "patch": "Carry a pull request's new base: source-control.update moves a pull request to another base branch, which upstream's edit leaves out. Proven by apps/cli/test/source-control.test.ts (\"edits a pull request's title, body and base\")."
     },
     {
-      "upstream": "packages/source-control-github/src/server/GitHubPullRequestProvider.test.ts",
-      "local": "src/server/GitHubPullRequestProvider.test.ts",
-      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
-    },
-    {
       "upstream": "packages/source-control-github/src/server/GitHubPullRequestProvider.ts",
       "local": "src/server/GitHubPullRequestProvider.ts",
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0",
       "patch": "Carry a pull request's new base: source-control.update moves a pull request to another base branch, which upstream's edit leaves out. Proven by apps/cli/test/source-control.test.ts (\"edits a pull request's title, body and base\"). With rowsOnly, listChangeRequestsAcross skips the coverage searches for silent repositories and the mergeability recheck, so the inbox's read is the one search it counts in the account's budget. Proven by apps/cli/test/inbox.test.ts (five searches per account read)."
-    },
-    {
-      "upstream": "packages/source-control-github/src/server/GitHubQuota.test.ts",
-      "local": "src/server/GitHubQuota.test.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "packages/source-control-github/src/server/GitHubQuota.ts",
@@ -196,11 +181,6 @@
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
-      "upstream": "packages/source-control-github/src/server/gitHubGraphQlClient.test.ts",
-      "local": "src/server/gitHubGraphQlClient.test.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
-    },
-    {
       "upstream": "packages/source-control-github/src/server/gitHubGraphQlClient.ts",
       "local": "src/server/gitHubGraphQlClient.ts",
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
@@ -216,19 +196,9 @@
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
     },
     {
-      "upstream": "packages/source-control-github/src/server/gitHubPullRequestEvents.test.ts",
-      "local": "src/server/gitHubPullRequestEvents.test.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
-    },
-    {
       "upstream": "packages/source-control-github/src/server/gitHubPullRequestEvents.ts",
       "local": "src/server/gitHubPullRequestEvents.ts",
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
-    },
-    {
-      "upstream": "packages/source-control-github/src/server/gitHubPullRequestJson.test.ts",
-      "local": "src/server/gitHubPullRequestJson.test.ts",
-      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
     },
     {
       "upstream": "packages/source-control-github/src/server/gitHubPullRequestJson.ts",
@@ -238,11 +208,6 @@
     {
       "upstream": "packages/source-control-github/src/server/gitHubPullRequests.ts",
       "local": "src/server/gitHubPullRequests.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
-    },
-    {
-      "upstream": "packages/source-control-github/src/server/gitHubRepositoryResolution.test.ts",
-      "local": "src/server/gitHubRepositoryResolution.test.ts",
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
@@ -302,11 +267,6 @@
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
-      "upstream": "packages/source-control-github/src/shared/definition.test.ts",
-      "local": "src/shared/definition.test.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
-    },
-    {
       "upstream": "packages/source-control-github/src/shared/definition.ts",
       "local": "src/shared/definition.ts",
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
@@ -339,11 +299,5 @@
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     }
   ],
-  "portOnly": [
-    "src/server/GitHubIssueTracker.test.ts",
-    "src/server/GitHubQuota.test.ts",
-    "src/server/gitHubPullRequestJson.test.ts",
-    "src/server/gitHubRepositoryResolution.test.ts",
-    "src/shared/definition.test.ts"
-  ]
+  "portOnly": []
 }

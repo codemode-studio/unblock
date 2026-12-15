@@ -111,30 +111,9 @@
   ],
   "files": [
     {
-      "upstream": "packages/provider-acp-registry/src/client.ts",
-      "local": "src/client.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
-    },
-    {
-      "upstream": "packages/provider-acp-registry/src/server.ts",
-      "local": "src/server.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
-    },
-    {
-      "upstream": "packages/provider-acp-registry/src/server/AcpRegistryRuntimeCoordinator.test.ts",
-      "local": "src/server/AcpRegistryRuntimeCoordinator.test.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
-    },
-    {
       "upstream": "packages/provider-acp-registry/src/server/AcpRegistryRuntimeCoordinator.ts",
       "local": "src/server/AcpRegistryRuntimeCoordinator.ts",
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
-    },
-    {
-      "upstream": "packages/provider-acp-registry/src/server/AcpRegistrySupport.test.ts",
-      "local": "src/server/AcpRegistrySupport.test.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282",
-      "patch": "Copy the archive into a Uint8Array over an ArrayBuffer, which our TypeScript's Response accepts."
     },
     {
       "upstream": "packages/provider-acp-registry/src/server/AcpRegistrySupport.ts",
@@ -149,18 +128,8 @@
       "patch": "Exports acpRegistryCapabilities, the capabilities the adapter declares from its settings alone, so an agent's listing carries them without starting its program."
     },
     {
-      "upstream": "packages/provider-acp-registry/src/server/auth.test.ts",
-      "local": "src/server/auth.test.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
-    },
-    {
       "upstream": "packages/provider-acp-registry/src/server/auth.ts",
       "local": "src/server/auth.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
-    },
-    {
-      "upstream": "packages/provider-acp-registry/src/server/authenticationState.test.ts",
-      "local": "src/server/authenticationState.test.ts",
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
@@ -184,11 +153,6 @@
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
-      "upstream": "packages/provider-acp-registry/src/server/driver.test.ts",
-      "local": "src/server/driver.test.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
-    },
-    {
       "upstream": "packages/provider-acp-registry/src/server/driver.ts",
       "local": "src/server/driver.ts",
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
@@ -196,11 +160,6 @@
     {
       "upstream": "packages/provider-acp-registry/src/server/droidAcp.ts",
       "local": "src/server/droidAcp.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
-    },
-    {
-      "upstream": "packages/provider-acp-registry/src/server/kimiAcp.test.ts",
-      "local": "src/server/kimiAcp.test.ts",
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
@@ -214,11 +173,6 @@
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
-      "upstream": "packages/provider-acp-registry/src/server/mcpTransport.test.ts",
-      "local": "src/server/mcpTransport.test.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
-    },
-    {
       "upstream": "packages/provider-acp-registry/src/server/mcpTransport.ts",
       "local": "src/server/mcpTransport.ts",
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
@@ -226,11 +180,6 @@
     {
       "upstream": "packages/provider-acp-registry/src/server/ompAcp.ts",
       "local": "src/server/ompAcp.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
-    },
-    {
-      "upstream": "packages/provider-acp-registry/src/server/opencodeAcp.test.ts",
-      "local": "src/server/opencodeAcp.test.ts",
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
@@ -244,11 +193,6 @@
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
-      "upstream": "packages/provider-acp-registry/src/server/sessionPages.test.ts",
-      "local": "src/server/sessionPages.test.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
-    },
-    {
       "upstream": "packages/provider-acp-registry/src/server/sessionPages.ts",
       "local": "src/server/sessionPages.ts",
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
@@ -259,16 +203,6 @@
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
     },
     {
-      "upstream": "packages/provider-acp-registry/src/server/testing/AcpRegistrySupport.npm.fixture.sh",
-      "local": "src/server/testing/AcpRegistrySupport.npm.fixture.sh",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
-    },
-    {
-      "upstream": "packages/provider-acp-registry/src/server/testing/AcpRegistrySupport.uv.fixture.sh",
-      "local": "src/server/testing/AcpRegistrySupport.uv.fixture.sh",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
-    },
-    {
       "upstream": "packages/provider-acp-registry/src/server/textGeneration.ts",
       "local": "src/server/textGeneration.ts",
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
@@ -277,14 +211,7 @@
       "upstream": "packages/provider-acp-registry/src/settings.ts",
       "local": "src/settings.ts",
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
-    },
-    {
-      "upstream": "packages/provider-acp-registry/src/testing.ts",
-      "local": "src/testing.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     }
   ],
-  "portOnly": [
-    "src/server/AcpRegistryRuntimeCoordinator.test.ts"
-  ]
+  "portOnly": []
 }

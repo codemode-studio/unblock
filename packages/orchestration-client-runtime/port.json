@@ -102,19 +102,9 @@
   ],
   "files": [
     {
-      "upstream": "packages/client-runtime/src/composerModelMentions.test.ts",
-      "local": "src/composerModelMentions.test.ts",
-      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
-    },
-    {
       "upstream": "packages/client-runtime/src/composerModelMentions.ts",
       "local": "src/composerModelMentions.ts",
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
-    },
-    {
-      "upstream": "packages/client-runtime/src/modelSearch.test.ts",
-      "local": "src/modelSearch.test.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
     },
     {
       "upstream": "packages/client-runtime/src/modelSearch.ts",
@@ -132,11 +122,6 @@
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
     },
     {
-      "upstream": "packages/client-runtime/src/state/threadInbox.test.ts",
-      "local": "src/state/threadInbox.test.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
       "upstream": "packages/client-runtime/src/state/threadInbox.ts",
       "local": "src/state/threadInbox.ts",
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
@@ -145,17 +130,6 @@
       "upstream": "packages/client-runtime/src/state/threadSettled.ts",
       "local": "src/state/threadSettled.ts",
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
-    },
-    {
-      "upstream": "packages/client-runtime/src/state/threadSnoozed.test.ts",
-      "local": "src/state/threadSnoozed.test.ts",
-      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0",
-      "patch": "Undo planning (threadUndo.ts) is client code not ported: its import and its describe block are cut."
-    },
-    {
-      "upstream": "packages/client-runtime/src/state/threadSort.test.ts",
-      "local": "src/state/threadSort.test.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/client-runtime/src/state/threadSort.ts",
@@ -186,10 +160,5 @@
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     }
   ],
-  "portOnly": [
-    "src/composerModelMentions.test.ts",
-    "src/modelSearch.test.ts",
-    "src/state/threadInbox.test.ts",
-    "src/state/threadSort.test.ts"
-  ]
+  "portOnly": []
 }

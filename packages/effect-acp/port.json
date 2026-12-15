@@ -124,16 +124,6 @@
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
-      "upstream": "packages/effect-acp/src/agent.ts",
-      "local": "src/agent.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
-    },
-    {
-      "upstream": "packages/effect-acp/src/client.test.ts",
-      "local": "src/client.test.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
-    },
-    {
       "upstream": "packages/effect-acp/src/client.ts",
       "local": "src/client.ts",
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
@@ -144,18 +134,8 @@
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
     },
     {
-      "upstream": "packages/effect-acp/src/errors.test.ts",
-      "local": "src/errors.test.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
-    },
-    {
       "upstream": "packages/effect-acp/src/errors.ts",
       "local": "src/errors.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
-    },
-    {
-      "upstream": "packages/effect-acp/src/protocol.test.ts",
-      "local": "src/protocol.test.ts",
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
@@ -169,29 +149,11 @@
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
-      "upstream": "packages/effect-acp/src/schema.test.ts",
-      "local": "src/schema.test.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
-    },
-    {
       "upstream": "packages/effect-acp/src/schema.ts",
       "local": "src/schema.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
-    },
-    {
-      "upstream": "packages/effect-acp/test/fixtures/acp-mock-peer.ts",
-      "local": "test/fixtures/acp-mock-peer.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
-    },
-    {
-      "upstream": "packages/effect-acp/test/fixtures/antigravity-initialize.json",
-      "local": "test/fixtures/antigravity-initialize.json",
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     }
   ],
   "standins": [],
-  "portOnly": [
-    "src/errors.test.ts",
-    "src/schema.test.ts"
-  ]
+  "portOnly": []
 }

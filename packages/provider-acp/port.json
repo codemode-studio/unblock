@@ -115,20 +115,10 @@
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
     },
     {
-      "upstream": "packages/provider-acp/src/server/adapter.test.ts",
-      "local": "src/server/adapter.test.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
-    },
-    {
       "upstream": "packages/provider-acp/src/server/adapter.ts",
       "local": "src/server/adapter.ts",
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0",
       "patch": "The ACP agent's process environment carries the session's agent device variables (agentDeviceVariables), as the Claude adapter's does, so its shell acts as its thread; upstream applies them only for Claude."
-    },
-    {
-      "upstream": "packages/provider-acp/src/server/clientPolicy.test.ts",
-      "local": "src/server/clientPolicy.test.ts",
-      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
     },
     {
       "upstream": "packages/provider-acp/src/server/clientPolicy.ts",
@@ -136,19 +126,8 @@
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
     },
     {
-      "upstream": "packages/provider-acp/src/server/clientTerminals.test.ts",
-      "local": "src/server/clientTerminals.test.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282",
-      "patch": "Spell the mixed-case variables as unblock_, so they still fold to the renamed UNBLOCK_ names on case-insensitive Windows."
-    },
-    {
       "upstream": "packages/provider-acp/src/server/clientTerminals.ts",
       "local": "src/server/clientTerminals.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
-    },
-    {
-      "upstream": "packages/provider-acp/src/server/elicitationForm.test.ts",
-      "local": "src/server/elicitationForm.test.ts",
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
@@ -157,28 +136,13 @@
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
-      "upstream": "packages/provider-acp/src/server/mcpOverAcpBridge.test.ts",
-      "local": "src/server/mcpOverAcpBridge.test.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
-    },
-    {
       "upstream": "packages/provider-acp/src/server/mcpOverAcpBridge.ts",
       "local": "src/server/mcpOverAcpBridge.ts",
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
     },
     {
-      "upstream": "packages/provider-acp/src/server/nativeLogging.test.ts",
-      "local": "src/server/nativeLogging.test.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
-    },
-    {
       "upstream": "packages/provider-acp/src/server/nativeLogging.ts",
       "local": "src/server/nativeLogging.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
-    },
-    {
-      "upstream": "packages/provider-acp/src/server/runtimeModel.test.ts",
-      "local": "src/server/runtimeModel.test.ts",
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
@@ -187,18 +151,8 @@
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
-      "upstream": "packages/provider-acp/src/server/sessionConfig.test.ts",
-      "local": "src/server/sessionConfig.test.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
-    },
-    {
       "upstream": "packages/provider-acp/src/server/sessionConfig.ts",
       "local": "src/server/sessionConfig.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
-    },
-    {
-      "upstream": "packages/provider-acp/src/server/stderr.test.ts",
-      "local": "src/server/stderr.test.ts",
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
@@ -207,8 +161,5 @@
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     }
   ],
-  "portOnly": [
-    "src/server/nativeLogging.test.ts",
-    "src/server/stderr.test.ts"
-  ]
+  "portOnly": []
 }

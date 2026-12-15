@@ -103,29 +103,14 @@
   ],
   "files": [
     {
-      "upstream": "packages/provider-core/src/client.ts",
-      "local": "src/client.ts",
-      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
-    },
-    {
       "upstream": "packages/provider-core/src/server/IdAllocator.ts",
       "local": "src/server/IdAllocator.ts",
-      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
-    },
-    {
-      "upstream": "packages/provider-core/src/server/McpProviderSessions.test.ts",
-      "local": "src/server/McpProviderSessions.test.ts",
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
     },
     {
       "upstream": "packages/provider-core/src/server/McpProviderSessions.ts",
       "local": "src/server/McpProviderSessions.ts",
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
-    },
-    {
-      "upstream": "packages/provider-core/src/server/ModelCatalog.test.ts",
-      "local": "src/server/ModelCatalog.test.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/provider-core/src/server/ModelCatalog.ts",
@@ -153,11 +138,6 @@
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
-      "upstream": "packages/provider-core/src/server/ProviderLatestVersions.test.ts",
-      "local": "src/server/ProviderLatestVersions.test.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
       "upstream": "packages/provider-core/src/server/ProviderLatestVersions.ts",
       "local": "src/server/ProviderLatestVersions.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
@@ -168,11 +148,6 @@
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
     },
     {
-      "upstream": "packages/provider-core/src/server/attachmentPrompt.test.ts",
-      "local": "src/server/attachmentPrompt.test.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
       "upstream": "packages/provider-core/src/server/attachmentPrompt.ts",
       "local": "src/server/attachmentPrompt.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
@@ -180,11 +155,6 @@
     {
       "upstream": "packages/provider-core/src/server/auth.ts",
       "local": "src/server/auth.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
-      "upstream": "packages/provider-core/src/server/collectStreamText.test.ts",
-      "local": "src/server/collectStreamText.test.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
@@ -208,11 +178,6 @@
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
-      "upstream": "packages/provider-core/src/server/failure.test.ts",
-      "local": "src/server/failure.test.ts",
-      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
-    },
-    {
       "upstream": "packages/provider-core/src/server/failure.ts",
       "local": "src/server/failure.ts",
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
@@ -223,19 +188,8 @@
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
     },
     {
-      "upstream": "packages/provider-core/src/server/instanceEnvironment.test.ts",
-      "local": "src/server/instanceEnvironment.test.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282",
-      "patch": "Names the AppImage mount folder after Unblock, which the renames do not reach after an underscore."
-    },
-    {
       "upstream": "packages/provider-core/src/server/instanceEnvironment.ts",
       "local": "src/server/instanceEnvironment.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
-      "upstream": "packages/provider-core/src/server/instanceIdentity.ts",
-      "local": "src/server/instanceIdentity.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
@@ -244,19 +198,9 @@
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
     },
     {
-      "upstream": "packages/provider-core/src/server/maintenanceResolver.test.ts",
-      "local": "src/server/maintenanceResolver.test.ts",
-      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
-    },
-    {
       "upstream": "packages/provider-core/src/server/maintenanceResolver.ts",
       "local": "src/server/maintenanceResolver.ts",
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
-    },
-    {
-      "upstream": "packages/provider-core/src/server/managedProvider.test.ts",
-      "local": "src/server/managedProvider.test.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/provider-core/src/server/managedProvider.ts",
@@ -264,20 +208,10 @@
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
     },
     {
-      "upstream": "packages/provider-core/src/server/mcpSession.test.ts",
-      "local": "src/server/mcpSession.test.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
       "upstream": "packages/provider-core/src/server/mcpSession.ts",
       "local": "src/server/mcpSession.ts",
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0",
       "patch": "Adds agentDeviceVariables, the session's agent device variables without its PATH shims, for adapters that hand an agent's processes an environment to merge. Adds readOnlyTools, the tools of Unblock's MCP server a read-only caller may run, which the host gives each session. Codex's direct-only tools are threads_wait and threads_delegate, the names of Unblock's blocking wait and delegate tools; upstream's names do not exist here."
-    },
-    {
-      "upstream": "packages/provider-core/src/server/mcpToolPresentation.test.ts",
-      "local": "src/server/mcpToolPresentation.test.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/provider-core/src/server/mcpToolPresentation.ts",
@@ -290,20 +224,9 @@
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
-      "upstream": "packages/provider-core/src/server/notification.test.ts",
-      "local": "src/server/notification.test.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
       "upstream": "packages/provider-core/src/server/notification.ts",
       "local": "src/server/notification.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
-      "upstream": "packages/provider-core/src/server/orchestrationInstructions.test.ts",
-      "local": "src/server/orchestrationInstructions.test.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169",
-      "patch": "Checks the deferred-tools note for callTool, our name for tool_call, in place of the delegate_task it no longer names."
     },
     {
       "upstream": "packages/provider-core/src/server/orchestrationInstructions.ts",
@@ -317,18 +240,8 @@
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
     },
     {
-      "upstream": "packages/provider-core/src/server/processGroup.test.ts",
-      "local": "src/server/processGroup.test.ts",
-      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
-    },
-    {
       "upstream": "packages/provider-core/src/server/processGroup.ts",
       "local": "src/server/processGroup.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
-      "upstream": "packages/provider-core/src/server/providerAuthFlow.test.ts",
-      "local": "src/server/providerAuthFlow.test.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
@@ -339,11 +252,6 @@
     {
       "upstream": "packages/provider-core/src/server/randomUuid.ts",
       "local": "src/server/randomUuid.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
-      "upstream": "packages/provider-core/src/server/runtimeInstructions.test.ts",
-      "local": "src/server/runtimeInstructions.test.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
@@ -359,11 +267,6 @@
     {
       "upstream": "packages/provider-core/src/server/snapshot.ts",
       "local": "src/server/snapshot.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
-      "upstream": "packages/provider-core/src/server/snapshotProbe.test.ts",
-      "local": "src/server/snapshotProbe.test.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
@@ -387,11 +290,6 @@
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
-      "upstream": "packages/provider-core/src/server/textGenerationOperations.test.ts",
-      "local": "src/server/textGenerationOperations.test.ts",
-      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
-    },
-    {
       "upstream": "packages/provider-core/src/server/textGenerationOperations.ts",
       "local": "src/server/textGenerationOperations.ts",
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0",
@@ -403,29 +301,14 @@
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
-      "upstream": "packages/provider-core/src/server/textGenerationPrompts.test.ts",
-      "local": "src/server/textGenerationPrompts.test.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
       "upstream": "packages/provider-core/src/server/textGenerationPrompts.ts",
       "local": "src/server/textGenerationPrompts.ts",
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
-      "upstream": "packages/provider-core/src/server/textGenerationUtils.test.ts",
-      "local": "src/server/textGenerationUtils.test.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
       "upstream": "packages/provider-core/src/server/textGenerationUtils.ts",
       "local": "src/server/textGenerationUtils.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
-      "upstream": "packages/provider-core/src/server/threadTitleContext.test.ts",
-      "local": "src/server/threadTitleContext.test.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "packages/provider-core/src/server/threadTitleContext.ts",
@@ -438,34 +321,10 @@
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
-      "upstream": "packages/provider-core/src/server/usageLimits.test.ts",
-      "local": "src/server/usageLimits.test.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
       "upstream": "packages/provider-core/src/server/usageLimits.ts",
       "local": "src/server/usageLimits.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     }
   ],
-  "portOnly": [
-    "src/server/McpProviderSessions.test.ts",
-    "src/server/ModelCatalog.test.ts",
-    "src/server/ProviderLatestVersions.test.ts",
-    "src/server/attachmentPrompt.test.ts",
-    "src/server/collectStreamText.test.ts",
-    "src/server/failure.test.ts",
-    "src/server/maintenanceResolver.test.ts",
-    "src/server/managedProvider.test.ts",
-    "src/server/mcpToolPresentation.test.ts",
-    "src/server/notification.test.ts",
-    "src/server/processGroup.test.ts",
-    "src/server/runtimeInstructions.test.ts",
-    "src/server/snapshotProbe.test.ts",
-    "src/server/textGenerationOperations.test.ts",
-    "src/server/textGenerationPrompts.test.ts",
-    "src/server/textGenerationUtils.test.ts",
-    "src/server/threadTitleContext.test.ts",
-    "src/server/usageLimits.test.ts"
-  ]
+  "portOnly": []
 }

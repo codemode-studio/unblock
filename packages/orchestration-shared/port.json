@@ -103,11 +103,6 @@
   ],
   "files": [
     {
-      "upstream": "packages/shared/src/AgentScope.test.ts",
-      "local": "src/AgentScope.test.ts",
-      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
-    },
-    {
       "upstream": "packages/shared/src/AgentScope.ts",
       "local": "src/AgentScope.ts",
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
@@ -115,11 +110,6 @@
     {
       "upstream": "packages/shared/src/Array.ts",
       "local": "src/Array.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
-      "upstream": "packages/shared/src/DrainableWorker.test.ts",
-      "local": "src/DrainableWorker.test.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
@@ -131,11 +121,6 @@
       "upstream": "packages/shared/src/HostProcess.ts",
       "local": "src/HostProcess.ts",
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
-    },
-    {
-      "upstream": "packages/shared/src/KeyedLock.test.ts",
-      "local": "src/KeyedLock.test.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/shared/src/KeyedLock.ts",
@@ -158,11 +143,6 @@
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
-      "upstream": "packages/shared/src/String.test.ts",
-      "local": "src/String.test.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
       "upstream": "packages/shared/src/String.ts",
       "local": "src/String.ts",
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
@@ -178,11 +158,6 @@
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
     },
     {
-      "upstream": "packages/shared/src/agentTools.test.ts",
-      "local": "src/agentTools.test.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
       "upstream": "packages/shared/src/agentTools.ts",
       "local": "src/agentTools.ts",
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
@@ -193,11 +168,6 @@
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
-      "upstream": "packages/shared/src/assistantCitations.test.ts",
-      "local": "src/assistantCitations.test.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
       "upstream": "packages/shared/src/assistantCitations.ts",
       "local": "src/assistantCitations.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
@@ -205,11 +175,6 @@
     {
       "upstream": "packages/shared/src/assistantInsights.ts",
       "local": "src/assistantInsights.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
-      "upstream": "packages/shared/src/atomicWrite.test.ts",
-      "local": "src/atomicWrite.test.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
@@ -228,19 +193,9 @@
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
-      "upstream": "packages/shared/src/cliArgs.test.ts",
-      "local": "src/cliArgs.test.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
       "upstream": "packages/shared/src/cliArgs.ts",
       "local": "src/cliArgs.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
-      "upstream": "packages/shared/src/cliRelease.test.ts",
-      "local": "src/cliRelease.test.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "packages/shared/src/cliRelease.ts",
@@ -248,18 +203,8 @@
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
-      "upstream": "packages/shared/src/cloneUrl.test.ts",
-      "local": "src/cloneUrl.test.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
       "upstream": "packages/shared/src/cloneUrl.ts",
       "local": "src/cloneUrl.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
-      "upstream": "packages/shared/src/codexArtifactTemplates.test.ts",
-      "local": "src/codexArtifactTemplates.test.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
@@ -271,11 +216,6 @@
       "upstream": "packages/shared/src/codexFileCitations.ts",
       "local": "src/codexFileCitations.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
-      "upstream": "packages/shared/src/codexMarkdownDirectives.test.ts",
-      "local": "src/codexMarkdownDirectives.test.ts",
-      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
     },
     {
       "upstream": "packages/shared/src/codexMarkdownDirectives.ts",
@@ -291,11 +231,6 @@
       "upstream": "packages/shared/src/composerContextLegacy.ts",
       "local": "src/composerContextLegacy.ts",
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
-    },
-    {
-      "upstream": "packages/shared/src/composerContextReferences.test.ts",
-      "local": "src/composerContextReferences.test.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/shared/src/composerContextReferences.ts",
@@ -318,11 +253,6 @@
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
-      "upstream": "packages/shared/src/databaseMigrationLog.test.ts",
-      "local": "src/databaseMigrationLog.test.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
       "upstream": "packages/shared/src/databaseMigrationLog.ts",
       "local": "src/databaseMigrationLog.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
@@ -333,19 +263,9 @@
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
-      "upstream": "packages/shared/src/fileLinks.test.ts",
-      "local": "src/fileLinks.test.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
       "upstream": "packages/shared/src/fileLinks.ts",
       "local": "src/fileLinks.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
-      "upstream": "packages/shared/src/filePreview.test.ts",
-      "local": "src/filePreview.test.ts",
-      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
     },
     {
       "upstream": "packages/shared/src/filePreview.ts",
@@ -358,29 +278,14 @@
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
-      "upstream": "packages/shared/src/git.test.ts",
-      "local": "src/git.test.ts",
-      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
-    },
-    {
       "upstream": "packages/shared/src/git.ts",
       "local": "src/git.ts",
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
     },
     {
-      "upstream": "packages/shared/src/gitPatchPath.test.ts",
-      "local": "src/gitPatchPath.test.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
       "upstream": "packages/shared/src/gitPatchPath.ts",
       "local": "src/gitPatchPath.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
-      "upstream": "packages/shared/src/grepOutput.test.ts",
-      "local": "src/grepOutput.test.ts",
-      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
     },
     {
       "upstream": "packages/shared/src/grepOutput.ts",
@@ -398,19 +303,9 @@
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
     },
     {
-      "upstream": "packages/shared/src/image.test.ts",
-      "local": "src/image.test.ts",
-      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
-    },
-    {
       "upstream": "packages/shared/src/image.ts",
       "local": "src/image.ts",
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
-    },
-    {
-      "upstream": "packages/shared/src/inlineSkills.test.ts",
-      "local": "src/inlineSkills.test.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/shared/src/inlineSkills.ts",
@@ -418,19 +313,9 @@
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
-      "upstream": "packages/shared/src/keybindingMatching.test.ts",
-      "local": "src/keybindingMatching.test.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
       "upstream": "packages/shared/src/keybindingMatching.ts",
       "local": "src/keybindingMatching.ts",
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
-    },
-    {
-      "upstream": "packages/shared/src/keybindings.test.ts",
-      "local": "src/keybindings.test.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/shared/src/keybindings.ts",
@@ -443,24 +328,9 @@
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
-      "upstream": "packages/shared/src/logging.rotation.test.ts",
-      "local": "src/logging.rotation.test.ts",
-      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
-    },
-    {
-      "upstream": "packages/shared/src/logging.test.ts",
-      "local": "src/logging.test.ts",
-      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
-    },
-    {
       "upstream": "packages/shared/src/logging.ts",
       "local": "src/logging.ts",
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
-    },
-    {
-      "upstream": "packages/shared/src/markdownGithubAlerts.test.ts",
-      "local": "src/markdownGithubAlerts.test.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/shared/src/markdownGithubAlerts.ts",
@@ -478,19 +348,9 @@
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
-      "upstream": "packages/shared/src/markdownLinks.test.ts",
-      "local": "src/markdownLinks.test.ts",
-      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
-    },
-    {
       "upstream": "packages/shared/src/markdownLinks.ts",
       "local": "src/markdownLinks.ts",
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
-    },
-    {
-      "upstream": "packages/shared/src/markdownListIndentation.test.ts",
-      "local": "src/markdownListIndentation.test.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/shared/src/markdownListIndentation.ts",
@@ -503,11 +363,6 @@
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
-      "upstream": "packages/shared/src/markdownPipeline.test.ts",
-      "local": "src/markdownPipeline.test.ts",
-      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
-    },
-    {
       "upstream": "packages/shared/src/markdownPipeline.ts",
       "local": "src/markdownPipeline.ts",
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
@@ -518,29 +373,14 @@
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
     },
     {
-      "upstream": "packages/shared/src/markdownWindowsPaths.test.ts",
-      "local": "src/markdownWindowsPaths.test.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
       "upstream": "packages/shared/src/markdownWindowsPaths.ts",
       "local": "src/markdownWindowsPaths.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
-      "upstream": "packages/shared/src/mcpApp.test.ts",
-      "local": "src/mcpApp.test.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/shared/src/mcpApp.ts",
       "local": "src/mcpApp.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
-      "upstream": "packages/shared/src/mcpResponsePayloads.test.ts",
-      "local": "src/mcpResponsePayloads.test.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "packages/shared/src/mcpResponsePayloads.ts",
@@ -553,29 +393,14 @@
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
-      "upstream": "packages/shared/src/model.test.ts",
-      "local": "src/model.test.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
       "upstream": "packages/shared/src/model.ts",
       "local": "src/model.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
-      "upstream": "packages/shared/src/nodeRuntime.test.ts",
-      "local": "src/nodeRuntime.test.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
-    },
-    {
       "upstream": "packages/shared/src/nodeRuntime.ts",
       "local": "src/nodeRuntime.ts",
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
-    },
-    {
-      "upstream": "packages/shared/src/nodeSqliteClient.test.ts",
-      "local": "src/nodeSqliteClient.test.ts",
-      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
     },
     {
       "upstream": "packages/shared/src/nodeSqliteClient.ts",
@@ -588,28 +413,13 @@
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
-      "upstream": "packages/shared/src/observability.test.ts",
-      "local": "src/observability.test.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
       "upstream": "packages/shared/src/observability.ts",
       "local": "src/observability.ts",
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
     },
     {
-      "upstream": "packages/shared/src/orchestrationV2BoundedSnapshot.test.ts",
-      "local": "src/orchestrationV2BoundedSnapshot.test.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
       "upstream": "packages/shared/src/orchestrationV2BoundedSnapshot.ts",
       "local": "src/orchestrationV2BoundedSnapshot.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
-      "upstream": "packages/shared/src/orchestrationV2DedupedBodies.test.ts",
-      "local": "src/orchestrationV2DedupedBodies.test.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
@@ -618,18 +428,8 @@
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
-      "upstream": "packages/shared/src/orchestrationV2ManualContinuation.test.ts",
-      "local": "src/orchestrationV2ManualContinuation.test.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
       "upstream": "packages/shared/src/orchestrationV2ManualContinuation.ts",
       "local": "src/orchestrationV2ManualContinuation.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
-      "upstream": "packages/shared/src/orchestrationV2PendingBackgroundWork.test.ts",
-      "local": "src/orchestrationV2PendingBackgroundWork.test.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
@@ -643,36 +443,15 @@
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
-      "upstream": "packages/shared/src/orchestrationV2Timeline.test.ts",
-      "local": "src/orchestrationV2Timeline.test.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
-    },
-    {
       "upstream": "packages/shared/src/orchestrationV2Timeline.ts",
       "local": "src/orchestrationV2Timeline.ts",
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
-    },
-    {
-      "upstream": "packages/shared/src/otelEnvironment.ts",
-      "local": "src/otelEnvironment.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
-      "upstream": "packages/shared/src/paletteSearch.test.ts",
-      "local": "src/paletteSearch.test.ts",
-      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0",
-      "patch": "Keeps a word with a digit in the typo case, which the renames removed, and queries a piece of the upstream repository reference as before."
     },
     {
       "upstream": "packages/shared/src/paletteSearch.ts",
       "local": "src/paletteSearch.ts",
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0",
       "patch": "Rewords comments whose examples the renames collapsed into one name."
-    },
-    {
-      "upstream": "packages/shared/src/path.test.ts",
-      "local": "src/path.test.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/shared/src/path.ts",
@@ -685,11 +464,6 @@
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
-      "upstream": "packages/shared/src/projectMonogram.test.ts",
-      "local": "src/projectMonogram.test.ts",
-      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
-    },
-    {
       "upstream": "packages/shared/src/projectMonogram.ts",
       "local": "src/projectMonogram.ts",
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
@@ -700,29 +474,14 @@
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
-      "upstream": "packages/shared/src/projectSettings.test.ts",
-      "local": "src/projectSettings.test.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
       "upstream": "packages/shared/src/projectSettings.ts",
       "local": "src/projectSettings.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
-      "upstream": "packages/shared/src/proposedPlanText.test.ts",
-      "local": "src/proposedPlanText.test.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
-    },
-    {
       "upstream": "packages/shared/src/proposedPlanText.ts",
       "local": "src/proposedPlanText.ts",
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
-    },
-    {
-      "upstream": "packages/shared/src/relaySigning.test.ts",
-      "local": "src/relaySigning.test.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/shared/src/relaySigning.ts",
@@ -740,19 +499,9 @@
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
-      "upstream": "packages/shared/src/schemaJson.test.ts",
-      "local": "src/schemaJson.test.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
-    },
-    {
       "upstream": "packages/shared/src/schemaJson.ts",
       "local": "src/schemaJson.ts",
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
-    },
-    {
-      "upstream": "packages/shared/src/searchRanking.test.ts",
-      "local": "src/searchRanking.test.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
     },
     {
       "upstream": "packages/shared/src/searchRanking.ts",
@@ -760,19 +509,9 @@
       "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
     },
     {
-      "upstream": "packages/shared/src/semver.test.ts",
-      "local": "src/semver.test.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
       "upstream": "packages/shared/src/semver.ts",
       "local": "src/semver.ts",
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
-    },
-    {
-      "upstream": "packages/shared/src/serverSettings.test.ts",
-      "local": "src/serverSettings.test.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/shared/src/serverSettings.ts",
@@ -780,19 +519,9 @@
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
     },
     {
-      "upstream": "packages/shared/src/shell.test.ts",
-      "local": "src/shell.test.ts",
-      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
-    },
-    {
       "upstream": "packages/shared/src/shell.ts",
       "local": "src/shell.ts",
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
-    },
-    {
-      "upstream": "packages/shared/src/sourceControl.test.ts",
-      "local": "src/sourceControl.test.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/shared/src/sourceControl.ts",
@@ -805,23 +534,8 @@
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
     },
     {
-      "upstream": "packages/shared/src/terminalOutput.test.ts",
-      "local": "src/terminalOutput.test.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
-    },
-    {
       "upstream": "packages/shared/src/terminalOutput.ts",
       "local": "src/terminalOutput.ts",
-      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
-    },
-    {
-      "upstream": "packages/shared/src/testing/gitRepositoryEnv.ts",
-      "local": "src/testing/gitRepositoryEnv.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
-      "upstream": "packages/shared/src/testing/symlinks.ts",
-      "local": "src/testing/symlinks.ts",
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
     },
     {
@@ -835,20 +549,9 @@
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
-      "upstream": "packages/shared/src/threadFindText.test.ts",
-      "local": "src/threadFindText.test.ts",
-      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
-    },
-    {
       "upstream": "packages/shared/src/threadFindText.ts",
       "local": "src/threadFindText.ts",
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
-    },
-    {
-      "upstream": "packages/shared/src/threadLinks.test.ts",
-      "local": "src/threadLinks.test.ts",
-      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0",
-      "patch": "Drops the table-cell case parsed with math on: markdownMath needs upstream's patched micromark math and table packages, which this build does not carry."
     },
     {
       "upstream": "packages/shared/src/threadLinks.ts",
@@ -856,18 +559,8 @@
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
     },
     {
-      "upstream": "packages/shared/src/threadLinksCopy.ts",
-      "local": "src/threadLinksCopy.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
       "upstream": "packages/shared/src/threadPullRequests.ts",
       "local": "src/threadPullRequests.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
-      "upstream": "packages/shared/src/threadSearch.test.ts",
-      "local": "src/threadSearch.test.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
@@ -881,18 +574,8 @@
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
-      "upstream": "packages/shared/src/toolActivity.test.ts",
-      "local": "src/toolActivity.test.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
       "upstream": "packages/shared/src/toolActivity.ts",
       "local": "src/toolActivity.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
-      "upstream": "packages/shared/src/toolOutput.test.ts",
-      "local": "src/toolOutput.test.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
@@ -906,20 +589,10 @@
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
-      "upstream": "packages/shared/src/t3McpToolPresentation.test.ts",
-      "local": "src/unblockMcpToolPresentation.test.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
       "upstream": "packages/shared/src/t3McpToolPresentation.ts",
       "local": "src/unblockMcpToolPresentation.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169",
       "patch": "Reads a bare un_* tool name before stripping an un prefix: the renamed server and tool prefix are both un."
-    },
-    {
-      "upstream": "packages/shared/src/t3ProjectFile.test.ts",
-      "local": "src/unblockProjectFile.test.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "packages/shared/src/t3ProjectFile.ts",
@@ -937,11 +610,6 @@
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
-      "upstream": "packages/shared/src/video.test.ts",
-      "local": "src/video.test.ts",
-      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
-    },
-    {
       "upstream": "packages/shared/src/video.ts",
       "local": "src/video.ts",
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
@@ -952,59 +620,5 @@
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     }
   ],
-  "portOnly": [
-    "src/AgentScope.test.ts",
-    "src/String.test.ts",
-    "src/agentTools.test.ts",
-    "src/assistantCitations.test.ts",
-    "src/cliArgs.test.ts",
-    "src/cliRelease.test.ts",
-    "src/codexArtifactTemplates.test.ts",
-    "src/codexMarkdownDirectives.test.ts",
-    "src/composerContextReferences.test.ts",
-    "src/fileLinks.test.ts",
-    "src/filePreview.test.ts",
-    "src/git.test.ts",
-    "src/gitPatchPath.test.ts",
-    "src/grepOutput.test.ts",
-    "src/image.test.ts",
-    "src/inlineSkills.test.ts",
-    "src/keybindingMatching.test.ts",
-    "src/keybindings.test.ts",
-    "src/logging.rotation.test.ts",
-    "src/logging.test.ts",
-    "src/markdownGithubAlerts.test.ts",
-    "src/markdownLinks.test.ts",
-    "src/markdownListIndentation.test.ts",
-    "src/markdownPipeline.test.ts",
-    "src/markdownWindowsPaths.test.ts",
-    "src/mcpApp.test.ts",
-    "src/mcpResponsePayloads.test.ts",
-    "src/model.test.ts",
-    "src/nodeRuntime.test.ts",
-    "src/observability.test.ts",
-    "src/orchestrationV2BoundedSnapshot.test.ts",
-    "src/orchestrationV2DedupedBodies.test.ts",
-    "src/orchestrationV2ManualContinuation.test.ts",
-    "src/orchestrationV2PendingBackgroundWork.test.ts",
-    "src/orchestrationV2Timeline.test.ts",
-    "src/path.test.ts",
-    "src/projectMonogram.test.ts",
-    "src/projectSettings.test.ts",
-    "src/proposedPlanText.test.ts",
-    "src/relaySigning.test.ts",
-    "src/schemaJson.test.ts",
-    "src/searchRanking.test.ts",
-    "src/semver.test.ts",
-    "src/serverSettings.test.ts",
-    "src/shell.test.ts",
-    "src/sourceControl.test.ts",
-    "src/terminalOutput.test.ts",
-    "src/threadFindText.test.ts",
-    "src/threadSearch.test.ts",
-    "src/toolActivity.test.ts",
-    "src/toolOutput.test.ts",
-    "src/unblockProjectFile.test.ts",
-    "src/video.test.ts"
-  ]
+  "portOnly": []
 }

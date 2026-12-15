@@ -142,13 +142,6 @@ export default defineConfig({
         },
       },
       {
-        files: PORTED.filter((file) => file.startsWith("packages/provider-testing/")),
-        rules: {
-          "eslint/no-shadow": "off",
-          "unicorn/consistent-function-scoping": "off",
-        },
-      },
-      {
         files: PORTED.filter(
           (file) =>
             file.startsWith("packages/source-control-core/") ||

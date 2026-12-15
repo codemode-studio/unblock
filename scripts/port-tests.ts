@@ -7,6 +7,7 @@ import { portTestsDecision } from "./port-test-triggers.ts";
 interface PortManifest {
   files: { local: string }[];
   standins?: { local: string }[];
+  portOnly?: string[];
 }
 
 const root = path.join(import.meta.dirname, "..");
@@ -34,7 +35,16 @@ const portedPaths = () =>
     }),
   );
 
+const hasPortOnlyTests = () =>
+  fs.globSync("packages/*/port.json", { cwd: root }).some((file) => {
+    const manifest: PortManifest = JSON.parse(fs.readFileSync(path.join(root, file), "utf8"));
+    return (manifest.portOnly?.length ?? 0) > 0;
+  });
+
 const decide = () => {
+  if (!hasPortOnlyTests()) {
+    return { run: false, why: "no port-only tests are configured" };
+  }
   const base = findBase();
   const commit =
     base === undefined
