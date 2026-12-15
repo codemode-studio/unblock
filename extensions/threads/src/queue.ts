@@ -11,12 +11,12 @@ import {
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2Run,
 } from "@unblock/orchestration-contracts";
-import { isBufferedProviderNotification } from "@unblock/orchestration/orchestration-v2/NotificationMailbox";
+import { isBufferedProviderNotification } from "@unblock/orchestration/orchestration/NotificationMailbox";
 import {
   isAutomaticCompletionRun,
   queuedRunsInDeliveryOrder,
-} from "@unblock/orchestration/orchestration-v2/QueuedRunOrder";
-import * as ThreadManagementService from "@unblock/orchestration/orchestration-v2/ThreadManagementService";
+} from "@unblock/orchestration/orchestration/QueuedRunOrder";
+import * as ThreadManagementService from "@unblock/orchestration/orchestration/ThreadManagementService";
 import { Command } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

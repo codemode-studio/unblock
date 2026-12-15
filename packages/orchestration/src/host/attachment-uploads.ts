@@ -23,9 +23,9 @@ import {
   sweepStalePendingAttachments,
 } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
-import * as AttachmentClaims from "../orchestration-v2/AttachmentClaims.ts";
-import type * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
-import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import * as AttachmentClaims from "../orchestration/AttachmentClaims.ts";
+import type * as Orchestrator from "../orchestration/Orchestrator.ts";
+import * as ThreadManagement from "../orchestration/ThreadManagementService.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 import { attachmentRecord } from "./attachment-record.ts";
 import { CHUNK_BYTES } from "./thread-arrivals.ts";

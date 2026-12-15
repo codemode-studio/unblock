@@ -43,11 +43,11 @@ import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import {
   beforeRollbackRefForScope,
   checkpointRefForScopeOrdinal,
-} from "../orchestration-v2/CheckpointService.ts";
-import * as EventSink from "../orchestration-v2/EventSink.ts";
-import { planProjectCommand } from "../orchestration-v2/ProjectCommands.ts";
-import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
-import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+} from "../orchestration/CheckpointService.ts";
+import * as EventSink from "../orchestration/EventSink.ts";
+import { planProjectCommand } from "../orchestration/ProjectCommands.ts";
+import * as ProjectionStore from "../orchestration/ProjectionStore.ts";
+import * as ProjectStore from "../orchestration/ProjectStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { CHECKPOINT_REFS_PREFIX } from "../vcs/VcsDriver.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";

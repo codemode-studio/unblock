@@ -8,8 +8,8 @@ import {
   ProjectId,
 } from "@unblock/orchestration-contracts";
 import * as OrchestrationEventStore from "@unblock/orchestration/persistence/OrchestrationEventStore";
-import * as ProjectStore from "@unblock/orchestration/orchestration-v2/ProjectStore";
-import { shellReplayFromChanges } from "@unblock/orchestration/orchestration-v2/ShellChangeLog";
+import * as ProjectStore from "@unblock/orchestration/orchestration/ProjectStore";
+import { shellReplayFromChanges } from "@unblock/orchestration/orchestration/ShellChangeLog";
 import {
   applyShellStreamWireOptions,
   bufferShellLiveStream,
@@ -22,8 +22,8 @@ import {
   shouldPublishShellApplicationEvent,
   skipUnchangedThreadShells,
   toShellApplicationEvent,
-} from "@unblock/orchestration/orchestration-v2/ShellStream";
-import * as ThreadManagementService from "@unblock/orchestration/orchestration-v2/ThreadManagementService";
+} from "@unblock/orchestration/orchestration/ShellStream";
+import * as ThreadManagementService from "@unblock/orchestration/orchestration/ThreadManagementService";
 import { Command, Stream as UnblockStream } from "@unblock/sdk";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";

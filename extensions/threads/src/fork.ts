@@ -11,7 +11,7 @@ import {
   TrimmedNonEmptyString,
 } from "@unblock/orchestration-contracts";
 import * as ThreadWorkspaces from "@unblock/orchestration/host/thread-workspaces";
-import * as ProjectionStore from "@unblock/orchestration/orchestration-v2/ProjectionStore";
+import * as ProjectionStore from "@unblock/orchestration/orchestration/ProjectionStore";
 import { Command } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

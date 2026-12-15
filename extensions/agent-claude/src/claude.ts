@@ -12,7 +12,7 @@ import {
 } from "@unblock/orchestration-contracts";
 import * as HostProcess from "@unblock/orchestration-shared/HostProcess";
 import * as TextWriter from "@unblock/orchestration/host/text-writer";
-import * as ClaudeAdapterV2 from "@unblock/orchestration/orchestration-v2/Adapters/ClaudeAdapterV2";
+import * as ClaudeAdapterV2 from "@unblock/orchestration/orchestration/Adapters/ClaudeAdapterV2";
 import {
   BUNDLED_CLAUDE_MODEL_CATALOG,
   resolveClaudeModelsForVersion,

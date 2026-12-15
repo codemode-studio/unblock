@@ -1,0 +1,17 @@
+--- a/src/orchestration/ProviderSessionManager.ts
++++ b/src/orchestration/ProviderSessionManager.ts
+@@ -853,9 +853,14 @@ export const layerWithOptions = (
+                 // secret store, so an interruption before the caller gets the credential
+                 // releases the reservation, as during resolution.
+                 yield* Effect.gen(function* () {
++                  const agentDeviceEnvironment =
++                    mcpSessionRegistry.agentEnvironment === undefined
++                      ? existing.agentDeviceEnvironment
++                      : yield* mcpSessionRegistry.agentEnvironment(existing);
+                   yield* mcpSessions.set({
+                     ...existing,
+                     mcpProject,
++                    ...(agentDeviceEnvironment === undefined ? {} : { agentDeviceEnvironment }),
+                     ...gatewaySignInRequiredFor(threadId),
+                     tools: yield* routeThroughGateway(
+                       threadId,

@@ -7,7 +7,7 @@ import * as NodeSqliteClient from "@unblock/orchestration-shared/nodeSqliteClien
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { DEFERRED_COMMAND_MESSAGE_CONDITION } from "../../orchestration-v2/deferredCommandMessage.ts";
+import { DEFERRED_COMMAND_MESSAGE_CONDITION } from "../../orchestration/deferredCommandMessage.ts";
 import { runMigrations } from "../Migrations.ts";
 
 const layer = it.layer(NodeSqliteClient.layer({ filename: ":memory:" }));

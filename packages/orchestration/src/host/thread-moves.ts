@@ -37,8 +37,8 @@ import * as FiberMap from "effect/FiberMap";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
-import type * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
-import type * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import type * as ProjectionStore from "../orchestration/ProjectionStore.ts";
+import type * as ThreadManagementService from "../orchestration/ThreadManagementService.ts";
 import type * as HandoffGit from "../peer/handoff/HandoffGit.ts";
 import type * as ProcessRunner from "../processRunner.ts";
 import type * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";

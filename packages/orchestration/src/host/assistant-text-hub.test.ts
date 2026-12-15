@@ -20,8 +20,8 @@ import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";
 import { describe, expect, it } from "vite-plus/test";
 
-import { makeThreadLiveEventCoalescer } from "../orchestration-v2/ThreadLiveEventCoalescer.ts";
-import { withLiveTextDeltas } from "../orchestration-v2/ThreadStream.ts";
+import { makeThreadLiveEventCoalescer } from "../orchestration/ThreadLiveEventCoalescer.ts";
+import { withLiveTextDeltas } from "../orchestration/ThreadStream.ts";
 import * as AssistantTextHub from "./assistant-text-hub.ts";
 
 const propTest = createVitestPropTest(it);

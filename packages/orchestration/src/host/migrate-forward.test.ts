@@ -12,7 +12,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
-import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ProjectionStore from "../orchestration/ProjectionStore.ts";
 import { runMigrations } from "../persistence/Migrations.ts";
 
 const SCHEMA_BEFORE_FC9D1B57 = 135;

@@ -2,8 +2,8 @@ import { type ThreadId, TurnItemId } from "@unblock/orchestration-contracts";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
-import { encodeThreadHistoryCursor } from "../orchestration-v2/threadHistoryPaging.ts";
+import * as ProjectionStore from "../orchestration/ProjectionStore.ts";
+import { encodeThreadHistoryCursor } from "../orchestration/threadHistoryPaging.ts";
 
 /** Where a find hit sits in the thread's timeline, and a history cursor whose page ends with it. */
 export interface FindPosition {

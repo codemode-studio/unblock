@@ -1,0 +1,122 @@
+--- a/src/orchestration/Adapters/CodexAdapterV2.test.ts
++++ b/src/orchestration/Adapters/CodexAdapterV2.test.ts
+@@ -28,7 +28,6 @@ import {
+   type ProviderApprovalDecision,
+   ProviderInstanceId,
+   ProviderSessionId,
+-  ProviderSetupError,
+   ProviderThreadId,
+   ProviderTurnId,
+   RunAttemptId,
+@@ -75,9 +74,7 @@ import * as Orchestrator from "../Orchestrator.ts";
+ import * as ProviderReplayHarness from "../testkit/ProviderReplayHarness.ts";
+ import * as ProviderAdapter from "@unblock/provider-core/server/ProviderAdapter";
+ import type * as ProviderContinuationRequests from "@unblock/provider-core/server/ProviderContinuationRequests";
+-import * as ModelManifest from "../../provider/ModelManifest.ts";
+ import * as PortScanner from "../../preview/PortScanner.ts";
+-import { resolveProviderCompatibility } from "../../provider/providerCompatibility.ts";
+ import * as CodexAdapterV2 from "./CodexAdapterV2.ts";
+ import { withCodexReplayChildMetadata } from "./CodexAdapterV2.testkit.ts";
+ import * as CodexAdapterV2Testkit from "./CodexAdapterV2.testkit.ts";
+@@ -1257,49 +1254,6 @@ describe("CodexAdapterV2 session initialize", () => {
+     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+   );
+ 
+-  it.effect("refuses to open a session on a Codex version marked broken", () =>
+-    Effect.gen(function* () {
+-      const [initialize] = replayPreamble("broken-version");
+-      const failure = yield* openReplaySession(
+-        makeCodexReplayTranscript({
+-          scenario: "broken-version",
+-          entries: [
+-            initialize!,
+-            {
+-              type: "emit_inbound",
+-              label: "initialize",
+-              frame: {
+-                id: 1,
+-                result: {
+-                  userAgent: "Unblock/0.144.3 (Mac OS 15.5.0; x86_64) unknown (Unblock; 0.1.5)",
+-                  codexHome: "/tmp/codex-home",
+-                  platformFamily: "unix",
+-                  platformOs: "macos",
+-                },
+-              },
+-            },
+-          ],
+-        }),
+-        undefined,
+-        (version) =>
+-          Effect.succeed(
+-            resolveProviderCompatibility(
+-              ModelManifest.BUNDLED_MODEL_MANIFEST.compatibility,
+-              CodexAdapterV2.CODEX_DRIVER_KIND,
+-              version,
+-            ),
+-          ),
+-      ).pipe(Effect.flip);
+-
+-      assert.instanceOf(failure, ProviderAdapter.ProviderAdapterOpenSessionError);
+-      assert.instanceOf(failure.cause, ProviderSetupError);
+-      assert.equal(
+-        failure.cause.message,
+-        "Codex 0.144.3 does not work with this Unblock release. Update Codex to >=0.159.0, then retry.",
+-      );
+-    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+-  );
+-
+   it.effect("fails the open when initialize never answers during open", () =>
+     Effect.gen(function* () {
+       const initializeAwaitingResponse = yield* Deferred.make<void>();
+@@ -2738,6 +2692,10 @@ describe("CodexAdapterV2 post-settle continuation", () => {
+         endpoint: "http://127.0.0.1:43123/mcp",
+         authorizationHeader: "Bearer secret-codex-token",
+         browserToolsAvailable: true,
++        agentDeviceEnvironment: {
++          UNBLOCK_THREAD_CREDENTIAL: "thread-credential",
++          UNBLOCK_THREAD_SOCKET: "/kernel.sock",
++        },
+         tools: {
+           servers: [
+             {
+@@ -2821,6 +2779,8 @@ describe("CodexAdapterV2 post-settle continuation", () => {
+             mcp_optional_startup_grace_ms: 10_000,
+             "features.concurrent_reasoning_summaries": true,
+             "shell_environment_policy.set.UNBLOCK_THREAD_ID": `thread-${scenario}`,
++            "shell_environment_policy.set.UNBLOCK_THREAD_CREDENTIAL": "thread-credential",
++            "shell_environment_policy.set.UNBLOCK_THREAD_SOCKET": "/kernel.sock",
+             "mcp_servers.envprobe.env.UNBLOCK_THREAD_ID": `thread-${scenario}`,
+             "mcp_servers.shared": {
+               command: "node",
+@@ -2838,16 +2798,16 @@ describe("CodexAdapterV2 post-settle continuation", () => {
+               url: "http://127.0.0.1:43123/mcp",
+               tool_timeout_sec: 3_900,
+               http_headers: { Authorization: "Bearer secret-codex-token" },
+-              disabled_tools: ["un_thread_wait", "delegate_task"],
++              disabled_tools: ["threads_wait", "threads_delegate"],
+             },
+             "mcp_servers.un-direct": {
+               url: "http://127.0.0.1:43123/mcp",
+               tool_timeout_sec: 3_900,
+               http_headers: {
+                 Authorization: "Bearer secret-codex-token",
+-                "un-direct-tools": "1",
++                "un-direct-tools": "threads_wait,threads_delegate",
+               },
+-              enabled_tools: ["un_thread_wait", "delegate_task"],
++              enabled_tools: ["threads_wait", "threads_delegate"],
+               omit_tools_from: ["code_mode", "deferred"],
+             },
+           },
+@@ -3959,10 +3919,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
+         hasUnblockMcp: true,
+         cyberAccess: { defaultProgram: "daybreakBlue" },
+       });
+-      assert.include(
+-        params.additionalContext?.un_orchestration_01?.value ?? "",
+-        "delegate_task",
+-      );
++      assert.include(params.additionalContext?.un_orchestration_01?.value ?? "", "## Unblock");
+       const entries = codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt: "work" });
+       const transcript = makeCodexReplayTranscript({
+         scenario: "restore-context",

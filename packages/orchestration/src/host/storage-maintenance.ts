@@ -22,7 +22,7 @@ import {
   parseThreadSegmentFromAttachmentId,
   toSafeThreadAttachmentSegment,
 } from "../attachmentStore.ts";
-import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
+import * as ProjectionMaintenance from "../orchestration/ProjectionMaintenance.ts";
 
 /** What one pass may do at most; whatever is left waits for the next one. */
 export interface Limits {

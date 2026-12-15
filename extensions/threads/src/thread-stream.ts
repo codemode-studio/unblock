@@ -7,12 +7,12 @@ import * as OrchestrationEventStore from "@unblock/orchestration/persistence/Orc
 import {
   coalesceLiveUpdatedEvents,
   coalesceThreadLiveStream,
-} from "@unblock/orchestration/orchestration-v2/ThreadLiveEventCoalescer";
-import * as ThreadManagementService from "@unblock/orchestration/orchestration-v2/ThreadManagementService";
+} from "@unblock/orchestration/orchestration/ThreadLiveEventCoalescer";
+import * as ThreadManagementService from "@unblock/orchestration/orchestration/ThreadManagementService";
 import {
   THREAD_HISTORY_PAGE_POLICY,
   THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
-} from "@unblock/orchestration/orchestration-v2/threadHistoryPaging";
+} from "@unblock/orchestration/orchestration/threadHistoryPaging";
 import {
   buildBoundedThreadStreamSnapshot,
   decideThreadResume,
@@ -20,14 +20,14 @@ import {
   THREAD_RESUME_MAX_REPLAY_EVENTS,
   threadReplayEncodedBytes,
   withLiveTextDeltas,
-} from "@unblock/orchestration/orchestration-v2/ThreadStream";
+} from "@unblock/orchestration/orchestration/ThreadStream";
 import {
   compactThreadStreamItemForWire,
   makeLiveBodyDeduper,
   projectDomainEventForWire,
   projectThreadProjectionForWire,
   threadStreamEventItem,
-} from "@unblock/orchestration/orchestration-v2/WireProjection";
+} from "@unblock/orchestration/orchestration/WireProjection";
 import { dedupeSnapshotBodies } from "@unblock/orchestration-shared/orchestrationV2DedupedBodies";
 import { Stream as UnblockStream } from "@unblock/sdk";
 import * as Effect from "effect/Effect";

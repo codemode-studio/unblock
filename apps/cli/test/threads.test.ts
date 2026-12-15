@@ -10,7 +10,7 @@ import type { AccessLevel } from "@unblock/contracts/caller";
 import { THREAD_CREDENTIAL_ENV } from "@unblock/contracts/kernel";
 import type { ExtensionStatus } from "@unblock/contracts/extension";
 import type { StreamItem } from "@unblock/contracts/stream";
-import { SERVER_FAILURE_INTERRUPT_NOTE } from "@unblock/orchestration/orchestration-v2/RestartBackgroundNote";
+import { SERVER_FAILURE_INTERRUPT_NOTE } from "@unblock/orchestration/orchestration/RestartBackgroundNote";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";

@@ -17,8 +17,8 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Tracer from "effect/Tracer";
 
-import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
-import { decodeThreadHistoryCursor } from "../orchestration-v2/threadHistoryPaging.ts";
+import * as ProjectionStore from "../orchestration/ProjectionStore.ts";
+import { decodeThreadHistoryCursor } from "../orchestration/threadHistoryPaging.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { findPositions } from "./find-positions.ts";
 

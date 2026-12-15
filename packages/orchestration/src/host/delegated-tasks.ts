@@ -41,18 +41,15 @@ import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
-import {
-  DispatchModeLimit,
-  type DispatchModeRefusal,
-} from "../orchestration-v2/DispatchModeLimit.ts";
+import { DispatchModeLimit, type DispatchModeRefusal } from "../orchestration/DispatchModeLimit.ts";
 import {
   delegatedTaskAwaitsWork,
   delegatedTaskResultRun,
   delegatedTaskRuns,
   runOutcome,
-} from "../orchestration-v2/RestartBackgroundNote.ts";
-import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
-import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
+} from "../orchestration/RestartBackgroundNote.ts";
+import * as ThreadManagementService from "../orchestration/ThreadManagementService.ts";
+import { userFacingDispatchErrorMessage } from "../orchestration/UserFacingErrors.ts";
 
 /** What a parent reads of a task it delegated. */
 export const DelegatedTask = Schema.Struct({

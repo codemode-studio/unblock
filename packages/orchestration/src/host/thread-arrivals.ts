@@ -28,8 +28,8 @@ import * as Semaphore from "effect/Semaphore";
 
 import { createDeterministicAttachmentId, resolveAttachmentPath } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
-import * as ThreadImportService from "../orchestration-v2/ThreadImportService.ts";
-import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as ThreadImportService from "../orchestration/ThreadImportService.ts";
+import * as ThreadManagementService from "../orchestration/ThreadManagementService.ts";
 import * as HandoffGit from "../peer/handoff/HandoffGit.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import { attachmentRecord, MOVE_ATTACHMENTS_MAX, type Recorded } from "./attachment-record.ts";

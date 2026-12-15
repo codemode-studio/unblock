@@ -1,4 +1,4 @@
-import * as ProjectionMaintenance from "@unblock/orchestration/orchestration-v2/ProjectionMaintenance";
+import * as ProjectionMaintenance from "@unblock/orchestration/orchestration/ProjectionMaintenance";
 import * as ServerConfig from "@unblock/orchestration/config";
 import * as StorageMaintenance from "@unblock/orchestration/host/storage-maintenance";
 import { Command, Extensions, Setting } from "@unblock/sdk";

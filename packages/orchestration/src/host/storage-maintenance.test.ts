@@ -36,10 +36,10 @@ import {
   PENDING_ATTACHMENT_THREAD_SEGMENT,
   toSafeThreadAttachmentSegment,
 } from "../attachmentStore.ts";
-import * as EventSink from "../orchestration-v2/EventSink.ts";
-import * as EventStore from "../orchestration-v2/EventStore.ts";
-import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
-import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as EventSink from "../orchestration/EventSink.ts";
+import * as EventStore from "../orchestration/EventStore.ts";
+import * as ProjectionMaintenance from "../orchestration/ProjectionMaintenance.ts";
+import * as ProjectionStore from "../orchestration/ProjectionStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as StorageMaintenance from "./storage-maintenance.ts";
 

@@ -34,10 +34,10 @@ import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
 import * as Tracer from "effect/Tracer";
 
-import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
-import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
-import { withLiveTextDeltas } from "../orchestration-v2/ThreadStream.ts";
-import { threadStreamEventItem } from "../orchestration-v2/WireProjection.ts";
+import { CodexProviderCapabilitiesV2 } from "../orchestration/Adapters/CodexAdapterV2.ts";
+import * as Orchestrator from "../orchestration/Orchestrator.ts";
+import { withLiveTextDeltas } from "../orchestration/ThreadStream.ts";
+import { threadStreamEventItem } from "../orchestration/WireProjection.ts";
 import * as AssistantTextHub from "./assistant-text-hub.ts";
 import * as OrchestrationRuntime from "./OrchestrationRuntime.ts";
 import * as ScriptedProvider from "./testing/scripted-provider.ts";

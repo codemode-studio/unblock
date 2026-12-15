@@ -7,7 +7,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ProjectionStore from "../orchestration/ProjectionStore.ts";
 import { listedField as field, notAStep } from "./thread-list-index.ts";
 
 /** A place in the list: the last thread a page held. */

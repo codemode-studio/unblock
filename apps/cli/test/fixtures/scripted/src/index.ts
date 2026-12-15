@@ -4,7 +4,7 @@ import * as NodePath from "node:path";
 
 import * as ThreadIssues from "@unblock/extension-threads/issues";
 import * as Provider from "@unblock/extension-threads/provider";
-import { CodexProviderCapabilitiesV2 } from "@unblock/orchestration/orchestration-v2/Adapters/CodexAdapterV2";
+import { CodexProviderCapabilitiesV2 } from "@unblock/orchestration/orchestration/Adapters/CodexAdapterV2";
 import * as TextWriter from "@unblock/orchestration/host/text-writer";
 import * as ScriptedProvider from "@unblock/orchestration/host/testing/scripted-provider";
 import {

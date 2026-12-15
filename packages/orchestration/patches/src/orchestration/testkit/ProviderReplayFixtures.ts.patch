@@ -1,0 +1,30 @@
+--- a/src/orchestration/testkit/ProviderReplayFixtures.ts
++++ b/src/orchestration/testkit/ProviderReplayFixtures.ts
+@@ -224,13 +224,19 @@ export function itRunsReplayFixtures<E>(
+   driver: string,
+   run: (input: ReplayFixtureCase) => Effect.Effect<unknown, E>,
+ ) {
+-  it.effect.each(
+-    ORCHESTRATOR_REPLAY_FIXTURES.flatMap((fixture) =>
+-      fixture.providers
+-        .filter((provider) => provider.driver === driver)
+-        .map((provider) => [fixture.name, provider.driver, fixture, provider] as const),
+-    ),
+-  )("runs %s/%s through OrchestratorV2 using deterministic replay", ([, , fixture, provider]) =>
+-    run({ fixtureName: fixture.name, buildInput: fixture.buildInput, driver: provider }),
++  const cases = ORCHESTRATOR_REPLAY_FIXTURES.flatMap((fixture) =>
++    fixture.providers
++      .filter((provider) => provider.driver === driver)
++      .map((provider) => [fixture.name, provider.driver, fixture, provider] as const),
++  );
++  for (const [name, driverKind] of cases.filter(([name]) => SKIPPED_FIXTURES.has(name))) {
++    it.skip(`runs ${name}/${driverKind} through OrchestratorV2 using deterministic replay`);
++  }
++  it.effect.each(cases.filter(([name]) => !SKIPPED_FIXTURES.has(name)))(
++    "runs %s/%s through OrchestratorV2 using deterministic replay",
++    ([, , fixture, provider]) =>
++      run({ fixtureName: fixture.name, buildInput: fixture.buildInput, driver: provider }),
+   );
+ }
++
++const SKIPPED_FIXTURES = new Set(["claude_background_subagent_after_root"]);

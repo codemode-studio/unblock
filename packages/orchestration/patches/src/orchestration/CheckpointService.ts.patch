@@ -1,0 +1,63 @@
+--- a/src/orchestration/CheckpointService.ts
++++ b/src/orchestration/CheckpointService.ts
+@@ -298,6 +298,9 @@ const scopeRef = Effect.fnUntraced(function* (scopeId: CheckpointScopeId, name:
+   return CheckpointRef.make(`${CHECKPOINT_REFS_PREFIX}/${Base64Url.encode(scopeKey)}/${name}`);
+ });
+ 
++export const beforeRollbackRefForScope = (scopeId: CheckpointScopeId) =>
++  scopeRef(scopeId, "before-rollback");
++
+ export const checkpointRefForScopeOrdinal = Effect.fn("checkpointRefForScopeOrdinal")(
+   (input: { readonly scopeId: CheckpointScopeId; readonly ordinalWithinScope: number }) =>
+     scopeRef(input.scopeId, `ordinal/${input.ordinalWithinScope}`),
+@@ -911,6 +914,7 @@ export const layer: Layer.Layer<
+         const snapshots: Array<Omit<CheckpointStore.RestoreCheckpointInput, "fallbackToHead">> = [];
+         // A snapshot that could not be put back is the only copy of the folder's pre-rewind state.
+         const unrecovered = new Set<string>();
++        const beforeRollbackRefs = new Map<CheckpointRef, CheckpointRef>();
+         yield* Effect.forEach(
+           input.targets,
+           (target) =>
+@@ -937,6 +941,12 @@ export const layer: Layer.Layer<
+                   });
+                 }
+                 snapshots.push({ ...folder, checkpointRef: preRewindRef });
++                beforeRollbackRefs.set(
++                  preRewindRef,
++                  yield* beforeRollbackRefForScope(target.scope.id).pipe(
++                    Effect.provideService(Digest.Digest, crypto),
++                  ),
++                );
+                 // What this process knew of the folder no longer holds.
+                 repositoryStates.delete(target.scope.id);
+                 const restored = yield* checkpointStore.restoreCheckpoint({
+@@ -949,6 +959,29 @@ export const layer: Layer.Layer<
+             ).pipe(Effect.catch((cause) => Effect.flip(failed(target, cause)))),
+           { discard: true },
+         ).pipe(
++          Effect.andThen(
++            Effect.forEach(
++              snapshots,
++              (snapshot) =>
++                withWorkspaceLock(
++                  snapshot.cwd,
++                  Effect.gen(function* () {
++                    const beforeRollback = beforeRollbackRefs.get(snapshot.checkpointRef);
++                    if (beforeRollback === undefined) return;
++                    yield* checkpointStore.deleteCheckpointRefs({
++                      cwd: snapshot.cwd,
++                      checkpointRefs: [beforeRollback],
++                    });
++                    yield* checkpointStore.copyCheckpointRef({
++                      cwd: snapshot.cwd,
++                      fromCheckpointRef: snapshot.checkpointRef,
++                      toCheckpointRef: beforeRollback,
++                    });
++                  }),
++                ).pipe(Effect.ignore({ log: true })),
++              { discard: true },
++            ),
++          ),
+           Effect.onError(() =>
+             Effect.forEach(
+               snapshots.toReversed(),

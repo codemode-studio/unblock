@@ -8,7 +8,7 @@ import type { CodexSettings, ModelSelection } from "@unblock/orchestration-contr
 import { DEFAULT_TEXT_GENERATION_MODEL } from "@unblock/orchestration-contracts";
 import * as HostProcess from "@unblock/orchestration-shared/HostProcess";
 import * as TextWriter from "@unblock/orchestration/host/text-writer";
-import * as CodexAdapterV2 from "@unblock/orchestration/orchestration-v2/Adapters/CodexAdapterV2";
+import * as CodexAdapterV2 from "@unblock/orchestration/orchestration/Adapters/CodexAdapterV2";
 import type { ProviderUsageLimitsReport } from "@unblock/provider-core/server/snapshot";
 import { applyCodexModelCatalog } from "@unblock/orchestration/provider/codexModelCatalog";
 import { checkCodexProviderStatus } from "@unblock/orchestration/provider/CodexProvider";

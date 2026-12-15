@@ -20,9 +20,9 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import * as EventSink from "../orchestration-v2/EventSink.ts";
-import { type ProjectCommand, planProjectCommand } from "../orchestration-v2/ProjectCommands.ts";
-import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import * as EventSink from "../orchestration/EventSink.ts";
+import { type ProjectCommand, planProjectCommand } from "../orchestration/ProjectCommands.ts";
+import * as ProjectStore from "../orchestration/ProjectStore.ts";
 
 export class ProjectRecordRefused extends Schema.TaggedError<ProjectRecordRefused>()(
   "ProjectRecordRefused",

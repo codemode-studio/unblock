@@ -12,7 +12,7 @@ import * as ServerConfig from "../config.ts";
 import {
   ResourceCleanupError,
   ResourceCleanupService,
-} from "../orchestration-v2/ResourceCleanupService.ts";
+} from "../orchestration/ResourceCleanupService.ts";
 
 export const layer = Layer.effect(
   ResourceCleanupService,

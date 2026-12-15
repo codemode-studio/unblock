@@ -10,7 +10,7 @@ import {
   TrimmedNonEmptyString,
 } from "@unblock/orchestration-contracts";
 import * as OrchestrationRuntime from "@unblock/orchestration/host/OrchestrationRuntime";
-import * as ProjectionStore from "@unblock/orchestration/orchestration-v2/ProjectionStore";
+import * as ProjectionStore from "@unblock/orchestration/orchestration/ProjectionStore";
 import { repositoryConventionsTextGenerationPolicy } from "@unblock/orchestration/textGeneration/TextGenerationPresets";
 import { Command, ExtensionPoint, Setting } from "@unblock/sdk";
 import * as Effect from "effect/Effect";

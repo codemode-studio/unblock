@@ -1,0 +1,104 @@
+--- a/src/orchestration/Adapters/ClaudeAdapterV2.ts
++++ b/src/orchestration/Adapters/ClaudeAdapterV2.ts
+@@ -2794,23 +2794,6 @@ function splitClaudeSleepTimerSteps(tail: string): string[] | undefined {
+ 
+ const LISTED_BACKGROUND_TASK_IDS_MAX = 256;
+ 
+-// Claude Code defers most MCP tools behind ToolSearch, and the system prompt tells it when
+-// to reach for un_background_wait.
+-const CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS = `
+-
+-### Background work you wait on
+-
+-To wait for a background command or Monitor, call \`un_background_wait\` with \`taskIds: ["<id>"]\` before ending your turn. If only the user can end it (a sign-in), add \`needsUserAction: true\`. Do not mark work you leave running, or PRs.
+-`;
+-
+-// Claude 5.1+ returns text written before a tool call as a progress update, which the API
+-// returns only as a summary.
+-const CLAUDE_SEND_TO_USER_INSTRUCTIONS = `
+-### Text the user must read mid-turn
+-
+-Text you write before a tool call may reach the user only as a one-line summary. When the user must read something in full before your turn ends, such as a draft, a code block, or what a question you're about to ask refers to, send it with \`send_to_user\`. Put everything else in your final reply.
+-`;
+-
+ // Claude reads a CLAUDE.md that names a missing browser CLI as the user asking for it, and installs it.
+ const CLAUDE_BROWSER_INSTRUCTIONS = `${UNBLOCK_BROWSER_TOOL_INSTRUCTIONS.trim()} A browser tool that project docs name but that is not installed is no reason to switch: use preview, and do not install it.`;
+ 
+@@ -3017,13 +3000,12 @@ export function makeClaudeQueryOptions(input: {
+         buildRuntimeInstructions({
+           harness: "Claude Code",
+           agentFeedback,
++          pullRequestLinking: false,
+           runtimePolicy: { cwd: input.cwd, workspace: input.workspace },
+         }) +
+           (input.mcpServers?.[CLAUDE_UNBLOCK_MCP_SERVER] === undefined
+             ? ""
+             : UNBLOCK_ORCHESTRATION_INSTRUCTIONS +
+-              CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS +
+-              CLAUDE_SEND_TO_USER_INSTRUCTIONS +
+               (browserInstructions ? `\n${CLAUDE_BROWSER_INSTRUCTIONS}\n` : "") +
+               (deviceInstructions
+                 ? `\n${UNBLOCK_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH}\n`
+@@ -3155,29 +3137,6 @@ export const readClaudeLaunchArgSettings = Effect.fn("ClaudeAdapterV2.readLaunch
+ 
+ export const CLAUDE_UNBLOCK_MCP_TOOL_WILDCARD = "mcp__un__*";
+ 
+-// Keep in sync with OrchestratorToolkit Tool.Readonly annotations; ClaudeAdapterV2.test.ts checks this.
+-export const CLAUDE_READ_ONLY_UNBLOCK_MCP_ALLOWED_TOOLS: ReadonlyArray<string> = [
+-  "mcp__un__orchestrator_capabilities",
+-  "mcp__un__list_scheduled_tasks",
+-  "mcp__un__un_background_wait",
+-  "mcp__un__un_thread_list",
+-  "mcp__un__un_thread_wait",
+-  "mcp__un__un_worktree_status",
+-  "mcp__un__un_worktree_list",
+-  "mcp__un__un_project_list",
+-  "mcp__un__un_project_read",
+-  "mcp__un__un_thread_search",
+-  "mcp__un__un_preview_list",
+-  "mcp__un__un_environment_read",
+-  "mcp__un__un_environment_links",
+-  "mcp__un__un_mcp_servers_read",
+-  "mcp__un__un_theme_read",
+-  "mcp__un__html_preview",
+-  "mcp__un__html_render",
+-  "mcp__un__send_to_user",
+-  "mcp__un__un_submit_output",
+-];
+-
+ // The name this adapter registers Unblock's MCP server under, and so the one Claude gives for it.
+ const CLAUDE_UNBLOCK_MCP_SERVER = "un";
+ 
+@@ -3202,7 +3161,7 @@ export function claudeMcpQueryOverrides(input: {
+   }
+   const tools = session.tools ?? McpProviderSession.EMPTY_MCP_PROVIDER_SESSION_TOOLS;
+   const mcpAllowedTools = input.readOnlySandbox
+-    ? CLAUDE_READ_ONLY_UNBLOCK_MCP_ALLOWED_TOOLS
++    ? (session.readOnlyTools ?? []).map((name) => `mcp__${CLAUDE_UNBLOCK_MCP_SERVER}__${name}`)
+     : [CLAUDE_UNBLOCK_MCP_TOOL_WILDCARD];
+   // The user's servers are not pre-approved: full access already skips the
+   // prompt, so an allow rule would only bypass the modes that ask to approve.
+@@ -15594,13 +15553,16 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
+             promptSuggestions:
+               !isDelegatedAppThread(turnInput.appThread) && (yield* promptSuggestionsEnabled),
+             ...(sdkSettings === undefined ? {} : { sdkSettings }),
+-            environment: claudeQueryEnvironment(
+-              adapterOptions.environment,
+-              turnInput.appThread,
+-              turnInput.appThread.lineage.relationshipToParent === "subagent"
+-                ? yield* resolveSubagentPromptCacheTtl(turnInput.runtimePolicy.cwd)
+-                : undefined,
+-              shouldResume,
++            environment: McpProviderSession.withAgentDeviceEnvironment(
++              claudeQueryEnvironment(
++                adapterOptions.environment,
++                turnInput.appThread,
++                turnInput.appThread.lineage.relationshipToParent === "subagent"
++                  ? yield* resolveSubagentPromptCacheTtl(turnInput.runtimePolicy.cwd)
++                  : undefined,
++                shouldResume,
++              ),
++              mcpSession,
+             ),
+             tools: queryPolicy.tools ?? CLAUDE_CODE_PRESET_TOOLS,
+             ...(mcpOverrides.allowedTools === undefined

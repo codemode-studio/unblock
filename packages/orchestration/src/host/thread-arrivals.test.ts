@@ -22,9 +22,9 @@ import * as TestClock from "effect/testing/TestClock";
 
 import { resolveAttachmentPath, resolveAttachmentPathById } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
-import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
-import * as ThreadImportService from "../orchestration-v2/ThreadImportService.ts";
-import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import { CodexProviderCapabilitiesV2 } from "../orchestration/Adapters/CodexAdapterV2.ts";
+import * as ThreadImportService from "../orchestration/ThreadImportService.ts";
+import * as ThreadManagementService from "../orchestration/ThreadManagementService.ts";
 import * as HandoffGit from "../peer/handoff/HandoffGit.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as OrchestrationRuntime from "./OrchestrationRuntime.ts";

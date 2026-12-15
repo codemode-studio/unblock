@@ -209,7 +209,7 @@ Timing runs separately. Compare against the preceding commit with the [Blacksmit
 - **Limited links can read every conversation and its tool output.** Below full access, cap calls at `auto-accept-edits`, require `acceptsLinks` and limit edits to threads that link started. New work requires a Git worktree under `threads.linkFolders`, empty by default. Withhold accounts and external MCP servers until adoption. Shell safety relies on provider approval prompts.
 - A limited import needs an allowed checkout and unused branch. Refuse missing base commits, changes to hooks or declared provider configuration, and colliding paths. Disable filters and hooks. Never fetch for a limited link. Only a person on the destination can adopt the thread.
 
-**Ports.** Keep source paths, attribution, licenses and tests with copied code. Track upstream sources and naming changes in [`port.json`](packages/orchestration/port.json). Record intentional differences as patches. The local orchestration reference is `refs/src/t3code/apps/server/src/orchestration-v2/`. Reference clones stay out of imports and Git.
+**Ports.** Keep source paths, attribution, licenses and tests with copied code. Track upstream sources and naming changes in [`port.json`](packages/orchestration/port.json). Record intentional differences as patches. We port `packages/orchestration/src/orchestration/` from `refs/src/t3code/apps/server/src/orchestration-v2/`. Reference clones stay out of imports and Git.
 
 ### Planned boundaries
 

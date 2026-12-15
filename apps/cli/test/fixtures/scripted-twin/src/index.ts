@@ -1,5 +1,5 @@
 import * as Provider from "@unblock/extension-threads/provider";
-import { CodexProviderCapabilitiesV2 } from "@unblock/orchestration/orchestration-v2/Adapters/CodexAdapterV2";
+import { CodexProviderCapabilitiesV2 } from "@unblock/orchestration/orchestration/Adapters/CodexAdapterV2";
 import * as ScriptedProvider from "@unblock/orchestration/host/testing/scripted-provider";
 import { ProviderDriverKind, ProviderInstanceId } from "@unblock/orchestration-contracts";
 import { Extension, ExtensionPoint } from "@unblock/sdk";

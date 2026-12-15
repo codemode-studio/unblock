@@ -23,8 +23,8 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
-import * as ClaudeAdapterV2 from "../../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
-import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
+import * as ClaudeAdapterV2 from "../../orchestration/Adapters/ClaudeAdapterV2.ts";
+import * as Orchestrator from "../../orchestration/Orchestrator.ts";
 import * as OrchestrationRuntime from "../OrchestrationRuntime.ts";
 import { unservedMcp } from "./unserved-mcp.ts";
 

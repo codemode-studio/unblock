@@ -1,0 +1,14 @@
+--- a/src/orchestration/testkit/fixtures/tool_call_restricted_granular/codex_output.ts
++++ b/src/orchestration/testkit/fixtures/tool_call_restricted_granular/codex_output.ts
+@@ -40,8 +40,8 @@ export function assertToolCallRestrictedGranularOutput(
+   assertUserMessagesInclude(projection, [TOOL_CALL_WRITE_PROMPT]);
+ 
+   const approval = projection.turnItems.find((item) => item.type === "approval_request");
+-  assert.equal(
+-    approval?.prompt,
+-    "add /home/replay-user/unblock/packages/effect-codex-app-server/.codex-probe-write-action.txt",
++  assert.match(
++    approval?.prompt ?? "",
++    /^add \/home\/replay-user\/[^/]+\/packages\/effect-codex-app-server\/\.codex-probe-write-action\.txt$/,
+   );
+ }

@@ -11,8 +11,8 @@ import {
   TrimmedNonEmptyString,
 } from "@unblock/orchestration-contracts";
 import { findPositions } from "@unblock/orchestration/host/find-positions";
-import * as ThreadSearch from "@unblock/orchestration/orchestration-v2/ThreadSearch";
-import * as ThreadManagementService from "@unblock/orchestration/orchestration-v2/ThreadManagementService";
+import * as ThreadSearch from "@unblock/orchestration/orchestration/ThreadSearch";
+import * as ThreadManagementService from "@unblock/orchestration/orchestration/ThreadManagementService";
 import { Command } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

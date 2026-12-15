@@ -21,8 +21,8 @@ import {
   resolveRuntimeMode,
   taskPrompt,
 } from "@unblock/orchestration/mcp/delegatedTaskModes";
-import * as ProjectionStore from "@unblock/orchestration/orchestration-v2/ProjectionStore";
-import * as ProjectStore from "@unblock/orchestration/orchestration-v2/ProjectStore";
+import * as ProjectionStore from "@unblock/orchestration/orchestration/ProjectionStore";
+import * as ProjectStore from "@unblock/orchestration/orchestration/ProjectStore";
 import { Command } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

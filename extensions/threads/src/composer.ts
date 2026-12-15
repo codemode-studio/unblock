@@ -10,13 +10,13 @@ import {
   TrimmedNonEmptyString,
 } from "@unblock/orchestration-contracts";
 import { modelSelectionCommandType } from "@unblock/orchestration-shared/model";
-import * as ThreadManagementService from "@unblock/orchestration/orchestration-v2/ThreadManagementService";
+import * as ThreadManagementService from "@unblock/orchestration/orchestration/ThreadManagementService";
 import {
   decodeThreadHistoryCursor,
   encodeThreadHistoryCursor,
   THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
-} from "@unblock/orchestration/orchestration-v2/threadHistoryPaging";
-import { buildBoundedThreadStreamSnapshot } from "@unblock/orchestration/orchestration-v2/ThreadStream";
+} from "@unblock/orchestration/orchestration/threadHistoryPaging";
+import { buildBoundedThreadStreamSnapshot } from "@unblock/orchestration/orchestration/ThreadStream";
 import { Command } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

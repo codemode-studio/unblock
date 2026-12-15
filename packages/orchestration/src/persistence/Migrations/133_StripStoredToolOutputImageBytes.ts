@@ -6,7 +6,7 @@ import type { OrchestrationV2TurnItem } from "@unblock/orchestration-contracts";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { stripUnservedToolOutputImageBytes } from "../../orchestration-v2/toolOutputImageBytes.ts";
+import { stripUnservedToolOutputImageBytes } from "../../orchestration/toolOutputImageBytes.ts";
 
 const pageSize = 200;
 

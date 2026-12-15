@@ -1,0 +1,19 @@
+--- a/src/orchestration/Orchestrator.control-reads.test.ts
++++ b/src/orchestration/Orchestrator.control-reads.test.ts
+@@ -60,6 +60,8 @@ declare module "node:sqlite" {
+   }
+ }
+ 
++const countsVmSteps = typeof NodeSqlite.StatementSync.prototype.stat === "function";
++
+ const instanceId = ProviderInstanceId.make("codex");
+ const modelSelection = { instanceId, model: "gpt-5.1-codex" };
+ const adapter = {
+@@ -2163,6 +2165,7 @@ it.effect("records a new thread and delegates work without reading the parent's
+       [parentRun.id, providerTurnId],
+     );
+ 
++    if (!countsVmSteps) return;
+     // SQLite VM steps must stay flat as parent history grows. Exclude the counts that number
+     // the task and its wake, which walk one index.
+     const copyPath = "file:/delegated-task-reads?vfs=memdb";

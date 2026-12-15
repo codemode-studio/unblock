@@ -22,9 +22,9 @@ import * as AttachmentUploads from "@unblock/orchestration/host/attachment-uploa
 import * as OrchestrationRuntime from "@unblock/orchestration/host/OrchestrationRuntime";
 import type { McpThreadInvocationScope } from "@unblock/orchestration/mcp/McpInvocationContext";
 import type * as McpSessionRegistry from "@unblock/orchestration/mcp/McpSessionRegistry";
-import * as ProjectionStore from "@unblock/orchestration/orchestration-v2/ProjectionStore";
-import * as ProjectStore from "@unblock/orchestration/orchestration-v2/ProjectStore";
-import * as ThreadSearch from "@unblock/orchestration/orchestration-v2/ThreadSearch";
+import * as ProjectionStore from "@unblock/orchestration/orchestration/ProjectionStore";
+import * as ProjectStore from "@unblock/orchestration/orchestration/ProjectStore";
+import * as ThreadSearch from "@unblock/orchestration/orchestration/ThreadSearch";
 import * as OrchestrationEventStore from "@unblock/orchestration/persistence/OrchestrationEventStore";
 import {
   Command,
