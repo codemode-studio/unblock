@@ -1150,6 +1150,7 @@ struct TextField {
     on_blank: Option<Press>,
     on_escape: Option<Press>,
     on_history: Option<Press>,
+    focus_request: Option<f64>,
     transient: bool,
     built: u64,
 }
@@ -1258,6 +1259,10 @@ fn text_field(fields: TextFields, released: Released) -> HostNode {
         field.on_escape = args.press_later("onEscape");
         field.on_history = args.press_later("onHistory");
         let focus = args.flag("autoFocus");
+        let request = args.number("focusRequest");
+        let refocus = field.region.is_mounted() && field.focus_request != request;
+        field.focus_request = request;
+        let step_on_return = max_lines.is_none() && field.on_submit.is_none();
         let select = args.flag("selectAll");
         let initial = field
             .transient
@@ -1327,19 +1332,19 @@ fn text_field(fields: TextFields, released: Released) -> HostNode {
                             tx.focus_when_shown(down.clone(), true);
                             return true;
                         }
-                        let reverse = max_lines.is_none()
+                        let enter = max_lines.is_none()
                             && key.key == rune::Key::Enter
-                            && key.mods.shift
+                            && (key.mods.shift || step_on_return)
                             && !key.mods.primary()
                             && !key.mods.alt;
-                        if (reverse
+                        if (enter
                             || matches!(key.key, rune::Key::Up | rune::Key::Down) && plain(key))
                             && let Some(handler) = escapes
                                 .borrow()
                                 .get(&escaping)
                                 .and_then(|f| f.on_history.clone())
                         {
-                            let step = if reverse || key.key == rune::Key::Up {
+                            let step = if (enter && key.mods.shift) || key.key == rune::Key::Up {
                                 -1.
                             } else {
                                 1.
@@ -1362,10 +1367,22 @@ fn text_field(fields: TextFields, released: Released) -> HostNode {
                             None => false,
                         }
                     });
-                match max_lines {
+                let input = match max_lines {
                     Some(lines) => rune::auto_grow(input, 1, lines),
                     None => input,
+                };
+                let Some(request) = request else { return input };
+                let mut field = rune::col().w_full().child(input);
+                if refocus {
+                    let target = id.clone();
+                    field = field.child(
+                        el().key(format!("{id}-focus-{request}"))
+                            .pin(Some(0.), Some(0.), None, None)
+                            .size(0., 0.)
+                            .on_mount(move |_: &mut Window, tx| tx.focus(target.clone(), false)),
+                    );
                 }
+                field
             }),
         )
     })
@@ -1382,6 +1399,7 @@ fn text_field(fields: TextFields, released: Released) -> HostNode {
                 | "onChange"
                 | "onEscape"
                 | "autoFocus"
+                | "focusRequest"
                 | "selectAll"
                 | "maxLines"
                 | "transient"

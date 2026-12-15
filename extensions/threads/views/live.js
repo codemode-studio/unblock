@@ -282,6 +282,7 @@ function openFind() {
         this.history = null;
       }
       this.needle = query;
+      this.pendingIndex = index;
       this.error = null;
       this.loading = query
         ? call("command.invoke", "threads.find", { threadId: active, query, index })
@@ -292,6 +293,7 @@ function openFind() {
 }
 
 function found(frame) {
+  find.pendingIndex = null;
   find.loading = null;
   find.hit = null;
   find.history = null;

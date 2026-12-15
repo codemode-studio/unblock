@@ -159,16 +159,19 @@ export type ViewHoverIntent = typeof ViewHoverIntent.Type;
  * that showed it. It is one line tall and grows a line at a time with its text, up to `maxLines`
  * when given, then scrolls. Return calls `onSubmit` with the typed `text` and empties the field.
  * Shift+Return starts a new line in a multiline field. With `onHistory`, Up and Down send
- * `step` of -1 and 1. Shift+Return also steps back in a single-line field. A blank field calls
+ * `step` of -1 and 1. In a single-line field Shift+Return also steps back, and Return steps
+ * forward without clearing the field when there is no `onSubmit`. A blank field calls
  * `onSubmitBlank` when given. Both submit events include `primary`, true while the primary modifier
  * is held. `onChange` reports edits and `onEscape` runs when Escape is pressed in the field. With
- * `autoFocus`, the field takes focus the first time it shows.
+ * `autoFocus`, the field takes focus the first time it shows. Change `focusRequest` to focus
+ * an existing field without replacing it or resetting the text.
  */
 export const ViewTextField = Schema.Struct({
   id: Schema.NonEmptyString,
   placeholder: Schema.String,
   maxLines: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
   autoFocus: Schema.optionalKey(Schema.Boolean),
+  focusRequest: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
 });
 export type ViewTextField = typeof ViewTextField.Type;
 

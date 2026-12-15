@@ -403,13 +403,15 @@ function findBar(key, find, lines, dismiss) {
   function step(delta, refocus = true) {
     if (refocus) find.revision++;
     if (!count) return;
-    find.index = (find.index + count + delta) % count;
-    find.search?.(find.query, find.index);
+    const next = ((find.pendingIndex ?? find.index) + count + delta) % count;
+    if (find.search) find.search(find.query, next);
+    else find.index = next;
   }
   return toolbar(
     [
       searchField({
-        id: "find-" + key + "-" + find.revision,
+        id: "find-" + key,
+        focusRequest: find.revision,
         placeholder: "Find",
         autoFocus: true,
         initial: find.query,
@@ -424,15 +426,16 @@ function findBar(key, find, lines, dismiss) {
               if (line.toLowerCase().includes(needle)) find.matches.push(index + 1);
             });
         },
-        onSubmit: () => step(1),
         onHistory: ({ step: delta }) => step(delta, false),
         onEscape: dismiss,
       }),
-      find.query.trim() && !find.error
-        ? label(find.loading ? "…" : (count ? find.index + 1 : 0) + " / " + count, "meta", {
-            key: prefix + "match-count",
-          })
-        : null,
+      ui.row({ w: Math.max(60, 16 * String(count).length + 12), center: true, shrink: false }, [
+        find.query.trim() && !find.error && (count || !find.loading)
+          ? label((count ? find.index + 1 : 0) + " / " + count, "meta", {
+              key: prefix + "match-count",
+            })
+          : null,
+      ]),
       toolbarActions([
         iconButton({
           key: prefix + "find-previous",

@@ -4310,6 +4310,106 @@ mod tests {
         rt.frame(0.2);
     }
 
+    fn check_find_field(rt: &Runtime<Window>, field: &str, bounds: [f32; 4]) {
+        assert_eq!(focused(rt).as_deref(), Some(field));
+        assert_eq!(rect(rt, &format!("{field}-search")), bounds);
+        assert_eq!(
+            rt.elements()
+                .iter()
+                .filter(|el| el
+                    .key
+                    .as_deref()
+                    .is_some_and(|key| key.starts_with(field) && key.ends_with("-search")))
+                .count(),
+            1,
+            "overlapping search fields"
+        );
+    }
+
+    #[test]
+    fn live_thread_find_keeps_the_same_input_and_count_until_each_match_arrives() {
+        let (mut rt, rx) = live_runtime();
+        let stream = connect(&mut rt, &rx);
+        deliver(
+            &mut rt,
+            &stream,
+            json!({"kind":"snapshot","projection":{"runs":[],"visibleTurnItems":[
+                {"item":{"id":"m","messageId":"a","type":"user_message","runId":"r","text":"test ".repeat(10)}}
+            ]}}),
+        );
+        find_shortcut(&mut rt);
+        let field = focused(&rt).unwrap();
+        rt.paste("test");
+        rt.frame(0.1);
+        let result = |index: usize| json!({"totalMatches":10,"activeIndex":index,"match":{"entryId":"a","runId":"r","occurrence":index}});
+        reply(&mut rt, &rx.try_recv().unwrap(), result(0));
+        let bounds = rect(&rt, &format!("{field}-search"));
+        for (button, from, to) in [
+            (Some("thread-find-previous"), 1, 10),
+            (Some("thread-find-previous"), 10, 9),
+            (None, 9, 10),
+            (Some("thread-find-next"), 10, 1),
+        ] {
+            if let Some(key) = button {
+                rt.click(key);
+            } else {
+                press(&mut rt, rune::Key::Enter);
+            }
+            for _ in 0..6 {
+                rt.frame(1. / 60.);
+                assert_eq!(
+                    element(&rt, "thread-match-count").text,
+                    Some(format!("{from} / 10"))
+                );
+                check_find_field(&rt, &field, bounds);
+            }
+            let call = rx.try_recv().unwrap();
+            assert_eq!(call["params"]["input"]["index"], to - 1);
+            rt.update(|s, _| {
+                s.thread_frame(Data::from_json(
+                    &json!({"id":call["id"],"result":result(to-1)}),
+                ))
+                .unwrap()
+            });
+            for _ in 0..6 {
+                rt.frame(1. / 60.);
+                assert_eq!(
+                    element(&rt, "thread-match-count").text,
+                    Some(format!("{to} / 10"))
+                );
+                check_find_field(&rt, &field, bounds);
+            }
+        }
+        rt.paste("s");
+        rt.frame(0.1);
+        assert_eq!(rx.try_recv().unwrap()["params"]["input"]["query"], "tests");
+    }
+
+    fn check_panel_find(rt: &mut Runtime<Window>, query: &str) {
+        let field = focused(rt).unwrap();
+        rt.paste(query);
+        rt.frame(0.2);
+        assert_eq!(element(rt, "match-count").text.as_deref(), Some("1 / 1"));
+        let bounds = rect(rt, &format!("{field}-search"));
+        rt.click("find-previous");
+        rt.frame(0.016);
+        check_find_field(rt, &field, bounds);
+        press(rt, rune::Key::Enter);
+        check_find_field(rt, &field, bounds);
+        rt.paste("z");
+        rt.frame(0.1);
+        assert_eq!(element(rt, "match-count").text.as_deref(), Some("0 / 0"));
+    }
+
+    #[test]
+    fn live_terminal_find_navigates_without_replacing_the_input_or_writing_to_the_shell() {
+        let (mut rt, rx, ..) = started_terminal();
+        rt.click("terminal-find");
+        rt.frame(0.3);
+        check_panel_find(&mut rt, "ready");
+        assert!(rx.try_recv().is_err());
+    }
+
     #[test]
     fn live_thread_find_reveals_virtual_and_folded_hits_without_disturbing_the_draft() {
         let (mut rt, rx) = live_runtime();
@@ -4331,7 +4431,7 @@ mod tests {
         rt.paste("keep this draft");
         rt.frame(0.1);
         header_action(&mut rt, "options-find");
-        assert_eq!(focused(&rt).as_deref(), Some("find-thread-0"));
+        assert_eq!(focused(&rt).as_deref(), Some("find-thread"));
         assert!(rx.try_recv().is_err());
         rt.paste("retry");
         let hit = |rt: &mut Runtime<Window>,
@@ -4397,7 +4497,7 @@ mod tests {
     fn live_thread_find_uses_the_hits_history_cursor_and_drops_late_replies() {
         let (mut rt, rx) = live_header();
         find_shortcut(&mut rt);
-        assert_eq!(focused(&rt).as_deref(), Some("find-thread-0"));
+        assert_eq!(focused(&rt).as_deref(), Some("find-thread"));
         rt.paste("f");
         rt.frame(0.1);
         let stale = rx.try_recv().unwrap();
@@ -4478,9 +4578,7 @@ mod tests {
         );
         find_shortcut(&mut rt);
         assert!(rt.find("find-bar").is_some() && rt.find("thread-find-bar").is_none());
-        rt.paste("nine");
-        rt.frame(0.2);
-        assert_eq!(element(&rt, "match-count").text.as_deref(), Some("1 / 1"));
+        check_panel_find(&mut rt, "nine");
         header_action(&mut rt, "options-find");
         assert!(rt.find("find-bar").is_some() && rt.find("thread-find-bar").is_some());
         press(&mut rt, rune::Key::Escape);
