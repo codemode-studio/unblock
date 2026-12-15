@@ -1,5 +1,5 @@
 const rpc = require("./rpc");
-const { button, col, row, label, copyText, motion, noProject } = require("./view");
+const { button, col, row, label, copyText, iconButton, motion, noProject } = require("./view");
 const timeline = require("./thread");
 const header = require("./header");
 const context = require("./context");
@@ -35,7 +35,7 @@ let loadError;
 let commandError;
 const unknownOutcome = "Connection lost. Check the thread before trying again.";
 let failedSubmission;
-const uncertain = new Map();
+const recoveries = new Map();
 let draftChoice;
 let modelChoice;
 let created;
@@ -184,28 +184,75 @@ function apply(item) {
   return true;
 }
 
-function lostSend() {
-  const { threadId, clientId, text } = submission;
-  uncertain.set(threadId, { clientId, text });
+function recover(reason, interrupted) {
+  const { threadId, clientId, text, draftVersion, attachments: files } = submission;
   submission = null;
+  if (threadId === "new" && activeDraft !== draftVersion) return;
+  const send = {
+    text,
+    reason,
+    groupId: threadId === "new" ? created?.input.groupId : undefined,
+    clientId: interrupted ? clientId : null,
+    reattach: interrupted && !!files?.length,
+  };
+  recoveries.set(threadId, send);
+  if (!interrupted) attachments.restore({ threadId, attachments: files });
+  refresh();
+  return { restoreDraft: threadId, text };
+}
+
+function confirmed(threadId) {
+  const send = recoveries.get(threadId);
+  recoveries.delete(threadId);
+  if (!send.edited && send.text) return { clearDraft: threadId };
+}
+
+function recoveryFor(threadId) {
+  const send = recoveries.get(threadId);
+  if (!send) return;
+  return {
+    reason: send.reattach ? send.reason + " Attach the files again." : send.reason,
+    checking: !send.edited && !!(send.key || send.checkOnReconnect),
+    onChange: send.edited
+      ? undefined
+      : () => {
+          send.edited = true;
+        },
+    copy:
+      send.edited && send.text
+        ? copySubmission(send.text, () => {
+            if (recoveries.get(threadId) === send) recoveries.delete(threadId);
+          })
+        : null,
+  };
+}
+
+function copySubmission(text, onCopied) {
+  return copyText({ text, onCopied }, [
+    iconButton({
+      key: "copy-unsent",
+      symbol: "copy",
+      title: "Copy submitted text",
+      size: 22,
+      onPress: () => {},
+    }),
+  ]);
 }
 
 function confirmFromHistory() {
-  const id = uncertain.get(active)?.canonical;
+  const id = recoveries.get(active)?.canonical;
   if (!id) return;
   for (const page of [items, older?.items]) {
     if (!page) continue;
     for (const item of page.values()) {
       if (item.type === "user_message" && item.messageId === id) {
-        uncertain.delete(active);
-        return;
+        return confirmed(active);
       }
     }
   }
 }
 
 function refresh() {
-  confirmFromHistory();
   if (awaitingRun && runs.has(awaitingRun)) awaitingRun = null;
   const rows = Array.from(items.values(), (item) => ({ item }));
   const current = active ?? "new";
@@ -244,6 +291,7 @@ function sendSubmitted(queue) {
 
 function submit(threadId, text, primary) {
   if (pending) return;
+  if (!recoveries.get(threadId)?.edited) recoveries.delete(threadId);
   find = null;
   const before = new Set();
   for (const item of items.values()) if (item.type === "user_message") before.add(item.id);
@@ -337,6 +385,7 @@ function prepend({ result, error }) {
   older.error = null;
   older.cursor = result.hasMoreHistory ? result.nextCursor : null;
   refresh();
+  return confirmFromHistory();
 }
 
 function openFind() {
@@ -471,16 +520,14 @@ function checkedDeletion({ result, error }) {
 }
 
 function receive(frame) {
-  if (!frame.chunk && uncertain.size) {
-    for (const [threadId, send] of uncertain) {
+  if (!frame.chunk && recoveries.size) {
+    for (const [threadId, send] of recoveries) {
       if (!send.key || send.key !== frame.id) continue;
       send.key = null;
       if (frame.error || !nonblank(frame.result?.messageId)) return;
-      if (frame.result.recorded === true) uncertain.delete(threadId);
-      else {
-        send.canonical = frame.result.messageId;
-        if (threadId === active) confirmFromHistory();
-      }
+      if (frame.result.recorded === true) return confirmed(threadId);
+      send.canonical = frame.result.messageId;
+      if (threadId === active) return confirmFromHistory();
       return;
     }
   }
@@ -560,39 +607,31 @@ function receive(frame) {
       if (frame.id !== stream) break;
       if (apply(item)) changed = true;
     }
-    if (changed && loaded) refresh();
+    if (changed && loaded) {
+      refresh();
+      return confirmFromHistory();
+    }
   } else if (pending && frame.id === pending.key) {
     const { id, text, model } = pending;
     pending = null;
     if (frame.error) {
-      if (id === "threads.send" && rpc.interrupted(frame.error)) {
-        lostSend();
-        refresh();
-        return;
-      }
-      commandError = rpc.interrupted(frame.error)
+      const interrupted = rpc.interrupted(frame.error);
+      const reason = interrupted
         ? unknownOutcome
         : rpc.reason(frame.error, "Command failed. Check the thread before trying again.");
+      if (id === "threads.create" || id === "threads.send") {
+        const restore = recover(reason, interrupted);
+        if (id === "threads.create") created = null;
+        return restore;
+      }
+      commandError = reason;
       failedSubmission = text ? { text } : null;
       if (id === "threads.setModel") modelChoice = null;
-      if (id === "threads.create" || id === "threads.send") {
-        const { threadId, draftVersion } = submission;
-        attachments.restore(submission);
-        submission = null;
-        if (id === "threads.create") created = null;
-        refresh();
-        if (
-          text &&
-          !rpc.interrupted(frame.error) &&
-          draftVersion !== undefined &&
-          (id === "threads.create" ? activeDraft === draftVersion : active === threadId)
-        )
-          return { restoreDraft: threadId, text };
-      }
     } else if (id === "threads.setModel") {
       if (modelChoice && !sameModel(modelChoice, model)) chooseModel(modelChoice);
     } else if (id === "threads.create") {
       const { threadId } = frame.result;
+      recoveries.delete("new");
       created.threadId = threadId;
       submission.threadId = threadId;
       sendSubmitted(false);
@@ -619,14 +658,16 @@ function offline() {
   for (const [id, edit] of edits) {
     if (edit.key) finishEdit(id, edit, unknownOutcome, true);
   }
-  if (pending?.id === "threads.send") lostSend();
+  let restore;
+  if (pending?.id === "threads.send" || pending?.id === "threads.create")
+    restore = recover(unknownOutcome, true);
   else if (pending) {
     failedSubmission = pending.text ? { text: pending.text } : null;
     commandError = unknownOutcome;
   }
-  for (const send of uncertain.values()) {
+  for (const send of recoveries.values()) {
     send.key = null;
-    send.checkOnReconnect = true;
+    send.checkOnReconnect = !!send.clientId;
   }
   pending = null;
   created = null;
@@ -635,6 +676,7 @@ function offline() {
   catalogPending = false;
   outgoing.length = 0;
   resetThread(active);
+  return restore;
 }
 
 function notice(message) {
@@ -664,6 +706,10 @@ function draftComposer(view, input) {
     loadError: input.projectError,
     refreshModels,
     catalogPending,
+    recovery: recoveryFor("new"),
+    ungroup() {
+      if (recoveries.get("new")?.groupId === base.group?.id && base.group) recoveries.delete("new");
+    },
     ...attachments.controls("new", call, !!pending || !projectReady),
     template(selected) {
       if (draftChoice?.projectId !== selected.id) {
@@ -722,6 +768,7 @@ function content(view, input) {
     find,
     catalogPending,
     unavailable,
+    recovery: recoveryFor(threadId),
     ...attachments.controls(threadId, call, !!pending || !!awaitingRun || unavailable),
     running,
     older: older?.cursor ? older : null,
@@ -766,6 +813,11 @@ module.exports = {
   panel,
   offline,
   receive,
+  keepDraft(threadId) {
+    const send = recoveries.get(threadId);
+    send.edited = true;
+    if (attachments.take(threadId)?.length) send.reattach = true;
+  },
   drain() {
     return outgoing.splice(0);
   },
@@ -866,7 +918,10 @@ module.exports = {
       else resetThread(thread?.threadId);
     }
     if (connected && (!catalog || (draft && activeDraft !== input.draftVersion))) refreshModels();
-    if (activeDraft !== input.draftVersion) draftChoice = null;
+    if (activeDraft !== input.draftVersion) {
+      draftChoice = null;
+      if (draft) recoveries.delete("new");
+    }
     activeDraft = input.draftVersion;
     if (connected && thread && !details && !draft) {
       machine ??= { key: call("command.invoke", "machines.status", {}) };
@@ -874,7 +929,7 @@ module.exports = {
       refreshDetails();
     }
     if (!draft) timeline.resetDraft();
-    const recovery = uncertain.get(thread?.threadId);
+    const recovery = recoveries.get(thread?.threadId);
     if (connected && recovery?.checkOnReconnect) {
       recovery.checkOnReconnect = false;
       recovery.key = call("command.invoke", "threads.checkSend", {
@@ -882,8 +937,8 @@ module.exports = {
         messageId: recovery.clientId,
       });
     }
-    const error = commandError ?? (recovery && unknownOutcome);
-    const copy = commandError ? failedSubmission : recovery;
+    const error = commandError;
+    const copy = failedSubmission;
     const editError = edits.get(thread?.threadId)?.error;
     const fileError = attachments.error(thread?.threadId ?? "new");
     return col({ w: "full", minH: 0, grow: 1 }, [
@@ -894,27 +949,12 @@ module.exports = {
             loadError ? label(loadError, "body", { color: "status-danger", wrap: true }) : null,
             error ? label(error, "body", { color: "status-danger", wrap: true }) : null,
             copy?.text
-              ? copyText(
-                  {
-                    text: copy.text,
-                    onCopied() {
-                      if (copy === failedSubmission && commandError === error) {
-                        failedSubmission = null;
-                        commandError = null;
-                      } else if (uncertain.get(thread?.threadId) === copy) {
-                        uncertain.delete(thread.threadId);
-                      }
-                    },
-                  },
-                  [
-                    button({
-                      key: "copy-unsent",
-                      title: "Copy submitted text",
-                      compact: true,
-                      onPress: () => {},
-                    }),
-                  ],
-                )
+              ? copySubmission(copy.text, () => {
+                  if (copy === failedSubmission && commandError === error) {
+                    failedSubmission = null;
+                    commandError = null;
+                  }
+                })
               : null,
           ])
         : null,

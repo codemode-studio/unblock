@@ -474,6 +474,16 @@ impl Window {
             return self.shell.script.call("receive", [frame]);
         }
         let result = self.rows.script.query("receive", [frame])?;
+        self.update_composer(result)
+    }
+
+    fn offline(&mut self) -> Result<(), rune_psychoscript::ScriptError> {
+        let result = self.rows.script.query("offline", [])?;
+        self.update_composer(result)?;
+        self.shell.script.call("offline", [])
+    }
+
+    fn update_composer(&mut self, result: Data) -> Result<(), rune_psychoscript::ScriptError> {
         if let Data::String(thread_id) = result {
             if let Some(draft) = self.text_fields.remove("composer-new") {
                 self.text_fields
@@ -489,9 +499,19 @@ impl Window {
                 .text_fields
                 .entry(format!("composer-{id}"))
                 .or_default();
-            if edit.text.is_empty() {
-                *edit = rune::TextEdit::new(text);
+            if edit.text.is_empty() && edit.preedit().is_none() {
+                edit.replace_text(text);
+            } else {
+                self.rows
+                    .script
+                    .call("keepDraft", [Data::String(id.to_owned())])?;
             }
+        } else if let Some(id) = result.get("clearDraft").as_str()
+            && let Some(edit) = self.text_fields.get_mut(&format!("composer-{id}"))
+            && edit.is_pristine()
+            && edit.preedit().is_none()
+        {
+            edit.clear();
         }
         Ok(())
     }
@@ -504,10 +524,7 @@ impl Window {
             let result = match event {
                 Event::Offline => {
                     kernel.writer = None;
-                    self.rows
-                        .script
-                        .call("offline", [])
-                        .and_then(|_| self.shell.script.call("offline", []))
+                    self.offline()
                 }
                 Event::Rejected(reason) => {
                     kernel.writer = None;
@@ -825,10 +842,7 @@ mod tests {
     }
 
     fn offline(rt: &mut Runtime<Window>) {
-        rt.update(|s, _| {
-            s.rows.script.call("offline", []).unwrap();
-            s.shell.script.call("offline", []).unwrap();
-        });
+        rt.update(|s, _| s.offline().unwrap());
         rt.frame(0.2);
     }
 
@@ -2155,9 +2169,10 @@ mod tests {
             &mut rt,
             Data::from_json(&json!({"id":separate["id"],"error":{"message":"Send refused"}})),
         );
-        assert!(rt.find("copy-unsent").is_some());
+        assert!(rt.find("send-warning").is_some() && shows(&rt, "Separate draft"));
         rt.click("new-thread");
         rt.frame(0.3);
+        assert!(rt.find("send-warning").is_none());
         let list = rx
             .try_iter()
             .find(|v| v["params"]["id"] == "projects.list")
@@ -2174,8 +2189,15 @@ mod tests {
         rt.frame(0.1);
         let create = rx.try_recv().unwrap();
         reply(&mut rt, &create, json!({"threadId":"fresh"}));
-        let send = rx
-            .try_iter()
+        let calls: Vec<_> = rx.try_iter().collect();
+        let stream = calls
+            .iter()
+            .find(|f| f["method"] == "stream.subscribe")
+            .unwrap()["id"]
+            .as_str()
+            .unwrap();
+        let send = calls
+            .iter()
             .find(|f| f["params"]["id"] == "threads.send")
             .unwrap();
         assert_eq!(
@@ -2183,6 +2205,18 @@ mod tests {
             json!(["upload-svg"])
         );
         assert!(rt.find("attachment-0").is_none());
+        receive(
+            &mut rt,
+            Data::from_json(
+                &json!({"id":send["id"],"error":{"message":"Retry with the same file"}}),
+            ),
+        );
+        deliver(
+            &mut rt,
+            stream,
+            json!({"kind":"snapshot","projection":{"runs":[],"visibleTurnItems":[]}}),
+        );
+        assert!(rt.find("attachment-0").is_some() && shows(&rt, "Check the icon"));
     }
 
     #[test]
@@ -2225,13 +2259,21 @@ mod tests {
             check["params"],
             json!({"id":"threads.checkSend","input":{"threadId":"t","messageId":id}})
         );
-        assert!(rt.find("copy-unsent").is_some());
+        let [x, y, w, h] = rect(&rt, "send-warning");
+        let composer = rect(&rt, "composer");
+        assert_eq!([x, w], [composer[0] + 20., composer[2] - 40.]);
+        assert!((y + 30. - composer[1]).abs() <= 1. && h >= 30.);
+        assert!(rt.find("kernel-error").is_none() && rt.find("copy-unsent").is_none());
+        assert!(shows(&rt, "Check these edits"));
+        rt.click("composer-t");
+        press(&mut rt, rune::Key::Enter);
+        assert!(rt.find("send").is_none() && rx.try_recv().is_err());
         assert!(shows(
             &rt,
             "Connection lost. Check the thread before trying again."
         ));
         rt.click("composer-t");
-        rt.paste("Keep my new draft");
+        rt.paste(" and more");
         let message = |id: &str| {
             json!({"kind":"event","event":{"type":"turn-item.updated","payload":{
                 "type":"user_message","id":id,"messageId":id,"text":"Check these edits"
@@ -2243,10 +2285,10 @@ mod tests {
             &check,
             json!({"recorded":false,"messageId":"sent:original"}),
         );
-        assert!(rt.find("copy-unsent").is_some());
+        assert!(rt.find("send-warning").is_some());
         deliver(&mut rt, &restored, message("sent:original"));
-        assert!(rt.find("kernel-error").is_none());
-        assert!(shows(&rt, "Keep my new draft"));
+        assert!(rt.find("send-warning").is_none());
+        assert!(shows(&rt, "Check these edits and more"));
         assert!(rx.try_recv().is_err());
         offline(&mut rt);
         let latest = connect(&mut rt, &rx);
@@ -2277,7 +2319,8 @@ mod tests {
                 check["params"]["input"]["messageId"],
                 send["params"]["input"]["messageId"]
             );
-            assert!(rt.find("copy-unsent").is_some());
+            assert!(rt.find("send-warning").is_some());
+            assert!(shows(rt, "Again"));
             (stream, check)
         };
 
@@ -2287,9 +2330,12 @@ mod tests {
             &first,
             json!({"messageId":"sent:first","recorded":true}),
         );
-        assert!(rt.find("kernel-error").is_none());
+        assert!(rt.find("send-warning").is_none());
 
+        assert!(!shows(&rt, "Again"));
         let (stream, second) = lost_send(&mut rt);
+        rt.paste("!");
+        press(&mut rt, rune::Key::Backspace);
         assert_ne!(
             first["params"]["input"]["messageId"],
             second["params"]["input"]["messageId"]
@@ -2301,20 +2347,32 @@ mod tests {
                 "type":"user_message","id":"m","messageId":"sent:second","text":"Again"
             }}}),
         );
-        assert!(rt.find("copy-unsent").is_some());
+        assert!(rt.find("send-warning").is_some());
         reply(
             &mut rt,
             &second,
             json!({"messageId":"sent:second","recorded":false}),
         );
-        assert!(rt.find("kernel-error").is_none());
+        assert!(rt.find("send-warning").is_none());
 
+        assert!(shows(&rt, "Again"));
+        rt.update(|s, _| s.text_fields.get_mut("composer-t").unwrap().clear());
         let (_, third) = lost_send(&mut rt);
         rt.click("composer-t");
+        rt.update(|s, _| {
+            s.text_fields
+                .get_mut("composer-t")
+                .unwrap()
+                .set_selection(0, 5)
+        });
         rt.paste("Copy this instead");
+        rt.frame(0.05);
         press(&mut rt, rune::Key::Enter);
         let refused = rx.try_recv().unwrap();
         assert_eq!(refused["params"]["id"], "threads.send");
+        assert_eq!(refused["params"]["input"]["text"], "Copy this instead");
+        rt.paste("Newer draft");
+        rt.frame(0.016);
         receive(
             &mut rt,
             Data::from_json(
@@ -2341,6 +2399,8 @@ mod tests {
         assert_eq!(clipboard.content().unwrap().text(), "Copy this instead");
         assert!(rt.find("copy-unsent").is_none());
 
+        assert!(shows(&rt, "Newer draft"));
+        rt.update(|s, _| s.text_fields.get_mut("composer-t").unwrap().clear());
         let (_, unrecorded) = lost_send(&mut rt);
         reply(
             &mut rt,
@@ -2348,7 +2408,14 @@ mod tests {
             json!({"messageId":"sent:missing","recorded":false}),
         );
         rt.click("composer-t");
+        rt.update(|s, _| {
+            s.text_fields
+                .get_mut("composer-t")
+                .unwrap()
+                .set_selection(0, 5)
+        });
         rt.paste("Unrelated draft");
+        rt.frame(0.1);
         clipboard.fail_writes(Some("Clipboard unavailable"));
         rt.click("copy-unsent");
         rt.frame(0.1);
@@ -2358,7 +2425,7 @@ mod tests {
         rt.click("copy-unsent");
         rt.frame(0.1);
         assert_eq!(clipboard.content().unwrap().text(), "Again");
-        assert!(rt.find("kernel-error").is_none());
+        assert!(rt.find("send-warning").is_none());
         assert!(shows(&rt, "Unrelated draft"));
         assert!(rx.try_recv().is_err());
     }
@@ -3292,7 +3359,7 @@ mod tests {
             &mut rt,
             Data::from_json(&json!({"id":create["id"],"error":{"message":"Group removed"}})),
         );
-        assert!(shows(&rt, "Group removed") && rt.find("copy-unsent").is_some());
+        assert!(shows(&rt, "Group removed") && rt.find("send-warning").is_some());
         assert!(rx.try_recv().is_err());
         rt.click("draft-group");
         rt.frame(0.3);
@@ -3303,6 +3370,10 @@ mod tests {
             Some("No group")
         );
         assert!(shows(&rt, "Check this change"));
+        assert!(
+            rt.find("send-warning").is_none(),
+            "No group retained the group creation error"
+        );
         rt.click("send");
         rt.frame(0.2);
         let retry = rx.try_recv().unwrap();

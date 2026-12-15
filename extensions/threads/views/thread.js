@@ -600,10 +600,51 @@ function drawRow(entry, first, last, threadId, links) {
   );
 }
 
-function composerFrame(children, props = {}, below = null) {
+function composerFrame(children, props = {}, below = null, recovery = null) {
   return col(
     { key: "composer-area", w: "full", minH: 0, shrink: false, align: "center", px: 24, pb: 16 },
     [
+      recovery
+        ? col(
+            {
+              key: "send-recovery",
+              w: "full",
+              maxW: column,
+              px: 20,
+              shrink: false,
+              enter: "none",
+              exit: "none",
+            },
+            [
+              row(
+                {
+                  key: "send-warning",
+                  role: "status",
+                  w: "full",
+                  gap: 6,
+                  align: "center",
+                  fill: "surface-1",
+                  shadow: "floating",
+                  radius: radius.panel,
+                  pl: 12,
+                  pr: recovery.copy ? 5 : 12,
+                  pt: recovery.copy ? 4 : 7,
+                  pb: (recovery.copy ? 4 : 7) + radius.panel,
+                  mb: -radius.panel,
+                },
+                [
+                  label(recovery.reason, "meta", {
+                    grow: 1,
+                    minW: 0,
+                    wrap: true,
+                    color: "status-danger",
+                  }),
+                  recovery.copy,
+                ],
+              ),
+            ],
+          )
+        : null,
       backdrop(
         {
           key: "composer",
@@ -988,6 +1029,7 @@ function draft(view, input, providers, actions) {
                   marked: drafting.group === null,
                   onPress: choose(() => {
                     drafting.group = null;
+                    actions?.ungroup();
                   }),
                 }),
               ])
@@ -1090,9 +1132,12 @@ function composer(thread, request, providers, actions, draftControls) {
     color: "text-weak",
   });
   const hasFiles = !!actions?.attachments.length;
+  const recovery = actions?.recovery;
   const canSubmit =
     !actions ||
-    (!actions.busy && (!draftControls || (thread.modelSelection && draftControls.listed)));
+    (!recovery?.checking &&
+      !actions.busy &&
+      (!draftControls || (thread.modelSelection && draftControls.listed)));
   const submit = ({ text: message, primary }) => {
     if (draftControls) draftControls.submit(message, picked.selection());
     else if (actions) actions.send(message, primary);
@@ -1103,6 +1148,7 @@ function composer(thread, request, providers, actions, draftControls) {
       commentChips(threadId, actions?.attachments),
       textField({
         id: field,
+        onChange: recovery?.onChange,
         ...(state.draft !== undefined
           ? {
               initial: state.draft,
@@ -1133,7 +1179,7 @@ function composer(thread, request, providers, actions, draftControls) {
         picked.access,
         box({ grow: 1 }),
         picked.model,
-        actions?.running
+        actions?.running && !recovery?.checking
           ? fieldAction({ key: "active-action", field, filled: hasFiles }, [
               stopButton(actions.stop),
               sendButton(field, actions.steering === false ? "Send" : "Steer"),
@@ -1152,6 +1198,7 @@ function composer(thread, request, providers, actions, draftControls) {
     ],
     {},
     draftControls?.toolbar,
+    recovery,
   );
 }
 
