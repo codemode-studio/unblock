@@ -17,8 +17,7 @@ module.exports = function session({ threadId, cwd, startIfEmpty }, call, interru
     current = null;
   }
 
-  function watch(selected, requestInput = false) {
-    const info = { ...selected };
+  function watch(info, requestInput = false) {
     if (detached || (!requestInput && current?.pty.session.terminalId === info.terminalId)) return;
     detach();
     error = null;
@@ -34,6 +33,7 @@ module.exports = function session({ threadId, cwd, startIfEmpty }, call, interru
     let control;
     let closing;
     let read;
+    let menuRead;
     let dirty = false;
     const writes = new Set();
 
@@ -70,7 +70,12 @@ module.exports = function session({ threadId, cwd, startIfEmpty }, call, interru
       stop() {
         if (stream) interrupt(stream);
         stream = null;
+        delete info.history;
+        delete info.cursor;
         release();
+      },
+      refreshSessions() {
+        if (!menuRead && !opening && !closing) menuRead = { id: invoke("list"), title: info.title };
       },
       submit(value) {
         if (!this.writable || current !== state) return;
@@ -81,10 +86,31 @@ module.exports = function session({ threadId, cwd, startIfEmpty }, call, interru
       },
       end() {
         if (!this.writable || current !== state) return;
+        menuRead = null;
         closing = invoke("close", { terminalId });
       },
       receive(frame) {
         const { id, result } = frame;
+        if (id === menuRead?.id) {
+          const { title } = menuRead;
+          menuRead = null;
+          if (frame.error) {
+            state.menuError = rpc.reason(frame.error, "Could not refresh terminal sessions.");
+            return true;
+          }
+          state.menuError = null;
+          sessions = result.terminals;
+          const index = sessions.findIndex((s) => s.terminalId === terminalId);
+          const latest = sessions[index];
+          if (latest && info.title === title) info.title = latest.title;
+          if (info.status === "running" && latest?.status !== "running") {
+            info.status = latest?.status ?? "exited";
+            release();
+          }
+          if (latest) sessions[index] = info;
+          if (!sessions.length) state.menu = false;
+          return true;
+        }
         if (id === stream) {
           if (!frame.chunk) {
             stream = null;
@@ -201,9 +227,10 @@ module.exports = function session({ threadId, cwd, startIfEmpty }, call, interru
         startIfEmpty = false;
         if (!error && !sessions.length) create();
       }
+      const problem = error ?? current?.menuError;
       return motion({ w: "full", grow: 1, minH: 0 }, [
-        error
-          ? label(error, "control", {
+        problem
+          ? label(problem, "control", {
               key: "terminal-error",
               color: "status-danger",
               pad: 12,

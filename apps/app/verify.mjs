@@ -57,7 +57,14 @@ console.log("Evidence in", out);
 await withApp([], out, async (call) => {
   async function input(...events) {
     await call("input", { events });
-    await call("clock", { advance: 0.5 });
+    // Rune's Linux CPU renderer advances on presented frames even in virtual clock mode.
+    for (let frames = 0; ; frames++) {
+      await call("clock", { advance: 0.5 });
+      const { tree } = await call("tree");
+      const moving = tree.elements.find((e) => e.exiting || (e.focusable && e.moving));
+      if (!moving) return;
+      assert(frames < 60, "Did not settle: " + moving.path);
+    }
   }
   const tap = (key) => input({ type: "tap", key });
   const press = (name) => input({ type: "key", name }, { type: "key-up", name });
@@ -125,7 +132,6 @@ await withApp([], out, async (call) => {
 
   await tap("thread-details");
   await tap("details-folder");
-  await call("clock", { advance: 0.5 });
   const files = await capture("files");
   toolbarSpacing(files, "files-ignored", "files-collapse");
   const file = "website/scripts/fetch-releases.ts";

@@ -167,6 +167,9 @@ function sessionMenu(state, terminals, input) {
   const available = input.live
     ? input.sessions
     : Array.from(terminals.values(), ({ pty }) => pty.session);
+  const names = available.map((session) => session.label || session.title || "Terminal");
+  const taken = new Set(names);
+  const seen = new Set();
   const dismiss = () => {
     state.menu = false;
   };
@@ -178,15 +181,19 @@ function sessionMenu(state, terminals, input) {
     { anchor: "terminal-menu", side: "bottom", align: "end", gap: 4, onDismiss: dismiss },
     [
       ui.menu({ key: "terminal-options", width: 232, label: "Terminal sessions" }, [
-        ...available.map((session) => {
+        ...available.map((session, index) => {
           const { terminalId, status } = session;
-          const name = session.label || session.title || "Terminal";
+          const base = names[index];
+          let name = base;
+          let number = 1;
+          while (seen.has(name) || (number > 1 && taken.has(name))) name = base + " " + ++number;
+          seen.add(name);
           return ui.menuItem({
             key: "attach-" + terminalId,
             symbol: "terminal",
             title: name,
             marked: current.terminalId === terminalId,
-            detail: status === "exited" ? "Ended" : undefined,
+            detail: status === "exited" ? "Ended" : status === "failed" ? "Failed" : undefined,
             onPress: action(() =>
               input.live
                 ? input.select(session)
@@ -369,6 +376,7 @@ module.exports = (input) => {
                 pressed: state.menu,
                 onPress: () => {
                   state.menu = !state.menu;
+                  if (state.menu) live?.refreshSessions();
                 },
               }),
             ]),

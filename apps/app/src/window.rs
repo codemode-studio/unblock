@@ -4467,6 +4467,10 @@ mod tests {
         rt.click("terminal-menu");
         rt.frame(0.2);
         assert!(rt.find("terminal-end").is_none());
+        assert_eq!(element(&rt, "attach-47").label.as_deref(), Some("shell"));
+        assert_eq!(element(&rt, "attach-42").label.as_deref(), Some("shell 2"));
+        let stale = rx.try_recv().unwrap();
+        assert_eq!(stale["params"]["id"], "terminal.list");
         rt.click("attach-47");
         rt.frame(0.2);
         assert!(!shows(&rt, "real output"));
@@ -4475,6 +4479,12 @@ mod tests {
         assert_eq!(detach["params"]["requestId"], id);
         let second = rx.try_recv().unwrap();
         assert_eq!(second["params"]["input"]["terminalId"], 47);
+        reply(&mut rt, &stale, json!({"terminals":[session]}));
+        rt.click("terminal-menu");
+        rt.frame(0.2);
+        assert!(rt.find("attach-47").is_some());
+        assert_eq!(rx.try_recv().unwrap()["params"]["id"], "terminal.list");
+        press(&mut rt, rune::Key::Escape);
         deliver(&mut rt, id, json!({"type":"output","data":"YQ=="}));
         rt.click("panel-close-terminal-1");
         rt.frame(0.4);
@@ -4569,10 +4579,57 @@ mod tests {
     }
 
     #[test]
+    fn live_terminal_menu_keeps_stream_events_ahead_of_a_slow_session_list() {
+        let (mut rt, rx, id, session) = started_terminal();
+        rt.paste("unsubmitted");
+        rt.click("terminal-menu");
+        rt.frame(0.2);
+        let failed = rx.try_recv().unwrap();
+        receive(
+            &mut rt,
+            Data::from_json(&json!({"id":failed["id"], "error":{"message":"List unavailable"}})),
+        );
+        assert!(shows(&rt, "List unavailable") && rt.find("terminal-prompt").is_some());
+        assert!(shows(&rt, "unsubmitted"));
+        assert!(rt.find("attach-17").is_some() && rx.try_recv().is_err());
+        press(&mut rt, rune::Key::Escape);
+        rt.click("terminal-menu");
+        rt.frame(0.2);
+        deliver(&mut rt, &id, json!({"type":"title","title":"build"}));
+        assert_eq!(element(&rt, "attach-17").label.as_deref(), Some("build"));
+        deliver(&mut rt, &id, json!({"type":"exited","exitCode":0}));
+        assert!(shows(&rt, "Ended") && shows(&rt, "shell ready"));
+        let list = rx.try_recv().unwrap();
+        assert_eq!(list["params"]["id"], "terminal.list");
+        assert_eq!(rx.try_recv().unwrap()["params"]["id"], "terminal.read");
+        assert!(rx.try_recv().is_err());
+        let external = json!({"terminalId":48,"title":"logs","status":"running"});
+        let failed = json!({"terminalId":49,"title":"build 2","status":"failed"});
+        reply(
+            &mut rt,
+            &list,
+            json!({"terminals":[session,external,failed]}),
+        );
+        assert!(rt.find("terminal-error").is_none());
+        assert!(shows(&rt, "Failed"));
+        assert!(shows(&rt, "build") && shows(&rt, "Ended") && shows(&rt, "logs"));
+        assert!(rt.find("terminal-end").is_none() && rt.find("terminal-prompt").is_none());
+        press(&mut rt, rune::Key::Escape);
+        rt.click("terminal-menu");
+        rt.frame(0.2);
+        assert!(rt.find("attach-48").is_some());
+        reply(&mut rt, &rx.try_recv().unwrap(), json!({"terminals":[]}));
+        assert!(rt.find("attach-48").is_none() && rt.find("attach-17").is_none());
+        assert!(shows(&rt, "shell ready") && rx.try_recv().is_err());
+    }
+
+    #[test]
     fn live_terminal_end_allows_only_explicit_restart() {
         let (mut rt, rx, _, _) = started_terminal();
         rt.click("terminal-menu");
         rt.frame(0.2);
+        let old = rx.try_recv().unwrap();
+        assert_eq!(old["params"]["id"], "terminal.list");
         rt.click("terminal-end");
         rt.frame(0.2);
         let close = rx.try_recv().unwrap();
@@ -4586,7 +4643,18 @@ mod tests {
         assert!(rt.find("terminal-new").is_some() && rx.try_recv().is_err());
         rt.click("terminal-new");
         rt.frame(0.2);
-        assert_eq!(rx.try_recv().unwrap()["params"]["id"], "terminal.open");
+        let new = rx.try_recv().unwrap();
+        assert_eq!(new["params"]["id"], "terminal.open");
+        reply(
+            &mut rt,
+            &new,
+            json!({"terminalId":23,"title":"new","status":"running","openedBy":"person"}),
+        );
+        assert_eq!(rx.try_recv().unwrap()["params"]["input"]["terminalId"], 23);
+        reply(&mut rt, &old, json!({"terminals":[]}));
+        rt.click("terminal-menu");
+        rt.frame(0.2);
+        assert!(rt.find("attach-23").is_some() && rt.find("attach-17").is_none());
     }
 
     #[test]
