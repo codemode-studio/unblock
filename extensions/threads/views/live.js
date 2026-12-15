@@ -93,7 +93,7 @@ function resetThread(threadId) {
   loaded = false;
   loadError = null;
   run = null;
-  refresh();
+  if (!resume || !recoveries.get(threadId)?.preview) refresh();
 }
 
 function interrupt(requestId) {
@@ -185,6 +185,7 @@ function apply(item) {
 }
 
 function recover(reason, interrupted) {
+  const preview = interrupted && submission.clientId ? submission : null;
   const { threadId, clientId, text, draftVersion, attachments: files } = submission;
   submission = null;
   if (threadId === "new" && activeDraft !== draftVersion) return;
@@ -193,9 +194,11 @@ function recover(reason, interrupted) {
     reason,
     groupId: threadId === "new" ? created?.input.groupId : undefined,
     clientId: interrupted ? clientId : null,
+    preview,
     reattach: interrupted && !!files?.length,
   };
   recoveries.set(threadId, send);
+  if (preview) return;
   if (!interrupted) attachments.restore({ threadId, attachments: files });
   refresh();
   return { restoreDraft: threadId, text };
@@ -204,12 +207,12 @@ function recover(reason, interrupted) {
 function confirmed(threadId) {
   const send = recoveries.get(threadId);
   recoveries.delete(threadId);
-  if (!send.edited && send.text) return { clearDraft: threadId };
+  if (!send.preview && !send.edited && send.text) return { clearDraft: threadId };
 }
 
 function recoveryFor(threadId) {
   const send = recoveries.get(threadId);
-  if (!send) return;
+  if (!send || send.preview) return;
   return {
     reason: send.reattach ? send.reason + " Attach the files again." : send.reason,
     checking: !send.edited && !!(send.key || send.checkOnReconnect),
@@ -239,38 +242,36 @@ function copySubmission(text, onCopied) {
   ]);
 }
 
-function confirmFromHistory() {
-  const id = recoveries.get(active)?.canonical;
-  if (!id) return;
+function hasMessage(messageId) {
   for (const page of [items, older?.items]) {
     if (!page) continue;
-    for (const item of page.values()) {
-      if (item.type === "user_message" && item.messageId === id) {
-        return confirmed(active);
-      }
-    }
+    for (const item of page.values())
+      if (item.type === "user_message" && item.messageId === messageId) return true;
   }
+  return false;
 }
 
 function refresh() {
   if (awaitingRun && runs.has(awaitingRun)) awaitingRun = null;
-  const rows = Array.from(items.values(), (item) => ({ item }));
   const current = active ?? "new";
-  let preview = submission?.threadId === current ? submission : null;
-  if (
-    preview &&
-    rows.some(
-      ({ item }) =>
-        item.type === "user_message" &&
-        (preview.messageId
-          ? item.messageId === preview.messageId
-          : !preview.before.has(item.id) && item.text === preview.text),
-    )
-  ) {
-    if (preview.messageId) submission = null;
-    preview = null;
+  const recovery = recoveries.get(current);
+  if (recovery?.preview && !recovery.canonical && loaded) return;
+  const received = recovery?.canonical && hasMessage(recovery.canonical);
+  const rows = Array.from(items.values(), (item) => ({ item }));
+  let preview = received ? null : recovery?.preview;
+  if (submission?.threadId === current) {
+    if (submission.messageId && hasMessage(submission.messageId)) submission = null;
+    else {
+      if (
+        !submission.messageId &&
+        rows.some(({ item }) => item.type === "user_message" && !submission.before.has(item.id))
+      )
+        return;
+      preview = submission;
+    }
   }
   timeline.update(current, rows, decisions, activeRun(), runs, preview, older?.items);
+  if (received) return confirmed(current);
 }
 
 function sendSubmitted(queue) {
@@ -384,8 +385,7 @@ function prepend({ result, error }) {
   older.items = previous;
   older.error = null;
   older.cursor = result.hasMoreHistory ? result.nextCursor : null;
-  refresh();
-  return confirmFromHistory();
+  return refresh();
 }
 
 function openFind() {
@@ -524,11 +524,21 @@ function receive(frame) {
     for (const [threadId, send] of recoveries) {
       if (!send.key || send.key !== frame.id) continue;
       send.key = null;
-      if (frame.error || !nonblank(frame.result?.messageId)) return;
-      if (frame.result.recorded === true) return confirmed(threadId);
-      send.canonical = frame.result.messageId;
-      if (threadId === active) return confirmFromHistory();
-      return;
+      if (frame.error && rpc.interrupted(frame.error)) return;
+      if (!frame.error && nonblank(frame.result?.messageId)) {
+        send.canonical = frame.result.messageId;
+        if (frame.result.recorded === true) {
+          send.clientId = null;
+          if (!send.preview) return confirmed(threadId);
+          if (threadId === active) refresh();
+          return;
+        }
+        if (threadId === active && hasMessage(send.canonical)) return refresh();
+      }
+      if (!send.preview) return;
+      send.preview = null;
+      if (threadId === active) refresh();
+      return { restoreDraft: threadId, text: send.text };
     }
   }
   if (deletion?.key && frame.id === deletion.key) return checkedDeletion(frame);
@@ -607,10 +617,7 @@ function receive(frame) {
       if (frame.id !== stream) break;
       if (apply(item)) changed = true;
     }
-    if (changed && loaded) {
-      refresh();
-      return confirmFromHistory();
-    }
+    if (changed && loaded) return refresh();
   } else if (pending && frame.id === pending.key) {
     const { id, text, model } = pending;
     pending = null;
@@ -671,7 +678,7 @@ function offline() {
   }
   pending = null;
   created = null;
-  submission = null;
+  if (!submission?.messageId) submission = null;
   catalog = null;
   catalogPending = false;
   outgoing.length = 0;

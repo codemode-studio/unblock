@@ -2249,9 +2249,18 @@ mod tests {
             .as_str()
             .expect("a client ID for the uncertain send");
         assert!(!id.is_empty());
+        deliver(
+            &mut rt,
+            &next,
+            json!({"kind":"event","event":{"type":"turn-item.updated","payload":{
+                "type":"user_message","id":"elsewhere","messageId":"sent:another","text":"Check these edits"
+            }}}),
+        );
+        assert!(rt.find("user-pending").is_some());
         receive(&mut rt, interrupted(send["id"].as_str().unwrap()));
         receive(&mut rt, interrupted(&next));
         offline(&mut rt);
+        assert!(rt.find("user-pending").is_some() && rt.find("user-elsewhere").is_none());
         let restored = connect_thread(&mut rt, &rx);
         deliver(&mut rt, &restored, empty.clone());
         let check = rx.try_recv().expect("read the receipt on reconnect");
@@ -2260,21 +2269,12 @@ mod tests {
             check["params"],
             json!({"id":"threads.checkSend","input":{"threadId":"t","messageId":id}})
         );
-        let [x, y, w, h] = rect(&rt, "send-warning");
-        let composer = rect(&rt, "composer");
-        assert_eq!([x, w], [composer[0] + 20., composer[2] - 40.]);
-        assert!((y + 30. - composer[1]).abs() <= 1. && h >= 30.);
-        assert!(rt.find("kernel-error").is_none() && rt.find("copy-unsent").is_none());
-        assert!(shows(&rt, "Check these edits"));
+        assert!(rt.find("user-pending").is_some());
+        assert!(rt.find("send-warning").is_none());
         rt.click("composer-t");
         press(&mut rt, rune::Key::Enter);
-        assert!(rt.find("send").is_none() && rx.try_recv().is_err());
-        assert!(shows(
-            &rt,
-            "Connection lost. Check the thread before trying again."
-        ));
-        rt.click("composer-t");
-        rt.paste(" and more");
+        assert!(!element(&rt, "send").focusable && rx.try_recv().is_err());
+        rt.paste("Separate edit");
         let message = |id: &str| {
             json!({"kind":"event","event":{"type":"turn-item.updated","payload":{
                 "type":"user_message","id":id,"messageId":id,"text":"Check these edits"
@@ -2286,10 +2286,20 @@ mod tests {
             &check,
             json!({"recorded":false,"messageId":"sent:original"}),
         );
+        let [x, y, w, h] = rect(&rt, "send-warning");
+        let composer = rect(&rt, "composer");
+        assert_eq!([x, w], [composer[0] + 20., composer[2] - 40.]);
+        assert!((y + 30. - composer[1]).abs() <= 1. && h >= 30.);
+        assert!(rt.find("kernel-error").is_none() && rt.find("copy-unsent").is_some());
+        assert!(rt.find("user-pending").is_none());
+        assert!(shows(
+            &rt,
+            "Connection lost. Check the thread before trying again."
+        ));
         assert!(rt.find("send-warning").is_some());
         deliver(&mut rt, &restored, message("sent:original"));
         assert!(rt.find("send-warning").is_none());
-        assert!(shows(&rt, "Check these edits and more"));
+        assert!(shows(&rt, "Separate edit"));
         assert!(rx.try_recv().is_err());
         offline(&mut rt);
         let latest = connect(&mut rt, &rx);
@@ -2305,12 +2315,25 @@ mod tests {
         let snapshot = json!({"kind":"snapshot","projection":{"runs":[],"visibleTurnItems":[]}});
         let stream = connect(&mut rt, &rx);
         deliver(&mut rt, &stream, snapshot.clone());
+        let pending = |rt: &Runtime<Window>| {
+            assert!(rt.find("user-pending").is_some(), "lost prompt");
+            assert!(rt.find("send-warning").is_none());
+            assert_eq!(
+                rt.elements()
+                    .into_iter()
+                    .filter(|e| !e.exiting && e.text.as_deref() == Some("Again"))
+                    .count(),
+                1
+            );
+        };
         let lost_send = |rt: &mut Runtime<Window>| {
             rt.click("composer-t");
             rt.paste("Again");
             press(rt, rune::Key::Enter);
             let send = rx.try_recv().unwrap();
+            pending(rt);
             offline(rt);
+            pending(rt);
             let stream = connect_thread(rt, &rx);
             deliver(rt, &stream, snapshot.clone());
             let check = rx.try_recv().unwrap();
@@ -2320,52 +2343,59 @@ mod tests {
                 check["params"]["input"]["messageId"],
                 send["params"]["input"]["messageId"]
             );
-            assert!(rt.find("send-warning").is_some());
-            assert!(shows(rt, "Again"));
+            pending(rt);
             (stream, check)
         };
 
-        let (_, first) = lost_send(&mut rt);
+        let (stream, first) = lost_send(&mut rt);
         reply(
             &mut rt,
             &first,
             json!({"messageId":"sent:first","recorded":true}),
         );
-        assert!(rt.find("send-warning").is_none());
-
-        assert!(!shows(&rt, "Again"));
+        pending(&rt);
+        let recorded = |id: &str| {
+            json!({"kind":"snapshot","projection":{"runs":[],"visibleTurnItems":[
+                {"item":{"type":"user_message","id":"m","messageId":id,"text":"Again"}}
+            ]}})
+        };
+        deliver(&mut rt, &stream, recorded("sent:first"));
+        assert!(rt.find("user-pending").is_none() && rt.find("user-m").is_some());
+        deliver(&mut rt, &stream, snapshot.clone());
         let (stream, second) = lost_send(&mut rt);
-        rt.paste("!");
-        press(&mut rt, rune::Key::Backspace);
         assert_ne!(
             first["params"]["input"]["messageId"],
             second["params"]["input"]["messageId"]
         );
-        deliver(
-            &mut rt,
-            &stream,
-            json!({"kind":"event","event":{"type":"turn-item.updated","payload":{
-                "type":"user_message","id":"m","messageId":"sent:second","text":"Again"
-            }}}),
-        );
-        assert!(rt.find("send-warning").is_some());
+        rt.paste("New draft");
+        deliver(&mut rt, &stream, recorded("sent:second"));
+        pending(&rt);
+        receive(&mut rt, interrupted(second["id"].as_str().unwrap()));
+        pending(&rt);
+        offline(&mut rt);
+        pending(&rt);
+        let stream = connect_thread(&mut rt, &rx);
+        let resumed = rx.try_recv().unwrap();
+        answer_projects(&mut rt, &rx);
+        assert_eq!(resumed["params"], second["params"]);
+        deliver(&mut rt, &stream, recorded("sent:second"));
         reply(
             &mut rt,
             &second,
-            json!({"messageId":"sent:second","recorded":false}),
+            json!({"messageId":"sent:second","recorded":true}),
         );
-        assert!(rt.find("send-warning").is_none());
-
-        assert!(shows(&rt, "Again"));
+        pending(&rt);
+        reply(
+            &mut rt,
+            &resumed,
+            json!({"messageId":"sent:second","recorded":true}),
+        );
+        assert!(rt.find("send-warning").is_none() && rt.find("user-pending").is_none());
+        assert!(shows(&rt, "New draft") && rt.find("user-m").is_some());
+        deliver(&mut rt, &stream, snapshot.clone());
         rt.update(|s, _| s.text_fields.get_mut("composer-t").unwrap().clear());
         let (_, third) = lost_send(&mut rt);
         rt.click("composer-t");
-        rt.update(|s, _| {
-            s.text_fields
-                .get_mut("composer-t")
-                .unwrap()
-                .set_selection(0, 5)
-        });
         rt.paste("Copy this instead");
         rt.frame(0.05);
         press(&mut rt, rune::Key::Enter);
