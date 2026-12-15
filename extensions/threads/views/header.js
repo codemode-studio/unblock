@@ -475,7 +475,12 @@ function handoff(thread, project, machines) {
 function threadTitle(thread, invoke) {
   const threadId = thread.threadId;
   if (renaming !== threadId)
-    return label(thread.title, "card", { minW: 0, shrink: true, truncate: true });
+    return label(thread.title, "card", {
+      key: "header-title",
+      minW: 0,
+      shrink: true,
+      truncate: true,
+    });
   const stop = () => {
     renaming = null;
   };
@@ -508,17 +513,10 @@ function popover(anchor, align, child) {
   );
 }
 
-module.exports = function header(
-  view,
-  { thread, project, projects, compact },
-  machine,
-  { now, machines, scripts, invoke, busy },
-) {
-  if (renaming !== thread.threadId) renaming = null;
-  const context = !invoke && usage(thread.threadId);
+function heading(id, project, compact, children) {
   return row(
     {
-      key: "header-" + thread.threadId,
+      key: "header-" + id,
       enter: "none",
       exit: "none",
       grow: 1,
@@ -530,86 +528,109 @@ module.exports = function header(
       project ? tile(project, 16) : null,
       !project || compact
         ? null
-        : label(project.title, "body", { color: "text-weaker", maxW: 160, truncate: true }),
+        : label(project.title, "body", {
+            key: "header-project",
+            color: "text-weaker",
+            maxW: 160,
+            truncate: true,
+          }),
       !project || compact ? null : label("/", "body", { color: "icon-weaker", shrink: false }),
-      threadTitle(thread, invoke),
-      iconButton({
-        key: "thread-options",
-        title: "Thread options",
-        symbol: "more",
-        color: "text-weak",
-        onPress: busy ? undefined : () => toggle("options"),
-      }),
-      box({ grow: 1 }),
-      context && !compact
-        ? row(
-            {
-              key: "context",
-              role: "button",
-              label: "Context used: " + context.usedTokens + " of " + context.maxTokens + " tokens",
-              h: 28,
-              px: 8,
-              gap: 6,
-              align: "center",
-              shrink: false,
-            },
-            [icon("context", "text-weak", 14), label(tokens(context.usedTokens), "reference")],
-          )
-        : null,
-      invoke
-        ? null
-        : row({ shrink: false }, [
-            iconButton({
-              key: "thread-details",
-              title: "Thread details",
-              symbol: "details",
-              onPress: () => toggle("details"),
-            }),
-          ]),
-      open === "options" ? popover("thread-options", "start", options(thread, invoke)) : null,
-      open === "options" && sub
-        ? anchored(
-            {
-              anchor: "options-" + sub,
-              onClose: () => (sub = null),
-              side: "right",
-              align: "start",
-              gap: 4,
-            },
-            [submenu(thread, projects, now, invoke)],
-          )
-        : null,
-      open === "delete" ? popover("thread-options", "start", confirmDelete(thread)) : null,
-      open === "handoff"
-        ? popover("thread-options", "start", handoff(thread, project, machines))
-        : null,
-      open === "details" && machine
-        ? popover(
-            "thread-details",
-            "end",
-            detailsMenu(machine, git(thread.threadId), thread.threadId),
-          )
-        : null,
-      open === "details" && sub === "script"
-        ? anchored(
-            {
-              key: "project-scripts",
-              anchor: "details-script",
-              onClose: () => {
-                sub = null;
-              },
-              side: "right",
-              align: "start",
-              gap: 4,
-            },
-            [projectScripts(thread.threadId, scripts)],
-          )
-        : null,
+      ...children,
     ],
   );
+}
+
+module.exports = function header(
+  view,
+  { thread, project, projects, compact },
+  machine,
+  { now, machines, scripts, invoke, busy },
+) {
+  if (renaming !== thread.threadId) renaming = null;
+  const context = !invoke && usage(thread.threadId);
+  return heading(thread.threadId, project, compact, [
+    threadTitle(thread, invoke),
+    iconButton({
+      key: "thread-options",
+      title: "Thread options",
+      symbol: "more",
+      color: "text-weak",
+      onPress: busy ? undefined : () => toggle("options"),
+    }),
+    box({ grow: 1 }),
+    context && !compact
+      ? row(
+          {
+            key: "context",
+            role: "button",
+            label: "Context used: " + context.usedTokens + " of " + context.maxTokens + " tokens",
+            h: 28,
+            px: 8,
+            gap: 6,
+            align: "center",
+            shrink: false,
+          },
+          [icon("context", "text-weak", 14), label(tokens(context.usedTokens), "reference")],
+        )
+      : null,
+    invoke
+      ? null
+      : row({ shrink: false }, [
+          iconButton({
+            key: "thread-details",
+            title: "Thread details",
+            symbol: "details",
+            onPress: () => toggle("details"),
+          }),
+        ]),
+    open === "options" ? popover("thread-options", "start", options(thread, invoke)) : null,
+    open === "options" && sub
+      ? anchored(
+          {
+            anchor: "options-" + sub,
+            onClose: () => (sub = null),
+            side: "right",
+            align: "start",
+            gap: 4,
+          },
+          [submenu(thread, projects, now, invoke)],
+        )
+      : null,
+    open === "delete" ? popover("thread-options", "start", confirmDelete(thread)) : null,
+    open === "handoff"
+      ? popover("thread-options", "start", handoff(thread, project, machines))
+      : null,
+    open === "details" && machine
+      ? popover(
+          "thread-details",
+          "end",
+          detailsMenu(machine, git(thread.threadId), thread.threadId),
+        )
+      : null,
+    open === "details" && sub === "script"
+      ? anchored(
+          {
+            key: "project-scripts",
+            anchor: "details-script",
+            onClose: () => {
+              sub = null;
+            },
+            side: "right",
+            align: "start",
+            gap: 4,
+          },
+          [projectScripts(thread.threadId, scripts)],
+        )
+      : null,
+  ]);
 };
 
 module.exports.reset = function reset() {
   close();
   renaming = null;
 };
+
+module.exports.draft = (project, compact) =>
+  heading("new", project, compact, [
+    label("New thread", "card", { key: "header-title", minW: 0, truncate: true }),
+  ]);

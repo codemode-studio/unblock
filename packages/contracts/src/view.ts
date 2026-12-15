@@ -113,12 +113,14 @@ export type ViewVirtualRows = typeof ViewVirtualRows.Type;
  * child rides it, so a card can keep what it cuts off clear of its border. With `keepOnScreen`, pressing the
  * toggle keeps that key on screen while the list changes. `focusReturn` names the list that
  * remembers this row while focus is in it. `order` is its paint order among its siblings, so a
- * row gliding up can cover one fading out.
+ * row gliding up can cover one fading out. Give `fadeIn` a new increasing id for each entrance.
+ * Reusing that id on confirmation continues the same fade. Reduced motion shows it immediately.
  */
 export const ViewFold = Schema.Struct({
   edge: Schema.optionalKey(Schema.Boolean),
   list: Schema.optionalKey(Schema.NonEmptyString),
   fadeContents: Schema.optionalKey(Schema.Boolean),
+  fadeIn: Schema.optionalKey(Schema.Number),
   keepOnScreen: Schema.optionalKey(Schema.NonEmptyString),
   focusReturn: Schema.optionalKey(Schema.NonEmptyString),
   order: Schema.optionalKey(

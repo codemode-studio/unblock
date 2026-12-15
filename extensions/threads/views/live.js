@@ -346,8 +346,12 @@ function refreshModels() {
   catalog = call("command.invoke", "threads.providers", {});
 }
 
+function draftBase(projectId) {
+  return projects?.find((p) => p.id === projectId) ?? projects?.[0];
+}
+
 function draftComposer(view, source) {
-  const project = projects.find((p) => p.id === source?.projectId) ?? projects[0];
+  const project = draftBase(source?.projectId);
   if (!project) return loadError ? null : notice("Add a project before starting a thread.");
   return timeline.draft(view, { project, projects }, providers, {
     refreshModels,
@@ -375,6 +379,7 @@ function draftComposer(view, source) {
       if (pending) return;
       created = {
         ...draftChoice,
+        project: selected,
         input: {
           folder: selected.workspaceRoot,
           modelSelection,
@@ -442,12 +447,24 @@ module.exports = {
     return outgoing.splice(0);
   },
   header(view, input) {
+    if (!input.thread) {
+      header.reset();
+      const base = draftBase(input.project?.id);
+      const project =
+        created?.threadId === input.selected
+          ? created.project
+          : base
+            ? timeline.draftProject({ project: base, projects }, true)
+            : input.project;
+      return header.draft(project, input.compact);
+    }
     const {
       thread: { threadId },
       connected,
     } = input;
     if (active !== threadId || !connected) header.reset();
-    return header(view, input, null, {
+    const project = input.project ?? (created?.threadId === threadId ? created.project : null);
+    return header(view, { ...input, project }, null, {
       busy: !connected || !!edits.get(threadId)?.key,
       invoke(id, fields) {
         if (!connected || active !== threadId || edits.get(threadId)?.key) return;

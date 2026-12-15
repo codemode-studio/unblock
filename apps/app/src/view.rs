@@ -32,6 +32,12 @@ struct Drawing {
 
 const FOLD_SPRING: Spring = Spring::new(0.19, 0.);
 
+struct Entrance {
+    id: f64,
+    start: f64,
+    opacity: rune::Live<f32>,
+}
+
 #[derive(Default)]
 pub(crate) struct Motion {
     lists: RefCell<HashMap<String, ListState>>,
@@ -40,6 +46,7 @@ pub(crate) struct Motion {
     now: Cell<f64>,
     epoch: std::cell::OnceCell<f64>,
     timers: RefCell<Vec<Elapsed>>,
+    entrance: RefCell<Option<Entrance>>,
     spinners: RefCell<Vec<rune::RetainedRegion>>,
     tick: Rc<Cell<u64>>,
     reduced: Cell<bool>,
@@ -243,6 +250,19 @@ impl Motion {
 
     pub fn poll(&self, now: f64, tx: &mut rune::Tx) {
         self.now.set(now);
+        if let Some(entrance) = self.entrance.borrow().as_ref()
+            && entrance.opacity.get() < 1.
+        {
+            let remaining = if self.reduced.get() {
+                0.
+            } else {
+                (1. - (now - entrance.start) / 0.20).clamp(0., 1.) as f32
+            };
+            entrance.opacity.set(1. - 0.45 * remaining * remaining);
+            if remaining > 0. {
+                tx.wake_at(now + 1. / 60.);
+            }
+        }
         let mut spinners = self.spinners.borrow_mut();
         spinners.retain(|s| s.is_mounted());
         let tick = (now * MOTION_FPS) as u64;
@@ -451,8 +471,8 @@ fn virtual_rows(motion: Rc<Motion>) -> HostNode {
     })
 }
 
-fn fold() -> HostNode {
-    HostNode::new("fold", |args| {
+fn fold(motion: Rc<Motion>) -> HostNode {
+    HostNode::new("fold", move |args| {
         let mut children = std::mem::take(&mut args.children);
         let order = args
             .number("order")
@@ -533,6 +553,29 @@ fn fold() -> HostNode {
         } else {
             row
         };
+        if let Some(id) = args.number("fadeIn") {
+            let mut current = motion.entrance.borrow_mut();
+            if current.as_ref().is_none_or(|active| active.id < id) {
+                *current = Some(Entrance {
+                    id,
+                    start: motion.now.get(),
+                    opacity: rune::Live::new(if args.reduced_motion() { 1. } else { 0.55 }),
+                });
+            }
+            if let Some(active) = current.as_ref()
+                && active.id == id
+                && !args.reduced_motion()
+                && active.opacity.get() < 1.
+            {
+                return Ok(row
+                    .live_opacity(&active.opacity)
+                    .on_mount(|_: &mut Window, tx| {
+                        tx.wake_at(0.);
+                        tx.live_only();
+                    }));
+            }
+            return Ok(row);
+        }
         Ok(if args.reduced_motion() {
             row
         } else {
@@ -542,7 +585,14 @@ fn fold() -> HostNode {
     .props(|p| {
         matches!(
             p,
-            "onPress" | "order" | "keepOnScreen" | "focusReturn" | "edge" | "fadeContents" | "list"
+            "fadeIn"
+                | "onPress"
+                | "order"
+                | "keepOnScreen"
+                | "focusReturn"
+                | "edge"
+                | "fadeContents"
+                | "list"
         )
     })
 }
@@ -1441,7 +1491,7 @@ impl View {
             .node(spinner(animations.clone()))
             .node(elapsed(animations.clone()))
             .node(virtual_rows(animations.clone()))
-            .node(fold())
+            .node(fold(animations.clone()))
             .node(scroll_origin())
             .node(scroll_strip())
             .node(reveal())

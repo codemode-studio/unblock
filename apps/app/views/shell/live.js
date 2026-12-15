@@ -123,18 +123,22 @@ module.exports = {
             shrink: false,
           },
           [
-            known
+            selection
               ? slot({
                   name: "thread.header",
                   id: "header-" + selection,
                   input: {
-                    thread: known,
-                    project,
+                    thread: known ?? null,
+                    selected: selection,
+                    project: draft
+                      ? (snapshot.projectById.get(last?.projectId) ?? data.projects[0])
+                      : project,
                     compact: panel.compact || chrome.width - 296 < 520,
                     connected,
                   },
                 })
-              : label(draft ? "New thread" : (thread?.title ?? "Threads"), "card", {
+              : label("Threads", "card", {
+                  exit: "none",
                   truncate: true,
                   minW: 0,
                   grow: 1,

@@ -326,6 +326,9 @@ await verify(async (socket) => {
       await tap("draft-project");
       await tap("draft-project-" + empty.id);
       const draftControls = await capture("draft");
+      const breadcrumb = draftControls.find((e) => e.key === "header-project");
+      assert.equal(breadcrumb?.text, empty.title);
+      assert.ok(!draftControls.some((e) => e.key === "thread-options"));
       assert.equal(
         draftControls.find((e) => e.key === "draft-workspace")?.label,
         "Current checkout",
@@ -349,6 +352,8 @@ await verify(async (socket) => {
       await finish(created, "new-thread", reply);
       await wait({ text: reply, key: created.threadId });
       const draft = await capture("created");
+      assert.deepEqual(draft.find((e) => e.key === "header-project")?.rect, breadcrumb.rect);
+      assert.ok(draft.some((e) => e.key === "thread-options"));
       once(draft, reply);
       once(draft, "git config --local --list");
       once(draft, "Declined");

@@ -101,10 +101,8 @@ module.exports = {
       : null;
     const bot = snapshot.bots.find((candidate) => candidate.id === selection);
     const glyph = (size) =>
-      bot
-        ? ui.avatar(bot.name, bot.avatar.color, size)
-        : icon(drafting ? "compose" : selection.toLowerCase());
-    const title = bot ? bot.name : drafting ? "New thread" : selection;
+      bot ? ui.avatar(bot.name, bot.avatar.color, size) : icon(selection.toLowerCase());
+    const title = bot ? bot.name : selection;
     function toggleSidebar() {
       if (panel.visible && chrome.width < 1080) {
         panels.hide(selection);
@@ -140,13 +138,14 @@ module.exports = {
         pr: current && !panel.visible ? panels.toggleInset : 12,
       },
       [
-        current
+        current || drafting
           ? ui.slot({
               name: "thread.header",
-              id: "header-" + current.threadId,
+              id: "header-" + (current?.threadId ?? "new"),
               input: {
-                thread: current,
-                project,
+                thread: current ?? null,
+                project: draftProject ?? project,
+                group: draftGroup,
                 projects: snapshot.projects,
                 compact: panel.compact,
               },

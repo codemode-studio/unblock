@@ -448,7 +448,7 @@ function drawRow(entry, first, last, threadId, links) {
       ),
     ]);
   if (entry.user)
-    return fold(frame, [
+    return fold(first ? { ...frame, fadeIn: stateOf(threadId).entrance } : frame, [
       centered(
         row({ key: entry.key, w: "full", justify: "end" }, [
           col(
@@ -747,6 +747,7 @@ function startThread(project, title, selection, { group = null, worktree = true,
   drafting.started++;
   const threadId = "thread-new-" + drafting.started;
   stateOf(threadId).draft = initial;
+  if (!initial) stateOf(threadId).entrance = drafting.started;
   patch(threadId, {
     created: true,
     threadId,
@@ -774,16 +775,21 @@ function startThread(project, title, selection, { group = null, worktree = true,
   return threadId;
 }
 
-function draft(view, { project: asked, group, projects, template }, providers, actions) {
+function draftProject({ project: asked, group, projects }, live = false) {
   const from = asked.id + "/" + (group?.id ?? "");
   if (drafting.from !== from) {
     drafting.from = from;
     drafting.projectId = asked.id;
-    if (actions) drafting.worktree = false;
+    if (live) drafting.worktree = false;
     drafting.group = group;
     drafting.open = null;
   }
-  const project = projects.find((entry) => entry.id === drafting.projectId) ?? asked;
+  return projects.find((entry) => entry.id === drafting.projectId) ?? asked;
+}
+
+function draft(view, input, providers, actions) {
+  const { group, projects, template } = input;
+  const project = draftProject(input, !!actions);
   const thread = actions
     ? actions.template(project)
     : {
@@ -1057,11 +1063,16 @@ module.exports = {
   patch,
   startThread,
   draft,
+  draftProject,
   changes: patchesSince,
   resetDraft() {
     drafting.from = null;
   },
   update(threadId, visibleTurnItems, decisions, working, runs, submitted) {
+    if (submitted && (threadId === "new" || submitted.entrance)) {
+      submitted.entrance ??= ++drafting.started;
+      stateOf(threadId).entrance = submitted.entrance;
+    }
     answers = decisions;
     transcripts = { [threadId]: { visibleTurnItems, working, runs, submitted } };
     stateOf(threadId).version++;

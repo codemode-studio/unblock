@@ -727,6 +727,14 @@ mod tests {
             }),
         );
         rt.update(|s, _| s.shell.script.call("sidebar", [sidebar]).unwrap());
+        rt.frame(0.016);
+        assert!(rt.find("header-project").is_some());
+        assert!(
+            !rt.elements()
+                .iter()
+                .any(|el| el.text.as_deref() == Some("Threads") && el.opacity > 0.01),
+            "outgoing Threads label still paints over the header"
+        );
         rt.frame(0.2);
         assert!(rt.find("t").is_some());
         let subscribe = rx.try_recv().unwrap();
@@ -792,6 +800,16 @@ mod tests {
             json!({"kind":"snapshot","projection":{"runs":[],"visibleTurnItems":[]}}),
         );
         rt.click("new-thread");
+        rt.frame(0.016);
+        assert_eq!(
+            element(&rt, "header-project").text.as_deref(),
+            Some("Project")
+        );
+        assert_eq!(
+            element(&rt, "header-title").text.as_deref(),
+            Some("New thread")
+        );
+        assert!(rt.find("header-new").is_some() && rt.find("thread-options").is_none());
         rt.frame(0.3);
         let list = rx
             .try_iter()
@@ -810,16 +828,64 @@ mod tests {
     }
 
     #[test]
+    fn live_first_prompt_fades_once_at_full_height_and_respects_reduced_motion() {
+        for reduced in [false, true] {
+            let (mut rt, rx) = live_draft();
+            rt.set_system_reduced_motion(reduced);
+            rt.frame(0.3);
+            rt.click("composer-new");
+            rt.paste("First prompt");
+            rt.click("send");
+            let mut alpha = Vec::new();
+            let mut position = None;
+            for frame in 0..18 {
+                if frame == 4 {
+                    let create = rx.try_recv().unwrap();
+                    rt.update(|s, _| {
+                        s.thread_frame(Data::from_json(
+                            &json!({"id":create["id"],"result":{"threadId":"fresh"}}),
+                        ))
+                        .unwrap()
+                    });
+                }
+                rt.frame(1. / 60.);
+                let prompt = element(&rt, "user-pending");
+                assert!(prompt.visible[3] >= prompt.target[3] - 0.5);
+                assert_eq!(*position.get_or_insert(prompt.visible), prompt.visible);
+                alpha.push(prompt.opacity);
+            }
+            assert!(
+                alpha.windows(2).all(|w| w[0] <= w[1]) && alpha[13] > 0.99,
+                "{alpha:?}"
+            );
+            if reduced {
+                assert!(alpha[0] > 0.99);
+            } else {
+                assert!(
+                    (0.54..0.7).contains(&alpha[0]) && alpha[5] > alpha[0] && alpha[5] < 0.99,
+                    "{alpha:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn live_first_send_keeps_the_composer_and_reconciles_before_the_sidebar_row() {
         let (mut rt, rx) = live_draft();
         rt.click("composer-new");
         rt.paste("First message");
+        let position = rect(&rt, "header-project");
         rt.click("send");
         rt.frame(0.016);
         let create = rx.try_recv().unwrap();
         assert_eq!(create["params"]["id"], "threads.create");
         assert_eq!(create["params"]["input"]["workspace"]["type"], "folder");
         let check = |rt: &Runtime<Window>| {
+            assert_eq!(rect(rt, "header-project"), position);
+            assert_eq!(
+                element(rt, "header-project").text.as_deref(),
+                Some("Project")
+            );
             assert!(
                 rt.find("composer").is_some(),
                 "composer disappeared during Send"
@@ -905,6 +971,8 @@ mod tests {
             json!({"kind":"snapshot","projection":{"runs":[{"id":"run","status":"running"}],"visibleTurnItems":[{"item":message}]}}),
         );
         assert_eq!(check(&rt), bounds);
+        assert_eq!(element(&rt, "header-title").text.as_deref(), Some("Fresh"));
+        assert!(rt.find("thread-options").is_some());
         assert!(rt.find("send").is_some());
         assert!(rx.try_recv().is_err());
         rt.click("send");
@@ -944,6 +1012,10 @@ mod tests {
         rt.frame(0.3);
         rt.click("draft-project-other");
         rt.frame(0.3);
+        assert_eq!(
+            element(&rt, "header-project").text.as_deref(),
+            Some("Other")
+        );
         assert!(shows(&rt, "Demo model"));
         rt.click("draft-workspace");
         rt.frame(0.3);
@@ -4338,6 +4410,11 @@ mod tests {
         rt.frame(0.3);
         rt.click("draft-project-project-vorea");
         rt.frame(0.3);
+        assert_eq!(
+            element(&rt, "header-project").text.as_deref(),
+            Some("vorea")
+        );
+        assert!(rt.find("thread-options").is_none());
         rt.paste("Plan the sync engine");
         press(&mut rt, rune::Key::Enter);
         rt.frame(0.5);

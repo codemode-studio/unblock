@@ -24,6 +24,7 @@ let session;
 module.exports = {
   preview: require("./preview"),
   header(view, input, machine) {
+    if (!input.thread) return header.draft(threadView.draftProject(input), input.compact);
     return header(view, input, machine, session);
   },
   thread: threadView.render,
