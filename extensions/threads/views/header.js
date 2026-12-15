@@ -232,7 +232,6 @@ function options(thread, invoke, find, panelSearch) {
         ? undefined
         : [label(chord("F"), "reference", { size: 11, lineHeight: 14 })],
     }),
-    menuDivider(),
     item(
       "pin",
       "pin",
@@ -246,12 +245,14 @@ function options(thread, invoke, find, panelSearch) {
       }),
     ),
     item(
-      "unread",
-      "unread",
-      thread.unread ? "Mark as read" : "Mark as unread",
-      action(thread.unread ? "threads.visit" : "threads.markUnread", () =>
-        patch(threadId, { unread: !thread.unread }),
-      ),
+      "settle",
+      "settled",
+      settled ? "Unsettle thread" : "Settle thread",
+      !settled && (thread.working || waitsOnYou(thread))
+        ? undefined
+        : action(settled ? "threads.unsettle" : "threads.settle", () =>
+            patch(threadId, { section: settled ? "active" : "settled" }),
+          ),
     ),
     thread.section === "snoozed"
       ? item(
@@ -264,21 +265,18 @@ function options(thread, invoke, find, panelSearch) {
         )
       : more("snooze", "snoozed", "Snooze", waitsOnYou(thread)),
     item(
-      "settle",
-      "settled",
-      settled ? "Unsettle thread" : "Settle thread",
-      !settled && (thread.working || waitsOnYou(thread))
-        ? undefined
-        : action(settled ? "threads.unsettle" : "threads.settle", () =>
-            patch(threadId, { section: settled ? "active" : "settled" }),
-          ),
+      "unread",
+      "unread",
+      thread.unread ? "Mark as read" : "Mark as unread",
+      action(thread.unread ? "threads.visit" : "threads.markUnread", () =>
+        patch(threadId, { unread: !thread.unread }),
+      ),
     ),
-    invoke ? null : more("auto-settle", "clock", "Auto-settle behavior"),
     menuDivider(),
     item(
       "rename",
       "rename",
-      "Rename title",
+      "Rename thread",
       departed
         ? undefined
         : act(() => {
@@ -287,7 +285,6 @@ function options(thread, invoke, find, panelSearch) {
     ),
     invoke ? null : item("regenerate", "regenerate", "Regenerate title"),
     invoke ? null : more("move", "move", "Move to project", thread.working || departed),
-    menuDivider(),
     invoke
       ? null
       : item(
@@ -302,6 +299,8 @@ function options(thread, invoke, find, panelSearch) {
                 target = null;
               },
         ),
+    invoke ? null : more("auto-settle", "clock", "Auto-settle behavior"),
+    menuDivider(),
     more("copy", "copy", "Copy"),
     invoke ? null : menuDivider(),
     invoke
@@ -530,9 +529,17 @@ function threadTitle(thread, invoke) {
   ]);
 }
 
-function popover(anchor, align, child) {
+function optionsPopover(child) {
   return anchored(
-    { key: "popover-" + anchor, anchor, side: "bottom", align, gap: 4, onDismiss: close },
+    {
+      key: "popover-thread-options",
+      anchor: "options-anchor",
+      focusReturn: "thread-options",
+      side: "bottom",
+      align: "start",
+      gap: 6,
+      onDismiss: close,
+    },
     [child],
   );
 }
@@ -578,18 +585,22 @@ module.exports = function header(
     key: "thread-options",
     title: "Thread options",
     symbol: "more",
+    iconSize: 14,
+    pressed: open === "options" || open === "delete" || open === "handoff",
     color: "text-weak",
     onPress: busy ? undefined : () => toggle("options"),
   });
   const context = !invoke && usage(thread.threadId);
   return heading(thread.threadId, project, compact, [
     threadTitle(thread, invoke),
-    find
-      ? shortcuts(
-          { key: "thread-find-shortcut", keys: panelSearch ? [] : ["mod+f"], onPress: act(find) },
-          [optionsButton],
-        )
-      : optionsButton,
+    row({ key: "options-anchor", ml: -15, pl: 15, shrink: false }, [
+      find
+        ? shortcuts(
+            { key: "thread-find-shortcut", keys: panelSearch ? [] : ["mod+f"], onPress: act(find) },
+            [optionsButton],
+          )
+        : optionsButton,
+    ]),
     box({ grow: 1 }),
     context && !compact
       ? row(
@@ -621,9 +632,7 @@ module.exports = function header(
             },
       }),
     ]),
-    open === "options"
-      ? popover("thread-options", "start", options(thread, invoke, find, panelSearch))
-      : null,
+    open === "options" ? optionsPopover(options(thread, invoke, find, panelSearch)) : null,
     open === "options" && sub
       ? anchored(
           {
@@ -636,10 +645,8 @@ module.exports = function header(
           [submenu(thread, projects, now, invoke)],
         )
       : null,
-    open === "delete" ? popover("thread-options", "start", confirmDelete(thread)) : null,
-    open === "handoff"
-      ? popover("thread-options", "start", handoff(thread, project, machines))
-      : null,
+    open === "delete" ? optionsPopover(confirmDelete(thread)) : null,
+    open === "handoff" ? optionsPopover(handoff(thread, project, machines)) : null,
     open === "details" && (machine || details)
       ? anchored(
           {

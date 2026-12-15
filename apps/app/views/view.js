@@ -315,10 +315,11 @@ function iconButton({
   title,
   symbol,
   onPress,
-  color = "icon-base",
-  size = toolbarLayout.size,
-  corner = size < 28 ? radius.md : radius.lg,
   pressed,
+  color = pressed ? "icon-strong" : "icon-base",
+  size = toolbarLayout.size,
+  iconSize = size < 28 ? 14 : 16,
+  corner = size < 28 ? radius.md : radius.lg,
 }) {
   return ui.row(
     {
@@ -335,7 +336,7 @@ function iconButton({
       hover: "surface-hover",
       press: "surface-press",
     },
-    [icon(symbol, pressed ? "icon-strong" : color, size < 28 ? 14 : 16)],
+    [icon(symbol, color, iconSize)],
   );
 }
 

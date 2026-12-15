@@ -4822,6 +4822,23 @@ mod tests {
     #[test]
     fn live_header_follows_section_moves_without_reopening_the_thread() {
         let (mut rt, rx) = live_header();
+        rt.click("thread-options");
+        rt.frame(0.3);
+        let [x, y, _, h] = rect(&rt, "thread-options");
+        let menu = rect(&rt, "thread-options-menu");
+        assert_eq!(menu, [x - 15., y + h + 6., 280., 250.]);
+        for (index, key) in ["find", "pin", "settle", "snooze", "unread"]
+            .iter()
+            .enumerate()
+        {
+            let key = format!("options-{key}");
+            assert_eq!(
+                rect(&rt, &key),
+                [menu[0] + 4., menu[1] + 4. + index as f32 * 32., 272., 32.]
+            );
+        }
+        press(&mut rt, rune::Key::Escape);
+        rt.frame(0.3);
         for (option, command, section) in [
             ("pin", "pin", "pinned"),
             ("pin", "unpin", "active"),
@@ -4829,6 +4846,8 @@ mod tests {
             ("wake", "unsnooze", "active"),
             ("settle", "settle", "settled"),
             ("settle", "unsettle", "active"),
+            ("unread", "markUnread", "active"),
+            ("unread", "visit", "active"),
         ] {
             header_action(&mut rt, &format!("options-{option}"));
             if option == "snooze" {
@@ -4848,7 +4867,7 @@ mod tests {
             }
             sidebar_change(
                 &mut rt,
-                json!({"kind":"row.updated","row":{"threadId":"t","projectId":"p","title":"Live","section":section,"orderKey":"a","updatedAt":"2026-12-15T10:10:00Z"}}),
+                json!({"kind":"row.updated","row":{"threadId":"t","projectId":"p","title":"Live","section":section,"unread":command=="markUnread","orderKey":"a","updatedAt":"2026-12-15T10:10:00Z"}}),
             );
             reply(&mut rt, &request, json!({}));
             assert!(rt.find(section).is_some(), "missing {section}");
