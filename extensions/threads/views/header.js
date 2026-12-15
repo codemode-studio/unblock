@@ -114,13 +114,16 @@ function detailsMenu(machine, threadId, live) {
   const changes = repo?.base && (repo.additions || repo.deletions);
   const option = menuItems(sub, (key) => (sub = key));
   return menu({ key: "thread-details-menu", width: 300, label: "Thread details" }, [
-    menuItem({
-      key: "details-machine",
-      symbol: "laptop",
-      title: machine?.name ?? live?.machineError ?? "Loading…",
-      height: 34,
-      trailing: machine ? [box({ w: 6, h: 6, radius: 3, fill: "status-success" })] : null,
-    }),
+    machine?.name || machine?.error
+      ? menuItem({
+          key: "details-machine",
+          symbol: "laptop",
+          title: machine.name ?? machine.error,
+          readOnly: true,
+          height: 34,
+          trailing: machine.name ? [box({ w: 6, h: 6, radius: 3, fill: "status-success" })] : null,
+        })
+      : null,
     !live || live.folder
       ? menuItem({
           key: "details-folder",
@@ -139,7 +142,7 @@ function detailsMenu(machine, threadId, live) {
           height: 34,
           submenu: "script",
         }),
-    repo?.branch || repo?.checking || changes || live?.gitError ? menuDivider() : null,
+    repo?.branch || changes || live?.gitError ? menuDivider() : null,
     live?.gitError
       ? label(live.gitError, "control", {
           key: "details-error",
@@ -153,6 +156,8 @@ function detailsMenu(machine, threadId, live) {
           key: "details-branch",
           symbol: "branch",
           title: repo.branch,
+          readOnly: true,
+          titleStyle: "reference",
           height: 34,
           trailing: live ? null : [chevron("down")],
         })
@@ -175,18 +180,9 @@ function detailsMenu(machine, threadId, live) {
           ],
         })
       : null,
-    repo?.checking
-      ? menuItem({
-          key: "details-checking",
-          symbol: "diff",
-          title: "Checking changes…",
-          height: repo.branch ? 34 : 68,
-        })
-      : null,
     changes
       ? menuItem({
           key: "details-changes",
-          disabled: !!live?.gitKey,
           onPress: act(() =>
             patch(threadId, {
               openPanel: live ? { kind: "diff", branchRange: true, baseRef: repo.base } : "diff",
@@ -615,6 +611,8 @@ module.exports = function header(
         key: "thread-details",
         title: "Thread details",
         symbol: "details",
+        pressed: open === "details",
+        corner: radius.md,
         onPress: busy
           ? undefined
           : () => {
@@ -643,7 +641,18 @@ module.exports = function header(
       ? popover("thread-options", "start", handoff(thread, project, machines))
       : null,
     open === "details" && (machine || details)
-      ? popover("thread-details", "end", detailsMenu(machine, thread.threadId, details))
+      ? anchored(
+          {
+            key: "popover-thread-details",
+            anchor: panel ? "thread-details" : "right-panel",
+            focusReturn: "thread-details",
+            side: "bottom",
+            align: "end",
+            gap: 6,
+            onDismiss: close,
+          },
+          [detailsMenu(machine, thread.threadId, details)],
+        )
       : null,
     open === "details" && sub === "script"
       ? anchored(

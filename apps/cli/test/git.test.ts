@@ -269,6 +269,8 @@ describe("git", () => {
         const nested = yield* stream.reaches(
           (status) => changed(status, "docs/usage.md")?.insertions === 3,
         );
+        const counts = yield* invoke("git.refresh", { folder: work, omitFiles: true });
+        const full = yield* invoke("git.refresh", { folder: work });
 
         git(work, "add", "README.md", "src/walk.ts", "docs/usage.md");
         git(work, "commit", "-m", "Describe fsearch");
@@ -278,13 +280,24 @@ describe("git", () => {
 
         git(work, "switch", "-c", "search-index");
         const switched = yield* stream.reaches((status) => status.local.refName === "search-index");
-        return { snapshot, edited, nested, committed, switched };
+        return { snapshot, edited, nested, counts, full, committed, switched };
       }),
     );
 
     expect(result.snapshot.local).toMatchObject({ refName: "main", hasWorkingTreeChanges: false });
     expect(result.edited.local.hasWorkingTreeChanges).toBe(true);
     expect(changed(result.nested, "src/walk.ts")).toMatchObject({ insertions: 1, deletions: 1 });
+    expect(result.counts).toMatchObject({
+      refName: "main",
+      hasWorkingTreeChanges: true,
+      workingTree: {
+        ...result.nested.local.workingTree,
+        files: [],
+        filesOmitted: true,
+        fileCount: 3,
+      },
+    });
+    expect(result.full).toMatchObject({ workingTree: result.nested.local.workingTree });
     expect(result.committed).toMatchObject({
       local: { refName: "main" },
       remote: { hasUpstream: true, behindCount: 0 },

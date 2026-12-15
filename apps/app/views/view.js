@@ -19,7 +19,7 @@ const control = { h: 32, radius: radius.lg, shadow: "button", px: 12, gap: 6, al
 const track = { pad: 2, fill: "bg-weak", radius: control.radius, shadow: "track" };
 const tabSize = control.h - 2 * track.pad;
 const toolbarLayout = { size: 28, gap: 4, groupGap: 8 };
-const menuLayout = { pad: 4, rowPad: 6 };
+const menuLayout = { pad: 4, rowPad: 6, rowRadius: 7 };
 const sidebarLayout = {
   edge: 10,
   inner,
@@ -159,6 +159,8 @@ function menuItem({
   symbol,
   title,
   detail,
+  titleStyle = "control",
+  readOnly,
   wrapDetail,
   leading,
   trailing,
@@ -171,13 +173,14 @@ function menuItem({
   height = 32,
   onPress,
 }) {
-  const inert = disabled || !onPress;
+  const inert = disabled || readOnly || !onPress;
+  const muted = inert && !readOnly;
   const tone = inert ? null : danger ? "status-danger" : warning ? "status-warning" : null;
-  const ink = tone ?? (inert ? "text-weaker" : "text-strong");
+  const ink = tone ?? (muted ? "text-weaker" : "text-strong");
   const glyph =
     leading ??
     (symbol
-      ? icon(symbol, tone ?? (marked ? "text-strong" : inert ? "text-weaker" : "text-weak"), 15)
+      ? icon(symbol, tone ?? (marked ? "text-strong" : muted ? "text-weaker" : "text-weak"), 15)
       : null);
   const menuEntry = ui.row(
     {
@@ -192,7 +195,7 @@ function menuItem({
       px: menuLayout.rowPad,
       gap: 10,
       align: detail ? "start" : "center",
-      radius: radius.md,
+      radius: menuLayout.rowRadius,
       fill: active ? "surface-hover" : undefined,
       hover: inert ? undefined : "surface-hover",
     },
@@ -200,10 +203,10 @@ function menuItem({
       detail && glyph ? ui.row({ h: 16, center: true, shrink: false }, [glyph]) : glyph,
       detail
         ? ui.col({ grow: 1, minW: 0, gap: 2 }, [
-            label(title, "control", { truncate: true, color: ink, weight: marked ? 500 : 400 }),
+            label(title, titleStyle, { truncate: true, color: ink, weight: marked ? 500 : 400 }),
             label(detail, "meta", wrapDetail ? { wrap: true } : { truncate: true }),
           ])
-        : label(title, "control", {
+        : label(title, titleStyle, {
             grow: 1,
             truncate: true,
             color: ink,
@@ -314,6 +317,7 @@ function iconButton({
   onPress,
   color = "icon-base",
   size = toolbarLayout.size,
+  corner = size < 28 ? radius.md : radius.lg,
   pressed,
 }) {
   return ui.row(
@@ -326,7 +330,7 @@ function iconButton({
       h: size,
       center: true,
       shrink: false,
-      radius: size < 28 ? radius.md : radius.lg,
+      radius: corner,
       fill: pressed ? "surface-press" : undefined,
       hover: "surface-hover",
       press: "surface-press",

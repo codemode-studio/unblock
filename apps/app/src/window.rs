@@ -763,6 +763,14 @@ mod tests {
                 ]}}]
             },{"id":"scripted","driver":"scripted","capabilities":{"turns":{"supportsActiveSteering":false}}}]})),
         );
+        let machine = rx.try_recv().expect("prefetch machine on selection");
+        assert_eq!(
+            machine["params"],
+            json!({"id":"machines.status","input":{}})
+        );
+        let git = checkout_read(rx, "/repo");
+        reply(rt, &machine, json!({"name":"Studio"}));
+        reply(rt, &git, json!({"isRepo":false}));
         subscribe["id"].as_str().unwrap().to_owned()
     }
 
@@ -983,6 +991,7 @@ mod tests {
             json!({"kind":"snapshot","projection":{"runs":[{"id":"run","status":"running"}],"visibleTurnItems":[{"item":message}]}}),
         );
         assert_eq!(check(&rt), bounds);
+        checkout_read(&rx, "/repo");
         assert_eq!(element(&rt, "header-title").text.as_deref(), Some("Fresh"));
         assert!(rt.find("thread-options").is_some());
         assert!(rt.find("send").is_some());
@@ -1517,6 +1526,7 @@ mod tests {
             .try_iter()
             .find(|v| v["method"] == "stream.subscribe")
             .unwrap();
+        checkout_read(&rx, "/repo");
         deliver(
             &mut rt,
             opened["id"].as_str().unwrap(),
@@ -3111,11 +3121,6 @@ mod tests {
         assert!(rt.find("preview-other").is_none() && rt.find("selection-t").is_some());
         assert!(rx.try_recv().is_err());
 
-        let (machine, git) = open_details(&mut rt, &rx, "/repo");
-        reply(&mut rt, &machine, json!({"name":"Studio"}));
-        reply(&mut rt, &git, json!({"isRepo":false}));
-        press(&mut rt, rune::Key::Escape);
-        rt.frame(0.3);
         rt.click("other");
         rt.frame(0.5);
         assert_eq!(rx.try_recv().unwrap()["method"], "@effect/rpc/Interrupt");
@@ -3123,6 +3128,7 @@ mod tests {
             rx.try_recv().unwrap()["params"]["input"]["threadId"],
             "other"
         );
+        checkout_read(&rx, "/vorea/worktrees/retry");
         let (x, y) = rt.find("t").unwrap();
         rt.pointer_move(x, y);
         rt.frame(0.016);
@@ -3770,7 +3776,7 @@ mod tests {
         assert!(rt.find("header-t").is_some());
         assert!(
             rx.try_recv().is_err(),
-            "thread details loaded before opening"
+            "selection triggered duplicate reads"
         );
         (rt, rx)
     }
@@ -4193,6 +4199,7 @@ mod tests {
             &mut rt,
             json!({"kind":"row.updated","row":{"threadId":"t","projectId":"p","worktreePath":"/worktree","title":"Live","section":"active","orderKey":"a","updatedAt":"2026-12-15T10:10:00Z"}}),
         );
+        checkout_read(&rx, "/worktree");
         open_surface(&mut rt, "surface-folder");
         let list = rx.try_recv().unwrap();
         assert_eq!(
@@ -4623,37 +4630,29 @@ mod tests {
             &mut rt,
             json!({"kind":"row.updated","row":{"threadId":"other","projectId":"p","worktreePath":"/new-worktree","title":"Other","section":"active","orderKey":"b","updatedAt":"2026-12-15T10:11:00Z"}}),
         );
-        let moved = rx.try_recv().unwrap();
+        let moved = rx
+            .try_iter()
+            .find(|req| req["params"]["id"] == "git.diff")
+            .unwrap();
         assert_eq!(moved["params"]["input"]["folder"], "/new-worktree");
         assert!(rt.find("diff-loading").is_some());
         assert!(rt.find("diff-empty").is_none());
     }
 
-    fn open_details(
-        rt: &mut Runtime<Window>,
-        rx: &Receiver<Value>,
-        folder: &str,
-    ) -> (Value, Value) {
-        assert!(
-            rt.find("thread-details").is_some(),
-            "missing live Thread details"
+    fn checkout_read(rx: &Receiver<Value>, folder: &str) -> Value {
+        let git = rx.try_recv().expect("read selected checkout");
+        assert_eq!(
+            git["params"],
+            json!({"id":"git.refresh","input":{"folder":folder,"omitFiles":true}})
         );
+        git
+    }
+
+    fn open_details(rt: &mut Runtime<Window>) {
         rt.click("thread-details");
         rt.frame(0.3);
-        let calls: Vec<_> = rx.try_iter().collect();
-        assert_eq!(calls.len(), 2);
-        let find = |name: &str| {
-            calls
-                .iter()
-                .find(|c| c["params"]["id"] == name)
-                .unwrap()
-                .clone()
-        };
-        let machine = find("machines.status");
-        let git = find("git.refresh");
-        assert_eq!(machine["params"]["input"], json!({}));
-        assert_eq!(git["params"]["input"], json!({"folder":folder}));
-        (machine, git)
+        assert!(rt.find("details-folder").is_some());
+        assert!(!shows(rt, "Loading…") && !shows(rt, "Checking changes…"));
     }
 
     #[test]
@@ -4663,20 +4662,18 @@ mod tests {
             &mut rt,
             json!({"kind":"row.updated","row":{"threadId":"t","projectId":"p","worktreePath":"/worktree","branch":"retry","title":"Live","section":"active","orderKey":"a","updatedAt":"2026-12-15T10:10:00Z"}}),
         );
-        let (machine, git) = open_details(&mut rt, &rx, "/worktree");
+        let git = checkout_read(&rx, "/worktree");
+        let status = json!({"isRepo":true,"refName":"retry","branchChanges":{"baseRef":"develop","insertions":7,"deletions":2},"workingTree":{"insertions":1,"deletions":0,"files":[]}});
+        reply(&mut rt, &git, status.clone());
+        assert!(rx.try_recv().is_err());
+        open_details(&mut rt);
         let opening = rect(&rt, "thread-details-menu");
-        assert!(element(&rt, "details-folder").focusable && rt.find("details-changes").is_none());
-        reply(
-            &mut rt,
-            &git,
-            json!({"isRepo":true,"refName":"retry","branchChanges":{"baseRef":"develop","insertions":7,"deletions":2},"workingTree":{"insertions":1,"deletions":0,"files":[]}}),
-        );
-        reply(&mut rt, &machine, json!({"name":"Studio"}));
-        assert_eq!(
-            opening,
-            rect(&rt, "thread-details-menu"),
-            "Git status changed the menu height"
-        );
+        let [x, _, w, _] = rect(&rt, "right-panel");
+        assert_eq!(opening, [x + w - 300., 52., 300., 153.]);
+        let refresh = checkout_read(&rx, "/worktree");
+        assert!(shows(&rt, "+7") && element(&rt, "details-changes").focusable);
+        reply(&mut rt, &refresh, status);
+        assert_eq!(opening, rect(&rt, "thread-details-menu"));
         assert!(shows(&rt, "Studio") && shows(&rt, "retry"));
         assert!(shows(&rt, "Changes vs develop") && shows(&rt, "+7") && shows(&rt, "−2"));
         for key in ["details-script", "details-commit", "pull-request"] {
@@ -4704,9 +4701,10 @@ mod tests {
             element(&rt, "diff-scope").label.as_deref(),
             Some("Changes vs develop")
         );
-        let (_, changed) = open_details(&mut rt, &rx, "/worktree");
+        open_details(&mut rt);
+        let changed = checkout_read(&rx, "/worktree");
         assert!(shows(&rt, "Studio") && shows(&rt, "retry") && shows(&rt, "+7"));
-        assert!(!element(&rt, "details-changes").focusable);
+        assert!(element(&rt, "details-changes").focusable);
         reply(
             &mut rt,
             &changed,
@@ -4724,7 +4722,8 @@ mod tests {
             &refresh,
             json!({"sources":[{"id":"branch-range","kind":"branch-range","title":"Changes vs develop","diff":""}]}),
         );
-        let (_, git) = open_details(&mut rt, &rx, "/worktree");
+        open_details(&mut rt);
+        let git = checkout_read(&rx, "/worktree");
         receive(
             &mut rt,
             Data::from_json(&json!({"id":git["id"],"error":{"message":"Checkout unavailable"}})),
@@ -4742,18 +4741,22 @@ mod tests {
     #[test]
     fn live_details_ignores_old_replies_and_hides_changes_on_a_clean_checkout() {
         let (mut rt, rx) = live_header();
-        let (old_machine, old_git) = open_details(&mut rt, &rx, "/repo");
-        press(&mut rt, rune::Key::Escape);
-        rt.frame(0.2);
+        open_details(&mut rt);
+        let old_git = checkout_read(&rx, "/repo");
+        sidebar_change(
+            &mut rt,
+            json!({"kind":"row.updated","row":{"threadId":"t","projectId":"p","worktreePath":"/new","title":"Live","section":"active","orderKey":"a","updatedAt":"2026-12-15T10:10:00Z"}}),
+        );
         assert!(rt.find("thread-details-menu").is_none());
-        let (machine, git) = open_details(&mut rt, &rx, "/repo");
-        reply(&mut rt, &machine, json!({"name":"Studio"}));
+        let git = checkout_read(&rx, "/new");
+        open_details(&mut rt);
+        assert!(shows(&rt, "Studio") && element(&rt, "details-folder").focusable);
+        assert!(rx.try_recv().is_err(), "reopened during the first read");
         reply(
             &mut rt,
             &git,
             json!({"isRepo":true,"refName":"main","branchChanges":{"baseRef":"main","insertions":0,"deletions":0}}),
         );
-        reply(&mut rt, &old_machine, json!({"name":"Old machine"}));
         reply(
             &mut rt,
             &old_git,
@@ -4766,7 +4769,9 @@ mod tests {
             json!({"kind":"row.updated","row":{"threadId":"t","projectId":"p","worktreePath":"/other","title":"Live","section":"active","orderKey":"a","updatedAt":"2026-12-15T10:10:00Z"}}),
         );
         assert!(rt.find("thread-details-menu").is_none());
-        let (_, pending) = open_details(&mut rt, &rx, "/other");
+        let pending = checkout_read(&rx, "/other");
+        open_details(&mut rt);
+        assert!(rt.find("details-branch").is_none());
         offline(&mut rt);
         reply(&mut rt, &pending, json!({"isRepo":true,"refName":"old"}));
         assert!(
@@ -4881,6 +4886,7 @@ mod tests {
         for id in ["other", "t"] {
             assert_eq!(rx.try_recv().unwrap()["method"], "@effect/rpc/Interrupt");
             assert_eq!(rx.try_recv().unwrap()["params"]["input"]["threadId"], id);
+            checkout_read(&rx, "/repo");
         }
         assert!(shows(&rt, "A message is queued"));
         assert!(rt.find("active").is_some());

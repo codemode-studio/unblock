@@ -63,12 +63,13 @@ const CommitAndPush = Schema.Struct({
 const expose = ["palette", "cli", "agent"] as const;
 
 const Watched = Schema.TaggedStruct("watch", { coverage: Watch.Coverage });
+const StatusInput = Schema.Struct({ folder: Folder, omitFiles: Schema.optional(Schema.Boolean) });
 
 const Status = Stream.make("git.status", {
   title: "A repository's status",
   description:
     "The branch, its upstream and how far ahead and behind it is, and the changed files of the repository a folder is in: a snapshot, then each change, as files are edited, staged, committed or switched and after each background fetch. A watch item says when the files are watched only partly or not at all, so the status may be out of date until git.refresh, and again when that changes. omitFiles leaves out the file list and keeps its counts.",
-  input: Schema.Struct({ folder: Folder, omitFiles: Schema.optional(Schema.Boolean) }),
+  input: StatusInput,
   item: Schema.Union([VcsStatusStreamEvent, Watched]),
   access: "read",
 });
@@ -76,11 +77,11 @@ const Status = Stream.make("git.status", {
 const Refresh = Command.make("git.refresh", {
   title: "Read a repository's status",
   description:
-    "Reads the status of the repository a folder is in again, without the network, and returns it; open git.status streams get the change too.",
+    "Refreshes the repository status locally and updates open git.status streams. Set omitFiles to get counts without the file list.",
   access: "read",
   expose,
   acceptsAutomations: true,
-  input: Schema.Struct({ folder: Folder }),
+  input: StatusInput,
   output: VcsRefreshStatusResult,
 });
 
@@ -351,13 +352,24 @@ export default Extension.make({
         broadcaster.refreshStatus(cwd, { localOnly: true }).pipe(Effect.ignore),
       );
 
-    yield* Command.handle(Refresh, ({ folder }, caller) =>
+    yield* Command.handle(Refresh, ({ folder, omitFiles }, caller) =>
       Effect.gen(function* () {
         const { driver, broadcaster } = yield* git;
         const found = yield* Access.checkout(driver, folder, caller, "read");
-        return yield* broadcaster
+        const status = yield* broadcaster
           .refreshStatus(found.root ?? found.folder, { localOnly: true })
           .pipe(Effect.mapError(explain));
+        if (!omitFiles) return status;
+        const { workingTree } = status;
+        return {
+          ...status,
+          workingTree: {
+            ...workingTree,
+            fileCount: workingTree.files.length,
+            filesOmitted: true,
+            files: [],
+          },
+        };
       }),
     );
 

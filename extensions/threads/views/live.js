@@ -313,14 +313,21 @@ function found(frame) {
   else find.error = "This result is no longer available. Search again.";
 }
 
+function refreshDetails() {
+  if (!details?.folder || details.gitKey) return;
+  details.gitError = null;
+  details.gitKey = call("command.invoke", "git.refresh", {
+    folder: details.folder,
+    omitFiles: true,
+  });
+}
+
 function receive(frame) {
   if (find?.loading && frame.id === find.loading) return found(frame);
-  if (details?.machineKey && frame.id === details.machineKey) {
-    details.machineKey = null;
-    if (frame.error) {
-      machine = null;
-      details.machineError = rpc.reason(frame.error, "Machine unavailable");
-    } else machine = { name: frame.result.name };
+  if (machine?.key && frame.id === machine.key) {
+    machine = frame.error
+      ? { error: rpc.reason(frame.error, "Machine unavailable") }
+      : { name: frame.result.name };
     return;
   }
   if (details?.gitKey && frame.id === details.gitKey) {
@@ -599,20 +606,7 @@ module.exports = {
     return header(view, { ...input, project }, machine, {
       details,
       find: connected ? openFind : undefined,
-      loadDetails() {
-        if (!connected || active !== threadId) return;
-        details = {
-          threadId,
-          folder,
-          repo:
-            details?.repo ??
-            (folder
-              ? { branch: input.thread.branch, checking: !!input.thread.worktreePath }
-              : null),
-          machineKey: call("command.invoke", "machines.status", {}),
-          gitKey: folder ? call("command.invoke", "git.refresh", { folder }) : null,
-        };
-      },
+      loadDetails: refreshDetails,
       busy: !connected || !!edits.get(threadId)?.key,
       invoke(id, fields) {
         if (!connected || active !== threadId || edits.get(threadId)?.key) return;
@@ -644,6 +638,11 @@ module.exports = {
       subscribe(thread?.threadId);
     }
     if (connected && (!catalog || (draft && !listing && !projects))) refreshModels();
+    if (connected && thread && !details && !draft) {
+      machine ??= { key: call("command.invoke", "machines.status", {}) };
+      details = { threadId: thread.threadId, folder: input.cwd };
+      refreshDetails();
+    }
     if (!draft) {
       projects = null;
       listing = null;

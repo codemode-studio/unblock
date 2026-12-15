@@ -152,6 +152,7 @@ function once(elements, text) {
 
 await verify(async (socket) => {
   const firstPid = await status();
+  await run("settings.set", { id: "machines.name", value: "Studio" });
   const { project } = await run("projects.add", { folder: repo, title: projectTitle });
   const { threadId, agentFolder } = await run("threads.create", {
     folder: repo,
@@ -463,8 +464,7 @@ await verify(async (socket) => {
       once(refreshed, after);
       assert.ok(!refreshed.some((e) => e.text === before));
 
-      await run("settings.set", { id: "machines.name", value: "Studio" });
-      const { refName, branchChanges } = await run("git.refresh", { folder });
+      const { refName, branchChanges } = await run("git.refresh", { folder, omitFiles: true });
       assert.ok(branchChanges.baseRef);
       const scope = "Changes vs " + branchChanges.baseRef;
       await tap("thread-details");
@@ -472,6 +472,7 @@ await verify(async (socket) => {
       const details = await capture("thread-details");
       assert.equal(details.find((e) => e.key === "details-branch")?.label, refName);
       assert.equal(details.find((e) => e.key === "details-changes")?.label, scope);
+      assert.ok(details.find((e) => e.key === "details-changes")?.focusable);
       await tap("details-changes");
       await wait({ key: "diff-line-0-new-1", text: scope });
       const comparison = await capture("branch-diff");

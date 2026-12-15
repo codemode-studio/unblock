@@ -139,6 +139,7 @@ module.exports = {
                 group: draftGroup,
                 projects: snapshot.projects,
                 compact: panel.compact,
+                panel: panel.active,
               },
             })
           : ui.row({ enter: "none", exit: "none", grow: 1, align: "center", gap: 8 }, [
