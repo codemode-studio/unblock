@@ -2183,6 +2183,7 @@ mod tests {
             json!({"projects":[{"id":"p","title":"Project","workspaceRoot":"/repo"}]}),
         );
         assert!(rt.find("attachment-0").is_some());
+        assert!(element(&rt, "send").focusable);
         rt.click("composer-new");
         rt.paste("Check the icon");
         rt.click("send");
@@ -2754,6 +2755,85 @@ mod tests {
             Data::from_json(&json!({"id":action["id"],"result":{}})),
         );
         assert!(rt.find("interrupt").is_some());
+    }
+
+    #[test]
+    fn live_provider_and_primary_action_stay_stable_across_thread_snapshots() {
+        let (mut rt, rx) = live_draft();
+        sidebar_change(
+            &mut rt,
+            json!({"kind":"row.updated","row":{"threadId":"other","projectId":"p",
+          "title":"Other","section":"active","orderKey":"b","modelSelection":{"instanceId":"agent","model":"demo"},
+          "updatedAt":"2026-12-15T10:10:00Z"}}),
+        );
+        rt.click("composer-new");
+        rt.paste("New draft");
+        let provider = |rt: &mut Runtime<Window>| {
+            let prefix = format!("{}/", element(rt, "model").path);
+            let icon = rt
+                .elements()
+                .into_iter()
+                .find(|e| e.path.starts_with(&prefix) && e.role == "icon")
+                .unwrap();
+            let (width, _, pixels) = rt
+                .capture_subtree_pixels("thread-other")
+                .unwrap()
+                .to_rgba()
+                .unwrap();
+            let area = rect(rt, "thread-other");
+            assert_eq!(
+                icon.rect[1].fract(),
+                0.,
+                "provider centered between physical pixels"
+            );
+            let x = (icon.rect[0] - area[0]).floor() as usize;
+            let y = (icon.rect[1] - area[1]).floor() as usize;
+            let mut sample = vec![];
+            for row in y..y + 16 {
+                let start = 4 * (row * width as usize + x);
+                sample.extend_from_slice(&pixels[start..start + 64]);
+            }
+            (icon.rect, sample)
+        };
+        for saved in [false, true] {
+            rt.click("other");
+            rt.frame(1. / 60.);
+            let sub = rx
+                .try_iter()
+                .find(|v| v["method"] == "stream.subscribe")
+                .unwrap();
+            let pending = provider(&mut rt);
+            assert!(!element(&rt, "send-disabled").focusable);
+            assert_eq!(shows(&rt, "   Saved draft"), saved);
+            assert!(!shows(&rt, "New draft"));
+            rt.click("composer-other");
+            press(&mut rt, rune::Key::Enter);
+            assert!(!rx.try_iter().any(|v| v["params"]["id"] == "threads.send"));
+            deliver(
+                &mut rt,
+                sub["id"].as_str().unwrap(),
+                json!({"kind":"snapshot","projection":{"runs":[],"visibleTurnItems":[{"item":{"id":"long","type":"assistant_message","runId":"r","text":"This is a long reply.\n".repeat(70)}}]}}),
+            );
+            let ready = provider(&mut rt);
+            assert!(
+                ready == pending,
+                "glyph changed {:?} → {:?}",
+                pending.0,
+                ready.0
+            );
+            assert_eq!(element(&rt, "send").focusable, saved, "empty Send enabled");
+            if !saved {
+                rt.paste("   ");
+                rt.frame(0.016);
+                assert!(!element(&rt, "send").focusable);
+                rt.paste("Saved draft");
+                rt.frame(0.016);
+                assert!(element(&rt, "send").focusable);
+            }
+            rt.click("new-thread");
+            rt.frame(0.016);
+            assert!(shows(&rt, "New draft"));
+        }
     }
 
     #[test]

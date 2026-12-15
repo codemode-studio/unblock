@@ -836,6 +836,22 @@ function sendButton(field, name = "Send") {
   ]);
 }
 
+function composerAction(field, actions, canSubmit, filled) {
+  if (actions?.running && !actions.recovery?.checking)
+    return fieldAction({ key: "active-action", field, filled }, [
+      stopButton(actions.stop),
+      sendButton(field, actions.steering === false ? "Send" : "Steer"),
+      sendButton(field, "Queue"),
+    ]);
+  const disabled = primaryButton("Send", icon("send", "text-weaker", 14), {
+    key: canSubmit ? "send" : "send-disabled",
+    focusable: false,
+    fill: "surface-press",
+  });
+  if (!canSubmit) return disabled;
+  return fieldAction({ field, filled }, [disabled, sendButton(field), sendButton(field)]);
+}
+
 function toolbarButton(key, title, leading, onPress) {
   return row(
     {
@@ -1179,19 +1195,7 @@ function composer(thread, request, providers, actions, draftControls) {
         picked.access,
         box({ grow: 1 }),
         picked.model,
-        actions?.running && !recovery?.checking
-          ? fieldAction({ key: "active-action", field, filled: hasFiles }, [
-              stopButton(actions.stop),
-              sendButton(field, actions.steering === false ? "Send" : "Steer"),
-              sendButton(field, "Queue"),
-            ])
-          : canSubmit
-            ? sendButton(field)
-            : primaryButton("Send", icon("send", "text-weaker", 14), {
-                key: "send-disabled",
-                focusable: false,
-                fill: "surface-press",
-              }),
+        composerAction(field, actions, canSubmit, hasFiles || state.comments.length > 0),
       ]),
       picked.overlay,
       picked.floating,

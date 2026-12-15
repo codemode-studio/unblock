@@ -980,7 +980,7 @@ function controls(thread, providers, actions) {
             hover: canPick ? "surface-hover" : undefined,
           },
           [
-            provider ? agentIcon(provider.driver, 15, null) : null,
+            provider ? agentIcon(provider.driver, 16, null) : null,
             label(name, "control", { truncate: true, minW: 0 }),
             effort
               ? label(effort, "control", {
