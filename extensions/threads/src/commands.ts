@@ -3,6 +3,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 import {
+  type AccessLevel,
   approvesShell,
   type Caller,
   fenced,
@@ -10,6 +11,7 @@ import {
   linkConnection,
   rank,
 } from "@unblock/contracts/caller";
+import { levelNeeded } from "@unblock/contracts/command";
 import {
   ChatAttachmentId,
   clampedPositiveInt,
@@ -35,7 +37,6 @@ import {
   isProviderNativeSubagentThread,
   RunId,
   RuntimeRequestId,
-  type RuntimeMode,
   ThreadGroup,
   ThreadId,
   ThreadIssueKey,
@@ -114,7 +115,7 @@ export const OwnThreadId = Schema.optional(
 const Create = Command.make("threads.create", {
   title: "Start a thread",
   description:
-    "Creates a thread that works on a folder with an agent and model from threads.providers. In a Git repository it gets its own worktree of the whole repository on a new branch unless workspace says folder, and its agent works in the same folder inside it (agentFolder). Send it a message with threads.send.",
+    "Start with a model from threads.providers. Git defaults to a new branch and worktree unless workspace selects folder. agentFolder is the corresponding folder there. Send the first message with threads.send.",
   access: "write",
   expose: ["palette", "cli", "agent"],
   acceptsLinks: true,
@@ -173,7 +174,7 @@ const Rollback = Command.make("threads.rollback", {
 const RemoveWorktree = Command.make("threads.removeWorktree", {
   title: "Remove a leftover worktree",
   description:
-    "Deletes a worktree from threads.worktrees that no thread uses, and its branch when Unblock made it (un/…); a thread's own worktree goes when the thread is deleted. Only the person using Unblock does this, never a thread's agent or work from a link. Refused when it, or a submodule checked out in it, has uncommitted changes or commits no other branch or remote has, unless discardChanges. Files Git ignores, such as node_modules or .env, are deleted with it either way; ignoredFiles says which.",
+    "Remove an unused worktree from threads.worktrees and its temporary un/ branch. Only a local person can do this. Uncommitted changes or unique commits, including in submodules, block removal unless discardChanges is set. Git-ignored files such as .env are deleted too and listed in ignoredFiles.",
   access: "destructive",
   expose: ["palette", "cli", "agent"],
   acceptsLinks: true,
@@ -194,7 +195,7 @@ const RemoveWorktree = Command.make("threads.removeWorktree", {
 const Worktrees = Command.make("threads.worktrees", {
   title: "List worktrees",
   description:
-    "Every folder in Unblock's worktrees folder, with its repository, branch, the threads that work in it, and whether it has uncommitted changes or commits no other branch has. unused means no thread works or is being started in it and it has not changed for an hour; threads.removeWorktree with its path removes it.",
+    "List managed worktrees, repositories, branches, threads, local changes and unique commits. An unused worktree has no current or starting thread and no changes for an hour. Pass its path to threads.removeWorktree.",
   access: "read",
   expose: ["palette", "cli", "agent"],
   acceptsLinks: true,
@@ -205,9 +206,23 @@ const Worktrees = Command.make("threads.worktrees", {
 const DELETE_WAIT_SECONDS = 30;
 const CAPTURED_AFTER = new Set(["completed", "interrupted", "cancelled"]);
 
+const CheckDelete = Command.make("threads.checkDelete", {
+  title: "Check a thread before deletion",
+  description:
+    "Check for unsaved work without stopping runs. Requires the same access as threads.delete, which checks again.",
+  access: "read",
+  expose: ["cli", "agent"],
+  acceptsLinks: true,
+  input: Schema.Struct({ threadId: ThreadId }),
+  output: Schema.Union([
+    Schema.Struct({ allowed: Schema.Literal(true) }),
+    Schema.Struct({ allowed: Schema.Literal(false), reason: Schema.String }),
+  ]),
+});
+
 const Delete = Command.make("threads.delete", {
   title: "Delete a thread",
-  description: `Deletes a thread for good with its subagent threads, its checkpoints, and the worktree and un/… branch Unblock made for it, files Git ignores included. Refused before anything is touched when the worktree has uncommitted changes or the branch has commits no other branch or remote has, unless discardChanges. A run in progress is stopped first and the thread deleted once it has ended; if it has not ended within ${DELETE_WAIT_SECONDS} seconds, the thread is kept. A worktree another thread works in stays, with its branch. A thread in its project folder has its run stopped, and its folder and branch are never touched.`,
+  description: `Permanently delete the thread, side chats, subagent threads and checkpoints. Remove unshared managed worktrees, including ignored files, and temporary un/ branches. Keep project folders, shared worktrees and user branches. Uncommitted changes or unique commits block deletion unless discardChanges is set. Keep the thread if a run fails to stop within ${DELETE_WAIT_SECONDS} seconds.`,
   access: "destructive",
   expose: ["palette", "cli", "agent"],
   acceptsLinks: true,
@@ -585,7 +600,7 @@ export const threadOf = (caller: Caller, threadId: ThreadId | undefined) =>
       : refuse("Pass threadId: only a thread's own agent can leave it out.");
 
 /** Nobody hands an agent more access than they have themselves. */
-export const atLeast = (caller: Caller, mode: RuntimeMode, doing: string) =>
+export const atLeast = (caller: Caller, mode: AccessLevel, doing: string) =>
   rank(caller.level) >= rank(mode)
     ? Effect.void
     : refuse(`${doing} needs the ${mode} level; this caller has ${caller.level}.`);
@@ -938,7 +953,7 @@ export const register = Effect.fnUntraced(function* (
           .planRemoval({ threadId: childId, discardChanges })
           .pipe(Effect.result);
         if (plan._tag === "Success") planned.push({ child, plan: plan.success });
-        else losses.push(plan.failure.message);
+        else losses.push(`Subagent ${childId}. ${plan.failure.message}`);
       }
       return { planned, losses };
     });
@@ -1564,7 +1579,7 @@ export const register = Effect.fnUntraced(function* (
 
   yield* Command.handle(Worktrees, () => workspaces.worktrees.pipe(Effect.mapError(explain)));
 
-  yield* Command.handle(Delete, ({ threadId, discardChanges = false }, caller) =>
+  const prepareDelete = (caller: Caller, threadId: ThreadId, discardChanges: boolean) =>
     Effect.gen(function* () {
       yield* notOwnAgent(caller, threadId, "delete");
       const thread = yield* mayDrive(caller, threadId, "deleting it");
@@ -1585,31 +1600,51 @@ export const register = Effect.fnUntraced(function* (
         thread,
         discardChanges,
       );
-      const ownLoss = owned?._tag === "Failure" ? [owned.failure.message] : [];
-      if (ownLoss.length + losses.length > 0) {
-        return yield* refuse([...ownLoss, ...losses].join(" "));
-      }
+      if (owned?._tag === "Failure") losses.unshift(owned.failure.message);
+      if (losses.length) return { allowed: false, reason: losses.join(" ") } as const;
+      return {
+        allowed: true,
+        thread,
+        planRemoval,
+        plan: owned?._tag === "Success" ? owned.success : null,
+        tasksOwnWorktrees,
+      } as const;
+    });
+
+  yield* Command.handle(CheckDelete, ({ threadId }, caller) =>
+    Effect.gen(function* () {
+      yield* atLeast(
+        caller,
+        levelNeeded[Delete.access],
+        "Checking whether a thread can be deleted",
+      );
+      const check = yield* prepareDelete(caller, threadId, false);
+      return check.allowed ? ({ allowed: true } as const) : check;
+    }).pipe(Effect.mapError(explain)),
+  );
+
+  yield* Command.handle(Delete, ({ threadId, discardChanges = false }, caller) =>
+    Effect.gen(function* () {
+      const check = yield* prepareDelete(caller, threadId, discardChanges);
+      if (!check.allowed) return yield* refuse(check.reason);
+      const { thread, planRemoval, plan: initial, tasksOwnWorktrees } = check;
       yield* stopTasks(threadId, "Its parent was deleted.");
       yield* Effect.forEach(tasksOwnWorktrees, ({ child }) => stopRuns(child), {
         concurrency: "unbounded",
         discard: true,
       });
       const stopped =
-        owned?._tag !== "Success"
+        initial === null
           ? []
           : yield* Effect.forEach(
-              owned.success.family,
+              initial.family,
               (member) =>
                 member === threadId
                   ? stopRuns(thread)
                   : Effect.flatMap(threadRecord(member), stopRuns),
               { concurrency: "unbounded" },
             );
-      const plan = stopped.includes(true)
-        ? yield* planRemoval
-        : owned?._tag === "Success"
-          ? owned.success
-          : null;
+      const plan = stopped.includes(true) ? yield* planRemoval : initial;
       const checkpoints =
         plan === null ? yield* workspaces.checkpoints(threadId) : plan.checkpoints;
       const { sequence } = yield* dispatch({

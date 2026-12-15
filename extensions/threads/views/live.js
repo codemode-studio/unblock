@@ -14,6 +14,7 @@ const outgoing = [];
 let active;
 let meter;
 let selectedThread;
+let deletion;
 let details;
 let find;
 let machine;
@@ -75,6 +76,7 @@ function resetThread(threadId) {
   active = threadId;
   meter = null;
   selectedThread = null;
+  deletion = null;
   header.reset();
   modelChoice = null;
   awaitingRun = null;
@@ -335,15 +337,30 @@ function refreshDetails() {
   });
 }
 
-function finishEdit(threadId, edit, error) {
+function finishEdit(threadId, edit, error, interrupted = false) {
   edits.delete(threadId);
-  if (!error) return;
-  if (edit.deleteTitle !== undefined)
-    timeline.patch(threadId, { deleteError: { title: edit.deleteTitle, error } });
-  else edits.set(threadId, { error });
+  if (edit.deletion) {
+    if (!error && deletion === edit.deletion) deletion = null;
+    if (error) {
+      edit.deletion.warning = error;
+      timeline.patch(threadId, { deleteError: { title: edit.deletion.title, error } });
+    }
+  }
+  if (error && (!edit.deletion || interrupted)) edits.set(threadId, { error });
 }
 
 function receive(frame) {
+  if (deletion?.key && frame.id === deletion.key) {
+    deletion.key = null;
+    deletion.allowed = !frame.error && frame.result?.allowed === true;
+    if (!deletion.allowed) {
+      const fallback = "Could not verify that this thread can be deleted.";
+      deletion.warning = frame.error
+        ? rpc.reason(frame.error, fallback)
+        : frame.result?.reason || fallback;
+    }
+    return;
+  }
   if (find?.loading && frame.id === find.loading) return found(frame);
   if (machine?.key && frame.id === machine.key) {
     machine = frame.error
@@ -383,17 +400,16 @@ function receive(frame) {
   if (!frame.chunk && edits.size) {
     for (const [threadId, edit] of edits) {
       if (frame.id !== edit.key) continue;
+      const interrupted = frame.error && rpc.interrupted(frame.error);
       const error = !frame.error
         ? null
-        : rpc.interrupted(frame.error)
+        : interrupted
           ? unknownOutcome
           : rpc.reason(
               frame.error,
-              edit.deleteTitle !== undefined
-                ? "Could not delete the thread."
-                : "Could not update the thread.",
+              edit.deletion ? "Could not delete the thread." : "Could not update the thread.",
             );
-      finishEdit(threadId, edit, error);
+      finishEdit(threadId, edit, error, interrupted);
       return;
     }
   }
@@ -473,7 +489,7 @@ function offline() {
   comparison = null;
   attachments.offline();
   for (const [id, edit] of edits) {
-    if (edit.key) finishEdit(id, edit, unknownOutcome);
+    if (edit.key) finishEdit(id, edit, unknownOutcome, true);
   }
   if (pending) {
     failedText = pending.text;
@@ -632,26 +648,31 @@ module.exports = {
     const ready = connected && loaded && active === threadId;
     const current = ready && selectedThread?.id === threadId;
     const subscription = stream;
+    const check = deletion;
     return header(view, { ...input, project }, machine, {
       details,
       context: ready ? meter?.usage : null,
       loaded: current,
+      deletion: check,
       autoSettle: current ? selectedThread.autoSettleDisabledAt == null : null,
       find: connected ? openFind : undefined,
       loadDetails: refreshDetails,
       busy: !connected || !!edits.get(threadId)?.key,
       invoke(id, fields) {
         if (!connected || active !== threadId || edits.get(threadId)?.key) return;
-        if (id === "threads.setAutoSettle" || id === "threads.delete") {
-          if (!current || !loaded || stream !== subscription) return;
-        }
-        if (id === "threads.delete") {
+        if (stream !== subscription) return;
+        if (id === "threads.checkDelete") {
+          if (!current || !loaded || check !== deletion) return;
           timeline.patch(threadId, { deleteError: null });
-          edits.set(threadId, {
-            key: call("command.invoke", id, { threadId }),
-            deleteTitle: input.thread.title,
-          });
-        } else edits.set(threadId, { key: call("command.invoke", id, { threadId, ...fields }) });
+          deletion = { title: input.thread.title, key: call("command.invoke", id, { threadId }) };
+        } else if (id === "threads.delete") {
+          if (!current || !loaded || check !== deletion || !check?.allowed) return;
+          check.allowed = false;
+          edits.set(threadId, { key: call("command.invoke", id, { threadId }), deletion: check });
+        } else {
+          if (id === "threads.setAutoSettle" && (!current || !loaded)) return;
+          edits.set(threadId, { key: call("command.invoke", id, { threadId, ...fields }) });
+        }
       },
     });
   },

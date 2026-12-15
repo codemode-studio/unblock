@@ -1279,6 +1279,7 @@ describe("the threads extension", () => {
             "threads_branches",
             "threads_browse",
             "threads_cancelQueued",
+            "threads_checkDelete",
             "threads_clone",
             "threads_cloneCancel",
             "threads_create",
@@ -3841,8 +3842,11 @@ describe("a thread in a Git repository", () => {
         Effect.gen(function* () {
           const edited = yield* createIn(scratch.repo);
           const worktree = edited.worktreePath ?? "";
+          const check = invoke("threads.checkDelete", { threadId: edited.threadId });
+          const beforeEdit = yield* check;
           const thread = yield* watchThread(edited.threadId);
           yield* turnWriting(thread, edited.threadId, 1, { "notes.txt": "one\n" });
+          const afterEdit = yield* check;
           const changes = yield* refusalOf(deleteThread(edited.threadId));
           gitIn(worktree, "add", "-A");
           gitIn(worktree, "commit", "-q", "-m", "only on the thread's branch");
@@ -3879,6 +3883,8 @@ describe("a thread in a Git repository", () => {
           yield* deleteThread(gone.threadId, true);
           return {
             edited,
+            beforeEdit,
+            afterEdit,
             changes,
             commits,
             afterRefusals,
@@ -3907,6 +3913,8 @@ describe("a thread in a Git repository", () => {
         branches: branches().toSorted(),
         refs: scratch.checkpointRefs(),
       }).toEqual({
+        beforeEdit: { allowed: true },
+        afterEdit: { allowed: false, reason: result.changes },
         changes: `The worktree for ${edited.branch} has uncommitted changes. Commit them or move them out of the worktree first.`,
         commits: `The worktree for ${edited.branch} has 1 commit that would be lost. Push it or save it on another branch first.`,
         afterRefusals: { thread: true, worktree: true, branch: true, refs: 2 },
@@ -4046,6 +4054,7 @@ describe("a thread in a Git repository", () => {
       const lower = await agent("auto");
       try {
         const result = {
+          ownCheck: await ownAgent.call("threads_checkDelete", { threadId: own.threadId }),
           ownDelete: await ownAgent.call("threads_delete", { threadId: own.threadId }),
           ownSettle: await ownAgent.call("threads_settle", { threadId: own.threadId }),
           otherDelete: await ownAgent.call("threads_delete", { threadId: other }),
@@ -4070,6 +4079,10 @@ describe("a thread in a Git repository", () => {
         );
 
         expect(result).toEqual({
+          ownCheck: {
+            text: "threads.checkDelete failed: A thread's agent cannot delete its own thread; the person using Unblock does.",
+            isError: true,
+          },
           ownDelete: {
             text: "threads.delete failed: A thread's agent cannot delete its own thread; the person using Unblock does.",
             isError: true,

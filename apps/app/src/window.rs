@@ -5177,6 +5177,49 @@ mod tests {
         assert!(rx.try_recv().is_err());
     }
 
+    fn delete_check(rt: &mut Runtime<Window>, rx: &Receiver<Value>) -> Value {
+        let request = rx.try_recv().expect("check before enabling Delete");
+        assert_eq!(
+            request["params"],
+            json!({"id":"threads.checkDelete","input":{"threadId":"t"}})
+        );
+        assert!(!element(rt, "delete-confirmed").focusable);
+        request
+    }
+
+    #[test]
+    fn live_delete_stays_blocked_until_an_explicit_recheck_succeeds() {
+        let (mut rt, rx) = live_header();
+        header_action(&mut rt, "options-delete");
+        let check = delete_check(&mut rt, &rx);
+        let reason = "Commit or stash your changes first.";
+        rt.click("delete-confirmed");
+        reply(&mut rt, &check, json!({"allowed":false,"reason":reason}));
+        assert_eq!(element(&rt, "delete-warning").text.as_deref(), Some(reason));
+        assert_eq!(focused(&rt).as_deref(), Some("delete-cancel"));
+        assert!(rt.find("delete-error").is_none() && rt.find("delete-confirmed").is_none());
+        rt.click("delete-recheck");
+        rt.frame(0.2);
+        let denied = delete_check(&mut rt, &rx);
+        receive(
+            &mut rt,
+            Data::from_json(&json!({"id":denied["id"],"error":{"message":"Access denied."}})),
+        );
+        assert!(shows(&rt, "Access denied.") && rt.find("delete-confirmed").is_none());
+        rt.click("delete-recheck");
+        rt.frame(0.2);
+        let clean = delete_check(&mut rt, &rx);
+        reply(&mut rt, &clean, json!({"allowed":true}));
+        assert!(rt.find("delete-warning").is_none() && element(&rt, "delete-confirmed").focusable);
+        assert!(rx.try_recv().is_err());
+        rt.click("delete-confirmed");
+        rt.frame(0.2);
+        let command = rx.try_recv().unwrap();
+        assert_eq!(command["params"]["id"], "threads.delete");
+        reply(&mut rt, &command, json!({"threadId":"t"}));
+        assert!(rt.find("delete-confirm").is_none() && rt.find("t").is_some());
+    }
+
     #[test]
     fn live_delete_requires_fresh_confirmation_and_never_replays() {
         let (mut rt, rx) = live_header();
@@ -5193,11 +5236,15 @@ mod tests {
         rt.frame(0.3);
         assert!(shows(&rt, "Delete “Live”?"));
         assert_eq!(focused(&rt).as_deref(), Some("delete-cancel"));
+        let cancelled = delete_check(&mut rt, &rx);
         press(&mut rt, rune::Key::Enter);
         rt.frame(0.3);
         assert!(rt.find("delete-confirm").is_none());
         assert!(rx.try_recv().is_err());
         header_action(&mut rt, "options-delete");
+        let stale = delete_check(&mut rt, &rx);
+        reply(&mut rt, &cancelled, json!({"allowed":true}));
+        assert!(!element(&rt, "delete-confirmed").focusable);
         offline(&mut rt);
         let stream = connect(&mut rt, &rx);
         assert!(rt.find("delete-confirm").is_none());
@@ -5211,6 +5258,10 @@ mod tests {
         );
         rt.click("options-delete");
         rt.frame(0.3);
+        let check = delete_check(&mut rt, &rx);
+        reply(&mut rt, &stale, json!({"allowed":true}));
+        assert!(!element(&rt, "delete-confirmed").focusable);
+        reply(&mut rt, &check, json!({"allowed":true}));
         let (x, y) = rt.find("delete-confirmed").unwrap();
         for _ in 0..2 {
             rt.pointer_down(x, y);
@@ -5237,8 +5288,11 @@ mod tests {
     #[test]
     fn live_delete_keeps_refusals_local_and_reports_cleanup_after_sidebar_removal() {
         let (mut rt, rx) = live_header();
+        header_action(&mut rt, "options-delete");
         let remove = |rt: &mut Runtime<Window>| {
-            header_action(rt, "options-delete");
+            let check = delete_check(rt, &rx);
+            reply(rt, &check, json!({"allowed":true}));
+            assert!(rx.try_recv().is_err() && element(rt, "delete-confirmed").focusable);
             rt.click("delete-confirmed");
             rt.frame(0.3);
             rx.try_recv().unwrap()
@@ -5249,6 +5303,10 @@ mod tests {
         let request = remove(&mut rt);
         receive(&mut rt, fail(&request, "Commit your changes first."));
         assert!(rt.find("t").is_some() && shows(&rt, "Commit your changes first."));
+        assert!(rt.find("delete-confirm").is_some() && rt.find("delete-error").is_none());
+        assert!(rt.find("delete-confirmed").is_none() && rt.find("kernel-error").is_none());
+        rt.click("delete-recheck");
+        rt.frame(0.2);
         let next = remove(&mut rt);
         assert!(!shows(&rt, "Commit your changes first."));
         sidebar_change(
@@ -5272,6 +5330,8 @@ mod tests {
     fn live_delete_reports_late_cleanup_when_no_thread_remains() {
         let (mut rt, rx) = live_header();
         header_action(&mut rt, "options-delete");
+        let check = delete_check(&mut rt, &rx);
+        reply(&mut rt, &check, json!({"allowed":true}));
         rt.click("delete-confirmed");
         rt.frame(0.3);
         let request = rx.try_recv().unwrap();

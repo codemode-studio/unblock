@@ -24,7 +24,7 @@ function update(entries, key, id, item) {
 
 function deletionNotice() {
   for (const [id, failure] of deleteErrors) {
-    if (id !== selection && snapshot.threads.has(id)) continue;
+    if (snapshot.threads.has(id)) continue;
     const title = "Delete “" + failure.title + "”";
     return row(
       {

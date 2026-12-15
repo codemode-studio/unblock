@@ -312,6 +312,7 @@ function options(thread, invoke, find, panelSearch, autoSettle, canDelete) {
       danger: true,
       onPress: canDelete
         ? () => {
+            invoke?.("threads.checkDelete");
             open = "delete";
             sub = null;
           }
@@ -394,7 +395,7 @@ function submenu(thread, projects, now, invoke, autoSettle) {
   return null;
 }
 
-function confirmDelete(thread, invoke) {
+function confirmDelete(thread, invoke, deletion, busy) {
   const title =
     thread.move?.state === "departed"
       ? "Delete the local copy of “" + thread.title + "”?"
@@ -424,20 +425,35 @@ function confirmDelete(thread, invoke) {
           { wrap: true },
         ),
       ]),
+      deletion?.warning
+        ? label(deletion.warning, "control", {
+            key: "delete-warning",
+            color: "status-danger",
+            wrap: true,
+          })
+        : null,
       row({ w: "full", gap: 8, justify: "end" }, [
         menuRow({ id: "delete-cancel", autoFocus: true }, [
-          button({ key: "delete-cancel", title: "Cancel", onPress: close }),
+          button({ key: "delete-cancel", title: "Cancel", disabled: busy, onPress: close }),
         ]),
-        button({
-          key: "delete-confirmed",
-          title: "Delete",
-          danger: true,
-          onPress: act(() => {
-            if (open !== "delete") return;
-            if (invoke) invoke("threads.delete");
-            else patch(thread.threadId, { deleted: true });
-          }),
-        }),
+        deletion?.warning
+          ? button({
+              key: "delete-recheck",
+              title: "Check again",
+              onPress: () => invoke("threads.checkDelete"),
+            })
+          : button({
+              key: "delete-confirmed",
+              title: "Delete",
+              danger: true,
+              disabled: !!invoke && !deletion?.allowed,
+              onPress: () => {
+                if (open !== "delete") return;
+                if (invoke) return invoke("threads.delete");
+                patch(thread.threadId, { deleted: true });
+                close();
+              },
+            }),
       ]),
     ],
   );
@@ -630,13 +646,26 @@ module.exports = function header(
   view,
   { thread, project, projects, compact, panel, connected },
   machine,
-  { now, machines, scripts, invoke, busy, details, loadDetails, find, context, autoSettle, loaded },
+  {
+    now,
+    machines,
+    scripts,
+    invoke,
+    busy,
+    details,
+    loadDetails,
+    find,
+    context,
+    autoSettle,
+    loaded,
+    deletion,
+  },
 ) {
   if (renaming !== thread.threadId) renaming = null;
   if (!invoke) autoSettle = !neverSettles.has(thread.threadId);
   if (sub === "auto-settle" && autoSettle == null) sub = null;
   const canDelete = !thread.working && (!invoke || loaded);
-  if (open === "delete" && !canDelete) close();
+  if (open === "delete" && (!canDelete || (invoke && !deletion))) close();
   const panelSearch = panel === "code" || panel === "terminal";
   const optionsButton = iconButton({
     key: "thread-options",
@@ -689,7 +718,7 @@ module.exports = function header(
           [submenu(thread, projects, now, invoke, autoSettle)],
         )
       : null,
-    open === "delete" ? optionsPopover(confirmDelete(thread, invoke)) : null,
+    open === "delete" ? optionsPopover(confirmDelete(thread, invoke, deletion, busy)) : null,
     open === "handoff" ? optionsPopover(handoff(thread, project, machines)) : null,
     open === "details" && (machine || details)
       ? anchored(

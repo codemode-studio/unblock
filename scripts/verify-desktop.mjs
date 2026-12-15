@@ -573,16 +573,17 @@ await verify(async (socket) => {
       await tap(created.threadId);
       await wait({ key: "composer-" + created.threadId, text: reply });
       await threadOption("delete");
-      await wait({ key: "delete-confirm" });
-      const confirm = await capture("delete-confirm");
-      assert.ok(confirm.find((e) => e.key === "delete-cancel")?.focused);
-      await tap("delete-confirmed");
-      await wait({ key: "delete-error", text: "uncommitted changes" });
-      const kept = await capture("delete-refused");
-      assert.ok(kept.some((e) => e.key === "selection-" + created.threadId));
+      await wait({ key: "delete-warning", text: "uncommitted changes" });
+      const blocked = await capture("delete-blocked");
+      const dialog = blocked.find((e) => e.key === "delete-confirm");
+      const warning = blocked.find((e) => e.key === "delete-warning");
+      assert.ok(dialog && warning?.path.startsWith(dialog.path + "/"));
+      assert.ok(blocked.find((e) => e.key === "delete-cancel")?.focused);
+      assert.ok(!blocked.some((e) => e.key === "delete-confirmed" || e.key === "delete-error"));
+      await tap("delete-cancel");
       assert.equal((await run("threads.get", target)).projection.thread.worktreePath, folder);
       assert.equal(readFileSync(join(folder, relativePath), "utf8"), after + "\n");
-      passed("Delete refused to discard the edited worktree and kept its thread open");
+      passed("Delete showed the local changes warning inside the dialog and kept the worktree");
     } catch (error) {
       await capture("failure").catch(() => {});
       throw error;
