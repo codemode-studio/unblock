@@ -340,7 +340,7 @@ function refreshDetails() {
 function finishEdit(threadId, edit, error, interrupted = false) {
   edits.delete(threadId);
   if (edit.deletion) {
-    if (!error && deletion === edit.deletion) deletion = null;
+    if (!error) edit.deletion.deleted = true;
     if (error) {
       edit.deletion.discardWorktree = undefined;
       edit.deletion.warning = error;
@@ -354,8 +354,21 @@ function nonblank(value) {
   return typeof value === "string" && value.trim().length > 0;
 }
 
+function checkDelete(thread, folder, prefetch) {
+  const { threadId, title, branch } = thread;
+  deletion = {
+    ...deletion,
+    title,
+    folder,
+    branch,
+    prefetch,
+    key: call("command.invoke", "threads.checkDelete", { threadId }),
+  };
+}
+
 function checkedDeletion({ result, error }) {
-  deletion.key = null;
+  const { title, folder, branch } = deletion;
+  deletion = { title, folder, branch, checkedAt: Date.now() };
   const fallback = "Could not verify that this thread can be deleted.";
   if (error) {
     deletion.warning = rpc.reason(error, fallback);
@@ -668,19 +681,20 @@ module.exports = {
     const ready = connected && loaded && active === threadId;
     const current = ready && selectedThread?.id === threadId;
     const subscription = stream;
-    if (
-      deletion &&
-      (!current ||
-        input.thread.working ||
-        deletion.folder !== folder ||
-        deletion.branch !== input.thread.branch)
-    )
+    const idle =
+      current &&
+      !input.thread.working &&
+      !activeRun() &&
+      !awaitingRun &&
+      pending?.id !== "threads.send";
+    if (!idle || deletion?.folder !== folder || deletion?.branch !== input.thread.branch)
       deletion = null;
+    if (idle && !deletion && !edits.get(threadId)?.key) checkDelete(input.thread, folder, true);
     const check = deletion;
     return header(view, { ...input, project }, machine, {
       details,
       context: ready ? meter?.usage : null,
-      loaded: current,
+      canDelete: idle && !check?.deleted,
       deletion: check,
       autoSettle: current ? selectedThread.autoSettleDisabledAt == null : null,
       find: connected ? openFind : undefined,
@@ -690,20 +704,15 @@ module.exports = {
         if (!connected || active !== threadId || edits.get(threadId)?.key) return;
         if (stream !== subscription) return;
         if (id === "threads.checkDelete") {
-          if (!current || !loaded || check !== deletion) return;
-          timeline.patch(threadId, { deleteError: null });
-          deletion = {
-            title: input.thread.title,
-            folder,
-            branch: input.thread.branch,
-            warning: fields?.recheck ? check.warning : null,
-            key: call("command.invoke", id, { threadId }),
-          };
+          if (!idle || !loaded || check !== deletion) return;
+          if (check?.prefetch && check.key) check.prefetch = false;
+          else checkDelete(input.thread, folder, false);
         } else if (id === "threads.delete") {
-          if (!current || !loaded || check !== deletion || !check) return;
+          if (!idle || !loaded || check !== deletion || !check || check.key) return;
           const { discardWorktree } = check;
           if ((!check.allowed && !discardWorktree) || fields?.discardWorktree !== discardWorktree)
             return;
+          timeline.patch(threadId, { deleteError: null });
           check.allowed = false;
           const params = discardWorktree ? { threadId, discardWorktree } : { threadId };
           edits.set(threadId, { key: call("command.invoke", id, params), deletion: check });

@@ -3213,7 +3213,7 @@ describe("a thread in a Git repository", () => {
         files: { byDefault: [], topLevel: ["README.md", "app.txt"] },
         removed: true,
         onGone: false,
-        unpushed: `The worktree for ${result.holding.branch} has 1 commit in submodule lib that would be lost. Push it or save it on a branch first.`,
+        unpushed: `This would erase 1 commit in ${result.holding.branch}/lib. Save a copy first.`,
         holdingKept: true,
       });
     },
@@ -3348,7 +3348,7 @@ describe("a thread in a Git repository", () => {
         branch: result.branch,
         afterRollback: { notes: "one\n", late: null, kept: true },
         afterRestore: { notes: "edited by hand\n", late: "after the last turn\n", sameRef: true },
-        detached: `The worktree for ${result.branch} has 1 commit that would be lost. Push it or save it on another branch first.`,
+        detached: `This would erase 1 commit in ${result.branch}. Save a copy first.`,
         removed: 3,
         refs: [],
       });
@@ -3953,15 +3953,13 @@ describe("a thread in a Git repository", () => {
         beforeEdit: { allowed: true },
         afterEdit: {
           allowed: false,
-          reason: expect.stringContaining(
-            `The worktree for ${edited.branch} has uncommitted changes.`,
-          ),
+          reason: `This deletes the thread and permanently discards uncommitted changes in ${edited.branch}.`,
           discardWorktree: { worktreePath: edited.worktreePath, branch: edited.branch },
         },
         withCommit: { allowed: false, reason: result.commits },
         protectedCommit: result.commits,
         changes: `The worktree for ${edited.branch} has uncommitted changes. Commit them or move them out of the worktree first.`,
-        commits: `The worktree for ${edited.branch} has 1 commit that would be lost. Push it or save it on another branch first.`,
+        commits: `This would erase 1 commit in ${edited.branch}. Save a copy first.`,
         afterRefusals: { thread: true, worktree: true, branch: true, refs: 2 },
         discarded: {
           threadId: edited.threadId,
@@ -3971,7 +3969,7 @@ describe("a thread in a Git repository", () => {
         },
         keptDeleted: expect.objectContaining({ worktree: removedWorktree(kept) }),
         cleanDeleted: expect.objectContaining({ worktree: removedWorktree(clean, [".env"]) }),
-        goneCommits: `The worktree for ${gone.branch} has 1 commit that would be lost. Push it or save it on another branch first.`,
+        goneCommits: `This would erase 1 commit in ${gone.branch}. Save a copy first.`,
         goneKept: true,
         exists: [false, false, false],
         branches: ["keep", "main"],

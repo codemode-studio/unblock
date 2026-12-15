@@ -1646,7 +1646,7 @@ export const register = Effect.fnUntraced(function* (
       if (!check.offer) return { allowed: false, reason: check.reason } as const;
       return {
         allowed: false,
-        reason: `The worktree for ${check.offer.branch} has uncommitted changes. Deleting this thread permanently removes that worktree, including these changes and ignored files.`,
+        reason: `This deletes the thread and permanently discards uncommitted changes in ${check.offer.branch}.`,
         discardWorktree: check.offer,
       } as const;
     }).pipe(Effect.mapError(explain)),

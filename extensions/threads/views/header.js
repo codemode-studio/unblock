@@ -315,7 +315,8 @@ function options(thread, invoke, find, panelSearch, autoSettle, canDelete, delet
       onPress: canDelete
         ? () => {
             if (open !== "options") return;
-            if (!deletion) invoke?.("threads.checkDelete");
+            if (!deletion || (!deletion.key && Date.now() - deletion.checkedAt > 10000))
+              invoke?.("threads.checkDelete");
             open = "delete";
             sub = null;
           }
@@ -400,8 +401,9 @@ function submenu(thread, projects, now, invoke, autoSettle) {
 
 function confirmDelete(thread, invoke, deletion, busy) {
   const warning = deletion?.warning;
-  const checking = deletion?.key && !warning;
+  const checking = !!deletion?.key;
   const discardWorktree = deletion?.discardWorktree;
+  const blocked = warning && !discardWorktree;
   const title =
     thread.move?.state === "departed"
       ? "Delete the local copy of “" + thread.title + "”?"
@@ -426,15 +428,14 @@ function confirmDelete(thread, invoke, deletion, busy) {
           wrap: true,
         }),
         label(
-          checking
-            ? "Checking the worktree…"
-            : (warning ??
-                "This permanently deletes the thread, its side chats, subagent threads and checkpoints. Unblock also removes their unshared managed worktrees, including ignored files and temporary branches."),
+          warning ??
+            (checking && !deletion.allowed
+              ? "Checking the worktree…"
+              : "This permanently deletes the thread, related chats and unshared Unblock worktrees."),
           "meta",
           {
             key: warning ? "delete-warning" : "delete-description",
-            minH: checking ? 64 : undefined,
-            color: warning ? "status-danger" : "text-weaker",
+            minH: checking ? 32 : undefined,
             wrap: true,
             enter: "none",
             exit: "none",
@@ -443,21 +444,21 @@ function confirmDelete(thread, invoke, deletion, busy) {
       ]),
       row({ w: "full", gap: 8, justify: "end" }, [
         menuRow({ id: "delete-cancel", autoFocus: true }, [
-          button({ key: "delete-cancel", title: "Cancel", disabled: busy, onPress: close }),
+          button({
+            key: "delete-cancel",
+            title: blocked ? "Close" : "Cancel",
+            disabled: busy,
+            onPress: close,
+          }),
         ]),
-        row({ minW: checking ? 120 : undefined, justify: "center" }, [
-          warning && !discardWorktree
-            ? button({
-                key: "delete-recheck",
-                title: "Check again",
-                disabled: !!deletion.key,
-                onPress: () => invoke("threads.checkDelete", { recheck: true }),
-              })
-            : button({
+        blocked
+          ? null
+          : row({ minW: checking ? 120 : undefined, justify: "center" }, [
+              button({
                 key: discardWorktree ? "delete-anyway" : "delete-confirmed",
                 title: discardWorktree ? "Delete anyway" : "Delete",
                 danger: true,
-                disabled: busy || (!!invoke && !deletion?.allowed && !discardWorktree),
+                disabled: busy || checking || (!!invoke && !deletion?.allowed && !discardWorktree),
                 onPress: () => {
                   if (open !== "delete") return;
                   if (invoke) return invoke("threads.delete", { discardWorktree });
@@ -465,7 +466,7 @@ function confirmDelete(thread, invoke, deletion, busy) {
                   close();
                 },
               }),
-        ]),
+            ]),
       ]),
     ],
   );
@@ -669,14 +670,13 @@ module.exports = function header(
     find,
     context,
     autoSettle,
-    loaded,
+    canDelete = !thread.working,
     deletion,
   },
 ) {
   if (renaming !== thread.threadId) renaming = null;
   if (!invoke) autoSettle = !neverSettles.has(thread.threadId);
   if (sub === "auto-settle" && autoSettle == null) sub = null;
-  const canDelete = !thread.working && (!invoke || loaded);
   if (open === "delete" && (!canDelete || (invoke && !deletion))) close();
   const panelSearch = panel === "code" || panel === "terminal";
   const optionsButton = iconButton({

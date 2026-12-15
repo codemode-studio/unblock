@@ -308,14 +308,11 @@ const ORPHAN_WORKTREE_GRACE_MS = 60 * 60 * 1_000;
 
 const IGNORED_PATHS_SHOWN = 20;
 
-const protectCommits = (label: string, count: number, submodule?: string) => {
+const protectCommits = (target: WorktreeTarget, count: number, submodule?: string) => {
   const commits = count === 1 ? "1 commit" : `${count} commits`;
-  const where = submodule ? ` in submodule ${submodule}` : "";
-  const work = count === 1 ? "it" : "them";
-  const branch = submodule ? "a branch" : "another branch";
-  return fail(
-    `${label} has ${commits}${where} that would be lost. Push ${work} or save ${work} on ${branch} first.`,
-  );
+  const checkout = target.branch ?? target.worktreePath;
+  const where = submodule ? `${checkout}/${submodule}` : checkout;
+  return fail(`This would erase ${commits} in ${where}. Save a copy first.`);
 };
 
 const SUBMODULES_OFF: SubmodulesOutcome = {
@@ -877,7 +874,7 @@ export const make = Effect.gen(function* () {
           "--remotes",
         ]),
       );
-      if (unpushed > 0) return yield* protectCommits(target.label, unpushed, submodule);
+      if (unpushed > 0) return yield* protectCommits(target, unpushed, submodule);
     }
     const deleted = deletedBranch(target.branch);
     const tips = [
@@ -900,7 +897,7 @@ export const make = Effect.gen(function* () {
               "--remotes",
             ]),
           );
-    if (onlyHere > 0) return yield* protectCommits(target.label, onlyHere);
+    if (onlyHere > 0) return yield* protectCommits(target, onlyHere);
     const dirty = exists && (yield* uncommitted(target.worktreePath));
     const branch = dirty ? yield* git.currentBranch(target.worktreePath) : null;
     const checkout =
