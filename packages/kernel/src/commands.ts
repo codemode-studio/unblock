@@ -25,6 +25,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as References from "effect/References";
 
 import { Devices } from "./devices.ts";
 
@@ -110,18 +111,22 @@ const logged = <A, E extends { readonly _tag: string }, R>(
   id: string,
   caller: Caller,
   self: Effect.Effect<A, E, R>,
-) =>
-  Effect.gen(function* () {
-    yield* Effect.logDebug("Command started");
-    const start = yield* Clock.currentTimeMillis;
-    return yield* Effect.onExit(self, (exit) =>
-      Effect.flatMap(Clock.currentTimeMillis, (end) =>
-        Effect.logDebug("Command ended").pipe(
-          Effect.annotateLogs({ outcome: outcomeOf(exit), durationMs: end - start }),
+): Effect.Effect<A, E, R> =>
+  Effect.withFiber((fiber) => {
+    const level = fiber.getRef(References.MinimumLogLevel);
+    if (level !== "Debug" && level !== "Trace" && level !== "All") return self;
+    return Effect.gen(function* () {
+      yield* Effect.logDebug("Command started");
+      const start = yield* Clock.currentTimeMillis;
+      return yield* Effect.onExit(self, (exit) =>
+        Effect.flatMap(Clock.currentTimeMillis, (end) =>
+          Effect.logDebug("Command ended").pipe(
+            Effect.annotateLogs({ outcome: outcomeOf(exit), durationMs: end - start }),
+          ),
         ),
-      ),
-    );
-  }).pipe(Effect.annotateLogs({ command: id, ...callerAnnotations(caller) }));
+      );
+    }).pipe(Effect.annotateLogs({ command: id, ...callerAnnotations(caller) }));
+  });
 
 export class Commands extends Context.Service<
   Commands,
@@ -157,15 +162,34 @@ export const layer = Layer.effect(
     const devices = yield* Devices;
     const contributions = registry.contributions(Command.point);
 
-    const invoke = Effect.fn("Commands.invoke")(function* (
-      id: string,
-      input: unknown,
-      sent: Caller,
-    ) {
-      const caller = yield* capped(devices.linkLevelOf, sent);
-      const command = (yield* contributions).find(
-        (contribution) => contribution.descriptor.id === id,
-      );
+    type CommandContribution = Effect.Success<typeof contributions>[number];
+    let cachedSource: ReadonlyArray<CommandContribution> | undefined;
+    let cachedById = new Map<string, CommandContribution>();
+    let cachedDescriptors: ReadonlyArray<CommandDescriptor> = [];
+    let cachedNonLink: ReadonlyArray<CommandDescriptor> = [];
+
+    const indexOf = (all: ReadonlyArray<CommandContribution>) => {
+      if (all !== cachedSource) {
+        cachedSource = all;
+        const map = new Map<string, CommandContribution>();
+        const descriptors: Array<CommandDescriptor> = [];
+        const nonLink: Array<CommandDescriptor> = [];
+        for (let i = 0; i < all.length; i++) {
+          const entry = all[i]!;
+          map.set(entry.descriptor.id, entry);
+          descriptors.push(entry.descriptor);
+          if (!linkOnly(entry.descriptor.expose)) nonLink.push(entry.descriptor);
+        }
+        cachedById = map;
+        cachedDescriptors = descriptors;
+        cachedNonLink = nonLink;
+      }
+      return { byId: cachedById, descriptors: cachedDescriptors, nonLink: cachedNonLink };
+    };
+
+    const invoke = Effect.fnUntraced(function* (id: string, input: unknown, sent: Caller) {
+      const caller = sent.origin === undefined ? sent : yield* capped(devices.linkLevelOf, sent);
+      const command = indexOf(yield* contributions).byId.get(id);
       if (command === undefined) return yield* new CommandNotFound({ id });
       const refusal = exposureRefusal(id, caller, command.descriptor.expose);
       if (refusal !== undefined) return yield* refusal;
@@ -179,18 +203,21 @@ export const layer = Layer.effect(
       return yield* command.implementation.run(input, caller);
     });
 
-    const list = Effect.map(contributions, (all) =>
-      all.map((contribution) => contribution.descriptor),
-    );
+    const list = Effect.map(contributions, (all) => indexOf(all).descriptors);
 
     return Commands.of({
       list,
       listFor: (sent) =>
-        listedFor(devices.linkLevelOf, sent, list).pipe(
-          Effect.map((all) =>
-            linkConnection(sent) ? all : all.filter((command) => !linkOnly(command.expose)),
-          ),
-        ),
+        sent.origin === undefined
+          ? Effect.map(contributions, (all) => {
+              const idx = indexOf(all);
+              return linkConnection(sent) ? idx.descriptors : idx.nonLink;
+            })
+          : listedFor(devices.linkLevelOf, sent, list).pipe(
+              Effect.map((all) =>
+                linkConnection(sent) ? all : all.filter((command) => !linkOnly(command.expose)),
+              ),
+            ),
       invoke: (id, input, caller) => logged(id, caller, invoke(id, input, caller)),
     });
   }),

@@ -131,8 +131,8 @@ export const handle = Effect.fnUntraced(function* <Input, Output, R>(
   }
 
   const services = yield* Effect.context<R>();
-  const decodeInput = Schema.decodeUnknownEffect(Schema.toCodecJson(command.input));
-  const encodeOutput = Schema.encodeUnknownEffect(Schema.toCodecJson(command.output));
+  let decodeInput: ((input: unknown) => Input) | undefined;
+  let encodeOutput: ((output: Output) => unknown) | undefined;
 
   yield* ExtensionPoint.contribute(point, {
     descriptor: {
@@ -152,21 +152,33 @@ export const handle = Effect.fnUntraced(function* <Input, Output, R>(
     },
     implementation: {
       run: (input, caller) =>
-        decodeInput(input).pipe(
-          Effect.mapError((error) => new CommandInputInvalid({ id, issue: error.message })),
-          Effect.flatMap((decoded) =>
-            Effect.suspend(() => handler(decoded, caller)).pipe(
-              Effect.flatMap((output) => Effect.orDie(encodeOutput(output))),
-              Effect.provideContext(services),
-              Effect.catchTag("CommandFailure", (failure) =>
-                Effect.fail(new CommandFailed({ id, reason: failure.reason })),
-              ),
-              Effect.catchDefect((defect) =>
-                Effect.fail(new CommandFailed({ id, reason: `it crashed: ${String(defect)}` })),
-              ),
+        Effect.suspend((): Effect.Effect<unknown, CommandInputInvalid | CommandFailed> => {
+          let decoded: Input;
+          try {
+            decodeInput ??= Schema.decodeUnknownSync(Schema.toCodecJson(command.input));
+            decoded = decodeInput(input);
+          } catch (error) {
+            return Effect.fail(
+              new CommandInputInvalid({
+                id,
+                issue: error instanceof Error ? error.message : String(error),
+              }),
+            );
+          }
+          return Effect.suspend(() => handler(decoded, caller)).pipe(
+            Effect.map((output) => {
+              encodeOutput ??= Schema.encodeUnknownSync(Schema.toCodecJson(command.output));
+              return encodeOutput(output);
+            }),
+            Effect.provideContext(services),
+            Effect.catchTag("CommandFailure", (failure) =>
+              Effect.fail(new CommandFailed({ id, reason: failure.reason })),
             ),
-          ),
-        ),
+            Effect.catchDefect((defect) =>
+              Effect.fail(new CommandFailed({ id, reason: `it crashed: ${String(defect)}` })),
+            ),
+          );
+        }),
     },
   });
 });

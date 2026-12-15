@@ -53,20 +53,60 @@ const isToolInput = Schema.is(McpSchema.ToolJson);
 const text = (value: string, isError = false) =>
   new McpSchema.CallToolResult({ content: [{ type: "text", text: value }], isError });
 
-const toTool = (command: CommandEntry) =>
-  isToolInput(command.input)
-    ? [
-        new McpSchema.Tool({
-          name: Command.toolName(command.id),
-          title: command.title,
-          description: command.description,
-          inputSchema: command.input,
-        }),
-      ]
-    : [];
+const toolCache = new WeakMap<CommandEntry, McpSchema.Tool | null>();
 
-const forAgents = (all: ReadonlyArray<CommandEntry>) =>
-  all.filter((command) => command.expose.includes("agent"));
+const toToolCached = (command: CommandEntry): McpSchema.Tool | null => {
+  const known = toolCache.get(command);
+  if (known !== undefined) return known;
+  const built = isToolInput(command.input)
+    ? new McpSchema.Tool({
+        name: Command.toolName(command.id),
+        title: command.title,
+        description: command.description,
+        inputSchema: command.input,
+      })
+    : null;
+  toolCache.set(command, built);
+  return built;
+};
+
+interface CachedCommandList {
+  readonly agentCommands: ReadonlyArray<CommandEntry>;
+  readonly byToolName: ReadonlyMap<string, CommandEntry>;
+  fullTools?: ReadonlyArray<McpSchema.Tool>;
+  shortTools?: ReadonlyArray<McpSchema.Tool>;
+}
+
+const listCache = new WeakMap<ReadonlyArray<CommandEntry>, CachedCommandList>();
+
+const cachedList = (all: ReadonlyArray<CommandEntry>): CachedCommandList => {
+  let entry = listCache.get(all);
+  if (entry === undefined) {
+    const agentCommands: Array<CommandEntry> = [];
+    const byToolName = new Map<string, CommandEntry>();
+    for (let i = 0; i < all.length; i++) {
+      const command = all[i]!;
+      if (!command.expose.includes("agent")) continue;
+      agentCommands.push(command);
+      const name = Command.toolName(command.id);
+      if (!byToolName.has(name)) byToolName.set(name, command);
+    }
+    entry = { agentCommands, byToolName };
+    listCache.set(all, entry);
+  }
+  return entry;
+};
+
+const buildTools = (commands: ReadonlyArray<CommandEntry>) => {
+  const out: Array<McpSchema.Tool> = [];
+  for (let i = 0; i < commands.length; i++) {
+    const tool = toToolCached(commands[i]!);
+    if (tool !== null) out.push(tool);
+  }
+  return out;
+};
+
+const forAgents = (all: ReadonlyArray<CommandEntry>) => cachedList(all).agentCommands;
 
 const searchTool = new McpSchema.Tool({
   name: SEARCH,
@@ -261,9 +301,7 @@ export const tools = <R>(kernel: {
   readonly invoke: (id: string, input: unknown) => Effect.Effect<unknown, Failure, R>;
 }) => {
   const find = (name: string) =>
-    Effect.map(kernel.list, (all) =>
-      forAgents(all).find((command) => Command.toolName(command.id) === name),
-    );
+    Effect.map(kernel.list, (all) => cachedList(all).byToolName.get(name));
   const run = (id: string, input: unknown) =>
     Effect.map(kernel.invoke(id, input), (output) => text(JSON.stringify(output)));
   const direct = (name: string, input: unknown) =>
@@ -293,22 +331,32 @@ export const tools = <R>(kernel: {
       ),
     );
   return McpServer.toolSource({
-    list: Effect.all([
-      Effect.map(kernel.listed, forAgents),
-      kernel.short,
-      kernel.named ?? Effect.succeed(undefined),
-    ]).pipe(
-      Effect.map(([commands, short, named]) =>
-        named !== undefined
-          ? commands.filter((command) => named.has(Command.toolName(command.id))).flatMap(toTool)
-          : short
-            ? [
-                ...commands.filter((command) => command.listedToAgents === true).flatMap(toTool),
-                searchTool,
-                callTool,
-              ]
-            : commands.flatMap(toTool),
-      ),
+    list: Effect.all([kernel.listed, kernel.short, kernel.named ?? Effect.succeed(undefined)]).pipe(
+      Effect.map(([all, short, named]) => {
+        const cached = cachedList(all);
+        if (named !== undefined) {
+          const out: Array<McpSchema.Tool> = [];
+          for (const name of named) {
+            const command = cached.byToolName.get(name);
+            if (command === undefined) continue;
+            const tool = toToolCached(command);
+            if (tool !== null) out.push(tool);
+          }
+          return out;
+        }
+        if (short) {
+          cached.shortTools ??= [
+            ...buildTools(
+              cached.agentCommands.filter((command) => command.listedToAgents === true),
+            ),
+            searchTool,
+            callTool,
+          ];
+          return cached.shortTools;
+        }
+        cached.fullTools ??= buildTools(cached.agentCommands);
+        return cached.fullTools;
+      }),
       Effect.mapError((error) => new McpSchema.InternalError({ message: error.message })),
     ),
     call: (name, input) =>

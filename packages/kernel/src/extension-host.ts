@@ -34,6 +34,7 @@ import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as PubSub from "effect/PubSub";
+import type * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
@@ -215,15 +216,29 @@ const make = Effect.gen(function* () {
     return racy ? undefined : `${root}\n${files.toSorted().join("\n")}`;
   });
 
-  /** Each extension's files read before the first loads, by folder, each taken once. */
-  const filesAtStart = new Map<string, string | undefined>();
-  const filesBeforeLoad = (root: string) =>
-    Effect.suspend(() => {
-      if (!filesAtStart.has(root)) return filesOf(root);
-      const files = filesAtStart.get(root);
-      filesAtStart.delete(root);
-      return Effect.succeed(files);
-    });
+  type PreloadedCandidate = Result.Result<
+    { readonly manifest: ExtensionManifest; readonly extension: Extension.Extension },
+    ExtensionLoadError
+  >;
+  type PreloadedStart = {
+    readonly root: string;
+    readonly files: string | undefined;
+    readonly candidate: PreloadedCandidate;
+  };
+  const preloadedAtStart = new Map<ExtensionId, Fiber.Fiber<PreloadedStart | undefined>>();
+
+  const loadCandidate = (root: string) =>
+    readManifest(root).pipe(
+      Effect.flatMap((manifest) =>
+        load(root, manifest).pipe(Effect.map((extension) => ({ manifest, extension }))),
+      ),
+      Effect.catchDefect((defect) =>
+        Effect.fail(
+          new ExtensionLoadError({ reason: `Loading crashed: ${Cause.pretty(Cause.die(defect))}` }),
+        ),
+      ),
+      Effect.result,
+    );
 
   const entryOf = (root: string, manifest: ExtensionManifest) =>
     path.resolve(root, manifest.entry ?? "src/index.ts");
@@ -364,6 +379,7 @@ const make = Effect.gen(function* () {
     id: ExtensionId,
     current: Loaded | undefined,
     location: { source: ExtensionSource; root: string },
+    preloaded?: PreloadedCandidate,
   ) {
     const previous = current?.active;
     const place = { id, source: location.source, path: location.root };
@@ -385,17 +401,7 @@ const make = Effect.gen(function* () {
               },
       });
 
-    const candidate = yield* readManifest(location.root).pipe(
-      Effect.flatMap((manifest) =>
-        load(location.root, manifest).pipe(Effect.map((extension) => ({ manifest, extension }))),
-      ),
-      Effect.catchDefect((defect) =>
-        Effect.fail(
-          new ExtensionLoadError({ reason: `Loading crashed: ${Cause.pretty(Cause.die(defect))}` }),
-        ),
-      ),
-      Effect.result,
-    );
+    const candidate = preloaded ?? (yield* loadCandidate(location.root));
     if (candidate._tag === "Failure") {
       return yield* keepPrevious(candidate.failure.reason, previous);
     }
@@ -426,7 +432,7 @@ const make = Effect.gen(function* () {
   });
 
   /** Loads, reloads or removes an extension as its folder now is, and says whether it did. */
-  const sync = Effect.fnUntraced(function* (id: ExtensionId) {
+  const sync = Effect.fnUntraced(function* (id: ExtensionId, atStart = false) {
     const current = loaded.get(id);
     const location = yield* locate(id);
 
@@ -440,18 +446,23 @@ const make = Effect.gen(function* () {
       return true;
     }
 
-    const files = yield* filesBeforeLoad(location.root);
+    const preloadFiber = atStart && current === undefined ? preloadedAtStart.get(id) : undefined;
+    if (preloadFiber !== undefined) preloadedAtStart.delete(id);
+    const preloaded = preloadFiber === undefined ? undefined : yield* Fiber.join(preloadFiber);
+    const usablePreload =
+      preloaded !== undefined && preloaded.root === location.root ? preloaded : undefined;
+    const files = usablePreload !== undefined ? usablePreload.files : yield* filesOf(location.root);
     if (current !== undefined && files !== undefined && filesAtLoad.get(id) === files) {
       return false;
     }
     filesAtLoad.set(id, files);
-    yield* reload(id, current, location);
+    yield* reload(id, current, location, usablePreload?.candidate);
     return true;
   });
 
-  const syncQueued = (id: ExtensionId) =>
+  const syncQueued = (id: ExtensionId, atStart = false) =>
     oneAtATime.withPermit(
-      sync(id).pipe(
+      sync(id, atStart).pipe(
         Effect.onExit((exit) =>
           Exit.isSuccess(exit) && !exit.value ? Effect.void : settings.extensionChanged(id),
         ),
@@ -529,7 +540,7 @@ const make = Effect.gen(function* () {
       for (const [id, entry] of loaded) {
         if (path.dirname(entry.status.path) === directory) ids.add(id);
       }
-      yield* Effect.forEach(ids, syncQueued, { discard: true });
+      yield* Effect.forEach(ids, (id) => syncQueued(id), { discard: true });
     });
 
   /**
@@ -557,7 +568,7 @@ const make = Effect.gen(function* () {
         Stream.runForEach(() => {
           const ids = [...pending];
           pending.clear();
-          return Effect.forEach(ids, syncQueued, { discard: true });
+          return Effect.forEach(ids, (id) => syncQueued(id), { discard: true });
         }),
         Effect.exit,
       );
@@ -625,7 +636,7 @@ const make = Effect.gen(function* () {
   }
   yield* start.expect(initial.size);
   const loadAtStart = (id: ExtensionId) =>
-    syncQueued(id).pipe(
+    syncQueued(id, true).pipe(
       Effect.catchCause((cause) =>
         Cause.hasInterruptsOnly(cause)
           ? Effect.failCause(cause)
@@ -635,29 +646,32 @@ const make = Effect.gen(function* () {
       ),
       Effect.ensuring(start.loadedOne),
     );
+  const preloadOne = (id: ExtensionId) =>
+    Effect.flatMap(locate(id), (location) => {
+      if (location === undefined) return Effect.succeed(undefined);
+      return Effect.flatMap(filesOf(location.root), (files) =>
+        Effect.map(loadCandidate(location.root), (candidate) => ({
+          root: location.root,
+          files,
+          candidate,
+        })),
+      );
+    });
   yield* Effect.gen(function* () {
-    yield* Effect.forEach(
-      initial,
-      (id) =>
-        Effect.flatMap(locate(id), (location) =>
-          location === undefined
-            ? Effect.void
-            : Effect.map(filesOf(location.root), (files) => {
-                filesAtStart.set(location.root, files);
-              }),
-        ),
-      { concurrency: "unbounded", discard: true },
-    );
+    for (const id of initial) {
+      preloadedAtStart.set(id, yield* Effect.forkScoped(preloadOne(id)));
+    }
     yield* Effect.forEach(initial, loadAtStart, { discard: true });
   }).pipe(
+    Effect.scoped,
     Effect.catchCause((cause) =>
       Cause.hasInterruptsOnly(cause)
         ? Effect.failCause(cause)
         : Effect.logError("Loading extensions at start failed", cause),
     ),
-    Effect.andThen(
+    Effect.ensuring(
       Effect.sync(() => {
-        filesAtStart.clear();
+        preloadedAtStart.clear();
       }),
     ),
     Effect.andThen(Deferred.succeed(loadedAtStart, undefined)),

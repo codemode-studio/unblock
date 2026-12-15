@@ -15,18 +15,47 @@ type AnyContribution = ExtensionPoint.Contribution<unknown, unknown>;
 
 export const make = () => {
   const byPoint = new Map<string, Array<AnyContribution>>();
+  const snapshots = new Map<string, ReadonlyArray<AnyContribution>>();
+  const descriptorSnapshots = new Map<
+    string,
+    ReadonlyArray<{ readonly extensionId: ExtensionId; readonly descriptor: unknown }>
+  >();
   const listeners = new Set<(pointId: string) => void>();
   const changed = (pointId: string) => {
+    snapshots.delete(pointId);
+    descriptorSnapshots.delete(pointId);
     for (const listener of listeners) listener(pointId);
   };
 
+  const EMPTY: ReadonlyArray<AnyContribution> = Object.freeze([]);
   const listed = <Descriptor, Implementation>(
     point: ExtensionPoint.ExtensionPoint<Descriptor, Implementation>,
-  ) =>
+  ) => {
+    let cached = snapshots.get(point.id);
+    if (cached === undefined) {
+      const list = byPoint.get(point.id);
+      cached = list === undefined || list.length === 0 ? EMPTY : Object.freeze([...list]);
+      snapshots.set(point.id, cached);
+    }
     // The map is keyed by point id, and a point's id fixes its types.
-    [...(byPoint.get(point.id) ?? [])] as ReadonlyArray<
-      ExtensionPoint.Contribution<Descriptor, Implementation>
-    >;
+    return cached as ReadonlyArray<ExtensionPoint.Contribution<Descriptor, Implementation>>;
+  };
+  const listedDescriptors = <Descriptor, Implementation>(
+    point: ExtensionPoint.ExtensionPoint<Descriptor, Implementation>,
+  ) => {
+    let cached = descriptorSnapshots.get(point.id);
+    if (cached === undefined) {
+      const all = listed(point);
+      cached = Object.freeze(
+        all.map(({ extensionId, descriptor }) => ({ extensionId, descriptor })),
+      );
+      descriptorSnapshots.set(point.id, cached);
+    }
+    return cached as ReadonlyArray<{
+      readonly extensionId: ExtensionId;
+      readonly descriptor: Descriptor;
+    }>;
+  };
   const contributions = <Descriptor, Implementation>(
     point: ExtensionPoint.ExtensionPoint<Descriptor, Implementation>,
   ) => Effect.sync(() => listed(point));
@@ -65,10 +94,7 @@ export const make = () => {
             changed(point.id);
           }),
       ),
-    descriptors: (point) =>
-      Effect.map(contributions(point), (all) =>
-        all.map(({ extensionId, descriptor }) => ({ extensionId, descriptor })),
-      ),
+    descriptors: (point) => Effect.sync(() => listedDescriptors(point)),
     contributions,
     watch,
   });

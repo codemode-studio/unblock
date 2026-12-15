@@ -91,11 +91,15 @@ export const memory = (): Storage => {
   };
 };
 
+const watchKey = (extensionId: string, collection: string) => `${extensionId}\0${collection}`;
+
 export const layer = Layer.effect(
   Store,
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     yield* sql`PRAGMA synchronous = NORMAL`;
+    yield* sql`PRAGMA temp_store = MEMORY`;
+    yield* sql`PRAGMA cache_size = -16000`;
     yield* sql`CREATE TABLE IF NOT EXISTS store_documents (
       extension_id TEXT NOT NULL,
       collection TEXT NOT NULL,
@@ -119,6 +123,9 @@ export const layer = Layer.effect(
 
     const changes = yield* PubSub.unbounded<DocumentChange>();
     const writes = yield* Semaphore.make(1);
+    const watcherCounts = new Map<string, number>();
+    const isWatched = (extensionId: string, collection: string) =>
+      (watcherCounts.get(watchKey(extensionId, collection)) ?? 0) > 0;
 
     const readDocument = (extensionId: string, collection: string, key: string) =>
       Effect.map(
@@ -170,13 +177,21 @@ export const layer = Layer.effect(
     ) =>
       writes.withPermit(
         Effect.gen(function* () {
+          const watched = isWatched(extensionId, collection);
           const change = yield* sql.withTransaction(
             Effect.gen(function* () {
+              if (!watched && after !== undefined) {
+                yield* apply;
+                yield* bumpSequence(extensionId, collection);
+                return undefined;
+              }
               const before = yield* readDocument(extensionId, collection, key);
               if (before === undefined && after === undefined) return undefined;
               yield* apply;
               const sequence = yield* bumpSequence(extensionId, collection);
-              return { extensionId, collection, key, sequence, before, after };
+              return watched
+                ? { extensionId, collection, key, sequence, before, after }
+                : undefined;
             }),
           );
           if (change !== undefined) yield* PubSub.publish(changes, change);
@@ -220,6 +235,18 @@ export const layer = Layer.effect(
       watch: (collection, where, after) =>
         EffectStream.unwrap(
           Effect.gen(function* () {
+            const watchedKey = watchKey(extensionId, collection);
+            yield* Effect.acquireRelease(
+              Effect.sync(() => {
+                watcherCounts.set(watchedKey, (watcherCounts.get(watchedKey) ?? 0) + 1);
+              }),
+              () =>
+                Effect.sync(() => {
+                  const next = (watcherCounts.get(watchedKey) ?? 1) - 1;
+                  if (next <= 0) watcherCounts.delete(watchedKey);
+                  else watcherCounts.set(watchedKey, next);
+                }),
+            );
             const subscription = yield* PubSub.subscribe(changes);
             const snapshot = yield* writes.withPermit(
               Effect.all({

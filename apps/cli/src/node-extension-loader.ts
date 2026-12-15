@@ -63,8 +63,12 @@ export const offeredModules = (builtinDirectory: string) => {
   return offered;
 };
 
-const offeredBy = (offered: ReadonlyMap<string, string>, specifier: string) =>
-  [...offered].find(([module]) => specifier === module || specifier.startsWith(`${module}/`))?.[1];
+const offeredBy = (offered: ReadonlyMap<string, string>, specifier: string) => {
+  for (const [module, folder] of offered) {
+    if (specifier === module || specifier.startsWith(`${module}/`)) return folder;
+  }
+  return undefined;
+};
 
 /**
  * Links the packages an extension imports, those built-in extensions offer,
@@ -81,6 +85,9 @@ export const linkHostPackages = (directory: string, builtinDirectory: string) =>
     }
     for (const [name, folder] of folders) {
       const link = NodePath.join(directory, name);
+      try {
+        if (NodeFS.readlinkSync(link) === folder) continue;
+      } catch {}
       NodeFS.mkdirSync(NodePath.dirname(link), { recursive: true });
       NodeFS.rmSync(link, { force: true, recursive: true });
       NodeFS.symlinkSync(folder, link, "dir");
@@ -94,7 +101,12 @@ export const typechecker = () => ({
 });
 
 const roots = new Set<string>();
-const rootOf = (url: string) => [...roots].find((root) => url.startsWith(root));
+const rootOf = (url: string) => {
+  for (const root of roots) {
+    if (url.startsWith(root)) return root;
+  }
+  return undefined;
+};
 
 let offered: ReadonlyMap<string, string> = new Map();
 let installed = false;
@@ -118,9 +130,10 @@ const installHooks = () => {
       // Node caches modules by URL. Carrying the attempt onto the extension's
       // own files makes a reload read them again.
       const resolved = nextResolve(specifier, context);
-      const attempt = new URL(parent).searchParams.get(ATTEMPT);
-      if (attempt === null || !resolved.url.startsWith(root)) return resolved;
+      if (!parent.includes(`${ATTEMPT}=`) || !resolved.url.startsWith(root)) return resolved;
       if (resolved.url.includes("/node_modules/")) return resolved;
+      const attempt = new URL(parent).searchParams.get(ATTEMPT);
+      if (attempt === null) return resolved;
       const url = new URL(resolved.url);
       url.searchParams.set(ATTEMPT, attempt);
       return { ...resolved, url: url.href };

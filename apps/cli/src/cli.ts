@@ -43,13 +43,6 @@ import { givenCode, typedCode } from "./pairing-code.ts";
 import { resolvePaths } from "./paths.ts";
 import { oneLine, printable } from "./printable.ts";
 import type { Declined } from "./remote.ts";
-import {
-  registryLockPath,
-  spaceExists,
-  SpaceLocked,
-  SpaceNotFound,
-  withExclusiveFileLock,
-} from "./space-lock.ts";
 
 const VERSION = "0.0.0";
 
@@ -761,20 +754,27 @@ const connectCommand = Command.make("connect", {
       if (!isSpaceId(paths.space)) return yield* new InvalidSpaceId({ space: paths.space });
       const withCheckedSpace = <A, E, R>(body: Effect.Effect<A, E, R>) => {
         if (paths.space === DEFAULT_SPACE) return body;
-        return withExclusiveFileLock(
-          registryLockPath(paths.home),
-          5_000,
-          Effect.gen(function* () {
-            if (!spaceExists(paths)) {
-              return yield* new SpaceNotFound({ space: paths.space, home: paths.home });
-            }
-            return yield* body;
-          }),
-        ).pipe(
-          Effect.mapError((error) =>
-            typeof error === "string"
-              ? new SpaceLocked({ space: paths.space, reason: error })
-              : error,
+        return Effect.promise(() => import("./space-lock.ts")).pipe(
+          Effect.flatMap((SpaceLock) =>
+            SpaceLock.withExclusiveFileLock(
+              SpaceLock.registryLockPath(paths.home),
+              5_000,
+              Effect.gen(function* () {
+                if (!SpaceLock.spaceExists(paths)) {
+                  return yield* new SpaceLock.SpaceNotFound({
+                    space: paths.space,
+                    home: paths.home,
+                  });
+                }
+                return yield* body;
+              }),
+            ).pipe(
+              Effect.mapError((error) =>
+                typeof error === "string"
+                  ? new SpaceLock.SpaceLocked({ space: paths.space, reason: error })
+                  : error,
+              ),
+            ),
           ),
         );
       };

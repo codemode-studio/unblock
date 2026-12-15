@@ -71,6 +71,29 @@ const commandEntry =
     ...(schemas === "all" ? { output } : {}),
   });
 
+const projectedCommandCache = new WeakMap<
+  ReadonlyArray<CommandDescriptor>,
+  Map<string, ReadonlyArray<ReturnType<ReturnType<typeof commandEntry>>>>
+>();
+
+const projectCommands = (
+  all: ReadonlyArray<CommandDescriptor>,
+  schemas: ListedSchemas | undefined,
+) => {
+  let bySchema = projectedCommandCache.get(all);
+  if (bySchema === undefined) {
+    bySchema = new Map();
+    projectedCommandCache.set(all, bySchema);
+  }
+  const key = schemas ?? "none";
+  let cached = bySchema.get(key);
+  if (cached === undefined) {
+    cached = all.map(commandEntry(schemas));
+    bySchema.set(key, cached);
+  }
+  return cached;
+};
+
 const streamEntry =
   (schemas: ListedSchemas | undefined) =>
   ({ input, item, ...entry }: StreamDescriptor) => ({
@@ -215,7 +238,7 @@ const handlersFor = (transport: Caller, limits?: Limits) =>
             Effect.flatMap(ceilingOf(headers), (ceiling) =>
               commands
                 .listFor(narrowed(ceiling, listing?.caller))
-                .pipe(Effect.map((all) => all.map(commandEntry(listing?.schemas)))),
+                .pipe(Effect.map((all) => projectCommands(all, listing?.schemas))),
             ),
           ),
         "command.invoke": ({ id, input, caller }, { headers, client }) => {

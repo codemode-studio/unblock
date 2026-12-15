@@ -3,7 +3,8 @@ import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
 
-import { homeFolder, isSpaceId, SPACE_ENV } from "./home.ts";
+import { tryFastRun } from "./fast-run.ts";
+import { homeFolder, isSpaceId, SPACE_ENV } from "./home-pure.ts";
 
 if (process.env.UNBLOCK_HOME === "") {
   process.stderr.write(
@@ -33,4 +34,6 @@ if (process.env.NODE_COMPILE_CACHE === undefined) {
   NodeModule.enableCompileCache(cache);
 }
 
-await import("./cli.ts");
+if (!(await tryFastRun(process.argv.slice(2)))) {
+  await import("./cli.ts");
+}

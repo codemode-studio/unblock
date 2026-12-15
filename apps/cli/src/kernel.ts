@@ -19,13 +19,6 @@ import * as Identity from "./identity.ts";
 import * as KnownMachines from "./known-machines.ts";
 import { resolvePaths, runDirectoryExists, socketFits, socketPaths } from "./paths.ts";
 import { printable } from "./printable.ts";
-import {
-  registryLockPath,
-  spaceExists,
-  SpaceLocked,
-  SpaceNotFound,
-  withExclusiveFileLock,
-} from "./space-lock.ts";
 
 export class KernelNotRunning extends Schema.TaggedError<KernelNotRunning>()(
   "KernelNotRunning",
@@ -166,22 +159,29 @@ const connectTo = (target: string, space?: string) =>
           const loadedKey = yield* Identity.load(paths.clientKey);
           return { machine: foundMachine, key: loadedKey };
         })
-      : withExclusiveFileLock(
-          registryLockPath(paths.home),
-          5_000,
-          Effect.gen(function* () {
-            if (!spaceExists(paths)) {
-              return yield* new SpaceNotFound({ space: paths.space, home: paths.home });
-            }
-            const foundMachine = yield* KnownMachines.find(paths.knownMachines, target);
-            const loadedKey = yield* Identity.load(paths.clientKey);
-            return { machine: foundMachine, key: loadedKey };
-          }),
-        ).pipe(
-          Effect.mapError((error) =>
-            typeof error === "string"
-              ? new SpaceLocked({ space: paths.space, reason: error })
-              : error,
+      : Effect.promise(() => import("./space-lock.ts")).pipe(
+          Effect.flatMap((SpaceLock) =>
+            SpaceLock.withExclusiveFileLock(
+              SpaceLock.registryLockPath(paths.home),
+              5_000,
+              Effect.gen(function* () {
+                if (!SpaceLock.spaceExists(paths)) {
+                  return yield* new SpaceLock.SpaceNotFound({
+                    space: paths.space,
+                    home: paths.home,
+                  });
+                }
+                const foundMachine = yield* KnownMachines.find(paths.knownMachines, target);
+                const loadedKey = yield* Identity.load(paths.clientKey);
+                return { machine: foundMachine, key: loadedKey };
+              }),
+            ).pipe(
+              Effect.mapError((error) =>
+                typeof error === "string"
+                  ? new SpaceLock.SpaceLocked({ space: paths.space, reason: error })
+                  : error,
+              ),
+            ),
           ),
         );
     const urls = KnownMachines.addressesOf(machine).map((address) => address.url);
@@ -222,13 +222,17 @@ const connectTo = (target: string, space?: string) =>
       yield* (
         paths.space === DEFAULT_SPACE
           ? KnownMachines.drop(paths.knownMachines, machine.id, stale)
-          : withExclusiveFileLock(
-              registryLockPath(paths.home),
-              5_000,
-              Effect.gen(function* () {
-                if (!spaceExists(paths)) return;
-                yield* KnownMachines.drop(paths.knownMachines, machine.id, stale);
-              }),
+          : Effect.promise(() => import("./space-lock.ts")).pipe(
+              Effect.flatMap((SpaceLock) =>
+                SpaceLock.withExclusiveFileLock(
+                  SpaceLock.registryLockPath(paths.home),
+                  5_000,
+                  Effect.gen(function* () {
+                    if (!SpaceLock.spaceExists(paths)) return;
+                    yield* KnownMachines.drop(paths.knownMachines, machine.id, stale);
+                  }),
+                ),
+              ),
             )
       ).pipe(Effect.ignore);
     }

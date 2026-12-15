@@ -34,30 +34,51 @@ export const layer = Layer.effect(
     const registry = yield* Registry;
     const devices = yield* Devices;
 
-    const list = Effect.map(registry.contributions(Stream.point), (all) =>
-      all.map((contribution) => contribution.descriptor),
-    );
+    const contributions = registry.contributions(Stream.point);
+    type Contribution = Effect.Success<typeof contributions>[number];
+
+    let cachedAll: ReadonlyArray<Contribution> | undefined;
+    let cachedById = new Map<string, Contribution>();
+    let cachedDescriptors: ReadonlyArray<StreamDescriptor> = [];
+
+    const index = Effect.map(contributions, (all) => {
+      if (cachedAll !== all) {
+        const byId = new Map<string, Contribution>();
+        const descriptors: Array<StreamDescriptor> = [];
+        for (const contribution of all) {
+          byId.set(contribution.descriptor.id, contribution);
+          descriptors.push(contribution.descriptor);
+        }
+        cachedAll = all;
+        cachedById = byId;
+        cachedDescriptors = descriptors;
+      }
+      return { byId: cachedById, descriptors: cachedDescriptors };
+    });
+
+    const list = Effect.map(index, (current) => current.descriptors);
 
     return Streams.of({
       listFor: (sent) => listedFor(devices.linkLevelOf, sent, list),
       subscribe: ({ id, input, after }, sent) =>
         EffectStream.unwrap(
           Effect.gen(function* () {
-            const caller = yield* capped(devices.linkLevelOf, sent).pipe(
-              Effect.mapError(
-                (gone) =>
-                  new StreamNotAllowed({
-                    id,
-                    level: sent.level,
-                    needs: sent.level,
-                    link: gone.link,
-                    because: "link-gone",
-                  }),
-              ),
-            );
-            const stream = (yield* registry.contributions(Stream.point)).find(
-              (contribution) => contribution.descriptor.id === id,
-            );
+            const caller =
+              sent.origin === undefined
+                ? sent
+                : yield* capped(devices.linkLevelOf, sent).pipe(
+                    Effect.mapError(
+                      (gone) =>
+                        new StreamNotAllowed({
+                          id,
+                          level: sent.level,
+                          needs: sent.level,
+                          link: gone.link,
+                          because: "link-gone",
+                        }),
+                    ),
+                  );
+            const stream = (yield* index).byId.get(id);
             if (stream === undefined) return yield* new StreamNotFound({ id });
             const needed = needs[stream.descriptor.access];
             if (rank(caller.level) < rank(needed)) {
