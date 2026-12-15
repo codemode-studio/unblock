@@ -1715,7 +1715,7 @@ describe("the threads extension", () => {
           ),
         },
       }).toEqual({
-        tools: { threads: 54, search: [] },
+        tools: { threads: 55, search: [] },
         shortTools: [
           "callTool",
           "mcp-servers_tools",
