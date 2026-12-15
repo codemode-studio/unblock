@@ -5284,7 +5284,19 @@ mod tests {
             request["params"],
             json!({"id":"threads.checkDelete","input":{"threadId":"t"}})
         );
-        assert!(!element(rt, "delete-confirmed").focusable);
+        if rt.find("delete-recheck").is_some() {
+            assert!(
+                !element(rt, "delete-recheck").focusable && rt.find("delete-confirmed").is_none()
+            );
+        } else {
+            assert!(
+                rt.find("thread-options-menu").is_some() && rt.find("delete-confirm").is_none()
+            );
+            assert_eq!(
+                element(rt, "options-delete").label.as_deref(),
+                Some("Checking…")
+            );
+        }
         request
     }
 
@@ -5294,14 +5306,27 @@ mod tests {
         header_action(&mut rt, "options-delete");
         let check = delete_check(&mut rt, &rx);
         let reason = "Commit or stash your changes first.";
-        rt.click("delete-confirmed");
+        rt.click("options-delete");
+        rt.frame(0.1);
+        assert!(rx.try_recv().is_err());
         reply(&mut rt, &check, json!({"allowed":false,"reason":reason}));
         assert_eq!(element(&rt, "delete-warning").text.as_deref(), Some(reason));
+        assert!(rt.find("delete-description").is_none());
         assert_eq!(focused(&rt).as_deref(), Some("delete-cancel"));
         assert!(rt.find("delete-error").is_none() && rt.find("delete-confirmed").is_none());
+        let bounds = rect(&rt, "delete-confirm");
+        let recheck = rect(&rt, "delete-recheck");
         rt.click("delete-recheck");
-        rt.frame(0.2);
+        for _ in 0..6 {
+            rt.frame(1. / 60.);
+            assert_eq!(rect(&rt, "delete-confirm"), bounds);
+            assert_eq!(rect(&rt, "delete-recheck"), recheck);
+            assert!(shows(&rt, reason));
+        }
         let denied = delete_check(&mut rt, &rx);
+        rt.click("delete-recheck");
+        rt.frame(0.1);
+        assert!(rx.try_recv().is_err());
         receive(
             &mut rt,
             Data::from_json(&json!({"id":denied["id"],"error":{"message":"Access denied."}})),
@@ -5312,6 +5337,7 @@ mod tests {
         let clean = delete_check(&mut rt, &rx);
         reply(&mut rt, &clean, json!({"allowed":true}));
         assert!(rt.find("delete-warning").is_none() && element(&rt, "delete-confirmed").focusable);
+        assert!(rt.find("delete-description").is_some());
         assert!(rx.try_recv().is_err());
         rt.click("delete-confirmed");
         rt.frame(0.2);
@@ -5333,19 +5359,35 @@ mod tests {
             press(&mut rt, rune::Key::Down);
         }
         assert_eq!(focused(&rt).as_deref(), Some("options-delete"));
+        assert!(rx.try_recv().is_err());
+        let bounds = rect(&rt, "thread-options-menu");
         press(&mut rt, rune::Key::Enter);
-        rt.frame(0.3);
+        let first = delete_check(&mut rt, &rx);
+        assert_eq!(focused(&rt).as_deref(), Some("options-delete"));
+        press(&mut rt, rune::Key::Enter);
+        assert!(rx.try_recv().is_err());
+        assert_eq!(rect(&rt, "thread-options-menu"), bounds);
+        reply(&mut rt, &first, json!({"allowed":true}));
         assert!(shows(&rt, "Delete “Live”?"));
         assert_eq!(focused(&rt).as_deref(), Some("delete-cancel"));
-        let cancelled = delete_check(&mut rt, &rx);
         press(&mut rt, rune::Key::Enter);
         rt.frame(0.3);
         assert!(rt.find("delete-confirm").is_none());
         assert!(rx.try_recv().is_err());
         header_action(&mut rt, "options-delete");
+        let escaped = delete_check(&mut rt, &rx);
+        press(&mut rt, rune::Key::Escape);
+        reply(&mut rt, &escaped, json!({"allowed":true}));
+        assert!(rt.find("thread-options-menu").is_none() && rt.find("delete-confirm").is_none());
+        header_action(&mut rt, "options-delete");
+        let cancelled = delete_check(&mut rt, &rx);
+        rt.click("composer-t");
+        rt.frame(0.2);
+        assert!(rt.find("thread-options-menu").is_none());
+        header_action(&mut rt, "options-delete");
         let stale = delete_check(&mut rt, &rx);
         reply(&mut rt, &cancelled, json!({"allowed":true}));
-        assert!(!element(&rt, "delete-confirmed").focusable);
+        assert!(rt.find("delete-confirm").is_none());
         offline(&mut rt);
         let stream = connect(&mut rt, &rx);
         assert!(rt.find("delete-confirm").is_none());
@@ -5361,7 +5403,7 @@ mod tests {
         rt.frame(0.3);
         let check = delete_check(&mut rt, &rx);
         reply(&mut rt, &stale, json!({"allowed":true}));
-        assert!(!element(&rt, "delete-confirmed").focusable);
+        assert!(rt.find("delete-confirm").is_none());
         reply(&mut rt, &check, json!({"allowed":true}));
         let (x, y) = rt.find("delete-confirmed").unwrap();
         for _ in 0..2 {

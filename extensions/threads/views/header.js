@@ -213,13 +213,16 @@ function act(run) {
   };
 }
 
-function options(thread, invoke, find, panelSearch, autoSettle, canDelete) {
+function options(thread, invoke, find, panelSearch, autoSettle, canDelete, checking) {
   const action = (command, fixture) => act(invoke ? () => invoke(command) : fixture);
   const settled = thread.section === "settled";
   const threadId = thread.threadId;
   const departed = thread.move?.state === "departed";
   const pinned = thread.section === "pinned";
-  const option = menuItems(sub, (key) => (sub = key));
+  const option = menuItems(sub, (key) => {
+    if (checking && key) open = "options";
+    sub = key;
+  });
   const item = (key, symbol, title, onPress) =>
     option({ key: "options-" + key, symbol, title, onPress });
   const more = (key, symbol, title, disabled) =>
@@ -308,10 +311,11 @@ function options(thread, invoke, find, panelSearch, autoSettle, canDelete) {
     option({
       key: "options-delete",
       symbol: "delete",
-      title: "Delete",
-      danger: true,
+      title: checking ? "Checking…" : "Delete",
+      danger: !checking,
       onPress: canDelete
         ? () => {
+            if (open !== "options") return;
             invoke?.("threads.checkDelete");
             open = "delete";
             sub = null;
@@ -396,6 +400,7 @@ function submenu(thread, projects, now, invoke, autoSettle) {
 }
 
 function confirmDelete(thread, invoke, deletion, busy) {
+  const warning = deletion?.warning;
   const title =
     thread.move?.state === "departed"
       ? "Delete the local copy of “" + thread.title + "”?"
@@ -420,27 +425,28 @@ function confirmDelete(thread, invoke, deletion, busy) {
           wrap: true,
         }),
         label(
-          "This permanently deletes the thread, its side chats, subagent threads and checkpoints. Unblock also removes their unshared managed worktrees, including ignored files and temporary branches.",
+          warning ??
+            "This permanently deletes the thread, its side chats, subagent threads and checkpoints. Unblock also removes their unshared managed worktrees, including ignored files and temporary branches.",
           "meta",
-          { wrap: true },
+          {
+            key: warning ? "delete-warning" : "delete-description",
+            color: warning ? "status-danger" : "text-weaker",
+            wrap: true,
+            enter: "none",
+            exit: "none",
+          },
         ),
       ]),
-      deletion?.warning
-        ? label(deletion.warning, "control", {
-            key: "delete-warning",
-            color: "status-danger",
-            wrap: true,
-          })
-        : null,
       row({ w: "full", gap: 8, justify: "end" }, [
         menuRow({ id: "delete-cancel", autoFocus: true }, [
           button({ key: "delete-cancel", title: "Cancel", disabled: busy, onPress: close }),
         ]),
-        deletion?.warning
+        warning
           ? button({
               key: "delete-recheck",
               title: "Check again",
-              onPress: () => invoke("threads.checkDelete"),
+              disabled: !!deletion.key,
+              onPress: () => invoke("threads.checkDelete", { recheck: true }),
             })
           : button({
               key: "delete-confirmed",
@@ -666,6 +672,7 @@ module.exports = function header(
   if (sub === "auto-settle" && autoSettle == null) sub = null;
   const canDelete = !thread.working && (!invoke || loaded);
   if (open === "delete" && (!canDelete || (invoke && !deletion))) close();
+  const checking = open === "delete" && deletion?.key && !deletion.warning;
   const panelSearch = panel === "code" || panel === "terminal";
   const optionsButton = iconButton({
     key: "thread-options",
@@ -703,8 +710,8 @@ module.exports = function header(
             },
       }),
     ]),
-    open === "options"
-      ? optionsPopover(options(thread, invoke, find, panelSearch, autoSettle, canDelete))
+    open === "options" || checking
+      ? optionsPopover(options(thread, invoke, find, panelSearch, autoSettle, canDelete, checking))
       : null,
     open === "options" && sub
       ? anchored(
@@ -718,7 +725,9 @@ module.exports = function header(
           [submenu(thread, projects, now, invoke, autoSettle)],
         )
       : null,
-    open === "delete" ? optionsPopover(confirmDelete(thread, invoke, deletion, busy)) : null,
+    open === "delete" && !checking
+      ? optionsPopover(confirmDelete(thread, invoke, deletion, busy))
+      : null,
     open === "handoff" ? optionsPopover(handoff(thread, project, machines)) : null,
     open === "details" && (machine || details)
       ? anchored(

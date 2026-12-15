@@ -353,7 +353,8 @@ function receive(frame) {
   if (deletion?.key && frame.id === deletion.key) {
     deletion.key = null;
     deletion.allowed = !frame.error && frame.result?.allowed === true;
-    if (!deletion.allowed) {
+    if (deletion.allowed) deletion.warning = null;
+    else {
       const fallback = "Could not verify that this thread can be deleted.";
       deletion.warning = frame.error
         ? rpc.reason(frame.error, fallback)
@@ -664,7 +665,11 @@ module.exports = {
         if (id === "threads.checkDelete") {
           if (!current || !loaded || check !== deletion) return;
           timeline.patch(threadId, { deleteError: null });
-          deletion = { title: input.thread.title, key: call("command.invoke", id, { threadId }) };
+          deletion = {
+            title: input.thread.title,
+            warning: fields?.recheck ? check.warning : null,
+            key: call("command.invoke", id, { threadId }),
+          };
         } else if (id === "threads.delete") {
           if (!current || !loaded || check !== deletion || !check?.allowed) return;
           check.allowed = false;
