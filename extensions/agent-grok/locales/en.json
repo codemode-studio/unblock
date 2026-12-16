@@ -1,0 +1,13 @@
+{
+  "section.grok": "Grok Build",
+  "setting.program.label": "Program",
+  "setting.program.placeholder": "grok",
+  "setting.program.sensitive": "Hidden path",
+  "setting.launchArguments.label": "Extra launch arguments",
+  "setting.launchArguments.placeholder": "Optional",
+  "setting.launchArguments.sensitive": "Hidden arguments",
+  "setting.home.label": "Grok folder",
+  "setting.home.hint": "Sets GROK_HOME for new sessions.",
+  "setting.home.placeholder": "~/.grok",
+  "setting.home.sensitive": "Hidden path"
+}

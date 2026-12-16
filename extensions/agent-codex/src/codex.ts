@@ -191,7 +191,9 @@ export const adapterFor = (
   settings: CodexSettings,
   onUsageLimits: (report: ProviderUsageLimitsReport) => Effect.Effect<void>,
   identity: Identity = DEFAULT_IDENTITY,
-) => Effect.flatMap(runtime, (loaded) => loaded.adapterFor(settings, onUsageLimits, identity));
+  models?: Effect.Effect<ReadonlyArray<ServerProviderModel>>,
+) =>
+  Effect.flatMap(runtime, (loaded) => loaded.adapterFor(settings, onUsageLimits, identity, models));
 
 export const textGenerationFor = (settings: CodexSettings, identity: Identity = DEFAULT_IDENTITY) =>
   Effect.flatMap(runtime, (loaded) => loaded.textGenerationFor(settings, identity));

@@ -1342,6 +1342,7 @@ describe("the threads extension", () => {
             "threads_send",
             "threads_setAccessMode",
             "threads_setAutoSettle",
+            "threads_setLimitRecovery",
             "threads_setModel",
             "threads_settle",
             "threads_snooze",
@@ -1780,7 +1781,7 @@ describe("the threads extension", () => {
           ),
         },
       }).toEqual({
-        tools: { threads: 56, search: [] },
+        tools: { threads: 57, search: [] },
         shortTools: [
           "callTool",
           "mcp-servers_tools",

@@ -1,8 +1,17 @@
 import * as Provider from "@unblock/extension-threads/provider";
-import { type ClaudeSettings, ProviderInstanceId } from "@unblock/orchestration-contracts";
+import {
+  type ClaudeSettings,
+  ProviderInstanceId,
+  type ServerProviderUsageLimits,
+} from "@unblock/orchestration-contracts";
+import {
+  type ClaudeScopedLimitNames,
+  makeClaudeScopedLimitNames,
+} from "@unblock/orchestration/provider/claudeUsageLimits";
 import { Command, Extension, ExtensionPoint, Extensions, Setting } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
@@ -124,6 +133,7 @@ export default Extension.make({
         readonly key: string;
         readonly scope: Scope.Closeable;
         readonly usage: ReturnType<typeof Provider.reportedUsageLimits>;
+        readonly scopedLimitNames: Ref.Ref<ClaudeScopedLimitNames>;
       }
     >();
 
@@ -172,19 +182,30 @@ export default Extension.make({
       },
     );
 
-    const offer = (descriptor: Provider.Descriptor, settings: ClaudeSettings, identity: Identity) =>
+    const offer = (
+      descriptor: Provider.Descriptor,
+      settings: ClaudeSettings,
+      identity: Identity,
+      scopedLimitNames?: Ref.Ref<ClaudeScopedLimitNames>,
+      initialUsageLimits?: ServerProviderUsageLimits,
+    ) =>
       Effect.gen(function* () {
         const key = JSON.stringify({ descriptor, settings });
         const current = offered.get(identity.id);
-        if (current?.key === key) return descriptor;
         const usage = current?.usage ?? Provider.reportedUsageLimits();
+        const names =
+          scopedLimitNames ?? current?.scopedLimitNames ?? (yield* makeClaudeScopedLimitNames);
+        if (initialUsageLimits !== undefined) {
+          yield* usage.replace(initialUsageLimits);
+        }
+        if (current?.key === key) return descriptor;
         if (current !== undefined) yield* Scope.close(current.scope, Exit.void);
         const scope = yield* Scope.fork(outer);
-        offered.set(identity.id, { key, scope, usage });
+        offered.set(identity.id, { key, scope, usage, scopedLimitNames: names });
         yield* ExtensionPoint.contribute(Provider.point, {
           descriptor,
           implementation: {
-            adapter: adapterFor(settings, usage.onUsageLimits, identity),
+            adapter: adapterFor(settings, usage.onUsageLimits, identity, names),
             textGeneration: textGenerationFor(settings, identity),
             usageLimits: usage.usageLimits,
           },
@@ -208,8 +229,16 @@ export default Extension.make({
         configured,
         ({ identity, settings }) =>
           Effect.gen(function* () {
-            const probed = yield* probe(settings);
-            return yield* offer(descriptorFor(probed, identity), settings, identity);
+            const names =
+              offered.get(identity.id)?.scopedLimitNames ?? (yield* makeClaudeScopedLimitNames);
+            const probed = yield* probe(settings, names);
+            return yield* offer(
+              descriptorFor(probed, identity),
+              settings,
+              identity,
+              names,
+              probed.usageLimits,
+            );
           }),
         { concurrency: "unbounded" },
       );

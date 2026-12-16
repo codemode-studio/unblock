@@ -116,7 +116,17 @@
              ...(yield* interruptLostToolCalls({
                run: input.run,
                toolCalls: input.lostToolCalls ?? [],
-@@ -1388,6 +1448,15 @@ export const layer: Layer.Layer<
+@@ -1271,7 +1331,8 @@ export const layer: Layer.Layer<
+                 terminal: makeFailedTerminalEvent(
+                   makeProviderFailure({
+                     cause: Cause.squash(cause),
+-                    message: "Run preparation failed.",
++                    message:
++                      knownProviderFailureMessage(Cause.squash(cause)) ?? "Run preparation failed.",
+                     class: "unknown",
+                   }),
+                   input.providerTurnOrdinal * 100 + 1,
+@@ -1388,6 +1449,15 @@ export const layer: Layer.Layer<
          const childSnapshotPendingWork = new Set<ProviderThreadId>();
          let rootTurnOwnershipChecked = false;
          const assistantStreaming = makeAssistantStreamingFilter(responseStreamingMode);
@@ -132,7 +142,7 @@
          // Set when ingestion ends or finalization settles the run's open items, which a later
          // streaming snapshot must not reopen.
          let idleFlushClosed = false;
-@@ -1403,6 +1472,7 @@ export const layer: Layer.Layer<
+@@ -1403,6 +1473,7 @@ export const layer: Layer.Layer<
            if (yield* Ref.get(rootRunFinalized)) {
              return;
            }
@@ -140,7 +150,7 @@
            const providerThread = yield* Ref.get(latestProviderThread);
            const openSubagents = yield* Ref.get(openRunOwnedSubagents);
            const writeTerminal = Effect.fnUntraced(
-@@ -1440,6 +1510,7 @@ export const layer: Layer.Layer<
+@@ -1440,6 +1511,7 @@ export const layer: Layer.Layer<
                    : { loadRunInterruptReason: input.loadRunInterruptReason }),
                  openRunOwnedSubagents: openSubagents,
                  openRunOwnedSubagentsTerminal: terminal,
@@ -148,7 +158,7 @@
                  ...(abandonedProviderTurn === undefined ? {} : { abandonedProviderTurn }),
                  ...(restoredHandoffs === undefined ? {} : { restoredHandoffs }),
                  terminal: settledTerminal,
-@@ -1892,7 +1963,21 @@ export const layer: Layer.Layer<
+@@ -1892,7 +1964,21 @@ export const layer: Layer.Layer<
          const ingestDelivered = Effect.fnUntraced(function* (
            event: ProviderAdapter.ProviderAdapterV2Event,
            deliveredEvent: ProviderAdapter.ProviderAdapterV2Event,
@@ -170,7 +180,7 @@
            const rootTerminalAlreadySeen = yield* Ref.get(rootTerminalSeen);
            const isRootProviderThreadUpdate =
              event.type === "provider_thread.updated" &&
-@@ -1946,13 +2031,43 @@ export const layer: Layer.Layer<
+@@ -1946,13 +2032,43 @@ export const layer: Layer.Layer<
                        expectedStatus: "running" as const,
                      },
                    }
@@ -215,7 +225,7 @@
          // The timer only wakes ingestion. The flush runs as an ingestion step outside any provider
          // batch, so it stays ordered with routing and snapshots, and a write has committed when
          // it returns.
-@@ -1962,7 +2077,9 @@ export const layer: Layer.Layer<
+@@ -1962,7 +2078,9 @@ export const layer: Layer.Layer<
          }>(1);
          let idleFlushWake: { readonly at: number; readonly fiber: Fiber.Fiber<void> } | undefined;
          const scheduleIdleFlush = Effect.suspend(() => {
@@ -226,7 +236,7 @@
            if (
              idleFlushClosed ||
              at === null ||
-@@ -2006,6 +2123,7 @@ export const layer: Layer.Layer<
+@@ -2006,6 +2124,7 @@ export const layer: Layer.Layer<
              yield* ingestDelivered(event, event);
              yield* trackChildLifecycle(event, true);
            }
@@ -234,7 +244,7 @@
            yield* scheduleIdleFlush;
          });
          const ingestEvent = Effect.fnUntraced(function* ({
-@@ -2120,6 +2238,28 @@ export const layer: Layer.Layer<
+@@ -2120,6 +2239,28 @@ export const layer: Layer.Layer<
            yield* trackChildLifecycle(event, deliveredEvent !== null);
            yield* scheduleIdleFlush;
          });
@@ -263,7 +273,7 @@
          const providerEventFiber = yield* eventSink
            .consumeProviderEvents(
              eventSubscription.events.pipe(
-@@ -2142,6 +2282,7 @@ export const layer: Layer.Layer<
+@@ -2142,6 +2283,7 @@ export const layer: Layer.Layer<
                event: ProviderAdapter.ProviderAdapterV2Event | { readonly type: "idle_flush" },
              ) {
                if (event.type === "idle_flush" || (yield* Ref.get(rootTerminalSeen))) return false;
@@ -271,7 +281,7 @@
                if (event.type === "turn_item.updated") {
                  // Completing an inherited item revokes its route. A later replay must not
                  // coalesce away that transition when unrelated snapshots no longer intervene.
-@@ -2159,6 +2300,7 @@ export const layer: Layer.Layer<
+@@ -2159,6 +2301,7 @@ export const layer: Layer.Layer<
            )
            .pipe(
              Effect.ensuring(closeIdleFlush),
@@ -279,7 +289,7 @@
              Effect.mapError((cause) => new RunExecutionIngestError({ runId: input.run.id, cause })),
              Effect.flatMap(() =>
                Effect.gen(function* () {
-@@ -2318,6 +2460,7 @@ export const layer: Layer.Layer<
+@@ -2318,6 +2461,7 @@ export const layer: Layer.Layer<
                          ? {}
                          : { restoredHandoffs: recoveredHandoffs }),
                        lostToolCalls,

@@ -388,8 +388,138 @@ fn providers_hide_account_details_again_when_selection_changes_and_use_the_live_
         &save_instance,
         json!({"id":"agent-claude.instances","value":save_instance["params"]["input"]["value"]}),
     );
-    let _ = next_page_rpc(&rx, "agent-claude.refresh");
+    let refresh_claude = next_page_rpc(&rx, "agent-claude.refresh");
+    reply(&mut rt, &refresh_claude, json!({}));
+    let refresh_catalog = next_page_rpc(&rx, "threads.providers");
+    reply(&mut rt, &refresh_catalog, setup_catalog());
     assert!(rt.find("add-provider-modal").is_none());
+    // Fallback model picker saves and clears threads.fallbackModel
+    assert!(rt.find("setting-fallback-model").is_some());
+    setup_click(&mut rt, "setting-fallback-model");
+    reply(
+        &mut rt,
+        &next_page_rpc(&rx, "threads.providers"),
+        setup_catalog(),
+    );
+    setup_click(&mut rt, "model-mini");
+    let save_fb = next_page_rpc(&rx, "settings.set");
+    assert_eq!(
+        save_fb["params"]["input"],
+        json!({
+            "id":"threads.fallbackModel","layer":"user","value":{"instanceId":"codex","model":"mini"}
+        })
+    );
+    reply(
+        &mut rt,
+        &save_fb,
+        json!({"id":"threads.fallbackModel","value":{"instanceId":"codex","model":"mini"}}),
+    );
+    press(&mut rt, rune::Key::Escape);
+    rt.frame(0.2);
+    setup_click(&mut rt, "provider-reset-fallback-model");
+    let reset_fb = next_page_rpc(&rx, "settings.reset");
+    assert_eq!(
+        reset_fb["params"]["input"],
+        json!({"id":"threads.fallbackModel","layer":"user"})
+    );
+    reply(
+        &mut rt,
+        &reset_fb,
+        json!({"id":"threads.fallbackModel","value":null}),
+    );
     offline(&mut rt);
     assert!(rx.try_recv().is_err());
+}
+
+#[test]
+fn fallback_model_strip_activates_when_default_provider_is_out_of_usage() {
+    let (mut rt, rx) = live_runtime();
+    let _stream = connect_thread(&mut rt, &rx);
+    let requests: Vec<_> = rx.try_iter().collect();
+    let watch = requests
+        .iter()
+        .find(|c| c["params"]["id"] == "settings.changes")
+        .expect("settings.changes subscription");
+    let prefs_id = watch["id"].as_str().unwrap();
+    let future = "2099-12-18T01:00:00.000Z";
+    let providers = json!([
+        {
+            "id": "claudeAgent",
+            "name": "Claude Code",
+            "driver": "claudeAgent",
+            "available": true,
+            "installed": true,
+            "auth": {"status": "authenticated"},
+            "models": [{"slug": "claude-opus-5-5", "name": "Opus 5.5"}],
+            "usageLimits": {
+                "checkedAt": "2026-12-17T20:00:00.000Z",
+                "windows": [{"id": "five_hour", "kind": "session", "label": "Session", "usedPercent": 100, "resetsAt": future}]
+            }
+        },
+        {
+            "id": "codex",
+            "name": "Codex",
+            "driver": "codex",
+            "available": true,
+            "installed": true,
+            "auth": {"status": "authenticated"},
+            "models": [{"slug": "gpt-6.3-astra", "name": "GPT-6.3 Astra"}],
+            "usageLimits": {
+                "checkedAt": "2026-12-17T20:00:00.000Z",
+                "windows": [{"id": "primary", "kind": "session", "label": "Session", "usedPercent": 10, "resetsAt": future}]
+            }
+        }
+    ]);
+    if let Some(list_providers) = requests
+        .iter()
+        .find(|c| c["params"]["id"] == "threads.providers")
+    {
+        reply(&mut rt, list_providers, providers.clone());
+    }
+    if let Some(listing) = requests
+        .iter()
+        .find(|c| c["params"]["id"] == "projects.list")
+    {
+        reply(
+            &mut rt,
+            listing,
+            json!({"projects":[{"id":"p","title":"unblock","workspaceRoot":"/repo"}]}),
+        );
+    }
+    deliver(
+        &mut rt,
+        prefs_id,
+        json!({
+            "_tag": "Snapshot",
+            "settings": [
+                {"id": "threads.defaultModel", "value": {"instanceId": "claudeAgent", "model": "claude-opus-5-5"}},
+                {"id": "threads.fallbackModel", "value": {"instanceId": "codex", "model": "gpt-6.3-astra"}}
+            ]
+        }),
+    );
+    rt.click("new-thread");
+    rt.frame(0.25);
+    for read in rx.try_iter() {
+        if read["params"]["id"] == "threads.providers" {
+            reply(&mut rt, &read, providers.clone());
+        } else if read["params"]["id"] == "projects.list" {
+            reply(
+                &mut rt,
+                &read,
+                json!({"projects":[{"id":"p","title":"unblock","workspaceRoot":"/repo"}]}),
+            );
+        }
+    }
+    rt.frame(0.2);
+    assert!(
+        rt.find("fallback-model-notice").is_some(),
+        "fallback model strip should appear when default provider is out of usage"
+    );
+    assert!(shows(&rt, "Using GPT-6.3 Astra"));
+    assert!(rt.find("fallback-use-default").is_some());
+    setup_click(&mut rt, "fallback-use-default");
+    assert!(
+        rt.find("fallback-model-notice").is_none(),
+        "switching back to default model hides the fallback strip"
+    );
 }

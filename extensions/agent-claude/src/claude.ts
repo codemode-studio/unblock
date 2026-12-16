@@ -6,7 +6,10 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   type ServerProviderAuth,
+  type ServerProviderUsageLimits,
 } from "@unblock/orchestration-contracts";
+import type { ClaudeScopedLimitNames } from "@unblock/orchestration/provider/claudeUsageLimits";
+import * as Ref from "effect/Ref";
 import {
   BUNDLED_CLAUDE_MODEL_CATALOG,
   resolveClaudeModelsForVersion,
@@ -32,6 +35,7 @@ export interface Probed {
   readonly version: string | null;
   readonly installed?: boolean;
   readonly auth?: ServerProviderAuth;
+  readonly usageLimits?: ServerProviderUsageLimits;
   readonly reason?: string;
 }
 
@@ -172,14 +176,23 @@ export const descriptorFor = (
 
 const runtime = Effect.promise(() => import("./runtime.ts"));
 
-export const probe = (settings: ClaudeSettings) =>
-  Effect.flatMap(runtime, (loaded) => loaded.probe(settings));
+export const probe = (
+  settings: ClaudeSettings,
+  scopedLimitNames?: Ref.Ref<ClaudeScopedLimitNames>,
+) =>
+  Effect.flatMap(runtime, (loaded) =>
+    Effect.map(loaded.probe(settings, scopedLimitNames), (result): Probed => result),
+  );
 
 export const adapterFor = (
   settings: ClaudeSettings,
   onUsageLimits: (report: ProviderUsageLimitsReport) => Effect.Effect<void>,
   identity: Identity = DEFAULT_IDENTITY,
-) => Effect.flatMap(runtime, (loaded) => loaded.adapterFor(settings, onUsageLimits, identity));
+  scopedLimitNames?: Ref.Ref<ClaudeScopedLimitNames>,
+) =>
+  Effect.flatMap(runtime, (loaded) =>
+    loaded.adapterFor(settings, onUsageLimits, identity, scopedLimitNames),
+  );
 
 export const textGenerationFor = (
   settings: ClaudeSettings,

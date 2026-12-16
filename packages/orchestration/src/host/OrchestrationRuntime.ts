@@ -102,6 +102,7 @@ import * as AssistantTextHub from "./assistant-text-hub.ts";
 import * as RepositoryClones from "./repository-clones.ts";
 import type { TextWriter } from "./text-writer.ts";
 import * as ThreadWorkspaces from "./thread-workspaces.ts";
+import * as UsageLimitRecoveryWorker from "./usage-limit-recovery-worker.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsAutomaticFetchInterval from "../vcs/VcsAutomaticFetchInterval.ts";
@@ -814,6 +815,16 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
     Layer.provide(DelegatedTaskQuestionReactor.layer),
     Layer.provide(Layer.merge(layerOrchestrator, ProjectionStore.layer)),
   );
+  const layerUsageLimitRecovery = UsageLimitRecoveryWorker.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        layerOrchestrator,
+        layerThreadManagement,
+        ProjectionStore.layer,
+        layerSettings,
+      ),
+    ),
+  );
   const layerServices = Layer.mergeAll(
     AssistantTextHub.layer,
     layerWriters,
@@ -835,6 +846,7 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
     layerThreadPullRequests,
     layerContinuationWorker,
     layerDelegatedTaskQuestions,
+    layerUsageLimitRecovery,
   );
   const layerStarted = Layer.effectDiscard(
     Effect.gen(function* () {

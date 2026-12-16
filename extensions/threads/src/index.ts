@@ -146,6 +146,23 @@ const DefaultModel = Setting.make("threads.defaultModel", {
     hidden: true,
   },
 });
+const FallbackModel = Setting.make("threads.fallbackModel", {
+  title: "Fallback model for new threads",
+  description: "Used for new threads when the default model's provider is out of usage.",
+  schema: Schema.NullOr(AgentModelSelection),
+  default: null,
+  ui: {
+    page: "providers",
+    sectionKey: "section.newThreads",
+    sectionOrder: 10,
+    order: 15,
+    scopes: ["user", "space", "project"],
+    labelKey: "setting.fallbackModel.label",
+    hintKey: "setting.fallbackModel.hint",
+    searchTitleKey: "setting.fallbackModel.searchTitle",
+    hidden: true,
+  },
+});
 const HiddenModels = Setting.make("threads.hiddenModels", {
   title: "Hidden models",
   description: "Models hidden from the model picker, grouped by provider id.",
@@ -241,6 +258,40 @@ const ContinueAfterRestart = Setting.make("threads.continueAfterRestart", {
     scopes: ["user", "machine"],
     labelKey: "setting.continueAfterRestart.label",
     hintKey: "setting.continueAfterRestart.hint",
+    control: "switch",
+  },
+});
+
+const AutoResumeLimitedThreads = Setting.make("threads.autoResumeLimitedThreads", {
+  title: "Auto-resume threads when usage resets",
+  description: "Automatically continue a thread once its provider's usage window resets.",
+  schema: Schema.Boolean,
+  default: DEFAULT_SERVER_SETTINGS.autoResumeLimitedThreads,
+  ui: {
+    page: "threads",
+    sectionKey: "section.conversation",
+    sectionOrder: 20,
+    order: 30,
+    scopes: ["user", "space"],
+    labelKey: "setting.autoResumeLimitedThreads.label",
+    hintKey: "setting.autoResumeLimitedThreads.hint",
+    control: "switch",
+  },
+});
+
+const SnoozeLimitedThreads = Setting.make("threads.snoozeLimitedThreads", {
+  title: "Snooze threads when usage limit is reached",
+  description: "Automatically snooze a thread until its provider's usage window resets.",
+  schema: Schema.Boolean,
+  default: DEFAULT_SERVER_SETTINGS.snoozeLimitedThreads,
+  ui: {
+    page: "threads",
+    sectionKey: "section.conversation",
+    sectionOrder: 20,
+    order: 40,
+    scopes: ["user", "space"],
+    labelKey: "setting.snoozeLimitedThreads.label",
+    hintKey: "setting.snoozeLimitedThreads.hint",
     control: "switch",
   },
 });
@@ -615,11 +666,14 @@ export default Extension.make({
     yield* Setting.declare(ProjectOrder);
     yield* Setting.declare(SeparateWorking);
     yield* Setting.declare(DefaultModel);
+    yield* Setting.declare(FallbackModel);
     yield* Setting.declare(HiddenModels);
     yield* Setting.declare(DefaultPermissions);
     yield* Setting.declare(DefaultWorkspace);
     yield* Setting.declare(ResponseStreaming);
     yield* Setting.declare(ContinueAfterRestart);
+    yield* Setting.declare(AutoResumeLimitedThreads);
+    yield* Setting.declare(SnoozeLimitedThreads);
     yield* Setting.declare(Submodules);
     yield* Setting.declare(AutoSettleAfterDays);
     yield* Setting.declare(SettleOnMerge);
@@ -644,6 +698,9 @@ export default Extension.make({
       settings: Effect.all({
         responseStreamingMode: Setting.get(ResponseStreaming),
         continueThreadsAfterServerUpdate: Setting.get(ContinueAfterRestart),
+        autoResumeLimitedThreads: Setting.get(AutoResumeLimitedThreads),
+        snoozeLimitedThreads: Setting.get(SnoozeLimitedThreads),
+        fallbackModelSelection: Setting.get(FallbackModel),
         worktreeSubmodules: Setting.get(Submodules),
         autoSettleAfterDays: Setting.get(AutoSettleAfterDays),
         settleOnMerge: Setting.get(SettleOnMerge),
@@ -665,7 +722,11 @@ export default Extension.make({
         EffectStream.filter(
           ({ item }) =>
             item._tag === "Changed" &&
-            (item.setting.id === AutoSettleAfterDays.id || item.setting.id === SettleOnMerge.id),
+            (item.setting.id === AutoSettleAfterDays.id ||
+              item.setting.id === SettleOnMerge.id ||
+              item.setting.id === AutoResumeLimitedThreads.id ||
+              item.setting.id === SnoozeLimitedThreads.id ||
+              item.setting.id === FallbackModel.id),
         ),
         EffectStream.map(() => undefined),
         EffectStream.orDie,

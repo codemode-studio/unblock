@@ -180,7 +180,8 @@
     {
       "upstream": "packages/provider-core/src/server/failure.ts",
       "local": "src/server/failure.ts",
-      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
+      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0",
+      "patch": "Surface redacted provider CLI stderr and request errors instead of generic exit messages"
     },
     {
       "upstream": "packages/provider-core/src/server/handoffBudget.ts",

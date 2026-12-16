@@ -374,7 +374,8 @@
     {
       "upstream": "packages/contracts/src/settings.ts",
       "local": "src/settings.ts",
-      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
+      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0",
+      "patch": "Allow first-class Grok Build provider instances to run instead of forcing driver === grok disabled"
     },
     {
       "upstream": "packages/contracts/src/settingsSecretValue.ts",

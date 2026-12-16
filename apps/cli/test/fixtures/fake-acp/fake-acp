@@ -15,7 +15,7 @@ const log = (line) => {
 
 const args = process.argv.slice(2);
 const invocation = `${name} ${args.join(" ")}`.trim();
-log(invocation);
+if (name !== "agy" && name !== "grok") log(invocation);
 
 const ACP_STARTS = new Set([
   "gemini --acp",
@@ -29,6 +29,8 @@ const ACP_STARTS = new Set([
   "auggie --acp",
   "kiro-cli acp --agent-engine=v3 --auth-method=cli",
   "fx acp",
+  "agy acp",
+  "grok agent stdio",
 ]);
 
 const kiroModels = {
@@ -58,6 +60,42 @@ const CLI = {
       ? answer(0, { auth: "missing" })
       : answer(0, { auth: "fake-login", model: "fake-fx" }),
   "fx models --json": () => answer(0, { ids: ["fake-fx", "fake-fx-deep"] }),
+  "agy --version": () => answer(0, "agy 1.5.25"),
+  "agy usage --json": () =>
+    answer(0, {
+      status: "SUCCESS",
+      command: {
+        name: "usage",
+        data: {
+          groups: [
+            {
+              name: "Gemini",
+              buckets: [
+                {
+                  id: "gemini-5h",
+                  window: "5h",
+                  remaining_fraction: 0.8,
+                  reset_time: "2026-12-18T01:00:00Z",
+                },
+              ],
+            },
+          ],
+        },
+      },
+    }),
+  "grok --version": () => answer(0, "grok 1.0.106 (fake)"),
+  "grok models": () => answer(0, "Available models:\n  grok-4.6  Grok 4.6\n"),
+  "grok usage --json": () =>
+    answer(0, {
+      windows: [
+        {
+          id: "session",
+          label: "Session",
+          used_percent: 20,
+          resets_at: "2026-12-18T01:00:00Z",
+        },
+      ],
+    }),
 };
 
 if (!ACP_STARTS.has(invocation) && CLI[invocation] === undefined) {
@@ -237,6 +275,16 @@ const prompt = async (id, { sessionId, prompt: blocks }) => {
       },
     });
     send({ id, result: { stopReason: "end_turn" } });
+    return;
+  }
+  if (text.includes("simulate usage limit")) {
+    send({
+      id,
+      error: {
+        code: -32000,
+        message: "Quota reached (HTTP 429). Resets 2099-12-18T01:00:00.000Z.",
+      },
+    });
     return;
   }
   if (text.includes("tool")) {

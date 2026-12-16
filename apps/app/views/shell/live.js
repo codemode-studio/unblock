@@ -603,6 +603,7 @@ module.exports = {
       ? {
           draftVersion,
           defaultModel: preferences["threads.defaultModel"],
+          fallbackModel: preferences["threads.fallbackModel"],
           defaultPermissions: preferences["threads.defaultPermissions"],
           defaultWorkspace: preferences["threads.defaultWorkspace"],
           project: draftTarget ?? snapshot.projectById.get(last?.projectId),

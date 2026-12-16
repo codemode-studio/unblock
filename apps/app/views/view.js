@@ -861,8 +861,11 @@ const agentIcons = {
   claudeAgent: "claude",
   codex: "codex",
   "codex-acp": "codex",
+  grok: "grokBuild",
   grokBuild: "grokBuild",
   cursor: "grokBuild",
+  antigravity: { image: "provider-icon://antigravity" },
+  "antigravity-acp": { image: "provider-icon://antigravity" },
   gemini: "gemini",
   goose: "goose",
   qwen: "qwen",
@@ -896,13 +899,15 @@ function providerAccentDot(accentColor, size = 6) {
 }
 
 function agentIcon(driver, size = 16, fallback = driver, accentColor = null) {
-  const name = agentIcons[fallback] ?? agentIcons[driver];
+  const entry = agentIcons[fallback] ?? agentIcons[driver];
   const base =
-    typeof name === "string"
-      ? icon(name, "icon-strong", size)
-      : fallback === null
-        ? null
-        : tile({ title: fallback, projectIcon: null }, size);
+    typeof entry === "string"
+      ? icon(entry, "icon-strong", size)
+      : entry && typeof entry === "object" && entry.image
+        ? ui.image({ src: entry.image, size, radius: 0 }, [])
+        : fallback === null
+          ? null
+          : tile({ title: fallback, projectIcon: null }, size);
   if (!base) return null;
   const dot = providerAccentDot(accentColor, Math.max(6, Math.round(size * 0.38)));
   if (!dot) return base;

@@ -1,5 +1,9 @@
 import * as Provider from "@unblock/extension-threads/provider";
-import { type CodexSettings, ProviderInstanceId } from "@unblock/orchestration-contracts";
+import {
+  type CodexSettings,
+  ProviderInstanceId,
+  type ServerProviderUsageLimits,
+} from "@unblock/orchestration-contracts";
 import { Command, Extension, ExtensionPoint, Extensions, Setting } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -173,19 +177,28 @@ export default Extension.make({
       },
     );
 
-    const offer = (descriptor: Provider.Descriptor, settings: CodexSettings, identity: Identity) =>
+    const offer = (
+      descriptor: Provider.Descriptor,
+      settings: CodexSettings,
+      identity: Identity,
+      initialUsageLimits?: ServerProviderUsageLimits,
+    ) =>
       Effect.gen(function* () {
         const key = JSON.stringify({ descriptor, settings });
         const current = offered.get(identity.id);
-        if (current?.key === key) return descriptor;
         const usage = current?.usage ?? Provider.reportedUsageLimits();
+        if (initialUsageLimits !== undefined) {
+          yield* usage.replace(initialUsageLimits);
+        }
+        if (current?.key === key) return descriptor;
         if (current !== undefined) yield* Scope.close(current.scope, Exit.void);
         const scope = yield* Scope.fork(outer);
         offered.set(identity.id, { key, scope, usage });
+        const models = Effect.succeed(descriptor.models ?? catalogModels);
         yield* ExtensionPoint.contribute(Provider.point, {
           descriptor,
           implementation: {
-            adapter: adapterFor(settings, usage.onUsageLimits, identity),
+            adapter: adapterFor(settings, usage.onUsageLimits, identity, models),
             textGeneration: textGenerationFor(settings, identity),
             usageLimits: usage.usageLimits,
           },
@@ -210,11 +223,12 @@ export default Extension.make({
         ({ identity, settings }) =>
           Effect.gen(function* () {
             const probed = yield* probe(settings).pipe(Scope.provide(outer));
-            const current = offered.get(identity.id);
-            if (probed.usageLimits !== undefined && current !== undefined) {
-              yield* current.usage.replace(probed.usageLimits);
-            }
-            return yield* offer(descriptorFor(probed, identity), settings, identity);
+            return yield* offer(
+              descriptorFor(probed, identity),
+              settings,
+              identity,
+              probed.usageLimits,
+            );
           }),
         { concurrency: "unbounded" },
       );

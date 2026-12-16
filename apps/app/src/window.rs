@@ -210,6 +210,10 @@ fn thread_sources(entry: &'static str) -> Sources {
             "pickers.js",
             include_str!("../../../extensions/threads/views/pickers.js"),
         )
+        .with(
+            "usage-limits.js",
+            include_str!("../../../extensions/threads/views/usage-limits.js"),
+        )
 }
 
 fn shell_sources(sources: Sources) -> Sources {
@@ -468,6 +472,10 @@ pub fn live(path: std::path::PathBuf) -> Window {
             .with(
                 "providers.js",
                 include_str!("../../../extensions/threads/views/providers.js"),
+            )
+            .with(
+                "usage-limits.js",
+                include_str!("../../../extensions/threads/views/usage-limits.js"),
             )
             .with(
                 "extensions.js",
@@ -2430,6 +2438,77 @@ mod tests {
             .push(json!({"id":"r2","status":"completed"}));
         deliver(&mut rt, &stream, data);
         assert!(!shows(&rt, "Provider unavailable") && rt.find("tool-b").is_none());
+    }
+
+    #[test]
+    fn live_usage_limit_banner_schedules_resume_and_snooze() {
+        let (mut rt, rx) = live_runtime();
+        let stream = connect(&mut rt, &rx);
+        let future = "2099-12-18T01:00:00.000Z";
+        deliver(
+            &mut rt,
+            &stream,
+            json!({
+                "kind": "snapshot",
+                "projection": {
+                    "thread": {
+                        "id": "t",
+                        "title": "Wire Antigravity",
+                        "usageLimitResetAt": future,
+                        "limitRecovery": null,
+                        "snoozedUntil": null,
+                        "settledAt": null
+                    },
+                    "runs": [{"id": "r1", "status": "failed", "completedAt": "2026-12-17T20:00:00.000Z"}],
+                    "visibleTurnItems": [
+                        {"item": {"type": "user_message", "id": "u1", "runId": "r1", "text": "Finish provider"}},
+                        {"item": {"type": "error", "id": "e1", "runId": "r1", "status": "failed", "failure": {"class": "usage_limit", "resetAt": future, "message": "Usage limit reached"}}}
+                    ]
+                }
+            }),
+        );
+        assert!(rt.find("usage-limit-banner").is_some());
+        assert!(shows(&rt, "Usage limit reached"));
+        assert!(rt.find("usage-limit-resume").is_some());
+        assert!(rt.find("usage-limit-snooze").is_some());
+        let banner_rect = rect(&rt, "usage-limit-banner");
+        let composer_rect = rect(&rt, "composer");
+        assert!(
+            banner_rect[1] < composer_rect[1],
+            "usage-limit banner must sit tucked above the composer"
+        );
+        rt.click("usage-limit-resume");
+        rt.frame(0.1);
+        let resume_cmd = rx
+            .try_iter()
+            .find(|f| f["params"]["id"] == "threads.setLimitRecovery")
+            .expect("threads.setLimitRecovery for autoResume");
+        assert_eq!(
+            resume_cmd["params"]["input"],
+            json!({
+                "threadId": "t",
+                "runId": "r1",
+                "resetAt": future,
+                "autoResume": true
+            })
+        );
+        reply(&mut rt, &resume_cmd, json!({"ok": true}));
+        rt.click("usage-limit-snooze");
+        rt.frame(0.1);
+        let snooze_cmd = rx
+            .try_iter()
+            .find(|f| f["params"]["id"] == "threads.setLimitRecovery")
+            .expect("threads.setLimitRecovery for snooze");
+        assert_eq!(
+            snooze_cmd["params"]["input"],
+            json!({
+                "threadId": "t",
+                "runId": "r1",
+                "resetAt": future,
+                "snooze": true
+            })
+        );
+        reply(&mut rt, &snooze_cmd, json!({"ok": true}));
     }
 
     fn assert_local_feedback(rt: &Runtime<Window>, control: &str, text: &str) {

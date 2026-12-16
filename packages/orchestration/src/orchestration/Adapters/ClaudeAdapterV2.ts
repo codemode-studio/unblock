@@ -1059,7 +1059,12 @@ export class ClaudeCodeStartupExitError extends Schema.TaggedError<ClaudeCodeSta
   },
 ) {
   override get message(): string {
-    return `${this.status} before it started. ${this.guidance}`;
+    const generic =
+      this.guidance.startsWith("It was denied access") ||
+      this.guidance.startsWith("Check the server logs");
+    return generic
+      ? `${this.status} before it started. ${this.guidance}`
+      : `${this.status}: ${this.guidance}`;
   }
 }
 
@@ -2042,7 +2047,6 @@ export const layerQueryRunner: Layer.Layer<
       let answered = false;
       let conversationMissing = false;
       const appendStderr = (text: string) => {
-        if (answered) return;
         stderrTail = (stderrTail + text).slice(-CLAUDE_STDERR_TAIL_LENGTH);
       };
       let descendants: ReturnType<typeof trackDescendants> | undefined;
@@ -2088,7 +2092,10 @@ export const layerQueryRunner: Layer.Layer<
             else child.once("spawn", () => child.pid !== undefined && hold(child.pid));
             child.once("exit", stopScope);
           }
-          child.stderr.setEncoding("utf8").on("data", (chunk: string) => options.stderr?.(chunk));
+          child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+            appendStderr(chunk);
+            options.stderr?.(chunk);
+          });
           return child;
         });
       let spawnedProcess: ClaudeSpawnedProcess | undefined;
@@ -2218,18 +2225,15 @@ export const layerQueryRunner: Layer.Layer<
           Stream.catch((cause) =>
             Stream.fromEffect(
               Effect.gen(function* () {
-                if (!answered) {
-                  yield* Effect.promise(() => stderrClosed).pipe(
-                    Effect.timeoutOption(CLAUDE_STDERR_DRAIN_TIMEOUT),
-                  );
-                }
+                yield* Effect.promise(() => stderrClosed).pipe(
+                  Effect.timeoutOption(CLAUDE_STDERR_DRAIN_TIMEOUT),
+                );
                 const refusedRoot = !answered && stderrTail.includes(CLAUDE_ROOT_REFUSAL);
-                const startupExit = answered ? undefined : claudeProcessExit(cause);
-                if (startupExit !== undefined) {
-                  // The turn failure omits this output, so the log is the only place it is kept.
+                const exitInfo = claudeProcessExit(cause);
+                if (exitInfo !== undefined) {
                   yield* Effect.logWarning("orchestration-v2.claude-startup-exit", {
                     threadId: input.threadId,
-                    status: startupExit.status,
+                    status: exitInfo.status,
                     stderr: stderrTail,
                   });
                 }
@@ -2239,9 +2243,9 @@ export const layerQueryRunner: Layer.Layer<
                     : conversationMissing ||
                         (!answered && stderrTail.includes(CLAUDE_CONVERSATION_NOT_FOUND))
                       ? new ClaudeConversationNotFoundError({ cause })
-                      : startupExit !== undefined
+                      : exitInfo !== undefined
                         ? new ClaudeCodeStartupExitError({
-                            status: startupExit.status,
+                            status: exitInfo.status,
                             guidance: providerProcessExitGuidance(stderrTail),
                             cause,
                           })

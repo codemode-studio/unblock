@@ -3,6 +3,7 @@ import {
   CommandId,
   IsoDateTime,
   OrchestrationV2DispatchCommandResult,
+  RunId,
   ThreadId,
   TrimmedNonEmptyString,
 } from "@unblock/orchestration-contracts";
@@ -97,6 +98,19 @@ const Unsnooze = lifecycleCommand("threads.unsnooze", {
   title: "Wake a snoozed thread",
   description: "Brings a snoozed thread back before its time.",
   input: OnThread,
+});
+
+const SetLimitRecovery = lifecycleCommand("threads.setLimitRecovery", {
+  title: "Schedule usage-limit recovery",
+  description:
+    "Turns auto-resume at reset or snooze until reset on or off for a thread stopped by a usage limit.",
+  input: Schema.Struct({
+    threadId: ThreadId,
+    runId: RunId,
+    resetAt: IsoDateTime,
+    autoResume: Schema.optional(Schema.Boolean),
+    snooze: Schema.optional(Schema.Boolean),
+  }),
 });
 
 const Rename = lifecycleCommand("threads.rename", {
@@ -229,6 +243,26 @@ export const register = Effect.fnUntraced(function* ({ mayDrive, dispatch, moves
     { doing: "waking it", notByOwnAgent: "wake" },
     ({ threadId }, commandId) =>
       Effect.succeed({ type: "thread.unsnooze", commandId, threadId, reason: "user" }),
+  );
+  yield* change(
+    SetLimitRecovery,
+    {
+      doing: "updating usage-limit recovery",
+      notByOwnAgent: "change usage-limit recovery for",
+      notWhenMoved: true,
+    },
+    ({ threadId, runId, resetAt, autoResume, snooze }, commandId) =>
+      Effect.succeed({
+        type: "thread.metadata.update",
+        commandId,
+        threadId,
+        limitRecovery: {
+          runId,
+          resetAt,
+          ...(autoResume === undefined ? {} : { autoResume }),
+          ...(snooze === undefined ? {} : { snooze }),
+        },
+      }),
   );
   yield* change(
     Rename,

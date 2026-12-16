@@ -28,10 +28,36 @@ const {
 } = require("./view");
 const { approval, pending, question } = require("./request");
 const { controls } = require("./pickers");
+const { formatResetTime } = require("./usage-limits");
 
 const column = 744;
 const itemGap = 20;
 let transcripts = {};
+
+function bannerInlineAction(key, title, disabled, onPress) {
+  return row(
+    {
+      key,
+      role: "button",
+      label: title,
+      focusable: !disabled,
+      disabled,
+      h: 22,
+      px: 6,
+      center: true,
+      shrink: false,
+      radius: radius.md,
+      hover: disabled ? undefined : "surface-hover",
+      onPress: disabled ? undefined : onPress,
+    },
+    [
+      label(title, "meta", {
+        color: disabled ? "text-weaker" : "text-strong",
+        weight: 500,
+      }),
+    ],
+  );
+}
 const opened = new Set();
 let answers = new Map();
 let runtimeRequests = new Map();
@@ -1062,41 +1088,80 @@ function composerFrame(
               exit: "none",
             },
             [
-              row(
-                {
-                  key: banner.key ?? "send-warning",
-                  role: "status",
-                  w: "full",
-                  gap: 6,
-                  align: "center",
-                  fill: "surface-1",
-                  shadow: "floating",
-                  radius: radius.panel,
-                  pl: 12,
-                  pr: hasEndControl ? 5 : 12,
-                  pt: hasEndControl ? 4 : 7,
-                  pb: (hasEndControl ? 4 : 7) + radius.panel,
-                  mb: -radius.panel,
-                },
-                [
-                  label(banner.reason, "meta", {
-                    grow: 1,
-                    minW: 0,
-                    wrap: true,
-                    color: "status-danger",
-                  }),
-                  banner.copy ?? banner.action ?? null,
-                  banner.dismiss
-                    ? iconButton({
-                        key: (banner.key ?? "send-warning") + "-dismiss",
-                        symbol: "close",
-                        size: 20,
-                        title: "Dismiss",
-                        onPress: banner.dismiss,
-                      })
-                    : null,
-                ],
-              ),
+              banner.variant === "warning"
+                ? row(
+                    {
+                      key: banner.key ?? "usage-limit-banner",
+                      role: "status",
+                      w: "full",
+                      gap: 8,
+                      align: "center",
+                      fill: "status-warning-bg",
+                      border: "status-warning",
+                      borderWidth: 0.5,
+                      shadow: "floating",
+                      radius: radius.panel,
+                      pl: 12,
+                      pr: 12,
+                      pt: 8,
+                      pb: 8 + radius.panel,
+                      mb: -radius.panel,
+                    },
+                    [
+                      icon("gauge", "status-warning", 14),
+                      row({ grow: 1, minW: 0, gap: 6, align: "center" }, [
+                        label(banner.title ?? "Usage limit reached", "meta", {
+                          color: "text-strong",
+                          weight: 500,
+                          shrink: false,
+                        }),
+                        banner.description
+                          ? label(banner.description, "meta", {
+                              color: "text-weak",
+                              grow: 1,
+                              minW: 0,
+                              truncate: true,
+                            })
+                          : null,
+                      ]),
+                      ...(banner.actions ?? []),
+                    ],
+                  )
+                : row(
+                    {
+                      key: banner.key ?? "send-warning",
+                      role: "status",
+                      w: "full",
+                      gap: 6,
+                      align: "center",
+                      fill: "surface-1",
+                      shadow: "floating",
+                      radius: radius.panel,
+                      pl: 12,
+                      pr: hasEndControl ? 5 : 12,
+                      pt: hasEndControl ? 4 : 7,
+                      pb: (hasEndControl ? 4 : 7) + radius.panel,
+                      mb: -radius.panel,
+                    },
+                    [
+                      label(banner.reason, "meta", {
+                        grow: 1,
+                        minW: 0,
+                        wrap: true,
+                        color: "status-danger",
+                      }),
+                      banner.copy ?? banner.action ?? null,
+                      banner.dismiss
+                        ? iconButton({
+                            key: (banner.key ?? "send-warning") + "-dismiss",
+                            symbol: "close",
+                            size: 20,
+                            title: "Dismiss",
+                            onPress: banner.dismiss,
+                          })
+                        : null,
+                    ],
+                  ),
             ],
           )
         : null,
@@ -1544,6 +1609,88 @@ function draft(view, input, providers, actions) {
               : null,
           ],
   );
+  const fallbackInfo =
+    typeof actions?.fallbackNotice === "function"
+      ? actions.fallbackNotice()
+      : actions?.fallbackNotice;
+  const fallbackStrip = fallbackInfo
+    ? row(
+        {
+          key: "fallback-model-notice",
+          role: "status",
+          w: "full",
+          maxW: column,
+          pt: 10,
+          shrink: false,
+        },
+        [
+          row(
+            {
+              w: "full",
+              h: 34,
+              pl: 12,
+              pr: 6,
+              gap: 8,
+              align: "center",
+              fill: "surface-1",
+              radius: radius.xl,
+              shadow: "raised",
+            },
+            [
+              icon("gauge", "icon-base", 14),
+              row({ grow: 1, minW: 0, gap: 6, align: "center" }, [
+                label("Using " + fallbackInfo.fallbackModelName, "meta", {
+                  color: "text-strong",
+                  weight: 500,
+                  shrink: false,
+                }),
+                label(
+                  fallbackInfo.defaultProviderName +
+                    " is out of usage" +
+                    (fallbackInfo.resetsAt
+                      ? " · resets " + (formatResetTime(fallbackInfo.resetsAt) ?? "")
+                      : ""),
+                  "meta",
+                  { color: "text-weak", grow: 1, minW: 0, truncate: true },
+                ),
+              ]),
+              row(
+                {
+                  key: "fallback-use-default",
+                  role: "button",
+                  label: "Use " + fallbackInfo.defaultModelName,
+                  focusable: true,
+                  h: 24,
+                  px: 6,
+                  center: true,
+                  shrink: false,
+                  radius: radius.md,
+                  hover: "surface-hover",
+                  onPress: fallbackInfo.onUseDefault,
+                },
+                [
+                  label("Use " + fallbackInfo.defaultModelName, "meta", {
+                    color: "text-strong",
+                    weight: 500,
+                  }),
+                ],
+              ),
+              iconButton({
+                key: "fallback-dismiss",
+                title: "Dismiss fallback model notice",
+                symbol: "close",
+                size: 22,
+                iconSize: 12,
+                onPress: fallbackInfo.onDismiss,
+              }),
+            ],
+          ),
+        ],
+      )
+    : null;
+  const belowToolbar = fallbackStrip
+    ? col({ key: "draft-below", w: "full", maxW: column, shrink: false }, [toolbar, fallbackStrip])
+    : toolbar;
   const overlay =
     !project || !projects.length
       ? null
@@ -1616,7 +1763,7 @@ function draft(view, input, providers, actions) {
       actions,
       {
         submit,
-        toolbar,
+        toolbar: belowToolbar,
         listed: projects.includes(project),
       },
       null,
@@ -1951,6 +2098,90 @@ function composer(thread, request, providers, actions, draftControls, failure, i
         )
       : null;
 
+  const limitBanner = (() => {
+    if (!failure || actions?.failedRun !== failure.runId) return null;
+    if (failure.failure?.class !== "usage_limit") return null;
+    const info = actions?.limitRecovery;
+    const resetAt = info?.resetAt ?? failure.failure?.resetAt ?? null;
+    const resetMs = resetAt ? Date.parse(resetAt) : NaN;
+    const stoppedMs = info?.stoppedAt ? Date.parse(info.stoppedAt) : NaN;
+    const nowMs = Date.now();
+    const resetPassed = Number.isFinite(resetMs) && resetMs <= nowMs;
+    const canSchedule =
+      !!info &&
+      !info.settled &&
+      !info.requestPending &&
+      resetAt !== null &&
+      Number.isFinite(resetMs) &&
+      (!Number.isFinite(stoppedMs) || resetMs > stoppedMs);
+    const rec = info?.recovery;
+    const scheduled =
+      canSchedule &&
+      rec?.runId === info.runId &&
+      rec?.resetAt === resetAt &&
+      rec?.autoResume === true;
+    const snoozed =
+      canSchedule &&
+      !resetPassed &&
+      rec?.runId === info.runId &&
+      rec?.resetAt === resetAt &&
+      rec?.snooze === true &&
+      info.snoozedUntil != null &&
+      Date.parse(info.snoozedUntil) > nowMs;
+    const shownAt =
+      scheduled && info.snoozedUntil && Date.parse(info.snoozedUntil) > resetMs
+        ? info.snoozedUntil
+        : resetAt;
+    const timeLabel = shownAt ? formatResetTime(shownAt, nowMs) : null;
+    const description =
+      timeLabel !== null
+        ? scheduled && !resetPassed
+          ? "Resumes " + timeLabel
+          : resetPassed
+            ? "Reset " + timeLabel
+            : "Resets " + timeLabel
+        : "Reset time unavailable; retry manually";
+    const bannerActions = canSchedule
+      ? [
+          bannerInlineAction(
+            "usage-limit-resume",
+            info.pending
+              ? "Saving..."
+              : scheduled
+                ? "Cancel auto-resume"
+                : resetPassed
+                  ? "Resume now"
+                  : "Resume at reset",
+            info.pending,
+            () =>
+              info.onChange({
+                runId: info.runId,
+                resetAt,
+                autoResume: !scheduled,
+              }),
+          ),
+          bannerInlineAction(
+            "usage-limit-snooze",
+            info.pending ? "Saving..." : snoozed ? "Wake now" : "Snooze until reset",
+            info.pending || (!snoozed && resetPassed),
+            () =>
+              info.onChange({
+                runId: info.runId,
+                resetAt,
+                snooze: !snoozed,
+              }),
+          ),
+        ]
+      : [];
+    return {
+      key: "usage-limit-banner",
+      variant: "warning",
+      title: "Usage limit reached",
+      description,
+      actions: bannerActions,
+    };
+  })();
+
   return composerFrame(
     [
       bot ? composerMentions(state) : null,
@@ -2032,6 +2263,7 @@ function composer(thread, request, providers, actions, draftControls, failure, i
     bot ? { maxW: 640 } : {},
     draftControls?.toolbar,
     recovery ??
+      limitBanner ??
       (actions?.commandError
         ? actions.commandError
         : failure && actions?.failedRun === failure.runId && state.dismissedFailure !== failure.id

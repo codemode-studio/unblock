@@ -76,15 +76,40 @@ const PROVIDER_FAILURE_CATEGORIES: Partial<
 
 // macOS privacy protection (TCC) refuses a CLI the project folder with EPERM.
 const PERMISSION_DENIED_OUTPUT = /\bEPERM\b|Operation not permitted/u;
+const ANSI_ESCAPE = new RegExp(`${String.fromCharCode(27)}\\[[0-?]*[ -/]*[@-~]`, "gu");
+const STDERR_STACK_OR_NOISE =
+  /^(?:at\s+\S|\(node:\d+\)|Node\.js v\d|^\s*\^+|\s*\|?\s*\d+\s*\|)/u;
+const STDERR_ACTIONABLE =
+  /\b(?:error|failed|failure|expired|unauthorized|forbidden|not signed in|sign in|login|authenticate|invalid|quota|rate limit|limit reached|denied|missing|not found|cannot|unable|refused|timed out|timeout|enoent|eacces|econnrefused|401|403|429|500|502|503)\b/iu;
+const MAX_STDERR_SUMMARY_LENGTH = 280;
+
+export function extractProviderStderrSummary(output: unknown): string | undefined {
+  if (typeof output !== "string") return undefined;
+  const lines = output
+    .replace(ANSI_ESCAPE, "")
+    .split(/\r?\n/u)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0 && !STDERR_STACK_OR_NOISE.test(line));
+  if (lines.length === 0) return undefined;
+  const actionable = lines.filter((line) => STDERR_ACTIONABLE.test(line));
+  const chosen = (actionable.length > 0 ? actionable : lines).slice(-2).join(" ");
+  const cleaned = boundedText(chosen.replace(/\s+/gu, " "), MAX_STDERR_SUMMARY_LENGTH);
+  return cleaned.length > 0 ? cleaned : undefined;
+}
 
 /**
- * What to do after a provider CLI exits on its own. Only recognises the
- * output; the output itself stays out of the message.
+ * What to do after a provider CLI exits on its own. Surfaces a redacted excerpt
+ * of its stderr when available so the user sees the real reason.
  */
 export function providerProcessExitGuidance(output: unknown): string {
-  return typeof output === "string" && PERMISSION_DENIED_OUTPUT.test(output)
-    ? "It was denied access to a file or folder (EPERM). On macOS, allow Unblock under System Settings > Privacy & Security > Files and Folders, or move the project out of Desktop, Documents, or Downloads, then retry the turn."
-    : "Check the server logs for the provider's output, then retry the turn.";
+  if (typeof output === "string" && PERMISSION_DENIED_OUTPUT.test(output)) {
+    return "It was denied access to a file or folder (EPERM). On macOS, allow Unblock under System Settings > Privacy & Security > Files and Folders, or move the project out of Desktop, Documents, or Downloads, then retry the turn.";
+  }
+  const summary = extractProviderStderrSummary(output);
+  if (summary !== undefined) {
+    return summary;
+  }
+  return "Check the server logs for the provider's output, then retry the turn.";
 }
 
 // codex_protocol::protocol::validate_thread_goal_objective
@@ -187,6 +212,12 @@ function curatedCauseMessages(cause: unknown): {
               category: categoryMessage(),
             };
           }
+          if (rejection !== undefined && rejection.trim().length > 0) {
+            return {
+              known: boundedText(rejection.trim(), MAX_STDERR_SUMMARY_LENGTH),
+              category: categoryMessage(),
+            };
+          }
           break;
         }
         case "CommandExecutionError": {
@@ -210,20 +241,45 @@ function curatedCauseMessages(cause: unknown): {
         case "CodexAppServerProcessExitedError": {
           const exit = `provider process exited${processExitStatus(cause)}`;
           const stage = category === undefined ? `The ${exit}` : `${category.summary}: the ${exit}`;
-          const guidance = providerProcessExitGuidance((cause as Record<string, unknown>).stderr);
+          const stderr = (cause as Record<string, unknown>).stderr;
+          const summary =
+            typeof stderr === "string" && PERMISSION_DENIED_OUTPUT.test(stderr)
+              ? undefined
+              : extractProviderStderrSummary(stderr);
+          if (summary !== undefined) {
+            return {
+              known: `${stage}: ${summary}`,
+              category: categoryMessage(),
+            };
+          }
+          const guidance = providerProcessExitGuidance(stderr);
           return {
             known: `${stage}. ${guidance}`,
             category: categoryMessage(),
           };
         }
-        // ACP reserves -32000 for auth_required; the agent's own text is not shown.
-        case "AcpRequestError":
-          if ((cause as Record<string, unknown>).code !== -32000) break;
-          return {
-            known:
-              "The provider needs you to sign in. Sign in from its provider settings or with its own CLI or app, then retry the turn.",
-            category: categoryMessage(),
-          };
+        // ACP reserves -32000 for auth_required; other errors surface a redacted excerpt.
+        case "AcpRequestError": {
+          const rec = cause as Record<string, unknown>;
+          if (rec.code === -32000) {
+            return {
+              known:
+                "The provider needs you to sign in. Sign in from its provider settings or with its own CLI or app, then retry the turn.",
+              category: categoryMessage(),
+            };
+          }
+          const detail =
+            typeof rec.errorMessage === "string" && rec.errorMessage.trim().length > 0
+              ? rec.errorMessage.trim()
+              : stringField(cause, "message")?.trim();
+          if (detail !== undefined && detail.length > 0) {
+            return {
+              known: boundedText(detail, MAX_STDERR_SUMMARY_LENGTH),
+              category: categoryMessage(),
+            };
+          }
+          break;
+        }
         case "ContextHandoffDeliveryUncertainError":
           return {
             known:

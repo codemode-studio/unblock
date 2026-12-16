@@ -18,6 +18,7 @@ import { acpCalls, acpInstructions, acpLogs, breakAcp, holdAcp, signOutAcp } fro
 import "./fake-claude.ts";
 import "./fake-codex.ts";
 import "./fake-tailscale.ts";
+import { overMcp } from "./stdio-mcp.ts";
 
 const REPO = NodeURL.fileURLToPath(new URL("../../../", import.meta.url));
 const MAIN = NodePath.join(REPO, "apps/cli/src/main.ts");
@@ -506,6 +507,137 @@ describe("ACP agents", () => {
     const both = "UNBLOCK_THREAD_CREDENTIAL set, UNBLOCK_THREAD_SOCKET set";
     expect(result).toEqual({ opencode: both, kiro: both, fx: both });
   });
+
+  it(
+    "runs Antigravity and Grok Build as first-class providers with usage limits and clean unload",
+    SLOW,
+    async () => {
+      const result = await run(
+        Effect.gen(function* () {
+          yield* invoke("agent-antigravity.refresh", {});
+          yield* invoke("agent-grok.refresh", {});
+          const agy = yield* listed("antigravity");
+          const grok = yield* listed("grok");
+          const agyTurn = yield* helloOn("antigravity", agy?.models?.[0]?.slug ?? "default");
+          const grokTurn = yield* helloOn("grok", grok?.models?.[0]?.slug ?? "default");
+
+          const resetAt = "2099-12-18T01:00:00.000Z";
+          const recoveryThread = yield* thread("antigravity", agy?.models?.[0]?.slug ?? "default");
+          const { runId: limitedRunId } = yield* invoke<{ runId: string }>("threads.send", {
+            threadId: recoveryThread,
+            text: "simulate usage limit",
+          });
+          yield* wait(recoveryThread);
+          const cliRes = yield* Effect.promise(
+            () =>
+              new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve) => {
+                const child = NodeChildProcess.spawn(
+                  process.execPath,
+                  [
+                    MAIN,
+                    "run",
+                    "threads.setLimitRecovery",
+                    "--input",
+                    JSON.stringify({
+                      threadId: recoveryThread,
+                      runId: limitedRunId,
+                      resetAt,
+                      autoResume: true,
+                    }),
+                  ],
+                  {
+                    env: { ...process.env, UNBLOCK_HOME: home },
+                    stdio: ["ignore", "pipe", "pipe"],
+                  },
+                );
+                let stdout = "";
+                let stderr = "";
+                child.stdout!.on("data", (chunk: Buffer) => (stdout += chunk.toString()));
+                child.stderr!.on("data", (chunk: Buffer) => (stderr += chunk.toString()));
+                child.once("close", (code) => resolve({ code, stdout, stderr }));
+              }),
+          );
+          const mcpRes = yield* Effect.promise(() =>
+            overMcp(home, async (request) => {
+              const called = (await request("tools/call", {
+                name: "threads_setLimitRecovery",
+                arguments: {
+                  threadId: recoveryThread,
+                  runId: limitedRunId,
+                  resetAt,
+                  snooze: true,
+                },
+              })) as { isError?: boolean; content: ReadonlyArray<{ text?: string }> };
+              return { isError: Boolean(called.isError), text: called.content[0]?.text ?? "" };
+            }),
+          );
+          const mcpRefused = yield* Effect.promise(() =>
+            overMcp(
+              home,
+              (request) =>
+                request("tools/call", {
+                  name: "threads_setLimitRecovery",
+                  arguments: {
+                    threadId: recoveryThread,
+                    runId: limitedRunId,
+                    resetAt,
+                    snooze: true,
+                  },
+                }) as Promise<{ isError?: boolean } | undefined>,
+              "read-only",
+            ),
+          );
+
+          const agyOff = NodePath.join(extensions(), "agent-antigravity");
+          NodeFS.symlinkSync(OFF, agyOff, "dir");
+          yield* until((all) => all.get("agent-antigravity")?.source === "space");
+          const agyWhileOff = yield* listed("antigravity");
+          const refusedAgyRefresh = (yield* Effect.flip(invoke("agent-antigravity.refresh", {})))
+            ._tag;
+          NodeFS.rmSync(agyOff);
+          yield* until(
+            (all) =>
+              all.get("agent-antigravity")?.source === "builtin" &&
+              all.get("agent-antigravity")?.state === "active",
+          );
+
+          return {
+            agyDriver: agy?.driver,
+            grokDriver: grok?.driver,
+            agyAvailable: agy?.available,
+            grokAvailable: grok?.available,
+            agyUsageWindows: (agy as Agent & { usageLimits?: { windows?: unknown[] } })?.usageLimits
+              ?.windows?.length,
+            grokUsageWindows: (grok as Agent & { usageLimits?: { windows?: unknown[] } })
+              ?.usageLimits?.windows?.length,
+            agyTurn,
+            grokTurn,
+            cliCode: cliRes.code,
+            mcpError: mcpRes.isError,
+            mcpReadOnlyRefused: mcpRefused === undefined || Boolean(mcpRefused.isError),
+            agyWhileOff: agyWhileOff === undefined,
+            refusedAgyRefresh,
+          };
+        }),
+      );
+
+      expect(result).toEqual({
+        agyDriver: "antigravity",
+        grokDriver: "grok",
+        agyAvailable: true,
+        grokAvailable: true,
+        agyUsageWindows: 1,
+        grokUsageWindows: 1,
+        agyTurn: { status: "completed", answers: ["Fake ACP agy answered."] },
+        grokTurn: { status: "completed", answers: ["Fake ACP grok answered."] },
+        cliCode: 0,
+        mcpError: false,
+        mcpReadOnlyRefused: true,
+        agyWhileOff: true,
+        refusedAgyRefresh: "CommandNotFound",
+      });
+    },
+  );
 
   it("leaves no agent behind once the extension is off", SLOW, async () => {
     const override = NodePath.join(extensions(), "agent-acp");

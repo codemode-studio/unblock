@@ -919,6 +919,8 @@ describe("bots engine", () => {
           prompt: "Inspect CI",
         });
 
+        yield* TestClock.adjust("10 millis");
+
         const sent = yield* engine.send({
           target: chief.id,
           text: "Check what broke CI here.",

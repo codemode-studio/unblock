@@ -10,8 +10,13 @@ import {
   type ServerProviderAuth,
 } from "@unblock/orchestration-contracts";
 import * as HostProcess from "@unblock/orchestration-shared/HostProcess";
+import * as ClaudeUsage from "@unblock/orchestration/host/claude-usage";
 import * as TextWriter from "@unblock/orchestration/host/text-writer";
 import * as ClaudeAdapterV2 from "@unblock/orchestration/orchestration/Adapters/ClaudeAdapterV2";
+import {
+  type ClaudeScopedLimitNames,
+  makeClaudeScopedLimitNames,
+} from "@unblock/orchestration/provider/claudeUsageLimits";
 import {
   makeClaudeEnvironment,
   mergeClaudeProcessEnvironment,
@@ -27,6 +32,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as ChildProcess from "effect/process/ChildProcess";
+import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
@@ -45,12 +51,47 @@ const decodeAuthStatus = Schema.decodeUnknownOption(AuthStatus);
 
 const firstLine = (text: string) => text.trim().split("\n")[0]?.trim() ?? "";
 
+const toTitleCaseWords = (value: string) =>
+  value
+    .split(/[\s_-]+/)
+    .filter(Boolean)
+    .map((part) => part[0]!.toUpperCase() + part.slice(1).toLowerCase())
+    .join(" ");
+
+const subscriptionLabel = (subscriptionType: string | undefined): string | undefined => {
+  const normalized = subscriptionType?.toLowerCase().replace(/[\s_-]+/g, "");
+  if (!normalized) return undefined;
+  switch (normalized) {
+    case "claudemaxsubscription":
+    case "claudemax5xsubscription":
+    case "max":
+    case "maxplan":
+    case "max5":
+      return "Claude Max";
+    case "claudemax20xsubscription":
+    case "max20":
+      return "Claude Ultra";
+    case "claudeenterprisesubscription":
+    case "enterprise":
+      return "Claude Enterprise";
+    case "claudeteamsubscription":
+    case "team":
+      return "Claude Team";
+    case "claudeprosubscription":
+    case "pro":
+      return "Claude Pro";
+    case "claudefreesubscription":
+    case "free":
+      return "Claude Free";
+    default:
+      return `Claude ${toTitleCaseWords(subscriptionType!)}`;
+  }
+};
+
 const label = (status: typeof AuthStatus.Type) =>
   status.authMethod?.toLowerCase().replaceAll(/[\s_-]/g, "") === "apikey"
     ? "Claude API Key"
-    : status.subscriptionType === undefined || status.subscriptionType.trim() === ""
-      ? undefined
-      : `Claude ${status.subscriptionType.trim().replace(/^./, (first) => first.toUpperCase())}`;
+    : subscriptionLabel(status.subscriptionType);
 
 const authOf = (status: typeof AuthStatus.Type | undefined): ServerProviderAuth => {
   if (status === undefined) return { status: "unknown" };
@@ -64,7 +105,10 @@ const authOf = (status: typeof AuthStatus.Type | undefined): ServerProviderAuth 
   };
 };
 
-export const probe = Effect.fn("agent-claude.probe")(function* (settings: ClaudeSettings) {
+export const probe = Effect.fn("agent-claude.probe")(function* (
+  settings: ClaudeSettings,
+  scopedLimitNames?: Ref.Ref<ClaudeScopedLimitNames>,
+) {
   const base = yield* mergeClaudeProcessEnvironment(
     settings,
     undefined,
@@ -125,13 +169,28 @@ export const probe = Effect.fn("agent-claude.probe")(function* (settings: Claude
       reason: `Claude Code is not signed in. Run \`${login}\` in a terminal, then agent-claude.refresh.`,
     } satisfies Probed;
   }
-  return { version: parsed, installed: true, auth } satisfies Probed;
+  const isApiKey = status?.authMethod?.toLowerCase().replaceAll(/[\s_-]/g, "") === "apikey";
+  const usageLimits =
+    status?.loggedIn === true && !isApiKey
+      ? yield* ClaudeUsage.probeClaudeUsageLimits(
+          settings,
+          base,
+          scopedLimitNames ?? (yield* makeClaudeScopedLimitNames),
+        )
+      : undefined;
+  return {
+    version: parsed,
+    installed: true,
+    auth,
+    ...(usageLimits === undefined ? {} : { usageLimits }),
+  } satisfies Probed;
 });
 
 export const adapterFor = (
   settings: ClaudeSettings,
   onUsageLimits: (report: ProviderUsageLimitsReport) => Effect.Effect<void>,
   identity: Identity = DEFAULT_IDENTITY,
+  scopedLimitNames?: Ref.Ref<ClaudeScopedLimitNames>,
 ) =>
   ClaudeAdapterV2.createClaudeAdapterV2(
     {
@@ -141,7 +200,7 @@ export const adapterFor = (
       enabled: true,
       config: settings,
     },
-    { onUsageLimits },
+    { onUsageLimits, ...(scopedLimitNames === undefined ? {} : { scopedLimitNames }) },
   ).pipe(Effect.provide(ClaudeAdapterV2.layerQueryRunner));
 
 const smallModel = (identity: Identity): ModelSelection => ({

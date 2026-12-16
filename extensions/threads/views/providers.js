@@ -1,5 +1,6 @@
 const ui = require("@rune/ui");
 const { settingsModelPicker } = require("./pickers");
+const { formatResetTime } = require("./usage-limits");
 const {
   privateText,
   agentIcon,
@@ -22,13 +23,21 @@ const {
 } = require("./view");
 
 const defaultModel = "threads.defaultModel";
+const fallbackModel = "threads.fallbackModel";
 const hiddenModelsKey = "threads.hiddenModels";
 const acpEnabled = "agent-acp.enabled";
 const acpAgentsKey = "agent-acp.agents";
-const managedExtensions = new Set(["agent-claude", "agent-codex", "agent-acp"]);
+const managedExtensions = new Set([
+  "agent-claude",
+  "agent-codex",
+  "agent-antigravity",
+  "agent-grok",
+  "agent-acp",
+]);
 const runtimes = {
   codex: {
     extension: "agent-codex",
+    defaultName: "Codex",
     program: "codex",
     home: "CODEX_HOME",
     homePlaceholder: "~/.codex",
@@ -36,10 +45,27 @@ const runtimes = {
   },
   claudeAgent: {
     extension: "agent-claude",
+    defaultName: "Claude Code",
     program: "claude",
     home: "CLAUDE_CONFIG_DIR",
     homePlaceholder: "~/.claude",
     login: " auth login",
+  },
+  antigravity: {
+    extension: "agent-antigravity",
+    defaultName: "Antigravity",
+    program: "agy",
+    home: "GEMINI_HOME",
+    homePlaceholder: "~/.gemini",
+    login: " login",
+  },
+  grok: {
+    extension: "agent-grok",
+    defaultName: "Grok Build",
+    program: "grok",
+    home: "GROK_HOME",
+    homePlaceholder: "~/.grok",
+    login: " login",
   },
 };
 
@@ -212,6 +238,8 @@ module.exports = function createProviders({ invoke, open, ctx, host }) {
 
   let picker;
   let saved;
+  let fallbackPicker;
+  let savedFallback;
   let pendingEnabled;
   let pendingHidden;
   let pendingInstances = {};
@@ -261,11 +289,13 @@ module.exports = function createProviders({ invoke, open, ctx, host }) {
     revealed = null;
     copied = false;
     picker = false;
+    fallbackPicker = false;
   }
 
   function hideTransient() {
     revealed = null;
     picker = false;
+    fallbackPicker = false;
     copied = false;
     addModal = null;
   }
@@ -288,6 +318,7 @@ module.exports = function createProviders({ invoke, open, ctx, host }) {
     saving = null;
     error = null;
     saved = undefined;
+    savedFallback = undefined;
     setupSearch = "";
     setupSearchVersion++;
     addModal = null;
@@ -301,6 +332,7 @@ module.exports = function createProviders({ invoke, open, ctx, host }) {
     if (!ctx.connected || saving) return;
     error = null;
     if (id !== defaultModel || value === undefined) picker = false;
+    if (id !== fallbackModel || value === undefined) fallbackPicker = false;
     const input = { id, layer: layerName };
     const key =
       value === undefined
@@ -348,6 +380,7 @@ module.exports = function createProviders({ invoke, open, ctx, host }) {
     if (frame.error) error = "Couldn’t save the setting. Try again.";
     else {
       if (id === defaultModel) saved = frame.result.value;
+      if (id === fallbackModel) savedFallback = frame.result.value;
       revealed = null;
       done?.();
     }
@@ -384,7 +417,9 @@ module.exports = function createProviders({ invoke, open, ctx, host }) {
       : (current?.name ?? provider.name);
     const suggestedId = adding
       ? nextUniqueId(
-          info ? (provider.driver === "claudeAgent" ? "claude-work" : "codex-work") : provider.id,
+          info
+            ? (provider.driver === "claudeAgent" ? "claude" : provider.driver) + "-work"
+            : provider.id,
           existingIds,
         )
       : provider.id;
@@ -519,7 +554,7 @@ module.exports = function createProviders({ invoke, open, ctx, host }) {
       const keepDefault =
         !info.defaultInstance ||
         nextEntry.accentColor ||
-        nextEntry.name !== (p.driver === "claudeAgent" ? "Claude Code" : "Codex") ||
+        nextEntry.name !== info.defaultName ||
         nextEntry.home;
       save(info.extension + ".instances", keepDefault ? [...list, nextEntry] : list, () =>
         refresh(false, info.extension),
@@ -1197,6 +1232,47 @@ module.exports = function createProviders({ invoke, open, ctx, host }) {
               ]),
             ])
           : null,
+        p.usageLimits?.windows?.length
+          ? col({ key: "provider-usage", w: "full", gap: 6, py: 4, shrink: false }, [
+              heading("Usage", 28),
+              ...p.usageLimits.windows.map((window) => {
+                const pct = Math.max(0, Math.min(100, Math.round(window.usedPercent ?? 0)));
+                const reset = window.resetsAt ? formatResetTime(window.resetsAt) : null;
+                const fillColor =
+                  pct >= 100 ? "status-danger" : pct >= 80 ? "status-warning" : "accent";
+                return col(
+                  { key: "provider-usage-" + window.id, w: "full", gap: 4, shrink: false },
+                  [
+                    row({ w: "full", align: "center", gap: 8 }, [
+                      label(window.label, "meta", {
+                        color: "text-strong",
+                        grow: 1,
+                        truncate: true,
+                      }),
+                      reset
+                        ? label("Resets " + reset, "meta", { color: "text-weaker", shrink: false })
+                        : null,
+                      label(pct + "%", "reference", {
+                        color: pct >= 100 ? "status-danger" : "text-weak",
+                        shrink: false,
+                      }),
+                    ]),
+                    row({ w: "full", h: 4, radius: 2, fill: "surface-3", clip: true }, [
+                      pct > 0
+                        ? box({
+                            grow: pct,
+                            h: 4,
+                            radius: 2,
+                            fill: fillColor,
+                          })
+                        : null,
+                      pct < 100 ? box({ grow: 100 - pct, h: 4 }) : null,
+                    ]),
+                  ],
+                );
+              }),
+            ])
+          : null,
         runtimeRows.length ? heading("Runtime", 28) : null,
         ...runtimeRows,
         p.models?.length
@@ -1350,6 +1426,10 @@ module.exports = function createProviders({ invoke, open, ctx, host }) {
     return saved === undefined ? ctx.preferences?.[defaultModel] : saved;
   }
 
+  function fallbackModelValue() {
+    return savedFallback === undefined ? ctx.preferences?.[fallbackModel] : savedFallback;
+  }
+
   function render(state) {
     const { width, page } = state;
     const p = active();
@@ -1360,6 +1440,7 @@ module.exports = function createProviders({ invoke, open, ctx, host }) {
       error,
       disabled: offline(),
       onOpen: () => {
+        fallbackPicker = false;
         picker = true;
       },
       onDismiss: () => {
@@ -1368,9 +1449,29 @@ module.exports = function createProviders({ invoke, open, ctx, host }) {
       refresh,
       onChange: (value) => save(defaultModel, value),
     });
+    const fallback = settingsModelPicker({
+      key: "setting-fallback-model",
+      placeholder: "None",
+      labelPrefix: "Fallback model: ",
+      providers: providers?.filter(ready) ?? null,
+      value: fallbackModelValue(),
+      open: fallbackPicker,
+      error,
+      disabled: offline(),
+      onOpen: () => {
+        picker = false;
+        fallbackPicker = true;
+      },
+      onDismiss: () => {
+        fallbackPicker = false;
+      },
+      refresh,
+      onChange: (value) => save(fallbackModel, value),
+    });
     const remaining = page.entries.filter(
       ({ setting }) =>
         setting.id !== defaultModel &&
+        setting.id !== fallbackModel &&
         setting.id !== hiddenModelsKey &&
         !managedExtensions.has(setting.extensionId),
     );
@@ -1383,7 +1484,9 @@ module.exports = function createProviders({ invoke, open, ctx, host }) {
             onPress: offline() ? undefined : () => refresh(true),
           })
         : null,
-      error ? label(error, "control", { color: "status-danger", wrap: true }) : null,
+      error
+        ? label(error, "control", { key: "provider-error", color: "status-danger", wrap: true })
+        : null,
       row(
         {
           key: "provider-panes",
@@ -1488,21 +1591,58 @@ module.exports = function createProviders({ invoke, open, ctx, host }) {
               : null,
         ],
       ),
-      heading("New threads"),
-      row({ w: "full", h: 43, align: "center", gap: 8, shrink: false }, [
-        label("Default model", "body", { color: "text-strong", grow: 1 }),
-        modelValue()
-          ? iconButton({
-              key: "provider-reset-model",
-              title: "Reset to default",
-              symbol: "revert",
-              onPress: offline() ? undefined : () => save(defaultModel),
-            })
-          : null,
-        model.trigger,
-        model.overlay,
-        model.options,
-      ]),
+      row(
+        { key: "provider-new-threads-heading", w: "full", h: 36, align: "center", shrink: false },
+        [label("New threads", "section", { color: "text-strong", weight: 500 })],
+      ),
+      row(
+        {
+          key: "provider-default-model-row",
+          w: "full",
+          h: 43,
+          align: "center",
+          gap: 8,
+          shrink: false,
+        },
+        [
+          label("Default model", "body", { color: "text-strong", grow: 1 }),
+          modelValue()
+            ? iconButton({
+                key: "provider-reset-model",
+                title: "Reset to default",
+                symbol: "revert",
+                onPress: offline() ? undefined : () => save(defaultModel),
+              })
+            : null,
+          model.trigger,
+          model.overlay,
+          model.options,
+        ],
+      ),
+      row(
+        {
+          key: "provider-fallback-model-row",
+          w: "full",
+          h: 43,
+          align: "center",
+          gap: 8,
+          shrink: false,
+        },
+        [
+          label("Fallback model", "body", { color: "text-strong", grow: 1 }),
+          fallbackModelValue()
+            ? iconButton({
+                key: "provider-reset-fallback-model",
+                title: "Clear fallback model",
+                symbol: "revert",
+                onPress: offline() ? undefined : () => save(fallbackModel),
+              })
+            : null,
+          fallback.trigger,
+          fallback.overlay,
+          fallback.options,
+        ],
+      ),
       ...(remaining.length ? host.renderSections({ ...page, entries: remaining }, state) : []),
       renderAddModal(),
     ];

@@ -1,7 +1,7 @@
 use rune::Pixels;
 use std::{collections::HashMap, sync::LazyLock};
 
-const PROJECT_ICONS: [(&str, &[u8]); 3] = [
+const PROJECT_ICONS: [(&str, &[u8]); 4] = [
     (
         "/home/donnes/Work/donnes/unblock/public/favicon.png",
         include_bytes!("../fixtures/project-icons/unblock.png"),
@@ -13,6 +13,10 @@ const PROJECT_ICONS: [(&str, &[u8]); 3] = [
     (
         "/home/donnes/Work/donnes/monodrive/public/favicon.png",
         include_bytes!("../fixtures/project-icons/monodrive.png"),
+    ),
+    (
+        "provider-icon://antigravity",
+        include_bytes!("../../../assets/providers/antigravity.png"),
     ),
 ];
 

@@ -226,26 +226,11 @@
       "upstream": "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts",
       "local": "src/orchestration/Adapters/ClaudeAdapterV2.ts",
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0",
-      "patch": "Drops the un_background_wait and send_to_user blocks and the pull-request linking text from Claude's system prompt: this build serves none of those tools. Adds the MCP session's agentDeviceEnvironment to the environment Claude Code starts with, so its shell commands carry the thread's credential for un. Pre-approves in a read-only sandbox the session's readOnlyTools, the kernel's tools a read-only caller may run, in place of upstream's list of its own tools."
-    },
-    {
-      "upstream": "apps/server/src/orchestration-v2/Adapters/claudeAutoMemoryRollback.ts",
-      "local": "src/orchestration/Adapters/claudeAutoMemoryRollback.ts",
-      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
-    },
-    {
-      "upstream": "apps/server/src/orchestration-v2/Adapters/claudePreparedCompaction.ts",
-      "local": "src/orchestration/Adapters/claudePreparedCompaction.ts",
-      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
+      "patch": "Drops the un_background_wait and send_to_user blocks and the pull-request linking text from Claude's system prompt: this build serves none of those tools. Adds the MCP session's agentDeviceEnvironment to the environment Claude Code starts with, so its shell commands carry the thread's credential for un. Pre-approves in a read-only sandbox the session's readOnlyTools, the kernel's tools a read-only caller may run, in place of upstream's list of its own tools. Formats real Claude stderr excerpts directly in startup/process exit errors and keeps stderr capture active mid-turn and on Windows."
     },
     {
       "upstream": "apps/server/src/orchestration-v2/Adapters/ClaudeTaskOutputTail.ts",
       "local": "src/orchestration/Adapters/ClaudeTaskOutputTail.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
-      "upstream": "apps/server/src/orchestration-v2/Adapters/claudeWorkflowProgress.ts",
-      "local": "src/orchestration/Adapters/claudeWorkflowProgress.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
@@ -260,18 +245,28 @@
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
     },
     {
-      "upstream": "apps/server/src/orchestration-v2/Adapters/promptSuggestion.ts",
-      "local": "src/orchestration/Adapters/promptSuggestion.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
       "upstream": "apps/server/src/orchestration-v2/Adapters/ProviderTextDeltaCoalescer.ts",
       "local": "src/orchestration/Adapters/ProviderTextDeltaCoalescer.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
-      "upstream": "apps/server/src/orchestration-v2/assistantStreaming.ts",
-      "local": "src/orchestration/assistantStreaming.ts",
+      "upstream": "apps/server/src/orchestration-v2/Adapters/claudeAutoMemoryRollback.ts",
+      "local": "src/orchestration/Adapters/claudeAutoMemoryRollback.ts",
+      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/Adapters/claudePreparedCompaction.ts",
+      "local": "src/orchestration/Adapters/claudePreparedCompaction.ts",
+      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/Adapters/claudeWorkflowProgress.ts",
+      "local": "src/orchestration/Adapters/claudeWorkflowProgress.ts",
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/Adapters/promptSuggestion.ts",
+      "local": "src/orchestration/Adapters/promptSuggestion.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
@@ -327,11 +322,6 @@
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
-      "upstream": "apps/server/src/orchestration-v2/contextBoundary.ts",
-      "local": "src/orchestration/contextBoundary.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
       "upstream": "apps/server/src/orchestration-v2/ContextHandoffDelivery.ts",
       "local": "src/orchestration/ContextHandoffDelivery.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
@@ -339,16 +329,6 @@
     {
       "upstream": "apps/server/src/orchestration-v2/ContextHandoffService.ts",
       "local": "src/orchestration/ContextHandoffService.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
-      "upstream": "apps/server/src/orchestration-v2/deferredCommandMessage.ts",
-      "local": "src/orchestration/deferredCommandMessage.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
-      "upstream": "apps/server/src/orchestration-v2/delegatedTaskMessage.ts",
-      "local": "src/orchestration/delegatedTaskMessage.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
@@ -388,34 +368,8 @@
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
-      "upstream": "apps/server/src/orchestration-v2/importedHistory.ts",
-      "local": "src/orchestration/importedHistory.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169",
-      "patch": "A moved thread carries its messages' attachments, so an imported message keeps the ones it names."
-    },
-    {
-      "upstream": "apps/server/src/orchestration-v2/legacy/LegacyV1ThreadImporter.ts",
-      "local": "src/orchestration/legacy/LegacyV1ThreadImporter.ts",
-      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
-    },
-    {
       "upstream": "apps/server/src/orchestration-v2/LiveStreamBudget.ts",
       "local": "src/orchestration/LiveStreamBudget.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
-      "upstream": "apps/server/src/orchestration-v2/messageSearchIndex.ts",
-      "local": "src/orchestration/messageSearchIndex.ts",
-      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
-    },
-    {
-      "upstream": "apps/server/src/orchestration-v2/modelSwitch.ts",
-      "local": "src/orchestration/modelSwitch.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
-      "upstream": "apps/server/src/orchestration-v2/noPullRequestRechecks.ts",
-      "local": "src/orchestration/noPullRequestRechecks.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
@@ -435,13 +389,13 @@
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
-      "upstream": "apps/server/src/orchestration-v2/placeholderThreadTitle.ts",
-      "local": "src/orchestration/placeholderThreadTitle.ts",
+      "upstream": "apps/server/src/orchestration-v2/ProjectCommands.ts",
+      "local": "src/orchestration/ProjectCommands.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
-      "upstream": "apps/server/src/orchestration-v2/ProjectCommands.ts",
-      "local": "src/orchestration/ProjectCommands.ts",
+      "upstream": "apps/server/src/orchestration-v2/ProjectStore.ts",
+      "local": "src/orchestration/ProjectStore.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
@@ -456,14 +410,10 @@
       "patch": "Settlement candidates leave out a thread whose handoff is departing, so auto-settle cannot settle a thread while it moves to another machine; threads.settle is refused then too."
     },
     {
-      "upstream": "apps/server/src/orchestration-v2/ProjectStore.ts",
-      "local": "src/orchestration/ProjectStore.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
       "upstream": "apps/server/src/orchestration-v2/ProviderAdapterRegistry.ts",
       "local": "src/orchestration/ProviderAdapterRegistry.ts",
-      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
+      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0",
+      "patch": "Remove retired Grok Build message now that agent-grok is a first-class built-in provider"
     },
     {
       "upstream": "apps/server/src/orchestration-v2/ProviderCommitBatch.ts",
@@ -513,12 +463,6 @@
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
     },
     {
-      "upstream": "apps/server/src/orchestration-v2/pullRequestWatch.ts",
-      "local": "src/orchestration/pullRequestWatch.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169",
-      "patch": "Name the tool that watches and stops watching in Unblock, threads_watchPullRequest, in the wake's words. And carry no text another person wrote into a wake, which may start a turn at auto or full access: no comment snippets, paths or URLs, no merge queue reason, check names cut to 80 characters with no URLs, only what kind of thing happened, how many and by which logins; the closing tells the agent to read the pull request with source-control_read rather than to act on each item. Proven by apps/cli/test/source-control.test.ts, which reads each wake and fails if a review's instruction reaches the turn (\"wakes a watching thread\")."
-    },
-    {
       "upstream": "apps/server/src/orchestration-v2/QueuedRunOrder.ts",
       "local": "src/orchestration/QueuedRunOrder.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
@@ -540,15 +484,10 @@
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
-      "upstream": "apps/server/src/orchestration-v2/restartSteerPrompt.ts",
-      "local": "src/orchestration/restartSteerPrompt.ts",
-      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
-    },
-    {
       "upstream": "apps/server/src/orchestration-v2/RunExecutionService.ts",
       "local": "src/orchestration/RunExecutionService.ts",
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0",
-      "patch": "Ingestion hands each delivered assistant text snapshot to Unblock's AssistantTextHub (src/host/), when the host provides one, so live text reaches thread subscribers from memory. With the hub, an item's later streaming snapshots that extend its previous one go to the hub only and are stored at most 30 seconds after the first unstored one (the idle-flush timer also wakes for that), when the hub evicts the item, before the root run is finalized, and when ingestion ends for any reason; a snapshot that rewrites the item is stored at once. Such a store of root-thread text is written only while the run is current, so it never reopens an answer Stop settled, and no streaming snapshot of an item the hub closed is shown, held or stored. The commit-batch hint keeps hub-only snapshots out of the shared commit. The root run's terminal write closes the run's root assistant messages and text turn items still stored as streaming (a provider that ends a run without a final snapshot), through the hub's close, with the item status the run ends with, as Stop's settlement does. Imports Unblock's own files by their kebab-case names."
+      "patch": "Ingestion hands each delivered assistant text snapshot to Unblock's AssistantTextHub (src/host/), when the host provides one, so live text reaches thread subscribers from memory. With the hub, an item's later streaming snapshots that extend its previous one go to the hub only and are stored at most 30 seconds after the first unstored one (the idle-flush timer also wakes for that), when the hub evicts the item, before the root run is finalized, and when ingestion ends for any reason; a snapshot that rewrites the item is stored at once. Such a store of root-thread text is written only while the run is current, so it never reopens an answer Stop settled, and no streaming snapshot of an item the hub closed is shown, held or stored. The commit-batch hint keeps hub-only snapshots out of the shared commit. The root run's terminal write closes the run's root assistant messages and text turn items still stored as streaming (a provider that ends a run without a final snapshot), through the hub's close, with the item status the run ends with, as Stop's settlement does. Imports Unblock's own files by their kebab-case names. Preserves known provider failure messages during run preparation instead of overwriting with Run preparation failed."
     },
     {
       "upstream": "apps/server/src/orchestration-v2/RunFinalizationService.ts",
@@ -556,20 +495,9 @@
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
     },
     {
-      "upstream": "apps/server/src/orchestration-v2/runInterruptResult.ts",
-      "local": "src/orchestration/runInterruptResult.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
       "upstream": "apps/server/src/orchestration-v2/RunMetrics.ts",
       "local": "src/orchestration/RunMetrics.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
-      "upstream": "apps/server/src/orchestration-v2/runOutput.ts",
-      "local": "src/orchestration/runOutput.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169",
-      "patch": "The kernel serves the submit tool as threads_submitOutput, the MCP name of the threads.submitOutput command. A schema is run once when compiled, so one whose $ref cycles without end is refused at send instead of overflowing the stack at every submit, and a check that dies is a rejection, never a crash. A refused pattern says patterns are not supported, since Effect disables them by default."
     },
     {
       "upstream": "apps/server/src/orchestration-v2/RuntimePolicy.ts",
@@ -610,16 +538,6 @@
     {
       "upstream": "apps/server/src/orchestration-v2/ThreadForkService.ts",
       "local": "src/orchestration/ThreadForkService.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
-      "upstream": "apps/server/src/orchestration-v2/threadGroups.ts",
-      "local": "src/orchestration/threadGroups.ts",
-      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
-    },
-    {
-      "upstream": "apps/server/src/orchestration-v2/threadHistoryPaging.ts",
-      "local": "src/orchestration/threadHistoryPaging.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
@@ -675,13 +593,106 @@
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
-      "upstream": "apps/server/src/orchestration-v2/toolOutputImageBytes.ts",
-      "local": "src/orchestration/toolOutputImageBytes.ts",
+      "upstream": "apps/server/src/orchestration-v2/TurnItemPositionStore.ts",
+      "local": "src/orchestration/TurnItemPositionStore.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
-      "upstream": "apps/server/src/orchestration-v2/TurnItemPositionStore.ts",
-      "local": "src/orchestration/TurnItemPositionStore.ts",
+      "upstream": "apps/server/src/orchestration-v2/UserFacingErrors.ts",
+      "local": "src/orchestration/UserFacingErrors.ts",
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/WireProjection.ts",
+      "local": "src/orchestration/WireProjection.ts",
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/assistantStreaming.ts",
+      "local": "src/orchestration/assistantStreaming.ts",
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/contextBoundary.ts",
+      "local": "src/orchestration/contextBoundary.ts",
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/deferredCommandMessage.ts",
+      "local": "src/orchestration/deferredCommandMessage.ts",
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/delegatedTaskMessage.ts",
+      "local": "src/orchestration/delegatedTaskMessage.ts",
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/importedHistory.ts",
+      "local": "src/orchestration/importedHistory.ts",
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169",
+      "patch": "A moved thread carries its messages' attachments, so an imported message keeps the ones it names."
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/legacy/LegacyV1ThreadImporter.ts",
+      "local": "src/orchestration/legacy/LegacyV1ThreadImporter.ts",
+      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/messageSearchIndex.ts",
+      "local": "src/orchestration/messageSearchIndex.ts",
+      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/modelSwitch.ts",
+      "local": "src/orchestration/modelSwitch.ts",
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/noPullRequestRechecks.ts",
+      "local": "src/orchestration/noPullRequestRechecks.ts",
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/placeholderThreadTitle.ts",
+      "local": "src/orchestration/placeholderThreadTitle.ts",
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/pullRequestWatch.ts",
+      "local": "src/orchestration/pullRequestWatch.ts",
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169",
+      "patch": "Name the tool that watches and stops watching in Unblock, threads_watchPullRequest, in the wake's words. And carry no text another person wrote into a wake, which may start a turn at auto or full access: no comment snippets, paths or URLs, no merge queue reason, check names cut to 80 characters with no URLs, only what kind of thing happened, how many and by which logins; the closing tells the agent to read the pull request with source-control_read rather than to act on each item. Proven by apps/cli/test/source-control.test.ts, which reads each wake and fails if a review's instruction reaches the turn (\"wakes a watching thread\")."
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/restartSteerPrompt.ts",
+      "local": "src/orchestration/restartSteerPrompt.ts",
+      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/runInterruptResult.ts",
+      "local": "src/orchestration/runInterruptResult.ts",
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/runOutput.ts",
+      "local": "src/orchestration/runOutput.ts",
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169",
+      "patch": "The kernel serves the submit tool as threads_submitOutput, the MCP name of the threads.submitOutput command. A schema is run once when compiled, so one whose $ref cycles without end is refused at send instead of overflowing the stack at every submit, and a check that dies is a rejection, never a crash. A refused pattern says patterns are not supported, since Effect disables them by default."
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/threadGroups.ts",
+      "local": "src/orchestration/threadGroups.ts",
+      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/threadHistoryPaging.ts",
+      "local": "src/orchestration/threadHistoryPaging.ts",
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+    },
+    {
+      "upstream": "apps/server/src/orchestration-v2/toolOutputImageBytes.ts",
+      "local": "src/orchestration/toolOutputImageBytes.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
@@ -693,16 +704,6 @@
       "upstream": "apps/server/src/orchestration-v2/usageLimitRecovery.ts",
       "local": "src/orchestration/usageLimitRecovery.ts",
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
-    },
-    {
-      "upstream": "apps/server/src/orchestration-v2/UserFacingErrors.ts",
-      "local": "src/orchestration/UserFacingErrors.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
-      "upstream": "apps/server/src/orchestration-v2/WireProjection.ts",
-      "local": "src/orchestration/WireProjection.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "apps/server/src/orchestration-v2/workflowAgentAnswers.ts",
@@ -1427,11 +1428,6 @@
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
     },
     {
-      "upstream": "apps/server/src/persistence/Migrations/legacyThreadPullRequestKey.ts",
-      "local": "src/persistence/Migrations/legacyThreadPullRequestKey.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
       "upstream": "apps/server/src/persistence/Migrations/OrchestrationV2/ApplicationEventSequenceIndexes.ts",
       "local": "src/persistence/Migrations/OrchestrationV2/ApplicationEventSequenceIndexes.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
@@ -1487,6 +1483,11 @@
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
+      "upstream": "apps/server/src/persistence/Migrations/legacyThreadPullRequestKey.ts",
+      "local": "src/persistence/Migrations/legacyThreadPullRequestKey.ts",
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+    },
+    {
       "upstream": "apps/server/src/persistence/OrchestrationCommandReceipts.ts",
       "local": "src/persistence/OrchestrationCommandReceipts.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
@@ -1517,24 +1518,24 @@
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
     },
     {
-      "upstream": "apps/server/src/project/gitCloneProgress.ts",
-      "local": "src/project/gitCloneProgress.ts",
-      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
-    },
-    {
       "upstream": "apps/server/src/project/RepositoryIdentityResolver.ts",
       "local": "src/project/RepositoryIdentityResolver.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
-      "upstream": "apps/server/src/project/worktreeContainer.ts",
-      "local": "src/project/worktreeContainer.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "apps/server/src/project/WorktreeSetupTracker.ts",
       "local": "src/project/WorktreeSetupTracker.ts",
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
+    },
+    {
+      "upstream": "apps/server/src/project/gitCloneProgress.ts",
+      "local": "src/project/gitCloneProgress.ts",
+      "commit": "c3c0c17bf48d490379badcf65b8960048fc29136"
+    },
+    {
+      "upstream": "apps/server/src/project/worktreeContainer.ts",
+      "local": "src/project/worktreeContainer.ts",
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "apps/server/src/provider/ClaudeModelCatalog.ts",
@@ -1552,11 +1553,6 @@
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
-      "upstream": "apps/server/src/provider/claudeUsageLimits.ts",
-      "local": "src/provider/claudeUsageLimits.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
       "upstream": "apps/server/src/provider/CodexAudio.ts",
       "local": "src/provider/CodexAudio.ts",
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
@@ -1568,11 +1564,6 @@
       "patch": "Our orchestration instructions are one section with no variant for agents without native subagents and no theme routing (this build serves no theme tools), so they take no argument."
     },
     {
-      "upstream": "apps/server/src/provider/codexLaunchArgs.ts",
-      "local": "src/provider/codexLaunchArgs.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
-    },
-    {
       "upstream": "apps/server/src/provider/CodexManagedErrors.ts",
       "local": "src/provider/CodexManagedErrors.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
@@ -1581,11 +1572,6 @@
       "upstream": "apps/server/src/provider/CodexMcpElicitation.ts",
       "local": "src/provider/CodexMcpElicitation.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
-      "upstream": "apps/server/src/provider/codexModelCatalog.ts",
-      "local": "src/provider/codexModelCatalog.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
       "upstream": "apps/server/src/provider/CodexProvider.ts",
@@ -1605,11 +1591,6 @@
     {
       "upstream": "apps/server/src/provider/CodexTurnTokenUsage.ts",
       "local": "src/provider/CodexTurnTokenUsage.ts",
-      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
-    },
-    {
-      "upstream": "apps/server/src/provider/codexUsageLimits.ts",
-      "local": "src/provider/codexUsageLimits.ts",
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
     },
     {
@@ -1663,11 +1644,6 @@
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
     },
     {
-      "upstream": "apps/server/src/provider/model-manifest.json",
-      "local": "src/provider/model-manifest.json",
-      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
-    },
-    {
       "upstream": "apps/server/src/provider/ModelManifest.ts",
       "local": "src/provider/ModelManifest.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
@@ -1676,6 +1652,31 @@
       "upstream": "apps/server/src/provider/ProviderInstallationGate.ts",
       "local": "src/provider/ProviderInstallationGate.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+    },
+    {
+      "upstream": "apps/server/src/provider/claudeUsageLimits.ts",
+      "local": "src/provider/claudeUsageLimits.ts",
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+    },
+    {
+      "upstream": "apps/server/src/provider/codexLaunchArgs.ts",
+      "local": "src/provider/codexLaunchArgs.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "apps/server/src/provider/codexModelCatalog.ts",
+      "local": "src/provider/codexModelCatalog.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "apps/server/src/provider/codexUsageLimits.ts",
+      "local": "src/provider/codexUsageLimits.ts",
+      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
+    },
+    {
+      "upstream": "apps/server/src/provider/model-manifest.json",
+      "local": "src/provider/model-manifest.json",
+      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
     },
     {
       "upstream": "apps/server/src/pullRequest/linkedThreads.ts",
@@ -1733,30 +1734,10 @@
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
     },
     {
-      "upstream": "apps/server/src/vcs/binaryFormatDiff.ts",
-      "local": "src/vcs/binaryFormatDiff.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
-    },
-    {
       "upstream": "apps/server/src/vcs/CheckoutCloner.ts",
       "local": "src/vcs/CheckoutCloner.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169",
       "patch": "No native dependency: drops the macOS clonefile branch through ffi-rs, so there is no cloner and the copy-on-write worktree cache stays off."
-    },
-    {
-      "upstream": "apps/server/src/vcs/checkpointCaptureIndex.ts",
-      "local": "src/vcs/checkpointCaptureIndex.ts",
-      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
-    },
-    {
-      "upstream": "apps/server/src/vcs/gitIndexStat.ts",
-      "local": "src/vcs/gitIndexStat.ts",
-      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
-    },
-    {
-      "upstream": "apps/server/src/vcs/gitRefs.ts",
-      "local": "src/vcs/gitRefs.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "apps/server/src/vcs/GitVcsDriver.ts",
@@ -1769,11 +1750,6 @@
       "local": "src/vcs/GitVcsDriverCore.ts",
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0",
       "patch": "Remove only the record of the app's own missing worktree, never prune every missing worktree of the user's repository."
-    },
-    {
-      "upstream": "apps/server/src/vcs/removeEmptyDirectory.ts",
-      "local": "src/vcs/removeEmptyDirectory.ts",
-      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
     },
     {
       "upstream": "apps/server/src/vcs/VcsAutomaticFetchInterval.ts",
@@ -1813,6 +1789,31 @@
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
     },
     {
+      "upstream": "apps/server/src/vcs/binaryFormatDiff.ts",
+      "local": "src/vcs/binaryFormatDiff.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "apps/server/src/vcs/checkpointCaptureIndex.ts",
+      "local": "src/vcs/checkpointCaptureIndex.ts",
+      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
+    },
+    {
+      "upstream": "apps/server/src/vcs/gitIndexStat.ts",
+      "local": "src/vcs/gitIndexStat.ts",
+      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
+    },
+    {
+      "upstream": "apps/server/src/vcs/gitRefs.ts",
+      "local": "src/vcs/gitRefs.ts",
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+    },
+    {
+      "upstream": "apps/server/src/vcs/removeEmptyDirectory.ts",
+      "local": "src/vcs/removeEmptyDirectory.ts",
+      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
+    },
+    {
       "upstream": "apps/server/src/vcs/worktreeCheckoutCache.ts",
       "local": "src/vcs/worktreeCheckoutCache.ts",
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
@@ -1826,6 +1827,35 @@
       "upstream": "apps/server/src/vcs/worktreeRemoval.ts",
       "local": "src/vcs/worktreeRemoval.ts",
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
+    },
+    {
+      "upstream": "apps/server/src/workflows/WorkflowAgents.ts",
+      "local": "src/workflows/WorkflowAgents.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "apps/server/src/workflows/WorkflowEngine.ts",
+      "local": "src/workflows/WorkflowEngine.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282",
+      "patch": "A signal kept while a question opened is not delivered to it when its sender is nameless, matching workflow.ts: only a named sender answers a question early. list passes its workflow filter to runsWhere. layer takes the cluster's sharding configuration, so a host can bound how long the engine waits for running entities as it closes."
+    },
+    {
+      "upstream": "apps/server/src/workflows/WorkflowForge.ts",
+      "local": "src/workflows/WorkflowForge.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282",
+      "patch": "Only the forge's interface, helpers and the unavailable stand-in: the layer over the server's issue, pull request and project services is left out, with the imports only it used, as the workflows extension reaches code hosts through commands."
+    },
+    {
+      "upstream": "apps/server/src/workflows/WorkflowStore.ts",
+      "local": "src/workflows/WorkflowStore.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282",
+      "patch": "stepEnded's conditional second statement is made void, which effect 4.2.1's andThen overloads need to accept the union."
+    },
+    {
+      "upstream": "apps/server/src/workflows/Workflows.ts",
+      "local": "src/workflows/Workflows.ts",
+      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282",
+      "patch": "list takes a workflow, so a page of one workflow's runs is filtered in SQL instead of after reading the newest 500 of all."
     },
     {
       "upstream": "apps/server/src/workflows/options.ts",
@@ -1859,37 +1889,13 @@
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
-      "upstream": "apps/server/src/workflows/WorkflowAgents.ts",
-      "local": "src/workflows/WorkflowAgents.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
-    },
-    {
-      "upstream": "apps/server/src/workflows/WorkflowEngine.ts",
-      "local": "src/workflows/WorkflowEngine.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282",
-      "patch": "A signal kept while a question opened is not delivered to it when its sender is nameless, matching workflow.ts: only a named sender answers a question early. list passes its workflow filter to runsWhere. layer takes the cluster's sharding configuration, so a host can bound how long the engine waits for running entities as it closes."
-    },
-    {
-      "upstream": "apps/server/src/workflows/WorkflowForge.ts",
-      "local": "src/workflows/WorkflowForge.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282",
-      "patch": "Only the forge's interface, helpers and the unavailable stand-in: the layer over the server's issue, pull request and project services is left out, with the imports only it used, as the workflows extension reaches code hosts through commands."
-    },
-    {
-      "upstream": "apps/server/src/workflows/Workflows.ts",
-      "local": "src/workflows/Workflows.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282",
-      "patch": "list takes a workflow, so a page of one workflow's runs is filtered in SQL instead of after reading the newest 500 of all."
-    },
-    {
-      "upstream": "apps/server/src/workflows/WorkflowStore.ts",
-      "local": "src/workflows/WorkflowStore.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282",
-      "patch": "stepEnded's conditional second statement is made void, which effect 4.2.1's andThen overloads need to accept the union."
-    },
-    {
       "upstream": "apps/server/src/workspace/KnownWorkspaces.ts",
       "local": "src/workspace/KnownWorkspaces.ts",
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+    },
+    {
+      "upstream": "apps/server/src/workspace/TaskFolderStore.ts",
+      "local": "src/workspace/TaskFolderStore.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
@@ -1897,11 +1903,6 @@
       "local": "src/workspace/restoreMissingWorktree.ts",
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0",
       "patch": "Cut edge: reads the project's current branch with currentBranch instead of the status cache, which is not in this build. Remove only the record of the app's own missing worktree, never prune every missing worktree of the user's repository."
-    },
-    {
-      "upstream": "apps/server/src/workspace/TaskFolderStore.ts",
-      "local": "src/workspace/TaskFolderStore.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "apps/server/src/workspace/workspaceLease.ts",
@@ -1991,13 +1992,13 @@
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
     },
     {
-      "upstream": "apps/server/src/process/providerProcesses.ts",
-      "local": "src/process/providerProcesses.ts",
+      "upstream": "apps/server/src/process/SpawnWorker.ts",
+      "local": "src/process/SpawnWorker.ts",
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
     },
     {
-      "upstream": "apps/server/src/process/SpawnWorker.ts",
-      "local": "src/process/SpawnWorker.ts",
+      "upstream": "apps/server/src/process/providerProcesses.ts",
+      "local": "src/process/providerProcesses.ts",
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
     },
     {
@@ -2021,11 +2022,6 @@
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
     },
     {
-      "upstream": "apps/server/src/provider/claudeResetCredits.ts",
-      "local": "src/provider/claudeResetCredits.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
       "upstream": "apps/server/src/provider/CodexManagedRuntime.ts",
       "local": "src/provider/CodexManagedRuntime.ts",
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
@@ -2036,14 +2032,19 @@
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
-      "upstream": "apps/server/src/provider/providerCompatibility.ts",
-      "local": "src/provider/providerCompatibility.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
-    },
-    {
       "upstream": "apps/server/src/provider/ProviderInstanceRegistry.ts",
       "local": "src/provider/ProviderInstanceRegistry.ts",
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
+    },
+    {
+      "upstream": "apps/server/src/provider/claudeResetCredits.ts",
+      "local": "src/provider/claudeResetCredits.ts",
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+    },
+    {
+      "upstream": "apps/server/src/provider/providerCompatibility.ts",
+      "local": "src/provider/providerCompatibility.ts",
+      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
     },
     {
       "upstream": "apps/server/src/pullRequest/PullRequestService.ts",

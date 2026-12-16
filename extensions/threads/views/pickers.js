@@ -1183,6 +1183,8 @@ function settingsModelPicker({
   writer,
   inline,
   value,
+  placeholder,
+  labelPrefix,
   providers,
   disabled,
   onChange,
@@ -1198,13 +1200,19 @@ function settingsModelPicker({
   const model = provider?.models?.find((m) => m.slug === value?.model);
   const agent =
     provider?.name ??
-    { claudeAgent: "Claude Code", codex: "Codex", grokBuild: "Grok Build" }[agentId] ??
+    {
+      claudeAgent: "Claude Code",
+      codex: "Codex",
+      antigravity: "Antigravity",
+      grok: "Grok Build",
+      grokBuild: "Grok Build",
+    }[agentId] ??
     "Provider";
   const display = value?.model
     ? displayName(model, value.model)
     : writer
       ? agent + " · Default"
-      : "Choose model";
+      : (placeholder ?? "Choose model");
   const pick = writer
     ? { provider: agentId, slug: value.model, options: {} }
     : pickOf({ modelSelection: value }, providers, true);
@@ -1227,7 +1235,7 @@ function settingsModelPicker({
       ...control,
       role: "button",
       label:
-        (writer ? "Text generation model: " : "Default model: ") +
+        (labelPrefix ?? (writer ? "Text generation model: " : "Default model: ")) +
         (value?.model ? agent + ", " : "") +
         display +
         (detail ? ", " + detail : ""),

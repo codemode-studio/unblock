@@ -20,8 +20,10 @@ const {
 
 const glyphs = {
   "agent-acp": "agent",
+  "agent-antigravity": "agent",
   "agent-claude": "claude",
   "agent-codex": "codex",
+  "agent-grok": "grokBuild",
   automations: "automations",
   bots: "agent",
   browser: "globe",

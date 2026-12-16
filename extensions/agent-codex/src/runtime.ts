@@ -4,7 +4,11 @@ import {
   THREAD_HOME_ENV,
   THREAD_SOCKET_ENV,
 } from "@unblock/contracts/kernel";
-import type { CodexSettings, ModelSelection } from "@unblock/orchestration-contracts";
+import type {
+  CodexSettings,
+  ModelSelection,
+  ServerProviderModel,
+} from "@unblock/orchestration-contracts";
 import { DEFAULT_TEXT_GENERATION_MODEL } from "@unblock/orchestration-contracts";
 import * as HostProcess from "@unblock/orchestration-shared/HostProcess";
 import * as TextWriter from "@unblock/orchestration/host/text-writer";
@@ -65,6 +69,7 @@ export const adapterFor = (
   settings: CodexSettings,
   onUsageLimits: (report: ProviderUsageLimitsReport) => Effect.Effect<void>,
   identity: Identity = DEFAULT_IDENTITY,
+  models?: Effect.Effect<ReadonlyArray<ServerProviderModel>>,
 ) =>
   CodexAdapterV2.createCodexAdapterV2(
     {
@@ -74,7 +79,7 @@ export const adapterFor = (
       enabled: true,
       config: settings,
     },
-    { onUsageLimits },
+    { onUsageLimits, ...(models === undefined ? {} : { models }) },
   ).pipe(
     Effect.provide(
       Layer.mergeAll(CodexAdapterV2.layerAppServerClientFactory, NodeCrypto.layerDigest),

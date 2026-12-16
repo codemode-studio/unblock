@@ -1,0 +1,13 @@
+{
+  "section.antigravity": "Antigravity",
+  "setting.program.label": "Program",
+  "setting.program.placeholder": "agy",
+  "setting.program.sensitive": "Hidden path",
+  "setting.launchArguments.label": "Extra launch arguments",
+  "setting.launchArguments.placeholder": "Optional",
+  "setting.launchArguments.sensitive": "Hidden arguments",
+  "setting.home.label": "Gemini folder",
+  "setting.home.hint": "Sets GEMINI_HOME for new sessions.",
+  "setting.home.placeholder": "~/.gemini",
+  "setting.home.sensitive": "Hidden path"
+}

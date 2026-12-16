@@ -22,6 +22,7 @@ const checkout = require("./checkout");
 const session = require("./session");
 const edits = new Map();
 const attachments = require("./attachments");
+const { resolveNewThreadModelSelection } = require("./usage-limits");
 let serial = 1;
 const outgoing = [];
 let active;
@@ -62,6 +63,8 @@ const commandErrors = new Map();
 const unknownOutcome = "Connection lost. Check the thread before trying again.";
 const recoveries = new Map();
 let draftChoice;
+let draftFallbackDismissed = false;
+let draftFallbackVersion;
 let modelChoice;
 let created;
 let submission;
@@ -992,11 +995,16 @@ function visibleProviders(list, hiddenModels, currentSelection) {
 function draftComposer(view, input) {
   const { source, projectReady } = input;
   const base = draftInput(input);
+  if (draftFallbackVersion !== input.draftVersion) {
+    draftFallbackVersion = input.draftVersion;
+    draftFallbackDismissed = false;
+  }
   const shownProviders = visibleProviders(
     providers,
     input.hiddenModels,
     draftChoice?.modelSelection,
   );
+  let activeFallback = null;
   return timeline.draft(view, base, shownProviders, {
     loadError: input.projectError,
     refreshModels,
@@ -1015,19 +1023,37 @@ function draftComposer(view, input) {
           projectId: selected.id,
           runtimeMode: input.defaultPermissions ?? "approval-required",
         };
+        draftFallbackDismissed = false;
       }
       const inherited =
         selected.noProject || selected.id === source?.projectId ? source?.modelSelection : null;
+      const baseDefault = selected.defaultModelSelection ?? input.defaultModel ?? inherited;
+      const resolved = resolveNewThreadModelSelection({
+        defaultSelection: baseDefault,
+        explicitSelection: draftChoice.modelSelection ?? null,
+        fallbackSelection: input.fallbackModel ?? null,
+        providers,
+      });
+      activeFallback =
+        !draftFallbackDismissed && resolved.fallback
+          ? {
+              ...resolved.fallback,
+              onUseDefault: () => {
+                draftChoice.modelSelection = resolved.fallback.defaultSelection;
+                draftFallbackDismissed = true;
+              },
+              onDismiss: () => {
+                draftFallbackDismissed = true;
+              },
+            }
+          : null;
       return {
         threadId: "new",
         runtimeMode: draftChoice.runtimeMode,
-        modelSelection:
-          draftChoice.modelSelection ??
-          selected.defaultModelSelection ??
-          input.defaultModel ??
-          inherited,
+        modelSelection: resolved.selection,
       };
     },
+    fallbackNotice: () => activeFallback,
     access(mode) {
       draftChoice.runtimeMode = mode;
     },
@@ -1176,6 +1202,23 @@ function content(view, input) {
     commandFeedback:
       commandFeedback(bot?.id ?? threadId) ?? (bot ? headerFeedback(threadId, connected) : null),
     failedRun: run?.status === "failed" && !submission ? run.id : null,
+    limitRecovery:
+      !bot && run?.status === "failed" && !submission && selectedThread
+        ? {
+            runId: run.id,
+            resetAt: selectedThread.usageLimitResetAt ?? null,
+            stoppedAt: run.completedAt ?? run.updatedAt ?? selectedThread.updatedAt ?? null,
+            settled: !!selectedThread.settledAt,
+            requestPending: hasPendingRequest,
+            snoozedUntil: selectedThread.snoozedUntil ?? null,
+            recovery: selectedThread.limitRecovery ?? null,
+            pending: pending?.id === "threads.setLimitRecovery",
+            onChange(update) {
+              if (unavailable || pending) return;
+              command("threads.setLimitRecovery", { threadId, ...update });
+            },
+          }
+        : null,
     unavailable,
     recovery: recoveryFor(threadId),
     ...attachments.controls(threadId, call, !!pending || !!awaitingRun || unavailable),

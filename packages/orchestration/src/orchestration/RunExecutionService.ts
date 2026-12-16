@@ -1331,7 +1331,8 @@ export const layer: Layer.Layer<
                 terminal: makeFailedTerminalEvent(
                   makeProviderFailure({
                     cause: Cause.squash(cause),
-                    message: "Run preparation failed.",
+                    message:
+                      knownProviderFailureMessage(Cause.squash(cause)) ?? "Run preparation failed.",
                     class: "unknown",
                   }),
                   input.providerTurnOrdinal * 100 + 1,
