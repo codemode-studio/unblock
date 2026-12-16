@@ -64,7 +64,9 @@ function summarizeTrigger(automation) {
     return "Scheduled";
   }
   if (trigger.kind === "events.topic") {
-    return typeof trigger.topic === "string" && trigger.topic ? trigger.topic : "Event topic";
+    return typeof trigger.topic === "string" && trigger.topic
+      ? "Event · " + trigger.topic
+      : "Event topic";
   }
   if (trigger.kind === "inbox.item") {
     const k =
@@ -332,6 +334,10 @@ module.exports = function createBotInspector({
     const routineRows = [];
     botRoutines.forEach((item, idx) => {
       if (idx > 0) routineRows.push(box({ w: "full", h: 1, fill: "border-weak", shrink: false }));
+      const lastFailed = item.lastRun?.status === "failed";
+      const subtitle = lastFailed
+        ? item.lastRun.error || "Last run failed"
+        : summarizeTrigger(item);
       routineRows.push(
         row(
           {
@@ -341,24 +347,32 @@ module.exports = function createBotInspector({
             focusable: connected,
             w: "full",
             px: 12,
-            py: 10,
+            pt: 11,
+            pb: 9,
             gap: 8,
             align: "center",
             hover: "surface-hover",
             onPress: () => {
               if (!connected) return;
               routineMenuId = null;
-              onEditRoutine?.(bot, item, "settings");
+              onEditRoutine?.(bot, item, lastFailed ? "runs" : "settings");
             },
           },
           [
-            icon(routineIcon(item), item.enabled === false ? "icon-weaker" : "icon-base", 14),
+            icon(
+              routineIcon(item),
+              lastFailed ? "status-danger" : item.enabled === false ? "icon-weaker" : "icon-base",
+              14,
+            ),
             col({ grow: 1, minW: 0, gap: 2 }, [
               label(item.name, "control", {
                 color: item.enabled === false ? "text-weak" : "text-strong",
                 truncate: true,
               }),
-              label(summarizeTrigger(item), "meta", { color: "text-weaker", truncate: true }),
+              label(subtitle, "meta", {
+                color: lastFailed ? "status-danger" : "text-weaker",
+                truncate: true,
+              }),
             ]),
             settingsSwitch({
               key: "bot-routine-toggle-" + item.id,
