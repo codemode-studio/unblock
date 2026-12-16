@@ -21,14 +21,7 @@ fn main() {
             rune_args.push(arg);
         }
     }
-    let app = rune::App::new(unblock_app::window::spec())
-        .chrome(unblock_app::window::CHROME)
-        .args(rune_args);
-    if let Some(path) = socket {
-        app.on_modifiers(unblock_app::window::modifiers)
-            .init(move || unblock_app::window::live(path.into()))
-            .run();
-    } else {
-        app.run();
-    }
+    unblock_app::window::app(socket.map(Into::into))
+        .args(rune_args)
+        .run();
 }

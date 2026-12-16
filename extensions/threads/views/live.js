@@ -34,6 +34,7 @@ let comparison;
 let reader;
 let terminal;
 let stream;
+let streamRevision = 0;
 let loaded = false;
 let items = new Map();
 const decisions = new Map();
@@ -151,7 +152,8 @@ function apply(item) {
     } else older = historyPage(item.historyCursor);
     decisions.clear();
     for (const request of item.projection.runtimeRequests ?? []) recordDecision(request);
-    items = new Map(item.projection.visibleTurnItems.map((entry) => [entry.item.id, entry.item]));
+    items = new Map();
+    for (const entry of item.projection.visibleTurnItems) items.set(entry.item.id, entry.item);
     runs.clear();
     for (const r of item.projection.runs) runs.set(r.id, r);
     run = item.projection.runs.findLast((r) => !r.queueHeld && r.status !== "queued");
@@ -196,15 +198,15 @@ function apply(item) {
   if (item.done) {
     record.streaming = false;
     record.status = "completed";
+    return true;
   }
-  return true;
+  return { delta: id };
 }
 
 function recover(reason, interrupted) {
   const preview = interrupted && submission.clientId ? submission : null;
-  const { threadId, clientId, text, draftVersion, attachments: files } = submission;
+  const { threadId, clientId, text, attachments: files } = submission;
   submission = null;
-  if (threadId === "new" && activeDraft !== draftVersion) return;
   const send = {
     text,
     reason,
@@ -272,21 +274,28 @@ function refresh() {
   const current = active ?? "new";
   const recovery = recoveries.get(current);
   if (recovery?.preview && !recovery.canonical && loaded) return;
-  const received = recovery?.canonical && hasMessage(recovery.canonical);
-  const rows = Array.from(items.values(), (item) => ({ item }));
+  const outsideHistory = loaded && !!older?.cursor;
+  const received =
+    !!recovery?.canonical &&
+    (hasMessage(recovery.canonical) || (outsideHistory && !!recovery.recorded));
+  const list = Array.from(items.values());
   let preview = received ? null : recovery?.preview;
   if (submission?.threadId === current) {
-    if (submission.messageId && hasMessage(submission.messageId)) submission = null;
+    if (
+      submission.messageId &&
+      (hasMessage(submission.messageId) || (outsideHistory && submission.reconnected))
+    )
+      submission = null;
     else {
       if (
         !submission.messageId &&
-        rows.some(({ item }) => item.type === "user_message" && !submission.before.has(item.id))
+        list.some((item) => item.type === "user_message" && !submission.before.has(item.id))
       )
         return;
       preview = submission;
     }
   }
-  timeline.update(current, rows, decisions, activeRun(), runs, preview, older?.items);
+  timeline.update(current, list, decisions, activeRun(), runs, preview, older?.items);
   if (received) return confirmed(current);
 }
 
@@ -404,6 +413,49 @@ function prepend({ result, error }) {
   return refresh();
 }
 
+function findItem(entryId) {
+  const direct = items.get(entryId) ?? older?.items.get(entryId);
+  if (direct) return direct;
+  for (const page of [items, older?.items]) {
+    if (!page) continue;
+    for (const item of page.values()) if (item.messageId === entryId) return item;
+  }
+  return null;
+}
+
+function resolveFindMatch(query, index, total, match, key, fetchedHistory) {
+  if (!match) {
+    find.result = { query, index, total };
+    return;
+  }
+  const { entryId, occurrence, historyCursor } = match;
+  let item = findItem(entryId);
+  let history;
+  if (!item && historyCursor) {
+    const page = find.page;
+    history =
+      fetchedHistory ??
+      (page?.cursor === historyCursor && page.revision === streamRevision ? page.items : null);
+    if (!history) {
+      find.pending = {
+        key: call("command.invoke", "threads.history", { threadId: active, cursor: historyCursor }),
+        query,
+        index,
+        revision: streamRevision,
+        search: { totalMatches: total, activeIndex: index, match },
+      };
+      return;
+    }
+    item = history.find(({ item: hit }) => hit.messageId === entryId || hit.id === entryId)?.item;
+  }
+  if (!item) {
+    find.result = null;
+    find.error = "This result is no longer available. Search again.";
+    return;
+  }
+  find.result = { query, index, total, history, hit: { item, occurrence, query, key } };
+}
+
 function openFind() {
   if (find) {
     find.revision++;
@@ -412,28 +464,60 @@ function openFind() {
   find = {
     query: "",
     revision: 0,
+    cache: null,
+    page: null,
     dismiss() {
       find = null;
     },
     search(text, index) {
       const query = text.trim();
+      const changed = this.query.trim() !== query;
+      this.query = text;
+      if (changed) {
+        this.cache = null;
+        this.page = null;
+      } else if (index === undefined && !this.error) return;
       this.error = null;
       if (!query) {
         this.pending = null;
         this.result = null;
         return;
       }
+      index ??= 0;
+      if (this.pending?.query === query && this.pending.index === index) return;
+      if (this.cache && this.cache.query === query && this.cache.revision === streamRevision) {
+        const entry = this.cache.entries.find(
+          (e) => index >= e.startIndex && index < e.startIndex + e.count,
+        );
+        if (entry) {
+          this.pending = null;
+          resolveFindMatch(
+            query,
+            index,
+            this.cache.total,
+            {
+              entryId: entry.entryId,
+              runId: entry.runId,
+              occurrence: index - entry.startIndex,
+              historyCursor: entry.historyCursor,
+            },
+            "local-" + ++serial,
+          );
+          return;
+        }
+      }
       this.pending = {
         key: call("command.invoke", "threads.find", { threadId: active, query, index }),
         query,
         index,
+        revision: streamRevision,
       };
     },
   };
 }
 
 function found(frame) {
-  const { query, search } = find.pending;
+  const { query, search, revision } = find.pending;
   find.pending = null;
   if (frame.error) {
     find.result = null;
@@ -441,34 +525,14 @@ function found(frame) {
     return;
   }
   const { totalMatches: total, activeIndex: index, match } = search ?? frame.result;
-  if (!match) {
-    find.result = { query, index, total };
-    return;
+  if (!search && Array.isArray(frame.result?.entries) && revision === streamRevision) {
+    find.cache = { query, revision, total, entries: frame.result.entries };
   }
-  const { entryId, occurrence, historyCursor } = match;
-  const matches = (item) => item.messageId === entryId || item.id === entryId;
-  let item =
-    Array.from(items.values()).find(matches) ??
-    (older && Array.from(older.items.values()).find(matches));
-  let history;
-  if (!item && search) {
-    history = frame.result.items;
-    item = history.find((entry) => matches(entry.item))?.item;
-  } else if (!item && historyCursor) {
-    find.pending = {
-      key: call("command.invoke", "threads.history", { threadId: active, cursor: historyCursor }),
-      query,
-      index,
-      search: frame.result,
-    };
-    return;
+  if (search && match?.historyCursor && Array.isArray(frame.result?.items)) {
+    if (revision === streamRevision)
+      find.page = { cursor: match.historyCursor, revision, items: frame.result.items };
   }
-  if (!item) {
-    find.result = null;
-    find.error = "This result is no longer available. Search again.";
-    return;
-  }
-  find.result = { query, index, total, history, hit: { item, occurrence, query, key: frame.id } };
+  resolveFindMatch(query, index, total, match, frame.id, search ? frame.result.items : null);
 }
 
 function refreshDetails() {
@@ -551,8 +615,9 @@ function receive(frame) {
         send.canonical = frame.result.messageId;
         if (frame.result.recorded === true) {
           send.clientId = null;
+          send.recorded = true;
           if (!send.preview) return confirmed(threadId);
-          if (threadId === active) refresh();
+          if (threadId === active) return refresh();
           return;
         }
         if (threadId === active && hasMessage(send.canonical)) return refresh();
@@ -637,12 +702,18 @@ function receive(frame) {
       loaded = false;
       return;
     }
-    let changed = false;
+    let full = false;
+    let deltas = null;
     for (const { item } of frame.result) {
       if (frame.id !== stream) break;
-      if (apply(item)) changed = true;
+      const change = apply(item);
+      if (change === true) full = true;
+      else if (change) (deltas ??= new Set()).add(change.delta);
     }
-    if (changed && loaded) return refresh();
+    if (full || deltas) streamRevision++;
+    if (!loaded) return;
+    if (full) return refresh();
+    if (deltas && !timeline.appendText(active, deltas)) return refresh();
   } else if (pending && frame.id === pending.key) {
     const { id, text, model, threadId: owner } = pending;
     pending = null;
@@ -667,7 +738,7 @@ function receive(frame) {
       created.threadId = threadId;
       submission.threadId = threadId;
       sendSubmitted(false);
-      if (!active) return threadId;
+      if (!active && activeDraft === submission.draftVersion) return threadId;
     } else if (id === "threads.send") {
       const { delivery, runId, messageId } = frame.result;
       if (delivery === "started" && active === submission.threadId) awaitingRun = runId;
@@ -703,6 +774,7 @@ function offline() {
   pending = null;
   created = null;
   if (!submission?.messageId) submission = null;
+  else submission.reconnected = true;
   catalog = null;
   catalogPending = false;
   catalogError = null;
@@ -797,7 +869,8 @@ function commandFeedback(threadId) {
 
 function content(view, input) {
   const { thread, connected, draft, cwd } = input;
-  if (draft && pending?.id !== "threads.create") return draftComposer(view, input);
+  if (draft && !(pending?.id === "threads.create" && activeDraft === submission?.draftVersion))
+    return draftComposer(view, input);
   const threadId = thread?.threadId ?? "new";
   const unavailable = !connected || !loaded;
   const running = unavailable ? null : activeRun();
@@ -807,6 +880,8 @@ function content(view, input) {
     modelChoice = null;
   const modelSelection = modelChoice ?? current.modelSelection ?? running?.modelSelection;
   const provider = providers.find((p) => p.id === modelSelection?.instanceId);
+  const recovery = recoveries.get(threadId);
+  const holdingSnapshot = !!recovery?.preview && !recovery.canonical;
   return timeline.render(view, { thread: { ...current, modelSelection }, cwd }, providers, {
     refreshModels,
     find,
@@ -818,14 +893,15 @@ function content(view, input) {
     recovery: recoveryFor(threadId),
     ...attachments.controls(threadId, call, !!pending || !!awaitingRun || unavailable),
     running,
-    older: older?.cursor ? older : null,
+    older: older?.cursor && !holdingSnapshot ? older : null,
     steering: provider?.capabilities?.turns?.supportsActiveSteering,
     send: (text, primary) => submit(threadId, text, primary),
-    stop: () => command("threads.interrupt", { threadId, runId: running.id }),
+    stop: pending ? undefined : () => command("threads.interrupt", { threadId, runId: running.id }),
     savingModel,
     model: chooseModel,
     access: (accessMode) => command("threads.setAccessMode", { threadId, accessMode }),
     answer(request) {
+      if (pending) return null;
       const base = { threadId, requestId: request.requestId };
       return (decision, note) => {
         if (request.type === "approval_request") {
@@ -894,6 +970,7 @@ module.exports = {
   receive,
   keepDraft(threadId) {
     const send = recoveries.get(threadId);
+    if (!send) return;
     send.edited = true;
     if (attachments.take(threadId)?.length) send.reattach = true;
   },
@@ -1003,7 +1080,8 @@ module.exports = {
     if (connected && (!catalog || (draft && activeDraft !== input.draftVersion))) refreshModels();
     if (activeDraft !== input.draftVersion) {
       draftChoice = null;
-      if (draft) recoveries.delete("new");
+      const stale = recoveries.get("new");
+      if (draft && stale?.groupId && stale.groupId !== input.group?.id) recoveries.delete("new");
     }
     activeDraft = input.draftVersion;
     if (connected && thread && !details && !draft) {

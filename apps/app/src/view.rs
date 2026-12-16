@@ -18,13 +18,17 @@ pub struct View {
     released: Released,
     fields: TextFields,
     drawings: RefCell<HashMap<String, Drawing>>,
+    exports: RefCell<(Option<u64>, HashMap<String, JsFn>)>,
     generation: Cell<u64>,
+    drawn: Cell<u64>,
 }
 
 struct Drawing {
     last_used: u64,
     mounted: Weak<()>,
+    entry: String,
     version: u64,
+    motion_revision: u64,
     reduced: bool,
     args: Vec<Data>,
     node: El,
@@ -1633,11 +1637,46 @@ impl View {
             fields,
             script: Script::with_options(name, sources, options),
             drawings: RefCell::default(),
+            exports: RefCell::default(),
             generation: Cell::default(),
+            drawn: Cell::default(),
         }
     }
 
-    pub(crate) fn refresh_actions(&self, tx: &mut rune::Tx) {
+    pub(crate) fn drawn(&self) -> u64 {
+        self.drawn.get()
+    }
+
+    fn export_fn(&self, entry: &str) -> Option<JsFn> {
+        let vm_id = self.script.vm_id()?;
+        let mut exports = self.exports.borrow_mut();
+        if exports.0 != Some(vm_id) {
+            exports.0 = Some(vm_id);
+            exports.1.clear();
+        }
+        if let Some(func) = exports.1.get(entry) {
+            return Some(func.clone());
+        }
+        let func = self.script.module().and_then(|module| {
+            self.script
+                .with_ctx(|ctx| module.get_fn(ctx, entry))
+                .flatten()
+        })?;
+        exports.1.insert(entry.to_owned(), func.clone());
+        Some(func)
+    }
+
+    pub(crate) fn eval(
+        &self,
+        entry: &str,
+        args: &[Data],
+    ) -> Option<Result<Data, rune_psychoscript::ScriptError>> {
+        let func = self.export_fn(entry)?;
+        Some(self.script.eval_fn(&func, args))
+    }
+
+    pub(crate) fn refresh_actions(&self, tx: &mut rune::Tx) -> bool {
+        let mut refreshed = false;
         for field in self
             .fields
             .borrow()
@@ -1645,7 +1684,9 @@ impl View {
             .filter(|f| f.action.is_mounted() && f.filled.get())
         {
             tx.retained_only(field.action.token());
+            refreshed = true;
         }
+        refreshed
     }
 
     pub(crate) fn shortcut(&self, event: &rune::KeyEvent) -> Option<ShortcutAction> {
@@ -1678,21 +1719,30 @@ impl View {
 
     pub fn set_reduced_transparency(&self, opaque: bool) {
         if self.motion.opaque.replace(opaque) != opaque {
-            self.drawings.borrow_mut().clear();
             self.motion.invalidate();
         }
     }
 
     pub fn slot(&self, entry: &str, key: &str, args: &[Data]) -> El {
         self.begin_frame();
-        let cached = self.drawings.borrow_mut().get_mut(key).and_then(|d| {
-            d.last_used = self.generation.get();
-            (d.version == self.script.version()
-                && d.reduced == self.script.reduced_motion()
-                && d.args == args)
-                .then(|| d.node.clone())
-        });
-        let node = cached.unwrap_or_else(|| self.draw(entry, key, args));
+        let version = self.script.version();
+        let motion_revision = self.motion.revision();
+        let reduced = self.script.reduced_motion();
+        let generation = self.generation.get();
+        if let Some(d) = self.drawings.borrow_mut().get_mut(key) {
+            d.last_used = generation;
+            if d.entry == entry
+                && d.version == version
+                && d.motion_revision == motion_revision
+                && d.reduced == reduced
+                && d.args == args
+            {
+                let mounted = d.mounted.upgrade().unwrap_or_default();
+                d.mounted = Arc::downgrade(&mounted);
+                return d.node.clone().data(mounted);
+            }
+        }
+        let node = self.draw(entry, key, args);
         let mut drawings = self.drawings.borrow_mut();
         let Some(drawing) = drawings.get_mut(key) else {
             return node;
@@ -1703,12 +1753,8 @@ impl View {
     }
 
     pub fn draw(&self, entry: &str, key: &str, args: &[Data]) -> El {
-        let render = self.script.module().and_then(|module| {
-            self.script
-                .with_ctx(|ctx| module.get_fn(ctx, entry))
-                .flatten()
-        });
-        if let Some(render) = render {
+        if let Some(render) = self.export_fn(entry) {
+            self.drawn.set(self.drawn.get().wrapping_add(1));
             match self.script.try_render_fn::<Window>(true, &render, args) {
                 Ok(node) => {
                     let drawing = node.unwrap_or_else(el);
@@ -1717,7 +1763,9 @@ impl View {
                         Drawing {
                             last_used: self.generation.get(),
                             mounted: Weak::new(),
+                            entry: entry.to_owned(),
                             version: self.script.version(),
+                            motion_revision: self.motion.revision(),
                             reduced: self.script.reduced_motion(),
                             args: args.to_vec(),
                             node: drawing.clone(),

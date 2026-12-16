@@ -46,6 +46,7 @@ const footerPad = 10;
 const sections = ["pinned", "active", "working", "snoozed", "settled"];
 const expanded = new Map();
 let expandDefault;
+let lastLayout;
 
 let generation = 0;
 
@@ -75,8 +76,13 @@ function isOpen(key, initial) {
 }
 
 function ageOf(thread, now) {
-  const since = thread.workingSince || thread.settledAt || thread.updatedAt;
-  const minutes = Math.floor((now - Date.parse(since)) / 60000);
+  const since =
+    (thread.working && thread.workingSince) ||
+    (thread.section === "settled" && thread.settledAt) ||
+    thread.updatedAt;
+  const ms = Date.parse(since);
+  if (!Number.isFinite(ms) || !Number.isFinite(now)) return null;
+  const minutes = Math.max(0, Math.floor((now - ms) / 60000));
   if (minutes >= 1440) return Math.floor(minutes / 1440) + "d";
   if (minutes >= 60)
     return Math.floor(minutes / 60) + "h" + (minutes % 60 ? " " + (minutes % 60) + "m" : "");
@@ -269,7 +275,7 @@ function changeGroup(members, name, live, edit) {
 
 function groupOptions({ key, members }, select, edit, live) {
   const first = members[0];
-  const disabled = !!live?.groupEdits.get(first.group.id)?.key;
+  const disabled = !!live?.groupEdits.pending(first.group.id);
   const act = (run) => () => {
     closeMenu();
     run();
@@ -785,13 +791,14 @@ function heightOf(entry) {
 }
 
 function versionOf(entry) {
-  if (entry.spacer) return entry.spacer;
-  if (entry.section) return (entry.open ? 1 : 0) + entry.gap * 2;
-  if (entry.botsBlock) return entry.open ? 1 : 0;
-  if (!entry.children) return 0;
-  return entry.children.reduce(
-    (bits, child, i) => bits + (child.open ? 2 << i : 0),
-    entry.open ? 1 : 0,
+  if (entry.spacer) return String(entry.spacer);
+  if (entry.section) return (entry.open ? "1" : "0") + ":" + entry.gap;
+  if (entry.botsBlock) return entry.open ? "1" : "0";
+  if (!entry.children) return "0";
+  return (
+    (entry.open ? "1" : "0") +
+    ":" +
+    entry.children.map((child) => (child.children ? (child.open ? "1" : "0") : ".")).join("")
   );
 }
 
@@ -869,6 +876,7 @@ function buildList(snapshot, layout, height) {
   shelf("settled", 0);
 
   const positions = new Map();
+  const keyIndex = new Map();
   const focusOrder = [];
   const base = [];
   let total = 0;
@@ -885,6 +893,7 @@ function buildList(snapshot, layout, height) {
     total += heightOf(entry);
     base.push(versionOf(entry));
     if (entry.spacer) return;
+    keyIndex.set(entry.key, i);
     if (entry.key === "projects") {
       positions.set(entry.key, i);
       if (snapshot.live) focusOrder.push({ id: "add-project", target: entry.rowKey });
@@ -898,6 +907,7 @@ function buildList(snapshot, layout, height) {
     }
     for (const member of entry.members ?? []) positions.set(member.threadId, i);
     for (const child of entry.children ?? []) {
+      keyIndex.set(child.key, i);
       focusOrder.push({ id: child.key, target: child.key });
       for (const member of child.children ?? [])
         focusOrder.push({ id: member.key, target: member.key });
@@ -905,7 +915,7 @@ function buildList(snapshot, layout, height) {
   });
   if (height > total) {
     entries[bottom].spacer += height - total;
-    base[bottom] = entries[bottom].spacer;
+    base[bottom] = String(entries[bottom].spacer);
   }
   return {
     layout,
@@ -914,10 +924,10 @@ function buildList(snapshot, layout, height) {
     generation,
     entries,
     positions,
+    keyIndex,
     focusOrder,
     base,
-    versions: base.map((version) => version * 4096),
-    stamp: 0,
+    versions: base.slice(),
   };
 }
 
@@ -980,6 +990,33 @@ function overlay(snapshot, id) {
   ]);
 }
 
+function adjacentRow(snapshot, id, direction) {
+  const order = snapshot?.list?.focusOrder;
+  if (!order) return null;
+  const index = order.findIndex((entry) => entry.id === id);
+  if (index < 0) return null;
+  return order[index + direction]?.target ?? null;
+}
+
+function rowVersion(model, index, selection, live) {
+  const entry = model.entries[index];
+  if (entry.key === "projects") return live?.addProject ? "1" : "0";
+  if (entry.more) return live?.paging ? "p" : live?.settledError ? "e:" + live.settledError : "0";
+  const sel = model.positions.get(selection) === index ? selection : "";
+  const openMenu =
+    projectMenu && model.keyIndex.get(projectMenu) === index
+      ? "pm"
+      : groupMenu && model.keyIndex.get(groupMenu.key) === index
+        ? "gm:" + groupMenu.key
+        : "";
+  const rename =
+    renamingGroup && model.keyIndex.get(renamingGroup.key) === index
+      ? "rn:" + renamingGroup.key
+      : "";
+  if (!sel && !openMenu && !rename) return model.base[index];
+  return model.base[index] + "|" + sel + "|" + openMenu + "|" + rename;
+}
+
 function render(
   snapshot,
   visible,
@@ -1009,7 +1046,9 @@ function render(
   );
   const projects = snapshot.projectById;
   let model = snapshot.list;
-  const switching = model && model.layout !== layout;
+  const switching = lastLayout !== undefined && lastLayout !== layout;
+  if (switching) closeGroup();
+  lastLayout = layout;
   const previousCount = model?.entries.length;
   if (
     !model ||
@@ -1019,38 +1058,55 @@ function render(
   ) {
     model = snapshot.list = buildList(snapshot, layout, height);
   }
-  if (model.selection !== selection) {
-    const previous = model.positions.get(model.selection);
-    const next = model.positions.get(selection);
-    if (previous !== undefined) model.versions[previous] = model.base[previous] * 4096;
-    if (next !== undefined)
-      model.versions[next] = model.base[next] * 4096 + (model.stamp++ % 4095) + 1;
-    model.selection = selection;
-  }
-  if (live && layout === "by-project")
-    model.versions[model.positions.get("projects")] = live.addProject ? 1 : 0;
-  if (model.entries.at(-1)?.more)
-    model.versions[model.entries.length - 1] = live.paging ? 1 : live.settledError ? 2 : 0;
   const editing = renamingGroup ?? groupMenu;
-  if (live && editing) {
+  if (editing) {
     const matches = (candidate) => candidate.key === editing.key;
     const entry =
       model.entries.find(matches) ??
       model.entries.find((candidate) => candidate.children?.some(matches))?.children.find(matches);
-    if (!live.connected || entry?.members?.[0]?.group?.name !== editing.members[0].group.name)
+    if (
+      (live && !live.connected) ||
+      !entry ||
+      entry.members?.[0]?.group?.name !== editing.members[0].group.name
+    ) {
       closeGroup();
+    } else {
+      editing.members = entry.members;
+    }
+  }
+  if (projectMenu) {
+    const target = projects.get(projectMenu);
+    if (
+      layout !== "by-project" ||
+      !target ||
+      (live && (!live.connected || (!target.noProject && !live.listed(target))))
+    ) {
+      projectMenu = null;
+    }
+  }
+  if (model.selection !== selection) {
+    const previous = model.positions.get(model.selection);
+    const next = model.positions.get(selection);
+    if (previous !== undefined)
+      model.versions[previous] = rowVersion(model, previous, selection, live);
+    if (next !== undefined) model.versions[next] = rowVersion(model, next, selection, live);
+    model.selection = selection;
   }
   const touched = (projectMenu ?? groupMenu?.key ?? "") + "|" + (renamingGroup?.key ?? "");
   if (model.touched !== touched) {
-    for (const key of [...(model.touched ?? "").split("|"), ...touched.split("|")]) {
-      const at = key
-        ? model.entries.findIndex(
-            (entry) => entry.key === key || entry.children?.some((child) => child.key === key),
-          )
-        : -1;
-      if (at >= 0) model.versions[at] = model.base[at] * 4096 + (model.stamp++ % 4095) + 1;
+    for (const key of new Set([...(model.touched ?? "").split("|"), ...touched.split("|")])) {
+      const at = key ? model.keyIndex.get(key) : undefined;
+      if (at !== undefined) model.versions[at] = rowVersion(model, at, selection, live);
     }
     model.touched = touched;
+  }
+  if (live && layout === "by-project") {
+    const at = model.positions.get("projects");
+    if (at !== undefined) model.versions[at] = rowVersion(model, at, selection, live);
+  }
+  if (model.entries.at(-1)?.more) {
+    const last = model.entries.length - 1;
+    model.versions[last] = rowVersion(model, last, selection, live);
   }
   const byProject = layout === "by-project";
   function drawRow(entry, options) {
@@ -1151,6 +1207,7 @@ function render(
         );
       }
       const menuOpen = groupMenu?.key === key;
+      const age = ageOf(first, snapshot.now);
       return item(
         key,
         title,
@@ -1160,10 +1217,7 @@ function render(
           lead(icon("group", "icon-base", 14)),
           label(title, "body", { grow: 1, color: "text-strong", weight: 500, truncate: true }),
           hoverActions(
-            [
-              urgent ?? label(ageOf(first, snapshot.now), "meta"),
-              label(String(members.length), "meta"),
-            ],
+            [urgent ?? (age ? label(age, "meta") : null), label(String(members.length), "meta")],
             actions(menuOpen, () => {
               renamingGroup = null;
               groupMenu = groupMenu?.key === key ? null : { key, members };
@@ -1281,4 +1335,4 @@ function render(
   );
   return sidebar;
 }
-module.exports = { indexSidebar, render, revealThread, overlay, closeGroup };
+module.exports = { indexSidebar, render, revealThread, overlay, closeGroup, adjacentRow };

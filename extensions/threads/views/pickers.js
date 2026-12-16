@@ -82,6 +82,30 @@ function entryOf(providers, providerId, slug) {
   return model ? { provider, model } : null;
 }
 
+function modelKeys(providers, prefix = "model-") {
+  const counts = new Map();
+  for (const provider of providers)
+    for (const model of provider.models) counts.set(model.slug, (counts.get(model.slug) ?? 0) + 1);
+  const byProvider = new Map();
+  const used = new Set();
+  for (const provider of providers) {
+    const map = new Map();
+    for (const model of provider.models) {
+      const base =
+        counts.get(model.slug) > 1 ? prefix + provider.id + ":" + model.slug : prefix + model.slug;
+      let key = base;
+      for (let n = 2; used.has(key); n++) key = base + "#" + n;
+      used.add(key);
+      map.set(model, key);
+    }
+    byProvider.set(provider, map);
+  }
+  return {
+    keyOf: (provider, model) => byProvider.get(provider)?.get(model) ?? prefix + model.slug,
+    colliding: (slug) => (counts.get(slug) ?? 0) > 1,
+  };
+}
+
 function descriptorsOf(model) {
   return model?.capabilities?.optionDescriptors ?? [];
 }
@@ -340,10 +364,9 @@ function presetRow(chosen, index, pick, providers) {
   });
 }
 
-function modelRow(entry, pick, choose, withAgent) {
+function modelRow(entry, pick, choose, withAgent, key) {
   const { provider, model } = entry;
   const selected = pick.provider === provider.id && pick.slug === model.slug;
-  const key = "model-" + model.slug;
   const entryRow = choiceRow({
     key,
     title: short(model.name),
@@ -525,6 +548,7 @@ function modelMenu(pick, providers, change, actions) {
   if (ready && change && !providers.some((p) => p.id === tab))
     tab = providers.find((p) => p.id === pick.provider)?.id ?? providers[0]?.id;
   const entries = entriesOf(providers);
+  const keys = modelKeys(providers);
   const current = entryOf(providers, pick.provider, pick.slug);
   const mode = modeOf(current?.model, pick.options);
   const choose = ({ provider, model }) => {
@@ -541,6 +565,7 @@ function modelMenu(pick, providers, change, actions) {
     provider.name.toLowerCase().includes(needle);
   let list;
   let first;
+  let resultsHeight = 0;
   if (!ready) list = null;
   else if (needle) {
     const found = presets
@@ -551,12 +576,19 @@ function modelMenu(pick, providers, change, actions) {
       }))
       .filter(({ entry }) => entry && matches(entry));
     const models = entries.filter(matches);
-    first = found.length ? found[0].chosen.id : models[0] && "model-" + models[0].model.slug;
+    resultsHeight =
+      (found.length ? found.length * rowPitch + 28 : 0) +
+      (models.length ? models.length * rowPitch + 28 : 0);
+    first = found.length
+      ? found[0].chosen.id
+      : models[0] && keys.keyOf(models[0].provider, models[0].model);
     list = [
       found.length ? section("Presets") : null,
       ...found.map(({ chosen, index }) => presetRow(chosen, index, pick, providers)),
       models.length ? section("Models") : null,
-      ...models.map((entry) => modelRow(entry, pick, choose, true)),
+      ...models.map((entry) =>
+        modelRow(entry, pick, choose, true, keys.keyOf(entry.provider, entry.model)),
+      ),
       found.length || models.length
         ? null
         : row({ w: "full", h: 30, px: menuLayout.rowPad, align: "center" }, [
@@ -594,10 +626,13 @@ function modelMenu(pick, providers, change, actions) {
     ];
   } else {
     const shown = entries.filter((entry) => entry.provider.id === tab);
-    first = shown[0] && "model-" + shown[0].model.slug;
-    list = shown.map((entry) => modelRow(entry, pick, choose, false));
+    first = shown[0] && keys.keyOf(shown[0].provider, shown[0].model);
+    list = shown.map((entry) =>
+      modelRow(entry, pick, choose, false, keys.keyOf(entry.provider, entry.model)),
+    );
   }
   const tallest = Math.max(
+    resultsHeight,
     presets.length * rowPitch + 40,
     ...providers.map((provider) => provider.models.length * rowPitch),
   );
@@ -761,7 +796,8 @@ function editRow(chosen, index, providers) {
     effort: chosen.id + "-effort",
     mode: chosen.id + "-mode",
   };
-  if (sub === keys.model)
+  if (sub === keys.model) {
+    const dropdownKeys = modelKeys(providers, keys.model + "-");
     floating = dropdown(
       keys.model,
       "bottom",
@@ -772,9 +808,12 @@ function editRow(chosen, index, providers) {
           i ? menuDivider() : null,
           ...provider.models.map((model) =>
             menuItem({
-              key: keys.model + "-" + model.slug,
+              key: dropdownKeys.keyOf(provider, model),
               title: short(model.name),
               leading: agentIcon(provider.driver, 14),
+              trailing: dropdownKeys.colliding(model.slug)
+                ? [label(provider.name, "meta")]
+                : undefined,
               marked: chosen.provider === provider.id && chosen.slug === model.slug,
               height: 30,
               onPress() {
@@ -788,6 +827,7 @@ function editRow(chosen, index, providers) {
         ]),
       ),
     );
+  }
   if (sub === keys.effort)
     floating = dropdown(
       keys.effort,

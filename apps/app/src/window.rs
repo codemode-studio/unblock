@@ -86,10 +86,9 @@ impl Window {
         let Some(id) = &self.focused_row else {
             return false;
         };
-        let Ok(Data::String(key)) = self
+        let Some(Ok(Data::String(key))) = self
             .shell
-            .script
-            .query(query, [Data::String(id.clone()), Data::Number(direction)])
+            .eval(query, &[Data::String(id.clone()), Data::Number(direction)])
         else {
             return false;
         };
@@ -104,8 +103,8 @@ impl Window {
             return;
         }
         let mut now = applied;
-        if let Ok(Data::Map(mut changes)) =
-            self.rows.script.query("changes", [Data::Number(applied)])
+        if let Some(Ok(Data::Map(mut changes))) =
+            self.rows.eval("changes", &[Data::Number(applied)])
         {
             let version = match changes.get("version") {
                 Some(Data::Integer(version)) => *version as f64,
@@ -241,8 +240,44 @@ pub fn with_shell(sources: Sources) -> Window {
     )
 }
 
+fn slot_node(
+    rows: Rc<View>,
+    resolve: impl Fn(&str, &str, Data, &View) -> Result<El, String> + 'static,
+) -> HostNode {
+    HostNode::new("slot", move |args| {
+        let key = args
+            .string("id")
+            .filter(|id| !id.is_empty())
+            .ok_or("Missing slot id")?;
+        let Some(input @ Data::Map(_)) = args.data("input") else {
+            return Err("Expected a slot input object".into());
+        };
+        let name = args.string("name").ok_or("Unknown slot")?;
+        resolve(name, key, input, &rows)
+    })
+    .props(|p| matches!(p, "name" | "id" | "input"))
+}
+
 impl Window {
+    fn views(&self) -> [&View; 2] {
+        [&self.shell, &*self.rows]
+    }
+
     fn new(sources: Sources, sidebar: serde_json::Value, bots: serde_json::Value) -> Self {
+        let session =
+            serde_json::from_str(include_str!("../fixtures/session.json")).expect("session");
+        let providers = serde_json::from_str(include_str!("../fixtures/threads.providers.json"))
+            .expect("providers");
+        Self::fixture(sources, sidebar, bots, session, Data::from_json(&providers))
+    }
+
+    fn fixture(
+        sources: Sources,
+        sidebar: serde_json::Value,
+        bots: serde_json::Value,
+        session: serde_json::Value,
+        providers: Data,
+    ) -> Self {
         let theme = Theme::fixture();
         let rows = Rc::new(View::load(
             "threads",
@@ -290,8 +325,6 @@ impl Window {
         let transcripts: serde_json::Value =
             serde_json::from_str(include_str!("../fixtures/threads.thread.json"))
                 .expect("threads.thread");
-        let session: serde_json::Value =
-            serde_json::from_str(include_str!("../fixtures/session.json")).expect("session");
         let changes: serde_json::Value =
             serde_json::from_str(include_str!("../fixtures/git.diff.json")).expect("diff fixtures");
         let panels = [
@@ -325,9 +358,8 @@ impl Window {
         ) {
             eprintln!("threads initialize: {}", error.message);
         }
-        let [machine, providers, spaces] = [
+        let [machine, spaces] = [
             include_str!("../fixtures/machines.status.json"),
-            include_str!("../fixtures/threads.providers.json"),
             include_str!("../fixtures/spaces.list.json"),
         ]
         .map(|json| Data::from_json(&serde_json::from_str(json).expect("fixture snapshot")));
@@ -340,35 +372,18 @@ impl Window {
             Data::from_json(&session["now"]),
             Data::from_json(&session["previews"]),
         ];
-        let renderer = rows.clone();
-        let slot = HostNode::new("slot", move |args| {
-            let key = args
-                .string("id")
-                .filter(|id| !id.is_empty())
-                .ok_or("Missing slot id")?;
-            let Some(input @ Data::Map(_)) = args.data("input") else {
-                return Err("Expected a slot input object".into());
-            };
-            match args.string("name") {
-                Some("sidebar.thread-row") => Ok(renderer.slot("render", key, &[input])),
-                Some("panel.right") => Ok(renderer.slot("panel", key, &[input])),
-                Some("git.summary") => Ok(renderer.slot("summary", key, &[input])),
-                Some("thread.header") => {
-                    Ok(renderer.slot("header", key, &[input, machine.clone()]))
-                }
-                Some("thread.content") => {
-                    Ok(renderer.slot("thread", key, &[input, providers.clone()]))
-                }
-                Some("thread.draft") => {
-                    Ok(renderer.slot("draft", key, &[input, providers.clone()]))
-                }
-                Some("sidebar.thread-preview") => {
-                    Ok(renderer.slot("preview", key, &[input, machine.clone(), providers.clone()]))
-                }
-                _ => Err("Unknown slot".into()),
+        let slot = slot_node(rows.clone(), move |name, key, input, renderer| match name {
+            "sidebar.thread-row" => Ok(renderer.slot("render", key, &[input])),
+            "panel.right" => Ok(renderer.slot("panel", key, &[input])),
+            "git.summary" => Ok(renderer.slot("summary", key, &[input])),
+            "thread.header" => Ok(renderer.slot("header", key, &[input, machine.clone()])),
+            "thread.content" => Ok(renderer.slot("thread", key, &[input, providers.clone()])),
+            "thread.draft" => Ok(renderer.slot("draft", key, &[input, providers.clone()])),
+            "sidebar.thread-preview" => {
+                Ok(renderer.slot("preview", key, &[input, machine.clone(), providers.clone()]))
             }
-        })
-        .props(|p| matches!(p, "name" | "id" | "input"));
+            _ => Err("Unknown slot".into()),
+        });
         let shell = View::load("shell", sources, theme, Some(slot));
         if let Err(error) = shell.script.call("initialize", data) {
             eprintln!("initialize: {}", error.message);
@@ -419,20 +434,17 @@ pub fn live(path: std::path::PathBuf) -> Window {
         theme,
         None,
     ));
-    let renderer = rows.clone();
-    let slot = HostNode::new("slot", move |args| {
-        let key = args.string("id").ok_or("Missing slot id")?;
-        let entry = match args.string("name") {
-            Some("sidebar.thread-row") => "render",
-            Some("sidebar.thread-preview") => "preview",
-            Some("thread.header") => "header",
-            Some("thread.content") => "thread",
-            Some("panel.right") => "panel",
+    let slot = slot_node(rows.clone(), |name, key, input, renderer| {
+        let entry = match name {
+            "sidebar.thread-row" => "render",
+            "sidebar.thread-preview" => "preview",
+            "thread.header" => "header",
+            "thread.content" => "thread",
+            "panel.right" => "panel",
             _ => return Err("Unknown slot".into()),
         };
-        Ok(renderer.slot(entry, key, &[args.data("input").ok_or("Missing input")?]))
-    })
-    .props(|p| matches!(p, "name" | "id" | "input"));
+        Ok(renderer.slot(entry, key, &[input]))
+    });
     let shell = View::load(
         "shell",
         shell_sources(Sources::single(include_str!("../views/shell/live.js")))
@@ -445,25 +457,40 @@ pub fn live(path: std::path::PathBuf) -> Window {
 
 impl Window {
     pub(crate) fn dispatch(&self) {
-        if let Some(kernel) = &self.kernel
-            && let Some(tx) = &kernel.writer
-            && kernel.dispatch_at.get() != (self.shell.script.version(), self.rows.script.version())
-        {
-            let shell_changed = kernel.dispatch_at.get().0 != self.shell.script.version();
-            for view in std::iter::once(&*self.rows).chain(shell_changed.then_some(&self.shell)) {
-                match view.script.query("drain", []) {
-                    Ok(Data::List(batch)) => {
-                        for frame in batch {
-                            let _ = tx.send(frame.to_json());
-                        }
-                    }
-                    Err(error) => eprintln!("kernel dispatch: {}", error.message),
-                    _ => {}
+        let Some(kernel) = &self.kernel else {
+            return;
+        };
+        let Some(tx) = &kernel.writer else {
+            return;
+        };
+        let versions = (self.shell.script.version(), self.rows.script.version());
+        let drawn = (self.shell.drawn(), self.rows.drawn());
+        let prev_versions = kernel.dispatch_at.get();
+        let prev_drawn = kernel.dispatch_drawn.get();
+        let drain_shell = prev_versions.0 != versions.0 || prev_drawn.0 != drawn.0;
+        let drain_rows = prev_versions.1 != versions.1 || prev_drawn.1 != drawn.1;
+        if !drain_shell && !drain_rows {
+            return;
+        }
+        if drain_rows {
+            Self::drain_into(&self.rows, tx);
+        }
+        if drain_shell {
+            Self::drain_into(&self.shell, tx);
+        }
+        kernel.dispatch_at.set(versions);
+        kernel.dispatch_drawn.set(drawn);
+    }
+
+    fn drain_into(view: &View, tx: &std::sync::mpsc::Sender<serde_json::Value>) {
+        match view.eval("drain", &[]) {
+            Some(Ok(Data::List(batch))) => {
+                for frame in batch {
+                    let _ = tx.send(frame.to_json());
                 }
             }
-            kernel
-                .dispatch_at
-                .set((self.shell.script.version(), self.rows.script.version()));
+            Some(Err(error)) => eprintln!("kernel dispatch: {}", error.message),
+            _ => {}
         }
     }
 
@@ -532,12 +559,17 @@ impl Window {
                     kernel.writer = None;
                     self.shell.script.call("rejected", [Data::String(reason)])
                 }
-                Event::Connected(writer) => {
-                    self.shell.script.query("subscribe", []).map(|request| {
+                Event::Connected(writer) => match self.shell.eval("subscribe", &[]) {
+                    Some(Ok(request)) => {
                         let _ = writer.send(request.to_json());
                         kernel.writer = Some(writer);
-                    })
-                }
+                        kernel.dispatch_at.set((u64::MAX, u64::MAX));
+                        kernel.dispatch_drawn.set((u64::MAX, u64::MAX));
+                        Ok(())
+                    }
+                    Some(Err(error)) => Err(error),
+                    None => Ok(()),
+                },
                 Event::Message(frame) => self.thread_frame(Data::from_json(&frame)),
             };
             if let Err(error) = result {
@@ -548,28 +580,25 @@ impl Window {
     }
 }
 
+fn focus_ring_color() -> rune::Color {
+    static COLOR: std::sync::OnceLock<rune::Color> = std::sync::OnceLock::new();
+    *COLOR.get_or_init(|| rune::color::hex(&Theme::fixture().colors["border-focus"]).unwrap())
+}
+
 fn view(state: &Window, cx: &mut Cx<Window>) -> El {
     cx.press_on_return();
-    cx.focus_ring(
-        1.5,
-        -1.,
-        rune::color::hex(&Theme::fixture().colors["border-focus"]).unwrap(),
-    );
+    cx.focus_ring(1.5, -1., focus_ring_color());
     let reduced = cx.is_reduced_motion();
+    let opaque = cx.system_reduced_transparency();
     let inset = cx.titlebar_inset();
     let (width, height) = cx.window_size();
-    state
-        .shell
-        .set_reduced_transparency(cx.system_reduced_transparency());
-    state
-        .rows
-        .set_reduced_transparency(cx.system_reduced_transparency());
-    state.shell.script.set_reduced_motion(reduced);
-    state.rows.script.set_reduced_motion(reduced);
-    state.rows.begin_frame();
+    for view in state.views() {
+        view.set_reduced_transparency(opaque);
+        view.script.set_reduced_motion(reduced);
+        view.begin_frame();
+        view.motion.set_viewport(height, reduced);
+    }
     state.patch_sidebar();
-    state.shell.motion.set_viewport(height, reduced);
-    state.rows.motion.set_viewport(height, reduced);
     let window = memo(
         "window",
         (
@@ -583,9 +612,11 @@ fn view(state: &Window, cx: &mut Cx<Window>) -> El {
             state.rows.motion.revision(),
         ),
         || {
-            let chrome = Data::from_json(
-                &serde_json::json!({ "titlebarInset": inset, "height": height, "width": width }),
-            );
+            let chrome = Data::Map(std::collections::BTreeMap::from([
+                ("height".to_owned(), Data::Number(f64::from(height))),
+                ("titlebarInset".to_owned(), Data::Number(f64::from(inset))),
+                ("width".to_owned(), Data::Number(f64::from(width))),
+            ]));
             state
                 .shell
                 .draw("render", "window", &[chrome])
@@ -640,7 +671,24 @@ pub const CHROME: Chrome = Chrome {
 pub fn modifiers(window: &mut Window, mods: rune::Mods, tx: &mut rune::Tx) {
     if window.primary != mods.primary() {
         window.primary = mods.primary();
-        window.rows.refresh_actions(tx);
+        let mut refreshed = false;
+        for view in window.views() {
+            refreshed |= view.refresh_actions(tx);
+        }
+        if refreshed {
+            return;
+        }
+    }
+    tx.live_only();
+}
+
+pub fn app(socket: Option<std::path::PathBuf>) -> rune::App<Window> {
+    let app = rune::App::new(spec())
+        .chrome(CHROME)
+        .on_modifiers(modifiers);
+    match socket {
+        Some(path) => app.init(move || live(path)),
+        None => app,
     }
 }
 
@@ -652,7 +700,12 @@ pub fn spec() -> AppSpec<Window> {
     spec.families = (&fonts["sans"], &fonts["mono"]);
     spec.min_size = Some((820., 480.));
     spec.poll = Some(|s, t, tx| {
-        for (id, transient) in [s.shell.released_fields(), s.rows.released_fields()].concat() {
+        for (id, transient) in s
+            .shell
+            .released_fields()
+            .into_iter()
+            .chain(s.rows.released_fields())
+        {
             if transient
                 || s.text_fields
                     .get(&id)
@@ -672,17 +725,14 @@ pub fn spec() -> AppSpec<Window> {
             rest.press.run(s, tx, vec![]);
         }
         let mut moved = false;
-        for motion in [&s.shell.motion, &s.rows.motion] {
-            let before = motion.revision();
-            motion.poll(t, tx);
-            moved |= motion.revision() != before;
+        let mut polled = false;
+        for view in s.views() {
+            let before = view.motion.revision();
+            view.motion.poll(t, tx);
+            moved |= view.motion.revision() != before;
+            polled |= view.script.poll(t, tx);
         }
-        let changed = s.receive()
-            | due
-            | rested.is_some()
-            | moved
-            | s.shell.script.poll(t, tx)
-            | s.rows.script.poll(t, tx);
+        let changed = s.receive() | due | rested.is_some() | moved | polled;
         if swapping {
             tx.instant();
         } else if changed {
@@ -716,6 +766,11 @@ mod tests {
     use super::*;
     use rune::{Env, Runtime};
     use tear_pbt::prelude::*;
+
+    mod conversation;
+    mod native;
+    mod panel;
+    mod shell;
 
     fn press(list: &mut Runtime<Window>, key: rune::Key) {
         let event = rune::KeyEvent {
@@ -3880,7 +3935,7 @@ mod tests {
             &mut rt,
             Data::from_json(&json!({"id":first["id"],"error":{"message":"Permission denied"}})),
         );
-        assert_local_feedback(&rt, "sidebar", "Permission denied");
+        assert_local_feedback(&rt, "recovery-toasts", "Permission denied");
         assert!(rt.find("active-group-g").is_some());
         let lost = ungroup(&mut rt);
         assert!(rt.find("group-error").is_none());

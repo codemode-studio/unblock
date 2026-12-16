@@ -4,12 +4,18 @@ use std::{
     net::Shutdown,
     os::unix::net::UnixStream,
     path::PathBuf,
-    sync::mpsc::{self, Receiver, Sender},
+    sync::{
+        Arc, Mutex,
+        mpsc::{self, Receiver, Sender},
+    },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 const PROTOCOL: i64 = 1;
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
+const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
+const PONG_FRAME: &[u8] = b"{\"jsonrpc\":\"2.0\",\"method\":\"@effect/rpc/Pong\"}\n";
 
 pub enum Event {
     Rejected(String),
@@ -20,6 +26,7 @@ pub enum Event {
 
 pub struct Kernel {
     pub dispatch_at: std::cell::Cell<(u64, u64)>,
+    pub dispatch_drawn: std::cell::Cell<(u64, u64)>,
     path: PathBuf,
     events: Receiver<Event>,
     start: Option<mpsc::SyncSender<Event>>,
@@ -32,6 +39,7 @@ impl Kernel {
         let (start, events) = mpsc::sync_channel(64);
         Self {
             dispatch_at: Default::default(),
+            dispatch_drawn: Default::default(),
             path,
             events,
             start: Some(start),
@@ -41,6 +49,15 @@ impl Kernel {
     }
 
     pub fn start(&mut self, wake: rune::Waker) {
+        self.start_with(wake, HANDSHAKE_TIMEOUT, Duration::from_millis(200));
+    }
+
+    fn start_with(
+        &mut self,
+        wake: rune::Waker,
+        handshake_timeout: Duration,
+        initial_delay: Duration,
+    ) {
         let Some(events) = self.start.take() else {
             return;
         };
@@ -54,23 +71,28 @@ impl Kernel {
                 Ok::<_, io::Error>(())
             };
             let mut offline = false;
-            let mut delay = Duration::from_millis(200);
+            let mut last_rejected: Option<String> = None;
+            let mut delay = initial_delay;
             loop {
                 if let Ok(socket) = UnixStream::connect(&path) {
-                    let result = session(socket, |event| {
-                        if matches!(&event, Event::Message(frame) if frame["id"].as_str().is_some_and(is_sidebar) && frame["chunk"] == true)
+                    let result = session_with_timeout(socket, handshake_timeout, |event| {
+                        if matches!(&event, Event::Connected(_)) {
+                            offline = false;
+                            last_rejected = None;
+                        } else if matches!(&event, Event::Message(frame) if frame["id"].as_str().is_some_and(is_sidebar) && frame["chunk"] == true)
                         {
-                            delay = Duration::from_millis(200);
+                            delay = initial_delay;
                         }
                         emit(event)
                     });
                     if let Ok(Some(reason)) = result {
-                        if emit(Event::Rejected(reason)).is_err() {
-                            break;
+                        if last_rejected.as_deref() != Some(reason.as_str()) {
+                            if emit(Event::Rejected(reason.clone())).is_err() {
+                                break;
+                            }
+                            last_rejected = Some(reason);
                         }
                         offline = true;
-                    } else {
-                        offline = false;
                     }
                 }
                 if !offline && emit(Event::Offline).is_err() {
@@ -89,19 +111,13 @@ impl Kernel {
     }
 
     pub fn next(&self) -> Option<Event> {
-        while let Ok(event) = self.events.try_recv() {
+        if let Ok(event) = self.events.try_recv() {
             if let Event::Message(frame) = &event
                 && let Some(writer) = &self.writer
+                && frame["chunk"] == true
             {
-                if frame["method"] == "@effect/rpc/Ping" {
-                    let _ = writer.send(json!({"method":"@effect/rpc/Pong"}));
-                    continue;
-                }
-                if frame["chunk"] == true {
-                    let _ = writer.send(
-                        json!({"method":"@effect/rpc/Ack","params":{"requestId":frame["id"]}}),
-                    );
-                }
+                let _ = writer
+                    .send(json!({"method":"@effect/rpc/Ack","params":{"requestId":frame["id"]}}));
             }
             return Some(event);
         }
@@ -169,28 +185,42 @@ fn sidebar_reloading(frame: &Value) -> bool {
         )
 }
 
+#[cfg(test)]
 fn session(
+    write: UnixStream,
+    emit: impl FnMut(Event) -> io::Result<()>,
+) -> io::Result<Option<String>> {
+    session_with_timeout(write, HANDSHAKE_TIMEOUT, emit)
+}
+
+fn session_with_timeout(
     mut write: UnixStream,
+    handshake_timeout: Duration,
     mut emit: impl FnMut(Event) -> io::Result<()>,
 ) -> io::Result<Option<String>> {
-    write.set_write_timeout(Some(Duration::from_secs(5)))?;
+    write.set_write_timeout(Some(WRITE_TIMEOUT))?;
     let mut reader = BufReader::new(write.try_clone()?);
-    let mut lines = (&mut reader).lines();
     let hello =
         json!({"jsonrpc":"2.0", "id":"0", "method":"kernel.hello", "params":{"protocol":PROTOCOL}});
     writeln!(write, "{hello}")?;
+    let deadline = Instant::now() + handshake_timeout;
+    let mut line = String::new();
     loop {
-        let line = lines.next().ok_or(io::ErrorKind::UnexpectedEof)??;
+        let remaining = deadline
+            .checked_duration_since(Instant::now())
+            .filter(|d| !d.is_zero())
+            .ok_or(io::ErrorKind::TimedOut)?;
+        reader.get_ref().set_read_timeout(Some(remaining))?;
+        line.clear();
+        if reader.read_line(&mut line)? == 0 {
+            return Err(io::ErrorKind::UnexpectedEof.into());
+        }
         if line.trim().is_empty() {
             continue;
         }
         let reply: Value = serde_json::from_str(&line)?;
         if reply["method"] == "@effect/rpc/Ping" {
-            writeln!(
-                write,
-                "{}",
-                json!({"jsonrpc":"2.0","method":"@effect/rpc/Pong"})
-            )?;
+            write.write_all(PONG_FRAME)?;
             continue;
         }
         if let Some(reason) = rejection(&reply) {
@@ -198,25 +228,46 @@ fn session(
         }
         break;
     }
+    reader.get_ref().set_read_timeout(None)?;
+    let writer = Arc::new(Mutex::new(write));
+    let writer_thread = Arc::clone(&writer);
     let (tx, rx) = mpsc::channel::<Value>();
     thread::spawn(move || {
         for mut frame in rx {
             frame["jsonrpc"] = json!("2.0");
             let mut line = frame.to_string();
             line.push('\n');
-            if write.write_all(line.as_bytes()).is_err() {
+            let ok = writer_thread
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .write_all(line.as_bytes())
+                .is_ok();
+            if !ok {
                 break;
             }
         }
-        let _ = write.shutdown(Shutdown::Both);
+        let _ = writer_thread
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .shutdown(Shutdown::Both);
     });
     emit(Event::Connected(tx))?;
-    for line in lines {
-        let line = line?;
+    loop {
+        line.clear();
+        if reader.read_line(&mut line)? == 0 {
+            break;
+        }
         if line.trim().is_empty() {
             continue;
         }
-        let frame = serde_json::from_str(&line)?;
+        let frame: Value = serde_json::from_str(&line)?;
+        if frame["method"] == "@effect/rpc/Ping" {
+            writer
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .write_all(PONG_FRAME)?;
+            continue;
+        }
         if sidebar_reloading(&frame) {
             reader.get_ref().shutdown(Shutdown::Both)?;
             break;
@@ -294,5 +345,180 @@ mod tests {
             );
             assert!(frames.next().is_none());
         }
+    }
+
+    #[test]
+    fn handshake_deadline_applies_to_silence_and_unanswered_hello_with_pings() {
+        for ping in [false, true] {
+            let (app, mut peer) = UnixStream::pair().unwrap();
+            let (done, result) = mpsc::channel();
+            thread::spawn(move || {
+                let outcome = session_with_timeout(app, Duration::from_millis(80), |_| Ok(()));
+                let _ = done.send(outcome.err().map(|e| e.kind()));
+            });
+            if ping {
+                peer.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+                let mut reader = BufReader::new(peer.try_clone().unwrap());
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                let start = Instant::now();
+                while start.elapsed() < Duration::from_secs(1) {
+                    if peer
+                        .write_all(b"{\"jsonrpc\":\"2.0\",\"method\":\"@effect/rpc/Ping\"}\n")
+                        .is_err()
+                    {
+                        break;
+                    }
+                    line.clear();
+                    if !matches!(reader.read_line(&mut line), Ok(n) if n > 0) {
+                        break;
+                    }
+                }
+            }
+            let kind = result
+                .recv_timeout(Duration::from_secs(1))
+                .expect("handshake hung");
+            assert!(
+                matches!(
+                    kind,
+                    Some(io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut)
+                ),
+                "ping={ping} got {kind:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn repeated_handshake_failures_emit_offline_once() {
+        use std::os::unix::net::UnixListener;
+        let socket_path =
+            PathBuf::from(format!("../../.scratch/retry-{}.sock", std::process::id()));
+        std::fs::create_dir_all(socket_path.parent().unwrap()).unwrap();
+        let listener = UnixListener::bind(&socket_path).unwrap();
+        let mut kernel = Kernel::new(socket_path.clone());
+        kernel.start_with(
+            Arc::new(|| {}),
+            HANDSHAKE_TIMEOUT,
+            Duration::from_millis(10),
+        );
+        let (done, attempts) = mpsc::channel();
+        thread::spawn(move || {
+            for attempt in 0..5 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut hello = String::new();
+                BufReader::new(&stream).read_line(&mut hello).unwrap();
+                if attempt == 2 {
+                    writeln!(
+                        stream,
+                        "{}",
+                        json!({"id":"0","result":{"protocol":1,"version":"1","machine":{"id":"m"},
+                    "caller":{"who":"person","level":"full-access","fenced":false}}})
+                    )
+                    .unwrap();
+                }
+            }
+            let _ = done.send(());
+        });
+        attempts
+            .recv_timeout(Duration::from_secs(3))
+            .expect("missing reconnect");
+        let mut events = Vec::new();
+        while let Some(event) = kernel.next() {
+            events.push(match event {
+                Event::Connected(_) => "connected",
+                Event::Offline => "offline",
+                Event::Rejected(_) => "rejected",
+                Event::Message(_) => "message",
+            });
+        }
+        drop(kernel);
+        std::fs::remove_file(socket_path).unwrap();
+        assert_eq!(
+            events,
+            vec!["offline", "connected", "offline"],
+            "expected one Offline before connect and one Offline after disconnect, got {events:?}"
+        );
+    }
+
+    #[test]
+    fn dropping_connected_writer_shuts_down_session_cleanly() {
+        let (app, mut peer) = UnixStream::pair().unwrap();
+        let (connected_tx, connected_rx) = mpsc::channel();
+        let (done_tx, done_rx) = mpsc::channel();
+        thread::spawn(move || {
+            let _ = session(app, |event| {
+                if let Event::Connected(tx) = event {
+                    let _ = connected_tx.send(tx);
+                }
+                Ok(())
+            });
+            let _ = done_tx.send(());
+        });
+        let mut peer_lines = BufReader::new(peer.try_clone().unwrap()).lines();
+        let _ = peer_lines.next().unwrap().unwrap();
+        writeln!(
+            peer,
+            "{}",
+            json!({"id":"0","result":{"protocol":1,"version":"1","machine":{"id":"m"},
+                "caller":{"who":"person","level":"full-access","fenced":false}}})
+        )
+        .unwrap();
+        let writer = connected_rx
+            .recv_timeout(Duration::from_millis(500))
+            .expect("expected Connected event");
+        drop(writer);
+        done_rx
+            .recv_timeout(Duration::from_millis(500))
+            .expect("dropping writer must shut down socket and end session");
+    }
+
+    #[test]
+    fn ping_is_answered_under_full_event_queue_backpressure() {
+        let (app, mut peer) = UnixStream::pair().unwrap();
+        peer.set_read_timeout(Some(Duration::from_millis(500)))
+            .unwrap();
+        let (events_tx, events_rx) = mpsc::sync_channel(64);
+        let reader_thread = thread::spawn(move || {
+            session(app, |event| {
+                events_tx
+                    .send(event)
+                    .map_err(|_| io::ErrorKind::BrokenPipe)?;
+                Ok(())
+            })
+        });
+        let mut peer_lines = BufReader::new(peer.try_clone().unwrap()).lines();
+        let hello = peer_lines.next().unwrap().unwrap();
+        assert!(hello.contains("\"kernel.hello\""));
+        writeln!(
+            peer,
+            "{}",
+            json!({"id":"0","result":{"protocol":1,"version":"1","machine":{"id":"m"},
+                "caller":{"who":"person","level":"full-access","fenced":false}}})
+        )
+        .unwrap();
+        for i in 0..63 {
+            writeln!(
+                peer,
+                "{}",
+                json!({"id":format!("m{i}"),"result":{"ok":true}})
+            )
+            .unwrap();
+        }
+        writeln!(
+            peer,
+            "{}",
+            json!({"jsonrpc":"2.0","method":"@effect/rpc/Ping"})
+        )
+        .unwrap();
+        let pong_line = peer_lines
+            .next()
+            .expect("peer closed")
+            .expect("Ping must be answered even when event queue is full");
+        let pong: Value = serde_json::from_str(&pong_line).unwrap();
+        assert_eq!(pong["method"], "@effect/rpc/Pong");
+        assert_eq!(pong["jsonrpc"], "2.0");
+        drop(events_rx);
+        let _ = peer.shutdown(Shutdown::Both);
+        let _ = reader_thread.join();
     }
 }

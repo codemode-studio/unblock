@@ -62,10 +62,7 @@ module.exports = {
     );
   },
   adjacentRow(id, direction) {
-    const order = snapshot.list.focusOrder;
-    const index = order.findIndex((entry) => entry.id === id);
-    if (index < 0) return null;
-    return order[index + direction]?.target ?? null;
+    return sidebarView.adjacentRow(snapshot, id, direction);
   },
   overlay(view, id) {
     return sidebarView.overlay(snapshot, id);
@@ -103,6 +100,8 @@ module.exports = {
       chrome.height - 16,
       view.reducedMotion,
       (next) => {
+        if (layout === next) return;
+        sidebarView.closeGroup();
         layout = next;
       },
       (patches) => module.exports.patch(patches),
@@ -156,8 +155,8 @@ module.exports = {
                 group: draftGroup,
                 projects: snapshot.projects,
                 template: {
-                  modelSelection: template.modelSelection,
-                  runtimeMode: template.runtimeMode,
+                  modelSelection: template?.modelSelection,
+                  runtimeMode: template?.runtimeMode,
                 },
               },
             })

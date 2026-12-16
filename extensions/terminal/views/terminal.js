@@ -26,6 +26,58 @@ function spans(line) {
   return runs.length ? runs : [" "];
 }
 
+function parseLine(line, detectLinks) {
+  const value = plainText(line);
+  const link = detectLinks ? value.match(/https?:\/\/\S+/) : null;
+  const url = link?.[0] ?? null;
+  const path = !url && detectLinks ? (value.match(/^\s*M\s+(.+)$/)?.[1] ?? null) : null;
+  const target = url ? { kind: "browser", url } : path ? { kind: "code", path } : null;
+  const richSpans = url
+    ? [
+        value.slice(0, link.index),
+        { text: url, color: "text-interactive", underline: true },
+        value.slice(link.index + url.length),
+      ]
+    : spans(line);
+  return {
+    url,
+    path,
+    target,
+    plain: value,
+    spans: richSpans,
+    strong: line.startsWith("$ "),
+  };
+}
+
+function screenCache(state, history, live) {
+  const detectLinks = !live;
+  const prev = state.screenCache;
+  if (prev && prev.history === history && prev.detectLinks === detectLinks) return prev;
+  const lines = history ? (live ? history : history.trimEnd()).split(/\r?\n/) : [];
+  const prevByRaw = prev?.detectLinks === detectLinks ? prev.byRaw : null;
+  const byRaw = new Map();
+  const parsed = [];
+  const plain = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    let entry = byRaw.get(line) ?? prevByRaw?.get(line);
+    if (!entry) entry = parseLine(line, detectLinks);
+    byRaw.set(line, entry);
+    parsed.push(entry);
+    plain.push(entry.plain);
+  }
+  const next = {
+    history,
+    detectLinks,
+    lines,
+    parsed,
+    plain,
+    byRaw,
+  };
+  state.screenCache = next;
+  return next;
+}
+
 function buffer(input, terminals) {
   const { id } = input.tab;
   if (!terminals.has(id)) {
@@ -34,7 +86,7 @@ function buffer(input, terminals) {
       .split("\n")
       .filter((line) => line.startsWith("$ "))
       .map((line) => line.slice(2));
-    terminals.set(id, { pty, history, draft: "", cursor: history.length, revision: 0 });
+    terminals.set(id, { pty, history, draft: "", cursor: history.length, revision: 0, focus: 0 });
   }
   return terminals.get(id);
 }
@@ -45,11 +97,10 @@ function cursorPrefix(session, lines) {
   const last = lines.at(-1);
   const width = Array.from(last).length;
   if (cursor.x < width) return null;
-  lines.pop();
   return { text: last, gap: (cursor.x - width) * 8 };
 }
 
-function prompt(state, id, expanded, live, prefix) {
+function prompt(state, id, live, prefix) {
   if (live && live.session.history === undefined) return null;
   if (live && !live.writable) {
     if (live.session.status !== "running") return label("Session ended", "control");
@@ -74,7 +125,7 @@ function prompt(state, id, expanded, live, prefix) {
     state.draft = "";
   }
   if (state.pending)
-    return col({ w: "full", gap: 8, shrink: false, pt: 10 }, [
+    return col({ w: "full", gap: 8, shrink: false, pt: 10, enter: "none", exit: "none" }, [
       label("Run multiple commands?", "card"),
       label(state.pending, "reference", { wrap: true, color: "text-strong" }),
       ui.dialogActions([
@@ -83,6 +134,7 @@ function prompt(state, id, expanded, live, prefix) {
           compact: true,
           title: "Cancel",
           onPress: () => {
+            edit(state.pending);
             state.pending = null;
           },
         }),
@@ -96,7 +148,7 @@ function prompt(state, id, expanded, live, prefix) {
       ]),
     ]);
   if (state.pty.session.status === "exited")
-    return row({ w: "full", pt: 10, align: "center", gap: 10 }, [
+    return row({ w: "full", pt: 10, align: "center", gap: 10, enter: "none", exit: "none" }, [
       label("Session ended", "control"),
       button({
         key: "terminal-restart",
@@ -114,6 +166,8 @@ function prompt(state, id, expanded, live, prefix) {
       w: "full",
       align: "start",
       shrink: false,
+      enter: "none",
+      exit: "none",
       gap: live ? (prefix?.gap ?? 0) : 8,
     },
     [
@@ -130,7 +184,8 @@ function prompt(state, id, expanded, live, prefix) {
         : label("$", "reference", { color: "status-success", size: 13, lineHeight: 21 }),
       col({ key: "terminal-input", grow: 1, minW: 0 }, [
         ui.textField({
-          id: "prompt-" + id + "-" + state.revision + (expanded ? "-expanded" : ""),
+          id: "prompt-" + id + "-" + state.revision,
+          focusRequest: state.focus ?? 0,
           mono: true,
           name: "Terminal command",
           initial: state.draft,
@@ -242,12 +297,8 @@ function sessionMenu(state, terminals, input) {
   );
 }
 
-function consoleLine(input, line, index, matched) {
-  const value = plainText(line);
-  const link = !input.live && value.match(/https?:\/\/\S+/);
-  const url = link?.[0];
-  const path = !input.live && value.match(/^\s*M\s+(.+)$/)?.[1];
-  const target = url ? { kind: "browser", url } : path ? { kind: "code", path } : null;
+function consoleLine(input, parsed, index, matched) {
+  const { url, path, target, spans: richSpans, strong } = parsed;
   const key = (url ? "terminal-link-" : path ? "terminal-file-" : "terminal-line-") + index;
   const entry = row(
     {
@@ -266,25 +317,16 @@ function consoleLine(input, line, index, matched) {
         : {}),
     },
     [
-      ui.rich(
-        url
-          ? [
-              value.slice(0, link.index),
-              { text: url, color: "text-interactive", underline: true },
-              value.slice(link.index + url.length),
-            ]
-          : spans(line),
-        {
-          mono: true,
-          size: 13,
-          lineHeight: 21,
-          wrap: true,
-          minW: 0,
-          grow: 1,
-          selectable: !target,
-          color: line.startsWith("$ ") ? "text-strong" : "text-weak",
-        },
-      ),
+      ui.rich(richSpans, {
+        mono: true,
+        size: 13,
+        lineHeight: 21,
+        wrap: true,
+        minW: 0,
+        grow: 1,
+        selectable: !target,
+        color: strong ? "text-strong" : "text-weak",
+      }),
     ],
   );
   return matched ? ui.reveal({ target: key }, [entry]) : entry;
@@ -298,17 +340,33 @@ module.exports = (input) => {
   const { session } = state.pty;
   const find = state.find;
   const id = threadId + "-" + tab.id + (live ? "-" + session.terminalId : "");
-  const lines = session.history
-    ? (live ? session.history : session.history.trimEnd()).split(/\r?\n/)
-    : [];
-  const prefix = live?.writable && !state.pending && !find ? cursorPrefix(session, lines) : null;
+  const expanded = Boolean(input.expanded);
+  if (state.expanded !== undefined && state.expanded !== expanded) {
+    if (!find && !state.renaming && !state.pending) state.focus = (state.focus ?? 0) + 1;
+  }
+  state.expanded = expanded;
+  const cache = screenCache(state, session.history, live);
+  const prefix =
+    live?.writable && !state.pending && !find ? cursorPrefix(session, cache.lines) : null;
+  const displayCount = prefix ? cache.lines.length - 1 : cache.lines.length;
+  const matchIndex =
+    find?.matches?.length && find.matches[find.index] <= displayCount
+      ? find.matches[find.index] - 1
+      : -1;
+  const focusPrompt = () => {
+    state.focus = (state.focus ?? 0) + 1;
+  };
   const cancelRename = () => {
     state.renaming = false;
-    state.revision++;
+    focusPrompt();
   };
   function setFind(next) {
     state.find = next;
-    if (!next) state.revision++;
+    if (!next) focusPrompt();
+  }
+  const displayLines = [];
+  for (let i = 0; i < displayCount; i++) {
+    displayLines.push(consoleLine(input, cache.parsed[i], i, matchIndex === i));
   }
   return col({ key: "terminal-view", w: "full", minH: 0, grow: 1 }, [
     ui.toolbar(
@@ -386,7 +444,7 @@ module.exports = (input) => {
           ],
       state.renaming ? "rename-toolbar" : "surface-toolbar",
     ),
-    find ? ui.findBar(id, find, lines.map(plainText), () => setFind(null)) : null,
+    find ? ui.findBar(id, find, cache.plain, () => setFind(null)) : null,
     col(
       {
         key: "terminal-screen-" + id,
@@ -400,8 +458,8 @@ module.exports = (input) => {
         stickBottom: !find,
       },
       [
-        ...lines.map((line, i) => consoleLine(input, line, i, find?.matches[find.index] === i + 1)),
-        prompt(state, id, input.expanded, live, prefix),
+        ...displayLines,
+        prompt(state, id, live, prefix),
         !state.pending &&
         (!live || (live.writable && session.history !== undefined)) &&
         session.status === "running"
@@ -410,7 +468,7 @@ module.exports = (input) => {
               w: "full",
               grow: 1,
               onPress: () => {
-                state.revision++;
+                focusPrompt();
                 state.find = null;
               },
             })

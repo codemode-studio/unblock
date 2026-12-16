@@ -84,8 +84,9 @@ function toggle(panel) {
 
 function close(panel, tab) {
   const index = panel.tabs.indexOf(tab);
+  if (index < 0) return;
   panel.tabs.splice(index, 1);
-  if (panel.active === tab) panel.active = panel.tabs[index] ?? panel.tabs[index - 1];
+  if (panel.active === tab) panel.active = panel.tabs[index] ?? panel.tabs[index - 1] ?? null;
   if (!panel.active) toggle(panel);
 }
 
@@ -294,7 +295,42 @@ function layout(thread, project, chrome, { preview, projects, connected }) {
         )
       : null;
   const panelWidth = full ? chrome.width - 16 : width;
+  const panelHeight = chrome.height - 65;
   const inset = full ? chrome.titlebarInset + 8 : 8;
+  const active = visible ? panel.active : null;
+  const slotInput =
+    active && active.kind !== "picker"
+      ? {
+          threadId,
+          connected,
+          project,
+          ...(active.kind === "linked"
+            ? {
+                projects,
+                selection: {
+                  modelSelection: thread.modelSelection,
+                  runtimeMode: thread.runtimeMode,
+                },
+              }
+            : {}),
+          cwd: thread.worktreePath ?? project?.workspaceRoot,
+          branch: thread.branch,
+          tab: active,
+          ...(active.kind === "terminal" ? { startIfEmpty, expanded: full } : {}),
+          ...(active.kind === "browser" ||
+          active.kind === "terminal" ||
+          active.kind === "pull-request" ||
+          active.kind === "linked" ||
+          (active.kind === "code" && panelWidth < 128)
+            ? { width: panelWidth }
+            : {}),
+          ...(active.kind === "browser" ||
+          active.kind === "terminal" ||
+          (active.kind === "code" && panelHeight < 196)
+            ? { height: panelHeight }
+            : {}),
+        }
+      : null;
   const content = visible
     ? ui.motion(
         {
@@ -336,32 +372,12 @@ function layout(thread, project, chrome, { preview, projects, connected }) {
           ),
           box({ w: "full", h: 1, shrink: false, fill: "border-weak" }),
           ui.motion({ key: "panel-body", w: "full", grow: 1, minH: 0 }, [
-            panel.active.kind === "picker"
+            active.kind === "picker"
               ? picker(panel, thread, chrome.height, preview, live)
               : ui.slot({
                   name: "panel.right",
-                  id: "surface-" + threadId + "-" + panel.active.id,
-                  input: {
-                    threadId,
-                    connected,
-                    project,
-                    ...(panel.active.kind === "linked"
-                      ? {
-                          projects,
-                          selection: {
-                            modelSelection: thread.modelSelection,
-                            runtimeMode: thread.runtimeMode,
-                          },
-                        }
-                      : {}),
-                    cwd: thread.worktreePath ?? project?.workspaceRoot,
-                    branch: thread.branch,
-                    tab: panel.active,
-                    startIfEmpty,
-                    expanded: full,
-                    width: panelWidth,
-                    height: chrome.height - 65,
-                  },
+                  id: "surface-" + threadId + "-" + active.id,
+                  input: slotInput,
                 }),
           ]),
         ],

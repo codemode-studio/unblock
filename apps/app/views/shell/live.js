@@ -1,51 +1,86 @@
 const rpc = require("./rpc");
 const {
+  box,
   row,
-  col,
   label,
   button,
   feedback,
-  iconButton,
+  recoveryToasts,
   openFolder,
   motion,
-  radius,
   slot,
   windowDrag,
 } = require("./view");
 const sidebar = require("./sidebar");
 const panels = require("./panel");
+
+const lostGroupEdit = "Connection lost. Check the group before trying again.";
+const lostProjectEdit = "Connection lost. Check the project before trying again.";
+
 let data = { rows: [], projects: [], olderSettled: [] };
 let snapshot = sidebar.indexSidebar(data, []);
 let selection;
 let last;
 let connected = false;
-let connection = 0;
 let revealProject;
 let error;
 let layout = "by-status";
 let projects;
-let listing;
 let listError;
+let projectValidation = null;
 let draftTarget;
 let draftMember;
 let draftVersion = 0;
 const deleteErrors = new Map();
-const projectEdits = new Map();
-const groupEdits = new Map();
-const outgoing = [];
-let serial = 0;
 let stream = "1";
 let settledLimit = 0;
 let paging;
 let settledError;
-const lostGroupEdit = "Connection lost. Check the group before trying again.";
-const lostProjectEdit = "Connection lost. Check the project before trying again.";
 
-function invoke(id, input) {
-  const key = "shell:" + ++serial;
-  outgoing.push({ id: key, method: "command.invoke", params: { id, input } });
-  return key;
-}
+const client = rpc.client("shell");
+
+const projectsList = client.latest((frame) => {
+  if (frame.error) {
+    revealProject = null;
+    listError = rpc.reason(frame.error, "Unable to load projects. Reopen New thread to try again.");
+    return;
+  }
+  projects = new Map();
+  for (const project of frame.result.projects) {
+    projects.set(project.id, {
+      id: project.id,
+      title: project.title,
+      workspaceRoot: project.workspaceRoot,
+      faviconPath: project.faviconPath,
+      projectIcon: project.projectIcon,
+      pinnedAt: project.pinnedAt,
+      defaultThreadEnvMode: project.defaultThreadEnvMode,
+      defaultModelSelection: project.defaultModelSelection,
+    });
+  }
+  reindex();
+});
+
+const projectEdits = client.keyed({
+  lost: lostProjectEdit,
+  fallback: "Unable to change the project.",
+  onSuccess(id, result, edit) {
+    if (id === null) {
+      const { project } = result;
+      if (project.archivedAt) {
+        projectEdits.fail(null, edit.title, "This project is archived.");
+        return;
+      }
+      revealProject = project.id;
+    }
+    refreshProjects(true);
+  },
+});
+
+const groupEdits = client.keyed({
+  lost: lostGroupEdit,
+  fallback: "Unable to change the group.",
+});
 
 function subscribe(id = "1", limit = settledLimit) {
   const input = {};
@@ -62,8 +97,8 @@ function subscribe(id = "1", limit = settledLimit) {
 function moreSettled() {
   if (!connected || paging || !data.olderSettled.some((entry) => entry.count > 0)) return;
   settledError = null;
-  paging = subscribe("sidebar:" + ++serial, settledLimit + 25);
-  outgoing.push(paging);
+  paging = subscribe(client.nextId("sidebar"), settledLimit + 25);
+  client.push(paging);
 }
 
 function reindex() {
@@ -79,9 +114,9 @@ function reindex() {
 }
 
 function refreshProjects(invalidate = false) {
-  if (!connected || (listing && !invalidate)) return;
+  if (!connected || (projectsList.active && !invalidate)) return;
   listError = null;
-  listing = invoke("projects.list", {});
+  projectsList.call("projects.list", {});
 }
 
 function setLayout(next) {
@@ -89,6 +124,7 @@ function setLayout(next) {
   sidebar.closeGroup();
   layout = next;
   if (layout === "by-project") refreshProjects();
+  else revealProject = null;
   reindex();
   const current = snapshot.threads.get(selection);
   if (current) sidebar.revealThread(current, layout);
@@ -100,24 +136,27 @@ function listed(project) {
 
 function canPin(project) {
   return (
-    connected && listed(project) && !listing && !listError && !projectEdits.get(project.id)?.key
+    connected &&
+    listed(project) &&
+    !projectsList.active &&
+    !listError &&
+    !projectEdits.pending(project.id)
   );
 }
 
 function canAddProject() {
-  return connected && layout === "by-project" && !projectEdits.get(null)?.key && !revealProject;
+  return connected && layout === "by-project" && !projectEdits.pending(null) && !revealProject;
 }
 
 function addProject({ folder, error: pickerError }, source) {
-  if (source !== connection || !canAddProject()) return;
+  if (source !== client.connection || !canAddProject()) return;
   const title = "Add project";
-  if (pickerError || folder !== folder.trim()) {
-    projectEdits.set(null, {
-      title,
-      error: pickerError ?? "Choose a folder whose name doesn’t end in whitespace.",
-    });
+  if (pickerError || !folder || folder !== folder.trim()) {
+    projectEdits.delete(null);
+    projectValidation = pickerError ?? "Choose a folder whose name doesn’t end in whitespace.";
     return;
   }
+  projectValidation = null;
   projectEdits.delete(null);
   for (const project of projects?.values() ?? []) {
     if (project.workspaceRoot === folder) {
@@ -125,41 +164,37 @@ function addProject({ folder, error: pickerError }, source) {
       return;
     }
   }
-  projectEdits.set(null, { title, key: invoke("projects.add", { folder }) });
+  projectEdits.start(null, title, "projects.add", { folder });
 }
 
 function pinProject(project, pinned) {
   if (!canPin(project)) return;
-  const key = invoke("projects.update", { projectId: project.id, pinned });
-  projectEdits.set(project.id, {
-    key,
-    title: (pinned ? "Pin" : "Unpin") + " “" + project.title + "”",
-  });
+  projectEdits.start(
+    project.id,
+    (pinned ? "Pin" : "Unpin") + " “" + project.title + "”",
+    "projects.update",
+    { projectId: project.id, pinned },
+  );
 }
 
 function editGroup(group, name) {
-  if (!connected || groupEdits.get(group.id)?.key || group.name === name) return;
-  const key = invoke("threads.editGroup", { groupId: group.id, name });
+  if (!connected || groupEdits.pending(group.id) || group.name === name) return;
   const title = (name === null ? "Ungroup" : "Rename") + " “" + group.name + "”";
-  groupEdits.set(group.id, { key, title });
+  groupEdits.start(group.id, title, "threads.editGroup", { groupId: group.id, name });
 }
 
 function disconnect() {
-  connection++;
+  client.disconnect();
   revealProject = null;
   stream = "1";
   paging = null;
   settledError = null;
   connected = false;
-  listing = null;
   listError = null;
-  outgoing.length = 0;
+  projectValidation = null;
   sidebar.closeGroup();
-  for (const [id, edit] of projectEdits) {
-    if (edit.key) projectEdits.set(id, { title: edit.title, error: lostProjectEdit });
-  }
-  for (const [id, edit] of groupEdits) {
-    if (edit.key) groupEdits.set(id, { title: edit.title, error: lostGroupEdit });
+  for (const [id, entry] of deleteErrors) {
+    if (!entry.active) deleteErrors.delete(id);
   }
 }
 
@@ -183,136 +218,81 @@ function update(entries, key, id, item) {
   else entries.splice(at, 1);
 }
 
-function deleteToast() {
-  for (const [id, failure] of deleteErrors) {
-    if (snapshot.threads.has(id)) continue;
-    const { branch, folder } = failure;
-    const title = folder ? "Thread deleted" : "Delete “" + failure.title + "”";
-    const message = folder ? "Couldn’t remove worktree " + (branch || folder) + "." : failure.error;
-    return col(
-      {
-        key: "delete-error",
-        role: "alert",
-        label: title,
-        raise: true,
-        pin: { right: 12, top: 61 },
-        align: "start",
-        w: 356,
-        pad: 12,
-        gap: 8,
-        radius: radius.panel,
-        shadow: "overlay",
-        fill: "surface-floating",
+function toasts(draft, chrome, panel) {
+  const items = [];
+  if (error) {
+    items.push({
+      key: "kernel-error",
+      title: "Connection error",
+      message: error,
+      dismiss: () => {
+        error = null;
       },
-      [
-        row({ w: "full", align: "start", gap: 8 }, [
-          col({ grow: 1, minW: 0, gap: 4 }, [
-            label(title, "control", { color: "text-strong", weight: 500, wrap: true }),
-            label(message, "control", { wrap: true }),
-          ]),
-          iconButton({
-            key: "delete-error-dismiss",
-            title: "Dismiss",
-            symbol: "close",
-            size: 24,
-            onPress: () => deleteErrors.delete(id),
-          }),
-        ]),
-        folder
-          ? openFolder({ folder }, [
-              button({ key: "delete-open-folder", title: "Open folder", compact: true }),
-            ])
-          : null,
-      ],
-    );
-  }
-  return null;
-}
-
-function editNotice(key, edits) {
-  for (const [id, failure] of edits) {
-    if (!failure.error) continue;
-    return feedback(key, failure.error, {
-      title: failure.title,
-      dismiss: () => edits.delete(id),
     });
   }
-  return null;
+  let deleteIndex = 0;
+  for (const [id, failure] of deleteErrors) {
+    if (!failure.active || (!failure.folder && snapshot.threads.has(id))) continue;
+    const { branch, folder } = failure;
+    const key = deleteIndex === 0 ? "delete-error" : "delete-error-" + id;
+    const openKey = deleteIndex === 0 ? "delete-open-folder" : "delete-open-folder-" + id;
+    deleteIndex++;
+    items.push({
+      key,
+      title: folder ? "Thread deleted" : "Delete “" + failure.title + "”",
+      message: folder ? "Couldn’t remove worktree " + (branch || folder) + "." : failure.error,
+      action: folder
+        ? openFolder({ folder }, [button({ key: openKey, title: "Open folder", compact: true })])
+        : null,
+      dismiss: () => deleteErrors.delete(id),
+    });
+  }
+  function appendErrors(edits, prefix, firstAvailable = true) {
+    for (const [id, failure] of edits.entries) {
+      if (!failure.error) continue;
+      items.push({
+        key: firstAvailable ? prefix : prefix + "-" + (id ?? "add"),
+        title: failure.title,
+        message: failure.error,
+        dismiss: () => edits.delete(id),
+      });
+      firstAvailable = false;
+    }
+  }
+  appendErrors(groupEdits, "group-error");
+  appendErrors(projectEdits, "project-error", !projectValidation);
+  if (!draft && layout === "by-project" && listError) {
+    items.push({
+      key: "projects-error",
+      title: "Projects",
+      message: listError,
+      action: {
+        key: "projects-error-action",
+        title: "Retry",
+        disabled: !connected || projectsList.active,
+        onPress: () => refreshProjects(true),
+      },
+      dismiss: () => {
+        listError = null;
+      },
+    });
+  }
+  const pageWidth = chrome.width - (panel.sidebar ? 280 : 8) - 8;
+  return recoveryToasts(items, { height: chrome.height, maxWidth: pageWidth - 24 });
 }
 
 module.exports = {
   select,
   subscribe,
-  drain() {
-    return outgoing.splice(0);
-  },
-  receive(frame) {
-    if (listing && frame.id === listing) {
-      listing = null;
-      if (frame.error) {
-        revealProject = null;
-        listError = rpc.reason(
-          frame.error,
-          "Unable to load projects. Reopen New thread to try again.",
-        );
-      } else {
-        projects = new Map();
-        for (const project of frame.result.projects) {
-          projects.set(project.id, {
-            id: project.id,
-            title: project.title,
-            workspaceRoot: project.workspaceRoot,
-            faviconPath: project.faviconPath,
-            projectIcon: project.projectIcon,
-            pinnedAt: project.pinnedAt,
-            defaultThreadEnvMode: project.defaultThreadEnvMode,
-            defaultModelSelection: project.defaultModelSelection,
-          });
-        }
-        reindex();
-      }
-      return;
-    }
-    for (const [id, edit] of projectEdits) {
-      if (edit.key !== frame.id) continue;
-      if (frame.error) {
-        projectEdits.set(id, {
-          title: edit.title,
-          error: rpc.interrupted(frame.error)
-            ? lostProjectEdit
-            : rpc.reason(frame.error, "Unable to change the project."),
-        });
-      } else {
-        projectEdits.delete(id);
-        if (id === null) {
-          const { project } = frame.result;
-          if (project.archivedAt) {
-            projectEdits.set(null, { title: edit.title, error: "This project is archived." });
-            return;
-          }
-          revealProject = project.id;
-        }
-        refreshProjects(true);
-      }
-      return;
-    }
-    for (const [id, edit] of groupEdits) {
-      if (edit.key !== frame.id) continue;
-      if (frame.error) {
-        groupEdits.set(id, {
-          title: edit.title,
-          error: rpc.interrupted(frame.error)
-            ? lostGroupEdit
-            : rpc.reason(frame.error, "Unable to change the group."),
-        });
-      } else groupEdits.delete(id);
-      return;
-    }
-  },
+  drain: client.drain,
+  receive: client.receive,
   patch(patches) {
     for (const [id, patch] of Object.entries(patches)) {
-      if (patch.deleteError) deleteErrors.set(id, patch.deleteError);
-      else if (patch.deleteError === null) deleteErrors.delete(id);
+      if (patch.deleteError) {
+        deleteErrors.set(id, { ...patch.deleteError, active: !snapshot.threads.has(id) });
+      } else if (patch.deleteError === null && !deleteErrors.get(id)?.active) {
+        deleteErrors.delete(id);
+      }
     }
     const target = patches[selection]?.openPanel;
     if (target && connected && snapshot.threads.has(selection)) panels.open(selection, target);
@@ -333,7 +313,7 @@ module.exports = {
         return;
       }
       if (frame.result[0]?.item.kind !== "snapshot") return;
-      outgoing.push({ method: "@effect/rpc/Interrupt", params: { requestId: stream } });
+      client.push({ method: "@effect/rpc/Interrupt", params: { requestId: stream } });
       stream = paging.id;
       settledLimit = paging.params.input.olderSettledLimit;
       paging = null;
@@ -348,23 +328,35 @@ module.exports = {
     let changedProjects = false;
     for (const { item } of frame.result) {
       switch (item.kind) {
-        case "snapshot":
+        case "snapshot": {
           data = item;
           last = data.rows.find((t) => t.threadId === last?.threadId);
           error = null;
+          const present = new Set(data.rows.map((t) => t.threadId));
+          for (const [id, entry] of deleteErrors) {
+            if (entry.active) continue;
+            if (!present.has(id)) {
+              if (entry.folder) entry.active = true;
+              else deleteErrors.delete(id);
+            }
+          }
           if (!connected) {
             connected = true;
             refreshProjects();
           }
-          if (selection !== "new" && !data.rows.some((t) => t.threadId === selection))
-            selection = null;
+          if (selection !== "new" && !present.has(selection)) selection = null;
           break;
-        case "row.updated":
+        }
+        case "row.updated": {
           update(data.rows, "threadId", item.row.threadId, item.row);
+          const failure = deleteErrors.get(item.row.threadId);
+          if (failure && !failure.active && !failure.folder) deleteErrors.delete(item.row.threadId);
           break;
+        }
         case "row.removed":
           update(data.rows, "threadId", item.threadId);
           panels.remove(item.threadId);
+          if (deleteErrors.has(item.threadId)) deleteErrors.get(item.threadId).active = true;
           if (selection === item.threadId) selection = null;
           break;
         case "project.updated":
@@ -397,8 +389,7 @@ module.exports = {
       sidebar.revealThread(current, layout);
   },
   adjacentRow(id, direction) {
-    const order = snapshot.list.focusOrder;
-    return order[order.findIndex((e) => e.id === id) + direction]?.target ?? null;
+    return sidebar.adjacentRow(snapshot, id, direction);
   },
   overlay(view, id) {
     return connected ? sidebar.overlay(snapshot, id) : null;
@@ -416,23 +407,25 @@ module.exports = {
           project: draftTarget ?? snapshot.projectById.get(last?.projectId),
           group: draftMember?.group,
           projects: projects ? [...projects.values()] : null,
-          projectReady: connected && !listing && !listError && !!projects,
+          projectReady: connected && !projectsList.active && !listError && !!projects,
           projectError: listError,
         }
       : null;
-    const source = connection;
-    const target = listing ? null : revealProject;
-    if (target) revealProject = null;
+    const source = client.connection;
     const panel = panels.layout(known, project, chrome, { connected });
+    const target =
+      !projectsList.active && panel.sidebar && layout === "by-project" ? revealProject : null;
+    if (target) revealProject = null;
     snapshot.live = {
-      notice:
-        feedback("kernel-error", error) ??
-        editNotice("group-error", groupEdits) ??
-        editNotice("project-error", projectEdits) ??
-        (!draft && layout === "by-project" ? feedback("projects-error", listError) : null),
+      notice: feedback("project-error", projectValidation, {
+        title: "Add project",
+        dismiss: () => {
+          projectValidation = null;
+        },
+      }),
       addProject: canAddProject() ? (answer) => addProject(answer, source) : undefined,
       revealProject: target,
-      connection,
+      connection: client.connection,
       error,
       connected,
       editGroup,
@@ -468,32 +461,30 @@ module.exports = {
             shrink: false,
           },
           [
-            error && !panel.sidebar
-              ? feedback("kernel-error", error, { inline: true })
-              : selection
-                ? slot({
-                    name: "thread.header",
-                    id: "header-" + selection,
-                    input: {
-                      thread: known ?? null,
-                      selected: selection,
-                      panel: panel.active,
-                      project,
-                      ...draftInput,
-                      compact: panel.compact || chrome.width - (panel.sidebar ? 296 : 24) < 520,
-                      connected,
-                    },
-                  })
-                : label("Threads", "card", {
-                    exit: "none",
-                    truncate: true,
-                    minW: 0,
-                    grow: 1,
-                  }),
+            selection
+              ? slot({
+                  name: "thread.header",
+                  id: "header-" + selection,
+                  input: {
+                    thread: known ?? null,
+                    selected: selection,
+                    panel: panel.active,
+                    project,
+                    ...draftInput,
+                    compact: panel.compact || chrome.width - (panel.sidebar ? 296 : 24) < 520,
+                    connected,
+                  },
+                })
+              : label("Threads", "card", {
+                  exit: "none",
+                  truncate: true,
+                  minW: 0,
+                  grow: 1,
+                }),
           ],
         ),
       ]),
-      row({ w: "full", h: 1, fill: "border-weak" }),
+      box({ w: "full", h: 1, shrink: false, fill: "border-weak" }),
       thread || draft
         ? motion({ key: "thread-body", w: "full", grow: 1, minH: 0 }, [
             slot({
@@ -513,7 +504,7 @@ module.exports = {
         : row({ grow: 1, w: "full", center: true }, [
             connected ? label("No threads", "body") : null,
           ]),
-      deleteToast(),
+      toasts(draft, chrome, panel),
     ]);
   },
 };

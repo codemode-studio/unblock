@@ -51,9 +51,10 @@ function approval(item, answer) {
       item.reason ? label(item.reason, "control", { color: "text-weaker", wrap: true }) : null,
     ],
     placeholder: "Or tell the agent what to do instead",
-    primary: options.some((o) => o.decision === "accept") ? () => answer("accept") : undefined,
-    dismiss: refusal ? () => answer(refusal.decision) : undefined,
-    reply: refusal ? (note) => answer(refusal.decision, note) : undefined,
+    primary:
+      answer && options.some((o) => o.decision === "accept") ? () => answer("accept") : undefined,
+    dismiss: answer && refusal ? () => answer(refusal.decision) : undefined,
+    reply: answer && refusal ? (note) => answer(refusal.decision, note) : undefined,
     actions: options.map((option) =>
       button({
         compact: true,
@@ -61,7 +62,8 @@ function approval(item, answer) {
         title: option.label,
         primary: option.decision === "accept",
         quiet: option.decision === "decline" || option.decision === "cancel",
-        onPress: () => answer(option.decision),
+        disabled: !answer,
+        onPress: answer ? () => answer(option.decision) : undefined,
       }),
     ),
   };
@@ -69,6 +71,14 @@ function approval(item, answer) {
 
 function question(item, answer, choice, choose, field) {
   const asked = item.questions[0];
+  const answerButton = button({
+    compact: true,
+    key: "answer",
+    title: "Answer",
+    primary: true,
+    disabled: !answer,
+    onPress: answer ? () => answer(asked.options[choice]?.label ?? "skip") : undefined,
+  });
   return {
     body: [
       heading(asked.question),
@@ -111,26 +121,19 @@ function question(item, answer, choice, choose, field) {
       ),
     ],
     placeholder: "Or write your own answer",
-    primary: () => answer(asked.options[choice]?.label ?? "skip"),
-    dismiss: () => answer("skip"),
-    reply: (note) => answer("answer", note),
+    primary: answer ? () => answer(asked.options[choice]?.label ?? "skip") : undefined,
+    dismiss: answer ? () => answer("skip") : undefined,
+    reply: answer ? (note) => answer("answer", note) : undefined,
     actions: [
       button({
         compact: true,
         key: "skip",
         title: "Skip",
         quiet: true,
-        onPress: () => answer("skip"),
+        disabled: !answer,
+        onPress: answer ? () => answer("skip") : undefined,
       }),
-      submitField({ field }, [
-        button({
-          compact: true,
-          key: "answer",
-          title: "Answer",
-          primary: true,
-          onPress: () => answer(asked.options[choice]?.label ?? "skip"),
-        }),
-      ]),
+      answer ? submitField({ field }, [answerButton]) : answerButton,
     ],
   };
 }

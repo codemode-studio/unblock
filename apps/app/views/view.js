@@ -345,7 +345,7 @@ function feedback(key, message, { dismiss, action: controlButton, inline, title 
     {
       key,
       role: "alert",
-      label: message,
+      label: title ? title + ". " + message : message,
       ...(inline ? { minW: 0, grow: 1 } : { w: "full", shrink: false }),
       align: "center",
       gap: 4,
@@ -364,8 +364,113 @@ function feedback(key, message, { dismiss, action: controlButton, inline, title 
             title: "Dismiss error",
             symbol: "close",
             size: 20,
+            color: "icon-weak",
             onPress: dismiss,
           })
+        : null,
+    ],
+  );
+}
+
+function recoveryToast({
+  key,
+  title,
+  message,
+  action: toastAction,
+  dismiss,
+  dismissKey,
+  dismissTitle = "Dismiss",
+  width = 356,
+}) {
+  if (!title && !message) return null;
+  const controlNode =
+    toastAction && typeof toastAction === "object" && "title" in toastAction
+      ? button({
+          key: toastAction.key ?? key + "-action",
+          title: toastAction.title,
+          compact: true,
+          disabled: toastAction.disabled,
+          onPress: toastAction.onPress,
+        })
+      : toastAction;
+  const accessible = title && message ? title + " — " + message : title || message;
+  return ui.row(
+    {
+      key,
+      role: "alert",
+      label: accessible,
+      align: "start",
+      w: width,
+      pad: 12,
+      gap: 8,
+      radius: radius.panel,
+      shadow: "floating",
+      fill: "surface-floating",
+      enter: "fade spring:0.16",
+      exit: "fade spring:0.12",
+    },
+    [
+      ui.col({ grow: 1, minW: 0, align: "start", gap: 8 }, [
+        ui.col({ w: "full", gap: 4 }, [
+          title ? label(title, "control", { color: "text-strong", weight: 500, wrap: true }) : null,
+          message ? label(message, "control", { color: "text-weak", wrap: true }) : null,
+        ]),
+        controlNode ?? null,
+      ]),
+      dismiss
+        ? iconButton({
+            key: dismissKey ?? key + "-dismiss",
+            title: dismissTitle,
+            symbol: "close",
+            size: 24,
+            iconSize: 16,
+            color: "icon-weak",
+            onPress: dismiss,
+          })
+        : null,
+    ],
+  );
+}
+
+function recoveryToasts(
+  items,
+  { height, maxWidth, key = "recovery-toasts", pin = { right: 12, top: 61 } } = {},
+) {
+  const active = (items ?? []).filter((entry) => entry && (entry.title || entry.message));
+  if (!active.length) return null;
+  const width = maxWidth ? Math.min(356, Math.max(240, maxWidth)) : 356;
+  const limit = height == null ? 3 : height < 580 ? 1 : height < 720 ? 2 : 3;
+  const visible = active.slice(0, limit);
+  const hidden = active.length - visible.length;
+  return ui.col(
+    {
+      key,
+      raise: true,
+      pin,
+      align: "end",
+      gap: 8,
+      enter: "none",
+      exit: "none",
+    },
+    [
+      ...visible.map((entry) => recoveryToast({ ...entry, width })),
+      hidden > 0
+        ? ui.row(
+            {
+              key: key + "-overflow",
+              role: "status",
+              label: hidden + " more " + (hidden === 1 ? "notice" : "notices"),
+              h: 24,
+              px: 10,
+              align: "center",
+              radius: radius.lg,
+              fill: "surface-floating",
+              shadow: "floating",
+              enter: "none",
+              exit: "none",
+            },
+            [label("+" + hidden + " more", "meta", { color: "text-weak" })],
+          )
         : null,
     ],
   );
@@ -457,8 +562,8 @@ function findBar(key, find, lines, dismiss) {
         autoFocus: true,
         initial: find.query,
         onChange: ({ text }) => {
+          if (find.search) return find.search(text);
           find.query = text;
-          if (find.search) return find.search(text, 0);
           find.index = 0;
           const needle = text.toLowerCase();
           find.matches = [];
@@ -849,6 +954,8 @@ module.exports = {
   button,
   iconButton,
   feedback,
+  recoveryToast,
+  recoveryToasts,
   virtualList: ui.virtualList,
   motion: ui.motion,
   virtualRows,

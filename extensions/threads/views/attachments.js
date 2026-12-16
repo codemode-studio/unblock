@@ -70,10 +70,13 @@ module.exports = {
   dismiss: (threadId) => errors.delete(threadId),
   controls(threadId, call, busy) {
     const list = files.get(threadId) ?? [];
+    const uploading = batch?.threadId === threadId;
+    const locked = busy || uploading;
     return {
-      busy: busy || batch?.threadId === threadId,
-      uploading: batch?.threadId === threadId,
-      attachments: busy ? [] : list,
+      busy: locked,
+      uploading,
+      attachments: list,
+      removeAttachment: locked ? undefined : (index) => list.splice(index, 1),
       attachmentError: errors.get(threadId),
       dismissAttachmentError: () => errors.delete(threadId),
       pick:
@@ -97,7 +100,7 @@ module.exports = {
     return list;
   },
   restore({ threadId, attachments }) {
-    if (attachments?.length) files.set(threadId, attachments);
+    if (attachments?.length) files.set(threadId, [...attachments]);
   },
   offline() {
     const message = "Connection lost. Attach the files again.";

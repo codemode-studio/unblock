@@ -1,0 +1,911 @@
+use super::*;
+
+#[test]
+fn pending_command_keeps_typed_approval_and_custom_answers_intact() {
+    let (mut rt, rx) = live_runtime();
+    let stream = connect(&mut rt, &rx);
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","projection":{"runs":[],"visibleTurnItems":[
+            {"item":{"id":"u","type":"user_message","runId":"r","text":"Check repo"}}
+        ]}}),
+    );
+    rt.click("model");
+    rt.frame(0.2);
+    rt.click("model-demo");
+    rt.frame(0.2);
+    let set_model = rx
+        .try_iter()
+        .find(|f| f["params"]["id"] == "threads.setModel")
+        .expect("pending setModel");
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"event","event":{"type":"run.updated","payload":{"id":"r","ordinal":1,"status":"waiting"}}}),
+    );
+
+    let approval = json!({
+        "id": "ask-1",
+        "type": "approval_request",
+        "requestId": "req-1",
+        "requestKind": "command",
+        "prompt": "Run `git status`?",
+        "status": "waiting",
+        "runId": "r"
+    });
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"event","event":{"type":"turn-item.updated","payload":approval}}),
+    );
+    assert!(rt.find("decide-accept").is_some());
+    assert!(
+        !element(&rt, "decide-accept").focusable,
+        "approval action must be disabled while another command is pending"
+    );
+    assert!(
+        !element(&rt, "decide-decline").focusable,
+        "decline action must be disabled while another command is pending"
+    );
+    rt.click("request-req-1");
+    rt.paste("Run git diff instead");
+    press(&mut rt, rune::Key::Enter);
+    assert!(rx.try_recv().is_err(), "must not dispatch while pending");
+    assert_eq!(
+        rt.state
+            .text_fields
+            .get("request-req-1")
+            .map(|e| e.text.as_str()),
+        Some("Run git diff instead"),
+        "Rust cleared the typed approval redirect while pending"
+    );
+    press(&mut rt, rune::Key::Escape);
+    assert!(rx.try_recv().is_err());
+    assert_eq!(
+        rt.state
+            .text_fields
+            .get("request-req-1")
+            .map(|e| e.text.as_str()),
+        Some("Run git diff instead")
+    );
+
+    reply(&mut rt, &set_model, json!({}));
+    assert!(element(&rt, "decide-accept").focusable);
+    rt.click("request-req-1");
+    press(&mut rt, rune::Key::Enter);
+    let respond = rx.try_recv().expect("submit preserved approval redirect");
+    assert_eq!(
+        respond["params"],
+        json!({"id":"threads.respond","input":{"threadId":"t","requestId":"req-1","decision":"decline","feedback":"Run git diff instead"}})
+    );
+
+    let question = json!({
+        "id": "ask-2",
+        "type": "user_input_request",
+        "requestId": "req-2",
+        "status": "waiting",
+        "runId": "r",
+        "questions": [{
+            "id": "target",
+            "question": "Which file?",
+            "header": "Choose",
+            "options": [{"label": "Readme", "description": "Project readme", "value": "README.md"}]
+        }]
+    });
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"event","event":{"type":"turn-item.updated","payload":question}}),
+    );
+    assert!(
+        !element(&rt, "answer").focusable && !element(&rt, "skip").focusable,
+        "question actions must be disabled while pending"
+    );
+    rt.click("request-req-2");
+    rt.paste("src/main.rs");
+    rt.click("answer");
+    rt.frame(0.1);
+    press(&mut rt, rune::Key::Enter);
+    assert!(rx.try_recv().is_err());
+    assert_eq!(
+        rt.state
+            .text_fields
+            .get("request-req-2")
+            .map(|e| e.text.as_str()),
+        Some("src/main.rs"),
+        "typed custom answer was dropped while pending"
+    );
+
+    receive(
+        &mut rt,
+        Data::from_json(&json!({"id":respond["id"],"error":{"message":"Approval expired"}})),
+    );
+    assert_local_feedback(&rt, "request-card-req-2", "Approval expired");
+    assert!(rt.find("copy-unsent").is_some());
+    assert!(element(&rt, "answer").focusable);
+    rt.click("answer");
+    rt.frame(0.1);
+    let answered = rx.try_recv().expect("submit preserved custom answer");
+    assert_eq!(
+        answered["params"],
+        json!({"id":"threads.respond","input":{"threadId":"t","requestId":"req-2","answers":{"target":"src/main.rs"}}})
+    );
+}
+
+#[test]
+fn delayed_refusal_preserves_draft_across_new_thread_and_switches() {
+    let (mut rt, rx) = live_draft();
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+
+    let answer_draft_projects = |rt: &mut Runtime<Window>| {
+        if let Some(list) = rx.try_iter().find(|f| f["params"]["id"] == "projects.list") {
+            reply(
+                rt,
+                &list,
+                json!({"projects":[{"id":"p","title":"Project","workspaceRoot":"/repo"}]}),
+            );
+        }
+    };
+
+    rt.click("composer-new");
+    rt.paste("First new prompt");
+    rt.click("send");
+    rt.frame(0.1);
+    let create_a = rx.try_recv().expect("threads.create A");
+    assert_eq!(create_a["params"]["id"], "threads.create");
+    rt.click("t");
+    rt.frame(0.2);
+    rt.click("new-thread");
+    rt.frame(0.2);
+    answer_draft_projects(&mut rt);
+    receive(
+        &mut rt,
+        Data::from_json(&json!({"id":create_a["id"],"error":{"message":"Workspace unavailable"}})),
+    );
+    assert!(
+        shows(&rt, "Workspace unavailable") && rt.find("send-warning").is_some(),
+        "delayed threads.create refusal disappeared after draftVersion changed"
+    );
+    assert_eq!(
+        rt.state
+            .text_fields
+            .get("composer-new")
+            .map(|e| e.text.as_str()),
+        Some("First new prompt"),
+        "delayed threads.create refusal dropped the submitted draft"
+    );
+
+    rt.click("send");
+    rt.frame(0.1);
+    let create_b = rx.try_recv().expect("threads.create B");
+    assert_eq!(create_b["params"]["id"], "threads.create");
+    rt.click("t");
+    rt.frame(0.2);
+    rt.click("new-thread");
+    rt.frame(0.2);
+    answer_draft_projects(&mut rt);
+    rt.click("composer-new");
+    rt.paste("Brand new idea");
+    rt.frame(0.1);
+    receive(
+        &mut rt,
+        Data::from_json(&json!({"id":create_b["id"],"error":{"message":"Quota exceeded"}})),
+    );
+    assert!(shows(&rt, "Quota exceeded") && rt.find("copy-unsent").is_some());
+    assert_eq!(
+        rt.state
+            .text_fields
+            .get("composer-new")
+            .map(|e| e.text.as_str()),
+        Some("Brand new idea"),
+        "delayed refusal overwrote newer draft"
+    );
+    rt.click("copy-unsent");
+    rt.frame(0.1);
+    assert_eq!(clipboard.content().unwrap().text(), "First new prompt");
+    assert!(rt.find("send-warning").is_none());
+
+    rt.click("send");
+    rt.frame(0.1);
+    let create_c = rx.try_recv().expect("threads.create C");
+    rt.click("t");
+    rt.frame(0.2);
+    receive(
+        &mut rt,
+        Data::from_json(&json!({"id":create_c["id"],"error":{"message":"Folder missing"}})),
+    );
+    rt.click("new-thread");
+    rt.frame(0.2);
+    answer_draft_projects(&mut rt);
+    assert_eq!(
+        rt.state
+            .text_fields
+            .get("composer-new")
+            .map(|e| e.text.as_str()),
+        Some("Brand new idea")
+    );
+    assert!(
+        shows(&rt, "Folder missing") && rt.find("send-warning").is_some(),
+        "returning to New thread wiped out the refusal notice"
+    );
+
+    rt.click("send");
+    rt.frame(0.1);
+    let create_d = rx.try_recv().expect("threads.create D");
+    rt.click("t");
+    rt.frame(0.2);
+    rt.click("new-thread");
+    rt.frame(0.2);
+    answer_draft_projects(&mut rt);
+    rt.click("composer-new");
+    rt.paste("Keep in new draft");
+    rt.frame(0.1);
+    reply(&mut rt, &create_d, json!({"threadId":"fresh-d"}));
+    let send_d = rx
+        .try_iter()
+        .find(|f| f["params"]["id"] == "threads.send")
+        .expect("send submitted prompt to fresh-d");
+    assert_send(
+        &send_d,
+        json!({"threadId":"fresh-d","text":"Brand new idea"}),
+    );
+    assert_eq!(
+        rt.state
+            .text_fields
+            .get("composer-new")
+            .map(|e| e.text.as_str()),
+        Some("Keep in new draft"),
+        "delayed create success stole the newer composer-new draft"
+    );
+}
+
+#[test]
+fn attachment_chips_stay_visible_while_busy() {
+    use std::sync::Arc;
+    let (mut rt, rx) = live_runtime();
+    let (wake, ready) = channel();
+    rt.update(|s, _| {
+        s.rows.script.set_waker(Arc::new(move || {
+            let _ = wake.send(());
+        }))
+    });
+    let stream = connect(&mut rt, &rx);
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","projection":{"runs":[],"visibleTurnItems":[]}}),
+    );
+    let next = |rt: &mut Runtime<Window>| loop {
+        if let Ok(request) = rx.try_recv() {
+            return request;
+        }
+        ready
+            .recv_timeout(std::time::Duration::from_secs(3))
+            .expect("file worker did not wake Rune");
+        rt.frame(0.1);
+    };
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("icons/attach.svg");
+    rt.click("attach");
+    rt.frame(0.1);
+    rt.resolve_file_dialog_files(Some(vec![file.clone()]))
+        .unwrap();
+    rt.frame(0.1);
+    let begin = next(&mut rt);
+    reply(
+        &mut rt,
+        &begin,
+        json!({"attachmentId":"att-1","missing":[0]}),
+    );
+    let chunk_req = next(&mut rt);
+    reply(&mut rt, &chunk_req, json!({"missing":0}));
+    let finish = next(&mut rt);
+    reply(
+        &mut rt,
+        &finish,
+        json!({"attachment":{"name":"attach.svg","id":"att-1","type":"file"}}),
+    );
+    assert!(rt.find("attachment-0").is_some());
+    assert!(element(&rt, "remove-attachment-0").focusable);
+
+    rt.click("model");
+    rt.frame(0.2);
+    rt.click("model-demo");
+    rt.frame(0.2);
+    let set_model = rx
+        .try_iter()
+        .find(|f| f["params"]["id"] == "threads.setModel")
+        .expect("setModel");
+    assert!(
+        rt.find("attachment-0").is_some(),
+        "attachment chip vanished while setModel was pending"
+    );
+    assert!(
+        !element(&rt, "remove-attachment-0").focusable,
+        "remove button should be disabled while busy"
+    );
+    reply(&mut rt, &set_model, json!({}));
+    assert!(rt.find("attachment-0").is_some());
+    assert!(element(&rt, "remove-attachment-0").focusable);
+
+    rt.click("attach");
+    rt.frame(0.1);
+    rt.resolve_file_dialog_files(Some(vec![file])).unwrap();
+    rt.frame(0.1);
+    let begin2 = next(&mut rt);
+    assert!(
+        rt.find("attachment-0").is_some(),
+        "existing attachment chip vanished while uploading another file"
+    );
+    assert!(!element(&rt, "remove-attachment-0").focusable);
+    reply(
+        &mut rt,
+        &begin2,
+        json!({"attachmentId":"att-2","missing":[]}),
+    );
+    let finish2 = next(&mut rt);
+    reply(
+        &mut rt,
+        &finish2,
+        json!({"attachment":{"name":"attach.svg","id":"att-2","type":"file"}}),
+    );
+    assert!(rt.find("attachment-0").is_some() && rt.find("attachment-1").is_some());
+}
+
+#[test]
+fn steer_and_queue_disable_when_composer_is_busy() {
+    let (mut rt, rx, _) = active_thread();
+    let primary = rune::Mods {
+        cmd: true,
+        ..Default::default()
+    };
+    rt.click("composer-t");
+    rt.paste("First steer");
+    press(&mut rt, rune::Key::Enter);
+    let first = rx.try_recv().expect("first steer send");
+    assert_send(&first, json!({"threadId":"t","text":"First steer"}));
+
+    assert!(
+        !element(&rt, "interrupt").focusable,
+        "Stop must be disabled while another command is pending"
+    );
+    rt.click("interrupt");
+    rt.frame(0.1);
+    assert!(rx.try_recv().is_err());
+
+    rt.click("composer-t");
+    rt.paste("Second steer");
+    rt.frame(0.1);
+    assert!(
+        rt.find("send").is_none(),
+        "Steer button must not be active while pending"
+    );
+    let disabled_steer = element(&rt, "send-disabled");
+    assert_eq!(disabled_steer.label.as_deref(), Some("Steer"));
+    assert!(!disabled_steer.focusable);
+
+    rt.update(|s, tx| modifiers(s, primary, tx));
+    rt.frame(0.1);
+    assert!(
+        rt.find("send").is_none(),
+        "Queue button must not be active while pending"
+    );
+    let disabled_queue = element(&rt, "send-disabled");
+    assert_eq!(disabled_queue.label.as_deref(), Some("Queue"));
+    assert!(!disabled_queue.focusable);
+
+    press(&mut rt, rune::Key::Enter);
+    rt.key(rune::KeyEvent {
+        key: rune::Key::Enter,
+        mods: primary,
+    });
+    rt.frame(0.1);
+    assert!(rx.try_recv().is_err());
+    assert_eq!(
+        rt.state
+            .text_fields
+            .get("composer-t")
+            .map(|e| e.text.as_str()),
+        Some("Second steer")
+    );
+
+    reply(
+        &mut rt,
+        &first,
+        json!({"messageId":"m-1","delivery":"steered","runId":"run"}),
+    );
+    assert_eq!(element(&rt, "send").label.as_deref(), Some("Queue"));
+    assert!(element(&rt, "send").focusable);
+    rt.update(|s, tx| modifiers(s, rune::Mods::default(), tx));
+    rt.frame(0.1);
+    assert_eq!(element(&rt, "send").label.as_deref(), Some("Steer"));
+    rt.click("send");
+    rt.frame(0.1);
+    let second = rx.try_recv().expect("second steer send");
+    assert_send(&second, json!({"threadId":"t","text":"Second steer"}));
+    reply(
+        &mut rt,
+        &second,
+        json!({"messageId":"m-2","delivery":"steered","runId":"run"}),
+    );
+
+    use std::sync::Arc;
+    let (wake, ready) = channel();
+    rt.update(|s, _| {
+        s.rows.script.set_waker(Arc::new(move || {
+            let _ = wake.send(());
+        }))
+    });
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("icons/attach.svg");
+    rt.click("attach");
+    rt.frame(0.1);
+    rt.resolve_file_dialog_files(Some(vec![file])).unwrap();
+    rt.frame(0.1);
+    let begin = loop {
+        if let Ok(req) = rx.try_recv() {
+            break req;
+        }
+        ready
+            .recv_timeout(std::time::Duration::from_secs(3))
+            .expect("file worker did not wake Rune");
+        rt.frame(0.1);
+    };
+    assert_eq!(begin["params"]["id"], "threads.attachmentBegin");
+    assert!(
+        element(&rt, "interrupt").focusable,
+        "Stop should stay active while uploading with no command pending"
+    );
+    rt.click("composer-t");
+    rt.paste("Uploading steer");
+    rt.frame(0.1);
+    assert!(
+        rt.find("send").is_none() && !element(&rt, "send-disabled").focusable,
+        "Steer must be disabled while attachment upload is in progress"
+    );
+    reply(
+        &mut rt,
+        &begin,
+        json!({"attachmentId":"att-run","missing":[]}),
+    );
+    let finish = rx.try_recv().expect("attachmentFinish");
+    reply(
+        &mut rt,
+        &finish,
+        json!({"attachment":{"name":"attach.svg","id":"att-run","type":"file"}}),
+    );
+    assert!(element(&rt, "send").focusable);
+}
+
+#[test]
+fn provider_model_slug_collisions_stay_distinct_including_presets() {
+    let (mut rt, rx) = live_runtime();
+    let stream = connect(&mut rt, &rx);
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","projection":{"runs":[],"visibleTurnItems":[]}}),
+    );
+    rt.click("model");
+    rt.frame(0.2);
+    let providers_req = rx
+        .try_iter()
+        .find(|f| f["params"]["id"] == "threads.providers")
+        .expect("refresh providers");
+    reply(
+        &mut rt,
+        &providers_req,
+        json!([
+            {
+                "id": "claude-direct",
+                "name": "Claude Direct",
+                "driver": "claudeAgent",
+                "available": true,
+                "models": [{"slug": "sonnet-5", "name": "Sonnet 5"}]
+            },
+            {
+                "id": "claude-proxy",
+                "name": "Claude Proxy",
+                "driver": "claudeAgent",
+                "available": true,
+                "models": [{"slug": "sonnet-5", "name": "Sonnet 5"}]
+            }
+        ]),
+    );
+    rt.click("model-search-0");
+    rt.paste("sonnet");
+    rt.frame(0.2);
+    let keys: Vec<_> = rt
+        .elements()
+        .into_iter()
+        .filter(|e| !e.exiting)
+        .filter_map(|e| e.key)
+        .collect();
+    let unique: std::collections::HashSet<_> = keys.iter().collect();
+    assert_eq!(
+        keys.len(),
+        unique.len(),
+        "duplicate element keys on screen for colliding provider model slugs: {keys:?}"
+    );
+    press(&mut rt, rune::Key::Down);
+    assert_eq!(
+        focused(&rt).as_deref(),
+        Some("model-claude-direct:sonnet-5"),
+        "Down from search should focus first disambiguated model"
+    );
+    rt.click("model-claude-proxy:sonnet-5");
+    rt.frame(0.2);
+    let chosen = rx
+        .try_iter()
+        .find(|f| f["params"]["id"] == "threads.setModel")
+        .expect("setModel for second provider");
+    assert_eq!(
+        chosen["params"]["input"]["modelSelection"],
+        json!({"instanceId":"claude-proxy","model":"sonnet-5"})
+    );
+
+    let mut session: Value =
+        serde_json::from_str(include_str!("../../../fixtures/session.json")).unwrap();
+    session["presets"] = json!([
+        {"provider": "claudeAgent", "slug": "shared-model", "options": {}},
+        {"provider": "codex", "slug": "shared-model", "options": {}}
+    ]);
+    let colliding_providers = Data::from_json(&json!([
+        {
+            "id": "claudeAgent",
+            "name": "Claude",
+            "driver": "claudeAgent",
+            "available": true,
+            "models": [{"slug": "shared-model", "name": "Shared Model"}]
+        },
+        {
+            "id": "codex",
+            "name": "Codex",
+            "driver": "codex",
+            "available": true,
+            "models": [{"slug": "shared-model", "name": "Shared Model"}]
+        }
+    ]));
+    let mut demo = runtime(Window::fixture(
+        shell_sources(desktop()),
+        serde_json::from_str(include_str!("../../../fixtures/threads.sidebar.json")).unwrap(),
+        serde_json::from_str(include_str!("../../../fixtures/bots.list.json")).unwrap(),
+        session,
+        colliding_providers,
+    ));
+    demo.click("thread-003");
+    demo.frame(0.3);
+    demo.click("model");
+    demo.frame(0.2);
+    demo.click("presets-edit");
+    demo.frame(0.2);
+    demo.click("preset-1-model");
+    demo.frame(0.2);
+    let preset_menu_prefix = format!("{}/", element(&demo, "preset-1-model-menu").path);
+    let preset_keys: Vec<_> = demo
+        .elements()
+        .into_iter()
+        .filter(|e| !e.exiting && e.path.starts_with(&preset_menu_prefix))
+        .filter_map(|e| e.key)
+        .collect();
+    let unique_preset_keys: std::collections::HashSet<_> = preset_keys.iter().collect();
+    assert_eq!(
+        preset_keys.len(),
+        unique_preset_keys.len(),
+        "duplicate element keys in preset editor model dropdown: {preset_keys:?}"
+    );
+    assert!(preset_keys.contains(&"preset-1-model-claudeAgent:shared-model".to_string()));
+    assert!(preset_keys.contains(&"preset-1-model-codex:shared-model".to_string()));
+    demo.click("preset-1-model-codex:shared-model");
+    demo.frame(0.2);
+    demo.click("presets-done");
+    demo.frame(0.2);
+    demo.click("preset-1");
+    demo.frame(0.2);
+    assert!(demo.find("model-menu").is_none());
+}
+
+#[test]
+fn send_recovery_clears_confirmed_ids_outside_bounded_history_without_flicker() {
+    let (mut rt, rx) = live_runtime();
+    let stream = connect(&mut rt, &rx);
+    let empty = json!({"kind":"snapshot","projection":{"runs":[],"visibleTurnItems":[]}});
+    let bounded_items: Vec<Value> = (10..51)
+        .map(|i| {
+            json!({"item": {"id": format!("m{i}"), "messageId": format!("sent:m{i}"), "type": "user_message", "runId": format!("r{i}"), "text": if i == 50 { "Much later turn".into() } else { format!("Later turn {i}") }}})
+        })
+        .collect();
+    let bounded = json!({
+        "kind": "snapshot",
+        "hasMoreHistory": true,
+        "historyCursor": "older-cursor",
+        "projection": {
+            "runs": [],
+            "visibleTurnItems": bounded_items
+        }
+    });
+    deliver(&mut rt, &stream, empty.clone());
+
+    rt.click("composer-t");
+    rt.paste("Old confirmed prompt");
+    press(&mut rt, rune::Key::Enter);
+    let send_a = rx.try_recv().unwrap();
+    assert!(rt.find("user-pending").is_some());
+    offline(&mut rt);
+    assert!(rt.find("user-pending").is_some());
+    let stream = connect_thread(&mut rt, &rx);
+    deliver(&mut rt, &stream, bounded.clone());
+    let check_a = rx.try_recv().expect("checkSend on reconnect");
+    answer_projects(&mut rt, &rx);
+    assert_eq!(check_a["params"]["id"], "threads.checkSend");
+    assert_eq!(
+        check_a["params"]["input"]["messageId"],
+        send_a["params"]["input"]["messageId"]
+    );
+    rt.click("composer-t");
+    rt.paste("Newer draft A");
+    rt.frame(0.1);
+    reply(
+        &mut rt,
+        &check_a,
+        json!({"messageId":"sent:old","recorded":true}),
+    );
+    assert!(
+        rt.find("user-pending").is_none(),
+        "send recovery stayed stuck on user-pending for confirmed ID outside bounded history"
+    );
+    assert!(rt.find("send-warning").is_none());
+    assert!(shows(&rt, "Much later turn"));
+    assert_eq!(
+        rt.state
+            .text_fields
+            .get("composer-t")
+            .map(|e| e.text.as_str()),
+        Some("Newer draft A"),
+        "confirmed recovery lost newer draft"
+    );
+    offline(&mut rt);
+    let stream = connect(&mut rt, &rx);
+    deliver(&mut rt, &stream, bounded.clone());
+    assert!(rx.try_recv().is_err());
+
+    rt.update(|s, _| s.text_fields.get_mut("composer-t").unwrap().clear());
+    rt.click("composer-t");
+    rt.paste("Latest online prompt");
+    press(&mut rt, rune::Key::Enter);
+    let send_b = rx.try_recv().unwrap();
+    reply(
+        &mut rt,
+        &send_b,
+        json!({"messageId":"sent:latest","delivery":"started","runId":"r51"}),
+    );
+    assert!(
+        rt.find("user-pending").is_some(),
+        "online send flickered user-pending away on bounded thread before stream event arrived"
+    );
+    rt.click("composer-t");
+    rt.paste("Newer draft B");
+    offline(&mut rt);
+    let stream = connect(&mut rt, &rx);
+    deliver(&mut rt, &stream, bounded);
+    assert!(
+        rt.find("user-pending").is_none(),
+        "confirmed submission stayed stuck after reconnect outside bounded history"
+    );
+    assert_eq!(
+        rt.state
+            .text_fields
+            .get("composer-t")
+            .map(|e| e.text.as_str()),
+        Some("Newer draft B")
+    );
+    assert!(rx.try_recv().is_err());
+
+    rt.update(|s, _| s.text_fields.get_mut("composer-t").unwrap().clear());
+    rt.click("composer-t");
+    rt.paste("Reverse order prompt");
+    press(&mut rt, rune::Key::Enter);
+    let _send_c = rx.try_recv().unwrap();
+    offline(&mut rt);
+    let stream = connect_thread(&mut rt, &rx);
+    let check_c = rx.try_recv().expect("checkSend before snapshot");
+    answer_projects(&mut rt, &rx);
+    rt.click("composer-t");
+    rt.paste("Newer draft C");
+    reply(
+        &mut rt,
+        &check_c,
+        json!({"messageId":"sent:reverse","recorded":true}),
+    );
+    assert!(
+        rt.find("user-pending").is_some(),
+        "must not drop user-pending before snapshot loads"
+    );
+    deliver(
+        &mut rt,
+        &stream,
+        json!({
+            "kind": "snapshot",
+            "hasMoreHistory": true,
+            "historyCursor": "older-cursor-2",
+            "projection": { "runs": [], "visibleTurnItems": bounded_items }
+        }),
+    );
+    assert!(
+        rt.find("user-pending").is_none(),
+        "must clear confirmed recovery once bounded snapshot arrives"
+    );
+    assert_eq!(
+        rt.state
+            .text_fields
+            .get("composer-t")
+            .map(|e| e.text.as_str()),
+        Some("Newer draft C")
+    );
+    assert!(rx.try_recv().is_err());
+}
+
+#[test]
+fn find_reuses_entries_and_pages_and_skips_whitespace_waste() {
+    let (mut rt, rx) = live_runtime();
+    let stream = connect(&mut rt, &rx);
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","hasMoreHistory":true,"historyCursor":"cur-old","projection":{"runs":[],"visibleTurnItems":[
+            {"item":{"id":"m1","messageId":"msg-1","type":"user_message","runId":"r1","text":"retry once and retry twice"}},
+            {"item":{"id":"m2","messageId":"msg-2","type":"assistant_message","runId":"r1","text":"retry thrice"}}
+        ]}}),
+    );
+    let _ = rx.try_iter().collect::<Vec<_>>();
+
+    find_shortcut(&mut rt);
+    rt.paste("retry");
+    rt.frame(0.1);
+    let search = rx.try_recv().expect("initial threads.find");
+    assert_eq!(search["params"]["id"], "threads.find");
+    reply(
+        &mut rt,
+        &search,
+        json!({
+            "snapshotSequence": 10,
+            "totalMatches": 5,
+            "activeIndex": 0,
+            "match": {"entryId": "msg-1", "runId": "r1", "occurrence": 0, "position": 10},
+            "entries": [
+                {"entryId": "msg-old", "runId": "r0", "startIndex": 0, "count": 2, "position": 1, "historyCursor": "page-old"},
+                {"entryId": "msg-1", "runId": "r1", "startIndex": 2, "count": 2, "position": 10},
+                {"entryId": "msg-2", "runId": "r1", "startIndex": 4, "count": 1, "position": 11}
+            ]
+        }),
+    );
+
+    rt.paste(" ");
+    rt.frame(0.1);
+    assert!(
+        rx.try_recv().is_err(),
+        "trailing whitespace triggered a redundant threads.find request"
+    );
+
+    rt.click("thread-find-next");
+    rt.frame(0.1);
+    let hist = rx.try_recv().expect("fetch older page once");
+    assert_eq!(
+        hist["params"],
+        json!({"id":"threads.history","input":{"threadId":"t","cursor":"page-old"}}),
+        "expected threads.history without a redundant threads.find"
+    );
+    reply(
+        &mut rt,
+        &hist,
+        json!({"items":[
+            {"item":{"id":"old-1","messageId":"msg-old","type":"assistant_message","runId":"r0","text":"retry early and retry again"}}
+        ]}),
+    );
+    assert_eq!(
+        element(&rt, "thread-match-count").text.as_deref(),
+        Some("2 / 5")
+    );
+
+    rt.click("thread-find-previous");
+    rt.frame(0.1);
+    assert!(
+        rx.try_recv().is_err(),
+        "stepping to another match on the same cached history page wasted an RPC"
+    );
+    assert_eq!(
+        element(&rt, "thread-match-count").text.as_deref(),
+        Some("1 / 5")
+    );
+
+    for expected in ["2 / 5", "3 / 5", "4 / 5", "5 / 5"] {
+        rt.click("thread-find-next");
+        rt.frame(0.1);
+        assert!(
+            rx.try_recv().is_err(),
+            "stepping within cached entries sent a wasted RPC for {expected}"
+        );
+        assert_eq!(
+            element(&rt, "thread-match-count").text.as_deref(),
+            Some(expected)
+        );
+    }
+
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"event","event":{"type":"turn-item.updated","payload":{
+            "id":"m3","messageId":"msg-3","type":"assistant_message","runId":"r2","text":"retry updated"
+        }}}),
+    );
+    rt.click("thread-find-next");
+    rt.frame(0.1);
+    let refreshed = rx
+        .try_recv()
+        .expect("stream change must invalidate cached entries and refresh threads.find");
+    assert_eq!(refreshed["params"]["id"], "threads.find");
+}
+
+#[test]
+fn text_delta_streams_incrementally_across_paragraphs() {
+    let (mut rt, rx) = live_runtime();
+    let stream = connect(&mut rt, &rx);
+    let mut rows: Vec<Value> = (0..100)
+        .flat_map(|i| {
+            [
+                json!({"item":{"id":format!("u{i}"),"runId":format!("r{i}"),"type":"user_message","text":format!("Question {i} about streaming performance")}}),
+                json!({"item":{"id":format!("a{i}"),"runId":format!("r{i}"),"type":"assistant_message","phase":"final_answer","text":format!("Answer {i} paragraph one.\n\nAnswer {i} paragraph two with `code` and **bold**.")}}),
+            ]
+        })
+        .collect();
+    rows.push(json!({"item":{"id":"u-live","runId":"r-live","type":"user_message","text":"Stream a long answer"}}));
+    rows.push(json!({"item":{"id":"a-live","runId":"r-live","type":"assistant_message","streaming":true,"status":"running","text":""}}));
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","projection":{
+            "runs":[{"id":"r-live","ordinal":101,"status":"running","startedAt":"2026-01-01T00:00:00.000Z"}],
+            "visibleTurnItems": rows
+        }}),
+    );
+    rt.frame(0.2);
+
+    let chunks: Vec<String> = (0..120)
+        .map(|i| match i {
+            0 => "Intro".into(),
+            40 => "\n".into(),
+            41 => "\nSecond".into(),
+            80 => "   \n\nThird paragraph".into(),
+            _ => format!(" w{i}"),
+        })
+        .collect();
+
+    let mut offset = 0usize;
+    let mut expected = String::new();
+    for chunk_text in &chunks {
+        deliver(
+            &mut rt,
+            &stream,
+            json!({"kind":"text-delta","live":true,"target":"turn-item","id":"a-live","offset":offset,"chunk":chunk_text}),
+        );
+        offset += chunk_text.len();
+        expected.push_str(chunk_text);
+    }
+
+    let expected_paras: Vec<&str> = expected
+        .split("\n\n")
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    assert_eq!(expected_paras.len(), 3);
+    assert!(shows(&rt, expected_paras[2]));
+    assert!(rt.find("working-indicator").is_some());
+
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"text-delta","live":true,"target":"turn-item","id":"a-live","offset":offset,"chunk":"!","done":true}),
+    );
+    let final_para = format!("{}!", expected_paras[2]);
+    assert!(shows(&rt, &final_para));
+}

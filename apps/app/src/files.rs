@@ -208,20 +208,25 @@ fn read_file(path: &Path) -> Result<(Data, Vec<u8>), String> {
     };
     let max = limit * 1024 * 1024;
     let failed = |_| format!("Could not read {name}. Choose a readable file.");
-    let metadata = path.symlink_metadata().map_err(failed)?;
-    if !metadata.is_file() {
-        return Err(format!("Choose a regular file instead of {name}."));
-    }
+    let not_regular = || format!("Choose a regular file instead of {name}.");
     let invalid = || format!("Choose a nonempty {kind} up to {limit} MiB.");
+    let metadata = std::fs::metadata(path).map_err(failed)?;
+    if !metadata.is_file() {
+        return Err(not_regular());
+    }
     if !(1..=max).contains(&metadata.len()) {
         return Err(invalid());
     }
-    let mut bytes = Vec::with_capacity(metadata.len() as usize);
-    File::open(path)
-        .map_err(failed)?
-        .take(max + 1)
-        .read_to_end(&mut bytes)
-        .map_err(failed)?;
+    let file = File::open(path).map_err(failed)?;
+    let opened = file.metadata().map_err(failed)?;
+    if !opened.is_file() {
+        return Err(not_regular());
+    }
+    if !(1..=max).contains(&opened.len()) {
+        return Err(invalid());
+    }
+    let mut bytes = Vec::with_capacity(opened.len() as usize);
+    file.take(max + 1).read_to_end(&mut bytes).map_err(failed)?;
     if bytes.is_empty() || bytes.len() as u64 > max {
         return Err(invalid());
     }
@@ -236,4 +241,70 @@ fn read_file(path: &Path) -> Result<(Data, Vec<u8>), String> {
         ),
         bytes,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn read_file_follows_regular_symlinks_and_rejects_unsafe_targets() {
+        use std::os::unix::fs::symlink;
+        let dir =
+            std::path::PathBuf::from(format!("../../.scratch/unb-files-{}", std::process::id()));
+        std::fs::create_dir_all(dir.parent().unwrap()).unwrap();
+        std::fs::create_dir(&dir).unwrap();
+        let dir = dir.canonicalize().unwrap();
+        let target = dir.join("real.txt");
+        std::fs::write(&target, b"hello symlink").unwrap();
+        let good_link = dir.join("linked.txt");
+        symlink(&target, &good_link).unwrap();
+
+        let (info, bytes) = read_file(&good_link).expect("symlink to regular file should succeed");
+        assert_eq!(bytes, b"hello symlink");
+        assert_eq!(info.get("name").as_str(), Some("linked.txt"));
+        assert_eq!(info.get("mimeType").as_str(), Some("text/plain"));
+
+        let subdir = dir.join("subdir");
+        std::fs::create_dir(&subdir).unwrap();
+        let dir_link = dir.join("dir-link");
+        symlink(&subdir, &dir_link).unwrap();
+        let err = read_file(&dir_link).unwrap_err();
+        assert!(err.contains("Choose a regular file"), "got: {err}");
+
+        let dangling = dir.join("dangling.txt");
+        symlink(dir.join("missing.txt"), &dangling).unwrap();
+        let err = read_file(&dangling).unwrap_err();
+        assert!(err.contains("Could not read"), "got: {err}");
+
+        let loop_a = dir.join("loop-a.txt");
+        let loop_b = dir.join("loop-b.txt");
+        symlink(&loop_b, &loop_a).unwrap();
+        symlink(&loop_a, &loop_b).unwrap();
+        let err = read_file(&loop_a).unwrap_err();
+        assert!(err.contains("Could not read"), "got: {err}");
+
+        let empty = dir.join("empty.txt");
+        std::fs::write(&empty, b"").unwrap();
+        let empty_link = dir.join("empty-link.txt");
+        symlink(&empty, &empty_link).unwrap();
+        let err = read_file(&empty_link).unwrap_err();
+        assert!(err.contains("nonempty"), "got: {err}");
+
+        let fifo = dir.join("pipe.txt");
+        let mkfifo = std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .expect("mkfifo available on unix");
+        assert!(mkfifo.success());
+        let fifo_link = dir.join("pipe-link.txt");
+        symlink(&fifo, &fifo_link).unwrap();
+        for p in [&fifo, &fifo_link] {
+            let err = read_file(p).unwrap_err();
+            assert!(err.contains("Choose a regular file"), "got: {err}");
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

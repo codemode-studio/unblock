@@ -36,6 +36,8 @@ function destination(raw) {
 function parse(source) {
   const metadata = new Map((source.files ?? []).map((entry) => [entry.path, entry]));
   const files = [];
+  let additions = 0;
+  let deletions = 0;
   let file;
   let oldLine;
   let newLine;
@@ -43,7 +45,7 @@ function parse(source) {
     if (line.startsWith("diff --git ")) {
       const header = line.match(/^diff --git (?:"(?:\\.|[^"\\])*"|a\/.*?) ("?b\/.*)$/);
       const path = header && destination(header[1]);
-      file = { path, additions: 0, deletions: 0, lines: [] };
+      file = { path, additions: 0, deletions: 0, firstAddedLine: undefined, lines: [] };
       files.push(file);
       oldLine = undefined;
       continue;
@@ -55,23 +57,28 @@ function parse(source) {
       else if (line.startsWith("rename to ")) file.path = gitPath(line.slice(10));
       else if (line.startsWith("copy to ")) file.path = gitPath(line.slice(8));
     }
-    const hunk = line.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
-    if (hunk) {
-      oldLine = Number(hunk[1]);
-      newLine = Number(hunk[2]);
-      file.lines.push({ header: line });
-      continue;
+    if (line.startsWith("@@ ")) {
+      const hunk = line.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
+      if (hunk) {
+        oldLine = Number(hunk[1]);
+        newLine = Number(hunk[2]);
+        file.lines.push({ header: line });
+        continue;
+      }
     }
-    if (oldLine === undefined || ![" ", "-", "+"].includes(line[0])) continue;
     const mark = line[0];
-    if (mark === "+") file.additions++;
-    if (mark === "-") file.deletions++;
-    file.lines.push({
-      mark,
-      text: line.slice(1),
-      before: mark === "+" ? null : oldLine++,
-      after: mark === "-" ? null : newLine++,
-    });
+    if (oldLine === undefined || (mark !== " " && mark !== "-" && mark !== "+")) continue;
+    const before = mark === "+" ? null : oldLine++;
+    const after = mark === "-" ? null : newLine++;
+    if (mark === "+") {
+      file.additions++;
+      additions++;
+      if (file.firstAddedLine === undefined) file.firstAddedLine = after;
+    } else if (mark === "-") {
+      file.deletions++;
+      deletions++;
+    }
+    file.lines.push({ mark, text: line.slice(1), before, after });
   }
   for (const entry of files) {
     const path = entry.path;
@@ -79,6 +86,8 @@ function parse(source) {
     entry.canOpen = resolved && !entry.deleted && metadata.get(path)?.changeType !== "deleted";
     if (!resolved) entry.path = "Unknown file";
   }
+  source.parsed = files;
+  source.totals = { additions, deletions };
   return files;
 }
 
@@ -98,6 +107,7 @@ function reviewOf(threadId) {
       source: sources[0],
       menu: false,
       folded: new Set(),
+      foldVersion: 0,
       editing: null,
       drafts: new Map(),
     });
@@ -215,7 +225,10 @@ function editor(state, comments, anchor) {
         autoFocus: true,
         transient: true,
         initial: state.drafts.get(anchor.id) ?? "",
-        onChange: ({ text }) => state.drafts.set(anchor.id, text),
+        onChange: ({ text }) => {
+          state.drafts.set(anchor.id, text);
+          state.draftVersion = (state.draftVersion ?? 0) + 1;
+        },
         onEscape: cancel,
         onSubmit: ({ text }) => {
           comments.push({ ...anchor, text });
@@ -238,12 +251,202 @@ function editor(state, comments, anchor) {
   );
 }
 
-function lineView(state, file, line, index, { threadId, comments, open }) {
-  if (line.header)
-    return [
+function buildRows(state, source, threadId) {
+  const foldVersion = state.foldVersion ?? 0;
+  const cached = state.rowCache;
+  if (
+    cached &&
+    cached.source === source &&
+    cached.foldVersion === foldVersion &&
+    cached.threadId === threadId
+  ) {
+    return cached;
+  }
+  const rows = [];
+  const rowIndexByComment = new Map();
+  if (source.truncated) rows.push({ kind: "truncated", rowKey: "diff-truncated" });
+  if (!source.parsed.length) rows.push({ kind: "empty", rowKey: "diff-empty-row" });
+  const totalFiles = source.parsed.length;
+  for (let index = 0; index < totalFiles; index++) {
+    const file = source.parsed[index];
+    const foldId = source.id + "/" + file.path;
+    const folded = state.folded.has(foldId);
+    const isLastFile = index === totalFiles - 1;
+    rows.push({
+      kind: "header",
+      rowKey: "diff-file-row-" + index,
+      file,
+      index,
+      foldId,
+      folded,
+      isLastFile,
+    });
+    if (folded) continue;
+    if (!file.lines.length) {
+      rows.push({ kind: "no-text", rowKey: "diff-empty-file-" + index, index, isLastFile });
+      continue;
+    }
+    const totalLines = file.lines.length;
+    for (let lineIndex = 0; lineIndex < totalLines; lineIndex++) {
+      const line = file.lines[lineIndex];
+      const isLastLine = lineIndex === totalLines - 1;
+      if (line.header) {
+        rows.push({
+          kind: "hunk",
+          rowKey: "diff-hunk-" + index + "-" + lineIndex,
+          file,
+          index,
+          line,
+          isLastLine,
+          isLastFile,
+        });
+      } else {
+        const side = line.after === null ? "old" : "new";
+        const number = line.after ?? line.before;
+        const lineKey = "diff-line-" + index + "-" + side + "-" + number;
+        const commentId = threadId + "-" + source.id + "-" + lineKey;
+        rowIndexByComment.set(commentId, rows.length);
+        rows.push({
+          kind: "line",
+          rowKey: "diff-row-" + index + "-" + lineIndex,
+          file,
+          index,
+          line,
+          side,
+          number,
+          lineKey,
+          commentId,
+          isLastLine,
+          isLastFile,
+        });
+      }
+    }
+  }
+  const next = {
+    id: (cached?.id ?? 0) + 1,
+    source,
+    foldVersion,
+    threadId,
+    rows,
+    rowIndexByComment,
+    rowVersions: Array.from({ length: rows.length }, () => 0),
+    editing: state.editing ?? null,
+    draftVersion: state.draftVersion ?? 0,
+  };
+  state.rowCache = next;
+  return next;
+}
+
+function cardSlice(position, isLastFile, fill, children) {
+  const pb = position === "single" || position === "bottom" ? (isLastFile ? 16 : 12) : 0;
+  if (position === "single") {
+    return col({ w: "full", px: 12, pb, shrink: false }, [
+      col(
+        { w: "full", shrink: false, clip: true, radius: radius.lg, shadow: "ring", fill },
+        children,
+      ),
+    ]);
+  }
+  const pin =
+    position === "top"
+      ? { left: 0, right: 0, top: 0, bottom: -radius.lg }
+      : position === "bottom"
+        ? { left: 0, right: 0, top: -radius.lg, bottom: 0 }
+        : { left: 0, right: 0, top: -1, bottom: -1 };
+  return col({ w: "full", px: 12, pb, shrink: false }, [
+    col({ w: "full", shrink: false, clip: true, fill }, [
+      ...children,
+      box({
+        pin,
+        radius: position === "middle" ? 0 : radius.lg,
+        border: "border-base",
+        borderWidth: 0.5,
+      }),
+    ]),
+  ]);
+}
+
+function renderDiffRow(state, entry, input) {
+  if (entry.kind === "truncated")
+    return col({ w: "full", px: 12, pb: 12, shrink: false }, [
+      label("This diff was truncated.", "control", { color: "status-warning" }),
+    ]);
+  if (entry.kind === "empty")
+    return col({ w: "full", px: 12, pb: 16, shrink: false }, [
+      label("No changes", "body", { key: "diff-empty", pt: 24 }),
+    ]);
+  if (entry.kind === "header") {
+    const { file, index, foldId, folded, isLastFile } = entry;
+    const split = file.path.lastIndexOf("/") + 1;
+    const headerRow = row(
+      {
+        key: "diff-file-" + index,
+        role: "button",
+        label: file.path,
+        focusable: true,
+        onPress: () => {
+          if (folded) state.folded.delete(foldId);
+          else state.folded.add(foldId);
+          state.foldVersion = (state.foldVersion ?? 0) + 1;
+        },
+        w: "full",
+        h: 38,
+        px: 10,
+        gap: 8,
+        shrink: false,
+        align: "center",
+        hover: "surface-hover",
+        fill: "surface-1",
+      },
+      [
+        icon(folded ? "right" : "down", "icon-base", 12),
+        label(file.path.slice(split), "control", {
+          color: "text-strong",
+          weight: 500,
+          truncate: true,
+        }),
+        label(split ? file.path.slice(0, split - 1) : "", "meta", {
+          grow: 1,
+          minW: 0,
+          truncate: true,
+        }),
+        counts(file),
+        input.open && file.canOpen
+          ? ui.iconButton({
+              key: "open-file-" + index,
+              title: "Open " + file.path,
+              symbol: "open-file",
+              size: 24,
+              onPress: () =>
+                input.open({
+                  kind: "code",
+                  path: file.path,
+                  line: file.firstAddedLine,
+                }),
+            })
+          : null,
+      ],
+    );
+    return cardSlice(
+      folded ? "single" : "top",
+      isLastFile,
+      "bg-base",
+      folded
+        ? [headerRow]
+        : [headerRow, box({ w: "full", h: 1, shrink: false, fill: "border-weak" })],
+    );
+  }
+  if (entry.kind === "no-text") {
+    return cardSlice("bottom", entry.isLastFile, "bg-base", [
+      label("No text changes", "control", { pad: 12 }),
+    ]);
+  }
+  const position = entry.isLastLine ? "bottom" : "middle";
+  if (entry.kind === "hunk") {
+    return cardSlice(position, entry.isLastFile, "bg-base", [
       row(
         {
-          key: "hunk-" + index + "-" + line.header,
+          key: "hunk-" + entry.index + "-" + entry.line.header,
           w: "full",
           h: 28,
           shrink: false,
@@ -251,20 +454,18 @@ function lineView(state, file, line, index, { threadId, comments, open }) {
           align: "center",
           fill: "surface-1",
         },
-        [label(line.header, "reference", { truncate: true })],
+        [label(entry.line.header, "reference", { truncate: true })],
       ),
-    ];
+    ]);
+  }
+  const { file, index, line, side, number, lineKey, commentId, isLastFile } = entry;
   const { before, after, mark, text } = line;
-  const side = after === null ? "old" : "new";
-  const number = after ?? before;
-  const key = "diff-line-" + index + "-" + side + "-" + number;
-  const id = threadId + "-" + state.source.id + "-" + key;
+  const { comments, open } = input;
   const tone = mark === "+" ? "status-success" : mark === "-" ? "status-danger" : null;
-  const selected = state.editing === id;
-
+  const selected = state.editing === commentId;
   const item = row(
     {
-      key,
+      key: lineKey,
       ...(comments
         ? {
             role: "button",
@@ -272,7 +473,7 @@ function lineView(state, file, line, index, { threadId, comments, open }) {
             focusable: true,
             hover: "surface-hover",
             onPress: () => {
-              state.editing = selected ? null : id;
+              state.editing = selected ? null : commentId;
             },
           }
         : {}),
@@ -316,81 +517,19 @@ function lineView(state, file, line, index, { threadId, comments, open }) {
       }),
     ],
   );
-  if (!selected) return [item];
-  return [
-    item,
-    editor(state, comments, { id, path: file.path, number, side, source: state.source.title }),
-  ];
-}
-
-function fileView(state, file, index, input) {
-  const id = state.source.id + "/" + file.path;
-  const folded = state.folded.has(id);
-  const split = file.path.lastIndexOf("/") + 1;
-  return col(
-    {
-      key: "file-" + index,
-      w: "full",
-      shrink: false,
-      clip: true,
-      radius: radius.lg,
-      shadow: "ring",
-      fill: "bg-base",
-    },
-    [
-      row(
-        {
-          key: "diff-file-" + index,
-          role: "button",
-          label: file.path,
-          focusable: true,
-          onPress: () => (folded ? state.folded.delete(id) : state.folded.add(id)),
-          w: "full",
-          h: 38,
-          px: 10,
-          gap: 8,
-          shrink: false,
-          align: "center",
-          hover: "surface-hover",
-          fill: "surface-1",
-        },
-        [
-          icon(folded ? "right" : "down", "icon-base", 12),
-          label(file.path.slice(split), "control", {
-            color: "text-strong",
-            weight: 500,
-            truncate: true,
-          }),
-          label(split ? file.path.slice(0, split - 1) : "", "meta", {
-            grow: 1,
-            minW: 0,
-            truncate: true,
-          }),
-          counts(file),
-          input.open && file.canOpen
-            ? ui.iconButton({
-                key: "open-file-" + index,
-                title: "Open " + file.path,
-                symbol: "open-file",
-                size: 24,
-                onPress: () =>
-                  input.open({
-                    kind: "code",
-                    path: file.path,
-                    line: file.lines.find((line) => line.mark === "+")?.after,
-                  }),
-              })
-            : null,
-        ],
-      ),
-      folded ? null : box({ w: "full", h: 1, fill: "border-weak" }),
-      ...(!folded
-        ? file.lines.length
-          ? file.lines.flatMap((line) => lineView(state, file, line, index, input))
-          : [label("No text changes", "control", { pad: 12 })]
-        : []),
-    ],
-  );
+  const children = selected
+    ? [
+        item,
+        editor(state, comments, {
+          id: commentId,
+          path: file.path,
+          number,
+          side,
+          source: state.source.title,
+        }),
+      ]
+    : [item];
+  return cardSlice(position, isLastFile, "bg-base", children);
 }
 
 module.exports = {
@@ -428,34 +567,36 @@ module.exports = {
     state.serial = input.tab.serial;
     const source = state.source;
     if (!source) return col({ grow: 1, w: "full", center: true }, [label("No changes", "body")]);
-    source.parsed ??= parse(source);
-    source.totals ??= source.parsed.reduce(
-      (sum, file) => ({
-        additions: sum.additions + file.additions,
-        deletions: sum.deletions + file.deletions,
-      }),
-      { additions: 0, deletions: 0 },
-    );
+    if (!source.parsed) parse(source);
+    const cache = buildRows(state, source, threadId);
+    if (cache.editing !== state.editing) {
+      const prev = cache.editing ? cache.rowIndexByComment.get(cache.editing) : undefined;
+      if (prev !== undefined) cache.rowVersions[prev]++;
+      const next = state.editing ? cache.rowIndexByComment.get(state.editing) : undefined;
+      if (next !== undefined) cache.rowVersions[next]++;
+      cache.editing = state.editing ?? null;
+      cache.draftVersion = state.draftVersion ?? 0;
+    } else if (state.editing && cache.draftVersion !== (state.draftVersion ?? 0)) {
+      const current = cache.rowIndexByComment.get(state.editing);
+      if (current !== undefined) cache.rowVersions[current]++;
+      cache.draftVersion = state.draftVersion ?? 0;
+    }
+    const { rows, rowVersions } = cache;
     return col({ key: "diff-view", w: "full", grow: 1, minH: 0 }, [
       toolbar(state, refresh),
-      col(
+      ui.virtualRows(
+        { instantHeight: true },
         {
           key: "changes-" + threadId + "-" + source.id,
-          w: "full",
-          grow: 1,
-          minH: 0,
-          scrollY: true,
-          px: 12,
-          pb: 16,
-          gap: 12,
+          scrollY: false,
+          shrink: false,
+          count: rows.length,
+          estimatedRowHeight: 24,
+          version: [threadId, source.id, cache.id, Boolean(input.comments), Boolean(input.open)],
+          rowKey: (i) => rows[i].rowKey,
+          rowVersions,
+          renderRow: (i) => renderDiffRow(state, rows[i], input),
         },
-        [
-          source.truncated
-            ? label("This diff was truncated.", "control", { color: "status-warning" })
-            : null,
-          !source.parsed.length ? label("No changes", "body", { key: "diff-empty", pt: 24 }) : null,
-          ...source.parsed.map((file, index) => fileView(state, file, index, input)),
-        ],
       ),
     ]);
   },

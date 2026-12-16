@@ -28,34 +28,22 @@ function highlight(text) {
   });
 }
 
-function markdown(lines) {
+function parseMarkdown(lines) {
   const blocks = [];
   let code = null;
   for (const line of lines) {
     if (line.startsWith("```")) {
       if (code) {
-        blocks.push(
-          col({ w: "full", pad: 12, radius: radius.lg, fill: "bg-weak", shrink: false }, [
-            label(code.join("\n"), "reference", {
-              wrap: true,
-              selectable: true,
-              color: "markdown-code",
-            }),
-          ]),
-        );
+        blocks.push({ kind: "code", text: code.join("\n") });
         code = null;
       } else code = [];
     } else if (code) code.push(line);
     else if (line.match(/^#{1,6} /)) {
-      const first = line.startsWith("# ");
-      blocks.push(
-        label(line.replace(/^#+ /, ""), first ? "title" : "card", {
-          selectable: true,
-          wrap: true,
-          color: "markdown-heading",
-          pt: blocks.length ? 10 : 0,
-        }),
-      );
+      blocks.push({
+        kind: "heading",
+        first: line.startsWith("# "),
+        text: line.replace(/^#+ /, ""),
+      });
     } else if (line.trim()) {
       const spans = line
         .replace(/^[-*] /, "•  ")
@@ -69,17 +57,38 @@ function markdown(lines) {
                   k % 2 ? { text: piece, weight: 600, color: "markdown-strong" } : piece,
                 ),
         );
-      blocks.push(
-        rich(spans, {
-          w: "full",
-          selectable: true,
-          wrap: true,
-          ...ui.type.body,
-          color: "text-strong",
-        }),
-      );
+      blocks.push({ kind: "paragraph", spans });
     }
   }
+  return blocks;
+}
+
+function markdown(doc) {
+  doc.markdownBlocks ??= parseMarkdown(doc.lines);
+  const blocks = doc.markdownBlocks.map((block, index) => {
+    if (block.kind === "code")
+      return col({ w: "full", pad: 12, radius: radius.lg, fill: "bg-weak", shrink: false }, [
+        label(block.text, "reference", {
+          wrap: true,
+          selectable: true,
+          color: "markdown-code",
+        }),
+      ]);
+    if (block.kind === "heading")
+      return label(block.text, block.first ? "title" : "card", {
+        selectable: true,
+        wrap: true,
+        color: "markdown-heading",
+        pt: index ? 10 : 0,
+      });
+    return rich(block.spans, {
+      w: "full",
+      selectable: true,
+      wrap: true,
+      ...ui.type.body,
+      color: "text-strong",
+    });
+  });
   return col(
     {
       key: "markdown-preview",
@@ -97,8 +106,10 @@ function markdown(lines) {
 
 function codeRows(doc, key, line) {
   const { lines } = doc;
+  doc.highlighted ??= [];
+  const gutterWidth = Math.max(40, 16 + String(lines.length).length * 8);
   return ui.virtualRows(
-    { switching: true },
+    { instantHeight: true },
     {
       key,
       scrollY: false,
@@ -109,7 +120,7 @@ function codeRows(doc, key, line) {
       rowKey: (i) => "line-" + key + "-" + (i + 1),
       renderRow(i) {
         const active = i + 1 === line;
-        const text = lines[i];
+        const spans = (doc.highlighted[i] ??= highlight(lines[i]));
         return row(
           {
             key: "code-line-" + (i + 1),
@@ -124,7 +135,7 @@ function codeRows(doc, key, line) {
             row(
               {
                 key: "line-number-" + (i + 1),
-                w: Math.max(40, 16 + String(lines.length).length * 8),
+                w: gutterWidth,
                 h: 21,
                 shrink: false,
                 align: "center",
@@ -143,7 +154,7 @@ function codeRows(doc, key, line) {
                 }),
               ],
             ),
-            rich(highlight(text), {
+            rich(spans, {
               grow: 1,
               minW: 0,
               size: 13,
@@ -163,7 +174,7 @@ function codeRows(doc, key, line) {
 function content(input, doc, file, line) {
   if (!file) return label("File unavailable", "body", { pad: 16 });
   if (file.binary) {
-    const size = Math.min(64, input.width - 64, input.height - 132);
+    const size = Math.min(64, (input.width ?? 340) - 64, (input.height ?? 415) - 132);
     return col({ key: "binary-preview", w: "full", grow: 1, minH: 0, center: true, gap: 16 }, [
       input.workspace.live
         ? label("Binary file", "body")
@@ -177,7 +188,7 @@ function content(input, doc, file, line) {
       label(file.byteLength + " bytes", "meta"),
     ]);
   }
-  if (doc.markdown && !doc.source) return markdown(doc.lines);
+  if (doc.markdown && !doc.source) return markdown(doc);
   return codeRows(doc, doc.key, line);
 }
 

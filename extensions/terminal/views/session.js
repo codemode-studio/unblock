@@ -2,6 +2,26 @@ const rpc = require("./rpc");
 const terminal = require("./terminal");
 const { motion, col, label, button } = require("./view");
 
+const FALLBACK_ERROR = "Terminal request failed. Check the session before trying again.";
+
+function writeControlLoss(message) {
+  const lower = message.toLowerCase();
+  if (
+    lower.includes("does not control terminal") ||
+    lower.includes("not the terminal controller") ||
+    lower.includes("no longer in control")
+  )
+    return "occupied";
+  if (
+    lower.includes("is not a watcher") ||
+    lower.includes("has no terminal") ||
+    lower.includes("shell exited") ||
+    lower.includes("shell failed")
+  )
+    return "observer";
+  return null;
+}
+
 module.exports = function session({ threadId, cwd, startIfEmpty }, call, interrupt) {
   const invoke = (name, fields = {}) =>
     call("command.invoke", "terminal." + name, { threadId, ...fields });
@@ -10,17 +30,20 @@ module.exports = function session({ threadId, cwd, startIfEmpty }, call, interru
   let opening;
   let current;
   let error;
+  let readError;
   let detached = false;
 
   function detach() {
     current?.pty.stop();
     current = null;
+    readError = null;
   }
 
   function watch(info, requestInput = false) {
     if (detached || (!requestInput && current?.pty.session.terminalId === info.terminalId)) return;
     detach();
     error = null;
+    readError = null;
     const { terminalId } = info;
     const claimIfFree = info.status === "running" && (requestInput || info.openedBy === "person");
     let stream = call("stream.subscribe", "terminal.output", {
@@ -117,46 +140,52 @@ module.exports = function session({ threadId, cwd, startIfEmpty }, call, interru
             release();
             if (info.status === "running" && !closing)
               error = rpc.reason(frame.error, "Terminal disconnected. Reopen it to reconnect.");
-          } else
-            for (const { item } of result) {
-              switch (item.type) {
-                case "snapshot":
-                  Object.assign(info, item.terminal);
-                  attachmentId = item.attachmentId;
-                  if (!claimIfFree) role = "observer";
-                  else if (item.role === "controller") role = "controller";
-                  else if (item.role === "observer") role = "occupied";
-                  else if (info.status === "running")
-                    error = "Update the kernel to enable terminal input.";
-                  refresh();
-                  break;
-                case "output":
-                  refresh();
-                  break;
-                case "resized":
-                  info.cols = item.cols;
-                  info.rows = item.rows;
-                  refresh();
-                  break;
-                case "controller":
-                  if (item.attachmentId === attachmentId) role = "controller";
-                  else release(item.attachmentId === null ? "observer" : "occupied");
-                  break;
-                case "title":
-                  info.title = item.title;
-                  break;
-                case "exited":
-                  release();
-                  info.status = "exited";
-                  if (!closing) refresh();
-                  break;
-              }
+            return true;
+          }
+          let needRead = false;
+          for (const { item } of result) {
+            switch (item.type) {
+              case "snapshot":
+                Object.assign(info, item.terminal);
+                attachmentId = item.attachmentId;
+                if (!claimIfFree) role = "observer";
+                else if (item.role === "controller") role = "controller";
+                else if (item.role === "observer") role = "occupied";
+                else if (info.status === "running")
+                  error = "Update the kernel to enable terminal input.";
+                needRead = true;
+                break;
+              case "output":
+                needRead = true;
+                break;
+              case "resized":
+                info.cols = item.cols;
+                info.rows = item.rows;
+                needRead = true;
+                break;
+              case "controller":
+                if (item.attachmentId === attachmentId) role = "controller";
+                else release(item.attachmentId === null ? "observer" : "occupied");
+                break;
+              case "title":
+                info.title = item.title;
+                break;
+              case "exited":
+                release();
+                info.status = "exited";
+                if (!closing) needRead = true;
+                break;
             }
+          }
+          if (needRead) refresh();
           return true;
         }
         if (id === read) {
           read = null;
-          if (!frame.error) {
+          if (frame.error) {
+            readError = rpc.reason(frame.error, FALLBACK_ERROR);
+          } else {
+            readError = null;
             info.history = result.text;
             info.cursor = result.cursor;
           }
@@ -164,25 +193,41 @@ module.exports = function session({ threadId, cwd, startIfEmpty }, call, interru
             dirty = false;
             refresh();
           }
-        } else if (id === control) control = null;
-        else if (id === closing) {
+          return true;
+        }
+        if (id === control) {
+          control = null;
+          if (frame.error) {
+            if (role !== "controller") release(role === "occupied" ? "occupied" : "observer");
+            error = rpc.reason(frame.error, FALLBACK_ERROR);
+          }
+          return true;
+        }
+        if (id === closing) {
           closing = null;
-          if (!frame.error) {
+          if (frame.error) {
+            error = rpc.reason(frame.error, FALLBACK_ERROR);
+          } else {
             detach();
             list = invoke("list");
           }
-        } else if (!writes.delete(id)) return false;
-        if (frame.error) {
-          release(role === "occupied" ? "occupied" : "observer");
-          error = rpc.reason(
-            frame.error,
-            "Terminal request failed. Check the session before trying again.",
-          );
+          return true;
         }
-        return true;
+        if (writes.delete(id)) {
+          if (frame.error) {
+            const message = rpc.reason(frame.error, FALLBACK_ERROR);
+            error = message;
+            if (role === "controller") {
+              const lost = writeControlLoss(message);
+              if (lost) release(lost);
+            }
+          }
+          return true;
+        }
+        return false;
       },
     };
-    const state = { pty, draft: "", revision: 0 };
+    const state = { pty, draft: "", revision: 0, focus: 0 };
     current = state;
   }
 
@@ -219,15 +264,15 @@ module.exports = function session({ threadId, cwd, startIfEmpty }, call, interru
         if (detached || opening || list) return;
         error = null;
         opening = invoke("open", {
-          cols: Math.max(1, Math.floor((input.width - 28) / 8)),
-          rows: Math.max(1, Math.floor((input.height - 90) / 21)),
+          cols: Math.min(1000, Math.max(1, Math.floor((input.width - 28) / 8))),
+          rows: Math.min(500, Math.max(1, Math.floor((input.height - 90) / 21))),
         });
       };
       if (startIfEmpty && !list) {
         startIfEmpty = false;
         if (!error && !sessions.length) create();
       }
-      const problem = error ?? current?.menuError;
+      const problem = error ?? readError ?? current?.menuError;
       return motion({ w: "full", grow: 1, minH: 0 }, [
         problem
           ? label(problem, "control", {
@@ -235,6 +280,8 @@ module.exports = function session({ threadId, cwd, startIfEmpty }, call, interru
               color: "status-danger",
               pad: 12,
               wrap: true,
+              enter: "none",
+              exit: "none",
             })
           : null,
         current

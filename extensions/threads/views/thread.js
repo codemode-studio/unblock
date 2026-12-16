@@ -64,7 +64,7 @@ function patchesSince(since) {
 function stateOf(threadId) {
   let state = local.get(threadId);
   if (!state) {
-    state = { comments: [], version: 0, sent: 0, folds: 0, derived: null };
+    state = { comments: [], version: 0, listVersion: 0, sent: 0, derived: null };
     local.set(threadId, state);
   }
   return state;
@@ -89,11 +89,27 @@ function duration(total) {
   return Math.floor(minutes / 60) + "h " + (minutes % 60) + "m";
 }
 
+function splitParagraphs(content, cut = 0) {
+  const tail = cut ? content.slice(cut) : content;
+  const parts = [];
+  const separator = /\n\s*\n/g;
+  let nextCut = cut;
+  let start = 0;
+  for (;;) {
+    const match = separator.exec(tail);
+    const part = tail.slice(start, match?.index).trim();
+    if (part) {
+      if (parts.length) nextCut = cut + start;
+      parts.push(part);
+    }
+    if (!match) break;
+    start = separator.lastIndex;
+  }
+  return { parts, nextCut };
+}
+
 function paragraphs(content) {
-  return content
-    .split(/\n\s*\n/)
-    .map((part) => part.trim())
-    .filter(Boolean);
+  return splitParagraphs(content).parts;
 }
 
 function firstLine(content) {
@@ -439,6 +455,7 @@ function timeline(detail, messages, request, hit) {
     }
   }
   const rows = [];
+  const streams = new Map();
   let working = request ? null : detail.working;
   for (const run of runs) {
     const ask = run.items.find((item) => item.type === "user_message");
@@ -473,15 +490,25 @@ function timeline(detail, messages, request, hit) {
         working = null;
       }
       if (block.tools) rows.push({ key: "tools-" + block.tools[0].id, ...block });
-      else
-        paragraphs(block.message.text).forEach((part, i) =>
-          rows.push({ key: block.message.id + "-" + i, paragraph: part }),
-        );
+      else {
+        const { parts, nextCut } = splitParagraphs(block.message.text);
+        const start = rows.length;
+        parts.forEach((part, i) => rows.push({ key: block.message.id + "-" + i, paragraph: part }));
+        if (block.message.streaming) {
+          streams.set(block.message.id, {
+            item: block.message,
+            start,
+            count: parts.length,
+            keep: Math.max(0, parts.length - 1),
+            cut: nextCut,
+          });
+        }
+      }
     }
   }
   if (detail.submitted) rows.push({ key: "user-pending", user: detail.submitted });
   if (working) rows.push({ key: "working-" + working.id, working });
-  return rows;
+  return { rows, streams };
 }
 
 function centered(child, props = {}) {
@@ -558,7 +585,9 @@ function drawRow(entry, first, last, threadId, links) {
       onPress() {
         if (open) opened.delete(entry.key);
         else opened.add(entry.key);
-        stateOf(threadId).folds++;
+        const derived = stateOf(threadId).derived;
+        const index = derived?.rows.indexOf(entry) ?? -1;
+        if (index >= 0) derived.rowVersions[index]++;
       },
     },
     [
@@ -672,23 +701,80 @@ function derive(threadId, find) {
   if (state.derived?.version === state.version && state.derived.hit === find?.hit)
     return state.derived;
   const detail = transcripts[threadId];
-  const items = detail?.visibleTurnItems.map(({ item }) => item) ?? [];
+  const items = detail?.items ?? detail?.visibleTurnItems.map(({ item }) => item) ?? [];
   const request = pending(items, answers);
   const messages = find?.history
     ? find.history.map(({ item }) => item)
     : detail?.older?.size
       ? [...detail.older.values(), ...items]
       : items;
-  const rows = timeline(find?.history ? {} : (detail ?? {}), messages, request, find?.hit);
+  const { rows, streams } = timeline(
+    find?.history ? {} : (detail ?? {}),
+    messages,
+    request,
+    find?.hit,
+  );
   state.derived = {
     hit: find?.hit,
+    history: !!find?.history,
     version: state.version,
     rows,
+    rowVersions: rows.map((entry) => (opened.has(entry.key) ? 1 : 0)),
+    streams,
     live: !!detail?.working || items.some(isLive),
     failure: items.findLast((item) => item.type === "error"),
     request,
   };
   return state.derived;
+}
+
+function appendText(threadId, ids) {
+  const state = local.get(threadId);
+  const derived = state?.derived;
+  if (!derived || derived.version !== state.version || derived.history) return false;
+  for (const id of ids) {
+    if (derived.hit?.item.id === id) return false;
+    if (!derived.streams.has(id)) return false;
+  }
+  for (const id of ids) {
+    const span = derived.streams.get(id);
+    const { parts, nextCut } = splitParagraphs(span.item.text, span.cut);
+    const oldTail = span.count - span.keep;
+    const newTail = parts.length;
+    if (newTail < oldTail) return false;
+    if (oldTail === 1 && newTail >= 1) {
+      const tailIndex = span.start + span.keep;
+      if (derived.rows[tailIndex].paragraph !== parts[0]) {
+        derived.rows[tailIndex].paragraph = parts[0];
+        derived.rowVersions[tailIndex]++;
+      }
+    }
+    const added = newTail - oldTail;
+    if (added > 0) {
+      const insertAt = span.start + span.count;
+      const prevEnd = insertAt - 1;
+      const wasLast = prevEnd >= 0 && insertAt === derived.rows.length;
+      const extraRows = [];
+      const extraVersions = [];
+      for (let i = oldTail; i < newTail; i++) {
+        extraRows.push({ key: id + "-" + (span.keep + i), paragraph: parts[i] });
+        extraVersions.push(0);
+      }
+      derived.rows.splice(insertAt, 0, ...extraRows);
+      derived.rowVersions.splice(insertAt, 0, ...extraVersions);
+      if (wasLast) derived.rowVersions[prevEnd]++;
+      span.count += added;
+      for (const other of derived.streams.values()) {
+        if (other !== span && other.start >= insertAt) other.start += added;
+      }
+      state.listVersion++;
+    }
+    if (parts.length >= 2) {
+      span.keep += parts.length - 1;
+      span.cut = nextCut;
+    }
+  }
+  return true;
 }
 
 function settle(threadId, request, resolution) {
@@ -812,11 +898,17 @@ function primaryButton(name, child, props) {
 }
 
 function stopButton(onPress) {
-  return primaryButton("Stop", box({ w: 8, h: 8, radius: 1.5, fill: "text-on-accent" }), {
-    key: "interrupt",
-    fill: "status-danger",
-    onPress,
-  });
+  return primaryButton(
+    "Stop",
+    box({ w: 8, h: 8, radius: 1.5, fill: onPress ? "text-on-accent" : "text-weaker" }),
+    {
+      key: "interrupt",
+      focusable: !!onPress,
+      disabled: !onPress,
+      fill: onPress ? "status-danger" : "surface-press",
+      onPress,
+    },
+  );
 }
 
 function sendButton(field, name = "Send") {
@@ -835,18 +927,25 @@ function sendButton(field, name = "Send") {
   ]);
 }
 
-function composerAction(field, actions, canSubmit, filled) {
-  if (actions?.running && !actions.recovery?.checking)
-    return fieldAction({ key: "active-action", field, filled }, [
-      stopButton(actions.stop),
-      sendButton(field, actions.steering === false ? "Send" : "Steer"),
-      sendButton(field, "Queue"),
-    ]);
-  const disabled = primaryButton("Send", icon("send", "text-weaker", 14), {
-    key: canSubmit ? "send" : "send-disabled",
+function disabledPrimary(name, symbol = name.toLowerCase(), key = "send-disabled") {
+  return primaryButton(name, icon(symbol, "text-weaker", 14), {
+    key,
     focusable: false,
+    disabled: true,
     fill: "surface-press",
   });
+}
+
+function composerAction(field, actions, canSubmit, filled) {
+  if (actions?.running && !actions.recovery?.checking) {
+    const regular = actions.steering === false ? "Send" : "Steer";
+    return fieldAction({ key: "active-action", field, filled }, [
+      stopButton(actions.stop),
+      canSubmit ? sendButton(field, regular) : disabledPrimary(regular),
+      canSubmit ? sendButton(field, "Queue") : disabledPrimary("Queue"),
+    ]);
+  }
+  const disabled = disabledPrimary("Send", "send", canSubmit ? "send" : "send-disabled");
   if (!canSubmit) return disabled;
   return fieldAction({ key: "idle-action", field, filled }, [
     disabled,
@@ -1084,7 +1183,7 @@ function draft(view, input, providers, actions) {
   ]);
 }
 
-function commentChips(threadId, attachments) {
+function commentChips(threadId, attachments, removeAttachment) {
   const comments = attachments ?? stateOf(threadId).comments;
   if (!comments.length) return null;
   return col(
@@ -1126,7 +1225,9 @@ function commentChips(threadId, attachments) {
                 : "Remove comment",
             symbol: "close",
             size: 20,
-            onPress: () => comments.splice(index, 1),
+            onPress: attachments
+              ? removeAttachment && (() => removeAttachment(index))
+              : () => comments.splice(index, 1),
           }),
         ],
       ),
@@ -1174,7 +1275,7 @@ function composer(thread, request, providers, actions, draftControls, failure) {
   };
   return composerFrame(
     [
-      commentChips(threadId, actions?.attachments),
+      commentChips(threadId, actions?.attachments, actions?.removeAttachment),
       textField({
         id: field,
         onChange: recovery?.onChange,
@@ -1193,11 +1294,9 @@ function composer(thread, request, providers, actions, draftControls, failure) {
         maxLines: 8,
         onSubmit: canSubmit ? submit : undefined,
         onSubmitBlank:
-          canSubmit && hasFiles
+          canSubmit && (hasFiles || (!actions && state.comments.length))
             ? ({ primary }) => submit({ text: "", primary })
-            : state.comments.length
-              ? () => send(thread, "", picked.selection())
-              : undefined,
+            : undefined,
       }),
       actions?.commandFeedback,
       failure && actions?.failedRun === failure.runId && state.dismissedFailure !== failure.id
@@ -1248,20 +1347,22 @@ module.exports = {
   resetDraft() {
     drafting.from = null;
   },
-  update(threadId, visibleTurnItems, decisions, working, runs, submitted, older) {
+  update(threadId, items, decisions, working, runs, submitted, older) {
     if (submitted && (threadId === "new" || submitted.entrance)) {
       submitted.entrance ??= ++drafting.started;
       stateOf(threadId).entrance = submitted.entrance;
     }
     answers = decisions;
-    transcripts = { [threadId]: { visibleTurnItems, working, runs, submitted, older } };
+    transcripts = { [threadId]: { items, working, runs, submitted, older } };
     stateOf(threadId).version++;
   },
+  appendText,
   render(view, { thread, cwd }, providers, actions) {
     const threadId = thread.threadId;
     const find = actions?.find;
     const older = find?.result?.history ? null : actions?.older;
-    const { rows, live, request, hit, failure } = derive(threadId, find?.result);
+    const derived = derive(threadId, find?.result);
+    const { rows, live, request, hit, failure, rowVersions } = derived;
     const match = hit ? (hit.location ??= locate(hit, cwd)) : null;
     const selected = hit
       ? rows.findIndex(
@@ -1271,12 +1372,10 @@ module.exports = {
     if (rows[selected]?.fold && !hit.revealed) {
       opened.add(rows[selected].key);
       hit.revealed = true;
+      rowVersions[selected]++;
     }
     const list = "transcript-" + threadId;
     const state = stateOf(threadId);
-    const at = state.version + ":" + state.folds + ":" + (hit?.key ?? "");
-    if (state.folded?.at !== at)
-      state.folded = { at, versions: rows.map((entry) => (opened.has(entry.key) ? 1 : 0)) };
     const body = virtualRows(
       {
         instantHeight: true,
@@ -1291,9 +1390,9 @@ module.exports = {
         scrollY: false,
         count: rows.length,
         estimatedRowHeight: 60,
-        version: [threadId, state.version, cwd ?? "", hit?.key ?? ""],
+        version: [threadId, state.version, state.listVersion, cwd ?? "", hit?.key ?? ""],
         ...(selected >= 0 ? { scrollToIndex: selected } : {}),
-        rowVersions: state.folded.versions,
+        rowVersions,
         rowKey: (index) => "row-" + rows[index].key,
         renderRow(index) {
           const child = drawRow(

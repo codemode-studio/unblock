@@ -400,7 +400,7 @@ function submenu(thread, projects, now, invoke, autoSettle) {
   return null;
 }
 
-function confirmDelete(thread, invoke, deletion, busy) {
+function confirmDelete(thread, invoke, deletion, busy, dismiss) {
   const warning = deletion?.warning;
   const checking = !!deletion?.key;
   const discardWorktree = deletion?.discardWorktree;
@@ -447,7 +447,7 @@ function confirmDelete(thread, invoke, deletion, busy) {
             title: blocked ? "Close" : "Cancel",
             compact: true,
             disabled: busy,
-            onPress: close,
+            onPress: dismiss,
           }),
         ]),
         blocked
@@ -578,7 +578,7 @@ function threadTitle(thread, invoke) {
   ]);
 }
 
-function optionsPopover(child) {
+function optionsPopover(child, onDismiss = close) {
   return anchored(
     {
       key: "popover-thread-options",
@@ -587,7 +587,7 @@ function optionsPopover(child) {
       side: "bottom",
       align: "start",
       gap: 6,
-      onDismiss: close,
+      onDismiss,
     },
     [child],
   );
@@ -681,6 +681,10 @@ module.exports = function header(
   if (!invoke) autoSettle = !neverSettles.has(thread.threadId);
   if (sub === "auto-settle" && autoSettle == null) sub = null;
   if (open === "delete" && (!canDelete || (invoke && !deletion))) close();
+  function dismissDelete() {
+    if (deletion?.warning && !busy) patch(thread.threadId, { deleteError: null });
+    close();
+  }
   const panelSearch = panel === "code" || panel === "terminal";
   const optionsButton = iconButton({
     key: "thread-options",
@@ -738,7 +742,9 @@ module.exports = function header(
           [submenu(thread, projects, now, invoke, autoSettle)],
         )
       : null,
-    open === "delete" ? optionsPopover(confirmDelete(thread, invoke, deletion, busy)) : null,
+    open === "delete"
+      ? optionsPopover(confirmDelete(thread, invoke, deletion, busy, dismissDelete), dismissDelete)
+      : null,
     open === "handoff" ? optionsPopover(handoff(thread, project, machines)) : null,
     open === "details" && (machine || details)
       ? anchored(
