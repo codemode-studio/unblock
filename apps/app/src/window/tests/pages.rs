@@ -283,28 +283,35 @@ fn live_bots_lists_inspects_memory_sends_and_manages_bots_without_showing_model(
     rt.click("toggle");
     rt.set_viewport((1440., 900.), 1.);
     rt.frame(0.3);
-    rt.click("bot-memory");
-    rt.frame(0.2);
-    assert!(shows(&rt, "Tracks flaky suites."));
-    assert!(shows(&rt, "ci-notes.md"));
+    let inspector_rect = rect(&rt, "bot-inspector");
     assert!(
-        !shows(&rt, "secret-model-name"),
+        !rt.elements().iter().any(|e| {
+            !e.exiting
+                && e.text.as_deref().is_some_and(|t| t.contains("secret-model-name"))
+                && e.rect[0] >= inspector_rect[0]
+                && e.rect[0] < inspector_rect[0] + inspector_rect[2]
+        }),
         "bot inspector must not display the model per DESIGN.md"
     );
 
-    rt.click("bot-note-0");
+    rt.click("bot-memory");
     rt.frame(0.2);
-    let mem = next_page_rpc(&rx, "bots.memoryRead");
+    assert!(rt.find("modal-bot-memory").is_some());
+    assert!(shows(&rt, "ci-notes.md"));
+    let read_first = next_page_rpc(&rx, "bots.memoryRead");
     assert_eq!(
-        mem["params"]["input"],
+        read_first["params"]["input"],
         json!({"bot": "bot-radar", "path": "ci-notes.md"})
     );
     reply(
         &mut rt,
-        &mem,
-        json!({"botId": "bot-radar", "notes": ["ci-notes.md"], "path": "ci-notes.md", "content": "No flaky tests today."}),
+        &read_first,
+        json!({"botId": "bot-radar", "notes": ["index.md", "ci-notes.md"], "path": "ci-notes.md", "content": "No flaky tests today."}),
     );
     assert!(shows(&rt, "No flaky tests today."));
+    press(&mut rt, rune::Key::Escape);
+    rt.frame(0.2);
+    assert!(rt.find("modal-bot-memory").is_none());
 
     rt.click("composer-bot-radar");
     rt.paste("Summarize CI");
@@ -721,19 +728,22 @@ fn bot_inspector_settings_routines_memory_and_chat_bubbles_work_end_to_end() {
         }}),
     );
 
+    // Add routine via Routine modal
     rt.click("bot-routine-add");
     rt.frame(0.2);
-    rt.click("bot-routine-name");
+    assert!(rt.find("modal-bot-routine").is_some());
+    rt.click("routine-name-1");
     rt.paste("Nightly check");
-    rt.click("bot-routine-prompt");
+    rt.click("routine-prompt-1");
     rt.paste("Check CI status");
     rt.frame(0.2);
-    rt.click("bot-routine-submit");
+    rt.click("routine-submit");
     rt.frame(0.2);
     let add_routine = next_page_rpc(&rx, "bots.addRoutine");
     assert_eq!(add_routine["params"]["input"]["bot"], "bot-chief");
     assert_eq!(add_routine["params"]["input"]["name"], "Nightly check");
     assert_eq!(add_routine["params"]["input"]["prompt"], "Check CI status");
+    assert_eq!(add_routine["params"]["input"]["missedGraceMinutes"], 360);
     reply(
         &mut rt,
         &add_routine,
@@ -744,12 +754,43 @@ fn bot_inspector_settings_routines_memory_and_chat_bubbles_work_end_to_end() {
             reply(
                 &mut rt,
                 &req,
-                json!({"bot": bot, "index": "Tracks repos.", "notes": ["deps.md"]}),
+                json!({"bot": bot, "index": "Tracks repos.", "notes": ["index.md", "deps.md"]}),
             );
         } else if req["params"]["id"] == "automations.list" {
-            reply(&mut rt, &req, json!({"automations": []}));
+            reply(
+                &mut rt,
+                &req,
+                json!({"automations": [{
+                    "id": "auto-1",
+                    "name": "Dependency sweep",
+                    "enabled": false,
+                    "missedGraceMinutes": 360,
+                    "action": {"kind": "command", "command": "bots.send", "input": {"bot": "bot-chief", "text": "Sweep deps"}},
+                    "triggers": [{"id": "tr-1", "kind": "schedule", "timeOfDay": "08:00", "weekdays": [1]}]
+                }]}),
+            );
         }
     }
+
+    // Open existing routine in Routine modal (Settings + Runs + Delete button in footer)
+    rt.click("bot-routine-auto-1");
+    rt.frame(0.2);
+    assert!(rt.find("modal-bot-routine").is_some());
+    assert!(rt.find("routine-delete").is_some());
+    assert!(rt.find("routine-run-now").is_some());
+    rt.click("routine-tab-runs");
+    rt.frame(0.2);
+    let runs_req = next_page_rpc(&rx, "automations.runs");
+    assert_eq!(runs_req["params"]["input"]["automationId"], "auto-1");
+    reply(
+        &mut rt,
+        &runs_req,
+        json!({"runs": [{"id": "run-1", "automationId": "auto-1", "triggerId": "tr-1", "triggerKind": "schedule", "status": "succeeded", "createdAt": 1700000000000_i64, "scheduledFor": null, "startedAt": 1700000000000_i64, "finishedAt": 1700000045000_i64, "threadId": null, "error": null, "eventKey": null, "depth": 0}]}),
+    );
+    assert!(shows(&rt, "Passed · schedule"));
+    rt.click("routine-done");
+    rt.frame(0.2);
+    assert!(rt.find("modal-bot-routine").is_none());
 
     // Inline instructions save
     rt.click("bot-inspector-instructions");
@@ -767,9 +808,39 @@ fn bot_inspector_settings_routines_memory_and_chat_bubbles_work_end_to_end() {
     );
     reply(&mut rt, &upd, json!({"bot": bot}));
 
-    // Memory consolidate
+    // Inline identity popover (no duplicate Edit Bot modal)
+    rt.click("bot-inspector-identity");
+    rt.frame(0.2);
+    assert!(rt.find("bot-identity-popover").is_some());
+    rt.click("bot-identity-color-purple");
+    rt.frame(0.2);
+    rt.click("bot-identity-save");
+    rt.frame(0.2);
+    let save_id = next_page_rpc(&rx, "bots.update");
+    assert_eq!(save_id["params"]["input"]["bot"], "bot-chief");
+    assert_eq!(save_id["params"]["input"]["avatar"]["color"], "purple");
+    reply(&mut rt, &save_id, json!({"bot": bot}));
+    assert!(rt.find("bot-identity-popover").is_none());
+
+    // Inline Computer permissions popover
+    rt.click("bot-inspector-permissions");
+    rt.frame(0.2);
+    assert!(rt.find("bot-permissions-menu").is_some());
+    rt.click("bot-perm-full-access");
+    rt.frame(0.2);
+    let save_perm = next_page_rpc(&rx, "bots.update");
+    assert_eq!(save_perm["params"]["input"]["bot"], "bot-chief");
+    assert_eq!(save_perm["params"]["input"]["accessMode"], "full-access");
+    reply(&mut rt, &save_perm, json!({"bot": bot}));
+
+    // Dedicated Memory modal: index.md has no Delete, deps.md has Delete, Consolidate shows local status
     rt.click("bot-memory");
     rt.frame(0.2);
+    assert!(rt.find("modal-bot-memory").is_some());
+    assert!(
+        rt.find("bot-memory-delete").is_none(),
+        "index.md must not show a Delete button"
+    );
     rt.click("bot-memory-consolidate");
     rt.frame(0.2);
     let cons = next_page_rpc(&rx, "bots.consolidate");
@@ -783,28 +854,39 @@ fn bot_inspector_settings_routines_memory_and_chat_bubbles_work_end_to_end() {
         json!({"botId": "bot-chief", "consolidated": true, "reason": null, "messageCount": 3, "threadId": "t-chief", "runId": "r2"}),
     );
     assert!(shows(&rt, "Consolidating 3 messages."));
+    let refresh_after_cons = next_page_rpc(&rx, "bots.get");
+    reply(
+        &mut rt,
+        &refresh_after_cons,
+        json!({"bot": bot, "index": "Tracks repos.", "notes": ["index.md", "deps.md"]}),
+    );
+    if let Ok(req) = rx.try_recv()
+        && req["params"]["id"] == "automations.list"
+    {
+        reply(&mut rt, &req, json!({"automations": []}));
+    }
+    rt.click("bot-memory-note-1");
+    rt.frame(0.2);
+    let read_note = next_page_rpc(&rx, "bots.memoryRead");
+    assert_eq!(read_note["params"]["input"]["path"], "deps.md");
+    reply(
+        &mut rt,
+        &read_note,
+        json!({"botId": "bot-chief", "notes": ["index.md", "deps.md"], "path": "deps.md", "content": "# Deps"}),
+    );
+    assert!(
+        rt.find("bot-memory-delete").is_some(),
+        "non-index notes must show Delete button in footer"
+    );
+    press(&mut rt, rune::Key::Escape);
+    rt.frame(0.2);
+    assert!(rt.find("modal-bot-memory").is_none());
 
-    // Edit bot modal from header options
+    // Header menu has no duplicate Bot settings entry
     rt.click("bot-options");
     rt.frame(0.2);
-    rt.click("bot-settings");
-    rt.frame(0.2);
-    assert!(rt.find("modal-new-bot").is_some());
-    assert!(rt.find("bot-edit-delete").is_some());
-    let prov = rx
-        .try_iter()
-        .find(|f| f["params"]["id"] == "threads.providers")
-        .expect("expected threads.providers when opening Bot settings");
-    reply(&mut rt, &prov, setup_catalog());
-    rt.click("bot-create-color-purple");
-    rt.frame(0.2);
-    rt.click("bot-create-submit");
-    rt.frame(0.2);
-    let save_bot = next_page_rpc(&rx, "bots.update");
-    assert_eq!(save_bot["params"]["input"]["bot"], "bot-chief");
-    assert_eq!(save_bot["params"]["input"]["avatar"]["color"], "purple");
-    reply(&mut rt, &save_bot, json!({"bot": bot}));
-    assert!(rt.find("modal-new-bot").is_none());
+    assert!(rt.find("bot-settings").is_none());
+    assert!(rt.find("bot-delete").is_some());
 }
 include!("writer.rs");
 include!("spaces.rs");

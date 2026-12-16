@@ -1498,7 +1498,7 @@ function composer(thread, request, providers, actions, draftControls, failure, i
   const bot = actions?.bot;
   const field = "composer-" + (bot?.id ?? threadId);
   const state = stateOf(threadId);
-  const picked = bot ? {} : controls(thread, providers, actions);
+  const picked = controls(thread, providers, actions);
   const attach = iconButton({
     key: "attach",
     title: "Attach files",
@@ -1563,7 +1563,7 @@ function composer(thread, request, providers, actions, draftControls, failure, i
           : actions && !actions.uploading
             ? pickFiles({ onPick: actions.pick }, [attach])
             : attach,
-        picked.access,
+        bot ? null : picked.access,
         box({ grow: 1 }),
         picked.model,
         composerAction(

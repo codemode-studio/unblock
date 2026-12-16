@@ -263,6 +263,9 @@ const makeThreads = (calls: Calls.Calls["Service"]): Engine.Threads => {
           projectId: input.projectId,
           accessMode: input.bot.accessMode,
           enabled: input.enabled,
+          ...(input.missedGraceMinutes === undefined
+            ? {}
+            : { missedGraceMinutes: input.missedGraceMinutes }),
           action: {
             kind: "command",
             command: input.command,

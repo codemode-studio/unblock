@@ -109,6 +109,9 @@ const AddRoutine = Command.make("bots.addRoutine", {
     prompt: Schema.NonEmptyString,
     projectId: Schema.optional(Schema.String),
     enabled: Schema.optional(Schema.Boolean),
+    missedGraceMinutes: Schema.optional(
+      Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 7 * 24 * 60 })),
+    ),
   }),
   output: Schema.Struct({
     botId: BotId,
@@ -388,6 +391,7 @@ export const register = Effect.fnUntraced(function* (options: {
           prompt: input.prompt,
           projectId: input.projectId,
           enabled: input.enabled,
+          missedGraceMinutes: input.missedGraceMinutes,
         })
         .pipe(Effect.mapError(explain));
     }),

@@ -490,6 +490,14 @@ pub fn live(path: std::path::PathBuf) -> Window {
                 include_str!("../../../extensions/bots/views/inspector.js"),
             )
             .with(
+                "bot-routine-modal.js",
+                include_str!("../../../extensions/bots/views/routine-modal.js"),
+            )
+            .with(
+                "bot-memory-modal.js",
+                include_str!("../../../extensions/bots/views/memory-modal.js"),
+            )
+            .with(
                 "threads-settings.js",
                 include_str!("../../../extensions/threads/views/settings.js"),
             )

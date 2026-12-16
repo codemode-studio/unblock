@@ -651,8 +651,9 @@ function receive(frame) {
         notes: frame.result.notes ?? [],
       });
       bots.items = bots.items.map((entry) => (entry.id === bot.id ? bot : entry));
-      if (bot.routines?.length) {
-        botInspectorView.fetchRoutines(ctx.connected, enabled("automations"));
+      botMemoryModal.syncBot(bot, frame.result.notes ?? []);
+      if (bot.routines?.length && enabled("automations")) {
+        botInspectorView.fetchRoutines(bot.id, bot.routines);
       }
     } else if (targetBotId) {
       bots.details.delete(targetBotId);
@@ -772,6 +773,8 @@ function receive(frame) {
   if (settingsView.receive(frame)) return true;
   if (newBotModal.receive(frame)) return true;
   if (botInspectorView.receive(frame)) return true;
+  if (botRoutineModal.receive(frame)) return true;
+  if (botMemoryModal.receive(frame)) return true;
 
   if (frame.id === settings.writeKey) {
     const id = settings.writeId;
@@ -901,6 +904,8 @@ function disconnect() {
   bots.getBotId = null;
   newBotModal.disconnect();
   botInspectorView.disconnect();
+  botRoutineModal.disconnect();
+  botMemoryModal.disconnect();
   if (bots.deleteKey) {
     bots.deleteKey = null;
     bots.deleteBotId = null;
@@ -1130,25 +1135,46 @@ const newBotModal = require("./new-bot")({
     bots.items = [...bots.items, bot];
     chooseBot(bot.id);
   },
-  onUpdated(bot) {
-    bots.error = null;
-    updateBotLocal(bot);
+});
+
+const botRoutineModal = require("./bot-routine-modal")({
+  invoke,
+  onSaved(botId) {
+    if (botId) fetchBotDetail(botId);
   },
-  onRemoved(botId) {
-    bots.error = null;
-    removeBotLocal(botId);
+  onDeleted(botId) {
+    if (botId) fetchBotDetail(botId);
   },
+  onOpenThread(threadId) {
+    if (threadId) activateThread(threadId);
+  },
+});
+
+const botMemoryModal = require("./bot-memory-modal")({
+  invoke,
+  onRefreshBot: fetchBotDetail,
 });
 
 const botInspectorView = require("./bot-inspector")({
   invoke,
-  onEdit(bot, initialTab) {
-    bots.menu = false;
-    bots.confirmDelete = null;
-    newBotModal.edit(bot, providers, initialTab);
-  },
   onBotUpdated: updateBotLocal,
   onRefreshBot: fetchBotDetail,
+  onAddRoutine(bot) {
+    bots.menu = false;
+    bots.confirmDelete = null;
+    botRoutineModal.showCreate(bot);
+  },
+  onEditRoutine(bot, automation, initialTab) {
+    bots.menu = false;
+    bots.confirmDelete = null;
+    botRoutineModal.showEdit(bot, automation, initialTab);
+  },
+  onOpenMemory(bot) {
+    bots.menu = false;
+    bots.confirmDelete = null;
+    const detail = bots.details.get(bot.id);
+    botMemoryModal.show(bot, detail?.notes ?? [], detail?.index ?? "");
+  },
 });
 
 function chooseBot(id) {
@@ -1163,13 +1189,6 @@ function newBot() {
   bots.confirmDelete = null;
   bots.menu = false;
   newBotModal.show(pickModel(null) ?? ctx.preferences["threads.defaultModel"] ?? null, providers);
-}
-
-function editBot(bot, initialTab = "general") {
-  if (!bot) return;
-  bots.confirmDelete = null;
-  bots.menu = false;
-  newBotModal.edit(bot, providers, initialTab);
 }
 
 function selectedBot() {
@@ -1264,6 +1283,7 @@ function renderBots(chrome) {
                             button({
                               key: "bot-delete-confirm",
                               title: "Delete",
+                              symbol: "delete",
                               compact: true,
                               danger: true,
                               disabled: !ctx.connected || !!bots.deleteKey,
@@ -1277,16 +1297,6 @@ function renderBots(chrome) {
                         ],
                       )
                     : menu({ key: "bot-options-menu", width: 220, label: "Bot options" }, [
-                        menuItem({
-                          key: "bot-settings",
-                          title: "Bot settings",
-                          symbol: "settings",
-                          disabled: !ctx.connected,
-                          onPress: () => {
-                            dismissMenu();
-                            editBot(selected);
-                          },
-                        }),
                         selected.threadId
                           ? menuItem({
                               key: "bot-open-thread",
@@ -1332,11 +1342,13 @@ function renderBots(chrome) {
               id: selected.id,
               name: selected.name,
               instructions: selected.instructions,
+              modelSelection: selected.modelSelection,
               index: bots.details.get(selected.id)?.index,
             },
             thread: selected.threadId
               ? { threadId: selected.threadId, modelSelection: selected.modelSelection }
               : null,
+            hiddenModels: settings.local["threads.hiddenModels"],
             connected: ctx.connected,
           },
         })
@@ -1595,7 +1607,10 @@ module.exports = {
   spaceManager,
   setupNotice: () => setupNotice?.(),
   render,
-  overlay: (chrome) => newBotModal.render(chrome, ctx.connected),
+  overlay: (chrome) =>
+    botRoutineModal.render(ctx.connected) ??
+    botMemoryModal.render(ctx.connected) ??
+    newBotModal.render(chrome, ctx.connected),
   receive,
   disconnect,
   drain: () => outgoing.splice(0),
@@ -1618,4 +1633,5 @@ module.exports = {
     const bot = bots.items.find((entry) => entry.id === id);
     if (bot) bot.threadId = threadId;
   },
+  updateBot: updateBotLocal,
 };

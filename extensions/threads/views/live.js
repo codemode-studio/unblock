@@ -879,9 +879,18 @@ function receive(frame) {
         return;
       }
       commandErrors.set(owner, { reason, text });
-      if (id === "threads.setModel" && active === owner) modelChoice = null;
+      if ((id === "threads.setModel" || id === "bots.update") && active === owner)
+        modelChoice = null;
     } else if (id === "bots.send") {
       timeline.patch(owner, { botThread: frame.result.threadId });
+    } else if (id === "bots.update") {
+      if (frame.result?.bot) timeline.patch(owner, { botUpdated: frame.result.bot });
+      if (
+        active === owner &&
+        modelChoice &&
+        sameModel(modelChoice, frame.result?.bot?.modelSelection)
+      )
+        modelChoice = null;
     } else if (QUEUE_COMMANDS.has(id)) {
       queue.recordResult(owner, id, null);
     } else if (id === "threads.setModel") {
@@ -1082,10 +1091,11 @@ function content(view, input) {
   const running = unavailable ? null : activeRun();
   const current =
     created?.threadId === threadId ? { ...created, ...thread } : (thread ?? { threadId });
-  const savingModel = pending?.id === "threads.setModel" && !!modelChoice;
-  if (!savingModel && modelChoice && sameModel(modelChoice, current.modelSelection))
-    modelChoice = null;
-  const modelSelection = modelChoice ?? current.modelSelection ?? running?.modelSelection;
+  const savingModel =
+    (pending?.id === "threads.setModel" || pending?.id === "bots.update") && !!modelChoice;
+  const activeSelection = bot?.modelSelection ?? current.modelSelection;
+  if (!savingModel && modelChoice && sameModel(modelChoice, activeSelection)) modelChoice = null;
+  const modelSelection = modelChoice ?? activeSelection ?? running?.modelSelection;
   const provider = providers.find((p) => p.id === modelSelection?.instanceId);
   const steering = steeringCapability(provider);
   const recovery = recoveries.get(threadId);
@@ -1169,7 +1179,12 @@ function content(view, input) {
       : (text, primary) => submit(threadId, text, primary),
     stop: pending ? undefined : () => command("threads.interrupt", { threadId, runId: running.id }),
     savingModel,
-    model: chooseModel,
+    model: bot
+      ? (selection) => {
+          modelChoice = selection;
+          command("bots.update", { bot: bot.id, modelSelection: selection });
+        }
+      : chooseModel,
     access: (accessMode) => command("threads.setAccessMode", { threadId, accessMode }),
     answer(request) {
       if (pending) return null;

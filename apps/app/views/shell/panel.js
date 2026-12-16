@@ -478,7 +478,7 @@ function frame(panel, sidebar, children, ...overlays) {
             radius: radius.panel,
             shadow: "raised",
           },
-          children,
+          [ui.motion({ key: "page-content", w: "full", grow: 1, minH: 0 }, children)],
         ),
     panel.divider,
     panel.frame,

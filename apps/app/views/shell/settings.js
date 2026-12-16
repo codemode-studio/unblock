@@ -380,7 +380,7 @@ function settingsSelectTrigger({
 }
 
 function settingsNavItem({ key, title, symbol, active, onPress }) {
-  const item = row(
+  return row(
     {
       key,
       role: "button",
@@ -396,12 +396,11 @@ function settingsNavItem({ key, title, symbol, active, onPress }) {
       align: "center",
       shrink: false,
       radius: radius.lg,
-
+      fill: active ? "surface-2" : undefined,
       hover: active ? undefined : "surface-hover",
       press: "surface-press",
     },
     [
-      selection("settings-nav", active, radius.lg, false),
       icon(symbol, active ? "text-strong" : "icon-base", 15),
       label(title, "control", {
         size: 13,
@@ -414,7 +413,6 @@ function settingsNavItem({ key, title, symbol, active, onPress }) {
       }),
     ],
   );
-  return active ? layer(-1, item) : item;
 }
 
 function navGroupOrder(pages) {

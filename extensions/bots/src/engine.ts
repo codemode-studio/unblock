@@ -77,6 +77,7 @@ export interface Threads {
     readonly commandInput: Readonly<Record<string, Schema.Json>>;
     readonly dataField?: string | undefined;
     readonly enabled: boolean;
+    readonly missedGraceMinutes?: number | undefined;
   }) => Effect.Effect<string, Refused>;
   readonly removeRoutine: (bot: Bot, automationId: string) => Effect.Effect<void, Refused>;
   readonly updateRoutineAccess?: (
@@ -412,6 +413,7 @@ export const make = Effect.fnUntraced(function* (options: {
       readonly command?: "bots.send" | "bots.consolidate" | undefined;
       readonly projectId?: string | undefined;
       readonly enabled?: boolean | undefined;
+      readonly missedGraceMinutes?: number | undefined;
       readonly dataField?: string | undefined;
     }) =>
       Effect.gen(function* () {
@@ -454,6 +456,7 @@ export const make = Effect.fnUntraced(function* (options: {
               commandInput,
               dataField: command === "bots.send" ? (input.dataField ?? "data") : undefined,
               enabled: input.enabled ?? true,
+              missedGraceMinutes: input.missedGraceMinutes,
             });
             const updated = yield* lock
               .withPermit(
