@@ -1,0 +1,415 @@
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+import * as NodeReadline from "node:readline";
+import * as NodeURL from "node:url";
+
+import * as KernelClient from "@unblock/client";
+import type { StreamItem } from "@unblock/contracts/stream";
+import * as NodeSocket from "@effect/platform-node/NodeSocket";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
+import type * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
+import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
+
+import { socketPaths } from "../src/paths.ts";
+import "./fake-claude.ts";
+import "./fake-codex.ts";
+import "./fake-tailscale.ts";
+import { connect } from "./http-mcp.ts";
+import { runOptions } from "./test-signal.ts";
+
+const REPO = NodeURL.fileURLToPath(new URL("../../../", import.meta.url));
+const MAIN = NodePath.join(REPO, "apps/cli/src/main.ts");
+const SCRIPTED = NodeURL.fileURLToPath(new URL("./fixtures/scripted", import.meta.url));
+const MODEL = { instanceId: "scripted", model: "scripted-model" };
+const SLOW = { timeout: 20_000 };
+
+let home: string;
+let kernel: NodeChildProcess.ChildProcess;
+
+const startKernel = async () => {
+  kernel = NodeChildProcess.spawn(process.execPath, [MAIN, "serve"], {
+    env: { ...process.env, UNBLOCK_HOME: home },
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  const lines = NodeReadline.createInterface({ input: kernel.stdout! });
+  await new Promise<void>((resolve, reject) => {
+    lines.on("line", (line) => {
+      if (line.includes("Kernel listening")) resolve();
+    });
+    kernel.once("exit", (code) => reject(new Error(`The kernel exited with code ${code}.`)));
+  });
+};
+
+const stopKernel = async () => {
+  const exited = new Promise((resolve) => kernel.once("exit", resolve));
+  kernel.kill();
+  await exited;
+};
+
+const run = <A, E>(effect: Effect.Effect<A, E, KernelClient.KernelClient | Scope.Scope>) =>
+  Effect.runPromise(
+    effect.pipe(
+      Effect.provide(
+        KernelClient.layerLocalSocket.pipe(
+          Layer.provide(NodeSocket.layerNet({ path: socketPaths(home).socket })),
+        ),
+      ),
+      Effect.scoped,
+    ),
+    runOptions(),
+  );
+
+const invoke = (id: string, input: object) =>
+  Effect.flatMap(KernelClient.KernelClient, (client) => client["command.invoke"]({ id, input }));
+
+const waitActive = Effect.gen(function* () {
+  const client = yield* KernelClient.KernelClient;
+  yield* client["extension.watch"]().pipe(
+    Stream.scan(
+      (): ReadonlyMap<string, string> => new Map(),
+      (states, event) => {
+        if (event._tag === "Snapshot") {
+          return new Map(event.extensions.map((status) => [status.id, status.state]));
+        }
+        const next = new Map(states);
+        if (event._tag === "Removed") next.delete(event.id);
+        else next.set(event.status.id, event.status.state);
+        return next;
+      },
+    ),
+    Stream.filter((states) =>
+      ["events", "automations", "bots", "threads", "scripted"].every(
+        (id) => states.get(id) === "active",
+      ),
+    ),
+    Stream.runHead,
+  );
+});
+
+const runCli = (args: ReadonlyArray<string>) =>
+  NodeChildProcess.execFileSync(process.execPath, [MAIN, ...args], {
+    env: { ...process.env, UNBLOCK_HOME: home },
+    encoding: "utf8",
+  });
+
+beforeAll(async () => {
+  const scratch = NodePath.join(REPO, ".scratch", "tmp");
+  NodeFS.mkdirSync(scratch, { recursive: true });
+  home = NodeFS.mkdtempSync(NodePath.join(scratch, "events-"));
+  const target = NodePath.join(home, "spaces", "default", "extensions", "scripted");
+  NodeFS.cpSync(NodePath.join(SCRIPTED, "src"), NodePath.join(target, "src"), { recursive: true });
+  NodeFS.copyFileSync(
+    NodePath.join(SCRIPTED, "extension.json"),
+    NodePath.join(target, "extension.json"),
+  );
+  await startKernel();
+  await run(waitActive);
+});
+
+afterAll(async () => {
+  await stopKernel();
+  NodeFS.rmSync(home, { recursive: true, force: true });
+});
+
+describe("events bus, topic triggers, @mentions and bot-to-bot chats", () => {
+  it(
+    "publishes, lists, subscribes via CLI & RPC, streams live, and fires an events.topic bot routine",
+    SLOW,
+    async () => {
+      const cliPublished = JSON.parse(
+        runCli([
+          "run",
+          "events.publish",
+          "--input",
+          JSON.stringify({
+            topic: "deploy.started",
+            payload: { env: "staging", repo: "donnes/monodrive" },
+            idempotencyKey: "cli-deploy-1",
+          }),
+        ]),
+      ) as { event: { id: string; seq: number; topic: string }; duplicate: boolean };
+      expect(cliPublished.duplicate).toBe(false);
+      expect(cliPublished.event.topic).toBe("deploy.started");
+
+      const cliListed = JSON.parse(
+        runCli(["run", "events.list", "--input", JSON.stringify({ pattern: "deploy.*" })]),
+      ) as { events: ReadonlyArray<{ id: string }> };
+      expect(cliListed.events.some((e) => e.id === cliPublished.event.id)).toBe(true);
+
+      const result = await run(
+        Effect.gen(function* () {
+          const client = yield* KernelClient.KernelClient;
+          // Subscribe to events.stream for ci.* matching donnes/monodrive
+          const received = yield* Queue.unbounded<StreamItem>();
+          yield* client["stream.subscribe"]({
+            id: "events.stream",
+            input: { pattern: "ci.*", match: { repo: "donnes/monodrive" } },
+          }).pipe(
+            Stream.runForEach((item) => Queue.offer(received, item)),
+            Effect.forkScoped,
+          );
+          const snapshot = yield* Queue.take(received);
+
+          const sub = (yield* invoke("events.subscribe", {
+            pattern: "ci.*",
+            match: { repo: "donnes/monodrive" },
+            subscriber: "chief",
+          })) as { subscription: { id: string }; created: boolean };
+          const subs = (yield* invoke("events.subscriptions", { subscriber: "chief" })) as {
+            subscriptions: ReadonlyArray<{ id: string }>;
+          };
+
+          const { bot } = (yield* invoke("bots.create", {
+            name: "Chief of Staff",
+            instructions: "Triage CI failures concisely.",
+            modelSelection: MODEL,
+            accessMode: "auto-accept-edits",
+          })) as { bot: { id: string } };
+
+          const routine = (yield* invoke("bots.addRoutine", {
+            bot: bot.id,
+            name: "Triage CI failures",
+            triggers: [
+              { kind: "events.topic", topic: "ci.failed", match: { repo: "donnes/monodrive" } },
+            ],
+            prompt: "Inspect the failing CI event.",
+          })) as { automationId: string };
+
+          // Observe the automation in automations.all so the trigger follower has armed it.
+          yield* client["stream.subscribe"]({ id: "automations.all", input: {} }).pipe(
+            Stream.filter(({ item }) => JSON.stringify(item).includes(routine.automationId)),
+            Stream.runHead,
+          );
+
+          // Non-matching repo should not trigger the routine or matching stream
+          yield* invoke("events.publish", {
+            topic: "ci.failed",
+            payload: { repo: "donnes/other" },
+          });
+
+          // Matching event should arrive on events.stream AND trigger the bot routine!
+          const published = (yield* invoke("events.publish", {
+            topic: "ci.failed",
+            payload: { repo: "donnes/monodrive", runId: 901 },
+          })) as { event: { id: string; seq: number } };
+
+          const streamed = yield* Queue.take(received);
+
+          // Observe the bot receiving its threadId on bots.all, then drive its scripted turn.
+          const botThreadId = yield* client["stream.subscribe"]({ id: "bots.all", input: {} }).pipe(
+            Stream.map(({ item }) => {
+              const doc = item as {
+                _tag?: string;
+                documents?: ReadonlyArray<{ id: string; threadId: string | null }>;
+                document?: { id: string; threadId: string | null };
+              };
+              if (doc._tag === "Snapshot") {
+                return doc.documents?.find((d) => d.id === bot.id)?.threadId ?? null;
+              }
+              if (doc._tag === "Put" && doc.document?.id === bot.id) {
+                return doc.document.threadId;
+              }
+              return null;
+            }),
+            Stream.filter((id): id is string => id !== null),
+            Stream.runHead,
+            Effect.map((opt) => (opt._tag === "Some" ? opt.value : "")),
+          );
+
+          const next = (yield* invoke("scripted.next-turn", { threadId: botThreadId })) as {
+            turn: number;
+            text: string;
+          };
+          yield* invoke("scripted.text", {
+            turn: next.turn,
+            itemId: `triage-${next.turn}`,
+            text: "Triaged CI run 901.",
+            completed: true,
+          });
+          yield* invoke("scripted.complete", { turn: next.turn });
+
+          const unsub = (yield* invoke("events.unsubscribe", { id: sub.subscription.id })) as {
+            removed: boolean;
+          };
+
+          return { snapshot, sub, subs, routine, published, streamed, next, unsub };
+        }),
+      );
+
+      expect((result.snapshot.item as { kind: string }).kind).toBe("snapshot");
+      expect(result.sub.created).toBe(true);
+      expect(result.subs.subscriptions).toHaveLength(1);
+      expect(result.unsub.removed).toBe(true);
+      expect(result.streamed.item).toMatchObject({
+        kind: "event",
+        event: { id: result.published.event.id, topic: "ci.failed" },
+      });
+      expect(result.next.text).toContain("Inspect the failing CI event.");
+      expect(result.next.text).toContain("donnes/monodrive");
+      expect(result.next.text).toContain("901");
+    },
+  );
+
+  it(
+    "handles @thread and @bot mentions, records pair chat + activity, emits events, and enforces caller access",
+    SLOW,
+    async () => {
+      const repoDir = NodePath.join(home, "mention-repo");
+      NodeFS.mkdirSync(repoDir, { recursive: true });
+
+      const result = await run(
+        Effect.gen(function* () {
+          const { threadId: codingThreadId } = (yield* invoke("threads.create", {
+            folder: repoDir,
+            modelSelection: MODEL,
+            accessMode: "auto-accept-edits",
+            title: "Fix checkout crash on resume",
+          })) as { threadId: string };
+
+          // Give the coding thread one turn so readThreadSummary has real context
+          yield* invoke("threads.send", {
+            threadId: codingThreadId,
+            text: "Checkout crashes with EXC_BAD_ACCESS after resume.",
+          });
+          const codingTurn = (yield* invoke("scripted.next-turn", {
+            threadId: codingThreadId,
+          })) as {
+            turn: number;
+            mcp?: { url: string; authorization: string };
+          };
+          yield* invoke("scripted.text", {
+            turn: codingTurn.turn,
+            itemId: `coding-${codingTurn.turn}`,
+            text: "Found a dangling delegate in CheckoutSheet.",
+            completed: true,
+          });
+
+          // Create bots for this test (independent of previous test)
+          const { bot: coordinator } = (yield* invoke("bots.create", {
+            name: "Coordinator",
+            instructions: "Coordinate fixes.",
+            modelSelection: MODEL,
+            accessMode: "auto-accept-edits",
+          })) as { bot: { id: string } };
+          const { bot: shipwright } = (yield* invoke("bots.create", {
+            name: "Shipwright",
+            instructions: "Open focused fix PRs.",
+            modelSelection: MODEL,
+            accessMode: "auto-accept-edits",
+          })) as { bot: { id: string } };
+          const { bot: rootBot } = (yield* invoke("bots.create", {
+            name: "RootOps",
+            instructions: "High-privilege ops.",
+            modelSelection: MODEL,
+            accessMode: "full-access",
+          })) as { bot: { id: string } };
+
+          // Verify via MCP inside codingThreadId (which has auto-accept-edits):
+          // 1. events_publish & events_list work via MCP
+          // 2. bots_send mentioning a full-access bot (RootOps) is REFUSED!
+          if (!codingTurn.mcp) throw new Error("Expected MCP session on scripted turn");
+          const mcpClient = yield* Effect.promise(() =>
+            connect(codingTurn.mcp!.url, codingTurn.mcp!.authorization),
+          );
+          const mcpPub = yield* Effect.promise(() =>
+            mcpClient.call("events_publish", {
+              topic: "agent.ping",
+              payload: { from: "coding-thread" },
+            }),
+          );
+          const mcpRefused = yield* Effect.promise(() =>
+            mcpClient.call("bots_send", {
+              bot: shipwright.id,
+              text: "Trying to escalate",
+              mentions: [{ kind: "bot", id: rootBot.id }],
+            }),
+          );
+          yield* invoke("scripted.complete", { turn: codingTurn.turn });
+
+          // Send a message to Coordinator mentioning both the coding thread AND @Shipwright
+          const sent = (yield* invoke("bots.send", {
+            bot: coordinator.id,
+            text: "Loop in Shipwright and check this checkout crash.",
+            mentions: [
+              { kind: "thread", threadId: codingThreadId },
+              { kind: "bot", id: shipwright.id },
+            ],
+          })) as {
+            botId: string;
+            threadId: string;
+            deliveredTo?: ReadonlyArray<{ botId: string; threadId: string }>;
+          };
+
+          const chiefTurn = (yield* invoke("scripted.next-turn", { threadId: sent.threadId })) as {
+            turn: number;
+            text: string;
+          };
+          yield* invoke("scripted.complete", { turn: chiefTurn.turn });
+
+          const peerThreadId = sent.deliveredTo?.[0]?.threadId;
+          if (!peerThreadId) throw new Error("Expected auto-delivery to Shipwright");
+          const shipTurn = (yield* invoke("scripted.next-turn", { threadId: peerThreadId })) as {
+            turn: number;
+            text: string;
+          };
+          yield* invoke("scripted.complete", { turn: shipTurn.turn });
+
+          const chiefActivity = (yield* invoke("bots.activity", { bot: coordinator.id })) as {
+            activities: ReadonlyArray<{ kind: string; peerBotName?: string }>;
+          };
+          const shipActivity = (yield* invoke("bots.activity", { bot: shipwright.id })) as {
+            activities: ReadonlyArray<{ kind: string; peerBotName?: string }>;
+          };
+          const pair = (yield* invoke("bots.pairMessages", {
+            botA: coordinator.id,
+            botB: shipwright.id,
+          })) as {
+            messages: ReadonlyArray<{ fromBotName: string; toBotName: string; text: string }>;
+          };
+          const busEvents = (yield* invoke("events.list", { pattern: "bot.*" })) as {
+            events: ReadonlyArray<{ topic: string }>;
+          };
+
+          return {
+            mcpPub,
+            mcpRefused,
+            sent,
+            chiefTurn,
+            shipTurn,
+            chiefActivity,
+            shipActivity,
+            pair,
+            busEvents,
+          };
+        }),
+      );
+
+      expect(result.mcpPub.isError).toBe(false);
+      expect(result.mcpRefused.isError).toBe(true);
+      expect(result.sent.deliveredTo).toHaveLength(1);
+      expect(result.chiefTurn.text).toContain("Fix checkout crash on resume");
+      expect(result.chiefTurn.text).toContain("Found a dangling delegate in CheckoutSheet.");
+      expect(result.shipTurn.text).toContain("Coordinator");
+      expect(result.shipTurn.text).toContain("Fix checkout crash on resume");
+      expect(
+        result.chiefActivity.activities.some(
+          (a) => a.kind === "messaged" && a.peerBotName === "Shipwright",
+        ),
+      ).toBe(true);
+      expect(
+        result.shipActivity.activities.some(
+          (a) => a.kind === "message_from" && a.peerBotName === "Coordinator",
+        ),
+      ).toBe(true);
+      expect(result.pair.messages).toHaveLength(1);
+      expect(result.pair.messages[0]!.fromBotName).toBe("Coordinator");
+      expect(result.pair.messages[0]!.toBotName).toBe("Shipwright");
+      expect(result.busEvents.events.some((e) => e.topic === "bot.mentioned")).toBe(true);
+      expect(result.busEvents.events.some((e) => e.topic === "bot.message.sent")).toBe(true);
+    },
+  );
+});

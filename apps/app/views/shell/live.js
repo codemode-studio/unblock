@@ -460,8 +460,12 @@ module.exports = {
   patch(patches) {
     for (const [id, patch] of Object.entries(patches)) {
       if (patch.botThread) pages.botThread(id, patch.botThread);
+      if (patch.botSent) pages.refreshBotActivity(id);
       if (patch.botUpdated) pages.updateBot(patch.botUpdated);
       if (patch.openThread) pages.select(patch.openThread);
+      if (patch.openBot) pages.chooseBot(patch.openBot);
+      if (patch.openPairChat) pages.openPairChat(patch.openPairChat);
+      if (patch.openRoutine) pages.openRoutine(patch.openRoutine);
       if (patch.deleteError) {
         deleteErrors.set(id, { ...patch.deleteError, active: !snapshot.threads.has(id) });
       } else if (patch.deleteError === null && !deleteErrors.get(id)?.active) {

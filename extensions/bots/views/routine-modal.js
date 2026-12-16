@@ -68,11 +68,48 @@ function graceLabel(minutes) {
 }
 
 function triggerIcon(kind) {
+  if (kind === "events.topic") return "automations";
   if (kind === "inbox.item" || kind === "github") return "github";
   if (kind === "webhook") return "link";
   if (kind === "thread-finished") return "comment";
   if (kind === "manual") return "play";
   return "clock";
+}
+
+function formatMatchObject(match) {
+  if (!match || typeof match !== "object") return "";
+  return Object.entries(match)
+    .filter(([k]) => k && k.trim())
+    .map(([k, v]) => k + "=" + String(v))
+    .join(", ");
+}
+
+function parseMatchText(text) {
+  const raw = String(text || "").trim();
+  if (!raw) return { match: undefined };
+  const out = {};
+  for (const part of raw.split(",")) {
+    const piece = part.trim();
+    if (!piece) continue;
+    const eq = piece.indexOf("=");
+    if (eq <= 0 || eq === piece.length - 1) {
+      return {
+        error: "Match must be key=value pairs separated by commas, such as repo=donnes/monodrive.",
+      };
+    }
+    const key = piece.slice(0, eq).trim();
+    const valRaw = piece.slice(eq + 1).trim();
+    if (!key || !valRaw) {
+      return {
+        error: "Match must be key=value pairs separated by commas, such as repo=donnes/monodrive.",
+      };
+    }
+    if (valRaw === "true") out[key] = true;
+    else if (valRaw === "false") out[key] = false;
+    else if (/^-?\d+(\.\d+)?$/.test(valRaw)) out[key] = Number(valRaw);
+    else out[key] = valRaw;
+  }
+  return { match: Object.keys(out).length > 0 ? out : undefined };
 }
 
 function summarizeTrigger(t) {
@@ -98,6 +135,14 @@ function summarizeTrigger(t) {
     return {
       title: prefix + " at " + (t.timeOfDay || "09:00"),
       detail: t.timezone || "",
+    };
+  }
+  if (t.kind === "events.topic") {
+    const matchSummary =
+      typeof t.matchText === "string" ? t.matchText.trim() : formatMatchObject(t.match);
+    return {
+      title: "Event · " + (t.topic || "ci.failed"),
+      detail: matchSummary || "Any payload",
     };
   }
   if (t.kind === "inbox.item") {
@@ -186,6 +231,14 @@ function fromStoredTrigger(raw, index) {
       timezone: raw.timezone || defaultTimezone(),
     };
   }
+  if (kind === "events.topic") {
+    return {
+      id,
+      kind: "events.topic",
+      topic: raw.topic || "",
+      matchText: formatMatchObject(raw.match),
+    };
+  }
   if (kind === "inbox.item") {
     return {
       id,
@@ -269,6 +322,21 @@ function toTriggerPayload(draft) {
       },
     };
   }
+  if (draft.kind === "events.topic") {
+    const topic = (draft.topic || "").trim();
+    if (!topic) {
+      return { error: "Enter an event topic or pattern, such as ci.failed or bot.*." };
+    }
+    const parsed = parseMatchText(draft.matchText);
+    if (parsed.error) return { error: parsed.error };
+    const out = {
+      ...(draft.id ? { id: draft.id } : {}),
+      kind: "events.topic",
+      topic,
+    };
+    if (parsed.match) out.match = parsed.match;
+    return { trigger: out };
+  }
   if (draft.kind === "inbox.item") {
     const out = {
       ...(draft.id ? { id: draft.id } : {}),
@@ -346,6 +414,9 @@ function formatRunTime(ms) {
 
 function makeDefaultTrigger(kind, index) {
   const id = "tr-" + (Date.now() % 100000) + "-" + index;
+  if (kind === "events.topic") {
+    return { id, kind: "events.topic", topic: "", matchText: "" };
+  }
   if (kind === "inbox.item") {
     return {
       id,
@@ -1037,6 +1108,89 @@ module.exports = function createRoutineModal({ invoke, onSaved, onDeleted, onOpe
       );
     }
 
+    if (trigger.kind === "events.topic") {
+      return col(
+        {
+          key: "routine-trigger-editor-" + index,
+          w: "full",
+          pad: 12,
+          gap: 10,
+          fill: "bg-base",
+        },
+        [
+          row({ w: "full", align: "center", gap: 8 }, [
+            icon("automations", "text-interactive", 14),
+            label("Event topic", "control", {
+              grow: 1,
+              color: "text-strong",
+              weight: 500,
+            }),
+            removeBtn,
+          ]),
+          row({ w: "full", align: "center", gap: 10 }, [
+            row({ grow: 1, minW: 0, align: "center", gap: 8 }, [
+              label("Topic", "meta", { color: "text-weak", shrink: false }),
+              row(
+                {
+                  grow: 1,
+                  minW: 0,
+                  h: 28,
+                  px: 8,
+                  align: "center",
+                  radius: radius.md,
+                  fill: "surface-1",
+                  border: "border-weak",
+                  borderWidth: 1,
+                },
+                [
+                  textField({
+                    id: "routine-event-topic-" + index + "-" + formVersion,
+                    initial: trigger.topic,
+                    transient: true,
+                    placeholder: "ci.failed or ci.*",
+                    maxLines: 1,
+                    onChange: ({ text }) => {
+                      trigger.topic = text;
+                      error = null;
+                    },
+                  }),
+                ],
+              ),
+            ]),
+            row({ grow: 1, minW: 0, align: "center", gap: 8 }, [
+              label("Match", "meta", { color: "text-weak", shrink: false }),
+              row(
+                {
+                  grow: 1,
+                  minW: 0,
+                  h: 28,
+                  px: 8,
+                  align: "center",
+                  radius: radius.md,
+                  fill: "surface-1",
+                  border: "border-weak",
+                  borderWidth: 1,
+                },
+                [
+                  textField({
+                    id: "routine-event-match-" + index + "-" + formVersion,
+                    initial: trigger.matchText,
+                    transient: true,
+                    placeholder: "repo=donnes/monodrive",
+                    maxLines: 1,
+                    onChange: ({ text }) => {
+                      trigger.matchText = text;
+                      error = null;
+                    },
+                  }),
+                ],
+              ),
+            ]),
+          ]),
+        ],
+      );
+    }
+
     if (trigger.kind === "thread-finished") {
       return col(
         {
@@ -1449,10 +1603,14 @@ module.exports = function createRoutineModal({ invoke, onSaved, onDeleted, onOpe
                 [
                   icon("plus", "text-weaker", 13),
                   label("Add trigger", "control", { color: "text-weak", grow: 1 }),
-                  label("Schedule · GitHub · Webhook · Thread finishes · Manual", "meta", {
-                    color: "text-weaker",
-                    shrink: false,
-                  }),
+                  label(
+                    "Schedule · Event topic · GitHub · Webhook · Thread finishes · Manual",
+                    "meta",
+                    {
+                      color: "text-weaker",
+                      shrink: false,
+                    },
+                  ),
                 ],
               ),
             ],
@@ -1725,6 +1883,12 @@ module.exports = function createRoutineModal({ invoke, onSaved, onDeleted, onOpe
                 symbol: "clock",
                 title: "Schedule",
                 onPress: () => addKind("schedule"),
+              }),
+              menuItem({
+                key: "routine-add-event-topic",
+                symbol: "automations",
+                title: "Event topic",
+                onPress: () => addKind("events.topic"),
               }),
               menuItem({
                 key: "routine-add-github",

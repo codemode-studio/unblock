@@ -35,6 +35,7 @@ const ACCESS_ORDER = ["approval-required", "auto-accept-edits", "auto", "full-ac
 function routineIcon(automation) {
   const trigger = automation?.triggers?.[0];
   if (!trigger) return "clock";
+  if (trigger.kind === "events.topic") return "automations";
   if (trigger.kind === "inbox.item" || trigger.kind === "github") return "github";
   if (trigger.kind === "webhook") return "link";
   if (trigger.kind === "thread-finished") return "comment";
@@ -61,6 +62,9 @@ function summarizeTrigger(automation) {
     if (typeof trigger.cron === "string") return trigger.cron;
     if (typeof trigger.once === "string") return "Once";
     return "Scheduled";
+  }
+  if (trigger.kind === "events.topic") {
+    return typeof trigger.topic === "string" && trigger.topic ? trigger.topic : "Event topic";
   }
   if (trigger.kind === "inbox.item") {
     const k =
@@ -767,6 +771,16 @@ module.exports = function createBotInspector({
 
   return {
     fetchRoutines,
+    routinesFor: (botId) =>
+      activeBotId === botId
+        ? routines.map((r) => ({
+            automationId: r.id,
+            name: r.name,
+            detail: summarizeTrigger(r),
+            triggerKind: r.triggers?.[0]?.kind ?? "schedule",
+          }))
+        : [],
+    findRoutine: (automationId) => routines.find((r) => r.id === automationId) ?? null,
     clear,
     receive: (frame) => handle(frame?.id, frame),
     disconnect,

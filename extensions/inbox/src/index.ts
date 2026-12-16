@@ -274,6 +274,38 @@ export default Extension.make({
       AutomationsTrigger.point,
       InboxTrigger.make(engine.subscribeChanges),
     );
+    yield* Effect.gen(function* () {
+      const subscription = yield* engine.subscribeChanges;
+      yield* EffectStream.fromSubscription(subscription).pipe(
+        EffectStream.runForEach((change) => {
+          if (change.item.goneAt !== null) return Effect.void;
+          const kind = change.previous === undefined ? "arrived" : "updated";
+          return calls
+            .run(
+              "events.publish",
+              {
+                topic: `inbox.item.${kind}`,
+                source: "inbox",
+                idempotencyKey: `inbox:${change.item.id}@${change.item.updatedAt}:${kind}`,
+                payload: {
+                  id: change.item.id,
+                  source: change.item.source,
+                  kind: change.item.kind,
+                  number: change.item.number,
+                  title: change.item.title,
+                  repository: change.item.repository,
+                  project: change.item.project,
+                  state: change.item.state,
+                  reason: change.item.reason,
+                  url: change.item.url,
+                },
+              },
+              { who: "automation", level: "auto-accept-edits" },
+            )
+            .pipe(Effect.ignore);
+        }),
+      );
+    }).pipe(Effect.forkScoped);
 
     const workspaces = Effect.map(
       ExtensionPoint.contributions(Workspaces.point),

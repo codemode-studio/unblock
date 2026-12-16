@@ -105,3 +105,65 @@ export const Bot = Schema.Struct({
   updatedAt: Schema.Number,
 });
 export type Bot = typeof Bot.Type;
+
+export const Mention = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("bot"),
+    id: Schema.String.check(Schema.isTrimmed(), Schema.isMinLength(1), Schema.isMaxLength(80)),
+    name: Schema.optional(Schema.String.check(Schema.isMaxLength(120))),
+    color: Schema.optional(AvatarColor),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("thread"),
+    threadId: Schema.String.check(
+      Schema.isTrimmed(),
+      Schema.isMinLength(1),
+      Schema.isMaxLength(120),
+    ),
+    title: Schema.optional(Schema.String.check(Schema.isMaxLength(200))),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("routine"),
+    automationId: Schema.String.check(
+      Schema.isTrimmed(),
+      Schema.isMinLength(1),
+      Schema.isMaxLength(120),
+    ),
+    name: Schema.optional(Schema.String.check(Schema.isMaxLength(200))),
+  }),
+]);
+export type Mention = typeof Mention.Type;
+
+export const PairMessage = Schema.Struct({
+  id: Schema.String,
+  pairKey: Schema.String,
+  fromBotId: BotId,
+  fromBotName: BotName,
+  fromAvatar: Avatar,
+  toBotId: BotId,
+  toBotName: BotName,
+  text: Schema.String,
+  mentions: Schema.optional(Schema.Array(Mention)),
+  createdAt: Schema.Number,
+});
+export type PairMessage = typeof PairMessage.Type;
+
+export const BotActivityKind = Schema.Literals(["message_from", "messaged", "routine_created"]);
+export type BotActivityKind = typeof BotActivityKind.Type;
+
+export const BotActivity = Schema.Struct({
+  id: Schema.String,
+  botId: BotId,
+  kind: BotActivityKind,
+  peerBotId: Schema.optional(BotId),
+  peerBotName: Schema.optional(BotName),
+  peerAvatar: Schema.optional(Avatar),
+  pairKey: Schema.optional(Schema.String),
+  routineId: Schema.optional(Schema.String),
+  routineName: Schema.optional(Schema.String),
+  createdAt: Schema.Number,
+});
+export type BotActivity = typeof BotActivity.Type;
+
+export const pairKeyFor = (leftId: string, rightId: string): string =>
+  leftId.localeCompare(rightId) <= 0 ? `${leftId}:${rightId}` : `${rightId}:${leftId}`;

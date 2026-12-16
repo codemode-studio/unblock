@@ -248,6 +248,8 @@ fn live_bots_lists_inspects_memory_sends_and_manages_bots_without_showing_model(
         !shows(&rt, "ed25519:opaque-machine-key"),
         "opaque machine identifier in the bot inspector"
     );
+    let activity = next_page_rpc(&rx, "bots.activity");
+    reply(&mut rt, &activity, json!({"botId": "bot-radar", "activities": []}));
     let machine = next_page_rpc(&rx, "machines.status");
     reply(
         &mut rt,
@@ -860,10 +862,12 @@ fn bot_inspector_settings_routines_memory_and_chat_bubbles_work_end_to_end() {
         &refresh_after_cons,
         json!({"bot": bot, "index": "Tracks repos.", "notes": ["index.md", "deps.md"]}),
     );
-    if let Ok(req) = rx.try_recv()
-        && req["params"]["id"] == "automations.list"
-    {
-        reply(&mut rt, &req, json!({"automations": []}));
+    for req in rx.try_iter() {
+        if req["params"]["id"] == "automations.list" {
+            reply(&mut rt, &req, json!({"automations": []}));
+        } else if req["params"]["id"] == "bots.activity" {
+            reply(&mut rt, &req, json!({"botId": "bot-chief", "activities": []}));
+        }
     }
     rt.click("bot-memory-note-1");
     rt.frame(0.2);
@@ -887,6 +891,235 @@ fn bot_inspector_settings_routines_memory_and_chat_bubbles_work_end_to_end() {
     rt.frame(0.2);
     assert!(rt.find("bot-settings").is_none());
     assert!(rt.find("bot-delete").is_some());
+}
+
+#[test]
+fn bot_mentions_pair_chat_and_event_topic_routine_work_end_to_end() {
+    let (mut rt, rx) = live_header();
+    // Seed a coding thread so @thread autocomplete has a thread target
+    deliver(
+        &mut rt,
+        "threads-sidebar",
+        json!({
+            "kind": "snapshot",
+            "projects": [{"id": "p-vorea", "title": "vorea", "workspaceRoot": "/tmp/vorea"}],
+            "rows": [{
+                "threadId": "t-checkout",
+                "projectId": "p-vorea",
+                "title": "Fix checkout crash on resume",
+                "updatedAt": 100
+            }]
+        }),
+    );
+    rt.frame(0.1);
+
+    rt.click("Bots");
+    rt.frame(0.2);
+    rt.click("Bots");
+    rt.frame(0.2);
+    let list = next_page_rpc(&rx, "bots.list");
+    let chief = json!({
+        "id": "bot-chief",
+        "name": "Chief of Staff",
+        "avatar": {"color": "green"},
+        "instructions": "Coordinate fixes.",
+        "modelSelection": {"instanceId": "codex", "model": "mini"},
+        "accessMode": "auto-accept-edits",
+        "machine": "local",
+        "threadId": "t-chief",
+        "memoryPath": "/tmp/chief/memory",
+        "chainDepth": 0,
+        "routines": ["auto-ev"],
+        "createdAt": 1,
+        "updatedAt": 1
+    });
+    let shipwright = json!({
+        "id": "bot-ship",
+        "name": "Shipwright",
+        "avatar": {"color": "blue"},
+        "instructions": "Open PRs.",
+        "modelSelection": {"instanceId": "codex", "model": "mini"},
+        "accessMode": "auto-accept-edits",
+        "machine": "local",
+        "threadId": "t-ship",
+        "memoryPath": "/tmp/ship/memory",
+        "chainDepth": 0,
+        "routines": [],
+        "createdAt": 2,
+        "updatedAt": 2
+    });
+    reply(&mut rt, &list, json!({"bots": [chief, shipwright]}));
+    rt.click("bot-chief");
+    rt.frame(0.2);
+
+    // Reply to bots.get, bots.activity, automations.list and threads.thread snapshot
+    let mut thread_sub = None;
+    for req in rx.try_iter() {
+        if req["method"] == "stream.subscribe" && req["params"]["id"] == "threads.thread" {
+            thread_sub = req["id"].as_str().map(str::to_string);
+        } else if req["params"]["id"] == "bots.get" {
+            reply(
+                &mut rt,
+                &req,
+                json!({"bot": chief, "index": "Tracks repos.", "notes": ["index.md"]}),
+            );
+        } else if req["params"]["id"] == "bots.activity" {
+            reply(
+                &mut rt,
+                &req,
+                json!({
+                    "botId": "bot-chief",
+                    "activities": [
+                        {
+                            "id": "act-1",
+                            "botId": "bot-chief",
+                            "kind": "message_from",
+                            "peerBotId": "bot-ship",
+                            "peerBotName": "Shipwright",
+                            "peerAvatar": {"color": "blue"},
+                            "pairKey": "bot-chief:bot-ship",
+                            "createdAt": 1734180240000_i64
+                        },
+                        {
+                            "id": "act-2",
+                            "botId": "bot-chief",
+                            "kind": "routine_created",
+                            "routineId": "auto-ev",
+                            "routineName": "Triage CI failures",
+                            "createdAt": 1734180300000_i64
+                        }
+                    ]
+                }),
+            );
+        } else if req["params"]["id"] == "automations.list" {
+            reply(
+                &mut rt,
+                &req,
+                json!({"automations": [{
+                    "id": "auto-ev",
+                    "name": "Triage CI failures",
+                    "enabled": true,
+                    "triggers": [{"id": "tr-ev", "kind": "events.topic", "topic": "ci.failed", "match": {"repo": "donnes/monodrive"}}]
+                }]}),
+            );
+        }
+    }
+    if let Some(sub_id) = thread_sub {
+        deliver(
+            &mut rt,
+            &sub_id,
+            json!({
+                "kind": "snapshot",
+                "projection": {
+                    "thread": {"id": "t-chief"},
+                    "runs": [{"id": "r1", "status": "completed"}],
+                    "visibleTurnItems": [
+                        {
+                            "item": {
+                                "id": "u1",
+                                "type": "user_message",
+                                "runId": "r1",
+                                "text": "<bot-mentions>[{\"kind\":\"thread\",\"threadId\":\"t-checkout\",\"title\":\"Fix checkout crash on resume\"},{\"kind\":\"bot\",\"id\":\"bot-ship\",\"name\":\"Shipwright\",\"color\":\"blue\"}]</bot-mentions>\n\nCheck what broke CI here."
+                            }
+                        }
+                    ]
+                }
+            }),
+        );
+    }
+    rt.frame(0.2);
+
+    // 1. Centered activity lines and inline mentions in user bubble render cleanly
+    assert!(rt.find("bot-activity-btn-act-1").is_some(), "expected Message from Shipwright activity row");
+    assert!(rt.find("bot-activity-btn-act-2").is_some(), "expected Created routine activity row");
+    assert!(rt.find("mention-thread-0").is_some(), "expected inline thread mention in bubble");
+    assert!(rt.find("mention-bot-1").is_some(), "expected inline bot mention in bubble");
+    assert!(shows(&rt, "Check what broke CI here."));
+    assert!(!shows(&rt, "<bot-mentions>"), "raw metadata tag must be stripped");
+
+    // 2. Open @ mention popover, pick Shipwright and Fix checkout crash on resume, and send!
+    rt.click("bot-mention-trigger");
+    rt.frame(0.2);
+    assert!(rt.find("bot-mention-popover").is_some(), "expected @ mention popover");
+    assert!(rt.find("mention-opt-bot:bot-ship").is_some());
+    assert!(rt.find("mention-opt-routine:auto-ev").is_some());
+    rt.click("mention-opt-bot:bot-ship");
+    rt.frame(0.2);
+    assert!(rt.find("composer-mention-bot:bot-ship").is_some(), "expected composer bot mention chip");
+
+    rt.click("composer-bot-chief-1");
+    rt.paste("Please take a look");
+    press(&mut rt, rune::Key::Enter);
+    rt.frame(0.2);
+    let sent = rx
+        .try_iter()
+        .find(|f| f["params"]["id"] == "bots.send")
+        .expect("expected bots.send with mentions");
+    assert_eq!(sent["params"]["input"]["bot"], "bot-chief");
+    assert_eq!(sent["params"]["input"]["mentions"][0]["kind"], "bot");
+    assert_eq!(sent["params"]["input"]["mentions"][0]["id"], "bot-ship");
+    reply(&mut rt, &sent, json!({"botId": "bot-chief", "threadId": "t-chief", "runId": "r2", "sequence": 2, "depth": 0}));
+
+    // 3. Click 'Message from Shipwright' -> opens Bot ↔ Bot pair chat view!
+    rt.click("bot-activity-btn-act-1");
+    rt.frame(0.2);
+    assert!(rt.find("pair-header-pill").is_some(), "expected Bot <-> Bot header pill");
+    let pair_req = rx
+        .try_iter()
+        .find(|f| f["params"]["id"] == "bots.pairMessages")
+        .expect("expected bots.pairMessages");
+    assert_eq!(pair_req["params"]["input"]["botA"], "bot-chief");
+    assert_eq!(pair_req["params"]["input"]["botB"], "bot-ship");
+    reply(
+        &mut rt,
+        &pair_req,
+        json!({
+            "pairKey": "bot-chief:bot-ship",
+            "botA": {"id": "bot-chief", "name": "Chief of Staff", "avatar": {"color": "green"}},
+            "botB": {"id": "bot-ship", "name": "Shipwright", "avatar": {"color": "blue"}},
+            "messages": [{
+                "id": "pm-1",
+                "pairKey": "bot-chief:bot-ship",
+                "fromBotId": "bot-ship",
+                "fromBotName": "Shipwright",
+                "fromAvatar": {"color": "blue"},
+                "toBotId": "bot-chief",
+                "toBotName": "Chief of Staff",
+                "text": "CI failed on donnes/monodrive twice this morning.",
+                "createdAt": 1734180240000_i64
+            }]
+        }),
+    );
+    assert!(shows(&rt, "CI failed on donnes/monodrive twice this morning."));
+    rt.click("pair-close-chat");
+    rt.frame(0.2);
+    assert!(rt.find("pair-header-pill").is_none(), "Close chat must return to bot DM");
+
+    // 4. Add an Event topic routine via Routine modal
+    rt.click("bot-routine-add");
+    rt.frame(0.2);
+    rt.click("routine-add-trigger");
+    rt.frame(0.2);
+    rt.click("routine-add-event-topic");
+    rt.frame(0.2);
+    rt.click("routine-name-2");
+    rt.paste("Watch deploy");
+    rt.click("routine-event-topic-1-2");
+    rt.paste("deploy.failed");
+    rt.click("routine-event-match-1-2");
+    rt.paste("repo=donnes/monodrive");
+    rt.click("routine-prompt-2");
+    rt.paste("Alert on failed deploy");
+    rt.frame(0.2);
+    rt.click("routine-submit");
+    rt.frame(0.2);
+    let add_ev = next_page_rpc(&rx, "bots.addRoutine");
+    assert_eq!(add_ev["params"]["input"]["triggers"][1]["kind"], "events.topic");
+    assert_eq!(add_ev["params"]["input"]["triggers"][1]["topic"], "deploy.failed");
+    assert_eq!(
+        add_ev["params"]["input"]["triggers"][1]["match"],
+        json!({"repo": "donnes/monodrive"})
+    );
 }
 include!("writer.rs");
 include!("spaces.rs");

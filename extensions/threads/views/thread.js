@@ -1,5 +1,6 @@
 const {
   anchored,
+  avatar,
   backdrop,
   box,
   col,
@@ -65,7 +66,18 @@ function patchesSince(since) {
 function stateOf(threadId) {
   let state = local.get(threadId);
   if (!state) {
-    state = { comments: [], version: 0, listVersion: 0, sent: 0, derived: null };
+    state = {
+      comments: [],
+      mentions: [],
+      mentionOpen: false,
+      mentionQuery: "",
+      composerText: "",
+      composerVersion: 0,
+      version: 0,
+      listVersion: 0,
+      sent: 0,
+      derived: null,
+    };
     local.set(threadId, state);
   }
   return state;
@@ -549,21 +561,195 @@ function centered(child, props = {}) {
 
 function botMessage(message, bot) {
   if (!bot || !message) return message;
-  for (const [tag, source] of [
-    ["bot-instructions", bot.instructions],
-    ["bot-memory-index", bot.index],
-  ]) {
-    if (!source?.trim()) continue;
-    const prefix = "<" + tag + ">\n" + source.trim() + "\n</" + tag + ">\n\n";
-    if (message.startsWith(prefix)) message = message.slice(prefix.length);
+  let body = message;
+  body = body.replace(/^<bot-instructions>\n[\s\S]*?\n<\/bot-instructions>\n\n/, "");
+  body = body.replace(/^<bot-memory-index>\n[\s\S]*?\n<\/bot-memory-index>\n\n/, "");
+  let mentions = null;
+  const mentionsMatch = body.match(/^<bot-mentions>([\s\S]*?)<\/bot-mentions>\n\n/);
+  if (mentionsMatch) {
+    try {
+      const parsed = JSON.parse(mentionsMatch[1]);
+      if (Array.isArray(parsed) && parsed.length > 0) mentions = parsed;
+    } catch {}
+    body = body.slice(mentionsMatch[0].length);
   }
-  const peerMatch = message.match(
+  body = body.replace(/^(?:<referenced-routine\b[^>]*\/>\n\n)+/, "");
+  body = body.replace(/^(?:<referenced-thread\b[^>]*>\n[\s\S]*?\n<\/referenced-thread>\n\n)+/, "");
+  const peerMatch = body.match(
     /^The message below came from another bot \(([^,]+), depth \d+\/\d+\)[^\n]*\n<bot-message[^>]*>\n([\s\S]*?)\n<\/bot-message>/,
   );
   if (peerMatch) {
-    return { fromBot: peerMatch[1], text: peerMatch[2].replaceAll("\\u003c", "<") };
+    return {
+      fromBot: peerMatch[1],
+      text: peerMatch[2].replaceAll("\\u003c", "<"),
+      mentions,
+    };
   }
-  return message;
+  if (mentions) {
+    return { fromBot: null, text: body, mentions };
+  }
+  return body;
+}
+
+function formatActivityTime(ms) {
+  if (!ms) return "";
+  try {
+    const d = new Date(ms);
+    const days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    const months = [
+      "Jan",
+      "Feb",
+      "Mar",
+      "Apr",
+      "May",
+      "Jun",
+      "Jul",
+      "Aug",
+      "Sep",
+      "Oct",
+      "Nov",
+      "Dec",
+    ];
+    const h = d.getHours();
+    const ampm = h >= 12 ? "PM" : "AM";
+    const h12 = h % 12 || 12;
+    const min = String(d.getMinutes()).padStart(2, "0");
+    return (
+      days[d.getDay()] +
+      ", " +
+      months[d.getMonth()] +
+      " " +
+      d.getDate() +
+      " " +
+      h12 +
+      ":" +
+      min +
+      " " +
+      ampm
+    );
+  } catch {
+    return "";
+  }
+}
+
+function mentionKey(m) {
+  if (m.kind === "bot") return "bot:" + m.id;
+  if (m.kind === "routine") return "routine:" + m.automationId;
+  return "thread:" + m.threadId;
+}
+
+function renderInlineMentions(mentions, threadId) {
+  if (!mentions || !mentions.length) return null;
+  return row(
+    { key: "inline-mentions", w: "full", wrap: true, align: "center", gap: 8 },
+    mentions.map((m, i) => {
+      if (m.kind === "bot") {
+        const name = m.name || m.id;
+        return row(
+          {
+            key: "mention-bot-" + i,
+            role: "button",
+            label: "Open bot " + name,
+            focusable: true,
+            align: "center",
+            gap: 5,
+            radius: radius.sm,
+            hover: "surface-hover",
+            onPress: () => patch(threadId, { openBot: m.id }),
+          },
+          [
+            avatar(name, m.color || "blue", 15),
+            label(name, "body", { color: "text-interactive", weight: 500 }),
+          ],
+        );
+      }
+      if (m.kind === "routine") {
+        const name = m.name || m.automationId;
+        return row(
+          {
+            key: "mention-routine-" + i,
+            role: "button",
+            label: "Open routine " + name,
+            focusable: true,
+            align: "center",
+            gap: 5,
+            radius: radius.sm,
+            hover: "surface-hover",
+            onPress: () => patch(threadId, { openRoutine: m.automationId }),
+          },
+          [
+            icon("clock", "text-interactive", 13),
+            label(name, "body", { color: "text-interactive", weight: 500 }),
+          ],
+        );
+      }
+      const title = m.title || m.threadId;
+      return row(
+        {
+          key: "mention-thread-" + i,
+          role: "button",
+          label: "Open thread " + title,
+          focusable: true,
+          align: "center",
+          gap: 5,
+          radius: radius.sm,
+          hover: "surface-hover",
+          onPress: () => patch(threadId, { openThread: m.threadId }),
+        },
+        [
+          icon("comment", "text-interactive", 13),
+          label(title, "body", { color: "text-interactive", weight: 500, truncate: true }),
+        ],
+      );
+    }),
+  );
+}
+
+function renderActivityRow(activity, threadId, showTime = true) {
+  const isPeer = activity.kind === "message_from" || activity.kind === "messaged";
+  const prefix =
+    activity.kind === "message_from"
+      ? "Message from"
+      : activity.kind === "messaged"
+        ? "Messaged"
+        : "Created routine";
+  const targetName = isPeer
+    ? activity.peerBotName || activity.peerBotId || "Bot"
+    : activity.routineName || activity.routineId || "Routine";
+  const timeText = showTime ? formatActivityTime(activity.createdAt) : "";
+  return centered(
+    col({ key: "bot-activity-" + activity.id, w: "full", align: "center", gap: 4 }, [
+      timeText ? label(timeText, "meta", { color: "text-weaker" }) : null,
+      row(
+        {
+          key: "bot-activity-btn-" + activity.id,
+          role: "button",
+          label: prefix + " " + targetName,
+          focusable: true,
+          align: "center",
+          gap: 6,
+          px: 8,
+          py: 2,
+          radius: radius.md,
+          hover: "surface-hover",
+          onPress: () => {
+            if (isPeer && activity.peerBotId) {
+              patch(threadId, { openPairChat: activity.peerBotId });
+            } else if (activity.routineId) {
+              patch(threadId, { openRoutine: activity.routineId });
+            }
+          },
+        },
+        [
+          label(prefix, "control", { color: "text-weak" }),
+          isPeer
+            ? avatar(targetName, activity.peerAvatar?.color || "blue", 16)
+            : icon("clock", "text-interactive", 13),
+          label(targetName, "control", { color: "text-strong", weight: 500 }),
+        ],
+      ),
+    ]),
+  );
 }
 
 function parseJsonObject(value) {
@@ -701,9 +887,13 @@ function drawRow(entry, first, last, threadId, links) {
         ]),
       ),
     ]);
+  if (entry.activity) {
+    return fold(frame, [renderActivityRow(entry.activity, threadId, entry.showTime !== false)]);
+  }
   if (entry.user) {
     const parsed = botMessage(entry.user.text, links.bot);
     const fromBot = typeof parsed === "object" && parsed ? parsed.fromBot : null;
+    const mentions = typeof parsed === "object" && parsed ? parsed.mentions : null;
     const message = typeof parsed === "object" && parsed ? parsed.text : parsed;
     const isBotChat = !!links.bot;
     return fold(first ? { ...frame, fadeIn: stateOf(threadId).entrance } : frame, [
@@ -711,12 +901,12 @@ function drawRow(entry, first, last, threadId, links) {
         row({ key: entry.key, w: "full", justify: fromBot ? "start" : "end" }, [
           col(
             {
-              maxW: isBotChat ? 420 : 460,
+              maxW: isBotChat ? 460 : 460,
               minW: 0,
               shrink: true,
               py: 10,
               px: 14,
-              gap: fromBot ? 4 : 0,
+              gap: fromBot || mentions?.length ? 6 : 0,
               fill: fromBot ? "surface-hover" : isBotChat ? "surface-2" : "surface-1",
               border: fromBot ? "border-weak" : undefined,
               borderWidth: fromBot ? 1 : 0,
@@ -726,6 +916,7 @@ function drawRow(entry, first, last, threadId, links) {
               fromBot
                 ? label("From " + fromBot, "meta", { color: "text-weaker", weight: 500 })
                 : null,
+              renderInlineMentions(mentions, threadId),
               ...(entry.user.attachments ?? []).map((a) =>
                 label(a.name, "reference", { truncate: true }),
               ),
@@ -1491,13 +1682,110 @@ function commentChips(threadId, attachments, removeAttachment) {
   );
 }
 
+function buildMentionCandidates(targets, query, existing) {
+  if (!targets) return [];
+  const q = (query || "").trim().toLowerCase();
+  const chosen = new Set((existing || []).map(mentionKey));
+  const out = [];
+  for (const b of targets.bots ?? []) {
+    const item = { kind: "bot", id: b.id, name: b.name, color: b.color || "blue" };
+    if (chosen.has(mentionKey(item))) continue;
+    if (!q || b.name.toLowerCase().includes(q) || "bot".includes(q)) {
+      out.push({ mention: item, title: b.name, detail: "", tag: "Bot", color: item.color });
+    }
+  }
+  for (const r of targets.routines ?? []) {
+    const item = { kind: "routine", automationId: r.automationId, name: r.name };
+    if (chosen.has(mentionKey(item))) continue;
+    if (
+      !q ||
+      r.name.toLowerCase().includes(q) ||
+      (r.detail || "").toLowerCase().includes(q) ||
+      "routine".includes(q)
+    ) {
+      out.push({
+        mention: item,
+        title: r.name,
+        detail: r.detail || "",
+        tag: "Routine",
+        symbol: r.triggerKind === "events.topic" ? "automations" : "clock",
+      });
+    }
+  }
+  for (const t of targets.threads ?? []) {
+    const item = { kind: "thread", threadId: t.threadId, title: t.title };
+    if (chosen.has(mentionKey(item))) continue;
+    if (
+      !q ||
+      t.title.toLowerCase().includes(q) ||
+      (t.projectName || "").toLowerCase().includes(q) ||
+      "thread".includes(q)
+    ) {
+      out.push({
+        mention: item,
+        title: t.title,
+        detail: t.projectName || "",
+        tag: "Thread",
+        symbol: "comment",
+      });
+    }
+  }
+  return out.slice(0, 12);
+}
+
+function composerMentions(state) {
+  if (!state.mentions || !state.mentions.length) return null;
+  return row(
+    { key: "composer-mentions", w: "full", wrap: true, align: "center", gap: 10 },
+    state.mentions.map((m, index) => {
+      const labelText =
+        m.kind === "bot"
+          ? m.name || m.id
+          : m.kind === "routine"
+            ? m.name || m.automationId
+            : m.title || m.threadId;
+      return row(
+        {
+          key: "composer-mention-" + mentionKey(m),
+          align: "center",
+          gap: 5,
+          py: 2,
+          radius: radius.sm,
+        },
+        [
+          m.kind === "bot"
+            ? avatar(labelText, m.color || "blue", 16)
+            : icon(m.kind === "routine" ? "clock" : "comment", "text-interactive", 12),
+          label(labelText, "control", {
+            color: m.kind === "bot" ? "text-strong" : "text-interactive",
+            weight: 500,
+            truncate: true,
+            maxW: 240,
+          }),
+          iconButton({
+            key: "composer-mention-remove-" + index,
+            title: "Remove mention " + labelText,
+            symbol: "close",
+            size: 16,
+            onPress: () => {
+              state.mentions.splice(index, 1);
+            },
+          }),
+        ],
+      );
+    }),
+  );
+}
+
 function composer(thread, request, providers, actions, draftControls, failure, isCentered = false) {
   const threadId = thread.threadId;
   if (thread.move?.state === "departed") return movedNotice(thread);
   if (request) return requestComposer(threadId, request, actions, actions?.answer(request));
   const bot = actions?.bot;
-  const field = "composer-" + (bot?.id ?? threadId);
   const state = stateOf(threadId);
+  const baseField = "composer-" + (bot?.id ?? threadId);
+  const field =
+    bot && state.composerVersion > 0 ? baseField + "-" + state.composerVersion : baseField;
   const picked = controls(thread, providers, actions);
   const attach = iconButton({
     key: "attach",
@@ -1512,32 +1800,196 @@ function composer(thread, request, providers, actions, draftControls, failure, i
     (!recovery?.checking &&
       !actions.busy &&
       (!draftControls || (thread.modelSelection && draftControls.listed)));
+
+  const mentionCandidates = bot
+    ? buildMentionCandidates(actions?.mentionTargets, state.mentionQuery, state.mentions)
+    : [];
+
+  const selectMention = (candidate) => {
+    const key = mentionKey(candidate.mention);
+    if (!state.mentions.some((m) => mentionKey(m) === key)) {
+      state.mentions.push(candidate.mention);
+    }
+    const stripped = (state.composerText || "").replace(/(?:^|\s)@[^\s@]*$/, (match) =>
+      match.startsWith(" ") ? " " : "",
+    );
+    state.composerText = stripped;
+    state.composerVersion++;
+    state.mentionOpen = false;
+    state.mentionQuery = "";
+  };
+
   const submit = ({ text: message, primary }) => {
+    const mentions = bot && state.mentions.length ? [...state.mentions] : undefined;
+    if (bot) {
+      state.mentions = [];
+      state.mentionOpen = false;
+      state.mentionQuery = "";
+      state.composerText = "";
+    }
     if (draftControls) draftControls.submit(message, picked.selection());
-    else if (actions) actions.send(message, primary);
+    else if (actions) actions.send(message, primary, mentions);
     else send(thread, message, picked.selection());
   };
+
+  const mentionButton = bot
+    ? row(
+        {
+          key: "bot-mention-trigger",
+          role: "button",
+          label: "Mention bot, routine, or thread",
+          focusable: true,
+          w: 26,
+          h: 26,
+          center: true,
+          radius: radius.md,
+          fill: state.mentionOpen ? "surface-2" : undefined,
+          hover: "surface-hover",
+          onPress: () => {
+            state.mentionOpen = !state.mentionOpen;
+            if (state.mentionOpen) state.mentionQuery = "";
+          },
+        },
+        [
+          label("@", "control", {
+            color: state.mentionOpen ? "text-strong" : "text-weak",
+            weight: 500,
+          }),
+        ],
+      )
+    : null;
+
+  const mentionPopover =
+    bot && state.mentionOpen
+      ? anchored(
+          {
+            anchor: "composer",
+            side: "top",
+            align: "start",
+            gap: 8,
+            onDismiss: () => {
+              state.mentionOpen = false;
+              state.mentionQuery = "";
+            },
+          },
+          [
+            col(
+              {
+                key: "bot-mention-popover",
+                w: 400,
+                maxH: 264,
+                scrollY: true,
+                pad: 6,
+                gap: 2,
+                radius: radius.panel,
+                fill: "surface-floating",
+                shadow: "overlay",
+              },
+              mentionCandidates.length
+                ? mentionCandidates.map((item, idx) =>
+                    row(
+                      {
+                        key: "mention-opt-" + mentionKey(item.mention),
+                        role: "menuitem",
+                        label: item.title + " " + item.tag,
+                        focusable: true,
+                        w: "full",
+                        h: 34,
+                        px: 9,
+                        gap: 9,
+                        align: "center",
+                        radius: radius.md,
+                        fill: idx === 0 ? "surface-2" : undefined,
+                        hover: "surface-2",
+                        onPress: () => selectMention(item),
+                      },
+                      [
+                        item.mention.kind === "bot"
+                          ? avatar(item.title, item.color || "blue", 18)
+                          : icon(
+                              item.symbol || "comment",
+                              item.mention.kind === "routine" ? "text-interactive" : "text-weak",
+                              15,
+                            ),
+                        label(item.title, "control", {
+                          grow: 1,
+                          minW: 0,
+                          truncate: true,
+                          color: "text-strong",
+                          weight: idx === 0 ? 500 : 400,
+                        }),
+                        item.detail
+                          ? label(item.detail, "meta", {
+                              color: "text-weaker",
+                              truncate: true,
+                              maxW: 110,
+                            })
+                          : null,
+                        label(item.tag, "meta", { color: "text-weaker", shrink: false }),
+                      ],
+                    ),
+                  )
+                : [
+                    row({ w: "full", h: 34, px: 10, align: "center" }, [
+                      label("No matching bots, routines, or threads", "meta", {
+                        color: "text-weaker",
+                      }),
+                    ]),
+                  ],
+            ),
+          ],
+        )
+      : null;
+
   return composerFrame(
     [
+      bot ? composerMentions(state) : null,
       commentChips(threadId, actions?.attachments, actions?.removeAttachment),
       textField({
         id: field,
-        onChange: recovery?.onChange,
-        ...(state.draft !== undefined
+        ...(bot
           ? {
-              initial: state.draft,
-              transient: true,
+              ...(state.composerVersion > 0
+                ? { initial: state.composerText, transient: true }
+                : {}),
               onChange: ({ text: message }) => {
-                state.draft = message;
+                state.composerText = message;
+                recovery?.onChange?.({ text: message });
+                const atMatch = message.match(/(?:^|\s)@([^\s@]*)$/);
+                if (atMatch) {
+                  state.mentionOpen = true;
+                  state.mentionQuery = atMatch[1] ?? "";
+                } else if (state.mentionOpen && state.mentionQuery !== "") {
+                  state.mentionOpen = false;
+                  state.mentionQuery = "";
+                }
               },
+              onEscape: state.mentionOpen
+                ? () => {
+                    state.mentionOpen = false;
+                    state.mentionQuery = "";
+                  }
+                : undefined,
             }
-          : {}),
+          : {
+              onChange: recovery?.onChange,
+              ...(state.draft !== undefined
+                ? {
+                    initial: state.draft,
+                    transient: true,
+                    onChange: ({ text: message }) => {
+                      state.draft = message;
+                    },
+                  }
+                : {}),
+            }),
         placeholder: bot
-          ? "Message " + bot.name
+          ? "Message " + bot.name + " (@ to mention bots, routines, threads)"
           : actions
             ? "Ask anything"
             : "Ask anything, @ files, $ skills, / commands",
-        autoFocus: !!draftControls || state.draft !== undefined,
+        autoFocus:
+          !!draftControls || state.draft !== undefined || (bot && state.composerVersion > 0),
         follow: actions && !draftControls ? "transcript-" + threadId + "-viewport" : undefined,
         maxLines: 8,
         onSubmit: canSubmit ? submit : undefined,
@@ -1559,7 +2011,7 @@ function composer(thread, request, providers, actions, draftControls, failure, i
       }),
       row({ key: "composer-controls", w: "full", align: "center", gap: toolbarLayout.gap }, [
         bot
-          ? null
+          ? mentionButton
           : actions && !actions.uploading
             ? pickFiles({ onPick: actions.pick }, [attach])
             : attach,
@@ -1575,6 +2027,7 @@ function composer(thread, request, providers, actions, draftControls, failure, i
       ]),
       picked.overlay,
       picked.floating,
+      mentionPopover,
     ],
     bot ? { maxW: 640 } : {},
     draftControls?.toolbar,
@@ -1649,6 +2102,30 @@ module.exports = {
       rows.push(entry);
       rowVersions.push(allVersions[i]);
     }
+    const activities = actions?.bot && Array.isArray(actions.activities) ? actions.activities : [];
+    if (activities.length > 0) {
+      let prevStamp = 0;
+      const activityRows = activities.map((activity) => {
+        const showTime = !prevStamp || (activity.createdAt || 0) - prevStamp > 10 * 60 * 1000;
+        if (showTime) prevStamp = activity.createdAt || 0;
+        return {
+          key: "act-" + activity.id,
+          activity,
+          showTime,
+        };
+      });
+      if (rows.length === 0) {
+        for (const aRow of activityRows) {
+          rows.push(aRow);
+          rowVersions.push(1);
+        }
+      } else {
+        for (let i = activityRows.length - 1; i >= 0; i--) {
+          rows.unshift(activityRows[i]);
+          rowVersions.unshift(1);
+        }
+      }
+    }
     const match = hit ? (hit.location ??= locate(hit, cwd)) : null;
     const selected = hit
       ? rows.findIndex(
@@ -1699,6 +2176,8 @@ module.exports = {
               hit?.key ?? "",
               actions?.bot?.id ?? "",
               !!actions?.bot?.index,
+              activities.length,
+              activities[activities.length - 1]?.id ?? "",
             ],
             ...(selected >= 0 ? { scrollToIndex: selected } : {}),
             rowVersions,

@@ -18,7 +18,10 @@ const Created = Schema.Struct({ threadId: Schema.String });
 const Sent = Schema.Struct({ runId: Schema.String, sequence: Schema.Number });
 const ThreadDetail = Schema.Struct({
   projection: Schema.Struct({
-    thread: Schema.Struct({ projectId: Schema.String }),
+    thread: Schema.Struct({
+      projectId: Schema.String,
+      title: Schema.optional(Schema.String),
+    }),
     messages: Schema.Array(
       Schema.Struct({
         role: Schema.String,
@@ -71,6 +74,20 @@ const makeThreads = (calls: Calls.Calls["Service"]): Engine.Threads => {
       calls.run("threads.get", { threadId }, { who: "bot", level: "read-only" }).pipe(
         Effect.as(true),
         Effect.orElseSucceed(() => false),
+      ),
+    readThreadSummary: (threadId) =>
+      calls.run("threads.get", { threadId }, { who: "bot", level: "read-only" }).pipe(
+        Effect.flatMap(Schema.decodeUnknownEffect(ThreadDetail)),
+        Effect.map(({ projection }) => ({
+          threadId,
+          title: projection.thread.title ?? threadId,
+          projectId: projection.thread.projectId,
+          recentMessages: projection.messages
+            .filter((m) => m.text.trim().length > 0)
+            .slice(-6)
+            .map((m) => ({ role: m.role, text: m.text })),
+        })),
+        Effect.orElseSucceed(() => null),
       ),
     createBotThread: (bot) =>
       Effect.gen(function* () {
@@ -339,7 +356,23 @@ export default Extension.make({
     yield* Commands.register({ engine, machine: machine.id });
     yield* Effect.gen(function* () {
       yield* started;
-      const ready = yield* Engine.make({ dataDir, threads: makeThreads(calls) });
+      const emitEvent = (event: Engine.EmitEvent) =>
+        calls
+          .run(
+            "events.publish",
+            {
+              topic: event.topic,
+              source: event.source ?? "bots",
+              payload: event.payload,
+            },
+            { who: "bot", level: "auto-accept-edits" },
+          )
+          .pipe(Effect.asVoid, Effect.ignore);
+      const ready = yield* Engine.make({
+        dataDir,
+        threads: makeThreads(calls),
+        emitEvent,
+      });
       yield* ready.start;
       yield* Deferred.succeed(engine, ready);
     }).pipe(Effect.forkScoped);

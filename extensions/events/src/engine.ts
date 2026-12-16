@@ -1,0 +1,233 @@
+import * as NodeCrypto from "node:crypto";
+
+import { Collection, Store } from "@unblock/sdk";
+import * as Clock from "effect/Clock";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as PubSub from "effect/PubSub";
+import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
+
+import { matchesEvent } from "./match.ts";
+import {
+  BusEvent,
+  DEFAULT_LIST_LIMIT,
+  type EventPayload,
+  MAX_LIST_LIMIT,
+  MAX_PAYLOAD_BYTES,
+  MAX_STORED_EVENTS,
+  MAX_SUBSCRIPTIONS,
+  type MatchFilter,
+  Subscription,
+} from "./model.ts";
+
+export const EventsCollection = Collection.make("events", {
+  schema: BusEvent,
+  key: "id",
+  indexes: ["topic", "source"],
+});
+
+export const SubscriptionsCollection = Collection.make("subscriptions", {
+  schema: Subscription,
+  key: "id",
+  indexes: ["subscriber"],
+});
+
+export class Refused extends Schema.TaggedError<Refused>()("EventRefused", {
+  message: Schema.String,
+}) {}
+
+export interface PublishInput {
+  readonly topic: string;
+  readonly source: string;
+  readonly payload?: EventPayload | undefined;
+  readonly correlationId?: string | undefined;
+  readonly idempotencyKey?: string | undefined;
+}
+
+export interface ListInput {
+  readonly pattern?: string | undefined;
+  readonly source?: string | undefined;
+  readonly match?: MatchFilter | undefined;
+  readonly afterSeq?: number | undefined;
+  readonly limit?: number | undefined;
+}
+
+export interface SubscribeInput {
+  readonly pattern: string;
+  readonly match?: MatchFilter | undefined;
+  readonly subscriber: string;
+}
+
+export interface ListSubscriptionsInput {
+  readonly subscriber?: string | undefined;
+  readonly pattern?: string | undefined;
+}
+
+const mapStore = (error: Store.StoreError) => new Refused({ message: error.message });
+
+const payloadBytes = (payload: EventPayload) =>
+  new TextEncoder().encode(JSON.stringify(payload)).length;
+
+const sortBySeq = (events: ReadonlyArray<BusEvent>) =>
+  events.toSorted((left, right) => left.seq - right.seq);
+
+export const make = (options: { readonly maxStoredEvents?: number | undefined } = {}) =>
+  Effect.gen(function* () {
+    const maxStored = options.maxStoredEvents ?? MAX_STORED_EVENTS;
+    const events = yield* Store.collection(EventsCollection);
+    const subscriptions = yield* Store.collection(SubscriptionsCollection);
+    const seqStore = yield* Store.value("seq", Schema.Int);
+    const gate = yield* Semaphore.make(1);
+    const bus = yield* PubSub.unbounded<BusEvent>();
+
+    const currentSeq = Effect.gen(function* () {
+      const stored = yield* seqStore.get.pipe(Effect.mapError(mapStore));
+      if (Option.isSome(stored)) return stored.value;
+      const all = yield* events.query().pipe(Effect.mapError(mapStore));
+      let highest = 0;
+      for (const each of all) {
+        if (each.seq > highest) highest = each.seq;
+      }
+      return highest;
+    });
+
+    const publish = (input: PublishInput) =>
+      Effect.gen(function* () {
+        const result = yield* gate.withPermits(1)(
+          Effect.gen(function* () {
+            const payload: EventPayload = input.payload ?? {};
+            const bytes = payloadBytes(payload);
+            if (bytes > MAX_PAYLOAD_BYTES) {
+              return yield* Effect.fail(
+                new Refused({
+                  message: `Event payload is ${bytes} bytes, exceeding the ${MAX_PAYLOAD_BYTES}-byte limit.`,
+                }),
+              );
+            }
+
+            const all = yield* events.query().pipe(Effect.mapError(mapStore));
+            if (input.idempotencyKey !== undefined) {
+              const existing = all.find(
+                (each) =>
+                  each.idempotencyKey === input.idempotencyKey && each.topic === input.topic,
+              );
+              if (existing !== undefined) {
+                return { event: existing, duplicate: true } as const;
+              }
+            }
+
+            const seq = (yield* currentSeq) + 1;
+            const now = new Date(yield* Clock.currentTimeMillis).toISOString();
+            const event: BusEvent = {
+              id: `evt_${NodeCrypto.randomUUID().replace(/-/g, "").slice(0, 16)}`,
+              seq,
+              topic: input.topic,
+              source: input.source,
+              payload,
+              correlationId: input.correlationId ?? null,
+              idempotencyKey: input.idempotencyKey ?? null,
+              createdAt: now,
+            };
+
+            yield* events.put(event).pipe(Effect.mapError(mapStore));
+            yield* seqStore.set(seq).pipe(Effect.mapError(mapStore));
+
+            const ordered = sortBySeq([...all, event]);
+            if (ordered.length > maxStored) {
+              const overflow = ordered.slice(0, ordered.length - maxStored);
+              for (const stale of overflow) {
+                yield* events.delete(stale.id).pipe(Effect.mapError(mapStore));
+              }
+            }
+
+            return { event, duplicate: false } as const;
+          }),
+        );
+        if (!result.duplicate) {
+          yield* PubSub.publish(bus, result.event);
+        }
+        return result;
+      });
+
+    const list = (input: ListInput = {}) =>
+      Effect.gen(function* () {
+        const all = yield* events
+          .query(input.source === undefined ? {} : { source: input.source })
+          .pipe(Effect.mapError(mapStore));
+        const latestSeq = yield* currentSeq;
+        const limit = Math.min(Math.max(1, input.limit ?? DEFAULT_LIST_LIMIT), MAX_LIST_LIMIT);
+        const filtered = sortBySeq(all).filter((event) => {
+          if (input.afterSeq !== undefined && event.seq <= input.afterSeq) return false;
+          return matchesEvent(event, input.pattern, input.match);
+        });
+        const slice =
+          input.afterSeq === undefined ? filtered.slice(-limit) : filtered.slice(0, limit);
+        return { events: slice, latestSeq } as const;
+      });
+
+    const subscribe = (input: SubscribeInput) =>
+      gate.withPermits(1)(
+        Effect.gen(function* () {
+          const existing = yield* subscriptions.query().pipe(Effect.mapError(mapStore));
+          const same = existing.find(
+            (each) =>
+              each.subscriber === input.subscriber &&
+              each.pattern === input.pattern &&
+              JSON.stringify(each.match ?? null) === JSON.stringify(input.match ?? null),
+          );
+          if (same !== undefined) return { subscription: same, created: false } as const;
+          if (existing.length >= MAX_SUBSCRIPTIONS) {
+            return yield* Effect.fail(
+              new Refused({
+                message: `Cannot register more than ${MAX_SUBSCRIPTIONS} event subscriptions in one space.`,
+              }),
+            );
+          }
+          const subscription: Subscription = {
+            id: `sub_${NodeCrypto.randomUUID().replace(/-/g, "").slice(0, 16)}`,
+            pattern: input.pattern,
+            ...(input.match === undefined ? {} : { match: input.match }),
+            subscriber: input.subscriber,
+            createdAt: new Date(yield* Clock.currentTimeMillis).toISOString(),
+          };
+          yield* subscriptions.put(subscription).pipe(Effect.mapError(mapStore));
+          return { subscription, created: true } as const;
+        }),
+      );
+
+    const unsubscribe = (id: string) =>
+      gate.withPermits(1)(
+        Effect.gen(function* () {
+          const found = yield* subscriptions.get(id).pipe(Effect.mapError(mapStore));
+          if (Option.isNone(found)) return { removed: false } as const;
+          yield* subscriptions.delete(id).pipe(Effect.mapError(mapStore));
+          return { removed: true } as const;
+        }),
+      );
+
+    const listSubscriptions = (input: ListSubscriptionsInput = {}) =>
+      Effect.gen(function* () {
+        const all = yield* subscriptions
+          .query(input.subscriber === undefined ? {} : { subscriber: input.subscriber })
+          .pipe(Effect.mapError(mapStore));
+        const filtered =
+          input.pattern === undefined ? all : all.filter((each) => each.pattern === input.pattern);
+        return {
+          subscriptions: filtered.toSorted((left, right) =>
+            left.createdAt.localeCompare(right.createdAt),
+          ),
+        } as const;
+      });
+
+    return {
+      publish,
+      list,
+      subscribe,
+      unsubscribe,
+      listSubscriptions,
+      subscribePubSub: PubSub.subscribe(bus),
+    } as const;
+  });
+
+export type Engine = Effect.Success<ReturnType<typeof make>>;

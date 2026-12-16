@@ -3,6 +3,7 @@ import * as NodePath from "node:path";
 import { Collection, Store } from "@unblock/sdk";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
@@ -11,14 +12,28 @@ import {
   type AccessMode,
   type Avatar,
   Bot,
+  BotActivity,
   BotId,
   colorForName,
   MAX_BOTS,
   MAX_BOT_MESSAGE_DEPTH,
+  type Mention,
   type ModelSelection,
+  PairMessage,
+  pairKeyFor,
 } from "./model.ts";
 
 export const Bots = Collection.make("bots", { schema: Bot, key: "id" });
+export const PairMessages = Collection.make("pair-messages", {
+  schema: PairMessage,
+  key: "id",
+  indexes: ["pairKey"],
+});
+export const BotActivities = Collection.make("activities", {
+  schema: BotActivity,
+  key: "id",
+  indexes: ["botId"],
+});
 
 export class Refused extends Schema.TaggedError<Refused>()("BotRefused", {
   message: Schema.String,
@@ -32,8 +47,16 @@ export interface RecentMessage {
   readonly runId?: string | null | undefined;
 }
 
+export interface ThreadSummary {
+  readonly threadId: string;
+  readonly title: string;
+  readonly projectId: string;
+  readonly recentMessages: ReadonlyArray<{ readonly role: string; readonly text: string }>;
+}
+
 export interface Threads {
   readonly exists: (threadId: string) => Effect.Effect<boolean>;
+  readonly readThreadSummary?: (threadId: string) => Effect.Effect<ThreadSummary | null>;
   readonly createBotThread: (
     bot: Bot,
   ) => Effect.Effect<{ readonly threadId: string; readonly projectId: string | null }, Refused>;
@@ -119,12 +142,25 @@ const within = (text: string) => {
 const attribute = (value: string) =>
   value.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
 
+export const MAX_THREAD_SNIPPET_BYTES = 2 * 1024;
+const MAX_PAIR_MESSAGES_PER_PAIR = 200;
+const MAX_ACTIVITIES_PER_BOT = 100;
+
+const trimSnippet = (text: string) => {
+  const bytes = new TextEncoder().encode(text);
+  if (bytes.length <= MAX_THREAD_SNIPPET_BYTES) return text;
+  const kept = new TextDecoder().decode(bytes.subarray(0, MAX_THREAD_SNIPPET_BYTES));
+  return `${kept}\n[cut: call threads.read for the full transcript]`;
+};
+
 export const composePrompt = (options: {
   readonly bot: Pick<Bot, "name" | "instructions">;
   readonly index: string;
   readonly text: string;
   readonly fromBot?: { readonly name: string; readonly depth: number } | undefined;
   readonly data?: Schema.Json | undefined;
+  readonly mentions?: ReadonlyArray<Mention> | undefined;
+  readonly threadContexts?: ReadonlyArray<ThreadSummary> | undefined;
 }): string => {
   const sections: Array<string> = [];
   const instructions = options.bot.instructions.trim();
@@ -134,6 +170,32 @@ export const composePrompt = (options: {
   const index = options.index.trim();
   if (index.length > 0) {
     sections.push(`<bot-memory-index>\n${index}\n</bot-memory-index>`);
+  }
+  if (options.mentions !== undefined && options.mentions.length > 0) {
+    sections.push(`<bot-mentions>${JSON.stringify(options.mentions)}</bot-mentions>`);
+    for (const mention of options.mentions) {
+      if (mention.kind === "routine") {
+        sections.push(
+          `<referenced-routine id="${attribute(mention.automationId)}" name="${attribute(mention.name ?? mention.automationId)}" />`,
+        );
+      }
+    }
+  }
+  if (options.threadContexts !== undefined && options.threadContexts.length > 0) {
+    for (const ctx of options.threadContexts) {
+      const body =
+        ctx.recentMessages.length === 0
+          ? "(no messages yet; call threads.read with this threadId for details)"
+          : trimSnippet(
+              ctx.recentMessages
+                .map((m) => `${m.role}: ${m.text.trim()}`)
+                .join("\n\n")
+                .replaceAll("<", "\\u003c"),
+            );
+      sections.push(
+        `<referenced-thread id="${attribute(ctx.threadId)}" title="${attribute(ctx.title)}" project="${attribute(ctx.projectId)}">\n${body}\n</referenced-thread>`,
+      );
+    }
   }
   if (options.fromBot !== undefined) {
     sections.push(
@@ -153,13 +215,97 @@ export const composePrompt = (options: {
 const refuse = (message: string) => Effect.fail(new Refused({ message }));
 const memoryRefusal = (error: Memory.MemoryError) => new Refused({ message: error.message });
 
+export interface EmitEvent {
+  readonly topic: string;
+  readonly payload: Readonly<Record<string, Schema.Json>>;
+  readonly source?: string | undefined;
+}
+
 export const make = Effect.fnUntraced(function* (options: {
   readonly dataDir: string;
   readonly threads: Threads;
+  readonly emitEvent?: ((event: EmitEvent) => Effect.Effect<void>) | undefined;
 }) {
   const bots = yield* Store.collection(Bots);
+  const pairMessages = yield* Store.collection(PairMessages);
+  const activities = yield* Store.collection(BotActivities);
+  const activityBus = yield* PubSub.unbounded<BotActivity>();
   const lock = yield* Semaphore.make(1);
   const cache = new Map<string, Bot>();
+
+  const emit = (event: EmitEvent) =>
+    options.emitEvent === undefined ? Effect.void : options.emitEvent(event).pipe(Effect.ignore);
+
+  const recordActivity = (activity: BotActivity) =>
+    Effect.gen(function* () {
+      yield* Effect.orDie(activities.put(activity));
+      const all = yield* Effect.orDie(activities.query({ botId: activity.botId }));
+      if (all.length > MAX_ACTIVITIES_PER_BOT) {
+        const sorted = all.toSorted(
+          (a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id),
+        );
+        for (const stale of sorted.slice(0, sorted.length - MAX_ACTIVITIES_PER_BOT)) {
+          yield* Effect.orDie(activities.delete(stale.id));
+        }
+      }
+      yield* PubSub.publish(activityBus, activity);
+    });
+
+  const recordPairExchange = (input: {
+    readonly from: Bot;
+    readonly to: Bot;
+    readonly text: string;
+    readonly mentions?: ReadonlyArray<Mention> | undefined;
+  }) =>
+    Effect.gen(function* () {
+      const now = yield* Clock.currentTimeMillis;
+      const pairKey = pairKeyFor(input.from.id, input.to.id);
+      const message: PairMessage = {
+        id: `pm_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`,
+        pairKey,
+        fromBotId: input.from.id,
+        fromBotName: input.from.name,
+        fromAvatar: input.from.avatar,
+        toBotId: input.to.id,
+        toBotName: input.to.name,
+        text: input.text,
+        ...(input.mentions !== undefined && input.mentions.length > 0
+          ? { mentions: [...input.mentions] }
+          : {}),
+        createdAt: now,
+      };
+      yield* Effect.orDie(pairMessages.put(message));
+      const existing = yield* Effect.orDie(pairMessages.query({ pairKey }));
+      if (existing.length > MAX_PAIR_MESSAGES_PER_PAIR) {
+        const sorted = existing.toSorted(
+          (a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id),
+        );
+        for (const stale of sorted.slice(0, sorted.length - MAX_PAIR_MESSAGES_PER_PAIR)) {
+          yield* Effect.orDie(pairMessages.delete(stale.id));
+        }
+      }
+      yield* recordActivity({
+        id: `act_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`,
+        botId: input.from.id,
+        kind: "messaged",
+        peerBotId: input.to.id,
+        peerBotName: input.to.name,
+        peerAvatar: input.to.avatar,
+        pairKey,
+        createdAt: now,
+      });
+      yield* recordActivity({
+        id: `act_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`,
+        botId: input.to.id,
+        kind: "message_from",
+        peerBotId: input.from.id,
+        peerBotName: input.from.name,
+        peerAvatar: input.from.avatar,
+        pairKey,
+        createdAt: now,
+      });
+      return message;
+    });
   const consolidating = new Set<string>();
   const removing = new Set<string>();
   const botMutationLocks = new Map<string, Semaphore.Semaphore>();
@@ -478,6 +624,25 @@ export const make = Effect.fnUntraced(function* (options: {
                   options.threads.removeRoutine(bot, automationId).pipe(Effect.ignore),
                 ),
               );
+            const createdAt = yield* Clock.currentTimeMillis;
+            yield* recordActivity({
+              id: `act_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`,
+              botId: updated.id,
+              kind: "routine_created",
+              routineId: automationId,
+              routineName: input.name,
+              createdAt,
+            });
+            yield* emit({
+              topic: "bot.routine.created",
+              source: updated.id,
+              payload: {
+                botId: updated.id,
+                botName: updated.name,
+                automationId,
+                name: input.name,
+              },
+            });
             return { botId: updated.id, automationId, routines: updated.routines ?? [] };
           }),
         );
@@ -749,6 +914,17 @@ export const make = Effect.fnUntraced(function* (options: {
               }
             }),
           );
+          yield* emit({
+            topic: "bot.memory.consolidated",
+            source: bot.id,
+            payload: {
+              botId: bot.id,
+              botName: bot.name,
+              threadId: bot.threadId,
+              runId: sent.runId,
+              messageCount: recent.length,
+            },
+          });
           return {
             botId: bot.id,
             consolidated: true,
@@ -773,80 +949,263 @@ export const make = Effect.fnUntraced(function* (options: {
       readonly mode?: "auto" | "queue" | "steer" | "restart" | undefined;
       readonly messageId?: string | undefined;
       readonly data?: Schema.Json | undefined;
+      readonly mentions?: ReadonlyArray<Mention> | undefined;
       readonly callerThread?: string | undefined;
+      readonly deliverMentions?: boolean | undefined;
     }) =>
       Effect.gen(function* () {
-        const prepared = yield* lock.withPermit(
+        const deliverOne = (params: {
+          readonly target: string;
+          readonly text: string;
+          readonly mode?: "auto" | "queue" | "steer" | "restart" | undefined;
+          readonly messageId?: string | undefined;
+          readonly data?: Schema.Json | undefined;
+          readonly mentions?: ReadonlyArray<Mention> | undefined;
+          readonly threadContexts?: ReadonlyArray<ThreadSummary> | undefined;
+          readonly senderBot?: Bot | undefined;
+        }) =>
           Effect.gen(function* () {
-            const target = yield* requireLocked(input.target);
-            const sender = findByThreadLocked(input.callerThread);
-            if (sender !== undefined && sender.id === target.id) {
-              return yield* refuse("A bot cannot message itself.");
+            const prepared = yield* lock.withPermit(
+              Effect.gen(function* () {
+                const target = yield* requireLocked(params.target);
+                const sender = params.senderBot;
+                if (sender !== undefined && sender.id === target.id) {
+                  return yield* refuse("A bot cannot message itself.");
+                }
+                const nextDepth = sender === undefined ? 0 : sender.chainDepth + 1;
+                if (nextDepth > MAX_BOT_MESSAGE_DEPTH) {
+                  return yield* refuse(
+                    `Bot-to-bot message limit reached (depth ${MAX_BOT_MESSAGE_DEPTH}). A person must continue the conversation.`,
+                  );
+                }
+                yield* Memory.ensureMemoryDir(target.memoryPath).pipe(
+                  Effect.mapError(memoryRefusal),
+                );
+                let threadId = target.threadId;
+                let memoryProjectId = target.memoryProjectId ?? null;
+                if (threadId !== null && !(yield* options.threads.exists(threadId))) {
+                  threadId = null;
+                }
+                if (threadId === null) {
+                  const created = yield* options.threads.createBotThread(target);
+                  threadId = created.threadId;
+                  if (created.projectId !== null) memoryProjectId = created.projectId;
+                }
+                const now = yield* Clock.currentTimeMillis;
+                const threadChanged = threadId !== target.threadId;
+                const saved = yield* saveLocked({
+                  ...target,
+                  threadId,
+                  memoryProjectId,
+                  chainDepth: nextDepth,
+                  ...(threadChanged
+                    ? {
+                        lastConsolidatedAt: null,
+                        lastConsolidatedPosition: null,
+                        lastConsolidationRunId: null,
+                        pendingConsolidation: null,
+                      }
+                    : {}),
+                  updatedAt: now,
+                });
+                return {
+                  bot: saved,
+                  sender,
+                  threadId,
+                  depth: nextDepth,
+                  fromBot:
+                    sender === undefined ? undefined : { name: sender.name, depth: nextDepth },
+                };
+              }),
+            );
+            const index = yield* Memory.readIndex(prepared.bot.memoryPath).pipe(
+              Effect.mapError(memoryRefusal),
+            );
+            const prompt = composePrompt({
+              bot: prepared.bot,
+              index,
+              text: params.text,
+              fromBot: prepared.fromBot,
+              data: params.data,
+              mentions: params.mentions,
+              threadContexts: params.threadContexts,
+            });
+            const sent = yield* options.threads.sendToBot(prepared.bot, prepared.threadId, prompt, {
+              mode: params.mode,
+              messageId: params.messageId,
+            });
+            if (prepared.sender !== undefined) {
+              yield* recordPairExchange({
+                from: prepared.sender,
+                to: prepared.bot,
+                text: params.text,
+                mentions: params.mentions,
+              });
             }
-            const nextDepth = sender === undefined ? 0 : sender.chainDepth + 1;
-            if (nextDepth > MAX_BOT_MESSAGE_DEPTH) {
-              return yield* refuse(
-                `Bot-to-bot message limit reached (depth ${MAX_BOT_MESSAGE_DEPTH}). A person must continue the conversation.`,
-              );
-            }
-            yield* Memory.ensureMemoryDir(target.memoryPath).pipe(Effect.mapError(memoryRefusal));
-            let threadId = target.threadId;
-            let memoryProjectId = target.memoryProjectId ?? null;
-            if (threadId !== null && !(yield* options.threads.exists(threadId))) {
-              threadId = null;
-            }
-            if (threadId === null) {
-              const created = yield* options.threads.createBotThread(target);
-              threadId = created.threadId;
-              if (created.projectId !== null) memoryProjectId = created.projectId;
-            }
-            const now = yield* Clock.currentTimeMillis;
-            const threadChanged = threadId !== target.threadId;
-            const saved = yield* saveLocked({
-              ...target,
-              threadId,
-              memoryProjectId,
-              chainDepth: nextDepth,
-              ...(threadChanged
-                ? {
-                    lastConsolidatedAt: null,
-                    lastConsolidatedPosition: null,
-                    lastConsolidationRunId: null,
-                    pendingConsolidation: null,
-                  }
-                : {}),
-              updatedAt: now,
+            yield* emit({
+              topic: "bot.message.sent",
+              source: prepared.sender?.id ?? "person",
+              payload: {
+                botId: prepared.bot.id,
+                botName: prepared.bot.name,
+                fromBotId: prepared.sender?.id ?? null,
+                fromBotName: prepared.sender?.name ?? null,
+                threadId: prepared.threadId,
+                runId: sent.runId,
+                depth: prepared.depth,
+              },
             });
             return {
-              bot: saved,
-              threadId,
-              depth: nextDepth,
-              fromBot: sender === undefined ? undefined : { name: sender.name, depth: nextDepth },
+              bot: prepared.bot,
+              botId: prepared.bot.id,
+              threadId: prepared.threadId,
+              runId: sent.runId,
+              sequence: sent.sequence,
+              depth: prepared.depth,
             };
-          }),
+          });
+
+        const callerSender = yield* lock.withPermit(
+          Effect.sync(() => findByThreadLocked(input.callerThread)),
         );
-        const index = yield* Memory.readIndex(prepared.bot.memoryPath).pipe(
-          Effect.mapError(memoryRefusal),
-        );
-        const prompt = composePrompt({
-          bot: prepared.bot,
-          index,
+
+        const rawMentions = input.mentions ?? [];
+        const normalizedMentions: Array<Mention> = [];
+        const mentionedBots: Array<Bot> = [];
+        const seenBotIds = new Set<string>();
+        const threadContexts: Array<ThreadSummary> = [];
+        const seenThreadIds = new Set<string>();
+
+        for (const mention of rawMentions) {
+          if (mention.kind === "bot") {
+            const resolved = yield* lock.withPermit(Effect.sync(() => findLocked(mention.id)));
+            if (resolved !== undefined) {
+              normalizedMentions.push({
+                kind: "bot",
+                id: resolved.id,
+                name: resolved.name,
+                color: resolved.avatar.color,
+              });
+              if (!seenBotIds.has(resolved.id)) {
+                seenBotIds.add(resolved.id);
+                mentionedBots.push(resolved);
+              }
+            } else {
+              normalizedMentions.push(mention);
+            }
+          } else if (mention.kind === "thread") {
+            let title = mention.title;
+            if (!seenThreadIds.has(mention.threadId)) {
+              seenThreadIds.add(mention.threadId);
+              if (options.threads.readThreadSummary !== undefined) {
+                const summary = yield* options.threads
+                  .readThreadSummary(mention.threadId)
+                  .pipe(Effect.orElseSucceed(() => null));
+                if (summary !== null) {
+                  threadContexts.push(summary);
+                  title = summary.title || title;
+                }
+              }
+            }
+            normalizedMentions.push({
+              kind: "thread",
+              threadId: mention.threadId,
+              ...(title === undefined ? {} : { title }),
+            });
+          } else {
+            normalizedMentions.push(mention);
+          }
+        }
+
+        const primary = yield* deliverOne({
+          target: input.target,
           text: input.text,
-          fromBot: prepared.fromBot,
-          data: input.data,
-        });
-        const sent = yield* options.threads.sendToBot(prepared.bot, prepared.threadId, prompt, {
           mode: input.mode,
           messageId: input.messageId,
+          data: input.data,
+          mentions: normalizedMentions.length > 0 ? normalizedMentions : undefined,
+          threadContexts: threadContexts.length > 0 ? threadContexts : undefined,
+          senderBot: callerSender,
         });
+
+        const deliveredTo: Array<{
+          readonly botId: BotId;
+          readonly threadId: string;
+          readonly runId: string;
+        }> = [];
+
+        if (input.deliverMentions !== false) {
+          for (const peer of mentionedBots) {
+            if (peer.id === primary.bot.id) continue;
+            if (callerSender !== undefined && peer.id === callerSender.id) continue;
+            const forwarded = yield* deliverOne({
+              target: peer.id,
+              text: input.text,
+              mode: "queue",
+              mentions: normalizedMentions.filter((m) => m.kind !== "bot" || m.id !== peer.id),
+              threadContexts: threadContexts.length > 0 ? threadContexts : undefined,
+              senderBot: primary.bot,
+            }).pipe(Effect.option);
+            if (forwarded._tag === "Some") {
+              deliveredTo.push({
+                botId: forwarded.value.botId,
+                threadId: forwarded.value.threadId,
+                runId: forwarded.value.runId,
+              });
+              yield* emit({
+                topic: "bot.mentioned",
+                source: callerSender?.id ?? "person",
+                payload: {
+                  botId: peer.id,
+                  botName: peer.name,
+                  fromBotId: primary.bot.id,
+                  fromBotName: primary.bot.name,
+                  threadId: forwarded.value.threadId,
+                  runId: forwarded.value.runId,
+                },
+              });
+            }
+          }
+        }
+
         return {
-          botId: prepared.bot.id,
-          threadId: prepared.threadId,
-          runId: sent.runId,
-          sequence: sent.sequence,
-          depth: prepared.depth,
+          botId: primary.botId,
+          threadId: primary.threadId,
+          runId: primary.runId,
+          sequence: primary.sequence,
+          depth: primary.depth,
+          ...(deliveredTo.length > 0 ? { deliveredTo } : {}),
         };
       }),
+    listActivity: (botOrName: string, limit = 50) =>
+      Effect.gen(function* () {
+        const bot = yield* lock.withPermit(requireLocked(botOrName));
+        const all = yield* Effect.orDie(activities.query({ botId: bot.id }));
+        const sorted = all.toSorted(
+          (a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id),
+        );
+        const capped = Math.min(Math.max(1, limit), MAX_ACTIVITIES_PER_BOT);
+        return { botId: bot.id, activities: sorted.slice(-capped) };
+      }),
+    listPairMessages: (botAOrName: string, botBOrName: string, limit = 100) =>
+      Effect.gen(function* () {
+        const [botA, botB] = yield* lock.withPermit(
+          Effect.all([requireLocked(botAOrName), requireLocked(botBOrName)]),
+        );
+        const pairKey = pairKeyFor(botA.id, botB.id);
+        const all = yield* Effect.orDie(pairMessages.query({ pairKey }));
+        const sorted = all.toSorted(
+          (a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id),
+        );
+        const capped = Math.min(Math.max(1, limit), MAX_PAIR_MESSAGES_PER_PAIR);
+        return {
+          pairKey,
+          botA: { id: botA.id, name: botA.name, avatar: botA.avatar },
+          botB: { id: botB.id, name: botB.name, avatar: botB.avatar },
+          messages: sorted.slice(-capped),
+        };
+      }),
+    subscribeActivity: PubSub.subscribe(activityBus),
     startThread: (input: {
       readonly bot: Bot;
       readonly projectId: string;
@@ -856,15 +1215,29 @@ export const make = Effect.fnUntraced(function* (options: {
       readonly workspace?: "worktree" | "folder" | undefined;
       readonly text?: string | undefined;
     }) =>
-      options.threads.startCodingThread({
-        bot: input.bot,
-        projectId: input.projectId,
-        title: input.title ?? input.bot.name,
-        modelSelection: input.modelSelection ?? input.bot.modelSelection,
-        accessMode: input.accessMode ?? input.bot.accessMode,
-        workspace: input.workspace ?? "worktree",
-        text: input.text,
-      }),
+      Effect.tap(
+        options.threads.startCodingThread({
+          bot: input.bot,
+          projectId: input.projectId,
+          title: input.title ?? input.bot.name,
+          modelSelection: input.modelSelection ?? input.bot.modelSelection,
+          accessMode: input.accessMode ?? input.bot.accessMode,
+          workspace: input.workspace ?? "worktree",
+          text: input.text,
+        }),
+        (started) =>
+          emit({
+            topic: "bot.thread.started",
+            source: input.bot.id,
+            payload: {
+              botId: input.bot.id,
+              botName: input.bot.name,
+              threadId: started.threadId,
+              projectId: input.projectId,
+              title: input.title ?? input.bot.name,
+            },
+          }),
+      ),
   };
 });
 

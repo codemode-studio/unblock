@@ -882,7 +882,7 @@ function receive(frame) {
       if ((id === "threads.setModel" || id === "bots.update") && active === owner)
         modelChoice = null;
     } else if (id === "bots.send") {
-      timeline.patch(owner, { botThread: frame.result.threadId });
+      timeline.patch(owner, { botThread: frame.result.threadId, botSent: true });
     } else if (id === "bots.update") {
       if (frame.result?.bot) timeline.patch(owner, { botUpdated: frame.result.bot });
       if (
@@ -1162,6 +1162,8 @@ function content(view, input) {
     catalogPending,
     catalogError,
     bot,
+    mentionTargets: input.mentionTargets,
+    activities: input.activities,
     commandFeedback:
       commandFeedback(bot?.id ?? threadId) ?? (bot ? headerFeedback(threadId, connected) : null),
     failedRun: run?.status === "failed" && !submission ? run.id : null,
@@ -1175,7 +1177,17 @@ function content(view, input) {
     hasQueue: queueState.entries.length > 0 || !!queueNode,
     canCenterEmpty: !thread || canCenterEmpty,
     send: bot
-      ? (text) => command("bots.send", { bot: bot.id, text, messageId: crypto.randomUUID() }, text)
+      ? (text, _primary, mentions) =>
+          command(
+            "bots.send",
+            {
+              bot: bot.id,
+              text,
+              ...(mentions && mentions.length ? { mentions } : {}),
+              messageId: crypto.randomUUID(),
+            },
+            text,
+          )
       : (text, primary) => submit(threadId, text, primary),
     stop: pending ? undefined : () => command("threads.interrupt", { threadId, runId: running.id }),
     savingModel,

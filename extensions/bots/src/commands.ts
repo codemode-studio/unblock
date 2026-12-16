@@ -7,7 +7,18 @@ import * as EffectStream from "effect/Stream";
 
 import * as Engine from "./engine.ts";
 import * as Memory from "./memory.ts";
-import { AccessMode, Avatar, Bot, BotId, BotName, Instructions, ModelSelection } from "./model.ts";
+import {
+  AccessMode,
+  Avatar,
+  Bot,
+  BotActivity,
+  BotId,
+  BotName,
+  Instructions,
+  Mention,
+  ModelSelection,
+  PairMessage,
+} from "./model.ts";
 
 const BotRef = Schema.String.check(
   Schema.isTrimmed(),
@@ -161,7 +172,7 @@ const Consolidate = Command.make("bots.consolidate", {
 const Send = Command.make("bots.send", {
   title: "Message a bot",
   description:
-    "Sends a message to a bot's persistent thread with its instructions and memory index. Bot-to-bot chains stop at depth 3.",
+    "Sends a message to a bot's persistent thread with its instructions, memory index and optional @bot, @thread or @routine mentions. Bot-to-bot chains stop at depth 3.",
   access: "write",
   expose: everyone,
   acceptsAutomations: true,
@@ -171,6 +182,7 @@ const Send = Command.make("bots.send", {
     mode: Schema.optional(Schema.Literals(["auto", "queue", "steer", "restart"])),
     messageId: Schema.optional(Schema.String.check(Schema.isPattern(/^[A-Za-z0-9._:-]{1,128}$/))),
     data: Schema.optional(Schema.Json),
+    mentions: Schema.optional(Schema.Array(Mention).check(Schema.isMaxLength(20))),
   }),
   output: Schema.Struct({
     botId: BotId,
@@ -178,6 +190,50 @@ const Send = Command.make("bots.send", {
     runId: Schema.String,
     sequence: Schema.Number,
     depth: Schema.Int,
+    deliveredTo: Schema.optional(
+      Schema.Array(
+        Schema.Struct({
+          botId: BotId,
+          threadId: Schema.String,
+          runId: Schema.String,
+        }),
+      ),
+    ),
+  }),
+});
+
+const Activity = Command.make("bots.activity", {
+  title: "List a bot's activity",
+  description: "Recent peer bot messages and routine creations for a bot.",
+  access: "read",
+  expose: everyone,
+  acceptsAutomations: true,
+  input: Schema.Struct({
+    bot: BotRef,
+    limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))),
+  }),
+  output: Schema.Struct({
+    botId: BotId,
+    activities: Schema.Array(BotActivity),
+  }),
+});
+
+const PairChat = Command.make("bots.pairMessages", {
+  title: "Read a bot-to-bot conversation",
+  description: "Transcript of direct messages exchanged between two bots.",
+  access: "read",
+  expose: everyone,
+  acceptsAutomations: true,
+  input: Schema.Struct({
+    botA: BotRef,
+    botB: BotRef,
+    limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 200 }))),
+  }),
+  output: Schema.Struct({
+    pairKey: Schema.String,
+    botA: Schema.Struct({ id: BotId, name: BotName, avatar: Avatar }),
+    botB: Schema.Struct({ id: BotId, name: BotName, avatar: Avatar }),
+    messages: Schema.Array(PairMessage),
   }),
 });
 
@@ -247,6 +303,29 @@ const All = Stream.make("bots.all", {
   description: "Every bot in this space: a snapshot, then each change.",
   input: Schema.Struct({}),
   item: Collection.Change(Bot),
+  access: "read",
+});
+
+const ActivityStreamItem = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("snapshot"),
+    botId: BotId,
+    activities: Schema.Array(BotActivity),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("activity"),
+    activity: BotActivity,
+  }),
+]);
+
+const ActivityStream = Stream.make("bots.activityStream", {
+  title: "Bot activity",
+  description: "Live bot-to-bot messages and routine creations for a bot.",
+  input: Schema.Struct({
+    bot: BotRef,
+    limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))),
+  }),
+  item: ActivityStreamItem,
   access: "read",
 });
 
@@ -434,6 +513,12 @@ export const register = Effect.fnUntraced(function* (options: {
       const ready = yield* engine;
       const target = yield* ready.find(input.bot).pipe(Effect.mapError(explain));
       yield* within(caller, target.accessMode, `Messaging ${target.name}, which`);
+      for (const mention of input.mentions ?? []) {
+        if (mention.kind === "bot") {
+          const tagged = yield* ready.find(mention.id).pipe(Effect.mapError(explain));
+          yield* within(caller, tagged.accessMode, `Mentioning ${tagged.name}, which`);
+        }
+      }
       return yield* ready
         .send({
           target: target.id,
@@ -441,10 +526,23 @@ export const register = Effect.fnUntraced(function* (options: {
           mode: input.mode,
           messageId: input.messageId,
           data: input.data,
+          mentions: input.mentions,
           callerThread: caller.thread,
         })
         .pipe(Effect.mapError(explain));
     }),
+  );
+
+  yield* Command.handle(Activity, ({ bot, limit }) =>
+    Effect.flatMap(engine, (ready) =>
+      ready.listActivity(bot, limit).pipe(Effect.mapError(explain)),
+    ),
+  );
+
+  yield* Command.handle(PairChat, ({ botA, botB, limit }) =>
+    Effect.flatMap(engine, (ready) =>
+      ready.listPairMessages(botA, botB, limit).pipe(Effect.mapError(explain)),
+    ),
   );
 
   yield* Command.handle(StartThread, (input, caller) =>
@@ -530,6 +628,37 @@ export const register = Effect.fnUntraced(function* (options: {
         yield* engine;
         const stored = yield* Store.collection(Engine.Bots);
         return stored.watch(after === undefined ? {} : { after });
+      }),
+    ),
+  );
+
+  yield* Stream.handle(ActivityStream, (input) =>
+    EffectStream.unwrap(
+      Effect.gen(function* () {
+        const ready = yield* engine;
+        const subscription = yield* ready.subscribeActivity;
+        const initial = yield* ready.listActivity(input.bot, input.limit);
+        let seq = 1;
+        const snapshot = EffectStream.succeed({
+          sequence: seq,
+          item: {
+            kind: "snapshot" as const,
+            botId: initial.botId,
+            activities: initial.activities,
+          },
+        });
+        const seen = new Set(initial.activities.map((a) => a.id));
+        const live = EffectStream.fromSubscription(subscription).pipe(
+          EffectStream.filter((act) => act.botId === initial.botId && !seen.has(act.id)),
+          EffectStream.map((activity) => ({
+            sequence: ++seq,
+            item: {
+              kind: "activity" as const,
+              activity,
+            },
+          })),
+        );
+        return EffectStream.concat(snapshot, live);
       }),
     ),
   );

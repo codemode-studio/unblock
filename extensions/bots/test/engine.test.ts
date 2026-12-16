@@ -865,4 +865,122 @@ describe("bots engine", () => {
       r2Mode: "auto-accept-edits",
     });
   });
+
+  it("injects @thread and @routine context, auto-delivers @bot mentions, records pair chat + activity, and emits bus events", async () => {
+    const dir = makeTempDir();
+    const fake = fakeThreads();
+    const emitted: Array<Engine.EmitEvent> = [];
+    const threads: Engine.Threads = {
+      ...fake.threads,
+      readThreadSummary: (threadId) =>
+        Effect.succeed(
+          threadId === "thread-checkout"
+            ? {
+                threadId,
+                title: "Fix checkout crash on resume",
+                projectId: "proj-vorea",
+                recentMessages: [
+                  { role: "user", text: "Crash happens after locking the phone." },
+                  { role: "assistant", text: "Found EXC_BAD_ACCESS on resume." },
+                ],
+              }
+            : null,
+        ),
+    };
+
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const engine = yield* Engine.make({
+          dataDir: dir,
+          threads,
+          emitEvent: (event) =>
+            Effect.sync(() => {
+              emitted.push(event);
+            }),
+        });
+        yield* engine.start;
+        const chief = yield* engine.create({
+          name: "Chief of Staff",
+          modelSelection: model,
+          accessMode: "auto-accept-edits",
+          machine: "local",
+        });
+        const shipwright = yield* engine.create({
+          name: "Shipwright",
+          modelSelection: model,
+          accessMode: "auto-accept-edits",
+          machine: "local",
+        });
+
+        const routine = yield* engine.addRoutine({
+          botId: chief.id,
+          name: "Triage CI failures",
+          triggers: [{ kind: "events.topic", topic: "ci.failed" }],
+          prompt: "Inspect CI",
+        });
+
+        const sent = yield* engine.send({
+          target: chief.id,
+          text: "Check what broke CI here.",
+          mentions: [
+            { kind: "thread", threadId: "thread-checkout" },
+            { kind: "routine", automationId: routine.automationId, name: "Triage CI failures" },
+            { kind: "bot", id: shipwright.id },
+            { kind: "bot", id: shipwright.id },
+          ],
+        });
+
+        const chiefActivity = yield* engine.listActivity(chief.id);
+        const shipwrightActivity = yield* engine.listActivity(shipwright.id);
+        const pair = yield* engine.listPairMessages(chief.id, shipwright.id);
+        const pairReversed = yield* engine.listPairMessages(shipwright.id, chief.id);
+
+        return {
+          chief,
+          shipwright,
+          routine,
+          sent,
+          chiefActivity,
+          shipwrightActivity,
+          pair,
+          pairReversed,
+        };
+      }).pipe(
+        Effect.scoped,
+        Effect.provideService(Store.Storage, memoryStorage()),
+        Effect.provide(TestClock.layer()),
+      ),
+    );
+
+    expect(result.sent.deliveredTo).toHaveLength(1);
+    expect(result.sent.deliveredTo?.[0]?.botId).toBe(result.shipwright.id);
+
+    expect(fake.sent).toHaveLength(2);
+    expect(fake.sent[0]!.botId).toBe(result.chief.id);
+    expect(fake.sent[0]!.text).toContain("<bot-mentions>");
+    expect(fake.sent[0]!.text).toContain('title="Fix checkout crash on resume"');
+    expect(fake.sent[0]!.text).toContain("Found EXC_BAD_ACCESS on resume.");
+    expect(fake.sent[0]!.text).toContain('<referenced-routine id="');
+    expect(fake.sent[1]!.botId).toBe(result.shipwright.id);
+    expect(fake.sent[1]!.text).toContain('<bot-message from="Chief of Staff" depth="1">');
+    expect(fake.sent[1]!.text).toContain('title="Fix checkout crash on resume"');
+
+    expect(result.chiefActivity.activities.map((a) => a.kind)).toEqual([
+      "routine_created",
+      "messaged",
+    ]);
+    expect(result.shipwrightActivity.activities.map((a) => a.kind)).toEqual(["message_from"]);
+    expect(result.pair.messages).toHaveLength(1);
+    expect(result.pair.messages[0]!.fromBotName).toBe("Chief of Staff");
+    expect(result.pair.messages[0]!.toBotName).toBe("Shipwright");
+    expect(result.pairReversed.pairKey).toBe(result.pair.pairKey);
+    expect(result.pairReversed.messages).toHaveLength(1);
+
+    expect(emitted.map((e) => e.topic)).toEqual([
+      "bot.routine.created",
+      "bot.message.sent",
+      "bot.message.sent",
+      "bot.mentioned",
+    ]);
+  });
 });

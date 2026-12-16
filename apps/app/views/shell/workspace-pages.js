@@ -99,6 +99,11 @@ const bots = {
   listKey: null,
   getKey: null,
   getBotId: null,
+  activityKey: null,
+  activityBotId: null,
+  activityByBot: new Map(),
+  pairChat: null,
+  pairKey: null,
   details: new Map(),
   menu: false,
   confirmDelete: null,
@@ -293,12 +298,59 @@ function fetchBots() {
   bots.listKey = invoke("bots.list", {});
 }
 
+function fetchBotActivity(botId) {
+  if (!ctx.connected || !botId) return;
+  bots.activityBotId = botId;
+  bots.activityKey = invoke("bots.activity", { bot: botId, limit: 30 });
+}
+
 function fetchBotDetail(botId) {
   if (!ctx.connected || !botId) return;
   bots.menu = false;
   bots.getBotId = botId;
   bots.getKey = invoke("bots.get", { bot: botId });
+  fetchBotActivity(botId);
   fetchMachine();
+}
+
+function openPairChat(botAId, botBId) {
+  if (!botAId || !botBId) return;
+  const botA = bots.items.find((b) => b.id === botAId) ?? {
+    id: botAId,
+    name: botAId,
+    avatar: { color: "green" },
+  };
+  const botB = bots.items.find((b) => b.id === botBId) ?? {
+    id: botBId,
+    name: botBId,
+    avatar: { color: "blue" },
+  };
+  bots.pairChat = {
+    botA: { id: botA.id, name: botA.name, avatar: botA.avatar ?? { color: "green" } },
+    botB: { id: botB.id, name: botB.name, avatar: botB.avatar ?? { color: "blue" } },
+    messages: [],
+    loading: true,
+    error: null,
+  };
+  if (ctx.connected) {
+    bots.pairKey = invoke("bots.pairMessages", { botA: botAId, botB: botBId, limit: 100 });
+  }
+}
+
+function closePairChat() {
+  bots.pairChat = null;
+  bots.pairKey = null;
+}
+
+function openRoutineById(automationId) {
+  const selected = selectedBot();
+  if (!selected || !automationId) return;
+  const found = botInspectorView.findRoutine(automationId);
+  if (found) {
+    bots.menu = false;
+    bots.confirmDelete = null;
+    botRoutineModal.showEdit(selected, found, "settings");
+  }
 }
 
 function fetchMachine() {
@@ -661,6 +713,38 @@ function receive(frame) {
     return true;
   }
 
+  if (frame.id === bots.activityKey) {
+    const targetBotId = bots.activityBotId;
+    bots.activityKey = null;
+    bots.activityBotId = null;
+    if (!frame.error && targetBotId) {
+      bots.activityByBot.set(targetBotId, frame.result?.activities ?? []);
+    }
+    return true;
+  }
+
+  if (frame.id === bots.pairKey) {
+    bots.pairKey = null;
+    if (bots.pairChat) {
+      if (frame.error) {
+        bots.pairChat = {
+          ...bots.pairChat,
+          loading: false,
+          error: rpc.reason(frame.error, "Unable to load bot conversation."),
+        };
+      } else {
+        bots.pairChat = {
+          botA: frame.result?.botA ?? bots.pairChat.botA,
+          botB: frame.result?.botB ?? bots.pairChat.botB,
+          messages: frame.result?.messages ?? [],
+          loading: false,
+          error: null,
+        };
+      }
+    }
+    return true;
+  }
+
   if (frame.id === bots.deleteKey) {
     const botId = bots.deleteBotId;
     bots.deleteKey = null;
@@ -902,6 +986,9 @@ function disconnect() {
   bots.listKey = null;
   bots.getKey = null;
   bots.getBotId = null;
+  bots.activityKey = null;
+  bots.activityBotId = null;
+  bots.pairKey = null;
   newBotModal.disconnect();
   botInspectorView.disconnect();
   botRoutineModal.disconnect();
@@ -1180,6 +1267,8 @@ const botInspectorView = require("./bot-inspector")({
 function chooseBot(id) {
   currentPage = "bots";
   bots.selectedId = id;
+  bots.pairChat = null;
+  bots.pairKey = null;
   bots.confirmDelete = null;
   bots.error = null;
   fetchBotDetail(id);
@@ -1209,8 +1298,239 @@ function botInspector() {
   });
 }
 
+function formatPairTime(ms) {
+  if (!ms) return "";
+  try {
+    const d = new Date(ms);
+    const days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    const months = [
+      "Jan",
+      "Feb",
+      "Mar",
+      "Apr",
+      "May",
+      "Jun",
+      "Jul",
+      "Aug",
+      "Sep",
+      "Oct",
+      "Nov",
+      "Dec",
+    ];
+    const h = d.getHours();
+    const ampm = h >= 12 ? "PM" : "AM";
+    const h12 = h % 12 || 12;
+    const min = String(d.getMinutes()).padStart(2, "0");
+    return (
+      days[d.getDay()] +
+      ", " +
+      months[d.getMonth()] +
+      " " +
+      d.getDate() +
+      " " +
+      h12 +
+      ":" +
+      min +
+      " " +
+      ampm
+    );
+  } catch {
+    return "";
+  }
+}
+
+function buildMentionTargets(selected) {
+  if (!selected) return null;
+  const botThreadIds = new Set(bots.items.map((b) => b.threadId).filter(Boolean));
+  const otherBots = bots.items
+    .filter((b) => b.id !== selected.id)
+    .map((b) => ({
+      id: b.id,
+      name: b.name,
+      color: b.avatar?.color ?? "blue",
+    }));
+  const routines = botInspectorView.routinesFor(selected.id);
+  const threads = [];
+  for (const t of ctx.threads.values()) {
+    if (!t?.threadId || botThreadIds.has(t.threadId)) continue;
+    const project = t.projectId ? ctx.projects.get(t.projectId) : null;
+    threads.push({
+      threadId: t.threadId,
+      title: t.title || "Untitled thread",
+      projectName: project?.title || "",
+      updatedAt: t.updatedAt ?? 0,
+    });
+  }
+  threads.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+  return {
+    bots: otherBots,
+    routines,
+    threads: threads.slice(0, 25),
+  };
+}
+
+function botNameColor(color) {
+  if (color === "green") return "status-success";
+  if (color === "orange" || color === "yellow") return "status-warning";
+  if (color === "red" || color === "pink") return "status-danger";
+  if (color === "blue" || color === "cyan" || color === "purple") return "text-interactive";
+  return "text-strong";
+}
+
+function renderPairChat(chrome, pair) {
+  const { botA, botB, messages, loading, error } = pair;
+  const rows = [];
+  let lastStamp = 0;
+  for (const msg of messages) {
+    if (!lastStamp || msg.createdAt - lastStamp > 10 * 60 * 1000) {
+      lastStamp = msg.createdAt;
+      rows.push(
+        row({ key: "pair-ts-" + msg.id, w: "full", justify: "center", pt: 4 }, [
+          label(formatPairTime(msg.createdAt), "meta", { color: "text-weaker" }),
+        ]),
+      );
+    }
+    const senderColor = msg.fromAvatar?.color || "blue";
+    const threadMentions = (msg.mentions ?? []).filter((m) => m.kind === "thread");
+    rows.push(
+      row({ key: "pair-msg-" + msg.id, w: "full", align: "end", gap: 10 }, [
+        avatar(msg.fromBotName, senderColor, 24),
+        col({ maxW: 540, minW: 0, gap: 4 }, [
+          label(msg.fromBotName, "meta", { color: botNameColor(senderColor), weight: 500 }),
+          col(
+            {
+              py: 11,
+              px: 14,
+              gap: 6,
+              radius: radius.panel,
+              fill: "surface-1",
+              border: "border-weak",
+              borderWidth: 1,
+            },
+            [
+              threadMentions.length
+                ? row(
+                    { w: "full", wrap: true, align: "center", gap: 8 },
+                    threadMentions.map((m, idx) =>
+                      row(
+                        {
+                          key: "pair-thread-" + msg.id + "-" + idx,
+                          role: "button",
+                          label: "Open thread " + (m.title || m.threadId),
+                          focusable: true,
+                          align: "center",
+                          gap: 5,
+                          radius: radius.sm,
+                          hover: "surface-hover",
+                          onPress: () => {
+                            closePairChat();
+                            activateThread(m.threadId);
+                          },
+                        },
+                        [
+                          icon("comment", "text-interactive", 13),
+                          label(m.title || m.threadId, "control", {
+                            color: "text-interactive",
+                            weight: 500,
+                          }),
+                        ],
+                      ),
+                    ),
+                  )
+                : null,
+              label(msg.text, "body", { color: "text-strong", wrap: true }),
+            ],
+          ),
+        ]),
+      ]),
+    );
+  }
+
+  return col({ key: "page-bots-pair", grow: 1, minH: 0, w: "full", exit: "none" }, [
+    windowDrag([
+      row(
+        {
+          key: "pair-header",
+          w: "full",
+          h: 52,
+          shrink: false,
+          align: "center",
+          justify: "center",
+          pl: chrome.headerInset,
+          pr: 16,
+        },
+        [
+          row(
+            {
+              key: "pair-header-pill",
+              h: 32,
+              px: 12,
+              gap: 8,
+              align: "center",
+              radius: 16,
+              fill: "surface-1",
+              border: "border-weak",
+              borderWidth: 1,
+            },
+            [
+              avatar(botA.name, botA.avatar?.color ?? "green", 18),
+              label(botA.name, "control", { color: "text-strong", weight: 500 }),
+              label("⇄", "meta", { color: "text-weaker" }),
+              avatar(botB.name, botB.avatar?.color ?? "blue", 18),
+              label(botB.name, "control", { color: "text-strong", weight: 500 }),
+            ],
+          ),
+        ],
+      ),
+    ]),
+    box({ w: "full", h: 1, fill: "border-weak", shrink: false }),
+    col({ w: "full", grow: 1, minH: 0, scrollY: true, align: "center", px: 24, py: 24 }, [
+      col({ w: "full", maxW: 640, gap: 18 }, [
+        error
+          ? feedback("pair-error", error, {
+              dismiss: () => {
+                if (bots.pairChat) bots.pairChat = { ...bots.pairChat, error: null };
+              },
+            })
+          : null,
+        loading
+          ? row({ w: "full", justify: "center", py: 24 }, [
+              label("Loading conversation…", "meta", { color: "text-weaker" }),
+            ])
+          : rows.length
+            ? col({ w: "full", gap: 18 }, rows)
+            : row({ w: "full", justify: "center", py: 24 }, [
+                label("No messages between these bots yet.", "meta", { color: "text-weaker" }),
+              ]),
+      ]),
+    ]),
+    row({ w: "full", justify: "center", py: 14, shrink: false }, [
+      row(
+        {
+          key: "pair-close-chat",
+          role: "button",
+          label: "Close chat",
+          focusable: true,
+          h: 34,
+          px: 18,
+          center: true,
+          radius: 17,
+          fill: "surface-2",
+          hover: "surface-3",
+          shadow: "button",
+          onPress: closePairChat,
+        },
+        [label("Close chat", "control", { color: "text-strong", weight: 500 })],
+      ),
+    ]),
+  ]);
+}
+
 function renderBots(chrome) {
   const selected = selectedBot();
+  if (selected && bots.pairChat) {
+    return renderPairChat(chrome, bots.pairChat);
+  }
   const dismissMenu = () => {
     bots.menu = false;
     bots.confirmDelete = null;
@@ -1348,6 +1668,8 @@ function renderBots(chrome) {
             thread: selected.threadId
               ? { threadId: selected.threadId, modelSelection: selected.modelSelection }
               : null,
+            mentionTargets: buildMentionTargets(selected),
+            activities: bots.activityByBot.get(selected.id) ?? [],
             hiddenModels: settings.local["threads.hiddenModels"],
             connected: ctx.connected,
           },
@@ -1633,5 +1955,11 @@ module.exports = {
     const bot = bots.items.find((entry) => entry.id === id);
     if (bot) bot.threadId = threadId;
   },
+  openPairChat(peerBotId) {
+    const selected = selectedBot();
+    if (selected && peerBotId) openPairChat(selected.id, peerBotId);
+  },
+  openRoutine: openRoutineById,
+  refreshBotActivity: fetchBotActivity,
   updateBot: updateBotLocal,
 };
