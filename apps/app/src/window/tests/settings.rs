@@ -1,0 +1,1321 @@
+fn standard_settings_ui() -> Value {
+    json!({
+        "pages": [
+            {"id":"general","extensionId":"settings","title":"General","icon":"settings","order":10},
+            {"id":"themes","extensionId":"themes","title":"Themes","icon":"theme","order":20},
+            {"id":"threads","extensionId":"threads","title":"Threads","icon":"comment","navGroup":"Workspace","order":100},
+            {"id":"terminal","extensionId":"terminal","title":"Terminal","icon":"terminal","navGroup":"Workspace","order":110},
+            {"id":"providers","extensionId":"threads","view":"threads.settings.providers","title":"Providers","icon":"agent","navGroup":"Workspace","order":120},
+            {"id":"automations","extensionId":"automations","title":"Automations","icon":"automations","navGroup":"Workspace","order":130},
+            {"id":"source-control","extensionId":"source-control","title":"Source control","icon":"branch","navGroup":"Code","order":200},
+            {"id":"worktrees","extensionId":"threads","title":"Worktrees","icon":"folder","navGroup":"Code","order":210},
+            {"id":"accounts","extensionId":"source-control","title":"Accounts","icon":"account","navGroup":"Connections","order":300},
+            {"id":"machines","extensionId":"machines","title":"Machines","icon":"machines","navGroup":"Connections","order":310}
+        ],
+        "sections": [
+            {
+                "id":"threads.defaultModel",
+                "extensionId":"threads",
+                "page":"threads",
+                "title":"New threads",
+                "sectionOrder":10,
+                "order":10,
+                "view":"threads.settings.defaultModel",
+                "settings":["threads.defaultModel"],
+                "searchTerms":[{"title":"Default model","keywords":["model","threads"]}]
+            },
+            {
+                "id":"threads.writer",
+                "extensionId":"threads",
+                "page":"source-control",
+                "title":"Text generation",
+                "sectionOrder":20,
+                "order":10,
+                "view":"threads.settings.writer",
+                "settings":["threads.writer"],
+                "searchTerms":[{"title":"Text generation model","keywords":["writer","commit","pull request"]}]
+            }
+        ]
+    })
+}
+
+fn assert_no_sensitive_leak(rt: &Runtime<Window>, secret: &str, context: &str) {
+    for el in rt.elements() {
+        if el.exiting {
+            continue;
+        }
+        assert!(
+            el.text.as_deref().is_none_or(|text| !text.contains(secret)),
+            "sensitive text leaked in element text ({context}): {:?}",
+            el.text
+        );
+        assert!(
+            el.label
+                .as_deref()
+                .is_none_or(|label| !label.contains(secret)),
+            "sensitive text leaked in element label ({context}): {:?}",
+            el.label
+        );
+        assert!(
+            el.key.as_deref().is_none_or(|key| !key.contains(secret)),
+            "sensitive text leaked in element key ({context}): {:?}",
+            el.key
+        );
+    }
+}
+
+#[test]
+fn live_settings_opens_and_closes_with_motion() {
+    let (mut rt, _rx) = live_header();
+    let opacity = |rt: &Runtime<Window>| {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("page-settings"))
+            .map_or(0., |e| e.opacity)
+    };
+    workspace_action(&mut rt, "open-settings");
+    rt.frame(0.04);
+    let opening = opacity(&rt);
+    rt.frame(0.2);
+    assert!(opacity(&rt) > 0.99);
+    rt.click("workspace-page-close");
+    rt.frame(0.04);
+    let closing = opacity(&rt);
+    rt.frame(0.2);
+    assert!(
+        rt.elements()
+            .iter()
+            .all(|e| e.key.as_deref() != Some("page-settings"))
+    );
+    assert!(
+        opening > 0. && opening < 0.99 && closing > 0. && closing < 0.99,
+        "opening {opening}, closing {closing}"
+    );
+
+    rt.set_system_reduced_motion(true);
+    rt.frame(0.3);
+    workspace_action(&mut rt, "open-settings");
+    rt.frame(0.04);
+    assert_eq!(
+        element(&rt, "page-settings").visible,
+        [212., 98., 1016., 704.]
+    );
+}
+
+#[test]
+fn live_settings_matches_paper_geometry_and_handles_real_settings() {
+    let (mut rt, rx) = live_header();
+
+    workspace_action(&mut rt, "open-settings");
+    rt.frame(0.2);
+    assert!(rt.find("page-settings").is_some());
+    let list = next_page_rpc(&rx, "settings.list");
+    assert_eq!(list["params"]["input"], json!({}));
+    let ui = next_page_rpc(&rx, "settings.ui");
+    assert_eq!(ui["params"]["input"], json!({}));
+    no_loading_text(&rt, "settings initial read");
+
+    assert_eq!(rect(&rt, "page-settings"), [212., 98., 1016., 704.]);
+    assert_eq!(rect(&rt, "settings-nav"), [212., 98., 222., 704.]);
+    let filter_box = rect(&rt, "settings-filter-search");
+    assert_eq!(
+        [filter_box[0], filter_box[2], filter_box[3]],
+        [224., 198., 32.]
+    );
+    assert_eq!(rect(&rt, "settings-main"), [434., 98., 794., 704.]);
+    assert_eq!(rect(&rt, "page-settings-header"), [470., 98., 722., 68.]);
+    let close_btn = rect(&rt, "workspace-page-close");
+    assert_eq!([close_btn[2], close_btn[3]], [28., 28.]);
+    assert_eq!(close_btn[0] + close_btn[2], 1192.);
+    assert!(
+        rt.find("settings-layer").is_none() && !shows(&rt, "User") && !shows(&rt, "Space"),
+        "storage layers must not be Settings tabs"
+    );
+    let machine = next_page_rpc(&rx, "machines.status");
+    let space = next_page_rpc(&rx, "spaces.current");
+    reply(&mut rt, &machine, json!({"name":"Studio"}));
+    reply(
+        &mut rt,
+        &space,
+        json!({"space":{"id":"personal","name":"Personal"}}),
+    );
+    assert!(shows(&rt, "Studio"));
+    let links = next_page_rpc(&rx, "machines.links");
+    reply(&mut rt, &links, json!({"links":[]}));
+    let machine_rect = rect(&rt, "settings-machine");
+    assert_eq!(machine_rect[0] + machine_rect[2] + 8., close_btn[0]);
+    assert_eq!(machine_rect[3], 32.);
+    assert!(rt.find("settings-space").is_none());
+
+    reply(&mut rt, &ui, standard_settings_ui());
+
+    let terminal_shell = json!({
+        "id": "terminal.shell",
+        "extensionId": "terminal",
+        "title": "Terminal shell",
+        "description": "The program a new terminal runs.",
+        "schema": {"type": "string"},
+        "default": "",
+        "secrets": [],
+        "value": "",
+        "layer": "space",
+        "ui": {
+            "page": "terminal",
+            "section": "Sessions",
+            "sectionOrder": 10,
+            "order": 10,
+            "label": "Default shell",
+            "hint": "Leave blank to use the system shell for new sessions.",
+            "placeholder": "System default",
+            "mono": true,
+            "sensitive": true,
+            "sensitiveLabel": "Hidden path"
+        }
+    });
+    let sidebar_grouping = json!({
+        "id": "threads.sidebarGrouping",
+        "extensionId": "threads",
+        "title": "Group threads by",
+        "schema": {"type": "string", "enum": ["by-status", "by-project"]},
+        "default": "by-status",
+        "secrets": [],
+        "value": "by-status",
+        "layer": "default",
+        "ui": {
+            "page": "general",
+            "section": "Sidebar",
+            "sectionOrder": 10,
+            "order": 10,
+            "label": "Group threads by",
+            "control": "segmented",
+            "options": [
+                {"value": "by-status", "label": "Status"},
+                {"value": "by-project", "label": "Project"}
+            ]
+        }
+    });
+    let inbox_poll = json!({
+        "id": "inbox.pollInterval",
+        "extensionId": "inbox",
+        "title": "Read the inbox in the background every (seconds)",
+        "description": "0 reads only while open.",
+        "schema": {"type": "integer", "minimum": 0, "maximum": 86400},
+        "default": 300,
+        "secrets": [],
+        "value": 60,
+        "layer": "user",
+        "ui": {
+            "page": "general",
+            "section": "Inbox",
+            "sectionOrder": 30,
+            "order": 10,
+            "label": "Background refresh",
+            "hint": "When off, Inbox refreshes only while open or when you refresh it.",
+            "control": "select",
+            "options": [
+                {"value": 0, "label": "Off"},
+                {"value": 60, "label": "Every minute"},
+                {"value": 300, "label": "Every 5 minutes"}
+            ],
+            "allowCustom": "integer",
+            "unit": "seconds",
+            "zeroLabel": "Off"
+        }
+    });
+    let themes_selected = json!({
+        "id": "themes.selected",
+        "extensionId": "themes",
+        "title": "Theme",
+        "schema": {"type": "object", "properties": {"light": {"type": "string"}, "dark": {"type": "string"}}},
+        "default": {"light": "dark", "dark": "dark"},
+        "secrets": [],
+        "value": {"light": "dark", "dark": "dark"},
+        "layer": "default",
+        "ui": {
+            "page": "themes",
+            "section": "Appearance",
+            "sectionOrder": 10,
+            "order": 10,
+            "label": "Theme",
+            "control": "fields",
+            "fields": [
+                {"key": "light", "label": "Light", "type": "string", "placeholder": "dark", "mono": true, "required": true},
+                {"key": "dark", "label": "Dark", "type": "string", "placeholder": "dark", "mono": true, "required": true}
+            ],
+            "summary": {"mode": "pair", "keys": ["light", "dark"], "titleCase": true}
+        }
+    });
+    let response_streaming = json!({
+        "id": "threads.responseStreaming",
+        "extensionId": "threads",
+        "title": "How an agent's answer streams in",
+        "schema": {"type": "string", "enum": ["turn", "paragraph"]},
+        "default": "paragraph",
+        "secrets": [],
+        "value": "paragraph",
+        "layer": "default",
+        "ui": {
+            "page": "threads",
+            "section": "Conversation",
+            "sectionOrder": 20,
+            "order": 10,
+            "label": "Show responses",
+            "hint": "Show each paragraph as it arrives or wait for the full reply.",
+            "control": "select",
+            "options": [
+                {"value": "paragraph", "label": "By paragraph"},
+                {"value": "turn", "label": "Whole turn"}
+            ]
+        }
+    });
+    let continue_restart = json!({
+        "id": "threads.continueAfterRestart",
+        "extensionId": "threads",
+        "title": "Continue threads after the kernel restarts",
+        "schema": {"type": "boolean"},
+        "default": true,
+        "secrets": [],
+        "value": true,
+        "layer": "default",
+        "ui": {
+            "page": "threads",
+            "section": "Conversation",
+            "sectionOrder": 20,
+            "order": 20,
+            "label": "Resume interrupted runs after restart",
+            "hint": "Agents can continue working without a new message from you.",
+            "control": "switch"
+        }
+    });
+    let writer = json!({
+        "id": "threads.writer",
+        "extensionId": "threads",
+        "title": "Agent that writes commit messages, pull requests and branch names",
+        "schema": {"type": "object", "properties": {"agent": {"type": "string"}, "model": {"type": "string"}}},
+        "default": {"agent": "claudeAgent"},
+        "secrets": [],
+        "value": {"agent": "claudeAgent"},
+        "layer": "default",
+        "ui": {
+            "page": "source-control",
+            "section": "Text generation",
+            "sectionOrder": 20,
+            "order": 10,
+            "label": "Model",
+            "hint": "Used for commit messages, pull requests and branch names.",
+            "searchTitle": "Text generation model",
+            "hidden": true
+        }
+    });
+    let auto_settle = json!({
+        "id": "threads.autoSettleAfterDays",
+        "extensionId": "threads",
+        "title": "Settle threads after days without activity",
+        "schema": {"anyOf": [{"type": "number", "enum": [0]}, {"type": "number"}]},
+        "default": 7,
+        "secrets": [],
+        "value": 7,
+        "layer": "default",
+        "ui": {
+            "page": "threads",
+            "section": "Lifecycle",
+            "sectionOrder": 30,
+            "order": 10,
+            "label": "Settle inactive threads after",
+            "hint": "Skips pinned, snoozed and running threads, and those waiting for you.",
+            "control": "select",
+            "options": [
+                {"value": 0, "label": "Never"},
+                {"value": 7, "label": "7 days"}
+            ],
+            "allowCustom": "integer",
+            "min": 0,
+            "max": 90,
+            "unit": "days",
+            "zeroLabel": "Never"
+        }
+    });
+    let submodules = json!({
+        "id": "threads.worktreeSubmodules",
+        "extensionId": "threads",
+        "title": "Submodules in a thread's worktree",
+        "schema": {"type": "string", "enum": ["none", "top-level", "recursive"]},
+        "default": "none",
+        "secrets": [],
+        "value": "none",
+        "layer": "default",
+        "ui": {
+            "page": "worktrees",
+            "section": "Creation",
+            "sectionOrder": 10,
+            "order": 10,
+            "label": "Set up submodules",
+            "control": "select",
+            "options": [
+                {"value": "none", "label": "None"},
+                {"value": "top-level", "label": "Top-level"},
+                {"value": "recursive", "label": "Recursive"}
+            ]
+        }
+    });
+    let link_folders = json!({
+        "id": "threads.linkFolders",
+        "extensionId": "threads",
+        "title": "Folders linked machines may work in",
+        "schema": {"type": "array", "items": {"type": "string"}},
+        "default": [],
+        "secrets": [],
+        "value": [],
+        "layer": "default",
+        "ui": {
+            "page": "worktrees",
+            "section": "Linked machines",
+            "sectionOrder": 20,
+            "order": 10,
+            "label": "Allowed folders",
+            "control": "string-list",
+            "emptyLabel": "None",
+            "countOne": "{{count}} folder",
+            "countOther": "{{count}} folders",
+            "sensitive": true,
+            "sensitiveLabel": "Hidden paths"
+        }
+    });
+    let git_fetch = json!({
+        "id": "git.fetchInterval",
+        "extensionId": "git",
+        "title": "Fetch in the background every (seconds)",
+        "schema": {"type": "integer", "minimum": 0, "maximum": 86400},
+        "default": 30,
+        "secrets": [],
+        "value": 30,
+        "layer": "default",
+        "ui": {
+            "page": "source-control",
+            "section": "Git",
+            "sectionOrder": 10,
+            "order": 10,
+            "label": "Fetch in the background",
+            "control": "select",
+            "options": [
+                {"value": 0, "label": "Off"},
+                {"value": 30, "label": "Every 30 seconds"}
+            ],
+            "allowCustom": "integer",
+            "unit": "seconds",
+            "zeroLabel": "Off"
+        }
+    });
+    let accounts = json!({
+        "id": "source-control.accounts",
+        "extensionId": "source-control",
+        "title": "Account on each code host",
+        "schema": {"type": "object", "additionalProperties": {"type": "string"}},
+        "default": {},
+        "secrets": [],
+        "value": {},
+        "layer": "default",
+        "ui": {
+            "page": "accounts",
+            "section": "Source control",
+            "sectionOrder": 10,
+            "order": 20,
+            "label": "Account on each code host",
+            "control": "string-record",
+            "emptyLabel": "Default",
+            "countOne": "{{count}} host",
+            "countOther": "{{count}} hosts",
+            "sensitive": true,
+            "sensitiveLabel": "Hidden accounts"
+        }
+    });
+    let secret_token = json!({
+        "id": "source-control.token",
+        "extensionId": "source-control",
+        "title": "Saved token",
+        "schema": {"type": "object"},
+        "default": {"host": "github.com", "login": ""},
+        "secrets": ["token"],
+        "value": {"host": "github.com", "login": "donnes"},
+        "layer": "user"
+    });
+    let machines_listen = json!({
+        "id": "machines.listen",
+        "extensionId": "machines",
+        "title": "Listen for devices",
+        "schema": {"type": "object", "properties": {"enabled": {"type": "boolean"}, "host": {"type": "string"}, "port": {"type": "integer"}}},
+        "default": {"enabled": false, "host": "127.0.0.1", "port": 7300},
+        "secrets": [],
+        "value": {"enabled": false, "host": "127.0.0.1", "port": 7300},
+        "layer": "default",
+        "ui": {
+            "page": "machines",
+            "section": "This machine",
+            "sectionOrder": 10,
+            "order": 20,
+            "label": "Listen for devices",
+            "control": "fields",
+            "fields": [
+                {"key": "enabled", "label": "Enabled", "type": "boolean", "toggle": true},
+                {"key": "host", "label": "Host", "type": "string", "placeholder": "127.0.0.1", "mono": true, "required": true},
+                {"key": "port", "label": "Port", "type": "integer", "placeholder": "7300", "mono": true, "min": 0, "max": 65535}
+            ],
+            "summary": {"mode": "template", "template": "{{host}}:{{port}}"}
+        }
+    });
+    let custom_ext_mode = json!({
+        "id": "demo-ext.mode",
+        "extensionId": "demo-ext",
+        "title": "Review depth",
+        "schema": {"type": "string", "enum": ["fast", "deep"]},
+        "default": "fast",
+        "secrets": [],
+        "value": "fast",
+        "layer": "default"
+    });
+
+    reply(
+        &mut rt,
+        &list,
+        json!([
+            terminal_shell,
+            sidebar_grouping,
+            inbox_poll,
+            themes_selected,
+            response_streaming,
+            continue_restart,
+            writer,
+            auto_settle,
+            submodules,
+            link_folders,
+            git_fetch,
+            accounts,
+            secret_token,
+            machines_listen,
+            custom_ext_mode
+        ]),
+    );
+
+    assert!(rt.find("settings-nav-shortcuts").is_none());
+    assert!(rt.find("settings-nav-notifications").is_none());
+    assert!(rt.find("settings-nav-settings-sync").is_none());
+
+    let nav_general = rect(&rt, "settings-nav-general");
+    assert_eq!(rect(&rt,"settings-nav-themes")[1]-nav_general[1]-nav_general[3],2.);
+    assert_eq!(
+        [nav_general[0], nav_general[2], nav_general[3]],
+        [224., 198., 32.]
+    );
+    assert_eq!(rect(&rt, "settings-nav-group-Workspace")[3], 30.);
+    assert!(rt.find("settings-nav-threads").is_some());
+    assert!(rt.find("settings-nav-source-control").is_some());
+    assert!(rt.find("settings-nav-worktrees").is_some());
+    assert!(rt.find("settings-nav-accounts").is_some());
+    assert!(rt.find("settings-nav-machines").is_some());
+    assert!(rt.find("settings-nav-demo-ext").is_some());
+
+    assert!(shows(&rt, "Group threads by"));
+    rt.click("setting-choice-threads.sidebarGrouping-by-project");
+    rt.frame(0.2);
+    let layout = next_page_rpc(&rx, "settings.set");
+    assert_eq!(
+        layout["params"]["input"],
+        json!({"id":"threads.sidebarGrouping","layer":"user","value":"by-project"})
+    );
+    let mut updated_grouping = sidebar_grouping.clone();
+    updated_grouping["value"] = json!("by-project");
+    updated_grouping["layer"] = json!("user");
+    let initial=rect(&rt,"selection-setting-choice-threads.sidebarGrouping")[0];
+    rt.update(|s, _| s.thread_frame(Data::from_json(&json!({"id":layout["id"],"result":updated_grouping}))).unwrap());
+    rt.frame(0.04);
+    let moving=element(&rt,"selection-setting-choice-threads.sidebarGrouping");
+    assert!(moving.rect[0]>initial && moving.rect[0]<moving.target[0],"{initial} {:?} {:?}",moving.rect,moving.target);
+    rt.frame(0.3);
+    assert!(rt.find("add-project").is_some());
+    assert!(
+        rt.find("setting-row-terminal.shell").is_none(),
+        "General exposed a shell executable"
+    );
+    rt.click("settings-nav-terminal");
+    rt.frame(0.2);
+    assert!(shows(&rt, "Default shell"));
+    assert!(!shows(&rt, "terminal.shell"));
+    assert!(!shows(&rt, "inbox.pollInterval"));
+    assert!(!shows(&rt, "Saved token"));
+
+    let term_group = rect(&rt, "settings-group-heading-terminal-Sessions");
+    assert_eq!(
+        [term_group[0], term_group[2], term_group[3]],
+        [470., 722., 35.]
+    );
+    let shell_row = rect(&rt, "setting-row-terminal.shell");
+    assert_eq!(
+        [shell_row[0], shell_row[2], shell_row[3]],
+        [470., 722., 54.]
+    );
+    assert!(
+        rt.find("setting-reset-terminal.shell").is_none(),
+        "inherited space settings must not be erased"
+    );
+    let shell_input = rect(&rt, "setting-edit-terminal.shell");
+    assert_eq!(shell_input[3], 32.);
+    assert_eq!(shell_input[0] + shell_input[2], 1192.);
+
+    let field = rect(&rt, "setting-input-terminal.shell");
+    rt.click("setting-input-terminal.shell");
+    rt.paste("discard");
+    rt.frame(0.2);
+    press(&mut rt, rune::Key::Escape);
+    rt.frame(0.2);
+    assert!(rt.find("page-settings").is_some());
+    rt.update(|s, _| assert_eq!(s.text_fields["setting-input-terminal.shell"].text, ""));
+    assert!(rx.try_recv().is_err());
+    rt.paste("/bin/zsh");
+    rt.frame(0.2);
+    assert_eq!(rect(&rt, "setting-edit-terminal.shell"), shell_input);
+    assert_eq!(rect(&rt, "setting-input-terminal.shell")[0], field[0]);
+    press(&mut rt, rune::Key::Enter);
+    rt.frame(0.2);
+    let set_shell = next_page_rpc(&rx, "settings.set");
+    assert_eq!(
+        set_shell["params"]["input"],
+        json!({"id": "terminal.shell", "value": "/bin/zsh", "layer": "user"})
+    );
+    let mut updated_shell = terminal_shell.clone();
+    updated_shell["value"] = json!("/bin/zsh");
+    updated_shell["layer"] = json!("user");
+    rt.paste("-next");
+    rt.frame(0.2);
+    reply(&mut rt, &set_shell, updated_shell);
+    assert!(
+        rt.find("setting-input-terminal.shell").is_some(),
+        "a late save must leave a newer edit open"
+    );
+    rt.update(|s, _| {
+        assert_eq!(
+            s.text_fields["setting-input-terminal.shell"].text,
+            "/bin/zsh-next"
+        )
+    });
+    rt.click("setting-cancel-terminal.shell");
+    rt.frame(0.2);
+    assert_no_sensitive_leak(&rt, "/bin/zsh", "sensitive shell path hidden after save");
+    rt.click("setting-reveal-terminal.shell");
+    rt.frame(0.2);
+    assert!(shows(&rt, "/bin/zsh"));
+    rt.click("setting-reveal-terminal.shell");
+    rt.frame(0.2);
+    assert_no_sensitive_leak(&rt, "/bin/zsh", "sensitive shell path re-hidden");
+
+    rt.click("settings-nav-general");
+    rt.frame(0.2);
+    let poll_select = rect(&rt, "setting-select-inbox.pollInterval");
+    assert_eq!(poll_select[3], 32.);
+    assert_eq!(poll_select[0] + poll_select[2], 1192.);
+    let poll_reset = rect(&rt, "setting-reset-inbox.pollInterval");
+    assert_eq!([poll_reset[2], poll_reset[3]], [24., 24.]);
+    assert_eq!(poll_reset[0] + poll_reset[2] + 8., poll_select[0]);
+
+    rt.click("setting-select-inbox.pollInterval");
+    rt.frame(0.2);
+    assert!(rt.find("setting-select-inbox.pollInterval-menu").is_some());
+    rt.click("setting-select-inbox.pollInterval-option-custom");
+    rt.frame(0.2);
+    assert!(rt.find("setting-input-inbox.pollInterval").is_some());
+    rt.click("setting-input-inbox.pollInterval");
+    rt.paste("bad");
+    rt.frame(0.2);
+    rt.click("setting-save-inbox.pollInterval");
+    rt.frame(0.2);
+    assert!(
+        rx.try_recv().is_err(),
+        "invalid integer must fail validation locally before calling settings.set"
+    );
+    assert!(rt.find("settings-error").is_some());
+
+    rt.click("setting-cancel-inbox.pollInterval");
+    rt.frame(0.2);
+    rt.click("setting-select-inbox.pollInterval");
+    rt.frame(0.2);
+    rt.click("setting-select-inbox.pollInterval-option-custom");
+    rt.frame(0.2);
+    rt.click("setting-input-inbox.pollInterval");
+    press(&mut rt, rune::Key::Backspace);
+    press(&mut rt, rune::Key::Backspace);
+    rt.paste("120");
+    rt.frame(0.2);
+    rt.click("setting-save-inbox.pollInterval");
+    rt.frame(0.2);
+    let set_int = next_page_rpc(&rx, "settings.set");
+    assert_eq!(
+        set_int["params"]["input"],
+        json!({"id": "inbox.pollInterval", "value": 120, "layer": "user"})
+    );
+    let mut updated_int = inbox_poll.clone();
+    updated_int["value"] = json!(120);
+    updated_int["layer"] = json!("user");
+    reply(&mut rt, &set_int, updated_int);
+
+    rt.click("setting-reset-inbox.pollInterval");
+    rt.frame(0.2);
+    let reset = next_page_rpc(&rx, "settings.reset");
+    assert_eq!(
+        reset["params"]["input"],
+        json!({"id": "inbox.pollInterval", "layer": "user"})
+    );
+    let mut reset_int = inbox_poll.clone();
+    reset_int["value"] = json!(300);
+    reset_int["layer"] = json!("default");
+    reply(&mut rt, &reset, reset_int);
+    assert!(rt.find("setting-reset-inbox.pollInterval").is_none());
+
+    rt.click("settings-nav-threads");
+    rt.frame(0.2);
+    assert!(shows(&rt, "Show responses"));
+    assert!(shows(&rt, "By paragraph"));
+    assert!(shows(&rt, "Resume interrupted runs after restart"));
+    assert!(rt.find("setting-row-threads.writer").is_none());
+    assert!(shows(&rt, "7 days"));
+    assert!(
+        !shows(&rt, "{"),
+        "raw JSON object must never appear in list"
+    );
+
+    let toggle = rect(&rt, "setting-toggle-threads.continueAfterRestart");
+    assert_eq!([toggle[2], toggle[3]], [34., 19.]);
+    assert_eq!(toggle[0] + toggle[2], 1192.);
+    rt.click("setting-toggle-threads.continueAfterRestart");
+    rt.frame(0.2);
+    let set_bool = next_page_rpc(&rx, "settings.set");
+    assert_eq!(
+        set_bool["params"]["input"],
+        json!({"id": "threads.continueAfterRestart", "value": false, "layer": "user"})
+    );
+    let mut updated_bool = continue_restart.clone();
+    updated_bool["value"] = json!(false);
+    updated_bool["layer"] = json!("user");
+    reply(&mut rt, &set_bool, updated_bool);
+
+    rt.click("setting-select-threads.responseStreaming");
+    rt.frame(0.2);
+    rt.click("setting-select-threads.responseStreaming-option-turn");
+    rt.frame(0.2);
+    let set_stream = next_page_rpc(&rx, "settings.set");
+    assert_eq!(
+        set_stream["params"]["input"],
+        json!({"id": "threads.responseStreaming", "value": "turn", "layer": "user"})
+    );
+    let mut updated_stream = response_streaming.clone();
+    updated_stream["value"] = json!("turn");
+    updated_stream["layer"] = json!("user");
+    reply(&mut rt, &set_stream, updated_stream);
+    assert!(shows(&rt, "Whole turn"));
+
+    rt.click("settings-nav-worktrees");
+    rt.frame(0.2);
+    assert!(!shows(&rt, "[") && !shows(&rt, "{"));
+    rt.click("setting-input-threads.linkFolders");
+    rt.paste("/srv/a, /srv/b");
+    rt.frame(0.2);
+    rt.click("setting-save-threads.linkFolders");
+    rt.frame(0.2);
+    let set_folders = next_page_rpc(&rx, "settings.set");
+    assert_eq!(
+        set_folders["params"]["input"],
+        json!({"id": "threads.linkFolders", "value": ["/srv/a", "/srv/b"], "layer": "user"})
+    );
+    let mut updated_folders = link_folders.clone();
+    updated_folders["value"] = json!(["/srv/a", "/srv/b"]);
+    updated_folders["layer"] = json!("user");
+    reply(&mut rt, &set_folders, updated_folders);
+    assert_no_sensitive_leak(&rt, "/srv/a", "link folders hidden by default");
+    rt.click("setting-reveal-threads.linkFolders");
+    rt.frame(0.2);
+    assert!(shows(&rt, "2 folders"));
+    assert!(!shows(&rt, "["));
+
+    rt.click("settings-nav-accounts");
+    rt.frame(0.2);
+    assert!(!shows(&rt, "{"));
+    rt.click("setting-input-source-control.accounts");
+    rt.paste("github.com=donnes");
+    rt.frame(0.2);
+    rt.click("setting-save-source-control.accounts");
+    rt.frame(0.2);
+    let set_accounts = next_page_rpc(&rx, "settings.set");
+    assert_eq!(
+        set_accounts["params"]["input"],
+        json!({"id": "source-control.accounts", "value": {"github.com": "donnes"}, "layer": "user"})
+    );
+    let mut updated_accounts = accounts.clone();
+    updated_accounts["value"] = json!({"github.com": "donnes"});
+    updated_accounts["layer"] = json!("user");
+    reply(&mut rt, &set_accounts, updated_accounts);
+    assert_no_sensitive_leak(&rt, "donnes", "source-control.accounts hidden by default");
+    rt.click("setting-reveal-source-control.accounts");
+    rt.frame(0.2);
+    assert!(shows(&rt, "github.com: donnes"));
+    assert!(!shows(&rt, "{"));
+
+    rt.click("settings-nav-machines");
+    rt.frame(0.2);
+    assert!(!shows(&rt, "{"));
+    assert!(shows(&rt,"127.0.0.1:7300"));
+    let listen_toggle = rect(&rt, "setting-toggle-machines.listen");
+    assert_eq!([listen_toggle[2], listen_toggle[3]], [34., 19.]);
+    rt.click("setting-toggle-machines.listen");
+    rt.frame(0.2);
+    let set_listen = next_page_rpc(&rx, "settings.set");
+    assert_eq!(
+        set_listen["params"]["input"],
+        json!({"id": "machines.listen", "value": {"enabled": true, "host": "127.0.0.1", "port": 7300}, "layer": "user"})
+    );
+    let mut updated_listen = machines_listen.clone();
+    updated_listen["value"]["enabled"] = json!(true);
+    updated_listen["layer"] = json!("user");
+    reply(&mut rt, &set_listen, updated_listen);
+
+    rt.click("settings-nav-themes");
+    rt.frame(0.2);
+    assert!(shows(&rt, "Dark"));
+    assert!(!shows(&rt, "{"));
+
+    rt.click("settings-nav-demo-ext");
+    rt.frame(0.2);
+    assert_eq!(rect(&rt, "setting-choice-demo-ext.mode")[3], 32.);
+    rt.click("setting-choice-demo-ext.mode-deep");
+    rt.frame(0.2);
+    let set_ext = next_page_rpc(&rx, "settings.set");
+    assert_eq!(
+        set_ext["params"]["input"],
+        json!({"id": "demo-ext.mode", "value": "deep", "layer": "user"})
+    );
+    let mut updated_ext = custom_ext_mode.clone();
+    updated_ext["value"] = json!("deep");
+    updated_ext["layer"] = json!("user");
+    reply(&mut rt, &set_ext, updated_ext);
+
+    rt.click("settings-filter");
+    rt.paste("git");
+    rt.frame(0.2);
+    assert!(shows(&rt, "Search"));
+    assert!(shows(&rt, "In settings"));
+    assert!(shows(&rt, "Fetch in the background"));
+    assert!(!shows(&rt, "Saved token"));
+    assert!(rt.find("settings-layer").is_none());
+    rt.click("settings-search-result-git.fetchInterval");
+    rt.frame(0.2);
+    assert!(shows(&rt, "Source control"));
+    assert!(shows(&rt, "Every 30 seconds"));
+    no_loading_text(&rt, "settings after navigation");
+}
+
+#[test]
+fn settings_machine_picker_scopes_reads_and_writes_and_discards_late_replies() {
+    let (mut rt, rx) = live_header();
+    workspace_action(&mut rt, "open-settings");
+    rt.frame(0.2);
+    assert!(shows(&rt, "This machine"));
+    let list = next_page_rpc(&rx, "settings.list");
+    let ui = next_page_rpc(&rx, "settings.ui");
+    let status = next_page_rpc(&rx, "machines.status");
+    let space = next_page_rpc(&rx, "spaces.current");
+    let links = next_page_rpc(&rx, "machines.links");
+    let shell = json!({
+        "id":"terminal.shell",
+        "extensionId":"terminal",
+        "title":"Default shell",
+        "schema":{"type":"string"},
+        "default":"",
+        "layer":"user",
+        "value":"/local",
+        "ui":{"page":"terminal","section":"Sessions","label":"Default shell","sensitive":true,"sensitiveLabel":"Hidden path"}
+    });
+    reply(&mut rt, &ui, standard_settings_ui());
+    reply(&mut rt, &status, json!({"machine":"local","name":"Studio"}));
+    reply(&mut rt, &space, json!({"space":{"name":"Personal"}}));
+    reply(
+        &mut rt,
+        &links,
+        json!({"links":[{"machine":"remote","name":"mbp","label":"MacBook Pro","level":"full-access"},{"machine":"limited","label":"Lab","level":"read-only"}]}),
+    );
+    reply(&mut rt, &list, json!([shell]));
+    assert!(shows(&rt, "All machines"));
+    assert!(shows(&rt, "Studio") && shows(&rt, "MacBook Pro") && shows(&rt, "Lab"));
+    rt.click("settings-machine");
+    rt.frame(0.2);
+    assert!(rt.find("settings-machine-menu").is_some());
+    assert!(shows(&rt, "Studio") && shows(&rt, "MacBook Pro") && shows(&rt, "Lab"));
+    assert!(!shows(&rt, "Use"));
+    assert!(rect(&rt, "settings-machine-1")[2] > 200.);
+    assert!(!element(&rt, "settings-machine-2").focusable);
+    rt.click("settings-machine-1");
+    rt.frame(0.2);
+    let read = next_page_rpc(&rx, "machines.call");
+    assert_eq!(
+        read["params"]["input"],
+        json!({"machine":"remote","command":"settings.list","input":{}})
+    );
+    let read_ui = next_page_rpc(&rx, "machines.call");
+    assert_eq!(
+        read_ui["params"]["input"],
+        json!({"machine":"remote","command":"settings.ui","input":{}})
+    );
+    assert!(
+        rt.find("settings-target-local").is_some(),
+        "keep the machine list visible until the requested settings are available"
+    );
+    rt.click("settings-machine");
+    rt.frame(0.2);
+    rt.click("settings-machine-local");
+    rt.frame(0.2);
+    reply(&mut rt, &read, json!({"machine":"remote","output":[]}));
+    reply(
+        &mut rt,
+        &read_ui,
+        json!({"machine":"remote","output":{"pages":[],"sections":[]}}),
+    );
+    rt.click("settings-nav-terminal");
+    rt.frame(0.2);
+    assert!(shows(&rt, "Studio"));
+    assert_no_sensitive_leak(&rt, "/local", "local sensitive setting hidden by default");
+    rt.click("setting-reveal-terminal.shell");
+    rt.frame(0.2);
+    assert!(shows(&rt, "/local"));
+    rt.click("settings-machine");
+    rt.frame(0.2);
+    rt.click("settings-machine-1");
+    rt.frame(0.2);
+    let read = next_page_rpc(&rx, "machines.call");
+    let read_ui = next_page_rpc(&rx, "machines.call");
+    let mut other = shell.clone();
+    other["value"] = json!("/remote");
+    reply(
+        &mut rt,
+        &read_ui,
+        json!({"machine":"remote","output": standard_settings_ui()}),
+    );
+    reply(&mut rt, &read, json!({"machine":"remote","output":[other]}));
+    assert!(shows(&rt, "MacBook Pro"));
+    assert_no_sensitive_leak(
+        &rt,
+        "/remote",
+        "switching machines re-hides sensitive settings",
+    );
+    assert_no_sensitive_leak(&rt, "/local", "previous machine value cleared");
+    rt.click("setting-reveal-terminal.shell");
+    rt.frame(0.2);
+    assert!(shows(&rt, "/remote") && !shows(&rt, "/local"));
+    assert!(rt.find("settings-grouping-row").is_none());
+    rt.click("setting-reset-terminal.shell");
+    rt.frame(0.2);
+    let reset = next_page_rpc(&rx, "machines.call");
+    assert_eq!(
+        reset["params"]["input"],
+        json!({"machine":"remote","command":"settings.reset","input":{"id":"terminal.shell","layer":"user"}})
+    );
+    assert!(
+        element(&rt, "settings-machine").focusable,
+        "local/remote setting writes must not dim or lock the machine picker"
+    );
+    fail_page_rpc(&mut rt, &reset, "Access refused");
+    assert!(shows(&rt, "Access refused") && shows(&rt, "/remote"));
+    rt.click("settings-machine");
+    rt.frame(0.2);
+    rt.click("settings-machine-all");
+    rt.frame(0.2);
+    assert!(shows(&rt, "All machines") && !shows(&rt, "/remote"));
+    assert!(rx.try_recv().is_err());
+}
+
+#[test]
+fn saved_preferences_apply_before_settings_opens_and_updates_keep_the_draft() {
+    let (mut rt, rx) = live_runtime();
+    let _stream = connect_thread(&mut rt, &rx);
+    let requests: Vec<_> = rx.try_iter().collect();
+    let watch = requests
+        .iter()
+        .find(|c| c["params"]["id"] == "settings.changes")
+        .expect("watch desktop preferences on connection");
+    assert_eq!(watch["method"], "stream.subscribe");
+    let id = watch["id"].as_str().unwrap();
+    let listing = requests
+        .iter()
+        .find(|c| c["params"]["id"] == "projects.list")
+        .unwrap();
+    let projects = json!({"projects":[{"id":"p","title":"Zeta","workspaceRoot":"/repo"},{"id":"q","title":"Alpha","workspaceRoot":"/other"},{"id":"pin","title":"Zebra","workspaceRoot":"/pinned","pinnedAt":"2026-12-15"}]});
+    reply(&mut rt, listing, projects.clone());
+    deliver(
+        &mut rt,
+        id,
+        json!({"_tag":"Snapshot","settings":[
+            {"id":"threads.sidebarGrouping","value":"by-project"},
+            {"id":"threads.projectOrder","value":"name"},
+            {"id":"threads.defaultModel","value":{"instanceId":"agent","model":"demo"}},
+            {"id":"threads.defaultPermissions","value":"auto-accept-edits"},
+            {"id":"threads.defaultWorkspace","value":"worktree"}
+        ]}),
+    );
+    assert!(rect(&rt, "pin")[1] < rect(&rt, "q")[1] && rect(&rt, "q")[1] < rect(&rt, "p")[1]);
+    rt.click("new-thread");
+    rt.frame(0.25);
+    for read in rx.try_iter() {
+        if read["params"]["id"] == "projects.list" {
+            reply(&mut rt, &read, projects.clone());
+        }
+    }
+    assert!(shows(&rt, "Demo model"));
+    assert_eq!(
+        element(&rt, "draft-workspace").label.as_deref(),
+        Some("New worktree")
+    );
+    rt.click("composer-new");
+    rt.paste("Use my defaults");
+    deliver(
+        &mut rt,
+        id,
+        json!({"_tag":"Changed","setting":{"id":"threads.sidebarGrouping","value":"by-status"}}),
+    );
+    assert!(rt.find("add-project").is_none());
+    workspace_action(&mut rt, "by-project");
+    rt.frame(0.2);
+    let save = rx
+        .try_iter()
+        .find(|c| c["params"]["id"] == "settings.set")
+        .expect("the Spaces shortcut should save the same preference as General");
+    assert_eq!(
+        save["params"]["input"],
+        json!({"id":"threads.sidebarGrouping","value":"by-project","layer":"user"})
+    );
+    reply(
+        &mut rt,
+        &save,
+        json!({"id":"threads.sidebarGrouping","value":"by-project","layer":"user"}),
+    );
+    assert!(rt.find("add-project").is_some());
+    let refresh = rx.try_recv().unwrap();
+    assert_eq!(refresh["params"]["id"], "projects.list");
+    reply(&mut rt, &refresh, projects);
+    rt.click("send");
+    rt.frame(0.1);
+    let create = rx
+        .try_iter()
+        .find(|c| c["params"]["id"] == "threads.create")
+        .unwrap();
+    let input = &create["params"]["input"];
+    assert_eq!(input["accessMode"], "auto-accept-edits");
+    assert_eq!(input["modelSelection"]["model"], "demo");
+    assert_eq!(input["workspace"]["type"], "worktree");
+}
+
+#[test]
+fn new_thread_model_saves_effort_and_speed_together() {
+    let (mut rt, rx) = live_header();
+    workspace_action(&mut rt, "open-settings");
+    rt.frame(0.2);
+    let list = next_page_rpc(&rx, "settings.list");
+    let ui = next_page_rpc(&rx, "settings.ui");
+    for (name, value) in [
+        (
+            "machines.status",
+            json!({"machine":"local","name":"Studio"}),
+        ),
+        ("spaces.current", json!({"space":{"name":"Personal"}})),
+        ("machines.links", json!({"links":[]})),
+    ] {
+        reply(&mut rt, &next_page_rpc(&rx, name), value);
+    }
+    reply(&mut rt, &ui, standard_settings_ui());
+    let mut model = json!({
+        "id":"threads.defaultModel",
+        "extensionId":"threads",
+        "title":"Default model for new threads",
+        "default":null,
+        "value":null,
+        "layer":"default",
+        "schema":{"type":"object"},
+        "secrets":[],
+        "ui":{"page":"threads","section":"New threads","sectionOrder":10,"order":10,"label":"Model","hidden":true}
+    });
+    reply(&mut rt, &list, json!([model]));
+    rt.click("settings-nav-threads");
+    rt.frame(0.2);
+    let catalog = json!([{"id":"agent","name":"Demo","driver":"codex","available":true,
+    "models":[{"slug":"demo","name":"Demo model","capabilities":{"optionDescriptors":[
+      {"id":"effort","type":"select","label":"Effort","options":[{"id":"low","label":"Low"},{"id":"high","label":"High"}]},
+      {"id":"fastMode","type":"boolean","label":"Fast"}
+    ]}}]}]);
+    let initial_providers = next_page_rpc(&rx, "threads.providers");
+    reply(&mut rt, &initial_providers, catalog.clone());
+    rt.click("setting-model");
+    rt.frame(0.2);
+    reply(&mut rt, &next_page_rpc(&rx, "threads.providers"),catalog.clone());
+    assert!(rt.find("effort").is_some() && rt.find("speed").is_some(),"options for first available model");
+    assert!(rx.try_recv().is_err());
+    for (control, choice) in [
+        (None, "model-demo"),
+        (Some("effort"), "effort-high"),
+        (Some("speed"), "speed-menu-fast"),
+    ] {
+        if let Some(control) = control {
+            rt.click(control);
+            rt.frame(0.2);
+            if control == "effort" {
+                assert_eq!(rect(&rt, "effort-high")[1] - rect(&rt, "effort-low")[1], 30.);
+            }
+        }
+        rt.click(choice);
+        rt.frame(0.2);
+        let save = next_page_rpc(&rx, "settings.set");
+        assert!(rt.find("model-menu").is_some(),"picker closed on {choice}");
+        let input = &save["params"]["input"];
+        assert_eq!(input["id"], model["id"]);
+        model["value"] = input["value"].clone();
+        model["layer"] = json!("user");
+        reply(&mut rt, &save, model.clone());
+    }
+    let value = &model["value"];
+    assert_eq!(value["instanceId"], "agent");
+    assert_eq!(value["model"], "demo");
+    assert!(
+        element(&rt, "setting-model")
+            .label
+            .unwrap()
+            .contains("High · Fast")
+    );
+    assert_eq!(
+        element(&rt, "setting-model-effort").text.as_deref(),
+        Some("High"),
+        "default model trigger keeps effort text"
+    );
+    assert!(
+        rt.find("setting-model-mode-fast").is_some(),
+        "default model trigger renders speed as icon"
+    );
+    assert!(
+        !shows(&rt, "High · Fast"),
+        "default model trigger must not render speed text alongside the icon"
+    );
+    let options = value["options"].as_array().unwrap();
+    assert!(options.contains(&json!({"id":"effort","value":"high"})));
+    assert!(options.contains(&json!({"id":"fastMode","value":true})));
+}
+
+#[test]
+fn github_settings_account_picker_redacts_logins_chooses_resets_and_handles_signed_out() {
+    let (mut rt, rx) = live_header();
+    workspace_action(&mut rt, "open-settings");
+    rt.frame(0.2);
+    let list = next_page_rpc(&rx, "settings.list");
+    let ui = next_page_rpc(&rx, "settings.ui");
+    reply(
+        &mut rt,
+        &next_page_rpc(&rx, "machines.status"),
+        json!({"machine":"local","name":"Studio"}),
+    );
+    reply(
+        &mut rt,
+        &next_page_rpc(&rx, "spaces.current"),
+        json!({"space":{"name":"Personal"}}),
+    );
+    reply(
+        &mut rt,
+        &next_page_rpc(&rx, "machines.links"),
+        json!({"links":[]}),
+    );
+    reply(
+        &mut rt,
+        &ui,
+        json!({
+            "pages": [
+                {"id":"general","extensionId":"settings","title":"General","icon":"settings","order":10},
+                {"id":"source-control","extensionId":"source-control","title":"Source control","icon":"branch","navGroup":"Code","order":200},
+                {"id":"accounts","extensionId":"source-control","title":"Accounts","icon":"account","navGroup":"Connections","order":300}
+            ],
+            "sections": [
+                {
+                    "id":"github.accounts",
+                    "extensionId":"github",
+                    "page":"source-control",
+                    "title":"Accounts",
+                    "sectionOrder":30,
+                    "order":10,
+                    "view":"github.settings.accounts",
+                    "props":{"host":"github.com"}
+                },
+                {
+                    "id":"github.accountSummary",
+                    "extensionId":"github",
+                    "page":"accounts",
+                    "title":"Source control",
+                    "sectionOrder":10,
+                    "order":10,
+                    "view":"github.settings.accountSummary",
+                    "props":{"host":"github.com"}
+                }
+            ]
+        }),
+    );
+    let host_accounts = json!({
+        "id": "source-control.accounts",
+        "extensionId": "source-control",
+        "title": "Account on each code host",
+        "schema": {"type": "object", "additionalProperties": {"type": "string"}},
+        "default": {},
+        "secrets": [],
+        "value": {},
+        "layer": "default",
+        "ui": {
+            "page": "accounts",
+            "section": "Source control",
+            "sectionOrder": 10,
+            "order": 20,
+            "label": "Account on each code host",
+            "control": "string-record",
+            "sensitive": true,
+            "sensitiveLabel": "Hidden accounts"
+        }
+    });
+    let project_accounts = json!({
+        "id": "source-control.projectAccounts",
+        "extensionId": "source-control",
+        "title": "Account for a repository",
+        "schema": {"type": "object", "additionalProperties": {"type": "string"}},
+        "default": {},
+        "secrets": [],
+        "value": {"github.com/donnes/monodrive": "fake-repo-user"},
+        "layer": "user",
+        "ui": {
+            "page": "accounts",
+            "section": "Source control",
+            "sectionOrder": 10,
+            "order": 30,
+            "label": "Account for a repository",
+            "control": "string-record",
+            "sensitive": true,
+            "sensitiveLabel": "Hidden accounts"
+        }
+    });
+    reply(&mut rt, &list, json!([host_accounts, project_accounts]));
+
+    rt.click("settings-nav-source-control");
+    rt.frame(0.2);
+    let accounts_call = next_page_rpc(&rx, "source-control.accounts");
+    assert_eq!(
+        accounts_call["params"]["input"],
+        json!({"host": "github.com"})
+    );
+    reply(
+        &mut rt,
+        &accounts_call,
+        json!({
+            "host": "github.com",
+            "accounts": [
+                {"login": "alpha-personal", "source": "command", "active": true},
+                {"login": "beta-saved", "source": "saved", "active": false}
+            ],
+            "chosen": {"login": "alpha-personal", "source": "command", "by": "command"}
+        }),
+    );
+
+    assert!(shows(&rt, "GitHub"));
+    assert!(shows(
+        &rt,
+        "Repository account overrides take priority over this host default."
+    ));
+    assert_no_sensitive_leak(
+        &rt,
+        "alpha-personal",
+        "GitHub accounts row hidden by default",
+    );
+    assert_no_sensitive_leak(&rt, "beta-saved", "GitHub saved login hidden by default");
+    assert_no_sensitive_leak(&rt, "fake-repo-user", "repo account hidden by default");
+
+    rt.click("github-account-select");
+    rt.frame(0.2);
+    assert!(rt.find("github-account-select-menu").is_some());
+    assert_no_sensitive_leak(
+        &rt,
+        "alpha-personal",
+        "GitHub account dropdown menu hidden by default",
+    );
+    assert_no_sensitive_leak(&rt, "beta-saved", "GitHub saved option hidden in menu");
+
+    rt.click("github-account-name-1");
+    rt.frame(0.2);
+    assert!(shows(&rt, "@beta-saved"));
+    assert_no_sensitive_leak(
+        &rt,
+        "alpha-personal",
+        "only the requested account is revealed",
+    );
+    assert!(
+        rx.try_recv().is_err(),
+        "revealing a name must not change accounts"
+    );
+    rt.click("github-account-option-1");
+    rt.frame(0.2);
+    let choose = next_page_rpc(&rx, "source-control.chooseAccount");
+    assert_eq!(
+        choose["params"]["input"],
+        json!({"host": "github.com", "login": "beta-saved"})
+    );
+    reply(&mut rt, &choose, json!({}));
+    let refreshed = next_page_rpc(&rx, "source-control.accounts");
+    reply(
+        &mut rt,
+        &refreshed,
+        json!({
+            "host": "github.com",
+            "accounts": [
+                {"login": "alpha-personal", "source": "command", "active": true},
+                {"login": "beta-saved", "source": "saved", "active": false}
+            ],
+            "chosen": {"login": "beta-saved", "source": "saved", "by": "host"}
+        }),
+    );
+    assert_no_sensitive_leak(
+        &rt,
+        "beta-saved",
+        "chosen GitHub login stays hidden until revealed",
+    );
+
+    rt.click("github-accounts-reveal");
+    rt.frame(0.2);
+    assert!(shows(&rt, "@beta-saved"));
+
+    rt.click("settings-nav-accounts");
+    rt.frame(0.2);
+    assert_no_sensitive_leak(
+        &rt,
+        "beta-saved",
+        "navigating pages re-hides GitHub account",
+    );
+    assert!(rt.find("github-accounts-manage").is_some());
+    rt.click("github-accounts-manage");
+    rt.frame(0.2);
+    assert!(rt.find("github-account-row").is_some());
+    assert_no_sensitive_leak(
+        &rt,
+        "beta-saved",
+        "returning to Source control stays hidden",
+    );
+
+    rt.click("github-accounts-refresh");
+    rt.frame(0.2);
+    let signed_out_call = next_page_rpc(&rx, "source-control.accounts");
+    reply(
+        &mut rt,
+        &signed_out_call,
+        json!({
+            "host": "github.com",
+            "accounts": [],
+            "chosen": null
+        }),
+    );
+    assert!(rt.find("github-copy-login").is_some());
+    assert!(shows(
+        &rt,
+        "Run the copied command in a terminal, then refresh."
+    ));
+}

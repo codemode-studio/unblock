@@ -9,6 +9,8 @@ export interface Agent {
   readonly name: string;
   readonly program: string;
   readonly arguments: ReadonlyArray<string>;
+  readonly description?: string;
+  readonly accentColor?: string;
   /** Upstream's own driver for this agent, when it has one. */
   readonly driver?: "kiro" | "fx";
 }
@@ -19,28 +21,85 @@ export interface Agent {
  * and fx upstream's own driver's.
  */
 export const KNOWN: ReadonlyArray<Agent> = [
-  { id: "gemini", name: "Gemini CLI", program: "gemini", arguments: ["--acp"] },
-  { id: "claude-acp", name: "Claude Agent (ACP)", program: "claude-agent-acp", arguments: [] },
-  { id: "copilot", name: "GitHub Copilot CLI", program: "copilot", arguments: ["--acp"] },
-  { id: "opencode", name: "OpenCode", program: "opencode", arguments: ["acp"] },
-  { id: "goose", name: "Goose", program: "goose", arguments: ["acp"] },
+  {
+    id: "gemini",
+    name: "Gemini CLI",
+    description: "Google's open-source terminal agent over ACP",
+    program: "gemini",
+    arguments: ["--acp"],
+  },
+  {
+    id: "claude-acp",
+    name: "Claude Agent (ACP)",
+    description: "ACP wrapper for Anthropic's Claude Agent",
+    program: "claude-agent-acp",
+    arguments: [],
+  },
+  {
+    id: "copilot",
+    name: "GitHub Copilot CLI",
+    description: "GitHub's AI coding agent in your terminal",
+    program: "copilot",
+    arguments: ["--acp"],
+  },
+  {
+    id: "opencode",
+    name: "OpenCode",
+    description: "Open-source AI coding agent over ACP",
+    program: "opencode",
+    arguments: ["acp"],
+  },
+  {
+    id: "goose",
+    name: "Goose",
+    description: "Extensible open-source developer agent by Block",
+    program: "goose",
+    arguments: ["acp"],
+  },
   {
     id: "qwen",
     name: "Qwen Code",
+    description: "Alibaba's Qwen coding agent with native ACP",
     program: "qwen",
     arguments: ["--acp", "--experimental-skills"],
   },
-  { id: "kimi", name: "Kimi CLI", program: "kimi", arguments: ["acp"] },
-  { id: "mistral-vibe", name: "Mistral Vibe", program: "vibe-acp", arguments: [] },
-  { id: "auggie", name: "Auggie", program: "auggie", arguments: ["--acp"] },
+  {
+    id: "kimi",
+    name: "Kimi CLI",
+    description: "Moonshot AI's Kimi terminal agent over ACP",
+    program: "kimi",
+    arguments: ["acp"],
+  },
+  {
+    id: "mistral-vibe",
+    name: "Mistral Vibe",
+    description: "Mistral AI's coding agent over ACP",
+    program: "vibe-acp",
+    arguments: [],
+  },
+  {
+    id: "auggie",
+    name: "Auggie",
+    description: "Augment Code's agent backed by codebase context",
+    program: "auggie",
+    arguments: ["--acp"],
+  },
   {
     id: "kiro",
     name: "Kiro",
+    description: "AWS Kiro CLI coding agent",
     program: "kiro-cli",
     arguments: ["acp", "--agent-engine=v3", "--auth-method=cli"],
     driver: "kiro",
   },
-  { id: "fx", name: "fx", program: "fx", arguments: ["acp"], driver: "fx" },
+  {
+    id: "fx",
+    name: "fx",
+    description: "fx coding agent over ACP",
+    program: "fx",
+    arguments: ["acp"],
+    driver: "fx",
+  },
 ];
 
 const AgentId = Schema.String.check(Schema.isPattern(/^[a-zA-Z][a-zA-Z0-9_-]{0,47}$/));
@@ -51,6 +110,8 @@ export const Custom = Schema.Array(
     name: Schema.String,
     program: Schema.String,
     arguments: Schema.optional(Schema.Array(Schema.String)),
+    description: Schema.optional(Schema.String),
+    accentColor: Schema.optional(Schema.String),
   }),
 );
 
@@ -69,14 +130,21 @@ export const chosen = (
   enabled: ReadonlyArray<string>,
   custom: typeof Custom.Type,
 ): ReadonlyArray<Chosen> => {
-  const own = custom.map((agent) => ({
-    id: agent.id,
-    name: agent.name,
-    program: agent.program,
-    arguments: agent.arguments ?? [],
-    known: false,
-    on: true,
-  }));
+  const own = custom.map((agent) => {
+    const knownMatch = KNOWN.find((item) => item.id === agent.id);
+    const description = agent.description ?? knownMatch?.description;
+    return {
+      id: agent.id,
+      name: agent.name,
+      program: agent.program,
+      arguments: agent.arguments ?? knownMatch?.arguments ?? [],
+      ...(description !== undefined ? { description } : {}),
+      ...(agent.accentColor !== undefined ? { accentColor: agent.accentColor } : {}),
+      ...(knownMatch?.driver !== undefined ? { driver: knownMatch.driver } : {}),
+      known: false,
+      on: true,
+    };
+  });
   const known = KNOWN.flatMap((agent) =>
     own.some((mine) => mine.id === agent.id)
       ? []

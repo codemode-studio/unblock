@@ -191,13 +191,13 @@ function menuItem({
       shrink: false,
       px: menuLayout.rowPad,
       gap: 10,
-      align: detail ? "start" : "center",
+      align: "center",
       radius: menuLayout.rowRadius,
       fill: active ? "surface-hover" : undefined,
       hover: inert ? undefined : "surface-hover",
     },
     [
-      detail && glyph ? ui.row({ h: 16, center: true, shrink: false }, [glyph]) : glyph,
+      glyph,
       detail
         ? ui.col({ grow: 1, minW: 0, gap: 2 }, [
             label(title, titleStyle, { truncate: true, color: ink, weight: marked ? 500 : 400 }),
@@ -249,12 +249,61 @@ function menuDivider() {
 }
 
 function action(onPress) {
-  return onPress
-    ? { onPress, focusable: true, hoverTransition: 0.1, pressScale: 0.97 }
-    : { disabled: true };
+  return onPress ? { onPress, focusable: true, hoverTransition: 0.1 } : { disabled: true };
+}
+
+function settingsSwitch({ key, title, checked, disabled, onPress, compact }) {
+  return ui.row(
+    {
+      key,
+      role: "button",
+      label: title,
+      selected: checked,
+      ...(disabled ? { disabled: true } : { onPress, focusable: true, hoverTransition: 0.1 }),
+      w: compact ? 26 : 34,
+      h: compact ? 16 : 19,
+      pad: 2,
+      align: "center",
+      justify: checked ? "end" : "start",
+      radius: 10,
+      fill: checked ? "accent" : "surface-3",
+      shrink: false,
+    },
+    [
+      ui.box({
+        w: compact ? 12 : 15,
+        h: compact ? 12 : 15,
+        radius: 8,
+        fill: disabled ? "text-weak" : "text-on-accent",
+        shrink: false,
+      }),
+    ],
+  );
+}
+
+function iconTextButton(options) {
+  return button({ ...options, showTitle: true });
+}
+
+function buttonFace({ title, compact = true, disabled = false }) {
+  const size = compact ? 28 : control.h;
+  const ink = disabled ? "text-weaker" : "text-strong";
+  return ui.row(
+    {
+      ...control,
+      center: true,
+      shrink: false,
+      h: size,
+      px: compact ? 10 : control.px,
+      shadow: control.shadow,
+      fill: "surface-hover",
+    },
+    [label(title, "control", { weight: 500, color: ink })],
+  );
 }
 
 function button({
+  showTitle = false,
   key,
   title,
   symbol,
@@ -286,7 +335,7 @@ function button({
       ...action(disabled ? undefined : onPress),
       center: true,
       ...control,
-      ...(symbol ? { w: size, px: 0 } : { px: compact ? 10 : control.px }),
+      ...(symbol && !showTitle ? { w: size, px: 0 } : { px: compact ? 10 : control.px }),
       shadow: ghost ? undefined : primary ? "primary" : control.shadow,
       h: size,
       fill: ghost ? undefined : primary ? "surface-inverse" : "surface-hover",
@@ -300,9 +349,44 @@ function button({
       press: primary ? "surface-inverse-hover" : "surface-press",
     },
     [
-      symbol
-        ? icon(symbol, ink)
-        : label(title, "control", { weight: quiet ? 400 : 500, color: ink }),
+      symbol ? icon(symbol, ink) : null,
+      !symbol || showTitle
+        ? label(title, "control", { weight: quiet ? 400 : 500, color: ink })
+        : null,
+    ],
+  );
+}
+
+function privateText({
+  key,
+  title,
+  text,
+  revealed,
+  onPress,
+  style = "control",
+  grow = false,
+  wrap = false,
+}) {
+  return ui.row(
+    {
+      key,
+      role: "button",
+      label: (revealed ? "Hide " : "Reveal ") + title,
+      ...action(onPress),
+      align: "center",
+      minW: 0,
+      minH: 18,
+      grow: grow ? 1 : undefined,
+      radius: radius.sm,
+      enter: "none",
+      exit: "none",
+      hover: "surface-hover",
+      press: "surface-press",
+    },
+    [
+      revealed
+        ? label(text, style, { minW: 0, wrap, truncate: !wrap, enter: "none", exit: "none" })
+        : ui.redacted({}),
     ],
   );
 }
@@ -672,10 +756,52 @@ function disclosure(key, title, count, open, leading) {
   );
 }
 
+function layer(order, child) {
+  return ui.layer({ order }, [child]);
+}
+
+const accessLevels = {
+  "read-only": { title: "Read only", symbol: "eye" },
+  "approval-required": { title: "Ask for approval", symbol: "ask" },
+  "auto-accept-edits": { title: "Accept edits", symbol: "accept-edits" },
+  auto: { title: "Approve for me", symbol: "access" },
+  "full-access": { title: "Full access", symbol: "full-access", warning: true },
+};
+
+function selection(group, selected, corner = radius.md, raised = true) {
+  if (!selected) {
+    return ui.box({
+      pin: { left: 0, top: 0, right: 0, bottom: 0 },
+      enter: "none",
+      exit: "none",
+    });
+  }
+  const key = "selection-" + group;
+  return ui.motion(
+    {
+      key,
+      matched: key,
+      matchedInPlace: true,
+      pin: { left: 0, top: 0, right: 0, bottom: 0 },
+      radius: corner,
+      fill: "surface-2",
+      shadow: raised ? "raised" : undefined,
+      enter: "none",
+      exit: "none",
+    },
+    [],
+  );
+}
+
 function segments(options, value, onChange, group) {
   return ui.row(
-    { ...track, h: control.h, ...(group ? { key: group, grow: 1, role: "radiogroup" } : {}) },
-    options.map(({ key, title }, index) => {
+    {
+      ...track,
+      gap: 2,
+      h: control.h,
+      ...(group ? { key: group, grow: 1, role: "radiogroup" } : {}),
+    },
+    options.map(({ key, title, symbol, warning }, index) => {
       const selected = key === value;
       const id = group ? group + "-" + key : key;
       const pin = {
@@ -684,14 +810,17 @@ function segments(options, value, onChange, group) {
         top: 0,
         bottom: 0,
       };
-      return ui.row(
+      const tone = warning ? "status-warning" : selected ? "text-strong" : "text-weak";
+      const iconTone = warning ? "status-warning" : selected ? "icon-strong" : "icon-base";
+      const tab = ui.row(
         {
           key: id,
           role: group ? "radio" : "button",
           label: title,
           selected,
           h: tabSize,
-          ...(group ? { grow: 1, px: 5 } : { px: 11 }),
+          ...(group ? { grow: 1, px: 5 } : { px: 11, shrink: false }),
+          gap: symbol ? 6 : 0,
           center: true,
           focusable: true,
           radius: radius.md,
@@ -703,13 +832,16 @@ function segments(options, value, onChange, group) {
           },
         },
         [
-          ...face(id, pin, radius.md, selected && "surface-2"),
+          selection(group || options[0].key, selected),
+          ...face(id, pin, radius.md, false),
+          symbol ? icon(symbol, iconTone, 14) : null,
           label(title, "control", {
-            color: selected ? "text-strong" : "text-weak",
-            weight: selected ? 500 : 400,
+            color: tone,
+            weight: 500,
           }),
         ],
       );
+      return selected ? layer(-1, tab) : tab;
     }),
   );
 }
@@ -720,13 +852,66 @@ function badge(value) {
   ]);
 }
 
-const agentIcons = { claudeAgent: "claude", codex: "codex", grokBuild: "grokBuild" };
+const agentIcons = {
+  "claude-acp": "claude",
+  copilot: "copilot",
+  "github-copilot-cli": "copilot",
+  opencode: "opencode",
+  "opencode-v2": "opencode",
+  claudeAgent: "claude",
+  codex: "codex",
+  "codex-acp": "codex",
+  grokBuild: "grokBuild",
+  cursor: "grokBuild",
+  gemini: "gemini",
+  goose: "goose",
+  qwen: "qwen",
+  "qwen-code": "qwen",
+  kimi: "kimi",
+  "kimi-code": "kimi",
+  "mistral-vibe": "mistral-vibe",
+  auggie: "auggie",
+  kiro: "kiro",
+  fx: "fx",
+  pi: "pi",
+  "pi-acp": "pi",
+  muse: "muse",
+  ollama: "ollama",
+  openrouter: "openrouter",
+  acpRegistry: "acp",
+};
 
-function agentIcon(driver, size = 16, fallback = driver) {
-  const name = agentIcons[driver];
-  if (name) return icon(name, "icon-strong", size);
-  if (fallback === null) return null;
-  return tile({ title: fallback, projectIcon: null }, size);
+const providerAccentColors = ["blue", "purple", "pink", "red", "orange", "yellow", "green", "cyan"];
+
+function providerAccentDot(accentColor, size = 6) {
+  const token = accentColor && avatarOf[accentColor];
+  if (!token) return null;
+  return ui.box({
+    w: size,
+    h: size,
+    radius: size / 2,
+    fill: "avatar-" + token,
+    shrink: false,
+  });
+}
+
+function agentIcon(driver, size = 16, fallback = driver, accentColor = null) {
+  const name = agentIcons[fallback] ?? agentIcons[driver];
+  const base =
+    typeof name === "string"
+      ? icon(name, "icon-strong", size)
+      : fallback === null
+        ? null
+        : tile({ title: fallback, projectIcon: null }, size);
+  if (!base) return null;
+  const dot = providerAccentDot(accentColor, Math.max(6, Math.round(size * 0.38)));
+  if (!dot) return base;
+  return ui.box({ w: size, h: size, shrink: false, center: true }, [
+    base,
+    ui.box({ pin: { right: -1, bottom: -1 }, radius: 99, border: "surface-1", borderWidth: 1 }, [
+      dot,
+    ]),
+  ]);
 }
 
 function providerIcon(thread, driver, size = 16) {
@@ -880,7 +1065,14 @@ function spaceTile(space, size, options) {
 function avatar(name, color, size, options) {
   const content = ui.row(
     { w: size, h: size, center: true, radius: size / 2, ...avatarFill(color) },
-    [ui.text(name[0], { size: 10, lineHeight: 12, weight: 600, color: "avatar-text" })],
+    [
+      ui.text(name[0], {
+        size: size > 32 ? 24 : 10,
+        lineHeight: size > 32 ? 28 : 12,
+        weight: 600,
+        color: "avatar-text",
+      }),
+    ],
   );
   return withStatus(content, size, size / 2, options);
 }
@@ -929,6 +1121,9 @@ function virtualRows(props, source, before = [], footer) {
 }
 
 module.exports = {
+  iconTextButton,
+  privateText,
+  settingsSwitch,
   type,
   chord,
   sidebarLayout,
@@ -945,13 +1140,19 @@ module.exports = {
   lead,
   providerIcon,
   agentIcon,
+  providerAccentColors,
+  providerAccentDot,
   badge,
   control,
   track,
   tabSize,
+  selection,
+  layer,
+  accessLevels,
   segments,
   radius,
   button,
+  buttonFace,
   iconButton,
   feedback,
   recoveryToast,

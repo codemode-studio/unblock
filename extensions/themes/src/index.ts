@@ -35,6 +35,34 @@ const Selected = Setting.make("themes.selected", {
   description: "The theme for each appearance. Pin one by choosing it for both.",
   schema: Schema.Struct({ light: ThemeId, dark: ThemeId }),
   default: { light: dark.id, dark: dark.id },
+  ui: {
+    page: "themes",
+    sectionKey: "section.appearance",
+    sectionOrder: 10,
+    order: 10,
+    scopes: ["user", "space"],
+    labelKey: "setting.selected.label",
+    control: "fields",
+    fields: [
+      {
+        key: "light",
+        labelKey: "setting.selected.field.light",
+        type: "string",
+        placeholder: "dark",
+        mono: true,
+        required: true,
+      },
+      {
+        key: "dark",
+        labelKey: "setting.selected.field.dark",
+        type: "string",
+        placeholder: "dark",
+        mono: true,
+        required: true,
+      },
+    ],
+    summary: { mode: "pair", keys: ["light", "dark"], titleCase: true },
+  },
 });
 
 const failure = (error: { readonly message: string }) =>
@@ -42,6 +70,13 @@ const failure = (error: { readonly message: string }) =>
 
 export default Extension.make({
   activate: Effect.gen(function* () {
+    yield* Setting.declarePage({
+      id: "themes",
+      titleKey: "page.themes.title",
+      icon: "theme",
+      order: 20,
+      scopes: ["user", "space"],
+    });
     yield* Setting.declare(Selected);
     yield* Theme.provide(dark);
     yield* Command.handle(List, () =>

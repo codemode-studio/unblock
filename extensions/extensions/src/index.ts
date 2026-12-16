@@ -29,6 +29,7 @@ type Change = typeof Change.Type;
 const Changes = Collection.make("changes", { schema: Change, key: "id" });
 
 const expose: ReadonlyArray<CommandExposure> = ["palette", "cli", "agent"];
+const localOnly: ReadonlyArray<CommandExposure> = ["palette", "cli"];
 const OneExtension = Schema.Struct({ id: ExtensionId });
 const OneChange = Schema.Struct({ change: Schema.String });
 
@@ -105,6 +106,37 @@ const Keep = Command.make("extensions.keep", {
   output: Change,
 });
 
+const SetEnabled = Command.make("extensions.setEnabled", {
+  title: "Enable or disable an extension",
+  description:
+    "Enables or disables an extension in this space across restarts. Refuses required foundations and changes that break extension dependencies.",
+  access: "admin",
+  expose: localOnly,
+  input: Schema.Struct({
+    id: ExtensionId,
+    enabled: Schema.Boolean,
+  }),
+  output: ExtensionStatus,
+});
+
+const SetupStatus = Command.make("extensions.setupStatus", {
+  title: "Check first-run setup status",
+  description: "Reports whether first-run setup has been completed for this space.",
+  access: "read",
+  expose: localOnly,
+  input: Schema.Struct({}),
+  output: Schema.Struct({ completed: Schema.Boolean }),
+});
+
+const CompleteSetup = Command.make("extensions.completeSetup", {
+  title: "Complete first-run setup",
+  description: "Marks first-run setup as completed for this space.",
+  access: "admin",
+  expose: localOnly,
+  input: Schema.Struct({}),
+  output: Schema.Struct({ completed: Schema.Literal(true) }),
+});
+
 const ChangesStream = Stream.make("extensions.changes", {
   title: "Recorded changes to extensions",
   input: Schema.Struct({}),
@@ -115,6 +147,31 @@ const ChangesStream = Stream.make("extensions.changes", {
 const failure = (reason: string) => new Command.Failure({ reason });
 const asFailure = (error: { readonly message: string }) =>
   error instanceof Command.Failure ? error : failure(error.message);
+
+const requirePerson = (caller: Caller, action: string) => {
+  if (caller.origin !== undefined) {
+    return Effect.fail(
+      failure(`Only a person on this machine can ${action}, not a linked machine.`),
+    );
+  }
+  if (caller.thread !== undefined || (caller.who ?? "person") !== "person") {
+    return Effect.fail(failure(`Only a person can ${action}.`));
+  }
+  return Effect.void;
+};
+
+const requireLocalPerson = (caller: Caller, action: string) => {
+  if (caller.origin !== undefined) {
+    return Effect.fail(failure(`Only a local person can ${action}, not a linked machine.`));
+  }
+  if (caller.device !== undefined) {
+    return Effect.fail(failure(`Only a local person can ${action}, not a paired device.`));
+  }
+  if (caller.thread !== undefined || (caller.who ?? "person") !== "person") {
+    return Effect.fail(failure(`Only a local person can ${action}.`));
+  }
+  return Effect.void;
+};
 
 const commitMessage = (title: string, id: string, caller: Caller) =>
   [
@@ -134,6 +191,7 @@ export default Extension.make({
     if (space === undefined) return yield* failure("This kernel has no space extension folder.");
     const repository = yield* makeRepository(space);
     const changes = yield* Store.collection(Changes);
+    const setupCompleted = yield* Store.value("setupCompleted", Schema.Boolean);
     const oneAtATime = yield* Semaphore.make(1);
 
     const inRepository = <A, E extends { readonly message: string }, R>(
@@ -251,6 +309,29 @@ export default Extension.make({
         const change = { ...(yield* recorded(id)), reviewed: true };
         yield* changes.put(change);
         return change;
+      }).pipe(Effect.mapError(asFailure)),
+    );
+
+    yield* Command.handle(SetEnabled, ({ id, enabled }, caller) =>
+      Effect.gen(function* () {
+        yield* requirePerson(caller, `${enabled ? "enable" : "disable"} extensions`);
+        return yield* extensions.setEnabled(id, enabled);
+      }).pipe(Effect.mapError(asFailure)),
+    );
+
+    yield* Command.handle(SetupStatus, (_, caller) =>
+      Effect.gen(function* () {
+        yield* requireLocalPerson(caller, "read setup status");
+        const completed = yield* setupCompleted.get;
+        return { completed: Option.getOrElse(completed, () => false) };
+      }).pipe(Effect.mapError(asFailure)),
+    );
+
+    yield* Command.handle(CompleteSetup, (_, caller) =>
+      Effect.gen(function* () {
+        yield* requireLocalPerson(caller, "complete setup");
+        yield* setupCompleted.set(true);
+        return { completed: true as const };
       }).pipe(Effect.mapError(asFailure)),
     );
 

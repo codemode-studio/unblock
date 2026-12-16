@@ -120,17 +120,62 @@ export default Extension.make({
 
 Today, settings resolve across `default` → `user` → `space` layers and are served through `settings.list`, `settings.get`, `settings.set`, `settings.reset`, and the `settings.changes` stream.
 
-### Adding options and sections to the Settings modal (Planned)
+### Adding options and sections to the Settings modal
 
-When the Settings modal and view contracts land, extensions will integrate with Settings in two tiers so agents can add user-requested options cleanly without duplicating UI logic:
+Extensions integrate with the Settings modal in two tiers so agents and authors can add options cleanly without hardcoding per-extension logic into the desktop shell:
 
-1. **Schema-driven options (default, no view code).** `Setting.declare` will accept additive UI placement metadata: which Settings page or section the option belongs to, which scopes it supports (user, space, project, machine), locale keys for its label and description, and an optional control hint when the JSON Schema alone is ambiguous. The Settings modal renders the row, scope override indicator, and reset action automatically, while the CLI and phone app keep working from the same Schema.
-2. **Custom settings sections or pages (when a schema row is not enough).** A Settings UI extension point will let an extension contribute a view either as a **section inside an existing Settings page** or as a **dedicated page in the Settings sidebar**. That view still reads `settings.changes` and writes through `settings.set` or extension commands so all state and validation stay in the kernel.
+1. **Schema-driven options (default, no view code).** Pass an additive `ui` object on `Setting.make` or as the second argument to `Setting.declare(setting, ui)`. Locale keys (`labelKey`, `hintKey`, `sectionKey`, `placeholderKey`, `emptyLabelKey`, `countKey`, `zeroLabelKey`, `sensitiveLabelKey`, plus per-option `labelKey` and per-field `labelKey`/`placeholderKey`) are resolved from the extension's `locales/` folder (`locales/en.json` baseline) when the setting is declared.
+
+```ts
+import { Extension, Setting } from "@unblock/sdk";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+
+const Format = Setting.make("greeting.format", {
+  title: "Greeting format",
+  description: "Controls whether greetings include a timestamp.",
+  schema: Schema.Literals(["short", "full"]),
+  default: "short",
+  ui: {
+    page: "greeting",
+    sectionKey: "section.format",
+    sectionOrder: 10,
+    order: 10,
+    scopes: ["user", "space"],
+    labelKey: "setting.format.label",
+    hintKey: "setting.format.hint",
+    control: "segmented",
+    options: [
+      { value: "short", labelKey: "setting.format.option.short" },
+      { value: "full", labelKey: "setting.format.option.full" },
+    ],
+  },
+});
+
+export default Extension.make({
+  activate: Effect.gen(function* () {
+    yield* Setting.declarePage({
+      id: "greeting",
+      titleKey: "page.greeting.title",
+      icon: "grid",
+      navGroup: "Extensions",
+      order: 400,
+    });
+    yield* Setting.declare(Format);
+  }),
+});
+```
+
+- **Standard controls:** `control` supports `"auto"` (inferred from JSON Schema), `"switch"`, `"segmented"`, `"select"` (with optional `allowCustom: "integer" | "number" | "string"`), `"text"`, `"integer"`, `"number"`, `"string-list"`, `"string-record"`, `"fields"` (structured multi-field objects with optional inline `toggle: true` switch and declarative `summary`), and `"json"`.
+- **Privacy:** Set `sensitive: true` and `sensitiveLabelKey` on any setting that can hold personal data (account names, local paths, hostnames, custom endpoints). The Settings UI masks non-empty values behind the blurred, randomized `ui.redacted({})` mask with an explicit Reveal/Hide toggle and automatically re-hides on page, machine, or session changes. Never put secrets in plain settings — use `Setting.Secret` (which is excluded from Settings UI reads).
+- **Metadata-free fallback:** Space extensions that omit `ui` and `locales/` still work; the Settings modal places their settings under `Extensions` using their `extensionId`, `title`, and JSON Schema.
+
+2. **Custom settings sections or pages (when a schema row is not enough).** Register a Settings page via `Setting.declarePage` or a custom section inside an existing page via `Setting.declareSection({ id, page, titleKey, view, settings, searchTerms, props })`. All page and section registrations are tied to the extension's Effect Scope, delivered through `settings.ui` and `settings.changes` snapshots, and automatically cleaned up on reload or removal. Custom views still read settings and write through `settings.set` or extension commands so CLI, MCP, and phone clients stay in sync.
 
 **Guidance for agents:**
 
-- Prefer a schema-driven `Setting.declare` entry whenever standard controls (switch, select, text, number, secret) fit the user's request.
-- Contribute a custom Settings section or page only when the user asks for richer UI (for example, a live preview, picker, or inspector) or when the interaction cannot be expressed declaratively.
+- Prefer a schema-driven `Setting.declare` entry whenever standard controls fit the user's request.
+- Contribute a custom Settings section or page only when richer UI is needed (for example, a live model picker or CLI account picker).
 - Always back custom settings UI with declared settings or commands so the same configuration remains inspectable and editable from `un`, MCP, and phone clients.
 
 ## 4. Keep state
@@ -155,9 +200,9 @@ The desktop and web app runs extension views in `rune-psychoscript`. The home ke
 - **Fast redraws:** Cache renders by version and notify on local state changes only when visible output changes. On a view failure, the host keeps the last good drawing.
 - **Single-source contract:** Once the view contract is defined, TypeScript definitions (`.d.ts`), manifest schema, API reference, and Rust decoders will be generated from one additive contract, checked in CI so nothing drifts.
 
-## 6. Speak the user's language (`locales/`, Planned)
+## 6. Speak the user's language (`locales/`)
 
-Every extension — **both built-in and space extensions** — must include a `locales/` folder with `locales/en.json` as its baseline catalog and optional `<lang>.json` files for additional languages. `extensions.create` will scaffold `locales/en.json` automatically.
+Built-in and space extensions ship a `locales/` folder with `locales/en.json` as the baseline catalog and optional `<lang>.json` files for additional languages.
 
 ```json
 {
@@ -169,9 +214,8 @@ Every extension — **both built-in and space extensions** — must include a `l
 ```
 
 - **Format:** Flat JSON objects mapping keys to strings, with `{{name}}` placeholders and CLDR plural suffixes (`key.one`, `key.other`, etc.).
-- **Lookup and formatting:** An `I18n` service resolves keys in order: `locales/<lang>.json` → `locales/en.json` → key, and provides locale-aware number, date, relative-time, and list formatting.
-- **Scope:** Localize both view text and declarative metadata (command titles, setting labels and descriptions, Settings modal section and page titles).
-- **Guidance for agents:** Never hardcode user-visible UI strings when adding a view, setting option, or Settings section; add keys to `locales/en.json` and reference them through the localization API. `extensions.check` will require `locales/en.json` and verify that every file in `locales/` is valid JSON.
+- **Lookup and formatting:** The kernel loads `locales/*.json` into `ExtensionContext`, and `@unblock/sdk` exports `I18n` (`I18n.t`, `I18n.format`, `I18n.lookup`) resolving `locales/<lang>.json` → `locales/en.json` → fallback → key. `Setting.declare`, `Setting.declarePage`, and `Setting.declareSection` resolve `*Key` fields automatically from the extension's locale catalogs.
+- **Validation:** `extensions.check` verifies that when `locales/` is present, `locales/en.json` exists and every catalog in `locales/` is valid flat string JSON. Invalid locale catalogs fail reload while preserving the last working extension version.
 
 ## 7. Check, test, and record changes
 

@@ -993,3 +993,681 @@ fn create_refusal_does_not_cross_groups() {
     open(&mut rt, "a");
     assert!(rt.find("copy-unsent").is_some());
 }
+
+#[test]
+fn multi_question_multiselect_required_custom_and_initial_answers() {
+    let (mut rt, rx) = live_runtime();
+    let stream = connect(&mut rt, &rx);
+    deliver(
+        &mut rt,
+        &stream,
+        json!({
+            "kind": "snapshot",
+            "projection": {
+                "runs": [{"id": "r1", "ordinal": 1, "status": "waiting"}],
+                "runtimeRequests": [{
+                    "id": "req-multi",
+                    "kind": "user_input",
+                    "status": "pending",
+                    "responseCapability": {"type": "live", "providerSessionId": "s1"}
+                }],
+                "visibleTurnItems": [{
+                    "item": {
+                        "id": "ask-multi",
+                        "type": "user_input_request",
+                        "requestId": "req-multi",
+                        "status": "waiting",
+                        "runId": "r1",
+                        "questions": [
+                            {
+                                "id": "targets",
+                                "header": "Targets",
+                                "question": "Pick at least two targets",
+                                "multiSelect": true,
+                                "minSelections": 2,
+                                "required": true,
+                                "allowCustomAnswer": false,
+                                "options": [
+                                    {"label": "Linux", "description": "Linux desktop", "value": "linux"},
+                                    {"label": "macOS", "description": "Apple desktop", "value": "macos"},
+                                    {"label": "Web", "description": "Browser app", "value": "web"}
+                                ]
+                            },
+                            {
+                                "id": "version",
+                                "header": "Version",
+                                "question": "Release version?",
+                                "initialAnswer": "v2.0.0",
+                                "options": [
+                                    {"label": "Next minor", "description": "Bump minor", "value": "v2.1.0"}
+                                ]
+                            },
+                            {
+                                "id": "notes",
+                                "header": "Notes",
+                                "question": "Optional release note?",
+                                "required": false,
+                                "options": [
+                                    {"label": "Highlight fixes", "description": "Mention fixes", "value": "fixes"}
+                                ]
+                            }
+                        ]
+                    }
+                }]
+            }
+        }),
+    );
+
+    assert!(
+        !shows(&rt, "Answer this question in the CLI."),
+        "multi-question request must render natively instead of CLI fallback"
+    );
+    assert!(rt.find("request-steps").is_some());
+    assert!(
+        rt.find("request-req-multi-0").is_none(),
+        "allowCustomAnswer: false must hide the text field"
+    );
+    assert!(
+        !element(&rt, "request-next").focusable,
+        "Next must stay disabled until minSelections (2) are checked"
+    );
+
+    rt.click("choice-0");
+    rt.frame(0.1);
+    assert!(
+        !element(&rt, "request-next").focusable,
+        "1 of 2 selections must keep Next disabled"
+    );
+
+    rt.click("choice-2");
+    rt.frame(0.1);
+    assert!(
+        element(&rt, "request-next").focusable,
+        "2 selections must enable Next"
+    );
+    rt.click("request-next");
+    rt.frame(0.1);
+
+    assert_eq!(
+        rt.state
+            .text_fields
+            .get("request-req-multi-1")
+            .map(|e| e.text.as_str()),
+        Some("v2.0.0"),
+        "initialAnswer must prefill the question text field"
+    );
+    assert!(element(&rt, "request-next").focusable);
+    rt.update(|s, _| {
+        s.text_fields
+            .get_mut("request-req-multi-1")
+            .unwrap()
+            .clear()
+    });
+    rt.click("request-req-multi-1");
+    rt.paste("");
+    rt.frame(0.1);
+    rt.paste("v2.2.0");
+    rt.frame(0.1);
+    rt.click("request-next");
+    rt.frame(0.1);
+
+    assert!(
+        element(&rt, "answer").focusable,
+        "optional final question must allow submitting without a choice"
+    );
+    rt.click("answer");
+    rt.frame(0.1);
+    let respond = rx.try_recv().expect("submit multi-question response");
+    assert_eq!(
+        respond["params"],
+        json!({
+            "id": "threads.respond",
+            "input": {
+                "threadId": "t",
+                "requestId": "req-multi",
+                "answers": {
+                    "targets": ["linux", "web"],
+                    "version": "v2.2.0"
+                }
+            }
+        })
+    );
+    reply(&mut rt, &respond, json!({}));
+
+    deliver(
+        &mut rt,
+        &stream,
+        json!({
+            "kind": "event",
+            "event": {
+                "type": "turn-item.updated",
+                "payload": {
+                    "id": "ask-opt-multi",
+                    "type": "user_input_request",
+                    "requestId": "req-opt-multi",
+                    "status": "waiting",
+                    "runId": "r1",
+                    "questions": [{
+                        "id": "flags",
+                        "header": "Flags",
+                        "question": "Enable any extra flags?",
+                        "multiSelect": true,
+                        "allowCustomAnswer": false,
+                        "options": [
+                            {"label": "Verbose", "description": "Extra logs", "value": "verbose"}
+                        ]
+                    }]
+                }
+            }
+        }),
+    );
+    assert!(
+        element(&rt, "answer").focusable,
+        "optional multiselect with zero checked options answers empty list"
+    );
+    rt.click("answer");
+    rt.frame(0.1);
+    let empty_multi = rx.try_recv().expect("submit empty optional multiselect");
+    assert_eq!(
+        empty_multi["params"],
+        json!({
+            "id": "threads.respond",
+            "input": {
+                "threadId": "t",
+                "requestId": "req-opt-multi",
+                "answers": {"flags": []}
+            }
+        })
+    );
+}
+
+#[test]
+fn message_mode_requests_and_approval_capabilities_follow_backend_contract() {
+    let (mut rt, rx) = live_runtime();
+    let stream = connect(&mut rt, &rx);
+    deliver(
+        &mut rt,
+        &stream,
+        json!({
+            "kind": "snapshot",
+            "projection": {
+                "runs": [],
+                "runtimeRequests": [{
+                    "id": "req-msg",
+                    "kind": "user_input",
+                    "status": "pending",
+                    "responseCapability": {"type": "message"}
+                }],
+                "visibleTurnItems": [{
+                    "item": {
+                        "id": "ask-msg",
+                        "type": "user_input_request",
+                        "requestId": "req-msg",
+                        "responseMode": "message",
+                        "status": "waiting",
+                        "questions": [{
+                            "id": "clarify",
+                            "header": "Clarify",
+                            "question": "What should change?",
+                            "required": false,
+                            "options": []
+                        }]
+                    }
+                }]
+            }
+        }),
+    );
+
+    assert!(
+        !shows(&rt, "Answer this question in the CLI."),
+        "message-mode question must render natively"
+    );
+    assert!(
+        !element(&rt, "answer").focusable,
+        "message-mode question cannot submit an empty answer set"
+    );
+    rt.click("skip");
+    rt.frame(0.1);
+    let dismissed = rx.try_recv().expect("dismiss message-mode question");
+    assert_eq!(
+        dismissed["params"],
+        json!({
+            "id": "threads.respond",
+            "input": {
+                "threadId": "t",
+                "requestId": "req-msg",
+                "decision": "cancel"
+            }
+        })
+    );
+    reply(&mut rt, &dismissed, json!({}));
+
+    deliver(
+        &mut rt,
+        &stream,
+        json!({
+            "kind": "snapshot",
+            "projection": {
+                "runs": [{"id": "r2", "ordinal": 2, "status": "waiting"}],
+                "runtimeRequests": [{
+                    "id": "req-appr-nofb",
+                    "kind": "command",
+                    "status": "pending",
+                    "responseCapability": {
+                        "type": "live",
+                        "providerSessionId": "s2",
+                        "supportsFeedback": false
+                    }
+                }],
+                "visibleTurnItems": [{
+                    "item": {
+                        "id": "appr-1",
+                        "type": "approval_request",
+                        "requestId": "req-appr-nofb",
+                        "requestKind": "command",
+                        "prompt": "Run `git push`?",
+                        "fullAccessOverride": "ask_rule",
+                        "pushHooks": {
+                            "branch": "main",
+                            "files": [".git/hooks/pre-push"],
+                            "commands": [{"name": "pre-push", "command": "vp run check"}]
+                        },
+                        "options": [
+                            {"decision": "decline", "label": "Decline"},
+                            {"decision": "acceptAlways", "label": "Always allow"},
+                            {"decision": "accept", "label": "Approve"}
+                        ],
+                        "status": "waiting",
+                        "runId": "r2"
+                    }
+                }]
+            }
+        }),
+    );
+    assert!(
+        rt.find("request-req-appr-nofb").is_none(),
+        "supportsFeedback: false must not offer approval redirect text input"
+    );
+    assert!(shows(&rt, "vp run check"));
+    rt.click("decide-acceptAlways");
+    rt.frame(0.1);
+    let always = rx.try_recv().expect("submit acceptAlways");
+    assert_eq!(
+        always["params"],
+        json!({
+            "id": "threads.respond",
+            "input": {
+                "threadId": "t",
+                "requestId": "req-appr-nofb",
+                "decision": "acceptAlways"
+            }
+        })
+    );
+    reply(&mut rt, &always, json!({}));
+
+    deliver(
+        &mut rt,
+        &stream,
+        json!({
+            "kind": "snapshot",
+            "projection": {
+                "runs": [{"id": "r3", "ordinal": 3, "status": "waiting"}],
+                "runtimeRequests": [{
+                    "id": "req-dead",
+                    "kind": "command",
+                    "status": "pending",
+                    "responseCapability": {
+                        "type": "not_resumable",
+                        "reason": "Provider session ended before approval."
+                    }
+                }],
+                "visibleTurnItems": [{
+                    "item": {
+                        "id": "appr-dead",
+                        "type": "approval_request",
+                        "requestId": "req-dead",
+                        "requestKind": "command",
+                        "prompt": "Run `rm -rf build`?",
+                        "status": "waiting",
+                        "runId": "r3"
+                    }
+                }]
+            }
+        }),
+    );
+    assert!(rt.find("request-not-resumable").is_some());
+    assert!(shows(&rt, "Provider session ended before approval."));
+    assert!(!element(&rt, "decide-accept").focusable);
+}
+
+#[test]
+fn live_queue_visibility_actions_and_paused_stale_safety() {
+    let (mut rt, rx) = live_runtime();
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    let stream = connect(&mut rt, &rx);
+
+    let snapshot = json!({
+        "kind": "snapshot",
+        "projection": {
+            "thread": {"id": "t"},
+            "runs": [
+                {"id": "r1", "ordinal": 1, "status": "running", "userMessageId": "m1", "startedAt": "2026-12-15T10:00:00Z"},
+                {"id": "r-auto", "ordinal": 2, "status": "queued", "queuePosition": 1, "userMessageId": "m-auto", "requestedAt": "2026-12-15T10:00:01Z"},
+                {"id": "r2", "ordinal": 3, "status": "queued", "queuePosition": 2, "userMessageId": "m2", "requestedAt": "2026-12-15T10:00:02Z"},
+                {"id": "r3", "ordinal": 4, "status": "queued", "queuePosition": 3, "userMessageId": "m3", "requestedAt": "2026-12-15T10:00:03Z"},
+                {"id": "r4", "ordinal": 5, "status": "queued", "queuePosition": 4, "userMessageId": "m4", "requestedAt": "2026-12-15T10:00:04Z"}
+            ],
+            "messages": [
+                {"id": "m1", "role": "user", "text": "Initial task"},
+                {"id": "m-auto", "role": "user", "text": "Delegated result", "delegatedCompletion": {"parentRunId": "r1", "taskIds": ["task-1"]}},
+                {"id": "m2", "role": "user", "text": "Second queued"},
+                {"id": "m3", "role": "user", "text": "Third queued"},
+                {"id": "m4", "role": "user", "text": "Fourth queued"}
+            ],
+            "visibleTurnItems": [
+                {"item": {"id": "u1", "type": "user_message", "runId": "r1", "messageId": "m1", "text": "Initial task", "status": "completed"}},
+                {"item": {"id": "u2", "type": "user_message", "runId": "r2", "messageId": "m2", "text": "Second queued", "inputIntent": "queued_turn", "status": "pending"}}
+            ]
+        }
+    });
+    deliver(&mut rt, &stream, snapshot);
+    let _ = rx.try_iter().collect::<Vec<_>>();
+
+    assert!(
+        rt.find("queue-tray").is_some(),
+        "queued runs must be visible"
+    );
+    assert!(
+        rt.find("user-u2").is_none(),
+        "pending queued_turn message must not duplicate in transcript"
+    );
+    assert!(rt.find("queue-item-r-auto").is_some());
+    assert!(
+        rt.find("queue-edit-r-auto").is_none()
+            && rt.find("queue-move-up-r-auto").is_none()
+            && rt.find("queue-steer-r-auto").is_none(),
+        "automatic completion runs must not expose edit/reorder/steer"
+    );
+    assert!(
+        rt.find("queue-start-r2").is_none(),
+        "Start now must not appear while a run is active"
+    );
+
+    rt.click("queue-expand");
+    rt.frame(0.1);
+    assert!(rt.find("queue-item-r4").is_some());
+
+    rt.click("queue-edit-r2");
+    rt.frame(0.1);
+    rt.click("queue-edit-input-r2");
+    rt.paste(" updated");
+    rt.click("queue-edit-save");
+    rt.frame(0.1);
+    let edit_cmd = rx.try_recv().expect("threads.editQueued");
+    assert_eq!(
+        edit_cmd["params"],
+        json!({"id": "threads.editQueued", "input": {"threadId": "t", "runId": "r2", "text": "Second queued updated"}})
+    );
+    receive(
+        &mut rt,
+        Data::from_json(&json!({"id": edit_cmd["id"], "error": {"message": "Queue locked"}})),
+    );
+    assert_local_feedback(&rt, "queue-tray", "Queue locked");
+    assert_eq!(
+        rt.state
+            .text_fields
+            .get("queue-edit-input-r2-1")
+            .map(|e| e.text.as_str()),
+        Some("Second queued updated"),
+        "failed editQueued must preserve edited text in the inline editor"
+    );
+    rt.click("queue-edit-save");
+    rt.frame(0.1);
+    let edit_retry = rx.try_recv().expect("retry threads.editQueued");
+    reply(&mut rt, &edit_retry, json!({}));
+    assert!(rt.find("queue-error").is_none());
+
+    rt.click("queue-move-down-r2");
+    rt.frame(0.1);
+    let move_down = rx.try_recv().expect("threads.moveQueued down");
+    assert_eq!(
+        move_down["params"],
+        json!({"id": "threads.moveQueued", "input": {"threadId": "t", "runId": "r2", "beforeRunId": "r4"}})
+    );
+    reply(&mut rt, &move_down, json!({}));
+
+    assert!(
+        rt.find("queue-steer-r2").is_none(),
+        "Steer must stay hidden when provider does not support active steering"
+    );
+    deliver(
+        &mut rt,
+        &stream,
+        json!({
+            "kind": "event",
+            "event": {
+                "type": "provider-session.updated",
+                "payload": {
+                    "id": "ps-1",
+                    "status": "ready",
+                    "capabilities": {"turns": {"supportsActiveSteering": true}}
+                }
+            }
+        }),
+    );
+
+    rt.click("queue-steer-r2");
+    rt.frame(0.1);
+    let steer = rx.try_recv().expect("threads.steerQueued");
+    assert_eq!(
+        steer["params"],
+        json!({"id": "threads.steerQueued", "input": {"threadId": "t", "runId": "r2", "targetRunId": "r1"}})
+    );
+    reply(&mut rt, &steer, json!({}));
+
+    rt.click("queue-cancel-r4");
+    rt.frame(0.1);
+    let cancel = rx.try_recv().expect("threads.cancelQueued");
+    assert_eq!(
+        cancel["params"],
+        json!({"id": "threads.cancelQueued", "input": {"threadId": "t", "runId": "r4"}})
+    );
+    reply(&mut rt, &cancel, json!({}));
+
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind": "event", "event": {"type": "run.updated", "payload": {"id": "r4", "ordinal": 5, "status": "cancelled", "userMessageId": "m4"}}}),
+    );
+    assert!(
+        rt.find("interrupt").is_some(),
+        "cancelling a queued run must not clobber the active running run"
+    );
+
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind": "event", "event": {"type": "run.updated", "payload": {"id": "r1", "ordinal": 1, "status": "completed", "userMessageId": "m1"}}}),
+    );
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind": "event", "event": {"type": "run.updated", "payload": {"id": "r2", "ordinal": 3, "status": "cancelled", "userMessageId": "m2"}}}),
+    );
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind": "event", "event": {"type": "run.updated", "payload": {"id": "r3", "ordinal": 4, "status": "queued", "queueHeld": true, "queuePosition": 2, "userMessageId": "m3", "requestedAt": "2026-12-15T10:00:03Z"}}}),
+    );
+    let _ = rx.try_iter().collect::<Vec<_>>();
+
+    assert!(
+        rt.find("queue-paused").is_some(),
+        "paused queue must be flagged"
+    );
+    assert!(
+        rt.find("queue-steer-r3").is_none(),
+        "Steer must hide when idle"
+    );
+    assert!(element(&rt, "queue-resume").focusable);
+    assert!(element(&rt, "queue-start-r3").focusable);
+
+    rt.click("queue-start-r3");
+    rt.frame(0.1);
+    let start_one = rx.try_recv().expect("threads.startQueued runId");
+    assert_eq!(
+        start_one["params"],
+        json!({"id": "threads.startQueued", "input": {"threadId": "t", "runId": "r3"}})
+    );
+    reply(&mut rt, &start_one, json!({}));
+
+    rt.click("queue-resume");
+    rt.frame(0.1);
+    let resume_all = rx.try_recv().expect("threads.startQueued resume");
+    assert_eq!(
+        resume_all["params"],
+        json!({"id": "threads.startQueued", "input": {"threadId": "t"}})
+    );
+    reply(&mut rt, &resume_all, json!({}));
+
+    rt.click("queue-edit-r3");
+    rt.frame(0.1);
+    rt.click("queue-edit-input-r3");
+    rt.paste(" unsent edit");
+    rt.frame(0.1);
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind": "event", "event": {"type": "run.updated", "payload": {"id": "r3", "ordinal": 4, "status": "running", "userMessageId": "m3"}}}),
+    );
+    assert!(
+        rt.find("queue-edit-save").is_none(),
+        "stale edit must block saving once run leaves queue"
+    );
+    assert!(
+        rt.find("queue-stale-notice").is_some(),
+        "stale dirty edit must warn locally instead of silently dropping text"
+    );
+    rt.click("queue-copy-draft");
+    rt.frame(0.1);
+    assert_eq!(
+        clipboard.content().unwrap().text(),
+        "Third queued unsent edit"
+    );
+    assert!(rx.try_recv().is_err());
+
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind": "event", "event": {"type": "run.updated", "payload": {"id": "r5", "ordinal": 6, "status": "queued", "queuePosition": 1, "userMessageId": "m5", "requestedAt": "2026-12-15T10:00:05Z"}}}),
+    );
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind": "event", "event": {"type": "message.updated", "payload": {"id": "m5", "role": "user", "text": "Fifth queued"}}}),
+    );
+    rt.click("queue-cancel-r5");
+    rt.frame(0.1);
+    let lost_cancel = rx.try_recv().expect("in-flight cancelQueued");
+    assert_eq!(lost_cancel["params"]["id"], "threads.cancelQueued");
+    offline(&mut rt);
+    assert_local_feedback(
+        &rt,
+        "queue-tray",
+        "Connection lost. Check the thread before trying again.",
+    );
+    let _stream2 = connect(&mut rt, &rx);
+    assert!(
+        !rx.try_iter()
+            .any(|f| f["params"]["id"] == "threads.cancelQueued"),
+        "must never replay a lost queue command on reconnect"
+    );
+}
+
+#[test]
+fn composer_centers_in_empty_draft_and_empty_thread_and_pins_bottom_after_first_message() {
+    let (rt, _rx) = live_draft();
+    let pane = rect(&rt, "draft");
+    let draft_composer = rect(&rt, "composer");
+    let draft_mid = draft_composer[1] + draft_composer[3] / 2.;
+    let pane_mid = pane[1] + pane[3] / 2.;
+    assert!(
+        (draft_mid - pane_mid).abs() < 48.,
+        "empty draft composer must be vertically centered: composer={draft_composer:?}, pane={pane:?}"
+    );
+
+    let (mut rt, rx) = live_runtime();
+    let stream = connect(&mut rt, &rx);
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind": "snapshot", "projection": {"thread": {"id": "t"}, "runs": [], "visibleTurnItems": []}}),
+    );
+    let _ = rx.try_iter().collect::<Vec<_>>();
+    let thread_pane = rect(&rt, "thread-t");
+    let empty_composer = rect(&rt, "composer");
+    let empty_mid = empty_composer[1] + empty_composer[3] / 2.;
+    let thread_mid = thread_pane[1] + thread_pane[3] / 2.;
+    assert!(
+        (empty_mid - thread_mid).abs() < 48.,
+        "empty thread composer must be vertically centered: composer={empty_composer:?}, pane={thread_pane:?}"
+    );
+
+    rt.click("composer-t");
+    rt.paste("First message");
+    press(&mut rt, rune::Key::Enter);
+    let send = rx.try_recv().expect("threads.send first message");
+    let pending_composer = rect(&rt, "composer");
+    let bottom_gap =
+        (thread_pane[1] + thread_pane[3]) - (pending_composer[1] + pending_composer[3]);
+    assert!(
+        bottom_gap <= 24. && pending_composer[1] > empty_composer[1] + 100.,
+        "first message must pin composer to bottom: composer={pending_composer:?}, pane={thread_pane:?}"
+    );
+
+    reply(
+        &mut rt,
+        &send,
+        json!({"messageId": "m-first", "delivery": "started", "runId": "r-first"}),
+    );
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind": "event", "event": {"type": "turn-item.updated", "payload": {
+            "id": "u-first", "messageId": "m-first", "type": "user_message", "runId": "r-first", "text": "First message"
+        }}}),
+    );
+
+    offline(&mut rt);
+    let offline_composer = rect(&rt, "composer");
+    let offline_gap =
+        (thread_pane[1] + thread_pane[3]) - (offline_composer[1] + offline_composer[3]);
+    assert!(
+        offline_gap <= 24.,
+        "composer must stay pinned to bottom while disconnected: composer={offline_composer:?}, pane={thread_pane:?}"
+    );
+
+    let stream2 = connect(&mut rt, &rx);
+    let reconnecting_composer = rect(&rt, "composer");
+    let reconnecting_gap =
+        (thread_pane[1] + thread_pane[3]) - (reconnecting_composer[1] + reconnecting_composer[3]);
+    assert!(
+        reconnecting_gap <= 24.,
+        "composer must stay pinned to bottom while reconnecting: composer={reconnecting_composer:?}"
+    );
+    deliver(
+        &mut rt,
+        &stream2,
+        json!({"kind": "snapshot", "projection": {"thread": {"id": "t"}, "runs": [], "visibleTurnItems": [
+            {"item": {"id": "u-first", "messageId": "m-first", "type": "user_message", "runId": "r-first", "text": "First message"}}
+        ]}}),
+    );
+    let restored_composer = rect(&rt, "composer");
+    let restored_gap =
+        (thread_pane[1] + thread_pane[3]) - (restored_composer[1] + restored_composer[3]);
+    assert!(
+        restored_gap <= 24.,
+        "composer must stay pinned to bottom after reconnect snapshot: composer={restored_composer:?}"
+    );
+}

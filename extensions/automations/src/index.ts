@@ -36,6 +36,16 @@ const MaxRunning = Setting.make("automations.maxRunning", {
     "How many automation runs may be in flight at once across every automation. The rest wait as pending, in the order they came due.",
   schema: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 64 })),
   default: 4,
+  ui: {
+    page: "automations",
+    sectionKey: "section.automations",
+    sectionOrder: 10,
+    order: 10,
+    scopes: ["user", "machine"],
+    labelKey: "setting.maxRunning.label",
+    hintKey: "setting.maxRunning.hint",
+    control: "integer",
+  },
 });
 
 const WebhookHost = Setting.make("automations.webhookHost", {
@@ -44,6 +54,15 @@ const WebhookHost = Setting.make("automations.webhookHost", {
     "The address the loopback webhook listener binds when a webhook automation is enabled. Defaults to 127.0.0.1.",
   schema: Schema.String.check(Schema.isTrimmed(), Schema.isMinLength(1), Schema.isMaxLength(255)),
   default: "127.0.0.1",
+  ui: {
+    page: "automations",
+    sectionKey: "section.automations",
+    sectionOrder: 10,
+    order: 20,
+    scopes: ["user", "machine"],
+    labelKey: "setting.webhookHost.label",
+    mono: true,
+  },
 });
 
 const WebhookPort = Setting.make("automations.webhookPort", {
@@ -52,10 +71,28 @@ const WebhookPort = Setting.make("automations.webhookPort", {
     "The TCP port for incoming webhooks when a webhook automation is enabled. 0 chooses an available port automatically.",
   schema: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 65_535 })),
   default: 0,
+  ui: {
+    page: "automations",
+    sectionKey: "section.automations",
+    sectionOrder: 10,
+    order: 30,
+    scopes: ["user", "machine"],
+    labelKey: "setting.webhookPort.label",
+    control: "integer",
+    zeroLabelKey: "setting.webhookPort.zero",
+  },
 });
 
 export default Extension.make({
   activate: Effect.gen(function* () {
+    yield* Setting.declarePage({
+      id: "automations",
+      titleKey: "page.automations.title",
+      icon: "automations",
+      navGroupKey: "navGroup.workspace",
+      order: 130,
+      scopes: ["user", "machine"],
+    });
     yield* Setting.declare(MaxRunning);
     yield* Setting.declare(WebhookHost);
     yield* Setting.declare(WebhookPort);

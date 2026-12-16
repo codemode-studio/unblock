@@ -9,8 +9,11 @@ import {
   SettingNotAllowed,
   SettingNotFound,
   type SettingsEvent,
+  type SettingsPageDescriptor,
+  type SettingsSectionDescriptor,
   SettingsUnavailable,
   type SettingState,
+  type SettingsUiSnapshot,
   STORED,
 } from "@unblock/contracts/setting";
 import { type ExtensionPoint, Registry, Secrets, Setting, type Stream } from "@unblock/sdk";
@@ -163,6 +166,22 @@ const makeFor = Effect.fnUntraced(function* (registry: Registry["Service"], writ
   );
 
   const declared = registry.contributions(Setting.point);
+  const declaredPages = registry.contributions(Setting.pagePoint);
+  const declaredSections = registry.contributions(Setting.sectionPoint);
+  const uiSnapshot = Effect.all({
+    pages: Effect.map(declaredPages, (all) =>
+      all.map((contribution): SettingsPageDescriptor => ({
+        ...contribution.descriptor,
+        extensionId: contribution.extensionId,
+      })),
+    ),
+    sections: Effect.map(declaredSections, (all) =>
+      all.map((contribution): SettingsSectionDescriptor => ({
+        ...contribution.descriptor,
+        extensionId: contribution.extensionId,
+      })),
+    ),
+  });
   const find = (id: string) =>
     Effect.flatMap(declared, (all) => {
       const found = all.find((contribution) => contribution.descriptor.id === id);
@@ -254,9 +273,10 @@ const makeFor = Effect.fnUntraced(function* (registry: Registry["Service"], writ
       }
       lastPublished = next;
       if (prior === undefined && localId === undefined) {
+        const ui = yield* uiSnapshot;
         yield* PubSub.publish(events, {
           sequence: ++sequence,
-          item: { _tag: "Snapshot", settings },
+          item: { _tag: "Snapshot", settings, pages: ui.pages, sections: ui.sections },
         });
         return;
       }
@@ -334,16 +354,21 @@ const makeFor = Effect.fnUntraced(function* (registry: Registry["Service"], writ
       }),
     );
 
-  const changes = (visible: (state: SettingState) => boolean) => (after: number | undefined) =>
+  const changes = (mayReach: (owner: ExtensionId) => boolean) => (after: number | undefined) =>
     EffectStream.unwrap(
       Effect.gen(function* () {
         const subscription = yield* PubSub.subscribe(events);
         const snapshot = yield* writes.withPermit(
-          Effect.map(list, (settings) => {
+          Effect.map(Effect.all([list, uiSnapshot]), ([settings, ui]) => {
             if (lastPublished === undefined) recordPublished(settings);
             return {
               sequence,
-              item: { _tag: "Snapshot" as const, settings: settings.filter(visible) },
+              item: {
+                _tag: "Snapshot" as const,
+                settings: settings.filter((state) => mayReach(state.extensionId)),
+                pages: ui.pages.filter((page) => mayReach(page.extensionId)),
+                sections: ui.sections.filter((section) => mayReach(section.extensionId)),
+              },
             };
           }),
         );
@@ -353,11 +378,24 @@ const makeFor = Effect.fnUntraced(function* (registry: Registry["Service"], writ
           EffectStream.map((event): ReadonlyArray<Event> => {
             if (event.sequence <= snapshot.sequence) return [];
             const { item } = event;
-            if (item._tag === "Changed") return visible(item.setting) ? [event] : [];
+            if (item._tag === "Changed") {
+              return mayReach(item.setting.extensionId) ? [event] : [];
+            }
             return [
               {
                 sequence: event.sequence,
-                item: { _tag: "Snapshot", settings: item.settings.filter(visible) },
+                item: {
+                  _tag: "Snapshot",
+                  settings: item.settings.filter((state) => mayReach(state.extensionId)),
+                  ...(item.pages === undefined
+                    ? {}
+                    : { pages: item.pages.filter((page) => mayReach(page.extensionId)) }),
+                  ...(item.sections === undefined
+                    ? {}
+                    : {
+                        sections: item.sections.filter((section) => mayReach(section.extensionId)),
+                      }),
+                },
               },
             ];
           }),
@@ -371,11 +409,20 @@ const makeFor = Effect.fnUntraced(function* (registry: Registry["Service"], writ
     writes
       .withPermit(
         Effect.gen(function* () {
-          const now = new Set((yield* declared).map((setting) => setting.extensionId));
+          const [allSettings, allPages, allSections] = yield* Effect.all([
+            declared,
+            declaredPages,
+            declaredSections,
+          ]);
+          const now = new Set<ExtensionId>([
+            ...allSettings.map((setting) => setting.extensionId),
+            ...allPages.map((page) => page.extensionId),
+            ...allSections.map((section) => section.extensionId),
+          ]);
           const touched = owners.has(id) || now.has(id);
           owners = now;
           if (!touched) return;
-          const settings = yield* list;
+          const [settings, ui] = yield* Effect.all([list, uiSnapshot]);
           if (lastPublished !== undefined) {
             for (const state of settings) {
               const previous = lastPublished.get(state.id);
@@ -387,7 +434,7 @@ const makeFor = Effect.fnUntraced(function* (registry: Registry["Service"], writ
           recordPublished(settings);
           yield* PubSub.publish(events, {
             sequence: ++sequence,
-            item: { _tag: "Snapshot", settings },
+            item: { _tag: "Snapshot", settings, pages: ui.pages, sections: ui.sections },
           });
         }),
       )
@@ -429,10 +476,14 @@ const makeFor = Effect.fnUntraced(function* (registry: Registry["Service"], writ
 
     return {
       list: Effect.map(list, (all) => all.filter((state) => mayReach(state.extensionId))),
+      ui: Effect.map(uiSnapshot, (snapshot): SettingsUiSnapshot => ({
+        pages: snapshot.pages.filter((page) => mayReach(page.extensionId)),
+        sections: snapshot.sections.filter((section) => mayReach(section.extensionId)),
+      })),
       inspect: (id) => Effect.andThen(reachable(id), inspect(id)),
       set: (id, value, layer) => Effect.andThen(reachable(id), set(id, value, layer)),
       reset: (id, layer) => Effect.andThen(reachable(id), reset(id, layer)),
-      changes: changes((state) => mayReach(state.extensionId)),
+      changes: changes(mayReach),
       read,
     };
   };

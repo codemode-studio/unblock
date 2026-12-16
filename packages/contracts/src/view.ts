@@ -16,6 +16,10 @@ export const ViewProgressRing = Schema.Struct({
 });
 export type ViewProgressRing = typeof ViewProgressRing.Type;
 
+/** A blurred random placeholder. Never pass the concealed value or its length. */
+export const ViewRedacted = Schema.Struct({});
+export type ViewRedacted = typeof ViewRedacted.Type;
+
 /** A column that blurs the background behind its children, with sigma in points. */
 export const ViewBackdrop = Schema.Struct({
   tint: Schema.Literals(Struct.keys(ThemeColors.fields)),
@@ -51,6 +55,17 @@ export const ViewAnchor = Schema.Struct({
   focusReturn: Schema.optionalKey(Schema.NonEmptyString),
 });
 export type ViewAnchor = typeof ViewAnchor.Type;
+
+/**
+ * Centers a single dialog over a full-window scrim in the floating layer, trapping focus and
+ * making the rest of the window inert. Outside clicks and Escape call `onDismiss`. With
+ * `focusReturn`, closing restores focus to that keyed element. Primary+Enter inside the dialog
+ * calls `onPrimarySubmit` when unhandled by the focused control.
+ */
+export const ViewModal = Schema.Struct({
+  focusReturn: Schema.optionalKey(Schema.NonEmptyString),
+});
+export type ViewModal = typeof ViewModal.Type;
 
 /**
  * Calls `onRest` after the pointer rests on the item named `id` for `delay` milliseconds
@@ -90,6 +105,7 @@ export type ViewHideOnHover = typeof ViewHideOnHover.Type;
  */
 export const ViewMotion = Schema.Struct({
   moveFrame: Schema.optionalKey(Schema.Boolean),
+  matchedInPlace: Schema.optionalKey(Schema.Boolean),
   instantEntrances: Schema.optionalKey(Schema.Boolean),
   directionalFocus: Schema.optionalKey(Schema.Boolean),
 });
@@ -176,8 +192,12 @@ export type ViewHoverIntent = typeof ViewHoverIntent.Type;
  * forward without clearing the field when there is no `onSubmit`. A blank field calls
  * `onSubmitBlank` when given. Both submit events include `primary`, true while the primary modifier
  * is held. `onChange` reports edits and `onEscape` runs when Escape is pressed in the field. With
- * `autoFocus`, the field takes focus the first time it shows. Change `focusRequest` to focus
- * an existing field without replacing it or resetting the text.
+ * `keepText`, Return and primary+Return submit without clearing the field. Change `valueVersion`
+ * to replace the field's text with `value` and place the caret at the end. With `onBackspace`,
+ * Backspace at the end of an empty field (or after a trailing `/` when `backspaceBoundary` is
+ * set) calls `onBackspace` instead of editing. With `autoFocus`, the field takes focus the first
+ * time it shows. Change `focusRequest` to focus an existing field without replacing it or
+ * resetting the text.
  */
 export const ViewTextField = Schema.Struct({
   id: Schema.NonEmptyString,
@@ -185,6 +205,10 @@ export const ViewTextField = Schema.Struct({
   maxLines: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
   autoFocus: Schema.optionalKey(Schema.Boolean),
   focusRequest: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+  keepText: Schema.optionalKey(Schema.Boolean),
+  value: Schema.optionalKey(Schema.String),
+  valueVersion: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+  backspaceBoundary: Schema.optionalKey(Schema.Boolean),
 });
 export type ViewTextField = typeof ViewTextField.Type;
 

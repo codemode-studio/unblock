@@ -1,5 +1,5 @@
 import * as Provider from "@unblock/extension-threads/provider";
-import type { CodexSettings } from "@unblock/orchestration-contracts";
+import { type CodexSettings, ProviderInstanceId } from "@unblock/orchestration-contracts";
 import { Command, Extension, ExtensionPoint, Extensions, Setting } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -11,7 +11,9 @@ import * as Stream from "effect/Stream";
 import {
   adapterFor,
   catalogModels,
+  DEFAULT_IDENTITY,
   descriptorFor,
+  type Identity,
   probe,
   settingsFor,
   textGenerationFor,
@@ -22,6 +24,16 @@ const Program = Setting.make("agent-codex.program", {
   description: "Its path, when `codex` is not on PATH.",
   schema: Schema.String,
   default: "codex",
+  ui: {
+    page: "providers",
+    sectionKey: "section.codex",
+    sectionOrder: 20,
+    order: 10,
+    scopes: ["user", "machine"],
+    labelKey: "setting.program.label",
+    placeholderKey: "setting.program.placeholder",
+    mono: true,
+  },
 });
 
 const LaunchArguments = Setting.make("agent-codex.launchArguments", {
@@ -29,6 +41,16 @@ const LaunchArguments = Setting.make("agent-codex.launchArguments", {
   description: "Added to every Codex session, such as --strict-config or -c key=value.",
   schema: Schema.String,
   default: "",
+  ui: {
+    page: "providers",
+    sectionKey: "section.codex",
+    sectionOrder: 20,
+    order: 20,
+    scopes: ["user", "machine"],
+    labelKey: "setting.launchArguments.label",
+    placeholderKey: "setting.launchArguments.placeholder",
+    mono: true,
+  },
 });
 
 const Home = Setting.make("agent-codex.home", {
@@ -36,6 +58,45 @@ const Home = Setting.make("agent-codex.home", {
   description: "Passed as CODEX_HOME. Empty uses ~/.codex.",
   schema: Schema.String,
   default: "",
+  ui: {
+    page: "providers",
+    sectionKey: "section.codex",
+    sectionOrder: 20,
+    order: 30,
+    scopes: ["user", "space", "machine"],
+    labelKey: "setting.home.label",
+    hintKey: "setting.home.hint",
+    placeholderKey: "setting.home.placeholder",
+    mono: true,
+  },
+});
+
+const InstanceId = Schema.String.check(Schema.isPattern(/^[a-zA-Z][a-zA-Z0-9_-]{0,47}$/));
+
+const InstanceEntry = Schema.Struct({
+  id: InstanceId,
+  name: Schema.String,
+  accentColor: Schema.optional(Schema.String),
+  program: Schema.optional(Schema.String),
+  launchArguments: Schema.optional(Schema.String),
+  home: Schema.optional(Schema.String),
+});
+
+const Instances = Setting.make("agent-codex.instances", {
+  title: "Codex identities",
+  description:
+    "Additional or customized Codex identities, each with its own id, label, optional accent color and config folder.",
+  schema: Schema.Array(InstanceEntry),
+  default: [],
+  ui: {
+    page: "providers",
+    sectionKey: "section.codex",
+    sectionOrder: 20,
+    order: 40,
+    scopes: ["user", "space", "machine"],
+    control: "json",
+    hidden: true,
+  },
 });
 
 const Refresh = Command.make("agent-codex.refresh", {
@@ -53,53 +114,128 @@ export default Extension.make({
     yield* Setting.declare(Program);
     yield* Setting.declare(LaunchArguments);
     yield* Setting.declare(Home);
+    yield* Setting.declare(Instances);
 
     const context = yield* Effect.context<Extension.Services>();
     const outer = yield* Effect.scope;
     const lock = yield* Semaphore.make(1);
-    let current: { readonly key: string; readonly scope: Scope.Closeable } | undefined;
-    const usage = Provider.reportedUsageLimits();
+    const offered = new Map<
+      string,
+      {
+        readonly key: string;
+        readonly scope: Scope.Closeable;
+        readonly usage: ReturnType<typeof Provider.reportedUsageLimits>;
+      }
+    >();
 
-    const chosen = Effect.map(
+    const entries = Effect.map(
       Effect.all({
         program: Setting.get(Program),
         launchArguments: Setting.get(LaunchArguments),
         home: Setting.get(Home),
+        instances: Setting.get(Instances),
       }),
-      settingsFor,
+      ({ program, launchArguments, home, instances }) => {
+        const list: Array<{ readonly identity: Identity; readonly settings: CodexSettings }> = [];
+        const baseOverride = instances.find((item) => item.id === DEFAULT_IDENTITY.id);
+        list.push({
+          identity: baseOverride
+            ? {
+                id: DEFAULT_IDENTITY.id,
+                name: baseOverride.name.trim() || DEFAULT_IDENTITY.name,
+                ...(baseOverride.accentColor ? { accentColor: baseOverride.accentColor } : {}),
+              }
+            : DEFAULT_IDENTITY,
+          settings: settingsFor({
+            program: baseOverride?.program ?? program,
+            launchArguments: baseOverride?.launchArguments ?? launchArguments,
+            home: baseOverride?.home ?? home,
+          }),
+        });
+        const seen = new Set<string>([DEFAULT_IDENTITY.id]);
+        for (const item of instances) {
+          if (seen.has(item.id)) continue;
+          seen.add(item.id);
+          list.push({
+            identity: {
+              id: ProviderInstanceId.make(item.id),
+              name: item.name.trim() || item.id,
+              ...(item.accentColor ? { accentColor: item.accentColor } : {}),
+            },
+            settings: settingsFor({
+              program: item.program || program,
+              launchArguments: item.launchArguments ?? launchArguments,
+              home: item.home ?? "",
+            }),
+          });
+        }
+        return list;
+      },
     );
-    const offer = (descriptor: Provider.Descriptor, settings: CodexSettings) =>
+
+    const offer = (descriptor: Provider.Descriptor, settings: CodexSettings, identity: Identity) =>
       Effect.gen(function* () {
         const key = JSON.stringify({ descriptor, settings });
+        const current = offered.get(identity.id);
         if (current?.key === key) return descriptor;
+        const usage = current?.usage ?? Provider.reportedUsageLimits();
         if (current !== undefined) yield* Scope.close(current.scope, Exit.void);
         const scope = yield* Scope.fork(outer);
-        current = { key, scope };
+        offered.set(identity.id, { key, scope, usage });
         yield* ExtensionPoint.contribute(Provider.point, {
           descriptor,
           implementation: {
-            adapter: adapterFor(settings, usage.onUsageLimits),
-            textGeneration: textGenerationFor(settings),
+            adapter: adapterFor(settings, usage.onUsageLimits, identity),
+            textGeneration: textGenerationFor(settings, identity),
             usageLimits: usage.usageLimits,
           },
         }).pipe(Scope.provide(scope));
         return descriptor;
       });
+
+    const withdrawRemoved = (activeIds: ReadonlySet<string>) =>
+      Effect.gen(function* () {
+        for (const [id, current] of offered) {
+          if (activeIds.has(id)) continue;
+          offered.delete(id);
+          yield* Scope.close(current.scope, Exit.void);
+        }
+      });
+
     const refresh = Effect.gen(function* () {
-      const settings = yield* chosen;
-      const probed = yield* probe(settings).pipe(Scope.provide(outer));
-      if (probed.usageLimits !== undefined) yield* usage.replace(probed.usageLimits);
-      return yield* offer(descriptorFor(probed), settings);
+      const configured = yield* entries;
+      yield* withdrawRemoved(new Set(configured.map((entry) => entry.identity.id)));
+      const results = yield* Effect.forEach(
+        configured,
+        ({ identity, settings }) =>
+          Effect.gen(function* () {
+            const probed = yield* probe(settings).pipe(Scope.provide(outer));
+            const current = offered.get(identity.id);
+            if (probed.usageLimits !== undefined && current !== undefined) {
+              yield* current.usage.replace(probed.usageLimits);
+            }
+            return yield* offer(descriptorFor(probed, identity), settings, identity);
+          }),
+        { concurrency: "unbounded" },
+      );
+      return results[0]!;
     }).pipe(Semaphore.withPermit(lock), Effect.provideContext(context));
 
-    yield* offer(
-      descriptorFor({
-        version: null,
-        models: catalogModels,
-        reason: "Checking whether Codex can run.",
-      }),
-      yield* chosen,
-    );
+    const initial = yield* entries;
+    for (const { identity, settings } of initial) {
+      yield* offer(
+        descriptorFor(
+          {
+            version: null,
+            models: catalogModels,
+            reason: `Checking whether ${identity.name} can run.`,
+          },
+          identity,
+        ),
+        settings,
+        identity,
+      );
+    }
     const { started } = yield* Extensions.Extensions;
     yield* Effect.andThen(started, refresh).pipe(Effect.ignore, Effect.forkScoped);
     yield* Command.handle(Refresh, () =>

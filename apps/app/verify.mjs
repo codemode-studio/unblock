@@ -638,7 +638,7 @@ await withApp([], out, async (call) => {
   assert(!find((await call("tree")).tree.elements, "spaces-menu"));
   console.log("PASS approval, question, keyboard and hover menus, snooze/wake, new thread, spaces");
   assert(!find(inbox, "gallery"));
-  console.log("GAP Inbox has no start-thread flow");
+  console.log("Fixture Inbox covers grouping only. Check Start thread with a scratch kernel.");
   await tap("thread-003");
   await tap("right-panel");
   await tap("panel-new");

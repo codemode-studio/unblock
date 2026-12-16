@@ -1,0 +1,617 @@
+use super::*;
+
+fn picker_runtime() -> (Runtime<Window>, Receiver<Value>) {
+    let (mut rt, rx) = live_draft();
+    workspace_action(&mut rt, "by-project");
+    rt.frame(0.4);
+    answer_projects(&mut rt, &rx);
+    rt.frame(0.4);
+    (rt, rx)
+}
+
+fn press_primary(rt: &mut Runtime<Window>, key: rune::Key) {
+    let event = rune::KeyEvent {
+        key,
+        mods: rune::Mods {
+            cmd: true,
+            ..Default::default()
+        },
+    };
+    rt.key(event.clone());
+    rt.key_up(event);
+    rt.frame(0.05);
+}
+
+fn assert_no_loading_copy(rt: &Runtime<Window>) {
+    for el in rt.elements().into_iter().filter(|e| !e.exiting) {
+        if let Some(text) = el.text.as_deref() {
+            assert!(
+                !text.ends_with('…') && !text.to_ascii_lowercase().contains("loading"),
+                "found loading text in dialog: {text:?}"
+            );
+        }
+    }
+}
+
+fn open_local_folder(rt: &mut Runtime<Window>, rx: &Receiver<Value>) -> Value {
+    rt.click("add-project");
+    rt.frame(0.1);
+    assert!(
+        rt.find("add-project-dialog").is_some(),
+        "Add project dialog did not open"
+    );
+    rt.click("add-project-source-local");
+    rt.frame(0.1);
+    let browse = rx.try_recv().expect("expected threads.browse RPC");
+    assert!(
+        browse["id"]
+            .as_str()
+            .is_some_and(|id| id.starts_with("project-picker:")),
+        "expected project-picker: id prefix, got {browse}"
+    );
+    assert_eq!(browse["params"]["id"], "threads.browse");
+    browse
+}
+
+#[test]
+fn add_project_shows_only_supported_sources_without_loading_text_and_escapes_to_trigger() {
+    let (mut rt, rx) = picker_runtime();
+    rt.click("composer-new");
+    rt.paste("Keep my draft");
+    rt.frame(0.05);
+
+    rt.click("add-project");
+    rt.frame(0.1);
+
+    assert!(rt.find("add-project-dialog").is_some());
+    assert_eq!(element(&rt, "add-project-dialog").role, "dialog");
+    assert!(rt.find("add-project-source-new").is_some());
+    assert!(rt.find("add-project-source-local").is_some());
+    assert!(rt.find("add-project-source-git-url").is_some());
+    assert!(
+        !shows(&rt, "GitHub repo") && !shows(&rt, "GitHub repository"),
+        "unsupported GitHub repo source must not appear"
+    );
+    assert!(
+        !shows(&rt, "Environment") && !shows(&rt, "Environments"),
+        "fake machine/environment selector must not appear"
+    );
+    assert_no_loading_copy(&rt);
+    assert!(
+        rx.try_recv().is_err(),
+        "opening sources should not fire unsolicited RPCs"
+    );
+    assert_eq!(focused(&rt).as_deref(), Some("add-project-input"));
+
+    press(&mut rt, rune::Key::Escape);
+    rt.frame(0.1);
+    assert!(rt.find("add-project-dialog").is_none());
+    assert_eq!(focused(&rt).as_deref(), Some("add-project"));
+    assert!(shows(&rt, "Keep my draft"));
+    assert_eq!(
+        element(&rt, "header-title").text.as_deref(),
+        Some("New thread")
+    );
+}
+
+#[test]
+fn add_project_local_folder_keyboard_browse_arrows_enter_backspace_and_primary_enter() {
+    let (mut rt, rx) = picker_runtime();
+    rt.click("add-project");
+    rt.frame(0.1);
+
+    press(&mut rt, rune::Key::Down);
+    press(&mut rt, rune::Key::Enter);
+    rt.frame(0.1);
+
+    let first_browse = rx.try_recv().expect("initial threads.browse");
+    assert_eq!(
+        first_browse["params"],
+        json!({"id": "threads.browse", "input": {}})
+    );
+    assert_no_loading_copy(&rt);
+
+    reply(
+        &mut rt,
+        &first_browse,
+        json!({
+            "path": "/home/donnes",
+            "parent": "/home",
+            "entries": [
+                {"name": "Work", "path": "/home/donnes/Work", "isRepository": false},
+                {"name": "monodrive", "path": "/home/donnes/monodrive", "isRepository": true}
+            ],
+            "truncated": false,
+            "recent": []
+        }),
+    );
+    rt.frame(0.1);
+
+    assert!(shows(&rt, "Work"));
+    assert!(shows(&rt, "monodrive"));
+    assert_eq!(focused(&rt).as_deref(), Some("add-project-input"));
+
+    press(&mut rt, rune::Key::Down);
+    press(&mut rt, rune::Key::Enter);
+    rt.frame(0.1);
+
+    let sub_browse = rx.try_recv().expect("subfolder threads.browse");
+    assert_eq!(
+        sub_browse["params"],
+        json!({"id": "threads.browse", "input": {"path": "/home/donnes/monodrive"}})
+    );
+    reply(
+        &mut rt,
+        &sub_browse,
+        json!({
+            "path": "/home/donnes/monodrive",
+            "parent": "/home/donnes",
+            "entries": [
+                {"name": "packages", "path": "/home/donnes/monodrive/packages", "isRepository": false}
+            ],
+            "truncated": false,
+            "recent": []
+        }),
+    );
+    rt.frame(0.1);
+    assert!(shows(&rt, "packages"));
+
+    press(&mut rt, rune::Key::Backspace);
+    rt.frame(0.1);
+    let up_browse = rx.try_recv().expect("parent threads.browse");
+    assert_eq!(
+        up_browse["params"],
+        json!({"id": "threads.browse", "input": {"path": "/home/donnes"}})
+    );
+    reply(
+        &mut rt,
+        &up_browse,
+        json!({
+            "path": "/home/donnes",
+            "parent": "/home",
+            "entries": [
+                {"name": "Work", "path": "/home/donnes/Work", "isRepository": false},
+                {"name": "monodrive", "path": "/home/donnes/monodrive", "isRepository": true}
+            ],
+            "truncated": false,
+            "recent": []
+        }),
+    );
+    rt.frame(0.1);
+
+    rt.paste("Work");
+    rt.frame(0.05);
+    assert!(shows(&rt, "Work") && !shows(&rt, "monodrive"));
+    press(&mut rt, rune::Key::Backspace);
+    rt.frame(0.05);
+    assert!(
+        rx.try_recv().is_err(),
+        "backspace mid-filter should not trigger browse up"
+    );
+    assert!(shows(&rt, "Work"));
+
+    for _ in 0..3 {
+        press(&mut rt, rune::Key::Backspace);
+    }
+    rt.frame(0.05);
+    press(&mut rt, rune::Key::Enter);
+    rt.frame(0.1);
+    let work_browse = rx.try_recv().expect("Work threads.browse");
+    assert_eq!(
+        work_browse["params"],
+        json!({"id": "threads.browse", "input": {"path": "/home/donnes/Work"}})
+    );
+    reply(
+        &mut rt,
+        &work_browse,
+        json!({
+            "path": "/home/donnes/Work",
+            "parent": "/home/donnes",
+            "entries": [
+                {"name": "unblock", "path": "/home/donnes/Work/unblock", "isRepository": true}
+            ],
+            "truncated": false,
+            "recent": []
+        }),
+    );
+    rt.frame(0.1);
+
+    press_primary(&mut rt, rune::Key::Enter);
+    rt.frame(0.1);
+    assert!(rt.find("add-project-dialog").is_none());
+    let add = rx.try_recv().expect("projects.add from Ctrl/Cmd+Enter");
+    assert_eq!(
+        add["params"],
+        json!({"id": "projects.add", "input": {"folder": "/home/donnes/Work"}})
+    );
+
+    let (mut rt, rx) = picker_runtime();
+    let leaf_browse = open_local_folder(&mut rt, &rx);
+    reply(
+        &mut rt,
+        &leaf_browse,
+        json!({
+            "path": "/home/donnes/leaf",
+            "parent": "/home/donnes",
+            "entries": [],
+            "truncated": false,
+            "recent": []
+        }),
+    );
+    rt.frame(0.1);
+    press(&mut rt, rune::Key::Enter);
+    rt.frame(0.1);
+    assert!(rt.find("add-project-dialog").is_none());
+    let leaf_add = rx
+        .try_recv()
+        .expect("projects.add from plain Enter on leaf");
+    assert_eq!(
+        leaf_add["params"],
+        json!({"id": "projects.add", "input": {"folder": "/home/donnes/leaf"}})
+    );
+}
+
+#[test]
+fn add_project_local_folder_preserves_duplicates_selection_and_open_in_files() {
+    let (mut rt, rx) = picker_runtime();
+    rt.click("composer-new");
+    rt.paste("Draft stays");
+    rt.frame(0.05);
+
+    let browse = open_local_folder(&mut rt, &rx);
+    reply(
+        &mut rt,
+        &browse,
+        json!({
+            "path": "/repo",
+            "parent": "/",
+            "entries": [],
+            "truncated": false,
+            "recent": []
+        }),
+    );
+    rt.frame(0.1);
+
+    rt.click("add-project-submit");
+    rt.frame(0.1);
+    assert!(rt.find("add-project-dialog").is_none());
+    assert!(
+        rx.try_recv().is_err(),
+        "duplicate folder must not call projects.add"
+    );
+    assert!(rt.find("p").is_some());
+    assert!(shows(&rt, "Draft stays"));
+    assert_eq!(
+        element(&rt, "header-title").text.as_deref(),
+        Some("New thread")
+    );
+
+    let browse2 = open_local_folder(&mut rt, &rx);
+    reply(
+        &mut rt,
+        &browse2,
+        json!({
+            "path": "/home/donnes",
+            "parent": "/home",
+            "entries": [],
+            "truncated": false,
+            "recent": []
+        }),
+    );
+    rt.frame(0.1);
+
+    rt.click("add-project-choose-folder");
+    rt.frame(0.05);
+    assert!(matches!(
+        rt.file_dialog(),
+        Some((rune::FileDialogKind::Folder, _))
+    ));
+    rt.resolve_file_dialog(None).unwrap();
+    rt.frame(0.1);
+    assert!(
+        rt.find("add-project-dialog").is_some(),
+        "cancelling OS folder dialog should keep Add project open"
+    );
+
+    rt.click("add-project-choose-folder");
+    rt.frame(0.05);
+    rt.resolve_file_dialog(Some("/code/unblock".into()))
+        .unwrap();
+    rt.frame(0.1);
+    assert!(rt.find("add-project-dialog").is_none());
+    let add = rx.try_recv().expect("projects.add from the folder picker");
+    assert_eq!(
+        add["params"],
+        json!({"id": "projects.add", "input": {"folder": "/code/unblock"}})
+    );
+}
+
+#[test]
+fn add_project_ignores_stale_browse_replies_and_handles_new_project_and_git_url() {
+    let (mut rt, rx) = picker_runtime();
+    let browse1 = open_local_folder(&mut rt, &rx);
+
+    rt.paste("/tmp/target/");
+    rt.frame(0.1);
+    let browse2 = rx.try_recv().expect("typed path threads.browse");
+    assert_eq!(
+        browse2["params"],
+        json!({"id": "threads.browse", "input": {"path": "/tmp/target"}})
+    );
+
+    reply(
+        &mut rt,
+        &browse1,
+        json!({
+            "path": "/stale",
+            "parent": "/",
+            "entries": [{"name": "StaleDir", "path": "/stale/StaleDir", "isRepository": false}],
+            "truncated": false,
+            "recent": []
+        }),
+    );
+    rt.frame(0.1);
+    assert!(!shows(&rt, "StaleDir"));
+
+    reply(
+        &mut rt,
+        &browse2,
+        json!({
+            "path": "/tmp/target",
+            "parent": "/tmp",
+            "entries": [{"name": "FreshDir", "path": "/tmp/target/FreshDir", "isRepository": true}],
+            "truncated": false,
+            "recent": []
+        }),
+    );
+    rt.frame(0.1);
+    assert!(shows(&rt, "FreshDir"));
+
+    press(&mut rt, rune::Key::Escape);
+    rt.frame(0.1);
+    rt.click("add-project");
+    rt.frame(0.1);
+    rt.click("add-project-source-new");
+    rt.frame(0.1);
+    let home_browse = rx.try_recv().expect("home browse for new project");
+    reply(
+        &mut rt,
+        &home_browse,
+        json!({
+            "path": "/home/donnes",
+            "parent": "/home",
+            "entries": [],
+            "truncated": false,
+            "recent": []
+        }),
+    );
+    rt.frame(0.1);
+
+    press(&mut rt, rune::Key::Backspace);
+    rt.frame(0.1);
+    assert!(rt.find("add-project-source-new").is_some());
+    rt.click("add-project-source-new");
+    rt.frame(0.1);
+
+    rt.paste("vorea");
+    rt.frame(0.05);
+    rt.click("add-project-submit");
+    rt.frame(0.1);
+    let create = rx.try_recv().expect("projects.create RPC");
+    assert!(
+        create["id"]
+            .as_str()
+            .is_some_and(|id| id.starts_with("project-picker:"))
+    );
+    assert_eq!(
+        create["params"],
+        json!({"id": "projects.create", "input": {"folder": "/home/donnes/vorea"}})
+    );
+    assert_no_loading_copy(&rt);
+
+    receive(
+        &mut rt,
+        Data::from_json(&json!({
+            "id": create["id"],
+            "error": {"message": "Folder already exists."}
+        })),
+    );
+    assert!(rt.find("add-project-dialog").is_some());
+    assert!(shows(&rt, "Folder already exists."));
+
+    rt.click("add-project-submit");
+    rt.frame(0.1);
+    let create2 = rx.try_recv().expect("retry projects.create");
+    reply(
+        &mut rt,
+        &create2,
+        json!({
+            "project": {
+                "id": "vorea-id",
+                "title": "vorea",
+                "workspaceRoot": "/home/donnes/vorea"
+            }
+        }),
+    );
+    rt.frame(0.1);
+    assert!(rt.find("add-project-dialog").is_none());
+    let refresh = rx.try_recv().expect("refresh created project");
+    assert_eq!(
+        refresh["params"]["id"], "projects.list",
+        "projects.create already registers the folder"
+    );
+    reply(
+        &mut rt,
+        &refresh,
+        json!({"projects":[{"id":"vorea-id","title":"vorea","workspaceRoot":"/home/donnes/vorea"}]}),
+    );
+    rt.frame(0.3);
+    assert!(rt.find("vorea-id").is_some());
+    assert!(rx.try_recv().is_err());
+
+    rt.click("add-project");
+    rt.frame(0.1);
+    rt.click("add-project-source-git-url");
+    rt.frame(0.1);
+    rt.paste("https://github.com/donnes/unblock.git");
+    rt.frame(0.05);
+    press(&mut rt, rune::Key::Enter);
+    rt.frame(0.1);
+    let clone1 = rx.try_recv().expect("threads.clone RPC");
+    assert!(
+        clone1["id"]
+            .as_str()
+            .is_some_and(|id| id.starts_with("project-picker:"))
+    );
+    assert_eq!(
+        clone1["params"],
+        json!({
+            "id": "threads.clone",
+            "input": {"url": "https://github.com/donnes/unblock.git"}
+        })
+    );
+    reply(
+        &mut rt,
+        &clone1,
+        json!({
+            "clone": {
+                "path": "/home/donnes/unblock",
+                "url": "https://github.com/donnes/unblock.git",
+                "state": "cloning",
+                "progress": {"stage": "receiving", "percent": 50}
+            },
+            "done": false,
+            "next": "waiting"
+        }),
+    );
+    rt.frame(0.1);
+    assert_no_loading_copy(&rt);
+    let clone2 = rx.try_recv().expect("continued threads.clone wait");
+    assert_eq!(
+        clone2["params"],
+        json!({
+            "id": "threads.clone",
+            "input": {
+                "url": "https://github.com/donnes/unblock.git",
+                "folder": "/home/donnes/unblock"
+            }
+        })
+    );
+    reply(
+        &mut rt,
+        &clone2,
+        json!({
+            "clone": {
+                "path": "/home/donnes/unblock",
+                "url": "https://github.com/donnes/unblock.git",
+                "state": "done"
+            },
+            "done": true,
+            "next": "done"
+        }),
+    );
+    rt.frame(0.1);
+    assert!(rt.find("add-project-dialog").is_none());
+    let cloned_add = rx.try_recv().expect("shell addProject after clone");
+    assert_eq!(
+        cloned_add["params"],
+        json!({"id": "projects.add", "input": {"folder": "/home/donnes/unblock"}})
+    );
+
+    let (mut rt, rx) = picker_runtime();
+    rt.click("add-project");
+    rt.frame(0.1);
+    rt.click("add-project-source-git-url");
+    rt.frame(0.1);
+    rt.paste("https://github.com/donnes/monodrive.git");
+    rt.frame(0.05);
+    rt.click("add-project-submit");
+    rt.frame(0.1);
+    let cancel_clone = rx.try_recv().expect("threads.clone for cancel");
+    reply(
+        &mut rt,
+        &cancel_clone,
+        json!({
+            "clone": {
+                "path": "/home/donnes/monodrive",
+                "url": "https://github.com/donnes/monodrive.git",
+                "state": "cloning",
+                "progress": {"stage": "receiving", "percent": 20}
+            },
+            "done": false,
+            "next": "waiting"
+        }),
+    );
+    rt.frame(0.1);
+    let _wait_clone = rx.try_recv().expect("wait threads.clone");
+    rt.click("add-project-cancel");
+    rt.frame(0.1);
+    let cancel_rpc = rx.try_recv().expect("threads.cloneCancel RPC");
+    assert_eq!(
+        cancel_rpc["params"],
+        json!({"id": "threads.cloneCancel", "input": {"folder": "/home/donnes/monodrive"}})
+    );
+    reply(
+        &mut rt,
+        &cancel_rpc,
+        json!({"cancelled": true, "message": "Stopped."}),
+    );
+    rt.frame(0.1);
+    assert!(rt.find("add-project-dialog").is_some());
+}
+
+#[test]
+fn add_project_disconnect_discards_inflight_answers_and_fits_small_viewport() {
+    let (mut rt, rx) = picker_runtime();
+    rt.set_viewport((820., 480.), 1.);
+    rt.frame(0.05);
+
+    let browse = open_local_folder(&mut rt, &rx);
+    reply(
+        &mut rt,
+        &browse,
+        json!({
+            "path": "/home/donnes",
+            "parent": "/home",
+            "entries": (0..25).map(|i| json!({
+                "name": format!("folder-{i:02}"),
+                "path": format!("/home/donnes/folder-{i:02}"),
+                "isRepository": i % 2 == 0
+            })).collect::<Vec<_>>(),
+            "truncated": false,
+            "recent": []
+        }),
+    );
+    rt.frame(0.1);
+
+    let mut seen = std::collections::HashMap::new();
+    for el in rt.elements().into_iter().filter(|e| !e.exiting) {
+        if let Some(key) = el.key {
+            assert!(
+                seen.insert(key.clone(), el.path.clone()).is_none(),
+                "duplicate key {key}"
+            );
+        }
+    }
+    let dialog = rect(&rt, "add-project-dialog");
+    let submit = rect(&rt, "add-project-submit");
+    assert!(dialog[0] >= 0. && dialog[0] + dialog[2] <= 820.);
+    assert!(dialog[1] >= 0. && dialog[1] + dialog[3] <= 480.);
+    assert!(
+        submit[1] + submit[3] <= dialog[1] + 48.,
+        "Add should sit next to the path"
+    );
+    assert!(rt.find("add-project-open-files").is_some());
+
+    rt.click("add-project-choose-folder");
+    rt.frame(0.05);
+    assert!(rt.file_dialog().is_some());
+    offline(&mut rt);
+    assert!(rt.find("add-project-dialog").is_none());
+    rt.resolve_file_dialog(Some("/stale".into())).unwrap();
+    rt.frame(0.1);
+    assert!(
+        rx.try_recv().is_err(),
+        "stale OS picker result after disconnect must not fire projects.add"
+    );
+}

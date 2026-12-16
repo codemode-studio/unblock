@@ -2,6 +2,7 @@ const {
   agentIcon,
   chord,
   control,
+  selection,
   tabSize,
   track,
   anchored,
@@ -12,6 +13,7 @@ const {
   feedback,
   icon,
   label,
+  layer,
   menu,
   menuLayout,
   menuDivider,
@@ -72,6 +74,13 @@ function short(name) {
   return name.replace(/^Claude /, "");
 }
 
+function displayName(model, slug) {
+  return short(model?.name ?? slug ?? "Choose model").replace(
+    /^gpt-(\d+(?:\.\d+)?)-([a-z])/i,
+    (_, version, letter) => "GPT-" + version + " " + letter.toUpperCase(),
+  );
+}
+
 function entriesOf(providers) {
   return providers.flatMap((provider) => provider.models.map((model) => ({ provider, model })));
 }
@@ -91,6 +100,10 @@ function modelKeys(providers, prefix = "model-") {
   for (const provider of providers) {
     const map = new Map();
     for (const model of provider.models) {
+      if (model.slug === undefined) {
+        map.set(model, "writer-default-" + provider.id);
+        continue;
+      }
       const base =
         counts.get(model.slug) > 1 ? prefix + provider.id + ":" + model.slug : prefix + model.slug;
       let key = base;
@@ -127,7 +140,7 @@ function effortOf(model, values) {
 }
 
 function effortLabel(option) {
-  if (option?.id === "xhigh") return "xHigh";
+  if (option?.id === "xhigh") return "Extra High";
   if (option?.id === "persistent") return "Persistent";
   return option?.label;
 }
@@ -311,7 +324,7 @@ function chevron() {
   return row({ w: 10, h: 10, center: true, rotate: 90 }, [icon("right", "text-weaker", 10)]);
 }
 
-function choiceRow({ key, title, selected, onPress, leading, trailing }) {
+function choiceRow({ key, title, selected, onPress, leading, trailing, inline }) {
   return row(
     {
       key,
@@ -323,7 +336,7 @@ function choiceRow({ key, title, selected, onPress, leading, trailing }) {
       enter: "none",
       exit: "none",
       w: "full",
-      h: 30,
+      h: inline ? 32 : 30,
       shrink: false,
       px: menuLayout.rowPad,
       gap: 8,
@@ -335,7 +348,7 @@ function choiceRow({ key, title, selected, onPress, leading, trailing }) {
     [
       ...leading,
       selected ? icon("check", "text-interactive", 13) : null,
-      box({ grow: 1 }),
+      inline ? null : box({ grow: 1 }),
       ...trailing,
     ],
   );
@@ -356,7 +369,7 @@ function presetRow(chosen, index, pick, providers) {
       close();
     },
     leading: [
-      agentIcon(entry.provider.driver, 14),
+      agentIcon(entry.provider.driver, 14, entry.provider.id, entry.provider.accentColor),
       label(name, "control", { color: "text-strong", weight: selected ? 500 : 400 }),
       traits ? label(traits, "meta", { truncate: true }) : null,
     ],
@@ -364,19 +377,23 @@ function presetRow(chosen, index, pick, providers) {
   });
 }
 
-function modelRow(entry, pick, choose, withAgent, key) {
+function modelRow(entry, pick, choose, withAgent, key, inline = false) {
   const { provider, model } = entry;
   const selected = pick.provider === provider.id && pick.slug === model.slug;
   const entryRow = choiceRow({
     key,
     title: short(model.name),
+    inline,
     selected,
     onPress: () => choose(entry),
     leading: [
-      withAgent ? agentIcon(provider.driver, 14) : null,
+      withAgent || inline
+        ? agentIcon(provider.driver, 14, provider.id, provider.accentColor)
+        : null,
       label(short(model.name), "control", {
         color: "text-strong",
         weight: selected ? 500 : 400,
+        grow: inline ? 1 : undefined,
         truncate: true,
       }),
     ],
@@ -386,7 +403,7 @@ function modelRow(entry, pick, choose, withAgent, key) {
 }
 
 function railButton(key, child, selected, title) {
-  return row(
+  const node = row(
     {
       key: "rail-" + key,
       role: "tab",
@@ -405,25 +422,20 @@ function railButton(key, child, selected, title) {
       h: tabSize,
       center: true,
       radius: radius.md,
-      fill: selected ? "surface-2" : undefined,
-      shadow: selected ? "raised" : undefined,
+
       hover: selected ? undefined : "surface-hover",
     },
-    [child],
+    [selection("model-rail", selected), child],
   );
+  return selected ? layer(-1, node) : node;
 }
 
-function optionSelect(key, title, value, symbols = []) {
-  return select(
-    key,
-    title + ": " + value,
-    { w: optionWidth, minW: 0, shrink: true, px: 10, gap: 7 },
-    [
-      label(title, "control", { grow: 1, shrink: false }),
-      ...symbols.map((symbol) => icon(symbol, "icon-base", 14)),
-      label(value, "control", { color: "text-strong", weight: 500, minW: 0, truncate: true }),
-    ],
-  );
+function optionSelect(key, title, value, symbols = [], width = optionWidth) {
+  return select(key, title + ": " + value, { w: width, minW: 0, shrink: true, px: 10, gap: 7 }, [
+    label(title, "control", { grow: 1, shrink: false }),
+    ...symbols.map((symbol) => icon(symbol, "icon-base", 14)),
+    label(value, "control", { color: "text-strong", weight: 500, minW: 0, truncate: true }),
+  ]);
 }
 
 function optionItem(props) {
@@ -510,13 +522,14 @@ function dropdown(anchor, side, align, child) {
   );
 }
 
-function modelSearch(first) {
+function modelSearch(first, inline) {
   return row(
     {
       key: "model-query",
+      ...(inline ? { fill: "bg-base", shadow: "input", radius: radius.lg } : {}),
       w: "full",
       h: 34,
-      px: menuLayout.rowPad,
+      px: inline ? 10 : menuLayout.rowPad,
       gap: 8,
       align: "center",
       shrink: false,
@@ -525,13 +538,14 @@ function modelSearch(first) {
       icon("find", "text-weaker", 14),
       col({ grow: 1, minW: 0 }, [
         textField({
-          id: "model-search-" + searches,
+          id: inline ? "setup-model-search" : "model-search-" + searches,
           autoFocus: true,
           transient: true,
           downTo: first,
-          placeholder: "Search all models",
+          placeholder: inline ? "Search models" : "Search all models",
           onChange: ({ text }) => {
-            query = text;
+            if (inline) inline.query = text;
+            else query = text;
           },
         }),
       ]),
@@ -539,7 +553,48 @@ function modelSearch(first) {
   );
 }
 
-function modelMenu(pick, providers, change, actions) {
+function modelOptions(current, pick, change, inline) {
+  const mode = modeOf(current?.model, pick.options);
+  const effort = effortOf(current?.model, pick.options);
+  if (!mode.offered && !effort.options.length) return null;
+  const width = inline ? (inline.width - footerGap) / 2 : optionWidth;
+  if (sub === "effort" && effort.options.length)
+    floating = dropdown(
+      "effort",
+      "top",
+      "start",
+      effortMenu("effort", effort, pick.options, width, change),
+    );
+  if (sub === "speed" && mode.offered)
+    floating = dropdown(
+      "speed",
+      "top",
+      "end",
+      modeMenu("speed-menu", current.model, pick.options, width, change),
+    );
+  return row(
+    {
+      key: "model-options",
+      w: "full",
+      pad: inline ? 0 : footerPad,
+      gap: footerGap,
+      align: "center",
+      shrink: false,
+    },
+    [
+      effort.options.length
+        ? optionSelect("effort", "Effort", effortLabel(effort.selected) ?? "Default", [], width)
+        : null,
+      mode.speed
+        ? optionSelect("speed", "Speed", mode.speed.title, mode.symbols, width)
+        : mode.offered
+          ? optionSelect("speed", "Mode", mode.extra || "Standard", [], width)
+          : null,
+    ],
+  );
+}
+
+function modelMenu(pick, providers, change, actions, dismiss = close) {
   const ready = providers.length > 0;
   if (!ready && !actions?.catalogPending && !actions?.catalogError)
     return menu({ key: "empty-models", width: 220, label: "Model" }, [
@@ -550,25 +605,62 @@ function modelMenu(pick, providers, change, actions) {
   const entries = entriesOf(providers);
   const keys = modelKeys(providers);
   const current = entryOf(providers, pick.provider, pick.slug);
-  const mode = modeOf(current?.model, pick.options);
+  const preview =
+    actions?.inline || query || current?.provider.id === tab
+      ? null
+      : providers.find((p) => p.id === tab);
+  const firstModel = preview?.models[0];
+  const previewPick = firstModel?.slug
+    ? { provider: tab, slug: firstModel.slug, options: {} }
+    : pick;
+  const footer = modelOptions(
+    previewPick === pick ? current : { model: firstModel },
+    previewPick,
+    previewPick === pick
+      ? change
+      : () => {
+          Object.assign(pick, previewPick);
+          change?.();
+        },
+    actions?.inline,
+  );
   const choose = ({ provider, model }) => {
-    if (change && pick.provider === provider.id && pick.slug === model.slug) return close();
+    const stay = actions?.keepOpen;
+    if (change && pick.provider === provider.id && pick.slug === model.slug) {
+      return stay ? undefined : dismiss();
+    }
     pick.provider = provider.id;
     pick.slug = model.slug;
     pick.options = fit(model, pick.options, current?.model);
     change?.();
-    close();
+    if (!stay) dismiss();
   };
-  const needle = query.trim().toLowerCase();
+  const availablePresets = change ? [] : presets;
+  const inline = actions?.inline;
+  const needle = (inline?.query ?? query).trim().toLowerCase();
   const matches = ({ provider, model }) =>
     short(model.name).toLowerCase().includes(needle) ||
     provider.name.toLowerCase().includes(needle);
+  if (inline) {
+    const models = entries.filter(matches);
+    const first = models[0] && keys.keyOf(models[0].provider, models[0].model);
+    return col({ key: "setup-model", w: "full", gap: 6, shrink: false }, [
+      modelSearch(first, inline),
+      col({ key: "setup-models", w: "full", maxH: 236, scrollY: true, gap: 2 }, [
+        ...models.map((entry) =>
+          modelRow(entry, pick, choose, false, keys.keyOf(entry.provider, entry.model), true),
+        ),
+        models.length ? null : label("No models match", "control"),
+      ]),
+      footer,
+    ]);
+  }
   let list;
   let first;
   let resultsHeight = 0;
   if (!ready) list = null;
   else if (needle) {
-    const found = presets
+    const found = availablePresets
       .map((chosen, index) => ({
         chosen,
         index,
@@ -595,7 +687,7 @@ function modelMenu(pick, providers, change, actions) {
             label("No models match", "control", { color: "text-weaker" }),
           ]),
     ];
-  } else if (tab === "presets") {
+  } else if (!change && tab === "presets") {
     first = presets[0]?.id ?? "presets-edit";
     list = [
       ...presets.map((chosen, index) => presetRow(chosen, index, pick, providers)),
@@ -633,25 +725,9 @@ function modelMenu(pick, providers, change, actions) {
   }
   const tallest = Math.max(
     resultsHeight,
-    presets.length * rowPitch + 40,
+    availablePresets.length * rowPitch + 40,
     ...providers.map((provider) => provider.models.length * rowPitch),
   );
-  const effort = effortOf(current?.model, pick.options);
-  const showOptions = mode.offered || effort.options.length > 0;
-  if (sub === "effort" && effort.options.length)
-    floating = dropdown(
-      "effort",
-      "top",
-      "start",
-      effortMenu("effort", effort, pick.options, optionWidth, change),
-    );
-  if (sub === "speed" && mode.offered)
-    floating = dropdown(
-      "speed",
-      "top",
-      "end",
-      modeMenu("speed-menu", current.model, pick.options, optionWidth, change),
-    );
   return col(
     {
       key: "model-menu",
@@ -676,7 +752,12 @@ function modelMenu(pick, providers, change, actions) {
                       "Presets",
                     ),
                 ...providers.map((p) =>
-                  railButton(p.id, agentIcon(p.driver, 16), tab === p.id, p.name),
+                  railButton(
+                    p.id,
+                    agentIcon(p.driver, 16, p.id, p.accentColor),
+                    tab === p.id,
+                    p.name,
+                  ),
                 ),
               ]),
             ])
@@ -723,31 +804,10 @@ function modelMenu(pick, providers, change, actions) {
           ],
         ),
       ]),
-      showOptions
+      footer
         ? box({ key: "model-divider", w: "full", h: 1, fill: "border-weak", shrink: false })
         : null,
-      showOptions
-        ? row(
-            {
-              key: "model-options",
-              w: "full",
-              pad: footerPad,
-              gap: footerGap,
-              align: "center",
-              shrink: false,
-            },
-            [
-              effort.options.length
-                ? optionSelect("effort", "Effort", effortLabel(effort.selected) ?? "Default")
-                : null,
-              mode.speed
-                ? optionSelect("speed", "Speed", mode.speed.title, mode.symbols)
-                : mode.offered
-                  ? optionSelect("speed", "Mode", mode.extra || "Standard")
-                  : null,
-            ],
-          )
-        : null,
+      footer,
     ],
   );
 }
@@ -810,7 +870,7 @@ function editRow(chosen, index, providers) {
             menuItem({
               key: dropdownKeys.keyOf(provider, model),
               title: short(model.name),
-              leading: agentIcon(provider.driver, 14),
+              leading: agentIcon(provider.driver, 14, provider.id, provider.accentColor),
               trailing: dropdownKeys.colliding(model.slug)
                 ? [label(provider.name, "meta")]
                 : undefined,
@@ -875,7 +935,7 @@ function editRow(chosen, index, providers) {
         label(shortcutLabel(index), "reference", { size: 11, lineHeight: 14 }),
       ]),
       select(keys.model, "Model: " + name, { grow: 1, minW: 0 }, [
-        agentIcon(entry.provider.driver, 13),
+        agentIcon(entry.provider.driver, 13, entry.provider.id, entry.provider.accentColor),
         label(name, "control", { color: "text-strong", grow: 1, truncate: true }),
       ]),
       select(keys.effort, "Effort: " + effort, { w: 106 }, [
@@ -1022,10 +1082,7 @@ function controls(thread, providers, actions) {
   if ((open === "model" && !canPick) || (open === "access" && !canSetAccess)) close();
   const entry = entryOf(providers, pick.provider, pick.slug);
   const level = access.find((a) => a.mode === pick.mode) ?? access[2];
-  const name = short(entry?.model.name ?? pick.slug ?? "Choose model").replace(
-    /^gpt-(\d+(?:\.\d+)?)-([a-z])/i,
-    (_, version, letter) => "GPT-" + version + " " + letter.toUpperCase(),
-  );
+  const name = displayName(entry?.model, pick.slug);
   const { effort, symbols, summary } = traitsOf(entry?.model, pick.options);
   const picking = open === "model" || open === "presets";
   const field = "composer-" + thread.threadId;
@@ -1078,7 +1135,14 @@ function controls(thread, providers, actions) {
             hover: canPick ? "surface-hover" : undefined,
           },
           [
-            agentIcon(provider?.driver ?? pick.provider, 16, null),
+            agentIcon(
+              provider?.driver === "acpRegistry"
+                ? pick.provider
+                : (provider?.driver ?? pick.provider),
+              16,
+              null,
+              provider?.accentColor,
+            ),
             label(name, "control", { truncate: true, minW: 0 }),
             effort
               ? label(effort, "control", {
@@ -1114,4 +1178,152 @@ function controls(thread, providers, actions) {
   };
 }
 
-module.exports = { controls, setDefaultPresets };
+function settingsModelPicker({
+  key: customKey,
+  writer,
+  inline,
+  value,
+  providers,
+  disabled,
+  onChange,
+  refresh,
+  open: isOpen,
+  onOpen,
+  onDismiss,
+  error,
+}) {
+  const key = customKey ?? (writer ? "setting-writer" : "setting-model");
+  const agentId = writer ? value.agent : value?.instanceId;
+  const provider = providers?.find((p) => p.id === agentId);
+  const model = provider?.models?.find((m) => m.slug === value?.model);
+  const agent =
+    provider?.name ??
+    { claudeAgent: "Claude Code", codex: "Codex", grokBuild: "Grok Build" }[agentId] ??
+    "Provider";
+  const display = value?.model
+    ? displayName(model, value.model)
+    : writer
+      ? agent + " · Default"
+      : "Choose model";
+  const pick = writer
+    ? { provider: agentId, slug: value.model, options: {} }
+    : pickOf({ modelSelection: value }, providers, true);
+  if (inline) {
+    floating = null;
+    const content = modelMenu(
+      pick,
+      providers,
+      () => onChange(selectionOf(pick).modelSelection),
+      { inline },
+      dismissDropdown,
+    );
+    return { content, options: floating };
+  }
+  const traits = writer ? { effort: "", symbols: [], summary: "" } : traitsOf(model, pick.options);
+  const detail = traits.summary;
+  const trigger = row(
+    {
+      key,
+      ...control,
+      role: "button",
+      label:
+        (writer ? "Text generation model: " : "Default model: ") +
+        (value?.model ? agent + ", " : "") +
+        display +
+        (detail ? ", " + detail : ""),
+      selected: isOpen,
+      disabled,
+      focusable: !disabled,
+      onPress: disabled
+        ? undefined
+        : () => {
+            if (isOpen) return onDismiss();
+            close();
+            tab = agentId;
+            onOpen();
+            refresh();
+          },
+      hoverTransition: 0.1,
+      fill: isOpen ? "surface-press" : "surface-hover",
+      hover: disabled ? undefined : "surface-2",
+      press: "surface-press",
+    },
+    [
+      agentId
+        ? agentIcon(
+            provider?.driver === "acpRegistry" ? agentId : (provider?.driver ?? agentId),
+            16,
+            null,
+            provider?.accentColor,
+          )
+        : null,
+      label(display, "control", {
+        color: disabled ? "text-weaker" : "text-strong",
+        maxW: detail ? 160 : 240,
+        truncate: true,
+      }),
+      traits.effort
+        ? label(traits.effort, "control", {
+            key: key + "-effort",
+            color: "text-weak",
+            shrink: false,
+          })
+        : null,
+      ...traits.symbols.map((symbol) =>
+        box(
+          {
+            key: key + "-mode-" + (symbol === "mode" ? "standard" : symbol),
+            shrink: false,
+            center: true,
+          },
+          [icon(symbol, disabled ? "icon-weaker" : "icon-base", 14)],
+        ),
+      ),
+      icon("down", disabled ? "icon-weaker" : "icon-base", 12),
+    ],
+  );
+  if (!isOpen) return { trigger, overlay: null };
+
+  const available = writer
+    ? (providers ?? [])
+        .filter(
+          (p) =>
+            p.available &&
+            p.textGeneration === true &&
+            p.textFromCode === true &&
+            p.installed !== false &&
+            p.auth?.status !== "unauthenticated",
+        )
+        .map(({ id, name, driver, models }) => ({
+          id,
+          name,
+          driver,
+          models: [
+            { name: "Agent default" },
+            ...(models ?? [])
+              .filter((m) => m.supportsTextGeneration !== false)
+              .map((m) => ({ slug: m.slug, name: m.name })),
+          ],
+        }))
+    : (providers ?? []).filter((p) => p.available !== false && p.models?.length);
+  const change = () =>
+    onChange(
+      writer
+        ? { agent: pick.provider, ...(pick.slug ? { model: pick.slug } : {}) }
+        : selectionOf(pick).modelSelection,
+    );
+  const actions = {
+    keepOpen: !writer,
+    catalogPending: providers === null,
+    catalogError: error,
+    refreshModels: refresh,
+  };
+  floating = null;
+  const overlay = anchored(
+    { anchor: key, side: "bottom", align: "end", gap: 4, onDismiss, focusReturn: key },
+    [modelMenu(pick, available, change, actions, onDismiss)],
+  );
+  return { trigger, overlay, options: floating };
+}
+
+module.exports = { access, controls, setDefaultPresets, settingsModelPicker };

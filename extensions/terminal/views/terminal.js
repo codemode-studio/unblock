@@ -1,3 +1,4 @@
+const { modal } = require("@rune/ui");
 const ui = require("./view");
 const { col, row, box, label, icon, iconButton, button } = ui;
 const sessions = new Map();
@@ -219,6 +220,52 @@ function prompt(state, id, live, prefix) {
   );
 }
 
+function endSession(state) {
+  state.confirmEnd = false;
+  state.pending = null;
+  state.pty.end();
+}
+
+function endDialog(state) {
+  const cancel = () => {
+    state.confirmEnd = false;
+  };
+  return modal({ focusReturn: "terminal-menu", onDismiss: cancel }, [
+    col(
+      {
+        key: "terminal-end-dialog",
+        role: "dialog",
+        label: "End terminal session?",
+        w: 300,
+        pad: 14,
+        gap: 12,
+        fill: "surface-floating",
+        radius: ui.radius.panel,
+        shadow: "overlay",
+      },
+      [
+        col({ w: "full", gap: 6 }, [
+          label("End terminal session?", "control", { color: "text-strong", weight: 500 }),
+          label("This stops the shell and any commands running in it.", "meta", {
+            wrap: true,
+            color: "text-weak",
+          }),
+        ]),
+        ui.dialogActions([
+          button({ key: "terminal-end-cancel", title: "Cancel", compact: true, onPress: cancel }),
+          button({
+            key: "terminal-end-confirm",
+            title: "End session",
+            compact: true,
+            danger: true,
+            onPress: () => endSession(state),
+          }),
+        ]),
+      ],
+    ),
+  ]);
+}
+
 function sessionMenu(state, terminals, input) {
   const current = state.pty.session;
   const available = input.live
@@ -287,8 +334,8 @@ function sessionMenu(state, terminals, input) {
               symbol: "delete",
               danger: true,
               onPress: action(() => {
-                state.pty.end();
-                state.pending = null;
+                if (input.confirmEnd) state.confirmEnd = true;
+                else endSession(state);
               }),
             })
           : null,
@@ -444,6 +491,7 @@ module.exports = (input) => {
           ],
       state.renaming ? "rename-toolbar" : "surface-toolbar",
     ),
+    state.confirmEnd && live?.writable && session.status === "running" ? endDialog(state) : null,
     find ? ui.findBar(id, find, cache.plain, () => setFind(null)) : null,
     col(
       {

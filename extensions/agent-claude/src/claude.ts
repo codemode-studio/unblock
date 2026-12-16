@@ -4,6 +4,7 @@ import {
   defaultInstanceIdForDriver,
   type OrchestrationV2ProviderCapabilities,
   ProviderDriverKind,
+  ProviderInstanceId,
   type ServerProviderAuth,
 } from "@unblock/orchestration-contracts";
 import {
@@ -137,12 +138,27 @@ const capabilities: OrchestrationV2ProviderCapabilities = {
   },
 };
 
-export const descriptorFor = (probed: Probed): Provider.Descriptor => ({
+export interface Identity {
+  readonly id: ProviderInstanceId;
+  readonly name: string;
+  readonly accentColor?: string;
+}
+
+export const DEFAULT_IDENTITY: Identity = {
   id: INSTANCE,
   name: "Claude Code",
+};
+
+export const descriptorFor = (
+  probed: Probed,
+  identity: Identity = DEFAULT_IDENTITY,
+): Provider.Descriptor => ({
+  id: identity.id,
+  name: identity.name,
   driver: DRIVER,
   capabilities,
   available: probed.reason === undefined,
+  ...(identity.accentColor === undefined ? {} : { accentColor: identity.accentColor }),
   ...(probed.reason === undefined ? {} : { reason: probed.reason }),
   ...(probed.installed === undefined ? {} : { installed: probed.installed }),
   ...(probed.version === null ? {} : { version: probed.version }),
@@ -162,7 +178,10 @@ export const probe = (settings: ClaudeSettings) =>
 export const adapterFor = (
   settings: ClaudeSettings,
   onUsageLimits: (report: ProviderUsageLimitsReport) => Effect.Effect<void>,
-) => Effect.flatMap(runtime, (loaded) => loaded.adapterFor(settings, onUsageLimits));
+  identity: Identity = DEFAULT_IDENTITY,
+) => Effect.flatMap(runtime, (loaded) => loaded.adapterFor(settings, onUsageLimits, identity));
 
-export const textGenerationFor = (settings: ClaudeSettings) =>
-  Effect.flatMap(runtime, (loaded) => loaded.textGenerationFor(settings));
+export const textGenerationFor = (
+  settings: ClaudeSettings,
+  identity: Identity = DEFAULT_IDENTITY,
+) => Effect.flatMap(runtime, (loaded) => loaded.textGenerationFor(settings, identity));

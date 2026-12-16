@@ -11,6 +11,19 @@ export const HostAccounts = Setting.make("source-control.accounts", {
     'The login Unblock acts as on each host, such as {"github.com": "donnes-personal"}. A host left out uses the account its command has active.',
   schema: Schema.Record(Schema.String, Schema.String),
   default: {},
+  ui: {
+    page: "accounts",
+    sectionKey: "section.sourceControl",
+    sectionOrder: 10,
+    order: 20,
+    scopes: ["user", "space"],
+    labelKey: "setting.accounts.label",
+    control: "string-record",
+    emptyLabelKey: "setting.accounts.empty",
+    countKey: "setting.accounts.count",
+    sensitive: true,
+    sensitiveLabelKey: "setting.accounts.sensitive",
+  },
 });
 
 export const ProjectAccounts = Setting.make("source-control.projectAccounts", {
@@ -19,6 +32,20 @@ export const ProjectAccounts = Setting.make("source-control.projectAccounts", {
     'The login Unblock acts as for one repository, keyed by its identity, such as {"github.com/donnes/monodrive": "donnes-work"}. It outranks the host\'s account.',
   schema: Schema.Record(Schema.String, Schema.String),
   default: {},
+  ui: {
+    page: "accounts",
+    sectionKey: "section.sourceControl",
+    sectionOrder: 10,
+    order: 30,
+    scopes: ["user", "space", "project"],
+    labelKey: "setting.projectAccounts.label",
+    hintKey: "setting.projectAccounts.hint",
+    control: "string-record",
+    emptyLabelKey: "setting.projectAccounts.empty",
+    countKey: "setting.projectAccounts.count",
+    sensitive: true,
+    sensitiveLabelKey: "setting.projectAccounts.sensitive",
+  },
 });
 
 export const SavedToken = Setting.make("source-control.token", {

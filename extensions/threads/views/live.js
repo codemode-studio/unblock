@@ -11,6 +11,8 @@ const {
   noProject,
 } = require("./view");
 const timeline = require("./thread");
+const queue = require("./queue");
+const requestCard = require("./request");
 const header = require("./header");
 const context = require("./context");
 const threadRow = require("./line");
@@ -38,8 +40,21 @@ let streamRevision = 0;
 let loaded = false;
 let items = new Map();
 const decisions = new Map();
+const runtimeRequests = new Map();
+const messages = new Map();
+const providerSessions = new Map();
+const occupiedThreads = new Set();
+const emptyThreads = new Set();
 let run;
 const runs = new Map();
+const ACTIVE_RUN_STATUSES = new Set(["preparing", "starting", "running", "waiting"]);
+const QUEUE_COMMANDS = new Set([
+  "threads.editQueued",
+  "threads.moveQueued",
+  "threads.cancelQueued",
+  "threads.startQueued",
+  "threads.steerQueued",
+]);
 let pending;
 let awaitingRun;
 let loadError;
@@ -65,7 +80,7 @@ function call(method, id, input) {
 
 function command(id, input, text) {
   if (pending) return;
-  const threadId = input.threadId ?? "new";
+  const threadId = input.threadId ?? input.bot ?? "new";
   commandErrors.delete(threadId);
   pending = {
     key: call("command.invoke", id, input),
@@ -98,6 +113,9 @@ function resetThread(threadId) {
     older = null;
     items.clear();
     decisions.clear();
+    runtimeRequests.clear();
+    messages.clear();
+    providerSessions.clear();
     runs.clear();
   } else if (older) older.key = null;
   stream = null;
@@ -131,12 +149,52 @@ function subscribe(threadId) {
 }
 
 function recordDecision(request) {
-  if (request.decision) decisions.set(request.id, { decision: request.decision });
-  else decisions.delete(request.id);
+  runtimeRequests.set(request.id, request);
+  if (request.decision || request.answers || (request.status && request.status !== "pending")) {
+    decisions.set(request.id, {
+      decision: request.decision,
+      note: request.feedback,
+      answers: request.answers,
+      status: request.status,
+    });
+  } else {
+    decisions.delete(request.id);
+  }
+}
+
+function resolveRun() {
+  let activeMatch = null;
+  let latest = null;
+  for (const candidate of runs.values()) {
+    if (candidate.queueHeld || candidate.status === "queued") continue;
+    if (ACTIVE_RUN_STATUSES.has(candidate.status)) {
+      if (!activeMatch || (candidate.ordinal ?? 0) >= (activeMatch.ordinal ?? 0))
+        activeMatch = candidate;
+    }
+    if (
+      candidate.status !== "cancelled" &&
+      (!latest || (candidate.ordinal ?? 0) >= (latest.ordinal ?? 0))
+    )
+      latest = candidate;
+  }
+  return activeMatch ?? latest;
 }
 
 function activeRun() {
-  return ["preparing", "starting", "running", "waiting"].includes(run?.status) ? run : null;
+  return ACTIVE_RUN_STATUSES.has(run?.status) ? run : null;
+}
+
+function hasQueuedRuns() {
+  for (const candidate of runs.values()) {
+    if (candidate.status === "queued") return true;
+  }
+  return false;
+}
+
+function markOccupied(threadId) {
+  if (!threadId || threadId === "new") return;
+  occupiedThreads.add(threadId);
+  emptyThreads.delete(threadId);
 }
 
 function apply(item) {
@@ -152,15 +210,57 @@ function apply(item) {
       }
     } else older = historyPage(item.historyCursor);
     decisions.clear();
+    runtimeRequests.clear();
     for (const request of item.projection.runtimeRequests ?? []) recordDecision(request);
+    messages.clear();
+    for (const message of item.projection.messages ?? []) messages.set(message.id, message);
+    providerSessions.clear();
+    for (const ps of item.projection.providerSessions ?? []) providerSessions.set(ps.id, ps);
     items = new Map();
     for (const entry of item.projection.visibleTurnItems) items.set(entry.item.id, entry.item);
     runs.clear();
     for (const r of item.projection.runs) runs.set(r.id, r);
-    run = item.projection.runs.findLast((r) => !r.queueHeld && r.status !== "queued");
+    run = resolveRun();
     meter = context(item.projection, runs);
     selectedThread = item.projection.thread;
+    if (selectedThread?.title) {
+      const {
+        title,
+        projectId,
+        modelSelection,
+        providerInstanceId,
+        runtimeMode,
+        branch,
+        worktreePath,
+        settledAt,
+      } = selectedThread;
+      timeline.patch(active, {
+        opened: {
+          threadId: active,
+          title,
+          projectId,
+          modelSelection,
+          providerInstanceId,
+          runtimeMode,
+          branch,
+          worktreePath,
+          settledAt,
+          section: settledAt ? "settled" : "active",
+          working: !!activeRun(),
+        },
+      });
+    }
     loaded = true;
+    if (active) {
+      const hasContent =
+        items.size > 0 ||
+        !!older?.cursor ||
+        !!older?.items.size ||
+        hasQueuedRuns() ||
+        !!activeRun();
+      if (hasContent) markOccupied(active);
+      else if (!occupiedThreads.has(active)) emptyThreads.add(active);
+    }
     return true;
   }
   if (item.kind === "event") {
@@ -168,15 +268,30 @@ function apply(item) {
     const runChanged = type === "run.created" || type === "run.updated";
     if (runChanged) runs.set(payload.id, payload);
     meter?.update(type, payload);
-    if (type === "thread.auto-settle-set" && payload.id === active) selectedThread = payload;
+    if (
+      (type === "thread.auto-settle-set" ||
+        type === "thread.settled" ||
+        type === "thread.unsettled" ||
+        type === "thread.metadata-updated") &&
+      payload?.id === active
+    ) {
+      const settledChanged = selectedThread?.settledOverride !== payload.settledOverride;
+      selectedThread = payload;
+      return settledChanged;
+    }
     if (runChanged) {
-      if (
-        !payload.queueHeld &&
-        payload.status !== "queued" &&
-        (!run || run.id === payload.id || payload.ordinal >= run.ordinal)
-      )
-        run = payload;
+      run = resolveRun();
+      if (active && (payload.status === "queued" || ACTIVE_RUN_STATUSES.has(payload.status)))
+        markOccupied(active);
       return true;
+    }
+    if (type === "message.updated") {
+      messages.set(payload.id, payload);
+      return payload.role === "user";
+    }
+    if (type === "provider-session.updated") {
+      providerSessions.set(payload.id, payload);
+      return hasQueuedRuns();
     }
     if (type === "runtime-request.updated") {
       recordDecision(payload);
@@ -185,6 +300,8 @@ function apply(item) {
     if (type !== "turn-item.updated") return false;
     if (older?.items.has(payload.id)) older.items.set(payload.id, payload);
     else items.set(payload.id, payload);
+    if (active && payload.type === "user_message" && payload.status !== "cancelled")
+      markOccupied(active);
     return true;
   }
   if (item.kind !== "text-delta" || item.target === "plan") return false;
@@ -305,11 +422,23 @@ function refresh() {
       preview = submission;
     }
   }
-  timeline.update(current, list, decisions, activeRun(), runs, preview, older?.items);
-  if (received) return confirmed(current);
+  timeline.update(
+    current,
+    list,
+    decisions,
+    activeRun(),
+    runs,
+    preview,
+    older?.items,
+    runtimeRequests,
+  );
+  if (received) {
+    markOccupied(current);
+    return confirmed(current);
+  }
 }
 
-function sendSubmitted(queue) {
+function sendSubmitted(queued) {
   const { threadId, text, attachments: files } = submission;
   submission.clientId = crypto.randomUUID();
   command(
@@ -318,7 +447,7 @@ function sendSubmitted(queue) {
       threadId,
       messageId: submission.clientId,
       text,
-      ...(queue ? { mode: "queue" } : {}),
+      ...(queued ? { mode: "queue" } : {}),
       ...(files?.length ? { attachments: files.map((file) => file.id) } : {}),
     },
     text,
@@ -745,8 +874,16 @@ function receive(frame) {
         if (id === "threads.create") created = null;
         return restore;
       }
+      if (QUEUE_COMMANDS.has(id)) {
+        queue.recordResult(owner, id, reason, text);
+        return;
+      }
       commandErrors.set(owner, { reason, text });
       if (id === "threads.setModel" && active === owner) modelChoice = null;
+    } else if (id === "bots.send") {
+      timeline.patch(owner, { botThread: frame.result.threadId });
+    } else if (QUEUE_COMMANDS.has(id)) {
+      queue.recordResult(owner, id, null);
     } else if (id === "threads.setModel") {
       if (active === owner && modelChoice && !sameModel(modelChoice, model))
         chooseModel(modelChoice);
@@ -759,6 +896,8 @@ function receive(frame) {
       if (!active && activeDraft === submission.draftVersion) return threadId;
     } else if (id === "threads.send") {
       const { delivery, runId, messageId } = frame.result;
+      if (delivery === "started" || delivery === "steered" || delivery === "queued")
+        markOccupied(submission.threadId);
       if (delivery === "started" && active === submission.threadId) awaitingRun = runId;
       if (messageId && delivery !== "queued") {
         submission.messageId = messageId;
@@ -782,7 +921,9 @@ function offline() {
   let restore;
   if (pending?.id === "threads.send" || pending?.id === "threads.create")
     restore = recover(unknownOutcome, true);
-  else if (pending) {
+  else if (pending && QUEUE_COMMANDS.has(pending.id)) {
+    queue.recordResult(pending.threadId, pending.id, unknownOutcome, pending.text);
+  } else if (pending) {
     commandErrors.set(pending.threadId, { reason: unknownOutcome, text: pending.text });
   }
   for (const send of recoveries.values()) {
@@ -811,21 +952,43 @@ function refreshModels() {
   catalog = call("command.invoke", "threads.providers", {});
 }
 
-function draftInput({ project, projects, draftVersion, group }) {
+function draftInput({ project, projects, draftVersion, group, defaultWorkspace }) {
   const target =
     projects?.find((p) => p.id === project?.id) ?? (group && project ? project : noProject);
   return {
     group,
+    defaultWorkspace,
     draftVersion,
     project: projects ? target : project,
     projects: projects ? [noProject, ...projects] : [],
   };
 }
 
+function visibleProviders(list, hiddenModels, currentSelection) {
+  if (!hiddenModels || typeof hiddenModels !== "object") return list;
+  return list
+    .map((provider) => {
+      const hidden = hiddenModels[provider.id];
+      if (!Array.isArray(hidden) || hidden.length === 0) return provider;
+      const models = (provider.models ?? []).filter(
+        (m) =>
+          !hidden.includes(m.slug) ||
+          (currentSelection?.instanceId === provider.id && currentSelection?.model === m.slug),
+      );
+      return { ...provider, models };
+    })
+    .filter((provider) => (provider.models?.length ?? 0) > 0);
+}
+
 function draftComposer(view, input) {
   const { source, projectReady } = input;
   const base = draftInput(input);
-  return timeline.draft(view, base, providers, {
+  const shownProviders = visibleProviders(
+    providers,
+    input.hiddenModels,
+    draftChoice?.modelSelection,
+  );
+  return timeline.draft(view, base, shownProviders, {
     loadError: input.projectError,
     refreshModels,
     catalogPending,
@@ -839,14 +1002,21 @@ function draftComposer(view, input) {
     ...attachments.controls("new", call, !!pending || !projectReady),
     template(selected) {
       if (draftChoice?.projectId !== selected.id) {
-        draftChoice = { projectId: selected.id, runtimeMode: "approval-required" };
+        draftChoice = {
+          projectId: selected.id,
+          runtimeMode: input.defaultPermissions ?? "approval-required",
+        };
       }
       const inherited =
         selected.noProject || selected.id === source?.projectId ? source?.modelSelection : null;
       return {
         threadId: "new",
         runtimeMode: draftChoice.runtimeMode,
-        modelSelection: draftChoice.modelSelection ?? inherited ?? selected.defaultModelSelection,
+        modelSelection:
+          draftChoice.modelSelection ??
+          selected.defaultModelSelection ??
+          input.defaultModel ??
+          inherited,
       };
     },
     access(mode) {
@@ -887,35 +1057,116 @@ function commandFeedback(threadId) {
   });
 }
 
+function steeringCapability(provider) {
+  let turns = null;
+  for (const s of providerSessions.values()) {
+    if (s.status !== "stopped" && s.status !== "error" && s.capabilities?.turns) {
+      turns = s.capabilities.turns;
+    }
+  }
+  turns ??= provider?.capabilities?.turns;
+  if (!turns) return undefined;
+  return (
+    turns.supportsActiveSteering === true ||
+    (turns.supportsInterrupt === true && turns.supportsSteeringByInterruptRestart === true)
+  );
+}
+
 function content(view, input) {
   const { thread, connected, draft, cwd } = input;
   if (draft && !(pending?.id === "threads.create" && activeDraft === submission?.draftVersion))
     return draftComposer(view, input);
-  const threadId = thread?.threadId ?? "new";
-  const unavailable = !connected || !loaded;
+  const bot = input.bot;
+  const threadId = thread?.threadId ?? bot?.id ?? "new";
+  const unavailable = !connected || (!loaded && !!thread);
   const running = unavailable ? null : activeRun();
-  const current = created?.threadId === threadId ? { ...created, ...thread } : thread;
+  const current =
+    created?.threadId === threadId ? { ...created, ...thread } : (thread ?? { threadId });
   const savingModel = pending?.id === "threads.setModel" && !!modelChoice;
   if (!savingModel && modelChoice && sameModel(modelChoice, current.modelSelection))
     modelChoice = null;
   const modelSelection = modelChoice ?? current.modelSelection ?? running?.modelSelection;
   const provider = providers.find((p) => p.id === modelSelection?.instanceId);
+  const steering = steeringCapability(provider);
   const recovery = recoveries.get(threadId);
   const holdingSnapshot = !!recovery?.preview && !recovery.canonical;
-  return timeline.render(view, { thread: { ...current, modelSelection }, cwd }, providers, {
+  const hasPendingRequest =
+    !unavailable && !!requestCard.pending(Array.from(items.values()), decisions, runtimeRequests);
+  const queueState = queue.derive({
+    runs,
+    messages,
+    items,
+    running,
+    steering,
+    selectedThread,
+    departed: current?.move?.state === "departed",
+    hasPendingRequest,
+  });
+  const queueNode = queue.render({
+    threadId,
+    state: queueState,
+    running,
+    busy: !!pending,
+    unavailable,
+    column: timeline.column,
+    actions: {
+      edit(runId, text) {
+        if (unavailable || pending || runs.get(runId)?.status !== "queued") return;
+        const next = text.trim();
+        if (!next) return;
+        command("threads.editQueued", { threadId, runId, text: next }, next);
+      },
+      move(runId, beforeRunId) {
+        if (unavailable || pending || runs.get(runId)?.status !== "queued") return;
+        if (beforeRunId !== null && runs.get(beforeRunId)?.status !== "queued") return;
+        command("threads.moveQueued", { threadId, runId, beforeRunId });
+      },
+      cancel(runId) {
+        if (unavailable || pending || runs.get(runId)?.status !== "queued") return;
+        command("threads.cancelQueued", { threadId, runId });
+      },
+      steer(runId) {
+        if (unavailable || pending || !running || steering === false) return;
+        if (runs.get(runId)?.status !== "queued") return;
+        command("threads.steerQueued", { threadId, runId, targetRunId: running.id });
+      },
+      start(runId) {
+        if (unavailable || pending || running || runs.get(runId)?.status !== "queued") return;
+        command("threads.startQueued", { threadId, runId });
+      },
+      resume() {
+        if (unavailable || pending || running || !queueState.paused) return;
+        command("threads.startQueued", { threadId });
+      },
+    },
+  });
+  const canCenterEmpty =
+    !occupiedThreads.has(threadId) &&
+    (loaded || emptyThreads.has(threadId)) &&
+    !submission &&
+    !recovery?.preview;
+  const shownProviders = visibleProviders(providers, input.hiddenModels, modelSelection);
+  return timeline.render(view, { thread: { ...current, modelSelection }, cwd }, shownProviders, {
     refreshModels,
     find,
     catalogPending,
     catalogError,
-    commandFeedback: commandFeedback(threadId),
+    bot,
+    commandFeedback:
+      commandFeedback(bot?.id ?? threadId) ?? (bot ? headerFeedback(threadId, connected) : null),
     failedRun: run?.status === "failed" && !submission ? run.id : null,
     unavailable,
     recovery: recoveryFor(threadId),
     ...attachments.controls(threadId, call, !!pending || !!awaitingRun || unavailable),
     running,
     older: older?.cursor && !holdingSnapshot ? older : null,
-    steering: provider?.capabilities?.turns?.supportsActiveSteering,
-    send: (text, primary) => submit(threadId, text, primary),
+    steering,
+    queueNode,
+    hasQueue: queueState.entries.length > 0 || !!queueNode,
+    canCenterEmpty: !thread || canCenterEmpty,
+    send: bot
+      ? (text) => command("bots.send", { bot: bot.id, text, messageId: crypto.randomUUID() }, text)
+      : (text, primary) => submit(threadId, text, primary),
     stop: pending ? undefined : () => command("threads.interrupt", { threadId, runId: running.id }),
     savingModel,
     model: chooseModel,
@@ -923,19 +1174,23 @@ function content(view, input) {
     answer(request) {
       if (pending) return null;
       const base = { threadId, requestId: request.requestId };
-      return (decision, note) => {
-        if (request.type === "approval_request") {
+      return (payload) => {
+        if (payload.kind === "approval") {
           command(
             "threads.respond",
-            { ...base, decision, ...(note ? { feedback: note } : {}) },
-            note,
+            {
+              ...base,
+              decision: payload.decision,
+              ...(payload.feedback ? { feedback: payload.feedback } : {}),
+            },
+            payload.feedback,
           );
+        } else if (payload.cancel) {
+          command("threads.respond", { ...base, decision: "cancel" });
+        } else if (payload.skip) {
+          command("threads.respond", { ...base, answers: {} });
         } else {
-          const question = request.questions[0];
-          const option = question.options.find((o) => o.label === decision);
-          const answers =
-            decision === "skip" ? {} : { [question.id]: note ?? option?.value ?? decision };
-          command("threads.respond", { ...base, answers }, note);
+          command("threads.respond", { ...base, answers: payload.answers }, payload.note);
         }
       };
     },
@@ -1103,7 +1358,7 @@ module.exports = {
       if (draft) draftGroup = input.group?.id;
     }
     activeDraft = input.draftVersion;
-    if (connected && thread && !details && !draft) {
+    if (connected && thread && !details && !draft && !input.bot) {
       machine ??= { key: call("command.invoke", "machines.status", {}) };
       details = { threadId: thread.threadId, folder: input.cwd, noProject: thread.noProject };
       refreshDetails();

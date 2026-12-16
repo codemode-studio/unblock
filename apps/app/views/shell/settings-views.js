@@ -1,0 +1,11 @@
+const factories = [require("./threads-settings"), require("./github-settings")];
+
+module.exports = function createSettingsViews(host) {
+  const views = new Map();
+  for (const factory of factories) {
+    for (const [id, view] of Object.entries(factory(host))) {
+      views.set(id, view);
+    }
+  }
+  return views;
+};

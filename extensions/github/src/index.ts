@@ -33,11 +33,54 @@ const ApiUrl = Setting.make("github.apiUrl", {
     ),
   ),
   default: "https://api.github.com",
+  ui: {
+    page: "source-control",
+    sectionKey: "section.github",
+    sectionOrder: 40,
+    order: 10,
+    scopes: ["user", "machine"],
+    labelKey: "setting.apiUrl.label",
+    hintKey: "setting.apiUrl.hint",
+    placeholderKey: "setting.apiUrl.placeholder",
+    mono: true,
+  },
 });
 
 export default Extension.make({
   activate: Effect.gen(function* () {
     yield* Setting.declare(ApiUrl);
+    yield* Setting.declareSection({
+      id: "github.accounts",
+      page: "source-control",
+      titleKey: "section.accounts",
+      sectionOrder: 30,
+      order: 10,
+      scopes: ["user", "machine"],
+      view: "github.settings.accounts",
+      searchTerms: [
+        {
+          titleKey: "section.accounts.searchTitle",
+          keywords: ["github", "account", "gh", "login", "cli", "auth"],
+        },
+      ],
+      props: { host: "github.com" },
+    });
+    yield* Setting.declareSection({
+      id: "github.accountSummary",
+      page: "accounts",
+      titleKey: "section.sourceControl",
+      sectionOrder: 10,
+      order: 10,
+      scopes: ["user", "machine"],
+      view: "github.settings.accountSummary",
+      searchTerms: [
+        {
+          titleKey: "section.accountSummary.searchTitle",
+          keywords: ["github", "account", "source control", "gh"],
+        },
+      ],
+      props: { host: "github.com" },
+    });
     const settings = yield* Setting.Settings;
     const apiUrl = Setting.get(ApiUrl).pipe(
       Effect.orElseSucceed(() => ApiUrl.default),

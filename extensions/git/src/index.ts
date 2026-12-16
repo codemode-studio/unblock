@@ -48,6 +48,27 @@ const FetchInterval = Setting.make("git.fetchInterval", {
     "While a repository's status is open, Unblock fetches its remote this often with your own Git credentials, slower while nothing changes. 0 turns the fetch off.",
   schema: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 86_400 })),
   default: 30,
+  ui: {
+    page: "source-control",
+    sectionKey: "section.git",
+    sectionOrder: 10,
+    order: 10,
+    scopes: ["user", "machine"],
+    labelKey: "setting.fetchInterval.label",
+    hintKey: "setting.fetchInterval.hint",
+    control: "select",
+    options: [
+      { value: 0, labelKey: "setting.fetchInterval.zero" },
+      { value: 15, labelKey: "setting.fetchInterval.option.15" },
+      { value: 30, labelKey: "setting.fetchInterval.option.30" },
+      { value: 60, labelKey: "setting.fetchInterval.option.60" },
+      { value: 300, labelKey: "setting.fetchInterval.option.300" },
+      { value: 900, labelKey: "setting.fetchInterval.option.900" },
+    ],
+    allowCustom: "integer",
+    unit: "seconds",
+    zeroLabelKey: "setting.fetchInterval.zero",
+  },
 });
 
 const Folder = TrimmedNonEmptyString.annotate({

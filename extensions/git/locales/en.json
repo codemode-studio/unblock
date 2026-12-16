@@ -1,0 +1,11 @@
+{
+  "section.git": "Git",
+  "setting.fetchInterval.label": "Fetch in the background",
+  "setting.fetchInterval.hint": "Checks for remote commits while Git status is open. Leaves your files unchanged.",
+  "setting.fetchInterval.zero": "Off",
+  "setting.fetchInterval.option.15": "Every 15 seconds",
+  "setting.fetchInterval.option.30": "Every 30 seconds",
+  "setting.fetchInterval.option.60": "Every minute",
+  "setting.fetchInterval.option.300": "Every 5 minutes",
+  "setting.fetchInterval.option.900": "Every 15 minutes"
+}

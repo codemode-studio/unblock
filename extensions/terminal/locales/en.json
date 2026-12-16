@@ -1,0 +1,12 @@
+{
+  "page.terminal.title": "Terminal",
+  "navGroup.workspace": "Workspace",
+  "section.confirmations": "Confirmations",
+  "section.sessions": "Sessions",
+  "setting.confirmEnd.label": "Ask before ending a terminal session",
+  "setting.confirmEnd.hint": "Ending a session stops its commands. Closing a tab leaves them running.",
+  "setting.shell.label": "Default shell",
+  "setting.shell.hint": "Leave blank to use the system shell for new sessions.",
+  "setting.shell.placeholder": "System default",
+  "setting.shell.sensitive": "Hidden path"
+}

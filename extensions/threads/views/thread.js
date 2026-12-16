@@ -33,6 +33,7 @@ const itemGap = 20;
 let transcripts = {};
 const opened = new Set();
 let answers = new Map();
+let runtimeRequests = new Map();
 const choices = new Map();
 const local = new Map();
 const unacknowledged = [];
@@ -71,7 +72,11 @@ function stateOf(threadId) {
 }
 
 function waitsOn(item) {
-  return item.status === "waiting" && !(item.requestId && answers.has(item.requestId));
+  if (item.status !== "waiting") return false;
+  if (item.requestId && answers.has(item.requestId)) return false;
+  const runtime = item.requestId ? runtimeRequests.get(item.requestId) : undefined;
+  if (runtime?.status && runtime.status !== "pending") return false;
+  return true;
 }
 
 function isLive(item) {
@@ -129,9 +134,20 @@ function stoppedLabel(status, decision) {
 function approvalLabel(resolution) {
   if (resolution?.note) return "Redirected";
   if (resolution?.label) return resolution.label;
+  if (resolution?.decision === "acceptAlways") return "Always approved";
   if (resolution?.decision === "acceptForSession") return "Approved for session";
   if (resolution?.decision === "accept") return "Approved";
   return null;
+}
+
+function formatAnswers(map) {
+  if (!map || typeof map !== "object") return null;
+  const values = Object.values(map).map((value) => {
+    if (Array.isArray(value)) return value.length ? value.join(", ") : "None selected";
+    return value == null ? "" : String(value);
+  });
+  const nonEmpty = values.filter((value) => value.length > 0);
+  return nonEmpty.length ? nonEmpty.join(" · ") : null;
 }
 
 function toolTime(item) {
@@ -191,11 +207,18 @@ function toolRow(item) {
       title = item.prompt?.match(/`([^`]+)`/)?.[1] ?? item.prompt ?? item.title ?? "Approval";
       meta = approvalLabel(resolution);
       break;
-    case "user_input_request":
+    case "user_input_request": {
       title = item.questions[0]?.question ?? item.title ?? "Question";
+      const answered = formatAnswers(item.questionAnswer?.answers ?? resolution?.answers);
       if (resolution?.note) reply = resolution.note;
-      else if (resolution) meta = resolution.decision === "skip" ? "Skipped" : resolution.decision;
+      else if (answered) reply = answered;
+      else if (resolution)
+        meta =
+          resolution.decision === "skip"
+            ? "Skipped"
+            : (resolution.label ?? resolution.decision ?? "Answered");
       break;
+    }
     default:
       title ??= item.type.replaceAll("_", " ");
   }
@@ -446,6 +469,13 @@ function timeline(detail, messages, request, hit) {
   const lastByRun = new Map();
   for (const item of items) {
     if (hidden.has(item.type)) continue;
+    if (
+      item.type === "user_message" &&
+      ((item.inputIntent === "queued_turn" &&
+        (item.status === "pending" || item.status === "cancelled")) ||
+        (item.runId && detail.runs?.get(item.runId)?.status === "queued"))
+    )
+      continue;
     const last = runs.at(-1);
     if (last && last.runId === item.runId && item.type !== "user_message") last.items.push(item);
     else {
@@ -517,6 +547,19 @@ function centered(child, props = {}) {
   ]);
 }
 
+function botMessage(message, bot) {
+  if (!bot || !message) return message;
+  for (const [tag, source] of [
+    ["bot-instructions", bot.instructions],
+    ["bot-memory-index", bot.index],
+  ]) {
+    if (!source?.trim()) continue;
+    const prefix = "<" + tag + ">\n" + source.trim() + "\n</" + tag + ">\n\n";
+    if (message.startsWith(prefix)) message = message.slice(prefix.length);
+  }
+  return message;
+}
+
 function drawRow(entry, first, last, threadId, links) {
   const frame = { w: "full", pt: first ? 32 - itemGap : 0, pb: last ? 16 : itemGap };
   if (entry.working)
@@ -529,7 +572,8 @@ function drawRow(entry, first, last, threadId, links) {
         ]),
       ),
     ]);
-  if (entry.user)
+  if (entry.user) {
+    const message = botMessage(entry.user.text, links.bot);
     return fold(first ? { ...frame, fadeIn: stateOf(threadId).entrance } : frame, [
       centered(
         row({ key: entry.key, w: "full", justify: "end" }, [
@@ -555,14 +599,15 @@ function drawRow(entry, first, last, threadId, links) {
                     color: "text-strong",
                     wrap: true,
                   })
-                : entry.user.text
-                  ? label(entry.user.text, "body", { color: "text-strong", wrap: true })
+                : message
+                  ? label(message, "body", { color: "text-strong", wrap: true })
                   : null,
             ],
           ),
         ]),
       ),
     ]);
+  }
   if (entry.paragraph) return fold(frame, [centered(text(entry.key, entry.paragraph, links))]);
   if (entry.notice) return fold(frame, [centered(toolCard(entry.tools))]);
   const open = opened.has(entry.key);
@@ -625,10 +670,27 @@ function drawRow(entry, first, last, threadId, links) {
   );
 }
 
-function composerFrame(children, props = {}, below = null, recovery = null) {
+function composerFrame(
+  children,
+  props = {},
+  below = null,
+  recovery = null,
+  above = null,
+  isCentered = false,
+) {
   return col(
-    { key: "composer-area", w: "full", minH: 0, shrink: false, align: "center", px: 24, pb: 16 },
+    {
+      key: "composer-area",
+      w: "full",
+      minH: 0,
+      shrink: false,
+      align: "center",
+      px: 24,
+      pt: isCentered ? 16 : 0,
+      pb: 16,
+    },
     [
+      above,
       recovery
         ? col(
             {
@@ -702,7 +764,7 @@ function derive(threadId, find) {
     return state.derived;
   const detail = transcripts[threadId];
   const items = detail?.items ?? detail?.visibleTurnItems.map(({ item }) => item) ?? [];
-  const request = pending(items, answers);
+  const request = pending(items, answers, detail?.runtimeRequests ?? runtimeRequests);
   const messages = find?.history
     ? find.history.map(({ item }) => item)
     : detail?.older?.size
@@ -774,9 +836,25 @@ function appendText(threadId, ids) {
   return true;
 }
 
-function settle(threadId, request, resolution) {
-  const chosen = request.options?.find((option) => option.decision === resolution.decision);
-  answers.set(request.requestId, { ...resolution, label: chosen?.label });
+function settle(threadId, request, payload) {
+  if (payload.kind === "approval") {
+    const chosen = request.options?.find((option) => option.decision === payload.decision);
+    answers.set(request.requestId, {
+      decision: payload.decision,
+      note: payload.feedback,
+      label: chosen?.label,
+    });
+  } else if (payload.skip || payload.cancel) {
+    answers.set(request.requestId, { decision: "skip" });
+  } else {
+    answers.set(request.requestId, {
+      decision: payload.label ?? "answer",
+      answers: payload.answers,
+      note: payload.note,
+      label: payload.label,
+    });
+  }
+  choices.delete(request.requestId);
   stateOf(threadId).version++;
   if (!derive(threadId).request) patch(threadId, { needsYou: null });
 }
@@ -819,22 +897,17 @@ function send(thread, message, selection) {
 function requestComposer(
   threadId,
   request,
-  commandFeedback,
-  answer = (decision, note) => settle(threadId, request, { decision, note }),
+  actions,
+  answer = (payload) => settle(threadId, request, payload),
 ) {
-  const field = "request-" + request.requestId;
+  const runtime = runtimeRequests.get(request.requestId);
   const card =
     request.type === "approval_request"
-      ? approval(request, answer)
-      : question(
-          request,
-          answer,
-          choices.get(request.requestId) ?? 0,
-          (i) => {
-            choices.set(request.requestId, i);
-          },
-          field,
-        );
+      ? approval(request, answer, runtime)
+      : question(request, answer, choices, runtime);
+  const notResumable = runtime?.responseCapability?.type === "not_resumable";
+  const actionButtons =
+    notResumable && actions?.running ? [...card.actions, stopButton(actions.stop)] : card.actions;
   return composerFrame(
     [
       col(
@@ -842,19 +915,26 @@ function requestComposer(
         card.body,
       ),
       commentChips(threadId),
-      textField({
-        id: field,
-        placeholder: card.placeholder,
-        maxLines: 5,
-        autoFocus: true,
-        onSubmit: card.reply && (({ text: note }) => card.reply(note)),
-        onSubmitBlank: card.primary,
-        onEscape: card.dismiss,
-      }),
-      commandFeedback,
-      dialogActions(card.actions, { key: "request-actions" }),
+      card.showField
+        ? textField({
+            id: card.fieldId,
+            placeholder: card.placeholder,
+            maxLines: 5,
+            autoFocus: true,
+            ...(card.transientField ? { transient: true, initial: card.initialField } : {}),
+            onChange: card.onChange,
+            onSubmit: card.reply && (({ text: note }) => card.reply(note)),
+            onSubmitBlank: card.primary,
+            onEscape: card.dismiss,
+          })
+        : null,
+      actions?.commandFeedback,
+      dialogActions(actionButtons, { key: "request-actions" }),
     ],
     { key: "request-card-" + request.requestId, enter: "fade scale:0.98 spring:0.18" },
+    null,
+    null,
+    actions?.queueNode,
   );
 }
 
@@ -1026,7 +1106,8 @@ function draftProject({ project: asked, group, projects, draftVersion }, live = 
 function draft(view, input, providers, actions) {
   const { group, projects, template } = input;
   const project = input.project && draftProject(input, !!actions);
-  const worktree = drafting.worktree ?? project?.defaultThreadEnvMode === "worktree";
+  const worktree =
+    drafting.worktree ?? (project?.defaultThreadEnvMode ?? input.defaultWorkspace) === "worktree";
   const thread = actions
     ? project
       ? actions.template(project)
@@ -1160,11 +1241,20 @@ function draft(view, input, providers, actions) {
             : null;
   return col({ key: "draft", w: "full", grow: 1, minH: 0 }, [
     box({ grow: 1, minH: 0 }),
-    composer(thread, null, providers, actions, {
-      submit,
-      toolbar,
-      listed: projects.includes(project),
-    }),
+    composer(
+      thread,
+      null,
+      providers,
+      actions,
+      {
+        submit,
+        toolbar,
+        listed: projects.includes(project),
+      },
+      null,
+      true,
+    ),
+    box({ grow: 1, minH: 0 }),
     overlay
       ? anchored(
           {
@@ -1197,7 +1287,8 @@ function commentChips(threadId, attachments, removeAttachment) {
           px: 6,
           gap: 8,
           radius: radius.lg,
-          fill: "surface-2",
+          fill: "surface-hover",
+          shadow: "button",
         },
         [
           icon(
@@ -1233,26 +1324,14 @@ function commentChips(threadId, attachments, removeAttachment) {
   );
 }
 
-function composer(thread, request, providers, actions, draftControls, failure) {
+function composer(thread, request, providers, actions, draftControls, failure, isCentered = false) {
   const threadId = thread.threadId;
   if (thread.move?.state === "departed") return movedNotice(thread);
-  if (
-    actions &&
-    request?.type === "user_input_request" &&
-    (request.questions.length !== 1 ||
-      request.questions[0].multiSelect ||
-      request.responseMode === "message")
-  )
-    return composerFrame([
-      label("Answer this question in the CLI.", "body"),
-      actions.commandFeedback,
-      actions.running ? stopButton(actions.stop) : null,
-    ]);
-  if (request)
-    return requestComposer(threadId, request, actions?.commandFeedback, actions?.answer(request));
-  const field = "composer-" + threadId;
+  if (request) return requestComposer(threadId, request, actions, actions?.answer(request));
+  const bot = actions?.bot;
+  const field = "composer-" + (bot?.id ?? threadId);
   const state = stateOf(threadId);
-  const picked = controls(thread, providers, actions);
+  const picked = bot ? {} : controls(thread, providers, actions);
   const attach = iconButton({
     key: "attach",
     title: "Attach files",
@@ -1286,7 +1365,11 @@ function composer(thread, request, providers, actions, draftControls, failure) {
               },
             }
           : {}),
-        placeholder: actions ? "Ask anything" : "Ask anything, @ files, $ skills, / commands",
+        placeholder: bot
+          ? "Message " + bot.name
+          : actions
+            ? "Ask anything"
+            : "Ask anything, @ files, $ skills, / commands",
         autoFocus: !!draftControls || state.draft !== undefined,
         follow: actions && !draftControls ? "transcript-" + threadId + "-viewport" : undefined,
         maxLines: 8,
@@ -1308,18 +1391,29 @@ function composer(thread, request, providers, actions, draftControls, failure) {
         dismiss: actions?.dismissAttachmentError,
       }),
       row({ key: "composer-controls", w: "full", align: "center", gap: toolbarLayout.gap }, [
-        actions && !actions.uploading ? pickFiles({ onPick: actions.pick }, [attach]) : attach,
+        bot
+          ? null
+          : actions && !actions.uploading
+            ? pickFiles({ onPick: actions.pick }, [attach])
+            : attach,
         picked.access,
         box({ grow: 1 }),
         picked.model,
-        composerAction(field, actions, canSubmit, hasFiles || state.comments.length > 0),
+        composerAction(
+          field,
+          bot ? null : actions,
+          canSubmit,
+          hasFiles || state.comments.length > 0,
+        ),
       ]),
       picked.overlay,
       picked.floating,
     ],
-    {},
+    bot ? { maxW: 640 } : {},
     draftControls?.toolbar,
     recovery,
+    actions?.queueNode,
+    isCentered,
   );
 }
 
@@ -1345,15 +1439,26 @@ module.exports = {
   resetDraft() {
     drafting.from = null;
   },
-  update(threadId, items, decisions, working, runs, submitted, older) {
+  update(threadId, items, decisions, working, runs, submitted, older, requests) {
     if (submitted && (threadId === "new" || submitted.entrance)) {
       submitted.entrance ??= ++drafting.started;
       stateOf(threadId).entrance = submitted.entrance;
     }
     answers = decisions;
-    transcripts = { [threadId]: { items, working, runs, submitted, older } };
+    runtimeRequests = requests ?? new Map();
+    const activeIds = new Set();
+    for (const item of items) {
+      if (item.requestId && waitsOn(item)) activeIds.add(item.requestId);
+    }
+    for (const id of choices.keys()) {
+      if (!activeIds.has(id)) choices.delete(id);
+    }
+    transcripts = {
+      [threadId]: { items, working, runs, submitted, older, runtimeRequests },
+    };
     stateOf(threadId).version++;
   },
+  column,
   appendText,
   render(view, { thread, cwd }, providers, actions) {
     const threadId = thread.threadId;
@@ -1374,44 +1479,68 @@ module.exports = {
     }
     const list = "transcript-" + threadId;
     const state = stateOf(threadId);
-    const body = virtualRows(
-      {
-        instantHeight: true,
-        onNearStart: older && !older.error && !older.key ? older.load : undefined,
-        stickBottom: !hit && (!!actions || live || state.sent > 0),
-        grow: 1,
-        minH: 96,
-        w: "full",
-      },
-      {
-        key: list,
-        scrollY: false,
-        count: rows.length,
-        estimatedRowHeight: 60,
-        version: [threadId, state.version, state.listVersion, cwd ?? "", hit?.key ?? ""],
-        ...(selected >= 0 ? { scrollToIndex: selected } : {}),
-        rowVersions,
-        rowKey: (index) => "row-" + rows[index].key,
-        renderRow(index) {
-          const child = drawRow(
-            rows[index],
-            index === 0 && !older,
-            index === rows.length - 1,
-            threadId,
-            {
+    const activeRequest = actions?.unavailable ? null : request;
+    const emptyPane =
+      rows.length === 0 &&
+      !older &&
+      !activeRequest &&
+      !actions?.hasQueue &&
+      !failure &&
+      thread.move?.state !== "departed" &&
+      (actions ? !!actions.canCenterEmpty : true);
+    const body = emptyPane
+      ? col({ key: "thread-empty-" + threadId, w: "full", grow: 1, minH: 0 }, [
+          box({ grow: 1, minH: 0 }),
+          composer(thread, null, providers, actions, null, null, true),
+          box({ grow: 1, minH: 0 }),
+        ])
+      : virtualRows(
+          {
+            instantHeight: true,
+            onNearStart: older && !older.error && !older.key ? older.load : undefined,
+            stickBottom: !hit && (!!actions || live || state.sent > 0),
+            grow: 1,
+            minH: 96,
+            w: "full",
+          },
+          {
+            key: list,
+            scrollY: false,
+            count: rows.length,
+            estimatedRowHeight: 60,
+            version: [
               threadId,
-              cwd,
-              match,
+              state.version,
+              state.listVersion,
+              cwd ?? "",
+              hit?.key ?? "",
+              actions?.bot?.id ?? "",
+              !!actions?.bot?.index,
+            ],
+            ...(selected >= 0 ? { scrollToIndex: selected } : {}),
+            rowVersions,
+            rowKey: (index) => "row-" + rows[index].key,
+            renderRow(index) {
+              const child = drawRow(
+                rows[index],
+                index === 0 && !older,
+                index === rows.length - 1,
+                threadId,
+                {
+                  threadId,
+                  cwd,
+                  bot: actions?.bot,
+                  match,
+                },
+              );
+              return index === selected && rows[index].fold && opened.has(rows[index].key)
+                ? reveal({ target: "thread-match" }, [child])
+                : child;
             },
-          );
-          return index === selected && rows[index].fold && opened.has(rows[index].key)
-            ? reveal({ target: "thread-match" }, [child])
-            : child;
-        },
-      },
-      [box({ h: itemGap, shrink: false })],
-      composer(thread, actions?.unavailable ? null : request, providers, actions, null, failure),
-    );
+          },
+          [box({ h: itemGap, shrink: false })],
+          composer(thread, activeRequest, providers, actions, null, failure, false),
+        );
     return col({ key: "thread-" + threadId, w: "full", grow: 1, minH: 0 }, [
       body,
       find

@@ -1,0 +1,395 @@
+fn setup_click(rt: &mut Runtime<Window>, key: &str) {
+    assert!(rt.find(key).is_some(), "missing {key}");
+    rt.click(key);
+    rt.frame(0.2);
+}
+
+fn setup_catalog() -> Value {
+    json!([
+        {"id":"scripted","name":"Scripted","driver":"scripted","available":true,"models":[]},
+        {"id":"opencode","name":"OpenCode","driver":"acpRegistry","available":false,"installed":true,"models":[]},
+        {"id":"codex","name":"Codex","driver":"codex","version":"1.2.3","available":true,
+         "auth":{"status":"authenticated","email":"private@example.test"},
+         "models":[{"slug":"mini","name":"Mini"},{"slug":"large","name":"Large","capabilities":{"optionDescriptors":[
+             {"id":"effort","type":"select","label":"Effort","options":[{"id":"low","label":"Low"},{"id":"high","label":"High"}]},
+             {"id":"fastMode","type":"boolean","label":"Fast"}
+         ]}}]},
+        {"id":"claudeAgent","name":"Claude Code","driver":"claudeAgent","available":false,
+         "installed":true,"auth":{"status":"unauthenticated"},"models":[]}
+    ])
+}
+
+#[test]
+fn setup_only_advances_after_saves_and_only_offers_optional_extensions() {
+    let (mut rt, rx) = live_header();
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    workspace_action(&mut rt, "open-setup");
+    rt.frame(0.2);
+    let space = next_page_rpc(&rx, "spaces.current");
+    let machine = next_page_rpc(&rx, "machines.status");
+    reply(
+        &mut rt,
+        &space,
+        json!({"space":{"id":"default","name":"Lab"}}),
+    );
+    reply(&mut rt, &machine, json!({"name":"Studio"}));
+    assert!(
+        shows(&rt, "Studio"),
+        "Setup should display the local machine name plainly per Paper"
+    );
+    assert_eq!(rect(&rt, "page-setup")[2], 712.);
+    assert!(rect(&rt, "page-setup")[3] >= 384.);
+    assert_eq!(rect(&rt, "setup-steps")[2], 176.);
+    rt.click("setup-space-name");
+    rt.paste(" two");
+    setup_click(&mut rt, "setup-continue");
+    let rename = next_page_rpc(&rx, "spaces.update");
+    let name = element(&rt, "setup-space-name").text.unwrap();
+    assert_eq!(
+        rename["params"]["input"],
+        json!({"id":"default","name":name})
+    );
+    fail_page_rpc(&mut rt, &rename, "Refused");
+    assert_eq!(element(&rt, "setup-space-name").text.as_ref(), Some(&name));
+    assert!(rx.try_recv().is_err());
+    setup_click(&mut rt, "setup-continue");
+    let retry = next_page_rpc(&rx, "spaces.update");
+    reply(
+        &mut rt,
+        &retry,
+        json!({"space":{"id":"default","name":name}}),
+    );
+    let sources_req = next_page_rpc(&rx, "import.sources");
+    reply(
+        &mut rt,
+        &sources_req,
+        json!({"sources":[
+            {"id":"t3code","title":"T3 Code","description":"Reads projects, threads and schedules from T3 Code."},
+            {"id":"claude-code","title":"Claude Code","description":"Reads Claude Code sessions."}
+        ]}),
+    );
+    assert!(rt.find("setup-import-preview-t3code").is_some());
+    setup_click(&mut rt, "setup-import-preview-claude-code");
+    let missing_preview = next_page_rpc(&rx, "import.preview");
+    fail_page_rpc(
+        &mut rt,
+        &missing_preview,
+        r#"[{"_tag":"Fail","error":{"_tag":"CommandFailed","id":"import.preview","reason":"No Claude Code sessions folder found at /tmp/claude/projects. Pass from with the path to ~/.claude or ~/.claude/projects."}}]"#,
+    );
+    assert!(
+        !shows(&rt, "CommandFailed") && !shows(&rt, "Pass from"),
+        "Import errors must unwrap Effect failure envelopes gracefully"
+    );
+    assert!(shows(
+        &rt,
+        "No Claude Code sessions folder found at /tmp/claude/projects."
+    ));
+    assert!(rt.find("setup-import-from-claude-code").is_some());
+    rt.click("setup-import-from-claude-code");
+    rt.paste("/custom/claude");
+    setup_click(&mut rt, "setup-import-preview-claude-code");
+    let retry_preview = next_page_rpc(&rx, "import.preview");
+    assert_eq!(
+        retry_preview["params"]["input"],
+        json!({"source":"claude-code","from":"/custom/claude"})
+    );
+    reply(
+        &mut rt,
+        &retry_preview,
+        json!({"source":"claude-code","preview":{
+            "from":"/custom/claude",
+            "projects":[],
+            "threads":[],
+            "schedules":[],
+            "warnings":[]
+        }}),
+    );
+    setup_click(&mut rt, "setup-import-preview-t3code");
+    let preview_req = next_page_rpc(&rx, "import.preview");
+    assert_eq!(preview_req["params"]["input"], json!({"source":"t3code"}));
+    reply(
+        &mut rt,
+        &preview_req,
+        json!({"source":"t3code","preview":{
+            "from":"/tmp/t3code/statev2.sqlite",
+            "projects":[{"sourceId":"p1","title":"Demo","folder":"/tmp/demo","pinned":false,"exists":true}],
+            "threads":[],
+            "schedules":[],
+            "warnings":[]
+        }}),
+    );
+    assert!(rt.find("setup-import-run-t3code").is_some());
+    assert!(shows(&rt, "1 project"));
+    setup_click(&mut rt, "setup-continue");
+    no_loading_text(&rt, "setup provider read");
+    reply(
+        &mut rt,
+        &next_page_rpc(&rx, "threads.providers"),
+        setup_catalog(),
+    );
+    assert!(
+        rect(&rt, "setup-provider-codex")[1] < rect(&rt, "setup-provider-opencode")[1],
+        "ready providers with models belong above ACP Registry entries"
+    );
+    assert!(
+        (rect(&rt, "setup-provider-codex")[2] - rect(&rt, "setup-provider-claudeAgent")[2]).abs() <= 1.,
+        "provider cards in the two-column grid must keep equal column widths: codex={:?} claude={:?}",
+        rect(&rt, "setup-provider-codex"),
+        rect(&rt, "setup-provider-claudeAgent")
+    );
+    assert!(
+        rt.find("setup-acp-search").is_some(),
+        "ACP Registry search bar must be visible immediately during provider setup"
+    );
+    assert!(
+        !shows(&rt, "You can switch providers in a thread."),
+        "Provider step must show status inside grid cards rather than bottom hint text"
+    );
+    assert!(shows(&rt, "Signed in"));
+    assert!(shows(&rt, "Sign in required"));
+    let modal_box = rect(&rt, "page-setup");
+    let acp_row = rect(&rt, "setup-provider-opencode");
+    assert!(
+        acp_row[1] + acp_row[3] < modal_box[1] + modal_box[3],
+        "ACP row must not be cropped by Setup modal: modal={modal_box:?} row={acp_row:?}"
+    );
+    assert!(rt.find("setup-provider-scripted").is_none());
+    setup_click(&mut rt, "setup-continue");
+    assert!(
+        rt.find("model-mini").is_some(),
+        "Setup should preselect Codex"
+    );
+    setup_click(&mut rt, "setup-back");
+    reply(
+        &mut rt,
+        &next_page_rpc(&rx, "threads.providers"),
+        setup_catalog(),
+    );
+    setup_click(&mut rt, "setup-provider-claudeAgent");
+    setup_click(&mut rt, "provider-copy-command");
+    assert_eq!(clipboard.content().unwrap().text(), "claude auth login");
+    setup_click(&mut rt, "setup-continue");
+    let refresh = next_page_rpc(&rx, "agent-claude.refresh");
+    reply(&mut rt, &refresh, setup_catalog()[3].clone());
+    reply(
+        &mut rt,
+        &next_page_rpc(&rx, "threads.providers"),
+        setup_catalog(),
+    );
+    setup_click(&mut rt, "setup-provider-codex");
+    setup_click(&mut rt, "setup-continue");
+    rt.click("setup-model-search");
+    rt.paste("lar");
+    rt.frame(0.2);
+    assert!(rt.find("model-mini").is_none());
+    for key in [
+        "model-large",
+        "effort",
+        "effort-high",
+        "speed",
+        "speed-menu-fast",
+        "setup-continue",
+    ] {
+        setup_click(&mut rt, key);
+    }
+    let selected = element(&rt, "model-large");
+    let right = selected.rect[0] + selected.rect[2];
+    assert!(
+        rt.elements().iter().any(|e| e.role == "icon"
+            && e.path.starts_with(&selected.path)
+            && e.rect[0] > right - 24.),
+        "the selected model check belongs at the right edge"
+    );
+    let save = next_page_rpc(&rx, "settings.set");
+    let value = &save["params"]["input"]["value"];
+    assert_eq!(save["params"]["input"]["id"], "threads.defaultModel");
+    assert_eq!(value["instanceId"], "codex");
+    assert_eq!(value["model"], "large");
+    let options = value["options"].as_array().unwrap();
+    assert!(options.contains(&json!({"id":"effort","value":"high"})));
+    assert!(options.contains(&json!({"id":"fastMode","value":true})));
+    assert!(rt.find("setup-model").is_some());
+    assert!(!element(&rt, "setup-continue").focusable);
+    reply(
+        &mut rt,
+        &save,
+        json!({"id":"threads.defaultModel","value":value}),
+    );
+    reply(
+        &mut rt,
+        &next_page_rpc(&rx, "extensions.list"),
+        json!([
+            {"id":"github","enabled":false,"canDisable":true},
+            {"id":"inbox","enabled":true,"canDisable":false}
+        ]),
+    );
+    assert!(rt.find("setup-extension-inbox").is_none());
+    setup_click(&mut rt, "setup-extension-github");
+    let toggle = next_page_rpc(&rx, "extensions.setEnabled");
+    assert_eq!(
+        toggle["params"]["input"],
+        json!({"id":"github","enabled":true})
+    );
+    assert!(!element(&rt, "setup-continue").focusable);
+    reply(
+        &mut rt,
+        &toggle,
+        json!({"id":"github","enabled":true,"canDisable":true}),
+    );
+    setup_click(&mut rt, "setup-copy-prompt");
+    assert_eq!(
+        clipboard.content().unwrap().text(),
+        element(&rt, "setup-prompt").text.unwrap()
+    );
+    assert!(rx.try_recv().is_err());
+    setup_click(&mut rt, "setup-continue");
+    assert!(rt.find("page-setup").is_none());
+    let complete = next_page_rpc(&rx, "extensions.completeSetup");
+    reply(&mut rt, &complete, json!({"completed":true}));
+    workspace_action(&mut rt, "open-setup");
+    rt.frame(0.2);
+    setup_click(&mut rt, "setup-back");
+    assert!(rt.find("page-setup").is_none());
+    assert!(
+        rx.try_recv().is_err(),
+        "cancel must not mark setup complete"
+    );
+}
+
+#[test]
+fn providers_hide_account_details_again_when_selection_changes_and_use_the_live_model_picker() {
+    let (mut rt, rx) = live_header();
+    workspace_action(&mut rt, "open-settings");
+    rt.frame(0.2);
+    no_loading_text(&rt, "providers read");
+    let list = next_page_rpc(&rx, "settings.list");
+    let ui = next_page_rpc(&rx, "settings.ui");
+    for (name, value) in [
+        ("machines.status", json!({"machine":"local","name":"Studio"})),
+        ("spaces.current", json!({"space":{"name":"Personal"}})),
+        ("machines.links", json!({"links":[]})),
+    ] {
+        reply(&mut rt, &next_page_rpc(&rx, name), value);
+    }
+    reply(
+        &mut rt,
+        &list,
+        json!([
+          {"id":"agent-codex.program","extensionId":"agent-codex","title":"Executable","schema":{"type":"string"},"default":"codex","value":"codex","layer":"default","ui":{"page":"providers","mono":true}},
+          {"id":"agent-codex.launchArguments","extensionId":"agent-codex","title":"Launch arguments","schema":{"type":"string"},"default":"","value":"","layer":"default","ui":{"page":"providers","mono":true}},
+          {"id":"agent-claude.program","extensionId":"agent-claude","title":"Executable","schema":{"type":"string"},"default":"claude","value":"claude","layer":"default","ui":{"page":"providers","mono":true}},
+        ]),
+    );
+    reply(&mut rt, &ui, standard_settings_ui());
+    assert!(rt.find("settings-nav").is_some(), "providers should open inside Settings");
+    setup_click(&mut rt, "settings-nav-providers");
+    reply(
+        &mut rt,
+        &next_page_rpc(&rx, "threads.providers"),
+        setup_catalog(),
+    );
+    assert_eq!(rect(&rt, "page-settings"), [212., 98., 1016., 704.]);
+    assert!(rt.find("setting-input-agent-codex.program").is_some());
+    assert!(rt.find("setting-input-agent-codex.launchArguments").is_some());
+    assert!(
+        rt.find("setting-input-agent-claude.program").is_none(),
+        "selected provider pane must not leak other providers' settings"
+    );
+    assert!(rect(&rt, "provider-panes")[3] >= 304.);
+    assert_eq!(rect(&rt, "provider-list")[2], 222.);
+    // Switching away and back must keep provider catalog cached without blinking empty
+    setup_click(&mut rt, "settings-nav-general");
+    setup_click(&mut rt, "settings-nav-providers");
+    assert!(rt.find("provider-codex").is_some());
+    assert!(rx.try_recv().is_err(), "revisiting Providers should reuse cached catalog");
+    assert!(rt.find("provider-model-toggle-mini").is_some());
+    assert_eq!(
+        element(&rt, "provider-model-toggle-mini").label.as_deref(),
+        Some("Hide Mini in picker")
+    );
+    setup_click(&mut rt, "provider-model-toggle-mini");
+    let hide = next_page_rpc(&rx, "settings.set");
+    assert_eq!(
+        hide["params"]["input"],
+        json!({
+            "id": "threads.hiddenModels",
+            "layer": "user",
+            "value": {"codex": ["mini"]}
+        })
+    );
+    assert_eq!(
+        element(&rt, "provider-model-toggle-mini").label.as_deref(),
+        Some("Show Mini in picker")
+    );
+    reply(
+        &mut rt,
+        &hide,
+        json!({"id":"threads.hiddenModels","value":{"codex":["mini"]}}),
+    );
+    let email = "private@example.test";
+    assert!(!shows(&rt, email));
+    setup_click(&mut rt, "provider-reveal-account");
+    assert!(shows(&rt, email));
+    setup_click(&mut rt, "provider-claudeAgent");
+    setup_click(&mut rt, "provider-codex");
+    assert!(!shows(&rt, email));
+    setup_click(&mut rt, "setting-model");
+    reply(
+        &mut rt,
+        &next_page_rpc(&rx, "threads.providers"),
+        setup_catalog(),
+    );
+    assert!(rt.find("rail-claudeAgent").is_none());
+    setup_click(&mut rt, "model-mini");
+    let save = next_page_rpc(&rx, "settings.set");
+    assert_eq!(
+        save["params"]["input"],
+        json!({
+            "id":"threads.defaultModel","layer":"user","value":{"instanceId":"codex","model":"mini"}
+        })
+    );
+    reply(
+        &mut rt,
+        &save,
+        json!({"id":"threads.defaultModel","value":{"instanceId":"codex","model":"mini"}}),
+    );
+    press(&mut rt, rune::Key::Escape);
+    rt.frame(0.2);
+    setup_click(&mut rt, "provider-reset-model");
+    let reset = next_page_rpc(&rx, "settings.reset");
+    assert_eq!(
+        reset["params"]["input"],
+        json!({"id":"threads.defaultModel","layer":"user"})
+    );
+    reply(
+        &mut rt,
+        &reset,
+        json!({"id":"threads.defaultModel","value":null}),
+    );
+    // Add Provider modal opens with always-visible ACP search and Identity step
+    setup_click(&mut rt, "provider-add");
+    assert!(rt.find("add-provider-modal").is_some());
+    assert!(rt.find("add-provider-acp-search").is_some());
+    setup_click(&mut rt, "add-provider-card-claudeAgent");
+    assert!(rt.find("add-identity-label").is_some());
+    assert!(rt.find("add-identity-id").is_some());
+    assert!(rt.find("add-identity-path").is_some());
+    setup_click(&mut rt, "add-identity-color-blue");
+    setup_click(&mut rt, "add-identity-save");
+    let save_instance = next_page_rpc(&rx, "settings.set");
+    assert_eq!(save_instance["params"]["input"]["id"], "agent-claude.instances");
+    assert_eq!(
+        save_instance["params"]["input"]["value"][0]["accentColor"],
+        "blue"
+    );
+    reply(
+        &mut rt,
+        &save_instance,
+        json!({"id":"agent-claude.instances","value":save_instance["params"]["input"]["value"]}),
+    );
+    let _ = next_page_rpc(&rx, "agent-claude.refresh");
+    assert!(rt.find("add-provider-modal").is_none());
+    offline(&mut rt);
+    assert!(rx.try_recv().is_err());
+}

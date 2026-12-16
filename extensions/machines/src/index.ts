@@ -39,6 +39,42 @@ const Listen = Setting.make("machines.listen", {
     "Where paired devices reach this machine. Host 127.0.0.1 keeps it to this computer and the tunnels on it; 0.0.0.0 opens it to the network.",
   schema: ListenAddress,
   default: { enabled: false, host: "127.0.0.1", port: 7300 },
+  ui: {
+    page: "machines",
+    sectionKey: "section.thisMachine",
+    sectionOrder: 10,
+    order: 20,
+    scopes: ["user", "machine"],
+    labelKey: "setting.listen.label",
+    hintKey: "setting.listen.hint",
+    control: "fields",
+    fields: [
+      {
+        key: "enabled",
+        labelKey: "setting.listen.field.enabled",
+        type: "boolean",
+        toggle: true,
+      },
+      {
+        key: "host",
+        labelKey: "setting.listen.field.host",
+        type: "string",
+        placeholder: "127.0.0.1",
+        mono: true,
+        required: true,
+      },
+      {
+        key: "port",
+        labelKey: "setting.listen.field.port",
+        type: "integer",
+        placeholder: "7300",
+        mono: true,
+        min: 0,
+        max: 65535,
+      },
+    ],
+    summary: { mode: "template", template: "{{host}}:{{port}}" },
+  },
 });
 
 const Name = Setting.make("machines.name", {
@@ -46,6 +82,14 @@ const Name = Setting.make("machines.name", {
   description: "What devices paired with this machine call it.",
   schema: DeviceName,
   default: NodeOS.hostname() || "machine",
+  ui: {
+    page: "machines",
+    sectionKey: "section.thisMachine",
+    sectionOrder: 10,
+    order: 10,
+    scopes: ["user", "machine"],
+    labelKey: "setting.name.label",
+  },
 });
 
 const Status = Command.make("machines.status", {
@@ -260,6 +304,14 @@ const named = <A extends { readonly candidate: Route.Candidate }>(
 
 export default Extension.make({
   activate: Effect.gen(function* () {
+    yield* Setting.declarePage({
+      id: "machines",
+      titleKey: "page.machines.title",
+      icon: "machines",
+      navGroupKey: "navGroup.connections",
+      order: 310,
+      scopes: ["user", "machine"],
+    });
     yield* Setting.declare(Listen);
     yield* Setting.declare(Name);
     const machine = yield* Machine.Machine;

@@ -28,6 +28,17 @@ export const WriterSetting = Setting.make("threads.writer", {
     model: Schema.optional(TrimmedNonEmptyString),
   }),
   default: { agent: ProviderInstanceId.make("claudeAgent") },
+  ui: {
+    page: "source-control",
+    sectionKey: "section.textGeneration",
+    sectionOrder: 20,
+    order: 10,
+    scopes: ["user", "space"],
+    labelKey: "setting.writer.label",
+    hintKey: "setting.writer.hint",
+    searchTitleKey: "setting.writer.searchTitle",
+    hidden: true,
+  },
 });
 
 /** Writers running at once across the kernel; one more is refused. */

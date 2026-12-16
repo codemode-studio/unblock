@@ -179,6 +179,8 @@ export const offDescriptor = (agent: Chosen): Provider.Descriptor => ({
   id: instanceIdOf(agent),
   name: agent.name,
   ...driverOf(agent),
+  ...(agent.description ? { description: agent.description } : {}),
+  ...(agent.accentColor ? { accentColor: agent.accentColor } : {}),
   available: false,
   reason: `${agent.name} is off. Add "${agent.id}" to the agent-acp.enabled setting to turn it on.`,
   installed: true,
@@ -208,6 +210,8 @@ export const descriptorFor = (
     id: instanceIdOf(agent),
     name: agent.name,
     ...driverOf(agent),
+    ...(agent.description ? { description: agent.description } : {}),
+    ...(agent.accentColor ? { accentColor: agent.accentColor } : {}),
     available: reason === undefined,
     ...(reason === undefined ? {} : { reason }),
     ...(provider === undefined

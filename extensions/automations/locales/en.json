@@ -1,0 +1,11 @@
+{
+  "page.automations.title": "Automations",
+  "navGroup.workspace": "Workspace",
+  "section.automations": "Automations",
+  "setting.maxRunning.label": "Runs at once",
+  "setting.maxRunning.hint": "Extra runs wait in the order they were scheduled.",
+  "setting.webhookHost.label": "Webhook bind host",
+  "setting.webhookHost.sensitive": "Hidden host",
+  "setting.webhookPort.label": "Webhook bind port",
+  "setting.webhookPort.zero": "Automatic"
+}

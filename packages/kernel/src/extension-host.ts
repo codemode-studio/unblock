@@ -5,6 +5,7 @@ import {
   type ExtensionSource,
   type ExtensionStatus,
 } from "@unblock/contracts/extension";
+import { LocaleCatalog, type LocaleCatalogs, LocaleCode } from "@unblock/contracts/locale";
 import {
   Calls,
   Credentials,
@@ -78,6 +79,10 @@ export class ExtensionHostConfig extends Context.Service<
       directory: string,
       options: FileSystem.WatchOptions,
     ) => Stream.Stream<FileSystem.WatchEvent, PlatformError.PlatformError>;
+    /** Extensions that must stay enabled and cannot be disabled. */
+    readonly required?: ReadonlyArray<ExtensionId>;
+    /** Hard runtime dependencies declared by the host (extension id -> required extension ids). */
+    readonly dependencies?: Readonly<Record<string, ReadonlyArray<ExtensionId>>>;
   }
 >()("unblock/kernel/ExtensionHostConfig") {}
 
@@ -95,6 +100,7 @@ export class ExtensionHost extends Context.Service<
 interface Active {
   readonly extension: Extension.Extension;
   readonly manifest: ExtensionManifest;
+  readonly locales: LocaleCatalogs;
   readonly scope: Scope.Closeable;
 }
 
@@ -109,8 +115,25 @@ const SLOW_UNLOAD = "10 seconds";
 const WATCH_RESTART_DELAY = 100;
 const WATCH_RETRY_LIMIT = 5_000;
 const WALK_CONCURRENCY = 16;
+const DISABLED_STORE_ID = ExtensionId.make("extensions");
+const DISABLED_STORE_KEY = "host.disabledExtensions";
 const isExtensionId = Schema.is(ExtensionId);
+const isLocaleCode = Schema.is(LocaleCode);
 const decodeManifest = Schema.decodeUnknownEffect(Schema.fromJsonString(ExtensionManifest));
+const decodeLocaleCatalog = Schema.decodeUnknownEffect(Schema.fromJsonString(LocaleCatalog));
+const decodeDisabledIds = Schema.decodeUnknownOption(Schema.Array(ExtensionId));
+
+const sameStatus = (a: ExtensionStatus, b: ExtensionStatus) =>
+  a.id === b.id &&
+  a.source === b.source &&
+  a.path === b.path &&
+  a.state === b.state &&
+  a.generation === b.generation &&
+  a.name === b.name &&
+  a.version === b.version &&
+  a.error === b.error &&
+  a.enabled === b.enabled &&
+  a.canDisable === b.canDisable;
 
 const isIgnored = (name: string, source: ExtensionSource, topLevel: boolean) =>
   name === "node_modules" ||
@@ -124,13 +147,15 @@ const deactivate = (active: Active | undefined) =>
   active === undefined ? Effect.void : Scope.close(active.scope, Exit.void);
 
 const logStatus = ({ id, source, state, generation, version, error }: ExtensionStatus) =>
-  (error === undefined
-    ? Effect.logDebug(generation > 1 ? "Extension reloaded" : "Extension loaded")
-    : Effect.logWarning(
-        state === "active"
-          ? `Extension ${id} kept its last good version: ${error}`
-          : `Extension ${id} failed to load: ${error}`,
-      )
+  (state === "disabled"
+    ? Effect.logDebug("Extension disabled")
+    : error === undefined
+      ? Effect.logDebug(generation > 1 ? "Extension reloaded" : "Extension loaded")
+      : Effect.logWarning(
+          state === "active"
+            ? `Extension ${id} kept its last good version: ${error}`
+            : `Extension ${id} failed to load: ${error}`,
+        )
   ).pipe(
     Effect.annotateLogs({
       extension: id,
@@ -154,12 +179,120 @@ const make = Effect.gen(function* () {
   const streams = yield* Streams;
   const start = yield* Start.Start;
   const spawner = BoundedSpawner.bounded(yield* ChildProcessSpawner.ChildProcessSpawner);
-  const { sources, typechecker, dataDirectory, home, watcher } = yield* ExtensionHostConfig;
+  const {
+    sources,
+    typechecker,
+    dataDirectory,
+    home,
+    watcher,
+    required = [],
+    dependencies = {},
+  } = yield* ExtensionHostConfig;
   const hostScope = yield* Effect.scope;
   const extensionsScope = yield* Scope.fork(hostScope);
 
   const loaded = new Map<ExtensionId, Loaded>();
   const filesAtLoad = new Map<ExtensionId, string | undefined>();
+  const manifestRequires = new Map<ExtensionId, ReadonlyArray<ExtensionId>>();
+  const requiredSet = new Set<ExtensionId>(required);
+  const configuredDependencies = new Map<ExtensionId, ReadonlyArray<ExtensionId>>(
+    Object.entries(dependencies).flatMap(([id, deps]) =>
+      isExtensionId(id) ? [[id, deps.filter((dep) => dep !== id)]] : [],
+    ),
+  );
+  const hostStore = store.forExtension(DISABLED_STORE_ID);
+  const disabled = new Set<ExtensionId>();
+
+  const directDependenciesOf = (id: ExtensionId): ReadonlySet<ExtensionId> => {
+    const out = new Set<ExtensionId>();
+    for (const dep of configuredDependencies.get(id) ?? []) {
+      if (dep !== id) out.add(dep);
+    }
+    for (const dep of manifestRequires.get(id) ?? []) {
+      if (dep !== id) out.add(dep);
+    }
+    return out;
+  };
+
+  const allDependenciesOf = (id: ExtensionId): ReadonlySet<ExtensionId> => {
+    const visited = new Set<ExtensionId>([id]);
+    const out = new Set<ExtensionId>();
+    const queue = [...directDependenciesOf(id)];
+    while (queue.length > 0) {
+      const next = queue.shift()!;
+      if (visited.has(next)) continue;
+      visited.add(next);
+      out.add(next);
+      for (const dep of directDependenciesOf(next)) {
+        if (!visited.has(dep)) queue.push(dep);
+      }
+    }
+    return out;
+  };
+
+  const updateManifestRequires = (id: ExtensionId, manifest: ExtensionManifest) => {
+    const list = (manifest.requires ?? []).filter((dep) => dep !== id);
+    if (list.length === 0) manifestRequires.delete(id);
+    else manifestRequires.set(id, list);
+  };
+
+  const protectedByRequired = (id: ExtensionId): ReadonlyArray<ExtensionId> => {
+    const blockers: Array<ExtensionId> = [];
+    for (const req of requiredSet) {
+      if (req !== id && allDependenciesOf(req).has(id)) blockers.push(req);
+    }
+    return blockers.toSorted();
+  };
+
+  const disableRefusal = (id: ExtensionId): string | undefined => {
+    if (requiredSet.has(id)) {
+      return `${id} is a required foundation extension and cannot be disabled.`;
+    }
+    const reqBlockers = protectedByRequired(id);
+    if (reqBlockers.length > 0) {
+      const list = reqBlockers.join(", ");
+      return `${id} cannot be disabled because required extension ${list} depends on it.`;
+    }
+    const dependents: Array<ExtensionId> = [];
+    for (const [otherId] of loaded) {
+      if (otherId === id || disabled.has(otherId)) continue;
+      if (directDependenciesOf(otherId).has(id)) dependents.push(otherId);
+    }
+    if (dependents.length > 0) {
+      dependents.sort();
+      const list = dependents.join(", ");
+      return `Cannot disable ${id} while ${list} ${dependents.length === 1 ? "is" : "are"} enabled. Disable ${list} first.`;
+    }
+    return undefined;
+  };
+
+  const persistDisabled = (next: ReadonlySet<ExtensionId>) =>
+    hostStore.setValue(DISABLED_STORE_KEY, [...next].toSorted());
+
+  const storedDisabled = yield* hostStore
+    .getValue(DISABLED_STORE_KEY)
+    .pipe(
+      Effect.catch((error) =>
+        Effect.logWarning(`Could not read disabled extensions from store: ${error.message}`).pipe(
+          Effect.as(undefined),
+        ),
+      ),
+    );
+  if (storedDisabled !== undefined) {
+    const decoded = decodeDisabledIds(storedDisabled);
+    if (Option.isSome(decoded)) {
+      const protectedAtStart = new Set<ExtensionId>(requiredSet);
+      for (const req of requiredSet) {
+        for (const dep of allDependenciesOf(req)) protectedAtStart.add(dep);
+      }
+      for (const id of decoded.value) {
+        if (!protectedAtStart.has(id)) disabled.add(id);
+      }
+    } else {
+      yield* Effect.logWarning("Ignoring invalid disabled extensions state in store.");
+    }
+  }
+
   let loads = 0;
   const changes = yield* PubSub.unbounded<ExtensionEvent>();
   const oneAtATime = yield* Semaphore.make(1);
@@ -220,7 +353,11 @@ const make = Effect.gen(function* () {
   });
 
   type PreloadedCandidate = Result.Result<
-    { readonly manifest: ExtensionManifest; readonly extension: Extension.Extension },
+    {
+      readonly manifest: ExtensionManifest;
+      readonly locales: LocaleCatalogs;
+      readonly extension: Extension.Extension;
+    },
     ExtensionLoadError
   >;
   type PreloadedStart = {
@@ -230,10 +367,78 @@ const make = Effect.gen(function* () {
   };
   const preloadedAtStart = new Map<ExtensionId, Fiber.Fiber<PreloadedStart | undefined>>();
 
+  const readLocales = Effect.fnUntraced(function* (root: string) {
+    const folder = path.join(root, "locales");
+    if (!(yield* isDirectory(folder))) return {} as LocaleCatalogs;
+    const names = yield* fs
+      .readDirectory(folder)
+      .pipe(
+        Effect.mapError(
+          (error) =>
+            new ExtensionLoadError({ reason: `Could not read locales/: ${error.message}` }),
+        ),
+      );
+    const catalogs: Record<string, LocaleCatalog> = {};
+    for (const name of names.toSorted()) {
+      if (name.startsWith(".")) continue;
+      if (!name.endsWith(".json")) {
+        return yield* new ExtensionLoadError({
+          reason: `locales/${name} must be a .json catalog file.`,
+        });
+      }
+      const code = name.slice(0, -5);
+      if (!isLocaleCode(code)) {
+        return yield* new ExtensionLoadError({
+          reason: `locales/${name} is not a valid locale code.`,
+        });
+      }
+      const file = path.join(folder, name);
+      const text = yield* fs.readFileString(file).pipe(
+        Effect.mapError(
+          (error) =>
+            new ExtensionLoadError({
+              reason: `Could not read locales/${name}: ${error.message}`,
+            }),
+        ),
+      );
+      catalogs[code] = yield* decodeLocaleCatalog(text).pipe(
+        Effect.mapError(
+          () =>
+            new ExtensionLoadError({
+              reason: `locales/${name} must be a flat JSON object mapping keys to strings.`,
+            }),
+        ),
+      );
+    }
+    if (!Object.hasOwn(catalogs, "en")) {
+      return yield* new ExtensionLoadError({
+        reason: "locales/en.json is required when a locales/ folder is present.",
+      });
+    }
+    return catalogs as LocaleCatalogs;
+  });
+
+  const loadForManifest = (root: string, manifest: ExtensionManifest) =>
+    Effect.all({
+      locales: readLocales(root),
+      extension: load(root, manifest),
+    }).pipe(
+      Effect.map(({ locales, extension }) => ({ manifest, locales, extension })),
+      Effect.catchDefect((defect) =>
+        Effect.fail(
+          new ExtensionLoadError({ reason: `Loading crashed: ${Cause.pretty(Cause.die(defect))}` }),
+        ),
+      ),
+      Effect.result,
+    );
+
   const loadCandidate = (root: string) =>
     readManifest(root).pipe(
       Effect.flatMap((manifest) =>
-        load(root, manifest).pipe(Effect.map((extension) => ({ manifest, extension }))),
+        Effect.all({
+          locales: readLocales(root),
+          extension: load(root, manifest),
+        }).pipe(Effect.map(({ locales, extension }) => ({ manifest, locales, extension }))),
       ),
       Effect.catchDefect((defect) =>
         Effect.fail(
@@ -289,6 +494,7 @@ const make = Effect.gen(function* () {
   const withServices = (
     id: ExtensionId,
     manifest: ExtensionManifest,
+    locales: LocaleCatalogs,
     services: Effect.Success<ReturnType<typeof live>>,
     activation: Extension.Extension["activate"],
   ) =>
@@ -305,9 +511,18 @@ const make = Effect.gen(function* () {
                 }),
               )
             : extensions.tryActivate(other),
+        setEnabled: (other, enabled) =>
+          activating
+            ? Effect.fail(
+                new Extensions.ExtensionToggleFailed({
+                  id: other,
+                  reason: `${id} tried to ${enabled ? "enable" : "disable"} ${other} while activating. Try it from a command instead.`,
+                }),
+              )
+            : extensions.setEnabled(other, enabled),
       };
       return activation.pipe(
-        Effect.provideService(ExtensionContext, { id, manifest }),
+        Effect.provideService(ExtensionContext, { id, manifest, locales }),
         Effect.provideService(Registry, services.registry),
         Effect.provideService(Store.Storage, services.storage),
         Effect.provideService(Setting.Settings, services.settings),
@@ -359,11 +574,14 @@ const make = Effect.gen(function* () {
   const activate = Effect.fnUntraced(function* (
     id: ExtensionId,
     manifest: ExtensionManifest,
+    locales: LocaleCatalogs,
     extension: Extension.Extension,
   ) {
     const { outer, inner } = yield* extensionScopes(id);
     const exit = yield* live(id, manifest).pipe(
-      Effect.flatMap((services) => withServices(id, manifest, services, extension.activate)),
+      Effect.flatMap((services) =>
+        withServices(id, manifest, locales, services, extension.activate),
+      ),
       Scope.provide(inner),
       Effect.exit,
     );
@@ -378,6 +596,63 @@ const make = Effect.gen(function* () {
       Effect.andThen(PubSub.publish(changes, { _tag: "Updated", status: next.status })),
     );
 
+  const refreshCanDisable = Effect.fnUntraced(function* () {
+    for (const [otherId, entry] of loaded) {
+      const nextCanDisable = disableRefusal(otherId) === undefined;
+      if (entry.status.canDisable === nextCanDisable) continue;
+      const status: ExtensionStatus = { ...entry.status, canDisable: nextCanDisable };
+      loaded.set(otherId, { ...entry, status });
+      yield* PubSub.publish(changes, { _tag: "Updated", status });
+    }
+  });
+
+  const enableRefusal = Effect.fnUntraced(function* (id: ExtensionId, manifest: ExtensionManifest) {
+    const initialDeps = new Set<ExtensionId>([
+      ...(configuredDependencies.get(id) ?? []),
+      ...(manifest.requires ?? []),
+    ]);
+    initialDeps.delete(id);
+    const missing: Array<ExtensionId> = [];
+    const blocked: Array<ExtensionId> = [];
+    const visited = new Set<ExtensionId>([id]);
+    const queue = [...initialDeps];
+    while (queue.length > 0) {
+      const dep = queue.shift()!;
+      if (visited.has(dep)) continue;
+      visited.add(dep);
+      if (disabled.has(dep)) {
+        blocked.push(dep);
+        continue;
+      }
+      const inLoaded = loaded.get(dep);
+      const located = inLoaded === undefined ? yield* locate(dep) : undefined;
+      if (inLoaded === undefined && located === undefined) {
+        missing.push(dep);
+        continue;
+      }
+      for (const transitive of directDependenciesOf(dep)) {
+        if (!visited.has(transitive)) queue.push(transitive);
+      }
+      if (inLoaded === undefined && located !== undefined && !manifestRequires.has(dep)) {
+        const depManifest = yield* readManifest(located.root).pipe(Effect.option);
+        if (Option.isSome(depManifest)) {
+          for (const transitive of depManifest.value.requires ?? []) {
+            if (transitive !== dep && !visited.has(transitive)) queue.push(transitive);
+          }
+        }
+      }
+    }
+    if (missing.length > 0) {
+      const list = missing.toSorted().join(", ");
+      return `Cannot enable ${id}: required extension ${list} ${missing.length === 1 ? "is" : "are"} not installed.`;
+    }
+    if (blocked.length > 0) {
+      const list = blocked.toSorted().join(", ");
+      return `Cannot enable ${id} while ${list} ${blocked.length === 1 ? "is" : "are"} disabled. Enable ${list} first.`;
+    }
+    return undefined;
+  });
+
   const reload = Effect.fnUntraced(function* (
     id: ExtensionId,
     current: Loaded | undefined,
@@ -389,19 +664,32 @@ const make = Effect.gen(function* () {
 
     // The last good version stays active when a newer one cannot replace it.
     const keepPrevious = (reason: string, active: Active | undefined) =>
-      publish(id, {
-        active,
-        status:
-          active === undefined
-            ? { ...place, state: "failed", generation: 0, error: reason }
-            : {
-                ...place,
-                state: "active",
-                generation: current?.status.generation ?? 0,
-                name: active.manifest.name,
-                version: active.manifest.version,
-                error: reason,
-              },
+      Effect.gen(function* () {
+        if (active !== undefined) updateManifestRequires(id, active.manifest);
+        yield* publish(id, {
+          active,
+          status:
+            active === undefined
+              ? {
+                  ...place,
+                  state: "failed",
+                  generation: 0,
+                  error: reason,
+                  enabled: true,
+                  canDisable: disableRefusal(id) === undefined,
+                }
+              : {
+                  ...place,
+                  state: "active",
+                  generation: current?.status.generation ?? 0,
+                  name: active.manifest.name,
+                  version: active.manifest.version,
+                  error: reason,
+                  enabled: true,
+                  canDisable: disableRefusal(id) === undefined,
+                },
+        });
+        yield* refreshCanDisable();
       });
 
     const candidate = preloaded ?? (yield* loadCandidate(location.root));
@@ -409,25 +697,39 @@ const make = Effect.gen(function* () {
       return yield* keepPrevious(candidate.failure.reason, previous);
     }
 
+    const { manifest, locales, extension } = candidate.success;
+    const depRefusal = yield* enableRefusal(id, manifest);
+    if (depRefusal !== undefined) {
+      if (previous === undefined) updateManifestRequires(id, manifest);
+      return yield* keepPrevious(depRefusal, previous);
+    }
+
     yield* deactivate(previous);
-    const { manifest, extension } = candidate.success;
-    const activation = yield* activate(id, manifest, extension);
+    const activation = yield* activate(id, manifest, locales, extension);
 
     if ("scope" in activation) {
-      return yield* publish(id, {
-        active: { extension, manifest, scope: activation.scope },
+      updateManifestRequires(id, manifest);
+      yield* publish(id, {
+        active: { extension, manifest, locales, scope: activation.scope },
         status: {
           ...place,
           state: "active",
           generation: (current?.status.generation ?? 0) + 1,
           name: manifest.name,
           version: manifest.version,
+          enabled: true,
+          canDisable: disableRefusal(id) === undefined,
         },
       });
+      yield* refreshCanDisable();
+      return;
     }
 
-    if (previous === undefined) return yield* keepPrevious(activation.reason, undefined);
-    const restored = yield* activate(id, previous.manifest, previous.extension);
+    if (previous === undefined) {
+      updateManifestRequires(id, manifest);
+      return yield* keepPrevious(activation.reason, undefined);
+    }
+    const restored = yield* activate(id, previous.manifest, previous.locales, previous.extension);
     return yield* keepPrevious(
       activation.reason,
       "scope" in restored ? { ...previous, scope: restored.scope } : undefined,
@@ -444,8 +746,49 @@ const make = Effect.gen(function* () {
       yield* deactivate(current.active);
       loaded.delete(id);
       filesAtLoad.delete(id);
+      manifestRequires.delete(id);
+      if (disabled.delete(id)) {
+        yield* persistDisabled(disabled).pipe(
+          Effect.catch((error) =>
+            Effect.logWarning(`Could not clean disabled state for removed ${id}: ${error.message}`),
+          ),
+        );
+      }
       yield* Effect.logDebug("Extension removed").pipe(Effect.annotateLogs({ extension: id }));
       yield* PubSub.publish(changes, { _tag: "Removed", id });
+      yield* refreshCanDisable();
+      return true;
+    }
+
+    if (disabled.has(id)) {
+      const preloadFiber = atStart && current === undefined ? preloadedAtStart.get(id) : undefined;
+      if (preloadFiber !== undefined) preloadedAtStart.delete(id);
+      const manifest = yield* readManifest(location.root).pipe(Effect.option);
+      if (Option.isSome(manifest)) updateManifestRequires(id, manifest.value);
+      const name = Option.isSome(manifest) ? manifest.value.name : current?.status.name;
+      const version = Option.isSome(manifest) ? manifest.value.version : current?.status.version;
+      const nextStatus: ExtensionStatus = {
+        id,
+        source: location.source,
+        path: location.root,
+        state: "disabled",
+        generation: current?.status.generation ?? 0,
+        ...(name === undefined ? {} : { name }),
+        ...(version === undefined ? {} : { version }),
+        enabled: false,
+        canDisable: disableRefusal(id) === undefined,
+      };
+      if (
+        current !== undefined &&
+        current.active === undefined &&
+        sameStatus(current.status, nextStatus)
+      ) {
+        return false;
+      }
+      yield* deactivate(current?.active);
+      filesAtLoad.delete(id);
+      yield* publish(id, { active: undefined, status: nextStatus });
+      yield* refreshCanDisable();
       return true;
     }
 
@@ -466,6 +809,114 @@ const make = Effect.gen(function* () {
     return true;
   });
 
+  const setEnabled = (id: ExtensionId, enabled: boolean) =>
+    oneAtATime.withPermit(
+      Effect.gen(function* () {
+        const failToggle = (reason: string) => new Extensions.ExtensionToggleFailed({ id, reason });
+
+        const current = loaded.get(id);
+        const location = yield* locate(id);
+        if (current === undefined && location === undefined) {
+          return yield* failToggle(`No extension named ${id}.`);
+        }
+
+        if (!enabled) {
+          const refusal = disableRefusal(id);
+          if (refusal !== undefined) return yield* failToggle(refusal);
+          if (disabled.has(id) && current !== undefined && current.active === undefined) {
+            return current.status;
+          }
+          const nextDisabled = new Set(disabled);
+          nextDisabled.add(id);
+          yield* persistDisabled(nextDisabled).pipe(
+            Effect.mapError((error) =>
+              failToggle(`Could not save disabled state for ${id}: ${error.message}`),
+            ),
+          );
+          disabled.add(id);
+          yield* deactivate(current?.active);
+          filesAtLoad.delete(id);
+          const manifest =
+            location === undefined
+              ? Option.none()
+              : yield* readManifest(location.root).pipe(Effect.option);
+          if (Option.isSome(manifest)) updateManifestRequires(id, manifest.value);
+          const name = Option.isSome(manifest) ? manifest.value.name : current?.status.name;
+          const version = Option.isSome(manifest)
+            ? manifest.value.version
+            : current?.status.version;
+          const nextStatus: ExtensionStatus = {
+            id,
+            source: location?.source ?? current!.status.source,
+            path: location?.root ?? current!.status.path,
+            state: "disabled",
+            generation: current?.status.generation ?? 0,
+            ...(name === undefined ? {} : { name }),
+            ...(version === undefined ? {} : { version }),
+            enabled: false,
+            canDisable: disableRefusal(id) === undefined,
+          };
+          yield* publish(id, { active: undefined, status: nextStatus });
+          yield* refreshCanDisable();
+          yield* settings.extensionChanged(id);
+          return loaded.get(id)?.status ?? nextStatus;
+        }
+
+        if (!disabled.has(id) && current?.active !== undefined) {
+          return current.status;
+        }
+        if (location === undefined) {
+          return yield* failToggle(`No extension named ${id}.`);
+        }
+        const manifest = yield* readManifest(location.root).pipe(
+          Effect.mapError((error) => failToggle(`Could not enable ${id}: ${error.reason}`)),
+        );
+        const depRefusal = yield* enableRefusal(id, manifest);
+        if (depRefusal !== undefined) return yield* failToggle(depRefusal);
+
+        const files = yield* filesOf(location.root, location.source);
+        const candidate = yield* loadForManifest(location.root, manifest);
+        if (candidate._tag === "Failure") {
+          return yield* failToggle(`Could not enable ${id}: ${candidate.failure.reason}`);
+        }
+        const { locales, extension } = candidate.success;
+        const activation = yield* activate(id, manifest, locales, extension);
+        if (!("scope" in activation)) {
+          return yield* failToggle(`Could not enable ${id}: ${activation.reason}`);
+        }
+        const nextDisabled = new Set(disabled);
+        nextDisabled.delete(id);
+        const persisted = yield* persistDisabled(nextDisabled).pipe(Effect.result);
+        if (persisted._tag === "Failure") {
+          yield* Scope.close(activation.scope, Exit.void);
+          return yield* failToggle(
+            `Could not save enabled state for ${id}: ${persisted.failure.message}`,
+          );
+        }
+        disabled.delete(id);
+        updateManifestRequires(id, manifest);
+        filesAtLoad.set(id, files);
+        const nextStatus: ExtensionStatus = {
+          id,
+          source: location.source,
+          path: location.root,
+          state: "active",
+          generation: (current?.status.generation ?? 0) + 1,
+          name: manifest.name,
+          version: manifest.version,
+          enabled: true,
+          canDisable: disableRefusal(id) === undefined,
+        };
+        yield* publish(id, {
+          active: { extension, manifest, locales, scope: activation.scope },
+          status: nextStatus,
+        });
+        yield* refreshCanDisable();
+        yield* settings.extensionChanged(id);
+        return loaded.get(id)?.status ?? nextStatus;
+      }),
+    );
+
   const syncQueued = (id: ExtensionId, atStart = false) =>
     oneAtATime.withPermit(
       sync(id, atStart).pipe(
@@ -484,6 +935,7 @@ const make = Effect.gen(function* () {
       const location = yield* locate(id);
       if (location === undefined) return yield* notFound;
       const manifest = yield* readManifest(location.root);
+      const locales = yield* readLocales(location.root);
       const extension = yield* load(location.root, manifest);
       const trial = KernelRegistry.make();
       const trialSettings = (yield* settings.forTrial(trial))({ id, manifest });
@@ -504,7 +956,7 @@ const make = Effect.gen(function* () {
           calls: KernelCalls.forTrial({ id }),
           data,
         };
-        yield* withServices(id, manifest, services, extension.activate);
+        yield* withServices(id, manifest, locales, services, extension.activate);
       }).pipe(
         Effect.scoped,
         Effect.catchCause((cause) =>
@@ -531,6 +983,7 @@ const make = Effect.gen(function* () {
     sources,
     started: Deferred.await(loadedAtStart),
     tryActivate,
+    setEnabled,
     typechecker,
   };
 
@@ -658,7 +1111,7 @@ const make = Effect.gen(function* () {
     );
   const preloadOne = (id: ExtensionId) =>
     Effect.flatMap(locate(id), (location) => {
-      if (location === undefined) return Effect.succeed(undefined);
+      if (location === undefined || disabled.has(id)) return Effect.succeed(undefined);
       return Effect.flatMap(filesOf(location.root, location.source), (files) =>
         Effect.map(loadCandidate(location.root), (candidate) => ({
           root: location.root,

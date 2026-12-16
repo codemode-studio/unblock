@@ -1,0 +1,10 @@
+{
+  "section.tailscale": "Tailscale",
+  "setting.expose.label": "Reachable on your tailnet",
+  "setting.expose.hint": "Devices on your tailnet still need to pair.",
+  "setting.expose.field.enabled": "Enabled",
+  "setting.expose.field.port": "Port",
+  "setting.program.label": "Tailscale program",
+  "setting.program.placeholder": "tailscale",
+  "setting.program.sensitive": "Hidden path"
+}

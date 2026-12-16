@@ -1,0 +1,743 @@
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
+
+import * as KernelClient from "@unblock/client";
+import type { Caller } from "@unblock/contracts/caller";
+import type { ExtensionStatus } from "@unblock/contracts/extension";
+import * as NodeSocket from "@effect/platform-node/NodeSocket";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import type * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
+import { describe, expect, it } from "vite-plus/test";
+
+import "./fake-claude.ts";
+import "./fake-codex.ts";
+import "./fake-tailscale.ts";
+import { invoke, invokeAs, why } from "./scripted-kernel.ts";
+import { withShortFolder } from "./short-folder.ts";
+import { runOptions } from "./test-signal.ts";
+
+const REPO = NodeURL.fileURLToPath(new URL("../../../", import.meta.url));
+const MAIN = NodePath.join(REPO, "apps/cli/src/main.ts");
+const SLOW = { timeout: 90_000 };
+
+interface CliResult {
+  readonly code: number | null;
+  readonly stdout: string;
+  readonly stderr: string;
+}
+
+interface StartedKernel {
+  readonly pid: number;
+  readonly space: string;
+  readonly socket: string;
+  readonly log: string;
+}
+
+const un = (
+  home: string,
+  args: ReadonlyArray<string>,
+  extraEnv?: Readonly<Record<string, string>>,
+): Promise<CliResult> =>
+  new Promise((resolve, reject) => {
+    const child = NodeChildProcess.spawn(process.execPath, [MAIN, ...args], {
+      env: { ...process.env, UNBLOCK_HOME: home, ...extraEnv },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (chunk: Buffer) => {
+      stdout += chunk.toString();
+    });
+    child.stderr.on("data", (chunk: Buffer) => {
+      stderr += chunk.toString();
+    });
+    child.once("error", reject);
+    child.once("exit", (code) => resolve({ code, stdout, stderr }));
+  });
+
+const onSocket = <A, E>(
+  socket: string,
+  effect: Effect.Effect<A, E, KernelClient.KernelClient | Scope.Scope>,
+) =>
+  Effect.runPromise(
+    effect.pipe(
+      Effect.provide(
+        KernelClient.layerLocalSocket.pipe(Layer.provide(NodeSocket.layerNet({ path: socket }))),
+      ),
+      Effect.scoped,
+    ),
+    runOptions(),
+  );
+
+const startSpace = async (
+  home: string,
+  env: Readonly<Record<string, string>>,
+  space?: string,
+): Promise<StartedKernel> => {
+  const args =
+    space === undefined ? ["serve", "--detach"] : ["serve", "--detach", "--space", space];
+  const started = await un(home, args, env);
+  expect(started.code, started.stderr).toBe(0);
+  return JSON.parse(started.stdout) as StartedKernel;
+};
+
+const stopSpace = async (home: string, env: Readonly<Record<string, string>>, space?: string) => {
+  const args = space === undefined ? ["stop"] : ["stop", "--space", space];
+  await un(home, args, env);
+};
+
+const writeSpaceExtension = (
+  home: string,
+  space: string,
+  id: string,
+  options: {
+    readonly code: string;
+    readonly requires?: ReadonlyArray<string>;
+    readonly name?: string;
+  },
+) => {
+  const root = NodePath.join(home, "spaces", space, "extensions", id);
+  NodeFS.mkdirSync(NodePath.join(root, "src"), { recursive: true });
+  NodeFS.writeFileSync(NodePath.join(root, "src", "index.ts"), options.code);
+  NodeFS.writeFileSync(
+    NodePath.join(root, "extension.json"),
+    JSON.stringify(
+      {
+        name: options.name ?? id,
+        version: "0.1.0",
+        ...(options.requires === undefined ? {} : { requires: options.requires }),
+      },
+      null,
+      2,
+    ),
+  );
+  return root;
+};
+
+const waitForExtension = (
+  predicate: (extensions: ReadonlyMap<string, ExtensionStatus>) => boolean,
+) =>
+  Effect.gen(function* () {
+    const client = yield* KernelClient.KernelClient;
+    yield* client["extension.watch"]().pipe(
+      Stream.scan(
+        (): ReadonlyMap<string, ExtensionStatus> => new Map(),
+        (states, event) => {
+          if (event._tag === "Snapshot") {
+            return new Map(event.extensions.map((status) => [status.id, status]));
+          }
+          const next = new Map(states);
+          if (event._tag === "Removed") next.delete(event.id);
+          else next.set(event.status.id, event.status);
+          return next;
+        },
+      ),
+      Stream.drop(1),
+      Stream.filter(predicate),
+      Stream.runHead,
+    );
+  });
+
+const simpleExtension = (
+  id: string,
+  answer: string,
+) => `import { Command, Extension } from "@unblock/sdk";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+
+const Ping = Command.make("${id}.ping", {
+  title: "Ping ${id}",
+  access: "read",
+  expose: ["palette", "cli"],
+  input: Schema.Struct({}),
+  output: Schema.String,
+});
+
+export default Extension.make({
+  activate: Command.handle(Ping, () => Effect.succeed(${JSON.stringify(answer)})),
+});
+`;
+
+const failingExtension = (id: string) => `import { Command, Extension } from "@unblock/sdk";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+
+const Ping = Command.make("${id}.ping", {
+  title: "Ping ${id}",
+  access: "read",
+  expose: ["palette", "cli"],
+  input: Schema.Struct({}),
+  output: Schema.String,
+});
+
+export default Extension.make({
+  activate: Effect.gen(function* () {
+    yield* Command.handle(Ping, () => Effect.succeed("should-not-leak"));
+    return yield* Effect.fail("activation boom");
+  }),
+});
+`;
+
+describe("extension lifecycle and per-space setup", () => {
+  it(
+    "enforces foundations, dependency integrity, restart persistence, safe rollback and space isolation",
+    SLOW,
+    async () => {
+      await withShortFolder(async (runtime) => {
+        const home = NodePath.join(runtime, "home");
+        const env = { XDG_RUNTIME_DIR: runtime };
+
+        try {
+          let defaultInfo = await startSpace(home, env);
+
+          // 1. Verify extensions.list additive fields and foundation/dependency guards.
+          const initial = await onSocket(
+            defaultInfo.socket,
+            Effect.gen(function* () {
+              const list = yield* invoke<ReadonlyArray<ExtensionStatus>>("extensions.list", {});
+              const byId = new Map<string, ExtensionStatus>(list.map((each) => [each.id, each]));
+
+              const foundationRefusals = yield* Effect.forEach(
+                ["extensions", "settings", "spaces", "themes", "threads", "projects", "git"],
+                (id) =>
+                  Effect.map(
+                    why(invoke("extensions.setEnabled", { id, enabled: false })),
+                    (message) => [id, message] as const,
+                  ),
+              );
+
+              const machinesBlocked = yield* why(
+                invoke("extensions.setEnabled", { id: "machines", enabled: false }),
+              );
+              const sourceControlBlocked = yield* why(
+                invoke("extensions.setEnabled", { id: "source-control", enabled: false }),
+              );
+
+              // Disable tailscale first, then machines becomes disableable.
+              const tailscaleDisabled = yield* invoke<ExtensionStatus>("extensions.setEnabled", {
+                id: "tailscale",
+                enabled: false,
+              });
+              const afterTailscale = new Map<string, ExtensionStatus>(
+                (yield* invoke<ReadonlyArray<ExtensionStatus>>("extensions.list", {})).map(
+                  (each) => [each.id, each],
+                ),
+              );
+              const machinesDisabled = yield* invoke<ExtensionStatus>("extensions.setEnabled", {
+                id: "machines",
+                enabled: false,
+              });
+              const machinesCmdGone = yield* Effect.flip(invoke("machines.status", {}));
+              const tailscaleEnableBlocked = yield* why(
+                invoke("extensions.setEnabled", { id: "tailscale", enabled: true }),
+              );
+
+              // Re-enable in dependency order: machines first, then tailscale.
+              const machinesEnabled = yield* invoke<ExtensionStatus>("extensions.setEnabled", {
+                id: "machines",
+                enabled: true,
+              });
+              const tailscaleEnabled = yield* invoke<ExtensionStatus>("extensions.setEnabled", {
+                id: "tailscale",
+                enabled: true,
+              });
+              const afterRestore = new Map<string, ExtensionStatus>(
+                (yield* invoke<ReadonlyArray<ExtensionStatus>>("extensions.list", {})).map(
+                  (each) => [each.id, each],
+                ),
+              );
+
+              return {
+                allHaveFlags: list.every(
+                  (each) =>
+                    typeof each.enabled === "boolean" && typeof each.canDisable === "boolean",
+                ),
+                foundations: [
+                  "extensions",
+                  "settings",
+                  "spaces",
+                  "themes",
+                  "threads",
+                  "projects",
+                  "git",
+                ].map((id) => ({
+                  id,
+                  enabled: byId.get(id)?.enabled,
+                  canDisable: byId.get(id)?.canDisable,
+                })),
+                machinesInitialCanDisable: byId.get("machines")?.canDisable,
+                sourceControlInitialCanDisable: byId.get("source-control")?.canDisable,
+                tailscaleInitialCanDisable: byId.get("tailscale")?.canDisable,
+                inboxInitialCanDisable: byId.get("inbox")?.canDisable,
+                foundationRefusals: Object.fromEntries(foundationRefusals),
+                machinesBlocked,
+                sourceControlBlocked,
+                tailscaleDisabled,
+                machinesAfterTailscaleCanDisable: afterTailscale.get("machines")?.canDisable,
+                machinesDisabled,
+                machinesCmdGoneTag: machinesCmdGone._tag,
+                tailscaleEnableBlocked,
+                machinesEnabled,
+                tailscaleEnabled,
+                machinesAfterRestoreCanDisable: afterRestore.get("machines")?.canDisable,
+              };
+            }),
+          );
+
+          expect(initial.allHaveFlags).toBe(true);
+          for (const entry of initial.foundations) {
+            expect(entry).toEqual({ id: entry.id, enabled: true, canDisable: false });
+          }
+          expect(initial.machinesInitialCanDisable).toBe(false);
+          expect(initial.sourceControlInitialCanDisable).toBe(false);
+          expect(initial.tailscaleInitialCanDisable).toBe(true);
+          expect(initial.inboxInitialCanDisable).toBe(true);
+          expect(initial.foundationRefusals["extensions"]).toContain("required foundation");
+          expect(initial.foundationRefusals["spaces"]).toContain("required foundation");
+          expect(initial.foundationRefusals["themes"]).toContain("required foundation");
+          expect(initial.foundationRefusals["threads"]).toContain("required foundation");
+          expect(initial.foundationRefusals["projects"]).toContain("threads");
+          expect(initial.foundationRefusals["git"]).toContain("threads");
+          expect(initial.machinesBlocked).toContain("tailscale");
+          expect(initial.sourceControlBlocked).toContain("github");
+          expect(initial.tailscaleDisabled.state).toBe("disabled");
+          expect(initial.tailscaleDisabled.enabled).toBe(false);
+          expect(initial.machinesAfterTailscaleCanDisable).toBe(true);
+          expect(initial.machinesDisabled.state).toBe("disabled");
+          expect(initial.machinesDisabled.enabled).toBe(false);
+          expect(initial.machinesCmdGoneTag).toBe("CommandNotFound");
+          expect(initial.tailscaleEnableBlocked).toContain("machines");
+          expect(initial.machinesEnabled.state).toBe("active");
+          expect(initial.machinesEnabled.enabled).toBe(true);
+          expect(initial.tailscaleEnabled.state).toBe("active");
+          expect(initial.tailscaleEnabled.enabled).toBe(true);
+          expect(initial.machinesAfterRestoreCanDisable).toBe(false);
+
+          // 2. Add space extensions with manifest `requires` and test disable, edit-while-disabled,
+          //    non-destructive files, restart persistence, and safe rollback.
+          const baseRoot = writeSpaceExtension(home, "default", "dep-base", {
+            code: simpleExtension("dep-base", "base-v1"),
+          });
+          writeSpaceExtension(home, "default", "dep-child", {
+            code: simpleExtension("dep-child", "child-v1"),
+            requires: ["dep-base"],
+          });
+
+          await onSocket(
+            defaultInfo.socket,
+            waitForExtension(
+              (all) =>
+                all.get("dep-base")?.state === "active" && all.get("dep-child")?.state === "active",
+            ),
+          );
+
+          const beforeRestart = await onSocket(
+            defaultInfo.socket,
+            Effect.gen(function* () {
+              const baseBefore = (yield* invoke<ReadonlyArray<ExtensionStatus>>(
+                "extensions.list",
+                {},
+              )).find((each) => each.id === "dep-base");
+              const baseBlocked = yield* why(
+                invoke("extensions.setEnabled", { id: "dep-base", enabled: false }),
+              );
+              const childDisabled = yield* invoke<ExtensionStatus>("extensions.setEnabled", {
+                id: "dep-child",
+                enabled: false,
+              });
+              const baseDisabled = yield* invoke<ExtensionStatus>("extensions.setEnabled", {
+                id: "dep-base",
+                enabled: false,
+              });
+              const inboxDisabled = yield* invoke<ExtensionStatus>("extensions.setEnabled", {
+                id: "inbox",
+                enabled: false,
+              });
+              const inboxCmdGone = yield* Effect.flip(invoke("inbox.list", {}));
+              const childReenableBlocked = yield* why(
+                invoke("extensions.setEnabled", { id: "dep-child", enabled: true }),
+              );
+
+              // Break dep-base on disk; trying to enable it must fail and roll back cleanly.
+              NodeFS.writeFileSync(
+                NodePath.join(baseRoot, "src", "index.ts"),
+                failingExtension("dep-base"),
+              );
+              // Editing manifest while disabled updates metadata without activating the extension.
+              NodeFS.writeFileSync(
+                NodePath.join(baseRoot, "extension.json"),
+                JSON.stringify({ name: "dep-base", version: "0.2.0" }, null, 2),
+              );
+              yield* waitForExtension((all) => all.get("dep-base")?.version === "0.2.0");
+              const baseWhileDisabledEdit = (yield* invoke<ReadonlyArray<ExtensionStatus>>(
+                "extensions.list",
+                {},
+              )).find((each) => each.id === "dep-base");
+              const disabledIdempotent = yield* invoke<ExtensionStatus>("extensions.setEnabled", {
+                id: "dep-base",
+                enabled: false,
+              });
+              const unknownRefused = yield* why(
+                invoke("extensions.setEnabled", { id: "no-such-ext", enabled: false }),
+              );
+
+              const brokenEnable = yield* why(
+                invoke("extensions.setEnabled", { id: "dep-base", enabled: true }),
+              );
+              const leakedPing = yield* Effect.flip(invoke("dep-base.ping", {}));
+              const baseAfterRollback = (yield* invoke<ReadonlyArray<ExtensionStatus>>(
+                "extensions.list",
+                {},
+              )).find((each) => each.id === "dep-base");
+
+              return {
+                baseCanDisableWhileChildEnabled: baseBefore?.canDisable,
+                baseBlocked,
+                childDisabled,
+                baseDisabled,
+                inboxDisabled,
+                inboxCmdGoneTag: inboxCmdGone._tag,
+                childReenableBlocked,
+                baseWhileDisabledEdit,
+                disabledIdempotent,
+                unknownRefused,
+                brokenEnable,
+                leakedPingTag: leakedPing._tag,
+                baseAfterRollback,
+              };
+            }),
+          );
+
+          expect(beforeRestart.baseCanDisableWhileChildEnabled).toBe(false);
+          expect(beforeRestart.baseBlocked).toContain("dep-child");
+          expect(beforeRestart.childDisabled.state).toBe("disabled");
+          expect(beforeRestart.baseDisabled.state).toBe("disabled");
+          expect(beforeRestart.inboxDisabled.state).toBe("disabled");
+          expect(beforeRestart.inboxCmdGoneTag).toBe("CommandNotFound");
+          expect(beforeRestart.childReenableBlocked).toContain("dep-base");
+          expect(beforeRestart.baseWhileDisabledEdit?.state).toBe("disabled");
+          expect(beforeRestart.baseWhileDisabledEdit?.enabled).toBe(false);
+          expect(beforeRestart.baseWhileDisabledEdit?.version).toBe("0.2.0");
+          expect(beforeRestart.disabledIdempotent.state).toBe("disabled");
+          expect(beforeRestart.disabledIdempotent.generation).toBe(
+            beforeRestart.baseDisabled.generation,
+          );
+          expect(beforeRestart.unknownRefused).toContain("No extension named no-such-ext");
+          expect(beforeRestart.brokenEnable).toContain("activation boom");
+          expect(beforeRestart.leakedPingTag).toBe("CommandNotFound");
+          expect(beforeRestart.baseAfterRollback?.state).toBe("disabled");
+          expect(beforeRestart.baseAfterRollback?.enabled).toBe(false);
+
+          // Files on disk were never deleted or moved.
+          expect(NodeFS.existsSync(NodePath.join(baseRoot, "extension.json"))).toBe(true);
+          expect(NodeFS.existsSync(NodePath.join(baseRoot, "src", "index.ts"))).toBe(true);
+
+          // Create a second space to verify disabled state and setup flag are per-space.
+          await onSocket(defaultInfo.socket, invoke("spaces.create", { id: "work", name: "Work" }));
+          const workInfo = await startSpace(home, env, "work");
+
+          // Restart default kernel and verify disabled extensions stay disabled across restart.
+          await stopSpace(home, env);
+          defaultInfo = await startSpace(home, env);
+
+          // Verify CLI `un ext list` reports disabled state cleanly.
+          const cliExtList = await un(home, ["ext", "list"], env);
+          expect(cliExtList.code, cliExtList.stderr).toBe(0);
+          expect(cliExtList.stdout).toMatch(/inbox\s+\S+\s+disabled\s+builtin/);
+          expect(cliExtList.stdout).toMatch(/dep-base\s+0\.2\.0\s+disabled\s+space/);
+
+          const afterRestart = await onSocket(
+            defaultInfo.socket,
+            Effect.gen(function* () {
+              const list = yield* invoke<ReadonlyArray<ExtensionStatus>>("extensions.list", {});
+              const byId = new Map<string, ExtensionStatus>(list.map((each) => [each.id, each]));
+              const inboxCmdStillGone = yield* Effect.flip(invoke("inbox.list", {}));
+              const baseCmdStillGone = yield* Effect.flip(invoke("dep-base.ping", {}));
+
+              // Fix dep-base, then re-enable inbox, dep-base, and dep-child.
+              NodeFS.writeFileSync(
+                NodePath.join(baseRoot, "src", "index.ts"),
+                simpleExtension("dep-base", "base-v2"),
+              );
+              const inboxEnabled = yield* invoke<ExtensionStatus>("extensions.setEnabled", {
+                id: "inbox",
+                enabled: true,
+              });
+              const baseEnabled = yield* invoke<ExtensionStatus>("extensions.setEnabled", {
+                id: "dep-base",
+                enabled: true,
+              });
+              const childEnabled = yield* invoke<ExtensionStatus>("extensions.setEnabled", {
+                id: "dep-child",
+                enabled: true,
+              });
+              const basePing = yield* invoke<string>("dep-base.ping", {});
+              const childPing = yield* invoke<string>("dep-child.ping", {});
+
+              return {
+                inboxAfterRestart: byId.get("inbox"),
+                baseAfterRestart: byId.get("dep-base"),
+                childAfterRestart: byId.get("dep-child"),
+                inboxCmdStillGoneTag: inboxCmdStillGone._tag,
+                baseCmdStillGoneTag: baseCmdStillGone._tag,
+                inboxEnabled,
+                baseEnabled,
+                childEnabled,
+                basePing,
+                childPing,
+              };
+            }),
+          );
+
+          expect(afterRestart.inboxAfterRestart?.state).toBe("disabled");
+          expect(afterRestart.inboxAfterRestart?.enabled).toBe(false);
+          expect(afterRestart.baseAfterRestart?.state).toBe("disabled");
+          expect(afterRestart.baseAfterRestart?.enabled).toBe(false);
+          expect(afterRestart.childAfterRestart?.state).toBe("disabled");
+          expect(afterRestart.childAfterRestart?.enabled).toBe(false);
+          expect(afterRestart.inboxCmdStillGoneTag).toBe("CommandNotFound");
+          expect(afterRestart.baseCmdStillGoneTag).toBe("CommandNotFound");
+          expect(afterRestart.inboxEnabled.state).toBe("active");
+          expect(afterRestart.inboxEnabled.enabled).toBe(true);
+          expect(afterRestart.baseEnabled.state).toBe("active");
+          expect(afterRestart.childEnabled.state).toBe("active");
+          expect(afterRestart.basePing).toBe("base-v2");
+          expect(afterRestart.childPing).toBe("child-v1");
+
+          // Verify work space never had inbox disabled.
+          const workInbox = await onSocket(
+            workInfo.socket,
+            Effect.map(invoke<ReadonlyArray<ExtensionStatus>>("extensions.list", {}), (list) =>
+              list.find((each) => each.id === "inbox"),
+            ),
+          );
+          expect(workInbox?.state).toBe("active");
+          expect(workInbox?.enabled).toBe(true);
+
+          await stopSpace(home, env, "work");
+          await stopSpace(home, env);
+        } finally {
+          await stopSpace(home, env, "work").catch(() => {});
+          await stopSpace(home, env).catch(() => {});
+        }
+      });
+    },
+  );
+
+  it(
+    "persists per-space first-run setup completion across restarts and enforces admin and local-person scopes",
+    SLOW,
+    async () => {
+      await withShortFolder(async (runtime) => {
+        const home = NodePath.join(runtime, "home");
+        const env = { XDG_RUNTIME_DIR: runtime };
+
+        try {
+          let defaultInfo = await startSpace(home, env);
+
+          // Verify command exposure (palette + cli, NOT agent) and access rules.
+          const scopeChecks = await onSocket(
+            defaultInfo.socket,
+            Effect.gen(function* () {
+              const client = yield* KernelClient.KernelClient;
+              const commands = yield* client["command.list"]();
+              const byId = new Map<string, (typeof commands)[number]>(
+                commands.map((each) => [each.id, each]),
+              );
+
+              const readOnlyCaller: Caller = { who: "person", level: "read-only" };
+              const writeCaller: Caller = { who: "person", level: "auto-accept-edits" };
+              const autoCaller: Caller = { who: "person", level: "auto" };
+              const agentCaller: Caller = { who: "agent", level: "full-access" };
+              const automationCaller: Caller = { who: "automation", level: "full-access" };
+              const botCaller: Caller = { who: "bot", level: "full-access" };
+              const threadCaller: Caller = {
+                who: "person",
+                level: "full-access",
+                thread: "thread-1",
+              };
+
+              const initialStatus = yield* invoke<{ readonly completed: boolean }>(
+                "extensions.setupStatus",
+                {},
+              );
+              const readOnlySetupStatus = yield* invokeAs<{ readonly completed: boolean }>(
+                readOnlyCaller,
+                "extensions.setupStatus",
+                {},
+              );
+
+              return {
+                exposures: {
+                  setEnabled: byId.get("extensions.setEnabled")?.expose,
+                  setupStatus: byId.get("extensions.setupStatus")?.expose,
+                  completeSetup: byId.get("extensions.completeSetup")?.expose,
+                },
+                access: {
+                  setEnabled: byId.get("extensions.setEnabled")?.access,
+                  setupStatus: byId.get("extensions.setupStatus")?.access,
+                  completeSetup: byId.get("extensions.completeSetup")?.access,
+                },
+                initialStatus,
+                readOnlySetupStatus,
+                setEnabledReadOnly: (yield* Effect.flip(
+                  invokeAs(readOnlyCaller, "extensions.setEnabled", {
+                    id: "inbox",
+                    enabled: false,
+                  }),
+                ))._tag,
+                setEnabledWrite: (yield* Effect.flip(
+                  invokeAs(writeCaller, "extensions.setEnabled", { id: "inbox", enabled: false }),
+                ))._tag,
+                setEnabledAuto: (yield* Effect.flip(
+                  invokeAs(autoCaller, "extensions.setEnabled", { id: "inbox", enabled: false }),
+                ))._tag,
+                setEnabledAgent: (yield* Effect.flip(
+                  invokeAs(agentCaller, "extensions.setEnabled", { id: "inbox", enabled: false }),
+                ))._tag,
+                setEnabledAutomation: (yield* Effect.flip(
+                  invokeAs(automationCaller, "extensions.setEnabled", {
+                    id: "inbox",
+                    enabled: false,
+                  }),
+                ))._tag,
+                setEnabledBot: (yield* Effect.flip(
+                  invokeAs(botCaller, "extensions.setEnabled", { id: "inbox", enabled: false }),
+                ))._tag,
+                setupStatusAgent: (yield* Effect.flip(
+                  invokeAs(agentCaller, "extensions.setupStatus", {}),
+                ))._tag,
+                setupStatusAutomation: (yield* Effect.flip(
+                  invokeAs(automationCaller, "extensions.setupStatus", {}),
+                ))._tag,
+                setupStatusThread: (yield* Effect.flip(
+                  invokeAs(threadCaller, "extensions.setupStatus", {}),
+                ))._tag,
+                completeSetupReadOnly: (yield* Effect.flip(
+                  invokeAs(readOnlyCaller, "extensions.completeSetup", {}),
+                ))._tag,
+                completeSetupAgent: (yield* Effect.flip(
+                  invokeAs(agentCaller, "extensions.completeSetup", {}),
+                ))._tag,
+                completeSetupBot: (yield* Effect.flip(
+                  invokeAs(botCaller, "extensions.completeSetup", {}),
+                ))._tag,
+                completeSetupThread: (yield* Effect.flip(
+                  invokeAs(threadCaller, "extensions.completeSetup", {}),
+                ))._tag,
+              };
+            }),
+          );
+
+          expect(scopeChecks.exposures).toEqual({
+            setEnabled: ["palette", "cli"],
+            setupStatus: ["palette", "cli"],
+            completeSetup: ["palette", "cli"],
+          });
+          expect(scopeChecks.access).toEqual({
+            setEnabled: "admin",
+            setupStatus: "read",
+            completeSetup: "admin",
+          });
+          expect(scopeChecks.initialStatus).toEqual({ completed: false });
+          expect(scopeChecks.readOnlySetupStatus).toEqual({ completed: false });
+          expect(scopeChecks.setEnabledReadOnly).toBe("CommandNotAllowed");
+          expect(scopeChecks.setEnabledWrite).toBe("CommandNotAllowed");
+          expect(scopeChecks.setEnabledAuto).toBe("CommandNotAllowed");
+          expect(scopeChecks.setEnabledAgent).toBe("CommandNotExposed");
+          expect(scopeChecks.setEnabledAutomation).toBe("CommandFailed");
+          expect(scopeChecks.setEnabledBot).toBe("CommandFailed");
+          expect(scopeChecks.setupStatusAgent).toBe("CommandNotExposed");
+          expect(scopeChecks.setupStatusAutomation).toBe("CommandFailed");
+          expect(scopeChecks.setupStatusThread).toBe("CommandFailed");
+          expect(scopeChecks.completeSetupReadOnly).toBe("CommandNotAllowed");
+          expect(scopeChecks.completeSetupAgent).toBe("CommandNotExposed");
+          expect(scopeChecks.completeSetupBot).toBe("CommandFailed");
+          expect(scopeChecks.completeSetupThread).toBe("CommandFailed");
+
+          // Exercise through `un run` CLI (setupStatus, completeSetup, setEnabled).
+          const cliDisable = await un(
+            home,
+            ["run", "extensions.setEnabled", "--input", '{"id":"inbox","enabled":false}'],
+            env,
+          );
+          expect(cliDisable.code, cliDisable.stderr).toBe(0);
+          expect(JSON.parse(cliDisable.stdout)).toMatchObject({
+            id: "inbox",
+            state: "disabled",
+            enabled: false,
+            canDisable: true,
+          });
+          const cliEnable = await un(
+            home,
+            ["run", "extensions.setEnabled", "--input", '{"id":"inbox","enabled":true}'],
+            env,
+          );
+          expect(cliEnable.code, cliEnable.stderr).toBe(0);
+          expect(JSON.parse(cliEnable.stdout)).toMatchObject({
+            id: "inbox",
+            state: "active",
+            enabled: true,
+            canDisable: true,
+          });
+
+          const cliBefore = await un(home, ["run", "extensions.setupStatus"], env);
+          expect(cliBefore.code, cliBefore.stderr).toBe(0);
+          expect(JSON.parse(cliBefore.stdout)).toEqual({ completed: false });
+
+          const cliComplete = await un(home, ["run", "extensions.completeSetup"], env);
+          expect(cliComplete.code, cliComplete.stderr).toBe(0);
+          expect(JSON.parse(cliComplete.stdout)).toEqual({ completed: true });
+
+          const cliAfter = await un(home, ["run", "extensions.setupStatus"], env);
+          expect(cliAfter.code, cliAfter.stderr).toBe(0);
+          expect(JSON.parse(cliAfter.stdout)).toEqual({ completed: true });
+
+          // Create a second space and verify setup completion is isolated per space.
+          await onSocket(defaultInfo.socket, invoke("spaces.create", { id: "work", name: "Work" }));
+          const workInfo = await startSpace(home, env, "work");
+
+          const workBefore = await onSocket(
+            workInfo.socket,
+            invoke<{ readonly completed: boolean }>("extensions.setupStatus", {}),
+          );
+          expect(workBefore).toEqual({ completed: false });
+
+          // Restart default kernel and verify setup completion persists.
+          await stopSpace(home, env);
+          defaultInfo = await startSpace(home, env);
+
+          const defaultAfterRestart = await onSocket(
+            defaultInfo.socket,
+            invoke<{ readonly completed: boolean }>("extensions.setupStatus", {}),
+          );
+          expect(defaultAfterRestart).toEqual({ completed: true });
+
+          // Idempotent second call.
+          const completeAgain = await onSocket(
+            defaultInfo.socket,
+            invoke<{ readonly completed: true }>("extensions.completeSetup", {}),
+          );
+          expect(completeAgain).toEqual({ completed: true });
+
+          // Complete setup in work space too and verify persistence across restart.
+          const workComplete = await onSocket(
+            workInfo.socket,
+            invoke<{ readonly completed: true }>("extensions.completeSetup", {}),
+          );
+          expect(workComplete).toEqual({ completed: true });
+
+          await stopSpace(home, env, "work");
+          await stopSpace(home, env);
+        } finally {
+          await stopSpace(home, env, "work").catch(() => {});
+          await stopSpace(home, env).catch(() => {});
+        }
+      });
+    },
+  );
+});

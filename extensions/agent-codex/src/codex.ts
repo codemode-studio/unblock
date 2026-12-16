@@ -4,6 +4,7 @@ import {
   defaultInstanceIdForDriver,
   type OrchestrationV2ProviderCapabilities,
   ProviderDriverKind,
+  ProviderInstanceId,
   type ServerProviderAuth,
   type ServerProviderModel,
   type ServerProviderUsageLimits,
@@ -150,12 +151,27 @@ export const catalogModels: ReadonlyArray<ServerProviderModel> =
         .filter((entry) => entry.status === "current")
         .map((entry) => ModelCatalog.catalogServerModel(catalog, entry));
 
-export const descriptorFor = (probed: Probed): Provider.Descriptor => ({
+export interface Identity {
+  readonly id: ProviderInstanceId;
+  readonly name: string;
+  readonly accentColor?: string;
+}
+
+export const DEFAULT_IDENTITY: Identity = {
   id: INSTANCE,
   name: "Codex",
+};
+
+export const descriptorFor = (
+  probed: Probed,
+  identity: Identity = DEFAULT_IDENTITY,
+): Provider.Descriptor => ({
+  id: identity.id,
+  name: identity.name,
   driver: DRIVER,
   capabilities,
   available: probed.reason === undefined,
+  ...(identity.accentColor === undefined ? {} : { accentColor: identity.accentColor }),
   ...(probed.reason === undefined ? {} : { reason: probed.reason }),
   ...(probed.installed === undefined ? {} : { installed: probed.installed }),
   ...(probed.version === null ? {} : { version: probed.version }),
@@ -174,7 +190,8 @@ export const probe = (settings: CodexSettings) =>
 export const adapterFor = (
   settings: CodexSettings,
   onUsageLimits: (report: ProviderUsageLimitsReport) => Effect.Effect<void>,
-) => Effect.flatMap(runtime, (loaded) => loaded.adapterFor(settings, onUsageLimits));
+  identity: Identity = DEFAULT_IDENTITY,
+) => Effect.flatMap(runtime, (loaded) => loaded.adapterFor(settings, onUsageLimits, identity));
 
-export const textGenerationFor = (settings: CodexSettings) =>
-  Effect.flatMap(runtime, (loaded) => loaded.textGenerationFor(settings));
+export const textGenerationFor = (settings: CodexSettings, identity: Identity = DEFAULT_IDENTITY) =>
+  Effect.flatMap(runtime, (loaded) => loaded.textGenerationFor(settings, identity));

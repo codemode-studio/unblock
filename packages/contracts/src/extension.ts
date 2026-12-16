@@ -31,6 +31,8 @@ export const ExtensionManifest = Schema.Struct({
    * They resolve to the built-in extension's own copies.
    */
   offers: Schema.optional(Schema.Array(Schema.String)),
+  /** Extension ids that must be enabled for this extension to run. */
+  requires: Schema.optional(Schema.Array(ExtensionId)),
 });
 export type ExtensionManifest = typeof ExtensionManifest.Type;
 
@@ -41,11 +43,13 @@ export const ExtensionStatus = Schema.Struct({
   id: ExtensionId,
   source: ExtensionSource,
   path: Schema.String,
-  state: Schema.Literals(["active", "failed"]),
+  state: Schema.Literals(["active", "failed", "disabled"]),
   generation: Schema.Int,
   name: Schema.optional(Schema.String),
   version: Schema.optional(Schema.String),
   error: Schema.optional(Schema.String),
+  enabled: Schema.optional(Schema.Boolean),
+  canDisable: Schema.optional(Schema.Boolean),
 });
 export type ExtensionStatus = typeof ExtensionStatus.Type;
 

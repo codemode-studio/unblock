@@ -212,6 +212,8 @@ fn terminal_errors_preserve_controller_when_safe_and_drop_when_lost() {
     let _list = rx.try_recv().unwrap();
     rt.click("terminal-end");
     rt.frame(0.2);
+    rt.click("terminal-end-confirm");
+    rt.frame(0.2);
     let close = rx.try_recv().unwrap();
     assert_eq!(close["params"]["id"], "terminal.close");
     receive(

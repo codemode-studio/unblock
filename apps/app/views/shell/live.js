@@ -12,6 +12,8 @@ const {
   slot,
   windowDrag,
 } = require("./view");
+const picker = require("./add-project");
+const pages = require("./workspace-pages");
 const sidebar = require("./sidebar");
 const panels = require("./panel");
 
@@ -28,6 +30,9 @@ let connected = false;
 let revealProject;
 let error;
 let layout = "by-status";
+let preferences = {};
+let groupingKey;
+let groupingError;
 let projects;
 let listError;
 let projectValidation = null;
@@ -75,7 +80,43 @@ function listedProjects(frame) {
   reindex();
 }
 
+function initialWorkspace() {
+  if (!projects || listError) return;
+  const empty =
+    !selection && !projects.size && !data.rows.length && !data.olderSettled.some((o) => o.count);
+  if (pages.initialWorkspace(empty)) {
+    selection = "new";
+    draftVersion++;
+  }
+}
+
 function receive(frame) {
+  if (frame.id.startsWith("project-picker:")) return picker.receive(frame);
+  if (frame.id.startsWith("pages:")) {
+    const before = pages.preferences();
+    const result = pages.receive(frame);
+    if (before !== pages.preferences()) {
+      const next = Object.fromEntries(pages.preferences().map((entry) => [entry.id, entry.value]));
+      const grouping = next["threads.sidebarGrouping"];
+      const changed = grouping && grouping !== preferences["threads.sidebarGrouping"];
+      const reflow =
+        next["threads.projectOrder"] !== preferences["threads.projectOrder"] ||
+        next["threads.separateWorking"] !== preferences["threads.separateWorking"];
+      preferences = next;
+      if (changed && layout !== grouping) setLayout(grouping, false);
+      else if (reflow) reindex();
+    }
+    initialWorkspace();
+    return result;
+  }
+  if (groupingKey && frame.id === groupingKey) {
+    groupingKey = null;
+    if (frame.error) {
+      groupingError = rpc.reason(frame.error, "Couldn’t save sidebar grouping.");
+      setLayout(preferences["threads.sidebarGrouping"], false);
+    }
+    return true;
+  }
   if (existenceCheck && frame.id === existenceCheck) {
     existenceCheck = null;
     if (!frame.error && frame.result?.exists === false) return { deletedThread: selection };
@@ -84,6 +125,7 @@ function receive(frame) {
   if (projectsList && frame.id === projectsList) {
     projectsList = null;
     listedProjects(frame);
+    initialWorkspace();
     return true;
   }
   for (const edits of [projectEdits, groupEdits]) {
@@ -135,7 +177,19 @@ function moreSettled() {
 }
 
 function reindex() {
-  snapshot = sidebar.indexSidebar(data, [], null, null, new Date().toISOString());
+  const visibleRows =
+    preferences["threads.separateWorking"] === false && layout === "by-status"
+      ? data.rows.map((item) =>
+          item.section === "working" ? { ...item, section: "active" } : item,
+        )
+      : data.rows;
+  snapshot = sidebar.indexSidebar(
+    { ...data, rows: visibleRows },
+    [],
+    null,
+    null,
+    new Date().toISOString(),
+  );
   if (layout !== "by-project" || !projects) return;
   const rows = new Map();
   for (const project of projects.values()) {
@@ -143,7 +197,34 @@ function reindex() {
     rows.set(project.id, []);
   }
   for (const [id, members] of snapshot.projectRows) rows.set(id, members);
-  snapshot.projectRows = rows;
+  const order = preferences["threads.projectOrder"];
+  if (!order) {
+    snapshot.projectRows = rows;
+    return;
+  }
+  const activity = new Map();
+  if (order === "activity") {
+    for (const item of data.rows) {
+      if (item.updatedAt > (activity.get(item.projectId) ?? ""))
+        activity.set(item.projectId, item.updatedAt);
+    }
+  }
+  snapshot.projectRows = new Map(
+    [...rows].toSorted(([a], [b]) => {
+      const left = snapshot.projectById.get(a);
+      const right = snapshot.projectById.get(b);
+      if (left?.pinnedAt || right?.pinnedAt)
+        return Number(!!right?.pinnedAt) - Number(!!left?.pinnedAt);
+      if (order === "activity") {
+        const x = activity.get(a) ?? "";
+        const y = activity.get(b) ?? "";
+        if (x !== y) return x > y ? -1 : 1;
+      }
+      const x = left?.title?.toLowerCase() ?? "";
+      const y = right?.title?.toLowerCase() ?? "";
+      return x === y ? 0 : x < y ? -1 : 1;
+    }),
+  );
 }
 
 function refreshProjects(invalidate = false) {
@@ -152,11 +233,19 @@ function refreshProjects(invalidate = false) {
   projectsList = invoke("projects.list", {});
 }
 
-function setLayout(next) {
+function setLayout(next, fromMenu = true) {
   if (layout === next) return;
   sidebar.closeGroup();
   layout = next;
-  if (layout === "by-project") refreshProjects();
+  if (fromMenu && connected && preferences["threads.sidebarGrouping"]) {
+    groupingError = null;
+    groupingKey = invoke("settings.set", {
+      id: "threads.sidebarGrouping",
+      value: next,
+      layer: "user",
+    });
+  }
+  if (layout === "by-project" && fromMenu) refreshProjects();
   else revealProject = null;
   reindex();
   const current = snapshot.threads.get(selection);
@@ -181,9 +270,16 @@ function canAddProject() {
   return connected && layout === "by-project" && !projectEdits.get(null)?.key && !revealProject;
 }
 
-function addProject({ folder, error: pickerError }, source) {
+function addProject({ folder, project: created, commitError, error: pickerError }, source) {
   if (source !== connection || !canAddProject()) return;
   const title = "Add project";
+  if (created) {
+    projectEdits.delete(null);
+    projectValidation = commitError ?? null;
+    revealProject = created.id;
+    refreshProjects(true);
+    return;
+  }
   if (pickerError || !folder || folder !== folder.trim()) {
     projectEdits.delete(null);
     projectValidation = pickerError ?? "Choose a folder whose name doesn’t end in whitespace.";
@@ -219,7 +315,13 @@ function editGroup(group, name) {
 
 function disconnect() {
   connection++;
+  if (groupingKey) {
+    groupingKey = null;
+    setLayout(preferences["threads.sidebarGrouping"], false);
+  }
   existenceCheck = null;
+  picker.disconnect();
+  pages.disconnect();
   outgoing.length = 0;
   projectsList = null;
   for (const edits of [projectEdits, groupEdits]) {
@@ -241,6 +343,7 @@ function disconnect() {
 }
 
 function select(id, project, member) {
+  pages.close();
   if (id === "new") {
     if (selection !== id || project || member || draftMember) {
       draftMember = member;
@@ -266,6 +369,8 @@ function update(entries, key, id, item) {
 
 function toasts(draft, chrome, panel) {
   const items = [];
+  const notice = pages.setupNotice();
+  if (notice) items.push(notice);
   if (error) {
     items.push({
       key: "kernel-error",
@@ -273,6 +378,16 @@ function toasts(draft, chrome, panel) {
       message: error,
       dismiss: () => {
         error = null;
+      },
+    });
+  }
+  if (groupingError) {
+    items.push({
+      key: "grouping-error",
+      title: "Sidebar grouping",
+      message: groupingError,
+      dismiss: () => {
+        groupingError = null;
       },
     });
   }
@@ -340,18 +455,29 @@ module.exports = {
     return id;
   },
   subscribe,
-  drain: () => outgoing.splice(0),
+  drain: () => pages.drain().concat(outgoing.splice(0), picker.drain()),
   receive,
   patch(patches) {
     for (const [id, patch] of Object.entries(patches)) {
+      if (patch.botThread) pages.botThread(id, patch.botThread);
       if (patch.deleteError) {
         deleteErrors.set(id, { ...patch.deleteError, active: !snapshot.threads.has(id) });
       } else if (patch.deleteError === null && !deleteErrors.get(id)?.active) {
         deleteErrors.delete(id);
       }
     }
+    const opened = patches[selection]?.opened;
+    if (opened && !snapshot.threads.has(selection)) {
+      const project = snapshot.projectById.get(opened.projectId) ?? projects?.get(opened.projectId);
+      offPage = { thread: { ...offPage?.thread, ...opened }, project: project ?? offPage?.project };
+    }
+    if (patches[selection]?.openHandoff && connected) pages.open("handoff");
     const target = patches[selection]?.openPanel;
-    if (target && connected && snapshot.threads.has(selection)) panels.open(selection, target);
+    if (target && connected && (snapshot.threads.has(selection) || offPage))
+      panels.open(selection, target);
+  },
+  spaceOpenFailed() {
+    pages.spaceManager.openFailed();
   },
   rejected(reason) {
     disconnect();
@@ -399,6 +525,8 @@ module.exports = {
           }
           if (!connected) {
             connected = true;
+            pages.fetchBots();
+            outgoing.push(pages.watchSettings());
             refreshProjects();
           }
           break;
@@ -468,6 +596,9 @@ module.exports = {
     const draftInput = draft
       ? {
           draftVersion,
+          defaultModel: preferences["threads.defaultModel"],
+          defaultPermissions: preferences["threads.defaultPermissions"],
+          defaultWorkspace: preferences["threads.defaultWorkspace"],
           project: draftTarget ?? snapshot.projectById.get(last?.projectId),
           group: draftMember?.group,
           projects: projects ? [...projects.values()] : null,
@@ -476,17 +607,27 @@ module.exports = {
         }
       : null;
     const source = connection;
-    const panel = panels.layout(known, project, chrome, { connected });
+    const inline = ["inbox", "bots", "extensions", "machines"].includes(pages.active());
+    const panel = panels.layout(inline ? null : known, project, chrome, {
+      connected,
+      terminal: pages.enabled("terminal"),
+      confirmEnd: preferences["terminal.confirmEnd"] !== false,
+    });
+    if (pages.selectedBot() && (!panel.sidebar || chrome.width >= 1040))
+      panel.frame = pages.botInspector();
     const target = !projectsList && panel.sidebar && layout === "by-project" ? revealProject : null;
     if (target) revealProject = null;
+    snapshot.spaces = pages.spaceManager.switcher();
     snapshot.live = {
+      projects,
       notice: feedback("project-error", projectValidation, {
         title: "Add project",
         dismiss: () => {
           projectValidation = null;
         },
       }),
-      addProject: canAddProject() ? (answer) => addProject(answer, source) : undefined,
+      pages,
+      addProject: canAddProject() ? () => picker.open() : undefined,
       revealProject: target,
       connection,
       error,
@@ -504,73 +645,80 @@ module.exports = {
       snapshot,
       panel.sidebar,
       layout,
-      selection,
+      inline ? null : selection,
       select,
       chrome.height - 16,
       view.reducedMotion,
       setLayout,
     );
+    const page = pages.render({ ...chrome, headerInset: panel.headerInset }, select, known);
     return panels.frame(
       panel,
       left,
-      [
-        windowDrag([
-          row(
-            {
-              key: "page-header",
-              h: 48,
-              w: "full",
-              pl: panel.headerInset,
-              pr: known && !panel.visible ? panels.toggleInset : 12,
-              align: "center",
-              gap: 10,
-              shrink: false,
-            },
-            [
-              selection
-                ? slot({
-                    name: "thread.header",
-                    id: "header-" + selection,
-                    input: {
-                      thread: known ?? null,
-                      selected: selection,
-                      panel: panel.active,
-                      project,
-                      ...draftInput,
-                      compact: panel.compact || chrome.width - (panel.sidebar ? 296 : 24) < 520,
-                      connected,
-                    },
-                  })
-                : label("Threads", "card", {
-                    exit: "none",
-                    truncate: true,
-                    minW: 0,
-                    grow: 1,
-                  }),
-            ],
-          ),
-        ]),
-        box({ w: "full", h: 1, shrink: false, fill: "border-weak" }),
-        thread || draft
-          ? motion({ key: "thread-body", w: "full", grow: 1, minH: 0 }, [
-              slot({
-                name: "thread.content",
-                id: "thread-" + selection,
-                input: {
-                  thread: thread ?? null,
-                  connected,
-                  panel: panel.active,
-                  cwd: thread?.worktreePath ?? project?.workspaceRoot,
-                  draft,
-                  source: draft ? (draftMember ?? last) : null,
-                  ...draftInput,
+      inline
+        ? [page]
+        : [
+            windowDrag([
+              row(
+                {
+                  key: "page-header",
+                  h: 48,
+                  w: "full",
+                  pl: panel.headerInset,
+                  pr: known && !panel.visible ? panels.toggleInset : 12,
+                  align: "center",
+                  gap: 10,
+                  shrink: false,
                 },
-              }),
-            ])
-          : row({ grow: 1, w: "full", center: true }, [
-              connected ? label("No threads", "body") : null,
+                [
+                  selection
+                    ? slot({
+                        name: "thread.header",
+                        id: "header-" + selection,
+                        input: {
+                          thread: known ?? null,
+                          selected: selection,
+                          panel: panel.active,
+                          project,
+                          ...draftInput,
+                          compact: panel.compact || chrome.width - (panel.sidebar ? 296 : 24) < 520,
+                          connected,
+                        },
+                      })
+                    : label("Threads", "card", {
+                        exit: "none",
+                        truncate: true,
+                        minW: 0,
+                        grow: 1,
+                      }),
+                ],
+              ),
             ]),
-      ],
+            box({ w: "full", h: 1, shrink: false, fill: "border-weak" }),
+            thread || draft
+              ? motion({ key: "thread-body", w: "full", grow: 1, minH: 0 }, [
+                  slot({
+                    name: "thread.content",
+                    id: "thread-" + selection,
+                    input: {
+                      thread: thread ?? null,
+                      connected,
+                      panel: panel.active,
+                      cwd: thread?.worktreePath ?? project?.workspaceRoot,
+                      draft,
+                      source: draft ? (draftMember ?? last) : null,
+                      hiddenModels: preferences["threads.hiddenModels"],
+                      ...draftInput,
+                    },
+                  }),
+                ])
+              : row({ grow: 1, w: "full", center: true }, [
+                  connected ? label("No threads", "body") : null,
+                ]),
+          ],
+      inline ? null : page,
+      pages.overlay(chrome),
+      picker.render(chrome, (answer) => addProject(answer, source)),
       toasts(draft, chrome, panel),
     );
   },

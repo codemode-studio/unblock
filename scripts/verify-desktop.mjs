@@ -255,6 +255,7 @@ await verify(async (socket) => {
         queue.messages.map((m) => m.text),
         [queued],
       );
+      await wait({ key: "queue-item-" + queue.messages[0].runId, text: queued });
       await tap("interrupt");
       await waitForRun(interrupted, "interrupted");
       const next = await nextTurn(threadId);
@@ -553,6 +554,7 @@ await verify(async (socket) => {
       );
       await tap("terminal-menu");
       await tap("terminal-end");
+      await tap("terminal-end-confirm");
       await wait({ key: "terminal-empty" });
       await wait({ key: "terminal-new" });
       assert.deepEqual((await run("terminal.list", target)).terminals, []);

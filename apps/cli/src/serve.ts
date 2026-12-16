@@ -3,6 +3,7 @@ import * as NodeHttp from "node:http";
 import * as NodeNet from "node:net";
 import * as NodePath from "node:path";
 
+import { ExtensionId } from "@unblock/contracts/extension";
 import { MachineId } from "@unblock/contracts/machine";
 import { serialization } from "@unblock/contracts/rpc";
 import { type SettingLayer, SettingsUnavailable } from "@unblock/contracts/setting";
@@ -51,6 +52,32 @@ import {
 const KERNEL_SOCKET = /^[0-9a-f]{16}\.sock$/;
 const SWEPT_MOST = 256;
 const STARTING_GRACE_MS = 10_000;
+
+const REQUIRED_EXTENSIONS: ReadonlyArray<ExtensionId> = [
+  "extensions",
+  "settings",
+  "spaces",
+  "themes",
+  "threads",
+].map((id) => ExtensionId.make(id));
+
+const BUILTIN_DEPENDENCIES: Readonly<Record<string, ReadonlyArray<ExtensionId>>> = {
+  threads: [ExtensionId.make("git"), ExtensionId.make("projects")],
+  projects: [ExtensionId.make("git")],
+  "agent-acp": [ExtensionId.make("threads")],
+  "agent-claude": [ExtensionId.make("threads")],
+  "agent-codex": [ExtensionId.make("threads")],
+  terminal: [ExtensionId.make("threads")],
+  "mcp-servers": [ExtensionId.make("threads")],
+  import: [ExtensionId.make("threads"), ExtensionId.make("projects")],
+  automations: [ExtensionId.make("threads"), ExtensionId.make("projects")],
+  workflows: [ExtensionId.make("threads"), ExtensionId.make("projects")],
+  bots: [ExtensionId.make("threads"), ExtensionId.make("projects")],
+  inbox: [ExtensionId.make("threads")],
+  "source-control": [ExtensionId.make("git"), ExtensionId.make("threads")],
+  github: [ExtensionId.make("source-control")],
+  tailscale: [ExtensionId.make("machines")],
+};
 
 const refused = (socket: string) =>
   new Promise<boolean>((resolve) => {
@@ -254,6 +281,8 @@ export const serve = (options: {
           typechecker: NodeExtensionLoader.typechecker(),
           dataDirectory: paths.spaceData,
           home: paths.home,
+          required: REQUIRED_EXTENSIONS,
+          dependencies: BUILTIN_DEPENDENCIES,
           ...(watcher === undefined ? {} : { watcher }),
         }),
       ),

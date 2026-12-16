@@ -384,6 +384,43 @@ impl Motion {
     }
 }
 
+fn redacted() -> HostNode {
+    use std::cell::RefCell;
+    use std::hash::{BuildHasher, RandomState};
+    let mask: RefCell<Option<([u8; 4], rune::Pixels)>> = RefCell::new(None);
+    let random = RandomState::new();
+    let seeds: [u64; 12] = std::array::from_fn(|i| random.hash_one(i));
+    HostNode::new("redacted", move |args| {
+        let ink = args.palette("text-weak").ok_or("Missing text color")?;
+        let [r, g, b, a] = ink.premul_srgb(1.).map(|c| c * 255.);
+        let color_key = [r as u8, g as u8, b as u8, a as u8];
+        let mut cached = mask.borrow_mut();
+        let pixels = match cached.as_ref() {
+            Some((key, px)) if *key == color_key => px.clone(),
+            _ => {
+                let mut rgba = Vec::with_capacity(88 * 18 * 4);
+                for y in 0..18 {
+                    for x in 0..88 {
+                        let mut opacity = 0.;
+                        for (i, seed) in seeds.iter().enumerate() {
+                            let dx = (x - 5 - 7 * i as i32) as f32;
+                            let dy = (y - 8 - (seed % 3) as i32) as f32;
+                            opacity += (0.28 + (seed % 29) as f32 / 100.)
+                                * (-dx * dx / 16. - dy * dy / 22.).exp();
+                        }
+                        let alpha = (a * opacity.min(0.92)) as u8;
+                        rgba.extend([r as u8, g as u8, b as u8, alpha]);
+                    }
+                }
+                let px = rune::Pixels::from_rgba(88, 18, rgba);
+                *cached = Some((color_key, px.clone()));
+                px
+            }
+        };
+        Ok(el().size(88., 18.).pixels(&pixels).a11y_hidden())
+    })
+}
+
 fn backdrop(motion: Rc<Motion>) -> HostNode {
     HostNode::new("backdrop", move |args| {
         let tint = args
@@ -658,6 +695,20 @@ fn fold(motion: Rc<Motion>) -> HostNode {
     })
 }
 
+fn layer() -> HostNode {
+    HostNode::new("layer", |args| {
+        let [child]: [El; 1] = std::mem::take(&mut args.children)
+            .try_into()
+            .map_err(|_| "Expected one child")?;
+        let order = args.number("order").ok_or("Missing layer order")?;
+        if !order.is_finite() || order < i16::MIN as f64 || order > i16::MAX as f64 {
+            return Err("Invalid layer order".into());
+        }
+        Ok(child.paint_order(order as i16))
+    })
+    .props(|p| p == "order")
+}
+
 fn motion() -> HostNode {
     HostNode::new("motion", |args| {
         let children = std::mem::take(&mut args.children);
@@ -667,6 +718,9 @@ fn motion() -> HostNode {
         } else {
             rune::col().children(children.into_iter().map(El::instant_changes))
         };
+        let child = if args.flag("matchedInPlace") {
+            child.matched_in_place()
+        } else { child };
         let child = if args.flag("directionalFocus") {
             child.directional_focus()
         } else {
@@ -689,11 +743,12 @@ fn motion() -> HostNode {
         } else if args.flag("foldPace") {
             FOLD_SPRING
         } else {
-            Spring::new(0.16, 0.)
+            Spring::new(0.15, 0.)
         };
         let child = child
             .animated_changes()
             .motion(spring)
+            .matched_motion(spring)
             .transition(Transition::none());
         Ok(if move_frame {
             child
@@ -705,6 +760,7 @@ fn motion() -> HostNode {
         matches!(
             p,
             "moveFrame"
+                | "matchedInPlace"
                 | "instantEntrances"
                 | "directionalFocus"
                 | "foldPace"
@@ -961,6 +1017,65 @@ fn anchored() -> HostNode {
     })
 }
 
+fn modal() -> HostNode {
+    HostNode::new("modal", |args| {
+        let [child]: [El; 1] = std::mem::take(&mut args.children)
+            .try_into()
+            .map_err(|_| "Expected one dialog child")?;
+        let scrim = args.palette("scrim").ok_or("Missing scrim color")?;
+        let enter = rune::Curve::tween(0.16, rune::Easing::EASE_OUT);
+        let exit = rune::Curve::tween(0.12, rune::Easing::EASE_IN);
+        let mut dialog = child
+            .raise()
+            .instant_changes()
+            .transition(Transition::scale(0.98))
+            .transition_motion(enter, exit);
+        if let Some(key) = args.string("focusReturn").filter(|key| !key.is_empty()) {
+            dialog = dialog.focus_return(key);
+        }
+        if let Some(submit) = args.press_later("onPrimarySubmit") {
+            dialog = dialog.chain_on_key(move |window: &mut Window, event, tx| {
+                if event.key == rune::Key::Enter
+                    && event.mods.primary()
+                    && !event.mods.shift
+                    && !tx.key_repeat()
+                {
+                    submit.run(window, tx, vec![]);
+                    return true;
+                }
+                false
+            });
+        }
+        dialog = match args.press_later("onDismiss") {
+            Some(dismiss) => {
+                dialog.modal_tx(true, move |window: &mut Window, tx: &mut rune::Tx| {
+                    dismiss.run(window, tx, vec![]);
+                })
+            }
+            None => dialog.modal_trap(),
+        };
+        let backdrop = el()
+            .key("modal-scrim")
+            .pin(Some(0.), Some(0.), Some(0.), Some(0.))
+            .fill(scrim)
+            .a11y_hidden();
+        let container = rune::col()
+            .pin(Some(0.), Some(0.), Some(0.), Some(0.))
+            .center()
+            .child(dialog);
+        Ok(el().absolute(0., 0.).portal(
+            FLOATING,
+            el().key("modal-layer")
+                .animated_changes()
+                .transition(Transition::opacity())
+                .transition_motion(enter, exit)
+                .pin(Some(0.), Some(0.), Some(0.), Some(0.))
+                .children([backdrop, container]),
+        ))
+    })
+    .props(|p| matches!(p, "focusReturn" | "onDismiss" | "onPrimarySubmit"))
+}
+
 fn window_drag() -> HostNode {
     HostNode::new("windowDrag", |args| {
         let [child]: [El; 1] = std::mem::take(&mut args.children)
@@ -1206,7 +1321,11 @@ struct TextField {
     on_blank: Option<Press>,
     on_escape: Option<Press>,
     on_history: Option<Press>,
+    on_backspace: Option<Press>,
+    keep_text: bool,
+    backspace_boundary: bool,
     focus_request: Option<f64>,
+    value_version: Option<f64>,
     transient: bool,
     built: u64,
 }
@@ -1226,18 +1345,30 @@ fn submit(fields: &TextFields, id: &str, primary: bool, window: &mut Window, tx:
             None => tx.live_only(),
         };
     };
-    let Some(on_submit) = fields.borrow().get(id).and_then(|f| f.on_submit.clone()) else {
+    let (on_submit, keep_text, follow) = {
+        let registry = fields.borrow();
+        let Some(field) = registry.get(id) else {
+            return tx.live_only();
+        };
+        (
+            field.on_submit.clone(),
+            field.keep_text,
+            field.follow.clone(),
+        )
+    };
+    let Some(on_submit) = on_submit else {
         return tx.live_only();
     };
-    if let Some(viewport) = fields
-        .borrow()
-        .get(id)
-        .and_then(|field| field.follow.clone())
-    {
+    if let Some(viewport) = follow {
         tx.scroll_to_bottom_instant(viewport);
     }
-    let text = std::mem::take(&mut edit.text);
-    edit.clear();
+    let text = if keep_text {
+        edit.text.clone()
+    } else {
+        let text = std::mem::take(&mut edit.text);
+        edit.clear();
+        text
+    };
     on_submit.run(
         window,
         tx,
@@ -1314,16 +1445,29 @@ fn text_field(fields: TextFields, released: Released) -> HostNode {
         field.on_blank = args.press_later("onSubmitBlank");
         field.on_escape = args.press_later("onEscape");
         field.on_history = args.press_later("onHistory");
+        field.on_backspace = args.press_later("onBackspace");
+        field.keep_text = args.flag("keepText");
+        field.backspace_boundary = args.flag("backspaceBoundary");
         let focus = args.flag("autoFocus");
         let request = args.number("focusRequest");
         let refocus = field.region.is_mounted() && field.focus_request != request;
         field.focus_request = request;
+        let value_version = args.number("valueVersion");
+        let next_value = args.string("value").map(str::to_owned);
+        let replace_value = field.region.is_mounted()
+            && value_version.is_some()
+            && field.value_version != value_version;
+        field.value_version = value_version;
         let step_on_return = max_lines.is_none() && field.on_submit.is_none();
         let select = args.flag("selectAll");
-        let initial = field
-            .transient
-            .then(|| args.string("initial").unwrap_or_default().to_owned());
+        let initial = field.transient.then(|| {
+            args.string("initial")
+                .or_else(|| args.string("value"))
+                .unwrap_or_default()
+                .to_owned()
+        });
         let down = args.string("downTo").map(str::to_owned);
+        let region_token = field.region.token();
         let fields = fields.clone();
         let blank = rune::TextEdit::default();
         let container = rune::col().key(format!("{id}-field")).w_full();
@@ -1351,6 +1495,7 @@ fn text_field(fields: TextFields, released: Released) -> HostNode {
                     [id.clone(), id.clone(), id.clone(), id.clone()];
                 let [fields, watched, escapes] = [fields.clone(), fields.clone(), fields.clone()];
                 let down = down.clone();
+                let next_value = next_value.clone();
                 let input = rune::text_input(edit, style)
                     .key(&id)
                     .w_full()
@@ -1373,12 +1518,36 @@ fn text_field(fields: TextFields, released: Released) -> HostNode {
                             && escapes
                                 .borrow()
                                 .get(&escaping)
-                                .is_some_and(|field| field.action.is_mounted())
+                                .is_some_and(|field| field.action.is_mounted() || field.keep_text)
                         {
                             if !tx.key_repeat() {
                                 submit(&escapes, &escaping, true, window, tx);
                             }
                             return true;
+                        }
+                        if key.key == rune::Key::Backspace
+                            && plain(key)
+                            && !tx.key_repeat()
+                            && let Some((handler, boundary)) =
+                                escapes.borrow().get(&escaping).and_then(|f| {
+                                    f.on_backspace.clone().map(|h| (h, f.backspace_boundary))
+                                })
+                        {
+                            let edit = window.text_fields.get(&escaping);
+                            let at_end =
+                                edit.is_none_or(|e| e.anchor == e.focus && e.focus == e.text.len());
+                            let text = edit.map(|e| e.text.as_str()).unwrap_or_default();
+                            if at_end
+                                && (text.is_empty()
+                                    || (boundary && text.len() > 1 && text.ends_with('/')))
+                            {
+                                handler.run(
+                                    window,
+                                    tx,
+                                    vec![("text", Data::String(text.to_owned()))],
+                                );
+                                return true;
+                            }
                         }
                         if key.key == rune::Key::Down
                             && max_lines.is_none()
@@ -1424,12 +1593,32 @@ fn text_field(fields: TextFields, released: Released) -> HostNode {
                         }
                     });
                 let input = match max_lines {
+                    Some(1) => input.single_line(),
                     Some(lines) => rune::auto_grow(input, 1, lines),
                     None => input,
                 };
-                let Some(request) = request else { return input };
+                if request.is_none() && !replace_value {
+                    return input;
+                }
                 let mut field = rune::col().w_full().child(input);
-                if refocus {
+                if replace_value && let Some(ver) = value_version {
+                    let target = id.clone();
+                    let next = next_value.unwrap_or_default();
+                    let token = region_token.clone();
+                    field = field.child(
+                        el().key(format!("{id}-value-{ver}"))
+                            .pin(Some(0.), Some(0.), None, None)
+                            .size(0., 0.)
+                            .on_mount(move |window: &mut Window, tx| {
+                                let edit = window.text_fields.entry(target.clone()).or_default();
+                                edit.replace_text(&next);
+                                let end = edit.text.len();
+                                edit.set_selection(end, end);
+                                tx.invalidate_region(token.clone());
+                            }),
+                    );
+                }
+                if refocus && let Some(request) = request {
                     let target = id.clone();
                     field = field.child(
                         el().key(format!("{id}-focus-{request}"))
@@ -1451,6 +1640,11 @@ fn text_field(fields: TextFields, released: Released) -> HostNode {
                 | "onSubmit"
                 | "onSubmitBlank"
                 | "onHistory"
+                | "onBackspace"
+                | "keepText"
+                | "backspaceBoundary"
+                | "value"
+                | "valueVersion"
                 | "mono"
                 | "onChange"
                 | "onEscape"
@@ -1589,8 +1783,10 @@ impl View {
                 Some(layers)
             }))
             .node(motion())
+            .node(layer())
             .node(progress_ring(ring))
             .node(elapsed(animations.clone()))
+            .node(redacted())
             .node(backdrop(animations.clone()))
             .node(virtual_rows(animations.clone()))
             .node(fold(animations.clone()))
@@ -1600,6 +1796,7 @@ impl View {
             .node(hover_intent())
             .node(menu_row())
             .node(anchored())
+            .node(modal())
             .node(window_drag())
             .node(image())
             .node(hide_on_hover())

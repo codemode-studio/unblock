@@ -90,13 +90,13 @@ function close(panel, tab) {
   if (!panel.active) toggle(panel);
 }
 
-function picker(panel, thread, height, preview, live) {
+function picker(panel, thread, height, preview, live, terminal) {
   const { threadId, noProject } = thread;
-  const available = noProject
-    ? liveSurfaces.filter(({ kind }) => kind !== "diff")
-    : live
-      ? liveSurfaces
-      : surfaces;
+  const available = live
+    ? liveSurfaces.filter(
+        ({ kind }) => (!noProject || kind !== "diff") && (terminal || kind !== "terminal"),
+      )
+    : surfaces;
   const shortcuts = live ? available : choices;
   function choose(kind) {
     panel.tabs = panel.tabs.filter((tab) => tab.kind !== "picker");
@@ -178,7 +178,7 @@ function picker(panel, thread, height, preview, live) {
 function tabButton(panel, tab, maxW) {
   const active = panel.active === tab;
   const { id, title, symbol } = tab;
-  return row(
+  const node = row(
     {
       key: "tab-" + id,
       h: ui.tabSize,
@@ -187,11 +187,11 @@ function tabButton(panel, tab, maxW) {
       align: "center",
       radius: radius.md,
       pr: 4,
-      fill: active ? "surface-2" : undefined,
-      shadow: active ? "raised" : undefined,
+
       hover: "surface-hover",
     },
     [
+      ui.selection("panel-tabs", active),
       row(
         {
           key: "panel-tab-" + id,
@@ -227,6 +227,7 @@ function tabButton(panel, tab, maxW) {
       }),
     ],
   );
+  return active ? ui.layer(-1, node) : node;
 }
 
 function tabs(panel, width) {
@@ -248,7 +249,12 @@ function tabs(panel, width) {
   ]);
 }
 
-function layout(thread, project, chrome, { preview, projects, connected }) {
+function layout(
+  thread,
+  project,
+  chrome,
+  { preview, projects, connected, confirmEnd, terminal = true },
+) {
   const live = connected !== undefined;
   const threadId = thread?.threadId;
   const panel = threadId && state(threadId);
@@ -315,7 +321,7 @@ function layout(thread, project, chrome, { preview, projects, connected }) {
           cwd: thread.worktreePath ?? project?.workspaceRoot,
           branch: thread.branch,
           tab: active,
-          ...(active.kind === "terminal" ? { startIfEmpty, expanded: full } : {}),
+          ...(active.kind === "terminal" ? { startIfEmpty, expanded: full, confirmEnd } : {}),
           ...(active.kind === "browser" ||
           active.kind === "terminal" ||
           active.kind === "pull-request" ||
@@ -372,7 +378,7 @@ function layout(thread, project, chrome, { preview, projects, connected }) {
           box({ w: "full", h: 1, shrink: false, fill: "border-weak" }),
           ui.motion({ key: "panel-body", w: "full", grow: 1, minH: 0 }, [
             active.kind === "picker"
-              ? picker(panel, thread, chrome.height, preview, live)
+              ? picker(panel, thread, chrome.height, preview, live, terminal)
               : ui.slot({
                   name: "panel.right",
                   id: "surface-" + threadId + "-" + active.id,
@@ -445,7 +451,7 @@ function layout(thread, project, chrome, { preview, projects, connected }) {
   };
 }
 
-function frame(panel, sidebar, children, overlay) {
+function frame(panel, sidebar, children, ...overlays) {
   return ui.row({ w: "full", h: "full", fill: "bg-weak", py: 8, pr: 8 }, [
     ui.motion(
       {
@@ -478,7 +484,7 @@ function frame(panel, sidebar, children, overlay) {
     panel.frame,
     panel.toggleButton,
     panel.sidebarToggle,
-    overlay,
+    ...overlays,
   ]);
 }
 

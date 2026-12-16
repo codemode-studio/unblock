@@ -191,7 +191,7 @@ let grouping = "Status";
 let effort = "High";
 let side = "Bottom";
 function tabs() {
-  const levels = ["Low", "Medium", "High", "xHigh", "Max"];
+  const levels = ["Low", "Medium", "High", "Extra High", "Max"];
   return [
     intro(
       "Tabs",

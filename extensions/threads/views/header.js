@@ -120,7 +120,7 @@ function detailsMenu(machine, threadId, live) {
     machine?.name || machine?.error
       ? menuItem({
           key: "details-machine",
-          symbol: "laptop",
+          symbol: "machines",
           title: machine.name ?? machine.error,
           readOnly: true,
           height: 34,
@@ -290,20 +290,20 @@ function options(thread, invoke, find, panelSearch, autoSettle, canDelete, delet
     ),
     invoke ? null : item("regenerate", "regenerate", "Regenerate title"),
     invoke ? null : more("move", "move", "Move to project", thread.working || departed),
-    invoke
-      ? null
-      : item(
-          "handoff",
-          "handoff",
-          "Continue on another machine",
-          thread.working || waitsOnYou(thread) || thread.move
-            ? undefined
-            : () => {
-                open = "handoff";
-                sub = null;
-                target = null;
-              },
-        ),
+    item(
+      "handoff",
+      "handoff",
+      "Continue on another machine",
+      thread.working || waitsOnYou(thread) || (!invoke && thread.move)
+        ? undefined
+        : invoke
+          ? act(() => patch(threadId, { openHandoff: true }))
+          : () => {
+              open = "handoff";
+              sub = null;
+              target = null;
+            },
+    ),
     more("auto-settle", "clock", "Auto-settle behavior", autoSettle == null),
     menuDivider(),
     more("copy", "copy", "Copy"),

@@ -16,7 +16,7 @@ import { makeCodexTextGeneration } from "@unblock/orchestration/textGeneration/C
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
-import { catalog, catalogModels, type Probed } from "./codex.ts";
+import { catalog, catalogModels, DEFAULT_IDENTITY, type Identity, type Probed } from "./codex.ts";
 
 const missing = (program: string) =>
   program === "codex"
@@ -64,11 +64,12 @@ export const probe = Effect.fn("agent-codex.probe")(function* (settings: CodexSe
 export const adapterFor = (
   settings: CodexSettings,
   onUsageLimits: (report: ProviderUsageLimitsReport) => Effect.Effect<void>,
+  identity: Identity = DEFAULT_IDENTITY,
 ) =>
   CodexAdapterV2.createCodexAdapterV2(
     {
-      instanceId: CodexAdapterV2.CODEX_DEFAULT_INSTANCE_ID,
-      displayName: undefined,
+      instanceId: identity.id,
+      displayName: identity.id === DEFAULT_IDENTITY.id ? undefined : identity.name,
       environment: [],
       enabled: true,
       config: settings,
@@ -80,12 +81,12 @@ export const adapterFor = (
     ),
   );
 
-const smallModel: ModelSelection = {
-  instanceId: CodexAdapterV2.CODEX_DEFAULT_INSTANCE_ID,
+const smallModel = (identity: Identity): ModelSelection => ({
+  instanceId: identity.id,
   model: DEFAULT_TEXT_GENERATION_MODEL,
-};
+});
 
-export const textGenerationFor = (settings: CodexSettings) =>
+export const textGenerationFor = (settings: CodexSettings, identity: Identity = DEFAULT_IDENTITY) =>
   Effect.gen(function* () {
     const {
       [THREAD_CREDENTIAL_ENV]: _credential,
@@ -94,5 +95,5 @@ export const textGenerationFor = (settings: CodexSettings) =>
       ...environment
     } = yield* HostProcess.Environment;
     const codex = yield* makeCodexTextGeneration(settings, environment);
-    return TextWriter.withDefaultModel(codex, smallModel);
+    return TextWriter.withDefaultModel(codex, smallModel(identity));
   });

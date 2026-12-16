@@ -1,0 +1,13 @@
+{
+  "section.claude": "Claude Code",
+  "setting.program.label": "Program",
+  "setting.program.placeholder": "claude",
+  "setting.program.sensitive": "Hidden path",
+  "setting.launchArguments.label": "Extra launch arguments",
+  "setting.launchArguments.placeholder": "Optional",
+  "setting.launchArguments.sensitive": "Hidden arguments",
+  "setting.home.label": "Home folder",
+  "setting.home.hint": "Sets CLAUDE_CONFIG_DIR for new sessions.",
+  "setting.home.placeholder": "~/.claude",
+  "setting.home.sensitive": "Hidden path"
+}

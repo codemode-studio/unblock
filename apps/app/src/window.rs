@@ -415,6 +415,10 @@ pub fn live(path: std::path::PathBuf) -> Window {
         "threads",
         thread_sources(include_str!("../../../extensions/threads/views/live.js"))
             .with(
+                "queue.js",
+                include_str!("../../../extensions/threads/views/queue.js"),
+            )
+            .with(
                 "context.js",
                 include_str!("../../../extensions/threads/views/context.js"),
             )
@@ -448,6 +452,56 @@ pub fn live(path: std::path::PathBuf) -> Window {
     let shell = View::load(
         "shell",
         shell_sources(Sources::single(include_str!("../views/shell/live.js")))
+            .with(
+                "add-project.js",
+                include_str!("../views/shell/add-project.js"),
+            )
+            .with("inbox.js", include_str!("../views/shell/inbox.js"))
+            .with(
+                "pickers.js",
+                include_str!("../../../extensions/threads/views/pickers.js"),
+            )
+            .with(
+                "setup.js",
+                include_str!("../../../extensions/threads/views/setup.js"),
+            )
+            .with(
+                "providers.js",
+                include_str!("../../../extensions/threads/views/providers.js"),
+            )
+            .with(
+                "extensions.js",
+                include_str!("../../../extensions/extensions/views/extensions.js"),
+            )
+            .with(
+                "machines.js",
+                include_str!("../../../extensions/machines/views/machines.js"),
+            )
+            .with(
+                "spaces.js",
+                include_str!("../../../extensions/spaces/views/spaces.js"),
+            )
+            .with(
+                "new-bot.js",
+                include_str!("../../../extensions/bots/views/new-bot.js"),
+            )
+            .with(
+                "threads-settings.js",
+                include_str!("../../../extensions/threads/views/settings.js"),
+            )
+            .with(
+                "github-settings.js",
+                include_str!("../../../extensions/github/views/settings.js"),
+            )
+            .with(
+                "settings-views.js",
+                include_str!("../views/shell/settings-views.js"),
+            )
+            .with("settings.js", include_str!("../views/shell/settings.js"))
+            .with(
+                "workspace-pages.js",
+                include_str!("../views/shell/workspace-pages.js"),
+            )
             .with("rpc.js", include_str!("../views/rpc.js")),
         theme,
         Some(slot),
@@ -499,8 +553,22 @@ impl Window {
         if id.is_none_or(is_sidebar) {
             return self.shell.script.call("sidebar", [frame]);
         }
-        if id.is_some_and(|id| id.starts_with("shell:")) {
+        if id.is_some_and(|id| {
+            id.starts_with("shell:")
+                || id.starts_with("project-picker:")
+                || id.starts_with("pages:")
+        }) {
             let result = self.shell.script.query("receive", [frame])?;
+            let space = result.get("openSpace");
+            if let (Some(kernel), Some(current), Some(id), Some(path)) = (
+                self.kernel.as_ref(),
+                space.get("current").as_str(),
+                space.get("id").as_str(),
+                space.get("path").as_str(),
+            ) && kernel.open_space(current, id, path).is_err()
+            {
+                self.shell.script.call("spaceOpenFailed", [])?;
+            }
             return self.update_composer(result);
         }
         let result = self.rows.script.query("receive", [frame])?;
@@ -788,7 +856,9 @@ mod tests {
 
     mod conversation;
     mod native;
+    mod pages;
     mod panel;
+    mod projects;
     mod shell;
 
     fn press(list: &mut Runtime<Window>, key: rune::Key) {
@@ -899,7 +969,15 @@ mod tests {
     }
 
     fn answer_projects(rt: &mut Runtime<Window>, rx: &Receiver<Value>) {
-        let projects = rx.try_recv().expect("prefetch projects on connection");
+        let first = rx.try_recv().expect("project list");
+        let projects = if first["params"]["id"] == "bots.list" {
+            reply(rt, &first, json!({"bots":[]}));
+            let preferences = rx.try_recv().expect("watch preferences");
+            assert_eq!(preferences["params"]["id"], "settings.changes");
+            rx.try_recv().expect("project list after settings")
+        } else {
+            first
+        };
         assert_eq!(projects["params"], json!({"id":"projects.list","input":{}}));
         reply(
             rt,
@@ -1243,6 +1321,31 @@ mod tests {
         );
     }
 
+    fn choose_project_in_files(rt: &mut Runtime<Window>, rx: &Receiver<Value>) {
+        rt.frame(0.2);
+        assert!(rt.find("add-project-dialog").is_some() && rt.file_dialog().is_none());
+        rt.click("add-project-source-local");
+        rt.frame(0.1);
+        let browse = rx.try_recv().unwrap();
+        assert_eq!(browse["params"]["id"], "threads.browse");
+        assert!(
+            browse["params"]["input"] == json!({})
+                || browse["params"]["input"] == json!({"path":"/code"})
+        );
+        reply(
+            rt,
+            &browse,
+            json!({"path":"/code","parent":"/","entries":[],"recent":[],"truncated":false}),
+        );
+        rt.click("add-project-choose-folder");
+        rt.frame(0.1);
+        assert!(matches!(
+            rt.file_dialog(),
+            Some((rune::FileDialogKind::Folder, _))
+        ));
+        assert!(!rt.file_dialog_multiple());
+    }
+
     #[test]
     fn live_add_project_picks_one_existing_folder_without_starting_a_thread() {
         let (mut rt, rx) = live_draft();
@@ -1257,14 +1360,14 @@ mod tests {
         rt.frame(0.5);
         let choose = |rt: &mut Runtime<Window>, folder: Option<&str>| {
             rt.click("add-project");
-            rt.frame(0.016);
-            assert!(matches!(
-                rt.file_dialog(),
-                Some((rune::FileDialogKind::Folder, _))
-            ));
-            assert!(!rt.file_dialog_multiple());
+            choose_project_in_files(rt, &rx);
             rt.resolve_file_dialog(folder.map(Into::into)).unwrap();
             rt.frame(0.2);
+            if folder.is_none() {
+                assert!(rt.find("add-project-dialog").is_some());
+                press(rt, rune::Key::Escape);
+                rt.frame(0.2);
+            }
         };
         choose(&mut rt, None);
         choose(&mut rt, Some("/repo "));
@@ -1324,14 +1427,14 @@ mod tests {
         rt.update(|_, tx| tx.focus("add-project", true));
         rt.frame(0.016);
         press(&mut rt, rune::Key::Enter);
-        assert!(rt.file_dialog().is_some());
+        choose_project_in_files(&mut rt, &rx);
         offline(&mut rt);
         connect(&mut rt, &rx);
         rt.resolve_file_dialog(Some("/stale".into())).unwrap();
         rt.frame(0.2);
         assert!(rx.try_recv().is_err());
         rt.click("add-project");
-        rt.frame(0.016);
+        choose_project_in_files(&mut rt, &rx);
         rt.resolve_file_dialog(Some("/next".into())).unwrap();
         rt.frame(0.2);
         let add = rx.try_recv().unwrap();
@@ -1488,13 +1591,29 @@ mod tests {
         rt.click("new-thread");
         rt.frame(0.3);
         for call in rx.try_iter() {
+            if call["method"] == "extension.watch" {
+                receive(
+                    &mut rt,
+                    Data::from_json(
+                        &json!({"id":call["id"],"chunk":true,"result":[{"_tag":"Snapshot","extensions":[]}]}),
+                    ),
+                );
+                continue;
+            }
             match call["params"]["id"].as_str().unwrap() {
+                "bots.list" => reply(&mut rt, &call, json!({"bots":[]})),
+                "settings.changes" => deliver(
+                    &mut rt,
+                    call["id"].as_str().unwrap(),
+                    json!({"_tag":"Snapshot","settings":[]}),
+                ),
                 "projects.list" => reply(&mut rt, &call, json!({"projects":[]})),
                 "threads.providers" => reply(
                     &mut rt,
                     &call,
                     json!([{"id":"agent","driver":"codex","models":[{"slug":"demo","name":"Demo model"}]}]),
                 ),
+                "spaces.list" => reply(&mut rt, &call, json!({"current":"default","spaces":[]})),
                 id => panic!("unexpected {id}"),
             }
         }
@@ -2250,15 +2369,17 @@ mod tests {
         let (mut rt, rx) = live_runtime();
         let stream = connect(&mut rt, &rx);
         let q = json!({"id":"q","question":"Which file?","header":"Choose","options":[]});
+        let second = json!({"id":"note","question":"What changed?","header":"Notes","options":[]});
         deliver(
             &mut rt,
             &stream,
             json!({"kind":"snapshot","projection":{"runs":[],"visibleTurnItems":[{"item":{
-              "id":"ask","type":"user_input_request","requestId":"ask","status":"waiting","questions":[q,q]
+              "id":"ask","type":"user_input_request","requestId":"ask","status":"waiting","questions":[q,second]
             }}]}}),
         );
         assert!(rt.find("answer").is_none());
-        assert!(shows(&rt, "Answer this question in the CLI."));
+        assert!(!element(&rt, "request-next").focusable);
+        assert!(shows(&rt, "Which file?"));
         assert!(rx.try_recv().is_err());
         deliver(
             &mut rt,
@@ -5863,6 +5984,16 @@ mod tests {
         assert_eq!(old["params"]["id"], "terminal.list");
         rt.click("terminal-end");
         rt.frame(0.2);
+        assert!(rx.try_recv().is_err());
+        press(&mut rt, rune::Key::Escape);
+        rt.frame(0.2);
+        assert!(rt.find("terminal-end-confirm").is_none() && rx.try_recv().is_err());
+        rt.click("terminal-menu");
+        rt.frame(0.2);
+        rt.click("terminal-end");
+        rt.frame(0.2);
+        rt.click("terminal-end-confirm");
+        rt.frame(0.2);
         let close = rx.try_recv().unwrap();
         assert_eq!(close["params"]["id"], "terminal.close");
         reply(&mut rt, &close, json!({}));
@@ -7220,7 +7351,7 @@ diff --git a/unresolved "b/\377"
         menu_check(&rx, "t");
         let [x, y, _, h] = rect(&rt, "thread-options");
         let menu = rect(&rt, "thread-options-menu");
-        assert_eq!(menu, [x - 15., y + h + 6., 280., 323.]);
+        assert_eq!(menu, [x - 15., y + h + 6., 280., 355.]);
         for (index, key) in ["find", "pin", "settle", "snooze", "unread"]
             .iter()
             .enumerate()
@@ -7827,7 +7958,7 @@ diff --git a/unresolved "b/\377"
         assert!(rx.try_iter().all(|r| r["method"] == "@effect/rpc/Interrupt"
             || matches!(
                 r["params"]["id"].as_str(),
-                Some("threads.providers" | "projects.list")
+                Some("threads.providers" | "projects.list" | "bots.list")
             )));
     }
 

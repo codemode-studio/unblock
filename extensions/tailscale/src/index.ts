@@ -15,6 +15,34 @@ const Expose = Setting.make("tailscale.expose", {
     port: Schema.Int.pipe(Schema.check(Schema.isBetween({ minimum: 0, maximum: 65535 }))),
   }),
   default: { enabled: false, port: 7300 },
+  ui: {
+    page: "machines",
+    sectionKey: "section.tailscale",
+    sectionOrder: 20,
+    order: 10,
+    scopes: ["user", "machine"],
+    labelKey: "setting.expose.label",
+    hintKey: "setting.expose.hint",
+    control: "fields",
+    fields: [
+      {
+        key: "enabled",
+        labelKey: "setting.expose.field.enabled",
+        type: "boolean",
+        toggle: true,
+      },
+      {
+        key: "port",
+        labelKey: "setting.expose.field.port",
+        type: "integer",
+        placeholder: "7300",
+        mono: true,
+        min: 0,
+        max: 65535,
+      },
+    ],
+    summary: { mode: "template", template: "Port {{port}}" },
+  },
 });
 
 const Program = Setting.make("tailscale.program", {
@@ -22,6 +50,16 @@ const Program = Setting.make("tailscale.program", {
   description: "Its path, when `tailscale` is not on PATH.",
   schema: Schema.NonEmptyString,
   default: "tailscale",
+  ui: {
+    page: "machines",
+    sectionKey: "section.tailscale",
+    sectionOrder: 20,
+    order: 20,
+    scopes: ["user", "machine"],
+    labelKey: "setting.program.label",
+    placeholderKey: "setting.program.placeholder",
+    mono: true,
+  },
 });
 
 const ids = new Set([Expose.id, Program.id]);

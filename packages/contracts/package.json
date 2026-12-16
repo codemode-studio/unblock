@@ -8,6 +8,7 @@
     "./extension": "./src/extension.ts",
     "./kernel": "./src/kernel.ts",
     "./link": "./src/link.ts",
+    "./locale": "./src/locale.ts",
     "./machine": "./src/machine.ts",
     "./rpc": "./src/rpc.ts",
     "./setting": "./src/setting.ts",

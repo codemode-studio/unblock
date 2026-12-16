@@ -1,0 +1,18 @@
+{
+  "section.acp": "ACP",
+  "setting.enabled.label": "Enabled agents",
+  "setting.enabled.hint": "Custom agents are always enabled.",
+  "setting.enabled.empty": "None",
+  "setting.enabled.count.one": "{{count}} enabled",
+  "setting.enabled.count.other": "{{count}} enabled",
+  "setting.programs.label": "Agent programs",
+  "setting.programs.empty": "Default",
+  "setting.programs.count.one": "{{count}} program",
+  "setting.programs.count.other": "{{count}} programs",
+  "setting.programs.sensitive": "Hidden paths",
+  "setting.agents.label": "Custom agents",
+  "setting.agents.empty": "None",
+  "setting.agents.count.one": "{{count}} agent",
+  "setting.agents.count.other": "{{count}} agents",
+  "setting.agents.sensitive": "Hidden configuration"
+}

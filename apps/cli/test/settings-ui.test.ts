@@ -1,0 +1,481 @@
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+
+import * as KernelClient from "@unblock/client";
+import type { ExtensionStatus } from "@unblock/contracts/extension";
+import type { SettingsEvent, SettingState, SettingsUiSnapshot } from "@unblock/contracts/setting";
+import * as Effect from "effect/Effect";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
+import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
+
+import { ghCalls, signInGh } from "./fake-gh.ts";
+import { invoke, type ScriptedKernel, start } from "./scripted-kernel.ts";
+
+const SLOW = { timeout: 60_000 };
+
+let kernel: ScriptedKernel;
+
+const spaceExtensions = () => NodePath.join(kernel.home, "spaces", "default", "extensions");
+
+const watchExtensionsUntil = (
+  predicate: (statuses: ReadonlyMap<string, ExtensionStatus>) => boolean,
+) =>
+  Effect.gen(function* () {
+    const client = yield* KernelClient.KernelClient;
+    return yield* client["extension.watch"]().pipe(
+      Stream.scan(
+        (): ReadonlyMap<string, ExtensionStatus> => new Map(),
+        (states, event) => {
+          if (event._tag === "Snapshot") {
+            return new Map(event.extensions.map((status) => [status.id, status]));
+          }
+          const next = new Map(states);
+          if (event._tag === "Removed") next.delete(event.id);
+          else next.set(event.status.id, event.status);
+          return next;
+        },
+      ),
+      Stream.drop(1),
+      Stream.filter(predicate),
+      Stream.runHead,
+    );
+  });
+
+const writeSpaceExtension = (
+  id: string,
+  files: {
+    readonly version: string;
+    readonly source: string;
+    readonly locales?: Readonly<Record<string, string>>;
+  },
+) => {
+  const root = NodePath.join(spaceExtensions(), id);
+  NodeFS.mkdirSync(NodePath.join(root, "src"), { recursive: true });
+  NodeFS.writeFileSync(NodePath.join(root, "src", "index.ts"), files.source);
+  const localesDir = NodePath.join(root, "locales");
+  if (files.locales !== undefined) {
+    NodeFS.mkdirSync(localesDir, { recursive: true });
+    for (const [name, content] of Object.entries(files.locales)) {
+      NodeFS.writeFileSync(NodePath.join(localesDir, name), content);
+    }
+  } else {
+    NodeFS.rmSync(localesDir, { recursive: true, force: true });
+  }
+  NodeFS.writeFileSync(
+    NodePath.join(root, "extension.json"),
+    JSON.stringify({ name: id, version: files.version }),
+  );
+  return root;
+};
+
+beforeAll(async () => {
+  kernel = await start("settings-ui-");
+  await kernel.run(
+    watchExtensionsUntil((all) =>
+      [
+        "settings",
+        "threads",
+        "terminal",
+        "inbox",
+        "themes",
+        "git",
+        "github",
+        "source-control",
+        "agent-claude",
+        "agent-codex",
+        "agent-acp",
+        "automations",
+        "workflows",
+        "machines",
+        "tailscale",
+        "extensions",
+      ].every((id) => all.get(id)?.state === "active"),
+    ),
+  );
+}, 60_000);
+
+afterAll(async () => {
+  await kernel.stop();
+  NodeFS.rmSync(kernel.home, { recursive: true, force: true });
+});
+
+describe("extension-owned Settings UI and locales", () => {
+  it(
+    "delivers localized Setting.declare UI metadata and Settings pages/sections from all built-in extensions",
+    SLOW,
+    async () => {
+      const result = await kernel.run(
+        Effect.gen(function* () {
+          const settings = (yield* invoke("settings.list", {})) as ReadonlyArray<SettingState>;
+          const ui = (yield* invoke("settings.ui", {})) as SettingsUiSnapshot;
+          const client = yield* KernelClient.KernelClient;
+          const first = yield* client["stream.subscribe"]({
+            id: "settings.changes",
+            input: {},
+          }).pipe(Stream.runHead);
+          return { settings, ui, first };
+        }),
+      );
+
+      const byId = new Map<string, SettingState>(result.settings.map((entry) => [entry.id, entry]));
+      const pageIds = new Set<string>(result.ui.pages.map((page) => page.id));
+      for (const expectedPage of [
+        "general",
+        "themes",
+        "threads",
+        "terminal",
+        "providers",
+        "automations",
+        "source-control",
+        "worktrees",
+        "accounts",
+        "machines",
+      ]) {
+        expect(pageIds.has(expectedPage)).toBe(true);
+      }
+
+      const sectionIds = new Set<string>(result.ui.sections.map((section) => section.id));
+      expect(sectionIds.has("threads.defaultModel")).toBe(true);
+      expect(sectionIds.has("threads.writer")).toBe(true);
+      expect(sectionIds.has("github.accounts")).toBe(true);
+      expect(sectionIds.has("github.accountSummary")).toBe(true);
+
+      expect(byId.get("threads.sidebarGrouping")?.ui).toMatchObject({
+        page: "general",
+        section: "Sidebar",
+        label: "Group threads by",
+        control: "segmented",
+      });
+      expect(byId.get("terminal.confirmEnd")?.ui).toMatchObject({
+        page: "general",
+        section: "Confirmations",
+        label: "Ask before ending a terminal session",
+        control: "switch",
+      });
+      expect(byId.get("terminal.shell")?.ui).toMatchObject({
+        page: "terminal",
+        section: "Sessions",
+        label: "Default shell",
+      });
+      expect(byId.get("terminal.shell")?.ui?.sensitive).toBeFalsy();
+      expect(byId.get("github.apiUrl")?.ui).toMatchObject({
+        page: "source-control",
+        section: "GitHub",
+        label: "GitHub API address",
+        mono: true,
+      });
+      expect(byId.get("source-control.accounts")?.ui).toMatchObject({
+        page: "accounts",
+        section: "Source control",
+        control: "string-record",
+        countOne: "{{count}} host",
+        countOther: "{{count}} hosts",
+        sensitive: true,
+      });
+      expect(byId.get("machines.listen")?.ui).toMatchObject({
+        page: "machines",
+        section: "This machine",
+        control: "fields",
+        summary: { mode: "template", template: "{{host}}:{{port}}" },
+      });
+      expect(byId.get("themes.selected")?.ui).toMatchObject({
+        page: "themes",
+        section: "Appearance",
+        control: "fields",
+        summary: { mode: "pair", keys: ["light", "dark"], titleCase: true },
+      });
+      expect(byId.get("source-control.token")?.secrets).toEqual(["token"]);
+
+      expect(result.first._tag).toBe("Some");
+      if (result.first._tag === "Some") {
+        const item = result.first.value.item as SettingsEvent;
+        expect(item._tag).toBe("Snapshot");
+        if (item._tag === "Snapshot") {
+          expect(item.pages?.length).toBe(result.ui.pages.length);
+          expect(item.sections?.length).toBe(result.ui.sections.length);
+        }
+      }
+    },
+  );
+
+  it(
+    "loads, live-reloads, preserves last good version on failure, validates locales, and removes space extension Settings contributions",
+    SLOW,
+    async () => {
+      const id = "custom-prefs";
+      const validSource = (
+        sectionView: string,
+      ) => `import { Extension, Setting } from "@unblock/sdk";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+
+const Depth = Setting.make("${id}.depth", {
+  title: "Depth",
+  schema: Schema.Literals(["fast", "deep"]),
+  default: "fast",
+  ui: {
+    page: "${id}",
+    sectionKey: "section.main",
+    labelKey: "setting.depth.label",
+    hintKey: "setting.depth.hint",
+    control: "segmented",
+    options: [
+      { value: "fast", labelKey: "setting.depth.fast" },
+      { value: "deep", labelKey: "setting.depth.deep" },
+    ],
+  },
+});
+
+export default Extension.make({
+  activate: Effect.gen(function* () {
+    yield* Setting.declarePage({
+      id: "${id}",
+      titleKey: "page.title",
+      icon: "grid",
+      navGroup: "Extensions",
+      order: 450,
+    });
+    yield* Setting.declareSection({
+      id: "${id}.overview",
+      page: "${id}",
+      titleKey: "section.overview",
+      descriptionKey: "section.overview.desc",
+      view: "${sectionView}",
+    });
+    yield* Setting.declare(Depth);
+  }),
+});
+`;
+
+      const root = writeSpaceExtension(id, {
+        version: "0.1.0",
+        source: validSource("custom-prefs.overview"),
+        locales: {
+          "en.json": JSON.stringify({
+            "page.title": "Custom prefs",
+            "section.main": "Behavior",
+            "section.overview": "Overview",
+            "section.overview.desc": "Initial overview",
+            "setting.depth.label": "Analysis depth",
+            "setting.depth.hint": "Choose speed or thoroughness.",
+            "setting.depth.fast": "Fast",
+            "setting.depth.deep": "Deep",
+          }),
+        },
+      });
+
+      const loaded = await kernel.run(
+        Effect.gen(function* () {
+          yield* watchExtensionsUntil(
+            (all) => all.get(id)?.state === "active" && all.get(id)?.version === "0.1.0",
+          );
+          const check = (yield* invoke("extensions.check", { id })) as {
+            problems: ReadonlyArray<unknown>;
+          };
+          const setting = (yield* invoke("settings.get", { id: `${id}.depth` })) as SettingState;
+          const ui = (yield* invoke("settings.ui", {})) as SettingsUiSnapshot;
+          return { check, setting, ui };
+        }),
+      );
+
+      expect(loaded.check.problems).toEqual([]);
+      expect(loaded.setting.ui).toMatchObject({
+        page: id,
+        section: "Behavior",
+        label: "Analysis depth",
+        hint: "Choose speed or thoroughness.",
+      });
+      expect(loaded.ui.pages.find((p) => p.id === id)?.title).toBe("Custom prefs");
+      expect(loaded.ui.sections.find((s) => s.id === `${id}.overview`)?.description).toBe(
+        "Initial overview",
+      );
+
+      // Reload with updated locale strings and confirm settings.changes publishes a fresh Snapshot
+      const reloaded = await kernel.run(
+        Effect.gen(function* () {
+          const client = yield* KernelClient.KernelClient;
+          const queue = yield* Queue.unbounded<SettingsEvent>();
+          yield* client["stream.subscribe"]({ id: "settings.changes", input: {} }).pipe(
+            Stream.runForEach(({ item }) => Queue.offer(queue, item as SettingsEvent)),
+            Effect.forkScoped,
+          );
+          yield* Queue.take(queue); // initial snapshot
+
+          writeSpaceExtension(id, {
+            version: "0.2.0",
+            source: validSource("custom-prefs.overview"),
+            locales: {
+              "en.json": JSON.stringify({
+                "page.title": "Custom prefs v2",
+                "section.main": "Behavior",
+                "section.overview": "Overview",
+                "section.overview.desc": "Updated overview",
+                "setting.depth.label": "Updated depth",
+                "setting.depth.hint": "Choose speed or thoroughness.",
+                "setting.depth.fast": "Fast",
+                "setting.depth.deep": "Deep",
+              }),
+            },
+          });
+
+          yield* watchExtensionsUntil(
+            (all) => all.get(id)?.state === "active" && all.get(id)?.version === "0.2.0",
+          );
+
+          let snapshot: Extract<SettingsEvent, { readonly _tag: "Snapshot" }> | undefined;
+          for (let i = 0; i < 6; i++) {
+            const event = yield* Queue.take(queue);
+            if (
+              event._tag === "Snapshot" &&
+              event.pages?.some((p) => p.id === id && p.title === "Custom prefs v2")
+            ) {
+              snapshot = event;
+              break;
+            }
+          }
+          return snapshot;
+        }),
+      );
+
+      expect(reloaded?.settings.find((s) => s.id === `${id}.depth`)?.ui?.label).toBe(
+        "Updated depth",
+      );
+      expect(reloaded?.sections?.find((s) => s.id === `${id}.overview`)?.description).toBe(
+        "Updated overview",
+      );
+
+      // Failed reload: invalid non-flat locale catalog must fail check & preserve v0.2.0 live!
+      writeSpaceExtension(id, {
+        version: "0.3.0",
+        source: validSource("custom-prefs.overview"),
+        locales: {
+          "en.json": JSON.stringify({ nested: { bad: true } }),
+        },
+      });
+
+      const failed = await kernel.run(
+        Effect.gen(function* () {
+          yield* watchExtensionsUntil((all) => all.get(id)?.error !== undefined);
+          const check = (yield* invoke("extensions.check", { id })) as {
+            problems: ReadonlyArray<{ message: string }>;
+          };
+          const setting = (yield* invoke("settings.get", { id: `${id}.depth` })) as SettingState;
+          const ui = (yield* invoke("settings.ui", {})) as SettingsUiSnapshot;
+          return { check, setting, ui };
+        }),
+      );
+
+      expect(failed.check.problems.some((p) => p.message.includes("flat JSON object"))).toBe(true);
+      expect(failed.setting.ui?.label).toBe("Updated depth");
+      expect(failed.ui.pages.find((p) => p.id === id)?.title).toBe("Custom prefs v2");
+
+      // Removal: deleting the space extension cleans up all Settings pages, sections, and settings!
+      NodeFS.rmSync(root, { recursive: true, force: true });
+      const removed = await kernel.run(
+        Effect.gen(function* () {
+          yield* watchExtensionsUntil((all) => !all.has(id));
+          const settings = (yield* invoke("settings.list", {})) as ReadonlyArray<SettingState>;
+          const ui = (yield* invoke("settings.ui", {})) as SettingsUiSnapshot;
+          return { settings, ui };
+        }),
+      );
+
+      expect(removed.settings.some((s) => s.extensionId === id)).toBe(false);
+      expect(removed.ui.pages.some((p) => p.extensionId === id)).toBe(false);
+      expect(removed.ui.sections.some((s) => s.extensionId === id)).toBe(false);
+    },
+  );
+
+  it("supports metadata-free space extensions without locales/ or ui metadata", SLOW, async () => {
+    const id = "plain-ext";
+    const root = writeSpaceExtension(id, {
+      version: "0.1.0",
+      source: `import { Extension, Setting } from "@unblock/sdk";
+import * as Schema from "effect/Schema";
+
+const Enabled = Setting.make("${id}.enabled", {
+  title: "Enable plain mode",
+  schema: Schema.Boolean,
+  default: false,
+});
+
+export default Extension.make({
+  activate: Setting.declare(Enabled),
+});
+`,
+    });
+
+    const state = await kernel.run(
+      Effect.gen(function* () {
+        yield* watchExtensionsUntil((all) => all.get(id)?.state === "active");
+        const before = (yield* invoke("settings.get", { id: `${id}.enabled` })) as SettingState;
+        const after = (yield* invoke("settings.set", {
+          id: `${id}.enabled`,
+          value: true,
+        })) as SettingState;
+        return { before, after };
+      }),
+    );
+
+    NodeFS.rmSync(root, { recursive: true, force: true });
+    await kernel.run(watchExtensionsUntil((all) => !all.has(id)));
+
+    expect(state.before.ui).toBeUndefined();
+    expect(state.before.value).toBe(false);
+    expect(state.after.value).toBe(true);
+  });
+
+  it(
+    "reads and chooses fake gh accounts without switching global gh or exposing tokens",
+    SLOW,
+    async () => {
+      const SECRET_A = "gho_fake_alpha_secret_token_1111";
+      const SECRET_B = "gho_fake_beta_secret_token_2222";
+      const SECRET_SAVED = "ghp_fake_saved_secret_token_3333";
+
+      signInGh(kernel.home, [
+        { login: "fake-alpha", token: SECRET_A, active: true },
+        { login: "fake-beta", token: SECRET_B },
+      ]);
+
+      const result = await kernel.run(
+        Effect.gen(function* () {
+          yield* invoke("settings.set", {
+            id: "source-control.token",
+            value: { host: "github.com", login: "fake-saved", token: SECRET_SAVED },
+          });
+          const initial = yield* invoke("source-control.accounts", { host: "github.com" });
+          yield* invoke("source-control.chooseAccount", {
+            host: "github.com",
+            login: "fake-beta",
+          });
+          const pinned = yield* invoke("source-control.accounts", { host: "github.com" });
+          yield* invoke("source-control.chooseAccount", { host: "github.com", login: null });
+          const reset = yield* invoke("source-control.accounts", { host: "github.com" });
+          yield* invoke("settings.reset", { id: "source-control.token" });
+          return { initial, pinned, reset };
+        }),
+      );
+
+      const serialized = JSON.stringify(result);
+      expect(serialized).not.toContain(SECRET_A);
+      expect(serialized).not.toContain(SECRET_B);
+      expect(serialized).not.toContain(SECRET_SAVED);
+
+      expect(result.initial).toMatchObject({
+        host: "github.com",
+        chosen: { login: "fake-alpha", source: "command", by: "command" },
+      });
+      expect(result.pinned).toMatchObject({
+        host: "github.com",
+        chosen: { login: "fake-beta", source: "command", by: "host" },
+      });
+      expect(result.reset).toMatchObject({
+        host: "github.com",
+        chosen: { login: "fake-alpha", source: "command", by: "command" },
+      });
+      expect(ghCalls(kernel.home).some((line) => line.includes("switch"))).toBe(false);
+    },
+  );
+});

@@ -1,4 +1,9 @@
-import { SettingLayer, SettingsEvent, SettingState } from "@unblock/contracts/setting";
+import {
+  SettingLayer,
+  SettingsEvent,
+  SettingState,
+  SettingsUiSnapshot,
+} from "@unblock/contracts/setting";
 import { Command, Extension, Setting, Stream } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -12,6 +17,14 @@ const List = Command.make("settings.list", {
   expose: ["palette", "cli", "agent"],
   input: Schema.Struct({}),
   output: Schema.Array(SettingState),
+});
+
+const Ui = Command.make("settings.ui", {
+  title: "List Settings pages and sections",
+  access: "read",
+  expose: ["palette", "cli"],
+  input: Schema.Struct({}),
+  output: SettingsUiSnapshot,
 });
 
 const Get = Command.make("settings.get", {
@@ -57,7 +70,15 @@ const failure = (error: { readonly message: string }) =>
 
 export default Extension.make({
   activate: Effect.gen(function* () {
+    yield* Setting.declarePage({
+      id: "general",
+      titleKey: "page.general.title",
+      icon: "settings",
+      order: 10,
+      scopes: ["user", "space", "machine"],
+    });
     yield* Command.handle(List, () => Effect.mapError(Setting.list, failure));
+    yield* Command.handle(Ui, () => Effect.mapError(Setting.ui, failure));
     yield* Command.handle(Get, ({ id }) => Effect.mapError(Setting.inspect(id), failure));
     yield* Command.handle(SetValue, ({ id, value, layer }) =>
       Effect.mapError(Setting.set(id, value, layer ?? "user"), failure),

@@ -28,6 +28,27 @@ const PollInterval = Setting.make("inbox.pollInterval", {
     "How often Unblock reads your code hosts for the inbox while nobody has it open; while it is open, every two minutes. 0 reads only while it is open or when asked.",
   schema: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 86_400 })),
   default: 300,
+  ui: {
+    page: "general",
+    sectionKey: "section.inbox",
+    sectionOrder: 30,
+    order: 10,
+    scopes: ["user", "space"],
+    labelKey: "setting.pollInterval.label",
+    hintKey: "setting.pollInterval.hint",
+    control: "select",
+    options: [
+      { value: 0, labelKey: "setting.pollInterval.zero" },
+      { value: 60, labelKey: "setting.pollInterval.option.60" },
+      { value: 300, labelKey: "setting.pollInterval.option.300" },
+      { value: 900, labelKey: "setting.pollInterval.option.900" },
+      { value: 1800, labelKey: "setting.pollInterval.option.1800" },
+      { value: 3600, labelKey: "setting.pollInterval.option.3600" },
+    ],
+    allowCustom: "integer",
+    unit: "seconds",
+    zeroLabelKey: "setting.pollInterval.zero",
+  },
 });
 
 const MAX_IDS = 100;
@@ -64,6 +85,11 @@ const List = Command.make("inbox.list", {
     items: Schema.Array(ListedItem),
     unread: Schema.Int.annotate({
       description: "Unseen active items matching the filters across all pages.",
+    }),
+    counts: Schema.Struct({
+      active: Schema.Int,
+      snoozed: Schema.Int,
+      done: Schema.Int,
     }),
     next: Schema.NullOr(Schema.String),
     sources: Schema.Array(SourceStatus),
@@ -268,6 +294,7 @@ export default Extension.make({
         return {
           items: yield* listedItems(page.items, offer, project),
           unread: page.unread,
+          counts: page.counts,
           next: page.next,
           sources: own === undefined ? page.sources : [],
         };

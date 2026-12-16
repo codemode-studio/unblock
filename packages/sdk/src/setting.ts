@@ -1,15 +1,26 @@
 import {
   type SecretsNotDeclared,
   SecretField,
+  type SettingControl,
   type SettingDescriptor,
+  type SettingField,
   SettingId,
   SettingInvalid,
   type SettingLayer,
   type SettingNotAllowed,
   type SettingNotFound,
+  type SettingOption,
+  type SettingScope,
   type SettingsEvent,
+  SettingsPageDescriptor,
+  SettingsPageId,
+  SettingsSectionDescriptor,
+  type SettingsSectionSearchTerm,
   type SettingState,
+  type SettingsUiSnapshot,
   type SettingsUnavailable,
+  type SettingSummary,
+  SettingUi,
 } from "@unblock/contracts/setting";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -20,8 +31,105 @@ import type * as EffectStream from "effect/Stream";
 
 import { ExtensionContext } from "./extension-context.ts";
 import * as ExtensionPoint from "./extension-point.ts";
+import * as I18n from "./i18n.ts";
 import { jsonSchema } from "./json-schema.ts";
 import type { Sequenced } from "./stream.ts";
+
+export interface SettingOptionInput {
+  readonly value: SettingOption["value"];
+  readonly label?: string | undefined;
+  readonly labelKey?: string | undefined;
+  readonly warning?: boolean | undefined;
+}
+
+export interface SettingFieldInput {
+  readonly key: string;
+  readonly label?: string | undefined;
+  readonly labelKey?: string | undefined;
+  readonly type: SettingField["type"];
+  readonly placeholder?: string | undefined;
+  readonly placeholderKey?: string | undefined;
+  readonly mono?: boolean | undefined;
+  readonly required?: boolean | undefined;
+  readonly min?: number | undefined;
+  readonly max?: number | undefined;
+  readonly toggle?: boolean | undefined;
+  readonly sensitive?: boolean | undefined;
+  readonly sensitiveLabel?: string | undefined;
+  readonly sensitiveLabelKey?: string | undefined;
+}
+
+export interface SettingUiInput {
+  readonly page?: string | undefined;
+  readonly section?: string | undefined;
+  readonly sectionKey?: string | undefined;
+  readonly sectionOrder?: number | undefined;
+  readonly order?: number | undefined;
+  readonly scopes?: ReadonlyArray<SettingScope> | undefined;
+  readonly label?: string | undefined;
+  readonly labelKey?: string | undefined;
+  readonly hint?: string | undefined;
+  readonly hintKey?: string | undefined;
+  readonly searchTitle?: string | undefined;
+  readonly searchTitleKey?: string | undefined;
+  readonly placeholder?: string | undefined;
+  readonly placeholderKey?: string | undefined;
+  readonly emptyLabel?: string | undefined;
+  readonly emptyLabelKey?: string | undefined;
+  readonly countKey?: string | undefined;
+  readonly countOne?: string | undefined;
+  readonly countOther?: string | undefined;
+  readonly control?: SettingControl | undefined;
+  readonly mono?: boolean | undefined;
+  readonly options?: ReadonlyArray<SettingOptionInput> | undefined;
+  readonly allowCustom?: "integer" | "number" | "string" | undefined;
+  readonly min?: number | undefined;
+  readonly max?: number | undefined;
+  readonly unit?: "seconds" | "days" | undefined;
+  readonly zeroLabel?: string | undefined;
+  readonly zeroLabelKey?: string | undefined;
+  readonly fields?: ReadonlyArray<SettingFieldInput> | undefined;
+  readonly summary?: SettingSummary | undefined;
+  readonly sensitive?: boolean | undefined;
+  readonly sensitiveLabel?: string | undefined;
+  readonly sensitiveLabelKey?: string | undefined;
+  readonly hidden?: boolean | undefined;
+}
+
+export interface SettingsPageInput {
+  readonly id: string;
+  readonly title?: string | undefined;
+  readonly titleKey?: string | undefined;
+  readonly icon?: string | undefined;
+  readonly navGroup?: string | undefined;
+  readonly navGroupKey?: string | undefined;
+  readonly order?: number | undefined;
+  readonly scopes?: ReadonlyArray<SettingScope> | undefined;
+  readonly view?: string | undefined;
+  readonly keywords?: ReadonlyArray<string> | undefined;
+}
+
+export interface SettingsSectionSearchTermInput {
+  readonly title?: string | undefined;
+  readonly titleKey?: string | undefined;
+  readonly keywords?: ReadonlyArray<string> | undefined;
+}
+
+export interface SettingsSectionInput {
+  readonly id: string;
+  readonly page: string;
+  readonly title?: string | undefined;
+  readonly titleKey?: string | undefined;
+  readonly description?: string | undefined;
+  readonly descriptionKey?: string | undefined;
+  readonly sectionOrder?: number | undefined;
+  readonly order?: number | undefined;
+  readonly scopes?: ReadonlyArray<SettingScope> | undefined;
+  readonly view: string;
+  readonly settings?: ReadonlyArray<string> | undefined;
+  readonly searchTerms?: ReadonlyArray<SettingsSectionSearchTermInput> | undefined;
+  readonly props?: Readonly<Record<string, unknown>> | undefined;
+}
 
 export interface Setting<A> {
   readonly id: string;
@@ -29,6 +137,7 @@ export interface Setting<A> {
   readonly description?: string | undefined;
   readonly schema: Schema.Codec<A, unknown>;
   readonly default: A;
+  readonly ui?: SettingUiInput | undefined;
 }
 
 export interface Implementation {
@@ -37,6 +146,8 @@ export interface Implementation {
 }
 
 export const point = ExtensionPoint.make<SettingDescriptor, Implementation>("setting");
+export const pagePoint = ExtensionPoint.make<SettingsPageDescriptor, {}>("settings/page");
+export const sectionPoint = ExtensionPoint.make<SettingsSectionDescriptor, {}>("settings/section");
 
 const SECRET = "unblock/secret";
 
@@ -129,6 +240,7 @@ export class Settings extends Context.Service<
   Settings,
   {
     readonly list: Effect.Effect<ReadonlyArray<SettingState>, SettingsUnavailable>;
+    readonly ui: Effect.Effect<SettingsUiSnapshot, SettingsUnavailable>;
     readonly inspect: (
       id: string,
     ) => Effect.Effect<SettingState, SettingNotFound | SettingNotAllowed | SettingsUnavailable>;
@@ -178,7 +290,91 @@ export const make = <A>(id: string, options: Omit<Setting<A>, "id">): Setting<A>
   ...options,
 });
 
-export const declare = Effect.fnUntraced(function* <A>(setting: Setting<A>) {
+const resolveText = (
+  locales: ExtensionContext["Service"]["locales"],
+  key: string | undefined,
+  literal: string | undefined,
+): string | undefined => {
+  if (key !== undefined) return I18n.format(locales, key, { fallback: literal });
+  return literal;
+};
+
+const resolveUi = (
+  locales: ExtensionContext["Service"]["locales"],
+  input: SettingUiInput,
+): Record<string, unknown> => {
+  const section = resolveText(locales, input.sectionKey, input.section);
+  const label = resolveText(locales, input.labelKey, input.label);
+  const hint = resolveText(locales, input.hintKey, input.hint);
+  const searchTitle = resolveText(locales, input.searchTitleKey, input.searchTitle);
+  const placeholder = resolveText(locales, input.placeholderKey, input.placeholder);
+  const emptyLabel = resolveText(locales, input.emptyLabelKey, input.emptyLabel);
+  const zeroLabel = resolveText(locales, input.zeroLabelKey, input.zeroLabel);
+  const sensitiveLabel = resolveText(locales, input.sensitiveLabelKey, input.sensitiveLabel);
+  const countOne =
+    input.countKey !== undefined
+      ? (I18n.lookup(locales, `${input.countKey}.one`) ?? input.countOne)
+      : input.countOne;
+  const countOther =
+    input.countKey !== undefined
+      ? (I18n.lookup(locales, `${input.countKey}.other`) ?? input.countOther)
+      : input.countOther;
+  const options = input.options?.map((opt) => ({
+    value: opt.value,
+    label: resolveText(locales, opt.labelKey, opt.label) ?? String(opt.value),
+    ...(opt.warning === undefined ? {} : { warning: opt.warning }),
+  }));
+  const fields = input.fields?.map((field) => {
+    const fieldLabel = resolveText(locales, field.labelKey, field.label) ?? field.key;
+    const fieldPlaceholder = resolveText(locales, field.placeholderKey, field.placeholder);
+    const fieldSensitiveLabel = resolveText(locales, field.sensitiveLabelKey, field.sensitiveLabel);
+    return {
+      key: field.key,
+      label: fieldLabel,
+      type: field.type,
+      ...(fieldPlaceholder === undefined ? {} : { placeholder: fieldPlaceholder }),
+      ...(field.mono === undefined ? {} : { mono: field.mono }),
+      ...(field.required === undefined ? {} : { required: field.required }),
+      ...(field.min === undefined ? {} : { min: field.min }),
+      ...(field.max === undefined ? {} : { max: field.max }),
+      ...(field.toggle === undefined ? {} : { toggle: field.toggle }),
+      ...(field.sensitive === undefined ? {} : { sensitive: field.sensitive }),
+      ...(fieldSensitiveLabel === undefined ? {} : { sensitiveLabel: fieldSensitiveLabel }),
+    };
+  });
+  return {
+    ...(input.page === undefined ? {} : { page: input.page }),
+    ...(section === undefined ? {} : { section }),
+    ...(input.sectionOrder === undefined ? {} : { sectionOrder: input.sectionOrder }),
+    ...(input.order === undefined ? {} : { order: input.order }),
+    ...(input.scopes === undefined ? {} : { scopes: input.scopes }),
+    ...(label === undefined ? {} : { label }),
+    ...(hint === undefined ? {} : { hint }),
+    ...(searchTitle === undefined ? {} : { searchTitle }),
+    ...(placeholder === undefined ? {} : { placeholder }),
+    ...(emptyLabel === undefined ? {} : { emptyLabel }),
+    ...(countOne === undefined ? {} : { countOne }),
+    ...(countOther === undefined ? {} : { countOther }),
+    ...(input.control === undefined ? {} : { control: input.control }),
+    ...(input.mono === undefined ? {} : { mono: input.mono }),
+    ...(options === undefined ? {} : { options }),
+    ...(input.allowCustom === undefined ? {} : { allowCustom: input.allowCustom }),
+    ...(input.min === undefined ? {} : { min: input.min }),
+    ...(input.max === undefined ? {} : { max: input.max }),
+    ...(input.unit === undefined ? {} : { unit: input.unit }),
+    ...(zeroLabel === undefined ? {} : { zeroLabel }),
+    ...(fields === undefined ? {} : { fields }),
+    ...(input.summary === undefined ? {} : { summary: input.summary }),
+    ...(input.sensitive === undefined ? {} : { sensitive: input.sensitive }),
+    ...(sensitiveLabel === undefined ? {} : { sensitiveLabel }),
+    ...(input.hidden === undefined ? {} : { hidden: input.hidden }),
+  };
+};
+
+export const declare = Effect.fnUntraced(function* <A>(
+  setting: Setting<A>,
+  uiOverride?: SettingUiInput,
+) {
   const extension = yield* ExtensionContext;
   const notRegistered = (reason: string) => new SettingNotRegistered({ id: setting.id, reason });
 
@@ -202,6 +398,26 @@ export const declare = Effect.fnUntraced(function* <A>(setting: Setting<A>) {
     Effect.mapError((error) => notRegistered(`its default is invalid: ${error.message}`)),
   );
 
+  const mergedUi =
+    setting.ui === undefined && uiOverride === undefined
+      ? undefined
+      : { ...setting.ui, ...uiOverride };
+  let ui: SettingUi | undefined;
+  if (mergedUi !== undefined) {
+    ui = yield* Schema.decodeUnknownEffect(SettingUi)(resolveUi(extension.locales, mergedUi)).pipe(
+      Effect.mapError((error) => notRegistered(`its ui metadata is invalid: ${error.message}`)),
+    );
+    if (ui.options !== undefined) {
+      for (const option of ui.options) {
+        yield* decode(option.value).pipe(
+          Effect.mapError((error) =>
+            notRegistered(`ui option ${JSON.stringify(option.value)} is invalid: ${error.message}`),
+          ),
+        );
+      }
+    }
+  }
+
   yield* ExtensionPoint.contribute(point, {
     descriptor: {
       id,
@@ -211,6 +427,7 @@ export const declare = Effect.fnUntraced(function* <A>(setting: Setting<A>) {
       schema: jsonSchema(setting.schema),
       default: withoutSecrets(defaultValue, secrets),
       secrets,
+      ...(ui === undefined ? {} : { ui }),
     },
     implementation: {
       normalize: (value) =>
@@ -220,6 +437,82 @@ export const declare = Effect.fnUntraced(function* <A>(setting: Setting<A>) {
         ),
     },
   });
+});
+
+export const declarePage = Effect.fnUntraced(function* (page: SettingsPageInput) {
+  const extension = yield* ExtensionContext;
+  const notRegistered = (reason: string) => new SettingNotRegistered({ id: page.id, reason });
+
+  const id = yield* Schema.decodeUnknownEffect(SettingsPageId)(page.id).pipe(
+    Effect.mapError(() => notRegistered("its page id must be kebab-case")),
+  );
+  const existing = yield* ExtensionPoint.descriptors(pagePoint);
+  if (existing.some((contribution) => contribution.descriptor.id === id)) {
+    return yield* notRegistered("a settings page with this id is already registered");
+  }
+  const title = resolveText(extension.locales, page.titleKey, page.title);
+  if (title === undefined || title.trim() === "") {
+    return yield* notRegistered("a settings page must have a title or titleKey");
+  }
+  const navGroup = resolveText(extension.locales, page.navGroupKey, page.navGroup);
+  const descriptor = yield* Schema.decodeUnknownEffect(SettingsPageDescriptor)({
+    id,
+    extensionId: extension.id,
+    title,
+    ...(page.icon === undefined ? {} : { icon: page.icon }),
+    ...(navGroup === undefined ? {} : { navGroup }),
+    ...(page.order === undefined ? {} : { order: page.order }),
+    ...(page.scopes === undefined ? {} : { scopes: page.scopes }),
+    ...(page.view === undefined ? {} : { view: page.view }),
+    ...(page.keywords === undefined ? {} : { keywords: page.keywords }),
+  }).pipe(Effect.mapError((error) => notRegistered(`its descriptor is invalid: ${error.message}`)));
+
+  yield* ExtensionPoint.contribute(pagePoint, { descriptor, implementation: {} });
+});
+
+export const declareSection = Effect.fnUntraced(function* (section: SettingsSectionInput) {
+  const extension = yield* ExtensionContext;
+  const notRegistered = (reason: string) => new SettingNotRegistered({ id: section.id, reason });
+
+  if (!section.id.startsWith(`${extension.id}.`)) {
+    return yield* notRegistered(`its id must start with "${extension.id}."`);
+  }
+  const id = yield* Schema.decodeUnknownEffect(SettingId)(section.id).pipe(
+    Effect.mapError(() => notRegistered("its id must look like extension.name")),
+  );
+  const page = yield* Schema.decodeUnknownEffect(SettingsPageId)(section.page).pipe(
+    Effect.mapError(() => notRegistered("its target page must be kebab-case")),
+  );
+  const existing = yield* ExtensionPoint.descriptors(sectionPoint);
+  if (existing.some((contribution) => contribution.descriptor.id === id)) {
+    return yield* notRegistered("a settings section with this id is already registered");
+  }
+  const title = resolveText(extension.locales, section.titleKey, section.title);
+  if (title === undefined || title.trim() === "") {
+    return yield* notRegistered("a settings section must have a title or titleKey");
+  }
+  const description = resolveText(extension.locales, section.descriptionKey, section.description);
+  const searchTerms: ReadonlyArray<SettingsSectionSearchTerm> | undefined =
+    section.searchTerms?.map((term) => ({
+      title: resolveText(extension.locales, term.titleKey, term.title) ?? title,
+      ...(term.keywords === undefined ? {} : { keywords: term.keywords }),
+    }));
+  const descriptor = yield* Schema.decodeUnknownEffect(SettingsSectionDescriptor)({
+    id,
+    extensionId: extension.id,
+    page,
+    title,
+    ...(description === undefined ? {} : { description }),
+    ...(section.sectionOrder === undefined ? {} : { sectionOrder: section.sectionOrder }),
+    ...(section.order === undefined ? {} : { order: section.order }),
+    ...(section.scopes === undefined ? {} : { scopes: section.scopes }),
+    view: section.view,
+    ...(section.settings === undefined ? {} : { settings: section.settings }),
+    ...(searchTerms === undefined ? {} : { searchTerms }),
+    ...(section.props === undefined ? {} : { props: section.props }),
+  }).pipe(Effect.mapError((error) => notRegistered(`its descriptor is invalid: ${error.message}`)));
+
+  yield* ExtensionPoint.contribute(sectionPoint, { descriptor, implementation: {} });
 });
 
 /**
@@ -251,6 +544,8 @@ export const get = <A>(setting: Setting<A>) =>
   });
 
 export const list = Settings.use((settings) => settings.list);
+
+export const ui = Settings.use((settings) => settings.ui);
 
 export const inspect = (id: string) => Settings.use((settings) => settings.inspect(id));
 

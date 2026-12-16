@@ -12,7 +12,7 @@ The app starts in fixture mode by default. Approvals and messages exercise the U
 
 Use the Spaces menu at the bottom of the sidebar to group threads by status or project. Debug builds add a separate Developer button (`</>`) beside Spaces. It opens Expand all, Collapse all and, in a live workspace, the kernel status.
 
-For a manual panel check, open “Review the Effect 4 upgrade.” Open Files and several documents, narrow the panel and scroll the tabs with the wheel. In Linked items, use Build on #208 or MON-42. Choose the suggested project or another one and check the new thread’s project, linked issue and unsent draft. Report the Inbox gap until an inbox item can start a thread.
+For a manual panel check, open “Review the Effect 4 upgrade.” Open Files and several documents, narrow the panel and scroll the tabs with the wheel. In Linked items, use Build on #208 or MON-42. Choose the suggested project or another one and check the new thread’s project, linked issue and unsent draft. The fixture Inbox shows grouping only. Verify Start thread against a scratch kernel with a test issue. Check that it opens a linked thread with an empty composer and keeps the original draft.
 
 ## Scratch kernel
 
@@ -20,7 +20,7 @@ Run `vp run verify:desktop` from the root in a graphical session. It drives the 
 
 For manual checks, pass `--kernel-socket PATH` to the desktop binary using the socket printed by a scripted scratch kernel. The app connects only to that socket. It keeps trying after a disconnect and never replays a pending command. Check the thread before submitting again if a result was lost. Never use a personal kernel for verification.
 
-Live and fixture threads share the composer and pickers. New threads default to the current checkout and require approval. They inherit the selected thread’s model in its project and use another project's default model when switching projects. Check that Send keeps the composer visible through the first snapshot. The desktop check verifies the selected worktree and access at the agent, then checks model, effort and access changes against `threads.get`.
+Live and fixture threads share the composer and pickers. Settings → Threads controls the desktop defaults for model, permissions and workspace. A project’s model and checkout preferences take priority. With no defaults, drafts use the current checkout, require approval and can inherit the selected thread’s model. Check that Send keeps the composer visible through the first snapshot. The desktop check verifies the selected worktree and access at the agent, then checks model, effort and access changes against `threads.get`.
 
 For file picker changes, click Attach files in the live window and choose a scratch file. Send it and compare its SHA-256 with `attachments` in `scripted.next-turn`. Rune’s in-memory dialog tests bypass the OS picker and can pass with native dialogs disabled.
 

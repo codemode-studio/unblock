@@ -1,0 +1,1560 @@
+const ui = require("@rune/ui");
+const { settingsModelPicker } = require("./pickers");
+const {
+  privateText,
+  agentIcon,
+  box,
+  button,
+  buttonFace,
+  col,
+  copyText,
+  dialogActions,
+  icon,
+  iconButton,
+  iconTextButton,
+  label,
+  layer,
+  providerAccentColors,
+  radius,
+  row,
+  settingsSwitch,
+  selection,
+  textField,
+} = require("./view");
+
+const defaultModel = "threads.defaultModel";
+const hiddenModelsKey = "threads.hiddenModels";
+const acpEnabled = "agent-acp.enabled";
+const acpAgentsKey = "agent-acp.agents";
+const managedExtensions = new Set(["agent-claude", "agent-codex", "agent-acp"]);
+const runtimes = {
+  codex: {
+    extension: "agent-codex",
+    program: "codex",
+    home: "CODEX_HOME",
+    homePlaceholder: "~/.codex",
+    login: " login",
+  },
+  claudeAgent: {
+    extension: "agent-claude",
+    program: "claude",
+    home: "CLAUDE_CONFIG_DIR",
+    homePlaceholder: "~/.claude",
+    login: " auth login",
+  },
+};
+
+const acpDescriptions = {
+  gemini: "Google's open-source terminal agent over ACP",
+  "claude-acp": "ACP wrapper for Anthropic's Claude Agent",
+  copilot: "GitHub's AI coding agent in your terminal",
+  opencode: "Open-source AI coding agent over ACP",
+  goose: "Extensible open-source developer agent by Block",
+  qwen: "Alibaba's Qwen coding agent with native ACP",
+  kimi: "Moonshot AI's Kimi terminal agent over ACP",
+  "mistral-vibe": "Mistral AI's coding agent over ACP",
+  auggie: "Augment Code's agent backed by codebase context",
+  kiro: "AWS Kiro CLI coding agent",
+  fx: "fx coding agent over ACP",
+};
+
+const INSTANCE_ID_RE = /^[a-zA-Z][a-zA-Z0-9_-]{0,47}$/;
+
+function runtimeFor(provider) {
+  if (!provider) return null;
+  const info = runtimes[provider.driver];
+  if (!info) return null;
+  return { ...info, defaultInstance: provider.id === provider.driver };
+}
+
+function acp(provider) {
+  return ["acpRegistry", "kiro", "fx"].includes(provider?.driver);
+}
+
+function ready(provider) {
+  return (
+    provider?.available &&
+    provider.installed !== false &&
+    provider.auth?.status !== "unauthenticated"
+  );
+}
+
+function hasModels(provider) {
+  return ready(provider) && !!provider.models?.length;
+}
+
+function setupOption(provider) {
+  return provider.installed !== false && (!ready(provider) || !!provider.models?.length);
+}
+
+function status(provider) {
+  if (provider.installed === false) return "Not installed";
+  if (provider.auth?.status === "unauthenticated") return "Sign in required";
+  if (!provider.available) return "Unavailable";
+  if (!provider.models?.length) return "No models";
+  if (provider.auth?.status === "authenticated") return "Signed in";
+  return "Ready";
+}
+
+function quote(value) {
+  return /^[a-zA-Z0-9_./-]+$/.test(value) ? value : "'" + value.replaceAll("'", "'\\''") + "'";
+}
+
+function slugifyId(name, fallback) {
+  const cleaned = String(name ?? "")
+    .trim()
+    .toLowerCase()
+    .replaceAll(/[^a-z0-9_-]+/g, "-")
+    .replaceAll(/^-+|-+$/g, "")
+    .slice(0, 48);
+  if (cleaned && /^[a-zA-Z]/.test(cleaned)) return cleaned;
+  if (cleaned) return "p-" + cleaned.slice(0, 46);
+  return fallback;
+}
+
+function nextUniqueId(base, existingIds) {
+  if (!existingIds.has(base)) return base;
+  for (let i = 2; i < 100; i++) {
+    const candidate = base + "-" + i;
+    if (!existingIds.has(candidate)) return candidate;
+  }
+  return base + "-" + Date.now().toString(36).slice(-4);
+}
+
+function descriptionOf(provider) {
+  return provider.description || acpDescriptions[provider.id] || "ACP coding agent";
+}
+
+function loginFor(provider, preferences, customHome) {
+  const info = runtimeFor(provider);
+  if (info) {
+    const home = customHome ?? (info.defaultInstance ? preferences[info.extension + ".home"] : "");
+    const program = preferences[info.extension + ".program"] || info.program;
+    return {
+      text: (home ? info.home + "=" + quote(home) + " " : "") + quote(program) + info.login,
+    };
+  }
+  if (!acp(provider)) return null;
+  const custom = preferences[acpAgentsKey]?.find((a) => a.id === provider.id);
+  const program = custom?.program || preferences["agent-acp.programs"]?.[provider.id];
+  if (program) return { text: quote(program) };
+  if (["copilot", "opencode", "gemini"].includes(provider.id)) return { text: provider.id };
+  return null;
+}
+
+function heading(title, height = 36) {
+  return row({ w: "full", h: height, align: "center", shrink: false }, [
+    label(title, "control", { weight: 500 }),
+  ]);
+}
+
+function sectionDivider(title) {
+  return row({ w: "full", h: 24, align: "center", gap: 10, shrink: false }, [
+    box({ grow: 1, h: 1, fill: "border-weak" }),
+    label(title, "meta", { weight: 500, color: "text-weak", shrink: false }),
+    box({ grow: 1, h: 1, fill: "border-weak" }),
+  ]);
+}
+
+function filterAgents(list, query) {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return list;
+  return list.filter((item) =>
+    [item.name, item.id, descriptionOf(item)].join(" ").toLowerCase().includes(needle),
+  );
+}
+
+function accentSwatches({ prefix, selected, disabled, onPick }) {
+  return row({ align: "center", gap: 6, shrink: false }, [
+    ...providerAccentColors.map((color) => {
+      const chosen = selected === color;
+      return row(
+        {
+          key: prefix + "-" + color,
+          role: "radio",
+          label: "Accent " + color,
+          selected: chosen,
+          focusable: !disabled,
+          disabled,
+          onPress: disabled ? undefined : () => onPick(chosen ? "" : color),
+          w: 20,
+          h: 20,
+          radius: 10,
+          center: true,
+          border: chosen ? "border-focus" : undefined,
+          borderWidth: chosen ? 1.5 : 0,
+        },
+        [box({ w: 12, h: 12, radius: 6, fill: "avatar-" + color })],
+      );
+    }),
+    selected
+      ? iconButton({
+          key: prefix + "-none",
+          title: "Clear accent color",
+          symbol: "close",
+          size: 20,
+          iconSize: 11,
+          disabled,
+          onPress: disabled ? undefined : () => onPick(""),
+        })
+      : null,
+  ]);
+}
+
+module.exports = function createProviders({ invoke, open, ctx, host }) {
+  let providers;
+  let selectedId;
+  let request;
+  let saving;
+  let error;
+  let revealed;
+  let copied;
+  let checkedAccount;
+
+  let picker;
+  let saved;
+  let pendingEnabled;
+  let pendingHidden;
+  let pendingInstances = {};
+  let pendingCustomAcp;
+
+  let setupSearch = "";
+  let setupSearchVersion = 0;
+
+  let addModal = null;
+  let addSearch = "";
+  let addSearchVersion = 0;
+  let fieldVersion = 0;
+
+  function active() {
+    return providers?.find((p) => p.id === selectedId);
+  }
+
+  function instancesFor(extension) {
+    const raw = pendingInstances[extension] ?? ctx.preferences?.[extension + ".instances"];
+    return Array.isArray(raw) ? raw : [];
+  }
+
+  function customAcpAgents() {
+    const raw = pendingCustomAcp ?? ctx.preferences?.[acpAgentsKey];
+    return Array.isArray(raw) ? raw : [];
+  }
+
+  function enabledAcpIds() {
+    const raw = pendingEnabled ?? ctx.preferences?.[acpEnabled];
+    return Array.isArray(raw) ? raw : [];
+  }
+
+  function instanceConfigFor(p) {
+    const info = runtimeFor(p);
+    if (info) {
+      return instancesFor(info.extension).find((entry) => entry.id === p.id) ?? null;
+    }
+    if (acp(p)) {
+      return customAcpAgents().find((entry) => entry.id === p.id) ?? null;
+    }
+    return null;
+  }
+
+  function select(id) {
+    selectedId = id;
+    checkedAccount = false;
+    revealed = null;
+    copied = false;
+    picker = false;
+  }
+
+  function hideTransient() {
+    revealed = null;
+    picker = false;
+    copied = false;
+    addModal = null;
+  }
+
+  function refresh(probe = false, extensionOverride = null) {
+    if (!ctx.connected || request || saving) return;
+    error = null;
+    revealed = null;
+    copied = false;
+    const p = active();
+    const extension =
+      extensionOverride ?? runtimeFor(p)?.extension ?? (acp(p) ? "agent-acp" : null);
+    const check = probe && extension ? (p?.id ?? extension) : null;
+    request = { key: invoke(check ? extension + ".refresh" : "threads.providers", {}), check };
+  }
+
+  function start(initialProvider) {
+    providers = null;
+    request = null;
+    saving = null;
+    error = null;
+    saved = undefined;
+    setupSearch = "";
+    setupSearchVersion++;
+    addModal = null;
+    addSearch = "";
+    addSearchVersion++;
+    select(initialProvider ?? ctx.preferences?.[defaultModel]?.instanceId);
+    refresh();
+  }
+
+  function save(id, value, done, layerName = "user") {
+    if (!ctx.connected || saving) return;
+    error = null;
+    if (id !== defaultModel || value === undefined) picker = false;
+    const input = { id, layer: layerName };
+    const key =
+      value === undefined
+        ? invoke("settings.reset", input)
+        : invoke("settings.set", { ...input, value });
+    saving = { key, id, done };
+    if (id === acpEnabled) pendingEnabled = value;
+    if (id === hiddenModelsKey) pendingHidden = value;
+    if (id === acpAgentsKey) pendingCustomAcp = value;
+    if (id.endsWith(".instances")) {
+      const ext = id.slice(0, -".instances".length);
+      pendingInstances = { ...pendingInstances, [ext]: value };
+    }
+  }
+
+  function receive(frame) {
+    if (request && frame.id === request.key) {
+      const { check } = request;
+      request = null;
+      if (frame.error) error = "Couldn’t check providers. Try again.";
+      else if (check) {
+        checkedAccount = check === selectedId;
+        refresh();
+      } else {
+        providers = frame.result.toSorted((a, b) => Number(hasModels(b)) - Number(hasModels(a)));
+        const current = active();
+        if (!current || (!setupOption(current) && providers.some(setupOption))) {
+          select((providers.find(setupOption) ?? providers[0])?.id);
+        }
+      }
+      return true;
+    }
+    if (!saving || frame.id !== saving.key) return false;
+    const { id, done } = saving;
+    saving = null;
+    if (id === acpEnabled) pendingEnabled = undefined;
+    if (id === hiddenModelsKey) pendingHidden = undefined;
+    if (id === acpAgentsKey) pendingCustomAcp = undefined;
+    if (id.endsWith(".instances")) {
+      const ext = id.slice(0, -".instances".length);
+      const next = { ...pendingInstances };
+      delete next[ext];
+      pendingInstances = next;
+    }
+    if (frame.error) error = "Couldn’t save the setting. Try again.";
+    else {
+      if (id === defaultModel) saved = frame.result.value;
+      revealed = null;
+      done?.();
+    }
+    return true;
+  }
+
+  function disconnect() {
+    if (saving) error = "Connection lost. Check the setting before trying again.";
+    request = null;
+    saving = null;
+    pendingEnabled = undefined;
+    pendingHidden = undefined;
+    pendingInstances = {};
+    pendingCustomAcp = undefined;
+    addModal = null;
+    select(selectedId);
+  }
+
+  function busy() {
+    return !!(request || saving || !ctx.connected);
+  }
+
+  function offline() {
+    return !ctx.connected;
+  }
+
+  function makeIdentityDraft(provider, mode) {
+    const info = runtimeFor(provider);
+    const existingIds = new Set((providers ?? []).map((item) => item.id));
+    const current = instanceConfigFor(provider);
+    const adding = mode === "add";
+    const defaultLabel = adding
+      ? provider.name + (info ? " (Work)" : "")
+      : (current?.name ?? provider.name);
+    const suggestedId = adding
+      ? nextUniqueId(
+          info ? (provider.driver === "claudeAgent" ? "claude-work" : "codex-work") : provider.id,
+          existingIds,
+        )
+      : provider.id;
+    const pathValue = info
+      ? adding
+        ? ""
+        : (current?.home ??
+          (info.defaultInstance ? (ctx.preferences?.[info.extension + ".home"] ?? "") : ""))
+      : (current?.program ?? ctx.preferences?.["agent-acp.programs"]?.[provider.id] ?? provider.id);
+    const accentColor = adding ? "" : (current?.accentColor ?? provider.accentColor ?? "");
+    fieldVersion++;
+    return {
+      mode,
+      provider,
+      kind: info ? "runtime" : "acp",
+      extension: info ? info.extension : "agent-acp",
+      label: defaultLabel,
+      id: suggestedId,
+      idTouched: !adding,
+      accentColor,
+      path: pathValue,
+      initial: {
+        label: defaultLabel,
+        id: suggestedId,
+        accentColor,
+        path: pathValue,
+      },
+      originalId: adding ? null : provider.id,
+      version: fieldVersion,
+      idVersion: fieldVersion,
+      validationError: null,
+    };
+  }
+
+  function saveIdentityDraft(draft, onDone) {
+    const trimmedName = draft.label.trim();
+    const trimmedId = draft.id.trim();
+    const trimmedPath = draft.path.trim();
+    if (!trimmedName) {
+      draft.validationError = "Enter a label for this provider.";
+      return;
+    }
+    if (!INSTANCE_ID_RE.test(trimmedId)) {
+      draft.validationError =
+        "Instance ID must start with a letter and use letters, digits, '-' or '_'.";
+      return;
+    }
+    const existingIds = new Set((providers ?? []).map((item) => item.id));
+    if (draft.mode === "add" && draft.kind === "runtime" && existingIds.has(trimmedId)) {
+      draft.validationError = "An instance with ID '" + trimmedId + "' already exists.";
+      return;
+    }
+    draft.validationError = null;
+    if (draft.kind === "runtime") {
+      const info = runtimeFor(draft.provider);
+      const isDefaultUnrenamed =
+        draft.mode === "edit" &&
+        info?.defaultInstance &&
+        trimmedId === draft.provider.id &&
+        trimmedName === draft.initial?.label?.trim() &&
+        draft.accentColor === (draft.initial?.accentColor ?? "");
+      if (isDefaultUnrenamed) {
+        save(
+          draft.extension + ".home",
+          trimmedPath,
+          () => {
+            refresh(true, draft.extension);
+            onDone?.();
+          },
+          "space",
+        );
+        return;
+      }
+      const list = instancesFor(draft.extension).filter(
+        (entry) => entry.id !== trimmedId && entry.id !== draft.originalId,
+      );
+      const entry = {
+        id: trimmedId,
+        name: trimmedName,
+        ...(draft.accentColor ? { accentColor: draft.accentColor } : {}),
+        ...(trimmedPath ? { home: trimmedPath } : {}),
+      };
+      save(draft.extension + ".instances", [...list, entry], () => {
+        select(trimmedId);
+        onDone?.();
+        refresh(true, draft.extension);
+      });
+      return;
+    }
+    const isDefaultKnown =
+      draft.mode === "add" &&
+      trimmedId === draft.provider.id &&
+      trimmedName === draft.provider.name &&
+      !draft.accentColor &&
+      (!trimmedPath || trimmedPath === draft.provider.id);
+    if (isDefaultKnown) {
+      const enabled = enabledAcpIds();
+      const next = enabled.includes(trimmedId) ? enabled : [...enabled, trimmedId];
+      save(acpEnabled, next, () => {
+        select(trimmedId);
+        onDone?.();
+        refresh(true, "agent-acp");
+      });
+      return;
+    }
+    const list = customAcpAgents().filter(
+      (entry) => entry.id !== trimmedId && entry.id !== draft.originalId,
+    );
+    const entry = {
+      id: trimmedId,
+      name: trimmedName,
+      program: trimmedPath || draft.provider.id,
+      ...(draft.accentColor ? { accentColor: draft.accentColor } : {}),
+    };
+    save(acpAgentsKey, [...list, entry], () => {
+      select(trimmedId);
+      onDone?.();
+      refresh(true, "agent-acp");
+    });
+  }
+
+  function updateAccent(p, color) {
+    const info = runtimeFor(p);
+    if (info) {
+      const existing = instanceConfigFor(p);
+      const list = instancesFor(info.extension).filter((entry) => entry.id !== p.id);
+      const nextEntry = {
+        ...(existing ?? { id: p.id, name: p.name }),
+        ...(color ? { accentColor: color } : {}),
+      };
+      if (!color) delete nextEntry.accentColor;
+      const keepDefault =
+        !info.defaultInstance ||
+        nextEntry.accentColor ||
+        nextEntry.name !== (p.driver === "claudeAgent" ? "Claude Code" : "Codex") ||
+        nextEntry.home;
+      save(info.extension + ".instances", keepDefault ? [...list, nextEntry] : list, () =>
+        refresh(false, info.extension),
+      );
+      return;
+    }
+    if (acp(p)) {
+      const existing = instanceConfigFor(p);
+      const list = customAcpAgents().filter((entry) => entry.id !== p.id);
+      const nextEntry = {
+        ...(existing ?? {
+          id: p.id,
+          name: p.name,
+          program: ctx.preferences?.["agent-acp.programs"]?.[p.id] || p.id,
+        }),
+        ...(color ? { accentColor: color } : {}),
+      };
+      if (!color) delete nextEntry.accentColor;
+      save(acpAgentsKey, [...list, nextEntry], () => refresh(false, "agent-acp"));
+    }
+  }
+
+  function removeIdentity(p) {
+    const info = runtimeFor(p);
+    if (info && !info.defaultInstance) {
+      const next = instancesFor(info.extension).filter((entry) => entry.id !== p.id);
+      save(info.extension + ".instances", next, () => {
+        select(p.driver);
+        refresh(true, info.extension);
+      });
+      return;
+    }
+    if (acp(p)) {
+      const list = customAcpAgents();
+      if (list.some((entry) => entry.id === p.id)) {
+        save(
+          acpAgentsKey,
+          list.filter((entry) => entry.id !== p.id),
+          () => refresh(true, "agent-acp"),
+        );
+      }
+    }
+  }
+
+  function privateValue(id, title, text, style = "reference") {
+    return privateText({
+      key: "provider-reveal-" + id,
+      title,
+      text,
+      style,
+      revealed: revealed === id,
+      onPress() {
+        revealed = revealed === id ? null : id;
+      },
+    });
+  }
+
+  function signIn(p) {
+    const cfg = instanceConfigFor(p);
+    const command = loginFor(p, ctx.preferences ?? {}, cfg?.home);
+    const hidden = command?.private && revealed !== "command";
+    return col({ w: "full", gap: 10, shrink: false }, [
+      checkedAccount
+        ? row({ w: "full", gap: 8, align: "center" }, [
+            icon("attention", "status-warning"),
+            label("Sign-in incomplete. Finish in the terminal.", "control", {
+              color: "text-strong",
+              wrap: true,
+            }),
+          ])
+        : label(
+            command
+              ? "Run this in a terminal to sign in."
+              : "Sign in with " + p.name + " on this machine, then check sign-in.",
+            "control",
+            { color: "text-strong", wrap: true },
+          ),
+      command
+        ? row({ w: "full", align: "center", gap: 8 }, [
+            row(
+              {
+                grow: 1,
+                minW: 0,
+                h: 28,
+                px: 12,
+                gap: 6,
+                radius: radius.lg,
+                fill: "bg-weak",
+                align: "center",
+              },
+              [
+                command.private
+                  ? privateValue("command", "sign-in command", command.text)
+                  : label(command.text, "reference", {
+                      grow: 1,
+                      truncate: true,
+                      color: "text-weak",
+                      selectable: true,
+                    }),
+              ],
+            ),
+            hidden
+              ? null
+              : copyText(
+                  {
+                    text: command.text,
+                    onCopied() {
+                      copied = true;
+                    },
+                  },
+                  [
+                    button({
+                      key: "provider-copy-command",
+                      title: copied ? "Copied" : "Copy command",
+                      compact: true,
+                      onPress() {},
+                    }),
+                  ],
+                ),
+          ])
+        : null,
+    ]);
+  }
+
+  function enableControl(p) {
+    const enabled = enabledAcpIds();
+    if (!acp(p) || customAcpAgents().some((a) => a.id === p.id)) return null;
+    const checked = enabled.includes(p.id);
+    return row({ w: "full", h: 43, align: "center", shrink: false }, [
+      label("Enabled", "body", { color: "text-strong", grow: 1 }),
+      settingsSwitch({
+        key: "provider-enabled",
+        title: "Enable " + p.name,
+        checked,
+        disabled: offline(),
+        onPress: () =>
+          save(acpEnabled, checked ? enabled.filter((id) => id !== p.id) : [...enabled, p.id], () =>
+            refresh(true, "agent-acp"),
+          ),
+      }),
+    ]);
+  }
+
+  function identityEditor(draft, { prefix, backLabel, submitLabel, onBack, onDone }) {
+    const info = runtimeFor(draft.provider);
+    const idReadOnly = draft.mode === "edit" && !!info?.defaultInstance;
+    const pathTitle = info ? "Config folder" : "Program";
+    const pathHint = info
+      ? "Separate login folder (" + info.home + ")."
+      : "Executable path or command name.";
+    const pathPlaceholder = info ? info.homePlaceholder : draft.provider.id;
+    return col({ key: prefix + "-editor", w: "full", gap: 10, shrink: false }, [
+      row({ w: "full", align: "center", gap: 10, pb: 4 }, [
+        agentIcon(draft.provider.driver, 20, draft.provider.id, draft.accentColor || null),
+        col({ grow: 1, minW: 0, gap: 2 }, [
+          label(draft.label.trim() || draft.provider.name, "card", { truncate: true }),
+          label(
+            draft.provider.version
+              ? "v" + draft.provider.version + " · " + draft.extension
+              : draft.extension,
+            "meta",
+            { truncate: true },
+          ),
+        ]),
+      ]),
+      box({ w: "full", h: 1, fill: "border-weak" }),
+      row({ w: "full", align: "center", gap: 12 }, [
+        col({ grow: 1, minW: 0, gap: 2 }, [
+          label("Label", "control", { color: "text-strong", weight: 500 }),
+          label("Shown in the provider list.", "meta"),
+        ]),
+        row(
+          {
+            w: 220,
+            h: 32,
+            px: 10,
+            align: "center",
+            radius: radius.lg,
+            fill: "bg-base",
+            shadow: "input",
+            shrink: false,
+          },
+          [
+            col({ grow: 1, minW: 0, clip: true }, [
+              textField({
+                id: prefix + "-label",
+                name: "Label",
+                placeholder: draft.provider.name,
+                value: draft.label,
+                valueVersion: draft.version,
+                maxLines: 1,
+                keepText: true,
+                transient: true,
+                onChange: ({ text }) => {
+                  draft.label = text;
+                  draft.validationError = null;
+                  if (!draft.idTouched && !idReadOnly) {
+                    draft.id = slugifyId(text, draft.id);
+                    draft.idVersion = ++fieldVersion;
+                  }
+                },
+              }),
+            ]),
+          ],
+        ),
+      ]),
+      row({ w: "full", align: "center", gap: 12 }, [
+        col({ grow: 1, minW: 0, gap: 2 }, [
+          label("Instance ID", "control", { color: "text-strong", weight: 500 }),
+          label("Letters, digits, '-', or '_'.", "meta"),
+        ]),
+        idReadOnly
+          ? label(draft.id, "reference", { color: "text-weak" })
+          : row(
+              {
+                w: 220,
+                h: 32,
+                px: 10,
+                align: "center",
+                radius: radius.lg,
+                fill: "bg-base",
+                shadow: "input",
+                shrink: false,
+              },
+              [
+                col({ grow: 1, minW: 0, clip: true }, [
+                  textField({
+                    id: prefix + "-id",
+                    name: "Instance ID",
+                    placeholder: "claude-work",
+                    value: draft.id,
+                    valueVersion: draft.idVersion,
+                    mono: true,
+                    maxLines: 1,
+                    keepText: true,
+                    transient: true,
+                    onChange: ({ text }) => {
+                      draft.id = text;
+                      draft.idTouched = true;
+                      draft.validationError = null;
+                    },
+                  }),
+                ]),
+              ],
+            ),
+      ]),
+      row({ w: "full", align: "center", gap: 12 }, [
+        col({ grow: 1, minW: 0, gap: 2 }, [
+          label("Accent color", "control", { color: "text-strong", weight: 500 }),
+          label("Optional marker shown in the picker.", "meta"),
+        ]),
+        accentSwatches({
+          prefix: prefix + "-color",
+          selected: draft.accentColor,
+          disabled: offline() || !!saving,
+          onPick: (color) => {
+            draft.accentColor = color;
+          },
+        }),
+      ]),
+      row({ w: "full", align: "center", gap: 12 }, [
+        col({ grow: 1, minW: 0, gap: 2 }, [
+          label(pathTitle, "control", { color: "text-strong", weight: 500 }),
+          label(pathHint, "meta"),
+        ]),
+        row(
+          {
+            w: 220,
+            h: 32,
+            px: 10,
+            align: "center",
+            radius: radius.lg,
+            fill: "bg-base",
+            shadow: "input",
+            shrink: false,
+          },
+          [
+            col({ grow: 1, minW: 0, clip: true }, [
+              textField({
+                id: prefix + "-path",
+                name: pathTitle,
+                placeholder: pathPlaceholder,
+                value: draft.path,
+                valueVersion: draft.version,
+                mono: true,
+                maxLines: 1,
+                keepText: true,
+                transient: true,
+                onChange: ({ text }) => {
+                  draft.path = text;
+                },
+              }),
+            ]),
+          ],
+        ),
+      ]),
+      draft.validationError
+        ? label(draft.validationError, "meta", { color: "status-danger", wrap: true })
+        : null,
+      dialogActions([
+        button({
+          key: prefix + "-cancel",
+          title: backLabel,
+          compact: true,
+          onPress: onBack,
+        }),
+        button({
+          key: prefix + "-save",
+          title: submitLabel,
+          compact: true,
+          primary: true,
+          disabled: offline() || !!saving,
+          onPress: () => saveIdentityDraft(draft, onDone),
+        }),
+      ]),
+    ]);
+  }
+
+  function cards(items, narrow, { keyPrefix = "setup-provider-", onPick, badgeOf } = {}) {
+    if (!items.length) return [];
+    return [
+      row(
+        { w: "full", cols: narrow ? 1 : 2, gap: 8, shrink: false },
+        items.map((item) => {
+          const chosen = !badgeOf && item.id === selectedId;
+          const badgeText = badgeOf?.(item);
+          const itemReady = hasModels(item);
+          const needsAuth = item.auth?.status === "unauthenticated";
+          const dotFill = itemReady
+            ? "status-success"
+            : needsAuth
+              ? "status-warning"
+              : "border-strong";
+          const statusColor = itemReady
+            ? "text-weak"
+            : needsAuth
+              ? "status-warning"
+              : "text-weaker";
+          return row(
+            {
+              key: keyPrefix + item.id,
+              role: badgeOf ? "button" : "radio",
+              label: item.name,
+              selected: chosen,
+              focusable: !busy(),
+              onPress: busy() ? undefined : () => (onPick ? onPick(item) : select(item.id)),
+              w: "full",
+              minW: 0,
+              h: 54,
+              px: 13,
+              align: "center",
+              gap: 10,
+              fill: "surface-1",
+              hover: "surface-2",
+              radius: radius.lg,
+              border: chosen ? "border-focus" : "border-weak",
+              borderWidth: chosen ? 1.5 : 1,
+            },
+            [
+              agentIcon(item.driver, 18, item.id, item.accentColor),
+              col({ grow: 1, minW: 0, gap: 2 }, [
+                label(item.name, "card", { truncate: true }),
+                row({ align: "center", gap: 5 }, [
+                  box({ w: 6, h: 6, radius: 3, fill: dotFill, shrink: false }),
+                  label(status(item), "meta", { color: statusColor, truncate: true }),
+                ]),
+              ]),
+              badgeText
+                ? label(badgeText, "meta", { color: "text-weaker", shrink: false })
+                : chosen
+                  ? row({ w: 18, h: 18, radius: 9, fill: "accent", center: true, shrink: false }, [
+                      icon("check", "text-on-accent", 12),
+                    ])
+                  : null,
+            ],
+          );
+        }),
+      ),
+    ];
+  }
+
+  function acpRegistryBox({
+    items,
+    query,
+    version,
+    searchId,
+    rowKeyPrefix,
+    onQuery,
+    onClear,
+    onSelectRow,
+    actionTitleOf,
+    listMaxH = 212,
+  }) {
+    const filtered = filterAgents(items, query);
+    return col(
+      {
+        w: "full",
+        shrink: false,
+        radius: radius.panel,
+        fill: "surface-1",
+        border: "border-weak",
+        borderWidth: 1,
+        clip: true,
+      },
+      [
+        row({ w: "full", h: 38, px: 12, gap: 8, align: "center", shrink: false }, [
+          icon("find", "icon-weak", 14),
+          col({ grow: 1, minW: 0 }, [
+            textField({
+              id: searchId,
+              name: "Search ACP Registry",
+              placeholder: "Search ACP Registry",
+              value: query,
+              valueVersion: version,
+              maxLines: 1,
+              keepText: true,
+              transient: true,
+              onChange: ({ text }) => onQuery(text),
+            }),
+          ]),
+          query
+            ? iconButton({
+                key: searchId + "-clear",
+                title: "Clear search",
+                symbol: "close",
+                size: 20,
+                iconSize: 12,
+                onPress: onClear,
+              })
+            : null,
+        ]),
+        box({ w: "full", h: 1, fill: "border-weak", shrink: false }),
+        col(
+          { key: searchId + "-list", w: "full", maxH: listMaxH, scrollY: true },
+          filtered.length
+            ? filtered.map((item, index) => {
+                const chosen = rowKeyPrefix === "setup-provider-" && item.id === selectedId;
+                const actionTitle = actionTitleOf(item, chosen);
+                return col({ key: rowKeyPrefix + "wrap-" + item.id, w: "full", shrink: false }, [
+                  index > 0 ? box({ w: "full", h: 1, fill: "border-weak", shrink: false }) : null,
+                  row(
+                    {
+                      key: rowKeyPrefix + item.id,
+                      role: rowKeyPrefix === "setup-provider-" ? "radio" : "button",
+                      label: item.name,
+                      selected: chosen,
+                      focusable: !busy(),
+                      onPress: busy() ? undefined : () => onSelectRow(item),
+                      w: "full",
+                      minH: 52,
+                      px: 12,
+                      py: 8,
+                      gap: 10,
+                      align: "center",
+                      fill: chosen ? "surface-2" : undefined,
+                      hover: "surface-hover",
+                    },
+                    [
+                      agentIcon(item.driver, 18, item.id, item.accentColor),
+                      col({ grow: 1, minW: 0, gap: 2 }, [
+                        row({ w: "full", align: "center", gap: 6 }, [
+                          label(item.name, "card", { truncate: true }),
+                          item.version
+                            ? label(item.version, "reference", {
+                                size: 11,
+                                color: "text-weaker",
+                                shrink: false,
+                              })
+                            : null,
+                        ]),
+                        label(descriptionOf(item), "meta", {
+                          color: "text-weaker",
+                          truncate: true,
+                        }),
+                      ]),
+                      chosen
+                        ? row(
+                            {
+                              w: 18,
+                              h: 18,
+                              radius: 9,
+                              fill: "accent",
+                              center: true,
+                              shrink: false,
+                            },
+                            [icon("check", "text-on-accent", 12)],
+                          )
+                        : actionTitle
+                          ? buttonFace({ title: actionTitle, compact: true, disabled: busy() })
+                          : null,
+                    ],
+                  ),
+                ]);
+              })
+            : [
+                row({ w: "full", h: 48, center: true }, [
+                  label("No ACP agents match '" + query.trim() + "'.", "meta"),
+                ]),
+              ],
+        ),
+      ],
+    );
+  }
+
+  function choices(narrow) {
+    const p = active();
+    const allOptions = (providers ?? []).filter(setupOption);
+    const featured = allOptions.filter((item) => !acp(item) || hasModels(item));
+    const acpList = allOptions.filter((item) => acp(item) && !hasModels(item));
+    const hasReady = featured.some(hasModels);
+    const title = hasReady ? "Ready on this machine" : "Providers on this machine";
+    const enabled = enabledAcpIds();
+    const needsAction = p && setupOption(p) && !hasModels(p);
+    return col({ key: "setup-provider-list", w: "full", gap: 10, shrink: false }, [
+      row({ w: "full", align: "center", gap: 8, shrink: false }, [
+        icon("machines", "icon-base", 15),
+        label(title, "card", { grow: 1, truncate: true }),
+        iconButton({
+          key: "setup-manage-providers",
+          symbol: "settings",
+          title: "Manage providers",
+          size: 20,
+          onPress: () => open("providers"),
+        }),
+      ]),
+      ...cards(featured, narrow),
+      acpList.length ? sectionDivider("ACP Registry") : null,
+      acpList.length
+        ? acpRegistryBox({
+            items: acpList,
+            query: setupSearch,
+            version: setupSearchVersion,
+            searchId: "setup-acp-search",
+            rowKeyPrefix: "setup-provider-",
+            onQuery: (text) => {
+              setupSearch = text;
+            },
+            onClear: () => {
+              setupSearch = "";
+              setupSearchVersion++;
+            },
+            onSelectRow: (item) => select(item.id),
+            actionTitleOf: (item) => (enabled.includes(item.id) ? "Enabled" : "Add"),
+            listMaxH: 212,
+          })
+        : null,
+      !featured.length && !acpList.length && providers
+        ? label("No models available.", "control")
+        : null,
+      needsAction
+        ? col({ w: "full", gap: 6, shrink: false }, [
+            p.auth?.status === "unauthenticated"
+              ? signIn(p)
+              : (enableControl(p) ??
+                label("Check that the provider is installed and signed in.", "control", {
+                  wrap: true,
+                  shrink: false,
+                })),
+          ])
+        : null,
+    ]);
+  }
+
+  function runtimeRow(extension, field, title) {
+    const setting = ctx.byId?.get(extension + "." + field);
+    if (!setting) return null;
+    return host.settingRow(setting, { title, inputWidth: 220 });
+  }
+
+  function hiddenMap() {
+    const raw = pendingHidden ?? ctx.preferences?.[hiddenModelsKey];
+    return raw && typeof raw === "object" ? raw : {};
+  }
+
+  function toggleModelVisibility(providerId, slug) {
+    const current = hiddenMap();
+    const list = Array.isArray(current[providerId]) ? current[providerId] : [];
+    const nextList = list.includes(slug) ? list.filter((s) => s !== slug) : [...list, slug];
+    const next = { ...current };
+    if (nextList.length) next[providerId] = nextList;
+    else delete next[providerId];
+    save(hiddenModelsKey, next);
+  }
+
+  function details(p) {
+    const info = runtimeFor(p);
+    const isAcp = acp(p);
+    const customCfg = instanceConfigFor(p);
+    const isCustomInstance = (info && !info.defaultInstance) || (isAcp && !!customCfg);
+    const email = p.auth?.email;
+    const hidden = Array.isArray(hiddenMap()[p.id]) ? hiddenMap()[p.id] : [];
+    const runtimeRows =
+      info && info.defaultInstance
+        ? [
+            runtimeRow(info.extension, "program", "Executable"),
+            runtimeRow(info.extension, "launchArguments", "Launch arguments"),
+            runtimeRow(info.extension, "home", "Config folder"),
+          ].filter(Boolean)
+        : isAcp && !customCfg
+          ? [
+              runtimeRow("agent-acp", "programs", "Executable overrides"),
+              runtimeRow("agent-acp", "agents", "Custom ACP agents"),
+            ].filter(Boolean)
+          : [];
+    return col(
+      {
+        key: "provider-details-" + p.id,
+        grow: 1,
+        minW: 0,
+        h: "full",
+        scrollY: true,
+        px: 20,
+        py: 8,
+        enter: "none",
+        exit: "none",
+      },
+      [
+        enableControl(p),
+        row({ w: "full", h: 38, align: "center", gap: 8, shrink: false }, [
+          label("Account", "body", { color: "text-strong" }),
+          email ? privateValue("account", "account", email, "control") : null,
+          box({ grow: 1 }),
+          isCustomInstance
+            ? button({
+                key: "provider-remove-identity",
+                title: "Remove",
+                compact: true,
+                danger: true,
+                disabled: offline() || !!saving,
+                onPress: () => removeIdentity(p),
+              })
+            : null,
+          button({
+            key: "provider-refresh",
+            title: p.auth?.status === "unauthenticated" ? "Check sign-in" : "Refresh",
+            compact: true,
+            disabled: offline(),
+            onPress: () => refresh(true),
+          }),
+        ]),
+        p.installed === false
+          ? label("Install " + p.name + " or set its executable, then refresh.", "control", {
+              wrap: true,
+            })
+          : p.auth?.status === "unauthenticated"
+            ? signIn(p)
+            : null,
+        isCustomInstance
+          ? col({ w: "full", gap: 4, py: 4, shrink: false }, [
+              heading("Identity", 28),
+              row({ w: "full", h: 32, align: "center", gap: 8 }, [
+                label("Instance ID", "body", { color: "text-strong", grow: 1 }),
+                label(p.id, "reference", { color: "text-weak" }),
+              ]),
+              customCfg?.home || customCfg?.program
+                ? row({ w: "full", h: 32, align: "center", gap: 8 }, [
+                    label(info ? "Config folder" : "Program", "body", {
+                      color: "text-strong",
+                      grow: 1,
+                    }),
+                    label(customCfg.home || customCfg.program, "reference", {
+                      color: "text-weak",
+                      truncate: true,
+                    }),
+                  ])
+                : null,
+              row({ w: "full", h: 32, align: "center", gap: 8 }, [
+                label("Accent color", "body", { color: "text-strong", grow: 1 }),
+                accentSwatches({
+                  prefix: "provider-accent",
+                  selected: p.accentColor ?? "",
+                  disabled: offline() || !!saving,
+                  onPick: (color) => updateAccent(p, color),
+                }),
+              ]),
+            ])
+          : null,
+        runtimeRows.length ? heading("Runtime", 28) : null,
+        ...runtimeRows,
+        p.models?.length
+          ? row({ w: "full", h: 30, align: "center", shrink: false }, [
+              label("Models", "control", { weight: 500, grow: 1 }),
+              label("Show in picker", "meta", { color: "text-weaker" }),
+            ])
+          : null,
+        ...(p.models ?? []).map((model) => {
+          const shown = !hidden.includes(model.slug);
+          return row(
+            {
+              key: "provider-model-" + model.slug,
+              w: "full",
+              h: 36,
+              gap: 8,
+              align: "center",
+              shrink: false,
+            },
+            [
+              label(model.name, "body", {
+                color: ready(p) && shown ? "text-strong" : "text-weaker",
+                grow: 1,
+                truncate: true,
+              }),
+              settingsSwitch({
+                key: "provider-model-toggle-" + model.slug,
+                title: (shown ? "Hide " : "Show ") + model.name + " in picker",
+                checked: shown,
+                disabled: offline(),
+                onPress: () => toggleModelVisibility(p.id, model.slug),
+              }),
+            ],
+          );
+        }),
+      ],
+    );
+  }
+
+  function renderAddModal() {
+    if (!addModal) return null;
+    const all = providers ?? [];
+    const featured = all.filter(
+      (item) => !acp(item) && runtimeFor(item)?.defaultInstance !== false,
+    );
+    const acpAgents = all.filter(acp);
+    const enabled = enabledAcpIds();
+    const customIds = new Set(customAcpAgents().map((a) => a.id));
+    return ui.modal(
+      {
+        focusReturn: "provider-add",
+        onDismiss: () => {
+          addModal = null;
+        },
+      },
+      [
+        col(
+          {
+            key: "add-provider-modal",
+            role: "dialog",
+            label: "Add Provider",
+            w: 560,
+            maxH: 600,
+            pad: 20,
+            gap: 14,
+            fill: "surface-floating",
+            radius: radius.panel,
+            shadow: "overlay",
+            clip: true,
+          },
+          [
+            row({ w: "full", align: "center", gap: 8, shrink: false }, [
+              label(addModal.step === "identity" ? "Provider identity" : "Add Provider", "title", {
+                grow: 1,
+              }),
+              iconButton({
+                key: "add-provider-close",
+                title: "Close",
+                symbol: "close",
+                size: 24,
+                iconSize: 13,
+                onPress: () => {
+                  addModal = null;
+                },
+              }),
+            ]),
+            addModal.step === "identity"
+              ? identityEditor(addModal.draft, {
+                  prefix: "add-identity",
+                  backLabel: "Back",
+                  submitLabel: "Add Provider",
+                  onBack: () => {
+                    addModal = { step: "pick" };
+                  },
+                  onDone: () => {
+                    addModal = null;
+                  },
+                })
+              : col({ key: "add-provider-step-pick", w: "full", gap: 12, shrink: false }, [
+                  ...cards(featured, false, {
+                    keyPrefix: "add-provider-card-",
+                    onPick: (item) => {
+                      addModal = { step: "identity", draft: makeIdentityDraft(item, "add") };
+                    },
+                    badgeOf: (item) => (ready(item) ? "Added" : null),
+                  }),
+                  acpAgents.length ? sectionDivider("ACP Registry") : null,
+                  acpAgents.length
+                    ? acpRegistryBox({
+                        items: acpAgents,
+                        query: addSearch,
+                        version: addSearchVersion,
+                        searchId: "add-provider-acp-search",
+                        rowKeyPrefix: "add-provider-acp-",
+                        onQuery: (text) => {
+                          addSearch = text;
+                        },
+                        onClear: () => {
+                          addSearch = "";
+                          addSearchVersion++;
+                        },
+                        onSelectRow: (item) => {
+                          addModal = {
+                            step: "identity",
+                            draft: makeIdentityDraft(item, "add"),
+                          };
+                        },
+                        actionTitleOf: (item) =>
+                          enabled.includes(item.id) || customIds.has(item.id) ? "Added" : "Add",
+                        listMaxH: 220,
+                      })
+                    : null,
+                  dialogActions([
+                    button({
+                      key: "add-provider-cancel",
+                      title: "Cancel",
+                      compact: true,
+                      onPress: () => {
+                        addModal = null;
+                      },
+                    }),
+                  ]),
+                ]),
+          ],
+        ),
+      ],
+    );
+  }
+
+  function modelValue() {
+    return saved === undefined ? ctx.preferences?.[defaultModel] : saved;
+  }
+
+  function render(state) {
+    const { width, page } = state;
+    const p = active();
+    const model = settingsModelPicker({
+      providers: providers?.filter(ready) ?? null,
+      value: modelValue(),
+      open: picker,
+      error,
+      disabled: offline(),
+      onOpen: () => {
+        picker = true;
+      },
+      onDismiss: () => {
+        picker = false;
+      },
+      refresh,
+      onChange: (value) => save(defaultModel, value),
+    });
+    const remaining = page.entries.filter(
+      ({ setting }) =>
+        setting.id !== defaultModel &&
+        setting.id !== hiddenModelsKey &&
+        !managedExtensions.has(setting.extensionId),
+    );
+    return [
+      !p
+        ? iconButton({
+            key: "providers-refresh",
+            title: "Refresh providers",
+            symbol: "reload",
+            onPress: offline() ? undefined : () => refresh(true),
+          })
+        : null,
+      error ? label(error, "control", { color: "status-danger", wrap: true }) : null,
+      row(
+        {
+          key: "provider-panes",
+          w: "full",
+          h: 344,
+          shrink: false,
+          shadow: "raised",
+          radius: radius.panel,
+          clip: true,
+        },
+        [
+          col(
+            {
+              key: "provider-list",
+              w: width < 680 ? 172 : 222,
+              h: "full",
+              shrink: false,
+              pad: 8,
+              gap: 8,
+              fill: "bg-base",
+            },
+            [
+              col(
+                { w: "full", grow: 1, minH: 0, scrollY: true, clip: true, gap: 2 },
+                (providers ?? []).map((item) => {
+                  const selected = item === p;
+                  const tab = row(
+                    {
+                      key: "provider-" + item.id,
+                      role: "tab",
+                      label: item.name,
+                      selected,
+                      focusable: true,
+                      onPress: () => select(item.id),
+                      w: "full",
+                      h: 56,
+                      px: 10,
+                      py: 9,
+                      gap: 10,
+                      shrink: false,
+                      radius: radius.lg,
+                      hover: selected ? undefined : "surface-hover",
+                    },
+                    [
+                      selection("providers", selected, radius.lg, false),
+                      agentIcon(item.driver, 20, item.id, item.accentColor),
+                      col({ grow: 1, minW: 0, gap: 3 }, [
+                        row({ w: "full", align: "center", gap: 6 }, [
+                          label(item.name, "card", { grow: 1, truncate: true }),
+                          item.version && width >= 680
+                            ? label("v" + item.version, "reference", {
+                                size: 11,
+                                truncate: true,
+                              })
+                            : null,
+                        ]),
+                        label(status(item), "meta", {
+                          color: ready(item) ? "text-weak" : "status-warning",
+                          truncate: true,
+                        }),
+                      ]),
+                    ],
+                  );
+                  return selected ? layer(-1, tab) : tab;
+                }),
+              ),
+              row({ w: "full", gap: 6, shrink: false }, [
+                iconTextButton({
+                  key: "provider-add",
+                  title: "Add",
+                  symbol: "plus",
+                  disabled: offline(),
+                  onPress: () => {
+                    addSearch = "";
+                    addSearchVersion++;
+                    addModal = { step: "pick" };
+                  },
+                }),
+                box({ grow: 1 }, [
+                  button({
+                    key: "provider-extensions",
+                    title: "Extensions",
+                    disabled: offline(),
+                    onPress: () => open("extensions"),
+                  }),
+                ]),
+              ]),
+            ],
+          ),
+          p
+            ? details(p)
+            : providers
+              ? row({ grow: 1, center: true }, [label("No providers found", "control")])
+              : null,
+        ],
+      ),
+      heading("New threads"),
+      row({ w: "full", h: 43, align: "center", gap: 8, shrink: false }, [
+        label("Default model", "body", { color: "text-strong", grow: 1 }),
+        modelValue()
+          ? iconButton({
+              key: "provider-reset-model",
+              title: "Reset to default",
+              symbol: "revert",
+              onPress: offline() ? undefined : () => save(defaultModel),
+            })
+          : null,
+        model.trigger,
+        model.overlay,
+        model.options,
+      ]),
+      ...(remaining.length ? host.renderSections({ ...page, entries: remaining }, state) : []),
+      renderAddModal(),
+    ];
+  }
+
+  return {
+    start,
+    receive,
+    disconnect,
+    hideTransient,
+    render,
+    choices,
+    busy,
+    modelValue,
+    selected: active,
+    canContinue: () => hasModels(active()),
+    noOptions: () => !!providers && !providers.some(setupOption),
+    check: () => refresh(true),
+    error: () => error,
+    saveDefault: (value, done) => save(defaultModel, value, done),
+  };
+};
+
+module.exports.settings = function providerSettings(host) {
+  let page;
+  const ctx = {};
+  function clear() {
+    page?.disconnect();
+    page = null;
+  }
+  return {
+    onHide() {
+      page?.hideTransient?.();
+    },
+    onTargetChange: clear,
+    disconnect() {
+      ctx.connected = false;
+      page?.disconnect();
+    },
+    onShow(state) {
+      ctx.connected = state.connected;
+      ctx.byId = state.byId;
+      ctx.preferences = Object.fromEntries(state.settings.map(({ id, value }) => [id, value]));
+      if (!page && ctx.connected) {
+        page = module.exports({ ctx, host, invoke: host.invoke, open: host.open });
+        page.start();
+      }
+    },
+    receive(frame, unwrap) {
+      if (!page) return false;
+      const result = unwrap ? unwrap(frame) : frame.result;
+      return page.receive(frame.error ? frame : { id: frame.id, result });
+    },
+    render(state) {
+      if (!page) return [];
+      ctx.connected = state.connected;
+      ctx.byId = state.byId;
+      ctx.preferences = Object.fromEntries(state.settings.map(({ id, value }) => [id, value]));
+      return page.render(state);
+    },
+  };
+};

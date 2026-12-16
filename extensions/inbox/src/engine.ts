@@ -99,15 +99,17 @@ export const merged = (
   };
 };
 
-const shown = (item: Item, filter: Filter, projectsOf: (item: Item) => ReadonlyArray<string>) =>
+const matchesBase = (
+  item: Item,
+  filter: Filter,
+  projectsOf: (item: Item) => ReadonlyArray<string>,
+) =>
   (filter.kind === undefined || item.kind === filter.kind) &&
   (filter.reason === undefined || item.reason === filter.reason) &&
   (filter.state === undefined || item.state === filter.state) &&
   (filter.repository === undefined ||
     item.repository.toLowerCase() === filter.repository.toLowerCase()) &&
-  (filter.project === undefined || projectsOf(item).includes(filter.project)) &&
-  (filter.done === true || item.doneAt === null) &&
-  (filter.snoozed === true || item.snoozedUntil === null);
+  (filter.project === undefined || projectsOf(item).includes(filter.project));
 
 const isUnread = (item: Item) =>
   item.seenAt === null &&
@@ -470,12 +472,26 @@ export const make = Effect.fnUntraced(function* (options: Options) {
       const projects = filter.project === undefined ? undefined : yield* knownProjects;
       const projectsOf = (item: Item) =>
         projects?.[projectsKey(item.source, item.account, item.repository)] ?? [];
-      const visible = (yield* items.query()).filter((item) => shown(item, filter, projectsOf));
+      const base = (yield* items.query()).filter((item) => matchesBase(item, filter, projectsOf));
+      const visible = base.filter(
+        (item) =>
+          (filter.done === true || item.doneAt === null) &&
+          (filter.snoozed === true || item.snoozedUntil === null),
+      );
+      let active = 0;
+      let snoozed = 0;
+      let done = 0;
+      for (const item of base) {
+        if (item.doneAt !== null) done++;
+        else if (item.snoozedUntil !== null) snoozed++;
+        else active++;
+      }
       const matching = visible.filter(afterCursor(filter.cursor)).toSorted(newestFirst);
       const page = matching.slice(0, filter.limit);
       return {
         items: page,
         unread: visible.filter(isUnread).length,
+        counts: { active, snoozed, done },
         next: matching.length > filter.limit && page.length > 0 ? cursorOf(page.at(-1)!) : null,
         sources: yield* status,
       };

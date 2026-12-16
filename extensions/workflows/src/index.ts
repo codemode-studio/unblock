@@ -21,6 +21,15 @@ const MaxRunning = Setting.make("workflows.maxRunning", {
     "How many workflow runs may go on or wait at once. A start past it is refused; paused runs do not count.",
   schema: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 64 })),
   default: 4,
+  ui: {
+    page: "automations",
+    sectionKey: "section.workflows",
+    sectionOrder: 20,
+    order: 10,
+    scopes: ["user", "machine"],
+    labelKey: "setting.maxRunning.label",
+    control: "integer",
+  },
 });
 
 const MaxSteps = Setting.make("workflows.maxSteps", {
@@ -29,6 +38,16 @@ const MaxSteps = Setting.make("workflows.maxSteps", {
     "How many steps, agents, questions, waits and sleeps one run may take. A run that reaches it is paused.",
   schema: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 10_000 })),
   default: 200,
+  ui: {
+    page: "automations",
+    sectionKey: "section.workflows",
+    sectionOrder: 20,
+    order: 20,
+    scopes: ["user", "machine"],
+    labelKey: "setting.maxSteps.label",
+    hintKey: "setting.maxSteps.hint",
+    control: "integer",
+  },
 });
 
 const tagOf = (descriptor: Workflow.Descriptor) => `${descriptor.name}@${descriptor.version}`;

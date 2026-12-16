@@ -6,7 +6,6 @@ const {
   virtualRows,
   box,
   copyText,
-  pickFolder,
   iconButton,
   row,
   windowDrag,
@@ -26,6 +25,7 @@ const {
   disclosure,
   hideOnHover,
   lead,
+  shortcuts,
   slot,
   textField,
   radius,
@@ -40,6 +40,7 @@ const { rowPad } = sidebarLayout;
 const cardPad = sidebarLayout.card.pad;
 const rowGap = sidebarLayout.gap.status;
 const navigationHeight = 3 * 30 + 2;
+
 const navigationGap = 12;
 const footerGap = 12;
 const footerPad = 10;
@@ -179,7 +180,7 @@ function botStack(bots) {
   ]);
 }
 
-function botsHeading({ open, working }) {
+function botsHeading({ open, working }, withAction = false) {
   return row(
     {
       w: "full",
@@ -187,7 +188,8 @@ function botsHeading({ open, working }) {
       shrink: false,
       align: "center",
       gap: 6,
-      px: sidebarLayout.inner,
+      pl: sidebarLayout.inner,
+      pr: withAction ? 0 : sidebarLayout.inner,
     },
     [
       row({ w: 10, h: 10, center: true, rotate: open ? 90 : 0 }, [icon("right", "icon-weak", 10)]),
@@ -431,7 +433,7 @@ function toggleFooter(key) {
   footerMenu = footerMenu === key ? null : key;
 }
 
-function spacesMenu(spaces, layout, setLayout) {
+function spacesMenu(spaces, layout, setLayout, live) {
   const groupBy = (key, title, symbol) =>
     menuItem({
       key,
@@ -443,20 +445,73 @@ function spacesMenu(spaces, layout, setLayout) {
         setLayout(key);
       },
     });
-  return menu({ key: "spaces-menu", width: 220, label: "Workspace" }, [
-    ...spaces.map((space) =>
+  const pages = live?.pages;
+  const entry = (page, title, symbol) =>
+    menuItem({
+      key: "open-" + page,
+      title,
+      symbol,
+      disabled: !live.connected,
+      onPress: () => {
+        closeFooter();
+        pages.open(page);
+      },
+    });
+  return menu({ key: "spaces-menu", width: pages ? 260 : 240, label: "Workspace" }, [
+    ...spaces.map((space, index) =>
       menuItem({
-        key: "space-" + space.id,
+        key: "space-" + (pages ? index : space.id),
         title: space.name,
         leading: spaceTile(space, 18),
+        detail: pages
+          ? space.current
+            ? "Current space"
+            : space.running
+              ? "Open in new window"
+              : "Stopped"
+          : undefined,
+        active: pages && space.current,
         marked: space.id === currentSpace,
         trailing: space.needsYou ? [icon("attention", "status-warning", 13)] : [],
-        onPress: space.id === currentSpace ? closeFooter : undefined,
+        onPress:
+          pages && !space.current
+            ? () => {
+                closeFooter();
+                if (space.running) pages.spaceManager.launch(space.id);
+                else pages.open("spaces");
+              }
+            : space.id === currentSpace
+              ? closeFooter
+              : undefined,
       }),
     ),
     spaces.length ? menuDivider() : null,
+    ...(pages
+      ? [
+          entry("new-space", "New space", "plus"),
+          entry("spaces", "Manage spaces", "grid"),
+          menuDivider(),
+          entry("extensions", "Extensions", "extensions"),
+          pages.enabled("machines") && entry("machines", "Machines", "machines"),
+          menuDivider(),
+        ]
+      : []),
     groupBy("by-status", "Group by status", "clock"),
     groupBy("by-project", "Group by project", "folder"),
+    pages ? menuDivider() : null,
+    pages ? entry("setup", "Setup", "book") : null,
+    pages
+      ? menuItem({
+          key: "open-settings",
+          title: "Settings",
+          symbol: "settings",
+          disabled: !live.connected,
+          onPress: () => {
+            closeFooter();
+            pages.open("settings");
+          },
+        })
+      : null,
   ]);
 }
 
@@ -464,7 +519,7 @@ function footerPopup(spaces, layout, setLayout, live) {
   if (!footerMenu) return null;
   const content =
     footerMenu === "spaces"
-      ? spacesMenu(spaces, layout, setLayout)
+      ? spacesMenu(spaces, layout, setLayout, live)
       : developer.menu(live, (open) => {
           closeFooter();
           expandAll(open);
@@ -484,8 +539,10 @@ function footerPopup(spaces, layout, setLayout, live) {
 
 function footer({ spaces, current, updateReady }, layout, setLayout, live) {
   const step = 16;
-  currentSpace ??= current;
+  if (live) currentSpace = current;
+  else currentSpace ??= current;
   const ordered = spaces.toSorted((a, b) => (b.id === currentSpace) - (a.id === currentSpace));
+  if (live) ordered.length = Math.min(3, ordered.length);
   const faces = ordered.map((space, i) =>
     box({ pin: { left: i * step, top: 0 } }, [
       spaceTile(space, 18, {
@@ -555,15 +612,17 @@ function footer({ spaces, current, updateReady }, layout, setLayout, live) {
 }
 
 function addProjectButton(live) {
-  const button = iconButton({
+  return iconButton({
     key: "add-project",
+    onPress: live?.addProject,
     title: "Add project",
     symbol: "plus",
     size: 22,
     color: live && !live.addProject ? "icon-weak" : "icon-base",
   });
-  return live?.addProject ? pickFolder({ onPick: live.addProject }, [button]) : button;
 }
+
+const sectionActionInset = (toolbarLayout.size - 22) / 2;
 
 function rowList(model, drawRow, switching, expanding, live) {
   const connected = live?.connected;
@@ -675,7 +734,8 @@ function rowList(model, drawRow, switching, expanding, live) {
                   shrink: false,
                   align: "center",
                   gap: 6,
-                  px: sidebarLayout.inner,
+                  pl: sidebarLayout.inner,
+                  pr: sectionActionInset,
                 },
                 [label("Projects", "section", { grow: 1 }), addProjectButton(live)],
               )
@@ -1029,12 +1089,22 @@ function render(
   edit,
 ) {
   snapshot.sidebarVisible = visible;
+  snapshot.live?.pages?.sync?.(snapshot);
   if (!visible) {
     closeFooter();
     closeGroup();
     return null;
   }
   const live = snapshot.live;
+  const roster = live?.pages?.botRoster?.() ?? [];
+  const botsOpen = isOpen("bots", true);
+  const botRows = roster.map((bot) => ({
+    ...bot,
+    avatar: bot.avatar ?? { color: "blue" },
+    state: { kind: snapshot.threads.get(bot.threadId)?.working ? "working" : "idle" },
+  }));
+  const liveNavigationHeight =
+    30 + navigationGap + 26 + 34 * (botsOpen ? roster.length : Math.min(1, roster.length));
   const height = Math.floor(
     sidebarHeight -
       48 -
@@ -1042,7 +1112,11 @@ function render(
       footerGap -
       30 -
       footerPad -
-      (live ? 0 : navigationHeight + navigationGap),
+      (live
+        ? live.pages
+          ? liveNavigationHeight + navigationGap
+          : 0
+        : navigationHeight + navigationGap),
   );
   const projects = snapshot.projectById;
   let model = snapshot.list;
@@ -1259,6 +1333,89 @@ function render(
     );
   }
 
+  const activePage = live?.pages?.active?.() ?? null;
+  const inboxUnread = live?.pages?.inboxUnread?.() ?? 0;
+  const liveNavigation = live?.pages
+    ? [
+        scrollOrigin([
+          col({ w: "full", shrink: false, gap: 1, mb: navigationGap }, [
+            live.pages.enabled("inbox") &&
+              item(
+                "Inbox",
+                "Inbox",
+                activePage === "inbox",
+                live.connected ? () => live.pages.toggle("inbox") : undefined,
+                [
+                  lead(icon("inbox")),
+                  label("Inbox", "body", {
+                    grow: 1,
+                    color: activePage === "inbox" ? "text-strong" : "text-weak",
+                  }),
+                  inboxUnread > 0 ? row({ key: "inbox-count" }, [badge(inboxUnread)]) : null,
+                ],
+                { height: 30, top: 0, end: "outer" },
+              ),
+            live.pages.enabled("bots") &&
+              row(
+                {
+                  w: "full",
+                  mt: navigationGap,
+                  h: 26,
+                  pr: sectionActionInset,
+                  align: "center",
+                  gap: 4,
+                },
+                [
+                  row(
+                    {
+                      key: "Bots",
+                      role: "button",
+                      label: "Bots",
+                      grow: 1,
+                      minW: 0,
+                      focusable: true,
+                      onPress: () => {
+                        toggle("bots", botsOpen);
+                        if (!botsOpen && live.connected) live.pages.fetchBots();
+                      },
+                    },
+                    [
+                      botsHeading(
+                        {
+                          open: botsOpen,
+                          working: botRows.filter((bot) => bot.state.kind === "working").length,
+                        },
+                        true,
+                      ),
+                    ],
+                  ),
+                  iconButton({
+                    key: "bot-new",
+                    symbol: "plus",
+                    size: 22,
+                    title: "New bot",
+                    onPress: live.connected ? live.pages.newBot : undefined,
+                  }),
+                ],
+              ),
+            ...(!live.pages.enabled("bots")
+              ? []
+              : botsOpen
+                ? botRows.map((bot) =>
+                    botRow(
+                      bot,
+                      live.pages.selectedBot()?.id === bot.id,
+                      () => live.pages.chooseBot(bot.id),
+                      { top: 1, bottom: 0 },
+                    ),
+                  )
+                : roster.length
+                  ? [botStack(botRows)]
+                  : []),
+          ]),
+        ]),
+      ]
+    : [];
   const body = virtualRows(
     {
       switching,
@@ -1270,7 +1427,7 @@ function render(
     },
     rowList(model, drawRow, switching, model.entries.length > previousCount, live),
     live
-      ? []
+      ? liveNavigation
       : [
           scrollOrigin([
             col(
@@ -1296,10 +1453,29 @@ function render(
           ]),
         ],
   );
+  const searchButton = live
+    ? live.pages
+      ? shortcuts(
+          {
+            keys: live.connected ? ["mod+k"] : [],
+            onPress: () => live.pages.toggle("search"),
+          },
+          [
+            iconButton({
+              key: "search",
+              title: "Search",
+              symbol: "search",
+              pressed: activePage === "search",
+              onPress: live.connected ? () => live.pages.toggle("search") : undefined,
+            }),
+          ],
+        )
+      : null
+    : iconButton({ key: "search", title: "Search", symbol: "search" });
   const titlebar = windowDrag([
     titlebarRow([
       box({ grow: 1 }),
-      live ? null : iconButton({ key: "search", title: "Search", symbol: "search" }),
+      searchButton,
       iconButton({
         key: "new-thread",
         title: "New thread",

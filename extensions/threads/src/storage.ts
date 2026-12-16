@@ -17,6 +17,16 @@ export const PruneEventHistory = Setting.make("threads.pruneEventHistory", {
     "Each cleanup also deletes stored events over a day old, live threads' too: conversations stay, but a client resuming from before then gets a fresh snapshot and the events can no longer rebuild a conversation. The cleanup's 20-thread limit and its wait before retrying a failed purge do not apply to it.",
   schema: Schema.Boolean,
   default: false,
+  ui: {
+    page: "threads",
+    sectionKey: "section.lifecycle",
+    sectionOrder: 30,
+    order: 30,
+    scopes: ["user", "machine"],
+    labelKey: "setting.pruneEventHistory.label",
+    hintKey: "setting.pruneEventHistory.hint",
+    control: "switch",
+  },
 });
 
 const Bytes = Schema.Number;

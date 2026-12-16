@@ -3,9 +3,11 @@ import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
 import * as HostProcess from "@unblock/orchestration-shared/HostProcess";
+import { ProviderInstanceId } from "@unblock/orchestration-contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { afterAll, assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 
 import { descriptorFor, probe, settingsFor } from "../src/claude.ts";
 
@@ -48,6 +50,22 @@ describe("agent-claude settings", () => {
       { binaryPath: settings.binaryPath, homePath: settings.homePath, args: settings.launchArgs },
       { binaryPath: "/opt/claude/bin/claude", homePath: "~/.claude-work", args: "--chrome" },
     );
+  });
+
+  it("applies custom instance identity fields to the provider descriptor", () => {
+    const descriptor = descriptorFor(
+      { version: "2.1.337", installed: true },
+      {
+        id: Schema.decodeSync(ProviderInstanceId)("claude-work"),
+        name: "Claude (Work)",
+        accentColor: "blue",
+      },
+    );
+    assert.strictEqual(descriptor.id, "claude-work");
+    assert.strictEqual(descriptor.driver, "claudeAgent");
+    assert.strictEqual(descriptor.name, "Claude (Work)");
+    assert.strictEqual(descriptor.accentColor, "blue");
+    assert.strictEqual(descriptor.available, true);
   });
 });
 

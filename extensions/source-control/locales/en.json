@@ -1,0 +1,18 @@
+{
+  "page.sourceControl.title": "Source control",
+  "page.accounts.title": "Accounts",
+  "navGroup.code": "Code",
+  "navGroup.connections": "Connections",
+  "section.sourceControl": "Source control",
+  "setting.accounts.label": "Account on each code host",
+  "setting.accounts.empty": "Default",
+  "setting.accounts.count.one": "{{count}} host",
+  "setting.accounts.count.other": "{{count}} hosts",
+  "setting.accounts.sensitive": "Hidden accounts",
+  "setting.projectAccounts.label": "Account for a repository",
+  "setting.projectAccounts.hint": "Overrides the account you use for this host.",
+  "setting.projectAccounts.empty": "None",
+  "setting.projectAccounts.count.one": "{{count}} repository",
+  "setting.projectAccounts.count.other": "{{count}} repositories",
+  "setting.projectAccounts.sensitive": "Hidden accounts"
+}

@@ -22,6 +22,10 @@ export const Descriptor = Schema.Struct({
   driver: ProviderDriverKind,
   capabilities: OrchestrationV2ProviderCapabilities,
   available: Schema.Boolean,
+  /** Optional short summary shown in provider catalogs and ACP search. */
+  description: Schema.optional(Schema.String),
+  /** Optional theme accent color name (e.g. "blue", "orange") for distinguishing instances. */
+  accentColor: Schema.optional(Schema.String),
   /** Why the agent cannot run, and what to do about it, when it is not available. */
   reason: Schema.optional(Schema.String),
   /** Whether the agent's program was found, once it has been checked. */

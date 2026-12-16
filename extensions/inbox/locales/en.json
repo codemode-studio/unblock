@@ -1,0 +1,11 @@
+{
+  "section.inbox": "Inbox",
+  "setting.pollInterval.label": "Background refresh",
+  "setting.pollInterval.hint": "When off, Inbox refreshes only while open or when you refresh it.",
+  "setting.pollInterval.zero": "Off",
+  "setting.pollInterval.option.60": "Every minute",
+  "setting.pollInterval.option.300": "Every 5 minutes",
+  "setting.pollInterval.option.900": "Every 15 minutes",
+  "setting.pollInterval.option.1800": "Every 30 minutes",
+  "setting.pollInterval.option.3600": "Every hour"
+}

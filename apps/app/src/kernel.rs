@@ -106,6 +106,41 @@ impl Kernel {
         });
     }
 
+    pub fn open_space(&self, current: &str, id: &str, path: &str) -> io::Result<()> {
+        let socket = self
+            .space_socket(current, id, path)
+            .ok_or(io::ErrorKind::InvalidInput)?;
+        let mut child = std::process::Command::new(std::env::current_exe()?)
+            .arg("--kernel-socket")
+            .arg(socket)
+            .spawn()?;
+        thread::spawn(move || child.wait());
+        Ok(())
+    }
+
+    fn space_socket(&self, current: &str, id: &str, path: &str) -> Option<PathBuf> {
+        use sha2::{Digest, Sha256};
+        let folder = std::path::Path::new(path);
+        let spaces = folder.parent()?;
+        if current == id || folder.file_name()? != id || spaces.file_name()? != "spaces" {
+            return None;
+        }
+        let home = spaces.parent()?.canonicalize().ok()?;
+        let socket = |name: &str| {
+            let mut digest = Sha256::new();
+            digest.update(home.as_os_str().as_encoded_bytes());
+            if name != "default" {
+                digest.update([0]);
+                digest.update(name);
+            }
+            let mut hash = [0; 8];
+            hash.copy_from_slice(&digest.finalize()[..8]);
+            self.path
+                .with_file_name(format!("{:016x}.sock", u64::from_be_bytes(hash)))
+        };
+        (socket(current) == self.path).then(|| socket(id))
+    }
+
     pub fn next(&self) -> Option<Event> {
         if let Ok(event) = self.events.try_recv() {
             if let Event::Message(frame) = &event
@@ -276,6 +311,36 @@ fn session_with_timeout(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn space_windows_stay_in_the_current_home_and_socket_directory() {
+        let default = PathBuf::from("runtime/8a5edab282632443.sock");
+        let lab = PathBuf::from("runtime/e02e94248d210dc5.sock");
+        let kernel = Kernel::new(default.clone());
+        assert_eq!(
+            kernel.space_socket("default", "lab", "/spaces/lab"),
+            Some(lab.clone())
+        );
+        assert!(
+            kernel
+                .space_socket("default", "lab", "/spaces/other")
+                .is_none()
+        );
+        assert!(
+            kernel
+                .space_socket("default", "lab", "/other/spaces/lab")
+                .is_none()
+        );
+        assert!(
+            kernel
+                .space_socket("default", "default", "/spaces/default")
+                .is_none()
+        );
+        assert_eq!(
+            Kernel::new(lab).space_socket("lab", "default", "/spaces/default"),
+            Some(default)
+        );
+    }
 
     #[test]
     fn sidebar_reload_reconnects_without_delivering_a_fatal_workspace_error() {

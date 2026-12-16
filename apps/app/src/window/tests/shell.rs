@@ -238,7 +238,7 @@ fn recovery_toasts_stack_without_occluding_composer_or_shifting_transcript_and_s
     refuse_shell_command(&mut rt, &list_call, "Projects offline");
 
     rt.click("add-project");
-    rt.frame(0.05);
+    choose_project_in_files(&mut rt, &rx);
     rt.resolve_file_dialog(Some("/missing".into())).unwrap();
     rt.frame(0.2);
     let add_call = rx.try_recv().unwrap();
@@ -591,4 +591,48 @@ fn live_deleted_thread_event_preserves_both_drafts_before_sidebar_update() {
         r["params"]["id"].as_str(),
         Some("threads.send" | "threads.create" | "threads.exists")
     )));
+}
+
+#[test]
+fn opening_an_unlisted_thread_uses_its_snapshot_without_losing_the_current_draft() {
+    let (mut rt, rx) = live_header();
+    rt.click("composer-t");
+    rt.paste("Keep this draft");
+    rt.frame(0.1);
+    rt.update(|s, _| {
+        s.shell
+            .script
+            .call("select", [Data::String("older".to_owned())])
+            .unwrap()
+    });
+    rt.frame(0.3);
+    let request = rx
+        .try_iter()
+        .find(|f| f["params"]["id"] == "threads.thread")
+        .unwrap();
+    let stream = request["id"].as_str().unwrap();
+    deliver(
+        &mut rt,
+        stream,
+        json!({"kind":"snapshot","projection":{"thread":{
+        "id":"older","projectId":"p","title":"Old review","settledAt":"2026-01-03T20:00:00Z",
+        "modelSelection":{"instanceId":"agent","model":"demo"}
+    },"runs":[],"visibleTurnItems":[]}}),
+    );
+    rt.frame(0.3);
+    assert_eq!(
+        element(&rt, "header-title").text.as_deref(),
+        Some("Old review")
+    );
+    assert_eq!(
+        element(&rt, "header-project").text.as_deref(),
+        Some("Project")
+    );
+    assert!(shows(&rt, "Demo model"));
+    rt.click("t");
+    rt.frame(0.3);
+    assert_eq!(
+        element(&rt, "composer-t").text.as_deref(),
+        Some("Keep this draft")
+    );
 }

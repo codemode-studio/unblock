@@ -21,6 +21,17 @@ const Programs = Setting.make("agent-acp.programs", {
   description: `Each known agent's program path, by its id (${KNOWN.map((agent) => agent.id).join(", ")}), when it is not on PATH.`,
   schema: Schema.Record(Schema.String, Schema.String),
   default: {},
+  ui: {
+    page: "providers",
+    sectionKey: "section.acp",
+    sectionOrder: 30,
+    order: 20,
+    scopes: ["user", "machine"],
+    labelKey: "setting.programs.label",
+    control: "string-record",
+    emptyLabelKey: "setting.programs.empty",
+    countKey: "setting.programs.count",
+  },
 });
 
 const Enabled = Setting.make("agent-acp.enabled", {
@@ -28,6 +39,18 @@ const Enabled = Setting.make("agent-acp.enabled", {
   description: `The known agents Unblock may start, by id (${KNOWN.map((agent) => agent.id).join(", ")}). Unblock starts no agent's program until it is on; your own agents in agent-acp.agents are always on.`,
   schema: Schema.Array(Schema.String),
   default: [],
+  ui: {
+    page: "providers",
+    sectionKey: "section.acp",
+    sectionOrder: 30,
+    order: 10,
+    scopes: ["user", "space", "machine"],
+    labelKey: "setting.enabled.label",
+    hintKey: "setting.enabled.hint",
+    control: "string-list",
+    emptyLabelKey: "setting.enabled.empty",
+    countKey: "setting.enabled.count",
+  },
 });
 
 const Agents = Setting.make("agent-acp.agents", {
@@ -36,6 +59,17 @@ const Agents = Setting.make("agent-acp.agents", {
     "Agents that speak ACP, each with an id, a name, its program and its arguments. One with a known agent's id replaces it.",
   schema: Custom,
   default: [],
+  ui: {
+    page: "providers",
+    sectionKey: "section.acp",
+    sectionOrder: 30,
+    order: 30,
+    scopes: ["user", "space", "machine"],
+    labelKey: "setting.agents.label",
+    control: "json",
+    emptyLabelKey: "setting.agents.empty",
+    countKey: "setting.agents.count",
+  },
 });
 
 const Refresh = Command.make("agent-acp.refresh", {

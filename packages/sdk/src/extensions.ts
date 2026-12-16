@@ -1,4 +1,4 @@
-import type { ExtensionSource, ExtensionStatus } from "@unblock/contracts/extension";
+import type { ExtensionId, ExtensionSource, ExtensionStatus } from "@unblock/contracts/extension";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -7,6 +7,18 @@ export class ActivationFailed extends Schema.TaggedError<ActivationFailed>()("Ac
   id: Schema.String,
   reason: Schema.String,
 }) {
+  override get message() {
+    return this.reason;
+  }
+}
+
+export class ExtensionToggleFailed extends Schema.TaggedError<ExtensionToggleFailed>()(
+  "ExtensionToggleFailed",
+  {
+    id: Schema.String,
+    reason: Schema.String,
+  },
+) {
   override get message() {
     return this.reason;
   }
@@ -36,6 +48,11 @@ export class Extensions extends Context.Service<
      */
     readonly started: Effect.Effect<void>;
     readonly tryActivate: (id: string) => Effect.Effect<void, ActivationFailed>;
+    /** Enables or disables an extension in this space across restarts. */
+    readonly setEnabled: (
+      id: ExtensionId,
+      enabled: boolean,
+    ) => Effect.Effect<ExtensionStatus, ExtensionToggleFailed>;
     /** Runs the TypeScript compiler with the SDK resolvable from every extension folder. */
     readonly typechecker: { readonly command: string; readonly args: ReadonlyArray<string> };
   }

@@ -1,6 +1,7 @@
 import * as NodeModule from "node:module";
 
 import { ExtensionManifest } from "@unblock/contracts/extension";
+import { LocaleCatalog, LocaleCode } from "@unblock/contracts/locale";
 import { Command, Extensions } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -53,6 +54,8 @@ const COMPILER_OPTIONS = [
 const TYPECHECK_LIMIT = "2 minutes";
 
 const decodeManifest = Schema.decodeUnknownEffect(Schema.fromJsonString(ExtensionManifest));
+const decodeLocaleCatalog = Schema.decodeUnknownEffect(Schema.fromJsonString(LocaleCatalog));
+const isLocaleCode = Schema.is(LocaleCode);
 
 const isImportable = (offered: ReadonlyArray<string>, specifier: string) =>
   NodeModule.isBuiltin(specifier) ||
@@ -129,6 +132,52 @@ export const check = Effect.fnUntraced(function* (id: string, root: string) {
       message:
         "An extension cannot hold a Git repository: the space's repository records its files. Remove this .git.",
     });
+  }
+
+  const localesFolder = path.join(root, "locales");
+  const hasLocales = yield* fs.stat(localesFolder).pipe(
+    Effect.map((info) => info.type === "Directory"),
+    Effect.catch(() => Effect.succeed(false)),
+  );
+  if (hasLocales) {
+    const localeNames = yield* fs
+      .readDirectory(localesFolder)
+      .pipe(Effect.catch(() => Effect.succeed<Array<string>>([])));
+    let hasEnglish = false;
+    for (const name of localeNames.toSorted()) {
+      if (name.startsWith(".")) continue;
+      const file = path.join(localesFolder, name);
+      if (!name.endsWith(".json")) {
+        problems.push({ file, message: "Locale catalogs must be .json files." });
+        continue;
+      }
+      const code = name.slice(0, -5);
+      if (!isLocaleCode(code)) {
+        problems.push({ file, message: `${name} is not a valid locale code.` });
+        continue;
+      }
+      if (code === "en") hasEnglish = true;
+      const parsed = yield* fs.readFileString(file).pipe(
+        Effect.mapError((error) => `Could not read ${name}: ${error.message}`),
+        Effect.flatMap((text) =>
+          decodeLocaleCatalog(text).pipe(
+            Effect.mapError(
+              () => "A locale catalog must be a flat JSON object mapping keys to strings.",
+            ),
+          ),
+        ),
+        Effect.result,
+      );
+      if (parsed._tag === "Failure") {
+        problems.push({ file, message: parsed.failure });
+      }
+    }
+    if (!hasEnglish) {
+      problems.push({
+        file: path.join(localesFolder, "en.json"),
+        message: "locales/en.json is required as the baseline catalog.",
+      });
+    }
   }
 
   const packageFolders: Array<string> = [];

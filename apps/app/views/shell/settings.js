@@ -1,0 +1,1831 @@
+const ui = require("@rune/ui");
+const {
+  accessLevels,
+  anchored,
+  box,
+  button,
+  col,
+  control,
+  feedback,
+  icon,
+  iconButton,
+  label,
+  layer,
+  menu,
+  menuDivider,
+  menuItem,
+  privateText,
+  radius,
+  row,
+  selection,
+  settingsSwitch,
+  tabSize,
+  textField,
+  track,
+} = require("./view");
+const createSettingsViews = require("./settings-views");
+
+const STANDARD_NAV_ORDER = [null, "Workspace", "Code", "Connections"];
+
+function formatSeconds(value, zeroLabel) {
+  if (value === 0) return zeroLabel ?? "Off";
+  if (value === 60) return "Every minute";
+  if (value === 3600) return "Every hour";
+  if (value % 3600 === 0) return "Every " + value / 3600 + " hours";
+  if (value % 60 === 0) return "Every " + value / 60 + " minutes";
+  return "Every " + value + " seconds";
+}
+
+function formatDays(value, zeroLabel) {
+  if (value === 0) return zeroLabel ?? "Never";
+  return value === 1 ? "1 day" : value + " days";
+}
+
+function titleCase(text) {
+  return String(text ?? "")
+    .replace(/[-_]+/g, " ")
+    .replace(/\b[a-z]/g, (ch) => ch.toUpperCase());
+}
+
+function formatCount(count, uiMeta, fallbackOne, fallbackOther) {
+  const template = count === 1 ? uiMeta.countOne : uiMeta.countOther;
+  if (template) return template.replace(/\{\{\s*count\s*\}\}/g, String(count));
+  return count + " " + (count === 1 ? fallbackOne : fallbackOther);
+}
+
+function settingMeta(setting) {
+  const declared = setting.ui ?? {};
+  return {
+    page: declared.page ?? setting.extensionId,
+    section: declared.section ?? titleCase(setting.extensionId),
+    sectionOrder: declared.sectionOrder ?? 1000,
+    order: declared.order ?? 1000,
+    title: declared.label ?? setting.title ?? setting.id,
+    hint: declared.hint,
+    searchTitle: declared.searchTitle,
+    placeholder: declared.placeholder,
+    emptyLabel: declared.emptyLabel,
+    countOne: declared.countOne,
+    countOther: declared.countOther,
+    control: declared.control ?? "auto",
+    mono: !!declared.mono,
+    options: declared.options,
+    allowCustom: declared.allowCustom,
+    min: declared.min,
+    max: declared.max,
+    unit: declared.unit,
+    zeroLabel: declared.zeroLabel,
+    fields: declared.fields,
+    summary: declared.summary,
+    sensitive: !!declared.sensitive,
+    sensitiveLabel: declared.sensitiveLabel,
+    hidden: !!declared.hidden,
+  };
+}
+
+function isBoolSetting(setting, meta) {
+  if (meta.control === "switch") return true;
+  if (meta.control !== "auto") return false;
+  return (
+    setting.schema?.type === "boolean" ||
+    typeof setting.value === "boolean" ||
+    typeof setting.default === "boolean"
+  );
+}
+
+function isIntegerSetting(setting, meta) {
+  if (meta.control === "integer" || meta.allowCustom === "integer") return true;
+  if (meta.control !== "auto") return false;
+  const type = setting.schema?.type;
+  return (
+    type === "integer" ||
+    (type !== "number" &&
+      type !== "string" &&
+      typeof setting.default === "number" &&
+      Number.isInteger(setting.default))
+  );
+}
+
+function isNumberSetting(setting, meta) {
+  if (meta.control === "number" || meta.allowCustom === "number") return true;
+  if (meta.control !== "auto") return false;
+  return setting.schema?.type === "number" || typeof setting.default === "number";
+}
+
+function isStringArraySetting(setting, meta) {
+  if (meta.control === "string-list") return true;
+  if (meta.control !== "auto") return false;
+  if (setting.schema?.type === "array" && setting.schema?.items?.type === "string") return true;
+  return Array.isArray(setting.default) && setting.default.every((v) => typeof v === "string");
+}
+
+function isStringRecordSetting(setting, meta) {
+  if (meta.control === "string-record") return true;
+  if (meta.control !== "auto") return false;
+  return (
+    setting.schema?.type === "object" &&
+    !setting.schema?.properties &&
+    setting.schema?.additionalProperties?.type === "string"
+  );
+}
+
+function schemaEnumOptions(setting) {
+  const list = setting.schema?.enum;
+  if (!Array.isArray(list) || list.length < 2) return null;
+  if (!list.every((v) => typeof v === "string" || typeof v === "number")) return null;
+  return list.map((value) => ({ value, label: titleCase(String(value)) }));
+}
+
+function formatSummaryTemplate(template, value) {
+  return template.replace(/\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}/g, (_, key) => {
+    const field = value?.[key];
+    return field === undefined || field === null ? "" : String(field);
+  });
+}
+
+function summarizeValue(setting, meta) {
+  const value = setting.value;
+  if (meta.unit === "seconds" && typeof value === "number") {
+    return formatSeconds(value, meta.zeroLabel);
+  }
+  if (meta.unit === "days" && typeof value === "number") {
+    return formatDays(value, meta.zeroLabel);
+  }
+  if (meta.zeroLabel && value === 0) {
+    return meta.zeroLabel;
+  }
+  if (meta.summary && value && typeof value === "object") {
+    if (meta.summary.mode === "pair") {
+      const [firstKey, secondKey] = meta.summary.keys;
+      const firstRaw = String(value[firstKey] ?? "");
+      const secondRaw = String(value[secondKey] ?? "");
+      const first = meta.summary.titleCase ? titleCase(firstRaw) : firstRaw;
+      const second = meta.summary.titleCase ? titleCase(secondRaw) : secondRaw;
+      return firstRaw === secondRaw ? second : first + " / " + second;
+    }
+    if (meta.summary.mode === "template") {
+      return formatSummaryTemplate(meta.summary.template, value);
+    }
+  }
+  if (Array.isArray(value)) {
+    if (value.length === 0) return meta.emptyLabel ?? "None";
+    if (value.length === 1) {
+      const only = value[0];
+      if (typeof only === "string") return only;
+      if (only && typeof only === "object") {
+        return only.name || only.id || formatCount(1, meta, "item", "items");
+      }
+    }
+    return formatCount(value.length, meta, "item", "items");
+  }
+  if (value && typeof value === "object") {
+    const entries = Object.entries(value);
+    if (entries.length === 0) return meta.emptyLabel ?? "None";
+    if (entries.length === 1 && typeof entries[0][1] === "string") {
+      return entries[0][0] + ": " + entries[0][1];
+    }
+    return formatCount(entries.length, meta, "entry", "entries");
+  }
+  if (typeof value === "string") return value;
+  if (typeof value === "number") return String(value);
+  return "";
+}
+
+function hasSensitiveContent(setting, meta) {
+  if (!meta.sensitive) return false;
+  const value = setting.value;
+  if (value === null || value === undefined || value === "") return false;
+  if (Array.isArray(value)) return value.length > 0;
+  if (typeof value === "object") {
+    if (meta.fields?.length) {
+      return meta.fields.some(
+        (field) => !field.toggle && value[field.key] !== undefined && value[field.key] !== "",
+      );
+    }
+    return Object.keys(value).length > 0;
+  }
+  return true;
+}
+
+function formatForEditor(setting, meta) {
+  const value = setting.value;
+  if (isStringArraySetting(setting, meta) && Array.isArray(value)) {
+    return value.join(", ");
+  }
+  if (isStringRecordSetting(setting, meta) && value && typeof value === "object") {
+    return Object.entries(value)
+      .map(([k, v]) => k + "=" + v)
+      .join(", ");
+  }
+  if (typeof value === "string") return value;
+  if (typeof value === "number") return String(value);
+  if (value === null || value === undefined) return "";
+  try {
+    return JSON.stringify(value);
+  } catch {
+    return String(value);
+  }
+}
+
+function parseEditorInput(setting, meta, raw) {
+  const min = meta.min ?? setting.schema?.minimum;
+  const max = meta.max ?? setting.schema?.maximum;
+  if (isIntegerSetting(setting, meta)) {
+    const trimmed = raw.trim();
+    if (!/^-?\d+$/.test(trimmed)) return { error: "Enter a whole number." };
+    const value = Number(trimmed);
+    if (!Number.isSafeInteger(value)) return { error: "Enter a whole number." };
+    if (typeof min === "number" && value < min) {
+      return { error: "Enter a number of at least " + min + "." };
+    }
+    if (typeof max === "number" && value > max) {
+      return { error: "Enter a number up to " + max + "." };
+    }
+    return { value };
+  }
+  if (isNumberSetting(setting, meta)) {
+    const trimmed = raw.trim();
+    if (!trimmed) return { error: "Enter a number." };
+    const value = Number(trimmed);
+    if (!Number.isFinite(value)) return { error: "Enter a number." };
+    return { value };
+  }
+  if (isStringArraySetting(setting, meta)) {
+    const parts = raw
+      .split(/[\n,]/)
+      .map((entry) => entry.trim())
+      .filter(Boolean);
+    return { value: parts };
+  }
+  if (isStringRecordSetting(setting, meta)) {
+    const out = {};
+    const parts = raw
+      .split(/[\n,]/)
+      .map((entry) => entry.trim())
+      .filter(Boolean);
+    for (const part of parts) {
+      const idx = part.indexOf("=");
+      if (idx <= 0) return { error: "Use key=value entries separated by commas." };
+      const k = part.slice(0, idx).trim();
+      const v = part.slice(idx + 1).trim();
+      if (!k) return { error: "Use key=value entries separated by commas." };
+      out[k] = v;
+    }
+    return { value: out };
+  }
+  if (
+    meta.control === "json" ||
+    setting.schema?.type === "object" ||
+    setting.schema?.type === "array" ||
+    (typeof setting.default === "object" && setting.default !== null)
+  ) {
+    try {
+      return { value: JSON.parse(raw) };
+    } catch {
+      return { error: "Enter valid JSON." };
+    }
+  }
+  return { value: raw };
+}
+
+function settingsTabs({ key, options, value, disabled = false, onChange }) {
+  return row(
+    {
+      ...track,
+      key,
+      role: "radiogroup",
+      h: control.h,
+      gap: 2,
+      align: "center",
+      shrink: false,
+    },
+    options.map((option) => {
+      const selected = option.key === value;
+      const tab = row(
+        {
+          key: key + "-" + option.key,
+          role: "radio",
+          label: option.title,
+          selected,
+          ...(disabled
+            ? { disabled: true }
+            : {
+                onPress: () => onChange(option.key),
+                focusable: true,
+                hoverTransition: 0.075,
+              }),
+          h: tabSize,
+          px: 10,
+          center: true,
+          shrink: false,
+          radius: radius.md,
+
+          hover: selected || disabled ? undefined : "surface-hover",
+          press: "surface-press",
+        },
+        [
+          selection(key, selected),
+          label(option.title, "control", {
+            color: selected ? "text-strong" : disabled ? "text-weaker" : "text-weak",
+            weight: 500,
+          }),
+        ],
+      );
+      return selected ? layer(-1, tab) : tab;
+    }),
+  );
+}
+
+function settingsSelectTrigger({
+  symbol,
+  symbolColor,
+  valueColor,
+  key,
+  title,
+  valueText,
+  valueNode,
+  open,
+  disabled,
+  onPress,
+}) {
+  return row(
+    {
+      key,
+      role: "button",
+      label: title + ": " + valueText,
+      selected: open,
+      ...(disabled ? { disabled: true } : { onPress, focusable: true, hoverTransition: 0.1 }),
+      h: control.h,
+      px: 12,
+      gap: 6,
+      align: "center",
+      shrink: false,
+      radius: radius.lg,
+      shadow: "button",
+      fill: open ? "surface-press" : "surface-hover",
+      hover: disabled ? undefined : "surface-2",
+      press: "surface-press",
+    },
+    [
+      symbol ? icon(symbol, disabled ? "icon-weaker" : (symbolColor ?? "icon-base"), 15) : null,
+      valueNode ??
+        label(valueText, "control", {
+          color: disabled ? "text-weaker" : (valueColor ?? "text-strong"),
+          maxW: 240,
+          truncate: true,
+        }),
+      icon("down", disabled ? "icon-weaker" : "icon-base", 12),
+    ],
+  );
+}
+
+function settingsNavItem({ key, title, symbol, active, onPress }) {
+  const item = row(
+    {
+      key,
+      role: "button",
+      label: title,
+      selected: active,
+      onPress,
+      focusable: true,
+      hoverTransition: 0.075,
+      w: "full",
+      h: 32,
+      px: 9,
+      gap: 10,
+      align: "center",
+      shrink: false,
+      radius: radius.lg,
+
+      hover: active ? undefined : "surface-hover",
+      press: "surface-press",
+    },
+    [
+      selection("settings-nav", active, radius.lg, false),
+      icon(symbol, active ? "text-strong" : "icon-base", 15),
+      label(title, "control", {
+        size: 13,
+        lineHeight: 18,
+        weight: 500,
+        color: active ? "text-strong" : "text-weak",
+        grow: 1,
+        minW: 0,
+        truncate: true,
+      }),
+    ],
+  );
+  return active ? layer(-1, item) : item;
+}
+
+function navGroupOrder(pages) {
+  const seen = new Set();
+  const extra = [];
+  for (const page of pages) {
+    const group = page.navGroup ?? null;
+    if (seen.has(group)) continue;
+    seen.add(group);
+    if (!STANDARD_NAV_ORDER.includes(group) && group !== "Extensions") {
+      extra.push(group);
+    }
+  }
+  extra.sort();
+  return [...STANDARD_NAV_ORDER, ...extra, "Extensions"];
+}
+
+function buildPages(items, uiSnapshot, registeredViews) {
+  const declaredPages = new Map();
+  for (const page of uiSnapshot?.pages ?? []) {
+    declaredPages.set(page.id, {
+      id: page.id,
+      title: page.title,
+      symbol: page.icon ?? "grid",
+      navGroup: page.navGroup ?? null,
+      order: page.order ?? 1000,
+      view: page.view,
+      keywords: page.keywords ?? [],
+      entries: [],
+      sections: [],
+    });
+  }
+  if (!declaredPages.has("general")) {
+    declaredPages.set("general", {
+      id: "general",
+      title: "General",
+      symbol: "settings",
+      navGroup: null,
+      order: 10,
+      keywords: [],
+      entries: [],
+      sections: [],
+    });
+  }
+
+  function pageFor(id) {
+    let page = declaredPages.get(id);
+    if (!page) {
+      page = {
+        id,
+        title: titleCase(id),
+        symbol: "grid",
+        navGroup: "Extensions",
+        order: 1000,
+        keywords: [],
+        entries: [],
+        sections: [],
+      };
+      declaredPages.set(id, page);
+    }
+    return page;
+  }
+
+  const claimedByView = new Set();
+  for (const section of uiSnapshot?.sections ?? []) {
+    const page = pageFor(section.page);
+    page.sections.push(section);
+    if (registeredViews.has(section.view)) {
+      for (const settingId of section.settings ?? []) {
+        claimedByView.add(settingId);
+      }
+    }
+  }
+
+  for (const entry of items) {
+    const meta = settingMeta(entry);
+    const page = pageFor(meta.page);
+    if (meta.hidden && claimedByView.has(entry.id)) continue;
+    if (meta.hidden && !registeredViews) continue;
+    if (claimedByView.has(entry.id)) continue;
+    page.entries.push({ setting: entry, meta });
+  }
+
+  const pages = [];
+  for (const page of declaredPages.values()) {
+    if (
+      page.id !== "general" &&
+      !page.view &&
+      page.entries.length === 0 &&
+      page.sections.length === 0
+    ) {
+      continue;
+    }
+    page.entries.sort(
+      (a, b) =>
+        a.meta.sectionOrder - b.meta.sectionOrder ||
+        a.meta.order - b.meta.order ||
+        a.meta.title.localeCompare(b.meta.title),
+    );
+    page.sections.sort(
+      (a, b) =>
+        (a.sectionOrder ?? 1000) - (b.sectionOrder ?? 1000) ||
+        (a.order ?? 1000) - (b.order ?? 1000) ||
+        a.title.localeCompare(b.title),
+    );
+    pages.push(page);
+  }
+  pages.sort((a, b) => a.order - b.order || a.title.localeCompare(b.title));
+  return pages;
+}
+
+module.exports = function createView({
+  spaceManager,
+  open,
+  settings,
+  ctx,
+  invoke,
+  unwrap,
+  close,
+  selectMachine,
+}) {
+  let openSelect = null;
+  let filterVersion = 0;
+  let structured = null;
+  let sessionEpoch = 0;
+  let shownPageId = null;
+  const revealedIds = new Set();
+  const inputs = new Map();
+  let inputVersion = 0;
+  let pendingWrite = null;
+
+  function clearPrivacy() {
+    inputs.clear();
+    revealedIds.clear();
+  }
+
+  function effectiveSetting(setting) {
+    if (pendingWrite && pendingWrite.id === setting.id && settings.writeKey) {
+      return { ...setting, value: pendingWrite.value, layer: "user" };
+    }
+    return setting;
+  }
+
+  function dismiss() {
+    openSelect = null;
+    structured = null;
+    settings.editingId = null;
+    settings.error = null;
+    clearPrivacy();
+    notifyHide();
+    close();
+  }
+
+  function clearFilter() {
+    settings.filter = "";
+    filterVersion++;
+  }
+
+  function writeSetting(setting, value, keepOpen = false) {
+    if (!ctx.connected || settings.writeKey || settings.remoteKey) return;
+    if (!keepOpen) openSelect = null;
+    settings.error = null;
+    settings.writeId = setting.id;
+    pendingWrite = { id: setting.id, value };
+    settings.writeKey = invoke("settings.set", {
+      id: setting.id,
+      value,
+      layer: "user",
+    });
+  }
+
+  function resetSetting(setting) {
+    if (!ctx.connected || settings.writeKey || settings.remoteKey) return;
+    openSelect = null;
+    settings.error = null;
+    settings.writeId = setting.id;
+    pendingWrite = { id: setting.id, value: setting.default };
+    settings.writeKey = invoke("settings.reset", {
+      id: setting.id,
+      layer: "user",
+    });
+  }
+
+  function renderResetControl(setting, disabled) {
+    return setting.layer === "user"
+      ? iconButton({
+          key: "setting-reset-" + setting.id,
+          title: "Reset to default",
+          symbol: "revert",
+          size: 24,
+          iconSize: 14,
+          corner: radius.md,
+          color: "icon-base",
+          onPress: disabled ? undefined : () => resetSetting(setting),
+        })
+      : null;
+  }
+
+  function renderRowChrome({ setting, title, hint, issue, disabled, rightControl, extra = [] }) {
+    const titleCol = col({ grow: 1, minW: 0, gap: 2 }, [
+      label(title, "body", {
+        size: 14,
+        lineHeight: 20,
+        weight: 400,
+        color: "text-strong",
+        truncate: true,
+        minW: 0,
+      }),
+      hint && !issue
+        ? label(hint, "meta", { color: "text-weak", size: 12, lineHeight: 17, wrap: true })
+        : null,
+      issue
+        ? label(issue, "meta", {
+            size: 12,
+            lineHeight: 17,
+            color: "status-warning",
+            wrap: true,
+          })
+        : null,
+    ]);
+
+    return row(
+      {
+        key: "setting-row-" + setting.id,
+        w: "full",
+        ...(issue || hint ? { minH: 54, py: 7 } : { h: 43 }),
+        align: "center",
+        gap: 10,
+        shrink: false,
+      },
+      [
+        titleCol,
+        row({ key: "setting-controls-" + setting.id, align: "center", gap: 8, shrink: false }, [
+          renderResetControl(setting, disabled),
+          rightControl,
+        ]),
+        ...extra,
+      ],
+    );
+  }
+
+  const host = {
+    open,
+    renderSections: renderPageSections,
+    settingRow: (setting, options) =>
+      renderSettingRow({ setting, meta: { ...settingMeta(setting), hint: undefined, ...options } }),
+    invoke: (command, input) => invoke(command, input),
+    writeSetting,
+    resetSetting,
+    navigate: (pageId) => navigateById(pageId),
+    isOpenSelect: (id) => openSelect === id,
+    openSelect: (id) => {
+      openSelect = id;
+    },
+    closeSelect: () => {
+      openSelect = null;
+    },
+    shared: {
+      settingsSwitch,
+      settingsSelectTrigger,
+      settingsTabs,
+      settingRow: renderRowChrome,
+    },
+  };
+
+  const registeredViews = createSettingsViews(host);
+
+  function notifyHide() {
+    shownPageId = null;
+    for (const view of registeredViews.values()) {
+      view.onHide?.();
+    }
+  }
+
+  function currentScopeKey(pageId) {
+    return (settings.target?.machine ?? "local") + ":" + (pageId ?? "") + ":" + sessionEpoch;
+  }
+
+  function beginEdit(setting, meta) {
+    openSelect = null;
+    settings.error = null;
+    settings.editingId = setting.id;
+    if (meta.control === "fields" && meta.fields?.length) {
+      const val = setting.value && typeof setting.value === "object" ? setting.value : {};
+      structured = {};
+      for (const field of meta.fields) {
+        if (field.type === "boolean") {
+          structured[field.key] = !!val[field.key];
+        } else {
+          const fallback =
+            setting.default && typeof setting.default === "object"
+              ? setting.default[field.key]
+              : "";
+          structured[field.key] = String(val[field.key] ?? fallback ?? "");
+        }
+      }
+      return;
+    }
+    structured = null;
+    revealedIds.delete(setting.id);
+  }
+
+  function cancelEdit() {
+    settings.editingId = null;
+    settings.error = null;
+    structured = null;
+  }
+
+  function saveFields(setting, meta) {
+    if (!ctx.connected || settings.writeKey || settings.remoteKey) return;
+    if (!structured) return;
+    const current = setting.value && typeof setting.value === "object" ? setting.value : {};
+    const next = { ...current };
+    for (const field of meta.fields) {
+      if (field.toggle && field.type === "boolean") {
+        next[field.key] = !!current[field.key];
+        continue;
+      }
+      if (field.type === "boolean") {
+        next[field.key] = !!structured[field.key];
+        continue;
+      }
+      const raw = String(structured[field.key] ?? "").trim();
+      if (field.type === "integer") {
+        if (!/^-?\d+$/.test(raw)) {
+          settings.error = "Enter a whole " + field.label.toLowerCase() + " number.";
+          return;
+        }
+        const num = Number(raw);
+        if (!Number.isSafeInteger(num)) {
+          settings.error = "Enter a whole " + field.label.toLowerCase() + " number.";
+          return;
+        }
+        if (typeof field.min === "number" && num < field.min) {
+          settings.error =
+            "Enter a " +
+            field.label.toLowerCase() +
+            " from " +
+            field.min +
+            " to " +
+            (field.max ?? "∞") +
+            ".";
+          return;
+        }
+        if (typeof field.max === "number" && num > field.max) {
+          settings.error =
+            "Enter a " +
+            field.label.toLowerCase() +
+            " from " +
+            (field.min ?? 0) +
+            " to " +
+            field.max +
+            ".";
+          return;
+        }
+        next[field.key] = num;
+      } else {
+        if (field.required && !raw) {
+          settings.error = "Enter a value for " + field.label.toLowerCase() + ".";
+          return;
+        }
+        next[field.key] = raw;
+      }
+    }
+    writeSetting(setting, next);
+  }
+
+  function settingInput(setting, meta, editing, disabled) {
+    const id = setting.id;
+    const saved = formatForEditor(setting, meta);
+    let input = inputs.get(id);
+    if (!input || (input.saved !== saved && input.text === input.saved)) {
+      input = { saved, text: saved, version: ++inputVersion };
+      inputs.set(id, input);
+    }
+    input.saved = saved;
+    const dirty = input.text !== saved;
+    function cancel() {
+      inputs.delete(id);
+      settings.error = null;
+      if (editing) cancelEdit();
+    }
+    function save() {
+      if (!ctx.connected || settings.remoteKey || settings.writeKey) return;
+      if (input.text === saved) return cancel();
+      const parsed = parseEditorInput(setting, meta, input.text);
+      if (parsed.error) {
+        settings.error = parsed.error;
+        return;
+      }
+      input.submitted = input.text;
+      writeSetting(setting, parsed.value);
+    }
+    return row(
+      {
+        key: "setting-edit-" + id,
+        w: meta.inputWidth ?? (isIntegerSetting(setting, meta) ? 136 : 220),
+        h: control.h,
+        pl: 12,
+        pr: 4,
+        gap: 2,
+        align: "center",
+        radius: radius.lg,
+        fill: "bg-base",
+        shadow: "input",
+        shrink: false,
+      },
+      [
+        col({ grow: 1, minW: 0, clip: true }, [
+          textField({
+            id: "setting-input-" + id,
+            name: meta.title,
+            placeholder: meta.placeholder ?? meta.title,
+            value: input.text,
+            valueVersion: input.version,
+            focusRequest: 0,
+            autoFocus: editing,
+            mono: !!meta.mono || isIntegerSetting(setting, meta),
+            transient: true,
+            maxLines: 1,
+            keepText: true,
+            onChange: ({ text }) => {
+              input.text = text;
+            },
+            onSubmit: save,
+            onSubmitBlank: save,
+            onEscape: dirty || editing ? cancel : undefined,
+          }),
+        ]),
+        dirty || editing
+          ? iconButton({
+              key: "setting-cancel-" + id,
+              title: "Discard changes",
+              symbol: "close",
+              size: 24,
+              onPress: cancel,
+            })
+          : null,
+        dirty
+          ? iconButton({
+              key: "setting-save-" + id,
+              title: "Save " + meta.title,
+              symbol: "check",
+              size: 24,
+              color: disabled ? "icon-weaker" : "text-interactive",
+              onPress: disabled ? undefined : save,
+            })
+          : null,
+      ],
+    );
+  }
+
+  function renderStructuredEditor(setting, meta, busy) {
+    const editableFields = (meta.fields ?? []).filter((field) => !field.toggle);
+    const fieldNodes = [];
+    for (const field of editableFields) {
+      fieldNodes.push(label(field.label, "meta", { color: "text-weak", shrink: false }));
+      fieldNodes.push(
+        row(
+          {
+            grow: 1,
+            minW: 0,
+            h: control.h,
+            px: 11,
+            align: "center",
+            radius: radius.lg,
+            fill: "bg-base",
+            shadow: "input",
+            border: "border-base",
+            borderWidth: 0.5,
+          },
+          [
+            textField({
+              id: "setting-input-" + setting.id + "-" + field.key,
+              placeholder: field.placeholder ?? field.label,
+              initial: String(structured?.[field.key] ?? ""),
+              mono: field.mono ?? field.type === "integer",
+              transient: true,
+              onChange: ({ text }) => {
+                if (structured) structured[field.key] = text;
+              },
+              keepText: true,
+              onSubmit: () => saveFields(setting, meta),
+              onEscape: cancelEdit,
+            }),
+          ],
+        ),
+      );
+    }
+
+    return row({ w: "full", align: "center", gap: 8, pb: 6, shrink: false }, [
+      ...fieldNodes,
+      button({
+        key: "setting-cancel-" + setting.id,
+        title: "Cancel",
+        compact: true,
+        onPress: cancelEdit,
+      }),
+      button({
+        key: "setting-save-" + setting.id,
+        title: "Save",
+        compact: true,
+        primary: true,
+        disabled: !ctx.connected || busy,
+        onPress: () => saveFields(setting, meta),
+      }),
+    ]);
+  }
+
+  function renderSettingRow({ setting: rawSetting, meta }) {
+    const setting = effectiveSetting(rawSetting);
+    const switchingRemote = !!settings.remoteKey;
+    const disabled = !ctx.connected || switchingRemote;
+    const editing = settings.editingId === setting.id;
+    const isBool = isBoolSetting(setting, meta);
+    const selectOpts = !isBool ? (meta.options ?? schemaEnumOptions(setting)) : null;
+    const useTabs =
+      meta.control === "segmented" ||
+      (meta.control === "auto" &&
+        !meta.options &&
+        selectOpts &&
+        selectOpts.length <= 3 &&
+        selectOpts.every((opt) => opt.label.length <= 14));
+    const isFields = meta.control === "fields" && !!meta.fields?.length;
+    const toggleField = isFields
+      ? meta.fields.find((field) => field.toggle && field.type === "boolean")
+      : null;
+    const isStructuredEdit = editing && isFields;
+    const sensitive = hasSensitiveContent(setting, meta);
+    const revealed = !sensitive || revealedIds.has(setting.id);
+    const toggleReveal = () => {
+      if (revealedIds.has(setting.id)) revealedIds.delete(setting.id);
+      else revealedIds.add(setting.id);
+    };
+
+    let rightControl = null;
+    let dropdown = null;
+
+    if (editing && !isStructuredEdit) {
+      rightControl = settingInput(setting, meta, true, disabled);
+    } else if (isBool) {
+      rightControl = settingsSwitch({
+        key: "setting-toggle-" + setting.id,
+        title: meta.title,
+        checked: !!setting.value,
+        disabled,
+        onPress: () => writeSetting(setting, !setting.value),
+      });
+    } else if (
+      isFields ||
+      meta.control === "json" ||
+      (typeof setting.value === "object" &&
+        setting.value !== null &&
+        !isStringArraySetting(setting, meta) &&
+        !isStringRecordSetting(setting, meta))
+    ) {
+      const val = setting.value && typeof setting.value === "object" ? setting.value : {};
+      const summary = summarizeValue(setting, meta);
+      rightControl = row({ align: "center", gap: 8, shrink: false }, [
+        sensitive
+          ? privateText({
+              key: "setting-reveal-" + setting.id,
+              title: meta.title,
+              text: summary,
+              revealed,
+              style: "reference",
+              onPress: toggleReveal,
+            })
+          : null,
+        button({
+          key: "setting-edit-" + setting.id,
+          title: sensitive ? "Edit" : summary || "Configure",
+          compact: true,
+          disabled: disabled || isStructuredEdit,
+          onPress: () => beginEdit(setting, meta),
+        }),
+        toggleField &&
+          settingsSwitch({
+            key: "setting-toggle-" + setting.id,
+            title: meta.title,
+            checked: !!val[toggleField.key],
+            disabled,
+            onPress: () =>
+              writeSetting(setting, { ...val, [toggleField.key]: !val[toggleField.key] }),
+          }),
+      ]);
+    } else if (useTabs && selectOpts) {
+      rightControl = settingsTabs({
+        key: "setting-choice-" + setting.id,
+        options: selectOpts.map((opt) => ({ key: String(opt.value), title: opt.label })),
+        value: String(setting.value),
+        disabled,
+        onChange: (next) => {
+          const found = selectOpts.find((opt) => String(opt.value) === next);
+          if (found !== undefined) writeSetting(setting, found.value);
+        },
+      });
+    } else if (selectOpts) {
+      const triggerKey = "setting-select-" + setting.id;
+      const isOpen = openSelect === setting.id;
+      const matched = selectOpts.find((opt) => opt.value === setting.value);
+      const isAccessSelect = selectOpts.every(
+        (opt) => typeof opt.value === "string" && Object.hasOwn(accessLevels, opt.value),
+      );
+      const optionMeta = (opt) => {
+        const known = isAccessSelect && opt ? accessLevels[opt.value] : null;
+        return {
+          symbol: opt?.icon ?? known?.symbol,
+          warning: opt?.warning ?? known?.warning,
+        };
+      };
+      const matchedMeta = optionMeta(matched);
+      const valueText = matched
+        ? matched.label
+        : summarizeValue(setting, meta) || String(setting.value ?? "");
+      rightControl = settingsSelectTrigger({
+        key: triggerKey,
+        symbol: matchedMeta.symbol,
+        symbolColor: matchedMeta.warning ? "status-warning" : "icon-base",
+        valueColor: matchedMeta.warning ? "status-warning" : undefined,
+        title: meta.title,
+        valueText,
+        open: isOpen,
+        disabled,
+        onPress: () => {
+          openSelect = isOpen ? null : setting.id;
+        },
+      });
+      if (isOpen) {
+        const items = selectOpts.map((opt) => {
+          const optMeta = optionMeta(opt);
+          return menuItem({
+            key: triggerKey + "-option-" + String(opt.value),
+            symbol: optMeta.symbol,
+            title: opt.label,
+            warning: optMeta.warning,
+            marked: opt.value === setting.value,
+            onPress: () => writeSetting(setting, opt.value),
+          });
+        });
+        if (meta.allowCustom) {
+          items.push(menuDivider());
+          items.push(
+            menuItem({
+              key: triggerKey + "-option-custom",
+              title: "Custom",
+              onPress: () => beginEdit(setting, meta),
+            }),
+          );
+        }
+        dropdown = anchored(
+          {
+            anchor: triggerKey,
+            side: "bottom",
+            align: "end",
+            gap: 4,
+            onDismiss: () => {
+              openSelect = null;
+            },
+            focusReturn: triggerKey,
+          },
+          [menu({ key: triggerKey + "-menu", width: 220, label: meta.title }, items)],
+        );
+      }
+    } else {
+      const input = inputs.get(setting.id);
+      if (sensitive && (!input || input.text === input.saved)) {
+        rightControl = row({ align: "center", gap: 8, shrink: false }, [
+          privateText({
+            key: "setting-reveal-" + setting.id,
+            title: meta.title,
+            text: summarizeValue(setting, meta),
+            revealed,
+            style: meta.mono ? "reference" : "control",
+            onPress: toggleReveal,
+          }),
+          button({
+            key: "setting-edit-" + setting.id,
+            title: "Edit",
+            compact: true,
+            disabled,
+            onPress: () => beginEdit(setting, meta),
+          }),
+        ]);
+      } else {
+        rightControl = settingInput(setting, meta, false, disabled);
+      }
+    }
+
+    const displayIssue =
+      setting.issue && sensitive && !revealed ? "Saved value was ignored." : setting.issue;
+
+    const mainRow = renderRowChrome({
+      setting,
+      title: meta.title,
+      hint: meta.hint,
+      issue: displayIssue,
+      disabled,
+      rightControl,
+      extra: dropdown ? [dropdown] : [],
+    });
+
+    if (!isStructuredEdit) return mainRow;
+    return col({ w: "full", shrink: false }, [
+      mainRow,
+      renderStructuredEditor(setting, meta, switchingRemote),
+    ]);
+  }
+
+  function navigateById(pageId) {
+    openSelect = null;
+    settings.editingId = null;
+    settings.error = null;
+    clearPrivacy();
+    notifyHide();
+    settings.group = pageId;
+    if (pageId === "spaces") spaceManager?.start();
+    if (settings.filter) clearFilter();
+  }
+
+  function navigate(page) {
+    navigateById(page.id);
+  }
+
+  function renderSearchPage(pages, needle, byId) {
+    const matches = [];
+    const seen = new Set();
+    for (const page of pages) {
+      for (const item of page.entries) {
+        const hay = [
+          item.meta.searchTitle ?? "",
+          item.meta.title,
+          item.meta.hint ?? "",
+          item.setting.title,
+          item.setting.id,
+          item.setting.description ?? "",
+          item.setting.extensionId,
+          page.title,
+          item.meta.section,
+        ]
+          .join(" ")
+          .toLowerCase();
+        if (hay.includes(needle)) {
+          seen.add("setting:" + item.setting.id);
+          matches.push({
+            key: item.setting.id,
+            title: item.meta.searchTitle ?? item.meta.title,
+            page,
+          });
+        }
+      }
+      for (const section of page.sections) {
+        const terms = section.searchTerms?.length
+          ? section.searchTerms
+          : [{ title: section.title, keywords: [] }];
+        for (const settingId of section.settings ?? []) {
+          const backing = byId.get(settingId);
+          if (!backing) continue;
+          const meta = settingMeta(backing);
+          const hay = [
+            meta.searchTitle ?? "",
+            meta.title,
+            meta.hint ?? "",
+            backing.title,
+            backing.id,
+            backing.description ?? "",
+            backing.extensionId,
+            page.title,
+            section.title,
+          ]
+            .join(" ")
+            .toLowerCase();
+          if (hay.includes(needle) && !seen.has("setting:" + backing.id)) {
+            seen.add("setting:" + backing.id);
+            matches.push({
+              key: backing.id,
+              title: meta.searchTitle ?? meta.title,
+              page,
+            });
+          }
+        }
+        for (let i = 0; i < terms.length; i++) {
+          const term = terms[i];
+          const matchKey = "section:" + section.id + ":" + i;
+          if (seen.has(matchKey)) continue;
+          const hay = [
+            term.title,
+            ...(term.keywords ?? []),
+            section.title,
+            section.description ?? "",
+            section.extensionId,
+            page.title,
+          ]
+            .join(" ")
+            .toLowerCase();
+          if (
+            hay.includes(needle) &&
+            !matches.some((m) => m.title === term.title && m.page.id === page.id)
+          ) {
+            seen.add(matchKey);
+            matches.push({
+              key: section.id + "-" + i,
+              title: term.title,
+              page,
+            });
+          }
+        }
+      }
+    }
+
+    if (matches.length === 0) {
+      return [
+        row({ h: 35, w: "full", align: "center", shrink: false }, [
+          label("No matching settings.", "meta", {
+            key: "settings-empty",
+            color: "text-weak",
+          }),
+        ]),
+      ];
+    }
+
+    return [
+      col({ key: "settings-group-search", w: "full", shrink: false }, [
+        row({ h: 35, w: "full", align: "center", gap: 10, shrink: false }, [
+          label("In settings", "control", {
+            size: 13,
+            lineHeight: 18,
+            weight: 500,
+            color: "text-weak",
+          }),
+        ]),
+        ...matches.map(({ key, title, page }) =>
+          row(
+            {
+              key: "settings-search-result-" + key,
+              role: "button",
+              label: title + " in " + page.title,
+              focusable: true,
+              hoverTransition: 0.075,
+              w: "full",
+              h: 43,
+              px: 6,
+              gap: 10,
+              align: "center",
+              radius: radius.lg,
+              hover: "surface-hover",
+              press: "surface-press",
+              shrink: false,
+              onPress: () => navigate(page),
+            },
+            [
+              icon(page.symbol, "icon-base", 16),
+              label(title, "body", {
+                size: 14,
+                lineHeight: 20,
+                weight: 400,
+                color: "text-strong",
+                grow: 1,
+                minW: 0,
+                truncate: true,
+              }),
+              row({ align: "center", gap: 6, shrink: false }, [
+                label(page.title, "control", {
+                  size: 13,
+                  lineHeight: 18,
+                  color: "text-weak",
+                }),
+                icon("right", "icon-base", 12),
+              ]),
+            ],
+          ),
+        ),
+      ]),
+    ];
+  }
+
+  function renderPageSections(page, viewStateBase) {
+    const groups = new Map();
+
+    function groupFor(title, sectionOrder) {
+      let group = groups.get(title);
+      if (!group) {
+        group = { label: title, sectionOrder, items: [] };
+        groups.set(title, group);
+      } else if (sectionOrder < group.sectionOrder) {
+        group.sectionOrder = sectionOrder;
+      }
+      return group;
+    }
+
+    for (const item of page.entries) {
+      groupFor(item.meta.section, item.meta.sectionOrder).items.push({
+        kind: "setting",
+        order: item.meta.order,
+        item,
+      });
+    }
+
+    for (const section of page.sections) {
+      groupFor(section.title, section.sectionOrder ?? 1000).items.push({
+        kind: "section",
+        order: section.order ?? 1000,
+        section,
+      });
+    }
+
+    const orderedGroups = [...groups.values()].toSorted(
+      (a, b) => a.sectionOrder - b.sectionOrder || a.label.localeCompare(b.label),
+    );
+
+    const rendered = [];
+    for (const group of orderedGroups) {
+      group.items.sort((a, b) => a.order - b.order);
+      const children = [];
+      for (const entry of group.items) {
+        if (entry.kind === "setting") {
+          children.push(renderSettingRow(entry.item));
+          continue;
+        }
+        const customView = registeredViews.get(entry.section.view);
+        if (customView) {
+          const node = customView.render({ ...viewStateBase, section: entry.section });
+          if (Array.isArray(node)) children.push(...node);
+          else if (node) children.push(node);
+        } else if (entry.section.description) {
+          children.push(
+            row(
+              {
+                key: "settings-section-fallback-" + entry.section.id,
+                w: "full",
+                py: 7,
+                shrink: false,
+              },
+              [
+                label(entry.section.description, "meta", {
+                  color: "text-weak",
+                  size: 12,
+                  lineHeight: 17,
+                  wrap: true,
+                }),
+              ],
+            ),
+          );
+        }
+      }
+      if (children.length === 0) continue;
+      rendered.push(
+        col({ key: "settings-group-" + page.id + "-" + group.label, w: "full", shrink: false }, [
+          row(
+            {
+              key: "settings-group-heading-" + page.id + "-" + group.label,
+              h: 35,
+              w: "full",
+              align: "center",
+              gap: 10,
+              shrink: false,
+            },
+            [
+              label(group.label, "control", {
+                size: 13,
+                lineHeight: 18,
+                weight: 500,
+                color: "text-weak",
+              }),
+            ],
+          ),
+          ...children,
+        ]),
+      );
+    }
+    return rendered;
+  }
+
+  function renderSettings(chrome) {
+    if (!settings.editingId && structured) structured = null;
+    const remote = settings.target?.remote;
+    const items = settings.remote ?? settings.local;
+    const uiSnapshot = remote ? settings.remoteUi : settings.localUi;
+    const byId = new Map(items.map((entry) => [entry.id, entry]));
+    const pages = buildPages(items, uiSnapshot, registeredViews);
+    if (!remote && spaceManager) {
+      pages.unshift({
+        id: "spaces",
+        title: "Spaces",
+        symbol: "grid",
+        navGroup: "Workspace",
+        order: 0,
+        entries: [],
+        sections: [],
+      });
+    }
+    const machines = [...(ctx.localMachine?.name ? [ctx.localMachine] : []), ...settings.links];
+    const overview = !settings.target && settings.links.length > 0;
+    const locked = !ctx.connected;
+    const pickMachine = (target) => {
+      openSelect = null;
+      if (locked) return;
+      selectMachine(target);
+    };
+    const machineMenu = openSelect === "machine";
+    const machineRow = (target, index, inMenu = false) => {
+      const slot = !target ? "all" : !target.remote ? "local" : String(index);
+      const key = (inMenu ? "settings-machine-" : "settings-target-") + slot;
+      const marked =
+        inMenu && (!target ? !settings.target : target.machine === settings.target?.machine);
+      const disabled = locked || target?.disabled;
+      if (!target) {
+        return menuItem({
+          key,
+          symbol: "machines",
+          title: "All machines",
+          marked,
+          disabled,
+          onPress: () => pickMachine(null),
+        });
+      }
+      const detail = target.disabled
+        ? "Requires full access"
+        : !target.remote
+          ? "This machine"
+          : undefined;
+      return row(
+        {
+          key,
+          role: inMenu ? "menuitem" : "button",
+          label: target.name,
+          selected: marked,
+          focusable: !disabled,
+          disabled,
+          onPress: disabled ? undefined : () => pickMachine(target),
+          w: "full",
+          px: 8,
+          gap: 8,
+          align: "center",
+          shrink: false,
+          radius: radius.md,
+          hover: disabled ? undefined : "surface-hover",
+          press: "surface-press",
+          ...(detail ? { py: 6 } : { h: 34 }),
+        },
+        [
+          icon("machines", disabled ? "text-weaker" : "icon-base", 15),
+          col({ grow: 1, minW: 0, gap: 2 }, [
+            label(target.name, "control", {
+              color: disabled ? "text-weaker" : "text-strong",
+              truncate: true,
+            }),
+            detail ? label(detail, "meta", { truncate: true }) : null,
+          ]),
+          marked
+            ? icon("check", "text-interactive", 13)
+            : !inMenu && !disabled
+              ? icon("right", "icon-base", 12)
+              : null,
+        ],
+      );
+    };
+    const selectedMachineLabel = settings.target
+      ? settings.target.name
+      : settings.links.length > 0
+        ? "All machines"
+        : (ctx.localMachine?.name ?? "This machine");
+    const needle = settings.filter.trim().toLowerCase();
+    const searching = needle.length > 0;
+
+    const activePage =
+      pages.find((page) => page.id === settings.group) ??
+      pages.find((page) => page.id !== "spaces") ??
+      pages[0];
+    const spaces = !searching && activePage?.id === "spaces" && settings.group === "spaces";
+
+    const busy = !!settings.remoteKey;
+    const viewStateBase = {
+      settings: items,
+      byId,
+      connected: ctx.connected,
+      busy,
+      disabled: !ctx.connected || busy,
+      target: settings.target,
+      hasLinks: settings.links.length > 0,
+      scopeKey: currentScopeKey(activePage?.id),
+    };
+
+    if (!searching && !spaces && !overview && activePage) {
+      if (shownPageId !== activePage.id) {
+        shownPageId = activePage.id;
+      }
+      for (const section of activePage.sections) {
+        const customView = registeredViews.get(section.view);
+        customView?.onShow?.({ ...viewStateBase, section });
+      }
+      if (activePage.view) {
+        registeredViews.get(activePage.view)?.onShow?.({ ...viewStateBase, page: activePage });
+      }
+    }
+
+    const navChildren = [];
+    for (const groupName of navGroupOrder(pages)) {
+      const groupPages = pages.filter((page) => (page.navGroup ?? null) === groupName);
+      if (!groupPages.length) continue;
+      if (groupName) {
+        navChildren.push(
+          row(
+            {
+              key: "settings-nav-group-" + groupName,
+              h: 30,
+              pl: 9,
+              align: "center",
+              shrink: false,
+            },
+            [
+              label(groupName, "section", {
+                size: 12,
+                lineHeight: 17,
+                weight: 500,
+                color: "text-weak",
+              }),
+            ],
+          ),
+        );
+      }
+      for (const page of groupPages) {
+        navChildren.push(
+          settingsNavItem({
+            key: "settings-nav-" + page.id,
+            title: page.title,
+            symbol: page.symbol,
+            active: !searching && activePage?.id === page.id,
+            onPress: () => navigate(page),
+          }),
+        );
+      }
+    }
+
+    const dialogW = Math.min(1016, Math.max(320, chrome.width - 48));
+    const dialogH = Math.min(704, Math.max(240, chrome.height - 48));
+    const pageTitle = searching ? "Search" : (activePage?.title ?? "Settings");
+
+    const navRail = col(
+      {
+        key: "settings-nav",
+        w: 222,
+        h: "full",
+        px: 12,
+        fill: "bg-base",
+        shrink: false,
+      },
+      [
+        row({ w: "full", h: 62, align: "center", shrink: false }, [
+          row(
+            {
+              key: "settings-filter-search",
+              w: "full",
+              h: 32,
+              px: 10,
+              gap: 7,
+              align: "center",
+              radius: radius.lg,
+              fill: "bg-weak",
+            },
+            [
+              icon("find", "icon-weak", 14),
+              col({ grow: 1, minW: 0 }, [
+                textField({
+                  id: "settings-filter",
+                  placeholder: "Search settings",
+                  value: settings.filter,
+                  valueVersion: filterVersion,
+                  keepText: true,
+                  transient: true,
+                  onChange: ({ text }) => {
+                    openSelect = null;
+                    settings.filter = text;
+                  },
+                  onEscape: () => {
+                    if (settings.filter) clearFilter();
+                    else dismiss();
+                  },
+                }),
+              ]),
+              settings.filter
+                ? iconButton({
+                    key: "settings-filter-clear",
+                    title: "Clear search",
+                    symbol: "close",
+                    size: 20,
+                    iconSize: 12,
+                    color: "icon-weak",
+                    onPress: clearFilter,
+                  })
+                : label("/", "meta", {
+                    key: "settings-filter-hint",
+                    size: 12,
+                    lineHeight: 17,
+                    color: "text-weak",
+                    shrink: false,
+                  }),
+            ],
+          ),
+        ]),
+        col(
+          {
+            key: "settings-navigation",
+            gap: 2,
+            w: "full",
+            grow: 1,
+            minH: 0,
+            pb: 12,
+            scrollY: true,
+          },
+          navChildren,
+        ),
+      ],
+    );
+
+    const header = row(
+      {
+        key: "page-settings-header",
+        mx: 6,
+        h: 68,
+        gap: 8,
+        align: "center",
+        shrink: false,
+      },
+      [
+        label(pageTitle, "title", {
+          key: "page-settings-title",
+          size: 19,
+          lineHeight: 27,
+          weight: 600,
+          color: "text-strong",
+          truncate: true,
+          minW: 0,
+        }),
+        box({ key: "page-settings-spacer", grow: 1, minW: 0 }),
+        spaces
+          ? spaceManager.header()
+          : row({ key: "settings-machine-controls", align: "center", gap: 8, shrink: false }, [
+              settingsSelectTrigger({
+                key: "settings-machine",
+                symbol: "machines",
+                title: "Machine",
+                valueText: selectedMachineLabel,
+                open: machineMenu,
+                disabled: locked,
+                onPress: () => {
+                  openSelect = machineMenu ? null : "machine";
+                },
+              }),
+            ]),
+        machineMenu
+          ? anchored(
+              {
+                anchor: "settings-machine",
+                side: "bottom",
+                align: "end",
+                gap: 4,
+                onDismiss: () => {
+                  openSelect = null;
+                },
+                focusReturn: "settings-machine",
+              },
+              [
+                menu({ key: "settings-machine-menu", width: 240, label: "Machine" }, [
+                  machineRow(null, 0, true),
+                  menuDivider(),
+                  ...machines.map((target, index) => machineRow(target, index, true)),
+                ]),
+              ],
+            )
+          : null,
+        iconButton({
+          key: "workspace-page-close",
+          title: "Close",
+          symbol: "close",
+          size: 28,
+          iconSize: 14,
+          corner: 7,
+          onPress: dismiss,
+        }),
+      ],
+    );
+
+    let contentBody;
+    if (searching) {
+      contentBody = renderSearchPage(pages, needle, byId);
+    } else if (spaces) {
+      contentBody = spaceManager.body();
+    } else if (overview) {
+      contentBody = [
+        row({ w: "full", h: 35, align: "center" }, [
+          label("Machines", "control", { weight: 500, color: "text-weak" }),
+        ]),
+        ...machines.map((target, index) => machineRow(target, index)),
+      ];
+    } else if (activePage?.view && registeredViews.has(activePage.view)) {
+      const pageNode = registeredViews.get(activePage.view).render({
+        ...viewStateBase,
+        width: dialogW - 222 - 72,
+        page: activePage,
+      });
+      contentBody = Array.isArray(pageNode) ? pageNode : pageNode ? [pageNode] : [];
+    } else {
+      contentBody = renderPageSections(activePage, viewStateBase);
+    }
+
+    const pageKey = searching
+      ? "search"
+      : spaces
+        ? "spaces"
+        : overview
+          ? "overview"
+          : (activePage?.id ?? "general");
+
+    const mainPane = col(
+      {
+        key: "settings-main",
+        grow: 1,
+        minW: 0,
+        h: "full",
+        px: 30,
+      },
+      [
+        header,
+        settings.error
+          ? box({ w: "full", pb: 8, shrink: false }, [
+              feedback("settings-error", settings.error, {
+                dismiss: () => {
+                  settings.error = null;
+                },
+              }),
+            ])
+          : null,
+        col({ key: "settings-list", px: 6, w: "full", grow: 1, minH: 0, pb: 24, scrollY: true }, [
+          col(
+            {
+              key: "settings-page-" + pageKey,
+              w: "full",
+              shrink: false,
+              enter: "none",
+              exit: "none",
+            },
+            contentBody,
+          ),
+        ]),
+      ],
+    );
+
+    return ui.modal({ focusReturn: "spaces", onDismiss: dismiss }, [
+      row(
+        {
+          key: "page-settings",
+          role: "dialog",
+          label: "Settings",
+          w: dialogW,
+          h: dialogH,
+          fill: "surface-floating",
+          radius: radius.panel,
+          shadow: "overlay",
+          clip: true,
+        },
+        [navRail, mainPane],
+      ),
+    ]);
+  }
+
+  return {
+    render: renderSettings,
+    saved(id) {
+      if (pendingWrite?.id === id) pendingWrite = null;
+      const input = inputs.get(id);
+      if (input?.submitted !== undefined && input.text !== input.submitted) return;
+      inputs.delete(id);
+      if (settings.editingId === id) settings.editingId = null;
+    },
+    receive(frame) {
+      for (const view of registeredViews.values()) {
+        if (view.receive?.(frame, unwrap)) return true;
+      }
+      return false;
+    },
+    disconnect() {
+      sessionEpoch++;
+      openSelect = null;
+      structured = null;
+      pendingWrite = null;
+      clearPrivacy();
+      shownPageId = null;
+      for (const view of registeredViews.values()) {
+        view.disconnect?.();
+      }
+    },
+    onTargetChange() {
+      sessionEpoch++;
+      openSelect = null;
+      structured = null;
+      pendingWrite = null;
+      clearPrivacy();
+      shownPageId = null;
+      for (const view of registeredViews.values()) {
+        view.onTargetChange?.();
+      }
+    },
+    onOpen() {
+      sessionEpoch++;
+      openSelect = null;
+      structured = null;
+      pendingWrite = null;
+      clearPrivacy();
+      shownPageId = null;
+      notifyHide();
+    },
+  };
+};

@@ -6,11 +6,39 @@ import { OUTPUT_MOST } from "./run.ts";
 import * as Terminals from "./terminals.ts";
 import { AttachmentId, Cols, Item, Rows, Terminal, TerminalId, WRITE_MOST } from "./terminals.ts";
 
+const ConfirmEnd = Setting.make("terminal.confirmEnd", {
+  title: "Ask before ending a terminal session",
+  description: "Confirm before stopping the shell and its running commands.",
+  schema: Schema.Boolean,
+  default: true,
+  ui: {
+    page: "general",
+    sectionKey: "section.confirmations",
+    sectionOrder: 20,
+    order: 10,
+    scopes: ["user"],
+    labelKey: "setting.confirmEnd.label",
+    hintKey: "setting.confirmEnd.hint",
+    control: "switch",
+  },
+});
+
 const Shell = Setting.make("terminal.shell", {
   title: "Terminal shell",
   description: "The program a new terminal runs. Empty means $SHELL, or /bin/sh without it.",
   schema: Schema.String,
   default: "",
+  ui: {
+    page: "terminal",
+    sectionKey: "section.sessions",
+    sectionOrder: 10,
+    order: 10,
+    scopes: ["user", "machine"],
+    labelKey: "setting.shell.label",
+    hintKey: "setting.shell.hint",
+    placeholderKey: "setting.shell.placeholder",
+    mono: true,
+  },
 });
 
 const ThreadInput = Schema.Struct({ threadId: Schema.String });
@@ -146,7 +174,16 @@ const Output = Stream.make("terminal.output", {
 
 export default Extension.make({
   activate: Effect.gen(function* () {
+    yield* Setting.declarePage({
+      id: "terminal",
+      titleKey: "page.terminal.title",
+      icon: "terminal",
+      navGroupKey: "navGroup.workspace",
+      order: 110,
+      scopes: ["user", "machine"],
+    });
     yield* Setting.declare(Shell);
+    yield* Setting.declare(ConfirmEnd);
     const settings = yield* Setting.Settings;
     const { path: data } = yield* DataDirectory;
     const { path: home } = yield* KernelHome;

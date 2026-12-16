@@ -1,0 +1,12 @@
+{
+  "page.machines.title": "Machines",
+  "navGroup.connections": "Connections",
+  "section.thisMachine": "This machine",
+  "setting.name.label": "Machine name",
+  "setting.name.sensitive": "Hidden machine name",
+  "setting.listen.label": "Listen for devices",
+  "setting.listen.hint": "Use 127.0.0.1 for local access or 0.0.0.0 to listen on the network.",
+  "setting.listen.field.enabled": "Enabled",
+  "setting.listen.field.host": "Host",
+  "setting.listen.field.port": "Port"
+}

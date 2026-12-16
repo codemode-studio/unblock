@@ -1,0 +1,6 @@
+{
+  "section.workflows": "Workflows",
+  "setting.maxRunning.label": "Workflow runs at once",
+  "setting.maxSteps.label": "Steps in a workflow run",
+  "setting.maxSteps.hint": "The workflow pauses when it reaches this limit."
+}

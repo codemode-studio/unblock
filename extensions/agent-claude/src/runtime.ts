@@ -30,7 +30,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
-import type { Probed } from "./claude.ts";
+import { DEFAULT_IDENTITY, type Identity, type Probed } from "./claude.ts";
 
 const PROBE_TIMEOUT = "10 seconds";
 const AuthStatus = Schema.fromJsonString(
@@ -131,11 +131,12 @@ export const probe = Effect.fn("agent-claude.probe")(function* (settings: Claude
 export const adapterFor = (
   settings: ClaudeSettings,
   onUsageLimits: (report: ProviderUsageLimitsReport) => Effect.Effect<void>,
+  identity: Identity = DEFAULT_IDENTITY,
 ) =>
   ClaudeAdapterV2.createClaudeAdapterV2(
     {
-      instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
-      displayName: undefined,
+      instanceId: identity.id,
+      displayName: identity.id === DEFAULT_IDENTITY.id ? undefined : identity.name,
       environment: [],
       enabled: true,
       config: settings,
@@ -143,12 +144,15 @@ export const adapterFor = (
     { onUsageLimits },
   ).pipe(Effect.provide(ClaudeAdapterV2.layerQueryRunner));
 
-const smallModel: ModelSelection = {
-  instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+const smallModel = (identity: Identity): ModelSelection => ({
+  instanceId: identity.id,
   model: DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER[ClaudeAdapterV2.CLAUDE_PROVIDER] ?? "haiku",
-};
+});
 
-export const textGenerationFor = (settings: ClaudeSettings) =>
+export const textGenerationFor = (
+  settings: ClaudeSettings,
+  identity: Identity = DEFAULT_IDENTITY,
+) =>
   Effect.gen(function* () {
     const {
       [THREAD_CREDENTIAL_ENV]: _credential,
@@ -157,5 +161,5 @@ export const textGenerationFor = (settings: ClaudeSettings) =>
       ...environment
     } = yield* mergeClaudeProcessEnvironment(settings, undefined, yield* HostProcess.Environment);
     const claude = yield* makeClaudeTextGeneration(settings, environment);
-    return TextWriter.withDefaultModel(claude, smallModel);
+    return TextWriter.withDefaultModel(claude, smallModel(identity));
   });

@@ -3,9 +3,11 @@ import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
 import * as HostProcess from "@unblock/orchestration-shared/HostProcess";
+import { ProviderInstanceId } from "@unblock/orchestration-contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { afterAll, assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 
 import { catalogModels, descriptorFor, probe, settingsFor } from "../src/codex.ts";
 
@@ -73,4 +75,20 @@ describe("the availability probe", () => {
       assert.match(probed.reason ?? "", /^Codex app-server provider probe failed: /);
     }),
   );
+
+  it("applies custom instance identity fields to the provider descriptor", () => {
+    const descriptor = descriptorFor(
+      { version: "0.200.0", installed: true, models: catalogModels },
+      {
+        id: Schema.decodeSync(ProviderInstanceId)("codex-work"),
+        name: "Codex (Work)",
+        accentColor: "green",
+      },
+    );
+    assert.strictEqual(descriptor.id, "codex-work");
+    assert.strictEqual(descriptor.driver, "codex");
+    assert.strictEqual(descriptor.name, "Codex (Work)");
+    assert.strictEqual(descriptor.accentColor, "green");
+    assert.strictEqual(descriptor.available, true);
+  });
 });

@@ -13,6 +13,8 @@ import {
   OrchestrationV2ShellStreamItem,
   OrchestrationV2ThreadStreamItem,
   ResponseStreamingMode,
+  RuntimeMode,
+  ThreadEnvMode,
   ServerSettingsError,
   SidebarAutoSettleAfterDays,
   type ThreadId,
@@ -69,13 +71,161 @@ import * as Sidebar from "./sidebar.ts";
 import * as Storage from "./storage.ts";
 import * as ThreadStream from "./thread-stream.ts";
 import { agentCaller, register as offerWorkspaces } from "./workspace-offer.ts";
+import { AgentModelSelection } from "./workspaces.ts";
 import * as Writing from "./writing.ts";
+
+const SidebarGrouping = Setting.make("threads.sidebarGrouping", {
+  title: "Group threads by",
+  description: "Organize the desktop sidebar by status or project.",
+  schema: Schema.Literals(["by-status", "by-project"]),
+  default: "by-status",
+  ui: {
+    page: "general",
+    sectionKey: "section.sidebar",
+    sectionOrder: 10,
+    order: 10,
+    scopes: ["user"],
+    labelKey: "setting.sidebarGrouping.label",
+    control: "segmented",
+    options: [
+      { value: "by-status", labelKey: "setting.sidebarGrouping.option.byStatus" },
+      { value: "by-project", labelKey: "setting.sidebarGrouping.option.byProject" },
+    ],
+  },
+});
+const ProjectOrder = Setting.make("threads.projectOrder", {
+  title: "Project order",
+  description: "Sort sidebar projects after pinned projects.",
+  schema: Schema.Literals(["activity", "name"]),
+  default: "activity",
+  ui: {
+    page: "general",
+    sectionKey: "section.sidebar",
+    sectionOrder: 10,
+    order: 20,
+    scopes: ["user"],
+    labelKey: "setting.projectOrder.label",
+    hintKey: "setting.projectOrder.hint",
+    control: "select",
+    options: [
+      { value: "activity", labelKey: "setting.projectOrder.option.activity" },
+      { value: "name", labelKey: "setting.projectOrder.option.name" },
+    ],
+  },
+});
+const SeparateWorking = Setting.make("threads.separateWorking", {
+  title: "Show working threads separately",
+  description: "Give running threads their own section when grouped by status.",
+  schema: Schema.Boolean,
+  default: true,
+  ui: {
+    page: "general",
+    sectionKey: "section.sidebar",
+    sectionOrder: 10,
+    order: 30,
+    scopes: ["user"],
+    labelKey: "setting.separateWorking.label",
+    hintKey: "setting.separateWorking.hint",
+    control: "switch",
+  },
+});
+const DefaultModel = Setting.make("threads.defaultModel", {
+  title: "Default model for new threads",
+  description: "Desktop drafts use this model unless the project specifies its own.",
+  schema: Schema.NullOr(AgentModelSelection),
+  default: null,
+  ui: {
+    page: "threads",
+    sectionKey: "section.newThreads",
+    sectionOrder: 10,
+    order: 10,
+    scopes: ["user", "space", "project"],
+    labelKey: "setting.defaultModel.label",
+    hintKey: "setting.defaultModel.hint",
+    searchTitleKey: "setting.defaultModel.searchTitle",
+    hidden: true,
+  },
+});
+const HiddenModels = Setting.make("threads.hiddenModels", {
+  title: "Hidden models",
+  description: "Models hidden from the model picker, grouped by provider id.",
+  schema: Schema.Record(Schema.String, Schema.Array(Schema.String)),
+  default: {},
+  ui: {
+    page: "providers",
+    scopes: ["user", "space"],
+    hidden: true,
+  },
+});
+const DefaultPermissions = Setting.make("threads.defaultPermissions", {
+  title: "Permissions for new threads",
+  description: "Access mode for new desktop drafts.",
+  schema: RuntimeMode,
+  default: "approval-required",
+  ui: {
+    page: "threads",
+    sectionKey: "section.newThreads",
+    sectionOrder: 10,
+    order: 20,
+    scopes: ["user", "space"],
+    labelKey: "setting.defaultPermissions.label",
+    hintKey: "setting.defaultPermissions.hint",
+    control: "select",
+    options: [
+      {
+        value: "approval-required",
+        labelKey: "setting.defaultPermissions.option.approvalRequired",
+      },
+      { value: "auto-accept-edits", labelKey: "setting.defaultPermissions.option.autoAcceptEdits" },
+      { value: "auto", labelKey: "setting.defaultPermissions.option.auto" },
+      {
+        value: "full-access",
+        labelKey: "setting.defaultPermissions.option.fullAccess",
+        warning: true,
+      },
+    ],
+  },
+});
+const DefaultWorkspace = Setting.make("threads.defaultWorkspace", {
+  title: "Workspace for new threads",
+  description: "Checkout for new desktop drafts unless the project specifies its own.",
+  schema: ThreadEnvMode,
+  default: "local",
+  ui: {
+    page: "threads",
+    sectionKey: "section.newThreads",
+    sectionOrder: 10,
+    order: 30,
+    scopes: ["user", "space", "project"],
+    labelKey: "setting.defaultWorkspace.label",
+    hintKey: "setting.defaultWorkspace.hint",
+    control: "segmented",
+    options: [
+      { value: "local", labelKey: "setting.defaultWorkspace.option.local" },
+      { value: "worktree", labelKey: "setting.defaultWorkspace.option.worktree" },
+    ],
+  },
+});
 
 const ResponseStreaming = Setting.make("threads.responseStreaming", {
   title: "How an agent's answer streams in",
   description: "By paragraph, or the whole turn at once.",
   schema: ResponseStreamingMode,
   default: DEFAULT_SERVER_SETTINGS.responseStreamingMode,
+  ui: {
+    page: "threads",
+    sectionKey: "section.conversation",
+    sectionOrder: 20,
+    order: 10,
+    scopes: ["user"],
+    labelKey: "setting.responseStreaming.label",
+    hintKey: "setting.responseStreaming.hint",
+    control: "select",
+    options: [
+      { value: "paragraph", labelKey: "setting.responseStreaming.option.paragraph" },
+      { value: "turn", labelKey: "setting.responseStreaming.option.turn" },
+    ],
+  },
 });
 
 const ContinueAfterRestart = Setting.make("threads.continueAfterRestart", {
@@ -83,6 +233,16 @@ const ContinueAfterRestart = Setting.make("threads.continueAfterRestart", {
   description: "Runs a restart cut short pick up where they stopped.",
   schema: Schema.Boolean,
   default: DEFAULT_SERVER_SETTINGS.continueThreadsAfterServerUpdate,
+  ui: {
+    page: "threads",
+    sectionKey: "section.conversation",
+    sectionOrder: 20,
+    order: 20,
+    scopes: ["user", "machine"],
+    labelKey: "setting.continueAfterRestart.label",
+    hintKey: "setting.continueAfterRestart.hint",
+    control: "switch",
+  },
 });
 
 const Submodules = Setting.make("threads.worktreeSubmodules", {
@@ -91,6 +251,21 @@ const Submodules = Setting.make("threads.worktreeSubmodules", {
     "none leaves them empty; top-level or recursive fetches them from their remotes and writes their URLs into the repository's Git config.",
   schema: WorktreeSubmodules,
   default: "none" as const,
+  ui: {
+    page: "worktrees",
+    sectionKey: "section.creation",
+    sectionOrder: 10,
+    order: 10,
+    scopes: ["user", "space"],
+    labelKey: "setting.worktreeSubmodules.label",
+    hintKey: "setting.worktreeSubmodules.hint",
+    control: "select",
+    options: [
+      { value: "none", labelKey: "setting.worktreeSubmodules.option.none" },
+      { value: "top-level", labelKey: "setting.worktreeSubmodules.option.topLevel" },
+      { value: "recursive", labelKey: "setting.worktreeSubmodules.option.recursive" },
+    ],
+  },
 });
 
 const AutoSettleAfterDays = Setting.make("threads.autoSettleAfterDays", {
@@ -99,6 +274,30 @@ const AutoSettleAfterDays = Setting.make("threads.autoSettleAfterDays", {
     "From 1 to 90 days; 0 turns it off. A pinned or snoozed thread, one that runs or waits for an answer, and one with threads.setAutoSettle off stay where they are.",
   schema: Schema.Union([Schema.Literal(0), SidebarAutoSettleAfterDays]),
   default: DEFAULT_SERVER_SETTINGS.sidebarAutoSettleAfterDays ?? 7,
+  ui: {
+    page: "threads",
+    sectionKey: "section.lifecycle",
+    sectionOrder: 30,
+    order: 10,
+    scopes: ["user", "space"],
+    labelKey: "setting.autoSettleAfterDays.label",
+    hintKey: "setting.autoSettleAfterDays.hint",
+    control: "select",
+    options: [
+      { value: 0, labelKey: "setting.autoSettleAfterDays.zero" },
+      { value: 1, labelKey: "setting.autoSettleAfterDays.option.1" },
+      { value: 3, labelKey: "setting.autoSettleAfterDays.option.3" },
+      { value: 7, labelKey: "setting.autoSettleAfterDays.option.7" },
+      { value: 14, labelKey: "setting.autoSettleAfterDays.option.14" },
+      { value: 30, labelKey: "setting.autoSettleAfterDays.option.30" },
+      { value: 90, labelKey: "setting.autoSettleAfterDays.option.90" },
+    ],
+    allowCustom: "integer",
+    min: 0,
+    max: 90,
+    unit: "days",
+    zeroLabelKey: "setting.autoSettleAfterDays.zero",
+  },
 });
 
 const SettleOnMerge = Setting.make("threads.settleOnMerge", {
@@ -107,6 +306,15 @@ const SettleOnMerge = Setting.make("threads.settleOnMerge", {
     "A thread whose pull request merged after it last asked for work settles on its own, unless it is pinned, runs or waits for an answer. One whose pull request was closed without merging settles the same way even with this off, while this or threads.autoSettleAfterDays is on.",
   schema: Schema.Boolean,
   default: DEFAULT_SERVER_SETTINGS.sidebarAutoSettleOnMerge,
+  ui: {
+    page: "threads",
+    sectionKey: "section.lifecycle",
+    sectionOrder: 30,
+    order: 20,
+    scopes: ["user", "space"],
+    labelKey: "setting.settleOnMerge.label",
+    control: "switch",
+  },
 });
 
 const LinkFolders = Setting.make("threads.linkFolders", {
@@ -119,6 +327,18 @@ const LinkFolders = Setting.make("threads.linkFolders", {
     ),
   ),
   default: [],
+  ui: {
+    page: "worktrees",
+    sectionKey: "section.linkedMachines",
+    sectionOrder: 20,
+    order: 10,
+    scopes: ["user", "machine"],
+    labelKey: "setting.linkFolders.label",
+    hintKey: "setting.linkFolders.hint",
+    control: "string-list",
+    emptyLabelKey: "setting.linkFolders.empty",
+    countKey: "setting.linkFolders.count",
+  },
 });
 
 const CloneFolder = Setting.make("threads.cloneFolder", {
@@ -127,6 +347,17 @@ const CloneFolder = Setting.make("threads.cloneFolder", {
     "Where threads.clone puts a repository when no folder is given. Empty means your home folder.",
   schema: Schema.String,
   default: "",
+  ui: {
+    page: "threads",
+    sectionKey: "section.newProjects",
+    sectionOrder: 40,
+    order: 10,
+    scopes: ["user", "machine"],
+    labelKey: "setting.cloneFolder.label",
+    hintKey: "setting.cloneFolder.hint",
+    placeholderKey: "setting.cloneFolder.placeholder",
+    mono: true,
+  },
 });
 
 const Shell = Stream.make("threads.shell", {
@@ -326,6 +557,67 @@ const mcpCredentials = (
 
 export default Extension.make({
   activate: Effect.gen(function* () {
+    yield* Setting.declarePage({
+      id: "threads",
+      titleKey: "page.threads.title",
+      icon: "comment",
+      navGroupKey: "navGroup.workspace",
+      order: 100,
+      scopes: ["user", "space", "project"],
+    });
+    yield* Setting.declarePage({
+      id: "providers",
+      view: "threads.settings.providers",
+      titleKey: "page.providers.title",
+      icon: "agent",
+      navGroupKey: "navGroup.workspace",
+      order: 120,
+      scopes: ["user", "space", "machine"],
+    });
+    yield* Setting.declarePage({
+      id: "worktrees",
+      titleKey: "page.worktrees.title",
+      icon: "folder",
+      navGroupKey: "navGroup.code",
+      order: 210,
+      scopes: ["user", "space", "machine"],
+    });
+    yield* Setting.declareSection({
+      id: "threads.defaultModel",
+      page: "threads",
+      titleKey: "section.newThreads",
+      sectionOrder: 10,
+      order: 10,
+      scopes: ["user", "space", "project"],
+      view: "threads.settings.defaultModel",
+      settings: ["threads.defaultModel"],
+      searchTerms: [
+        { titleKey: "setting.defaultModel.searchTitle", keywords: ["model", "default", "threads"] },
+      ],
+    });
+    yield* Setting.declareSection({
+      id: "threads.writer",
+      page: "source-control",
+      titleKey: "section.textGeneration",
+      sectionOrder: 20,
+      order: 10,
+      scopes: ["user", "space"],
+      view: "threads.settings.writer",
+      settings: ["threads.writer"],
+      searchTerms: [
+        {
+          titleKey: "setting.writer.searchTitle",
+          keywords: ["writer", "commit", "pull request", "branch", "text generation", "model"],
+        },
+      ],
+    });
+    yield* Setting.declare(SidebarGrouping);
+    yield* Setting.declare(ProjectOrder);
+    yield* Setting.declare(SeparateWorking);
+    yield* Setting.declare(DefaultModel);
+    yield* Setting.declare(HiddenModels);
+    yield* Setting.declare(DefaultPermissions);
+    yield* Setting.declare(DefaultWorkspace);
     yield* Setting.declare(ResponseStreaming);
     yield* Setting.declare(ContinueAfterRestart);
     yield* Setting.declare(Submodules);
