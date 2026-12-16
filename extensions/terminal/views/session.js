@@ -86,7 +86,6 @@ module.exports = function session({ threadId, cwd, startIfEmpty }, call, interru
       take() {
         if (current !== state || pty.access !== "occupied") return;
         error = null;
-        role = undefined;
         const { cols, rows } = info;
         control = invoke("control", { terminalId, attachmentId, cols, rows });
       },

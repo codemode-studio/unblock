@@ -261,6 +261,38 @@ fn delayed_refusal_preserves_draft_across_new_thread_and_switches() {
     );
 }
 
+fn next_upload(rt: &mut Runtime<Window>, rx: &Receiver<Value>, ready: &Receiver<()>) -> Value {
+    loop {
+        if let Ok(request) = rx.try_recv() {
+            return request;
+        }
+        ready
+            .recv_timeout(std::time::Duration::from_secs(3))
+            .expect("file worker did not wake Rune");
+        rt.frame(0.1);
+    }
+}
+
+fn attach_svg(rt: &mut Runtime<Window>, rx: &Receiver<Value>, ready: &Receiver<()>) {
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("icons/attach.svg");
+    rt.click("attach");
+    rt.frame(0.1);
+    rt.resolve_file_dialog_files(Some(vec![file])).unwrap();
+    rt.frame(0.1);
+    let begin = next_upload(rt, rx, ready);
+    reply(rt, &begin, json!({"attachmentId":"att-1","missing":[0]}));
+    let chunk_req = next_upload(rt, rx, ready);
+    reply(rt, &chunk_req, json!({"missing":0}));
+    let finish = next_upload(rt, rx, ready);
+    reply(
+        rt,
+        &finish,
+        json!({"attachment":{"name":"attach.svg","id":"att-1","type":"file"}}),
+    );
+    assert!(rt.find("attachment-0").is_some());
+    assert!(element(rt, "remove-attachment-0").focusable);
+}
+
 #[test]
 fn attachment_chips_stay_visible_while_busy() {
     use std::sync::Arc;
@@ -277,38 +309,7 @@ fn attachment_chips_stay_visible_while_busy() {
         &stream,
         json!({"kind":"snapshot","projection":{"runs":[],"visibleTurnItems":[]}}),
     );
-    let next = |rt: &mut Runtime<Window>| loop {
-        if let Ok(request) = rx.try_recv() {
-            return request;
-        }
-        ready
-            .recv_timeout(std::time::Duration::from_secs(3))
-            .expect("file worker did not wake Rune");
-        rt.frame(0.1);
-    };
-    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("icons/attach.svg");
-    rt.click("attach");
-    rt.frame(0.1);
-    rt.resolve_file_dialog_files(Some(vec![file.clone()]))
-        .unwrap();
-    rt.frame(0.1);
-    let begin = next(&mut rt);
-    reply(
-        &mut rt,
-        &begin,
-        json!({"attachmentId":"att-1","missing":[0]}),
-    );
-    let chunk_req = next(&mut rt);
-    reply(&mut rt, &chunk_req, json!({"missing":0}));
-    let finish = next(&mut rt);
-    reply(
-        &mut rt,
-        &finish,
-        json!({"attachment":{"name":"attach.svg","id":"att-1","type":"file"}}),
-    );
-    assert!(rt.find("attachment-0").is_some());
-    assert!(element(&rt, "remove-attachment-0").focusable);
-
+    attach_svg(&mut rt, &rx, &ready);
     rt.click("model");
     rt.frame(0.2);
     rt.click("model-demo");
@@ -331,9 +332,10 @@ fn attachment_chips_stay_visible_while_busy() {
 
     rt.click("attach");
     rt.frame(0.1);
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("icons/attach.svg");
     rt.resolve_file_dialog_files(Some(vec![file])).unwrap();
     rt.frame(0.1);
-    let begin2 = next(&mut rt);
+    let begin2 = next_upload(&mut rt, &rx, &ready);
     assert!(
         rt.find("attachment-0").is_some(),
         "existing attachment chip vanished while uploading another file"
@@ -344,7 +346,7 @@ fn attachment_chips_stay_visible_while_busy() {
         &begin2,
         json!({"attachmentId":"att-2","missing":[]}),
     );
-    let finish2 = next(&mut rt);
+    let finish2 = next_upload(&mut rt, &rx, &ready);
     reply(
         &mut rt,
         &finish2,
@@ -908,4 +910,86 @@ fn text_delta_streams_incrementally_across_paragraphs() {
     );
     let final_para = format!("{}!", expected_paras[2]);
     assert!(shows(&rt, &final_para));
+}
+
+#[test]
+fn lost_receipt_keeps_a_newer_attachment() {
+    let (mut rt, rx) = live_runtime();
+    let (wake, ready) = channel();
+    rt.update(|s, _| {
+        s.rows.script.set_waker(std::sync::Arc::new(move || {
+            let _ = wake.send(());
+        }))
+    });
+    let snapshot = json!({"kind":"snapshot","projection":{"runs":[],"visibleTurnItems":[]}});
+    let stream = connect(&mut rt, &rx);
+    deliver(&mut rt, &stream, snapshot.clone());
+    rt.click("composer-t");
+    rt.paste("Original");
+    press(&mut rt, rune::Key::Enter);
+    assert_eq!(rx.try_recv().unwrap()["params"]["id"], "threads.send");
+    offline(&mut rt);
+    let stream = connect_thread(&mut rt, &rx);
+    deliver(&mut rt, &stream, snapshot);
+    let check = rx.try_recv().unwrap();
+    answer_projects(&mut rt, &rx);
+    assert_eq!(check["params"]["id"], "threads.checkSend");
+    rt.click("composer-t");
+    rt.paste("New draft");
+    attach_svg(&mut rt, &rx, &ready);
+    reply(
+        &mut rt,
+        &check,
+        json!({"recorded":false,"messageId":"sent:original"}),
+    );
+    rt.frame(0.3);
+    assert!(rt.find("attachment-0").is_some(), "lost newer attachment");
+    assert!(shows(&rt, "New draft"));
+}
+#[test]
+fn create_refusal_does_not_cross_groups() {
+    let (mut rt, rx) = live_header();
+    for id in ["a", "b"] {
+        sidebar_change(
+            &mut rt,
+            json!({"kind":"row.updated","row":{
+              "threadId":id,"projectId":"p","title":id,"section":"active","orderKey":id,
+              "updatedAt":"2026-12-15T10:10:00Z","group":{"id":id,"name":id},
+              "providerInstanceId":"agent","modelSelection":{"instanceId":"agent","model":"demo"}
+            }}),
+        );
+    }
+    let open = |rt: &mut Runtime<Window>, id: &str| {
+        rt.click(&format!("options-active-group-{id}"));
+        rt.frame(0.3);
+        rt.click("group-new-thread");
+        rt.frame(0.3);
+        let list = rx
+            .try_iter()
+            .find(|f| f["params"]["id"] == "projects.list")
+            .unwrap();
+        reply(
+            rt,
+            &list,
+            json!({"projects":[{"id":"p","title":"Project","workspaceRoot":"/repo"}]}),
+        );
+    };
+    open(&mut rt, "a");
+    rt.click("composer-new");
+    rt.paste("Private to A");
+    rt.click("send");
+    rt.frame(0.1);
+    let create = rx.try_recv().unwrap();
+    assert_eq!(create["params"]["input"]["groupId"], "a");
+    open(&mut rt, "b");
+    receive(
+        &mut rt,
+        Data::from_json(&json!({"id":create["id"],"error":{"message":"Failed group A"}})),
+    );
+    assert!(
+        !shows(&rt, "Private to A") && rt.find("send-warning").is_none(),
+        "draft leaked from A"
+    );
+    open(&mut rt, "a");
+    assert!(rt.find("copy-unsent").is_some());
 }

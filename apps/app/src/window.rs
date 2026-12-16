@@ -5675,7 +5675,7 @@ mod tests {
             Data::from_json(&json!({"id":denied["id"],"error":{"message":"Access denied"}})),
         );
         assert!(shows(&rt, "Access denied") && rt.find("terminal-prompt").is_none());
-        assert!(rt.find("terminal-use").is_some() && rx.try_recv().is_err());
+        assert!(rt.find("terminal-control").is_some() && rx.try_recv().is_err());
         rt.click("terminal-menu");
         rt.frame(0.2);
         assert!(rt.find("terminal-end").is_none());

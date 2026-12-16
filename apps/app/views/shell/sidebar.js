@@ -275,7 +275,7 @@ function changeGroup(members, name, live, edit) {
 
 function groupOptions({ key, members }, select, edit, live) {
   const first = members[0];
-  const disabled = !!live?.groupEdits.pending(first.group.id);
+  const disabled = !!live?.groupEdits.get(first.group.id)?.key;
   const act = (run) => () => {
     closeMenu();
     run();

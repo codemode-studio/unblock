@@ -446,7 +446,7 @@ function layout(thread, project, chrome, { preview, projects, connected }) {
   };
 }
 
-function frame(panel, sidebar, children) {
+function frame(panel, sidebar, children, overlay) {
   return ui.row({ w: "full", h: "full", fill: "bg-weak", py: 8, pr: 8 }, [
     ui.motion(
       {
@@ -479,6 +479,7 @@ function frame(panel, sidebar, children) {
     panel.frame,
     panel.toggleButton,
     panel.sidebarToggle,
+    overlay,
   ]);
 }
 

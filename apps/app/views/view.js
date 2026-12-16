@@ -407,7 +407,7 @@ function recoveryToast({
       shadow: "floating",
       fill: "surface-floating",
       enter: "fade spring:0.16",
-      exit: "fade spring:0.12",
+      exit: "none",
     },
     [
       ui.col({ grow: 1, minW: 0, align: "start", gap: 8 }, [

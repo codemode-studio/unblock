@@ -295,9 +295,7 @@ fn live_picked_symlink_uploads_regular_target_and_rejects_dir_symlink() {
     use std::os::unix::fs::symlink;
     use std::sync::Arc;
 
-    let dir =
-        std::path::PathBuf::from(format!("../../.scratch/unb-win-sym-{}", std::process::id()));
-    std::fs::create_dir_all(dir.parent().unwrap()).unwrap();
+    let dir = crate::scratch_path("picked");
     std::fs::create_dir(&dir).unwrap();
     let dir = dir.canonicalize().unwrap();
     let real_file = dir.join("note.txt");

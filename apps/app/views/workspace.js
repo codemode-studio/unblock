@@ -31,13 +31,15 @@ function search(directories, value, limit) {
   };
 }
 
+const empty = { entries: [], truncated: false };
+
 module.exports = (snapshots, changes, { threadId, project }) => {
   const { directories, files } = snapshots.projects[project?.id] ?? { directories: {}, files: {} };
   const sources = changes[threadId]?.preview.sources ?? [];
   const revisions = snapshots.revisions[threadId];
   return {
-    changed: sources.find((source) => source.kind === "working-tree")?.files ?? [],
-    listEntries: (directory) => directories[directory] ?? { entries: [], truncated: false },
+    changed: sources.find((source) => source.kind === "working-tree")?.files ?? empty.entries,
+    listEntries: (directory) => directories[directory] ?? empty,
     searchEntries: (query) => search(directories, query, 50),
     readFile: (path) => {
       const file = files[path];

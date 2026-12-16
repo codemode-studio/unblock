@@ -51,6 +51,7 @@ let modelChoice;
 let created;
 let submission;
 let activeDraft;
+let draftGroup;
 let catalog;
 let catalogPending = false;
 let catalogError;
@@ -198,9 +199,9 @@ function apply(item) {
   if (item.done) {
     record.streaming = false;
     record.status = "completed";
-    return true;
   }
-  return { delta: id };
+  if (record.type === "reasoning") return false;
+  return item.done ? true : { delta: id };
 }
 
 function recover(reason, interrupted) {
@@ -217,7 +218,16 @@ function recover(reason, interrupted) {
   };
   recoveries.set(threadId, send);
   if (preview) return;
-  if (!interrupted) attachments.restore({ threadId, attachments: files });
+  if (threadId === "new" && send.groupId !== draftGroup) {
+    send.edited = true;
+    send.reattach = !!files?.length;
+    refresh();
+    return;
+  }
+  if (!interrupted && files?.length) {
+    attachments.restore({ threadId, attachments: files });
+    send.restoredFiles = true;
+  }
   refresh();
   return { restoreDraft: threadId, text };
 }
@@ -519,7 +529,7 @@ function openFind() {
 function found(frame) {
   const { query, search, revision } = find.pending;
   find.pending = null;
-  if (frame.error) {
+  if (frame.error || (search && !Array.isArray(frame.result?.items))) {
     find.result = null;
     find.error = rpc.reason(frame.error, "Could not find this message. Try again.");
     return;
@@ -528,7 +538,7 @@ function found(frame) {
   if (!search && Array.isArray(frame.result?.entries) && revision === streamRevision) {
     find.cache = { query, revision, total, entries: frame.result.entries };
   }
-  if (search && match?.historyCursor && Array.isArray(frame.result?.items)) {
+  if (search && match?.historyCursor) {
     if (revision === streamRevision)
       find.page = { cursor: match.historyCursor, revision, items: frame.result.items };
   }
@@ -812,8 +822,10 @@ function draftComposer(view, input) {
     refreshModels,
     catalogPending,
     catalogError,
-    recovery: recoveryFor("new"),
-    ungroup() {
+    recovery: recoveries.get("new")?.groupId === draftGroup ? recoveryFor("new") : undefined,
+    chooseGroup(group) {
+      draftGroup = group?.id;
+      if (group) return;
       if (recoveries.get("new")?.groupId === base.group?.id && base.group) recoveries.delete("new");
     },
     ...attachments.controls("new", call, !!pending || !projectReady),
@@ -972,7 +984,7 @@ module.exports = {
     const send = recoveries.get(threadId);
     if (!send) return;
     send.edited = true;
-    if (attachments.take(threadId)?.length) send.reattach = true;
+    if (send.restoredFiles && attachments.take(threadId)?.length) send.reattach = true;
   },
   drain() {
     return outgoing.splice(0);
@@ -1080,8 +1092,7 @@ module.exports = {
     if (connected && (!catalog || (draft && activeDraft !== input.draftVersion))) refreshModels();
     if (activeDraft !== input.draftVersion) {
       draftChoice = null;
-      const stale = recoveries.get("new");
-      if (draft && stale?.groupId && stale.groupId !== input.group?.id) recoveries.delete("new");
+      if (draft) draftGroup = input.group?.id;
     }
     activeDraft = input.draftVersion;
     if (connected && thread && !details && !draft) {

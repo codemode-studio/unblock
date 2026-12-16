@@ -752,8 +752,6 @@ function appendText(threadId, ids) {
     const added = newTail - oldTail;
     if (added > 0) {
       const insertAt = span.start + span.count;
-      const prevEnd = insertAt - 1;
-      const wasLast = prevEnd >= 0 && insertAt === derived.rows.length;
       const extraRows = [];
       const extraVersions = [];
       for (let i = oldTail; i < newTail; i++) {
@@ -762,7 +760,6 @@ function appendText(threadId, ids) {
       }
       derived.rows.splice(insertAt, 0, ...extraRows);
       derived.rowVersions.splice(insertAt, 0, ...extraVersions);
-      if (wasLast) derived.rowVersions[prevEnd]++;
       span.count += added;
       for (const other of derived.streams.values()) {
         if (other !== span && other.start >= insertAt) other.start += added;
@@ -1147,6 +1144,7 @@ function draft(view, input, providers, actions) {
                   marked: drafting.group !== null,
                   onPress: choose(() => {
                     drafting.group = group;
+                    actions?.chooseGroup(group);
                   }),
                 }),
                 menuItem({
@@ -1155,7 +1153,7 @@ function draft(view, input, providers, actions) {
                   marked: drafting.group === null,
                   onPress: choose(() => {
                     drafting.group = null;
-                    actions?.ungroup();
+                    actions?.chooseGroup(null);
                   }),
                 }),
               ])

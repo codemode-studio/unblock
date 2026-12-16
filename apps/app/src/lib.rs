@@ -7,3 +7,14 @@ mod view;
 pub mod window;
 
 pub use icons::icon_names;
+
+#[cfg(test)]
+fn scratch_path(name: &str) -> std::path::PathBuf {
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let base = std::path::Path::new("../../.scratch");
+    std::fs::create_dir_all(base).unwrap();
+    base.join(format!("{name}-{}-{stamp}", std::process::id()))
+}

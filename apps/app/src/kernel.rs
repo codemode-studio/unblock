@@ -74,31 +74,27 @@ impl Kernel {
             let mut last_rejected: Option<String> = None;
             let mut delay = initial_delay;
             loop {
-                if let Ok(socket) = UnixStream::connect(&path) {
-                    let result = session_with_timeout(socket, handshake_timeout, |event| {
-                        if matches!(&event, Event::Connected(_)) {
-                            offline = false;
-                            last_rejected = None;
-                        } else if matches!(&event, Event::Message(frame) if frame["id"].as_str().is_some_and(is_sidebar) && frame["chunk"] == true)
-                        {
-                            delay = initial_delay;
-                        }
-                        emit(event)
-                    });
-                    if let Ok(Some(reason)) = result {
-                        if last_rejected.as_deref() != Some(reason.as_str()) {
-                            if emit(Event::Rejected(reason.clone())).is_err() {
-                                break;
-                            }
-                            last_rejected = Some(reason);
-                        }
-                        offline = true;
+                let forward = |event| {
+                    if matches!(&event, Event::Connected(_)) {
+                        offline = false;
+                    } else if matches!(&event, Event::Message(frame) if frame["id"].as_str().is_some_and(is_sidebar) && frame["chunk"] == true)
+                    {
+                        delay = initial_delay;
                     }
+                    emit(event)
+                };
+                let reason = UnixStream::connect(&path)
+                    .and_then(|socket| session_with_timeout(socket, handshake_timeout, forward))
+                    .ok()
+                    .flatten();
+                if !offline || last_rejected != reason {
+                    let event = reason.clone().map_or(Event::Offline, Event::Rejected);
+                    if emit(event).is_err() {
+                        break;
+                    }
+                    last_rejected = reason;
+                    offline = true;
                 }
-                if !offline && emit(Event::Offline).is_err() {
-                    break;
-                }
-                offline = true;
                 if !matches!(
                     stopped.recv_timeout(delay),
                     Err(mpsc::RecvTimeoutError::Timeout)
@@ -389,25 +385,21 @@ mod tests {
     }
 
     #[test]
-    fn repeated_handshake_failures_emit_offline_once() {
+    fn reconnect_reports_only_transitions_between_offline_rejected_and_connected() {
         use std::os::unix::net::UnixListener;
-        let socket_path =
-            PathBuf::from(format!("../../.scratch/retry-{}.sock", std::process::id()));
-        std::fs::create_dir_all(socket_path.parent().unwrap()).unwrap();
+        let socket_path = crate::scratch_path("retry");
         let listener = UnixListener::bind(&socket_path).unwrap();
         let mut kernel = Kernel::new(socket_path.clone());
-        kernel.start_with(
-            Arc::new(|| {}),
-            HANDSHAKE_TIMEOUT,
-            Duration::from_millis(10),
-        );
+        kernel.start_with(Arc::new(|| {}), HANDSHAKE_TIMEOUT, Duration::from_millis(1));
         let (done, attempts) = mpsc::channel();
         thread::spawn(move || {
-            for attempt in 0..5 {
+            for attempt in 0..10 {
                 let (mut stream, _) = listener.accept().unwrap();
                 let mut hello = String::new();
                 BufReader::new(&stream).read_line(&mut hello).unwrap();
-                if attempt == 2 {
+                if matches!(attempt, 3 | 4 | 6 | 7) {
+                    writeln!(stream, "{}", json!({"id":"0","result":{"protocol":2}})).unwrap();
+                } else if attempt == 2 {
                     writeln!(
                         stream,
                         "{}",
@@ -435,8 +427,16 @@ mod tests {
         std::fs::remove_file(socket_path).unwrap();
         assert_eq!(
             events,
-            vec!["offline", "connected", "offline"],
-            "expected one Offline before connect and one Offline after disconnect, got {events:?}"
+            vec![
+                "offline",
+                "connected",
+                "offline",
+                "rejected",
+                "offline",
+                "rejected",
+                "offline"
+            ],
+            "expected only transitions across unreachable and rejected sessions, got {events:?}"
         );
     }
 

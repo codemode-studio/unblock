@@ -251,9 +251,7 @@ mod tests {
     #[test]
     fn read_file_follows_regular_symlinks_and_rejects_unsafe_targets() {
         use std::os::unix::fs::symlink;
-        let dir =
-            std::path::PathBuf::from(format!("../../.scratch/unb-files-{}", std::process::id()));
-        std::fs::create_dir_all(dir.parent().unwrap()).unwrap();
+        let dir = crate::scratch_path("files");
         std::fs::create_dir(&dir).unwrap();
         let dir = dir.canonicalize().unwrap();
         let target = dir.join("real.txt");

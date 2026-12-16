@@ -78,6 +78,7 @@ function visibleSnapshot(state, workspace) {
     cached.ignored === state.ignored &&
     cached.expandedVersion === state.expandedVersion &&
     cached.revealing === state.revealing &&
+    cached.changed === workspace.changed &&
     cached.dataVersion === dataVersion
   ) {
     return cached;
@@ -96,6 +97,7 @@ function visibleSnapshot(state, workspace) {
     ignored: state.ignored,
     expandedVersion: state.expandedVersion,
     revealing: state.revealing,
+    changed: workspace.changed,
     dataVersion: resolvedDataVersion,
     result,
     tail,
@@ -297,7 +299,7 @@ function files({ threadId, tab, workspace, open }) {
         shrink: false,
         count: totalCount,
         estimatedRowHeight: 32,
-        version: [threadId, snapshot.id, state.selected ?? "", scrollToIndex],
+        version: [threadId, snapshot.id, state.selected ?? ""],
         ...(scrollToIndex >= 0 ? { scrollToIndex } : {}),
         rowKey: (i) =>
           i < entries.length

@@ -472,3 +472,29 @@ fn cleanup_toasts_survive_reconnect_and_open_their_own_folder() {
     rt.frame(0.3);
     assert!(shows(&rt, "Couldn’t remove worktree un/second."));
 }
+
+#[test]
+fn cleanup_before_removal_survives_disconnect_and_fullscreen() {
+    let (mut rt, _rx) = live_header();
+    rt.update(|s,_| {
+        s.shell.script.call("patch",[Data::from_json(&json!({"t":{"deleteError":{"title":"Live","error":"cleanup failed","folder":"/repo/wt"}}}))]).unwrap();
+    });
+    offline(&mut rt);
+    sidebar_change(
+        &mut rt,
+        json!({"kind":"snapshot","rows":[],"projects":[],"olderSettled":[]}),
+    );
+    rt.frame(0.3);
+    assert!(
+        rt.find("delete-open-folder").is_some(),
+        "lost recovery on reconnect"
+    );
+    restore_sidebar(&mut rt);
+    open_surface(&mut rt, "surface-terminal");
+    rt.click("panel-expand");
+    rt.frame(0.5);
+    assert!(
+        rt.find("page").is_none() && rt.find("delete-open-folder").is_some(),
+        "hidden recovery in fullscreen"
+    );
+}
