@@ -633,6 +633,22 @@ await verify(async (socket) => {
       await capture("no-project-answer");
       assert.deepEqual(await run("projects.list"), projects);
       passed("No project kept the draft and ran outside the checkouts without adding a project");
+
+      await tap(threadId);
+      await wait({ key: "composer-" + threadId, text: resumed });
+      const unsent = "Keep this note about the upload retries.";
+      await type(threadId, unsent);
+      await run("threads.delete", { threadId });
+      await wait({ key: "composer-new", text: unsent });
+      const recoveredDraft = await capture("deleted-while-typing");
+      assert.ok(
+        recoveredDraft.some((e) => e.key === "composer-new" && e.focused && e.text === unsent),
+      );
+      assert.ok(recoveredDraft.some((e) => e.key === "header-project" && e.text === "No project"));
+      assert.ok(
+        !recoveredDraft.some((e) => e.key === "thread-options" || e.key === "draft-workspace"),
+      );
+      passed("Deleting the selected thread from the CLI preserved the unsent draft in No project");
     } catch (error) {
       await capture("failure").catch(() => {});
       throw error;

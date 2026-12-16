@@ -8,6 +8,7 @@ const {
   recoveryToasts,
   openFolder,
   motion,
+  noProject,
   slot,
   windowDrag,
 } = require("./view");
@@ -20,6 +21,8 @@ const lostProjectEdit = "Connection lost. Check the project before trying again.
 let data = { rows: [], projects: [], olderSettled: [] };
 let snapshot = sidebar.indexSidebar(data, []);
 let selection;
+let offPage;
+let existenceCheck;
 let last;
 let connected = false;
 let revealProject;
@@ -73,6 +76,11 @@ function listedProjects(frame) {
 }
 
 function receive(frame) {
+  if (existenceCheck && frame.id === existenceCheck) {
+    existenceCheck = null;
+    if (!frame.error && frame.result?.exists === false) return { deletedThread: selection };
+    return;
+  }
   if (projectsList && frame.id === projectsList) {
     projectsList = null;
     listedProjects(frame);
@@ -211,6 +219,7 @@ function editGroup(group, name) {
 
 function disconnect() {
   connection++;
+  existenceCheck = null;
   outgoing.length = 0;
   projectsList = null;
   for (const edits of [projectEdits, groupEdits]) {
@@ -239,6 +248,10 @@ function select(id, project, member) {
       draftVersion++;
     }
     refreshProjects();
+  }
+  if (selection !== id) {
+    offPage = null;
+    existenceCheck = null;
   }
   selection = id;
 }
@@ -316,6 +329,16 @@ function toasts(draft, chrome, panel) {
 
 module.exports = {
   select,
+  deleted(id) {
+    panels.remove(id);
+    if (snapshot.threads.has(id)) {
+      update(data.rows, "threadId", id);
+      reindex();
+    }
+    if (selection !== id) return;
+    select("new", noProject);
+    return id;
+  },
   subscribe,
   drain: () => outgoing.splice(0),
   receive,
@@ -359,11 +382,12 @@ module.exports = {
       return;
     }
     let changedProjects = false;
+    let checkSelection = false;
     for (const { item } of frame.result) {
       switch (item.kind) {
         case "snapshot": {
           data = item;
-          last = data.rows.find((t) => t.threadId === last?.threadId);
+          checkSelection = true;
           error = null;
           const present = new Set(data.rows.map((t) => t.threadId));
           for (const [id, entry] of deleteErrors) {
@@ -377,7 +401,6 @@ module.exports = {
             connected = true;
             refreshProjects();
           }
-          if (selection !== "new" && !present.has(selection)) selection = null;
           break;
         }
         case "row.updated": {
@@ -388,9 +411,9 @@ module.exports = {
         }
         case "row.removed":
           update(data.rows, "threadId", item.threadId);
-          panels.remove(item.threadId);
+          if (selection !== item.threadId) panels.remove(item.threadId);
           if (deleteErrors.has(item.threadId)) deleteErrors.get(item.threadId).active = true;
-          if (selection === item.threadId) selection = null;
+          if (selection === item.threadId) checkSelection = true;
           break;
         case "project.updated":
           changedProjects = true;
@@ -411,10 +434,18 @@ module.exports = {
         draftMember = { ...draftMember, group: member.group };
     }
     const previous = snapshot.threads.get(selection);
+    const previousProject = snapshot.projectById.get(previous?.projectId);
     if (changedProjects && (layout === "by-project" || selection === "new")) refreshProjects(true);
     reindex();
     selection ??= snapshot.threads.keys().next().value;
     const current = snapshot.threads.get(selection);
+    if (current) {
+      offPage = null;
+      existenceCheck = null;
+    } else if (checkSelection && selection && selection !== "new") {
+      if (previous) offPage = { thread: previous, project: previousProject };
+      if (!existenceCheck) existenceCheck = invoke("threads.exists", { threadId: selection });
+    }
     if (
       current &&
       (current.section !== previous?.section || current.group?.id !== previous?.group?.id)
@@ -428,12 +459,12 @@ module.exports = {
     return connected ? sidebar.overlay(snapshot, id) : null;
   },
   render(view, chrome) {
-    const known = snapshot.threads.get(selection);
+    const known = snapshot.threads.get(selection) ?? offPage?.thread;
     if (known) last = known;
     const draft = selection === "new";
     const thread =
       known ?? (selection && !draft ? { threadId: selection, title: "New thread" } : null);
-    const project = snapshot.projectById.get(thread?.projectId);
+    const project = snapshot.projectById.get(thread?.projectId) ?? offPage?.project;
     const draftInput = draft
       ? {
           draftVersion,

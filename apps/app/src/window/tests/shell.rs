@@ -415,8 +415,17 @@ fn cleanup_toasts_survive_reconnect_and_open_their_own_folder() {
     );
     assert!(rt.find("delete-error").is_some() && rt.find("delete-open-folder").is_some());
 
+    assert!(rt.find("composer-new").is_some());
+    assert!(rx.try_iter().all(|r| r["method"] == "@effect/rpc/Interrupt"
+        || matches!(
+            r["params"]["id"].as_str(),
+            Some("threads.providers" | "projects.list" | "threads.exists")
+        )));
     offline(&mut rt);
-    connect(&mut rt, &rx);
+    sidebar_change(
+        &mut rt,
+        json!({"kind":"snapshot","rows":[],"projects":[],"olderSettled":[]}),
+    );
     assert!(
         rt.find("delete-error").is_some() && rt.find("delete-open-folder").is_some(),
         "needed worktree cleanup recovery toast must survive transient disconnect/reconnect"
@@ -433,8 +442,8 @@ fn cleanup_toasts_survive_reconnect_and_open_their_own_folder() {
     rt.frame(0.3);
     assert!(rt.find("kernel-error").is_some() && shows(&rt, "Protocol mismatch."));
     assert!(
-        rt.find("header-t").is_some(),
-        "kernel-error toast must not wipe out the thread header when sidebar is collapsed"
+        rt.find("header-new").is_some(),
+        "kernel-error toast must not wipe out the draft header when sidebar is collapsed"
     );
     rt.click("kernel-error-dismiss");
     rt.frame(0.3);
@@ -497,4 +506,89 @@ fn cleanup_before_removal_survives_disconnect_and_fullscreen() {
         rt.find("page").is_none() && rt.find("delete-open-folder").is_some(),
         "hidden recovery in fullscreen"
     );
+}
+
+#[test]
+fn live_deleted_thread_moves_unsent_text_to_no_project_only_after_confirmation() {
+    let (mut rt, rx) = live_header();
+    rt.click("composer-t");
+    rt.paste("Keep my text");
+    rt.frame(0.1);
+    sidebar_change(&mut rt, json!({"kind":"row.removed","threadId":"t"}));
+    assert!(
+        rt.find("composer-t").is_some(),
+        "paging must not close the selected thread"
+    );
+    let check = rx.try_recv().unwrap();
+    assert_eq!(
+        check["params"],
+        json!({"id":"threads.exists","input":{"threadId":"t"}})
+    );
+    reply(&mut rt, &check, json!({"exists":true}));
+    assert!(shows(&rt, "Keep my text") && rt.find("header-t").is_some());
+    offline(&mut rt);
+    assert!(shows(&rt, "Keep my text"));
+    sidebar_change(
+        &mut rt,
+        json!({"kind":"snapshot","projects":[],"rows":[],"olderSettled":[]}),
+    );
+    let check = rx
+        .try_iter()
+        .find(|r| r["params"]["id"] == "threads.exists")
+        .unwrap();
+    assert_eq!(
+        element(&rt, "header-project").text.as_deref(),
+        Some("Project"),
+        "the project must remain visible until deletion is confirmed"
+    );
+    reply(&mut rt, &check, json!({"exists":false}));
+    assert!(shows(&rt, "Keep my text") && rt.find("composer-new").is_some());
+    assert_eq!(
+        element(&rt, "header-project").text.as_deref(),
+        Some("No project")
+    );
+    assert!(rt.find("thread-options").is_none() && rt.find("draft-workspace").is_none());
+    assert!(rx.try_iter().all(|r| !matches!(
+        r["params"]["id"].as_str(),
+        Some("threads.send" | "threads.create")
+    )));
+}
+
+#[test]
+fn live_deleted_thread_event_preserves_both_drafts_before_sidebar_update() {
+    let (mut rt, rx) = live_runtime();
+    let stream = connect(&mut rt, &rx);
+    rt.update(|s, _| {
+        s.text_fields
+            .entry("composer-new".into())
+            .or_default()
+            .replace_text("Earlier draft")
+    });
+    rt.click("composer-t");
+    rt.paste("Unsent reply");
+    rt.frame(0.1);
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"event","event":{"type":"thread.deleted","payload":{"id":"t","deletedAt":"2026-12-15T11:30:00Z"}}}),
+    );
+    assert!(
+        rt.find("composer-new").is_some(),
+        "confirmed deletion must exit the missing thread"
+    );
+    assert_eq!(
+        element(&rt, "header-project").text.as_deref(),
+        Some("No project")
+    );
+    sidebar_change(&mut rt, json!({"kind":"row.removed","threadId":"t"}));
+    rt.update(|s, _| {
+        assert_eq!(
+            s.text_fields["composer-new"].text,
+            "Earlier draft\n\nUnsent reply"
+        )
+    });
+    assert!(rx.try_iter().all(|r| !matches!(
+        r["params"]["id"].as_str(),
+        Some("threads.send" | "threads.create" | "threads.exists")
+    )));
 }

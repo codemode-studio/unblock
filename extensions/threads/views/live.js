@@ -557,7 +557,8 @@ function refreshDetails() {
 function finishEdit(threadId, edit, error, interrupted = false) {
   edits.delete(threadId);
   if (edit.deletion) {
-    if (!error) edit.deletion.deleted = true;
+    if (!error || error.startsWith(`Thread ${threadId} is deleted, but `))
+      edit.deletion.deleted = true;
     if (error) {
       edit.deletion.discardWorktree = undefined;
       edit.deletion.warning = error;
@@ -689,6 +690,7 @@ function receive(frame) {
               edit.deletion ? "Could not delete the thread." : "Could not update the thread.",
             );
       finishEdit(threadId, edit, error, interrupted);
+      if (edit.deletion?.deleted) return { deletedThread: threadId };
       return;
     }
   }
@@ -716,6 +718,12 @@ function receive(frame) {
     let deltas = null;
     for (const { item } of frame.result) {
       if (frame.id !== stream) break;
+      if (
+        item.kind === "event" &&
+        item.event.type === "thread.deleted" &&
+        item.event.payload.id === active
+      )
+        return { deletedThread: active };
       const change = apply(item);
       if (change === true) full = true;
       else if (change) (deltas ??= new Set()).add(change.delta);

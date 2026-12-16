@@ -500,7 +500,8 @@ impl Window {
             return self.shell.script.call("sidebar", [frame]);
         }
         if id.is_some_and(|id| id.starts_with("shell:")) {
-            return self.shell.script.call("receive", [frame]);
+            let result = self.shell.script.query("receive", [frame])?;
+            return self.update_composer(result);
         }
         let result = self.rows.script.query("receive", [frame])?;
         self.update_composer(result)
@@ -513,7 +514,25 @@ impl Window {
     }
 
     fn update_composer(&mut self, result: Data) -> Result<(), rune_psychoscript::ScriptError> {
-        if let Data::String(thread_id) = result {
+        if let Some(id) = result.get("deletedThread").as_str() {
+            if let Data::String(id) = self
+                .shell
+                .script
+                .query("deleted", [Data::String(id.to_owned())])?
+                && let Some(reply) = self.text_fields.remove(&format!("composer-{id}"))
+                && !reply.text.is_empty()
+            {
+                let draft = self
+                    .text_fields
+                    .entry("composer-new".to_owned())
+                    .or_default();
+                if draft.text.is_empty() {
+                    *draft = reply;
+                } else {
+                    draft.replace_text(format!("{}\n\n{}", draft.text, reply.text));
+                }
+            }
+        } else if let Data::String(thread_id) = result {
             if let Some(draft) = self.text_fields.remove("composer-new") {
                 self.text_fields
                     .insert(format!("composer-{thread_id}"), draft);
@@ -7736,8 +7755,11 @@ diff --git a/unresolved "b/\377"
             &mut rt,
             json!({"kind":"row.updated","row":{"threadId":"other","projectId":"p","title":"Other","section":"active","orderKey":"b","updatedAt":"2026-12-15T10:10:00Z"}}),
         );
+        press(&mut rt, rune::Key::Escape);
+        rt.frame(0.3);
         rt.click("other");
         rt.frame(0.3);
+        assert!(rt.find("header-other").is_some());
         let composer = rect(&rt, "composer");
         receive(&mut rt, fail(&next, "Cleanup failed."));
         assert!(!shows(&rt, "Cleanup failed."));
@@ -7772,7 +7794,9 @@ diff --git a/unresolved "b/\377"
         rt.frame(0.3);
         let request = rx.try_recv().unwrap();
         sidebar_change(&mut rt, json!({"kind":"row.removed","threadId":"t"}));
-        assert!(shows(&rt, "No threads") && rt.find("delete-error").is_none());
+        assert!(rt.find("composer-t").is_some() && rt.find("delete-error").is_none());
+        let probe = rx.try_recv().unwrap();
+        assert_eq!(probe["params"]["id"], "threads.exists");
         let reason =
             "Thread t is deleted, but Could not remove the worktree of thread t. Git said: locked.";
         receive(
@@ -7783,6 +7807,8 @@ diff --git a/unresolved "b/\377"
             })),
         );
         assert!(shows(&rt, "Thread deleted") && rt.find("delete-error-dismiss").is_some());
+        assert!(rt.find("composer-new").is_some());
+        reply(&mut rt, &probe, json!({"exists":false}));
         assert!(shows(&rt, "Couldn’t remove worktree un/616cbc1d."));
         let [x, _, width, _] = rect(&rt, "delete-error");
         let [left, _, button_width, height] = rect(&rt, "delete-open-folder");
@@ -7798,7 +7824,11 @@ diff --git a/unresolved "b/\377"
         assert_eq!(requests.len(), 1);
         assert_eq!(requests[0].action, rune::PathAction::Open);
         assert_eq!(requests[0].path, std::path::Path::new("/repo/checkout 1"));
-        assert!(rx.try_recv().is_err());
+        assert!(rx.try_iter().all(|r| r["method"] == "@effect/rpc/Interrupt"
+            || matches!(
+                r["params"]["id"].as_str(),
+                Some("threads.providers" | "projects.list")
+            )));
     }
 
     #[test]
