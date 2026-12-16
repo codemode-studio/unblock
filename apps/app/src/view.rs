@@ -1146,7 +1146,7 @@ fn drag_handle() -> HostNode {
         };
         let horizontal = args.flag("horizontal");
         let child = if horizontal {
-            child.cursor(rune::Cursor::ResizeEw)
+            child.cursor(rune::Cursor::ResizeColumn)
         } else {
             child
         };

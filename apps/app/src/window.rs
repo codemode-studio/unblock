@@ -8551,6 +8551,23 @@ diff --git a/unresolved "b/\377"
         rt.frame(0.3);
         assert!(rt.find("diff-scope").is_some());
         let (x, y) = rt.find("panel-resize").unwrap();
+        let gap = |rt: &Runtime<Window>| {
+            let [left, _, width, _] = rect(rt, "page");
+            rect(rt, "panel")[0] - left - width
+        };
+        assert_eq!(gap(&rt), 8.);
+        let pixels = |rt: &mut Runtime<Window>| {
+            rt.capture_subtree_pixels("panel-resize")
+                .unwrap()
+                .to_rgba()
+                .unwrap()
+                .2
+        };
+        let idle = pixels(&mut rt);
+        rt.pointer_move(x, y);
+        rt.frame(0.3);
+        assert!(pixels(&mut rt) == idle, "hover painted the panel gap");
+        assert_eq!(rt.cursor(), rune::Cursor::ResizeColumn);
         rt.pointer_down(x, y);
         for i in 1..=5 {
             rt.pointer_move(x - i as f32 * 16., y);
@@ -8559,6 +8576,7 @@ diff --git a/unresolved "b/\377"
         rt.pointer_up(x - 80., y);
         rt.frame(0.3);
         assert_eq!(rect(&rt, "panel")[2], 600.);
+        assert_eq!(gap(&rt), 8.);
         rt.click("panel-new");
         rt.frame(0.3);
         assert!(rt.find("surface-diff").is_some());

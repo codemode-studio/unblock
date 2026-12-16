@@ -289,7 +289,6 @@ function layout(thread, project, chrome, { preview, projects, connected }) {
               w: 8,
               h: "full",
               shrink: false,
-              hover: "surface-hover",
             }),
           ],
         )
