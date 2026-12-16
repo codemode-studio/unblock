@@ -254,6 +254,12 @@ fn live_bots_lists_inspects_memory_sends_and_manages_bots_without_showing_model(
         &machine,
         json!({"machine":"ed25519:opaque-machine-key","name":"Studio"}),
     );
+    let routines = next_page_rpc(&rx, "automations.list");
+    reply(
+        &mut rt,
+        &routines,
+        json!({"automations":[{"id":"auto-1","name":"Nightly check","enabled":true,"triggers":[]}]}),
+    );
     assert!(shows(&rt, "Studio"));
     assert!(
         shows(&rt, "What changed?"),
@@ -597,6 +603,208 @@ fn new_bot_modal_creates_bot_without_leaving_the_current_view() {
         .find(|f| f["params"]["id"] == "bots.get")
         .expect("expected bots.get after creation");
     assert_eq!(get["params"]["input"], json!({"bot": "bot-reviewer"}));
+}
+
+#[test]
+fn bot_inspector_settings_routines_memory_and_chat_bubbles_work_end_to_end() {
+    let (mut rt, rx) = live_header();
+    rt.click("Bots");
+    rt.frame(0.2);
+    rt.click("Bots");
+    rt.frame(0.2);
+    let list = next_page_rpc(&rx, "bots.list");
+    let bot = json!({
+        "id": "bot-chief",
+        "name": "Chief of Staff",
+        "avatar": {"color": "green"},
+        "instructions": "Keep dependencies current.",
+        "modelSelection": {"instanceId": "codex", "model": "mini"},
+        "accessMode": "auto-accept-edits",
+        "machine": "local",
+        "threadId": "t-chief",
+        "memoryPath": "/tmp/chief/memory",
+        "chainDepth": 0,
+        "routines": ["auto-1"],
+        "createdAt": 1,
+        "updatedAt": 1
+    });
+    reply(&mut rt, &list, json!({"bots": [bot]}));
+    rt.click("bot-chief");
+    rt.frame(0.2);
+
+    // Deliver bot chat with assistant reply, ordinary tool call (must stay hidden),
+    // bots.startThread (must render thread card), and bots.send (must render peer note).
+    let subscription = rx
+        .try_iter()
+        .find(|f| f["method"] == "stream.subscribe")
+        .unwrap();
+    deliver(
+        &mut rt,
+        subscription["id"].as_str().unwrap(),
+        json!({
+            "kind": "snapshot",
+            "projection": {
+                "thread": {"id": "t-chief"},
+                "runs": [{"id": "r1", "status": "completed"}],
+                "visibleTurnItems": [
+                    {"item": {"id": "u1", "type": "user_message", "runId": "r1", "text": "<bot-instructions>\nKeep dependencies current.\n</bot-instructions>\n\nCheck repos"}},
+                    {"item": {"id": "c1", "type": "command_execution", "runId": "r1", "command": "secret-shell-cmd", "status": "completed", "exitCode": 0}},
+                    {"item": {"id": "m1", "type": "mcp_tool_call", "runId": "r1", "toolName": "unblock_bots_send", "status": "completed", "input": {"bot": "Shipwright", "text": "watch #212"}}},
+                    {"item": {"id": "m2", "type": "mcp_tool_call", "runId": "r1", "toolName": "unblock_bots_startThread", "status": "completed", "input": {"title": "Effect 4 upgrade"}, "output": {"threadId": "t-upgrade"}}},
+                    {"item": {"id": "a1", "type": "assistant_message", "runId": "r1", "phase": "final_answer", "text": "Morning! Opened upgrade thread."}}
+                ]
+            }
+        }),
+    );
+
+    let get = rx
+        .try_iter()
+        .find(|f| f["params"]["id"] == "bots.get")
+        .expect("expected bots.get");
+    reply(
+        &mut rt,
+        &get,
+        json!({"bot": bot, "index": "Tracks repos.", "notes": ["deps.md"]}),
+    );
+    let routines_req = rx
+        .try_iter()
+        .find(|f| f["params"]["id"] == "automations.list")
+        .expect("expected automations.list when bot has routines");
+    reply(
+        &mut rt,
+        &routines_req,
+        json!({"automations": [{
+            "id": "auto-1",
+            "name": "Dependency sweep",
+            "enabled": true,
+            "triggers": [{"id": "tr-1", "kind": "schedule", "timeOfDay": "08:00", "weekdays": [1]}]
+        }]}),
+    );
+
+    // Chat bubbles + artifacts check
+    assert!(shows(&rt, "Morning! Opened upgrade thread."));
+    assert!(
+        rt.find("bot-bubble-a1-0").is_some(),
+        "Bot assistant messages must render inside a bot bubble"
+    );
+    assert!(
+        !shows(&rt, "secret-shell-cmd") && !shows(&rt, "tool call"),
+        "Bot chat must hide ordinary coding tool calls"
+    );
+    assert!(
+        rt.find("bot-note-m1").is_some(),
+        "bots.send should render a peer-bot note"
+    );
+    assert!(
+        rt.find("bot-thread-t-upgrade").is_some(),
+        "bots.startThread should render a clickable thread card"
+    );
+
+    // Inspector routines: toggle + add + run
+    assert!(shows(&rt, "Dependency sweep"));
+    assert!(shows(&rt, "Mondays 08:00"));
+    rt.click("bot-routine-toggle-auto-1");
+    rt.frame(0.2);
+    let toggle = next_page_rpc(&rx, "automations.setEnabled");
+    assert_eq!(
+        toggle["params"]["input"],
+        json!({"automationId": "auto-1", "enabled": false})
+    );
+    reply(
+        &mut rt,
+        &toggle,
+        json!({"automation": {
+            "id": "auto-1",
+            "name": "Dependency sweep",
+            "enabled": false,
+            "triggers": [{"id": "tr-1", "kind": "schedule", "timeOfDay": "08:00", "weekdays": [1]}]
+        }}),
+    );
+
+    rt.click("bot-routine-add");
+    rt.frame(0.2);
+    rt.click("bot-routine-name");
+    rt.paste("Nightly check");
+    rt.click("bot-routine-prompt");
+    rt.paste("Check CI status");
+    rt.frame(0.2);
+    rt.click("bot-routine-submit");
+    rt.frame(0.2);
+    let add_routine = next_page_rpc(&rx, "bots.addRoutine");
+    assert_eq!(add_routine["params"]["input"]["bot"], "bot-chief");
+    assert_eq!(add_routine["params"]["input"]["name"], "Nightly check");
+    assert_eq!(add_routine["params"]["input"]["prompt"], "Check CI status");
+    reply(
+        &mut rt,
+        &add_routine,
+        json!({"botId": "bot-chief", "automationId": "auto-2", "routines": ["auto-1", "auto-2"]}),
+    );
+    for req in rx.try_iter() {
+        if req["params"]["id"] == "bots.get" {
+            reply(
+                &mut rt,
+                &req,
+                json!({"bot": bot, "index": "Tracks repos.", "notes": ["deps.md"]}),
+            );
+        } else if req["params"]["id"] == "automations.list" {
+            reply(&mut rt, &req, json!({"automations": []}));
+        }
+    }
+
+    // Inline instructions save
+    rt.click("bot-inspector-instructions");
+    rt.paste(" Never merge.");
+    rt.frame(0.2);
+    rt.click("bot-instructions-save");
+    rt.frame(0.2);
+    let upd = next_page_rpc(&rx, "bots.update");
+    assert_eq!(upd["params"]["input"]["bot"], "bot-chief");
+    assert!(
+        upd["params"]["input"]["instructions"]
+            .as_str()
+            .unwrap()
+            .contains("Never merge.")
+    );
+    reply(&mut rt, &upd, json!({"bot": bot}));
+
+    // Memory consolidate
+    rt.click("bot-memory");
+    rt.frame(0.2);
+    rt.click("bot-memory-consolidate");
+    rt.frame(0.2);
+    let cons = next_page_rpc(&rx, "bots.consolidate");
+    assert_eq!(
+        cons["params"]["input"],
+        json!({"bot": "bot-chief", "force": true})
+    );
+    reply(
+        &mut rt,
+        &cons,
+        json!({"botId": "bot-chief", "consolidated": true, "reason": null, "messageCount": 3, "threadId": "t-chief", "runId": "r2"}),
+    );
+    assert!(shows(&rt, "Consolidating 3 messages."));
+
+    // Edit bot modal from header options
+    rt.click("bot-options");
+    rt.frame(0.2);
+    rt.click("bot-settings");
+    rt.frame(0.2);
+    assert!(rt.find("modal-new-bot").is_some());
+    assert!(rt.find("bot-edit-delete").is_some());
+    let prov = rx
+        .try_iter()
+        .find(|f| f["params"]["id"] == "threads.providers")
+        .expect("expected threads.providers when opening Bot settings");
+    reply(&mut rt, &prov, setup_catalog());
+    rt.click("bot-create-color-purple");
+    rt.frame(0.2);
+    rt.click("bot-create-submit");
+    rt.frame(0.2);
+    let save_bot = next_page_rpc(&rx, "bots.update");
+    assert_eq!(save_bot["params"]["input"]["bot"], "bot-chief");
+    assert_eq!(save_bot["params"]["input"]["avatar"]["color"], "purple");
+    reply(&mut rt, &save_bot, json!({"bot": bot}));
+    assert!(rt.find("modal-new-bot").is_none());
 }
 include!("writer.rs");
 include!("spaces.rs");

@@ -61,8 +61,9 @@ function firstReadyModel(providers) {
   return null;
 }
 
-module.exports = function createNewBotModal({ invoke, onCreated }) {
+module.exports = function createBotModal({ invoke, onCreated, onUpdated, onRemoved }) {
   let open = false;
+  let editing = null;
   let tab = "general";
   let name = "";
   let color = "blue";
@@ -76,7 +77,11 @@ module.exports = function createNewBotModal({ invoke, onCreated }) {
   let providers = null;
   let providersKey = null;
   let providersError = null;
-  let createKey = null;
+  let saveKey = null;
+  let removeKey = null;
+  let consolidateKey = null;
+  let consolidateNote = null;
+  let confirmRemove = false;
   let error = null;
   let fieldVersion = 0;
 
@@ -86,8 +91,20 @@ module.exports = function createNewBotModal({ invoke, onCreated }) {
     providersKey = invoke("threads.providers", {});
   }
 
+  function resetTransient() {
+    openMenu = null;
+    error = null;
+    saveKey = null;
+    removeKey = null;
+    consolidateKey = null;
+    consolidateNote = null;
+    confirmRemove = false;
+    fieldVersion++;
+  }
+
   function show(initialModel, cachedProviders) {
     open = true;
+    editing = null;
     tab = "general";
     name = "";
     color = "blue";
@@ -97,10 +114,27 @@ module.exports = function createNewBotModal({ invoke, onCreated }) {
     accessMode = "auto-accept-edits";
     dailyMemory = false;
     dailyMemoryTime = "03:00";
-    openMenu = null;
-    error = null;
-    createKey = null;
-    fieldVersion++;
+    resetTransient();
+    if (Array.isArray(cachedProviders) && cachedProviders.length) {
+      providers = cachedProviders;
+    }
+    if (!providers) fetchProviders();
+  }
+
+  function edit(bot, cachedProviders, initialTab = "general") {
+    if (!bot) return;
+    open = true;
+    editing = bot;
+    tab = initialTab;
+    name = bot.name ?? "";
+    color = bot.avatar?.color ?? colorForName(name);
+    colorPicked = true;
+    instructions = bot.instructions ?? "";
+    modelSelection = bot.modelSelection ?? firstReadyModel(cachedProviders ?? providers);
+    accessMode = bot.accessMode ?? "auto-accept-edits";
+    dailyMemory = false;
+    dailyMemoryTime = "03:00";
+    resetTransient();
     if (Array.isArray(cachedProviders) && cachedProviders.length) {
       providers = cachedProviders;
     }
@@ -109,7 +143,10 @@ module.exports = function createNewBotModal({ invoke, onCreated }) {
 
   function close() {
     open = false;
+    editing = null;
     openMenu = null;
+    confirmRemove = false;
+    consolidateNote = null;
     error = null;
   }
 
@@ -126,16 +163,49 @@ module.exports = function createNewBotModal({ invoke, onCreated }) {
       }
       return true;
     }
-    if (frame.id === createKey) {
-      createKey = null;
+    if (frame.id === saveKey) {
+      const wasEditing = !!editing;
+      saveKey = null;
       if (frame.error) {
         error = rpc.interrupted(frame.error)
-          ? "Connection lost while creating the bot. Check your bots before trying again."
-          : rpc.reason(frame.error, "Unable to create bot.");
+          ? wasEditing
+            ? "Connection lost while saving changes. Check your bot before trying again."
+            : "Connection lost while creating the bot. Check your bots before trying again."
+          : rpc.reason(frame.error, wasEditing ? "Unable to update bot." : "Unable to create bot.");
       } else if (frame.result?.bot) {
         const bot = frame.result.bot;
         close();
-        onCreated?.(bot);
+        if (wasEditing) onUpdated?.(bot);
+        else onCreated?.(bot);
+      }
+      return true;
+    }
+    if (frame.id === removeKey) {
+      const removedId = editing?.id;
+      removeKey = null;
+      if (frame.error) {
+        confirmRemove = false;
+        error = rpc.interrupted(frame.error)
+          ? "Connection lost while deleting the bot. Check your bots before trying again."
+          : rpc.reason(frame.error, "Unable to delete bot.");
+      } else {
+        close();
+        if (removedId) onRemoved?.(removedId);
+      }
+      return true;
+    }
+    if (frame.id === consolidateKey) {
+      consolidateKey = null;
+      if (frame.error) {
+        error = rpc.reason(frame.error, "Unable to consolidate memory.");
+      } else if (frame.result?.consolidated) {
+        const count = frame.result.messageCount ?? 0;
+        consolidateNote =
+          count > 0
+            ? "Consolidating " + count + (count === 1 ? " message." : " messages.")
+            : "Consolidation started.";
+      } else {
+        consolidateNote = frame.result?.reason || "Nothing new to consolidate.";
       }
       return true;
     }
@@ -144,15 +214,18 @@ module.exports = function createNewBotModal({ invoke, onCreated }) {
 
   function disconnect() {
     providersKey = null;
-    if (createKey) {
-      createKey = null;
-      error = "Connection lost while creating the bot. Check your bots before trying again.";
+    consolidateKey = null;
+    if (saveKey || removeKey) {
+      const action = removeKey ? "deleting" : editing ? "saving" : "creating";
+      saveKey = null;
+      removeKey = null;
+      error = "Connection lost while " + action + " the bot. Check your bots before trying again.";
     }
     openMenu = null;
   }
 
   function submit(connected) {
-    if (!connected || createKey) return;
+    if (!connected || saveKey || removeKey) return;
     const trimmedName = name.trim();
     if (!trimmedName) {
       tab = "general";
@@ -164,6 +237,20 @@ module.exports = function createNewBotModal({ invoke, onCreated }) {
       error = "Choose a model for this bot.";
       return;
     }
+    error = null;
+    openMenu = null;
+    const trimmedInstructions = instructions.trim();
+    if (editing) {
+      saveKey = invoke("bots.update", {
+        bot: editing.id,
+        name: trimmedName,
+        avatar: { color },
+        instructions: trimmedInstructions,
+        modelSelection,
+        accessMode,
+      });
+      return;
+    }
     const canDaily = accessMode !== "approval-required";
     const trimmedTime = dailyMemoryTime.trim();
     if (dailyMemory && canDaily && trimmedTime && !TIME_RE.test(trimmedTime)) {
@@ -171,9 +258,6 @@ module.exports = function createNewBotModal({ invoke, onCreated }) {
       error = "Enter consolidation time as 24-hour HH:MM (for example, 03:00).";
       return;
     }
-    error = null;
-    openMenu = null;
-    const trimmedInstructions = instructions.trim();
     const input = {
       name: trimmedName,
       avatar: { color },
@@ -187,17 +271,18 @@ module.exports = function createNewBotModal({ invoke, onCreated }) {
           }
         : {}),
     };
-    createKey = invoke("bots.create", input);
+    saveKey = invoke("bots.create", input);
   }
 
   function renderGeneral(connected) {
+    const busy = !!(saveKey || removeKey);
     const model = settingsModelPicker({
       key: "bot-create-model",
       providers,
       value: modelSelection,
       open: openMenu === "model",
       error: providersError,
-      disabled: !connected || !!createKey,
+      disabled: !connected || busy,
       onOpen: () => {
         openMenu = "model";
       },
@@ -214,7 +299,7 @@ module.exports = function createNewBotModal({ invoke, onCreated }) {
     });
     const accessInfo = accessLevels[accessMode] ?? accessLevels["auto-accept-edits"];
     const accessOpen = openMenu === "access";
-    const accessDisabled = !connected || !!createKey;
+    const accessDisabled = !connected || busy;
     return col({ key: "new-bot-body-general", w: "full", gap: 20, pt: 4, shrink: false }, [
       col({ w: "full", align: "center", gap: 12, shrink: false }, [
         avatar(name.trim() || "Bot", color, 64),
@@ -228,9 +313,9 @@ module.exports = function createNewBotModal({ invoke, onCreated }) {
                 role: "radio",
                 label: "Avatar color " + swatch,
                 selected: chosen,
-                focusable: !createKey,
-                disabled: !!createKey,
-                onPress: createKey
+                focusable: !busy,
+                disabled: busy,
+                onPress: busy
                   ? undefined
                   : () => {
                       color = swatch;
@@ -432,6 +517,61 @@ module.exports = function createNewBotModal({ invoke, onCreated }) {
   }
 
   function renderMemory(connected) {
+    const busy = !!(saveKey || removeKey);
+    if (editing) {
+      return col({ key: "new-bot-body-memory", w: "full", gap: 12, pt: 4, shrink: false }, [
+        label(
+          "Each bot keeps an editable folder of plain-text notes it can read and update as it works.",
+          "control",
+          { color: "text-weak", wrap: true },
+        ),
+        col(
+          {
+            w: "full",
+            radius: radius.panel,
+            fill: "surface-1",
+            border: "border-weak",
+            borderWidth: 1,
+            clip: true,
+            shrink: false,
+          },
+          [
+            row({ w: "full", px: 14, py: 12, gap: 12, align: "center", shrink: false }, [
+              col({ grow: 1, minW: 0, gap: 2 }, [
+                label("Memory folder", "card"),
+                label(editing.memoryPath || "Managed on this machine", "reference", {
+                  color: "text-weaker",
+                  truncate: true,
+                }),
+              ]),
+            ]),
+            box({ w: "full", h: 1, fill: "border-weak", shrink: false }),
+            row({ w: "full", px: 14, py: 12, gap: 12, align: "center", shrink: false }, [
+              col({ grow: 1, minW: 0, gap: 2 }, [
+                label("Consolidate memory", "card"),
+                label(
+                  consolidateNote ||
+                    "Review recent messages and file durable notes into this bot’s memory.",
+                  "meta",
+                  { color: consolidateNote ? "text-weak" : "text-weaker", wrap: true },
+                ),
+              ]),
+              button({
+                key: "bot-edit-consolidate",
+                title: consolidateKey ? "Running…" : "Consolidate",
+                compact: true,
+                disabled: !connected || busy || !!consolidateKey,
+                onPress: () => {
+                  error = null;
+                  consolidateNote = null;
+                  consolidateKey = invoke("bots.consolidate", { bot: editing.id, force: true });
+                },
+              }),
+            ]),
+          ],
+        ),
+      ]);
+    }
     const canDaily = accessMode !== "approval-required";
     const enabled = dailyMemory && canDaily;
     return col({ key: "new-bot-body-memory", w: "full", gap: 12, pt: 4, shrink: false }, [
@@ -466,7 +606,7 @@ module.exports = function createNewBotModal({ invoke, onCreated }) {
               key: "bot-create-daily-memory",
               title: "Enable daily memory",
               checked: enabled,
-              disabled: !connected || !!createKey || !canDaily,
+              disabled: !connected || busy || !canDaily,
               onPress: () => {
                 dailyMemory = !dailyMemory;
                 error = null;
@@ -535,7 +675,9 @@ module.exports = function createNewBotModal({ invoke, onCreated }) {
     const height = Math.min(540, chrome.height - 48);
     const compact = width < 640;
     const activeItem = NAV_ITEMS.find((item) => item.id === tab) ?? NAV_ITEMS[0];
-    const canSubmit = connected && !createKey && !!name.trim() && !!modelSelection?.model;
+    const busy = !!(saveKey || removeKey);
+    const canSubmit = connected && !busy && !!name.trim() && !!modelSelection?.model;
+    const dialogTitle = editing ? "Settings" : "New bot";
 
     const rail = col(
       {
@@ -549,7 +691,7 @@ module.exports = function createNewBotModal({ invoke, onCreated }) {
       },
       [
         row({ w: "full", h: 56, px: 9, align: "center", shrink: false }, [
-          compact ? icon("settings") : label("New bot", "control", { weight: 500 }),
+          compact ? icon("settings") : label(dialogTitle, "control", { weight: 500 }),
         ]),
         col(
           { w: "full", gap: 2 },
@@ -598,12 +740,12 @@ module.exports = function createNewBotModal({ invoke, onCreated }) {
           ? renderMemory(connected)
           : renderGeneral(connected);
 
-    return ui.modal({ focusReturn: "bot-new", onDismiss: close }, [
+    return ui.modal({ focusReturn: editing ? "bot-options" : "bot-new", onDismiss: close }, [
       row(
         {
           key: "modal-new-bot",
           role: "dialog",
-          label: "New bot",
+          label: dialogTitle,
           w: width,
           h: height,
           fill: "surface-floating",
@@ -647,7 +789,44 @@ module.exports = function createNewBotModal({ invoke, onCreated }) {
               },
               [body],
             ),
-            row({ w: "full", h: 64, align: "center", justify: "end", gap: 8, shrink: false }, [
+            row({ w: "full", h: 64, align: "center", gap: 8, shrink: false }, [
+              editing
+                ? confirmRemove
+                  ? row({ align: "center", gap: 6, shrink: false }, [
+                      label("Delete this bot?", "control", { color: "status-danger" }),
+                      button({
+                        key: "bot-edit-delete-confirm",
+                        title: removeKey ? "Deleting…" : "Delete",
+                        compact: true,
+                        danger: true,
+                        disabled: !connected || busy,
+                        onPress: () => {
+                          error = null;
+                          removeKey = invoke("bots.remove", { bot: editing.id });
+                        },
+                      }),
+                      button({
+                        key: "bot-edit-delete-cancel",
+                        title: "Keep",
+                        compact: true,
+                        quiet: true,
+                        onPress: () => {
+                          confirmRemove = false;
+                        },
+                      }),
+                    ])
+                  : button({
+                      key: "bot-edit-delete",
+                      title: "Delete bot",
+                      compact: true,
+                      danger: true,
+                      disabled: !connected || busy,
+                      onPress: () => {
+                        confirmRemove = true;
+                      },
+                    })
+                : null,
+              box({ grow: 1 }),
               button({
                 key: "bot-create-cancel",
                 title: "Cancel",
@@ -656,7 +835,13 @@ module.exports = function createNewBotModal({ invoke, onCreated }) {
               }),
               button({
                 key: "bot-create-submit",
-                title: createKey ? "Creating…" : "Create bot",
+                title: saveKey
+                  ? editing
+                    ? "Saving…"
+                    : "Creating…"
+                  : editing
+                    ? "Save changes"
+                    : "Create bot",
                 compact: true,
                 primary: true,
                 disabled: !canSubmit,
@@ -669,5 +854,5 @@ module.exports = function createNewBotModal({ invoke, onCreated }) {
     ]);
   }
 
-  return { show, close, isOpen: () => open, receive, disconnect, render };
+  return { show, edit, close, isOpen: () => open, receive, disconnect, render };
 };

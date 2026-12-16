@@ -557,7 +557,136 @@ function botMessage(message, bot) {
     const prefix = "<" + tag + ">\n" + source.trim() + "\n</" + tag + ">\n\n";
     if (message.startsWith(prefix)) message = message.slice(prefix.length);
   }
+  const peerMatch = message.match(
+    /^The message below came from another bot \(([^,]+), depth \d+\/\d+\)[^\n]*\n<bot-message[^>]*>\n([\s\S]*?)\n<\/bot-message>/,
+  );
+  if (peerMatch) {
+    return { fromBot: peerMatch[1], text: peerMatch[2].replaceAll("\\u003c", "<") };
+  }
   return message;
+}
+
+function parseJsonObject(value) {
+  if (value && typeof value === "object") return value;
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (!trimmed.startsWith("{")) return null;
+  try {
+    const parsed = JSON.parse(trimmed);
+    return parsed && typeof parsed === "object" ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function botToolName(item) {
+  const raw = String(item?.toolName ?? item?.name ?? item?.title ?? "").toLowerCase();
+  if (raw.includes("bots.startthread") || raw.includes("bots_startthread")) return "startThread";
+  if (raw.includes("bots.send") || raw.includes("bots_send")) return "send";
+  return null;
+}
+
+function botArtifacts(items) {
+  const out = [];
+  for (const item of items ?? []) {
+    const kind = botToolName(item);
+    if (!kind) continue;
+    const input = parseJsonObject(item.input ?? item.arguments);
+    const output = parseJsonObject(item.output ?? item.result ?? item.detail);
+    if (kind === "startThread") {
+      const threadId = output?.threadId ?? input?.threadId ?? null;
+      const title = input?.title || "Coding thread";
+      const running = item.status === "running" || item.status === "pending";
+      out.push({
+        kind: "thread",
+        key: "bot-thread-" + (threadId ?? item.id),
+        threadId,
+        title,
+        running,
+      });
+    } else if (kind === "send") {
+      const target = input?.bot || "another bot";
+      out.push({
+        kind: "note",
+        key: "bot-note-" + item.id,
+        target,
+      });
+    }
+  }
+  return out;
+}
+
+function renderBotArtifacts(artifacts, threadId) {
+  if (!artifacts.length) return null;
+  return col(
+    { w: "full", gap: 8, shrink: false },
+    artifacts.map((art) =>
+      art.kind === "thread"
+        ? row(
+            {
+              key: art.key,
+              role: art.threadId ? "button" : undefined,
+              label: art.threadId ? "Open thread " + art.title : art.title,
+              focusable: !!art.threadId,
+              onPress: art.threadId
+                ? () => patch(threadId, { openThread: art.threadId })
+                : undefined,
+              w: "full",
+              maxW: 360,
+              px: 12,
+              py: 10,
+              gap: 12,
+              align: "center",
+              radius: radius.panel,
+              fill: "surface-1",
+              hover: art.threadId ? "surface-2" : undefined,
+              shadow: "raised",
+              shrink: false,
+            },
+            [
+              row(
+                {
+                  w: 32,
+                  h: 32,
+                  radius: radius.lg,
+                  fill: "bg-weak",
+                  shadow: "ring",
+                  center: true,
+                  shrink: false,
+                },
+                [icon("comment", "icon-strong", 15)],
+              ),
+              col({ grow: 1, minW: 0, gap: 2 }, [
+                label(art.title, "control", {
+                  color: "text-strong",
+                  weight: 500,
+                  truncate: true,
+                }),
+                label(art.running ? "Starting thread" : "Coding thread", "meta", {
+                  color: art.running ? "text-interactive" : "text-weaker",
+                  truncate: true,
+                }),
+              ]),
+              art.threadId ? icon("right", "icon-weak", 12) : null,
+            ],
+          )
+        : row(
+            {
+              key: art.key,
+              align: "center",
+              gap: 6,
+              px: 4,
+              py: 2,
+              shrink: false,
+            },
+            [
+              icon("forward", "icon-weaker", 12),
+              label("Messaged", "meta", { color: "text-weaker" }),
+              label(art.target, "meta", { color: "text-weak", weight: 500 }),
+            ],
+          ),
+    ),
+  );
 }
 
 function drawRow(entry, first, last, threadId, links) {
@@ -573,21 +702,30 @@ function drawRow(entry, first, last, threadId, links) {
       ),
     ]);
   if (entry.user) {
-    const message = botMessage(entry.user.text, links.bot);
+    const parsed = botMessage(entry.user.text, links.bot);
+    const fromBot = typeof parsed === "object" && parsed ? parsed.fromBot : null;
+    const message = typeof parsed === "object" && parsed ? parsed.text : parsed;
+    const isBotChat = !!links.bot;
     return fold(first ? { ...frame, fadeIn: stateOf(threadId).entrance } : frame, [
       centered(
-        row({ key: entry.key, w: "full", justify: "end" }, [
+        row({ key: entry.key, w: "full", justify: fromBot ? "start" : "end" }, [
           col(
             {
-              maxW: 460,
+              maxW: isBotChat ? 420 : 460,
               minW: 0,
               shrink: true,
               py: 10,
               px: 14,
-              fill: "surface-1",
-              radius: radius.xl,
+              gap: fromBot ? 4 : 0,
+              fill: fromBot ? "surface-hover" : isBotChat ? "surface-2" : "surface-1",
+              border: fromBot ? "border-weak" : undefined,
+              borderWidth: fromBot ? 1 : 0,
+              radius: isBotChat ? radius.panel : radius.xl,
             },
             [
+              fromBot
+                ? label("From " + fromBot, "meta", { color: "text-weaker", weight: 500 })
+                : null,
               ...(entry.user.attachments ?? []).map((a) =>
                 label(a.name, "reference", { truncate: true }),
               ),
@@ -608,7 +746,36 @@ function drawRow(entry, first, last, threadId, links) {
       ),
     ]);
   }
-  if (entry.paragraph) return fold(frame, [centered(text(entry.key, entry.paragraph, links))]);
+  if (entry.paragraph) {
+    if (links.bot) {
+      return fold(frame, [
+        centered(
+          row({ key: "bot-bubble-" + entry.key, w: "full", justify: "start" }, [
+            col(
+              {
+                maxW: 480,
+                minW: 0,
+                shrink: true,
+                py: 10,
+                px: 14,
+                fill: "surface-hover",
+                border: "border-weak",
+                borderWidth: 1,
+                radius: radius.panel,
+              },
+              [text(entry.key, entry.paragraph, links)],
+            ),
+          ]),
+        ),
+      ]);
+    }
+    return fold(frame, [centered(text(entry.key, entry.paragraph, links))]);
+  }
+  if (links.bot) {
+    const artifacts = botArtifacts(entry.tools ?? entry.fold);
+    const rendered = renderBotArtifacts(artifacts, threadId);
+    return rendered ? fold(frame, [centered(rendered)]) : null;
+  }
   if (entry.notice) return fold(frame, [centered(toolCard(entry.tools))]);
   const open = opened.has(entry.key);
   const count = entry.tools?.length;
@@ -1465,7 +1632,23 @@ module.exports = {
     const find = actions?.find;
     const older = find?.result?.history ? null : actions?.older;
     const derived = derive(threadId, find?.result);
-    const { rows, live, request, hit, failure, rowVersions } = derived;
+    const { rows: allRows, live, request, hit, failure, rowVersions: allVersions } = derived;
+    const rows = [];
+    const rowVersions = [];
+    for (let i = 0; i < allRows.length; i++) {
+      const entry = allRows[i];
+      if (
+        actions?.bot &&
+        !entry.working &&
+        !entry.user &&
+        !entry.paragraph &&
+        botArtifacts(entry.tools ?? entry.fold).length === 0
+      ) {
+        continue;
+      }
+      rows.push(entry);
+      rowVersions.push(allVersions[i]);
+    }
     const match = hit ? (hit.location ??= locate(hit, cwd)) : null;
     const selected = hit
       ? rows.findIndex(

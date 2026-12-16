@@ -1,7 +1,6 @@
 const { modal } = require("@rune/ui");
 const rpc = require("./rpc");
 const {
-  accessLevels,
   anchored,
   menuLayout,
   avatar,
@@ -27,13 +26,6 @@ const lostThread = "Connection lost. Check the thread before trying again.";
 const lostInbox = "Connection lost. Check the inbox before trying again.";
 const lostBot = "Connection lost. Check the bot before trying again.";
 const lostSetting = "Connection lost. Check the setting before trying again.";
-
-const accessLabels = {
-  "approval-required": "Ask for approval",
-  "auto-accept-edits": "Accept edits",
-  auto: "Approve for me",
-  "full-access": "Full access",
-};
 
 const accessOptions = [
   { key: "approval-required", title: "Approval", symbol: "ask" },
@@ -108,10 +100,6 @@ const bots = {
   getKey: null,
   getBotId: null,
   details: new Map(),
-  noteKey: null,
-  notePath: null,
-  noteContent: null,
-  memory: false,
   menu: false,
   confirmDelete: null,
   deleteKey: null,
@@ -307,10 +295,6 @@ function fetchBots() {
 
 function fetchBotDetail(botId) {
   if (!ctx.connected || !botId) return;
-  bots.noteKey = null;
-  bots.notePath = null;
-  bots.noteContent = null;
-  bots.memory = false;
   bots.menu = false;
   bots.getBotId = botId;
   bots.getKey = invoke("bots.get", { bot: botId });
@@ -667,20 +651,11 @@ function receive(frame) {
         notes: frame.result.notes ?? [],
       });
       bots.items = bots.items.map((entry) => (entry.id === bot.id ? bot : entry));
+      if (bot.routines?.length) {
+        botInspectorView.fetchRoutines(ctx.connected, enabled("automations"));
+      }
     } else if (targetBotId) {
       bots.details.delete(targetBotId);
-    }
-    return true;
-  }
-
-  if (frame.id === bots.noteKey) {
-    bots.noteKey = null;
-    if (frame.error) {
-      bots.error = rpc.reason(frame.error, "Unable to read memory note.");
-    } else {
-      bots.error = null;
-      bots.notePath = frame.result?.path ?? bots.notePath;
-      bots.noteContent = frame.result?.content ?? "";
     }
     return true;
   }
@@ -696,15 +671,7 @@ function receive(frame) {
     } else {
       bots.error = null;
       bots.confirmDelete = null;
-      bots.items = bots.items.filter((entry) => entry.id !== botId);
-      bots.details.delete(botId);
-
-      if (bots.selectedId === botId) {
-        bots.selectedId = bots.items[0]?.id ?? null;
-        bots.notePath = null;
-        bots.noteContent = null;
-        if (currentPage === "bots" && bots.selectedId) fetchBotDetail(bots.selectedId);
-      }
+      removeBotLocal(botId);
     }
     return true;
   }
@@ -804,6 +771,7 @@ function receive(frame) {
 
   if (settingsView.receive(frame)) return true;
   if (newBotModal.receive(frame)) return true;
+  if (botInspectorView.receive(frame)) return true;
 
   if (frame.id === settings.writeKey) {
     const id = settings.writeId;
@@ -931,8 +899,8 @@ function disconnect() {
   bots.listKey = null;
   bots.getKey = null;
   bots.getBotId = null;
-  bots.noteKey = null;
   newBotModal.disconnect();
+  botInspectorView.disconnect();
   if (bots.deleteKey) {
     bots.deleteKey = null;
     bots.deleteBotId = null;
@@ -1140,6 +1108,21 @@ const renderInbox = require("./inbox")({
   close,
 });
 
+function removeBotLocal(botId) {
+  bots.items = bots.items.filter((entry) => entry.id !== botId);
+  bots.details.delete(botId);
+  if (bots.selectedId === botId) {
+    bots.selectedId = bots.items[0]?.id ?? null;
+    if (currentPage === "bots" && bots.selectedId) fetchBotDetail(bots.selectedId);
+  }
+}
+
+function updateBotLocal(bot) {
+  bots.items = bots.items.map((entry) => (entry.id === bot.id ? bot : entry));
+  const detail = bots.details.get(bot.id);
+  if (detail) bots.details.set(bot.id, { ...detail, bot });
+}
+
 const newBotModal = require("./new-bot")({
   invoke,
   onCreated(bot) {
@@ -1147,6 +1130,25 @@ const newBotModal = require("./new-bot")({
     bots.items = [...bots.items, bot];
     chooseBot(bot.id);
   },
+  onUpdated(bot) {
+    bots.error = null;
+    updateBotLocal(bot);
+  },
+  onRemoved(botId) {
+    bots.error = null;
+    removeBotLocal(botId);
+  },
+});
+
+const botInspectorView = require("./bot-inspector")({
+  invoke,
+  onEdit(bot, initialTab) {
+    bots.menu = false;
+    bots.confirmDelete = null;
+    newBotModal.edit(bot, providers, initialTab);
+  },
+  onBotUpdated: updateBotLocal,
+  onRefreshBot: fetchBotDetail,
 });
 
 function chooseBot(id) {
@@ -1163,6 +1165,13 @@ function newBot() {
   newBotModal.show(pickModel(null) ?? ctx.preferences["threads.defaultModel"] ?? null, providers);
 }
 
+function editBot(bot, initialTab = "general") {
+  if (!bot) return;
+  bots.confirmDelete = null;
+  bots.menu = false;
+  newBotModal.edit(bot, providers, initialTab);
+}
+
 function selectedBot() {
   return currentPage === "bots" ? bots.items.find((b) => b.id === bots.selectedId) : null;
 }
@@ -1170,131 +1179,15 @@ function selectedBot() {
 function botInspector() {
   const selected = selectedBot();
   if (!selected) return null;
-  const detail = bots.details.get(selected.id);
-  const notes = detail?.notes ?? [];
-  const machine = ctx.localMachine;
-  const computer =
-    machine?.machine === selected.machine ? machine.name : machine ? "Linked machine" : null;
-  const card = { w: "full", fill: "surface-1", radius: radius.lg, shadow: "raised", shrink: false };
-  return col(
-    {
-      key: "bot-inspector",
-      w: 320,
-      h: "full",
-      ml: 8,
-      shrink: false,
-      px: 18,
-      pt: 30,
-      pb: 18,
-      align: "center",
-      gap: 20,
-      scrollY: true,
-      radius: radius.panel,
-      fill: "bg-base",
-      shadow: "raised",
-    },
-    [
-      col({ align: "center", gap: 10, w: "full", shrink: false }, [
-        avatar(selected.name, selected.avatar?.color ?? "blue", 60),
-        label(selected.name, "title", { color: "text-strong", wrap: true }),
-      ]),
-      selected.instructions
-        ? col({ w: "full", gap: 8, shrink: false }, [
-            label("Instructions", "section"),
-            col({ w: "full", pad: 12, radius: radius.lg, border: "border-weak", borderWidth: 1 }, [
-              label(selected.instructions, "body", { wrap: true, color: "text-strong" }),
-            ]),
-          ])
-        : null,
-      selected.routines?.length
-        ? row({ w: "full", align: "center" }, [
-            label("Routines", "section", { grow: 1 }),
-            label(String(selected.routines.length), "meta"),
-          ])
-        : null,
-      computer
-        ? col({ key: "bot-machine", w: "full", gap: 8, shrink: false }, [
-            label("Computer", "section"),
-            row({ ...card, pad: 12, gap: 10, align: "center" }, [
-              icon("machines"),
-              col({ grow: 1, minW: 0, gap: 2 }, [
-                label(computer, "control", { truncate: true, color: "text-strong" }),
-                (() => {
-                  const accessMeta = accessLevels[selected.accessMode];
-                  return row({ align: "center", gap: 5 }, [
-                    accessMeta
-                      ? icon(
-                          accessMeta.symbol,
-                          accessMeta.warning ? "status-warning" : "icon-weak",
-                          12,
-                        )
-                      : null,
-                    label(accessLabels[selected.accessMode] ?? selected.accessMode, "meta", {
-                      color: accessMeta?.warning ? "status-warning" : "text-weaker",
-                    }),
-                  ]);
-                })(),
-              ]),
-            ]),
-          ])
-        : null,
-      col(card, [
-        menuItem({
-          key: "bot-memory",
-          title: "Memory",
-          symbol: "book",
-          trailing: [
-            label(notes.length === 1 ? "1 note" : notes.length + " notes", "meta"),
-            icon(bots.memory ? "down" : "right", "icon-weak", 12),
-          ],
-          onPress: () => {
-            bots.memory = !bots.memory;
-          },
-        }),
-        bots.memory
-          ? col({ px: 10, pb: 10, gap: 6, w: "full" }, [
-              detail?.index
-                ? label(detail.index, "meta", { wrap: true, color: "text-weak" })
-                : detail && !detail.notes.length
-                  ? label("No memory notes yet.", "meta")
-                  : null,
-              ...(detail?.notes ?? []).map((notePath, idx) =>
-                menuItem({
-                  key: "bot-note-" + idx,
-                  symbol: "book",
-                  title: notePath,
-                  marked: bots.notePath === notePath,
-                  onPress: () => {
-                    bots.notePath = notePath;
-                    bots.noteContent = null;
-                    bots.noteKey = invoke("bots.memoryRead", { bot: selected.id, path: notePath });
-                  },
-                }),
-              ),
-              bots.notePath && bots.noteContent !== null
-                ? col(
-                    {
-                      key: "bot-note-viewer",
-                      w: "full",
-                      pad: 10,
-                      gap: 4,
-                      radius: radius.lg,
-                      fill: "bg-base",
-                    },
-                    [
-                      label(bots.notePath, "reference"),
-                      label(bots.noteContent || "Empty note.", "meta", {
-                        wrap: true,
-                        color: "text-weak",
-                      }),
-                    ],
-                  )
-                : null,
-            ])
-          : null,
-      ]),
-    ],
-  );
+  const current = ctx.threads.get(selected.threadId);
+  return botInspectorView.render({
+    bot: selected,
+    detail: bots.details.get(selected.id),
+    machine: ctx.localMachine,
+    working: !!current?.working,
+    connected: ctx.connected,
+    automationsEnabled: enabled("automations"),
+  });
 }
 
 function renderBots(chrome) {
@@ -1384,6 +1277,16 @@ function renderBots(chrome) {
                         ],
                       )
                     : menu({ key: "bot-options-menu", width: 220, label: "Bot options" }, [
+                        menuItem({
+                          key: "bot-settings",
+                          title: "Bot settings",
+                          symbol: "settings",
+                          disabled: !ctx.connected,
+                          onPress: () => {
+                            dismissMenu();
+                            editBot(selected);
+                          },
+                        }),
                         selected.threadId
                           ? menuItem({
                               key: "bot-open-thread",

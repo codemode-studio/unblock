@@ -460,6 +460,7 @@ module.exports = {
   patch(patches) {
     for (const [id, patch] of Object.entries(patches)) {
       if (patch.botThread) pages.botThread(id, patch.botThread);
+      if (patch.openThread) pages.select(patch.openThread);
       if (patch.deleteError) {
         deleteErrors.set(id, { ...patch.deleteError, active: !snapshot.threads.has(id) });
       } else if (patch.deleteError === null && !deleteErrors.get(id)?.active) {
