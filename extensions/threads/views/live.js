@@ -1054,16 +1054,24 @@ function draftComposer(view, input) {
   });
 }
 
-function commandFeedback(threadId) {
+function commandErrorFor(threadId) {
   const failure = commandErrors.get(threadId);
   if (!failure) return null;
   const dismiss = () => {
     if (commandErrors.get(threadId) === failure) commandErrors.delete(threadId);
   };
-  return feedback("command-error", failure.reason, {
+  return {
+    key: "command-error",
+    reason: failure.reason,
     dismiss,
     action: failure.text ? copySubmission(failure.text, dismiss) : null,
-  });
+  };
+}
+
+function commandFeedback(threadId) {
+  const err = commandErrorFor(threadId);
+  if (!err) return null;
+  return feedback(err.key, err.reason, { dismiss: err.dismiss, action: err.action });
 }
 
 function steeringCapability(provider) {
@@ -1164,6 +1172,7 @@ function content(view, input) {
     bot,
     mentionTargets: input.mentionTargets,
     activities: input.activities,
+    commandError: commandErrorFor(bot?.id ?? threadId),
     commandFeedback:
       commandFeedback(bot?.id ?? threadId) ?? (bot ? headerFeedback(threadId, connected) : null),
     failedRun: run?.status === "failed" && !submission ? run.id : null,

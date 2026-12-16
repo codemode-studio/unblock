@@ -2018,7 +2018,7 @@ mod tests {
             &mut rt,
             Data::from_json(&json!({"id":access["id"],"error":{"message":"Access refused"}})),
         );
-        assert_local_feedback(&rt, "composer", "Access refused");
+        assert_local_feedback(&rt, "composer-area", "Access refused");
         assert_eq!(
             element(&rt, "access").label.as_deref(),
             Some("Access: Ask for approval")
@@ -2422,7 +2422,7 @@ mod tests {
             ]
         }});
         deliver(&mut rt, &stream, data.clone());
-        assert_local_feedback(&rt, "composer", "Provider unavailable");
+        assert_local_feedback(&rt, "composer-area", "Provider unavailable");
         assert!(rt.find("tool-b").is_none() && shows(&rt, "Check the upload"));
         data["projection"]["runs"]
             .as_array_mut()
@@ -2456,7 +2456,7 @@ mod tests {
         rt.resolve_file_dialog_files(Some(vec!["unused".into(); 101]))
             .unwrap();
         rt.frame(0.2);
-        assert_local_feedback(&rt, "composer", "Choose up to 100 files at a time.");
+        assert_local_feedback(&rt, "composer-area", "Choose up to 100 files at a time.");
         assert!(shows(&rt, "Keep my changes") && rx.try_recv().is_err());
         rt.click("t");
         rt.frame(0.2);
@@ -2577,7 +2577,7 @@ mod tests {
         rt.frame(0.1);
         rt.resolve_file_dialog_files(Some(vec![file; 100])).unwrap();
         rt.frame(0.2);
-        assert_local_feedback(&rt, "composer", "Attach up to 100 files per message.");
+        assert_local_feedback(&rt, "composer-area", "Attach up to 100 files per message.");
         rt.click("attachment-error-dismiss");
         rt.frame(0.2);
         assert!(rt.find("attachment-error").is_none() && rt.find("attachment-0").is_some());

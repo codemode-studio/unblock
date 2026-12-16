@@ -1032,10 +1032,11 @@ function composerFrame(
   children,
   props = {},
   below = null,
-  recovery = null,
+  banner = null,
   above = null,
   isCentered = false,
 ) {
+  const hasEndControl = !!(banner?.copy || banner?.action || banner?.dismiss);
   return col(
     {
       key: "composer-area",
@@ -1049,12 +1050,12 @@ function composerFrame(
     },
     [
       above,
-      recovery
+      banner
         ? col(
             {
               key: "send-recovery",
               w: "full",
-              maxW: column,
+              maxW: props.maxW ?? column,
               px: 20,
               shrink: false,
               enter: "none",
@@ -1063,7 +1064,7 @@ function composerFrame(
             [
               row(
                 {
-                  key: "send-warning",
+                  key: banner.key ?? "send-warning",
                   role: "status",
                   w: "full",
                   gap: 6,
@@ -1072,19 +1073,28 @@ function composerFrame(
                   shadow: "floating",
                   radius: radius.panel,
                   pl: 12,
-                  pr: recovery.copy ? 5 : 12,
-                  pt: recovery.copy ? 4 : 7,
-                  pb: (recovery.copy ? 4 : 7) + radius.panel,
+                  pr: hasEndControl ? 5 : 12,
+                  pt: hasEndControl ? 4 : 7,
+                  pb: (hasEndControl ? 4 : 7) + radius.panel,
                   mb: -radius.panel,
                 },
                 [
-                  label(recovery.reason, "meta", {
+                  label(banner.reason, "meta", {
                     grow: 1,
                     minW: 0,
                     wrap: true,
                     color: "status-danger",
                   }),
-                  recovery.copy,
+                  banner.copy ?? banner.action ?? null,
+                  banner.dismiss
+                    ? iconButton({
+                        key: (banner.key ?? "send-warning") + "-dismiss",
+                        symbol: "close",
+                        size: 20,
+                        title: "Dismiss",
+                        onPress: banner.dismiss,
+                      })
+                    : null,
                 ],
               ),
             ],
@@ -1998,17 +2008,7 @@ function composer(thread, request, providers, actions, draftControls, failure, i
             ? ({ primary }) => submit({ text: "", primary })
             : undefined,
       }),
-      actions?.commandFeedback,
-      failure && actions?.failedRun === failure.runId && state.dismissedFailure !== failure.id
-        ? feedback("run-error", failure.failure?.message ?? failure.title ?? "The run failed.", {
-            dismiss: () => {
-              state.dismissedFailure = failure.id;
-            },
-          })
-        : null,
-      feedback("attachment-error", actions?.attachmentError, {
-        dismiss: actions?.dismissAttachmentError,
-      }),
+      !actions?.commandError ? actions?.commandFeedback : null,
       row({ key: "composer-controls", w: "full", align: "center", gap: toolbarLayout.gap }, [
         bot
           ? mentionButton
@@ -2031,7 +2031,24 @@ function composer(thread, request, providers, actions, draftControls, failure, i
     ],
     bot ? { maxW: 640 } : {},
     draftControls?.toolbar,
-    recovery,
+    recovery ??
+      (actions?.commandError
+        ? actions.commandError
+        : failure && actions?.failedRun === failure.runId && state.dismissedFailure !== failure.id
+          ? {
+              key: "run-error",
+              reason: failure.failure?.message ?? failure.title ?? "The run failed.",
+              dismiss: () => {
+                state.dismissedFailure = failure.id;
+              },
+            }
+          : actions?.attachmentError
+            ? {
+                key: "attachment-error",
+                reason: actions.attachmentError,
+                dismiss: actions.dismissAttachmentError,
+              }
+            : null),
     actions?.queueNode,
     isCentered,
   );
