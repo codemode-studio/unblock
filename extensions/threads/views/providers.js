@@ -11,7 +11,6 @@ const {
   dialogActions,
   icon,
   iconButton,
-  iconTextButton,
   label,
   layer,
   providerAccentColors,
@@ -1451,27 +1450,35 @@ module.exports = function createProviders({ invoke, open, ctx, host }) {
                   return selected ? layer(-1, tab) : tab;
                 }),
               ),
-              row({ w: "full", gap: 6, shrink: false }, [
-                iconTextButton({
+              row(
+                {
                   key: "provider-add",
-                  title: "Add",
-                  symbol: "plus",
+                  role: "button",
+                  label: "Add provider",
+                  focusable: !offline(),
                   disabled: offline(),
+                  w: "full",
+                  h: 34,
+                  px: 10,
+                  gap: 6,
+                  center: true,
+                  shrink: false,
+                  radius: radius.lg,
+                  fill: "surface-1",
+                  hover: "surface-2",
+                  border: "border-weak",
+                  borderWidth: 1,
                   onPress: () => {
                     addSearch = "";
                     addSearchVersion++;
                     addModal = { step: "pick" };
                   },
-                }),
-                box({ grow: 1 }, [
-                  button({
-                    key: "provider-extensions",
-                    title: "Extensions",
-                    disabled: offline(),
-                    onPress: () => open("extensions"),
-                  }),
-                ]),
-              ]),
+                },
+                [
+                  icon("plus", "icon-base", 13),
+                  label("Add provider", "control", { color: "text-strong", weight: 500 }),
+                ],
+              ),
             ],
           ),
           p

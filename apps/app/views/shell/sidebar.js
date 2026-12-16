@@ -1356,39 +1356,64 @@ function render(
                 { height: 30, top: 0, end: "outer" },
               ),
             live.pages.enabled("bots") &&
-              row(
-                {
-                  w: "full",
-                  mt: navigationGap,
-                  h: 26,
-                  pr: sectionActionInset,
-                  align: "center",
-                  gap: 4,
-                },
-                [
-                  row(
-                    {
-                      key: "Bots",
-                      role: "button",
-                      label: "Bots",
-                      grow: 1,
-                      minW: 0,
-                      focusable: true,
-                      onPress: () => {
-                        toggle("bots", botsOpen);
-                        if (!botsOpen && live.connected) live.pages.fetchBots();
-                      },
+              box({ key: "live-bots-wrap", w: "full", mt: navigationGap }, [
+                fold(
+                  {
+                    key: "live-bots-block",
+                    fill: "bg-weak",
+                    onPress: () => {
+                      toggle("bots", botsOpen);
+                      if (!botsOpen && live.connected) live.pages.fetchBots();
                     },
-                    [
-                      botsHeading(
-                        {
-                          open: botsOpen,
-                          working: botRows.filter((bot) => bot.state.kind === "working").length,
-                        },
-                        true,
-                      ),
-                    ],
-                  ),
+                    keepOnScreen: "bots",
+                    fadeContents: true,
+                    w: "full",
+                  },
+                  [
+                    motion(
+                      {
+                        key: "Bots",
+                        focusable: true,
+                        role: "button",
+                        label: "Bots",
+                        w: "full",
+                        moveFrame: true,
+                      },
+                      [
+                        botsHeading(
+                          {
+                            open: botsOpen,
+                            working: botRows.filter((bot) => bot.state.kind === "working").length,
+                          },
+                          true,
+                        ),
+                        botsOpen || !roster.length
+                          ? null
+                          : box({ w: "full", pt: sidebarLayout.gap.status }, [botStack(botRows)]),
+                      ],
+                    ),
+                    ...(botsOpen
+                      ? botRows.map((bot) =>
+                          box(
+                            {
+                              key: "live-bot-row-" + bot.id,
+                              w: "full",
+                              pt: sidebarLayout.gap.status,
+                            },
+                            [
+                              botRow(
+                                bot,
+                                live.pages.selectedBot()?.id === bot.id,
+                                () => live.pages.chooseBot(bot.id),
+                                { top: 1, bottom: 0 },
+                              ),
+                            ],
+                          ),
+                        )
+                      : []),
+                  ],
+                ),
+                box({ pin: { right: sectionActionInset, top: 2 } }, [
                   iconButton({
                     key: "bot-new",
                     symbol: "plus",
@@ -1396,22 +1421,8 @@ function render(
                     title: "New bot",
                     onPress: live.connected ? live.pages.newBot : undefined,
                   }),
-                ],
-              ),
-            ...(!live.pages.enabled("bots")
-              ? []
-              : botsOpen
-                ? botRows.map((bot) =>
-                    botRow(
-                      bot,
-                      live.pages.selectedBot()?.id === bot.id,
-                      () => live.pages.chooseBot(bot.id),
-                      { top: 1, bottom: 0 },
-                    ),
-                  )
-                : roster.length
-                  ? [botStack(botRows)]
-                  : []),
+                ]),
+              ]),
           ]),
         ]),
       ]
