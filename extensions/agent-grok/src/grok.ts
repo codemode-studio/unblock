@@ -111,7 +111,18 @@ export function parseGrokModelsOutput(stdout: string): ReadonlyArray<ServerProvi
   const seen = new Set<string>();
   for (const rawLine of stdout.split(/\r?\n/u)) {
     const line = rawLine.trim();
-    if (!line || line.startsWith("#") || /^available models/iu.test(line)) continue;
+    if (
+      !line ||
+      line.startsWith("#") ||
+      /^available models/iu.test(line) ||
+      /^default model:/iu.test(line) ||
+      /^you are not authenticated/iu.test(line)
+    ) {
+      continue;
+    }
+    const bulleted = /^[*•-]\s+/u.test(line);
+    const indented = /^\s{2,}/u.test(rawLine);
+    if (!bulleted && !indented) continue;
     const cleaned = line.replace(/^[*•-]\s*/u, "");
     const parts = cleaned.split(/\s{2,}|\t/u).map((part) => part.trim());
     const slug = parts[0]?.split(/\s+/u)[0]?.trim();

@@ -138,9 +138,9 @@ const catalogOver = <E, R>(host: Layer.Layer<ProviderHost.ProviderHost, E, R>) =
 const isAuthError = (cause: unknown): boolean => {
   if (typeof cause === "object" && cause !== null) {
     const rec = cause as Record<string, unknown>;
-    if (rec.code === -32000) return true;
+    if (rec.code === -32000 || rec.reason === "authentication_failed") return true;
     const text = String(rec.errorMessage ?? rec.message ?? rec.stderr ?? "");
-    return /\b(?:auth(?:entication)?_required|not signed in|sign in|login required|unauthenticated)\b/iu.test(
+    return /\b(?:auth(?:entication)?_required|not signed in|sign in|login required|unauthenticated|could not complete authentication)\b/iu.test(
       text,
     );
   }
@@ -290,6 +290,11 @@ export const adapterFor = (chosen: Chosen, identity: Identity = DEFAULT_IDENTITY
         const context = yield* Layer.build(
           AcpSessionRuntime.layer({
             ...runtimeInput,
+            authMethodId: "oauth-personal",
+            authenticateEagerly: true,
+            resumeMethod: "resume",
+            cancelBehavior: "wait-for-prompt",
+            acceptsUnadvertisedHttpMcp: true,
             spawn: {
               command: resolved.command,
               args: resolved.args,

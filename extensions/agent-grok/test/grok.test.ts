@@ -33,10 +33,20 @@ const runProbe = (
 describe("agent-grok", () => {
   it("parses grok models output cleanly", () => {
     const models = parseGrokModelsOutput(
-      ["Available models:", "  grok-4.6    Grok 4.6", "  grok-4-fast"].join("\n"),
+      [
+        "You are not authenticated.",
+        "",
+        "Default model: grok-4.6",
+        "",
+        "Available models:",
+        "  * grok-4.6 (default)",
+        "  - grok-4.5",
+        "  grok-4-fast    Grok 4 Fast",
+      ].join("\n"),
     );
     expect(models.map((m) => [m.slug, m.name])).toEqual([
       ["grok-4.6", "Grok 4.6"],
+      ["grok-4.5", "Grok 4.5"],
       ["grok-4-fast", "Grok 4 Fast"],
     ]);
   });

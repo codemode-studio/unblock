@@ -1094,6 +1094,7 @@ function composerFrame(
                       key: banner.key ?? "usage-limit-banner",
                       role: "status",
                       w: "full",
+                      wrap: true,
                       gap: 8,
                       align: "center",
                       fill: "status-warning-bg",
@@ -1108,8 +1109,8 @@ function composerFrame(
                       mb: -radius.panel,
                     },
                     [
-                      icon("gauge", "status-warning", 14),
-                      row({ grow: 1, minW: 0, gap: 6, align: "center" }, [
+                      row({ grow: 1, minW: 220, gap: 6, align: "center", clip: true }, [
+                        icon("gauge", "status-warning", 14),
                         label(banner.title ?? "Usage limit reached", "meta", {
                           color: "text-strong",
                           weight: 500,
@@ -1124,7 +1125,9 @@ function composerFrame(
                             })
                           : null,
                       ]),
-                      ...(banner.actions ?? []),
+                      banner.actions?.length
+                        ? row({ gap: 6, align: "center", shrink: false }, banner.actions)
+                        : null,
                     ],
                   )
                 : row(
@@ -1627,18 +1630,20 @@ function draft(view, input, providers, actions) {
           row(
             {
               w: "full",
-              h: 34,
+              minH: 34,
+              py: 5,
               pl: 12,
               pr: 6,
               gap: 8,
+              wrap: true,
               align: "center",
               fill: "surface-1",
               radius: radius.xl,
               shadow: "raised",
             },
             [
-              icon("gauge", "icon-base", 14),
-              row({ grow: 1, minW: 0, gap: 6, align: "center" }, [
+              row({ grow: 1, minW: 240, gap: 6, align: "center", clip: true }, [
+                icon("gauge", "icon-base", 14),
                 label("Using " + fallbackInfo.fallbackModelName, "meta", {
                   color: "text-strong",
                   weight: 500,
@@ -1654,35 +1659,37 @@ function draft(view, input, providers, actions) {
                   { color: "text-weak", grow: 1, minW: 0, truncate: true },
                 ),
               ]),
-              row(
-                {
-                  key: "fallback-use-default",
-                  role: "button",
-                  label: "Use " + fallbackInfo.defaultModelName,
-                  focusable: true,
-                  h: 24,
-                  px: 6,
-                  center: true,
-                  shrink: false,
-                  radius: radius.md,
-                  hover: "surface-hover",
-                  onPress: fallbackInfo.onUseDefault,
-                },
-                [
-                  label("Use " + fallbackInfo.defaultModelName, "meta", {
-                    color: "text-strong",
-                    weight: 500,
-                  }),
-                ],
-              ),
-              iconButton({
-                key: "fallback-dismiss",
-                title: "Dismiss fallback model notice",
-                symbol: "close",
-                size: 22,
-                iconSize: 12,
-                onPress: fallbackInfo.onDismiss,
-              }),
+              row({ gap: 4, align: "center", shrink: false }, [
+                row(
+                  {
+                    key: "fallback-use-default",
+                    role: "button",
+                    label: "Use " + fallbackInfo.defaultModelName,
+                    focusable: true,
+                    h: 24,
+                    px: 6,
+                    center: true,
+                    shrink: false,
+                    radius: radius.md,
+                    hover: "surface-hover",
+                    onPress: fallbackInfo.onUseDefault,
+                  },
+                  [
+                    label("Use " + fallbackInfo.defaultModelName, "meta", {
+                      color: "text-strong",
+                      weight: 500,
+                    }),
+                  ],
+                ),
+                iconButton({
+                  key: "fallback-dismiss",
+                  title: "Dismiss fallback model notice",
+                  symbol: "close",
+                  size: 22,
+                  iconSize: 12,
+                  onPress: fallbackInfo.onDismiss,
+                }),
+              ]),
             ],
           ),
         ],
