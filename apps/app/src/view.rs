@@ -893,6 +893,7 @@ fn hover_intent() -> HostNode {
         let leaving = id.clone();
         let open = args.number("openDelay").unwrap_or_default() / 1000.;
         let close = args.number("closeDelay").unwrap_or_default() / 1000.;
+        let on_hover = args.press_later("onHover");
         let child = if args.flag("pressOnDown") {
             child.press_on_down()
         } else {
@@ -905,12 +906,15 @@ fn hover_intent() -> HostNode {
             .on_hover_change(move |window: &mut Window, inside, tx| {
                 if !inside {
                     window.leave(&leaving, close, tx);
-                } else {
+                }
+                if let Some(cb) = &on_hover {
+                    cb.run(window, tx, vec![("inside", Data::Bool(inside))]);
+                } else if inside {
                     tx.live_only();
                 }
             }))
     })
-    .props(|p| matches!(p, "id" | "openDelay" | "closeDelay" | "pressOnDown"))
+    .props(|p| matches!(p, "id" | "openDelay" | "closeDelay" | "pressOnDown" | "onHover"))
 }
 
 fn context_menu() -> HostNode {
@@ -1221,56 +1225,6 @@ fn image() -> HostNode {
             "src" | "cwd" | "size" | "maxW" | "maxH" | "radius" | "zoomable" | "alt"
         )
     })
-}
-
-fn composite_over(base: rune::Color, over: rune::Color) -> rune::Color {
-    let a = over.a;
-    rune::Color {
-        r: over.r * a + base.r * (1.0 - a),
-        g: over.g * a + base.g * (1.0 - a),
-        b: over.b * a + base.b * (1.0 - a),
-        a: 1.0,
-    }
-}
-
-fn fade_scrim(colors: HashMap<String, rune::Color>) -> HostNode {
-    HostNode::new("fadeScrim", move |args| {
-        let base_key = args.string("base").unwrap_or("bg-weak");
-        let base = colors
-            .get(base_key)
-            .copied()
-            .unwrap_or(rune::Color::TRANSPARENT);
-        let color = match args.string("over").and_then(|key| colors.get(key).copied()) {
-            Some(over) => composite_over(base, over),
-            None => base,
-        };
-        let fade = args.number("fade").unwrap_or(18.0) as f32;
-        let gap = args.number("gap").unwrap_or(0.0) as f32;
-        let children = std::mem::take(&mut args.children);
-        let stops = [
-            (0.0, color.alpha(0.0)),
-            (0.55, color.alpha(0.72)),
-            (1.0, color),
-        ];
-        Ok(rune::row()
-            .h_full()
-            .center_y()
-            .child(
-                rune::el()
-                    .w(fade)
-                    .h_full()
-                    .linear_gradient(std::f32::consts::FRAC_PI_2, stops),
-            )
-            .child(
-                rune::row()
-                    .h_full()
-                    .center_y()
-                    .gap(gap)
-                    .fill(color)
-                    .children(children),
-            ))
-    })
-    .props(|p| matches!(p, "base" | "over" | "fade" | "gap"))
 }
 
 fn hide_on_hover() -> HostNode {
@@ -2634,7 +2588,6 @@ impl View {
         let colors = theme.palette();
         let md_colors = colors.clone();
         let ws_colors = colors.clone();
-        let scrim_colors = colors.clone();
         let md_theme = ComposerMarkdownTheme::from_colors(&colors);
         let highlight = colors["surface-hover"];
         let edge = colors["border-strong"];
@@ -2721,7 +2674,6 @@ impl View {
             .node(modal())
             .node(window_drag())
             .node(image())
-            .node(fade_scrim(scrim_colors))
             .node(hide_on_hover())
             .node(text_field(fields.clone(), released.clone(), md_theme))
             .node(field_action(fields.clone()))

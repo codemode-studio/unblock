@@ -689,7 +689,7 @@ fn sidebar_thread_hover_quick_actions_snooze_settle_and_reopen_without_layout_sh
         .expect("missing active thread title")
         .rect;
     assert!(
-        element(&rt, "thread-actions-t").opacity < 0.01,
+        rt.find("thread-actions-t").is_none(),
         "hover quick actions must stay hidden at rest"
     );
 
@@ -704,17 +704,23 @@ fn sidebar_thread_hover_quick_actions_snooze_settle_and_reopen_without_layout_sh
         .find(|e| e.text.as_deref() == Some("Active thread with a long title for hover check"))
         .expect("missing active thread title after hover")
         .rect;
+    let actions_rect = rect(&rt, "thread-actions-t");
     assert_eq!(
         row_after, row_before,
         "hovering row must not shift row bounds"
     );
     assert_eq!(
-        title_after, title_before,
-        "hovering row must not shift title"
+        (title_after[0], title_after[1], title_after[3]),
+        (title_before[0], title_before[1], title_before[3]),
+        "hovering row must not shift title origin or height"
+    );
+    assert!(
+        title_after[0] + title_after[2] <= actions_rect[0] + 0.5,
+        "title ({title_after:?}) must truncate before quick actions ({actions_rect:?}) with zero overlap"
     );
     assert!(
         element(&rt, "thread-actions-t").opacity > 0.99,
-        "hover quick actions must fade in on hover"
+        "hover quick actions must appear on hover"
     );
 
     let snooze_el = element(&rt, "thread-snooze-t");

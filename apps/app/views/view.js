@@ -75,6 +75,7 @@ function item(key, title, selected, onPress, children, options = {}) {
     pad = sidebarLayout.inner,
     selectedFill = "surface-1",
     preview,
+    onHover,
     onContextMenu,
     height = 32,
     top = 1,
@@ -118,7 +119,9 @@ function item(key, title, selected, onPress, children, options = {}) {
     ],
   );
   let result = preview
-    ? ui.hoverIntent({ id: key, pressOnDown: true, openDelay: 350, closeDelay: 80 }, [node])
+    ? ui.hoverIntent({ id: key, pressOnDown: true, openDelay: 350, closeDelay: 80, onHover }, [
+        node,
+      ])
     : node;
   if (onContextMenu) result = ui.contextMenu({ onOpen: onContextMenu }, [result]);
   return result;
@@ -1227,6 +1230,5 @@ module.exports = {
   slot: ui.slot,
   anchored: ui.anchored,
   windowDrag: ui.windowDrag,
-  fadeScrim: ui.fadeScrim,
   hideOnHover: ui.hideOnHover,
 };

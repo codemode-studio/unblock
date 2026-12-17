@@ -23,7 +23,6 @@ const {
   menuItems,
   badge,
   disclosure,
-  fadeScrim,
   hideOnHover,
   lead,
   shortcuts,
@@ -209,6 +208,7 @@ let groupSub = null;
 let renamingGroup = null;
 let renamingThread = null;
 let rowSnoozeMenu = null;
+let hoveredThread = null;
 let threadMenu = null;
 let threadMenuToken = 0;
 const pinnedProjects = new Set();
@@ -371,96 +371,94 @@ function groupSnooze({ members }, edit, now) {
   );
 }
 
-function threadQuickActions(thread, options, live, edit, held, selected, surface) {
+function threadQuickActions(thread, live, edit, held) {
   const threadId = thread.threadId;
   const snoozed = thread.section === "snoozed";
   const settled = thread.section === "settled";
   const busy = live ? !live.connected || !!live.threadEdits?.get(threadId)?.key : false;
   const canSnooze = !busy && (snoozed || !waitsOnYou(thread));
   const canSettle = !busy && (settled || (!thread.working && !waitsOnYou(thread)));
-  const pad = options.pad ?? sidebarLayout.inner;
-  const top = options.top ?? 1;
-  const bottom = options.bottom ?? 1;
-  const before = options.before ?? 0;
-  const after = options.after ?? 0;
-  const backing = selected ? (options.selectedFill ?? "surface-1") : surface;
   return row(
     {
       key: "thread-actions-" + threadId,
-      pin: { right: pad, top: top + before, bottom: bottom + after },
       align: "center",
-      ...(held ? {} : { revealOnHover: true, hoverTransition: 0.075 }),
+      gap: 6,
+      shrink: false,
     },
     [
-      fadeScrim({ base: backing, over: held ? undefined : "surface-hover", fade: 18, gap: 4 }, [
-        iconButton({
-          key: "thread-snooze-" + threadId,
-          title: snoozed ? "Wake thread" : "Snooze",
-          symbol: "clock",
-          size: 22,
-          iconSize: 13,
-          corner: radius.md,
-          pressed: held,
-          focusable: false,
-          hover: canSnooze ? "surface-hover" : undefined,
-          color: canSnooze ? (held ? "icon-strong" : "icon-weak") : "icon-weaker",
-          onPress: !canSnooze
-            ? undefined
-            : () => {
-                if (snoozed) {
+      iconButton({
+        key: "thread-snooze-" + threadId,
+        title: snoozed ? "Wake thread" : "Snooze",
+        symbol: "clock",
+        size: 22,
+        iconSize: 13,
+        corner: radius.md,
+        pressed: held,
+        focusable: false,
+        hover: canSnooze ? "surface-hover" : undefined,
+        color: canSnooze ? (held ? "icon-strong" : "icon-weak") : "icon-weaker",
+        onPress: !canSnooze
+          ? undefined
+          : () => {
+              if (snoozed) {
+                closeMenu();
+                if (live) live.invokeThread(threadId, "threads.unsnooze");
+                else
+                  edit({
+                    [threadId]: {
+                      section: snoozedFrom.get(threadId) ?? "active",
+                      wakesAt: null,
+                    },
+                  });
+                return;
+              }
+              projectMenu = null;
+              groupMenu = null;
+              groupSub = null;
+              threadMenu = null;
+              rowSnoozeMenu = rowSnoozeMenu === threadId ? null : threadId;
+            },
+      }),
+      row(
+        {
+          key: "thread-settle-" + threadId,
+          role: "button",
+          label: settled ? "Reopen" : "Settle",
+          ...(canSettle
+            ? {
+                hoverGroup: true,
+                hoverTransition: 0.075,
+                onPress: () => {
                   closeMenu();
-                  if (live) live.invokeThread(threadId, "threads.unsnooze");
-                  else
-                    edit({
-                      [threadId]: {
-                        section: snoozedFrom.get(threadId) ?? "active",
-                        wakesAt: null,
-                      },
-                    });
-                  return;
-                }
-                projectMenu = null;
-                groupMenu = null;
-                groupSub = null;
-                threadMenu = null;
-                rowSnoozeMenu = rowSnoozeMenu === threadId ? null : threadId;
-              },
-        }),
-        row(
-          {
-            key: "thread-settle-" + threadId,
-            role: "button",
-            label: settled ? "Reopen" : "Settle",
-            ...(canSettle
-              ? {
-                  hoverTransition: 0.1,
-                  onPress: () => {
-                    closeMenu();
-                    if (live)
-                      live.invokeThread(threadId, settled ? "threads.unsettle" : "threads.settle");
-                    else edit({ [threadId]: { section: settled ? "active" : "settled" } });
-                  },
-                }
-              : { disabled: true }),
-            h: 22,
-            px: 5,
-            gap: 4,
-            align: "center",
+                  if (live)
+                    live.invokeThread(threadId, settled ? "threads.unsettle" : "threads.settle");
+                  else edit({ [threadId]: { section: settled ? "active" : "settled" } });
+                },
+              }
+            : { disabled: true }),
+          h: 22,
+          gap: 4,
+          align: "center",
+          shrink: false,
+        },
+        [
+          canSettle
+            ? box({
+                pin: { left: -4, right: -4, top: 0, bottom: 0 },
+                radius: radius.md,
+                fill: "surface-hover",
+                revealOnHover: true,
+                hoverTransition: 0.075,
+              })
+            : null,
+          icon("done", canSettle ? "icon-weak" : "icon-weaker", 12),
+          label(settled ? "Reopen" : "Settle", "meta", {
             shrink: false,
-            radius: radius.md,
-            hover: canSettle ? "surface-hover" : undefined,
-            press: "surface-press",
-          },
-          [
-            icon("done", canSettle ? "icon-weak" : "icon-weaker", 12),
-            label(settled ? "Reopen" : "Settle", "meta", {
-              shrink: false,
-              weight: 450,
-              color: canSettle ? "text-weak" : "text-weaker",
-            }),
-          ],
-        ),
-      ]),
+            weight: 450,
+            color: canSettle ? "text-weak" : "text-weaker",
+          }),
+        ],
+      ),
     ],
   );
 }
@@ -1288,8 +1286,9 @@ function rowVersion(model, index, selection, live) {
         : "";
   const busy =
     live?.threadEdits?.size && entry.thread && live.threadEdits.get(entry.key)?.key ? "b" : "";
-  if (!sel && !openMenu && !rename && !busy) return model.base[index];
-  return model.base[index] + "|" + sel + "|" + openMenu + "|" + rename + "|" + busy;
+  const hovered = hoveredThread && model.keyIndex.get(hoveredThread) === index ? hoveredThread : "";
+  if (!sel && !openMenu && !rename && !busy && !hovered) return model.base[index];
+  return model.base[index] + "|" + sel + "|" + openMenu + "|" + rename + "|" + busy + "|" + hovered;
 }
 
 function render(
@@ -1308,6 +1307,7 @@ function render(
   if (!visible) {
     closeFooter();
     closeGroup();
+    hoveredThread = null;
     return null;
   }
   const live = snapshot.live;
@@ -1335,7 +1335,10 @@ function render(
   const projects = snapshot.projectById;
   let model = snapshot.list;
   const switching = lastLayout !== undefined && lastLayout !== layout;
-  if (switching) closeGroup();
+  if (switching) {
+    closeGroup();
+    hoveredThread = null;
+  }
   lastLayout = layout;
   const previousCount = model?.entries.length;
   if (
@@ -1401,6 +1404,7 @@ function render(
     projectMenu ?? groupMenu?.key ?? "",
     renamingGroup?.key ?? "",
     rowSnoozeMenu ?? "",
+    hoveredThread ?? "",
     threadMenu?.threadId ?? "",
     renamingThread ?? "",
     ...busyThreads,
@@ -1487,8 +1491,7 @@ function render(
         );
       }
       const held = rowSnoozeMenu === key;
-      const surface =
-        options.selectedFill === "surface-2" ? "surface-1" : options.inset ? "bg-base" : "bg-weak";
+      const showActions = held || (hoveredThread === key && !waitsOnYou(thread));
       const input = {
         thread,
         project: projectInfo,
@@ -1497,7 +1500,7 @@ function render(
         live: !!live,
         age: ageOf(thread, snapshot.now),
         byProject,
-        actionsOpen: held,
+        actionsOpen: showActions,
       };
       return item(
         key,
@@ -1506,11 +1509,15 @@ function render(
         () => select(key),
         [
           slot({ name: "sidebar.thread-row", id: key, input }),
-          threadQuickActions(thread, options, live, edit, held, selected, surface),
+          showActions ? threadQuickActions(thread, live, edit, held) : null,
         ],
         {
           ...options,
           preview: true,
+          onHover: ({ inside }) => {
+            if (inside) hoveredThread = key;
+            else if (hoveredThread === key) hoveredThread = null;
+          },
           onContextMenu: () => {
             if (live && !live.connected) return;
             closeFooter();
