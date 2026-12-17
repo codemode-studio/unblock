@@ -1,4 +1,5 @@
 const {
+  agentIcon,
   anchored,
   box,
   button,
@@ -19,8 +20,8 @@ const {
 } = require("./view");
 
 const glyphs = {
-  "agent-acp": "agent",
-  "agent-antigravity": "agent",
+  "agent-acp": "acp",
+  "agent-antigravity": "antigravity",
   "agent-claude": "claude",
   "agent-codex": "codex",
   "agent-grok": "grokBuild",
@@ -151,7 +152,7 @@ module.exports = function createPage({ invoke, subscribe, ctx }) {
       row(
         {
           w: "full",
-          h: 36,
+          h: control.h,
           px: 12,
           radius: radius.lg,
           fill: "bg-base",
@@ -217,65 +218,82 @@ module.exports = function createPage({ invoke, subscribe, ctx }) {
             label: "Extension details",
             w: 320,
             maxH: height - 96,
-            scrollY: true,
-            pad: 14,
-            gap: 10,
             fill: "surface-floating",
             radius: radius.panel,
             shadow: "overlay",
           },
           [
-            label("Extension details", "card", { key: "extension-details-title" }),
-            label(entry.name ?? entry.id, "card", {
-              key: "extension-details-name",
-              color: "text-strong",
-              wrap: true,
-            }),
-            label(entry.path, "reference", {
-              key: "extension-details-path",
-              wrap: true,
-            }),
-            entry.error
-              ? label(entry.error, "meta", { wrap: true, color: "status-danger", exit: "none" })
-              : null,
-            problems
-              ? label(
-                  problems.length
-                    ? problems.length + (problems.length === 1 ? " problem" : " problems")
-                    : "Checks passed",
-                  "control",
-                  { color: problems.length ? "status-warning" : "status-success" },
-                )
-              : null,
-            ...(problems
-              ? problems.map((p) =>
-                  label(p.file + (p.line ? ":" + p.line : "") + " · " + p.message, "reference", {
-                    wrap: true,
-                    exit: "none",
-                  }),
-                )
-              : []),
-            local
-              ? dialogActions(
-                  [
-                    button({
-                      key: "extension-check",
-                      title: "Check extension",
-                      compact: true,
-                      disabled: busy,
-                      onPress: inspect,
-                    }),
-                    button({
-                      key: "extension-record",
-                      title: "Record change",
-                      compact: true,
-                      disabled: busy,
-                      onPress: () => record(entry.id),
-                    }),
-                  ],
-                  { key: "extension-details-actions" },
-                )
-              : null,
+            col(
+              {
+                w: "full",
+                maxH: height - 96,
+                scrollY: true,
+                pad: 14,
+                gap: 10,
+                radius: radius.panel,
+              },
+              [
+                label("Extension details", "card", { key: "extension-details-title" }),
+                label(entry.name ?? entry.id, "card", {
+                  key: "extension-details-name",
+                  color: "text-strong",
+                  wrap: true,
+                }),
+                label(entry.path, "reference", {
+                  key: "extension-details-path",
+                  wrap: true,
+                }),
+                entry.error
+                  ? label(entry.error, "meta", {
+                      wrap: true,
+                      color: "status-danger",
+                      exit: "none",
+                    })
+                  : null,
+                problems
+                  ? label(
+                      problems.length
+                        ? problems.length + (problems.length === 1 ? " problem" : " problems")
+                        : "Checks passed",
+                      "control",
+                      { color: problems.length ? "status-warning" : "status-success" },
+                    )
+                  : null,
+                ...(problems
+                  ? problems.map((p) =>
+                      label(
+                        p.file + (p.line ? ":" + p.line : "") + " · " + p.message,
+                        "reference",
+                        {
+                          wrap: true,
+                          exit: "none",
+                        },
+                      ),
+                    )
+                  : []),
+                local
+                  ? dialogActions(
+                      [
+                        button({
+                          key: "extension-check",
+                          title: "Check extension",
+                          compact: true,
+                          disabled: busy,
+                          onPress: inspect,
+                        }),
+                        button({
+                          key: "extension-record",
+                          title: "Record change",
+                          compact: true,
+                          disabled: busy,
+                          onPress: () => record(entry.id),
+                        }),
+                      ],
+                      { key: "extension-details-actions" },
+                    )
+                  : null,
+              ],
+            ),
           ],
         ),
       ],
@@ -297,7 +315,11 @@ module.exports = function createPage({ invoke, subscribe, ctx }) {
     return row({ ...card, key, w: cardWidth, minW: 0, h: 56, px: 12, gap: 10, align: "center" }, [
       row(
         { w: 26, h: 26, shrink: false, center: true, radius: 7, fill: "bg-weak", shadow: "track" },
-        [icon(local ? "extensions" : (glyphs[entry.id] ?? "extensions"), "icon-strong", 14)],
+        [
+          !local && entry.id === "agent-antigravity"
+            ? agentIcon("antigravity", 15, "antigravity")
+            : icon(local ? "extensions" : (glyphs[entry.id] ?? "extensions"), "icon-strong", 14),
+        ],
       ),
       col(
         {

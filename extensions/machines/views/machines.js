@@ -469,32 +469,41 @@ module.exports = function createPage({ invoke, subscribe, ctx }) {
             label: title,
             w: 304,
             maxH: height - 96,
-            pad: 12,
-            gap: 10,
-            scrollY: true,
             radius: radius.panel,
             fill: "surface-floating",
             shadow: "overlay",
           },
           [
-            row({ key: "machine-title", w: "full", align: "center" }, [
-              label(title, "card", { grow: 1 }),
-              iconButton({
-                key: "machine-close",
-                symbol: "close",
-                title: "Close",
-                onPress: dismiss,
-                size: 22,
-              }),
-            ]),
             col(
               {
-                key: panel.confirm ? "confirm" : panel.pairing ? "pairing" : anchor,
-                gap: 10,
                 w: "full",
-                shrink: false,
+                maxH: height - 96,
+                pad: 12,
+                gap: 10,
+                scrollY: true,
+                radius: radius.panel,
               },
-              !item ? pairContent() : request ? requestContent(item.data) : details(item),
+              [
+                row({ key: "machine-title", w: "full", align: "center" }, [
+                  label(title, "card", { grow: 1 }),
+                  iconButton({
+                    key: "machine-close",
+                    symbol: "close",
+                    title: "Close",
+                    onPress: dismiss,
+                    size: 22,
+                  }),
+                ]),
+                col(
+                  {
+                    key: panel.confirm ? "confirm" : panel.pairing ? "pairing" : anchor,
+                    gap: 10,
+                    w: "full",
+                    shrink: false,
+                  },
+                  !item ? pairContent() : request ? requestContent(item.data) : details(item),
+                ),
+              ],
             ),
           ],
         ),

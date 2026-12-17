@@ -865,7 +865,6 @@ function developerMenu(live, devtools) {
       fill: "surface-floating",
       radius: radius.panel,
       shadow: "floating",
-      clip: true,
     },
     [
       row({ w: "full", align: "center", gap: 8, shrink: false }, [

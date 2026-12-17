@@ -10,6 +10,7 @@ const {
   button,
   buttonFace,
   col,
+  confirmDialog,
   copyText,
   dialogActions,
   feedback,
@@ -942,27 +943,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
     }
 
     if (canAuth) {
-      if (confirmLogoutFor === p.id) {
-        controls.push(
-          button({
-            key: "provider-logout-cancel",
-            title: "Cancel",
-            compact: true,
-            disabled: !!authCall,
-            onPress: () => {
-              confirmLogoutFor = null;
-            },
-          }),
-          button({
-            key: "provider-logout-confirm",
-            title: "Sign out",
-            compact: true,
-            danger: true,
-            disabled: offline() || !!authCall,
-            onPress: () => signOutProvider(p),
-          }),
-        );
-      } else if (activeFlow) {
+      if (activeFlow) {
         if (url) {
           controls.push(
             openUrl({ key: "provider-auth-open-" + state.flowId, url, autoOpen: true }, [
@@ -1640,8 +1621,8 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
               fill: "surface-1",
               hover: "surface-2",
               radius: radius.lg,
-              border: chosen ? "border-focus" : "border-weak",
-              borderWidth: chosen ? 1.5 : 1,
+              shadow: "raised",
+              ...(chosen ? { border: "border-focus", borderWidth: 1.5 } : {}),
             },
             [
               agentIcon(item.driver, 18, item.id, item.accentColor),
@@ -1679,112 +1660,112 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
     listMaxH = 212,
   }) {
     const filtered = filterAgents(items, query);
-    return col(
+    return box(
       {
         w: "full",
         shrink: false,
         radius: radius.panel,
         fill: "surface-1",
-        border: "border-weak",
-        borderWidth: 1,
-        clip: true,
+        shadow: "raised",
       },
       [
-        row({ w: "full", h: 38, px: 12, gap: 8, align: "center", shrink: false }, [
-          icon("find", "icon-weak", 14),
-          col({ grow: 1, minW: 0 }, [
-            textField({
-              id: searchId,
-              name: "Search ACP Registry",
-              placeholder: "Search ACP Registry",
-              value: query,
-              valueVersion: version,
-              maxLines: 1,
-              keepText: true,
-              transient: true,
-              onChange: ({ text }) => onQuery(text),
-            }),
+        col({ w: "full", radius: radius.panel, clip: true }, [
+          row({ w: "full", h: 38, px: 12, gap: 8, align: "center", shrink: false }, [
+            icon("find", "icon-weak", 14),
+            col({ grow: 1, minW: 0 }, [
+              textField({
+                id: searchId,
+                name: "Search ACP Registry",
+                placeholder: "Search ACP Registry",
+                value: query,
+                valueVersion: version,
+                maxLines: 1,
+                keepText: true,
+                transient: true,
+                onChange: ({ text }) => onQuery(text),
+              }),
+            ]),
+            query
+              ? iconButton({
+                  key: searchId + "-clear",
+                  title: "Clear search",
+                  symbol: "close",
+                  size: 20,
+                  iconSize: 12,
+                  onPress: onClear,
+                })
+              : null,
           ]),
-          query
-            ? iconButton({
-                key: searchId + "-clear",
-                title: "Clear search",
-                symbol: "close",
-                size: 20,
-                iconSize: 12,
-                onPress: onClear,
-              })
-            : null,
-        ]),
-        box({ w: "full", h: 1, fill: "border-weak", shrink: false }),
-        col(
-          { key: searchId + "-list", w: "full", maxH: listMaxH, scrollY: true },
-          filtered.length
-            ? filtered.map((item, index) => {
-                const chosen = rowKeyPrefix === "setup-provider-" && item.id === selectedId;
-                const actionTitle = actionTitleOf(item, chosen);
-                return col({ key: rowKeyPrefix + "wrap-" + item.id, w: "full", shrink: false }, [
-                  index > 0 ? box({ w: "full", h: 1, fill: "border-weak", shrink: false }) : null,
-                  row(
-                    {
-                      key: rowKeyPrefix + item.id,
-                      role: rowKeyPrefix === "setup-provider-" ? "radio" : "button",
-                      label: item.name,
-                      selected: chosen,
-                      focusable: !busy(),
-                      onPress: busy() ? undefined : () => onSelectRow(item),
-                      w: "full",
-                      minH: 52,
-                      px: 12,
-                      py: 8,
-                      gap: 10,
-                      align: "center",
-                      fill: chosen ? "surface-2" : undefined,
-                      hover: "surface-hover",
-                    },
-                    [
-                      agentIcon(item.driver, 18, item.id, item.accentColor),
-                      col({ grow: 1, minW: 0, gap: 2 }, [
-                        row({ w: "full", align: "center", gap: 6 }, [
-                          label(item.name, "card", { truncate: true }),
-                          item.version
-                            ? label(item.version, "reference", {
-                                size: 11,
-                                color: "text-weaker",
-                                shrink: false,
-                              })
-                            : null,
+          box({ w: "full", h: 1, fill: "border-weak", shrink: false }),
+          col(
+            { key: searchId + "-list", w: "full", maxH: listMaxH, scrollY: true },
+            filtered.length
+              ? filtered.map((item, index) => {
+                  const chosen = rowKeyPrefix === "setup-provider-" && item.id === selectedId;
+                  const actionTitle = actionTitleOf(item, chosen);
+                  return col({ key: rowKeyPrefix + "wrap-" + item.id, w: "full", shrink: false }, [
+                    index > 0 ? box({ w: "full", h: 1, fill: "border-weak", shrink: false }) : null,
+                    row(
+                      {
+                        key: rowKeyPrefix + item.id,
+                        role: rowKeyPrefix === "setup-provider-" ? "radio" : "button",
+                        label: item.name,
+                        selected: chosen,
+                        focusable: !busy(),
+                        onPress: busy() ? undefined : () => onSelectRow(item),
+                        w: "full",
+                        minH: 52,
+                        px: 12,
+                        py: 8,
+                        gap: 10,
+                        align: "center",
+                        fill: chosen ? "surface-2" : undefined,
+                        hover: "surface-hover",
+                      },
+                      [
+                        agentIcon(item.driver, 18, item.id, item.accentColor),
+                        col({ grow: 1, minW: 0, gap: 2 }, [
+                          row({ w: "full", align: "center", gap: 6 }, [
+                            label(item.name, "card", { truncate: true }),
+                            item.version
+                              ? label(item.version, "reference", {
+                                  size: 11,
+                                  color: "text-weaker",
+                                  shrink: false,
+                                })
+                              : null,
+                          ]),
+                          label(descriptionOf(item), "meta", {
+                            color: "text-weaker",
+                            truncate: true,
+                          }),
                         ]),
-                        label(descriptionOf(item), "meta", {
-                          color: "text-weaker",
-                          truncate: true,
-                        }),
-                      ]),
-                      chosen
-                        ? row(
-                            {
-                              w: 18,
-                              h: 18,
-                              radius: 9,
-                              fill: "accent",
-                              center: true,
-                              shrink: false,
-                            },
-                            [icon("check", "text-on-accent", 12)],
-                          )
-                        : actionTitle
-                          ? buttonFace({ title: actionTitle, compact: true, disabled: busy() })
-                          : null,
-                    ],
-                  ),
-                ]);
-              })
-            : [
-                row({ w: "full", h: 48, center: true }, [
-                  label("No ACP agents match '" + query.trim() + "'.", "meta"),
-                ]),
-              ],
-        ),
+                        chosen
+                          ? row(
+                              {
+                                w: 18,
+                                h: 18,
+                                radius: 9,
+                                fill: "accent",
+                                center: true,
+                                shrink: false,
+                              },
+                              [icon("check", "text-on-accent", 12)],
+                            )
+                          : actionTitle
+                            ? buttonFace({ title: actionTitle, compact: true, disabled: busy() })
+                            : null,
+                      ],
+                    ),
+                  ]);
+                })
+              : [
+                  row({ w: "full", h: 48, center: true }, [
+                    label("No ACP agents match '" + query.trim() + "'.", "meta"),
+                  ]),
+                ],
+          ),
+        ]),
       ],
     );
   }
@@ -2073,7 +2054,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
           {
             key: "add-provider-modal",
             role: "dialog",
-            label: "Add Provider",
+            label: "Add provider",
             w: 560,
             maxH: 600,
             pad: 20,
@@ -2081,19 +2062,18 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
             fill: "surface-floating",
             radius: radius.panel,
             shadow: "overlay",
-            clip: true,
           },
           [
             row({ w: "full", align: "center", gap: 8, shrink: false }, [
-              label(addModal.step === "identity" ? "Provider identity" : "Add Provider", "title", {
+              label(addModal.step === "identity" ? "Provider identity" : "Add provider", "title", {
                 grow: 1,
               }),
               iconButton({
                 key: "add-provider-close",
                 title: "Close",
                 symbol: "close",
-                size: 24,
-                iconSize: 13,
+                size: 28,
+                iconSize: 14,
                 onPress: () => {
                   addModal = null;
                 },
@@ -2103,7 +2083,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
               ? identityEditor(addModal.draft, {
                   prefix: "add-identity",
                   backLabel: "Back",
-                  submitLabel: "Add Provider",
+                  submitLabel: "Add provider",
                   onBack: () => {
                     addModal = { step: "pick" };
                   },
@@ -2227,7 +2207,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
       error
         ? label(error, "control", { key: "provider-error", color: "status-danger", wrap: true })
         : null,
-      row(
+      box(
         {
           key: "provider-panes",
           w: "full",
@@ -2235,100 +2215,101 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
           shrink: false,
           shadow: "raised",
           radius: radius.panel,
-          clip: true,
         },
         [
-          col(
-            {
-              key: "provider-list",
-              w: width < 680 ? 172 : 222,
-              h: "full",
-              shrink: false,
-              pad: 8,
-              gap: 8,
-              fill: "bg-base",
-            },
-            [
-              col(
-                { w: "full", grow: 1, minH: 0, scrollY: true, clip: true, gap: 2 },
-                configuredProviders().map((item) => {
-                  const selected = item === p;
-                  const tab = row(
-                    {
-                      key: "provider-" + item.id,
-                      role: "tab",
-                      label: item.name,
-                      selected,
-                      focusable: true,
-                      onPress: () => select(item.id),
-                      w: "full",
-                      h: 56,
-                      px: 10,
-                      py: 9,
-                      gap: 10,
-                      shrink: false,
-                      radius: radius.lg,
-                      hover: selected ? undefined : "surface-hover",
-                    },
-                    [
-                      selection("providers", selected, radius.lg, false),
-                      agentIcon(item.driver, 20, item.id, item.accentColor),
-                      col({ grow: 1, minW: 0, gap: 3 }, [
-                        row({ w: "full", align: "center", gap: 6 }, [
-                          label(item.name, "card", { grow: 1, truncate: true }),
-                          item.version && width >= 680
-                            ? label("v" + item.version, "reference", {
-                                size: 11,
-                                truncate: true,
-                              })
-                            : null,
+          row({ w: "full", h: "full", radius: radius.panel, clip: true }, [
+            col(
+              {
+                key: "provider-list",
+                w: width < 680 ? 172 : 222,
+                h: "full",
+                shrink: false,
+                pad: 8,
+                gap: 8,
+                fill: "bg-base",
+              },
+              [
+                col(
+                  { w: "full", grow: 1, minH: 0, scrollY: true, clip: true, gap: 2 },
+                  configuredProviders().map((item) => {
+                    const selected = item === p;
+                    const tab = row(
+                      {
+                        key: "provider-" + item.id,
+                        role: "tab",
+                        label: item.name,
+                        selected,
+                        focusable: true,
+                        onPress: () => select(item.id),
+                        w: "full",
+                        h: 56,
+                        px: 10,
+                        py: 9,
+                        gap: 10,
+                        shrink: false,
+                        radius: radius.lg,
+                        hover: selected ? undefined : "surface-hover",
+                      },
+                      [
+                        selection("providers", selected, radius.lg, false),
+                        agentIcon(item.driver, 20, item.id, item.accentColor),
+                        col({ grow: 1, minW: 0, gap: 3 }, [
+                          row({ w: "full", align: "center", gap: 6 }, [
+                            label(item.name, "card", { grow: 1, truncate: true }),
+                            item.version && width >= 680
+                              ? label("v" + item.version, "reference", {
+                                  size: 11,
+                                  truncate: true,
+                                })
+                              : null,
+                          ]),
+                          label(status(item), "meta", {
+                            color: ready(item) ? "text-weak" : "status-warning",
+                            truncate: true,
+                          }),
                         ]),
-                        label(status(item), "meta", {
-                          color: ready(item) ? "text-weak" : "status-warning",
-                          truncate: true,
-                        }),
-                      ]),
-                    ],
-                  );
-                  return selected ? layer(-1, tab) : tab;
-                }),
-              ),
-              row(
-                {
-                  key: "provider-add",
-                  role: "button",
-                  label: "Add provider",
-                  focusable: !offline(),
-                  disabled: offline(),
-                  w: "full",
-                  h: 34,
-                  px: 10,
-                  gap: 6,
-                  center: true,
-                  shrink: false,
-                  radius: radius.lg,
-                  fill: "surface-1",
-                  hover: "surface-2",
-                  border: "border-weak",
-                  borderWidth: 1,
-                  onPress: () => {
-                    addSearch = "";
-                    addSearchVersion++;
-                    addModal = { step: "pick" };
+                      ],
+                    );
+                    return selected ? layer(-1, tab) : tab;
+                  }),
+                ),
+                row(
+                  {
+                    key: "provider-add",
+                    role: "button",
+                    label: "Add provider",
+                    focusable: !offline(),
+                    disabled: offline(),
+                    w: "full",
+                    h: 32,
+                    px: 10,
+                    gap: 6,
+                    center: true,
+                    shrink: false,
+                    radius: radius.lg,
+                    fill: "surface-hover",
+                    hover: "surface-2",
+                    press: "surface-press",
+                    shadow: "button",
+                    onPress: () => {
+                      addSearch = "";
+                      addSearchVersion++;
+                      addModal = { step: "pick" };
+                    },
                   },
-                },
-                [
-                  icon("plus", "icon-base", 13),
-                  label("Add provider", "control", { color: "text-strong", weight: 500 }),
-                ],
-              ),
-            ],
-          ),
-          p
-            ? details(p)
-            : providers
-              ? row({ grow: 1, center: true }, [label("No providers found", "control")])
-              : null,
+                  [
+                    icon("plus", "icon-base", 13),
+                    label("Add provider", "control", { color: "text-strong", weight: 500 }),
+                  ],
+                ),
+              ],
+            ),
+            p
+              ? details(p)
+              : providers
+                ? row({ grow: 1, center: true }, [label("No providers found", "control")])
+                : null,
+          ]),
         ],
       ),
       row(
@@ -2392,6 +2373,23 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
       ),
       ...(remaining.length ? host.renderSections({ ...page, entries: remaining }, state) : []),
       renderAddModal(),
+      confirmLogoutFor && p && confirmLogoutFor === p.id
+        ? confirmDialog({
+            key: "provider-logout-dialog",
+            title: "Sign out of " + p.name + "?",
+            message: "You’ll need to sign in again to run threads with this provider.",
+            cancelKey: "provider-logout-cancel",
+            confirmKey: "provider-logout-confirm",
+            confirmTitle: "Sign out",
+            confirmSymbol: null,
+            disabled: offline() || !!authCall,
+            focusReturn: "provider-sign-out",
+            onCancel: () => {
+              confirmLogoutFor = null;
+            },
+            onConfirm: () => signOutProvider(p),
+          })
+        : null,
     ];
   }
 

@@ -5,9 +5,11 @@ const {
   box,
   button,
   col,
+  confirmDialog,
   feedback,
   icon,
   iconButton,
+  iconTextButton,
   label,
   menu,
   menuItem,
@@ -1137,10 +1139,9 @@ module.exports = function createRoutineModal({ invoke, onSaved, onDeleted, onOpe
                   h: 28,
                   px: 8,
                   align: "center",
-                  radius: radius.md,
-                  fill: "surface-1",
-                  border: "border-weak",
-                  borderWidth: 1,
+                  radius: radius.lg,
+                  fill: "bg-base",
+                  shadow: "input",
                 },
                 [
                   textField({
@@ -1166,10 +1167,9 @@ module.exports = function createRoutineModal({ invoke, onSaved, onDeleted, onOpe
                   h: 28,
                   px: 8,
                   align: "center",
-                  radius: radius.md,
-                  fill: "surface-1",
-                  border: "border-weak",
-                  borderWidth: 1,
+                  radius: radius.lg,
+                  fill: "bg-base",
+                  shadow: "input",
                 },
                 [
                   textField({
@@ -1389,13 +1389,12 @@ module.exports = function createRoutineModal({ invoke, onSaved, onDeleted, onOpe
           row(
             {
               w: editing ? 220 : 280,
-              h: 32,
+              h: 28,
               px: 8,
               align: "center",
-              radius: radius.md,
+              radius: radius.lg,
               fill: "bg-base",
-              border: "border-weak",
-              borderWidth: 1,
+              shadow: "input",
             },
             [
               textField({
@@ -1418,12 +1417,11 @@ module.exports = function createRoutineModal({ invoke, onSaved, onDeleted, onOpe
                 {
                   pad: 2,
                   gap: 2,
-                  h: 32,
+                  h: 28,
                   align: "center",
                   radius: radius.lg,
                   fill: "bg-weak",
-                  border: "border-weak",
-                  borderWidth: 1,
+                  shadow: "track",
                   shrink: false,
                 },
                 [
@@ -1434,11 +1432,12 @@ module.exports = function createRoutineModal({ invoke, onSaved, onDeleted, onOpe
                       label: "Settings",
                       selected: tab === "settings",
                       focusable: true,
-                      h: 26,
+                      h: 24,
                       px: 10,
                       center: true,
                       radius: radius.md,
                       fill: tab === "settings" ? "surface-2" : undefined,
+                      shadow: tab === "settings" ? "raised" : undefined,
                       hover: tab === "settings" ? undefined : "surface-hover",
                       onPress: () => {
                         tab = "settings";
@@ -1447,7 +1446,7 @@ module.exports = function createRoutineModal({ invoke, onSaved, onDeleted, onOpe
                     [
                       label("Settings", "meta", {
                         color: tab === "settings" ? "text-strong" : "text-weak",
-                        weight: tab === "settings" ? 500 : 400,
+                        weight: 500,
                       }),
                     ],
                   ),
@@ -1458,12 +1457,13 @@ module.exports = function createRoutineModal({ invoke, onSaved, onDeleted, onOpe
                       label: "Runs",
                       selected: tab === "runs",
                       focusable: true,
-                      h: 26,
+                      h: 24,
                       px: 10,
                       gap: 5,
                       center: true,
                       radius: radius.md,
                       fill: tab === "runs" ? "surface-2" : undefined,
+                      shadow: tab === "runs" ? "raised" : undefined,
                       hover: tab === "runs" ? undefined : "surface-hover",
                       onPress: () => {
                         tab = "runs";
@@ -1473,7 +1473,7 @@ module.exports = function createRoutineModal({ invoke, onSaved, onDeleted, onOpe
                     [
                       label("Runs", "meta", {
                         color: tab === "runs" ? "text-strong" : "text-weak",
-                        weight: tab === "runs" ? 500 : 400,
+                        weight: 500,
                       }),
                       lastFailed
                         ? box({ w: 6, h: 6, radius: 3, fill: "status-danger", shrink: false })
@@ -1484,7 +1484,7 @@ module.exports = function createRoutineModal({ invoke, onSaved, onDeleted, onOpe
               )
             : null,
         ]),
-        row({ gap: 10, align: "center", shrink: false }, [
+        row({ gap: 8, align: "center", shrink: false }, [
           row({ gap: 6, align: "center" }, [
             settingsSwitch({
               key: "routine-enabled",
@@ -1510,9 +1510,10 @@ module.exports = function createRoutineModal({ invoke, onSaved, onDeleted, onOpe
                   px: 10,
                   gap: 6,
                   align: "center",
-                  radius: radius.md,
-                  fill: "surface-2",
-                  hover: "surface-3",
+                  radius: radius.lg,
+                  fill: "surface-hover",
+                  hover: "surface-2",
+                  press: "surface-press",
                   shadow: "button",
                   onPress: () => {
                     if (!automation?.id || runNowKey) return;
@@ -1522,8 +1523,8 @@ module.exports = function createRoutineModal({ invoke, onSaved, onDeleted, onOpe
                   },
                 },
                 [
-                  icon("play", "text-strong", 11),
-                  label("Run now", "meta", { color: "text-strong", weight: 500 }),
+                  icon("play", "text-strong", 12),
+                  label("Run now", "control", { color: "text-strong", weight: 500 }),
                 ],
               )
             : null,
@@ -1552,10 +1553,9 @@ module.exports = function createRoutineModal({ invoke, onSaved, onDeleted, onOpe
                 w: "full",
                 px: 12,
                 py: 8,
-                radius: radius.md,
+                radius: radius.lg,
                 fill: "surface-1",
-                border: "border-weak",
-                borderWidth: 1,
+                shadow: "raised",
                 align: "center",
               },
               [label(statusMessage, "meta", { color: "text-weak", grow: 1 })],
@@ -1563,56 +1563,57 @@ module.exports = function createRoutineModal({ invoke, onSaved, onDeleted, onOpe
           : null,
         col({ w: "full", gap: 8, shrink: false }, [
           label("When", "meta", { color: "text-weaker", weight: 500 }),
-          col(
+          box(
             {
               w: "full",
               radius: radius.xl,
               fill: "surface-1",
-              border: "border-weak",
-              borderWidth: 1,
-              clip: true,
+              shadow: "raised",
+              shrink: false,
             },
             [
-              ...triggersDraft.flatMap((t, i) =>
-                i > 0
-                  ? [
-                      box({ w: "full", h: 1, fill: "border-weak", shrink: false }),
-                      renderTriggerRow(t, i),
-                    ]
-                  : [renderTriggerRow(t, i)],
-              ),
-              box({ w: "full", h: 1, fill: "border-weak", shrink: false }),
-              row(
-                {
-                  key: "routine-add-trigger",
-                  role: "button",
-                  label: "Add trigger",
-                  focusable: !busy,
-                  disabled: busy,
-                  w: "full",
-                  h: 36,
-                  px: 12,
-                  gap: 8,
-                  align: "center",
-                  hover: "surface-hover",
-                  onPress: () => {
-                    addTriggerMenu = !addTriggerMenu;
-                    graceMenu = false;
-                  },
-                },
-                [
-                  icon("plus", "text-weaker", 13),
-                  label("Add trigger", "control", { color: "text-weak", grow: 1 }),
-                  label(
-                    "Schedule · Event topic · GitHub · Webhook · Thread finishes · Manual",
-                    "meta",
-                    {
-                      color: "text-weaker",
-                      shrink: false,
+              col({ w: "full", radius: radius.xl, clip: true }, [
+                ...triggersDraft.flatMap((t, i) =>
+                  i > 0
+                    ? [
+                        box({ w: "full", h: 1, fill: "border-weak", shrink: false }),
+                        renderTriggerRow(t, i),
+                      ]
+                    : [renderTriggerRow(t, i)],
+                ),
+                box({ w: "full", h: 1, fill: "border-weak", shrink: false }),
+                row(
+                  {
+                    key: "routine-add-trigger",
+                    role: "button",
+                    label: "Add trigger",
+                    focusable: !busy,
+                    disabled: busy,
+                    w: "full",
+                    h: 36,
+                    px: 12,
+                    gap: 8,
+                    align: "center",
+                    hover: "surface-hover",
+                    onPress: () => {
+                      addTriggerMenu = !addTriggerMenu;
+                      graceMenu = false;
                     },
-                  ),
-                ],
-              ),
+                  },
+                  [
+                    icon("plus", "text-weaker", 13),
+                    label("Add trigger", "control", { color: "text-weak", grow: 1 }),
+                    label(
+                      "Schedule · Event topic · GitHub · Webhook · Thread finishes · Manual",
+                      "meta",
+                      {
+                        color: "text-weaker",
+                        shrink: false,
+                      },
+                    ),
+                  ],
+                ),
+              ]),
             ],
           ),
         ]),
@@ -1630,8 +1631,7 @@ module.exports = function createRoutineModal({ invoke, onSaved, onDeleted, onOpe
                   align: "center",
                   radius: radius.xl,
                   fill: "surface-1",
-                  border: "border-weak",
-                  borderWidth: 1,
+                  shadow: "raised",
                 },
                 [
                   icon("regenerate", "text-interactive", 14),
@@ -1649,8 +1649,7 @@ module.exports = function createRoutineModal({ invoke, onSaved, onDeleted, onOpe
                   pad: 12,
                   radius: radius.xl,
                   fill: "bg-base",
-                  border: "border-weak",
-                  borderWidth: 1,
+                  shadow: "input",
                 },
                 [
                   textField({
@@ -1684,9 +1683,8 @@ module.exports = function createRoutineModal({ invoke, onSaved, onDeleted, onOpe
               align: "center",
               radius: radius.xl,
               fill: "surface-1",
-              border: "border-weak",
-              borderWidth: 1,
-              hover: "surface-hover",
+              shadow: "raised",
+              hover: "surface-2",
               onPress: () => {
                 graceMenu = !graceMenu;
                 addTriggerMenu = false;
@@ -1717,10 +1715,9 @@ module.exports = function createRoutineModal({ invoke, onSaved, onDeleted, onOpe
                 w: "full",
                 px: 12,
                 py: 8,
-                radius: radius.md,
+                radius: radius.lg,
                 fill: "surface-1",
-                border: "border-weak",
-                borderWidth: 1,
+                shadow: "raised",
                 align: "center",
               },
               [label(statusMessage, "meta", { color: "text-weak", grow: 1 })],
@@ -1729,23 +1726,27 @@ module.exports = function createRoutineModal({ invoke, onSaved, onDeleted, onOpe
         col({ w: "full", gap: 8, shrink: false }, [
           label("Recent runs", "meta", { color: "text-weaker", weight: 500 }),
           runs.length
-            ? col(
+            ? box(
                 {
                   w: "full",
                   radius: radius.xl,
                   fill: "surface-1",
-                  border: "border-weak",
-                  borderWidth: 1,
-                  clip: true,
+                  shadow: "raised",
+                  shrink: false,
                 },
-                runs.flatMap((r, i) =>
-                  i > 0
-                    ? [
-                        box({ w: "full", h: 1, fill: "border-weak", shrink: false }),
-                        renderRunRow(r, i),
-                      ]
-                    : [renderRunRow(r, i)],
-                ),
+                [
+                  col(
+                    { w: "full", radius: radius.xl, clip: true },
+                    runs.flatMap((r, i) =>
+                      i > 0
+                        ? [
+                            box({ w: "full", h: 1, fill: "border-weak", shrink: false }),
+                            renderRunRow(r, i),
+                          ]
+                        : [renderRunRow(r, i)],
+                    ),
+                  ),
+                ],
               )
             : row(
                 {
@@ -1753,8 +1754,7 @@ module.exports = function createRoutineModal({ invoke, onSaved, onDeleted, onOpe
                   pad: 16,
                   radius: radius.xl,
                   fill: "surface-1",
-                  border: "border-weak",
-                  borderWidth: 1,
+                  shadow: "raised",
                 },
                 [
                   label("No runs recorded yet. Click Run now to test this routine.", "meta", {
@@ -1768,62 +1768,47 @@ module.exports = function createRoutineModal({ invoke, onSaved, onDeleted, onOpe
 
     const deleteControl = !editing
       ? null
-      : confirmingDelete
-        ? row({ gap: 8, align: "center" }, [
-            label("Delete routine?", "meta", { color: "status-danger" }),
-            button({
-              key: "routine-delete-cancel",
-              title: "Cancel",
-              compact: true,
-              disabled: busy,
-              onPress: () => {
-                confirmingDelete = false;
-              },
-            }),
-            button({
-              key: "routine-delete-confirm",
-              title: "Delete",
-              symbol: "delete",
-              danger: true,
-              compact: true,
-              disabled: busy,
-              onPress: () => {
-                if (!automation?.id) return;
-                error = null;
-                deleteKey = invoke("bots.removeRoutine", {
-                  bot: bot.id,
-                  automationId: automation.id,
-                });
-              },
-            }),
-          ])
-        : row(
-            {
-              key: "routine-delete",
-              role: "button",
-              label: "Delete routine",
-              focusable: !busy,
-              disabled: busy,
-              h: 28,
-              px: 10,
-              gap: 6,
-              align: "center",
-              radius: radius.md,
-              fill: "surface-hover",
-              hover: "surface-press",
-              onPress: () => {
-                confirmingDelete = true;
-              },
+      : iconTextButton({
+          key: "routine-delete",
+          title: "Delete",
+          symbol: "delete",
+          danger: true,
+          compact: true,
+          disabled: busy,
+          onPress: () => {
+            confirmingDelete = true;
+          },
+        });
+
+    const deleteConfirmModal =
+      editing && confirmingDelete
+        ? confirmDialog({
+            key: "routine-delete-dialog",
+            title: "Delete “" + (nameDraft.trim() || automation?.name || "routine") + "”?",
+            message: "This permanently deletes the routine and its run history.",
+            cancelKey: "routine-delete-cancel",
+            confirmKey: "routine-delete-confirm",
+            confirmTitle: "Delete",
+            confirmSymbol: "delete",
+            disabled: busy,
+            focusReturn: "routine-delete",
+            onCancel: () => {
+              confirmingDelete = false;
             },
-            [
-              icon("delete", "status-danger", 13),
-              label("Delete", "meta", { color: "status-danger", weight: 500 }),
-            ],
-          );
+            onConfirm: () => {
+              if (!automation?.id) return;
+              error = null;
+              deleteKey = invoke("bots.removeRoutine", {
+                bot: bot.id,
+                automationId: automation.id,
+              });
+            },
+          })
+        : null;
 
     const footer = row(
       {
-        h: 58,
+        h: 64,
         px: 24,
         gap: 10,
         align: "center",
@@ -1838,7 +1823,7 @@ module.exports = function createRoutineModal({ invoke, onSaved, onDeleted, onOpe
               compact: true,
               onPress: hide,
             })
-          : row({ key: "routine-footer-actions", gap: 8, align: "center" }, [
+          : row({ key: "routine-footer-actions", gap: 4, align: "center" }, [
               button({
                 key: "routine-cancel",
                 title: "Cancel",
@@ -1953,7 +1938,7 @@ module.exports = function createRoutineModal({ invoke, onSaved, onDeleted, onOpe
         onDismiss: hide,
       },
       [
-        col(
+        box(
           {
             key: "modal-bot-routine",
             role: "dialog",
@@ -1965,15 +1950,17 @@ module.exports = function createRoutineModal({ invoke, onSaved, onDeleted, onOpe
             fill: "surface-floating",
             radius: radius.panel,
             shadow: "overlay",
-            clip: true,
           },
           [
-            header,
-            box({ w: "full", h: 1, fill: "border-weak", shrink: false }),
-            tab === "runs" ? runsBody : settingsBody,
-            box({ w: "full", h: 1, fill: "border-weak", shrink: false }),
-            footer,
-            overlay,
+            col({ w: "full", h: "full", radius: radius.panel, clip: true }, [
+              header,
+              box({ w: "full", h: 1, fill: "border-weak", shrink: false }),
+              tab === "runs" ? runsBody : settingsBody,
+              box({ w: "full", h: 1, fill: "border-weak", shrink: false }),
+              footer,
+              overlay,
+              deleteConfirmModal,
+            ]),
           ],
         ),
       ],

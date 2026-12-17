@@ -6,6 +6,7 @@ const {
   box,
   button,
   col,
+  confirmDialog,
   feedback,
   icon,
   iconButton,
@@ -120,6 +121,7 @@ module.exports = function createBotInspector({
   let routinesKey = null;
   let routineMenuId = null;
   let routineActionKey = null;
+  let confirmDeleteRoutine = null;
 
   let error = null;
 
@@ -139,6 +141,7 @@ module.exports = function createBotInspector({
       permissionsOpen = false;
       permissionsKey = null;
       routineMenuId = null;
+      confirmDeleteRoutine = null;
       error = null;
     } else if (!instructionsKey && (bot.instructions ?? "") !== instructionsBase) {
       const wasClean = instructionsDraft === instructionsBase;
@@ -166,6 +169,7 @@ module.exports = function createBotInspector({
     routines = [];
     routinesKey = null;
     routineMenuId = null;
+    confirmDeleteRoutine = null;
     error = null;
   }
 
@@ -283,8 +287,8 @@ module.exports = function createBotInspector({
           py: 10,
           radius: radius.xl,
           fill: "bg-base",
-          border: instructionsDirty ? "border-focus" : "border-base",
-          borderWidth: 1,
+          shadow: "input",
+          ...(instructionsDirty ? { border: "border-focus", borderWidth: 1 } : {}),
         },
         [
           textField({
@@ -423,15 +427,15 @@ module.exports = function createBotInspector({
         }),
       ]),
       botRoutines.length
-        ? col(
+        ? box(
             {
               w: "full",
               radius: radius.xl,
               fill: "surface-1",
               shadow: "raised",
-              clip: true,
+              shrink: false,
             },
-            routineRows,
+            [col({ w: "full", radius: radius.xl, clip: true }, routineRows)],
           )
         : row(
             {
@@ -448,51 +452,53 @@ module.exports = function createBotInspector({
 
     const computerSection = col({ w: "full", gap: 8, shrink: false }, [
       label("Computer", "meta", { color: "text-weaker", weight: 500 }),
-      col(
+      box(
         {
           w: "full",
           radius: radius.xl,
           fill: "surface-1",
           shadow: "raised",
-          clip: true,
+          shrink: false,
         },
         [
-          row({ w: "full", px: 12, py: 10, gap: 10, align: "center" }, [
-            icon("machines", "icon-base", 15),
-            label(machineLabel, "control", { color: "text-strong", truncate: true }),
-            box({ w: 5, h: 5, radius: 3, fill: "status-success", shrink: false }),
-          ]),
-          box({ w: "full", h: 1, fill: "border-weak", shrink: false }),
-          row(
-            {
-              key: "bot-inspector-permissions",
-              role: "button",
-              label: "Permissions: " + accessInfo.title,
-              focusable: connected && !permissionsKey,
-              disabled: !connected || !!permissionsKey,
-              w: "full",
-              px: 12,
-              py: 9,
-              gap: 8,
-              align: "center",
-              hover: "surface-hover",
-              onPress: () => {
-                permissionsOpen = !permissionsOpen;
-                identityOpen = false;
-                routineMenuId = null;
+          col({ w: "full", radius: radius.xl, clip: true }, [
+            row({ w: "full", px: 12, py: 10, gap: 10, align: "center" }, [
+              icon("machines", "icon-base", 15),
+              label(machineLabel, "control", { color: "text-strong", truncate: true }),
+              box({ w: 5, h: 5, radius: 3, fill: "status-success", shrink: false }),
+            ]),
+            box({ w: "full", h: 1, fill: "border-weak", shrink: false }),
+            row(
+              {
+                key: "bot-inspector-permissions",
+                role: "button",
+                label: "Permissions: " + accessInfo.title,
+                focusable: connected && !permissionsKey,
+                disabled: !connected || !!permissionsKey,
+                w: "full",
+                px: 12,
+                py: 9,
+                gap: 8,
+                align: "center",
+                hover: "surface-hover",
+                onPress: () => {
+                  permissionsOpen = !permissionsOpen;
+                  identityOpen = false;
+                  routineMenuId = null;
+                },
               },
-            },
-            [
-              icon(accessInfo.symbol, accessInfo.warning ? "status-warning" : "icon-base", 13),
-              label("Permissions", "control", { grow: 1, color: "text-weak" }),
-              label(accessInfo.title, "meta", {
-                color: accessInfo.warning ? "status-warning" : "text-strong",
-                weight: 500,
-                truncate: true,
-              }),
-              icon("down", "icon-weak", 11),
-            ],
-          ),
+              [
+                icon(accessInfo.symbol, accessInfo.warning ? "status-warning" : "icon-base", 13),
+                label("Permissions", "control", { grow: 1, color: "text-weak" }),
+                label(accessInfo.title, "meta", {
+                  color: accessInfo.warning ? "status-warning" : "text-strong",
+                  weight: 500,
+                  truncate: true,
+                }),
+                icon("down", "icon-weak", 11),
+              ],
+            ),
+          ]),
         ],
       ),
     ]);
@@ -588,10 +594,9 @@ module.exports = function createBotInspector({
                     h: 32,
                     px: 10,
                     align: "center",
-                    radius: radius.md,
+                    radius: radius.lg,
                     fill: "bg-base",
-                    border: "border-base",
-                    borderWidth: 1,
+                    shadow: "input",
                   },
                   [
                     textField({
@@ -729,13 +734,9 @@ module.exports = function createBotInspector({
                     danger: true,
                     disabled: !connected || !!routineActionKey,
                     onPress: () => {
-                      const id = activeRoutineItem.id;
+                      confirmDeleteRoutine = activeRoutineItem;
                       routineMenuId = null;
                       error = null;
-                      routineActionKey = invoke("bots.removeRoutine", {
-                        bot: bot.id,
-                        automationId: id,
-                      });
                     },
                   }),
                 ]),
@@ -743,7 +744,7 @@ module.exports = function createBotInspector({
             )
           : null;
 
-    return col(
+    return box(
       {
         key: "bot-inspector",
         w: 320,
@@ -753,24 +754,57 @@ module.exports = function createBotInspector({
         fill: "bg-base",
         radius: radius.panel,
         shadow: "raised",
-        px: 18,
-        pt: 20,
-        pb: 18,
-        gap: 18,
-        scrollY: true,
       },
       [
-        identity,
-        feedback("bot-inspector-error", error, {
-          dismiss: () => {
-            error = null;
+        col(
+          {
+            w: "full",
+            h: "full",
+            radius: radius.panel,
+            px: 18,
+            pt: 20,
+            pb: 18,
+            gap: 18,
+            scrollY: true,
           },
-        }),
-        instructionsSection,
-        routinesSection,
-        computerSection,
-        memorySection,
-        overlay,
+          [
+            identity,
+            feedback("bot-inspector-error", error, {
+              dismiss: () => {
+                error = null;
+              },
+            }),
+            instructionsSection,
+            routinesSection,
+            computerSection,
+            memorySection,
+            overlay,
+            confirmDeleteRoutine
+              ? confirmDialog({
+                  key: "bot-inspector-routine-delete-dialog",
+                  title: "Delete “" + (confirmDeleteRoutine.name || "routine") + "”?",
+                  message: "This permanently deletes the routine and its run history.",
+                  cancelKey: "bot-inspector-routine-delete-cancel",
+                  confirmKey: "bot-inspector-routine-delete-confirm",
+                  confirmTitle: "Delete",
+                  confirmSymbol: "delete",
+                  disabled: !connected || !!routineActionKey,
+                  onCancel: () => {
+                    confirmDeleteRoutine = null;
+                  },
+                  onConfirm: () => {
+                    const id = confirmDeleteRoutine.id;
+                    confirmDeleteRoutine = null;
+                    error = null;
+                    routineActionKey = invoke("bots.removeRoutine", {
+                      bot: bot.id,
+                      automationId: id,
+                    });
+                  },
+                })
+              : null,
+          ],
+        ),
       ],
     );
   }

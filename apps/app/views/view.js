@@ -148,13 +148,23 @@ function menu({ key, width, label: name }, children) {
       w: width,
       minH: 0,
       shrink: true,
-      scrollY: true,
-      pad: menuLayout.pad,
       fill: "surface-floating",
       radius: radius.panel,
       shadow: "floating",
     },
-    children,
+    [
+      ui.col(
+        {
+          w: "full",
+          minH: 0,
+          shrink: true,
+          scrollY: true,
+          pad: menuLayout.pad,
+          radius: radius.panel,
+        },
+        children,
+      ),
+    ],
   );
 }
 
@@ -593,6 +603,76 @@ function dialogActions(children, props = {}) {
   );
 }
 
+function confirmDialog({
+  key,
+  title,
+  message,
+  confirmKey,
+  confirmTitle = "Delete",
+  confirmSymbol = "delete",
+  cancelKey,
+  cancelTitle = "Cancel",
+  danger = true,
+  disabled = false,
+  focusReturn,
+  onCancel,
+  onConfirm,
+}) {
+  return ui.modal(
+    {
+      key: "confirm-" + key,
+      focusReturn,
+      onDismiss: disabled ? undefined : onCancel,
+    },
+    [
+      ui.col(
+        {
+          key,
+          role: "dialog",
+          label: title,
+          w: 380,
+          pad: 20,
+          gap: 12,
+          fill: "surface-floating",
+          radius: radius.panel,
+          shadow: "overlay",
+        },
+        [
+          label(title, "card", { wrap: true }),
+          message ? label(message, "control", { wrap: true, color: "text-weak" }) : null,
+          dialogActions([
+            button({
+              key: cancelKey ?? key + "-cancel",
+              title: cancelTitle,
+              compact: true,
+              disabled,
+              onPress: onCancel,
+            }),
+            confirmSymbol
+              ? iconTextButton({
+                  key: confirmKey ?? key + "-confirm",
+                  title: confirmTitle,
+                  symbol: confirmSymbol,
+                  danger,
+                  compact: true,
+                  disabled,
+                  onPress: onConfirm,
+                })
+              : button({
+                  key: confirmKey ?? key + "-confirm",
+                  title: confirmTitle,
+                  danger,
+                  compact: true,
+                  disabled,
+                  onPress: onConfirm,
+                }),
+          ]),
+        ],
+      ),
+    ],
+  );
+}
+
 function toolbarActions(children) {
   return ui.row({ align: "center", shrink: false, gap: toolbarLayout.gap }, children);
 }
@@ -700,8 +780,7 @@ function findBar(key, find, lines, dismiss) {
       iconButton({
         key: prefix + "find-previous",
         title: "Previous match",
-        symbol: floating ? "down" : "left",
-        rotate: floating ? 180 : undefined,
+        symbol: floating ? "up" : "left",
         size,
         onPress: canStep ? () => step(-1) : undefined,
       }),
@@ -1208,6 +1287,7 @@ module.exports = {
   toolbarLayout,
   toolbarActions,
   dialogActions,
+  confirmDialog,
   searchField,
   findButton,
   findBar,

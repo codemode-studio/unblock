@@ -80,8 +80,8 @@ function waitsOnYou(thread) {
 }
 
 function chevron(direction = "right") {
-  return row({ w: 10, h: 10, center: true, rotate: direction === "down" ? 90 : 0 }, [
-    icon("right", "text-weaker", 10),
+  return row({ w: 12, h: 12, center: true }, [
+    icon(direction === "down" ? "down" : "right", "text-weaker", 12),
   ]);
 }
 

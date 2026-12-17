@@ -744,3 +744,223 @@ fn rows_updates_skip_shell_redraws_and_keep_frame_budget() {
         assert_eq!(after.1 - before.1, 0);
     }
 }
+
+#[test]
+fn cross_app_elevation_geometry_and_composer_mask_invariants() {
+    // 1. Settings header: Machine selector and Close button share 32px height,
+    //    and page-settings outer shell never clips its own overlay shadow.
+    {
+        let (mut rt, rx) = live_header();
+        workspace_action(&mut rt, "open-settings");
+        rt.frame(0.3);
+        let list_req = next_rpc(&rx, "settings.list");
+        let ui_req = next_rpc(&rx, "settings.ui");
+        let links_req = next_rpc(&rx, "machines.links");
+        reply(&mut rt, &list_req, json!({"settings": []}));
+        reply(
+            &mut rt,
+            &ui_req,
+            json!({
+                "pages": [
+                    {"id":"general","extensionId":"settings","title":"General","icon":"settings","order":10}
+                ],
+                "sections": []
+            }),
+        );
+        reply(&mut rt, &links_req, json!({"links": []}));
+        rt.frame(0.3);
+
+        let dialog = element(&rt, "page-settings");
+        assert!(
+            !dialog.clips,
+            "page-settings outer dialog must not clip its own overlay shadow"
+        );
+        let machine_r = rect(&rt, "settings-machine");
+        let close_r = rect(&rt, "workspace-page-close");
+        assert!(
+            (machine_r[3] - 32.).abs() < 0.5,
+            "Settings machine select must be 32px tall, got {}",
+            machine_r[3]
+        );
+        assert!(
+            (close_r[3] - 28.).abs() < 0.5,
+            "Settings close button must be 28px tall per Paper spec, got {}",
+            close_r[3]
+        );
+    }
+
+    // 2. Developer Tools popover & Right panel must never clip their own shadows.
+    {
+        let mut rt = desktop_runtime();
+        rt.frame(0.4);
+        rt.click("developer");
+        rt.frame(0.2);
+        assert!(
+            !element(&rt, "developer-menu").clips,
+            "developer-menu must not clip its floating shadow"
+        );
+        send_key(&mut rt, rune::Key::Escape, rune::Mods::default());
+        rt.frame(0.2);
+
+        rt.click("right-panel");
+        rt.frame(0.3);
+        assert!(
+            !element(&rt, "panel").clips,
+            "right panel outer shell must not clip its raised shadow"
+        );
+    }
+
+    // 3. Scrolled thread must never bleed transcript text below the composer card.
+    {
+        let (mut rt, rx, stream) = active_thread();
+        let mut rows = Vec::new();
+        for i in 0..40 {
+            rows.push(json!({
+                "item": {
+                    "id": format!("m-{i}"),
+                    "type": "assistant_message",
+                    "runId": "r1",
+                    "text": format!("BRIGHT FILLER LINE {i} XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX")
+                }
+            }));
+        }
+        deliver(
+            &mut rt,
+            &stream,
+            json!({"kind": "snapshot", "projection": {"runs": [], "visibleTurnItems": rows}}),
+        );
+        rt.frame(0.3);
+        let _ = rx.try_iter().count();
+
+        let stage = rect(&rt, "transcript-t-stage");
+        rt.wheel(stage[0] + stage[2] * 0.5, stage[1] + stage[3] * 0.5, 420.);
+        rt.frame(0.1);
+        rt.frame(0.1);
+
+        let composer = rect(&rt, "composer");
+        let (w, h, pixels) = rt
+            .capture_subtree_pixels("transcript-t-stage")
+            .expect("stage pixels")
+            .to_rgba()
+            .expect("rgba pixels");
+        assert!(w > 0 && h > 0);
+        // Sample the 12px gutter directly below the composer card inside the stage.
+        let gutter_y0 = ((composer[1] + composer[3] - stage[1]) as u32 + 3).min(h.saturating_sub(1));
+        let gutter_y1 = (h.saturating_sub(2)).max(gutter_y0);
+        let x0 = ((composer[0] - stage[0]) as u32 + 24).min(w.saturating_sub(1));
+        let x1 = ((composer[0] + composer[2] - stage[0]) as u32)
+            .saturating_sub(24)
+            .max(x0 + 1)
+            .min(w);
+        // Every pixel in the bottom gutter must be uniform bg-base (no bright text pixels).
+        let base_idx = ((gutter_y1 as usize) * (w as usize) + (x0 as usize)) * 4;
+        let base_rgb = &pixels[base_idx..base_idx + 3];
+        let mut max_diff = 0u8;
+        for y in gutter_y0..=gutter_y1 {
+            for x in x0..x1 {
+                let idx = ((y as usize) * (w as usize) + (x as usize)) * 4;
+                for c in 0..3 {
+                    max_diff = max_diff.max(pixels[idx + c].abs_diff(base_rgb[c]));
+                }
+            }
+        }
+        assert!(
+            max_diff <= 10,
+            "scrolled transcript leaked text below composer (max channel diff={max_diff})"
+        );
+    }
+
+    // 4. Bot delete confirmation & modal geometry invariants:
+    //    - bot-delete-confirm displays its "Delete" label (not icon-only)
+    //    - modal-new-bot does not clip overlay shadow & footer actions have 4px gap
+    //    - bot composer @ trigger matches 28px model/send height
+    {
+        let (mut rt, rx) = live_header();
+        rt.click("Bots");
+        rt.frame(0.2);
+        rt.click("Bots");
+        rt.frame(0.2);
+        let bots_req = next_rpc(&rx, "bots.list");
+        let bot_id = "bot-chief";
+        let bot_obj = json!({
+            "id": bot_id,
+            "name": "Chief of Staff",
+            "avatar": {"color": "green"},
+            "instructions": "Keep repos healthy.",
+            "accessMode": "auto-accept-edits",
+            "threadId": "t-bot-1",
+            "routines": [],
+            "machine": "local"
+        });
+        reply(&mut rt, &bots_req, json!({"bots": [bot_obj]}));
+        rt.frame(0.3);
+
+        rt.click("bot-chief");
+        rt.frame(0.3);
+        // Drain bot reads
+        for f in rx.try_iter() {
+            let cmd = f["params"]["id"].as_str().unwrap_or("");
+            match cmd {
+                "bots.get" => reply(&mut rt, &f, json!({"bot": bot_obj, "notes": ["index.md"]})),
+                "bots.activity" => reply(&mut rt, &f, json!({"activities": []})),
+                "machines.status" => reply(&mut rt, &f, json!({"name": "donnes-pc"})),
+                _ => {}
+            }
+        }
+        rt.frame(0.3);
+
+        // Bot composer @ trigger must match 28px height of send button
+        let mention_r = rect(&rt, "bot-mention-trigger");
+        assert_eq!(mention_r[3], 28., "bot-mention-trigger must be 28px tall");
+
+        // Bot inspector panel and cards must not clip their own raised shadows
+        assert!(
+            !element(&rt, "bot-inspector").clips,
+            "bot-inspector outer shell must not clip its raised shadow"
+        );
+        assert!(
+            !element(&rt, "bot-memory").clips,
+            "bot-memory card must not clip its raised shadow"
+        );
+
+        // Bot delete confirmation must open a proper modal dialog with "Delete" label
+        rt.click("bot-options");
+        rt.frame(0.2);
+        assert!(
+            !element(&rt, "bot-options-menu").clips,
+            "menu() outer container must not clip its floating shadow"
+        );
+        rt.click("bot-delete");
+        rt.frame(0.2);
+        let dialog = element(&rt, "bot-delete-dialog");
+        assert_eq!(dialog.role, "dialog");
+        assert!(!dialog.clips);
+        let confirm = element(&rt, "bot-delete-confirm");
+        assert!(
+            rt.elements().iter().any(|e| {
+                !e.exiting
+                    && e.path.starts_with(&format!("{}/", confirm.path))
+                    && e.text.as_deref() == Some("Delete")
+            }),
+            "bot-delete-confirm must render its 'Delete' label beside the trash icon"
+        );
+        send_key(&mut rt, rune::Key::Escape, rune::Mods::default());
+        rt.frame(0.2);
+
+        // New Bot modal must not clip its overlay shadow and footer buttons must have 4px gap
+        rt.click("bot-new");
+        rt.frame(0.3);
+        assert!(
+            !element(&rt, "modal-new-bot").clips,
+            "modal-new-bot must not clip its overlay shadow"
+        );
+        let cancel_r = rect(&rt, "bot-create-cancel");
+        let submit_r = rect(&rt, "bot-create-submit");
+        assert_eq!(cancel_r[3], 28.);
+        assert_eq!(submit_r[3], 28.);
+        assert!(
+            ((submit_r[0] - (cancel_r[0] + cancel_r[2])) - 4.).abs() < 0.5,
+            "New bot footer buttons must have 4px gap"
+        );
+    }
+}

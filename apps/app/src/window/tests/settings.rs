@@ -6,7 +6,6 @@ fn standard_settings_ui() -> Value {
             {"id":"threads","extensionId":"threads","title":"Threads","icon":"comment","navGroup":"Workspace","order":100},
             {"id":"terminal","extensionId":"terminal","title":"Terminal","icon":"terminal","navGroup":"Workspace","order":110},
             {"id":"providers","extensionId":"threads","view":"threads.settings.providers","title":"Providers","icon":"agent","navGroup":"Workspace","order":120},
-            {"id":"automations","extensionId":"automations","title":"Automations","icon":"automations","navGroup":"Workspace","order":130},
             {"id":"source-control","extensionId":"source-control","title":"Source control","icon":"branch","navGroup":"Code","order":200},
             {"id":"worktrees","extensionId":"threads","title":"Worktrees","icon":"folder","navGroup":"Code","order":210},
             {"id":"accounts","extensionId":"source-control","title":"Accounts","icon":"account","navGroup":"Connections","order":300},

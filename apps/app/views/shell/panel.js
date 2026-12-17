@@ -348,42 +348,43 @@ function layout(
           radius: radius.panel,
           fill: "bg-base",
           shadow: "raised",
-          clip: true,
           instantEntrances: true,
         },
         [
-          row(
-            {
-              key: "panel-header",
-              w: "full",
-              h: 48,
-              shrink: false,
-              align: "center",
-              pl: inset,
-              pr: toggleInset,
-            },
-            [
-              tabs(panel, panelWidth - inset - actionsWidth),
-              box({ grow: 1, minW: ui.toolbarLayout.groupGap }),
-              iconButton({
-                key: "panel-expand",
-                title: full ? "Restore panel" : "Expand panel",
-                symbol: full ? "restore" : "expand",
-                onPress: () => {
-                  panel.full = !panel.full;
-                },
-              }),
-            ],
-          ),
-          box({ w: "full", h: 1, shrink: false, fill: "border-weak" }),
-          ui.motion({ key: "panel-body", w: "full", grow: 1, minH: 0 }, [
-            active.kind === "picker"
-              ? picker(panel, thread, chrome.height, preview, live, terminal)
-              : ui.slot({
-                  name: "panel.right",
-                  id: "surface-" + threadId + "-" + active.id,
-                  input: slotInput,
+          col({ w: "full", h: "full", radius: radius.panel, clip: true }, [
+            row(
+              {
+                key: "panel-header",
+                w: "full",
+                h: 48,
+                shrink: false,
+                align: "center",
+                pl: inset,
+                pr: toggleInset,
+              },
+              [
+                tabs(panel, panelWidth - inset - actionsWidth),
+                box({ grow: 1, minW: ui.toolbarLayout.groupGap }),
+                iconButton({
+                  key: "panel-expand",
+                  title: full ? "Restore panel" : "Expand panel",
+                  symbol: full ? "restore" : "expand",
+                  onPress: () => {
+                    panel.full = !panel.full;
+                  },
                 }),
+              ],
+            ),
+            box({ w: "full", h: 1, shrink: false, fill: "border-weak" }),
+            ui.motion({ key: "panel-body", w: "full", grow: 1, minH: 0 }, [
+              active.kind === "picker"
+                ? picker(panel, thread, chrome.height, preview, live, terminal)
+                : ui.slot({
+                    name: "panel.right",
+                    id: "surface-" + threadId + "-" + active.id,
+                    input: slotInput,
+                  }),
+            ]),
           ]),
         ],
       )

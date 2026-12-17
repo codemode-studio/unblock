@@ -476,133 +476,148 @@ module.exports = function createSetup({
       ),
       importError ? label(importError, "meta", { color: "status-danger", wrap: true }) : null,
       sources.length
-        ? col(
+        ? box(
             {
               w: "full",
-              maxH: 300,
-              scrollY: true,
               radius: radius.panel,
               fill: "surface-1",
-              border: "border-weak",
-              borderWidth: 1,
-              clip: true,
+              shadow: "raised",
+              shrink: false,
             },
-            sources.map((source, index) => {
-              const entry = importPreviews[source.id];
-              const result = importResults[source.id];
-              const preview = entry?.preview;
-              const previewCount = preview
-                ? (preview.projects?.length ?? 0) +
-                  (preview.threads?.length ?? 0) +
-                  (preview.schedules?.length ?? 0)
-                : 0;
-              const previewing = importPreviewKey?.sourceId === source.id;
-              const importing = importRunKey?.sourceId === source.id;
-              const showPathInput = !result && (!!entry?.error || (preview && previewCount === 0));
-              return col({ key: "setup-import-source-" + source.id, w: "full", shrink: false }, [
-                index > 0 ? box({ w: "full", h: 1, fill: "border-weak", shrink: false }) : null,
-                col({ w: "full", px: 12, py: 10, gap: 8, shrink: false }, [
-                  row({ w: "full", gap: 10, align: "center", shrink: false }, [
-                    sourceIcon(source.id),
-                    col({ grow: 1, minW: 0, gap: 2 }, [
-                      label(source.title, "card", { truncate: true }),
-                      result
-                        ? row({ align: "center", gap: 5 }, [
-                            box({
-                              w: 6,
-                              h: 6,
-                              radius: 3,
-                              fill: "status-success",
-                              shrink: false,
-                            }),
-                            label(summarizeImported(result), "meta", {
-                              color: "text-weak",
-                              truncate: true,
-                            }),
-                          ])
-                        : entry?.error
-                          ? label(entry.error, "meta", {
-                              color: "text-weak",
-                              wrap: true,
-                            })
-                          : preview
-                            ? label(summarizePreview(preview), "meta", {
-                                color: previewCount ? "text-weak" : "text-weaker",
-                                truncate: true,
-                              })
-                            : label(source.description, "meta", {
-                                color: "text-weaker",
-                                truncate: true,
-                              }),
-                    ]),
-                    result
-                      ? row({ w: 18, h: 18, radius: 9, fill: "status-success", center: true }, [
-                          icon("check", "text-on-accent", 12),
-                        ])
-                      : preview && previewCount > 0
-                        ? button({
-                            key: "setup-import-run-" + source.id,
-                            title: importing ? "Importing…" : "Import",
-                            compact: true,
-                            primary: true,
-                            disabled: busy(),
-                            onPress: () => runImport(source.id),
-                          })
-                        : button({
-                            key: "setup-import-preview-" + source.id,
-                            title: previewing ? "Scanning…" : preview ? "Rescan" : "Preview",
-                            compact: true,
-                            disabled: busy(),
-                            onPress: () => previewSource(source.id),
-                          }),
-                  ]),
-                  showPathInput
-                    ? row(
-                        {
-                          key: "setup-import-path-row-" + source.id,
-                          w: "full",
-                          pl: 28,
-                          align: "center",
-                          gap: 8,
-                          shrink: false,
-                        },
-                        [
-                          row(
-                            {
-                              grow: 1,
-                              minW: 0,
-                              h: 28,
-                              px: 10,
-                              align: "center",
-                              radius: radius.md,
-                              fill: "bg-base",
-                              shadow: "input",
-                            },
-                            [
-                              col({ grow: 1, minW: 0, clip: true }, [
-                                textField({
-                                  id: "setup-import-from-" + source.id,
-                                  name: source.title + " path",
-                                  placeholder: importPathPlaceholder(source.id),
-                                  value: importPaths[source.id] ?? "",
-                                  mono: true,
-                                  maxLines: 1,
-                                  keepText: true,
-                                  transient: true,
-                                  onChange: ({ text }) => {
-                                    importPaths = { ...importPaths, [source.id]: text };
-                                  },
-                                  onSubmit: () => previewSource(source.id),
+            [
+              col(
+                {
+                  w: "full",
+                  maxH: 300,
+                  scrollY: true,
+                  radius: radius.panel,
+                  clip: true,
+                },
+                sources.map((source, index) => {
+                  const entry = importPreviews[source.id];
+                  const result = importResults[source.id];
+                  const preview = entry?.preview;
+                  const previewCount = preview
+                    ? (preview.projects?.length ?? 0) +
+                      (preview.threads?.length ?? 0) +
+                      (preview.schedules?.length ?? 0)
+                    : 0;
+                  const previewing = importPreviewKey?.sourceId === source.id;
+                  const importing = importRunKey?.sourceId === source.id;
+                  const showPathInput =
+                    !result && (!!entry?.error || (preview && previewCount === 0));
+                  return col(
+                    { key: "setup-import-source-" + source.id, w: "full", shrink: false },
+                    [
+                      index > 0
+                        ? box({ w: "full", h: 1, fill: "border-weak", shrink: false })
+                        : null,
+                      col({ w: "full", px: 12, py: 10, gap: 8, shrink: false }, [
+                        row({ w: "full", gap: 10, align: "center", shrink: false }, [
+                          sourceIcon(source.id),
+                          col({ grow: 1, minW: 0, gap: 2 }, [
+                            label(source.title, "card", { truncate: true }),
+                            result
+                              ? row({ align: "center", gap: 5 }, [
+                                  box({
+                                    w: 6,
+                                    h: 6,
+                                    radius: 3,
+                                    fill: "status-success",
+                                    shrink: false,
+                                  }),
+                                  label(summarizeImported(result), "meta", {
+                                    color: "text-weak",
+                                    truncate: true,
+                                  }),
+                                ])
+                              : entry?.error
+                                ? label(entry.error, "meta", {
+                                    color: "text-weak",
+                                    wrap: true,
+                                  })
+                                : preview
+                                  ? label(summarizePreview(preview), "meta", {
+                                      color: previewCount ? "text-weak" : "text-weaker",
+                                      truncate: true,
+                                    })
+                                  : label(source.description, "meta", {
+                                      color: "text-weaker",
+                                      truncate: true,
+                                    }),
+                          ]),
+                          result
+                            ? row(
+                                { w: 18, h: 18, radius: 9, fill: "status-success", center: true },
+                                [icon("check", "text-on-accent", 12)],
+                              )
+                            : preview && previewCount > 0
+                              ? button({
+                                  key: "setup-import-run-" + source.id,
+                                  title: importing ? "Importing…" : "Import",
+                                  compact: true,
+                                  primary: true,
+                                  disabled: busy(),
+                                  onPress: () => runImport(source.id),
+                                })
+                              : button({
+                                  key: "setup-import-preview-" + source.id,
+                                  title: previewing ? "Scanning…" : preview ? "Rescan" : "Preview",
+                                  compact: true,
+                                  disabled: busy(),
+                                  onPress: () => previewSource(source.id),
                                 }),
-                              ]),
-                            ],
-                          ),
-                        ],
-                      )
-                    : null,
-                ]),
-              ]);
-            }),
+                        ]),
+                        showPathInput
+                          ? row(
+                              {
+                                key: "setup-import-path-row-" + source.id,
+                                w: "full",
+                                pl: 28,
+                                align: "center",
+                                gap: 8,
+                                shrink: false,
+                              },
+                              [
+                                row(
+                                  {
+                                    grow: 1,
+                                    minW: 0,
+                                    h: 28,
+                                    px: 10,
+                                    align: "center",
+                                    radius: radius.md,
+                                    fill: "bg-base",
+                                    shadow: "input",
+                                  },
+                                  [
+                                    col({ grow: 1, minW: 0, clip: true }, [
+                                      textField({
+                                        id: "setup-import-from-" + source.id,
+                                        name: source.title + " path",
+                                        placeholder: importPathPlaceholder(source.id),
+                                        value: importPaths[source.id] ?? "",
+                                        mono: true,
+                                        maxLines: 1,
+                                        keepText: true,
+                                        transient: true,
+                                        onChange: ({ text }) => {
+                                          importPaths = { ...importPaths, [source.id]: text };
+                                        },
+                                        onSubmit: () => previewSource(source.id),
+                                      }),
+                                    ]),
+                                  ],
+                                ),
+                              ],
+                            )
+                          : null,
+                      ]),
+                    ],
+                  );
+                }),
+              ),
+            ],
           )
         : importSources
           ? label("No import sources are installed.", "meta")
@@ -737,7 +752,7 @@ module.exports = function createSetup({
     const minH = Math.min(384, chrome.height - 32);
     const maxH = Math.min(640, chrome.height - 48);
     return ui.modal({ focusReturn: "spaces", onDismiss: () => close() }, [
-      row(
+      box(
         {
           key: "page-setup",
           role: "dialog",
@@ -748,51 +763,52 @@ module.exports = function createSetup({
           fill: "surface-floating",
           radius: radius.panel,
           shadow: "overlay",
-          clip: true,
         },
         [
-          rail(compact),
-          col({ grow: 1, minW: 0, px: 18 }, [
-            row({ h: 64, mx: 6, align: "center", shrink: false }, [
-              label(STEP_META[stepId].title, "title", { truncate: true }),
-            ]),
-            failure
-              ? label(failure, "control", {
-                  key: "setup-error",
-                  mx: 6,
-                  wrap: true,
-                  color: "status-danger",
-                })
-              : null,
-            content,
-            box({ grow: 1, minH: 0 }),
-            row({ h: 64, mx: 6, align: "center", justify: "end", gap: 8, shrink: false }, [
-              check
-                ? button({
-                    key: "setup-skip",
-                    title: "Skip for now",
-                    quiet: true,
-                    compact: true,
-                    disabled: busy(),
-                    onPress: () => go("extensions"),
+          row({ w: "full", minH, maxH, radius: radius.panel, clip: true }, [
+            rail(compact),
+            col({ grow: 1, minW: 0, px: 18 }, [
+              row({ h: 64, mx: 6, align: "center", shrink: false }, [
+                label(STEP_META[stepId].title, "title", { truncate: true }),
+              ]),
+              failure
+                ? label(failure, "control", {
+                    key: "setup-error",
+                    mx: 6,
+                    wrap: true,
+                    color: "status-danger",
                   })
                 : null,
-              box({ grow: 1 }),
-              button({
-                key: "setup-back",
-                title: stepId === "space" ? "Cancel" : "Back",
-                compact: true,
-                disabled: stepId !== "space" && busy(),
-                onPress: back,
-              }),
-              button({
-                key: "setup-continue",
-                title: actionTitle(),
-                compact: true,
-                primary: true,
-                disabled: busy() || !!(stepId === "space" && space && !validName()),
-                onPress: advance,
-              }),
+              content,
+              box({ grow: 1, minH: 0 }),
+              row({ h: 64, mx: 6, align: "center", justify: "end", gap: 4, shrink: false }, [
+                check
+                  ? button({
+                      key: "setup-skip",
+                      title: "Skip for now",
+                      quiet: true,
+                      compact: true,
+                      disabled: busy(),
+                      onPress: () => go("extensions"),
+                    })
+                  : null,
+                box({ grow: 1 }),
+                button({
+                  key: "setup-back",
+                  title: stepId === "space" ? "Cancel" : "Back",
+                  compact: true,
+                  disabled: stepId !== "space" && busy(),
+                  onPress: back,
+                }),
+                button({
+                  key: "setup-continue",
+                  title: actionTitle(),
+                  compact: true,
+                  primary: true,
+                  disabled: busy() || !!(stepId === "space" && space && !validName()),
+                  onPress: advance,
+                }),
+              ]),
             ]),
           ]),
         ],

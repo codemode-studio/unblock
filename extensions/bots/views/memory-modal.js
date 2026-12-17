@@ -4,10 +4,12 @@ const {
   box,
   button,
   col,
+  confirmDialog,
   copyText,
   feedback,
   icon,
   iconButton,
+  iconTextButton,
   label,
   radius,
   row,
@@ -277,7 +279,7 @@ module.exports = function createMemoryModal({ invoke, onRefreshBot }) {
             key: "bot-memory-new",
             title: "New note",
             symbol: "plus",
-            size: 26,
+            size: 28,
             disabled: busy,
             onPress: startNewNote,
           }),
@@ -320,8 +322,10 @@ module.exports = function createMemoryModal({ invoke, onRefreshBot }) {
         box({ w: "full", h: 1, fill: "border-weak", shrink: false }),
         col(
           {
-            pad: 12,
-            gap: 8,
+            h: 56,
+            px: 12,
+            justify: "center",
+            gap: 4,
             shrink: false,
           },
           [
@@ -338,13 +342,14 @@ module.exports = function createMemoryModal({ invoke, onRefreshBot }) {
                 focusable: !busy && !consolidateKey,
                 disabled: busy || !!consolidateKey,
                 w: "full",
-                h: 30,
+                h: 28,
                 px: 10,
                 gap: 6,
                 center: true,
-                radius: radius.md,
-                fill: "surface-2",
-                hover: "surface-3",
+                radius: radius.lg,
+                fill: "surface-hover",
+                hover: "surface-2",
+                press: "surface-press",
                 shadow: "button",
                 onPress: () => {
                   if (!connected || consolidateKey) return;
@@ -354,8 +359,8 @@ module.exports = function createMemoryModal({ invoke, onRefreshBot }) {
                 },
               },
               [
-                icon("regenerate", "text-interactive", 13),
-                label("Consolidate memory", "meta", { color: "text-strong", weight: 500 }),
+                icon("regenerate", "text-interactive", 14),
+                label("Consolidate memory", "control", { color: "text-strong", weight: 500 }),
               ],
             ),
           ],
@@ -441,57 +446,42 @@ module.exports = function createMemoryModal({ invoke, onRefreshBot }) {
 
     const deleteControl = !canDelete
       ? null
-      : confirmingDelete
-        ? row({ gap: 8, align: "center" }, [
-            label("Delete " + selectedPath + "?", "meta", { color: "status-danger" }),
-            button({
-              key: "bot-memory-delete-cancel",
-              title: "Cancel",
-              compact: true,
-              disabled: busy,
-              onPress: () => {
-                confirmingDelete = false;
-              },
-            }),
-            button({
-              key: "bot-memory-delete-confirm",
-              title: "Delete",
-              symbol: "delete",
-              danger: true,
-              compact: true,
-              disabled: busy,
-              onPress: deleteCurrent,
-            }),
-          ])
-        : row(
-            {
-              key: "bot-memory-delete",
-              role: "button",
-              label: "Delete note",
-              focusable: !busy,
-              disabled: busy,
-              h: 28,
-              px: 10,
-              gap: 6,
-              align: "center",
-              radius: radius.md,
-              fill: "surface-hover",
-              hover: "surface-press",
-              onPress: () => {
-                confirmingDelete = true;
-              },
+      : iconTextButton({
+          key: "bot-memory-delete",
+          title: "Delete",
+          symbol: "delete",
+          danger: true,
+          compact: true,
+          disabled: busy,
+          onPress: () => {
+            confirmingDelete = true;
+          },
+        });
+
+    const deleteConfirmModal =
+      canDelete && confirmingDelete
+        ? confirmDialog({
+            key: "bot-memory-delete-dialog",
+            title: "Delete “" + selectedPath + "”?",
+            message: "This permanently deletes this note from the bot’s memory.",
+            cancelKey: "bot-memory-delete-cancel",
+            confirmKey: "bot-memory-delete-confirm",
+            confirmTitle: "Delete",
+            confirmSymbol: "delete",
+            disabled: busy,
+            focusReturn: "bot-memory-delete",
+            onCancel: () => {
+              confirmingDelete = false;
             },
-            [
-              icon("delete", "status-danger", 13),
-              label("Delete", "meta", { color: "status-danger", weight: 500 }),
-            ],
-          );
+            onConfirm: deleteCurrent,
+          })
+        : null;
 
     const editorFooter = row(
       {
         h: 56,
         px: 24,
-        gap: 10,
+        gap: 4,
         align: "center",
         shrink: false,
       },
@@ -536,7 +526,7 @@ module.exports = function createMemoryModal({ invoke, onRefreshBot }) {
         onDismiss: hide,
       },
       [
-        row(
+        box(
           {
             key: "modal-bot-memory",
             role: "dialog",
@@ -548,17 +538,19 @@ module.exports = function createMemoryModal({ invoke, onRefreshBot }) {
             fill: "surface-floating",
             radius: radius.panel,
             shadow: "overlay",
-            clip: true,
           },
           [
-            rail,
-            box({ w: 1, h: "full", fill: "border-weak", shrink: false }),
-            col({ grow: 1, minW: 0, h: "full" }, [
-              editorHeader,
-              box({ w: "full", h: 1, fill: "border-weak", shrink: false }),
-              editorBody,
-              box({ w: "full", h: 1, fill: "border-weak", shrink: false }),
-              editorFooter,
+            row({ w: "full", h: "full", radius: radius.panel, clip: true }, [
+              rail,
+              box({ w: 1, h: "full", fill: "border-weak", shrink: false }),
+              col({ grow: 1, minW: 0, h: "full" }, [
+                editorHeader,
+                box({ w: "full", h: 1, fill: "border-weak", shrink: false }),
+                editorBody,
+                box({ w: "full", h: 1, fill: "border-weak", shrink: false }),
+                editorFooter,
+                deleteConfirmModal,
+              ]),
             ]),
           ],
         ),

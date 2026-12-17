@@ -128,7 +128,6 @@ describe("extension-owned Settings UI and locales", () => {
         "threads",
         "terminal",
         "providers",
-        "automations",
         "source-control",
         "worktrees",
         "accounts",
@@ -136,6 +135,9 @@ describe("extension-owned Settings UI and locales", () => {
       ]) {
         expect(pageIds.has(expectedPage)).toBe(true);
       }
+      expect(pageIds.has("automations")).toBe(false);
+      expect(byId.get("automations.maxRunning")?.ui).toBeUndefined();
+      expect(byId.get("workflows.maxSteps")?.ui).toBeUndefined();
 
       const sectionIds = new Set<string>(result.ui.sections.map((section) => section.id));
       expect(sectionIds.has("threads.defaultModel")).toBe(true);

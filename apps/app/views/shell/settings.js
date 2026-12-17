@@ -1690,7 +1690,7 @@ module.exports = function createView({
           symbol: "close",
           size: 28,
           iconSize: 14,
-          corner: 7,
+          corner: radius.lg,
           onPress: dismiss,
         }),
       ],
@@ -1762,7 +1762,7 @@ module.exports = function createView({
     );
 
     return ui.modal({ focusReturn: "spaces", onDismiss: dismiss }, [
-      row(
+      box(
         {
           key: "page-settings",
           role: "dialog",
@@ -1772,9 +1772,8 @@ module.exports = function createView({
           fill: "surface-floating",
           radius: radius.panel,
           shadow: "overlay",
-          clip: true,
         },
-        [navRail, mainPane],
+        [row({ w: "full", h: "full", radius: radius.panel, clip: true }, [navRail, mainPane])],
       ),
     ]);
   }

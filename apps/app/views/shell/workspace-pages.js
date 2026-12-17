@@ -7,10 +7,10 @@ const {
   box,
   button,
   col,
+  confirmDialog,
   slot,
   windowDrag,
   menu,
-  dialogActions,
   feedback,
   icon,
   iconButton,
@@ -1045,7 +1045,7 @@ function modalFrame(
           ? "Bots"
           : "spaces";
   return modal({ focusReturn, onDismiss: close }, [
-    col(
+    box(
       {
         key: pageKey,
         role: "dialog",
@@ -1055,49 +1055,50 @@ function modalFrame(
         fill: "surface-floating",
         radius: radius.panel,
         shadow: "overlay",
-        clip: true,
       },
       [
-        row(
-          {
-            key: pageKey + "-header",
-            w: "full",
-            h: 56,
-            px: 20,
-            gap: 10,
-            align: "center",
-            shrink: false,
-          },
-          [
-            symbol ? icon(symbol, "icon-base", 16) : null,
-            label(title, "card", { grow: 1, truncate: true, minW: 0 }),
-            ...headerActions,
-            iconButton({
-              key: "workspace-page-close",
-              title: "Close",
-              symbol: "close",
-              onPress: close,
-            }),
-          ],
-        ),
-        box({
-          key: pageKey + "-header-rule",
-          w: "full",
-          h: 1,
-          shrink: false,
-          fill: "border-weak",
-        }),
-        body,
-        footer
-          ? box({
-              key: pageKey + "-footer-rule",
+        col({ w: "full", h: "full", radius: radius.panel, clip: true }, [
+          row(
+            {
+              key: pageKey + "-header",
               w: "full",
-              h: 1,
+              h: 56,
+              px: 20,
+              gap: 10,
+              align: "center",
               shrink: false,
-              fill: "border-weak",
-            })
-          : null,
-        footer ?? null,
+            },
+            [
+              symbol ? icon(symbol, "icon-base", 16) : null,
+              label(title, "card", { grow: 1, truncate: true, minW: 0 }),
+              ...headerActions,
+              iconButton({
+                key: "workspace-page-close",
+                title: "Close",
+                symbol: "close",
+                onPress: close,
+              }),
+            ],
+          ),
+          box({
+            key: pageKey + "-header-rule",
+            w: "full",
+            h: 1,
+            shrink: false,
+            fill: "border-weak",
+          }),
+          body,
+          footer
+            ? box({
+                key: pageKey + "-footer-rule",
+                w: "full",
+                h: 1,
+                shrink: false,
+                fill: "border-weak",
+              })
+            : null,
+          footer ?? null,
+        ]),
       ],
     ),
   ]);
@@ -1522,9 +1523,7 @@ function renderPairChat(chrome, pair) {
             })
           : null,
         loading
-          ? row({ w: "full", justify: "center", py: 24 }, [
-              label("Loading conversation…", "meta", { color: "text-weaker" }),
-            ])
+          ? null
           : rows.length
             ? col({ w: "full", gap: 18 }, rows)
             : row({ w: "full", justify: "center", py: 24 }, [
@@ -1533,23 +1532,7 @@ function renderPairChat(chrome, pair) {
       ]),
     ]),
     row({ w: "full", justify: "center", py: 14, shrink: false }, [
-      row(
-        {
-          key: "pair-close-chat",
-          role: "button",
-          label: "Close chat",
-          focusable: true,
-          h: 34,
-          px: 18,
-          center: true,
-          radius: 17,
-          fill: "surface-2",
-          hover: "surface-3",
-          shadow: "button",
-          onPress: closePairChat,
-        },
-        [label("Close chat", "control", { color: "text-strong", weight: 500 })],
-      ),
+      button({ key: "pair-close-chat", title: "Close chat", onPress: closePairChat }),
     ]),
   ]);
 }
@@ -1602,73 +1585,58 @@ function renderBots(chrome) {
                   side: "bottom",
                   align: "end",
                   gap: 6,
-                  onDismiss: dismissMenu,
+                  onDismiss: () => {
+                    bots.menu = false;
+                  },
                   focusReturn: "bot-options",
                 },
                 [
-                  bots.confirmDelete
-                    ? col(
-                        {
-                          w: 276,
-                          pad: 12,
-                          gap: 12,
-                          fill: "surface-floating",
-                          shadow: "overlay",
-                          radius: radius.panel,
-                        },
-                        [
-                          label("Delete “" + selected.name + "”?", "control", {
-                            wrap: true,
-                            color: "text-strong",
-                          }),
-                          dialogActions([
-                            button({
-                              key: "bot-delete-cancel",
-                              title: "Cancel",
-                              compact: true,
-                              onPress: dismissMenu,
-                            }),
-                            button({
-                              key: "bot-delete-confirm",
-                              title: "Delete",
-                              symbol: "delete",
-                              compact: true,
-                              danger: true,
-                              disabled: !ctx.connected || !!bots.deleteKey,
-                              onPress: () => {
-                                bots.deleteBotId = selected.id;
-                                bots.deleteKey = invoke("bots.remove", { bot: selected.id });
-                                dismissMenu();
-                              },
-                            }),
-                          ]),
-                        ],
-                      )
-                    : menu({ key: "bot-options-menu", width: 220, label: "Bot options" }, [
-                        selected.threadId
-                          ? menuItem({
-                              key: "bot-open-thread",
-                              title: "Open thread",
-                              symbol: "open-file",
-                              onPress: () => {
-                                dismissMenu();
-                                activateThread(selected.threadId);
-                              },
-                            })
-                          : null,
-                        menuItem({
-                          key: "bot-delete",
-                          title: "Delete bot",
-                          symbol: "delete",
-                          danger: true,
-                          disabled: !ctx.connected || !!bots.deleteKey,
+                  menu({ key: "bot-options-menu", width: 220, label: "Bot options" }, [
+                    selected.threadId
+                      ? menuItem({
+                          key: "bot-open-thread",
+                          title: "Open thread",
+                          symbol: "open-file",
                           onPress: () => {
-                            bots.confirmDelete = selected.id;
+                            dismissMenu();
+                            activateThread(selected.threadId);
                           },
-                        }),
-                      ]),
+                        })
+                      : null,
+                    menuItem({
+                      key: "bot-delete",
+                      title: "Delete bot",
+                      symbol: "delete",
+                      danger: true,
+                      disabled: !ctx.connected || !!bots.deleteKey,
+                      onPress: () => {
+                        bots.menu = false;
+                        bots.confirmDelete = selected.id;
+                      },
+                    }),
+                  ]),
                 ],
               )
+            : null,
+          selected && bots.confirmDelete === selected.id
+            ? confirmDialog({
+                key: "bot-delete-dialog",
+                title: "Delete “" + selected.name + "”?",
+                message:
+                  "This permanently deletes the bot, its chat history, routines, and memory notes.",
+                cancelKey: "bot-delete-cancel",
+                confirmKey: "bot-delete-confirm",
+                confirmTitle: "Delete",
+                confirmSymbol: "delete",
+                disabled: !ctx.connected || !!bots.deleteKey,
+                focusReturn: "bot-options",
+                onCancel: dismissMenu,
+                onConfirm: () => {
+                  bots.deleteBotId = selected.id;
+                  bots.deleteKey = invoke("bots.remove", { bot: selected.id });
+                  dismissMenu();
+                },
+              })
             : null,
         ],
       ),

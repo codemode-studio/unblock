@@ -1193,8 +1193,12 @@ fn modal() -> HostNode {
             }
             None => dialog.modal_trap(),
         };
+        let prefix = args
+            .string("key")
+            .filter(|key| !key.is_empty())
+            .unwrap_or("modal");
         let backdrop = el()
-            .key("modal-layer")
+            .key(format!("{prefix}-layer"))
             .animated_changes()
             .transition(Transition::opacity())
             .transition_motion(enter, exit)
@@ -1202,7 +1206,7 @@ fn modal() -> HostNode {
             .fill(scrim)
             .a11y_hidden();
         let container = rune::col()
-            .key("modal-dialog-layer")
+            .key(format!("{prefix}-dialog-layer"))
             .animated_changes()
             .transition(Transition::scale(0.98))
             .transition_motion(enter, exit)
@@ -1214,7 +1218,7 @@ fn modal() -> HostNode {
             el().absolute(0., 0.).portal(FLOATING, container),
         ]))
     })
-    .props(|p| matches!(p, "focusReturn" | "onDismiss" | "onPrimarySubmit"))
+    .props(|p| matches!(p, "key" | "focusReturn" | "onDismiss" | "onPrimarySubmit"))
 }
 
 fn window_drag() -> HostNode {

@@ -383,8 +383,7 @@ function render({ threadId, state, running, busy, unavailable, column, actions }
                 ? iconButton({
                     key: "queue-move-up-" + entry.runId,
                     title: "Move up",
-                    symbol: "down",
-                    rotate: 180,
+                    symbol: "up",
                     size: 22,
                     onPress:
                       canMutate && entry.moveUpBeforeRunId !== undefined

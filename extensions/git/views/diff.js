@@ -130,17 +130,18 @@ function pendingComparison() {
     },
     [
       row({ w: "full", h: 52, align: "center" }, [bar(112)]),
-      col(
+      box(
         {
           w: "full",
-          clip: true,
           radius: radius.lg,
           shadow: "ring",
           fill: "bg-base",
         },
         [
-          row({ w: "full", h: 38, px: 12, align: "center", fill: "surface-1" }, [bar(88)]),
-          col({ w: "full", pad: 16, gap: 14 }, [bar(148), bar(200), bar(112)]),
+          col({ w: "full", radius: radius.lg, clip: true }, [
+            row({ w: "full", h: 38, px: 12, align: "center", fill: "surface-1" }, [bar(88)]),
+            col({ w: "full", pad: 16, gap: 14 }, [bar(148), bar(200), bar(112)]),
+          ]),
         ],
       ),
     ],
@@ -341,10 +342,7 @@ function cardSlice(position, isLastFile, fill, children) {
   const pb = position === "single" || position === "bottom" ? (isLastFile ? 16 : 12) : 0;
   if (position === "single") {
     return col({ w: "full", px: 12, pb, shrink: false }, [
-      col(
-        { w: "full", shrink: false, clip: true, radius: radius.lg, shadow: "ring", fill },
-        children,
-      ),
+      col({ w: "full", shrink: false, radius: radius.lg, shadow: "ring", fill }, children),
     ]);
   }
   const pin =

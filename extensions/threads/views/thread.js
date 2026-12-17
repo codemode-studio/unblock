@@ -2204,16 +2204,15 @@ function composerFrame(
         ]),
       ])
     : null;
-  return col(
+  const inner = col(
     {
-      key: "composer-area",
       w: "full",
       minH: 0,
       shrink: false,
       align: "center",
       px: 24,
       pt: isCentered ? 16 : 0,
-      pb: 16,
+      pb: isCentered ? 16 : 0,
     },
     [
       jumpToBottom,
@@ -2334,6 +2333,10 @@ function composerFrame(
       below,
     ],
   );
+  return col({ key: "composer-area", w: "full", minH: 0, shrink: false, align: "center" }, [
+    inner,
+    isCentered ? null : box({ w: "full", h: 16, fill: "bg-base", shrink: false }),
+  ]);
 }
 
 function derive(threadId, find) {
@@ -3180,10 +3183,10 @@ function composer(thread, request, providers, actions, draftControls, failure, i
           role: "button",
           label: "Mention bot, routine, or thread",
           focusable: true,
-          w: 26,
-          h: 26,
+          w: toolbarLayout.size,
+          h: toolbarLayout.size,
           center: true,
-          radius: radius.md,
+          radius: radius.lg,
           fill: state.mentionOpen ? "surface-2" : undefined,
           hover: "surface-hover",
           onPress: () => {
@@ -3219,64 +3222,75 @@ function composer(thread, request, providers, actions, draftControls, failure, i
                 key: "bot-mention-popover",
                 w: 400,
                 maxH: 264,
-                scrollY: true,
-                pad: 6,
-                gap: 2,
                 radius: radius.panel,
                 fill: "surface-floating",
                 shadow: "overlay",
               },
-              mentionCandidates.length
-                ? mentionCandidates.map((item, idx) =>
-                    row(
-                      {
-                        key: "mention-opt-" + mentionKey(item.mention),
-                        role: "menuitem",
-                        label: item.title + " " + item.tag,
-                        focusable: true,
-                        w: "full",
-                        h: 34,
-                        px: 9,
-                        gap: 9,
-                        align: "center",
-                        radius: radius.md,
-                        fill: idx === 0 ? "surface-2" : undefined,
-                        hover: "surface-2",
-                        onPress: () => selectMention(item),
-                      },
-                      [
-                        item.mention.kind === "bot"
-                          ? avatar(item.title, item.color || "blue", 18)
-                          : icon(
-                              item.symbol || "comment",
-                              item.mention.kind === "routine" ? "text-interactive" : "text-weak",
-                              15,
-                            ),
-                        label(item.title, "control", {
-                          grow: 1,
-                          minW: 0,
-                          truncate: true,
-                          color: "text-strong",
-                          weight: idx === 0 ? 500 : 400,
-                        }),
-                        item.detail
-                          ? label(item.detail, "meta", {
-                              color: "text-weaker",
+              [
+                col(
+                  {
+                    w: "full",
+                    maxH: 264,
+                    scrollY: true,
+                    pad: 6,
+                    gap: 2,
+                    radius: radius.panel,
+                  },
+                  mentionCandidates.length
+                    ? mentionCandidates.map((item, idx) =>
+                        row(
+                          {
+                            key: "mention-opt-" + mentionKey(item.mention),
+                            role: "menuitem",
+                            label: item.title + " " + item.tag,
+                            focusable: true,
+                            w: "full",
+                            h: 34,
+                            px: 9,
+                            gap: 9,
+                            align: "center",
+                            radius: radius.md,
+                            fill: idx === 0 ? "surface-2" : undefined,
+                            hover: "surface-2",
+                            onPress: () => selectMention(item),
+                          },
+                          [
+                            item.mention.kind === "bot"
+                              ? avatar(item.title, item.color || "blue", 18)
+                              : icon(
+                                  item.symbol || "comment",
+                                  item.mention.kind === "routine"
+                                    ? "text-interactive"
+                                    : "text-weak",
+                                  15,
+                                ),
+                            label(item.title, "control", {
+                              grow: 1,
+                              minW: 0,
                               truncate: true,
-                              maxW: 110,
-                            })
-                          : null,
-                        label(item.tag, "meta", { color: "text-weaker", shrink: false }),
+                              color: "text-strong",
+                              weight: idx === 0 ? 500 : 400,
+                            }),
+                            item.detail
+                              ? label(item.detail, "meta", {
+                                  color: "text-weaker",
+                                  truncate: true,
+                                  maxW: 110,
+                                })
+                              : null,
+                            label(item.tag, "meta", { color: "text-weaker", shrink: false }),
+                          ],
+                        ),
+                      )
+                    : [
+                        row({ w: "full", h: 34, px: 10, align: "center" }, [
+                          label("No matching bots, routines, or threads", "meta", {
+                            color: "text-weaker",
+                          }),
+                        ]),
                       ],
-                    ),
-                  )
-                : [
-                    row({ w: "full", h: 34, px: 10, align: "center" }, [
-                      label("No matching bots, routines, or threads", "meta", {
-                        color: "text-weaker",
-                      }),
-                    ]),
-                  ],
+                ),
+              ],
             ),
           ],
         )
@@ -3329,13 +3343,7 @@ function composer(thread, request, providers, actions, draftControls, failure, i
       ? [
           bannerInlineAction(
             "usage-limit-resume",
-            info.pending
-              ? "Saving..."
-              : scheduled
-                ? "Cancel auto-resume"
-                : resetPassed
-                  ? "Resume now"
-                  : "Resume at reset",
+            scheduled ? "Cancel auto-resume" : resetPassed ? "Resume now" : "Resume at reset",
             info.pending,
             () =>
               info.onChange({
@@ -3346,7 +3354,7 @@ function composer(thread, request, providers, actions, draftControls, failure, i
           ),
           bannerInlineAction(
             "usage-limit-snooze",
-            info.pending ? "Saving..." : snoozed ? "Wake now" : "Snooze until reset",
+            snoozed ? "Wake now" : "Snooze until reset",
             info.pending || (!snoozed && resetPassed),
             () =>
               info.onChange({

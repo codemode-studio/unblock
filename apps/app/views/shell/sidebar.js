@@ -716,7 +716,7 @@ function footer({ spaces, current, updateReady }, layout, setLayout, live, devto
       faces.length
         ? box({ w: (ordered.length - 1) * step + 18, h: 18, shrink: false }, faces.toReversed())
         : spaceTile({ name: "Unblock" }, 18),
-      row({ w: 10, h: 10, center: true, rotate: 180 }, [icon("down", "icon-weak", 10)]),
+      row({ w: 12, h: 12, center: true }, [icon("up", "icon-weak", 12)]),
     ],
   );
   const update = box({ w: 30, h: 30, shrink: false }, [
