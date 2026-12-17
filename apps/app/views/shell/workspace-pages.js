@@ -87,8 +87,8 @@ const inbox = {
   follow: false,
   linkRetryKey: null,
   pendingLink: null,
-  workspace: "folder",
-  accessMode: "approval-required",
+  workspace: null,
+  accessMode: null,
   error: null,
 };
 
@@ -1195,15 +1195,36 @@ function renderSearch(chrome) {
   });
 }
 
+function defaultWorkspace(projectId) {
+  const project = projectId ? ctx.projects.get(projectId) : null;
+  const raw = project?.defaultWorkspace ?? ctx.preferences["threads.defaultWorkspace"];
+  return raw === "worktree" ? "worktree" : "folder";
+}
+
+function defaultAccessMode(projectId) {
+  const project = projectId ? ctx.projects.get(projectId) : null;
+  return (
+    project?.defaultAccessMode ??
+    ctx.preferences["threads.defaultPermissions"] ??
+    "approval-required"
+  );
+}
+
 const renderInbox = require("./inbox")({
   inbox,
   ctx,
   invoke,
   fetchInbox,
   pickModel,
+  defaultWorkspace,
+  defaultAccessMode,
   accessOptions,
   reasonLabels,
   activateThread,
+  openSettings: (group) => {
+    open("settings");
+    if (group) settings.group = group;
+  },
   close,
 });
 

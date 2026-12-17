@@ -1350,7 +1350,7 @@ function render(
                   }),
                   inboxUnread > 0 ? row({ key: "inbox-count" }, [badge(inboxUnread)]) : null,
                 ],
-                { height: 30, top: 0, end: "outer" },
+                { height: 30, top: 0 },
               ),
             live.pages.enabled("bots") &&
               box({ key: "live-bots-wrap", w: "full", mt: navigationGap }, [
@@ -1454,7 +1454,7 @@ function render(
                     }),
                     name === "Inbox" ? row({ key: "inbox-count" }, [badge(3)]) : null,
                   ],
-                  { height: 30, top: 0, end: name === "Inbox" ? "outer" : "inner" },
+                  { height: 30, top: 0 },
                 ),
               ),
             ),

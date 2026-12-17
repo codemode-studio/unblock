@@ -5990,13 +5990,13 @@ mod tests {
                     right("sidebar-rows"),
                     "{layout}: the titlebar's last button ends off the rows' edge"
                 );
-                prop_assert_eq!(
-                    right("inbox-count"),
-                    right("sidebar-rows"),
-                    "{layout}: the Inbox count ends off the rows' edge"
-                );
                 let outer = right("sidebar-rows").unwrap();
                 let inner = outer - 10.;
+                prop_assert_eq!(
+                    right("inbox-count"),
+                    Some(inner),
+                    "{layout}: the Inbox count must align with the inner 10px row edge"
+                );
                 let in_group_card = |e: &rune::ElementInfo| {
                     cards.iter().any(|g| {
                         group_card(g)
@@ -6025,14 +6025,9 @@ mod tests {
                         .map(|e| e.rect[0] + e.rect[2])
                         .fold(f32::NEG_INFINITY, f32::max);
                     if trailing.is_finite() {
-                        let edge = if row.key.as_deref() == Some("Inbox") {
-                            outer
-                        } else {
-                            inner
-                        };
                         prop_assert!(
-                            (trailing - edge).abs() < 0.01,
-                            "{layout}: {}'s trailing items end at {trailing}, off {edge}",
+                            (trailing - inner).abs() < 0.01,
+                            "{layout}: {}'s trailing items end at {trailing}, off {inner}",
                             row.path
                         );
                     }

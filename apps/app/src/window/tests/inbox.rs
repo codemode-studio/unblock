@@ -78,14 +78,16 @@ fn live_inbox_lists_marks_refreshes_and_starts_linked_threads() {
 
     let title = rect(&rt, "inbox-header-title");
     let filter = rect(&rt, "inbox-filter");
-    let active_tab = rect(&rt, "inbox-filter-active");
+    let active_tab = rect(&rt, "inbox-source-all");
     let mark_all = rect(&rt, "inbox-mark-all-read");
     assert_eq!(rect(&rt,"inbox-refresh")[3],mark_all[3]);
     assert_eq!(filter[3], 32.);
     assert_eq!(active_tab[3], 28.);
+    assert!(rt.find("inbox-source-github").is_some());
+    assert!(rt.find("inbox-add-source").is_some());
     assert!(
         filter[0] >= title[0] + title[2] + 7. && filter[2] < 400.,
-        "segmented filter must sit beside title with natural width: {filter:?}"
+        "segmented source filter must sit beside title with natural width: {filter:?}"
     );
     assert_eq!(mark_all[3], 32.);
     assert!((mark_all[0] + mark_all[2] - (header[0] + header[2] - 12.)).abs() < 1.5);
@@ -185,21 +187,9 @@ fn live_inbox_lists_marks_refreshes_and_starts_linked_threads() {
     rt.frame(0.2);
     assert!(rt.find("inbox-snooze-menu").is_none());
 
-    let active_w = rect(&rt, "inbox-filter-active")[2];
-    let done_w = rect(&rt, "inbox-filter-done")[2];
+    rt.click("inbox-status-filter");
+    rt.frame(0.1);
     rt.click("inbox-filter-done");
-    rt.frame(0.05);
-    assert!(
-        !rt.elements()
-            .iter()
-            .any(|e| e.exiting && e.rect[1] >= filter[1] && e.rect[1] < filter[1] + filter[3]),
-        "switching tabs must keep icon and label nodes mounted without exiting ghosts"
-    );
-    assert!(
-        (rect(&rt, "inbox-filter-active")[2] - active_w).abs() < 0.5
-            && (rect(&rt, "inbox-filter-done")[2] - done_w).abs() < 0.5,
-        "inbox tab widths must stay stable with always-visible counts"
-    );
     rt.frame(0.2);
     let done_list = next_page_rpc(&rx, "inbox.list");
     assert_eq!(
@@ -228,6 +218,8 @@ fn live_inbox_lists_marks_refreshes_and_starts_linked_threads() {
         json!({"items": [seen_item], "missing": []}),
     );
 
+    rt.click("inbox-status-filter");
+    rt.frame(0.1);
     rt.click("inbox-filter-active");
     rt.frame(0.2);
     let active_again = next_page_rpc(&rx, "inbox.list");
@@ -246,9 +238,10 @@ fn live_inbox_lists_marks_refreshes_and_starts_linked_threads() {
         start_menu[1] >= split_rect[1] + split_rect[3],
         "start thread menu must anchor below split button: split={split_rect:?} menu={start_menu:?}"
     );
+    assert!(rt.find("inbox-menu-start-thread").is_none());
     rt.click("inbox-workspace-worktree");
     rt.frame(0.2);
-    rt.click("inbox-menu-start-thread");
+    rt.click("inbox-start-thread");
     rt.frame(0.2);
     let start = next_page_rpc(&rx, "inbox.startThread");
     assert_eq!(
