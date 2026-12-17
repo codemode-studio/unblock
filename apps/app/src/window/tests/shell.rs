@@ -856,6 +856,13 @@ fn sidebar_thread_right_click_opens_exact_header_thread_options_menu() {
 
     right_click(&mut rt, "other");
     assert!(rt.find("thread-options-menu").is_some());
+    let (mx, my) = rt.find("options-copy").unwrap();
+    rt.pointer_move(mx, my);
+    rt.frame(0.2);
+    assert!(
+        element(&rt, "highlight-other").opacity > 0.99,
+        "thread row must keep hover highlight while its context menu is open"
+    );
     assert!(
         rt.find("selection-t").is_some(),
         "right-clicking background thread must not change active selection"

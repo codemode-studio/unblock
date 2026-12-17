@@ -44,7 +44,7 @@ function elapsed(key, since, style = "meta", { shimmer = null, ...props } = {}) 
   return ui.elapsed({ since: ms }, shimmer ? [shimmer, time] : [time]);
 }
 
-function face(key, pin, corner, fill, raised = true) {
+function face(key, pin, corner, fill, raised = true, active = false) {
   return [
     fill
       ? ui.box({
@@ -62,8 +62,7 @@ function face(key, pin, corner, fill, raised = true) {
       pin,
       radius: corner,
       fill: "surface-hover",
-      revealOnHover: true,
-      hoverTransition: 0.075,
+      ...(active ? {} : { revealOnHover: true, hoverTransition: 0.075 }),
     }),
   ];
 }
@@ -74,6 +73,7 @@ function item(key, title, selected, onPress, children, options = {}) {
     corner = radius.lg,
     pad = sidebarLayout.inner,
     selectedFill = "surface-1",
+    active = false,
     preview,
     onHover,
     onContextMenu,
@@ -114,6 +114,7 @@ function item(key, title, selected, onPress, children, options = {}) {
         corner,
         selected && selectedFill,
         inset === 0,
+        active,
       ),
       ...children,
     ],
@@ -1230,5 +1231,7 @@ module.exports = {
   slot: ui.slot,
   anchored: ui.anchored,
   windowDrag: ui.windowDrag,
+  scrollToBottom: ui.scrollToBottom,
+  tooltip: ui.tooltip,
   hideOnHover: ui.hideOnHover,
 };

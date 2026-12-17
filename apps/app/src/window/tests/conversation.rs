@@ -2632,3 +2632,84 @@ fn draft_composer_live_markdown_works_and_plain_fields_stay_unstyled() {
         .expect("Enter submits draft once code fence is closed");
     assert_eq!(create["params"]["id"], "threads.create");
 }
+
+#[test]
+fn scroll_to_bottom_button_appears_above_composer_right_edge_when_scrolled_up_and_jumps_to_bottom()
+{
+    let (mut rt, _rx, stream) = active_thread();
+    let mut items = Vec::new();
+    for i in 0..24 {
+        items.push(json!({
+            "item": {
+                "id": format!("u{i}"),
+                "messageId": format!("mu{i}"),
+                "type": "user_message",
+                "runId": format!("r{i}"),
+                "text": format!("Question number {i} with enough text to fill height cleanly.")
+            }
+        }));
+        items.push(json!({
+            "item": {
+                "id": format!("a{i}"),
+                "messageId": format!("ma{i}"),
+                "type": "assistant_message",
+                "phase": "final_answer",
+                "runId": format!("r{i}"),
+                "text": format!("Detailed response {i}.\n\nSecond paragraph for response {i} to make the thread scrollable."),
+                "status": "completed",
+                "streaming": false
+            }
+        }));
+    }
+    deliver(
+        &mut rt,
+        &stream,
+        json!({
+            "kind": "snapshot",
+            "projection": {
+                "thread": { "id": "t" },
+                "runs": [],
+                "visibleTurnItems": items
+            }
+        }),
+    );
+    rt.frame(0.5);
+
+    assert!(
+        element(&rt, "scroll-to-bottom").opacity < 0.01,
+        "scroll-to-bottom button must stay hidden when already at the bottom"
+    );
+
+    // Scroll up away from the bottom with a real wheel gesture
+    rt.wheel(800., 400., 800.);
+    rt.frame(0.05);
+    rt.frame(0.5);
+
+    let btn = element(&rt, "scroll-to-bottom");
+    let composer = rect(&rt, "composer");
+    assert!(
+        btn.opacity > 0.99,
+        "scroll-to-bottom button must appear when scrolled up (opacity={})",
+        btn.opacity
+    );
+    assert!(
+        ((btn.rect[0] + btn.rect[2]) - (composer[0] + composer[2])).abs() < 0.5,
+        "scroll-to-bottom right edge ({}) must align with composer right edge ({})",
+        btn.rect[0] + btn.rect[2],
+        composer[0] + composer[2]
+    );
+    assert!(
+        btn.rect[1] + btn.rect[3] <= composer[1] - 8.,
+        "scroll-to-bottom ({:?}) must sit above composer ({composer:?})",
+        btn.rect
+    );
+
+    // Clicking scroll-to-bottom smoothly returns to the bottom and hides the button
+    rt.click("scroll-to-bottom");
+    rt.frame(0.5);
+    rt.frame(0.5);
+    assert!(
+        element(&rt, "scroll-to-bottom").opacity < 0.01,
+        "scroll-to-bottom button must hide once scrolled back to the bottom"
+    );
+}

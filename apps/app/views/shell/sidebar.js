@@ -1491,6 +1491,7 @@ function render(
         );
       }
       const held = rowSnoozeMenu === key;
+      const menuOpen = threadMenu?.threadId === key;
       const showActions = held || (hoveredThread === key && !waitsOnYou(thread));
       const input = {
         thread,
@@ -1513,6 +1514,7 @@ function render(
         ],
         {
           ...options,
+          active: menuOpen || held,
           preview: true,
           onHover: ({ inside }) => {
             if (inside) hoveredThread = key;
@@ -1613,7 +1615,7 @@ function render(
             icon("right", "icon-weak", 10),
           ]),
         ],
-        options,
+        { ...options, active: menuOpen },
       );
     }
     const menuOpen = projectMenu === key;
@@ -1639,7 +1641,7 @@ function render(
         }),
         trailing,
       ],
-      options,
+      { ...options, active: menuOpen },
     );
   }
 

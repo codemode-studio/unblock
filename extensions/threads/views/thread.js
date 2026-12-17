@@ -24,10 +24,12 @@ const {
   radius,
   reveal,
   row,
+  scrollToBottom,
   submitField,
   textField,
   tile,
   toolbarLayout,
+  tooltip,
   virtualRows,
   webSurface,
 } = require("./view");
@@ -2169,8 +2171,37 @@ function composerFrame(
   banner = null,
   above = null,
   isCentered = false,
+  scrollList = null,
 ) {
   const hasEndControl = !!(banner?.copy || banner?.action || banner?.dismiss);
+  const jumpToBottom = scrollList
+    ? box({ w: "full", maxW: props.maxW ?? column, h: 0, shrink: false }, [
+        box({ pin: { right: 0, bottom: 10 } }, [
+          scrollToBottom({ list: scrollList }, [
+            tooltip({ text: "Jump to bottom" }, [
+              row(
+                {
+                  key: "scroll-to-bottom",
+                  role: "button",
+                  label: "Jump to bottom",
+                  focusable: true,
+                  pressScale: 0.94,
+                  w: 28,
+                  h: 28,
+                  center: true,
+                  radius: radius.lg,
+                  fill: "surface-1",
+                  hover: "surface-2",
+                  press: "surface-press",
+                  shadow: "button",
+                },
+                [row({ rotate: 180, center: true }, [icon("send", "icon-base", 14)])],
+              ),
+            ]),
+          ]),
+        ]),
+      ])
+    : null;
   return col(
     {
       key: "composer-area",
@@ -2183,6 +2214,7 @@ function composerFrame(
       pb: 16,
     },
     [
+      jumpToBottom,
       above,
       banner
         ? col(
@@ -2450,6 +2482,8 @@ function requestComposer(
     null,
     null,
     actions?.queueNode,
+    false,
+    "transcript-" + threadId,
   );
 }
 
@@ -2467,6 +2501,11 @@ function movedNotice(thread) {
       ]),
     ],
     { key: "moved", pb: 14 },
+    null,
+    null,
+    null,
+    false,
+    "transcript-" + thread.threadId,
   );
 }
 
@@ -3447,6 +3486,7 @@ function composer(thread, request, providers, actions, draftControls, failure, i
             : null),
     aboveComposer,
     isCentered,
+    !isCentered && !draftControls ? "transcript-" + threadId : null,
   );
 }
 

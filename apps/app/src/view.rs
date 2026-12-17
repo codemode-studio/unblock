@@ -58,6 +58,7 @@ struct Entrance {
 pub(crate) struct Motion {
     lists: RefCell<HashMap<String, ListState>>,
     offsets: RefCell<HashMap<String, f32>>,
+    scroll_away: RefCell<HashMap<String, rune::Live<f32>>>,
     height: Cell<f32>,
     now: Cell<f64>,
     epoch: std::cell::OnceCell<f64>,
@@ -250,6 +251,14 @@ struct Reveal {
 }
 
 impl Motion {
+    fn scroll_away(&self, id: &str) -> rune::Live<f32> {
+        self.scroll_away
+            .borrow_mut()
+            .entry(id.to_owned())
+            .or_insert_with(|| rune::Live::new(0.0))
+            .clone()
+    }
+
     pub fn set_viewport(&self, height: f32, reduced: bool) {
         self.height.set(height);
         self.reduced.set(reduced);
@@ -520,9 +529,19 @@ fn virtual_rows(motion: Rc<Motion>) -> HostNode {
                 footer = Some(node.drawn_rect_into(&state.footer_rect));
             }
             let offset = state.offset.clone();
-            viewport = viewport
-                .key(&key)
-                .on_scroll_offset(move |p| offset.set(p.offset[1]));
+            let away = motion.scroll_away(id);
+            viewport = viewport.key(&key).on_scroll_offset(move |p| {
+                offset.set(p.offset[1]);
+                let dist = (p.max[1] - p.offset[1]).max(0.0);
+                let next = if p.max[1] > 1.0 && dist > 48.0 {
+                    1.0
+                } else if dist <= 16.0 || p.max[1] <= 1.0 {
+                    0.0
+                } else {
+                    away.get()
+                };
+                away.set(next);
+            });
             if let Some(saved) = motion.offsets.borrow_mut().remove(id).filter(|y| *y > 0.) {
                 let restore = Cell::new(true);
                 viewport = viewport.on_layout_tx(move |_: &mut Window, _, tx| {
@@ -1225,6 +1244,26 @@ fn image() -> HostNode {
             "src" | "cwd" | "size" | "maxW" | "maxH" | "radius" | "zoomable" | "alt"
         )
     })
+}
+
+fn scroll_to_bottom(motion: Rc<Motion>) -> HostNode {
+    HostNode::new("scrollToBottom", move |args| {
+        let [child]: [El; 1] = std::mem::take(&mut args.children)
+            .try_into()
+            .map_err(|_| "Expected one child")?;
+        let id = args.string("list").ok_or("Missing list id")?;
+        let viewport = format!("{id}-viewport");
+        let away = motion.scroll_away(id);
+        let child = if args.reduced_motion() {
+            child.live_opacity(&away)
+        } else {
+            child.live_opacity(away.smooth(Spring::new(0.16, 0.0)))
+        };
+        Ok(child.on_press(move |_: &mut Window, tx: &mut rune::Tx| {
+            tx.scroll_to_bottom(viewport.clone());
+        }))
+    })
+    .props(|p| p == "list")
 }
 
 fn hide_on_hover() -> HostNode {
@@ -2607,6 +2646,7 @@ impl View {
             .setup(move |host| {
                 state.lists.borrow_mut().clear();
                 state.offsets.borrow_mut().clear();
+                state.scroll_away.borrow_mut().clear();
                 let state = state.clone();
                 let prepare = host.ctx().new_local_fn("prepareRows", move |ctx, args| {
                     state.prepare(ctx, args.get(0), args.get(1).as_bool().unwrap_or_default())
@@ -2674,6 +2714,7 @@ impl View {
             .node(modal())
             .node(window_drag())
             .node(image())
+            .node(scroll_to_bottom(animations.clone()))
             .node(hide_on_hover())
             .node(text_field(fields.clone(), released.clone(), md_theme))
             .node(field_action(fields.clone()))
