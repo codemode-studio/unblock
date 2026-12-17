@@ -2491,7 +2491,7 @@ function movedNotice(thread) {
   return composerFrame(
     [
       row({ w: "full", align: "center", gap: 10 }, [
-        icon("handoff", "text-weak", 15),
+        icon("handoff", "text-weak", 14),
         label("This thread continues on " + thread.move.machine, "control", {
           grow: 1,
           minW: 0,

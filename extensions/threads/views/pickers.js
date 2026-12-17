@@ -1101,7 +1101,7 @@ function controls(thread, providers, actions) {
         fill: open === "access" ? "surface-press" : undefined,
         hover: canSetAccess ? "surface-hover" : undefined,
       },
-      [icon(level.symbol, level.warning ? "status-warning" : "text-weak", 15)],
+      [icon(level.symbol, level.warning ? "status-warning" : "text-weak", 16)],
     ),
     model: shortcuts(
       {
