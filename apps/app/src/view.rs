@@ -208,6 +208,8 @@ fn elapsed(motion: Rc<Motion>) -> HostNode {
 struct ListState {
     offset: Rc<Cell<f32>>,
     footer_rect: rune::Live<[f32; 4]>,
+    footer_h: Rc<Cell<f32>>,
+    footer_reserve: Rc<rune::RetainedRegion>,
     revealing: bool,
     count: usize,
     key: JsFn,
@@ -360,6 +362,14 @@ impl Motion {
             .as_ref()
             .map(|s| s.footer_rect.clone())
             .unwrap_or_else(|| rune::Live::new([0.; 4]));
+        let footer_h = previous
+            .as_ref()
+            .map(|s| s.footer_h.clone())
+            .unwrap_or_else(|| Rc::new(Cell::new(102.)));
+        let footer_reserve = previous
+            .as_ref()
+            .map(|s| s.footer_reserve.clone())
+            .unwrap_or_else(|| Rc::new(rune::RetainedRegion::new()));
         let mut reveal = None;
         if !switching
             && !self.reduced.get()
@@ -383,6 +393,8 @@ impl Motion {
             ListState {
                 offset,
                 footer_rect,
+                footer_h,
+                footer_reserve,
                 revealing: ctx
                     .obj_get_str(list, "scrollToIndex")
                     .and_then(|v| v.as_f64())
@@ -518,15 +530,38 @@ fn virtual_rows(motion: Rc<Motion>) -> HostNode {
                 true
             });
         let mut overscan = 0.35;
+        let mut footer_reserve_el: Option<El> = None;
+        let mut stage_key: Option<String> = None;
         if let Some(id) = args.string("list")
             && let Some(state) = motion.lists.borrow_mut().get_mut(id)
         {
             let key = format!("{id}-viewport");
             if let Some(node) = footer {
+                stage_key = Some(format!("{id}-stage"));
+                let reserve_h = state.footer_h.get();
                 if state.revealing {
-                    viewport = viewport.scroll_margin(state.footer_rect.get()[3]);
+                    viewport = viewport.scroll_margin(reserve_h);
                 }
-                footer = Some(node.drawn_rect_into(&state.footer_rect));
+                let footer_h = state.footer_h.clone();
+                let reserve_read = state.footer_h.clone();
+                let reserve_token = state.footer_reserve.token();
+                footer_reserve_el = Some(
+                    rune::col()
+                        .w_full()
+                        .retained(&state.footer_reserve, move |_: &Window, _| {
+                            rune::el().w_full().h(reserve_read.get())
+                        }),
+                );
+                footer = Some(
+                    node.drawn_rect_into(&state.footer_rect)
+                        .on_layout_tx(move |_: &mut Window, rect, tx| {
+                            if (rect[3] - footer_h.get()).abs() > 0.5 {
+                                footer_h.set(rect[3]);
+                                tx.invalidate_region(reserve_token.clone());
+                            }
+                            tx.live_only();
+                        }),
+                );
             }
             let offset = state.offset.clone();
             let away = motion.scroll_away(id);
@@ -607,11 +642,24 @@ fn virtual_rows(motion: Rc<Motion>) -> HostNode {
         };
         if let Some(footer) = footer {
             children.push(rune::col().w_full().grow(1.).child(list));
-            children.push(footer.sticky_bottom(0.).frame_motion(Anim::INSTANT));
+            if let Some(reserve) = footer_reserve_el {
+                children.push(reserve);
+            }
+            let mut stage = rune::col().w_full().grow(1.).min_h(0.).shrink();
+            if let Some(key) = stage_key {
+                stage = stage.key(&key);
+            }
+            Ok(stage
+                .child(viewport.children(children))
+                .child(
+                    footer
+                        .pin(Some(0.), None, Some(0.), Some(0.))
+                        .frame_motion(Anim::INSTANT),
+                ))
         } else {
             children.push(list);
+            Ok(viewport.children(children))
         }
-        Ok(viewport.children(children))
     })
     .props(|p| {
         matches!(

@@ -2195,7 +2195,7 @@ function composerFrame(
                   press: "surface-press",
                   shadow: "button",
                 },
-                [row({ rotate: 180, center: true }, [icon("send", "icon-base", 14)])],
+                [icon("arrow-down", "icon-base", 14)],
               ),
             ]),
           ]),
@@ -2601,11 +2601,7 @@ function toolbarButton(key, title, leading, onPress) {
       fill: drafting.open === key ? "surface-press" : undefined,
       hover: "surface-hover",
     },
-    [
-      leading,
-      label(title, "control", { color: "text-weak" }),
-      row({ w: 10, h: 10, center: true, rotate: 90 }, [icon("right", "text-weaker", 10)]),
-    ],
+    [leading, label(title, "control", { color: "text-weak" }), icon("down", "text-weaker", 12)],
   );
 }
 

@@ -321,7 +321,7 @@ function section(title) {
 }
 
 function chevron() {
-  return row({ w: 10, h: 10, center: true, rotate: 90 }, [icon("right", "text-weaker", 10)]);
+  return icon("down", "text-weaker", 12);
 }
 
 function choiceRow({ key, title, selected, onPress, leading, trailing, inline }) {

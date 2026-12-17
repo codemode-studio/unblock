@@ -4131,7 +4131,7 @@ mod tests {
         assert_eq!(element(&rt, "composer-t").backdrop_blur, 0.);
         let sample = |rt: &mut Runtime<Window>| {
             let (width, _, rgba) = rt
-                .capture_subtree_pixels("transcript-t-viewport")
+                .capture_subtree_pixels("transcript-t-stage")
                 .unwrap()
                 .to_rgba()
                 .unwrap();
@@ -7320,7 +7320,7 @@ mod tests {
         let send = rect(&rt, "send");
         let foreground_edges = |rt: &mut Runtime<Window>| {
             let (width, _, pixels) = rt
-                .capture_subtree_pixels("transcript-t-viewport")
+                .capture_subtree_pixels("transcript-t-stage")
                 .unwrap()
                 .to_rgba()
                 .unwrap();

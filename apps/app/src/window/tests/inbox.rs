@@ -79,17 +79,19 @@ fn live_inbox_lists_marks_refreshes_and_starts_linked_threads() {
     let title = rect(&rt, "inbox-header-title");
     let filter = rect(&rt, "inbox-filter");
     let active_tab = rect(&rt, "inbox-source-all");
+    let status_filter = rect(&rt, "inbox-status-filter");
     let mark_all = rect(&rt, "inbox-mark-all-read");
-    assert_eq!(rect(&rt,"inbox-refresh")[3],mark_all[3]);
-    assert_eq!(filter[3], 32.);
-    assert_eq!(active_tab[3], 28.);
+    assert_eq!(rect(&rt, "inbox-refresh")[3], mark_all[3]);
+    assert_eq!(filter[3], 28.);
+    assert_eq!(active_tab[3], 24.);
+    assert_eq!(status_filter[3], 28.);
     assert!(rt.find("inbox-source-github").is_some());
     assert!(rt.find("inbox-add-source").is_some());
     assert!(
         filter[0] >= title[0] + title[2] + 7. && filter[2] < 400.,
         "segmented source filter must sit beside title with natural width: {filter:?}"
     );
-    assert_eq!(mark_all[3], 32.);
+    assert_eq!(mark_all[3], 28.);
     assert!((mark_all[0] + mark_all[2] - (header[0] + header[2] - 12.)).abs() < 1.5);
 
     let list_pane = rect(&rt, "inbox-list");
@@ -116,8 +118,8 @@ fn live_inbox_lists_marks_refreshes_and_starts_linked_threads() {
     let snooze_btn = rect(&rt, "inbox-snooze");
     let done_btn = rect(&rt, "inbox-mark-done");
     let more_btn = rect(&rt, "inbox-more");
-    assert_eq!(split_btn[3], 32.);
-    assert_eq!(split_menu_btn[2..], [24., 32.]);
+    assert_eq!(split_btn[3], 28.);
+    assert_eq!(split_menu_btn[2..], [22., 28.]);
     assert_eq!(snooze_btn[2..], [28., 28.]);
     assert_eq!(done_btn[2..], [28., 28.]);
     assert_eq!(more_btn[2..], [28., 28.]);

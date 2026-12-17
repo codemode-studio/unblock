@@ -16,9 +16,9 @@ const {
   radius,
   row,
   selection,
-  tabSize,
   tile,
   toolbarActions,
+  toolbarLayout,
   track,
   windowDrag,
 } = require("./view");
@@ -142,6 +142,9 @@ function chip(text, color = "text-weak") {
   );
 }
 
+const toolbarH = toolbarLayout.size;
+const toolbarTabH = toolbarH - 2 * track.pad;
+
 function iconTextButton({ key, title, symbol, primary = false, disabled = false, onPress }) {
   const ink = disabled ? "text-weaker" : primary ? "text-on-inverse" : "text-strong";
   const interactive = !disabled && onPress;
@@ -152,6 +155,8 @@ function iconTextButton({ key, title, symbol, primary = false, disabled = false,
       label: title,
       ...(interactive ? { onPress, focusable: true, hoverTransition: 0.1 } : { disabled: true }),
       ...control,
+      h: toolbarH,
+      px: 10,
       center: true,
       shrink: false,
       shadow: primary ? "primary" : control.shadow,
@@ -246,7 +251,7 @@ module.exports = function createView({
         key: "inbox-filter",
         role: "radiogroup",
         label: "Inbox sources",
-        h: control.h,
+        h: toolbarH,
         gap: 2,
         align: "center",
         shrink: false,
@@ -261,7 +266,7 @@ module.exports = function createView({
               label: tab.title,
               selected,
               focusable: true,
-              h: tabSize,
+              h: toolbarTabH,
               px: 10,
               gap: 5,
               center: true,
@@ -299,8 +304,8 @@ module.exports = function createView({
               key: "inbox-add-source",
               title: "Add inbox source",
               symbol: "plus",
-              size: tabSize,
-              iconSize: 13,
+              size: toolbarTabH,
+              iconSize: 12,
               color: "text-weaker",
               corner: radius.md,
               onPress: () => {
@@ -330,6 +335,7 @@ module.exports = function createView({
           openMenu = openMenu === "status" ? null : "status";
         },
         ...control,
+        h: toolbarH,
         px: 10,
         gap: 6,
         shrink: false,
@@ -505,7 +511,7 @@ module.exports = function createView({
     return row(
       {
         key: "inbox-start-split",
-        h: control.h,
+        h: toolbarH,
         align: "center",
         shrink: false,
         radius: control.radius,
@@ -525,8 +531,8 @@ module.exports = function createView({
                   hoverTransition: 0.1,
                 }
               : { disabled: true }),
-            h: control.h,
-            px: 12,
+            h: toolbarH,
+            px: 10,
             gap: 6,
             align: "center",
             radius: control.radius,
@@ -540,7 +546,7 @@ module.exports = function createView({
         ),
         box({
           w: 1,
-          h: 16,
+          h: 14,
           shrink: false,
           fill: primary ? "surface-inverse-hover" : "border-base",
         }),
@@ -551,8 +557,8 @@ module.exports = function createView({
             label: "Start thread options",
             selected: splitMenuOpen,
             focusable: true,
-            w: 24,
-            h: control.h,
+            w: 22,
+            h: toolbarH,
             center: true,
             shrink: false,
             radius: control.radius,
@@ -564,7 +570,7 @@ module.exports = function createView({
               openMenu = splitMenuOpen ? null : "start";
             },
           },
-          [icon("down", menuInk, 10)],
+          [icon("down", menuInk, 12)],
         ),
       ],
     );
@@ -1122,8 +1128,8 @@ module.exports = function createView({
               key: "inbox-refresh",
               title: "Refresh",
               symbol: "reload",
-              size: control.h,
-              iconSize: 15,
+              size: toolbarH,
+              iconSize: 14,
               color: !ctx.connected || !!inbox.refreshKey ? "icon-weaker" : undefined,
               onPress:
                 !ctx.connected || !!inbox.refreshKey
