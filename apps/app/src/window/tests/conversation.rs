@@ -1919,3 +1919,182 @@ fn visual_proof_live_html_and_blender_3d_rendering() {
         .write_image_data(&rgba)
         .expect("png data");
 }
+
+#[test]
+fn composer_live_markdown_styles_and_submits_cleanly() {
+    let (mut rt, rx) = live_runtime();
+    let stream = connect(&mut rt, &rx);
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","projection":{"runs":[],"visibleTurnItems":[]}}),
+    );
+    let body = "# Plan\n- Update **composer** with `spans` and [docs](https://unblock.dev)\n> Keep it *fast*\n```rust\nfn main() {}\n```";
+    rt.click("composer-t");
+    rt.paste(body);
+    rt.frame(0.016);
+
+    let (spans, fills) = rt
+        .state
+        .rows
+        .field_markdown_stats("composer-t")
+        .expect("composer-t should build live markdown decorations");
+    assert!(spans > 8, "expected styled markdown spans, got {spans}");
+    assert_eq!(fills, 1, "expected one LineFill for the fenced code block");
+    assert_eq!(
+        rt.state
+            .text_fields
+            .get("composer-t")
+            .map(|e| e.text.as_str()),
+        Some(body)
+    );
+
+    press(&mut rt, rune::Key::Enter);
+    let sent = rx.try_recv().expect("enter submits closed markdown message");
+    assert_send(&sent, json!({"threadId":"t","text":body}));
+    assert_eq!(
+        rt.state
+            .text_fields
+            .get("composer-t")
+            .map(|e| e.text.as_str()),
+        Some("")
+    );
+    assert!(
+        rt.state.rows.field_markdown_stats("composer-t").is_none(),
+        "empty composer should clear cached markdown decorations"
+    );
+}
+
+#[test]
+fn composer_unclosed_code_fence_enter_inserts_newline_and_primary_enter_submits() {
+    let (mut rt, rx) = live_runtime();
+    let stream = connect(&mut rt, &rx);
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","projection":{"runs":[],"visibleTurnItems":[]}}),
+    );
+
+    rt.click("composer-t");
+    rt.paste("```rust\nfn main() {");
+    rt.frame(0.016);
+
+    let (spans, fills) = rt
+        .state
+        .rows
+        .field_markdown_stats("composer-t")
+        .expect("unclosed fence should still style live");
+    assert!(spans > 0 && fills == 1);
+
+    press(&mut rt, rune::Key::Enter);
+    assert!(
+        rx.try_recv().is_err(),
+        "Enter inside an unclosed code fence must insert a newline instead of submitting"
+    );
+    assert_eq!(
+        rt.state
+            .text_fields
+            .get("composer-t")
+            .map(|e| e.text.as_str()),
+        Some("```rust\nfn main() {\n")
+    );
+
+    rt.paste("    let x = 1;");
+    press(&mut rt, rune::Key::Enter);
+    assert!(rx.try_recv().is_err());
+    rt.paste("}\n```");
+    rt.frame(0.016);
+
+    let closed_body = "```rust\nfn main() {\n    let x = 1;\n}\n```";
+    assert_eq!(
+        rt.state
+            .text_fields
+            .get("composer-t")
+            .map(|e| e.text.as_str()),
+        Some(closed_body)
+    );
+    press(&mut rt, rune::Key::Enter);
+    let sent = rx.try_recv().expect("Enter submits once fence is closed");
+    assert_send(&sent, json!({"threadId":"t","text":closed_body}));
+    reply(&mut rt, &sent, json!({"delivery":"started"}));
+
+    rt.click("composer-t");
+    rt.paste("```py\nprint(1)");
+    rt.frame(0.016);
+    let primary_enter = rune::KeyEvent {
+        key: rune::Key::Enter,
+        mods: rune::Mods {
+            cmd: true,
+            ..Default::default()
+        },
+    };
+    rt.key(primary_enter.clone());
+    rt.key_up(primary_enter);
+    rt.frame(0.016);
+    let sent_primary = rx
+        .try_recv()
+        .expect("Cmd/Ctrl+Enter must still submit inside an unclosed code fence");
+    assert_send(&sent_primary, json!({"threadId":"t","text":"```py\nprint(1)"}));
+}
+
+#[test]
+fn draft_composer_live_markdown_works_and_plain_fields_stay_unstyled() {
+    let (mut rt, rx) = live_runtime();
+    let _stream = connect(&mut rt, &rx);
+
+    find_shortcut(&mut rt);
+    let find_id = focused(&rt).expect("find search input should focus");
+    rt.paste("**not markdown**");
+    rt.frame(0.016);
+    assert_eq!(
+        rt.state.text_fields.get(&find_id).map(|e| e.text.as_str()),
+        Some("**not markdown**")
+    );
+    assert!(
+        rt.state.rows.field_markdown_stats(&find_id).is_none(),
+        "search inputs must stay plain text without markdown styling"
+    );
+    let _ = rx.try_iter().collect::<Vec<_>>();
+
+    rt.click("new-thread");
+    rt.frame(0.2);
+    if let Some(list) = rx.try_iter().find(|f| f["params"]["id"] == "projects.list") {
+        reply(
+            &mut rt,
+            &list,
+            json!({"projects":[{"id":"p","title":"Project","workspaceRoot":"/repo"}]}),
+        );
+    }
+    let _ = rx.try_iter().collect::<Vec<_>>();
+
+    rt.click("composer-new");
+    rt.paste("# Draft\n```ts\nconst x = 1;");
+    rt.frame(0.016);
+    let (spans, fills) = rt
+        .state
+        .rows
+        .field_markdown_stats("composer-new")
+        .expect("draft composer should render live markdown");
+    assert!(spans > 0 && fills == 1);
+
+    press(&mut rt, rune::Key::Enter);
+    assert!(
+        rx.try_recv().is_err(),
+        "Enter inside an unclosed fence in draft composer must insert newline"
+    );
+    assert_eq!(
+        rt.state
+            .text_fields
+            .get("composer-new")
+            .map(|e| e.text.as_str()),
+        Some("# Draft\n```ts\nconst x = 1;\n")
+    );
+
+    rt.paste("```");
+    rt.frame(0.016);
+    press(&mut rt, rune::Key::Enter);
+    let create = rx
+        .try_recv()
+        .expect("Enter submits draft once code fence is closed");
+    assert_eq!(create["params"]["id"], "threads.create");
+}

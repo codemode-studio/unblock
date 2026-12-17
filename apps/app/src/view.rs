@@ -1409,11 +1409,691 @@ fn drag_handle() -> HostNode {
     .props(|p| matches!(p, "pitch" | "horizontal" | "onMove"))
 }
 
+#[derive(Clone, Copy)]
+struct ComposerMarkdownTheme {
+    heading: rune::Color,
+    strong: rune::Color,
+    quote: rune::Color,
+    code: rune::Color,
+    inline_code_bg: rune::Color,
+    code_block_bg: rune::Color,
+    link: rune::Color,
+    link_underline: rune::Color,
+    list_marker: rune::Color,
+    marker: rune::Color,
+    fence_lang: rune::Color,
+    syntax: rune_kit::syntax::SyntaxTheme,
+}
+
+impl ComposerMarkdownTheme {
+    fn from_colors(colors: &HashMap<String, rune::Color>) -> Self {
+        let get = |k: &str, fallback: rune::Color| colors.get(k).copied().unwrap_or(fallback);
+        let hex = |s: &str| rune::color::hex(s).unwrap_or(rune::Color::WHITE);
+        let text_strong = get("text-strong", rune::Color::WHITE);
+        let text_weak = get("text-weak", text_strong.alpha(0.7));
+        let text_weaker = get("text-weaker", text_strong.alpha(0.5));
+        let text_interactive = get("text-interactive", hex("#A2BCFF"));
+        let bg_base = get("bg-base", hex("#161616"));
+        let bg_weak = get("bg-weak", hex("#080808"));
+        let surface_2 = get("surface-2", hex("#2E2E2E"));
+        let is_dark = (0.2126 * bg_base.r + 0.7152 * bg_base.g + 0.0722 * bg_base.b) < 0.5;
+        Self {
+            heading: get("markdown-heading", text_strong),
+            strong: get("markdown-strong", text_strong),
+            quote: get("markdown-quote", text_weak),
+            code: get("markdown-code", text_interactive),
+            inline_code_bg: surface_2.alpha(0.85),
+            code_block_bg: if is_dark {
+                bg_weak.alpha(0.55)
+            } else {
+                surface_2.alpha(0.6)
+            },
+            link: text_interactive,
+            link_underline: text_interactive.alpha(0.42),
+            list_marker: text_interactive,
+            marker: text_weaker,
+            fence_lang: text_weak,
+            syntax: markdown::syntax_theme_for_colors(colors),
+        }
+    }
+}
+
+const COMPOSER_CODE_SIZE: f32 = 13.0;
+const COMPOSER_H1_SIZE: f32 = 18.0;
+const COMPOSER_H2_SIZE: f32 = 16.0;
+const COMPOSER_H3_SIZE: f32 = 15.0;
+const COMPOSER_HEADING_WEIGHT: f32 = 600.0;
+const MAX_INLINE_DEPTH: usize = 4;
+
+#[derive(Clone, Default)]
+struct MarkdownDecorations {
+    spans: Vec<rune::Span>,
+    line_fills: Vec<rune::LineFill>,
+}
+
+#[derive(Default)]
+struct MarkdownCache {
+    text: String,
+    decorations: MarkdownDecorations,
+    #[cfg(test)]
+    recomputes: usize,
+}
+
+impl MarkdownCache {
+    fn resolve(&mut self, text: &str, theme: &ComposerMarkdownTheme) -> &MarkdownDecorations {
+        if self.text != text {
+            self.text.clear();
+            self.text.push_str(text);
+            self.decorations = parse_markdown_decorations(text, theme);
+            #[cfg(test)]
+            {
+                self.recomputes += 1;
+            }
+        }
+        &self.decorations
+    }
+}
+
+struct FenceOpening<'a> {
+    ch: u8,
+    len: usize,
+    marker_start: usize,
+    marker_end: usize,
+    lang: Option<&'a str>,
+}
+
+struct ActiveFence<'a> {
+    ch: u8,
+    len: usize,
+    block_start: usize,
+    marker_start: usize,
+    marker_end: usize,
+    open_line_end: usize,
+    body_start: usize,
+    lang: Option<&'a str>,
+}
+
+fn for_each_line(text: &str, mut f: impl FnMut(usize, usize, usize)) {
+    let bytes = text.as_bytes();
+    let mut start = 0;
+    while start <= bytes.len() {
+        let nl = bytes[start..]
+            .iter()
+            .position(|&b| b == b'\n')
+            .map(|rel| start + rel);
+        let (raw_end, next) = match nl {
+            Some(pos) => (pos, pos + 1),
+            None => (bytes.len(), bytes.len() + 1),
+        };
+        let end = if raw_end > start && bytes[raw_end - 1] == b'\r' {
+            raw_end - 1
+        } else {
+            raw_end
+        };
+        f(start, end, next.min(bytes.len()));
+        if nl.is_none() {
+            break;
+        }
+        start = next;
+    }
+}
+
+fn parse_opening_fence(line: &str) -> Option<FenceOpening<'_>> {
+    let bytes = line.as_bytes();
+    let indent = bytes.iter().take_while(|&&b| b == b' ').count();
+    if indent > 3 {
+        return None;
+    }
+    let &ch = bytes.get(indent)?;
+    if ch != b'`' && ch != b'~' {
+        return None;
+    }
+    let len = bytes[indent..].iter().take_while(|&&b| b == ch).count();
+    if len < 3 {
+        return None;
+    }
+    let marker_end = indent + len;
+    let info = &line[marker_end..];
+    if ch == b'`' && info.as_bytes().contains(&b'`') {
+        return None;
+    }
+    let trimmed = info.trim_start_matches([' ', '\t']);
+    let lang = trimmed
+        .split(|c: char| c.is_ascii_whitespace())
+        .next()
+        .filter(|word| !word.is_empty());
+    Some(FenceOpening {
+        ch,
+        len,
+        marker_start: indent,
+        marker_end,
+        lang,
+    })
+}
+
+fn is_closing_fence(line: &str, ch: u8, min_len: usize) -> bool {
+    let bytes = line.as_bytes();
+    let indent = bytes.iter().take_while(|&&b| b == b' ').count();
+    if indent > 3 || bytes.get(indent) != Some(&ch) {
+        return false;
+    }
+    let len = bytes[indent..].iter().take_while(|&&b| b == ch).count();
+    if len < min_len {
+        return false;
+    }
+    bytes[indent + len..]
+        .iter()
+        .all(|&b| b == b' ' || b == b'\t')
+}
+
+fn cursor_in_unclosed_fence(text: &str, cursor: usize) -> bool {
+    let mut open: Option<(u8, usize, usize)> = None;
+    for_each_line(text, |start, end, _| {
+        let line = &text[start..end];
+        if let Some((ch, len, _)) = open {
+            if is_closing_fence(line, ch, len) {
+                open = None;
+            }
+        } else if let Some(fence) = parse_opening_fence(line) {
+            open = Some((fence.ch, fence.len, start + fence.marker_end));
+        }
+    });
+    open.is_some_and(|(_, _, marker_end)| cursor >= marker_end)
+}
+
+fn emit_code_fence(
+    text: &str,
+    fence: &ActiveFence<'_>,
+    code_end: usize,
+    block_end: usize,
+    closing_line: Option<(usize, usize)>,
+    theme: &ComposerMarkdownTheme,
+    out: &mut MarkdownDecorations,
+) {
+    if fence.block_start < block_end {
+        out.line_fills.push(
+            rune::LineFill::new(fence.block_start, block_end)
+                .bg(theme.code_block_bg)
+                .radius(6.0),
+        );
+        out.spans.push(
+            rune::Span::new(fence.block_start, block_end)
+                .mono()
+                .size(COMPOSER_CODE_SIZE),
+        );
+    }
+    if fence.marker_start < fence.marker_end {
+        out.spans
+            .push(rune::Span::new(fence.marker_start, fence.marker_end).color(theme.marker));
+    }
+    if fence.marker_end < fence.open_line_end {
+        out.spans
+            .push(rune::Span::new(fence.marker_end, fence.open_line_end).color(theme.fence_lang));
+    }
+    if let Some(lang) = fence.lang
+        && fence.body_start < code_end
+        && rune_kit::syntax::known(lang)
+    {
+        let body = &text[fence.body_start..code_end];
+        let highlights = rune_kit::syntax::Highlighter::builtin().highlight(Some(lang), body);
+        out.spans
+            .extend(theme.syntax.spans(&highlights, fence.body_start));
+    }
+    if let Some((close_start, close_end)) = closing_line
+        && close_start < close_end
+    {
+        out.spans
+            .push(rune::Span::new(close_start, close_end).color(theme.marker));
+    }
+}
+
+fn parse_markdown_decorations(text: &str, theme: &ComposerMarkdownTheme) -> MarkdownDecorations {
+    let mut out = MarkdownDecorations::default();
+    if text.is_empty() {
+        return out;
+    }
+    let mut open_fence: Option<ActiveFence<'_>> = None;
+    for_each_line(text, |line_start, line_end, next_start| {
+        let line = &text[line_start..line_end];
+        if let Some(fence) = open_fence.as_ref() {
+            if is_closing_fence(line, fence.ch, fence.len) {
+                emit_code_fence(
+                    text,
+                    fence,
+                    line_start,
+                    line_end,
+                    Some((line_start, line_end)),
+                    theme,
+                    &mut out,
+                );
+                open_fence = None;
+            }
+            return;
+        }
+        if let Some(opening) = parse_opening_fence(line) {
+            open_fence = Some(ActiveFence {
+                ch: opening.ch,
+                len: opening.len,
+                block_start: line_start,
+                marker_start: line_start + opening.marker_start,
+                marker_end: line_start + opening.marker_end,
+                open_line_end: line_end,
+                body_start: next_start,
+                lang: opening.lang,
+            });
+            return;
+        }
+        if line_start == line_end {
+            return;
+        }
+        parse_block_line(text, line_start, line_end, theme, &mut out.spans);
+    });
+    if let Some(fence) = open_fence.as_ref() {
+        emit_code_fence(
+            text,
+            fence,
+            text.len(),
+            text.len(),
+            None,
+            theme,
+            &mut out,
+        );
+    }
+    out
+}
+
+fn parse_block_line(
+    text: &str,
+    line_start: usize,
+    line_end: usize,
+    theme: &ComposerMarkdownTheme,
+    spans: &mut Vec<rune::Span>,
+) {
+    let bytes = text[line_start..line_end].as_bytes();
+    let indent = bytes.iter().take_while(|&&b| b == b' ').count();
+
+    if indent <= 3 && bytes.get(indent) == Some(&b'#') {
+        let level = bytes[indent..].iter().take_while(|&&b| b == b'#').count();
+        if (1..=6).contains(&level)
+            && matches!(bytes.get(indent + level), Some(b' ' | b'\t'))
+        {
+            let size = match level {
+                1 => COMPOSER_H1_SIZE,
+                2 => COMPOSER_H2_SIZE,
+                3 => COMPOSER_H3_SIZE,
+                _ => 14.0,
+            };
+            let marker_start = line_start + indent;
+            let marker_end = marker_start + level;
+            let content_start = marker_end + 1;
+            spans.push(
+                rune::Span::new(line_start, line_end)
+                    .size(size)
+                    .weight(COMPOSER_HEADING_WEIGHT)
+                    .color(theme.heading),
+            );
+            spans.push(rune::Span::new(marker_start, marker_end).color(theme.marker));
+            if content_start < line_end {
+                let code_size = (size - 1.0).max(COMPOSER_CODE_SIZE);
+                parse_inline(text, content_start, line_end, theme, spans, code_size, 0);
+            }
+            return;
+        }
+    }
+
+    if indent <= 3 && bytes.get(indent) == Some(&b'>') {
+        let mut rel = indent;
+        let mut last_gt = indent;
+        while rel < bytes.len() {
+            if bytes[rel] == b'>' {
+                rel += 1;
+                last_gt = rel;
+                if matches!(bytes.get(rel), Some(b' ' | b'\t')) {
+                    rel += 1;
+                }
+            } else {
+                break;
+            }
+        }
+        let marker_start = line_start + indent;
+        let marker_end = line_start + last_gt;
+        let content_start = line_start + rel;
+        spans.push(rune::Span::new(marker_start, marker_end).color(theme.marker));
+        if content_start < line_end {
+            spans.push(rune::Span::new(content_start, line_end).color(theme.quote));
+            parse_inline(
+                text,
+                content_start,
+                line_end,
+                theme,
+                spans,
+                COMPOSER_CODE_SIZE,
+                0,
+            );
+        }
+        return;
+    }
+
+    let ws = bytes
+        .iter()
+        .take_while(|&&b| b == b' ' || b == b'\t')
+        .count();
+    if let Some((marker_len, content_rel)) = parse_list_marker(&bytes[ws..]) {
+        let marker_start = line_start + ws;
+        let marker_end = marker_start + marker_len;
+        let content_start = line_start + ws + content_rel;
+        spans.push(
+            rune::Span::new(marker_start, marker_end)
+                .color(theme.list_marker)
+                .weight(600.0),
+        );
+        if content_start < line_end {
+            parse_inline(
+                text,
+                content_start,
+                line_end,
+                theme,
+                spans,
+                COMPOSER_CODE_SIZE,
+                0,
+            );
+        }
+        return;
+    }
+
+    parse_inline(
+        text,
+        line_start,
+        line_end,
+        theme,
+        spans,
+        COMPOSER_CODE_SIZE,
+        0,
+    );
+}
+
+fn parse_list_marker(bytes: &[u8]) -> Option<(usize, usize)> {
+    match bytes.first().copied()? {
+        b'-' | b'*' | b'+' if matches!(bytes.get(1), Some(b' ' | b'\t')) => Some((1, 2)),
+        b'0'..=b'9' => {
+            let digits = bytes.iter().take_while(|b| b.is_ascii_digit()).count();
+            if (1..=9).contains(&digits)
+                && matches!(bytes.get(digits), Some(b'.' | b')'))
+                && matches!(bytes.get(digits + 1), Some(b' ' | b'\t'))
+            {
+                Some((digits + 1, digits + 2))
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+#[derive(Default)]
+struct InlineExhausted {
+    backtick: bool,
+    bracket: bool,
+    star: [bool; 3],
+    under: [bool; 3],
+}
+
+fn find_closing_backticks(bytes: &[u8], from: usize, end: usize, ticks: usize) -> Option<usize> {
+    let mut j = from;
+    while j < end {
+        if bytes[j] == b'`' {
+            let run = bytes[j..end].iter().take_while(|&&b| b == b'`').count();
+            if run == ticks {
+                return Some(j);
+            }
+            j += run;
+        } else {
+            j += 1;
+        }
+    }
+    None
+}
+
+fn find_inline_link(bytes: &[u8], start: usize, end: usize) -> Option<(usize, usize)> {
+    let mut j = start + 1;
+    let mut bracket_depth = 0usize;
+    let mut rb = None;
+    while j < end {
+        match bytes[j] {
+            b'\\' if j + 1 < end => j += 2,
+            b'`' => {
+                let ticks = bytes[j..end].iter().take_while(|&&b| b == b'`').count();
+                if let Some(close) = find_closing_backticks(bytes, j + ticks, end, ticks) {
+                    j = close + ticks;
+                } else {
+                    j += ticks;
+                }
+            }
+            b'[' => {
+                bracket_depth += 1;
+                j += 1;
+            }
+            b']' => {
+                if bracket_depth == 0 {
+                    rb = Some(j);
+                    break;
+                }
+                bracket_depth -= 1;
+                j += 1;
+            }
+            _ => j += 1,
+        }
+    }
+    let rb = rb?;
+    if rb <= start + 1 || bytes.get(rb + 1) != Some(&b'(') {
+        return None;
+    }
+    let mut k = rb + 2;
+    let mut paren_depth = 0usize;
+    while k < end {
+        match bytes[k] {
+            b'\\' if k + 1 < end => k += 2,
+            b'(' => {
+                paren_depth += 1;
+                k += 1;
+            }
+            b')' => {
+                if paren_depth == 0 {
+                    return Some((rb, k));
+                }
+                paren_depth -= 1;
+                k += 1;
+            }
+            b' ' | b'\t' if paren_depth == 0 => return None,
+            _ => k += 1,
+        }
+    }
+    None
+}
+
+fn find_closing_emphasis(
+    text: &str,
+    from: usize,
+    end: usize,
+    ch: u8,
+    delim_len: usize,
+) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let mut j = from;
+    while j < end {
+        match bytes[j] {
+            b'\\' if j + 1 < end => j += 2,
+            b'`' => {
+                let ticks = bytes[j..end].iter().take_while(|&&b| b == b'`').count();
+                if let Some(close) = find_closing_backticks(bytes, j + ticks, end, ticks) {
+                    j = close + ticks;
+                } else {
+                    j += ticks;
+                }
+            }
+            b if b == ch => {
+                let run = bytes[j..end].iter().take_while(|&&c| c == ch).count();
+                let compatible = match delim_len {
+                    1 => run == 1 || run == 3,
+                    2 => run == 2 || run == 3,
+                    3 => run == 3,
+                    _ => false,
+                };
+                if compatible {
+                    let close = j + run - delim_len;
+                    let after = close + delim_len;
+                    let prev_ok = close > from
+                        && !matches!(bytes[close - 1], b' ' | b'\t');
+                    let boundary_ok = ch != b'_'
+                        || text[after..end]
+                            .chars()
+                            .next()
+                            .is_none_or(|c| !c.is_alphanumeric());
+                    if prev_ok && boundary_ok {
+                        return Some(close);
+                    }
+                }
+                j += run;
+            }
+            _ => j += 1,
+        }
+    }
+    None
+}
+
+fn parse_inline(
+    text: &str,
+    start: usize,
+    end: usize,
+    theme: &ComposerMarkdownTheme,
+    spans: &mut Vec<rune::Span>,
+    code_size: f32,
+    depth: usize,
+) {
+    if start >= end || depth >= MAX_INLINE_DEPTH {
+        return;
+    }
+    let bytes = text.as_bytes();
+    let mut exhausted = InlineExhausted::default();
+    let mut i = start;
+    while i < end {
+        match bytes[i] {
+            b'\\' if i + 1 < end && bytes[i + 1].is_ascii_punctuation() => {
+                i += 2;
+            }
+            b'`' if !exhausted.backtick => {
+                let ticks = bytes[i..end].iter().take_while(|&&b| b == b'`').count();
+                if let Some(close) = find_closing_backticks(bytes, i + ticks, end, ticks) {
+                    let close_end = close + ticks;
+                    spans.push(
+                        rune::Span::new(i, i + ticks)
+                            .mono()
+                            .size(code_size)
+                            .color(theme.marker)
+                            .bg(theme.inline_code_bg, 2.0),
+                    );
+                    if i + ticks < close {
+                        spans.push(
+                            rune::Span::new(i + ticks, close)
+                                .mono()
+                                .size(code_size)
+                                .color(theme.code)
+                                .bg(theme.inline_code_bg, 2.0),
+                        );
+                    }
+                    spans.push(
+                        rune::Span::new(close, close_end)
+                            .mono()
+                            .size(code_size)
+                            .color(theme.marker)
+                            .bg(theme.inline_code_bg, 2.0),
+                    );
+                    i = close_end;
+                } else {
+                    if ticks == 1 {
+                        exhausted.backtick = true;
+                    }
+                    i += ticks;
+                }
+            }
+            b'[' if !exhausted.bracket => {
+                if let Some((rb, rp)) = find_inline_link(bytes, i, end) {
+                    spans.push(rune::Span::new(i, i + 1).color(theme.marker));
+                    spans.push(
+                        rune::Span::new(i + 1, rb)
+                            .color(theme.link)
+                            .underline(theme.link_underline),
+                    );
+                    parse_inline(text, i + 1, rb, theme, spans, code_size, depth + 1);
+                    spans.push(rune::Span::new(rb, rp + 1).color(theme.marker));
+                    i = rp + 1;
+                } else {
+                    if !bytes[i + 1..end].contains(&b']') {
+                        exhausted.bracket = true;
+                    }
+                    i += 1;
+                }
+            }
+            ch @ (b'*' | b'_') => {
+                let run = bytes[i..end].iter().take_while(|&&b| b == ch).count();
+                let max_d = run.min(3);
+                let prev_ok = ch != b'_'
+                    || text[start..i]
+                        .chars()
+                        .next_back()
+                        .is_none_or(|c| !c.is_alphanumeric());
+                let mut matched = false;
+                if prev_ok {
+                    for d in (1..=max_d).rev() {
+                        let ex = if ch == b'*' {
+                            &mut exhausted.star[d - 1]
+                        } else {
+                            &mut exhausted.under[d - 1]
+                        };
+                        if *ex {
+                            continue;
+                        }
+                        if i + d >= end || matches!(bytes[i + d], b' ' | b'\t') {
+                            continue;
+                        }
+                        if let Some(close) = find_closing_emphasis(text, i + d, end, ch, d) {
+                            spans.push(rune::Span::new(i, i + d).color(theme.marker));
+                            let body = match d {
+                                3 => rune::Span::new(i + d, close)
+                                    .bold()
+                                    .italic()
+                                    .color(theme.strong),
+                                2 => rune::Span::new(i + d, close).bold().color(theme.strong),
+                                _ => rune::Span::new(i + d, close).italic(),
+                            };
+                            spans.push(body);
+                            parse_inline(text, i + d, close, theme, spans, code_size, depth + 1);
+                            spans.push(rune::Span::new(close, close + d).color(theme.marker));
+                            i = close + d;
+                            matched = true;
+                            break;
+                        } else {
+                            *ex = true;
+                        }
+                    }
+                }
+                if !matched {
+                    i += run;
+                }
+            }
+            _ => {
+                i += 1;
+            }
+        }
+    }
+}
+
 #[derive(Default)]
 struct TextField {
     region: rune::RetainedRegion,
     action: rune::RetainedRegion,
     filled: Rc<Cell<bool>>,
+    markdown_cache: Rc<RefCell<MarkdownCache>>,
     follow: Option<String>,
     on_submit: Option<Press>,
     on_change: Option<Press>,
@@ -1503,7 +2183,11 @@ fn changed(fields: &TextFields, id: &str, window: &mut Window, tx: &mut rune::Tx
     on_change.run(window, tx, vec![("text", Data::String(text))]);
 }
 
-fn text_field(fields: TextFields, released: Released) -> HostNode {
+fn text_field(
+    fields: TextFields,
+    released: Released,
+    md_theme: ComposerMarkdownTheme,
+) -> HostNode {
     HostNode::new("textField", move |args| {
         let id = args
             .string("id")
@@ -1512,6 +2196,7 @@ fn text_field(fields: TextFields, released: Released) -> HostNode {
             .to_owned();
         let placeholder = args.string("placeholder").unwrap_or_default().to_owned();
         let name = args.string("name").unwrap_or(&placeholder).to_owned();
+        let markdown = args.flag("markdown");
         let max_lines = match args.number("maxLines") {
             Some(n) if n >= 1. && n.fract() == 0. => Some(n as usize),
             Some(_) => return Err("Invalid maxLines".into()),
@@ -1568,6 +2253,7 @@ fn text_field(fields: TextFields, released: Released) -> HostNode {
         });
         let down = args.string("downTo").map(str::to_owned);
         let region_token = field.region.token();
+        let md_cache = field.markdown_cache.clone();
         let fields = fields.clone();
         let blank = rune::TextEdit::default();
         let container = rune::col().key(format!("{id}-field")).w_full();
@@ -1598,7 +2284,7 @@ fn text_field(fields: TextFields, released: Released) -> HostNode {
                 let [fields, watched, escapes] = [fields.clone(), fields.clone(), fields.clone()];
                 let down = down.clone();
                 let next_value = next_value.clone();
-                let input = rune::text_input(edit, style)
+                let mut input = rune::text_input(edit, style)
                     .key(&id)
                     .w_full()
                     .color(text)
@@ -1617,14 +2303,35 @@ fn text_field(fields: TextFields, released: Released) -> HostNode {
                         if key.key == rune::Key::Enter
                             && key.mods.primary()
                             && !key.mods.shift
-                            && escapes
-                                .borrow()
-                                .get(&escaping)
-                                .is_some_and(|field| field.action.is_mounted() || field.keep_text)
+                            && escapes.borrow().get(&escaping).is_some_and(|field| {
+                                field.action.is_mounted()
+                                    || field.keep_text
+                                    || (markdown && field.on_submit.is_some())
+                            })
                         {
                             if !tx.key_repeat() {
                                 submit(&escapes, &escaping, true, window, tx);
                             }
+                            return true;
+                        }
+                        if markdown
+                            && max_lines != Some(1)
+                            && key.key == rune::Key::Enter
+                            && plain(key)
+                            && let Some(edit) = window.text_fields.get_mut(&escaping)
+                            && !edit.is_composing()
+                            && cursor_in_unclosed_fence(&edit.text, edit.focus)
+                        {
+                            edit.insert("\n");
+                            if let Some(token) = escapes
+                                .borrow()
+                                .get(&escaping)
+                                .filter(|f| f.on_change.is_some())
+                                .map(|f| f.region.token())
+                            {
+                                tx.invalidate_region(token);
+                            }
+                            changed(&escapes, &escaping, window, tx);
                             return true;
                         }
                         if key.key == rune::Key::Backspace
@@ -1694,6 +2401,24 @@ fn text_field(fields: TextFields, released: Released) -> HostNode {
                             None => false,
                         }
                     });
+                if markdown {
+                    let mut cache = md_cache.borrow_mut();
+                    if edit.text.is_empty() {
+                        if !cache.text.is_empty() {
+                            cache.text.clear();
+                            cache.decorations.spans.clear();
+                            cache.decorations.line_fills.clear();
+                        }
+                    } else {
+                        let decorations = cache.resolve(&edit.text, &md_theme);
+                        if !decorations.spans.is_empty() {
+                            input = input.spans(decorations.spans.clone());
+                        }
+                        if !decorations.line_fills.is_empty() {
+                            input = input.line_fills(decorations.line_fills.clone());
+                        }
+                    }
+                }
                 let input = match max_lines {
                     Some(1) => input.single_line(),
                     Some(lines) => rune::auto_grow(input, 1, lines),
@@ -1748,6 +2473,7 @@ fn text_field(fields: TextFields, released: Released) -> HostNode {
                 | "value"
                 | "valueVersion"
                 | "mono"
+                | "markdown"
                 | "onChange"
                 | "onEscape"
                 | "autoFocus"
@@ -1820,6 +2546,7 @@ impl View {
         let colors = theme.palette();
         let md_colors = colors.clone();
         let ws_colors = colors.clone();
+        let md_theme = ComposerMarkdownTheme::from_colors(&colors);
         let highlight = colors["surface-hover"];
         let edge = colors["border-strong"];
         let ring = edge.alpha(0.16);
@@ -1905,7 +2632,7 @@ impl View {
             .node(window_drag())
             .node(image())
             .node(hide_on_hover())
-            .node(text_field(fields.clone(), released.clone()))
+            .node(text_field(fields.clone(), released.clone(), md_theme))
             .node(field_action(fields.clone()))
             .node(submit_field(fields.clone()))
             .node(shortcuts(keys.clone()))
@@ -1957,6 +2684,15 @@ impl View {
             slot_hits: Cell::default(),
             slot_misses: Cell::default(),
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn field_markdown_stats(&self, id: &str) -> Option<(usize, usize)> {
+        let fields = self.fields.borrow();
+        let field = fields.get(id)?;
+        let cache = field.markdown_cache.borrow();
+        (!cache.text.is_empty())
+            .then_some((cache.decorations.spans.len(), cache.decorations.line_fills.len()))
     }
 
     pub(crate) fn drawn(&self) -> u64 {
@@ -2142,5 +2878,225 @@ impl View {
             .get(key)
             .map(|d| d.node.clone())
             .unwrap_or_else(el)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_theme() -> ComposerMarkdownTheme {
+        ComposerMarkdownTheme::from_colors(&Theme::fixture().palette())
+    }
+
+    fn flat_span_at<'a>(spans: &'a [rune::Span], offset: usize) -> Option<&'a rune::Span> {
+        spans
+            .iter()
+            .find(|s| (s.start as usize) <= offset && offset < (s.end as usize))
+    }
+
+    fn assert_valid_utf8_ranges(text: &str, decorations: &MarkdownDecorations) {
+        for s in &decorations.spans {
+            let start = s.start as usize;
+            let end = s.end as usize;
+            assert!(start < end, "empty or inverted span {start}..{end}");
+            assert!(end <= text.len(), "span {start}..{end} out of bounds for len {}", text.len());
+            assert!(text.is_char_boundary(start), "span start {start} not char boundary");
+            assert!(text.is_char_boundary(end), "span end {end} not char boundary");
+        }
+        for f in &decorations.line_fills {
+            let r = f.range();
+            assert!(r.start < r.end, "empty or inverted line_fill {r:?}");
+            assert!(r.end <= text.len(), "line_fill {r:?} out of bounds");
+            assert!(text.is_char_boundary(r.start), "line_fill start not char boundary");
+            assert!(text.is_char_boundary(r.end), "line_fill end not char boundary");
+        }
+    }
+
+    #[test]
+    fn headings_style_levels_and_dim_hash_markers() {
+        let theme = test_theme();
+        let text = "# Title\n## Section\n### Sub\n#not-a-heading";
+        let dec = parse_markdown_decorations(text, &theme);
+        assert_valid_utf8_ranges(text, &dec);
+        let flat = rune::text::flatten_spans(&dec.spans);
+
+        let h1_marker = flat_span_at(&flat, 0).expect("h1 marker");
+        assert_eq!(h1_marker.color, Some(theme.marker));
+        assert_eq!(h1_marker.size, Some(COMPOSER_H1_SIZE));
+
+        let h1_body = flat_span_at(&flat, 2).expect("h1 title");
+        assert_eq!(h1_body.size, Some(COMPOSER_H1_SIZE));
+        assert_eq!(h1_body.weight, Some(COMPOSER_HEADING_WEIGHT));
+        assert_eq!(h1_body.color, Some(theme.heading));
+
+        let h2_body = flat_span_at(&flat, text.find("Section").unwrap()).expect("h2 body");
+        assert_eq!(h2_body.size, Some(COMPOSER_H2_SIZE));
+        assert_eq!(h2_body.weight, Some(COMPOSER_HEADING_WEIGHT));
+
+        let h3_body = flat_span_at(&flat, text.find("Sub").unwrap()).expect("h3 body");
+        assert_eq!(h3_body.size, Some(COMPOSER_H3_SIZE));
+
+        let not_heading = text.find("#not-a-heading").unwrap();
+        assert!(
+            flat_span_at(&flat, not_heading).is_none(),
+            "#not-a-heading must remain plain text"
+        );
+    }
+
+    #[test]
+    fn inline_bold_italic_code_and_links_style_cleanly() {
+        let theme = test_theme();
+        let text = "Use **bold**, *italic*, `code()`, and [Unblock](https://unblock.dev) with snake_case_id and 2 * 3 * 4";
+        let dec = parse_markdown_decorations(text, &theme);
+        assert_valid_utf8_ranges(text, &dec);
+        let flat = rune::text::flatten_spans(&dec.spans);
+
+        let bold_marker = text.find("**bold**").unwrap();
+        assert_eq!(flat_span_at(&flat, bold_marker).unwrap().color, Some(theme.marker));
+        let bold_text = flat_span_at(&flat, bold_marker + 2).unwrap();
+        assert_eq!(bold_text.weight, Some(600.0));
+        assert_eq!(bold_text.color, Some(theme.strong));
+
+        let italic_marker = text.find("*italic*").unwrap();
+        assert_eq!(flat_span_at(&flat, italic_marker).unwrap().color, Some(theme.marker));
+        assert!(flat_span_at(&flat, italic_marker + 1).unwrap().italic);
+
+        let code_at = text.find("`code()`").unwrap();
+        let code_tick = flat_span_at(&flat, code_at).unwrap();
+        assert!(code_tick.mono);
+        assert_eq!(code_tick.color, Some(theme.marker));
+        let code_body = flat_span_at(&flat, code_at + 1).unwrap();
+        assert!(code_body.mono);
+        assert_eq!(code_body.color, Some(theme.code));
+        assert_eq!(code_body.bg, Some(theme.inline_code_bg));
+
+        let link_at = text.find("[Unblock]").unwrap();
+        assert_eq!(flat_span_at(&flat, link_at).unwrap().color, Some(theme.marker));
+        let link_label = flat_span_at(&flat, link_at + 1).unwrap();
+        assert_eq!(link_label.color, Some(theme.link));
+        assert_eq!(link_label.underline, Some(theme.link_underline));
+        let url_at = text.find("https://").unwrap();
+        assert_eq!(flat_span_at(&flat, url_at).unwrap().color, Some(theme.marker));
+
+        let snake_at = text.find("case").unwrap();
+        assert!(
+            flat_span_at(&flat, snake_at).is_none(),
+            "snake_case_id must not trigger italic"
+        );
+        let mult_at = text.find("3").unwrap();
+        assert!(
+            flat_span_at(&flat, mult_at).is_none(),
+            "2 * 3 * 4 must not trigger italic"
+        );
+    }
+
+    #[test]
+    fn blockquotes_and_list_markers_style_with_inline_formatting() {
+        let theme = test_theme();
+        let text = "> quoted **text**\n- bullet item\n* star item\n1. ordered `item`";
+        let dec = parse_markdown_decorations(text, &theme);
+        assert_valid_utf8_ranges(text, &dec);
+        let flat = rune::text::flatten_spans(&dec.spans);
+
+        assert_eq!(flat_span_at(&flat, 0).unwrap().color, Some(theme.marker));
+        assert_eq!(
+            flat_span_at(&flat, text.find("quoted").unwrap()).unwrap().color,
+            Some(theme.quote)
+        );
+        assert_eq!(
+            flat_span_at(&flat, text.find("text").unwrap()).unwrap().weight,
+            Some(600.0)
+        );
+
+        for needle in ["- bullet", "* star", "1. ordered"] {
+            let at = text.find(needle).unwrap();
+            let marker = flat_span_at(&flat, at).unwrap();
+            assert_eq!(marker.color, Some(theme.list_marker));
+            assert_eq!(marker.weight, Some(600.0));
+        }
+
+        let item_code = text.find("item`").unwrap();
+        assert!(flat_span_at(&flat, item_code).unwrap().mono);
+    }
+
+    #[test]
+    fn fenced_code_blocks_apply_line_fills_mono_and_syntax_highlighting() {
+        let theme = test_theme();
+        let text = "Intro\n```rust\nfn main() {\n    let x = 42;\n}\n```\n```\nplain **not bold**\n```";
+        let dec = parse_markdown_decorations(text, &theme);
+        assert_valid_utf8_ranges(text, &dec);
+        assert_eq!(dec.line_fills.len(), 2, "expected one LineFill per fenced code block");
+
+        let rust_start = text.find("```rust").unwrap();
+        let rust_close_end = text.find("```\n```").unwrap() + 3;
+        assert_eq!(dec.line_fills[0].range(), rust_start..rust_close_end);
+
+        let flat = rune::text::flatten_spans(&dec.spans);
+        assert_eq!(flat_span_at(&flat, rust_start).unwrap().color, Some(theme.marker));
+        assert!(flat_span_at(&flat, rust_start).unwrap().mono);
+        let lang_at = text.find("rust").unwrap();
+        assert_eq!(flat_span_at(&flat, lang_at).unwrap().color, Some(theme.fence_lang));
+
+        let fn_at = text.find("fn main").unwrap();
+        let fn_span = flat_span_at(&flat, fn_at).expect("rust keyword highlighted");
+        assert!(fn_span.mono);
+        assert_eq!(
+            fn_span.color,
+            Some(theme.syntax.color(rune_kit::syntax::Syntax::Keyword))
+        );
+
+        let plain_bold = text.find("not bold").unwrap();
+        let plain_span = flat_span_at(&flat, plain_bold).expect("unlabelled fence mono");
+        assert!(plain_span.mono);
+        assert_eq!(plain_span.weight, None, "markdown must not parse inside code fences");
+    }
+
+    #[test]
+    fn unclosed_fence_detection_controls_enter_behavior() {
+        assert!(!cursor_in_unclosed_fence("", 0));
+        assert!(!cursor_in_unclosed_fence("plain message", 13));
+        assert!(!cursor_in_unclosed_fence("```inline```", 12));
+
+        let open_header = "```rust";
+        assert!(cursor_in_unclosed_fence(open_header, open_header.len()));
+        assert!(!cursor_in_unclosed_fence(open_header, 0));
+
+        let unclosed_body = "Intro\n```rust\nfn main() {";
+        assert!(!cursor_in_unclosed_fence(unclosed_body, 3));
+        assert!(cursor_in_unclosed_fence(unclosed_body, unclosed_body.len()));
+
+        let closed = "```rust\nfn main() {}\n```";
+        assert!(!cursor_in_unclosed_fence(closed, closed.len()));
+
+        let closed_then_open = "```js\na()\n```\n~~~py\nx = 1";
+        assert!(!cursor_in_unclosed_fence(closed_then_open, 7));
+        assert!(cursor_in_unclosed_fence(
+            closed_then_open,
+            closed_then_open.len()
+        ));
+
+        let four_tick = "````md\n```rs\ncode\n```";
+        assert!(cursor_in_unclosed_fence(four_tick, four_tick.len()));
+    }
+
+    #[test]
+    fn markdown_cache_reuses_unchanged_text_and_handles_unicode() {
+        let theme = test_theme();
+        let mut cache = MarkdownCache::default();
+        let sample = "# 🚀 **こんにちは** `日本語` [リンク](https://example.com)\n```rs\nlet s = \"🎉\";\n```";
+        let first = cache.resolve(sample, &theme).clone();
+        assert_valid_utf8_ranges(sample, &first);
+        assert_eq!(cache.recomputes, 1);
+
+        let second = cache.resolve(sample, &theme);
+        assert_eq!(second.spans.len(), first.spans.len());
+        assert_eq!(second.line_fills.len(), first.line_fills.len());
+        assert_eq!(cache.recomputes, 1, "unchanged text must hit cache with zero recompute");
+
+        let edited = format!("{sample}\n> *more*");
+        let third = cache.resolve(&edited, &theme);
+        assert_valid_utf8_ranges(&edited, third);
+        assert_eq!(cache.recomputes, 2);
     }
 }

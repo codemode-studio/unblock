@@ -181,6 +181,10 @@ impl Palette {
     }
 }
 
+pub(crate) fn syntax_theme_for_colors(colors: &HashMap<String, Color>) -> SyntaxTheme {
+    syntax_theme(&Palette::from_map(colors))
+}
+
 fn syntax_theme(p: &Palette) -> SyntaxTheme {
     let base = SyntaxTheme::neutral(p.is_dark());
     base.with(Syntax::Keyword, p.text_interactive)

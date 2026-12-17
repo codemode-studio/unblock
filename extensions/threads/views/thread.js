@@ -2913,6 +2913,7 @@ function composer(thread, request, providers, actions, draftControls, failure, i
       commentChips(threadId, actions?.attachments, actions?.removeAttachment),
       textField({
         id: field,
+        markdown: true,
         ...(bot
           ? {
               ...(state.composerVersion > 0

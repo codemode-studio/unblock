@@ -290,6 +290,7 @@ function render({ threadId, state, running, busy, unavailable, column, actions }
                 : null,
               textField({
                 id: fieldId,
+                markdown: true,
                 transient: true,
                 initial: edit.text,
                 autoFocus: true,
