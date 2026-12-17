@@ -28,6 +28,11 @@ pub struct View {
     exports: RefCell<(Option<u64>, HashMap<String, JsFn>)>,
     generation: Cell<u64>,
     drawn: Cell<u64>,
+    last_draw_us: Cell<u64>,
+    max_draw_us: Cell<u64>,
+    total_draw_us: Cell<u64>,
+    slot_hits: Cell<u64>,
+    slot_misses: Cell<u64>,
 }
 
 struct Drawing {
@@ -754,7 +759,9 @@ fn motion() -> HostNode {
         };
         let child = if args.flag("matchedInPlace") {
             child.matched_in_place()
-        } else { child };
+        } else {
+            child
+        };
         let child = if args.flag("directionalFocus") {
             child.directional_focus()
         } else {
@@ -1927,11 +1934,46 @@ impl View {
             exports: RefCell::default(),
             generation: Cell::default(),
             drawn: Cell::default(),
+            last_draw_us: Cell::default(),
+            max_draw_us: Cell::default(),
+            total_draw_us: Cell::default(),
+            slot_hits: Cell::default(),
+            slot_misses: Cell::default(),
         }
     }
 
     pub(crate) fn drawn(&self) -> u64 {
         self.drawn.get()
+    }
+
+    #[cfg(debug_assertions)]
+    pub(crate) fn last_draw_us(&self) -> u64 {
+        self.last_draw_us.get()
+    }
+
+    #[cfg(debug_assertions)]
+    pub(crate) fn max_draw_us(&self) -> u64 {
+        self.max_draw_us.get()
+    }
+
+    #[cfg(debug_assertions)]
+    pub(crate) fn total_draw_us(&self) -> u64 {
+        self.total_draw_us.get()
+    }
+
+    #[cfg(debug_assertions)]
+    pub(crate) fn cached_slots(&self) -> usize {
+        self.drawings.borrow().len()
+    }
+
+    #[cfg(debug_assertions)]
+    pub(crate) fn slot_hits(&self) -> u64 {
+        self.slot_hits.get()
+    }
+
+    #[cfg(debug_assertions)]
+    pub(crate) fn slot_misses(&self) -> u64 {
+        self.slot_misses.get()
     }
 
     fn export_fn(&self, entry: &str) -> Option<JsFn> {
@@ -2026,9 +2068,11 @@ impl View {
             {
                 let mounted = d.mounted.upgrade().unwrap_or_default();
                 d.mounted = Arc::downgrade(&mounted);
+                self.slot_hits.set(self.slot_hits.get().wrapping_add(1));
                 return d.node.clone().data(mounted);
             }
         }
+        self.slot_misses.set(self.slot_misses.get().wrapping_add(1));
         let node = self.draw(entry, key, args);
         let mut drawings = self.drawings.borrow_mut();
         let Some(drawing) = drawings.get_mut(key) else {
@@ -2042,7 +2086,16 @@ impl View {
     pub fn draw(&self, entry: &str, key: &str, args: &[Data]) -> El {
         if let Some(render) = self.export_fn(entry) {
             self.drawn.set(self.drawn.get().wrapping_add(1));
-            match self.script.try_render_fn::<Window>(true, &render, args) {
+            let start = std::time::Instant::now();
+            let rendered = self.script.try_render_fn::<Window>(true, &render, args);
+            let elapsed_us = start.elapsed().as_micros() as u64;
+            self.last_draw_us.set(elapsed_us);
+            self.total_draw_us
+                .set(self.total_draw_us.get().wrapping_add(elapsed_us));
+            if elapsed_us > self.max_draw_us.get() {
+                self.max_draw_us.set(elapsed_us);
+            }
+            match rendered {
                 Ok(node) => {
                     let drawing = node.unwrap_or_else(el);
                     self.drawings.borrow_mut().insert(

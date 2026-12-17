@@ -13,6 +13,7 @@ const {
   windowDrag,
 } = require("./view");
 const picker = require("./add-project");
+const developer = require("./developer");
 const pages = require("./workspace-pages");
 const sidebar = require("./sidebar");
 const panels = require("./panel");
@@ -91,6 +92,7 @@ function initialWorkspace() {
 }
 
 function receive(frame) {
+  if (frame.id.startsWith("devtools:")) return developer?.receive?.(frame) ?? false;
   if (frame.id.startsWith("project-picker:")) return picker.receive(frame);
   if (frame.id.startsWith("pages:")) {
     const before = pages.preferences();
@@ -320,6 +322,7 @@ function disconnect() {
     setLayout(preferences["threads.sidebarGrouping"], false);
   }
   existenceCheck = null;
+  developer?.disconnect?.();
   picker.disconnect();
   pages.disconnect();
   outgoing.length = 0;
@@ -455,7 +458,7 @@ module.exports = {
     return id;
   },
   subscribe,
-  drain: () => pages.drain().concat(outgoing.splice(0), picker.drain()),
+  drain: () => pages.drain().concat(outgoing.splice(0), picker.drain(), developer?.drain?.() ?? []),
   receive,
   patch(patches) {
     for (const [id, patch] of Object.entries(patches)) {
@@ -648,6 +651,45 @@ module.exports = {
       canPin,
       pinProject,
     };
+    if (developer) {
+      const allRows = data.rows ?? [];
+      const currentSpaceInfo =
+        snapshot.spaces?.spaces?.find((s) => s.current || s.id === snapshot.spaces?.current) ??
+        null;
+      const activeModel = draft
+        ? (preferences["threads.defaultModel"] ?? null)
+        : (thread?.modelSelection ?? null);
+      snapshot.devtools = {
+        telemetry: chrome.devtools ?? null,
+        chrome: { width: chrome.width, height: chrome.height },
+        state: {
+          selection: selection ?? null,
+          threadId: draft ? null : (thread?.threadId ?? null),
+          title: draft ? "New thread" : (thread?.title ?? null),
+          draft,
+          activePage: pages.active() ?? null,
+          projectId: project?.id ?? null,
+          projectTitle: project?.title ?? null,
+          cwd: thread?.worktreePath ?? project?.workspaceRoot ?? null,
+          provider: activeModel?.instanceId ?? thread?.providerInstanceId ?? null,
+          model: activeModel?.model ?? null,
+          layout,
+          panelActive: panel.active ?? null,
+          totalThreads: allRows.length,
+          workingCount: allRows.filter((item) => item.working).length,
+          needsYouCount: allRows.filter((item) => item.needsYou).length,
+          unreadCount: allRows.filter((item) => item.unread).length,
+          sectionCounts: {
+            pinned: snapshot.bySection.get("pinned")?.length ?? 0,
+            active: snapshot.bySection.get("active")?.length ?? 0,
+            snoozed: snapshot.bySection.get("snoozed")?.length ?? 0,
+            settled: snapshot.bySection.get("settled")?.length ?? 0,
+          },
+          projectCount: projects ? projects.size : snapshot.projects.length,
+          space: currentSpaceInfo ? { id: currentSpaceInfo.id, name: currentSpaceInfo.name } : null,
+        },
+      };
+    }
     const left = sidebar.render(
       snapshot,
       panel.sidebar,
@@ -727,6 +769,7 @@ module.exports = {
       pages.overlay(chrome),
       picker.render(chrome, (answer) => addProject(answer, source)),
       toasts(draft, chrome, panel),
+      developer?.hud?.(chrome.devtools),
     );
   },
 };

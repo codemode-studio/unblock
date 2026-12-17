@@ -17,9 +17,17 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
 const PONG_FRAME: &[u8] = b"{\"jsonrpc\":\"2.0\",\"method\":\"@effect/rpc/Pong\"}\n";
 
+#[derive(Clone, Debug, Default)]
+pub struct HelloInfo {
+    pub protocol: i64,
+    pub version: String,
+    pub machine_id: String,
+    pub machine_name: Option<String>,
+}
+
 pub enum Event {
     Rejected(String),
-    Connected(Sender<Value>),
+    Connected(Sender<Value>, HelloInfo),
     Message(Value),
     Offline,
 }
@@ -31,6 +39,8 @@ pub struct Kernel {
     events: Receiver<Event>,
     start: Option<mpsc::SyncSender<Event>>,
     pub writer: Option<Sender<Value>>,
+    pub hello: Option<HelloInfo>,
+    pub connected_at: Option<Instant>,
     stop: Option<Sender<()>>,
 }
 
@@ -44,8 +54,14 @@ impl Kernel {
             events,
             start: Some(start),
             writer: None,
+            hello: None,
+            connected_at: None,
             stop: None,
         }
+    }
+
+    pub fn socket_path(&self) -> &std::path::Path {
+        &self.path
     }
 
     pub fn start(&mut self, wake: rune::Waker) {
@@ -75,7 +91,7 @@ impl Kernel {
             let mut delay = initial_delay;
             loop {
                 let forward = |event| {
-                    if matches!(&event, Event::Connected(_)) {
+                    if matches!(&event, Event::Connected(_, _)) {
                         offline = false;
                     } else if matches!(&event, Event::Message(frame) if frame["id"].as_str().is_some_and(is_sidebar) && frame["chunk"] == true)
                     {
@@ -236,7 +252,7 @@ fn session_with_timeout(
     writeln!(write, "{hello}")?;
     let deadline = Instant::now() + handshake_timeout;
     let mut line = String::new();
-    loop {
+    let hello_info = loop {
         let remaining = deadline
             .checked_duration_since(Instant::now())
             .filter(|d| !d.is_zero())
@@ -257,8 +273,17 @@ fn session_with_timeout(
         if let Some(reason) = rejection(&reply) {
             return Ok(Some(reason));
         }
-        break;
-    }
+        let result = &reply["result"];
+        break HelloInfo {
+            protocol: result["protocol"].as_i64().unwrap_or(PROTOCOL),
+            version: result["version"].as_str().unwrap_or_default().to_owned(),
+            machine_id: result["machine"]["id"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned(),
+            machine_name: result["machine"]["name"].as_str().map(str::to_owned),
+        };
+    };
     reader.get_ref().set_read_timeout(None)?;
     let writer = Arc::new(Mutex::new(write));
     let writer_thread = Arc::clone(&writer);
@@ -282,7 +307,7 @@ fn session_with_timeout(
             .unwrap_or_else(|e| e.into_inner())
             .shutdown(Shutdown::Both);
     });
-    emit(Event::Connected(tx))?;
+    emit(Event::Connected(tx, hello_info))?;
     loop {
         line.clear();
         if reader.read_line(&mut line)? == 0 {
@@ -367,7 +392,7 @@ mod tests {
             })
             .unwrap();
             assert!(reason.is_none());
-            assert!(matches!(frames[0], Event::Connected(_)));
+            assert!(matches!(frames[0], Event::Connected(_, _)));
             if reconnect {
                 assert_eq!(
                     frames.len(),
@@ -482,7 +507,7 @@ mod tests {
         let mut events = Vec::new();
         while let Some(event) = kernel.next() {
             events.push(match event {
-                Event::Connected(_) => "connected",
+                Event::Connected(_, _) => "connected",
                 Event::Offline => "offline",
                 Event::Rejected(_) => "rejected",
                 Event::Message(_) => "message",
@@ -512,7 +537,7 @@ mod tests {
         let (done_tx, done_rx) = mpsc::channel();
         thread::spawn(move || {
             let _ = session(app, |event| {
-                if let Event::Connected(tx) = event {
+                if let Event::Connected(tx, _) = event {
                     let _ = connected_tx.send(tx);
                 }
                 Ok(())

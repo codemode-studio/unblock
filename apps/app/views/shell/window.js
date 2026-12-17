@@ -1,6 +1,7 @@
 const ui = require("./view");
 const { label, icon } = ui;
 const panels = require("./panel");
+const developer = require("./developer");
 const sidebarView = require("./sidebar");
 let snapshot = sidebarView.indexSidebar({ rows: [], projects: [], olderSettled: [] }, []);
 let source;
@@ -16,6 +17,7 @@ function select(id, sidebarVisible) {
 
 module.exports = {
   select,
+  expandAll: sidebarView.expandAll,
   openPanel: panels.open,
   get selection() {
     return selection;
@@ -91,6 +93,43 @@ module.exports = {
       preview: source?.previews?.[project?.id],
       projects: snapshot.projects,
     });
+    if (developer) {
+      const allRows = snapshot.rows ?? [];
+      const activeProject = draftProject ?? project ?? null;
+      const activeModel = drafting
+        ? (template?.modelSelection ?? null)
+        : (current?.modelSelection ?? null);
+      snapshot.devtools = {
+        telemetry: chrome.devtools ?? null,
+        chrome: { width: chrome.width, height: chrome.height },
+        state: {
+          selection: selection ?? null,
+          threadId: drafting ? null : (current?.threadId ?? null),
+          title: drafting ? "New thread" : (current?.title ?? title ?? null),
+          draft: drafting,
+          activePage: !current && !drafting ? selection : null,
+          projectId: activeProject?.id ?? null,
+          projectTitle: activeProject?.title ?? null,
+          cwd: current?.worktreePath ?? activeProject?.workspaceRoot ?? null,
+          provider: activeModel?.instanceId ?? current?.providerInstanceId ?? null,
+          model: activeModel?.model ?? null,
+          layout,
+          panelActive: panel.active ?? null,
+          totalThreads: allRows.length,
+          workingCount: allRows.filter((item) => item.working).length,
+          needsYouCount: allRows.filter((item) => item.needsYou).length,
+          unreadCount: allRows.filter((item) => item.unread).length,
+          sectionCounts: {
+            pinned: snapshot.bySection.get("pinned")?.length ?? 0,
+            active: snapshot.bySection.get("active")?.length ?? 0,
+            snoozed: snapshot.bySection.get("snoozed")?.length ?? 0,
+            settled: snapshot.bySection.get("settled")?.length ?? 0,
+          },
+          projectCount: snapshot.projects.length,
+          space: null,
+        },
+      };
+    }
     const sidebar = sidebarView.render(
       snapshot,
       panel.sidebar,
@@ -137,30 +176,35 @@ module.exports = {
             ]),
       ],
     );
-    return panels.frame(panel, sidebar, [
-      header,
-      ui.box({ w: "full", h: 1, shrink: false, fill: "border-weak" }),
-      current
-        ? ui.slot({
-            name: "thread.content",
-            id: "thread-" + current.threadId,
-            input: { thread: current, project },
-          })
-        : drafting
+    return panels.frame(
+      panel,
+      sidebar,
+      [
+        header,
+        ui.box({ w: "full", h: 1, shrink: false, fill: "border-weak" }),
+        current
           ? ui.slot({
-              name: "thread.draft",
-              id: "draft",
-              input: {
-                project: draftProject,
-                group: draftGroup,
-                projects: snapshot.projects,
-                template: {
-                  modelSelection: template?.modelSelection,
-                  runtimeMode: template?.runtimeMode,
-                },
-              },
+              name: "thread.content",
+              id: "thread-" + current.threadId,
+              input: { thread: current, project },
             })
-          : null,
-    ]);
+          : drafting
+            ? ui.slot({
+                name: "thread.draft",
+                id: "draft",
+                input: {
+                  project: draftProject,
+                  group: draftGroup,
+                  projects: snapshot.projects,
+                  template: {
+                    modelSelection: template?.modelSelection,
+                    runtimeMode: template?.runtimeMode,
+                  },
+                },
+              })
+            : null,
+      ],
+      developer?.hud?.(chrome.devtools),
+    );
   },
 };

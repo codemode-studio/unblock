@@ -9,6 +9,264 @@ use rune::{AppSpec, Chrome, Cx, El, memo::memo};
 use rune_psychoscript::{Data, HostNode, Sources};
 use std::{collections::HashMap, rc::Rc};
 
+#[cfg(debug_assertions)]
+const PERF_WINDOW: usize = 60;
+#[cfg(debug_assertions)]
+const FPS_WINDOW: usize = 120;
+#[cfg(debug_assertions)]
+const RPC_LOG_CAP: usize = 25;
+
+#[cfg(debug_assertions)]
+struct StreamStat {
+    request_id: String,
+    stream_id: String,
+    chunks: u64,
+}
+
+#[cfg(debug_assertions)]
+struct InFlightStat {
+    command: String,
+    started_at: std::time::Instant,
+}
+
+#[cfg(debug_assertions)]
+struct RpcLogStat {
+    id: String,
+    command: String,
+    latency_ms: f64,
+    ok: bool,
+    error: Option<String>,
+}
+
+#[cfg(debug_assertions)]
+#[derive(Default)]
+struct DevTelemetry {
+    frame_count: u64,
+    skipped_frames: u64,
+    frame_ms: std::collections::VecDeque<f64>,
+    frame_times: std::collections::VecDeque<std::time::Instant>,
+    last_frame_ms: f64,
+    max_frame_ms: f64,
+    shell_draw_ms: f64,
+    thread_draw_ms: f64,
+    last_rss: Option<(std::time::Instant, Option<u64>)>,
+    streams: std::collections::BTreeMap<String, StreamStat>,
+    in_flight: std::collections::HashMap<String, InFlightStat>,
+    recent: std::collections::VecDeque<RpcLogStat>,
+    total_sent: u64,
+    total_errors: u64,
+}
+
+#[cfg(debug_assertions)]
+impl DevTelemetry {
+    fn record_frame(&mut self, elapsed_ms: f64, rebuilt: bool, now: std::time::Instant) {
+        self.frame_count = self.frame_count.wrapping_add(1);
+        if !rebuilt {
+            self.skipped_frames = self.skipped_frames.wrapping_add(1);
+        }
+        self.last_frame_ms = elapsed_ms;
+        if elapsed_ms > self.max_frame_ms {
+            self.max_frame_ms = elapsed_ms;
+        }
+        if self.frame_ms.len() >= PERF_WINDOW {
+            self.frame_ms.pop_front();
+        }
+        self.frame_ms.push_back(elapsed_ms);
+        if self.frame_times.len() >= FPS_WINDOW {
+            self.frame_times.pop_front();
+        }
+        self.frame_times.push_back(now);
+    }
+
+    fn p95_frame_ms(&self) -> f64 {
+        if self.frame_ms.is_empty() {
+            return 0.;
+        }
+        let mut sorted: Vec<f64> = self.frame_ms.iter().copied().collect();
+        sorted.sort_by(|a, b| a.total_cmp(b));
+        let idx = ((sorted.len() as f64 * 0.95).ceil() as usize)
+            .saturating_sub(1)
+            .min(sorted.len() - 1);
+        sorted[idx]
+    }
+
+    fn fps(&self, now: std::time::Instant) -> f64 {
+        let cutoff = now
+            .checked_sub(std::time::Duration::from_secs(1))
+            .unwrap_or(now);
+        let recent: Vec<std::time::Instant> = self
+            .frame_times
+            .iter()
+            .copied()
+            .filter(|t| *t >= cutoff)
+            .collect();
+        if recent.len() < 2 {
+            return recent.len() as f64;
+        }
+        let span = recent
+            .last()
+            .unwrap()
+            .saturating_duration_since(*recent.first().unwrap())
+            .as_secs_f64();
+        if span >= 0.005 {
+            ((recent.len() - 1) as f64 / span).min(240.)
+        } else {
+            recent.len() as f64
+        }
+    }
+
+    fn rss_mb(&mut self, now: std::time::Instant) -> Option<f64> {
+        if let Some((at, cached)) = self.last_rss
+            && now.saturating_duration_since(at) < std::time::Duration::from_millis(500)
+        {
+            return cached.map(|kb| kb as f64 / 1024.);
+        }
+        let kb = read_rss_kb();
+        self.last_rss = Some((now, kb));
+        kb.map(|v| v as f64 / 1024.)
+    }
+
+    fn record_outgoing(&mut self, frame: &serde_json::Value) {
+        let method = frame["method"].as_str();
+        if method == Some("@effect/rpc/Interrupt") {
+            if let Some(req_id) = frame["params"]["requestId"].as_str() {
+                self.streams.remove(req_id);
+                self.in_flight.remove(req_id);
+            }
+            return;
+        }
+        if matches!(method, Some("@effect/rpc/Ack" | "@effect/rpc/Pong")) {
+            return;
+        }
+        let Some(id) = frame["id"].as_str() else {
+            return;
+        };
+        if matches!(method, Some("stream.subscribe" | "extension.watch")) {
+            let stream_id = frame["params"]["id"]
+                .as_str()
+                .or(method)
+                .unwrap_or("stream")
+                .to_owned();
+            self.streams.insert(
+                id.to_owned(),
+                StreamStat {
+                    request_id: id.to_owned(),
+                    stream_id,
+                    chunks: 0,
+                },
+            );
+            return;
+        }
+        let command = if method == Some("command.invoke") {
+            frame["params"]["id"]
+                .as_str()
+                .unwrap_or("command.invoke")
+                .to_owned()
+        } else {
+            method.unwrap_or("rpc").to_owned()
+        };
+        self.total_sent = self.total_sent.wrapping_add(1);
+        self.in_flight.insert(
+            id.to_owned(),
+            InFlightStat {
+                command,
+                started_at: std::time::Instant::now(),
+            },
+        );
+    }
+
+    fn record_incoming(&mut self, frame: &Data) {
+        let Some(id) = frame.get("id").as_str() else {
+            return;
+        };
+        if matches!(frame.get("chunk"), Data::Bool(true)) {
+            if let Some(stream) = self.streams.get_mut(id) {
+                stream.chunks = stream.chunks.wrapping_add(1);
+            } else if is_sidebar(id) {
+                self.streams.insert(
+                    id.to_owned(),
+                    StreamStat {
+                        request_id: id.to_owned(),
+                        stream_id: "threads.sidebar".to_owned(),
+                        chunks: 1,
+                    },
+                );
+            }
+            return;
+        }
+        self.streams.remove(id);
+        let Some(req) = self.in_flight.remove(id) else {
+            return;
+        };
+        let latency_ms = req.started_at.elapsed().as_secs_f64() * 1000.;
+        let err = frame.get("error");
+        let ok = matches!(err, Data::Nil);
+        let error = if ok {
+            None
+        } else {
+            self.total_errors = self.total_errors.wrapping_add(1);
+            Some(summarize_rpc_error(err))
+        };
+        if self.recent.len() >= RPC_LOG_CAP {
+            self.recent.pop_back();
+        }
+        self.recent.push_front(RpcLogStat {
+            id: id.to_owned(),
+            command: req.command,
+            latency_ms,
+            ok,
+            error,
+        });
+    }
+
+    fn clear_connection(&mut self) {
+        self.streams.clear();
+        self.in_flight.clear();
+    }
+}
+
+#[cfg(debug_assertions)]
+fn summarize_rpc_error(err: &Data) -> String {
+    if let Data::List(causes) = err.get("data") {
+        for cause in causes {
+            if cause.get("_tag").as_str() == Some("Fail") {
+                let inner = cause.get("error");
+                if let Some(reason) = inner
+                    .get("reason")
+                    .as_str()
+                    .or_else(|| inner.get("message").as_str())
+                    .or_else(|| inner.get("_tag").as_str())
+                {
+                    return reason.to_owned();
+                }
+            }
+        }
+    }
+    err.get("message")
+        .as_str()
+        .or_else(|| err.get("_tag").as_str())
+        .unwrap_or("Failed")
+        .to_owned()
+}
+
+#[cfg(debug_assertions)]
+fn read_rss_kb() -> Option<u64> {
+    #[cfg(target_os = "linux")]
+    {
+        let status = std::fs::read_to_string("/proc/self/status").ok()?;
+        for line in status.lines() {
+            if let Some(rest) = line.strip_prefix("VmRSS:") {
+                return rest.split_whitespace().next()?.parse::<u64>().ok();
+            }
+        }
+        None
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
+    }
+}
+
 pub struct Window {
     kernel: Option<Kernel>,
     shell: View,
@@ -24,6 +282,8 @@ pub struct Window {
     lightbox_palette: HashMap<String, rune::Color>,
     image_revision: u64,
     web_surface_revision: u64,
+    #[cfg(debug_assertions)]
+    telemetry: std::cell::RefCell<DevTelemetry>,
 }
 
 #[derive(Default)]
@@ -258,6 +518,7 @@ fn shell_sources(sources: Sources) -> Sources {
     #[cfg(not(debug_assertions))]
     let developer = "module.exports = null;";
     sources
+        .with("rpc.js", include_str!("../views/rpc.js"))
         .with("developer.js", developer)
         .with("panel.js", include_str!("../views/shell/panel.js"))
         .with("sidebar.js", include_str!("../views/shell/sidebar.js"))
@@ -450,6 +711,8 @@ impl Window {
             lightbox_palette: Theme::fixture().palette(),
             image_revision: crate::images::revision(),
             web_surface_revision: crate::web_surface::revision(),
+            #[cfg(debug_assertions)]
+            telemetry: std::cell::RefCell::default(),
         }
     }
 }
@@ -562,8 +825,7 @@ pub fn live(path: std::path::PathBuf) -> Window {
             .with(
                 "workspace-pages.js",
                 include_str!("../views/shell/workspace-pages.js"),
-            )
-            .with("rpc.js", include_str!("../views/rpc.js")),
+            ),
         theme,
         Some(slot),
     );
@@ -588,20 +850,23 @@ impl Window {
             return;
         }
         if drain_rows {
-            Self::drain_into(&self.rows, tx);
+            self.drain_into(&self.rows, tx);
         }
         if drain_shell {
-            Self::drain_into(&self.shell, tx);
+            self.drain_into(&self.shell, tx);
         }
         kernel.dispatch_at.set(versions);
         kernel.dispatch_drawn.set(drawn);
     }
 
-    fn drain_into(view: &View, tx: &std::sync::mpsc::Sender<serde_json::Value>) {
+    fn drain_into(&self, view: &View, tx: &std::sync::mpsc::Sender<serde_json::Value>) {
         match view.eval("drain", &[]) {
             Some(Ok(Data::List(batch))) => {
                 for frame in batch {
-                    let _ = tx.send(frame.to_json());
+                    let payload = frame.to_json();
+                    #[cfg(debug_assertions)]
+                    self.telemetry.borrow_mut().record_outgoing(&payload);
+                    let _ = tx.send(payload);
                 }
             }
             Some(Err(error)) => eprintln!("kernel dispatch: {}", error.message),
@@ -610,6 +875,8 @@ impl Window {
     }
 
     fn thread_frame(&mut self, frame: Data) -> Result<(), rune_psychoscript::ScriptError> {
+        #[cfg(debug_assertions)]
+        self.telemetry.borrow_mut().record_incoming(&frame);
         let id = frame.get("id").as_str();
         if id.is_none_or(is_sidebar) {
             return self.shell.script.call("sidebar", [frame]);
@@ -618,6 +885,7 @@ impl Window {
             id.starts_with("shell:")
                 || id.starts_with("project-picker:")
                 || id.starts_with("pages:")
+                || id.starts_with("devtools:")
         }) {
             let result = self.shell.script.query("receive", [frame])?;
             let space = result.get("openSpace");
@@ -637,6 +905,8 @@ impl Window {
     }
 
     fn offline(&mut self) -> Result<(), rune_psychoscript::ScriptError> {
+        #[cfg(debug_assertions)]
+        self.telemetry.borrow_mut().clear_connection();
         let result = self.rows.script.query("offline", [])?;
         self.update_composer(result)?;
         self.shell.script.call("offline", [])
@@ -701,16 +971,27 @@ impl Window {
             let result = match event {
                 Event::Offline => {
                     kernel.writer = None;
+                    kernel.hello = None;
+                    kernel.connected_at = None;
                     self.offline()
                 }
                 Event::Rejected(reason) => {
                     kernel.writer = None;
+                    kernel.hello = None;
+                    kernel.connected_at = None;
+                    #[cfg(debug_assertions)]
+                    self.telemetry.borrow_mut().clear_connection();
                     self.shell.script.call("rejected", [Data::String(reason)])
                 }
-                Event::Connected(writer) => match self.shell.eval("subscribe", &[]) {
+                Event::Connected(writer, hello) => match self.shell.eval("subscribe", &[]) {
                     Some(Ok(request)) => {
-                        let _ = writer.send(request.to_json());
+                        let payload = request.to_json();
+                        #[cfg(debug_assertions)]
+                        self.telemetry.borrow_mut().record_outgoing(&payload);
+                        let _ = writer.send(payload);
                         kernel.writer = Some(writer);
+                        kernel.hello = Some(hello);
+                        kernel.connected_at = Some(std::time::Instant::now());
                         kernel.dispatch_at.set((u64::MAX, u64::MAX));
                         kernel.dispatch_drawn.set((u64::MAX, u64::MAX));
                         Ok(())
@@ -728,18 +1009,186 @@ impl Window {
     }
 }
 
+#[cfg(debug_assertions)]
+impl Window {
+    fn devtools_data(&self, width: f32, height: f32, scale: f32, renderer: &str) -> Data {
+        use std::collections::BTreeMap;
+        let now = std::time::Instant::now();
+        let mut telemetry = self.telemetry.borrow_mut();
+        let fps = telemetry.fps(now);
+        let p95 = telemetry.p95_frame_ms();
+        let rss = telemetry.rss_mb(now);
+        let mut perf = BTreeMap::new();
+        perf.insert("fps".to_owned(), Data::Number(fps));
+        perf.insert(
+            "lastFrameMs".to_owned(),
+            Data::Number(telemetry.last_frame_ms),
+        );
+        perf.insert("p95FrameMs".to_owned(), Data::Number(p95));
+        perf.insert(
+            "maxFrameMs".to_owned(),
+            Data::Number(telemetry.max_frame_ms),
+        );
+        perf.insert(
+            "frameCount".to_owned(),
+            Data::Integer(telemetry.frame_count as i64),
+        );
+        perf.insert(
+            "skippedFrames".to_owned(),
+            Data::Integer(telemetry.skipped_frames as i64),
+        );
+        perf.insert(
+            "shellDrawMs".to_owned(),
+            Data::Number(telemetry.shell_draw_ms),
+        );
+        perf.insert(
+            "threadDrawMs".to_owned(),
+            Data::Number(telemetry.thread_draw_ms),
+        );
+        perf.insert(
+            "shellDrawn".to_owned(),
+            Data::Integer(self.shell.drawn() as i64),
+        );
+        perf.insert(
+            "threadDrawn".to_owned(),
+            Data::Integer(self.rows.drawn() as i64),
+        );
+        perf.insert(
+            "shellLastMs".to_owned(),
+            Data::Number(self.shell.last_draw_us() as f64 / 1000.),
+        );
+        perf.insert(
+            "shellMaxMs".to_owned(),
+            Data::Number(self.shell.max_draw_us() as f64 / 1000.),
+        );
+        perf.insert(
+            "threadMaxMs".to_owned(),
+            Data::Number(self.rows.max_draw_us() as f64 / 1000.),
+        );
+        perf.insert(
+            "shellSlots".to_owned(),
+            Data::Integer(self.shell.cached_slots() as i64),
+        );
+        perf.insert(
+            "threadSlots".to_owned(),
+            Data::Integer(self.rows.cached_slots() as i64),
+        );
+        perf.insert(
+            "slotHits".to_owned(),
+            Data::Integer((self.shell.slot_hits() + self.rows.slot_hits()) as i64),
+        );
+        perf.insert(
+            "slotMisses".to_owned(),
+            Data::Integer((self.shell.slot_misses() + self.rows.slot_misses()) as i64),
+        );
+        perf.insert(
+            "commits".to_owned(),
+            Data::Integer(rune::runtime_commit_generation() as i64),
+        );
+        perf.insert("width".to_owned(), Data::Number(f64::from(width)));
+        perf.insert("height".to_owned(), Data::Number(f64::from(height)));
+        perf.insert("scale".to_owned(), Data::Number(f64::from(scale)));
+        perf.insert("renderer".to_owned(), Data::String(renderer.to_owned()));
+        if let Some(mb) = rss {
+            perf.insert("rssMb".to_owned(), Data::Number(mb));
+        }
+        perf.insert(
+            "textFields".to_owned(),
+            Data::Integer(self.text_fields.len() as i64),
+        );
+
+        let mut root = BTreeMap::new();
+        root.insert("perf".to_owned(), Data::Map(perf));
+        if let Some(kernel) = &self.kernel {
+            let mut k = BTreeMap::new();
+            k.insert(
+                "socket".to_owned(),
+                Data::String(kernel.socket_path().display().to_string()),
+            );
+            if let Some(hello) = &kernel.hello {
+                k.insert("protocol".to_owned(), Data::Integer(hello.protocol));
+                k.insert("version".to_owned(), Data::String(hello.version.clone()));
+                k.insert(
+                    "machineId".to_owned(),
+                    Data::String(hello.machine_id.clone()),
+                );
+                if let Some(name) = &hello.machine_name {
+                    k.insert("machineName".to_owned(), Data::String(name.clone()));
+                }
+            } else {
+                k.insert("protocol".to_owned(), Data::Integer(1));
+            }
+            if let Some(at) = kernel.connected_at {
+                k.insert(
+                    "connectedSeconds".to_owned(),
+                    Data::Integer(now.saturating_duration_since(at).as_secs() as i64),
+                );
+            }
+            k.insert(
+                "inFlight".to_owned(),
+                Data::Integer(telemetry.in_flight.len() as i64),
+            );
+            k.insert(
+                "totalSent".to_owned(),
+                Data::Integer(telemetry.total_sent as i64),
+            );
+            k.insert(
+                "totalErrors".to_owned(),
+                Data::Integer(telemetry.total_errors as i64),
+            );
+            let streams = telemetry
+                .streams
+                .values()
+                .map(|s| {
+                    Data::Map(BTreeMap::from([
+                        ("requestId".to_owned(), Data::String(s.request_id.clone())),
+                        ("streamId".to_owned(), Data::String(s.stream_id.clone())),
+                        ("chunks".to_owned(), Data::Integer(s.chunks as i64)),
+                    ]))
+                })
+                .collect();
+            k.insert("streams".to_owned(), Data::List(streams));
+            let recent = telemetry
+                .recent
+                .iter()
+                .map(|r| {
+                    let mut entry = BTreeMap::from([
+                        ("id".to_owned(), Data::String(r.id.clone())),
+                        ("command".to_owned(), Data::String(r.command.clone())),
+                        ("latencyMs".to_owned(), Data::Number(r.latency_ms)),
+                        ("ok".to_owned(), Data::Bool(r.ok)),
+                    ]);
+                    if let Some(err) = &r.error {
+                        entry.insert("error".to_owned(), Data::String(err.clone()));
+                    }
+                    Data::Map(entry)
+                })
+                .collect();
+            k.insert("recentRpcs".to_owned(), Data::List(recent));
+            root.insert("kernel".to_owned(), Data::Map(k));
+        }
+        Data::Map(root)
+    }
+}
+
 fn focus_ring_color() -> rune::Color {
     static COLOR: std::sync::OnceLock<rune::Color> = std::sync::OnceLock::new();
     *COLOR.get_or_init(|| rune::color::hex(&Theme::fixture().colors["border-focus"]).unwrap())
 }
 
 fn view(state: &Window, cx: &mut Cx<Window>) -> El {
+    #[cfg(debug_assertions)]
+    let frame_start = std::time::Instant::now();
     cx.press_on_return();
     cx.focus_ring(1.5, -1., focus_ring_color());
     let reduced = cx.is_reduced_motion();
     let opaque = cx.system_reduced_transparency();
     let inset = cx.titlebar_inset();
     let (width, height) = cx.window_size();
+    #[cfg(debug_assertions)]
+    let scale = cx.env().scale;
+    #[cfg(debug_assertions)]
+    let renderer = format!("{:?}", cx.renderer_kind());
     for view in state.views() {
         view.set_reduced_transparency(opaque);
         view.script.set_reduced_motion(reduced);
@@ -747,6 +1196,8 @@ fn view(state: &Window, cx: &mut Cx<Window>) -> El {
         view.motion.set_viewport(height, reduced);
     }
     state.patch_sidebar();
+    #[cfg(debug_assertions)]
+    let mut rebuilt = false;
     let window = memo(
         "window",
         (
@@ -760,15 +1211,39 @@ fn view(state: &Window, cx: &mut Cx<Window>) -> El {
             state.rows.motion.revision(),
         ),
         || {
-            let chrome = Data::Map(std::collections::BTreeMap::from([
+            #[cfg(debug_assertions)]
+            {
+                rebuilt = true;
+            }
+            let mut chrome_map = std::collections::BTreeMap::from([
                 ("height".to_owned(), Data::Number(f64::from(height))),
                 ("titlebarInset".to_owned(), Data::Number(f64::from(inset))),
                 ("width".to_owned(), Data::Number(f64::from(width))),
-            ]));
-            state
+            ]);
+            #[cfg(debug_assertions)]
+            chrome_map.insert(
+                "devtools".to_owned(),
+                state.devtools_data(width, height, scale, &renderer),
+            );
+            let chrome = Data::Map(chrome_map);
+            #[cfg(debug_assertions)]
+            let rows_us_before = state.rows.total_draw_us();
+            #[cfg(debug_assertions)]
+            let draw_start = std::time::Instant::now();
+            let rendered = state
                 .shell
                 .draw("render", "window", &[chrome])
-                .instant_changes()
+                .instant_changes();
+            #[cfg(debug_assertions)]
+            {
+                let total_us = draw_start.elapsed().as_micros() as u64;
+                let thread_us = state.rows.total_draw_us().saturating_sub(rows_us_before);
+                let shell_us = total_us.saturating_sub(thread_us);
+                let mut telemetry = state.telemetry.borrow_mut();
+                telemetry.shell_draw_ms = shell_us as f64 / 1000.;
+                telemetry.thread_draw_ms = thread_us as f64 / 1000.;
+            }
+            rendered
         },
     );
     state.dispatch();
@@ -819,6 +1294,15 @@ fn view(state: &Window, cx: &mut Cx<Window>) -> El {
             &state.lightbox_palette,
             (width, height),
         ));
+    }
+    #[cfg(debug_assertions)]
+    {
+        let now = std::time::Instant::now();
+        let elapsed_ms = now.saturating_duration_since(frame_start).as_secs_f64() * 1000.;
+        state
+            .telemetry
+            .borrow_mut()
+            .record_frame(elapsed_ms, rebuilt, now);
     }
     root
 }
@@ -1012,7 +1496,7 @@ mod tests {
                 "olderSettled": []
             }),
         );
-        rt.update(|s, _| s.shell.script.call("sidebar", [sidebar]).unwrap());
+        rt.update(|s, _| s.thread_frame(sidebar).unwrap());
         rt.frame(0.016);
         assert!(rt.find("header-project").is_some());
         assert!(
@@ -1133,11 +1617,19 @@ mod tests {
     }
 
     fn workspace_action(rt: &mut Runtime<Window>, key: &str) {
-        rt.click(match key {
-            "expand" | "collapse" => "developer",
-            _ => "spaces",
-        });
+        rt.click("spaces");
         rt.click(key);
+    }
+
+    fn expand_sidebar(rt: &mut Runtime<Window>, open: bool) {
+        rt.update(|window, _| {
+            window
+                .shell
+                .script
+                .call("expandAll", [Data::Bool(open)])
+                .unwrap();
+        });
+        rt.frame(0.016);
     }
 
     #[test]
@@ -1152,6 +1644,7 @@ mod tests {
             "developer-menu",
             "expand",
             "collapse",
+            "perf-hud",
         ] {
             assert!(rt.find(key).is_none(), "{key} leaked into the sidebar");
         }
@@ -1175,7 +1668,20 @@ mod tests {
             assert!(rt.find("spaces-menu").is_none());
             assert_eq!(rect(&rt, "developer-menu")[0], next[0]);
             assert!(rt.find("kernel-status").is_some());
-            assert!(rt.find("expand").is_some());
+            assert!(rt.find("expand").is_none());
+            assert!(rt.find("collapse").is_none());
+            for tab in [
+                "dev-tab-perf",
+                "dev-tab-kernel",
+                "dev-tab-mcp",
+                "dev-tab-state",
+            ] {
+                assert!(rt.find(tab).is_some(), "missing DevTools tab {tab}");
+            }
+            assert!(
+                rx.try_recv().is_err(),
+                "default Perf tab must not fire RPCs"
+            );
             press(&mut rt, rune::Key::Escape);
             assert!(rt.find("developer-menu").is_none());
             assert_eq!(focused(&rt).as_deref(), Some("developer"));
@@ -3922,14 +4428,12 @@ mod tests {
         assert!(rt.find("content-thread-002").is_some());
         assert!(rt.find("selection-thread-002").is_some());
         rt.click("Inbox");
-        if cfg!(debug_assertions) {
-            workspace_action(&mut rt, "collapse");
-            assert!(rt.find("thread-002").is_none());
-            assert!(rt.find("thread-006").is_none());
-            workspace_action(&mut rt, "expand");
-            assert!(rt.find("thread-006").is_some());
-            assert!(rt.find("thread-008").is_some());
-        }
+        expand_sidebar(&mut rt, false);
+        assert!(rt.find("thread-002").is_none());
+        assert!(rt.find("thread-006").is_none());
+        expand_sidebar(&mut rt, true);
+        assert!(rt.find("thread-006").is_some());
+        assert!(rt.find("thread-008").is_some());
         rt.click("toggle");
         assert!(rt.find("thread-002").is_none());
         rt.click("toggle");
@@ -4524,7 +5028,7 @@ mod tests {
                 });
                 recovering.frame(0.016);
                 recovering.click("Inbox");
-                workspace_action(&mut recovering, "expand");
+                expand_sidebar(&mut recovering, true);
                 prop_assert!(recovering.find(&ids[0]).is_some());
             }
             if (2..=5).contains(&ids.len()) {
@@ -4713,7 +5217,7 @@ mod tests {
                 list.wheel(140., 400., 6000.);
                 list.frame(0.016);
                 list.click("Inbox");
-                workspace_action(&mut list, "collapse");
+                expand_sidebar(&mut list, false);
                 list.frame(0.5);
                 list.update(|_, tx| tx.focus("sidebar-rows", true));
                 press(&mut list, rune::Key::Down);
@@ -4730,7 +5234,7 @@ mod tests {
                 prop_assert!(!rt.frame(0.016), "empty sidebar kept animating");
             }
             rt.click("Inbox");
-            workspace_action(&mut rt, "expand");
+            expand_sidebar(&mut rt, true);
             rt.frame(0.5);
             for layout in ["by-status", "by-project"] {
                 let inbox = rt.find("Inbox");
@@ -5286,7 +5790,7 @@ mod tests {
             spec.size.1 = 700. + threads as f32 * 80.;
             let mut rt = runtime_with_spec(window(snapshot), spec);
             rt.click("Inbox");
-            workspace_action(&mut rt, "expand");
+            expand_sidebar(&mut rt, true);
             for layout in ["by-status", "by-project"] {
                 workspace_action(&mut rt, layout);
                 rt.frame(0.5);
@@ -9164,5 +9668,450 @@ diff --git a/unresolved "b/\377"
                 }
             }
         }
+    }
+
+    #[cfg(debug_assertions)]
+    fn assert_no_devtools_loading_text(rt: &Runtime<Window>, context: &str) {
+        assert!(
+            !rt.elements().iter().any(|e| {
+                !e.exiting
+                    && e.text.as_deref().is_some_and(|t| {
+                        t.ends_with('…')
+                            || t.contains("Loading")
+                            || t.contains("Searching")
+                            || t.contains("Refreshing")
+                            || t == "Connecting"
+                            || t == "Reconnecting"
+                    })
+            }),
+            "loading text visible in {context}"
+        );
+    }
+
+    #[cfg(debug_assertions)]
+    fn row_texts(rt: &Runtime<Window>, key: &str) -> Vec<String> {
+        let target = element(rt, key);
+        let prefix = format!("{}/", target.path);
+        let mut texts: Vec<String> = rt
+            .elements()
+            .into_iter()
+            .filter(|e| !e.exiting && (e.path == target.path || e.path.starts_with(&prefix)))
+            .filter_map(|e| e.text)
+            .collect();
+        texts.sort();
+        texts
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn developer_tools_perf_metrics_and_hud_toggle() {
+        let (mut rt, rx) = live_runtime();
+        connect(&mut rt, &rx);
+        assert!(
+            rx.try_recv().is_err(),
+            "startup must not fire extra DevTools RPCs"
+        );
+        assert!(rt.find("perf-hud").is_none());
+
+        rt.click("developer");
+        rt.frame(0.05);
+        assert!(rt.find("developer-menu").is_some());
+        assert_eq!(
+            element(&rt, "kernel-status").label.as_deref(),
+            Some("Connected")
+        );
+        assert!(
+            rx.try_recv().is_err(),
+            "opening default Perf tab must not fire RPCs"
+        );
+        assert_no_devtools_loading_text(&rt, "devtools perf tab");
+
+        assert!(element(&rt, "dev-metric-fps").text.is_some());
+        assert!(
+            element(&rt, "dev-metric-frame-ms")
+                .text
+                .as_deref()
+                .is_some_and(|t| t.ends_with(" ms"))
+        );
+        assert!(
+            element(&rt, "dev-metric-p95-ms")
+                .text
+                .as_deref()
+                .is_some_and(|t| t.contains(" / ") && t.ends_with(" ms"))
+        );
+        assert!(
+            row_texts(&rt, "dev-metric-frames")
+                .iter()
+                .any(|t| t.contains("total") && t.contains("skipped"))
+        );
+        assert!(
+            row_texts(&rt, "dev-metric-shell-vm")
+                .iter()
+                .any(|t| t.contains("draws") && t.contains("slots"))
+        );
+        assert!(
+            row_texts(&rt, "dev-metric-thread-vm")
+                .iter()
+                .any(|t| t.contains("draws") && t.contains("slots"))
+        );
+        assert!(
+            row_texts(&rt, "dev-metric-viewport")
+                .iter()
+                .any(|t| t.contains("1440×900") && t.contains("1.0x"))
+        );
+
+        rt.click("dev-perf-hud");
+        rt.frame(0.05);
+        assert!(rt.find("perf-hud").is_some());
+        assert!(
+            element(&rt, "perf-hud-fps")
+                .text
+                .as_deref()
+                .is_some_and(|t| t.ends_with(" fps"))
+        );
+        assert!(
+            element(&rt, "perf-hud-frame")
+                .text
+                .as_deref()
+                .is_some_and(|t| t.ends_with("ms"))
+        );
+
+        press(&mut rt, rune::Key::Escape);
+        rt.frame(0.05);
+        assert!(rt.find("developer-menu").is_none());
+        assert_eq!(focused(&rt).as_deref(), Some("developer"));
+        assert!(
+            rt.find("perf-hud").is_some(),
+            "Perf HUD must remain visible after closing DevTools"
+        );
+
+        rt.click("perf-hud-close");
+        rt.frame(0.05);
+        assert!(rt.find("perf-hud").is_none());
+
+        let mut demo = desktop_runtime();
+        demo.click("developer");
+        demo.frame(0.05);
+        assert!(demo.find("developer-menu").is_some());
+        assert!(demo.find("kernel-status").is_none());
+        assert!(shows(&demo, "Fixture"));
+        demo.click("dev-perf-hud");
+        demo.frame(0.05);
+        assert!(demo.find("perf-hud").is_some());
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn developer_tools_kernel_tab_loads_status_streams_and_rpc_log_lazily() {
+        let (mut rt, rx) = live_runtime();
+        connect(&mut rt, &rx);
+        assert!(rx.try_recv().is_err());
+
+        rt.click("developer");
+        rt.frame(0.05);
+        assert!(rx.try_recv().is_err());
+
+        rt.click("dev-tab-kernel");
+        rt.frame(0.05);
+        assert_no_devtools_loading_text(&rt, "devtools kernel pending");
+
+        let status_call = rx
+            .try_recv()
+            .expect("Kernel tab should lazily request kernel.status");
+        assert!(
+            status_call["id"]
+                .as_str()
+                .is_some_and(|id| id.starts_with("devtools:"))
+        );
+        assert_eq!(status_call["method"], "kernel.status");
+        assert!(rx.try_recv().is_err());
+
+        reply(
+            &mut rt,
+            &status_call,
+            json!({
+                "version": "0.9.1",
+                "pid": 4242,
+                "startedAt": 1_700_000_000_000_i64
+            }),
+        );
+        assert_no_devtools_loading_text(&rt, "devtools kernel loaded");
+
+        assert!(row_texts(&rt, "dev-kernel-pid").iter().any(|t| t == "4242"));
+        assert!(
+            row_texts(&rt, "dev-kernel-socket")
+                .iter()
+                .any(|t| t == "unused.sock")
+        );
+        assert!(
+            row_texts(&rt, "dev-kernel-protocol")
+                .iter()
+                .any(|t| t.contains("v1") && t.contains("0.9.1"))
+        );
+        assert!(rt.find("dev-copy-socket").is_some());
+
+        let streams = row_texts(&rt, "dev-kernel-streams");
+        assert!(
+            streams.iter().any(|t| t == "threads.sidebar"),
+            "missing threads.sidebar in {streams:?}"
+        );
+        assert!(
+            streams.iter().any(|t| t == "threads.thread"),
+            "missing threads.thread in {streams:?}"
+        );
+        assert!(
+            streams.iter().any(|t| t == "settings.changes"),
+            "missing settings.changes in {streams:?}"
+        );
+
+        let rpcs = row_texts(&rt, "dev-kernel-rpcs");
+        assert!(
+            rpcs.iter().any(|t| t == "kernel.status"),
+            "missing kernel.status in {rpcs:?}"
+        );
+        assert!(
+            rpcs.iter().any(|t| t == "projects.list"),
+            "missing projects.list in {rpcs:?}"
+        );
+
+        rt.click("dev-refresh");
+        rt.frame(0.05);
+        let retry = rx.try_recv().expect("Refresh should re-run kernel.status");
+        assert_eq!(retry["method"], "kernel.status");
+        receive(
+            &mut rt,
+            Data::from_json(&json!({
+                "id": retry["id"],
+                "error": {
+                    "data": [{
+                        "_tag": "Fail",
+                        "error": { "_tag": "CredentialInvalid", "reason": "Kernel unreachable" }
+                    }]
+                }
+            })),
+        );
+        assert!(rt.find("dev-kernel-status-error").is_some());
+        assert!(shows(&rt, "Kernel unreachable"));
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn developer_tools_mcp_and_extensions_tab_loads_lazily_and_handles_errors() {
+        let (mut rt, rx) = live_runtime();
+        connect(&mut rt, &rx);
+        assert!(rx.try_recv().is_err());
+
+        rt.click("developer");
+        rt.frame(0.05);
+        assert!(rx.try_recv().is_err());
+
+        rt.click("dev-tab-mcp");
+        rt.frame(0.05);
+        assert_no_devtools_loading_text(&rt, "devtools mcp pending");
+
+        let first = rx.try_recv().expect("expected mcp-servers.list RPC");
+        let second = rx.try_recv().expect("expected extensions.list RPC");
+        assert!(rx.try_recv().is_err());
+        assert_eq!(first["params"]["id"], "mcp-servers.list");
+        assert_eq!(second["params"]["id"], "extensions.list");
+
+        reply(
+            &mut rt,
+            &first,
+            json!({
+                "servers": [
+                    {
+                        "name": "github",
+                        "command": "npx",
+                        "args": ["-y", "@modelcontextprotocol/server-github"],
+                        "env": {},
+                        "headers": {},
+                        "readOnlyTools": ["list_issues"],
+                        "enabled": true,
+                        "projects": {},
+                        "running": 1
+                    },
+                    {
+                        "name": "docs",
+                        "args": [],
+                        "env": {},
+                        "url": "https://docs.example.test/mcp",
+                        "headers": {},
+                        "readOnlyTools": [],
+                        "enabled": false,
+                        "projects": {},
+                        "running": 0
+                    }
+                ]
+            }),
+        );
+        reply(
+            &mut rt,
+            &second,
+            json!([
+                {
+                    "id": "threads",
+                    "source": "builtin",
+                    "path": "/ext/threads",
+                    "state": "active",
+                    "generation": 1,
+                    "enabled": true,
+                    "canDisable": false
+                },
+                {
+                    "id": "broken-ext",
+                    "source": "space",
+                    "path": "/space/broken-ext",
+                    "state": "failed",
+                    "generation": 2,
+                    "error": "SyntaxError in entry.ts",
+                    "enabled": true,
+                    "canDisable": false
+                },
+                {
+                    "id": "custom",
+                    "source": "space",
+                    "path": "/space/custom",
+                    "state": "disabled",
+                    "generation": 1,
+                    "enabled": false,
+                    "canDisable": true
+                }
+            ]),
+        );
+
+        assert_no_devtools_loading_text(&rt, "devtools mcp loaded");
+        assert!(rt.find("dev-mcp-github").is_some());
+        assert!(rt.find("dev-mcp-docs").is_some());
+        assert!(
+            row_texts(&rt, "dev-mcp-github")
+                .iter()
+                .any(|t| t.contains("stdio") && t.contains("1 running"))
+        );
+        assert!(
+            row_texts(&rt, "dev-mcp-docs")
+                .iter()
+                .any(|t| t.contains("http") && t.contains("disabled"))
+        );
+        assert_eq!(
+            element(&rt, "dev-ext-summary").text.as_deref(),
+            Some("1 active · 1 failed · 1 disabled")
+        );
+        assert!(shows(&rt, "SyntaxError in entry.ts"));
+
+        rt.click("dev-mcp-probe");
+        rt.frame(0.05);
+        let probe = rx.try_recv().expect("expected mcp-servers.tools RPC");
+        assert_eq!(probe["params"]["id"], "mcp-servers.tools");
+        assert_eq!(probe["params"]["input"], json!({"threadId": "t"}));
+        reply(
+            &mut rt,
+            &probe,
+            json!({
+                "servers": [
+                    { "name": "github", "toolCount": 14, "tools": [] },
+                    { "name": "docs", "toolCount": 0, "tools": [], "error": "Auth token expired" }
+                ]
+            }),
+        );
+        assert!(
+            row_texts(&rt, "dev-mcp-github")
+                .iter()
+                .any(|t| t.contains("14 tools"))
+        );
+        assert!(shows(&rt, "Auth token expired"));
+
+        rt.click("dev-ext-toggle-custom");
+        rt.frame(0.05);
+        let toggle = rx.try_recv().expect("expected extensions.setEnabled RPC");
+        assert_eq!(toggle["params"]["id"], "extensions.setEnabled");
+        assert_eq!(
+            toggle["params"]["input"],
+            json!({"id": "custom", "enabled": true})
+        );
+        reply(
+            &mut rt,
+            &toggle,
+            json!({
+                "id": "custom",
+                "source": "space",
+                "path": "/space/custom",
+                "state": "active",
+                "generation": 2,
+                "enabled": true,
+                "canDisable": true
+            }),
+        );
+        let relist = rx
+            .try_recv()
+            .expect("expected extensions.list after toggle");
+        assert_eq!(relist["params"]["id"], "extensions.list");
+        reply(&mut rt, &relist, json!([]));
+
+        rt.click("dev-refresh");
+        rt.frame(0.05);
+        let mcp_retry = rx.try_recv().unwrap();
+        let ext_retry = rx.try_recv().unwrap();
+        receive(
+            &mut rt,
+            Data::from_json(&json!({
+                "id": mcp_retry["id"],
+                "error": { "data": [{ "_tag": "Fail", "error": { "_tag": "CommandFailed", "reason": "MCP daemon offline" } }] }
+            })),
+        );
+        receive(
+            &mut rt,
+            Data::from_json(&json!({
+                "id": ext_retry["id"],
+                "error": { "data": [{ "_tag": "Fail", "error": { "_tag": "CommandFailed", "reason": "Extensions unavailable" } }] }
+            })),
+        );
+        assert!(rt.find("dev-mcp-error").is_some());
+        assert!(rt.find("dev-ext-error").is_some());
+        assert!(shows(&rt, "MCP daemon offline"));
+        assert!(shows(&rt, "Extensions unavailable"));
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn developer_tools_state_tab_shows_workspace_state_and_copy_json() {
+        let (mut rt, rx) = live_runtime();
+        connect(&mut rt, &rx);
+        assert!(rx.try_recv().is_err());
+
+        rt.click("developer");
+        rt.frame(0.05);
+        rt.click("dev-tab-state");
+        rt.frame(0.05);
+        assert!(rx.try_recv().is_err(), "State tab must not fire RPCs");
+        assert_no_devtools_loading_text(&rt, "devtools state tab");
+
+        assert!(
+            row_texts(&rt, "dev-state-mode")
+                .iter()
+                .any(|t| t == "thread")
+        );
+        assert!(row_texts(&rt, "dev-state-thread").iter().any(|t| t == "t"));
+        assert!(
+            row_texts(&rt, "dev-state-project")
+                .iter()
+                .any(|t| t == "Project")
+        );
+        assert!(
+            row_texts(&rt, "dev-state-model")
+                .iter()
+                .any(|t| t == "scripted/scripted-model")
+        );
+        assert!(
+            row_texts(&rt, "dev-state-counts")
+                .iter()
+                .any(|t| t.contains("1 total"))
+        );
+        assert!(rt.find("dev-copy-json").is_some());
+
+        press(&mut rt, rune::Key::Escape);
+        rt.frame(0.05);
+        assert!(rt.find("developer-menu").is_none());
+        assert_eq!(focused(&rt).as_deref(), Some("developer"));
     }
 }

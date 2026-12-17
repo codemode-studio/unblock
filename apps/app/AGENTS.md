@@ -10,7 +10,7 @@ Reserve `cua-driver` for third-party apps or OS behavior the inspector cannot ob
 
 The app starts in fixture mode by default. Approvals and messages exercise the UI without running commands or contacting a provider. The terminal replays local output, Browser opens recorded pages and pull request actions change only the running app.
 
-Use the Spaces menu at the bottom of the sidebar to group threads by status or project. Debug builds add a separate Developer button (`</>`) beside Spaces. It opens Expand all, Collapse all and, in a live workspace, the kernel status.
+Use the Spaces menu at the bottom of the sidebar to group threads by status or project. Debug builds add a separate Developer button (`</>`) beside Spaces. It opens Developer Tools with live rendering telemetry, a Performance HUD toggle, kernel and stream diagnostics, MCP and extension status, and workspace state.
 
 For a manual panel check, open “Review the Effect 4 upgrade.” Open Files and several documents, narrow the panel and scroll the tabs with the wheel. In Linked items, use Build on #208 or MON-42. Choose the suggested project or another one and check the new thread’s project, linked issue and unsent draft. The fixture Inbox shows grouping only. Verify Start thread against a scratch kernel with a test issue. Check that it opens a linked thread with an empty composer and keeps the original draft.
 

@@ -515,15 +515,12 @@ function spacesMenu(spaces, layout, setLayout, live) {
   ]);
 }
 
-function footerPopup(spaces, layout, setLayout, live) {
+function footerPopup(spaces, layout, setLayout, live, devtools) {
   if (!footerMenu) return null;
   const content =
     footerMenu === "spaces"
       ? spacesMenu(spaces, layout, setLayout, live)
-      : developer.menu(live, (open) => {
-          closeFooter();
-          expandAll(open);
-        });
+      : developer.menu(live, devtools);
   return anchored(
     {
       anchor: footerMenu,
@@ -537,7 +534,7 @@ function footerPopup(spaces, layout, setLayout, live) {
   );
 }
 
-function footer({ spaces, current, updateReady }, layout, setLayout, live) {
+function footer({ spaces, current, updateReady }, layout, setLayout, live, devtools) {
   const step = 16;
   if (live) currentSpace = current;
   else currentSpace ??= current;
@@ -606,7 +603,7 @@ function footer({ spaces, current, updateReady }, layout, setLayout, live) {
       iconButton({ key: "usage", title: "Usage", symbol: "usage", size: 30 }),
       box({ grow: 1 }),
       update,
-      footerPopup(spaces, layout, setLayout, live),
+      footerPopup(spaces, layout, setLayout, live, devtools),
     ],
   );
 }
@@ -1512,7 +1509,7 @@ function render(
       titlebar,
       body,
       live?.notice,
-      footer(snapshot.spaces, layout, setLayout, live),
+      footer(snapshot.spaces, layout, setLayout, live, snapshot.devtools),
       projectMenu && layout === "by-project" && snapshot.projectById.has(projectMenu)
         ? projectOptions(snapshot.projectById.get(projectMenu), select, live)
         : null,
@@ -1522,4 +1519,12 @@ function render(
   );
   return sidebar;
 }
-module.exports = { indexSidebar, render, revealThread, overlay, closeGroup, adjacentRow };
+module.exports = {
+  indexSidebar,
+  render,
+  revealThread,
+  overlay,
+  closeGroup,
+  adjacentRow,
+  expandAll,
+};
