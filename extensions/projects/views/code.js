@@ -220,7 +220,7 @@ module.exports = (input) => {
   const find = doc.find;
   const preview = (doc.markdown || doc.html) && !doc.source;
   const line = find?.query ? find.matches[find.index] : doc.line;
-  return col({ key: "code-view", w: "full", grow: 1, minH: 0 }, [
+  return col({ key: "code-view", exit: "none", w: "full", grow: 1, minH: 0 }, [
     ui.toolbar([
       iconButton({
         key: "code-reveal",

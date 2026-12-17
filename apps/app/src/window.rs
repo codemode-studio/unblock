@@ -315,6 +315,8 @@ pub struct Window {
     lightbox_palette: HashMap<String, rune::Color>,
     image_revision: u64,
     web_surface_revision: u64,
+    dispatch_region: rune::RetainedRegion,
+    has_retained_slots: bool,
     #[cfg(debug_assertions)]
     telemetry: std::cell::RefCell<DevTelemetry>,
 }
@@ -469,7 +471,7 @@ impl Window {
         self.hover.due = None;
     }
 
-    pub(crate) fn leave(&mut self, id: &str, delay: f64, tx: &mut rune::Tx) {
+    pub(crate) fn leave(&mut self, id: &str, delay: f64, tx: &mut rune::Tx, live_only: bool) {
         if self.hover.target.as_deref() == Some(id) {
             self.hover.target = None;
             self.hover.due = self.hover.shown.as_ref().map(|_| tx.clock() + delay);
@@ -477,7 +479,9 @@ impl Window {
                 tx.wake_at(due);
             }
         }
-        tx.live_only();
+        if live_only {
+            tx.live_only();
+        }
     }
 
     pub(crate) fn hover(&mut self, id: &str, open: f64, switch: f64, tx: &mut rune::Tx) {
@@ -578,6 +582,10 @@ fn slot_node(
     rows: Rc<View>,
     resolve: impl Fn(&str, &str, Data, &View) -> Result<El, String> + 'static,
 ) -> HostNode {
+    let resolve = Rc::new(resolve);
+    let regions: Rc<std::cell::RefCell<HashMap<String, rune::RetainedRegion>>> =
+        Rc::new(std::cell::RefCell::new(HashMap::new()));
+    let slot_gen = Rc::new(std::cell::Cell::new(0u64));
     HostNode::new("slot", move |args| {
         let key = args
             .string("id")
@@ -587,6 +595,81 @@ fn slot_node(
             return Err("Expected a slot input object".into());
         };
         let name = args.string("name").ok_or("Unknown slot")?;
+        let container = match name {
+            "thread.header" => Some(
+                rune::row()
+                    .key("slot-thread-header")
+                    .grow(1.)
+                    .min_w(0.)
+                    .center_y()
+                    .instant_changes()
+                    .transition(rune::Transition::none()),
+            ),
+            "thread.content" | "thread.draft" | "panel.right" => Some(
+                rune::col()
+                    .key(format!("slot-{name}"))
+                    .w_full()
+                    .grow(1.)
+                    .min_h(0.)
+                    .instant_changes()
+                    .transition(rune::Transition::none()),
+            ),
+            "sidebar.thread-menu" => Some(
+                rune::col()
+                    .key("slot-sidebar-thread-menu")
+                    .instant_changes()
+                    .transition(rune::Transition::none()),
+            ),
+            _ => None,
+        };
+        if let Some(container) = container {
+            let mut map = regions.borrow_mut();
+            let epoch = slot_gen.get().wrapping_add(1);
+            slot_gen.set(epoch);
+            let region = map
+                .entry(name.to_owned())
+                .or_insert_with(rune::RetainedRegion::new);
+            let memo_key = format!("slot-memo-{name}");
+            let name = name.to_owned();
+            let key = key.to_owned();
+            let resolve = resolve.clone();
+            return Ok(container.retained(region, move |window: &Window, cx| {
+                memo(
+                    &memo_key,
+                    (
+                        epoch,
+                        &key,
+                        window.rows.script.version(),
+                        window.rows.motion.revision(),
+                        cx.is_reduced_motion(),
+                    ),
+                    || {
+                        let child = resolve(&name, &key, input.clone(), &window.rows)
+                            .unwrap_or_else(|_| rune::el());
+                        match name.as_str() {
+                            "thread.header" => rune::row()
+                                .grow(1.)
+                                .min_w(0.)
+                                .center_y()
+                                .instant_changes()
+                                .transition(rune::Transition::none())
+                                .child(child),
+                            "thread.content" | "thread.draft" | "panel.right" => rune::col()
+                                .w_full()
+                                .grow(1.)
+                                .min_h(0.)
+                                .instant_changes()
+                                .transition(rune::Transition::none())
+                                .child(child),
+                            _ => rune::col()
+                                .instant_changes()
+                                .transition(rune::Transition::none())
+                                .child(child),
+                        }
+                    },
+                )
+            }));
+        }
         resolve(name, key, input, &rows)
     })
     .props(|p| matches!(p, "name" | "id" | "input"))
@@ -726,7 +809,9 @@ impl Window {
                 eprintln!("reload: {}", error.message);
             }
         }
-        Self::from_views(shell, rows, None)
+        let mut w = Self::from_views(shell, rows, None);
+        w.has_retained_slots = true;
+        w
     }
 
     fn from_views(shell: View, rows: Rc<View>, kernel: Option<Kernel>) -> Self {
@@ -745,6 +830,8 @@ impl Window {
             lightbox_palette: Theme::fixture().palette(),
             image_revision: crate::images::revision(),
             web_surface_revision: crate::web_surface::revision(),
+            dispatch_region: rune::RetainedRegion::new(),
+            has_retained_slots: false,
             #[cfg(debug_assertions)]
             telemetry: std::cell::RefCell::default(),
         }
@@ -864,7 +951,9 @@ pub fn live(path: std::path::PathBuf) -> Window {
         theme,
         Some(slot),
     );
-    Window::from_views(shell, rows, Some(Kernel::new(path)))
+    let mut w = Window::from_views(shell, rows, Some(Kernel::new(path)));
+    w.has_retained_slots = true;
+    w
 }
 
 impl Window {
@@ -994,6 +1083,8 @@ impl Window {
             && edit.preedit().is_none()
         {
             edit.clear();
+        } else if matches!(result.get("providersUpdated"), Data::Bool(true)) {
+            self.shell.motion.invalidate();
         }
         Ok(())
     }
@@ -1238,17 +1329,21 @@ fn view(state: &Window, cx: &mut Cx<Window>) -> El {
     let menu_rev = state.telemetry.borrow().menu_rev;
     #[cfg(not(debug_assertions))]
     let menu_rev = 0u64;
+    let rows_memo_key = if state.has_retained_slots {
+        (0u64, 0u64)
+    } else {
+        (state.rows.script.version(), state.rows.motion.revision())
+    };
     let window = memo(
         "window",
         (
             state.shell.script.version(),
-            state.rows.script.version(),
+            rows_memo_key,
             reduced,
             inset.to_bits(),
             width.to_bits(),
             height.to_bits(),
             state.shell.motion.revision(),
-            state.rows.motion.revision(),
             menu_rev,
         ),
         || {
@@ -1295,7 +1390,6 @@ fn view(state: &Window, cx: &mut Cx<Window>) -> El {
             rendered
         },
     );
-    state.dispatch();
     let mut root = rune::col()
         .w_full()
         .h_full()
@@ -1305,6 +1399,13 @@ fn view(state: &Window, cx: &mut Cx<Window>) -> El {
                 .pin(Some(0.), Some(0.), Some(0.), Some(0.))
                 .overlay_target(crate::view::FLOATING),
         )
+        .child(rune::el().absolute(0., 0.).retained(
+            &state.dispatch_region,
+            |window: &Window, _| {
+                window.dispatch();
+                rune::el()
+            },
+        ))
         .on_any_press(|window: &mut Window, button, _, tx| {
             window.cancel_menu_hover(tx);
             window.hover.due = None;
@@ -1541,6 +1642,7 @@ mod tests {
     use tear_pbt::prelude::*;
 
     mod conversation;
+    mod motion_audit;
     mod native;
     mod pages;
     mod panel;

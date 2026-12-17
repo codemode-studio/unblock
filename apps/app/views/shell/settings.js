@@ -1601,13 +1601,15 @@ module.exports = function createView({
                     color: "icon-weak",
                     onPress: clearFilter,
                   })
-                : label("/", "meta", {
-                    key: "settings-filter-hint",
-                    size: 12,
-                    lineHeight: 17,
-                    color: "text-weak",
-                    shrink: false,
-                  }),
+                : row({ w: 20, h: 20, center: true, shrink: false }, [
+                    label("/", "meta", {
+                      key: "settings-filter-hint",
+                      size: 12,
+                      lineHeight: 17,
+                      color: "text-weak",
+                      shrink: false,
+                    }),
+                  ]),
             ],
           ),
         ]),

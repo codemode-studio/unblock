@@ -286,13 +286,14 @@ module.exports = function createView({
               tab.symbol ? icon(tab.symbol, selected ? "icon-strong" : "icon-base", 12) : null,
               label(tab.title, "control", {
                 color: selected ? "text-strong" : "text-weak",
-                weight: selected ? 500 : 400,
+                weight: 500,
               }),
               tab.count !== null && tab.count !== undefined
                 ? label(String(tab.count), "meta", {
                     size: 11,
                     lineHeight: 14,
                     color: "text-weaker",
+                    tabular: true,
                   })
                 : null,
             ],
@@ -446,6 +447,7 @@ module.exports = function createView({
                   size: 11,
                   lineHeight: 14,
                   shrink: false,
+                  tabular: true,
                 })
               : null,
           ]),

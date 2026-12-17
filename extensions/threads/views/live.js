@@ -498,6 +498,10 @@ function panel(view, input) {
     }
     return terminal.render(input);
   }
+  if (terminal) {
+    terminal.detach();
+    terminal = null;
+  }
   const open = (openPanel) => timeline.patch(threadId, { openPanel });
   if (input.tab.kind !== "diff") {
     comparison = null;
@@ -863,6 +867,7 @@ function receive(frame) {
       provider.name ??= provider.id;
       provider.models ??= [];
     }
+    return { providersUpdated: true };
   } else if (stream && frame.id === stream) {
     if (!frame.chunk) {
       loadError = rpc.interrupted(frame.error)

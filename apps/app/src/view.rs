@@ -71,7 +71,7 @@ pub(crate) struct Motion {
     media_revision: Cell<u64>,
 }
 
-const MOTION_FPS: f64 = 30.;
+const MOTION_FPS: f64 = 60.;
 
 fn ring_canvas(fraction: f32, track: rune::Color, arc: rune::Color) -> El {
     rune::canvas_with(move |[w, h], _| {
@@ -292,7 +292,7 @@ impl Motion {
             };
             entrance.opacity.set(1. - 0.45 * remaining * remaining);
             if remaining > 0. {
-                tx.wake_at(now + 1. / 60.);
+                tx.wake_at(now + 1. / 120.);
             }
         }
         let tick = (now * MOTION_FPS) as u64;
@@ -972,7 +972,7 @@ fn hover_intent() -> HostNode {
             })
             .on_hover_change(move |window: &mut Window, inside, tx| {
                 if !inside {
-                    window.leave(&leaving, close, tx);
+                    window.leave(&leaving, close, tx, on_hover.is_none());
                 }
                 if let Some(cb) = &on_hover {
                     cb.run(window, tx, vec![("inside", Data::Bool(inside))]);
@@ -1166,13 +1166,9 @@ fn modal() -> HostNode {
             .try_into()
             .map_err(|_| "Expected one dialog child")?;
         let scrim = args.palette("scrim").ok_or("Missing scrim color")?;
-        let enter = rune::Curve::tween(0.16, rune::Easing::EASE_OUT);
-        let exit = rune::Curve::tween(0.12, rune::Easing::EASE_IN);
-        let mut dialog = child
-            .raise()
-            .instant_changes()
-            .transition(Transition::scale(0.98))
-            .transition_motion(enter, exit);
+        let enter = rune::Curve::tween_proportional(0.16, rune::Easing::EASE_OUT);
+        let exit = rune::Curve::tween_proportional(0.12, rune::Easing::EASE_OUT);
+        let mut dialog = child.raise().instant_changes();
         if let Some(key) = args.string("focusReturn").filter(|key| !key.is_empty()) {
             dialog = dialog.focus_return(key);
         }
@@ -1198,23 +1194,25 @@ fn modal() -> HostNode {
             None => dialog.modal_trap(),
         };
         let backdrop = el()
-            .key("modal-scrim")
+            .key("modal-layer")
+            .animated_changes()
+            .transition(Transition::opacity())
+            .transition_motion(enter, exit)
             .pin(Some(0.), Some(0.), Some(0.), Some(0.))
             .fill(scrim)
             .a11y_hidden();
         let container = rune::col()
+            .key("modal-dialog-layer")
+            .animated_changes()
+            .transition(Transition::scale(0.98))
+            .transition_motion(enter, exit)
             .pin(Some(0.), Some(0.), Some(0.), Some(0.))
             .center()
             .child(dialog);
-        Ok(el().absolute(0., 0.).portal(
-            FLOATING,
-            el().key("modal-layer")
-                .animated_changes()
-                .transition(Transition::opacity())
-                .transition_motion(enter, exit)
-                .pin(Some(0.), Some(0.), Some(0.), Some(0.))
-                .children([backdrop, container]),
-        ))
+        Ok(el().absolute(0., 0.).children([
+            el().absolute(0., 0.).portal(FLOATING, backdrop),
+            el().absolute(0., 0.).portal(FLOATING, container),
+        ]))
     })
     .props(|p| matches!(p, "focusReturn" | "onDismiss" | "onPrimarySubmit"))
 }

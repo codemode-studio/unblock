@@ -194,7 +194,7 @@ function botsHeading({ open, working }, action = null) {
     [
       row({ w: 10, h: 10, center: true, rotate: open ? 90 : 0 }, [icon("right", "icon-weak", 10)]),
       label("Bots", "section", { grow: 1 }),
-      !open && working ? label(working + " working", "meta") : null,
+      !open && working ? label(working + " working", "meta", { tabular: true }) : null,
       action,
     ],
   );
@@ -1516,10 +1516,16 @@ function render(
           ...options,
           active: menuOpen || held,
           preview: true,
-          onHover: ({ inside }) => {
-            if (inside) hoveredThread = key;
-            else if (hoveredThread === key) hoveredThread = null;
-          },
+          onHover:
+            waitsOnYou(thread) || held
+              ? undefined
+              : ({ inside }) => {
+                  if (inside) {
+                    if (hoveredThread !== key) hoveredThread = key;
+                  } else if (hoveredThread === key) {
+                    hoveredThread = null;
+                  }
+                },
           onContextMenu: () => {
             if (live && !live.connected) return;
             closeFooter();
@@ -1542,7 +1548,7 @@ function render(
         : null;
     const actions = (menuOpen, toggleMenu) => (held) =>
       live && (!live.connected || (project && !project.noProject && !live.listed(project)))
-        ? [urgent, label(String(members.length), "meta")]
+        ? [urgent, label(String(members.length), "meta", { tabular: true })]
         : [
             iconButton({
               key: "options-" + key,

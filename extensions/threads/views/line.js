@@ -15,6 +15,7 @@ module.exports = function render(
       : age
         ? label(age, "meta", {
             shrink: false,
+            tabular: true,
             color: thread.working ? "text-interactive" : "text-weaker",
           })
         : null;

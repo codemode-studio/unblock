@@ -828,6 +828,7 @@ function stateTab(live, devtools) {
             symbol: copied === "json" ? "check" : "copy",
             showTitle: true,
             compact: true,
+            minW: 164,
             onPress: () => {},
           }),
         ],
@@ -884,7 +885,7 @@ function developerMenu(live, devtools) {
                 }
               },
             })
-          : null,
+          : box({ w: 24, h: 24, shrink: false }),
       ]),
       row({ w: "full", shrink: false }, [
         segments(
@@ -902,6 +903,7 @@ function developerMenu(live, devtools) {
         {
           key: "dev-body",
           w: "full",
+          h: Math.min(420, bodyMaxHeight),
           maxH: bodyMaxHeight,
           minH: 0,
           shrink: true,

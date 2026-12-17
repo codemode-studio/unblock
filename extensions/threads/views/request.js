@@ -255,13 +255,16 @@ function stepBar(questions, state) {
           done ? icon("check", "text-interactive", 11) : null,
           label(q.header || "Question " + (i + 1), "meta", {
             color: current ? "text-strong" : "text-weak",
-            weight: current ? 500 : 400,
+            weight: 500,
           }),
         ],
       );
     }),
     box({ grow: 1 }),
-    label(state.index + 1 + " / " + questions.length, "meta", { color: "text-weaker" }),
+    label(state.index + 1 + " / " + questions.length, "meta", {
+      color: "text-weaker",
+      tabular: true,
+    }),
   ]);
 }
 

@@ -1860,6 +1860,7 @@ function drawRow(entry, first, last, threadId, links) {
               ? label(userTime, "meta", {
                   key: "user-time-" + msgKey,
                   color: "text-weaker",
+                  tabular: true,
                   pr: 2,
                 })
               : null,
@@ -2026,6 +2027,7 @@ function drawRow(entry, first, last, threadId, links) {
               ? label(assistantTime, "meta", {
                   key: "msg-time-" + entry.message.id,
                   color: "text-weaker",
+                  tabular: true,
                   pl: 2,
                 })
               : null,

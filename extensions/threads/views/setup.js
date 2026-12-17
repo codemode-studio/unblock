@@ -429,7 +429,7 @@ module.exports = function createSetup({
                 ]),
               ],
             )
-          : null,
+          : row({ w: "full", h: 32, shrink: false }, []),
       ]),
       label(
         space && !validName()
@@ -684,6 +684,7 @@ module.exports = function createSetup({
               key: "setup-copy-prompt",
               title: copied ? "Copied" : "Copy prompt",
               compact: true,
+              minW: 100,
               onPress() {},
             }),
           ],

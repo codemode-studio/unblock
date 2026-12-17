@@ -290,6 +290,7 @@ fn header_button(
     text_color: Color,
     hover_fill: Color,
     active_fill: Option<Color>,
+    min_w: Option<f32>,
 ) -> El {
     let mut r = row()
         .key(key)
@@ -303,6 +304,9 @@ fn header_button(
         .radius(6.0)
         .cursor(Cursor::Pointer)
         .hover_fill(hover_fill);
+    if let Some(w) = min_w {
+        r = r.min_w(w).center();
+    }
     if let Some(fill) = active_fill {
         r = r.fill(fill);
     }
@@ -727,6 +731,7 @@ pub fn node(
                     palette.text_interactive,
                     palette.surface_hover,
                     None,
+                    None,
                 )
                 .on_press(move |window: &mut Window, tx: &mut rune::Tx| {
                     preview_cb.run(
@@ -762,6 +767,7 @@ pub fn node(
                     },
                     palette.surface_hover,
                     is_wrapped.then_some(palette.surface_2),
+                    Some(82.0),
                 )
                 .on_press(move |_: &mut Window, tx: &mut rune::Tx| {
                     st.toggle_wrap(wk.clone());
@@ -792,6 +798,7 @@ pub fn node(
                     },
                     palette.surface_hover,
                     None,
+                    Some(72.0),
                 )
                 .on_press(move |_: &mut Window, tx: &mut rune::Tx| {
                     tx.copy(source.clone());
@@ -838,6 +845,7 @@ pub fn node(
                 },
                 palette.surface_hover,
                 None,
+                Some(72.0),
             )
             .on_press(move |_: &mut Window, tx: &mut rune::Tx| {
                 tx.copy(source.clone());
@@ -883,6 +891,7 @@ pub fn node(
                     },
                     palette.surface_hover,
                     None,
+                    Some(72.0),
                 )
                 .on_press(move |_: &mut Window, tx: &mut rune::Tx| {
                     tx.copy(source.clone());
@@ -1015,6 +1024,7 @@ pub fn render_lightbox(
                 p.text_weak,
                 p.text_weak,
                 p.surface_hover,
+                None,
                 None,
             )
             .on_press(move |_: &mut Window, tx: &mut rune::Tx| {

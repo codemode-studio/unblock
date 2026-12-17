@@ -1174,6 +1174,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
                   key: "provider-auth-copy-code",
                   title: authCopied === "code" ? "Copied" : "Copy code",
                   compact: true,
+                  minW: 90,
                   onPress: () => {},
                 }),
               ],
@@ -1398,6 +1399,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
                       key: "provider-copy-command",
                       title: copied ? "Copied" : "Copy command",
                       compact: true,
+                      minW: 118,
                       onPress() {},
                     }),
                   ],
@@ -2214,7 +2216,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
         !managedExtensions.has(setting.extensionId),
     );
     return [
-      !p
+      providers !== null && !p
         ? iconButton({
             key: "providers-refresh",
             title: "Refresh providers",

@@ -40,7 +40,7 @@ function icon(name, color = "icon-base", size = 16) {
 function elapsed(key, since, style = "meta", { shimmer = null, ...props } = {}) {
   const ms = Date.parse(since);
   if (!Number.isFinite(ms)) return shimmer;
-  const time = label("0s", style, { key, shrink: false, ...props });
+  const time = label("0s", style, { key, shrink: false, tabular: true, ...props });
   return ui.elapsed({ since: ms }, shimmer ? [shimmer, time] : [time]);
 }
 
@@ -329,6 +329,7 @@ function button({
   selected = false,
   danger = false,
   disabled = false,
+  minW,
   onPress,
 }) {
   const ghost = quiet || danger;
@@ -351,6 +352,7 @@ function button({
       ...action(disabled ? undefined : onPress),
       center: true,
       ...control,
+      ...(minW ? { minW } : {}),
       ...(symbol && !showTitle ? { w: size, px: 0 } : { px: compact ? 10 : control.px }),
       shadow: ghost ? undefined : primary ? "primary" : control.shadow,
       h: size,
@@ -690,6 +692,7 @@ function findBar(key, find, lines, dismiss) {
       find.query.trim() && count != null
         ? label((count ? result.index + 1 : 0) + " / " + count, "meta", {
             key: prefix + "match-count",
+            tabular: true,
           })
         : null,
     ]),
@@ -754,7 +757,7 @@ function findBar(key, find, lines, dismiss) {
 
 function disclosureEnd(count, open) {
   return ui.row({ align: "center", gap: 6, shrink: false }, [
-    label(String(count), "meta"),
+    label(String(count), "meta", { tabular: true }),
     ui.row({ w: 10, h: 10, center: true, rotate: open ? 90 : 0 }, [icon("right", "icon-weak", 10)]),
   ]);
 }
@@ -872,7 +875,7 @@ function segments(options, value, onChange, group) {
 
 function badge(value) {
   return ui.row({ minW: 18, h: 18, px: 5, center: true, fill: "accent", radius: radius.xl }, [
-    label(String(value), "meta", { color: "text-on-accent", weight: 600 }),
+    label(String(value), "meta", { color: "text-on-accent", weight: 600, tabular: true }),
   ]);
 }
 
