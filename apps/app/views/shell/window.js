@@ -35,7 +35,13 @@ module.exports = {
       selection = order[index + 1] ?? order[index - 1] ?? "Inbox";
     }
     let changed = false;
-    for (const [threadId, { openPanel, panelTitle, ...fields }] of Object.entries(patches)) {
+    for (const [
+      threadId,
+      { openPanel, panelTitle, selectThread, closeThreadMenu, renameThread, ...fields },
+    ] of Object.entries(patches)) {
+      if (selectThread) select(threadId);
+      if (closeThreadMenu !== undefined) sidebarView.closeThreadMenu(closeThreadMenu);
+      if (renameThread) sidebarView.startRenameThread(threadId);
       if (openPanel) panels.open(threadId, openPanel);
       if (panelTitle) panels.title(threadId, panelTitle);
       if (!Object.keys(fields).length) continue;
@@ -131,6 +137,7 @@ module.exports = {
         },
       };
     }
+    snapshot.activePanel = panel.active;
     const sidebar = sidebarView.render(
       snapshot,
       panel.sidebar,

@@ -616,7 +616,12 @@ fn fold(motion: Rc<Motion>) -> HostNode {
             .unwrap_or_default()
             .clamp(i16::MIN as f64, i16::MAX as f64) as i16;
         if children.is_empty() {
-            return Ok(rune::col().paint_order(order).arrives_whole());
+            let spacer = rune::col().paint_order(order);
+            return Ok(if args.flag("glide") && !args.reduced_motion() {
+                spacer.fold_glide(FOLD_SPRING).fold_feather(0.)
+            } else {
+                spacer.arrives_whole()
+            });
         }
         let edge = if args.flag("edge") {
             children
@@ -730,6 +735,7 @@ fn fold(motion: Rc<Motion>) -> HostNode {
                 | "edge"
                 | "fadeContents"
                 | "list"
+                | "glide"
         )
     })
 }
@@ -905,6 +911,31 @@ fn hover_intent() -> HostNode {
             }))
     })
     .props(|p| matches!(p, "id" | "openDelay" | "closeDelay" | "pressOnDown"))
+}
+
+fn context_menu() -> HostNode {
+    HostNode::new("contextMenu", |args| {
+        let [child]: [El; 1] = std::mem::take(&mut args.children)
+            .try_into()
+            .map_err(|_| "Expected one child")?;
+        let Some(on_open) = args.press_later("onOpen") else {
+            return Ok(child);
+        };
+        Ok(child.on_secondary_press(
+            move |window: &mut Window, point: rune::PointerPress, tx: &mut rune::Tx| {
+                window.dismiss_preview(tx);
+                on_open.run(
+                    window,
+                    tx,
+                    vec![
+                        ("x", Data::Number(f64::from(point.x))),
+                        ("y", Data::Number(f64::from(point.y))),
+                    ],
+                );
+            },
+        ))
+    })
+    .props(|p| p == "onOpen")
 }
 
 fn plain(event: &rune::KeyEvent) -> bool {
@@ -1146,7 +1177,9 @@ fn image() -> HostNode {
             return fallback.ok_or_else(|| format!("No image at {src}"));
         };
         if !img.is_ready() || img.error().is_some() {
-            return Ok(fallback.unwrap_or_else(|| el().size(size.unwrap_or(0.), size.unwrap_or(0.))));
+            return Ok(
+                fallback.unwrap_or_else(|| el().size(size.unwrap_or(0.), size.unwrap_or(0.)))
+            );
         }
         let (w, h) = if let Some(s) = size {
             (s, s)
@@ -1167,9 +1200,8 @@ fn image() -> HostNode {
         if zoomable {
             let src_owned = src.to_owned();
             let img_owned = img.clone();
-            node = node
-                .cursor(rune::Cursor::ZoomIn)
-                .on_press(move |window: &mut Window, tx: &mut rune::Tx| {
+            node = node.cursor(rune::Cursor::ZoomIn).on_press(
+                move |window: &mut Window, tx: &mut rune::Tx| {
                     window.open_lightbox(
                         LightboxImage {
                             src: src_owned.clone(),
@@ -1178,11 +1210,17 @@ fn image() -> HostNode {
                         },
                         tx,
                     );
-                });
+                },
+            );
         }
         Ok(node)
     })
-    .props(|p| matches!(p, "src" | "cwd" | "size" | "maxW" | "maxH" | "radius" | "zoomable" | "alt"))
+    .props(|p| {
+        matches!(
+            p,
+            "src" | "cwd" | "size" | "maxW" | "maxH" | "radius" | "zoomable" | "alt"
+        )
+    })
 }
 
 fn hide_on_hover() -> HostNode {
@@ -2626,6 +2664,7 @@ impl View {
             .node(scroll_strip())
             .node(reveal())
             .node(hover_intent())
+            .node(context_menu())
             .node(menu_row())
             .node(anchored())
             .node(modal())

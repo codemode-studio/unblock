@@ -708,6 +708,7 @@ impl Window {
         ];
         let slot = slot_node(rows.clone(), move |name, key, input, renderer| match name {
             "sidebar.thread-row" => Ok(renderer.slot("render", key, &[input])),
+            "sidebar.thread-menu" => Ok(renderer.slot("contextMenu", key, &[input])),
             "panel.right" => Ok(renderer.slot("panel", key, &[input])),
             "git.summary" => Ok(renderer.slot("summary", key, &[input])),
             "thread.header" => Ok(renderer.slot("header", key, &[input, machine.clone()])),
@@ -782,6 +783,7 @@ pub fn live(path: std::path::PathBuf) -> Window {
     let slot = slot_node(rows.clone(), |name, key, input, renderer| {
         let entry = match name {
             "sidebar.thread-row" => "render",
+            "sidebar.thread-menu" => "contextMenu",
             "sidebar.thread-preview" => "preview",
             "thread.header" => "header",
             "thread.content" => "thread",
@@ -1303,10 +1305,10 @@ fn view(state: &Window, cx: &mut Cx<Window>) -> El {
                 .pin(Some(0.), Some(0.), Some(0.), Some(0.))
                 .overlay_target(crate::view::FLOATING),
         )
-        .on_any_press(|window: &mut Window, _, _, tx| {
+        .on_any_press(|window: &mut Window, button, _, tx| {
             window.cancel_menu_hover(tx);
             window.hover.due = None;
-            if window.hover.shown.take().is_none() {
+            if button != rune::PointerButton::Secondary && window.hover.shown.take().is_none() {
                 tx.live_only();
             }
         })
@@ -1469,9 +1471,9 @@ pub fn spec() -> AppSpec<Window> {
             let mut telemetry = s.telemetry.borrow_mut();
             let presented = telemetry.record_present(t, now);
             if telemetry.hud_visible || telemetry.menu_perf_visible {
-                let due_push = telemetry
-                    .last_hud_push
-                    .is_none_or(|at| now.saturating_duration_since(at) >= std::time::Duration::from_millis(125));
+                let due_push = telemetry.last_hud_push.is_none_or(|at| {
+                    now.saturating_duration_since(at) >= std::time::Duration::from_millis(125)
+                });
                 if presented && due_push {
                     if telemetry.hud_visible {
                         telemetry.hud_rev = telemetry.hud_rev.wrapping_add(1);

@@ -29,6 +29,7 @@ let open = null;
 let sub = null;
 let renaming = null;
 let target = null;
+let ctx = null;
 const pinnedFrom = new Map();
 const snoozedFrom = new Map();
 const neverSettles = new Set();
@@ -40,11 +41,38 @@ function tokens(count) {
 function toggle(name) {
   open = open === name ? null : name;
   sub = null;
+  if (open && ctx) ctx = { ...ctx, open: null, sub: null };
 }
 
 function close() {
   open = null;
   sub = null;
+}
+
+function headerCtrl(threadId) {
+  return {
+    get open() {
+      return open;
+    },
+    get sub() {
+      return sub;
+    },
+    setSub(key) {
+      sub = key;
+    },
+    openDialog(kind) {
+      open = kind;
+      sub = null;
+      if (kind === "handoff") target = null;
+    },
+    close,
+    onRename() {
+      renaming = threadId;
+    },
+    onHandoff() {
+      patch(threadId, { openHandoff: true });
+    },
+  };
 }
 
 function waitsOnYou(thread) {
@@ -207,21 +235,26 @@ function detailsMenu(machine, threadId, live) {
   ]);
 }
 
-function act(run) {
+function actWith(closeMenu, run) {
   return () => {
     run();
-    close();
+    closeMenu();
   };
 }
 
-function options(thread, invoke, find, panelSearch, autoSettle, canDelete, deletion) {
-  const action = (command, fixture) => act(invoke ? () => invoke(command) : fixture);
+function act(run) {
+  return actWith(close, run);
+}
+
+function options(thread, invoke, find, panelSearch, autoSettle, canDelete, deletion, ctrl) {
+  const run = (fn) => actWith(ctrl.close, fn);
+  const action = (command, fixture) => run(invoke ? () => invoke(command) : fixture);
   const settled = thread.section === "settled";
   const threadId = thread.threadId;
   const departed = thread.move?.state === "departed";
   const pinned = thread.section === "pinned";
-  const option = menuItems(sub, (key) => {
-    sub = key;
+  const option = menuItems(ctrl.sub, (key) => {
+    ctrl.setSub(key);
   });
   const item = (key, symbol, title, onPress) =>
     option({ key: "options-" + key, symbol, title, onPress });
@@ -230,7 +263,7 @@ function options(thread, invoke, find, panelSearch, autoSettle, canDelete, delet
   return menu({ key: "thread-options-menu", width: 280, label: "Thread options" }, [
     option({
       key: "options-find",
-      onPress: find ? act(find) : undefined,
+      onPress: find ? run(find) : undefined,
       symbol: "find",
       title: "Find in thread",
       trailing: panelSearch
@@ -252,7 +285,7 @@ function options(thread, invoke, find, panelSearch, autoSettle, canDelete, delet
     item(
       "settle",
       "settled",
-      settled ? "Unsettle thread" : "Settle thread",
+      settled ? "Reopen thread" : "Settle thread",
       !settled && (thread.working || waitsOnYou(thread))
         ? undefined
         : action(settled ? "threads.unsettle" : "threads.settle", () =>
@@ -278,16 +311,7 @@ function options(thread, invoke, find, panelSearch, autoSettle, canDelete, delet
       ),
     ),
     menuDivider(),
-    item(
-      "rename",
-      "rename",
-      "Rename thread",
-      departed
-        ? undefined
-        : act(() => {
-            renaming = threadId;
-          }),
-    ),
+    item("rename", "rename", "Rename thread", departed ? undefined : run(() => ctrl.onRename())),
     invoke ? null : item("regenerate", "regenerate", "Regenerate title"),
     invoke ? null : more("move", "move", "Move to project", thread.working || departed),
     item(
@@ -297,12 +321,8 @@ function options(thread, invoke, find, panelSearch, autoSettle, canDelete, delet
       thread.working || waitsOnYou(thread) || (!invoke && thread.move)
         ? undefined
         : invoke
-          ? act(() => patch(threadId, { openHandoff: true }))
-          : () => {
-              open = "handoff";
-              sub = null;
-              target = null;
-            },
+          ? run(() => ctrl.onHandoff())
+          : () => ctrl.openDialog("handoff"),
     ),
     more("auto-settle", "clock", "Auto-settle behavior", autoSettle == null),
     menuDivider(),
@@ -315,21 +335,21 @@ function options(thread, invoke, find, panelSearch, autoSettle, canDelete, delet
       danger: true,
       onPress: canDelete
         ? () => {
-            if (open !== "options") return;
+            if (ctrl.open !== "options") return;
             if (!deletion || (!deletion.key && Date.now() - deletion.checkedAt > 10000))
               invoke?.("threads.checkDelete");
-            open = "delete";
-            sub = null;
+            ctrl.openDialog("delete");
           }
         : undefined,
     }),
   ]);
 }
 
-function submenu(thread, projects, now, invoke, autoSettle) {
+function submenu(thread, projects, now, invoke, autoSettle, ctrl) {
+  const run = (fn) => actWith(ctrl.close, fn);
   const threadId = thread.threadId;
-  const key = "options-" + sub + "-menu";
-  if (sub === "snooze")
+  const key = "options-" + ctrl.sub + "-menu";
+  if (ctrl.sub === "snooze")
     return menu(
       { key, width: 220, label: "Snooze" },
       snoozeTimes(invoke ? Date.now() : Date.parse(now)).map((time) =>
@@ -337,7 +357,7 @@ function submenu(thread, projects, now, invoke, autoSettle) {
           key: "snooze-" + time.id,
           title: time.title,
           trailing: [label(time.when, "meta")],
-          onPress: act(() => {
+          onPress: run(() => {
             const until = time.until.toISOString();
             if (invoke) return invoke("threads.snooze", { until });
             snoozedFrom.set(threadId, thread.section);
@@ -346,9 +366,9 @@ function submenu(thread, projects, now, invoke, autoSettle) {
         }),
       ),
     );
-  if (sub === "auto-settle") {
+  if (ctrl.sub === "auto-settle") {
     const choose = (enabled) =>
-      act(() => {
+      run(() => {
         if (enabled === autoSettle) return;
         if (invoke) return invoke("threads.setAutoSettle", { enabled });
         if (enabled) neverSettles.delete(threadId);
@@ -369,7 +389,7 @@ function submenu(thread, projects, now, invoke, autoSettle) {
       }),
     ]);
   }
-  if (sub === "move")
+  if (ctrl.sub === "move")
     return menu(
       { key, width: 220, label: "Move to project" },
       projects.map((project) =>
@@ -378,17 +398,17 @@ function submenu(thread, projects, now, invoke, autoSettle) {
           leading: tile(project, 16),
           title: project.title,
           marked: project.id === thread.projectId,
-          onPress: act(() => {
+          onPress: run(() => {
             if (project.id !== thread.projectId) patch(threadId, { projectId: project.id });
           }),
         }),
       ),
     );
-  if (sub === "copy") {
+  if (ctrl.sub === "copy") {
     const copy = (id, symbol, title, text) =>
       text
         ? copyText({ text }, [
-            menuItem({ key: "copy-" + id, symbol, title, onPress: act(() => {}) }),
+            menuItem({ key: "copy-" + id, symbol, title, onPress: run(() => {}) }),
           ])
         : null;
     return menu({ key, width: 200, label: "Copy" }, [
@@ -400,7 +420,7 @@ function submenu(thread, projects, now, invoke, autoSettle) {
   return null;
 }
 
-function confirmDelete(thread, invoke, deletion, busy, dismiss) {
+function confirmDelete(thread, invoke, deletion, busy, dismiss, ctrl) {
   const warning = deletion?.warning;
   const checking = !!deletion?.key;
   const discardWorktree = deletion?.discardWorktree;
@@ -459,10 +479,10 @@ function confirmDelete(thread, invoke, deletion, busy, dismiss) {
               danger: true,
               disabled: busy || checking || (!!invoke && !deletion?.allowed && !discardWorktree),
               onPress: () => {
-                if (open !== "delete") return;
+                if (ctrl.open !== "delete") return;
                 if (invoke) return invoke("threads.delete", { discardWorktree });
                 patch(thread.threadId, { deleted: true });
-                close();
+                ctrl.close();
               },
             }),
       ]),
@@ -470,7 +490,7 @@ function confirmDelete(thread, invoke, deletion, busy, dismiss) {
   );
 }
 
-function handoff(thread, project, machines) {
+function handoff(thread, project, machines, ctrl) {
   const chosen =
     machines.find((link) => link.usable && link.name === target) ??
     machines.find((link) => link.usable);
@@ -525,14 +545,14 @@ function handoff(thread, project, machines) {
         : null,
       dialogActions(
         [
-          button({ key: "handoff-cancel", compact: true, title: "Cancel", onPress: close }),
+          button({ key: "handoff-cancel", compact: true, title: "Cancel", onPress: ctrl.close }),
           button({
             key: "handoff-move",
             compact: true,
             title: chosen ? "Move to " + chosen.name : "Move thread",
             primary: true,
             onPress: chosen
-              ? act(() =>
+              ? actWith(ctrl.close, () =>
                   patch(thread.threadId, { move: { state: "departed", machine: chosen.name } }),
                 )
               : undefined,
@@ -700,6 +720,7 @@ module.exports = function header(
           if (open === "options" && canDelete) invoke?.("threads.checkDelete");
         },
   });
+  const ctrl = headerCtrl(thread.threadId);
   return heading(thread.threadId, project, compact, [
     threadTitle(thread, invoke),
     row({ key: "options-anchor", ml: -15, pl: 15, shrink: false }, [
@@ -728,7 +749,9 @@ module.exports = function header(
       }),
     ]),
     open === "options"
-      ? optionsPopover(options(thread, invoke, find, panelSearch, autoSettle, canDelete, deletion))
+      ? optionsPopover(
+          options(thread, invoke, find, panelSearch, autoSettle, canDelete, deletion, ctrl),
+        )
       : null,
     open === "options" && sub
       ? anchored(
@@ -739,13 +762,16 @@ module.exports = function header(
             align: "start",
             gap: 4,
           },
-          [submenu(thread, projects, now, invoke, autoSettle)],
+          [submenu(thread, projects, now, invoke, autoSettle, ctrl)],
         )
       : null,
     open === "delete"
-      ? optionsPopover(confirmDelete(thread, invoke, deletion, busy, dismissDelete), dismissDelete)
+      ? optionsPopover(
+          confirmDelete(thread, invoke, deletion, busy, dismissDelete, ctrl),
+          dismissDelete,
+        )
       : null,
-    open === "handoff" ? optionsPopover(handoff(thread, project, machines)) : null,
+    open === "handoff" ? optionsPopover(handoff(thread, project, machines, ctrl)) : null,
     open === "details" && (machine || details)
       ? anchored(
           {
@@ -781,6 +807,98 @@ module.exports = function header(
 module.exports.reset = function reset() {
   close();
   renaming = null;
+};
+
+module.exports.closeContext = function closeContext() {
+  if (ctx) ctx = { ...ctx, open: null, sub: null };
+};
+
+module.exports.contextMenu = function contextMenu(
+  view,
+  { thread, project, projects, token, panel },
+  { now, machines, invoke, busy, find, autoSettle, canDelete = !thread.working, deletion },
+) {
+  const threadId = thread.threadId;
+  if (!ctx || ctx.token !== token) {
+    close();
+    ctx = { token, threadId, open: "options", sub: null };
+  }
+  if (!ctx.open) return null;
+  if (!invoke) autoSettle = !neverSettles.has(threadId);
+  if (ctx.sub === "auto-settle" && autoSettle == null) ctx.sub = null;
+  const closeCtx = () => {
+    ctx = { token, threadId, open: null, sub: null };
+    patch(threadId, { closeThreadMenu: token });
+  };
+  if (ctx.open === "delete" && (!canDelete || (invoke && !deletion))) {
+    closeCtx();
+    return null;
+  }
+  const dismissDelete = () => {
+    if (deletion?.warning && !busy) patch(threadId, { deleteError: null });
+    closeCtx();
+  };
+  const ctrl = {
+    get open() {
+      return ctx?.open ?? null;
+    },
+    get sub() {
+      return ctx?.sub ?? null;
+    },
+    setSub(key) {
+      if (ctx) ctx.sub = key;
+    },
+    openDialog(kind) {
+      if (!ctx) return;
+      ctx.open = kind;
+      ctx.sub = null;
+      if (kind === "handoff") target = null;
+    },
+    close: closeCtx,
+    onRename() {
+      patch(threadId, { renameThread: true });
+    },
+    onHandoff() {
+      patch(threadId, { selectThread: true, openHandoff: true });
+    },
+  };
+  const panelSearch = panel === "code" || panel === "terminal";
+  const popover = (child, onDismiss = closeCtx) =>
+    anchored(
+      {
+        key: "popover-sidebar-thread-options",
+        anchor: threadId,
+        focusReturn: threadId,
+        side: "right",
+        align: "start",
+        gap: 4,
+        onDismiss,
+      },
+      [child],
+    );
+  return box({ key: "sidebar-thread-menu-" + threadId }, [
+    ctx.open === "options"
+      ? popover(options(thread, invoke, find, panelSearch, autoSettle, canDelete, deletion, ctrl))
+      : null,
+    ctx.open === "options" && ctx.sub
+      ? anchored(
+          {
+            anchor: "options-" + ctx.sub,
+            onClose: () => {
+              if (ctx) ctx.sub = null;
+            },
+            side: "right",
+            align: "start",
+            gap: 4,
+          },
+          [submenu(thread, projects ?? [], now, invoke, autoSettle, ctrl)],
+        )
+      : null,
+    ctx.open === "delete"
+      ? popover(confirmDelete(thread, invoke, deletion, busy, dismissDelete, ctrl), dismissDelete)
+      : null,
+    ctx.open === "handoff" ? popover(handoff(thread, project, machines, ctrl)) : null,
+  ]);
 };
 
 module.exports.draft = (project, compact) =>

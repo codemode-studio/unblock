@@ -636,3 +636,647 @@ fn opening_an_unlisted_thread_uses_its_snapshot_without_losing_the_current_draft
         Some("Keep this draft")
     );
 }
+
+fn right_click(rt: &mut Runtime<Window>, key: &str) {
+    let (x, y) = rt
+        .find(key)
+        .unwrap_or_else(|| panic!("missing element {key:?} to right-click"));
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    rt.frame(0.2);
+}
+
+#[test]
+fn sidebar_thread_hover_quick_actions_snooze_settle_and_reopen_without_layout_shift() {
+    let (mut rt, rx) = live_header();
+    sidebar_change(
+        &mut rt,
+        json!({
+            "kind": "snapshot",
+            "rows": [
+                {
+                    "threadId": "t",
+                    "projectId": "p",
+                    "title": "Active thread with a long title for hover check",
+                    "section": "active",
+                    "orderKey": "a",
+                    "updatedAt": "2026-12-15T10:10:00Z",
+                    "providerInstanceId": "scripted"
+                },
+                {
+                    "threadId": "s",
+                    "projectId": "p",
+                    "title": "Settled thread",
+                    "section": "settled",
+                    "orderKey": "b",
+                    "updatedAt": "2026-12-14T10:10:00Z",
+                    "settledAt": "2026-12-14T11:00:00Z",
+                    "providerInstanceId": "scripted"
+                }
+            ],
+            "projects": [{"id": "p", "workspaceRoot": "/repo", "title": "Project"}],
+            "olderSettled": []
+        }),
+    );
+    rt.frame(0.4);
+    let _ = rx.try_iter().count();
+
+    let row_before = rect(&rt, "t");
+    let title_before = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.text.as_deref() == Some("Active thread with a long title for hover check"))
+        .expect("missing active thread title")
+        .rect;
+    assert!(
+        element(&rt, "thread-actions-t").opacity < 0.01,
+        "hover quick actions must stay hidden at rest"
+    );
+
+    let (hx, hy) = rt.find("t").unwrap();
+    rt.pointer_move(hx, hy);
+    rt.frame(0.2);
+
+    let row_after = rect(&rt, "t");
+    let title_after = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.text.as_deref() == Some("Active thread with a long title for hover check"))
+        .expect("missing active thread title after hover")
+        .rect;
+    assert_eq!(
+        row_after, row_before,
+        "hovering row must not shift row bounds"
+    );
+    assert_eq!(
+        title_after, title_before,
+        "hovering row must not shift title"
+    );
+    assert!(
+        element(&rt, "thread-actions-t").opacity > 0.99,
+        "hover quick actions must fade in on hover"
+    );
+
+    let snooze_el = element(&rt, "thread-snooze-t");
+    let settle_el = element(&rt, "thread-settle-t");
+    assert_eq!(snooze_el.label.as_deref(), Some("Snooze"));
+    assert_eq!(settle_el.label.as_deref(), Some("Settle"));
+    assert!(
+        settle_el.rect[0] - (snooze_el.rect[0] + snooze_el.rect[2]) >= 4.,
+        "quick action buttons must have at least 4px gap"
+    );
+
+    rt.click("thread-snooze-t");
+    rt.frame(0.2);
+    assert!(
+        rt.find("thread-snooze-menu").is_some(),
+        "clicking Snooze quick action must open the Snooze time submenu"
+    );
+    let snooze_choice = rt
+        .elements()
+        .into_iter()
+        .find_map(|e| e.key.filter(|k| k.starts_with("thread-snooze-time-")))
+        .expect("missing snooze time option");
+    rt.click(&snooze_choice);
+    rt.frame(0.2);
+    let snooze_rpc = rx
+        .try_iter()
+        .find(|f| f["params"]["id"] == "threads.snooze")
+        .expect("expected threads.snooze command");
+    assert_eq!(snooze_rpc["params"]["input"]["threadId"], "t");
+    assert!(snooze_rpc["params"]["input"]["until"].is_string());
+    reply(&mut rt, &snooze_rpc, json!({}));
+
+    rt.pointer_move(hx, hy);
+    rt.frame(0.2);
+    rt.click("thread-settle-t");
+    rt.frame(0.2);
+    let settle_rpc = rx
+        .try_iter()
+        .find(|f| f["params"]["id"] == "threads.settle")
+        .expect("expected threads.settle command");
+    assert_eq!(settle_rpc["params"]["input"], json!({"threadId": "t"}));
+    reply(&mut rt, &settle_rpc, json!({}));
+
+    rt.click("settled");
+    rt.frame(0.5);
+    let (sx, sy) = rt.find("s").unwrap();
+    rt.pointer_move(sx, sy);
+    rt.frame(0.2);
+    assert_eq!(
+        element(&rt, "thread-settle-s").label.as_deref(),
+        Some("Reopen")
+    );
+    rt.click("thread-settle-s");
+    rt.frame(0.2);
+    let reopen_rpc = rx
+        .try_iter()
+        .find(|f| f["params"]["id"] == "threads.unsettle")
+        .expect("expected threads.unsettle command for reopening settled thread");
+    assert_eq!(reopen_rpc["params"]["input"], json!({"threadId": "s"}));
+    reply(&mut rt, &reopen_rpc, json!({}));
+}
+
+#[test]
+fn sidebar_thread_right_click_opens_exact_header_thread_options_menu() {
+    let mut fixture = desktop_runtime();
+    fixture.click("thread-003");
+    fixture.frame(0.5);
+    fixture.click("thread-options");
+    fixture.frame(0.3);
+    let header_items: Vec<(String, Option<String>)> = fixture
+        .elements()
+        .into_iter()
+        .filter(|e| !e.exiting && e.role == "menuitem")
+        .map(|e| (e.key.unwrap_or_default(), e.label))
+        .collect();
+    assert!(!header_items.is_empty());
+    press(&mut fixture, rune::Key::Escape);
+    fixture.frame(0.2);
+    assert!(fixture.find("thread-options-menu").is_none());
+
+    right_click(&mut fixture, "thread-003");
+    assert!(
+        fixture.find("thread-options-menu").is_some(),
+        "right-clicking sidebar thread row must open thread-options-menu"
+    );
+    let context_items: Vec<(String, Option<String>)> = fixture
+        .elements()
+        .into_iter()
+        .filter(|e| !e.exiting && e.role == "menuitem")
+        .map(|e| (e.key.unwrap_or_default(), e.label))
+        .collect();
+    assert_eq!(
+        context_items, header_items,
+        "sidebar right-click menu items must exactly match header thread options menu"
+    );
+    press(&mut fixture, rune::Key::Escape);
+    fixture.frame(0.2);
+    assert!(fixture.find("thread-options-menu").is_none());
+
+    let (mut rt, rx) = live_header();
+    sidebar_change(
+        &mut rt,
+        json!({
+            "kind": "snapshot",
+            "rows": [
+                {
+                    "threadId": "t",
+                    "projectId": "p",
+                    "title": "Selected thread",
+                    "section": "active",
+                    "orderKey": "a",
+                    "updatedAt": "2026-12-15T10:10:00Z",
+                    "providerInstanceId": "scripted"
+                },
+                {
+                    "threadId": "other",
+                    "projectId": "p",
+                    "title": "Background thread",
+                    "section": "active",
+                    "orderKey": "b",
+                    "branch": "feat/context-menu",
+                    "worktreePath": "/repo/.un/worktrees/other",
+                    "updatedAt": "2026-12-15T10:00:00Z",
+                    "providerInstanceId": "scripted"
+                }
+            ],
+            "projects": [{"id": "p", "workspaceRoot": "/repo", "title": "Project"}],
+            "olderSettled": []
+        }),
+    );
+    rt.frame(0.4);
+    let _ = rx.try_iter().count();
+
+    right_click(&mut rt, "other");
+    assert!(rt.find("thread-options-menu").is_some());
+    assert!(
+        rt.find("selection-t").is_some(),
+        "right-clicking background thread must not change active selection"
+    );
+    for key in [
+        "options-find",
+        "options-pin",
+        "options-settle",
+        "options-snooze",
+        "options-unread",
+        "options-rename",
+        "options-handoff",
+        "options-auto-settle",
+        "options-copy",
+        "options-delete",
+    ] {
+        assert!(rt.find(key).is_some(), "missing context menu item {key}");
+    }
+
+    rt.click("options-copy");
+    rt.frame(0.2);
+    assert!(rt.find("options-copy-menu").is_some());
+    assert!(rt.find("copy-path").is_some());
+    assert!(rt.find("copy-branch").is_some());
+    assert!(rt.find("copy-thread-id").is_some());
+    press(&mut rt, rune::Key::Escape);
+    rt.frame(0.2);
+    assert!(rt.find("options-copy-menu").is_none());
+    assert!(rt.find("thread-options-menu").is_some());
+
+    rt.click("options-pin");
+    rt.frame(0.2);
+    let pin_rpc = rx
+        .try_iter()
+        .find(|f| f["params"]["id"] == "threads.pin")
+        .expect("expected threads.pin from sidebar context menu");
+    assert_eq!(pin_rpc["params"]["input"], json!({"threadId": "other"}));
+    reply(&mut rt, &pin_rpc, json!({}));
+
+    right_click(&mut rt, "other");
+    rt.click("options-rename");
+    rt.frame(0.2);
+    assert_eq!(focused(&rt).as_deref(), Some("rename-other"));
+    rt.paste("Renamed from menu");
+    press(&mut rt, rune::Key::Enter);
+    rt.frame(0.2);
+    let rename_rpc = rx
+        .try_iter()
+        .find(|f| f["params"]["id"] == "threads.rename")
+        .expect("expected threads.rename from sidebar context menu");
+    assert_eq!(
+        rename_rpc["params"]["input"],
+        json!({"threadId": "other", "title": "Renamed from menu"})
+    );
+}
+
+#[test]
+fn sidebar_project_card_header_and_rows_have_symmetrical_left_and_right_padding() {
+    let (mut rt, rx) = live_header();
+    sidebar_change(
+        &mut rt,
+        json!({
+            "kind": "snapshot",
+            "rows": [
+                {
+                    "threadId": "t1",
+                    "projectId": "ade",
+                    "title": "First ade thread",
+                    "section": "active",
+                    "orderKey": "a",
+                    "updatedAt": "2026-12-15T10:10:00Z",
+                    "providerInstanceId": "scripted"
+                },
+                {
+                    "threadId": "t2",
+                    "projectId": "ade",
+                    "title": "Second ade thread",
+                    "section": "active",
+                    "orderKey": "b",
+                    "updatedAt": "2026-12-15T08:00:00Z",
+                    "providerInstanceId": "scripted"
+                }
+            ],
+            "projects": [{"id": "ade", "workspaceRoot": "/repo/ade", "title": "ade"}],
+            "olderSettled": []
+        }),
+    );
+    workspace_action(&mut rt, "by-project");
+    rt.frame(0.4);
+    let list = rx
+        .try_iter()
+        .find(|f| f["params"]["id"] == "projects.list")
+        .unwrap();
+    reply(
+        &mut rt,
+        &list,
+        json!({"projects": [{"id": "ade", "title": "ade", "workspaceRoot": "/repo/ade"}]}),
+    );
+    rt.frame(0.4);
+    if rt.find("t1").is_none() {
+        rt.click("ade");
+        rt.frame(0.4);
+    }
+    rt.pointer_move(600., 400.);
+    rt.frame(0.2);
+
+    let elements = rt.elements();
+    let card = elements
+        .iter()
+        .find(|e| e.radius == 10. && e.path.contains("/sidebar-rows/project-row-ade"))
+        .expect("missing open ade project card");
+    let card_left = card.rect[0];
+    let card_right = card.rect[0] + card.rect[2];
+
+    let header_face = element(&rt, "highlight-ade");
+    assert_eq!(
+        header_face.rect[0] - card_left,
+        card_right - (header_face.rect[0] + header_face.rect[2]),
+        "project header highlight face must be inset symmetrically"
+    );
+
+    let header_el = element(&rt, "ade");
+    let header_prefix = format!("{}/", header_el.path);
+    let header_title = elements
+        .iter()
+        .find(|e| e.path.starts_with(&header_prefix) && e.text.as_deref() == Some("ade"))
+        .expect("missing project header title");
+    let header_leading_left = elements
+        .iter()
+        .filter(|e| {
+            e.path.starts_with(&header_prefix)
+                && e.opacity > 0.01
+                && e.rect[2] > 0.
+                && e.rect[0] + e.rect[2] <= header_title.rect[0]
+        })
+        .map(|e| e.rect[0])
+        .fold(f32::INFINITY, f32::min);
+    let header_trailing_right = elements
+        .iter()
+        .filter(|e| {
+            e.path.starts_with(&header_prefix)
+                && e.opacity > 0.01
+                && e.rect[2] > 0.
+                && e.rect[0] >= header_title.rect[0] + header_title.rect[2]
+                && (e.text.is_some() || e.role == "icon" || e.fill.a > 0.)
+        })
+        .map(|e| e.rect[0] + e.rect[2])
+        .fold(f32::NEG_INFINITY, f32::max);
+    assert!(
+        ((header_leading_left - card_left) - (card_right - header_trailing_right)).abs() < 0.01,
+        "project card header left pad ({}) != right pad ({})",
+        header_leading_left - card_left,
+        card_right - header_trailing_right
+    );
+
+    let (ax, ay) = rt.find("ade").unwrap();
+    rt.pointer_move(ax, ay);
+    rt.frame(0.2);
+    let ade_more = element(&rt, "options-ade");
+    let ade_more_right_pad = card_right - (ade_more.rect[0] + ade_more.rect[2]);
+    assert!(
+        (ade_more_right_pad - (header_leading_left - card_left)).abs() < 0.01,
+        "hovered project card header button right pad ({ade_more_right_pad}) != left pad ({})",
+        header_leading_left - card_left
+    );
+    rt.pointer_move(600., 400.);
+    rt.frame(0.2);
+
+    for tid in ["t1", "t2"] {
+        let row_face = element(&rt, &format!("highlight-{tid}"));
+        assert_eq!(
+            row_face.rect[0] - card_left,
+            card_right - (row_face.rect[0] + row_face.rect[2]),
+            "thread {tid} highlight face must be inset symmetrically"
+        );
+        let content = element(&rt, &format!("content-{tid}"));
+        let left_pad = content.rect[0] - card_left;
+        let right_pad = card_right - (content.rect[0] + content.rect[2]);
+        assert!(
+            (left_pad - right_pad).abs() < 0.01,
+            "thread {tid} left pad ({left_pad}) != right pad ({right_pad})"
+        );
+        assert!(
+            (left_pad - (header_leading_left - card_left)).abs() < 0.01,
+            "thread {tid} left pad ({left_pad}) must match header left pad ({})",
+            header_leading_left - card_left
+        );
+    }
+
+    let (x, y) = rt.find("t1").unwrap();
+    rt.pointer_move(x, y);
+    rt.frame(0.2);
+    let actions = element(&rt, "thread-actions-t1");
+    let actions_right_pad = card_right - (actions.rect[0] + actions.rect[2]);
+    let content_left_pad = element(&rt, "content-t1").rect[0] - card_left;
+    assert!(
+        (actions_right_pad - content_left_pad).abs() < 0.01,
+        "hovered quick actions right pad ({actions_right_pad}) != row left pad ({content_left_pad})"
+    );
+}
+
+#[test]
+fn sidebar_bots_and_settled_collapse_and_expand_smoothly_without_jumping() {
+    let (mut rt, rx) = live_header();
+    rt.click("Bots");
+    rt.frame(0.2);
+    rt.click("Bots");
+    rt.frame(0.2);
+    let bots_list = rx
+        .try_iter()
+        .find(|f| f["params"]["id"] == "bots.list")
+        .unwrap();
+    reply(
+        &mut rt,
+        &bots_list,
+        json!({
+            "bots": [
+                {"id": "b1", "name": "Chief of Staff", "avatar": {"color": "blue"}},
+                {"id": "b2", "name": "Shipwright", "avatar": {"color": "green"}},
+                {"id": "b3", "name": "Courier", "avatar": {"color": "purple"}}
+            ]
+        }),
+    );
+    sidebar_change(
+        &mut rt,
+        json!({
+            "kind": "snapshot",
+            "rows": [
+                {
+                    "threadId": "t1",
+                    "projectId": "p",
+                    "title": "Active 1",
+                    "section": "active",
+                    "orderKey": "a",
+                    "updatedAt": "2026-12-15T10:10:00Z",
+                    "providerInstanceId": "scripted"
+                },
+                {
+                    "threadId": "t2",
+                    "projectId": "p",
+                    "title": "Active 2",
+                    "section": "active",
+                    "orderKey": "b",
+                    "updatedAt": "2026-12-15T10:05:00Z",
+                    "providerInstanceId": "scripted"
+                },
+                {
+                    "threadId": "s1",
+                    "projectId": "p",
+                    "title": "Settled 1",
+                    "section": "settled",
+                    "orderKey": "c",
+                    "updatedAt": "2026-12-14T10:00:00Z",
+                    "settledAt": "2026-12-14T11:00:00Z",
+                    "providerInstanceId": "scripted"
+                },
+                {
+                    "threadId": "s2",
+                    "projectId": "p",
+                    "title": "Settled 2",
+                    "section": "settled",
+                    "orderKey": "d",
+                    "updatedAt": "2026-12-13T10:00:00Z",
+                    "settledAt": "2026-12-13T11:00:00Z",
+                    "providerInstanceId": "scripted"
+                }
+            ],
+            "projects": [{"id": "p", "workspaceRoot": "/repo", "title": "Project"}],
+            "olderSettled": []
+        }),
+    );
+    rt.frame(0.5);
+
+    let settled_rest_y = rect(&rt, "settled")[1];
+    let active_open_y = rect(&rt, "active")[1];
+    let list_bottom = rect(&rt, "sidebar-rows")[1] + rect(&rt, "sidebar-rows")[3];
+    let view_bottom = rect(&rt, "sidebar-rows-viewport")[1] + rect(&rt, "sidebar-rows-viewport")[3];
+    assert!(
+        (list_bottom - view_bottom).abs() < 1.0,
+        "sidebar-rows bottom ({list_bottom}) must align with viewport bottom ({view_bottom})"
+    );
+
+    // Collapse Bots: Active glides smoothly upward while Settled stays anchored at bottom.
+    rt.click("Bots");
+    let mut mid_active_ys = Vec::new();
+    for _ in 0..18 {
+        rt.frame(1. / 60.);
+        let settled_y = rect(&rt, "settled")[1];
+        assert!(
+            (settled_y - settled_rest_y).abs() < 1.5,
+            "Settled jumped during Bots collapse: expected ~{settled_rest_y}, got {settled_y}"
+        );
+        mid_active_ys.push(rect(&rt, "active")[1]);
+    }
+    rt.frame(0.5);
+    let active_closed_y = rect(&rt, "active")[1];
+    assert!(
+        active_closed_y < active_open_y - 30.,
+        "collapsing Bots must move Active upward"
+    );
+    assert!(
+        mid_active_ys
+            .iter()
+            .any(|&y| y > active_closed_y + 5. && y < active_open_y - 5.),
+        "Bots collapse must animate smoothly instead of snapping: {mid_active_ys:?}"
+    );
+
+    // Expand Bots back: Settled stays anchored with no jump.
+    rt.click("Bots");
+    for _ in 0..18 {
+        rt.frame(1. / 60.);
+        let settled_y = rect(&rt, "settled")[1];
+        assert!(
+            (settled_y - settled_rest_y).abs() < 1.5,
+            "Settled jumped during Bots expand: expected ~{settled_rest_y}, got {settled_y}"
+        );
+    }
+    rt.frame(0.5);
+
+    // Collapse and expand Active: Settled stays steady on every frame.
+    rt.click("active");
+    for _ in 0..18 {
+        rt.frame(1. / 60.);
+        let settled_y = rect(&rt, "settled")[1];
+        assert!(
+            (settled_y - settled_rest_y).abs() < 1.5,
+            "Settled jumped during Active collapse: expected ~{settled_rest_y}, got {settled_y}"
+        );
+    }
+    rt.frame(0.5);
+    rt.click("active");
+    for _ in 0..18 {
+        rt.frame(1. / 60.);
+        let settled_y = rect(&rt, "settled")[1];
+        assert!(
+            (settled_y - settled_rest_y).abs() < 1.5,
+            "Settled jumped during Active expand: expected ~{settled_rest_y}, got {settled_y}"
+        );
+    }
+    rt.frame(0.5);
+
+    // Expand and collapse Settled: moves smoothly (monotonic, no sudden snap/jump).
+    rt.click("settled");
+    let mut settled_expand_ys = Vec::new();
+    for _ in 0..18 {
+        rt.frame(1. / 60.);
+        settled_expand_ys.push(rect(&rt, "settled")[1]);
+    }
+    rt.frame(0.5);
+    let settled_open_y = rect(&rt, "settled")[1];
+    assert!(
+        settled_open_y < settled_rest_y - 40.,
+        "expanding Settled must lift Settled header above its rows"
+    );
+    assert!(
+        settled_expand_ys
+            .iter()
+            .any(|&y| y > settled_open_y + 5. && y < settled_rest_y - 5.),
+        "Settled expand must glide smoothly: {settled_expand_ys:?}"
+    );
+    for pair in settled_expand_ys.windows(2) {
+        assert!(
+            pair[1] <= pair[0] + 0.5,
+            "Settled expand must move monotonically upward without bouncing: {settled_expand_ys:?}"
+        );
+    }
+
+    // Collapse Settled back down: moves smoothly and monotonically back to rest.
+    rt.click("settled");
+    let mut settled_collapse_ys = Vec::new();
+    for _ in 0..18 {
+        rt.frame(1. / 60.);
+        settled_collapse_ys.push(rect(&rt, "settled")[1]);
+    }
+    rt.frame(0.5);
+    assert!(
+        (rect(&rt, "settled")[1] - settled_rest_y).abs() < 1.0,
+        "Settled collapse must return to bottom rest position"
+    );
+    assert!(
+        settled_collapse_ys
+            .iter()
+            .any(|&y| y > settled_open_y + 5. && y < settled_rest_y - 5.),
+        "Settled collapse must glide smoothly: {settled_collapse_ys:?}"
+    );
+    for pair in settled_collapse_ys.windows(2) {
+        assert!(
+            pair[1] >= pair[0] - 0.5,
+            "Settled collapse must move monotonically downward without bouncing: {settled_collapse_ys:?}"
+        );
+    }
+
+    // Switch to by-project and collapse/expand project card: Settled stays steady.
+    workspace_action(&mut rt, "by-project");
+    rt.frame(0.4);
+    let list = rx
+        .try_iter()
+        .find(|f| f["params"]["id"] == "projects.list")
+        .unwrap();
+    reply(
+        &mut rt,
+        &list,
+        json!({"projects": [{"id": "p", "title": "Project", "workspaceRoot": "/repo"}]}),
+    );
+    rt.frame(0.5);
+    if rt.find("t1").is_none() {
+        rt.click("p");
+        rt.frame(0.5);
+    }
+    let settled_project_y = rect(&rt, "settled")[1];
+    rt.click("p");
+    for _ in 0..18 {
+        rt.frame(1. / 60.);
+        let settled_y = rect(&rt, "settled")[1];
+        assert!(
+            (settled_y - settled_project_y).abs() < 1.5,
+            "Settled jumped during project card collapse: expected ~{settled_project_y}, got {settled_y}"
+        );
+    }
+    rt.frame(0.5);
+    rt.click("p");
+    for _ in 0..18 {
+        rt.frame(1. / 60.);
+        let settled_y = rect(&rt, "settled")[1];
+        assert!(
+            (settled_y - settled_project_y).abs() < 1.5,
+            "Settled jumped during project card expand: expected ~{settled_project_y}, got {settled_y}"
+        );
+    }
+}

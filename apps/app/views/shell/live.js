@@ -20,6 +20,7 @@ const panels = require("./panel");
 
 const lostGroupEdit = "Connection lost. Check the group before trying again.";
 const lostProjectEdit = "Connection lost. Check the project before trying again.";
+const lostThreadEdit = "Connection lost. Check the thread before trying again.";
 
 let data = { rows: [], projects: [], olderSettled: [] };
 let snapshot = sidebar.indexSidebar(data, []);
@@ -52,6 +53,7 @@ let connection = 0;
 let projectsList;
 const projectEdits = new Map();
 const groupEdits = new Map();
+const threadEdits = new Map();
 
 function invoke(id, input) {
   const key = "shell:" + ++serial;
@@ -130,18 +132,25 @@ function receive(frame) {
     initialWorkspace();
     return true;
   }
-  for (const edits of [projectEdits, groupEdits]) {
+  for (const edits of [projectEdits, groupEdits, threadEdits]) {
     for (const [id, edit] of edits) {
       if (!edit.key || edit.key !== frame.id) continue;
       const project = edits === projectEdits;
+      const thread = edits === threadEdits;
       if (frame.error) {
         const message = rpc.interrupted(frame.error)
           ? project
             ? lostProjectEdit
-            : lostGroupEdit
+            : thread
+              ? lostThreadEdit
+              : lostGroupEdit
           : rpc.reason(
               frame.error,
-              project ? "Unable to change the project." : "Unable to change the group.",
+              project
+                ? "Unable to change the project."
+                : thread
+                  ? "Unable to update the thread."
+                  : "Unable to change the group.",
             );
         edits.set(id, { title: edit.title, error: message });
       } else if (project && id === null && frame.result.project.archivedAt) {
@@ -315,6 +324,16 @@ function editGroup(group, name) {
   });
 }
 
+function invokeThread(threadId, command, fields) {
+  if (!connected || threadEdits.get(threadId)?.key) return;
+  const thread = snapshot.threads.get(threadId);
+  const title = thread?.title ? "“" + thread.title + "”" : "Thread";
+  threadEdits.set(threadId, {
+    title,
+    key: invoke(command, { threadId, ...fields }),
+  });
+}
+
 function disconnect() {
   connection++;
   if (groupingKey) {
@@ -327,8 +346,13 @@ function disconnect() {
   pages.disconnect();
   outgoing.length = 0;
   projectsList = null;
-  for (const edits of [projectEdits, groupEdits]) {
-    const message = edits === projectEdits ? lostProjectEdit : lostGroupEdit;
+  for (const edits of [projectEdits, groupEdits, threadEdits]) {
+    const message =
+      edits === projectEdits
+        ? lostProjectEdit
+        : edits === threadEdits
+          ? lostThreadEdit
+          : lostGroupEdit;
     for (const [id, edit] of edits)
       if (edit.key) edits.set(id, { title: edit.title, error: message });
   }
@@ -423,6 +447,7 @@ function toasts(draft, chrome, panel) {
       firstAvailable = false;
     }
   }
+  appendErrors(threadEdits, "thread-error");
   appendErrors(groupEdits, "group-error");
   appendErrors(projectEdits, "project-error", !projectValidation);
   if (!draft && layout === "by-project" && listError) {
@@ -469,6 +494,9 @@ module.exports = {
       if (patch.openBot) pages.chooseBot(patch.openBot);
       if (patch.openPairChat) pages.openPairChat(patch.openPairChat);
       if (patch.openRoutine) pages.openRoutine(patch.openRoutine);
+      if (patch.selectThread) select(id);
+      if (patch.closeThreadMenu !== undefined) sidebar.closeThreadMenu(patch.closeThreadMenu);
+      if (patch.renameThread) sidebar.startRenameThread(id);
       if (patch.deleteError) {
         deleteErrors.set(id, { ...patch.deleteError, active: !snapshot.threads.has(id) });
       } else if (patch.deleteError === null && !deleteErrors.get(id)?.active) {
@@ -627,6 +655,7 @@ module.exports = {
       panel.frame = pages.botInspector();
     const target = !projectsList && panel.sidebar && layout === "by-project" ? revealProject : null;
     if (target) revealProject = null;
+    snapshot.activePanel = panel.active;
     snapshot.spaces = pages.spaceManager.switcher();
     snapshot.live = {
       projects,
@@ -644,6 +673,8 @@ module.exports = {
       connected,
       editGroup,
       groupEdits,
+      invokeThread,
+      threadEdits,
       moreSettled,
       paging: !!paging,
       settledError,

@@ -27,6 +27,10 @@ module.exports = {
     if (!input.thread) return header.draft(threadView.draftProject(input), input.compact);
     return header(view, input, machine, session);
   },
+  contextMenu(view, input) {
+    if (!input.thread) return null;
+    return header.contextMenu(view, input, session);
+  },
   thread: threadView.render,
   draft: threadView.draft,
   summary(view, { threadId, kind }) {

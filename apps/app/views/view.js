@@ -75,6 +75,7 @@ function item(key, title, selected, onPress, children, options = {}) {
     pad = sidebarLayout.inner,
     selectedFill = "surface-1",
     preview,
+    onContextMenu,
     height = 32,
     top = 1,
     bottom = 1,
@@ -116,9 +117,11 @@ function item(key, title, selected, onPress, children, options = {}) {
       ...children,
     ],
   );
-  return preview
+  let result = preview
     ? ui.hoverIntent({ id: key, pressOnDown: true, openDelay: 350, closeDelay: 80 }, [node])
     : node;
+  if (onContextMenu) result = ui.contextMenu({ onOpen: onContextMenu }, [result]);
+  return result;
 }
 
 function chord(key, shift = false) {
@@ -411,22 +414,29 @@ function iconButton({
   iconSize = size < 28 ? 14 : 16,
   rotate,
   corner = size < 28 ? radius.md : radius.lg,
+  fill,
+  hover = "surface-hover",
+  border,
+  borderWidth,
+  focusable = true,
 }) {
   const node = ui.row(
     {
       key,
       role: "button",
       label: title,
-      ...action(onPress),
+      ...(onPress ? { onPress, focusable, hoverTransition: 0.1 } : { disabled: true }),
       w: size,
       h: size,
       center: true,
       shrink: false,
       radius: corner,
       rotate,
-      fill: pressed ? "surface-press" : undefined,
-      hover: "surface-hover",
+      fill: pressed ? "surface-press" : fill,
+      hover,
       press: "surface-press",
+      border,
+      borderWidth,
     },
     [icon(symbol, color, iconSize)],
   );
@@ -1180,6 +1190,7 @@ module.exports = {
   scrollStrip: ui.scrollStrip,
   reveal: ui.reveal,
   hoverIntent: ui.hoverIntent,
+  contextMenu: ui.contextMenu,
   row: ui.row,
   rich: ui.rich,
   markdown: ui.markdown,

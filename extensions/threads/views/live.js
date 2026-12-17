@@ -29,6 +29,9 @@ let active;
 let meter;
 let selectedThread;
 let deletion;
+let ctxDeletion;
+let ctxMeta;
+let pendingFind;
 let details;
 let find;
 let older;
@@ -711,10 +714,11 @@ function nonblank(value) {
   return typeof value === "string" && value.trim().length > 0;
 }
 
-function checkDelete(thread, folder, prefetch) {
+function checkDeleteInto(current, thread, folder, prefetch) {
   const { threadId, title, branch } = thread;
-  deletion = {
-    ...deletion,
+  return {
+    ...current,
+    threadId,
     title,
     folder,
     branch,
@@ -723,21 +727,25 @@ function checkDelete(thread, folder, prefetch) {
   };
 }
 
-function checkedDeletion({ result, error }) {
-  const { title, folder, branch } = deletion;
-  deletion = { title, folder, branch, checkedAt: Date.now() };
+function checkDelete(thread, folder, prefetch) {
+  deletion = checkDeleteInto(deletion, thread, folder, prefetch);
+}
+
+function parseDeletion(current, { result, error }) {
+  const { threadId, title, folder, branch } = current;
+  const next = { threadId, title, folder, branch, checkedAt: Date.now() };
   const fallback = "Could not verify that this thread can be deleted.";
   if (error) {
-    deletion.warning = rpc.reason(error, fallback);
-    return;
+    next.warning = rpc.reason(error, fallback);
+    return next;
   }
   const { allowed, reason, discardWorktree } = result ?? {};
   if (allowed === true && discardWorktree === undefined) {
-    deletion.allowed = true;
-    deletion.warning = null;
-    return;
+    next.allowed = true;
+    next.warning = null;
+    return next;
   }
-  deletion.warning = nonblank(reason) ? reason : fallback;
+  next.warning = nonblank(reason) ? reason : fallback;
   if (
     allowed === false &&
     nonblank(reason) &&
@@ -745,8 +753,13 @@ function checkedDeletion({ result, error }) {
     nonblank(discardWorktree.branch) &&
     Object.keys(discardWorktree).length === 2
   ) {
-    deletion.discardWorktree = discardWorktree;
+    next.discardWorktree = discardWorktree;
   }
+  return next;
+}
+
+function checkedDeletion(frame) {
+  deletion = parseDeletion(deletion, frame);
 }
 
 function receive(frame) {
@@ -773,6 +786,17 @@ function receive(frame) {
     }
   }
   if (deletion?.key && frame.id === deletion.key) return checkedDeletion(frame);
+  if (ctxDeletion?.key && frame.id === ctxDeletion.key) {
+    ctxDeletion = parseDeletion(ctxDeletion, frame);
+    return;
+  }
+  if (ctxMeta?.key && frame.id === ctxMeta.key) {
+    ctxMeta.key = null;
+    if (!frame.error && frame.result?.thread) {
+      ctxMeta.autoSettle = frame.result.thread.autoSettleDisabledAt == null;
+    }
+    return;
+  }
   if (older?.key && frame.id === older.key) return prepend(frame);
   if (find?.pending && frame.id === find.pending.key) return found(frame);
   if (machine?.key && frame.id === machine.key) {
@@ -928,6 +952,10 @@ function receive(frame) {
 function offline() {
   machine = null;
   details = null;
+  ctxDeletion = null;
+  ctxMeta = null;
+  pendingFind = null;
+  header.closeContext();
   terminal?.detach();
   terminal = null;
   reader = null;
@@ -1421,6 +1449,104 @@ module.exports = {
       },
     });
   },
+  contextMenu(view, input) {
+    if (!input.thread || !input.connected) {
+      header.closeContext();
+      return null;
+    }
+    const { thread, connected } = input;
+    const { threadId } = thread;
+    const project = input.project ?? (created?.threadId === threadId ? created.project : null);
+    const folder = thread.worktreePath ?? project?.workspaceRoot;
+    const isActive = active === threadId;
+    const current = isActive && loaded && selectedThread?.id === threadId;
+    const idle = isActive
+      ? current && !thread.working && !activeRun() && !awaitingRun && pending?.id !== "threads.send"
+      : !thread.working;
+    let check;
+    if (isActive) {
+      if (!idle || deletion?.folder !== folder || deletion?.branch !== thread.branch)
+        deletion = null;
+      if (idle && !deletion && !edits.get(threadId)?.key) checkDelete(thread, folder, true);
+      check = deletion;
+    } else {
+      if (
+        !idle ||
+        ctxDeletion?.threadId !== threadId ||
+        ctxDeletion?.folder !== folder ||
+        ctxDeletion?.branch !== thread.branch
+      )
+        ctxDeletion = null;
+      if (idle && !ctxDeletion && !edits.get(threadId)?.key)
+        ctxDeletion = checkDeleteInto(null, thread, folder, true);
+      check = ctxDeletion;
+    }
+    let autoSettle = null;
+    if (current) {
+      autoSettle = selectedThread.autoSettleDisabledAt == null;
+    } else {
+      if (!ctxMeta || ctxMeta.threadId !== threadId) {
+        ctxMeta = {
+          threadId,
+          autoSettle: null,
+          key: call("command.invoke", "threads.get", { threadId }),
+        };
+      }
+      autoSettle = ctxMeta.autoSettle;
+    }
+    return header.contextMenu(
+      view,
+      { ...input, project },
+      {
+        canDelete: idle && !check?.deleted,
+        deletion: check,
+        autoSettle,
+        find: connected
+          ? () => {
+              if (active === threadId) openFind();
+              else {
+                pendingFind = threadId;
+                timeline.patch(threadId, { selectThread: true });
+              }
+            }
+          : undefined,
+        busy: !connected || !!edits.get(threadId)?.key,
+        invoke(id, fields) {
+          if (!connected || edits.get(threadId)?.key) return;
+          if (id === "threads.checkDelete") {
+            if (!idle) return;
+            if (isActive) {
+              if (!loaded || check !== deletion) return;
+              if (check?.prefetch && check.key) check.prefetch = false;
+              else checkDelete(thread, folder, false);
+            } else {
+              if (check !== ctxDeletion) return;
+              if (check?.prefetch && check.key) check.prefetch = false;
+              else ctxDeletion = checkDeleteInto(ctxDeletion, thread, folder, false);
+            }
+          } else if (id === "threads.delete") {
+            const target = isActive ? deletion : ctxDeletion;
+            if (!idle || check !== target || !check || check.key) return;
+            const { discardWorktree } = check;
+            if ((!check.allowed && !discardWorktree) || fields?.discardWorktree !== discardWorktree)
+              return;
+            timeline.patch(threadId, { deleteError: null });
+            check.allowed = false;
+            const params = discardWorktree ? { threadId, discardWorktree } : { threadId };
+            edits.set(threadId, {
+              key: call("command.invoke", id, params),
+              deletion: check,
+              worktreePath: thread.worktreePath,
+            });
+          } else {
+            if (id === "threads.setAutoSettle" && ctxMeta?.threadId === threadId)
+              ctxMeta.autoSettle = fields?.enabled ?? ctxMeta.autoSettle;
+            edits.set(threadId, { key: call("command.invoke", id, { threadId, ...fields }) });
+          }
+        },
+      },
+    );
+  },
   thread(view, input) {
     const { thread, connected, draft } = input;
     if (
@@ -1443,6 +1569,10 @@ module.exports = {
       if (active !== null && active !== thread?.threadId) attachments.dismiss(active ?? "new");
       if (connected) subscribe(thread?.threadId);
       else resetThread(thread?.threadId);
+    }
+    if (connected && pendingFind && active === pendingFind) {
+      pendingFind = null;
+      openFind();
     }
     if (connected && (!catalog || (draft && activeDraft !== input.draftVersion))) refreshModels();
     if (activeDraft !== input.draftVersion) {

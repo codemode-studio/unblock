@@ -180,7 +180,7 @@ function botStack(bots) {
   ]);
 }
 
-function botsHeading({ open, working }, withAction = false) {
+function botsHeading({ open, working }, action = null) {
   return row(
     {
       w: "full",
@@ -189,12 +189,13 @@ function botsHeading({ open, working }, withAction = false) {
       align: "center",
       gap: 6,
       pl: sidebarLayout.inner,
-      pr: withAction ? 0 : sidebarLayout.inner,
+      pr: action ? sectionActionInset : sidebarLayout.inner,
     },
     [
       row({ w: 10, h: 10, center: true, rotate: open ? 90 : 0 }, [icon("right", "icon-weak", 10)]),
       label("Bots", "section", { grow: 1 }),
       !open && working ? label(working + " working", "meta") : null,
+      action,
     ],
   );
 }
@@ -205,6 +206,10 @@ let projectMenu = null;
 let groupMenu = null;
 let groupSub = null;
 let renamingGroup = null;
+let renamingThread = null;
+let rowSnoozeMenu = null;
+let threadMenu = null;
+let threadMenuToken = 0;
 const pinnedProjects = new Set();
 const snoozedFrom = new Map();
 
@@ -212,6 +217,19 @@ function closeMenu() {
   projectMenu = null;
   groupMenu = null;
   groupSub = null;
+  rowSnoozeMenu = null;
+  threadMenu = null;
+}
+
+function closeThreadMenu(token) {
+  if (!threadMenu) return;
+  if (token === undefined || threadMenu.token === token) threadMenu = null;
+}
+
+function startRenameThread(threadId) {
+  closeMenu();
+  renamingGroup = null;
+  renamingThread = threadId;
 }
 
 function waitsOnYou(thread) {
@@ -225,6 +243,7 @@ function each(members, fields) {
 function closeGroup() {
   closeMenu();
   renamingGroup = null;
+  renamingThread = null;
 }
 
 function demoGroupActions(members, edit, option, act) {
@@ -343,6 +362,142 @@ function groupSnooze({ members }, edit, now) {
               edit(
                 each(members, () => ({ section: "snoozed", wakesAt: time.until.toISOString() })),
               );
+            },
+          }),
+        ),
+      ),
+    ],
+  );
+}
+
+function threadQuickActions(thread, options, live, edit, held, selected, surface) {
+  const threadId = thread.threadId;
+  const snoozed = thread.section === "snoozed";
+  const settled = thread.section === "settled";
+  const busy = live ? !live.connected || !!live.threadEdits?.get(threadId)?.key : false;
+  const canSnooze = !busy && (snoozed || !waitsOnYou(thread));
+  const canSettle = !busy && (settled || (!thread.working && !waitsOnYou(thread)));
+  const pad = options.pad ?? sidebarLayout.inner;
+  const top = options.top ?? 1;
+  const bottom = options.bottom ?? 1;
+  const before = options.before ?? 0;
+  const after = options.after ?? 0;
+  const backing = selected ? (options.selectedFill ?? "surface-1") : surface;
+  return row(
+    {
+      key: "thread-actions-" + threadId,
+      pin: { right: pad, top: top + before, bottom: bottom + after },
+      align: "center",
+      gap: 4,
+      pl: 6,
+      radius: radius.md,
+      fill: backing,
+      ...(held ? {} : { revealOnHover: true, hoverTransition: 0.075 }),
+    },
+    [
+      iconButton({
+        key: "thread-snooze-" + threadId,
+        title: snoozed ? "Wake thread" : "Snooze",
+        symbol: "snoozed",
+        size: 22,
+        iconSize: 13,
+        corner: radius.md,
+        pressed: held,
+        focusable: false,
+        fill: "surface-2",
+        hover: canSnooze ? "surface-3" : undefined,
+        border: "border-weak",
+        borderWidth: 0.5,
+        color: canSnooze ? (held ? "icon-strong" : "icon-base") : "icon-weaker",
+        onPress: !canSnooze
+          ? undefined
+          : () => {
+              if (snoozed) {
+                closeMenu();
+                if (live) live.invokeThread(threadId, "threads.unsnooze");
+                else
+                  edit({
+                    [threadId]: {
+                      section: snoozedFrom.get(threadId) ?? "active",
+                      wakesAt: null,
+                    },
+                  });
+                return;
+              }
+              projectMenu = null;
+              groupMenu = null;
+              groupSub = null;
+              threadMenu = null;
+              rowSnoozeMenu = rowSnoozeMenu === threadId ? null : threadId;
+            },
+      }),
+      row(
+        {
+          key: "thread-settle-" + threadId,
+          role: "button",
+          label: settled ? "Reopen" : "Settle",
+          ...(canSettle
+            ? {
+                hoverTransition: 0.1,
+                onPress: () => {
+                  closeMenu();
+                  if (live)
+                    live.invokeThread(threadId, settled ? "threads.unsettle" : "threads.settle");
+                  else edit({ [threadId]: { section: settled ? "active" : "settled" } });
+                },
+              }
+            : { disabled: true }),
+          h: 22,
+          px: 6,
+          gap: 4,
+          align: "center",
+          shrink: false,
+          radius: radius.md,
+          fill: "surface-2",
+          hover: canSettle ? "surface-3" : undefined,
+          press: "surface-press",
+          border: "border-weak",
+          borderWidth: 0.5,
+        },
+        [
+          icon("done", canSettle ? "icon-base" : "icon-weaker", 12),
+          label(settled ? "Reopen" : "Settle", "meta", {
+            shrink: false,
+            weight: 500,
+            color: canSettle ? "text-strong" : "text-weaker",
+          }),
+        ],
+      ),
+    ],
+  );
+}
+
+function rowSnoozePopover(thread, now, live, edit) {
+  return anchored(
+    {
+      anchor: "thread-snooze-" + thread.threadId,
+      focusReturn: thread.threadId,
+      side: "bottom",
+      align: "end",
+      gap: 4,
+      onDismiss: closeMenu,
+    },
+    [
+      menu(
+        { key: "thread-snooze-menu", width: 220, label: "Snooze" },
+        snoozeTimes(live ? Date.now() : now).map((time) =>
+          menuItem({
+            key: "thread-snooze-time-" + time.id,
+            title: time.title,
+            trailing: [label(time.when, "meta")],
+            onPress: () => {
+              closeMenu();
+              const until = time.until.toISOString();
+              if (live) live.invokeThread(thread.threadId, "threads.snooze", { until });
+              else {
+                snoozedFrom.set(thread.threadId, thread.section);
+                edit({ [thread.threadId]: { section: "snoozed", wakesAt: until } });
+              }
             },
           }),
         ),
@@ -717,7 +872,11 @@ function rowList(model, drawRow, switching, expanding, live) {
     renderRow(index) {
       const entry = entries[index];
       const order = switching ? 0 : entry.order;
-      if (entry.spacer) return fold({ order, fill: rowFill, h: entry.spacer, w: "full" }, []);
+      if (entry.spacer)
+        return fold(
+          { order, fill: rowFill, h: entry.spacer, w: "full", glide: entry.key !== "spacer" },
+          [],
+        );
       if (entry.section) {
         const { key, count, open, gap } = entry;
         const leading = key === "snoozed" || key === "settled" ? icon(key, "icon-weak", 13) : null;
@@ -761,15 +920,27 @@ function rowList(model, drawRow, switching, expanding, live) {
       }
       if (entry.children) return cardRow(entry, order);
       if (entry.botsBlock) {
-        const { bots, open } = entry;
+        const { bots, open, liveBots } = entry;
         const below = (child) => box({ w: "full", pt: sidebarLayout.gap.status }, [child]);
+        const addBot = liveBots
+          ? iconButton({
+              key: "bot-new",
+              symbol: "plus",
+              size: 22,
+              title: "New bot",
+              onPress: live.connected ? live.pages.newBot : undefined,
+            })
+          : null;
         return fold(
           {
             focusReturn: "sidebar-rows",
             fill: "bg-weak",
             order,
-            onPress: () => toggle("bots", open),
-            keepOnScreen: "bots",
+            onPress: () => {
+              toggle("bots", open);
+              if (liveBots && !open && live.connected) live.pages.fetchBots();
+            },
+            keepOnScreen: liveBots ? "Bots" : "bots",
             fadeContents: true,
             enter,
             exit,
@@ -778,17 +949,28 @@ function rowList(model, drawRow, switching, expanding, live) {
           [
             motion(
               {
-                key: "bots",
+                key: liveBots ? "Bots" : "bots",
                 focusable: true,
                 role: "button",
                 label: "Bots",
                 w: "full",
                 moveFrame: true,
               },
-              [botsHeading(entry), open ? null : below(botStack(bots))],
+              [botsHeading(entry, addBot), open || !bots.length ? null : below(botStack(bots))],
             ),
             ...(open
-              ? bots.map((bot) => below(drawRow({ key: bot.id, bot }, { top: 1, bottom: 0 })))
+              ? bots.map((bot) =>
+                  below(
+                    liveBots
+                      ? botRow(
+                          bot,
+                          live.pages.selectedBot()?.id === bot.id,
+                          () => live.pages.chooseBot(bot.id),
+                          { top: 1, bottom: 0 },
+                        )
+                      : drawRow({ key: bot.id, bot }, { top: 1, bottom: 0 }),
+                  ),
+                )
               : []),
           ],
         );
@@ -840,7 +1022,11 @@ function heightOf(entry) {
   if (entry.spacer) return entry.spacer;
   if (entry.section) return (entry.h ?? 26) + entry.gap + entry.pb;
   if (entry.botsBlock)
-    return 26 + (32 + sidebarLayout.gap.status) * (entry.open ? entry.bots.length : 1);
+    return (
+      26 +
+      (32 + sidebarLayout.gap.status) *
+        (entry.open ? entry.bots.length : Math.min(1, entry.bots.length))
+    );
   if (!entry.children) return 32 + entry.pt + entry.pb;
   const rows = entry.children.reduce((n, child) => n + 1 + (child.children?.length ?? 0), 1);
   const cards = 1 + entry.children.filter((child) => child.children).length;
@@ -850,7 +1036,12 @@ function heightOf(entry) {
 function versionOf(entry) {
   if (entry.spacer) return String(entry.spacer);
   if (entry.section) return (entry.open ? "1" : "0") + ":" + entry.gap;
-  if (entry.botsBlock) return entry.open ? "1" : "0";
+  if (entry.botsBlock)
+    return (
+      (entry.open ? "1" : "0") +
+      ":" +
+      entry.bots.map((bot) => bot.id + ":" + bot.state.kind).join(",")
+    );
   if (!entry.children) return "0";
   return (
     (entry.open ? "1" : "0") +
@@ -859,7 +1050,7 @@ function versionOf(entry) {
   );
 }
 
-function buildList(snapshot, layout, height) {
+function buildList(snapshot, layout, height, liveBots = null) {
   const entries = [];
 
   let gap = sidebarLayout.gap.status;
@@ -900,11 +1091,20 @@ function buildList(snapshot, layout, height) {
     threadsOf(rows, key).forEach(push);
     if (more) push({ key: "settled-more", more: true });
   }
-  const bots = snapshot.bots;
-  if (bots.length) {
+  const bots = liveBots ?? snapshot.bots;
+  if (liveBots !== null || bots.length) {
     const open = isOpen("bots", true);
     const working = bots.filter((bot) => bot.state.kind === "working").length;
-    push({ key: "bots", botsBlock: true, bots, open, working, pt: 0, pb: 0 });
+    push({
+      key: "bots",
+      botsBlock: true,
+      liveBots: liveBots !== null,
+      bots,
+      open,
+      working,
+      pt: 0,
+      pb: 0,
+    });
   }
   shelf("pinned", entries.length ? 12 : 0);
   if (layout === "by-project") {
@@ -956,18 +1156,23 @@ function buildList(snapshot, layout, height) {
       if (snapshot.live) focusOrder.push({ id: "add-project", target: entry.rowKey });
       return;
     }
-    focusOrder.push({ id: entry.key, target: entry.rowKey });
+    focusOrder.push({ id: entry.liveBots ? "Bots" : entry.key, target: entry.rowKey });
     if (entry.thread) positions.set(entry.key, i);
     for (const bot of entry.open ? (entry.bots ?? []) : []) {
       positions.set(bot.id, i);
       focusOrder.push({ id: bot.id, target: bot.id });
     }
-    for (const member of entry.members ?? []) positions.set(member.threadId, i);
+    for (const member of entry.members ?? []) {
+      positions.set(member.threadId, i);
+      keyIndex.set(member.threadId, i);
+    }
     for (const child of entry.children ?? []) {
       keyIndex.set(child.key, i);
       focusOrder.push({ id: child.key, target: child.key });
-      for (const member of child.children ?? [])
+      for (const member of child.children ?? []) {
+        keyIndex.set(member.key, i);
         focusOrder.push({ id: member.key, target: member.key });
+      }
     }
   });
   if (height > total) {
@@ -1058,6 +1263,10 @@ function adjacentRow(snapshot, id, direction) {
 function rowVersion(model, index, selection, live) {
   const entry = model.entries[index];
   if (entry.key === "projects") return live?.addProject ? "1" : "0";
+  if (entry.botsBlock && entry.liveBots) {
+    const botSel = live?.pages?.selectedBot?.()?.id ?? "";
+    return model.base[index] + "|" + (live?.connected ? "1" : "0") + "|" + botSel;
+  }
   if (entry.more) return live?.paging ? "p" : live?.settledError ? "e:" + live.settledError : "0";
   const sel = model.positions.get(selection) === index ? selection : "";
   const openMenu =
@@ -1065,13 +1274,21 @@ function rowVersion(model, index, selection, live) {
       ? "pm"
       : groupMenu && model.keyIndex.get(groupMenu.key) === index
         ? "gm:" + groupMenu.key
-        : "";
+        : rowSnoozeMenu && model.keyIndex.get(rowSnoozeMenu) === index
+          ? "sm:" + rowSnoozeMenu
+          : threadMenu && model.keyIndex.get(threadMenu.threadId) === index
+            ? "tm:" + threadMenu.threadId
+            : "";
   const rename =
     renamingGroup && model.keyIndex.get(renamingGroup.key) === index
       ? "rn:" + renamingGroup.key
-      : "";
-  if (!sel && !openMenu && !rename) return model.base[index];
-  return model.base[index] + "|" + sel + "|" + openMenu + "|" + rename;
+      : renamingThread && model.keyIndex.get(renamingThread) === index
+        ? "rt:" + renamingThread
+        : "";
+  const busy =
+    live?.threadEdits?.size && entry.thread && live.threadEdits.get(entry.key)?.key ? "b" : "";
+  if (!sel && !openMenu && !rename && !busy) return model.base[index];
+  return model.base[index] + "|" + sel + "|" + openMenu + "|" + rename + "|" + busy;
 }
 
 function render(
@@ -1093,15 +1310,17 @@ function render(
     return null;
   }
   const live = snapshot.live;
-  const roster = live?.pages?.botRoster?.() ?? [];
-  const botsOpen = isOpen("bots", true);
+  const liveBotsEnabled = !!live?.pages?.enabled("bots");
+  const liveInboxEnabled = !!live?.pages?.enabled("inbox");
+  const roster = liveBotsEnabled ? (live.pages.botRoster?.() ?? []) : [];
   const botRows = roster.map((bot) => ({
     ...bot,
     avatar: bot.avatar ?? { color: "blue" },
     state: { kind: snapshot.threads.get(bot.threadId)?.working ? "working" : "idle" },
   }));
-  const liveNavigationHeight =
-    30 + navigationGap + 26 + 34 * (botsOpen ? roster.length : Math.min(1, roster.length));
+  const liveBotsKey = liveBotsEnabled
+    ? "1:" + botRows.map((bot) => bot.id + ":" + bot.name + ":" + bot.state.kind).join(",")
+    : "0";
   const height = Math.floor(
     sidebarHeight -
       48 -
@@ -1109,11 +1328,7 @@ function render(
       footerGap -
       30 -
       footerPad -
-      (live
-        ? live.pages
-          ? liveNavigationHeight + navigationGap
-          : 0
-        : navigationHeight + navigationGap),
+      (live ? (liveInboxEnabled ? 30 + navigationGap : 0) : navigationHeight + navigationGap),
   );
   const projects = snapshot.projectById;
   let model = snapshot.list;
@@ -1125,9 +1340,11 @@ function render(
     !model ||
     model.generation !== generation ||
     model.layout !== layout ||
-    model.height !== height
+    model.height !== height ||
+    model.liveBotsKey !== liveBotsKey
   ) {
-    model = snapshot.list = buildList(snapshot, layout, height);
+    model = snapshot.list = buildList(snapshot, layout, height, liveBotsEnabled ? botRows : null);
+    model.liveBotsKey = liveBotsKey;
   }
   const editing = renamingGroup ?? groupMenu;
   if (editing) {
@@ -1155,6 +1372,15 @@ function render(
       projectMenu = null;
     }
   }
+  if (rowSnoozeMenu && (!snapshot.threads.has(rowSnoozeMenu) || (live && !live.connected))) {
+    rowSnoozeMenu = null;
+  }
+  if (threadMenu && (!snapshot.threads.has(threadMenu.threadId) || (live && !live.connected))) {
+    threadMenu = null;
+  }
+  if (renamingThread && (!snapshot.threads.has(renamingThread) || (live && !live.connected))) {
+    renamingThread = null;
+  }
   if (model.selection !== selection) {
     const previous = model.positions.get(model.selection);
     const next = model.positions.get(selection);
@@ -1163,13 +1389,30 @@ function render(
     if (next !== undefined) model.versions[next] = rowVersion(model, next, selection, live);
     model.selection = selection;
   }
-  const touched = (projectMenu ?? groupMenu?.key ?? "") + "|" + (renamingGroup?.key ?? "");
+  const busyThreads = live?.threadEdits?.size
+    ? [...live.threadEdits.entries()]
+        .filter(([, entry]) => !!entry.key)
+        .map(([id]) => id)
+        .toSorted()
+    : [];
+  const touched = [
+    projectMenu ?? groupMenu?.key ?? "",
+    renamingGroup?.key ?? "",
+    rowSnoozeMenu ?? "",
+    threadMenu?.threadId ?? "",
+    renamingThread ?? "",
+    ...busyThreads,
+  ].join("|");
   if (model.touched !== touched) {
     for (const key of new Set([...(model.touched ?? "").split("|"), ...touched.split("|")])) {
       const at = key ? model.keyIndex.get(key) : undefined;
       if (at !== undefined) model.versions[at] = rowVersion(model, at, selection, live);
     }
     model.touched = touched;
+  }
+  if (liveBotsEnabled) {
+    const at = model.keyIndex.get("bots");
+    if (at !== undefined) model.versions[at] = rowVersion(model, at, selection, live);
   }
   if (live && layout === "by-project") {
     const at = model.positions.get("projects");
@@ -1201,22 +1444,83 @@ function render(
     if (entry.bot) return botRow(entry.bot, selection === key, () => select(key), options);
     if (thread) {
       const selected = selection === key;
+      const projectInfo = projects.get(thread.projectId) ?? { title: "Project" };
+      if (renamingThread === key) {
+        const stop = () => {
+          renamingThread = null;
+        };
+        return row(
+          {
+            key,
+            w: "full",
+            h: 32,
+            shrink: false,
+            align: "center",
+            gap: 10,
+            px: options.pad ?? sidebarLayout.inner,
+          },
+          [
+            lead(tile(projectInfo, 20)),
+            col({ key: "thread-editor", grow: 1, minW: 0 }, [
+              textField({
+                id: "rename-" + key,
+                placeholder: thread.title,
+                initial: thread.title,
+                selectAll: true,
+                transient: true,
+                autoFocus: true,
+                onSubmit: ({ text }) => {
+                  const title = text.trim();
+                  if (title && title !== thread.title && renamingThread === key) {
+                    if (live) live.invokeThread(key, "threads.rename", { title });
+                    else edit({ [key]: { title } });
+                  }
+                  stop();
+                },
+                onSubmitBlank: stop,
+                onEscape: stop,
+              }),
+            ]),
+          ],
+        );
+      }
+      const held = rowSnoozeMenu === key;
+      const surface =
+        options.selectedFill === "surface-2" ? "surface-1" : options.inset ? "bg-base" : "bg-weak";
       const input = {
         thread,
-        project: projects.get(thread.projectId) ?? { title: "Project" },
+        project: projectInfo,
         driver: snapshot.drivers.get(thread.providerInstanceId),
         selected,
         live: !!live,
         age: ageOf(thread, snapshot.now),
         byProject,
+        actionsOpen: held,
       };
       return item(
         key,
         thread.title,
         selected,
         () => select(key),
-        [slot({ name: "sidebar.thread-row", id: key, input })],
-        { ...options, preview: true },
+        [
+          slot({ name: "sidebar.thread-row", id: key, input }),
+          threadQuickActions(thread, options, live, edit, held, selected, surface),
+        ],
+        {
+          ...options,
+          preview: true,
+          onContextMenu: () => {
+            if (live && !live.connected) return;
+            closeFooter();
+            projectMenu = null;
+            groupMenu = null;
+            groupSub = null;
+            rowSnoozeMenu = null;
+            renamingGroup = null;
+            renamingThread = null;
+            threadMenu = { threadId: key, token: ++threadMenuToken };
+          },
+        },
       );
     }
     const selected = !open && members.some((t) => t.threadId === selection);
@@ -1332,94 +1636,25 @@ function render(
 
   const activePage = live?.pages?.active?.() ?? null;
   const inboxUnread = live?.pages?.inboxUnread?.() ?? 0;
-  const liveNavigation = live?.pages
+  const liveNavigation = liveInboxEnabled
     ? [
         scrollOrigin([
           col({ w: "full", shrink: false, gap: 1, mb: navigationGap }, [
-            live.pages.enabled("inbox") &&
-              item(
-                "Inbox",
-                "Inbox",
-                activePage === "inbox",
-                live.connected ? () => live.pages.toggle("inbox") : undefined,
-                [
-                  lead(icon("inbox")),
-                  label("Inbox", "body", {
-                    grow: 1,
-                    color: activePage === "inbox" ? "text-strong" : "text-weak",
-                  }),
-                  inboxUnread > 0 ? row({ key: "inbox-count" }, [badge(inboxUnread)]) : null,
-                ],
-                { height: 30, top: 0 },
-              ),
-            live.pages.enabled("bots") &&
-              box({ key: "live-bots-wrap", w: "full", mt: navigationGap }, [
-                fold(
-                  {
-                    key: "live-bots-block",
-                    fill: "bg-weak",
-                    onPress: () => {
-                      toggle("bots", botsOpen);
-                      if (!botsOpen && live.connected) live.pages.fetchBots();
-                    },
-                    keepOnScreen: "bots",
-                    fadeContents: true,
-                    w: "full",
-                  },
-                  [
-                    motion(
-                      {
-                        key: "Bots",
-                        focusable: true,
-                        role: "button",
-                        label: "Bots",
-                        w: "full",
-                        moveFrame: true,
-                      },
-                      [
-                        botsHeading(
-                          {
-                            open: botsOpen,
-                            working: botRows.filter((bot) => bot.state.kind === "working").length,
-                          },
-                          true,
-                        ),
-                        botsOpen || !roster.length
-                          ? null
-                          : box({ w: "full", pt: sidebarLayout.gap.status }, [botStack(botRows)]),
-                      ],
-                    ),
-                    ...(botsOpen
-                      ? botRows.map((bot) =>
-                          box(
-                            {
-                              key: "live-bot-row-" + bot.id,
-                              w: "full",
-                              pt: sidebarLayout.gap.status,
-                            },
-                            [
-                              botRow(
-                                bot,
-                                live.pages.selectedBot()?.id === bot.id,
-                                () => live.pages.chooseBot(bot.id),
-                                { top: 1, bottom: 0 },
-                              ),
-                            ],
-                          ),
-                        )
-                      : []),
-                  ],
-                ),
-                box({ pin: { right: sectionActionInset, top: 2 } }, [
-                  iconButton({
-                    key: "bot-new",
-                    symbol: "plus",
-                    size: 22,
-                    title: "New bot",
-                    onPress: live.connected ? live.pages.newBot : undefined,
-                  }),
-                ]),
-              ]),
+            item(
+              "Inbox",
+              "Inbox",
+              activePage === "inbox",
+              live.connected ? () => live.pages.toggle("inbox") : undefined,
+              [
+                lead(icon("inbox")),
+                label("Inbox", "body", {
+                  grow: 1,
+                  color: activePage === "inbox" ? "text-strong" : "text-weak",
+                }),
+                inboxUnread > 0 ? row({ key: "inbox-count" }, [badge(inboxUnread)]) : null,
+              ],
+              { height: 30, top: 0 },
+            ),
           ]),
         ]),
       ]
@@ -1515,6 +1750,24 @@ function render(
         : null,
       groupMenu ? groupOptions(groupMenu, select, edit, live) : null,
       groupMenu && groupSub === "snooze" ? groupSnooze(groupMenu, edit, snapshot.now) : null,
+      rowSnoozeMenu && snapshot.threads.has(rowSnoozeMenu)
+        ? rowSnoozePopover(snapshot.threads.get(rowSnoozeMenu), snapshot.now, live, edit)
+        : null,
+      threadMenu && snapshot.threads.has(threadMenu.threadId)
+        ? slot({
+            name: "sidebar.thread-menu",
+            id: "thread-menu-" + threadMenu.threadId,
+            input: {
+              thread: snapshot.threads.get(threadMenu.threadId),
+              project: projects.get(snapshot.threads.get(threadMenu.threadId).projectId) ?? null,
+              projects: snapshot.projects,
+              selected: selection === threadMenu.threadId,
+              connected: live ? live.connected : true,
+              token: threadMenu.token,
+              panel: snapshot.activePanel ?? null,
+            },
+          })
+        : null,
     ],
   );
   return sidebar;
@@ -1525,6 +1778,8 @@ module.exports = {
   revealThread,
   overlay,
   closeGroup,
+  closeThreadMenu,
+  startRenameThread,
   adjacentRow,
   expandAll,
 };
