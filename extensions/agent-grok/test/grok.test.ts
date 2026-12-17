@@ -5,11 +5,14 @@ import * as NodePath from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@unblock/orchestration-shared/HostProcess";
 import * as Effect from "effect/Effect";
+import * as Stream from "effect/Stream";
 import { describe, expect, it } from "vite-plus/test";
 
+import { grokSignInUrl, makeGrokAuth } from "../src/auth.ts";
 import {
   classifyGrokPromptFailure,
   descriptorFor,
+  INSTANCE,
   parseGrokModelsOutput,
   parseGrokUsageOutput,
   probe,
@@ -112,6 +115,76 @@ describe("agent-grok", () => {
       const descriptor = descriptorFor(result);
       expect(descriptor.available).toBe(false);
       expect(descriptor.driver).toBe("grok");
+      expect(descriptor.canAuthenticate).toBe(true);
+      expect(descriptor.canLogout).toBe(true);
+    } finally {
+      NodeFS.rmSync(folder, { recursive: true, force: true });
+    }
+  });
+
+  it("captures OAuth URL via BROWSER helper for grok login --oauth and supports logout", async () => {
+    expect(grokSignInUrl("https://accounts.x.ai/oauth?state=1")).toBe(
+      "https://accounts.x.ai/oauth?state=1",
+    );
+    expect(grokSignInUrl("javascript:alert(1)")).toBeUndefined();
+
+    const folder = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "unblock-grok-auth-"));
+    const scriptPath = NodePath.join(folder, "fake-grok");
+    const markerPath = NodePath.join(folder, "logged-out.txt");
+    NodeFS.writeFileSync(
+      scriptPath,
+      [
+        "#!/bin/sh",
+        'if [ "$1" = "logout" ]; then',
+        `  echo ok > '${markerPath}'`,
+        "  exit 0",
+        "fi",
+        'if [ -n "$BROWSER" ]; then',
+        '  "$BROWSER" "https://accounts.x.ai/oauth?state=grok-1"',
+        "fi",
+        "sleep 0.1",
+        "exit 0",
+      ].join("\n"),
+      { mode: 0o755 },
+    );
+    let refreshed = 0;
+    try {
+      await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const controller = yield* makeGrokAuth({
+              instanceId: INSTANCE,
+              getChosen: () => ({ program: scriptPath, launchArguments: "", home: "" }),
+              onChanged: Effect.sync(() => {
+                refreshed++;
+              }),
+            });
+            yield* controller.start("local", Effect.void, "oauth", undefined, "server");
+            const waiting = yield* Stream.runHead(
+              controller.subscribe("local").pipe(Stream.filter((s) => s.phase === "waiting")),
+            );
+            expect(waiting._tag).toBe("Some");
+            if (waiting._tag === "Some") {
+              expect(waiting.value.authorizationUrl).toBe(
+                "https://accounts.x.ai/oauth?state=grok-1",
+              );
+            }
+            const done = yield* Stream.runHead(
+              controller.subscribe("local").pipe(Stream.filter((s) => s.phase === "succeeded")),
+            );
+            expect(done._tag).toBe("Some");
+            const loggedOut = yield* controller.logout(Effect.void);
+            expect(loggedOut.phase).toBe("idle");
+          }),
+        ).pipe(
+          Effect.provideService(HostProcess.Environment, { PATH: process.env.PATH ?? "" }),
+          Effect.provideService(HostProcess.HomeDirectory, folder),
+          Effect.provideService(HostProcess.Platform, process.platform),
+          Effect.provide(NodeServices.layer),
+        ),
+      );
+      expect(NodeFS.existsSync(markerPath)).toBe(true);
+      expect(refreshed).toBeGreaterThanOrEqual(2);
     } finally {
       NodeFS.rmSync(folder, { recursive: true, force: true });
     }

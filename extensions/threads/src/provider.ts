@@ -1,19 +1,25 @@
 import {
   OrchestrationV2ProviderCapabilities,
+  ProviderAuthMethod,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderSetupError,
   RuntimeMode,
   ServerProviderAuth,
   ServerProviderModel,
   ServerProviderUsageLimits,
 } from "@unblock/orchestration-contracts";
 import type * as OrchestrationRuntime from "@unblock/orchestration/host/OrchestrationRuntime";
+import type { ProviderAuthController } from "@unblock/provider-core/server/auth";
 import type * as ProviderAdapter from "@unblock/provider-core/server/ProviderAdapter";
 import type { ProviderUsageLimitsReport } from "@unblock/provider-core/server/snapshot";
 import { applyUsageLimitsUpdate, makeUsageLimits } from "@unblock/provider-core/server/usageLimits";
 import { ExtensionPoint } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
 
 /** An agent a thread can run, as a client lists it. */
 export const Descriptor = Schema.Struct({
@@ -34,6 +40,12 @@ export const Descriptor = Schema.Struct({
   version: Schema.optional(Schema.String),
   /** Whether an account is signed in, and which, as far as the agent says. */
   auth: Schema.optional(ServerProviderAuth),
+  /** Whether the agent supports in-app sign-in flows. */
+  canAuthenticate: Schema.optional(Schema.Boolean),
+  /** Whether the agent supports in-app sign-out. */
+  canLogout: Schema.optional(Schema.Boolean),
+  /** Sign-in methods advertised by the agent when in-app sign-in is supported. */
+  authMethods: Schema.optional(Schema.Array(ProviderAuthMethod)),
   /** The subscription limits the agent last reported, filled in by threads.providers. */
   usageLimits: Schema.optional(ServerProviderUsageLimits),
   /** The models a thread may select with this agent, with their options described as data. */
@@ -76,6 +88,8 @@ export interface Implementation {
    */
   /** The subscription limits the agent last reported, when it reports them. */
   readonly usageLimits?: Effect.Effect<ServerProviderUsageLimits | undefined>;
+  /** Interactive sign-in and sign-out controller, when supported by the provider. */
+  readonly auth?: ProviderAuthController;
   readonly textGeneration?: Effect.Effect<
     OrchestrationRuntime.TextWriter,
     unknown,
@@ -109,5 +123,84 @@ export const reportedUsageLimits = () => {
         current = limits;
       }),
     usageLimits: Effect.sync(() => current),
+  };
+};
+
+/**
+ * Defers building a provider's auth controller until the first sign-in, sign-out or
+ * subscription, keeping auth runtime modules off extension startup.
+ */
+export const lazyAuthController = (
+  instanceId: ProviderInstanceId,
+  scope: Scope.Scope,
+  build: Effect.Effect<ProviderAuthController, unknown, Scope.Scope>,
+): ProviderAuthController => {
+  const gate = Semaphore.makeUnsafe(1);
+  let loaded: ProviderAuthController | undefined;
+  const ensure = gate.withPermit(
+    Effect.suspend(() =>
+      loaded !== undefined
+        ? Effect.succeed(loaded)
+        : build.pipe(
+            Scope.provide(scope),
+            Effect.tap((controller) =>
+              Effect.sync(() => {
+                loaded = controller;
+              }),
+            ),
+            Effect.mapError((cause) =>
+              cause instanceof ProviderSetupError
+                ? cause
+                : new ProviderSetupError({
+                    instanceId,
+                    operation: "auth",
+                    detail: "Could not initialize provider sign-in.",
+                    cause,
+                  }),
+            ),
+          ),
+    ),
+  );
+  return {
+    start: (ownerSessionId, stopSessions, methodId, returnUrl, callbackMode) =>
+      Effect.flatMap(ensure, (c) =>
+        c.start(ownerSessionId, stopSessions, methodId, returnUrl, callbackMode),
+      ),
+    complete: (ownerSessionId, input) =>
+      Effect.flatMap(ensure, (c) => c.complete(ownerSessionId, input)),
+    cancel: (ownerSessionId, flowId) =>
+      Effect.flatMap(ensure, (c) => c.cancel(ownerSessionId, flowId)),
+    respond: (ownerSessionId, input) =>
+      Effect.flatMap(ensure, (c) =>
+        c.respond === undefined
+          ? Effect.fail(
+              new ProviderSetupError({
+                instanceId,
+                operation: "respond",
+                detail: "This provider does not accept interactive auth responses.",
+              }),
+            )
+          : c.respond(ownerSessionId, input),
+      ),
+    logout: (stopSessions) => Effect.flatMap(ensure, (c) => c.logout(stopSessions)),
+    subscribe: (ownerSessionId) =>
+      Stream.unwrap(
+        ensure.pipe(
+          Effect.map((c) => c.subscribe(ownerSessionId)),
+          Effect.catch(() =>
+            Effect.succeed(
+              Stream.make({
+                instanceId,
+                phase: "idle" as const,
+                flowId: null,
+                authorizationUrl: null,
+                expiresAt: null,
+                message: null,
+                interaction: null,
+              }),
+            ),
+          ),
+        ),
+      ),
   };
 };

@@ -83,8 +83,16 @@ function importPathPlaceholder(sourceId) {
   return "Custom folder or database path";
 }
 
-module.exports = function createSetup({ invoke, close, open, ctx, enabled: available }) {
-  const providers = createProviders({ invoke, close, open, ctx });
+module.exports = function createSetup({
+  invoke,
+  subscribe,
+  unsubscribe,
+  close,
+  open,
+  ctx,
+  enabled: available,
+}) {
+  const providers = createProviders({ invoke, subscribe, unsubscribe, close, open, ctx });
   let stepId = "space";
   let space;
   let machine;

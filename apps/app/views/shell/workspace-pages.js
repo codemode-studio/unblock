@@ -226,6 +226,12 @@ function subscribe(id, input) {
   return key;
 }
 
+function unsubscribe(requestId) {
+  if (!requestId) return;
+  const key = "pages:" + ++serial;
+  outgoing.push({ id: key, method: "@effect/rpc/Interrupt", params: { requestId } });
+}
+
 function invoke(id, input) {
   const key = "pages:" + ++serial;
   outgoing.push({ id: key, method: "command.invoke", params: { id, input } });
@@ -440,6 +446,7 @@ function open(page) {
         loaders[page]()({
           invoke,
           subscribe,
+          unsubscribe,
           enabled,
           ctx,
           open,
@@ -1688,6 +1695,8 @@ const settingsView = require("./settings")({
   settings,
   ctx,
   invoke: invokeSetting,
+  subscribe,
+  unsubscribe,
   unwrap: (frame) => settingResult(frame),
   selectMachine,
   close,

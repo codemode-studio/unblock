@@ -45,13 +45,31 @@ pub fn open_url() -> HostNode {
         {
             return Err("Expected an http, https, or mailto URL".into());
         }
-        Ok(child.disabled(false).focusable(true).on_press(
+        let auto_open =
+            args.flag("autoOpen") && (url.starts_with("http://") || url.starts_with("https://"));
+        let press_url = url.clone();
+        let node = child.disabled(false).focusable(true).on_press(
             move |_: &mut Window, tx: &mut rune::Tx| {
-                let _ = tx.open_url(&url);
+                let _ = tx.open_url(&press_url);
             },
-        ))
+        );
+        if let Some(key) = args.string("key").filter(|k| !k.is_empty()) {
+            let mut wrapper = rune::row().key(key).child(node);
+            if auto_open {
+                wrapper = wrapper.on_mount(move |_: &mut Window, tx: &mut rune::Tx| {
+                    let _ = tx.open_url(&url);
+                });
+            }
+            Ok(wrapper)
+        } else if auto_open {
+            Ok(node.on_mount(move |_: &mut Window, tx: &mut rune::Tx| {
+                let _ = tx.open_url(&url);
+            }))
+        } else {
+            Ok(node)
+        }
     })
-    .props(|p| p == "url")
+    .props(|p| matches!(p, "key" | "url" | "autoOpen"))
 }
 
 pub fn pick_folder() -> HostNode {

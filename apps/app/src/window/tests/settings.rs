@@ -1319,3 +1319,112 @@ fn github_settings_account_picker_redacts_logins_chooses_resets_and_handles_sign
         "Run the copied command in a terminal, then refresh."
     ));
 }
+
+#[test]
+fn clicking_one_settings_input_preserves_all_settings_inputs() {
+    let (mut rt, rx) = live_header();
+    workspace_action(&mut rt, "open-settings");
+    rt.frame(0.016);
+    rt.frame(0.2);
+    let list = next_page_rpc(&rx, "settings.list");
+    let ui = next_page_rpc(&rx, "settings.ui");
+    for (name, value) in [
+        ("machines.status", json!({"machine":"local","name":"donnes-pc"})),
+        ("spaces.current", json!({"space":{"id":"default","name":"Personal"}})),
+        ("machines.links", json!({"links":[]})),
+    ] {
+        reply(&mut rt, &next_page_rpc(&rx, name), value);
+    }
+    reply(&mut rt, &ui, standard_settings_ui());
+    reply(
+        &mut rt,
+        &list,
+        json!([
+            {
+                "id": "machines.name",
+                "extensionId": "machines",
+                "title": "Machine name",
+                "schema": {"type": "string"},
+                "default": "donnes-pc",
+                "secrets": [],
+                "value": "donnes-pc",
+                "layer": "default",
+                "ui": {"page": "machines", "section": "This machine", "sectionOrder": 10, "order": 10}
+            },
+            {
+                "id": "tailscale.program",
+                "extensionId": "tailscale",
+                "title": "Tailscale program",
+                "schema": {"type": "string"},
+                "default": "tailscale",
+                "secrets": [],
+                "value": "tailscale",
+                "layer": "default",
+                "ui": {"page": "machines", "section": "Tailscale", "sectionOrder": 20, "order": 20, "mono": true}
+            }
+        ]),
+    );
+    rt.click("settings-nav-machines");
+    rt.frame(0.016);
+    rt.frame(0.016);
+    rt.frame(0.2);
+
+    assert!(shows(&rt, "donnes-pc"), "machines.name should show donnes-pc before click");
+    assert!(shows(&rt, "tailscale"), "tailscale.program should show tailscale before click");
+
+    // Click machines.name
+    rt.click("setting-input-machines.name");
+    rt.frame(0.016);
+    rt.frame(0.2);
+
+    assert!(shows(&rt, "donnes-pc"), "after click 1, machines.name must still show donnes-pc");
+    assert!(shows(&rt, "tailscale"), "after click 1, tailscale.program must still show tailscale");
+    assert_eq!(
+        rt.state.text_fields.get("setting-input-machines.name").map(|e| e.text.as_str()),
+        Some("donnes-pc"),
+        "clicking machines.name must keep its text"
+    );
+    assert_eq!(
+        rt.state.text_fields.get("setting-input-tailscale.program").map(|e| e.text.as_str()),
+        Some("tailscale"),
+        "clicking machines.name must keep tailscale.program text"
+    );
+
+    // Type one character and click second input
+    rt.paste("2");
+    rt.frame(0.016);
+    rt.frame(0.2);
+    assert!(shows(&rt, "donnes-pc2"), "after typing, machines.name must show donnes-pc2");
+    assert!(shows(&rt, "tailscale"), "after typing in machines.name, tailscale.program must still show tailscale");
+
+    // Click tailscale.program
+    rt.click("setting-input-tailscale.program");
+    rt.frame(0.016);
+    rt.frame(0.2);
+    assert!(shows(&rt, "donnes-pc2"), "clicking tailscale.program must keep donnes-pc2");
+    assert!(shows(&rt, "tailscale"), "clicking tailscale.program must keep tailscale");
+    assert_eq!(
+        rt.state.text_fields.get("setting-input-machines.name").map(|e| e.text.as_str()),
+        Some("donnes-pc2")
+    );
+    assert_eq!(
+        rt.state.text_fields.get("setting-input-tailscale.program").map(|e| e.text.as_str()),
+        Some("tailscale")
+    );
+
+    // Switch pages and come back: re-mounting inputs in the same frame that
+    // previously-unmounted fields are evicted must not let poll wipe text_fields.
+    rt.click("settings-nav-general");
+    rt.frame(0.016);
+    rt.frame(0.2);
+    rt.click("settings-nav-machines");
+    rt.frame(0.016);
+    rt.frame(0.2);
+    assert!(shows(&rt, "donnes-pc"), "after switching back, machines.name must show donnes-pc");
+    assert!(shows(&rt, "tailscale"), "after switching back, tailscale.program must show tailscale");
+    rt.click("setting-input-machines.name");
+    rt.frame(0.016);
+    rt.frame(0.2);
+    assert!(shows(&rt, "donnes-pc"), "after click post-switch, machines.name must show donnes-pc");
+    assert!(shows(&rt, "tailscale"), "after click post-switch, tailscale.program must show tailscale");
+}

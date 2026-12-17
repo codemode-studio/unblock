@@ -25,6 +25,7 @@ let activeTab = "perf";
 let perfHud = false;
 let sampleTick = 0;
 let copied = null;
+let menuPerfVisible = false;
 
 const outgoing = [];
 let serial = 0;
@@ -291,7 +292,10 @@ function kernelStatusBadge(live) {
 
 function perfTab(devtools) {
   const perf = devtools?.telemetry?.perf ?? {};
-  const fps = typeof perf.fps === "number" ? String(Math.round(perf.fps)) : "—";
+  const idle = perf.idle === true;
+  const fps = idle ? "Idle" : typeof perf.fps === "number" ? String(Math.round(perf.fps)) : "—";
+  const fpsCaption = idle ? "FPS · idle" : "FPS";
+  const fpsTone = idle ? "text-weak" : "text-strong";
   const frameTone =
     typeof perf.lastFrameMs === "number" && perf.lastFrameMs > 16.6
       ? "status-warning"
@@ -365,7 +369,7 @@ function perfTab(devtools) {
     col({ w: "full", gap: 6, shrink: false }, [
       section("Frame timing"),
       row({ w: "full", gap: 6, shrink: false }, [
-        metricTile("dev-metric-fps", "FPS", fps),
+        metricTile("dev-metric-fps", fpsCaption, fps, fpsTone),
         metricTile("dev-metric-frame-ms", "Last frame", formatMs(perf.lastFrameMs), frameTone),
         metricTile("dev-metric-p95-ms", "p95 / max", p95),
       ]),
@@ -833,10 +837,11 @@ function stateTab(live, devtools) {
 }
 
 function developerMenu(live, devtools) {
+  menuPerfVisible = activeTab === "perf";
   if (activeTab === "kernel" || activeTab === "mcp") {
     ensureTabData(live, activeTab, false);
   }
-  const bodyMaxHeight = Math.min(480, Math.max(180, (devtools?.chrome?.height ?? 900) - 180));
+  const bodyMaxHeight = Math.min(540, Math.max(220, (devtools?.chrome?.height ?? 900) - 160));
   const canRefresh =
     activeTab === "perf" || (live?.connected && (activeTab === "kernel" || activeTab === "mcp"));
   const body =
@@ -890,7 +895,7 @@ function developerMenu(live, devtools) {
         },
         "dev-tab",
       ),
-      col({ key: "dev-body", w: "full", maxH: bodyMaxHeight, scrollY: true, clip: true, pb: 2 }, [
+      col({ key: "dev-body", w: "full", maxH: bodyMaxHeight, scrollY: true, clip: true, pb: 8 }, [
         body,
       ]),
     ],
@@ -900,7 +905,12 @@ function developerMenu(live, devtools) {
 function hud(telemetry) {
   if (!perfHud) return null;
   const perf = telemetry?.perf ?? {};
-  const fps = typeof perf.fps === "number" ? Math.round(perf.fps) + " fps" : "— fps";
+  const idle = perf.idle === true;
+  const fps = idle
+    ? "Idle"
+    : typeof perf.fps === "number"
+      ? Math.round(perf.fps) + " fps"
+      : "— fps";
   return row(
     {
       key: "perf-hud",
@@ -920,7 +930,11 @@ function hud(telemetry) {
     },
     [
       icon("gauge", "text-interactive", 13),
-      label(fps, "reference", { key: "perf-hud-fps", color: "text-strong", shrink: false }),
+      label(fps, "reference", {
+        key: "perf-hud-fps",
+        color: idle ? "text-weak" : "text-strong",
+        shrink: false,
+      }),
       label(formatCompactMs(perf.lastFrameMs), "reference", {
         key: "perf-hud-frame",
         color:
@@ -949,6 +963,10 @@ module.exports = {
   trigger,
   menu: developerMenu,
   hud,
+  beginRender: () => {
+    menuPerfVisible = false;
+  },
+  livePerf: () => perfHud || menuPerfVisible,
   drain: () => outgoing.splice(0),
   receive,
   disconnect,

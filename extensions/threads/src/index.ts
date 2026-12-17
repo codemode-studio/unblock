@@ -62,6 +62,7 @@ import * as Lifecycle from "./lifecycle.ts";
 import * as Pickers from "./pickers.ts";
 import * as Projects from "./projects.ts";
 import * as Provider from "./provider.ts";
+import * as ProviderAuth from "./provider-auth.ts";
 import * as Providers from "./providers.ts";
 import * as PullRequests from "./pull-requests.ts";
 import * as Queue from "./queue.ts";
@@ -788,6 +789,7 @@ export default Extension.make({
       ),
     }).pipe(Effect.provideContext(services));
     yield* Storage.register.pipe(Effect.provideContext(services));
+    yield* ProviderAuth.register(agents);
     yield* Writing.register(agents.list, folder).pipe(Effect.provideContext(services));
     yield* ShellStream.register.pipe(Effect.provideContext(services));
     yield* Stream.handle(Shell, (input, { after }) => ShellStream.subscribe(input, after)).pipe(

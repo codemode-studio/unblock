@@ -128,6 +128,9 @@ export default Extension.make({
       {
         readonly key: string;
         readonly scope: Scope.Closeable;
+        readonly authScope: Scope.Closeable;
+        readonly auth: NonNullable<Provider.Implementation["auth"]>;
+        settings: CodexSettings;
         readonly usage: ReturnType<typeof Provider.reportedUsageLimits>;
       }
     >();
@@ -177,6 +180,7 @@ export default Extension.make({
       },
     );
 
+    let triggerRefresh: Effect.Effect<void> = Effect.void;
     const offer = (
       descriptor: Provider.Descriptor,
       settings: CodexSettings,
@@ -190,10 +194,30 @@ export default Extension.make({
         if (initialUsageLimits !== undefined) {
           yield* usage.replace(initialUsageLimits);
         }
+        if (current !== undefined) {
+          current.settings = settings;
+        }
         if (current?.key === key) return descriptor;
         if (current !== undefined) yield* Scope.close(current.scope, Exit.void);
         const scope = yield* Scope.fork(outer);
-        offered.set(identity.id, { key, scope, usage });
+        const authScope = current?.authScope ?? (yield* Scope.fork(outer));
+        const auth =
+          current?.auth ??
+          Provider.lazyAuthController(
+            identity.id,
+            authScope,
+            Effect.promise(() => import("./auth.ts")).pipe(
+              Effect.flatMap((loaded) =>
+                loaded.makeCodexAuth({
+                  instanceId: identity.id,
+                  getSettings: () => offered.get(identity.id)?.settings ?? settings,
+                  onChanged: Effect.suspend(() => triggerRefresh),
+                }),
+              ),
+              Effect.provideContext(context),
+            ),
+          );
+        offered.set(identity.id, { key, scope, authScope, auth, settings, usage });
         const models = Effect.succeed(descriptor.models ?? catalogModels);
         yield* ExtensionPoint.contribute(Provider.point, {
           descriptor,
@@ -201,6 +225,7 @@ export default Extension.make({
             adapter: adapterFor(settings, usage.onUsageLimits, identity, models),
             textGeneration: textGenerationFor(settings, identity),
             usageLimits: usage.usageLimits,
+            auth,
           },
         }).pipe(Scope.provide(scope));
         return descriptor;
@@ -212,6 +237,7 @@ export default Extension.make({
           if (activeIds.has(id)) continue;
           offered.delete(id);
           yield* Scope.close(current.scope, Exit.void);
+          yield* Scope.close(current.authScope, Exit.void);
         }
       });
 
@@ -234,6 +260,7 @@ export default Extension.make({
       );
       return results[0]!;
     }).pipe(Semaphore.withPermit(lock), Effect.provideContext(context));
+    triggerRefresh = refresh.pipe(Effect.ignore);
 
     const initial = yield* entries;
     for (const { identity, settings } of initial) {

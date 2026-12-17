@@ -3,6 +3,7 @@ import {
   ClaudeSettings,
   defaultInstanceIdForDriver,
   type OrchestrationV2ProviderCapabilities,
+  type ProviderAuthMethod,
   ProviderDriverKind,
   ProviderInstanceId,
   type ServerProviderAuth,
@@ -153,6 +154,27 @@ export const DEFAULT_IDENTITY: Identity = {
   name: "Claude Code",
 };
 
+export const AUTH_METHODS: ReadonlyArray<ProviderAuthMethod> = [
+  {
+    id: "claudeai",
+    name: "Claude subscription",
+    description: "Use a Claude Pro, Max, Team, or Enterprise plan.",
+    type: "agent",
+  },
+  {
+    id: "console",
+    name: "Anthropic Console",
+    description: "Use API usage billing from an Anthropic Console account.",
+    type: "agent",
+  },
+  {
+    id: "sso",
+    name: "Single sign-on",
+    description: "Use your organization's SSO.",
+    type: "agent",
+  },
+];
+
 export const descriptorFor = (
   probed: Probed,
   identity: Identity = DEFAULT_IDENTITY,
@@ -167,6 +189,9 @@ export const descriptorFor = (
   ...(probed.installed === undefined ? {} : { installed: probed.installed }),
   ...(probed.version === null ? {} : { version: probed.version }),
   ...(probed.auth === undefined ? {} : { auth: probed.auth }),
+  canAuthenticate: true,
+  canLogout: true,
+  authMethods: AUTH_METHODS,
   models: resolveClaudeModelsForVersion(BUNDLED_CLAUDE_MODEL_CATALOG, probed.version),
   textGeneration: true,
   textFromCode: true,

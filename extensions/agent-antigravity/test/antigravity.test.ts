@@ -5,11 +5,19 @@ import * as NodePath from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@unblock/orchestration-shared/HostProcess";
 import * as Effect from "effect/Effect";
+import * as Stream from "effect/Stream";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  antigravityNeedsPastedCode,
+  antigravitySignInUrl,
+  makeAntigravityAuth,
+  normalizeAntigravityCodeResponse,
+} from "../src/auth.ts";
+import {
   classifyAntigravityPromptFailure,
   descriptorFor,
+  INSTANCE,
   parseAntigravityUsageOutput,
   parseResetAtFromText,
   probe,
@@ -105,7 +113,85 @@ describe("agent-antigravity", () => {
       const descriptor = descriptorFor(result);
       expect(descriptor.available).toBe(false);
       expect(descriptor.driver).toBe("antigravity");
+      expect(descriptor.canAuthenticate).toBe(true);
+      expect(descriptor.canLogout).toBe(true);
       expect(descriptor.models?.length).toBeGreaterThan(0);
+    } finally {
+      NodeFS.rmSync(folder, { recursive: true, force: true });
+    }
+  });
+
+  it("validates Google OAuth URLs and drives agy acp --login code flow", async () => {
+    const codeUrl =
+      "https://accounts.google.com/o/oauth2/auth?redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&state=s1";
+    const loopbackUrl =
+      "https://accounts.google.com/o/oauth2/v2/auth?redirect_uri=http%3A%2F%2F127.0.0.1%3A45123%2F&state=s2";
+    expect(antigravitySignInUrl(codeUrl)).toBe(codeUrl);
+    expect(antigravitySignInUrl("https://evil.invalid/oauth")).toBeUndefined();
+    expect(antigravityNeedsPastedCode(codeUrl)).toBe(true);
+    expect(antigravityNeedsPastedCode(loopbackUrl)).toBe(false);
+    expect(
+      normalizeAntigravityCodeResponse("https://antigravity.google/oauth-callback?code=abc123"),
+    ).toBe("abc123");
+    expect(normalizeAntigravityCodeResponse("raw-code")).toBe("raw-code");
+
+    const folder = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "unblock-agy-auth-"));
+    const scriptPath = NodePath.join(folder, "fake-agy");
+    const receivedPath = NodePath.join(folder, "received.txt");
+    NodeFS.writeFileSync(
+      scriptPath,
+      `#!/bin/sh\necho '${codeUrl}'\nread line\nprintf '%s' "$line" > '${receivedPath}'\nexit 0\n`,
+      { mode: 0o755 },
+    );
+    let refreshed = 0;
+    try {
+      await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const controller = yield* makeAntigravityAuth({
+              instanceId: INSTANCE,
+              getChosen: () => ({ program: scriptPath, launchArguments: "", home: "" }),
+              onChanged: Effect.sync(() => {
+                refreshed++;
+              }),
+            });
+            const started = yield* controller.start(
+              "local",
+              Effect.void,
+              "oauth-personal",
+              undefined,
+              "server",
+            );
+            expect(started.phase).toBe("starting");
+            const waitState = yield* Stream.runHead(
+              controller.subscribe("local").pipe(Stream.filter((s) => s.phase === "waiting")),
+            );
+            expect(waitState._tag).toBe("Some");
+            if (waitState._tag === "Some") {
+              expect(waitState.value.authorizationUrl).toBe(codeUrl);
+              expect(waitState.value.interaction?.type).toBe("browser");
+              if (waitState.value.interaction?.type === "browser") {
+                expect(waitState.value.interaction.acceptsCallback).toBe(true);
+              }
+              yield* controller.complete("local", {
+                flowId: waitState.value.flowId!,
+                callbackUrl: "https://antigravity.google/oauth-callback?code=hello-code",
+              });
+              const done = yield* Stream.runHead(
+                controller.subscribe("local").pipe(Stream.filter((s) => s.phase === "succeeded")),
+              );
+              expect(done._tag).toBe("Some");
+            }
+          }),
+        ).pipe(
+          Effect.provideService(HostProcess.Environment, { PATH: process.env.PATH ?? "" }),
+          Effect.provideService(HostProcess.HomeDirectory, folder),
+          Effect.provideService(HostProcess.Platform, process.platform),
+          Effect.provide(NodeServices.layer),
+        ),
+      );
+      expect(NodeFS.readFileSync(receivedPath, "utf8")).toBe("hello-code");
+      expect(refreshed).toBeGreaterThanOrEqual(1);
     } finally {
       NodeFS.rmSync(folder, { recursive: true, force: true });
     }

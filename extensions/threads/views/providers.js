@@ -1,7 +1,9 @@
 const ui = require("@rune/ui");
+const rpc = require("./rpc");
 const { settingsModelPicker } = require("./pickers");
 const { formatResetTime } = require("./usage-limits");
 const {
+  anchored,
   privateText,
   agentIcon,
   box,
@@ -10,10 +12,14 @@ const {
   col,
   copyText,
   dialogActions,
+  feedback,
   icon,
   iconButton,
   label,
   layer,
+  menu,
+  menuItem,
+  openUrl,
   providerAccentColors,
   radius,
   row,
@@ -226,7 +232,14 @@ function accentSwatches({ prefix, selected, disabled, onPick }) {
   ]);
 }
 
-module.exports = function createProviders({ invoke, open, ctx, host }) {
+function isAuthActive(state) {
+  return (
+    state &&
+    (state.phase === "starting" || state.phase === "waiting" || state.phase === "verifying")
+  );
+}
+
+module.exports = function createProviders({ invoke, subscribe, unsubscribe, open, ctx, host }) {
   let providers;
   let selectedId;
   let request;
@@ -235,6 +248,19 @@ module.exports = function createProviders({ invoke, open, ctx, host }) {
   let revealed;
   let copied;
   let checkedAccount;
+
+  let authSub = null;
+  let authState = null;
+  let authCall = null;
+  let authError = null;
+  let authMethodOpen = false;
+  let authMethodByProvider = {};
+  let authCallbackText = "";
+  let authCallbackVersion = 0;
+  let authCredentialValues = {};
+  let authCredentialVersion = 0;
+  let confirmLogoutFor = null;
+  let authCopied = null;
 
   let picker;
   let saved;
@@ -283,7 +309,166 @@ module.exports = function createProviders({ invoke, open, ctx, host }) {
     return null;
   }
 
+  function stopAuthSub() {
+    if (authSub) {
+      unsubscribe?.(authSub.key);
+      authSub = null;
+    }
+  }
+
+  function clearAuthState() {
+    stopAuthSub();
+    authState = null;
+    authCall = null;
+    authError = null;
+    authMethodOpen = false;
+    authCallbackText = "";
+    authCallbackVersion++;
+    authCredentialValues = {};
+    authCredentialVersion++;
+    confirmLogoutFor = null;
+    authCopied = null;
+  }
+
+  function ensureAuthSub(instanceId) {
+    if (!ctx.connected || !subscribe || !instanceId) return;
+    if (authSub?.instanceId === instanceId) return;
+    stopAuthSub();
+    authSub = {
+      key: subscribe("threads.providerAuth", { instanceId }),
+      instanceId,
+    };
+  }
+
+  function authMethodsFor(p) {
+    const live =
+      authState?.instanceId === p?.id &&
+      Array.isArray(authState.methods) &&
+      authState.methods.length
+        ? authState.methods
+        : null;
+    if (live) return live;
+    return Array.isArray(p?.authMethods) ? p.authMethods : [];
+  }
+
+  function chosenAuthMethod(p) {
+    const methods = authMethodsFor(p);
+    if (!methods.length) return null;
+    const picked = authMethodByProvider[p.id];
+    return methods.find((m) => m.id === picked) ?? methods[0];
+  }
+
+  function applyAuthState(next) {
+    if (!next || !next.instanceId) return;
+    const prevPhase = authState?.instanceId === next.instanceId ? authState.phase : null;
+    const prevInteractionId =
+      authState?.instanceId === next.instanceId ? authState.interaction?.id : null;
+    authState = next;
+    authError = null;
+    if (next.interaction?.id !== prevInteractionId) {
+      authCallbackText = "";
+      authCallbackVersion++;
+      authCredentialValues = {};
+      authCredentialVersion++;
+      authCopied = null;
+    }
+    if (next.phase === "succeeded" && prevPhase !== "succeeded") {
+      confirmLogoutFor = null;
+      refresh(false);
+    }
+  }
+
+  function startSignIn(p, methodId) {
+    if (!ctx.connected || !p || authCall) return;
+    authError = null;
+    authMethodOpen = false;
+    confirmLogoutFor = null;
+    ensureAuthSub(p.id);
+    const chosen = methodId ?? chosenAuthMethod(p)?.id;
+    const input = {
+      instanceId: p.id,
+      ...(chosen ? { methodId: chosen } : {}),
+      callbackMode: "server",
+    };
+    authCall = {
+      key: invoke("threads.providerAuthStart", input),
+      action: "start",
+      instanceId: p.id,
+    };
+  }
+
+  function cancelSignIn(p) {
+    if (!ctx.connected || !p || !authState?.flowId || authCall) return;
+    authError = null;
+    authCall = {
+      key: invoke("threads.providerAuthCancel", {
+        instanceId: p.id,
+        flowId: authState.flowId,
+      }),
+      action: "cancel",
+      instanceId: p.id,
+    };
+  }
+
+  function completeSignIn(p) {
+    if (!ctx.connected || !p || !authState?.flowId || authCall) return;
+    const value = authCallbackText.trim();
+    if (!value) {
+      authError = "Paste the code or callback link from your browser first.";
+      return;
+    }
+    authError = null;
+    authCall = {
+      key: invoke("threads.providerAuthComplete", {
+        instanceId: p.id,
+        flowId: authState.flowId,
+        callbackUrl: value,
+      }),
+      action: "complete",
+      instanceId: p.id,
+    };
+  }
+
+  function respondCredentials(p, interaction) {
+    if (!ctx.connected || !p || !authState?.flowId || !interaction || authCall) return;
+    const values = {};
+    for (const field of interaction.fields ?? []) {
+      const val = String(authCredentialValues[field.name] ?? "").trim();
+      if (!val) {
+        authError = "Enter " + field.label + " to continue.";
+        return;
+      }
+      values[field.name] = val;
+    }
+    authError = null;
+    authCall = {
+      key: invoke("threads.providerAuthRespond", {
+        instanceId: p.id,
+        flowId: authState.flowId,
+        interactionId: interaction.id,
+        response: { type: "credentials", values },
+      }),
+      action: "respond",
+      instanceId: p.id,
+    };
+  }
+
+  function signOutProvider(p) {
+    if (!ctx.connected || !p || authCall) return;
+    authError = null;
+    confirmLogoutFor = null;
+    ensureAuthSub(p.id);
+    authCall = {
+      key: invoke("threads.providerAuthLogout", { instanceId: p.id }),
+      action: "logout",
+      instanceId: p.id,
+    };
+  }
+
   function select(id) {
+    if (selectedId !== id) {
+      clearAuthState();
+    }
     selectedId = id;
     checkedAccount = false;
     revealed = null;
@@ -298,6 +483,9 @@ module.exports = function createProviders({ invoke, open, ctx, host }) {
     fallbackPicker = false;
     copied = false;
     addModal = null;
+    authMethodOpen = false;
+    confirmLogoutFor = null;
+    stopAuthSub();
   }
 
   function refresh(probe = false, extensionOverride = null) {
@@ -349,6 +537,35 @@ module.exports = function createProviders({ invoke, open, ctx, host }) {
   }
 
   function receive(frame) {
+    if (authSub && frame.id === authSub.key) {
+      if (frame.chunk && Array.isArray(frame.result)) {
+        for (const entry of frame.result) {
+          const item = entry?.item ?? entry;
+          if (item && item.instanceId === selectedId) {
+            applyAuthState(item);
+          }
+        }
+      } else if (frame.done || frame.error) {
+        authSub = null;
+      }
+      return true;
+    }
+    if (authCall && frame.id === authCall.key) {
+      const { action, instanceId } = authCall;
+      authCall = null;
+      if (frame.error) {
+        authError = rpc.reason(
+          frame.error,
+          action === "logout"
+            ? "Could not sign out. Try again."
+            : "Sign-in could not be completed. Try again.",
+        );
+      } else if (frame.result) {
+        if (instanceId === selectedId) applyAuthState(frame.result);
+        if (action === "logout") refresh(false);
+      }
+      return true;
+    }
     if (request && frame.id === request.key) {
       const { check } = request;
       request = null;
@@ -396,6 +613,7 @@ module.exports = function createProviders({ invoke, open, ctx, host }) {
     pendingInstances = {};
     pendingCustomAcp = undefined;
     addModal = null;
+    clearAuthState();
     select(selectedId);
   }
 
@@ -610,6 +828,461 @@ module.exports = function createProviders({ invoke, open, ctx, host }) {
         revealed = revealed === id ? null : id;
       },
     });
+  }
+
+  function activeAuthFor(p) {
+    return authState && authState.instanceId === p?.id ? authState : null;
+  }
+
+  function authSection(p, { showRefresh = true, showRemove = false } = {}) {
+    const canAuth = p.canAuthenticate === true && p.installed !== false;
+    const state = activeAuthFor(p);
+    const activeFlow = isAuthActive(state);
+    const methods = authMethodsFor(p);
+    const selectedMethod = chosenAuthMethod(p);
+    const isSignedIn = p.auth?.status === "authenticated";
+    const email = p.auth?.email;
+    const authLabel = p.auth?.label;
+    const interaction = activeFlow ? state.interaction : null;
+    const url = activeFlow
+      ? (state.authorizationUrl ??
+        (interaction?.type === "browser" || interaction?.type === "deviceCode"
+          ? interaction.url
+          : null))
+      : null;
+
+    let statusDetail = null;
+    if (activeFlow) {
+      if (state.phase === "starting") statusDetail = "Starting sign-in…";
+      else if (state.phase === "verifying") statusDetail = "Checking your account…";
+      else if (interaction?.type === "deviceCode")
+        statusDetail = "Enter the code below in your browser.";
+      else if (interaction?.type === "browser" && interaction.acceptsCallback) {
+        statusDetail =
+          p.driver === "antigravity"
+            ? "Finish signing in in your browser, then paste the code from the Antigravity page."
+            : "Finish signing in in your browser, then paste the code below.";
+      } else if (interaction?.type === "credentials") {
+        statusDetail = "Enter your credentials below.";
+      } else {
+        statusDetail = "Finish signing in in your browser.";
+      }
+    } else if (p.installed === false) {
+      statusDetail = "Install " + p.name + " or set its executable, then refresh.";
+    } else if (isSignedIn) {
+      statusDetail = authLabel || "Signed in";
+    } else if (p.auth?.status === "unauthenticated") {
+      statusDetail = canAuth ? "Sign in to start using " + p.name + "." : "Sign in required.";
+    } else if (p.reason) {
+      statusDetail = p.reason;
+    }
+
+    const methodTriggerKey = "provider-auth-method-" + p.id;
+    const showMethodPicker =
+      canAuth && !activeFlow && methods.length > 1 && confirmLogoutFor !== p.id;
+
+    const methodDropdown =
+      showMethodPicker && authMethodOpen && !offline()
+        ? anchored(
+            {
+              anchor: methodTriggerKey,
+              side: "bottom",
+              align: "end",
+              gap: 4,
+              onDismiss: () => {
+                authMethodOpen = false;
+              },
+              focusReturn: methodTriggerKey,
+            },
+            [
+              menu(
+                { key: methodTriggerKey + "-menu", width: 224, label: "Sign-in method" },
+                methods.map((method) =>
+                  menuItem({
+                    key: methodTriggerKey + "-" + method.id,
+                    title: method.name,
+                    detail: method.description || undefined,
+                    wrapDetail: true,
+                    marked: selectedMethod?.id === method.id,
+                    onPress: () => {
+                      authMethodByProvider = { ...authMethodByProvider, [p.id]: method.id };
+                      authMethodOpen = false;
+                    },
+                  }),
+                ),
+              ),
+            ],
+          )
+        : null;
+
+    const controls = [];
+    if (showRemove) {
+      controls.push(
+        button({
+          key: "provider-remove-identity",
+          title: "Remove",
+          compact: true,
+          danger: true,
+          disabled: offline() || !!saving || activeFlow,
+          onPress: () => removeIdentity(p),
+        }),
+      );
+    }
+
+    if (canAuth) {
+      if (confirmLogoutFor === p.id) {
+        controls.push(
+          button({
+            key: "provider-logout-cancel",
+            title: "Cancel",
+            compact: true,
+            disabled: !!authCall,
+            onPress: () => {
+              confirmLogoutFor = null;
+            },
+          }),
+          button({
+            key: "provider-logout-confirm",
+            title: "Sign out",
+            compact: true,
+            danger: true,
+            disabled: offline() || !!authCall,
+            onPress: () => signOutProvider(p),
+          }),
+        );
+      } else if (activeFlow) {
+        if (url) {
+          controls.push(
+            openUrl({ key: "provider-auth-open-" + state.flowId, url, autoOpen: true }, [
+              button({
+                key: "provider-auth-open-browser",
+                title: "Open browser",
+                compact: true,
+                primary: true,
+                onPress: () => {},
+              }),
+            ]),
+            copyText(
+              {
+                text: url,
+                onCopied() {
+                  authCopied = "url";
+                },
+              },
+              [
+                iconButton({
+                  key: "provider-auth-copy-url",
+                  title: authCopied === "url" ? "Copied link" : "Copy sign-in link",
+                  symbol: authCopied === "url" ? "check" : "copy",
+                  size: 26,
+                  onPress: () => {},
+                }),
+              ],
+            ),
+          );
+        }
+        controls.push(
+          button({
+            key: "provider-auth-cancel",
+            title: "Cancel",
+            compact: true,
+            disabled: offline() || !!authCall || !state?.flowId,
+            onPress: () => cancelSignIn(p),
+          }),
+        );
+      } else {
+        if (showMethodPicker) {
+          controls.push(
+            button({
+              key: methodTriggerKey,
+              title: selectedMethod.name,
+              compact: true,
+              disabled: offline() || !!authCall,
+              onPress: () => {
+                authMethodOpen = !authMethodOpen;
+              },
+            }),
+          );
+        }
+        if (isSignedIn) {
+          controls.push(
+            button({
+              key: "provider-change-account",
+              title: "Change account",
+              compact: true,
+              disabled: offline() || !!authCall,
+              onPress: () => startSignIn(p),
+            }),
+          );
+          if (p.canLogout) {
+            controls.push(
+              button({
+                key: "provider-sign-out",
+                title: "Sign out",
+                compact: true,
+                disabled: offline() || !!authCall,
+                onPress: () => {
+                  confirmLogoutFor = p.id;
+                },
+              }),
+            );
+          }
+        } else {
+          const retry = state?.phase === "failed" || state?.phase === "cancelled";
+          controls.push(
+            button({
+              key: "provider-sign-in",
+              title: retry ? "Retry sign-in" : "Sign in",
+              compact: true,
+              primary: true,
+              disabled: offline() || !!authCall,
+              onPress: () => startSignIn(p),
+            }),
+          );
+        }
+      }
+    }
+
+    if (showRefresh && !activeFlow) {
+      controls.push(
+        canAuth
+          ? iconButton({
+              key: "provider-refresh",
+              title: "Refresh",
+              symbol: "reload",
+              size: 26,
+              disabled: offline() || !!request,
+              onPress: () => refresh(true),
+            })
+          : button({
+              key: "provider-refresh",
+              title: p.auth?.status === "unauthenticated" ? "Check sign-in" : "Refresh",
+              compact: true,
+              disabled: offline(),
+              onPress: () => refresh(true),
+            }),
+      );
+    }
+
+    const blocks = [
+      row({ w: "full", minH: 40, py: 4, align: "center", gap: 8, shrink: false }, [
+        col({ grow: 1, minW: 0, gap: 2 }, [
+          row({ align: "center", gap: 6 }, [
+            label("Account", "body", { color: "text-strong", shrink: false }),
+            isSignedIn && email ? privateValue("account", "account", email, "control") : null,
+          ]),
+          statusDetail
+            ? label(statusDetail, "meta", {
+                color: activeFlow
+                  ? "text-weak"
+                  : p.auth?.status === "unauthenticated" || p.installed === false
+                    ? "status-warning"
+                    : "text-weak",
+                wrap: true,
+              })
+            : null,
+        ]),
+        row({ align: "center", gap: 6, shrink: false }, controls),
+        methodDropdown,
+      ]),
+    ];
+
+    if (confirmLogoutFor === p.id) {
+      blocks.push(
+        label(
+          "Signing out stops any running threads using this account. Your thread history stays.",
+          "meta",
+          { color: "status-warning", wrap: true },
+        ),
+      );
+    }
+
+    if (interaction?.type === "deviceCode") {
+      blocks.push(
+        row(
+          {
+            key: "provider-auth-device-code",
+            w: "full",
+            px: 12,
+            py: 8,
+            gap: 10,
+            align: "center",
+            radius: radius.lg,
+            fill: "surface-1",
+            border: "border-weak",
+            borderWidth: 1,
+            shrink: false,
+          },
+          [
+            label("Code", "meta", { color: "text-weak", shrink: false }),
+            label(interaction.userCode, "reference", {
+              color: "text-strong",
+              weight: 600,
+              grow: 1,
+              selectable: true,
+            }),
+            copyText(
+              {
+                text: interaction.userCode,
+                onCopied() {
+                  authCopied = "code";
+                },
+              },
+              [
+                button({
+                  key: "provider-auth-copy-code",
+                  title: authCopied === "code" ? "Copied" : "Copy code",
+                  compact: true,
+                  onPress: () => {},
+                }),
+              ],
+            ),
+          ],
+        ),
+      );
+    }
+
+    if (interaction?.type === "browser" && interaction.acceptsCallback) {
+      const placeholder =
+        p.driver === "antigravity"
+          ? "Paste code or callback URL from Antigravity"
+          : "Paste the sign-in code";
+      blocks.push(
+        row(
+          {
+            key: "provider-auth-callback-row",
+            w: "full",
+            gap: 8,
+            align: "center",
+            pt: 2,
+            shrink: false,
+          },
+          [
+            row(
+              {
+                grow: 1,
+                minW: 0,
+                h: 32,
+                px: 10,
+                align: "center",
+                radius: radius.lg,
+                fill: "bg-base",
+                shadow: "input",
+              },
+              [
+                col({ grow: 1, minW: 0, clip: true }, [
+                  textField({
+                    id: "provider-auth-callback-" + p.id,
+                    name: "Sign-in code",
+                    placeholder,
+                    value: authCallbackText,
+                    valueVersion: authCallbackVersion,
+                    mono: true,
+                    maxLines: 1,
+                    keepText: true,
+                    transient: true,
+                    autoFocus: true,
+                    onChange: ({ text }) => {
+                      authCallbackText = text;
+                      authError = null;
+                    },
+                    onSubmit: () => completeSignIn(p),
+                  }),
+                ]),
+              ],
+            ),
+            button({
+              key: "provider-auth-continue",
+              title: "Continue",
+              compact: true,
+              primary: true,
+              disabled: offline() || !!authCall,
+              onPress: () => completeSignIn(p),
+            }),
+          ],
+        ),
+      );
+    }
+
+    if (interaction?.type === "credentials") {
+      blocks.push(
+        col(
+          {
+            key: "provider-auth-credentials",
+            w: "full",
+            gap: 8,
+            pt: 2,
+            shrink: false,
+          },
+          (interaction.fields ?? []).map((field, index) =>
+            row({ key: "provider-auth-cred-" + field.name, w: "full", gap: 8, align: "center" }, [
+              row(
+                {
+                  grow: 1,
+                  minW: 0,
+                  h: 32,
+                  px: 10,
+                  align: "center",
+                  radius: radius.lg,
+                  fill: "bg-base",
+                  shadow: "input",
+                },
+                [
+                  col({ grow: 1, minW: 0, clip: true }, [
+                    textField({
+                      id: "provider-auth-cred-input-" + p.id + "-" + field.name,
+                      name: field.label,
+                      placeholder: field.label,
+                      value: authCredentialValues[field.name] ?? "",
+                      valueVersion: authCredentialVersion,
+                      mono: true,
+                      maxLines: 1,
+                      keepText: true,
+                      transient: true,
+                      autoFocus: index === 0,
+                      onChange: ({ text }) => {
+                        authCredentialValues = { ...authCredentialValues, [field.name]: text };
+                        authError = null;
+                      },
+                      onSubmit: () => respondCredentials(p, interaction),
+                    }),
+                  ]),
+                ],
+              ),
+              index === (interaction.fields?.length ?? 1) - 1
+                ? button({
+                    key: "provider-auth-connect",
+                    title: "Connect",
+                    compact: true,
+                    primary: true,
+                    disabled: offline() || !!authCall,
+                    onPress: () => respondCredentials(p, interaction),
+                  })
+                : null,
+            ]),
+          ),
+        ),
+      );
+    }
+
+    const failedDetail =
+      authError || (state?.phase === "failed" && state.message ? state.message : null);
+    if (failedDetail) {
+      blocks.push(
+        feedback("provider-auth-error-" + p.id, failedDetail, {
+          dismiss: () => {
+            authError = null;
+            if (authState?.phase === "failed") authState = null;
+          },
+        }),
+      );
+    }
+
+    if (!canAuth && p.installed !== false && p.auth?.status === "unauthenticated") {
+      blocks.push(signIn(p));
+    }
+
+    return col({ key: "provider-auth-section-" + p.id, w: "full", gap: 6, shrink: false }, blocks);
   }
 
   function signIn(p) {
@@ -1107,7 +1780,9 @@ module.exports = function createProviders({ invoke, open, ctx, host }) {
       needsAction
         ? col({ w: "full", gap: 6, shrink: false }, [
             p.auth?.status === "unauthenticated"
-              ? signIn(p)
+              ? p.canAuthenticate
+                ? authSection(p, { showRefresh: false, showRemove: false })
+                : signIn(p)
               : (enableControl(p) ??
                 label("Check that the provider is installed and signed in.", "control", {
                   wrap: true,
@@ -1144,7 +1819,6 @@ module.exports = function createProviders({ invoke, open, ctx, host }) {
     const isAcp = acp(p);
     const customCfg = instanceConfigFor(p);
     const isCustomInstance = (info && !info.defaultInstance) || (isAcp && !!customCfg);
-    const email = p.auth?.email;
     const hidden = Array.isArray(hiddenMap()[p.id]) ? hiddenMap()[p.id] : [];
     const runtimeRows =
       info && info.defaultInstance
@@ -1173,35 +1847,7 @@ module.exports = function createProviders({ invoke, open, ctx, host }) {
       },
       [
         enableControl(p),
-        row({ w: "full", h: 38, align: "center", gap: 8, shrink: false }, [
-          label("Account", "body", { color: "text-strong" }),
-          email ? privateValue("account", "account", email, "control") : null,
-          box({ grow: 1 }),
-          isCustomInstance
-            ? button({
-                key: "provider-remove-identity",
-                title: "Remove",
-                compact: true,
-                danger: true,
-                disabled: offline() || !!saving,
-                onPress: () => removeIdentity(p),
-              })
-            : null,
-          button({
-            key: "provider-refresh",
-            title: p.auth?.status === "unauthenticated" ? "Check sign-in" : "Refresh",
-            compact: true,
-            disabled: offline(),
-            onPress: () => refresh(true),
-          }),
-        ]),
-        p.installed === false
-          ? label("Install " + p.name + " or set its executable, then refresh.", "control", {
-              wrap: true,
-            })
-          : p.auth?.status === "unauthenticated"
-            ? signIn(p)
-            : null,
+        authSection(p, { showRefresh: true, showRemove: isCustomInstance }),
         isCustomInstance
           ? col({ w: "full", gap: 4, py: 4, shrink: false }, [
               heading("Identity", 28),
@@ -1687,12 +2333,20 @@ module.exports.settings = function providerSettings(host) {
       ctx.byId = state.byId;
       ctx.preferences = Object.fromEntries(state.settings.map(({ id, value }) => [id, value]));
       if (!page && ctx.connected) {
-        page = module.exports({ ctx, host, invoke: host.invoke, open: host.open });
+        page = module.exports({
+          ctx,
+          host,
+          invoke: host.invoke,
+          subscribe: host.subscribe,
+          unsubscribe: host.unsubscribe,
+          open: host.open,
+        });
         page.start();
       }
     },
     receive(frame, unwrap) {
       if (!page) return false;
+      if (frame.chunk || frame.done) return page.receive(frame);
       const result = unwrap ? unwrap(frame) : frame.result;
       return page.receive(frame.error ? frame : { id: frame.id, result });
     },

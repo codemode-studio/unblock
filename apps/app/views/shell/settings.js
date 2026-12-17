@@ -490,9 +490,7 @@ function buildPages(items, uiSnapshot, registeredViews) {
   for (const entry of items) {
     const meta = settingMeta(entry);
     const page = pageFor(meta.page);
-    if (meta.hidden && claimedByView.has(entry.id)) continue;
-    if (meta.hidden && !registeredViews) continue;
-    if (claimedByView.has(entry.id)) continue;
+    if (meta.hidden || claimedByView.has(entry.id)) continue;
     page.entries.push({ setting: entry, meta });
   }
 
@@ -530,6 +528,8 @@ module.exports = function createView({
   settings,
   ctx,
   invoke,
+  subscribe,
+  unsubscribe,
   unwrap,
   close,
   selectMachine,
@@ -660,6 +660,8 @@ module.exports = function createView({
     settingRow: (setting, options) =>
       renderSettingRow({ setting, meta: { ...settingMeta(setting), hint: undefined, ...options } }),
     invoke: (command, input) => invoke(command, input),
+    subscribe: (id, input) => subscribe?.(id, input),
+    unsubscribe: (requestId) => unsubscribe?.(requestId),
     writeSetting,
     resetSetting,
     navigate: (pageId) => navigateById(pageId),

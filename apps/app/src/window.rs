@@ -45,6 +45,13 @@ struct DevTelemetry {
     skipped_frames: u64,
     frame_ms: std::collections::VecDeque<f64>,
     frame_times: std::collections::VecDeque<std::time::Instant>,
+    present_times: std::collections::VecDeque<std::time::Instant>,
+    last_poll_t: Option<f64>,
+    live_perf: bool,
+    telemetry_rev: u64,
+    last_hud_push: Option<std::time::Instant>,
+    hud_settle_pending: bool,
+    self_hud_tick: bool,
     last_frame_ms: f64,
     max_frame_ms: f64,
     shell_draw_ms: f64,
@@ -59,6 +66,23 @@ struct DevTelemetry {
 
 #[cfg(debug_assertions)]
 impl DevTelemetry {
+    fn record_present(&mut self, t: f64, now: std::time::Instant) -> bool {
+        if self.self_hud_tick {
+            self.self_hud_tick = false;
+            self.last_poll_t = Some(t);
+            return false;
+        }
+        if self.last_poll_t == Some(t) {
+            return false;
+        }
+        self.last_poll_t = Some(t);
+        if self.present_times.len() >= FPS_WINDOW {
+            self.present_times.pop_front();
+        }
+        self.present_times.push_back(now);
+        true
+    }
+
     fn record_frame(&mut self, elapsed_ms: f64, rebuilt: bool, now: std::time::Instant) {
         self.frame_count = self.frame_count.wrapping_add(1);
         if !rebuilt {
@@ -90,18 +114,25 @@ impl DevTelemetry {
         sorted[idx]
     }
 
-    fn fps(&self, now: std::time::Instant) -> f64 {
+    fn fps(&self, now: std::time::Instant) -> (f64, bool) {
+        let samples = if !self.present_times.is_empty() {
+            &self.present_times
+        } else {
+            &self.frame_times
+        };
+        let Some(&latest) = samples.back() else {
+            return (0., true);
+        };
+        if now.saturating_duration_since(latest) > std::time::Duration::from_millis(550) {
+            return (0., true);
+        }
         let cutoff = now
             .checked_sub(std::time::Duration::from_secs(1))
             .unwrap_or(now);
-        let recent: Vec<std::time::Instant> = self
-            .frame_times
-            .iter()
-            .copied()
-            .filter(|t| *t >= cutoff)
-            .collect();
+        let recent: Vec<std::time::Instant> =
+            samples.iter().copied().filter(|t| *t >= cutoff).collect();
         if recent.len() < 2 {
-            return recent.len() as f64;
+            return (0., true);
         }
         let span = recent
             .last()
@@ -109,9 +140,9 @@ impl DevTelemetry {
             .saturating_duration_since(*recent.first().unwrap())
             .as_secs_f64();
         if span >= 0.005 {
-            ((recent.len() - 1) as f64 / span).min(240.)
+            (((recent.len() - 1) as f64 / span).min(240.), false)
         } else {
-            recent.len() as f64
+            (recent.len() as f64, false)
         }
     }
 
@@ -1015,11 +1046,12 @@ impl Window {
         use std::collections::BTreeMap;
         let now = std::time::Instant::now();
         let mut telemetry = self.telemetry.borrow_mut();
-        let fps = telemetry.fps(now);
+        let (fps, idle) = telemetry.fps(now);
         let p95 = telemetry.p95_frame_ms();
         let rss = telemetry.rss_mb(now);
         let mut perf = BTreeMap::new();
         perf.insert("fps".to_owned(), Data::Number(fps));
+        perf.insert("idle".to_owned(), Data::Bool(idle));
         perf.insert(
             "lastFrameMs".to_owned(),
             Data::Number(telemetry.last_frame_ms),
@@ -1198,6 +1230,10 @@ fn view(state: &Window, cx: &mut Cx<Window>) -> El {
     state.patch_sidebar();
     #[cfg(debug_assertions)]
     let mut rebuilt = false;
+    #[cfg(debug_assertions)]
+    let telemetry_rev = state.telemetry.borrow().telemetry_rev;
+    #[cfg(not(debug_assertions))]
+    let telemetry_rev = 0u64;
     let window = memo(
         "window",
         (
@@ -1209,6 +1245,7 @@ fn view(state: &Window, cx: &mut Cx<Window>) -> El {
             height.to_bits(),
             state.shell.motion.revision(),
             state.rows.motion.revision(),
+            telemetry_rev,
         ),
         || {
             #[cfg(debug_assertions)]
@@ -1242,6 +1279,10 @@ fn view(state: &Window, cx: &mut Cx<Window>) -> El {
                 let mut telemetry = state.telemetry.borrow_mut();
                 telemetry.shell_draw_ms = shell_us as f64 / 1000.;
                 telemetry.thread_draw_ms = thread_us as f64 / 1000.;
+                telemetry.live_perf = matches!(
+                    state.shell.eval("devtoolsLive", &[]),
+                    Some(Ok(Data::Bool(true)))
+                );
             }
             rendered
         },
@@ -1391,7 +1432,35 @@ pub fn spec() -> AppSpec<Window> {
             moved |= view.motion.revision() != before;
             polled |= view.script.poll(t, tx);
         }
-        let changed = s.receive() | due | rested.is_some() | moved | polled;
+        let mut hud_changed = false;
+        #[cfg(debug_assertions)]
+        {
+            let now = std::time::Instant::now();
+            let mut telemetry = s.telemetry.borrow_mut();
+            let presented = telemetry.record_present(t, now);
+            if telemetry.live_perf {
+                let due_push = telemetry
+                    .last_hud_push
+                    .is_none_or(|at| now.saturating_duration_since(at) >= std::time::Duration::from_millis(160));
+                if presented && due_push {
+                    telemetry.telemetry_rev = telemetry.telemetry_rev.wrapping_add(1);
+                    telemetry.last_hud_push = Some(now);
+                    telemetry.hud_settle_pending = true;
+                    tx.wake_after(std::time::Duration::from_millis(600));
+                    hud_changed = true;
+                } else if telemetry.hud_settle_pending {
+                    let (_, idle) = telemetry.fps(now);
+                    if idle {
+                        telemetry.telemetry_rev = telemetry.telemetry_rev.wrapping_add(1);
+                        telemetry.last_hud_push = Some(now);
+                        telemetry.hud_settle_pending = false;
+                        telemetry.self_hud_tick = true;
+                        hud_changed = true;
+                    }
+                }
+            }
+        }
+        let changed = s.receive() | due | rested.is_some() | moved | polled | hud_changed;
         if swapping {
             tx.instant();
         } else if changed {

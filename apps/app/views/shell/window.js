@@ -94,6 +94,7 @@ module.exports = {
       projects: snapshot.projects,
     });
     if (developer) {
+      developer.beginRender?.();
       const allRows = snapshot.rows ?? [];
       const activeProject = draftProject ?? project ?? null;
       const activeModel = drafting
@@ -206,5 +207,8 @@ module.exports = {
       ],
       developer?.hud?.(chrome.devtools),
     );
+  },
+  devtoolsLive() {
+    return !!developer?.livePerf?.();
   },
 };

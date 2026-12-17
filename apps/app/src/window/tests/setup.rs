@@ -523,3 +523,190 @@ fn fallback_model_strip_activates_when_default_provider_is_out_of_usage() {
         "switching back to default model hides the fallback strip"
     );
 }
+
+#[test]
+fn provider_oauth_sign_in_and_sign_out_flow_works_in_settings() {
+    let (mut rt, rx) = live_header();
+    workspace_action(&mut rt, "open-settings");
+    rt.frame(0.2);
+    let list = next_page_rpc(&rx, "settings.list");
+    let ui = next_page_rpc(&rx, "settings.ui");
+    for (name, value) in [
+        ("machines.status", json!({"machine":"local","name":"Studio"})),
+        ("spaces.current", json!({"space":{"name":"Personal"}})),
+        ("machines.links", json!({"links":[]})),
+    ] {
+        reply(&mut rt, &next_page_rpc(&rx, name), value);
+    }
+    reply(&mut rt, &list, json!([]));
+    reply(&mut rt, &ui, standard_settings_ui());
+    setup_click(&mut rt, "settings-nav-providers");
+
+    let catalog = json!([
+        {
+            "id": "antigravity",
+            "name": "Antigravity",
+            "driver": "antigravity",
+            "installed": true,
+            "available": false,
+            "version": "1.5.0",
+            "auth": {"status": "unauthenticated"},
+            "canAuthenticate": true,
+            "canLogout": true,
+            "authMethods": [
+                {"id": "oauth-personal", "name": "Google account", "description": "Sign in with your Google account.", "type": "agent"}
+            ],
+            "models": []
+        },
+        {
+            "id": "grok",
+            "name": "Grok Build",
+            "driver": "grok",
+            "installed": true,
+            "available": true,
+            "version": "0.9.0",
+            "auth": {"status": "authenticated", "label": "Grok"},
+            "canAuthenticate": true,
+            "canLogout": true,
+            "authMethods": [
+                {"id": "oauth", "name": "Browser sign-in", "description": "Sign in to Grok Build in your browser.", "type": "agent"},
+                {"id": "device", "name": "Device code", "description": "Enter a one-time device code in your browser.", "type": "agent"}
+            ],
+            "models": [{"slug": "grok-code", "name": "Grok Code"}]
+        }
+    ]);
+    reply(&mut rt, &next_page_rpc(&rx, "threads.providers"), catalog);
+
+    // Select unauthenticated Antigravity -> shows primary Sign in button, no terminal command fallback
+    setup_click(&mut rt, "provider-antigravity");
+    assert!(rt.find("provider-sign-in").is_some(), "Sign in button must be visible for Antigravity");
+    assert!(rt.find("provider-copy-command").is_none(), "in-app OAuth provider must not show copy terminal command");
+
+    setup_click(&mut rt, "provider-sign-in");
+    let sub = rx.try_recv().expect("threads.providerAuth stream subscribe");
+    assert_eq!(sub["method"], "stream.subscribe");
+    assert_eq!(sub["params"]["id"], "threads.providerAuth");
+    assert_eq!(sub["params"]["input"], json!({"instanceId": "antigravity"}));
+    let start = next_page_rpc(&rx, "threads.providerAuthStart");
+    assert_eq!(
+        start["params"]["input"],
+        json!({"instanceId": "antigravity", "methodId": "oauth-personal", "callbackMode": "server"})
+    );
+
+    // Deliver starting reply, then waiting browser + code-paste interaction via stream
+    reply(
+        &mut rt,
+        &start,
+        json!({
+            "instanceId": "antigravity",
+            "phase": "starting",
+            "flowId": "flow-agy-1",
+            "authorizationUrl": null,
+            "expiresAt": null,
+            "message": "Starting sign-in.",
+            "interaction": null
+        }),
+    );
+    assert!(rt.find("provider-auth-cancel").is_some());
+
+    deliver(
+        &mut rt,
+        sub["id"].as_str().unwrap(),
+        json!({
+            "instanceId": "antigravity",
+            "phase": "waiting",
+            "flowId": "flow-agy-1",
+            "authorizationUrl": "https://accounts.google.com/o/oauth2/auth?state=abc",
+            "expiresAt": null,
+            "message": "Complete sign-in to continue.",
+            "interaction": {
+                "type": "browser",
+                "id": "flow-agy-1",
+                "url": "https://accounts.google.com/o/oauth2/auth?state=abc",
+                "requiresConsent": false,
+                "acceptsCallback": true
+            }
+        }),
+    );
+    assert!(rt.find("provider-auth-open-browser").is_some());
+    assert!(rt.find("provider-auth-copy-url").is_some());
+    assert!(rt.find("provider-auth-callback-antigravity").is_some());
+
+    // Paste code and click Continue
+    rt.click("provider-auth-callback-antigravity");
+    rt.paste("4/0A-sample-code");
+    rt.frame(0.1);
+    setup_click(&mut rt, "provider-auth-continue");
+    let complete = next_page_rpc(&rx, "threads.providerAuthComplete");
+    assert_eq!(
+        complete["params"]["input"],
+        json!({
+            "instanceId": "antigravity",
+            "flowId": "flow-agy-1",
+            "callbackUrl": "4/0A-sample-code"
+        })
+    );
+    reply(
+        &mut rt,
+        &complete,
+        json!({
+            "instanceId": "antigravity",
+            "phase": "succeeded",
+            "flowId": null,
+            "authorizationUrl": null,
+            "expiresAt": null,
+            "message": "Signed in.",
+            "interaction": null
+        }),
+    );
+    // Succeeded triggers automatic provider refresh
+    let refreshed = next_page_rpc(&rx, "threads.providers");
+    reply(
+        &mut rt,
+        &refreshed,
+        json!([
+            {
+                "id": "antigravity",
+                "name": "Antigravity",
+                "driver": "antigravity",
+                "installed": true,
+                "available": true,
+                "auth": {"status": "authenticated", "label": "Google"},
+                "canAuthenticate": true,
+                "canLogout": true,
+                "models": [{"slug": "gemini-4-neon", "name": "Gemini 4 Neon"}]
+            },
+            {
+                "id": "grok",
+                "name": "Grok Build",
+                "driver": "grok",
+                "installed": true,
+                "available": true,
+                "auth": {"status": "authenticated", "label": "Grok"},
+                "canAuthenticate": true,
+                "canLogout": true,
+                "authMethods": [
+                    {"id": "oauth", "name": "Browser sign-in", "description": "Sign in to Grok Build in your browser.", "type": "agent"},
+                    {"id": "device", "name": "Device code", "description": "Enter a one-time device code in your browser.", "type": "agent"}
+                ],
+                "models": [{"slug": "grok-code", "name": "Grok Code"}]
+            }
+        ]),
+    );
+    assert!(rt.find("provider-change-account").is_some());
+    assert!(rt.find("provider-sign-out").is_some());
+
+    // Switch to Grok Build -> interrupts previous auth stream, confirm Sign out calls threads.providerAuthLogout
+    setup_click(&mut rt, "provider-grok");
+    let interrupt = rx.try_recv().expect("interrupt previous providerAuth stream");
+    assert_eq!(interrupt["method"], "@effect/rpc/Interrupt");
+    assert!(rt.find("provider-auth-method-grok").is_some());
+    setup_click(&mut rt, "provider-sign-out");
+    assert!(rt.find("provider-logout-confirm").is_some());
+    setup_click(&mut rt, "provider-logout-confirm");
+    let grok_sub = rx.try_recv().expect("grok providerAuth stream subscribe");
+    assert_eq!(grok_sub["method"], "stream.subscribe");
+    assert_eq!(grok_sub["params"]["id"], "threads.providerAuth");
+    let logout = next_page_rpc(&rx, "threads.providerAuthLogout");
+    assert_eq!(logout["params"]["input"], json!({"instanceId": "grok"}));
+}

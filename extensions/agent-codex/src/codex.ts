@@ -3,6 +3,7 @@ import {
   CodexSettings,
   defaultInstanceIdForDriver,
   type OrchestrationV2ProviderCapabilities,
+  type ProviderAuthMethod,
   ProviderDriverKind,
   ProviderInstanceId,
   type ServerProviderAuth,
@@ -162,6 +163,11 @@ export const DEFAULT_IDENTITY: Identity = {
   name: "Codex",
 };
 
+export const AUTH_METHODS: ReadonlyArray<ProviderAuthMethod> = [
+  { id: "chatgpt", name: "ChatGPT account", description: null, type: "agent" },
+  { id: "apiKey", name: "API key", description: null, type: "credentials" },
+];
+
 export const descriptorFor = (
   probed: Probed,
   identity: Identity = DEFAULT_IDENTITY,
@@ -176,6 +182,9 @@ export const descriptorFor = (
   ...(probed.installed === undefined ? {} : { installed: probed.installed }),
   ...(probed.version === null ? {} : { version: probed.version }),
   ...(probed.auth === undefined ? {} : { auth: probed.auth }),
+  canAuthenticate: true,
+  canLogout: true,
+  authMethods: AUTH_METHODS,
   models: probed.models,
   textGeneration: true,
   configPaths: [".codex/"],

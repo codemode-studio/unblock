@@ -1523,6 +1523,7 @@ fn text_field(fields: TextFields, released: Released) -> HostNode {
             keep
         });
         let field = registry.entry(id.clone()).or_default();
+        released.borrow_mut().retain(|(key, _)| key != &id);
         field.built = built;
         field.transient = args.flag("transient");
         field.follow = args.string("follow").map(str::to_owned);
@@ -1558,6 +1559,7 @@ fn text_field(fields: TextFields, released: Released) -> HostNode {
         let blank = rune::TextEdit::default();
         let container = rune::col().key(format!("{id}-field")).w_full();
         let mounting = id.clone();
+        let mount_token = region_token.clone();
         let container = if focus || initial.is_some() {
             container.on_mount(move |window: &mut Window, tx: &mut rune::Tx| {
                 if let Some(initial) = &initial {
@@ -1566,6 +1568,7 @@ fn text_field(fields: TextFields, released: Released) -> HostNode {
                         edit.set_selection(0, initial.len());
                     }
                     window.text_fields.insert(mounting.clone(), edit);
+                    tx.invalidate_region(mount_token.clone());
                 }
                 if focus {
                     tx.focus(mounting.clone(), false);
@@ -2033,7 +2036,11 @@ impl View {
     }
 
     pub(crate) fn released_fields(&self) -> Vec<(String, bool)> {
+        let fields = self.fields.borrow();
         std::mem::take(&mut *self.released.borrow_mut())
+            .into_iter()
+            .filter(|(id, _)| !fields.contains_key(id))
+            .collect()
     }
 
     pub fn begin_frame(&self) {

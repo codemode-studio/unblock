@@ -23,6 +23,7 @@ export const HostAccounts = Setting.make("source-control.accounts", {
     countKey: "setting.accounts.count",
     sensitive: true,
     sensitiveLabelKey: "setting.accounts.sensitive",
+    hidden: true,
   },
 });
 
@@ -45,6 +46,7 @@ export const ProjectAccounts = Setting.make("source-control.projectAccounts", {
     countKey: "setting.projectAccounts.count",
     sensitive: true,
     sensitiveLabelKey: "setting.projectAccounts.sensitive",
+    hidden: true,
   },
 });
 

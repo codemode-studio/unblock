@@ -3,6 +3,7 @@ import {
   defaultInstanceIdForDriver,
   type OrchestrationV2ProviderCapabilities,
   type OrchestrationV2ProviderFailure,
+  type ProviderAuthMethod,
   ProviderDriverKind,
   ProviderInstanceId,
   type ServerProviderAuth,
@@ -244,6 +245,15 @@ export function classifyAntigravityPromptFailure(
   });
 }
 
+export const AUTH_METHODS: ReadonlyArray<ProviderAuthMethod> = [
+  {
+    id: "oauth-personal",
+    name: "Google account",
+    description: "Sign in with your Google account.",
+    type: "agent",
+  },
+];
+
 export const descriptorFor = (
   probed: Probed,
   identity: Identity = DEFAULT_IDENTITY,
@@ -259,6 +269,9 @@ export const descriptorFor = (
   ...(probed.installed === undefined ? {} : { installed: probed.installed }),
   ...(probed.version === null ? {} : { version: probed.version }),
   ...(probed.auth === undefined ? {} : { auth: probed.auth }),
+  canAuthenticate: true,
+  canLogout: true,
+  authMethods: AUTH_METHODS,
   models: probed.models.length > 0 ? probed.models : catalogModels,
   configPaths: [".gemini/"],
   environment: ["AGY_", "GEMINI_"],

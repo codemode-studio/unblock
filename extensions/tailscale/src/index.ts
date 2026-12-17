@@ -59,6 +59,7 @@ const Program = Setting.make("tailscale.program", {
     labelKey: "setting.program.label",
     placeholderKey: "setting.program.placeholder",
     mono: true,
+    hidden: true,
   },
 });
 

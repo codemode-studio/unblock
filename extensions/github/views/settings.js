@@ -180,7 +180,7 @@ module.exports = function createGithubSettingsViews(host) {
     const trigger = host.shared.settingsSelectTrigger({
       key: triggerKey,
       title: "GitHub account",
-      valueText: pinnedLogin ? "Pinned account" : "Active gh login",
+      valueText: pinnedLogin ? "Selected account" : "Automatic",
       open,
       disabled,
       onPress() {
@@ -195,8 +195,8 @@ module.exports = function createGithubSettingsViews(host) {
       const items = [
         menuItem({
           key: "github-account-option-active",
-          title: "Active gh login",
-          detail: "Follow account changes in the GitHub CLI.",
+          title: "Automatic",
+          detail: "Follow the active account in GitHub CLI.",
           wrapDetail: true,
           marked: !pinnedLogin,
           onPress: () => chooseAccount(entry, null, state),
@@ -205,11 +205,7 @@ module.exports = function createGithubSettingsViews(host) {
       if (accounts.length) items.push(menuDivider());
       accounts.forEach((account, index) => {
         const detail =
-          account.source === "saved"
-            ? "Saved token"
-            : account.active
-              ? "Active in gh"
-              : "Signed in via gh";
+          account.source === "saved" ? "Saved token" : account.active ? "Current" : "Use account";
         const visible = entry.visibleOption === account;
         items.push(
           row(
@@ -341,7 +337,7 @@ module.exports = function createGithubSettingsViews(host) {
         const resetBtn = pinnedLogin
           ? iconButton({
               key: "github-account-reset",
-              title: "Follow active gh login",
+              title: "Use automatic GitHub account",
               symbol: "revert",
               size: 28,
               iconSize: 14,
@@ -353,7 +349,7 @@ module.exports = function createGithubSettingsViews(host) {
 
         let pickerTrigger = null;
         let dropdown = null;
-        if (accounts.length > 0 || pinnedLogin) {
+        if (accounts.length > 1 || pinnedLogin) {
           const picker = renderAccountChoice(
             entry,
             pinnedLogin,
@@ -363,6 +359,13 @@ module.exports = function createGithubSettingsViews(host) {
           );
           pickerTrigger = picker.trigger;
           dropdown = picker.dropdown;
+        } else if (accounts.length === 1) {
+          pickerTrigger = label("Signed in", "meta", {
+            color: "text-weak",
+            size: 12,
+            lineHeight: 17,
+            shrink: false,
+          });
         } else if (signedOut) {
           const loginCmd = "gh auth login --hostname " + hostName;
           pickerTrigger = copyText(
@@ -486,7 +489,7 @@ module.exports = function createGithubSettingsViews(host) {
               [
                 col({ grow: 1, minW: 0 }, [
                   label(
-                    "The pinned GitHub login is no longer signed in. Choose another account or follow the active gh login.",
+                    "The selected GitHub account is no longer signed in. Choose another account or switch back to Automatic.",
                     "meta",
                     {
                       color: "status-warning",
@@ -498,7 +501,7 @@ module.exports = function createGithubSettingsViews(host) {
                 ]),
                 button({
                   key: "github-account-use-active",
-                  title: "Use active login",
+                  title: "Use Automatic",
                   compact: true,
                   disabled: busy,
                   onPress: () => chooseAccount(entry, null, state),

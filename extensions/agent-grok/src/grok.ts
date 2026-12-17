@@ -2,6 +2,7 @@ import type * as Provider from "@unblock/extension-threads/provider";
 import {
   type OrchestrationV2ProviderCapabilities,
   type OrchestrationV2ProviderFailure,
+  type ProviderAuthMethod,
   ProviderDriverKind,
   ProviderInstanceId,
   type ServerProviderAuth,
@@ -345,6 +346,21 @@ export function classifyGrokPromptFailure(
   });
 }
 
+export const AUTH_METHODS: ReadonlyArray<ProviderAuthMethod> = [
+  {
+    id: "oauth",
+    name: "Browser sign-in",
+    description: "Sign in to Grok Build in your browser.",
+    type: "agent",
+  },
+  {
+    id: "device",
+    name: "Device code",
+    description: "Enter a one-time device code in your browser.",
+    type: "agent",
+  },
+];
+
 export const descriptorFor = (
   probed: Probed,
   identity: Identity = DEFAULT_IDENTITY,
@@ -360,6 +376,9 @@ export const descriptorFor = (
   ...(probed.installed === undefined ? {} : { installed: probed.installed }),
   ...(probed.version === null ? {} : { version: probed.version }),
   ...(probed.auth === undefined ? {} : { auth: probed.auth }),
+  canAuthenticate: true,
+  canLogout: true,
+  authMethods: AUTH_METHODS,
   models: probed.models,
   configPaths: [".grok/"],
   environment: ["GROK_", "XAI_"],
