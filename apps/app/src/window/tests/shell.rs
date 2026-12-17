@@ -1280,3 +1280,71 @@ fn sidebar_bots_and_settled_collapse_and_expand_smoothly_without_jumping() {
         );
     }
 }
+
+#[test]
+fn sidebar_settled_does_not_jump_when_collapsing_large_active_list() {
+    let (mut rt, _rx) = live_header();
+    rt.set_viewport((1280., 1400.), 1.);
+    let mut rows: Vec<Value> = (0..12)
+        .map(|i| {
+            json!({
+                "threadId": format!("a{i}"),
+                "projectId": "p",
+                "title": format!("Active thread {i}"),
+                "section": "active",
+                "orderKey": format!("{i:02}"),
+                "updatedAt": "2026-12-15T10:10:00Z",
+                "providerInstanceId": "scripted"
+            })
+        })
+        .collect();
+    rows.push(json!({
+        "threadId": "s1",
+        "projectId": "p",
+        "title": "Settled 1",
+        "section": "settled",
+        "orderKey": "z",
+        "updatedAt": "2026-12-14T10:00:00Z",
+        "settledAt": "2026-12-14T11:00:00Z",
+        "providerInstanceId": "scripted"
+    }));
+    sidebar_change(
+        &mut rt,
+        json!({
+            "kind": "snapshot",
+            "rows": rows,
+            "projects": [{"id": "p", "workspaceRoot": "/repo", "title": "Project"}],
+            "olderSettled": []
+        }),
+    );
+    rt.frame(0.5);
+
+    let settled_rest_y = rect(&rt, "settled")[1];
+
+    rt.click("active");
+    let mut ys = Vec::new();
+    for _ in 0..24 {
+        rt.frame(1. / 60.);
+        ys.push(rect(&rt, "settled")[1]);
+    }
+    for &y in &ys {
+        assert!(
+            (y - settled_rest_y).abs() < 1.5,
+            "Settled jumped during large Active collapse (rest={settled_rest_y}): {ys:?}"
+        );
+    }
+    rt.frame(0.5);
+
+    rt.click("active");
+    let mut expand_ys = Vec::new();
+    for _ in 0..24 {
+        rt.frame(1. / 60.);
+        expand_ys.push(rect(&rt, "settled")[1]);
+    }
+    for &y in &expand_ys {
+        assert!(
+            (y - settled_rest_y).abs() < 1.5,
+            "Settled jumped during large Active expand (rest={settled_rest_y}): {expand_ys:?}"
+        );
+    }
+}

@@ -23,6 +23,7 @@ const {
   menuItems,
   badge,
   disclosure,
+  fadeScrim,
   hideOnHover,
   lead,
   shortcuts,
@@ -388,86 +389,78 @@ function threadQuickActions(thread, options, live, edit, held, selected, surface
       key: "thread-actions-" + threadId,
       pin: { right: pad, top: top + before, bottom: bottom + after },
       align: "center",
-      gap: 4,
-      pl: 6,
-      radius: radius.md,
-      fill: backing,
       ...(held ? {} : { revealOnHover: true, hoverTransition: 0.075 }),
     },
     [
-      iconButton({
-        key: "thread-snooze-" + threadId,
-        title: snoozed ? "Wake thread" : "Snooze",
-        symbol: "snoozed",
-        size: 22,
-        iconSize: 13,
-        corner: radius.md,
-        pressed: held,
-        focusable: false,
-        fill: "surface-2",
-        hover: canSnooze ? "surface-3" : undefined,
-        border: "border-weak",
-        borderWidth: 0.5,
-        color: canSnooze ? (held ? "icon-strong" : "icon-base") : "icon-weaker",
-        onPress: !canSnooze
-          ? undefined
-          : () => {
-              if (snoozed) {
-                closeMenu();
-                if (live) live.invokeThread(threadId, "threads.unsnooze");
-                else
-                  edit({
-                    [threadId]: {
-                      section: snoozedFrom.get(threadId) ?? "active",
-                      wakesAt: null,
-                    },
-                  });
-                return;
-              }
-              projectMenu = null;
-              groupMenu = null;
-              groupSub = null;
-              threadMenu = null;
-              rowSnoozeMenu = rowSnoozeMenu === threadId ? null : threadId;
-            },
-      }),
-      row(
-        {
-          key: "thread-settle-" + threadId,
-          role: "button",
-          label: settled ? "Reopen" : "Settle",
-          ...(canSettle
-            ? {
-                hoverTransition: 0.1,
-                onPress: () => {
+      fadeScrim({ base: backing, over: held ? undefined : "surface-hover", fade: 18, gap: 4 }, [
+        iconButton({
+          key: "thread-snooze-" + threadId,
+          title: snoozed ? "Wake thread" : "Snooze",
+          symbol: "clock",
+          size: 22,
+          iconSize: 13,
+          corner: radius.md,
+          pressed: held,
+          focusable: false,
+          hover: canSnooze ? "surface-hover" : undefined,
+          color: canSnooze ? (held ? "icon-strong" : "icon-weak") : "icon-weaker",
+          onPress: !canSnooze
+            ? undefined
+            : () => {
+                if (snoozed) {
                   closeMenu();
-                  if (live)
-                    live.invokeThread(threadId, settled ? "threads.unsettle" : "threads.settle");
-                  else edit({ [threadId]: { section: settled ? "active" : "settled" } });
-                },
-              }
-            : { disabled: true }),
-          h: 22,
-          px: 6,
-          gap: 4,
-          align: "center",
-          shrink: false,
-          radius: radius.md,
-          fill: "surface-2",
-          hover: canSettle ? "surface-3" : undefined,
-          press: "surface-press",
-          border: "border-weak",
-          borderWidth: 0.5,
-        },
-        [
-          icon("done", canSettle ? "icon-base" : "icon-weaker", 12),
-          label(settled ? "Reopen" : "Settle", "meta", {
+                  if (live) live.invokeThread(threadId, "threads.unsnooze");
+                  else
+                    edit({
+                      [threadId]: {
+                        section: snoozedFrom.get(threadId) ?? "active",
+                        wakesAt: null,
+                      },
+                    });
+                  return;
+                }
+                projectMenu = null;
+                groupMenu = null;
+                groupSub = null;
+                threadMenu = null;
+                rowSnoozeMenu = rowSnoozeMenu === threadId ? null : threadId;
+              },
+        }),
+        row(
+          {
+            key: "thread-settle-" + threadId,
+            role: "button",
+            label: settled ? "Reopen" : "Settle",
+            ...(canSettle
+              ? {
+                  hoverTransition: 0.1,
+                  onPress: () => {
+                    closeMenu();
+                    if (live)
+                      live.invokeThread(threadId, settled ? "threads.unsettle" : "threads.settle");
+                    else edit({ [threadId]: { section: settled ? "active" : "settled" } });
+                  },
+                }
+              : { disabled: true }),
+            h: 22,
+            px: 5,
+            gap: 4,
+            align: "center",
             shrink: false,
-            weight: 500,
-            color: canSettle ? "text-strong" : "text-weaker",
-          }),
-        ],
-      ),
+            radius: radius.md,
+            hover: canSettle ? "surface-hover" : undefined,
+            press: "surface-press",
+          },
+          [
+            icon("done", canSettle ? "icon-weak" : "icon-weaker", 12),
+            label(settled ? "Reopen" : "Settle", "meta", {
+              shrink: false,
+              weight: 450,
+              color: canSettle ? "text-weak" : "text-weaker",
+            }),
+          ],
+        ),
+      ]),
     ],
   );
 }
@@ -874,7 +867,7 @@ function rowList(model, drawRow, switching, expanding, live) {
       const order = switching ? 0 : entry.order;
       if (entry.spacer)
         return fold(
-          { order, fill: rowFill, h: entry.spacer, w: "full", glide: entry.key !== "spacer" },
+          { order, fill: rowFill, h: entry.spacer, w: "full", glide: entry.key.startsWith("gap-") },
           [],
         );
       if (entry.section) {
@@ -1126,7 +1119,10 @@ function buildList(snapshot, layout, height, liveBots = null) {
     }
   } else shelf("active", entries.length ? 12 : 0);
   const bottom = entries.length;
-  entries.push({ key: "spacer", spacer: 24 });
+  const spacerSlots = 4;
+  for (let s = 0; s < spacerSlots; s++) {
+    entries.push({ key: "spacer-" + s, spacer: 6 });
+  }
   gap = sidebarLayout.gap.status;
   if (layout !== "by-project") shelf("working", 0);
   shelf("snoozed", 0);
@@ -1176,8 +1172,13 @@ function buildList(snapshot, layout, height, liveBots = null) {
     }
   });
   if (height > total) {
-    entries[bottom].spacer += height - total;
-    base[bottom] = String(entries[bottom].spacer);
+    const extra = height - total;
+    const share = Math.floor(extra / spacerSlots);
+    const rem = extra - share * spacerSlots;
+    for (let s = 0; s < spacerSlots; s++) {
+      entries[bottom + s].spacer += share + (s === spacerSlots - 1 ? rem : 0);
+      base[bottom + s] = String(entries[bottom + s].spacer);
+    }
   }
   return {
     layout,
@@ -1313,11 +1314,12 @@ function render(
   const liveBotsEnabled = !!live?.pages?.enabled("bots");
   const liveInboxEnabled = !!live?.pages?.enabled("inbox");
   const roster = liveBotsEnabled ? (live.pages.botRoster?.() ?? []) : [];
-  const botRows = roster.map((bot) => ({
-    ...bot,
-    avatar: bot.avatar ?? { color: "blue" },
-    state: { kind: snapshot.threads.get(bot.threadId)?.working ? "working" : "idle" },
-  }));
+  const botRows = roster.map((bot) =>
+    Object.assign({}, bot, {
+      avatar: bot.avatar ?? { color: "blue" },
+      state: { kind: snapshot.threads.get(bot.threadId)?.working ? "working" : "idle" },
+    }),
+  );
   const liveBotsKey = liveBotsEnabled
     ? "1:" + botRows.map((bot) => bot.id + ":" + bot.name + ":" + bot.state.kind).join(",")
     : "0";

@@ -1250,6 +1250,17 @@ function drawBlock(block, links, onToggle) {
   ]);
 }
 
+function isBackgroundCompaction(item, detail) {
+  if (item.type !== "user_message") return false;
+  if (typeof item.text !== "string" || item.text.trim().toLowerCase() !== "/compact") return false;
+  if ((item.attachments?.length ?? 0) > 0) return false;
+  const msg = lookupMessage(detail, item.messageId);
+  if ((item.idleCompaction ?? msg?.idleCompaction) != null) return true;
+  const createdBy = item.createdBy ?? msg?.createdBy;
+  const creationSource = item.creationSource ?? msg?.creationSource;
+  return createdBy === "agent" && creationSource === "server";
+}
+
 function timeline(detail, messages, request) {
   const items = withApprovals(
     messages.map((item) => (item.type === "command_execution" ? { ...item } : item)),
@@ -1259,6 +1270,7 @@ function timeline(detail, messages, request) {
   const lastByRun = new Map();
   for (const item of items) {
     if (hidden.has(item.type)) continue;
+    if (isBackgroundCompaction(item, detail)) continue;
     if (
       item.type === "user_message" &&
       ((item.inputIntent === "queued_turn" &&
@@ -1834,9 +1846,12 @@ function drawRow(entry, first, last, threadId, links) {
           {
             key: "user-footer-" + msgKey,
             w: "full",
+            h: 24,
+            shrink: false,
             justify: fromBot ? "start" : "end",
             align: "center",
             gap: 4,
+            ...(msgCopied || linkCopied ? {} : { revealOnHover: true, hoverTransition: 0.1 }),
           },
           [
             userTime
@@ -1887,12 +1902,22 @@ function drawRow(entry, first, last, threadId, links) {
       : null;
     return fold(first ? { ...frame, fadeIn: stateOf(threadId).entrance } : frame, [
       centered(
-        col({ key: entry.key, w: "full", align: fromBot ? "start" : "end", gap: 6 }, [
-          imageGrid,
-          fileChips,
-          bubble ? row({ w: "full", justify: fromBot ? "start" : "end" }, [bubble]) : null,
-          userFooter,
-        ]),
+        col(
+          {
+            key: entry.key,
+            w: "full",
+            align: fromBot ? "start" : "end",
+            gap: 6,
+            hoverGroup: true,
+            hoverTransition: 0.1,
+          },
+          [
+            imageGrid,
+            fileChips,
+            bubble ? row({ w: "full", justify: fromBot ? "start" : "end" }, [bubble]) : null,
+            userFooter,
+          ],
+        ),
       ),
     ]);
   }
@@ -1942,10 +1967,13 @@ function drawRow(entry, first, last, threadId, links) {
           {
             key: "assistant-footer-" + entry.message.id,
             w: "full",
+            h: 24,
+            shrink: false,
             justify: "start",
             align: "center",
             gap: 4,
-            pt: 6,
+            mt: 6,
+            ...(msgCopied ? {} : { revealOnHover: true, hoverTransition: 0.1 }),
           },
           [
             copyText(
@@ -2004,52 +2032,69 @@ function drawRow(entry, first, last, threadId, links) {
     if (links.bot) {
       return fold(frame, [
         centered(
-          col({ w: "full", align: "start" }, [
-            row({ key: "bot-bubble-" + entry.message.id + "-0", w: "full", justify: "start" }, [
-              col(
-                {
-                  maxW: 480,
-                  minW: 0,
-                  shrink: true,
-                  py: 10,
-                  px: 14,
-                  fill: "surface-hover",
-                  border: "border-weak",
-                  borderWidth: 1,
-                  radius: radius.panel,
-                },
-                [
-                  renderMarkdown(
-                    entry.message.id,
-                    entry.message.text,
-                    links,
-                    entry.message.streaming,
-                    452,
-                    null,
-                    bumpRow,
-                  ),
-                ],
-              ),
-            ]),
-            assistantFooter,
-          ]),
+          col(
+            {
+              key: "assistant-msg-" + entry.message.id,
+              w: "full",
+              align: "start",
+              hoverGroup: true,
+              hoverTransition: 0.1,
+            },
+            [
+              row({ key: "bot-bubble-" + entry.message.id + "-0", w: "full", justify: "start" }, [
+                col(
+                  {
+                    maxW: 480,
+                    minW: 0,
+                    shrink: true,
+                    py: 10,
+                    px: 14,
+                    fill: "surface-hover",
+                    border: "border-weak",
+                    borderWidth: 1,
+                    radius: radius.panel,
+                  },
+                  [
+                    renderMarkdown(
+                      entry.message.id,
+                      entry.message.text,
+                      links,
+                      entry.message.streaming,
+                      452,
+                      null,
+                      bumpRow,
+                    ),
+                  ],
+                ),
+              ]),
+              assistantFooter,
+            ],
+          ),
         ),
       ]);
     }
     return fold(frame, [
       centered(
-        col({ w: "full" }, [
-          renderMarkdown(
-            entry.message.id,
-            entry.message.text,
-            links,
-            entry.message.streaming,
-            column,
-            null,
-            bumpRow,
-          ),
-          assistantFooter,
-        ]),
+        col(
+          {
+            key: "assistant-msg-" + entry.message.id,
+            w: "full",
+            hoverGroup: true,
+            hoverTransition: 0.1,
+          },
+          [
+            renderMarkdown(
+              entry.message.id,
+              entry.message.text,
+              links,
+              entry.message.streaming,
+              column,
+              null,
+              bumpRow,
+            ),
+            assistantFooter,
+          ],
+        ),
       ),
     ]);
   }

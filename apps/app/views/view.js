@@ -1227,5 +1227,6 @@ module.exports = {
   slot: ui.slot,
   anchored: ui.anchored,
   windowDrag: ui.windowDrag,
+  fadeScrim: ui.fadeScrim,
   hideOnHover: ui.hideOnHover,
 };

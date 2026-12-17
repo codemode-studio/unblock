@@ -99,6 +99,17 @@ const normalizeModel = (
   return { instanceId, model };
 };
 
+const isBackgroundCompactionPayload = (
+  payload: Record<string, unknown> | undefined,
+  text: string,
+): boolean => {
+  if (text.trim().toLowerCase() !== "/compact") return false;
+  const attachments = Array.isArray(payload?.attachments) ? payload.attachments : [];
+  if (attachments.length > 0) return false;
+  if (payload?.idleCompaction != null) return true;
+  return payload?.createdBy === "agent" && payload?.creationSource === "server";
+};
+
 const translateSchedule = (
   raw: Record<string, unknown>,
 ): Readonly<Record<string, Schema.Json>> | undefined => {
@@ -209,6 +220,11 @@ const readDatabase = (options: {
         )
         .all();
 
+      const msgPayloadStmt = tables.has("orchestration_v2_projection_messages")
+        ? db.prepare(
+            "SELECT payload_json FROM orchestration_v2_projection_messages WHERE thread_id = ? AND message_id = ?",
+          )
+        : undefined;
       const itemsStmt = hasPositions
         ? db.prepare(`
             SELECT i.turn_item_id, i.type, i.updated_at, i.payload_json
@@ -271,6 +287,21 @@ const readDatabase = (options: {
           const itemPayload = parseJson(item.payload_json);
           const text = typeof itemPayload?.text === "string" ? itemPayload.text : "";
           if (text.length === 0) continue;
+          if (item.type === "user_message") {
+            if (isBackgroundCompactionPayload(itemPayload, text)) continue;
+            const messageId =
+              typeof itemPayload?.messageId === "string" ? itemPayload.messageId : "";
+            if (
+              messageId.length > 0 &&
+              msgPayloadStmt !== undefined &&
+              text.trim().toLowerCase() === "/compact"
+            ) {
+              const msgRow = msgPayloadStmt.get(threadId, messageId) as
+                | Record<string, unknown>
+                | undefined;
+              if (isBackgroundCompactionPayload(parseJson(msgRow?.payload_json), text)) continue;
+            }
+          }
           const createdAt =
             (typeof itemPayload?.completedAt === "string" && itemPayload.completedAt) ||
             (typeof itemPayload?.startedAt === "string" && itemPayload.startedAt) ||

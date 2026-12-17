@@ -1992,6 +1992,21 @@ fn user_message_footer_shows_local_time_copy_and_copy_link_with_feedback() {
         footer[1] >= bubble[1] + bubble[3] - 0.5,
         "user footer ({footer:?}) must sit beneath user bubble ({bubble:?})"
     );
+    assert!(
+        element(&rt, "user-footer-u1").opacity < 0.01,
+        "user footer (time + buttons) must stay hidden at rest"
+    );
+
+    // Hover user bubble to reveal time + action buttons without layout shift
+    let (bx, by) = rt.find("user-bubble-u1").unwrap();
+    rt.pointer_move(bx, by);
+    rt.frame(0.2);
+    assert_eq!(rect(&rt, "user-bubble-u1"), bubble);
+    assert_eq!(rect(&rt, "user-footer-u1"), footer);
+    assert!(
+        element(&rt, "user-footer-u1").opacity > 0.99,
+        "user footer (time + buttons) must fade in on hover"
+    );
     let time_text = element(&rt, "user-time-u1").text.unwrap_or_default();
     assert!(
         time_text.ends_with(" AM") || time_text.ends_with(" PM"),
@@ -2035,6 +2050,105 @@ fn user_message_footer_shows_local_time_copy_and_copy_link_with_feedback() {
     assert_eq!(
         element(&rt, "copy-link-user-u1").label.as_deref(),
         Some("Copy message link")
+    );
+
+    // Moving pointer off the message hides the footer again
+    rt.pointer_move(4., 4.);
+    rt.frame(0.2);
+    assert!(
+        element(&rt, "user-footer-u1").opacity < 0.01,
+        "user footer must hide again when unhovered"
+    );
+}
+
+#[test]
+fn background_auto_compaction_is_hidden_while_explicit_user_compact_stays_visible() {
+    let (mut rt, _rx, stream) = active_thread();
+    deliver(
+        &mut rt,
+        &stream,
+        json!({
+            "kind": "snapshot",
+            "projection": {
+                "thread": { "id": "t" },
+                "runs": [],
+                "messages": [
+                    {
+                        "id": "m-auto-1",
+                        "role": "user",
+                        "text": "/compact",
+                        "createdBy": "user",
+                        "creationSource": "server",
+                        "idleCompaction": "afterIdle",
+                        "attachments": []
+                    },
+                    {
+                        "id": "m-auto-2",
+                        "role": "user",
+                        "text": "/compact",
+                        "createdBy": "agent",
+                        "creationSource": "server",
+                        "attachments": []
+                    },
+                    {
+                        "id": "m-explicit",
+                        "role": "user",
+                        "text": "/compact",
+                        "createdBy": "user",
+                        "creationSource": "ui",
+                        "attachments": []
+                    }
+                ],
+                "visibleTurnItems": [
+                    {
+                        "item": {
+                            "id": "u-auto-1",
+                            "messageId": "m-auto-1",
+                            "type": "user_message",
+                            "runId": "r1",
+                            "text": "/compact",
+                            "idleCompaction": "afterIdle"
+                        }
+                    },
+                    {
+                        "item": {
+                            "id": "u-auto-2",
+                            "messageId": "m-auto-2",
+                            "type": "user_message",
+                            "runId": "r2",
+                            "text": "/compact",
+                            "createdBy": "agent",
+                            "creationSource": "server"
+                        }
+                    },
+                    {
+                        "item": {
+                            "id": "u-explicit",
+                            "messageId": "m-explicit",
+                            "type": "user_message",
+                            "runId": "r3",
+                            "text": "/compact",
+                            "createdBy": "user",
+                            "creationSource": "ui"
+                        }
+                    }
+                ]
+            }
+        }),
+    );
+    rt.frame(0.3);
+
+    assert!(
+        rt.find("user-bubble-u-auto-1").is_none(),
+        "idleCompaction /compact message must not render in transcript"
+    );
+    assert!(
+        rt.find("user-bubble-u-auto-2").is_none(),
+        "server/agent auto-compaction /compact message must not render in transcript"
+    );
+    assert!(
+        rt.find("user-bubble-u-explicit").is_some(),
+        "explicit user /compact message must stay visible in transcript"
     );
 }
 
@@ -2092,8 +2206,21 @@ fn assistant_message_footer_copy_fork_navigation_and_streaming_visibility() {
     rt.frame(0.3);
     let _ = rx.try_iter().collect::<Vec<_>>();
 
-    // Completed run r1 shows Copy, Fork, Reply, and local time
+    // Completed run r1 has footer hidden at rest, revealed on hover with Copy, Fork, Reply, and local time
     assert!(rt.find("assistant-footer-a1").is_some());
+    assert!(
+        element(&rt, "assistant-footer-a1").opacity < 0.01,
+        "assistant footer (buttons + time) must stay hidden at rest"
+    );
+    let footer_before = rect(&rt, "assistant-footer-a1");
+    let (ax, ay) = rt.find("assistant-msg-a1").unwrap();
+    rt.pointer_move(ax, ay);
+    rt.frame(0.2);
+    assert_eq!(rect(&rt, "assistant-footer-a1"), footer_before);
+    assert!(
+        element(&rt, "assistant-footer-a1").opacity > 0.99,
+        "assistant footer (buttons + time) must fade in on hover"
+    );
     assert_eq!(
         element(&rt, "copy-msg-a1").label.as_deref(),
         Some("Copy message")

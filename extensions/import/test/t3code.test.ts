@@ -176,6 +176,35 @@ const createSyntheticT3Db = (dir: string, projectFolder: string) => {
     JSON.stringify({ text: "Audit the importer.", completedAt: "2026-12-10T10:01:00Z" }),
   );
   db.prepare("INSERT INTO orchestration_v2_projection_turn_items VALUES (?, ?, ?, ?, ?, ?, ?)").run(
+    "item-auto-compact-1",
+    "thr-active",
+    2,
+    "user_message",
+    "completed",
+    "2026-12-10T10:01:30Z",
+    JSON.stringify({
+      text: "/compact",
+      idleCompaction: "afterIdle",
+      createdBy: "user",
+      creationSource: "server",
+      completedAt: "2026-12-10T10:01:30Z",
+    }),
+  );
+  db.prepare("INSERT INTO orchestration_v2_projection_turn_items VALUES (?, ?, ?, ?, ?, ?, ?)").run(
+    "item-auto-compact-2",
+    "thr-active",
+    2,
+    "user_message",
+    "completed",
+    "2026-12-10T10:01:45Z",
+    JSON.stringify({
+      text: "/compact",
+      createdBy: "agent",
+      creationSource: "server",
+      completedAt: "2026-12-10T10:01:45Z",
+    }),
+  );
+  db.prepare("INSERT INTO orchestration_v2_projection_turn_items VALUES (?, ?, ?, ?, ?, ?, ?)").run(
     "item-tool",
     "thr-active",
     2,
