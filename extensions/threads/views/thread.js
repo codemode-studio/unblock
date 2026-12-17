@@ -22,7 +22,6 @@ const {
   menu,
   menuItem,
   radius,
-  rich,
   reveal,
   row,
   submitField,
@@ -68,6 +67,7 @@ const opened = new Set();
 const openedTools = new Set();
 const collapsedPlans = new Set();
 const previewedHtml = new Map();
+const copiedTimers = new Map();
 let answers = new Map();
 let runtimeRequests = new Map();
 const choices = new Map();
@@ -83,6 +83,95 @@ const drafting = {
   open: null,
   started: 0,
 };
+
+function bumpRowKey(threadId, key) {
+  const derived = stateOf(threadId).derived;
+  if (!derived) return;
+  const index = derived.rows.findIndex((r) => r.key === key);
+  if (index >= 0) derived.rowVersions[index]++;
+}
+
+function markCopied(actionKey, onUpdate) {
+  const prev = copiedTimers.get(actionKey);
+  if (prev !== undefined) clearTimeout(prev);
+  const timer = setTimeout(() => {
+    if (copiedTimers.get(actionKey) === timer) {
+      copiedTimers.delete(actionKey);
+      onUpdate();
+    }
+  }, 1600);
+  copiedTimers.set(actionKey, timer);
+  onUpdate();
+}
+
+function formatMessageTime(value) {
+  if (value == null || value === "") return "";
+  const ms = typeof value === "number" ? value : Date.parse(value);
+  if (!Number.isFinite(ms)) return "";
+  const d = new Date(ms);
+  const h = d.getHours();
+  const ampm = h >= 12 ? "PM" : "AM";
+  const h12 = h % 12 || 12;
+  const min = String(d.getMinutes()).padStart(2, "0");
+  return h12 + ":" + min + " " + ampm;
+}
+
+function formatBytes(bytes) {
+  if (typeof bytes !== "number" || !Number.isFinite(bytes) || bytes < 0) return "";
+  if (bytes < 1024) return bytes + " B";
+  if (bytes < 1024 * 1024) return Math.round(bytes / 1024) + " KB";
+  return (bytes / (1024 * 1024)).toFixed(1).replace(/\.0$/, "") + " MB";
+}
+
+function replyPreview(text) {
+  const single = String(text ?? "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!single) return "Assistant response";
+  return single.length > 140 ? single.slice(0, 139).trimEnd() + "…" : single;
+}
+
+function replyQuote(text) {
+  const cleaned = String(text ?? "")
+    .replace(/\r\n/g, "\n")
+    .trim();
+  if (!cleaned) return "";
+  const clipped = cleaned.length > 280 ? cleaned.slice(0, 279).trimEnd() + "…" : cleaned;
+  return clipped.split("\n").slice(0, 6).join("\n");
+}
+
+function formatReplyPrefix(reply) {
+  if (!reply?.quote) return "";
+  return reply.quote
+    .split("\n")
+    .map((line) => "> " + line)
+    .join("\n");
+}
+
+function lookupMessage(detail, messageId) {
+  if (!messageId || !detail?.messages) return null;
+  if (typeof detail.messages.get === "function") return detail.messages.get(messageId) ?? null;
+  if (Array.isArray(detail.messages)) {
+    return detail.messages.find((m) => m.id === messageId) ?? null;
+  }
+  return null;
+}
+
+function lookupRun(detail, runId) {
+  if (!runId || !detail?.runs) return null;
+  if (typeof detail.runs.get === "function") return detail.runs.get(runId) ?? null;
+  if (Array.isArray(detail.runs)) return detail.runs.find((r) => r.id === runId) ?? null;
+  return null;
+}
+
+function makeReplyTarget(message) {
+  return {
+    id: message.id,
+    messageId: message.messageId ?? message.id,
+    preview: replyPreview(message.text),
+    quote: replyQuote(message.text),
+  };
+}
 
 function patch(threadId, fields) {
   patched++;
@@ -108,6 +197,8 @@ function stateOf(threadId) {
       mentionQuery: "",
       composerText: "",
       composerVersion: 0,
+      replyTo: null,
+      replyFocus: 0,
       version: 0,
       listVersion: 0,
       sent: 0,
@@ -991,23 +1082,6 @@ function locate(hit, cwd) {
   return { key: key(0), start: 0, end: Infinity };
 }
 
-function highlight(pieces, { start, end }) {
-  let offset = 0;
-  return pieces.flatMap((piece) => {
-    const value = piece.text ?? piece;
-    const from = Math.max(0, start - offset);
-    const to = Math.min(value.length, end - offset);
-    offset += value.length;
-    if (to <= from) return [piece];
-    const style = typeof piece === "string" ? {} : piece;
-    return [
-      from ? { ...style, text: value.slice(0, from) } : null,
-      { ...style, text: value.slice(from, to), color: "status-warning", underline: true },
-      to < value.length ? { ...style, text: value.slice(to) } : null,
-    ].filter(Boolean);
-  });
-}
-
 function commandKey(item) {
   const ref = item.nativeItemRef;
   return ref?.strength === "strong" && ref.driver && ref.nativeId && item.runId
@@ -1049,6 +1123,7 @@ function renderMarkdown(
     text: content ?? "",
     cwd: links?.cwd,
     streaming: !!streaming,
+    selectable: true,
     maxWidth,
     ...(activeHit
       ? {
@@ -1057,9 +1132,23 @@ function renderMarkdown(
           highlightKey: "thread-match",
         }
       : {}),
-    onLink: links?.cwd
+    onLink: links?.threadId
       ? ({ href }) => {
-          const openPanel = fileTarget(href, links.cwd);
+          if (!href) return;
+          const trimmed = href.trim();
+          if (trimmed.startsWith("unblock://thread/")) {
+            const target = trimmed.slice("unblock://thread/".length).split("#")[0];
+            if (target) patch(links.threadId, { openThread: target });
+            return;
+          }
+          if (!links.cwd) return;
+          let candidate = trimmed;
+          if (trimmed.startsWith("t3-context://")) {
+            const rest = trimmed.slice("t3-context://".length);
+            const slash = rest.indexOf("/");
+            candidate = slash >= 0 ? rest.slice(slash + 1) : rest;
+          }
+          const openPanel = fileTarget(candidate, links.cwd);
           if (openPanel) patch(links.threadId, { openPanel });
         }
       : undefined,
@@ -1572,11 +1661,7 @@ function renderBotArtifacts(artifacts, threadId) {
 
 function drawRow(entry, first, last, threadId, links) {
   const frame = { w: "full", pt: first ? 32 - itemGap : 0, pb: last ? 16 : itemGap };
-  const bumpRow = () => {
-    const derived = stateOf(threadId).derived;
-    const index = derived?.rows.indexOf(entry) ?? -1;
-    if (index >= 0) derived.rowVersions[index]++;
-  };
+  const bumpRow = () => bumpRowKey(threadId, entry.key);
   if (entry.working)
     return fold(frame, [
       centered(
@@ -1596,77 +1681,217 @@ function drawRow(entry, first, last, threadId, links) {
     const mentions = typeof parsed === "object" && parsed ? parsed.mentions : null;
     const message = typeof parsed === "object" && parsed ? parsed.text : parsed;
     const isBotChat = !!links.bot;
-    const userAttachments = entry.user.attachments ?? [];
-    const attachmentNodes = userAttachments.map((a, idx) => {
+    const msgKey = entry.user.id ?? entry.key;
+    const msgRecord = lookupMessage(links.detail, entry.user.messageId);
+    const userAttachments = entry.user.attachments?.length
+      ? entry.user.attachments
+      : (msgRecord?.attachments ?? []);
+    const imageAttachments = [];
+    const fileAttachments = [];
+    for (const a of userAttachments) {
       const imgSrc = a.dataUrl ?? a.url ?? a.path ?? a.filePath ?? null;
-      if (imgSrc && isImagePath(imgSrc, a.mimeType ?? a.type)) {
-        return image(
+      const isImg = a.type === "image" || isImagePath(imgSrc ?? a.name, a.mimeType ?? a.type);
+      if (isImg && imgSrc) imageAttachments.push({ ...a, imgSrc });
+      else fileAttachments.push({ ...a, isImg });
+    }
+    const imageGrid = imageAttachments.length
+      ? row(
           {
-            key: "user-att-img-" + idx,
-            src: imgSrc,
-            cwd: links.cwd,
-            maxW: 260,
-            maxH: 180,
-            radius: radius.lg,
-            zoomable: true,
-            alt: a.name ?? "Attachment",
+            key: "user-att-images-" + msgKey,
+            w: "full",
+            maxW: 460,
+            wrap: true,
+            gap: 8,
+            justify: fromBot ? "start" : "end",
+          },
+          imageAttachments.map((a, idx) =>
+            row(
+              {
+                key: "user-att-img-" + msgKey + "-" + idx,
+                radius: radius.lg,
+                fill: "surface-1",
+                border: "border-base",
+                borderWidth: 0.5,
+                clip: true,
+              },
+              [
+                image(
+                  {
+                    src: a.imgSrc,
+                    cwd: links.cwd,
+                    maxW: imageAttachments.length > 1 ? 168 : 260,
+                    maxH: imageAttachments.length > 1 ? 132 : 180,
+                    radius: radius.lg,
+                    zoomable: true,
+                    alt: a.name ?? "Attachment",
+                  },
+                  [
+                    row({ px: 10, py: 8, gap: 6, align: "center" }, [
+                      icon("image", "icon-weak", 13),
+                      label(a.name ?? "Image", "reference", {
+                        color: "text-strong",
+                        truncate: true,
+                        maxW: 160,
+                      }),
+                    ]),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        )
+      : null;
+    const fileChips = fileAttachments.length
+      ? row(
+          {
+            key: "user-att-files-" + msgKey,
+            w: "full",
+            maxW: 460,
+            wrap: true,
+            gap: 6,
+            justify: fromBot ? "start" : "end",
+          },
+          fileAttachments.map((a, idx) => {
+            const sizeLabel = formatBytes(a.sizeBytes);
+            return row(
+              {
+                key: "user-att-file-" + msgKey + "-" + idx,
+                gap: 6,
+                align: "center",
+                px: 10,
+                py: 6,
+                radius: radius.lg,
+                fill: "surface-1",
+                border: "border-base",
+                borderWidth: 0.5,
+              },
+              [
+                icon(a.isImg ? "image" : "file", "icon-weak", 13),
+                label(a.name ?? "File", "reference", {
+                  color: "text-strong",
+                  truncate: true,
+                  maxW: 220,
+                }),
+                sizeLabel
+                  ? label(sizeLabel, "meta", { color: "text-weaker", shrink: false })
+                  : null,
+              ],
+            );
+          }),
+        )
+      : null;
+    const hasBubble = !!(fromBot || mentions?.length || (message && message.trim()));
+    const userHit = links.hit?.item.id && links.hit.item.id === entry.user.id ? links.hit : null;
+    const bubble = hasBubble
+      ? col(
+          {
+            key: "user-bubble-" + msgKey,
+            maxW: 460,
+            minW: 0,
+            shrink: true,
+            py: 10,
+            px: 14,
+            gap: fromBot || mentions?.length ? 8 : 0,
+            fill: fromBot ? "surface-hover" : isBotChat ? "surface-2" : "surface-1",
+            border: fromBot ? "border-weak" : undefined,
+            borderWidth: fromBot ? 1 : 0,
+            radius: isBotChat ? radius.panel : radius.xl,
           },
           [
-            row({ gap: 6, align: "center" }, [
-              icon("image", "icon-weak", 13),
-              label(a.name ?? "Image", "reference", { truncate: true }),
-            ]),
+            fromBot
+              ? label("From " + fromBot, "meta", { color: "text-weaker", weight: 500 })
+              : null,
+            renderInlineMentions(mentions, threadId),
+            message && message.trim()
+              ? renderMarkdown(
+                  entry.user.id ?? entry.key,
+                  message,
+                  links,
+                  false,
+                  432,
+                  userHit,
+                  bumpRow,
+                )
+              : null,
           ],
-        );
-      }
-      return row(
-        {
-          key: "user-att-file-" + idx,
-          gap: 6,
-          align: "center",
-          px: 8,
-          py: 4,
-          radius: radius.md,
-          fill: "surface-2",
-        },
-        [icon("attach", "icon-weak", 12), label(a.name ?? "File", "reference", { truncate: true })],
-      );
-    });
+        )
+      : null;
+    const committed = !!(entry.user.id || entry.user.messageId);
+    const userTime = formatMessageTime(
+      entry.user.createdAt ??
+        msgRecord?.createdAt ??
+        entry.user.startedAt ??
+        entry.user.completedAt ??
+        entry.user.updatedAt,
+    );
+    const copyMsgKey = "copy-user-" + msgKey;
+    const copyLinkKey = "copy-link-user-" + msgKey;
+    const msgCopied = copiedTimers.has(copyMsgKey);
+    const linkCopied = copiedTimers.has(copyLinkKey);
+    const linkId = entry.user.messageId ?? entry.user.id;
+    const userFooter = committed
+      ? row(
+          {
+            key: "user-footer-" + msgKey,
+            w: "full",
+            justify: fromBot ? "start" : "end",
+            align: "center",
+            gap: 4,
+          },
+          [
+            userTime
+              ? label(userTime, "meta", {
+                  key: "user-time-" + msgKey,
+                  color: "text-weaker",
+                  pr: 2,
+                })
+              : null,
+            copyText(
+              {
+                text: message ?? "",
+                onCopied: () => markCopied(copyMsgKey, bumpRow),
+              },
+              [
+                iconButton({
+                  key: copyMsgKey,
+                  title: msgCopied ? "Copied" : "Copy message",
+                  symbol: msgCopied ? "check" : "copy",
+                  size: 24,
+                  iconSize: 13,
+                  color: msgCopied ? "status-success" : "icon-weak",
+                  onPress: () => {},
+                }),
+              ],
+            ),
+            threadId && linkId
+              ? copyText(
+                  {
+                    text: "unblock://thread/" + threadId + "#" + linkId,
+                    onCopied: () => markCopied(copyLinkKey, bumpRow),
+                  },
+                  [
+                    iconButton({
+                      key: copyLinkKey,
+                      title: linkCopied ? "Copied link" : "Copy message link",
+                      symbol: linkCopied ? "check" : "link",
+                      size: 24,
+                      iconSize: 13,
+                      color: linkCopied ? "status-success" : "icon-weak",
+                      onPress: () => {},
+                    }),
+                  ],
+                )
+              : null,
+          ],
+        )
+      : null;
     return fold(first ? { ...frame, fadeIn: stateOf(threadId).entrance } : frame, [
       centered(
-        row({ key: entry.key, w: "full", justify: fromBot ? "start" : "end" }, [
-          col(
-            {
-              maxW: 460,
-              minW: 0,
-              shrink: true,
-              py: 10,
-              px: 14,
-              gap: fromBot || mentions?.length || attachmentNodes.length ? 8 : 0,
-              fill: fromBot ? "surface-hover" : isBotChat ? "surface-2" : "surface-1",
-              border: fromBot ? "border-weak" : undefined,
-              borderWidth: fromBot ? 1 : 0,
-              radius: isBotChat ? radius.panel : radius.xl,
-            },
-            [
-              fromBot
-                ? label("From " + fromBot, "meta", { color: "text-weaker", weight: 500 })
-                : null,
-              renderInlineMentions(mentions, threadId),
-              ...attachmentNodes,
-              entry.key === links.match?.key
-                ? rich(highlight([entry.user.text], links.match), {
-                    key: "thread-match",
-                    size: 14,
-                    lineHeight: 22,
-                    color: "text-strong",
-                    wrap: true,
-                  })
-                : message
-                  ? label(message, "body", { color: "text-strong", wrap: true })
-                  : null,
-            ],
-          ),
+        col({ key: entry.key, w: "full", align: fromBot ? "start" : "end", gap: 6 }, [
+          imageGrid,
+          fileChips,
+          bubble ? row({ w: "full", justify: fromBot ? "start" : "end" }, [bubble]) : null,
+          userFooter,
         ]),
       ),
     ]);
@@ -1691,49 +1916,140 @@ function drawRow(entry, first, last, threadId, links) {
     ]);
   }
   if (entry.message) {
+    const isStreaming = !!entry.message.streaming || entry.message.status === "running";
+    const runSummary = lookupRun(links.detail, entry.message.runId);
+    const msgRecord = lookupMessage(links.detail, entry.message.messageId);
+    const canFork =
+      !isStreaming &&
+      !links.bot &&
+      !!links.fork &&
+      !!entry.message.runId &&
+      runSummary?.status === "completed";
+    const copyMsgKey = "copy-msg-" + entry.message.id;
+    const msgCopied = copiedTimers.has(copyMsgKey);
+    const assistantTime = formatMessageTime(
+      entry.message.completedAt ??
+        entry.message.createdAt ??
+        msgRecord?.updatedAt ??
+        msgRecord?.createdAt ??
+        runSummary?.completedAt ??
+        entry.message.updatedAt ??
+        entry.message.startedAt,
+    );
+    const assistantFooter = isStreaming
+      ? null
+      : row(
+          {
+            key: "assistant-footer-" + entry.message.id,
+            w: "full",
+            justify: "start",
+            align: "center",
+            gap: 4,
+            pt: 6,
+          },
+          [
+            copyText(
+              {
+                text: entry.message.text ?? "",
+                onCopied: () => markCopied(copyMsgKey, bumpRow),
+              },
+              [
+                iconButton({
+                  key: copyMsgKey,
+                  title: msgCopied ? "Copied" : "Copy message",
+                  symbol: msgCopied ? "check" : "copy",
+                  size: 24,
+                  iconSize: 13,
+                  color: msgCopied ? "status-success" : "icon-weak",
+                  onPress: () => {},
+                }),
+              ],
+            ),
+            canFork
+              ? iconButton({
+                  key: "fork-msg-" + entry.message.id,
+                  title: "Fork from this response",
+                  symbol: "branch",
+                  size: 24,
+                  iconSize: 13,
+                  color: links.forking || links.unavailable ? "icon-weaker" : "icon-weak",
+                  onPress:
+                    links.forking || links.unavailable
+                      ? undefined
+                      : () => links.fork(entry.message.runId),
+                })
+              : null,
+            iconButton({
+              key: "reply-msg-" + entry.message.id,
+              title: "Reply to this response",
+              symbol: "revert",
+              size: 24,
+              iconSize: 13,
+              color: "icon-weak",
+              onPress: () => {
+                const state = stateOf(threadId);
+                state.replyTo = makeReplyTarget(entry.message);
+                state.replyFocus = (state.replyFocus ?? 0) + 1;
+              },
+            }),
+            assistantTime
+              ? label(assistantTime, "meta", {
+                  key: "msg-time-" + entry.message.id,
+                  color: "text-weaker",
+                  pl: 2,
+                })
+              : null,
+          ],
+        );
     if (links.bot) {
       return fold(frame, [
         centered(
-          row({ key: "bot-bubble-" + entry.message.id + "-0", w: "full", justify: "start" }, [
-            col(
-              {
-                maxW: 480,
-                minW: 0,
-                shrink: true,
-                py: 10,
-                px: 14,
-                fill: "surface-hover",
-                border: "border-weak",
-                borderWidth: 1,
-                radius: radius.panel,
-              },
-              [
-                renderMarkdown(
-                  entry.message.id,
-                  entry.message.text,
-                  links,
-                  entry.message.streaming,
-                  452,
-                  null,
-                  bumpRow,
-                ),
-              ],
-            ),
+          col({ w: "full", align: "start" }, [
+            row({ key: "bot-bubble-" + entry.message.id + "-0", w: "full", justify: "start" }, [
+              col(
+                {
+                  maxW: 480,
+                  minW: 0,
+                  shrink: true,
+                  py: 10,
+                  px: 14,
+                  fill: "surface-hover",
+                  border: "border-weak",
+                  borderWidth: 1,
+                  radius: radius.panel,
+                },
+                [
+                  renderMarkdown(
+                    entry.message.id,
+                    entry.message.text,
+                    links,
+                    entry.message.streaming,
+                    452,
+                    null,
+                    bumpRow,
+                  ),
+                ],
+              ),
+            ]),
+            assistantFooter,
           ]),
         ),
       ]);
     }
     return fold(frame, [
       centered(
-        renderMarkdown(
-          entry.message.id,
-          entry.message.text,
-          links,
-          entry.message.streaming,
-          column,
-          null,
-          bumpRow,
-        ),
+        col({ w: "full" }, [
+          renderMarkdown(
+            entry.message.id,
+            entry.message.text,
+            links,
+            entry.message.streaming,
+            column,
+            null,
+            bumpRow,
+          ),
+          assistantFooter,
+        ]),
       ),
     ]);
   }
@@ -2659,6 +2975,63 @@ function composerMentions(state) {
   );
 }
 
+function replyQuoteBar(state, maxW = column) {
+  if (!state.replyTo) return null;
+  return row(
+    {
+      key: "composer-reply-bar",
+      w: "full",
+      maxW,
+      mb: 6,
+      px: 12,
+      py: 8,
+      gap: 8,
+      align: "center",
+      fill: "surface-1",
+      border: "border-base",
+      borderWidth: 0.5,
+      radius: radius.xl,
+      shrink: false,
+      enter: "none",
+      exit: "none",
+    },
+    [
+      box({
+        w: 2.5,
+        h: 28,
+        radius: 2,
+        fill: "text-interactive",
+        shrink: false,
+      }),
+      col({ grow: 1, minW: 0, gap: 2 }, [
+        row({ align: "center", gap: 5 }, [
+          icon("revert", "text-interactive", 12),
+          label("Replying to response", "meta", {
+            color: "text-weak",
+            weight: 500,
+          }),
+        ]),
+        label(state.replyTo.preview, "meta", {
+          key: "composer-reply-preview",
+          color: "text-weaker",
+          truncate: true,
+        }),
+      ]),
+      iconButton({
+        key: "composer-reply-dismiss",
+        title: "Cancel reply",
+        symbol: "close",
+        size: 22,
+        iconSize: 12,
+        color: "icon-weak",
+        onPress: () => {
+          state.replyTo = null;
+        },
+      }),
+    ],
+  );
+}
+
 function composer(thread, request, providers, actions, draftControls, failure, isCentered = false) {
   const threadId = thread.threadId;
   if (thread.move?.state === "departed") return movedNotice(thread);
@@ -2703,15 +3076,19 @@ function composer(thread, request, providers, actions, draftControls, failure, i
 
   const submit = ({ text: message, primary }) => {
     const mentions = bot && state.mentions.length ? [...state.mentions] : undefined;
+    const reply = state.replyTo;
+    if (reply) state.replyTo = null;
+    const quoted = formatReplyPrefix(reply);
+    const outgoing = quoted ? (message.trim() ? quoted + "\n\n" + message : quoted) : message;
     if (bot) {
       state.mentions = [];
       state.mentionOpen = false;
       state.mentionQuery = "";
       state.composerText = "";
     }
-    if (draftControls) draftControls.submit(message, picked.selection());
-    else if (actions) actions.send(message, primary, mentions);
-    else send(thread, message, picked.selection());
+    if (draftControls) draftControls.submit(outgoing, picked.selection());
+    else if (actions) actions.send(outgoing, primary, mentions);
+    else send(thread, outgoing, picked.selection());
   };
 
   const mentionButton = bot
@@ -2907,6 +3284,12 @@ function composer(thread, request, providers, actions, draftControls, failure, i
     };
   })();
 
+  const replyBar = replyQuoteBar(state, bot ? 640 : column);
+  const aboveComposer =
+    actions?.queueNode && replyBar
+      ? col({ w: "full", align: "center", gap: 6, shrink: false }, [actions.queueNode, replyBar])
+      : (replyBar ?? actions?.queueNode);
+
   return composerFrame(
     [
       bot ? composerMentions(state) : null,
@@ -2914,6 +3297,7 @@ function composer(thread, request, providers, actions, draftControls, failure, i
       textField({
         id: field,
         markdown: true,
+        ...(state.replyFocus ? { focusRequest: state.replyFocus } : {}),
         ...(bot
           ? {
               ...(state.composerVersion > 0
@@ -2936,10 +3320,19 @@ function composer(thread, request, providers, actions, draftControls, failure, i
                     state.mentionOpen = false;
                     state.mentionQuery = "";
                   }
-                : undefined,
+                : state.replyTo
+                  ? () => {
+                      state.replyTo = null;
+                    }
+                  : undefined,
             }
           : {
               onChange: recovery?.onChange,
+              onEscape: state.replyTo
+                ? () => {
+                    state.replyTo = null;
+                  }
+                : undefined,
               ...(state.draft !== undefined
                 ? {
                     initial: state.draft,
@@ -3007,7 +3400,7 @@ function composer(thread, request, providers, actions, draftControls, failure, i
                 dismiss: actions.dismissAttachmentError,
               }
             : null),
-    actions?.queueNode,
+    aboveComposer,
     isCentered,
   );
 }
@@ -3034,7 +3427,17 @@ module.exports = {
   resetDraft() {
     drafting.from = null;
   },
-  update(threadId, items, decisions, working, runs, submitted, older, requests) {
+  update(
+    threadId,
+    items,
+    decisions,
+    working,
+    runs,
+    submitted,
+    older,
+    requests,
+    conversationMessages,
+  ) {
     if (submitted && (threadId === "new" || submitted.entrance)) {
       submitted.entrance ??= ++drafting.started;
       stateOf(threadId).entrance = submitted.entrance;
@@ -3049,7 +3452,15 @@ module.exports = {
       if (!activeIds.has(id)) choices.delete(id);
     }
     transcripts = {
-      [threadId]: { items, working, runs, submitted, older, runtimeRequests },
+      [threadId]: {
+        items,
+        working,
+        runs,
+        submitted,
+        older,
+        runtimeRequests,
+        messages: conversationMessages ?? null,
+      },
     };
     stateOf(threadId).version++;
   },
@@ -3161,6 +3572,8 @@ module.exports = {
               hit?.key ?? "",
               actions?.bot?.id ?? "",
               !!actions?.bot?.index,
+              !!actions?.forking,
+              !!actions?.unavailable,
               activities.length,
               activities[activities.length - 1]?.id ?? "",
             ],
@@ -3179,6 +3592,10 @@ module.exports = {
                   bot: actions?.bot,
                   match,
                   hit,
+                  fork: actions?.fork,
+                  forking: actions?.forking,
+                  unavailable: actions?.unavailable,
+                  detail: transcripts[threadId],
                 },
               );
               return index === selected && rows[index].fold && opened.has(rows[index].key)

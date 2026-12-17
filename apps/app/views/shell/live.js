@@ -465,7 +465,7 @@ module.exports = {
       if (patch.botThread) pages.botThread(id, patch.botThread);
       if (patch.botSent) pages.refreshBotActivity(id);
       if (patch.botUpdated) pages.updateBot(patch.botUpdated);
-      if (patch.openThread) pages.select(patch.openThread);
+      if (patch.openThread) select(patch.openThread);
       if (patch.openBot) pages.chooseBot(patch.openBot);
       if (patch.openPairChat) pages.openPairChat(patch.openPairChat);
       if (patch.openRoutine) pages.openRoutine(patch.openRoutine);

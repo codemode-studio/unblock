@@ -1826,6 +1826,413 @@ fn inline_html_render_and_fenced_html_preview_mount_web_surface_cards() {
 }
 
 #[test]
+fn user_message_renders_selectable_markdown_context_pills_and_attachment_previews() {
+    let tiny_png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+    let (mut rt, _rx, stream) = active_thread();
+    let user_md = format!(
+        "### Inspect build\n\nCheck **fast** path with `cargo test` and [src/lib.rs](t3-context://file/src/lib.rs).\n\n- Verify list rendering\n\n```rust\nlet ready = true;\n```\n\n![Inline diagram]({tiny_png})"
+    );
+    deliver(
+        &mut rt,
+        &stream,
+        json!({
+            "kind": "snapshot",
+            "projection": {
+                "thread": { "id": "t" },
+                "runs": [{ "id": "r1", "status": "completed" }],
+                "visibleTurnItems": [
+                    {
+                        "item": {
+                            "id": "u1",
+                            "messageId": "m-u1",
+                            "type": "user_message",
+                            "runId": "r1",
+                            "text": user_md,
+                            "attachments": [
+                                {
+                                    "type": "image",
+                                    "id": "att-img-1",
+                                    "name": "shot-a.png",
+                                    "mimeType": "image/png",
+                                    "sizeBytes": 1024,
+                                    "dataUrl": tiny_png
+                                },
+                                {
+                                    "type": "image",
+                                    "id": "att-img-2",
+                                    "name": "shot-b.png",
+                                    "mimeType": "image/png",
+                                    "sizeBytes": 2048,
+                                    "dataUrl": tiny_png
+                                },
+                                {
+                                    "type": "file",
+                                    "id": "att-file-1",
+                                    "name": "trace.log",
+                                    "mimeType": "text/plain",
+                                    "sizeBytes": 4096
+                                }
+                            ]
+                        }
+                    },
+                    {
+                        "item": {
+                            "id": "u2",
+                            "messageId": "m-u2",
+                            "type": "user_message",
+                            "runId": "r2",
+                            "text": "Hi"
+                        }
+                    }
+                ]
+            }
+        }),
+    );
+    for _ in 0..20 {
+        rt.frame(0.05);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+
+    // Markdown elements rendered inside the user bubble
+    assert!(rt.find("md-root-u1").is_some(), "user message must render via markdown host node");
+    assert!(shows(&rt, "Inspect build"));
+    assert!(shows(&rt, "Verify list rendering"));
+    assert!(rt.find("u1-copy-code-0").is_some(), "fenced code block in user message must render copy button");
+    assert!(rt.find("u1-wrap-0").is_some(), "fenced code block in user message must render wrap button");
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| !e.exiting && e.role == "link" && e.key.as_deref() == Some("t3-context://file/src/lib.rs")),
+        "t3-context:// link must render as an interactive markdown link"
+    );
+
+    // User message text is natively selectable
+    rt.update(|_, tx| tx.select_all_text("md-root-u1"));
+    rt.frame(1.0 / 60.0);
+    let selected = rt.selected_text().unwrap_or_default();
+    assert!(
+        selected.contains("Inspect build") && selected.contains("cargo test"),
+        "expected selectable user message markdown text, got: {selected:?}"
+    );
+
+    // Image preview grid sits above the user message bubble, and non-image file renders as a chip
+    let img_grid = rect(&rt, "user-att-images-u1");
+    let bubble = rect(&rt, "user-bubble-u1");
+    assert!(
+        img_grid[1] + img_grid[3] <= bubble[1] + 0.5,
+        "image preview grid ({img_grid:?}) must sit above user bubble ({bubble:?})"
+    );
+    assert!(rt.find("user-att-img-u1-0").is_some());
+    assert!(rt.find("user-att-img-u1-1").is_some());
+    assert!(rt.find("user-att-file-u1-0").is_some());
+    assert!(shows(&rt, "trace.log"));
+    assert!(shows(&rt, "4 KB"));
+
+    // Clicking an attached image thumbnail opens the lightbox and closing dismisses it
+    rt.click("user-att-img-u1-0");
+    rt.frame(0.1);
+    assert!(
+        rt.find("image-lightbox").is_some(),
+        "clicking user image thumbnail must open the lightbox"
+    );
+    rt.click("lightbox-close");
+    rt.frame(0.1);
+    assert!(rt.find("image-lightbox").is_none());
+
+    // Short user message bubble shrink-wraps tightly instead of stretching to maxW
+    let short_bubble = rect(&rt, "user-bubble-u2");
+    assert!(
+        short_bubble[2] < 120.0,
+        "short user message bubble should shrink-wrap, got width {}",
+        short_bubble[2]
+    );
+}
+
+#[test]
+fn user_message_footer_shows_local_time_copy_and_copy_link_with_feedback() {
+    let (mut rt, _rx, stream) = active_thread();
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    deliver(
+        &mut rt,
+        &stream,
+        json!({
+            "kind": "snapshot",
+            "projection": {
+                "thread": { "id": "t" },
+                "runs": [{ "id": "r1", "status": "completed" }],
+                "messages": [
+                    {
+                        "id": "msg-user-1",
+                        "role": "user",
+                        "text": "Review the diff carefully",
+                        "createdAt": "2026-12-17T15:48:00.000Z"
+                    }
+                ],
+                "visibleTurnItems": [
+                    {
+                        "item": {
+                            "id": "u1",
+                            "messageId": "msg-user-1",
+                            "type": "user_message",
+                            "runId": "r1",
+                            "text": "Review the diff carefully",
+                            "createdAt": "2026-12-17T15:48:00.000Z"
+                        }
+                    }
+                ]
+            }
+        }),
+    );
+    rt.frame(0.3);
+
+    let bubble = rect(&rt, "user-bubble-u1");
+    let footer = rect(&rt, "user-footer-u1");
+    assert!(
+        footer[1] >= bubble[1] + bubble[3] - 0.5,
+        "user footer ({footer:?}) must sit beneath user bubble ({bubble:?})"
+    );
+    let time_text = element(&rt, "user-time-u1").text.unwrap_or_default();
+    assert!(
+        time_text.ends_with(" AM") || time_text.ends_with(" PM"),
+        "expected formatted local time label, got: {time_text:?}"
+    );
+    assert_eq!(
+        element(&rt, "copy-user-u1").label.as_deref(),
+        Some("Copy message")
+    );
+    assert_eq!(
+        element(&rt, "copy-link-user-u1").label.as_deref(),
+        Some("Copy message link")
+    );
+
+    // Copy message copies text and briefly switches to copied state
+    rt.click("copy-user-u1");
+    rt.frame(0.1);
+    assert_eq!(
+        clipboard.content().unwrap().text(),
+        "Review the diff carefully"
+    );
+    assert_eq!(element(&rt, "copy-user-u1").label.as_deref(), Some("Copied"));
+    rt.frame(1.7);
+    assert_eq!(
+        element(&rt, "copy-user-u1").label.as_deref(),
+        Some("Copy message")
+    );
+
+    // Copy message link copies unblock://thread/<threadId>#<messageId>
+    rt.click("copy-link-user-u1");
+    rt.frame(0.1);
+    assert_eq!(
+        clipboard.content().unwrap().text(),
+        "unblock://thread/t#msg-user-1"
+    );
+    assert_eq!(
+        element(&rt, "copy-link-user-u1").label.as_deref(),
+        Some("Copied link")
+    );
+    rt.frame(1.7);
+    assert_eq!(
+        element(&rt, "copy-link-user-u1").label.as_deref(),
+        Some("Copy message link")
+    );
+}
+
+#[test]
+fn assistant_message_footer_copy_fork_navigation_and_streaming_visibility() {
+    let (mut rt, rx, stream) = active_thread();
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    deliver(
+        &mut rt,
+        &stream,
+        json!({
+            "kind": "snapshot",
+            "projection": {
+                "thread": { "id": "t" },
+                "runs": [
+                    { "id": "r1", "status": "running", "startedAt": "2026-12-17T15:40:00.000Z" }
+                ],
+                "visibleTurnItems": [
+                    { "item": { "id": "u1", "messageId": "m-u1", "type": "user_message", "runId": "r1", "text": "Explain layers" } },
+                    { "item": { "id": "a1", "messageId": "m-a1", "type": "assistant_message", "phase": "final_answer", "runId": "r1", "text": "Drafting answer...", "status": "running", "streaming": true } }
+                ]
+            }
+        }),
+    );
+    rt.frame(0.2);
+
+    // Assistant footer must stay hidden while actively streaming
+    assert!(
+        rt.find("assistant-footer-a1").is_none(),
+        "assistant footer must be hidden while streaming"
+    );
+
+    // Complete run r1 and assistant message a1, plus add a failed run r2 to verify Fork hides for incomplete runs
+    deliver(
+        &mut rt,
+        &stream,
+        json!({
+            "kind": "snapshot",
+            "projection": {
+                "thread": { "id": "t" },
+                "runs": [
+                    { "id": "r1", "status": "completed", "startedAt": "2026-12-17T15:40:00.000Z", "completedAt": "2026-12-17T15:43:00.000Z" },
+                    { "id": "r2", "status": "failed", "startedAt": "2026-12-17T15:44:00.000Z" }
+                ],
+                "visibleTurnItems": [
+                    { "item": { "id": "u1", "messageId": "m-u1", "type": "user_message", "runId": "r1", "text": "Explain layers" } },
+                    { "item": { "id": "a1", "messageId": "m-a1", "type": "assistant_message", "phase": "final_answer", "runId": "r1", "text": "Use Effect layers at the boundary.", "status": "completed", "streaming": false, "completedAt": "2026-12-17T15:43:00.000Z" } },
+                    { "item": { "id": "u2", "messageId": "m-u2", "type": "user_message", "runId": "r2", "text": "Try again" } },
+                    { "item": { "id": "a2", "messageId": "m-a2", "type": "assistant_message", "phase": "final_answer", "runId": "r2", "text": "Partial failure output.", "status": "completed", "streaming": false, "completedAt": "2026-12-17T15:45:00.000Z" } }
+                ]
+            }
+        }),
+    );
+    rt.frame(0.3);
+    let _ = rx.try_iter().collect::<Vec<_>>();
+
+    // Completed run r1 shows Copy, Fork, Reply, and local time
+    assert!(rt.find("assistant-footer-a1").is_some());
+    assert_eq!(
+        element(&rt, "copy-msg-a1").label.as_deref(),
+        Some("Copy message")
+    );
+    assert_eq!(
+        element(&rt, "fork-msg-a1").label.as_deref(),
+        Some("Fork from this response")
+    );
+    assert_eq!(
+        element(&rt, "reply-msg-a1").label.as_deref(),
+        Some("Reply to this response")
+    );
+    let time_text = element(&rt, "msg-time-a1").text.unwrap_or_default();
+    assert!(
+        time_text.ends_with(" AM") || time_text.ends_with(" PM"),
+        "expected formatted assistant local time label, got: {time_text:?}"
+    );
+    // Failed run r2 has Copy & Reply but NOT Fork
+    assert!(rt.find("assistant-footer-a2").is_some());
+    assert!(rt.find("fork-msg-a2").is_none());
+
+    // Copy assistant response
+    rt.click("copy-msg-a1");
+    rt.frame(0.1);
+    assert_eq!(
+        clipboard.content().unwrap().text(),
+        "Use Effect layers at the boundary."
+    );
+    assert_eq!(element(&rt, "copy-msg-a1").label.as_deref(), Some("Copied"));
+    rt.frame(1.7);
+    assert_eq!(
+        element(&rt, "copy-msg-a1").label.as_deref(),
+        Some("Copy message")
+    );
+
+    // Fork invokes threads.fork with { threadId, runId } and navigates to returned forked threadId
+    rt.click("fork-msg-a1");
+    rt.frame(0.1);
+    let fork_req = rx.try_recv().expect("expected threads.fork RPC");
+    assert_eq!(
+        fork_req["params"],
+        json!({ "id": "threads.fork", "input": { "threadId": "t", "runId": "r1" } })
+    );
+    reply(
+        &mut rt,
+        &fork_req,
+        json!({
+            "threadId": "t-forked",
+            "sequence": 1,
+            "forkOf": { "threadId": "t", "runId": "r1" },
+            "worktreePath": null,
+            "branch": null,
+            "agentFolder": "/repo",
+            "submodules": null,
+            "next": "Continue in t-forked"
+        }),
+    );
+    rt.frame(0.2);
+
+    let calls: Vec<_> = rx.try_iter().collect();
+    assert!(
+        calls.iter().any(|c| {
+            c["method"] == "stream.subscribe"
+                && c["params"]["id"] == "threads.thread"
+                && c["params"]["input"]["threadId"] == "t-forked"
+        }),
+        "expected navigation to subscribe to forked thread t-forked, got: {calls:?}"
+    );
+}
+
+#[test]
+fn assistant_reply_quote_bar_prepends_excerpt_and_supports_dismiss() {
+    let (mut rt, rx, stream) = active_thread();
+    deliver(
+        &mut rt,
+        &stream,
+        json!({
+            "kind": "snapshot",
+            "projection": {
+                "thread": { "id": "t" },
+                "runs": [{ "id": "r1", "status": "completed", "completedAt": "2026-12-17T15:43:00.000Z" }],
+                "visibleTurnItems": [
+                    { "item": { "id": "u1", "messageId": "m-u1", "type": "user_message", "runId": "r1", "text": "How should we wire services?" } },
+                    { "item": { "id": "a1", "messageId": "m-a1", "type": "assistant_message", "phase": "final_answer", "runId": "r1", "text": "Use Effect 4 layers for service wiring.\nKeep platform adapters at the boundary.", "status": "completed", "streaming": false, "completedAt": "2026-12-17T15:43:00.000Z" } }
+                ]
+            }
+        }),
+    );
+    rt.frame(0.3);
+    let _ = rx.try_iter().collect::<Vec<_>>();
+
+    // Click Reply to attach quote bar above the composer
+    rt.click("reply-msg-a1");
+    rt.frame(0.1);
+    let reply_bar = rect(&rt, "composer-reply-bar");
+    let composer_rect = rect(&rt, "composer");
+    assert!(
+        reply_bar[1] + reply_bar[3] <= composer_rect[1] + 0.5,
+        "reply quote bar ({reply_bar:?}) must sit above composer ({composer_rect:?})"
+    );
+    assert!(
+        element(&rt, "composer-reply-preview")
+            .text
+            .as_deref()
+            .is_some_and(|t| t.contains("Use Effect 4 layers for service wiring.")),
+        "reply quote bar must preview assistant response"
+    );
+
+    // Dismissing clears the reply quote bar
+    rt.click("composer-reply-dismiss");
+    rt.frame(0.1);
+    assert!(
+        rt.find("composer-reply-bar").is_none(),
+        "dismiss button must clear the reply quote bar"
+    );
+
+    // Re-attach Reply, type a follow-up, and send -> prepends blockquote and clears reply bar
+    rt.click("reply-msg-a1");
+    rt.frame(0.1);
+    assert!(rt.find("composer-reply-bar").is_some());
+    rt.click("composer-t");
+    rt.paste("Can you show an example?");
+    rt.frame(0.05);
+    rt.click("send");
+    rt.frame(0.1);
+
+    assert!(
+        rt.find("composer-reply-bar").is_none(),
+        "sending a reply must clear the reply target"
+    );
+    let send_req = rx.try_recv().expect("expected threads.send RPC");
+    assert_eq!(send_req["params"]["id"], "threads.send");
+    assert_eq!(
+        send_req["params"]["input"]["text"],
+        "> Use Effect 4 layers for service wiring.\n> Keep platform adapters at the boundary.\n\nCan you show an example?"
+    );
+}
+
+#[test]
 #[ignore]
 fn visual_proof_live_html_and_blender_3d_rendering() {
     let blend_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

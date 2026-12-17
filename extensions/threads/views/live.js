@@ -434,6 +434,7 @@ function refresh() {
     preview,
     older?.items,
     runtimeRequests,
+    messages,
   );
   if (received) {
     markOccupied(current);
@@ -906,6 +907,11 @@ function receive(frame) {
       submission.threadId = threadId;
       sendSubmitted(false);
       if (!active && activeDraft === submission.draftVersion) return threadId;
+    } else if (id === "threads.fork") {
+      const forkedId = frame.result?.threadId;
+      if (forkedId && (!active || active === owner)) {
+        timeline.patch(owner, { openThread: forkedId });
+      }
     } else if (id === "threads.send") {
       const { delivery, runId, messageId } = frame.result;
       if (delivery === "started" || delivery === "steered" || delivery === "queued")
@@ -1242,6 +1248,13 @@ function content(view, input) {
           )
       : (text, primary) => submit(threadId, text, primary),
     stop: pending ? undefined : () => command("threads.interrupt", { threadId, runId: running.id }),
+    fork: bot
+      ? null
+      : (runId) => {
+          if (unavailable || pending || !runId) return;
+          command("threads.fork", { threadId, runId });
+        },
+    forking: pending?.id === "threads.fork",
     savingModel,
     model: bot
       ? (selection) => {

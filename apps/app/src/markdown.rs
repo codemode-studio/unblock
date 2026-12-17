@@ -505,6 +505,10 @@ pub fn node(
         let doc_id = args.string("id").unwrap_or("md").to_owned();
         let cwd = args.string("cwd").map(str::to_owned);
         let streaming = args.flag("streaming");
+        let selectable = args
+            .data("selectable")
+            .and_then(|d| d.as_bool())
+            .unwrap_or(true);
         let max_width = args.number("maxWidth").map(|n| n as f32);
         let on_link = args.press_later("onLink");
         let on_preview_html = args.press_later("onPreviewHtml");
@@ -521,7 +525,7 @@ pub fn node(
         let style = markdown_style(&palette, max_width);
         let mut md = Markdown::new(src.clone())
             .streaming(streaming)
-            .selectable(true)
+            .selectable(selectable)
             .scroll_wide(true)
             .wrap_anywhere(true)
             .missing_image(MissingImage::Glyph);
@@ -581,8 +585,41 @@ pub fn node(
             md = md.block_keys(keys);
         }
 
-        // Link clicks: external URLs open directly via OS; in-workspace links notify JS (Code panel);
-        // out-of-workspace existing local paths open via OS handler.
+        // Style t3-context:// links as subtle inline pills with tooltips
+        md = md
+            .link_style(move |url| {
+                if url.trim().starts_with("t3-context://") {
+                    let resting = rune::Span::new(0, 0)
+                        .color(palette.text_interactive)
+                        .weight(500.0)
+                        .bg(palette.surface_2, 4.0);
+                    let hover = rune::LinkPaint::new()
+                        .color(palette.text_strong)
+                        .bg(palette.surface_3)
+                        .ring(palette.border_strong, 0.5);
+                    Some((resting, hover))
+                } else {
+                    None
+                }
+            })
+            .link_ring(move |url| {
+                url.trim()
+                    .starts_with("t3-context://")
+                    .then_some((palette.border_base, 0.5))
+            })
+            .link_help(|url| {
+                let trimmed = url.trim();
+                if let Some(rest) = trimmed.strip_prefix("t3-context://") {
+                    return (!rest.is_empty()).then(|| rest.to_owned());
+                }
+                if trimmed.starts_with("unblock://") {
+                    return Some(trimmed.to_owned());
+                }
+                None
+            });
+
+        // Link clicks: external URLs open directly via OS; app/context links & in-workspace links
+        // notify JS; out-of-workspace existing local paths open via OS handler.
         let link_cwd = cwd.clone();
         md = md.on_link_tx::<Window>(move |window, url, tx| {
             let trimmed = url.trim();
@@ -591,6 +628,12 @@ pub fn node(
                 || trimmed.starts_with("mailto:")
             {
                 let _ = tx.open_url(trimmed);
+                return;
+            }
+            if trimmed.starts_with("t3-context://") || trimmed.starts_with("unblock://") {
+                if let Some(handler) = &on_link {
+                    handler.run(window, tx, vec![("href", Data::String(trimmed.to_owned()))]);
+                }
                 return;
             }
             let stripped = strip_line_suffix(trimmed);
@@ -906,6 +949,7 @@ pub fn node(
             "id" | "text"
                 | "cwd"
                 | "streaming"
+                | "selectable"
                 | "maxWidth"
                 | "highlightQuery"
                 | "highlightOccurrence"
