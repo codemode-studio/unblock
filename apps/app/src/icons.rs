@@ -135,6 +135,13 @@ pub fn icon_names() -> impl Iterator<Item = &'static str> {
     ICONS.iter().map(|icon| icon.name)
 }
 
+pub fn render(name: &str, size: f32, color: rune::Color) -> Option<rune::El> {
+    ICONS
+        .iter()
+        .find(|glyph| glyph.name == name)
+        .map(|glyph| icon(glyph, size).color(color))
+}
+
 pub fn node() -> HostNode {
     HostNode::new("icon", |args| {
         let name = args.string("name").ok_or("Missing icon name")?;

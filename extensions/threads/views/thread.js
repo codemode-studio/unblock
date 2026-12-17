@@ -4,10 +4,15 @@ const {
   backdrop,
   box,
   col,
+  copyText,
   elapsed,
   feedback,
   fieldAction,
   findBar,
+  image,
+  markdown,
+  openFolder,
+  openUrl,
   pickFiles,
   dialogActions,
   fold,
@@ -25,6 +30,7 @@ const {
   tile,
   toolbarLayout,
   virtualRows,
+  webSurface,
 } = require("./view");
 const { approval, pending, question } = require("./request");
 const { controls } = require("./pickers");
@@ -59,6 +65,9 @@ function bannerInlineAction(key, title, disabled, onPress) {
   );
 }
 const opened = new Set();
+const openedTools = new Set();
+const collapsedPlans = new Set();
+const previewedHtml = new Map();
 let answers = new Map();
 let runtimeRequests = new Map();
 const choices = new Map();
@@ -159,7 +168,7 @@ function firstLine(content) {
   return content.split("\n")[0];
 }
 
-const hidden = new Set(["reasoning", "checkpoint", "run_interrupt_request", "error"]);
+const hidden = new Set(["checkpoint", "run_interrupt_request", "error"]);
 
 function stoppedLabel(status, decision) {
   if (decision === "decline") return "Declined";
@@ -192,7 +201,453 @@ function toolTime(item) {
   return item?.tracking ? elapsed("elapsed-" + item.id, item.startedAt, "reference") : null;
 }
 
-function toolRow(item) {
+function formatToolJson(value) {
+  if (value == null) return "";
+  if (typeof value === "string") return value.trim();
+  try {
+    return JSON.stringify(value, null, 2);
+  } catch {
+    return String(value);
+  }
+}
+
+function isImagePath(path, mimeType) {
+  if (mimeType && /^image\//i.test(mimeType)) return true;
+  if (!path || typeof path !== "string") return false;
+  return /\.(png|jpe?g|gif|webp|svg|bmp|ico|avif)$/i.test(path.split(/[?#]/)[0]);
+}
+
+function previewKindForPath(path) {
+  if (!path || typeof path !== "string") return null;
+  const clean = path.split(/[?#]/)[0].toLowerCase();
+  if (clean.endsWith(".blend")) return "blender";
+  if (/\.(glb|gltf|stl|obj)$/.test(clean)) return "3d";
+  if (/\.(html?|htm)$/.test(clean)) return "html";
+  if (/\.(mp4|webm|mov|m4v)$/.test(clean)) return "video";
+  if (/\.(mp3|wav|ogg|m4a|flac)$/.test(clean)) return "audio";
+  return null;
+}
+
+function stripFencedCode(content) {
+  return String(content ?? "").replace(/```[\s\S]*?```|~~~[\s\S]*?~~~/g, "");
+}
+
+function extractMarkdownPreviews(content) {
+  if (!content) return [];
+  const text = stripFencedCode(content);
+  const found = [];
+  const seen = new Set();
+  for (const match of text.matchAll(/(!)?\[([^\]\n]*)\]\(([^()\n]+)\)/g)) {
+    const isEmbed = !!match[1];
+    const alt = (match[2] ?? "").trim();
+    const rawDest = (match[3] ?? "").trim().replace(/^<|>$/g, "").split(/\s+/)[0];
+    if (!rawDest || seen.has(rawDest)) continue;
+    const kind = previewKindForPath(rawDest);
+    if (!kind) continue;
+    if (kind === "html" && !isEmbed) continue;
+    if ((kind === "video" || kind === "audio") && !isEmbed) continue;
+    seen.add(rawDest);
+    const title = alt || rawDest.split("/").pop() || rawDest;
+    found.push({ kind, title, src: rawDest });
+    if (found.length >= 4) break;
+  }
+  return found;
+}
+
+function inlineSurfaceForTool(item) {
+  if (!item || item.type !== "dynamic_tool") return null;
+  const out = parseJsonObject(item.output);
+  const inp = parseJsonObject(item.input);
+  const name = String(item.toolName ?? "").toLowerCase();
+  const isHtmlTool =
+    name.endsWith("html_render") ||
+    name.endsWith("html_preview") ||
+    name === "html.render" ||
+    name === "html.preview";
+  if (out?.htmlRender) {
+    const ref = out.htmlRender;
+    const html = out.html ?? inp?.html ?? null;
+    const src = out.path ?? inp?.path ?? out.url ?? null;
+    if (html || src) {
+      return {
+        kind: "html",
+        title: ref.title || inp?.title || "HTML Preview",
+        html: typeof html === "string" ? html : undefined,
+        src: typeof src === "string" ? src : undefined,
+        height: typeof ref.height === "number" ? ref.height : 340,
+      };
+    }
+  }
+  if (
+    isHtmlTool &&
+    (typeof inp?.html === "string" ||
+      typeof out?.html === "string" ||
+      typeof inp?.path === "string")
+  ) {
+    return {
+      kind: "html",
+      title: String(inp?.title || out?.title || "HTML Preview"),
+      html:
+        typeof out?.html === "string"
+          ? out.html
+          : typeof inp?.html === "string"
+            ? inp.html
+            : undefined,
+      src: typeof inp?.path === "string" ? inp.path : undefined,
+      height: typeof inp?.height === "number" ? inp.height : 340,
+    };
+  }
+  const app = out?.unblockMcpApp ?? out?.mcpApp;
+  if (
+    app &&
+    (typeof out?.html === "string" || typeof app.url === "string" || typeof app.html === "string")
+  ) {
+    return {
+      kind: "mcp-app",
+      title: (app.server ? app.server + " · " : "") + (app.tool || item.toolName || "MCP App"),
+      html:
+        typeof app.html === "string"
+          ? app.html
+          : typeof out?.html === "string"
+            ? out.html
+            : undefined,
+      src: typeof app.url === "string" ? app.url : undefined,
+      height: typeof app.height === "number" ? app.height : 340,
+    };
+  }
+  return null;
+}
+
+function renderMediaChip(preview, key, cwd) {
+  const isAbsolute = preview.src.startsWith("/") || preview.src.startsWith("file://");
+  const fullPath = isAbsolute
+    ? preview.src.replace(/^file:\/\//, "")
+    : cwd
+      ? cwd.replace(/\/$/, "") + "/" + preview.src.replace(/^\.\//, "")
+      : null;
+  const card = row(
+    {
+      key,
+      w: "full",
+      px: 12,
+      py: 10,
+      gap: 10,
+      align: "center",
+      fill: "bg-weak",
+      border: "border-base",
+      borderWidth: 0.5,
+      radius: radius.xl,
+      hover: fullPath ? "surface-hover" : undefined,
+    },
+    [
+      row(
+        {
+          w: 30,
+          h: 30,
+          radius: radius.md,
+          fill: "surface-1",
+          center: true,
+          shrink: false,
+        },
+        [icon("play", "text-interactive", 13)],
+      ),
+      col({ grow: 1, minW: 0, gap: 2 }, [
+        label(preview.title, "control", { color: "text-strong", weight: 500, truncate: true }),
+        label((preview.kind === "video" ? "Video" : "Audio") + " · " + preview.src, "reference", {
+          color: "text-weaker",
+          truncate: true,
+        }),
+      ]),
+      fullPath ? icon("open-file", "icon-weak", 14) : null,
+    ],
+  );
+  return fullPath ? openFolder({ folder: fullPath }, [card]) : card;
+}
+
+function hasToolDetail(item) {
+  switch (item.type) {
+    case "command_execution":
+      return !!(item.input || item.output || item.stdout || item.stderr);
+    case "file_change":
+      return !!(item.diffStr || item.fileName || (item.oldStr != null && item.newStr != null));
+    case "file_search":
+      return !!(item.pattern || item.results?.length);
+    case "web_search":
+      return !!(item.query || item.results?.length);
+    case "todo_list":
+      return !!item.steps?.length;
+    case "reasoning":
+      return !!item.text?.trim();
+    case "dynamic_tool":
+      return !!(item.input != null || item.output != null || item.viewedImagePath);
+    default:
+      return false;
+  }
+}
+
+function toolDetail(item, links) {
+  const cwd = links?.cwd;
+  const threadId = links?.threadId;
+  const openFile = (rawPath, line = null) => {
+    if (!cwd || !threadId || !rawPath) return;
+    const target = fileTarget(line ? rawPath + ":" + line : rawPath, cwd);
+    if (target) patch(threadId, { openPanel: target });
+  };
+  switch (item.type) {
+    case "command_execution": {
+      const cmd = item.input ?? "";
+      const out = [item.output, item.stdout, item.stderr].filter(Boolean).join("\n").trim();
+      const body = [
+        cmd ? "$ " + cmd : "",
+        out ? (out.length > 8000 ? out.slice(0, 8000) + "\n… (truncated)" : out) : "",
+      ]
+        .filter(Boolean)
+        .join("\n\n");
+      if (!body) return null;
+      return col({ w: "full", px: 14, pb: 12, gap: 6 }, [
+        renderMarkdown(
+          "tool-cmd-" + item.id,
+          "```bash\n" + body + "\n```",
+          links,
+          false,
+          column - 32,
+        ),
+      ]);
+    }
+    case "file_change": {
+      const blocks = [];
+      if (item.fileName && cwd && threadId) {
+        blocks.push(
+          row({ w: "full", gap: 8, align: "center" }, [
+            row(
+              {
+                key: "open-change-" + item.id,
+                role: "button",
+                label: "Open " + item.fileName,
+                focusable: true,
+                h: 24,
+                px: 8,
+                gap: 6,
+                align: "center",
+                radius: radius.md,
+                fill: "surface-1",
+                hover: "surface-2",
+                onPress: () => openFile(item.fileName),
+              },
+              [
+                icon("open-file", "icon-weak", 12),
+                label("Open file", "meta", { color: "text-strong", weight: 500 }),
+              ],
+            ),
+            row(
+              {
+                key: "diff-change-" + item.id,
+                role: "button",
+                label: "View diff for " + item.fileName,
+                focusable: true,
+                h: 24,
+                px: 8,
+                gap: 6,
+                align: "center",
+                radius: radius.md,
+                fill: "surface-1",
+                hover: "surface-2",
+                onPress: () =>
+                  patch(threadId, { openPanel: { kind: "diff", path: item.fileName } }),
+              },
+              [
+                icon("diff", "icon-weak", 12),
+                label("View diff", "meta", { color: "text-strong", weight: 500 }),
+              ],
+            ),
+          ]),
+        );
+      }
+      if (item.diffStr) {
+        const patchText =
+          item.diffStr.length > 8000
+            ? item.diffStr.slice(0, 8000) + "\n… (truncated)"
+            : item.diffStr;
+        blocks.push(
+          renderMarkdown(
+            "tool-diff-" + item.id,
+            "```diff\n" + patchText + "\n```",
+            links,
+            false,
+            column - 32,
+          ),
+        );
+      }
+      return blocks.length ? col({ w: "full", px: 14, pb: 12, gap: 8 }, blocks) : null;
+    }
+    case "file_search": {
+      const results = (item.results ?? []).slice(0, 30);
+      return col({ w: "full", px: 14, pb: 12, gap: 4 }, [
+        item.pattern
+          ? label("Pattern: " + item.pattern, "reference", { color: "text-weak", wrap: true })
+          : null,
+        ...results.map((entry, idx) => {
+          const path = typeof entry === "string" ? entry : (entry?.path ?? entry?.file ?? "");
+          if (!path) return null;
+          return row(
+            {
+              key: "search-hit-" + item.id + "-" + idx,
+              role: "button",
+              label: "Open " + path,
+              focusable: true,
+              w: "full",
+              px: 8,
+              py: 4,
+              gap: 6,
+              align: "center",
+              radius: radius.sm,
+              hover: "surface-hover",
+              onPress: () => openFile(path, entry?.line ?? null),
+            },
+            [
+              icon("file", "icon-weaker", 12),
+              label(path, "reference", {
+                color: "text-interactive",
+                truncate: true,
+                grow: 1,
+                minW: 0,
+              }),
+            ],
+          );
+        }),
+      ]);
+    }
+    case "web_search": {
+      const results = (item.results ?? []).slice(0, 12);
+      return col({ w: "full", px: 14, pb: 12, gap: 4 }, [
+        item.query
+          ? label("Query: " + item.query, "meta", { color: "text-weak", wrap: true })
+          : null,
+        ...results.map((entry, idx) => {
+          const url = typeof entry === "string" ? entry : entry?.url;
+          const name = typeof entry === "string" ? entry : entry?.title || entry?.url || "";
+          if (!name) return null;
+          const itemRow = row(
+            {
+              key: "web-hit-" + item.id + "-" + idx,
+              w: "full",
+              px: 8,
+              py: 4,
+              gap: 6,
+              align: "center",
+              radius: radius.sm,
+              hover: url ? "surface-hover" : undefined,
+            },
+            [
+              icon("globe", "icon-weaker", 12),
+              label(name, "meta", {
+                color: url ? "text-interactive" : "text-weak",
+                truncate: true,
+                grow: 1,
+                minW: 0,
+              }),
+            ],
+          );
+          return url && /^https?:\/\//i.test(url) ? openUrl({ url }, [itemRow]) : itemRow;
+        }),
+      ]);
+    }
+    case "todo_list": {
+      return col({ w: "full", px: 14, pb: 12, gap: 6 }, [
+        item.explanation
+          ? label(item.explanation, "meta", { color: "text-weak", wrap: true })
+          : null,
+        ...(item.steps ?? []).map((step, idx) => {
+          const done = step.status === "completed";
+          const active = step.status === "in_progress";
+          return row({ key: "todo-" + item.id + "-" + idx, w: "full", gap: 8, align: "center" }, [
+            icon(
+              done ? "done" : active ? "working" : "unread",
+              done ? "status-success" : active ? "text-interactive" : "text-weaker",
+              13,
+            ),
+            label(step.step ?? step.title ?? step.text ?? "", "control", {
+              color: done ? "text-weak" : "text-strong",
+              wrap: true,
+              grow: 1,
+              minW: 0,
+            }),
+          ]);
+        }),
+      ]);
+    }
+    case "reasoning": {
+      const thought = item.text?.trim();
+      if (!thought) return null;
+      return col({ w: "full", px: 14, pb: 12 }, [
+        renderMarkdown("tool-reason-" + item.id, thought, links, item.streaming, column - 32),
+      ]);
+    }
+    case "dynamic_tool": {
+      const blocks = [];
+      if (item.viewedImagePath) {
+        blocks.push(
+          col({ w: "full", gap: 6 }, [
+            image(
+              {
+                src: item.viewedImagePath,
+                cwd,
+                maxW: 360,
+                maxH: 240,
+                radius: radius.lg,
+                zoomable: true,
+                alt: item.viewedImagePath,
+              },
+              [label(item.viewedImagePath, "reference", { color: "text-weak", wrap: true })],
+            ),
+            label(item.viewedImagePath, "reference", { color: "text-weaker", truncate: true }),
+          ]),
+        );
+      }
+      const inputJson = formatToolJson(item.input);
+      if (inputJson && inputJson !== "{}") {
+        const clipped = inputJson.length > 4000 ? inputJson.slice(0, 4000) + "\n…" : inputJson;
+        blocks.push(
+          col({ w: "full", gap: 4 }, [
+            label("Input", "section"),
+            renderMarkdown(
+              "tool-in-" + item.id,
+              "```json\n" + clipped + "\n```",
+              links,
+              false,
+              column - 32,
+            ),
+          ]),
+        );
+      }
+      const outputJson = formatToolJson(item.output);
+      if (outputJson) {
+        const clipped = outputJson.length > 6000 ? outputJson.slice(0, 6000) + "\n…" : outputJson;
+        blocks.push(
+          col({ w: "full", gap: 4 }, [
+            label("Output", "section"),
+            renderMarkdown(
+              "tool-out-" + item.id,
+              (outputJson.startsWith("{") || outputJson.startsWith("[")
+                ? "```json\n"
+                : "```text\n") +
+                clipped +
+                "\n```",
+              links,
+              false,
+              column - 32,
+            ),
+          ]),
+        );
+      }
+      return blocks.length ? col({ w: "full", px: 14, pb: 12, gap: 10 }, blocks) : null;
+    }
+    default:
+      return null;
+  }
+}
+
+function toolRow(item, links, onToggle) {
   const running = item.status === "running" || item.status === "pending";
   const failed =
     item.status === "failed" ||
@@ -206,17 +661,20 @@ function toolRow(item) {
     ) ??
     (linked && stoppedLabel(linked.status, answers.get(linked.requestId)?.decision));
   const waiting = waitsOn(item) || (linked && waitsOn(linked));
-  const glyph = stopped
-    ? icon("close", "text-weaker", 14)
-    : resolution
-      ? icon("done", "status-success", 14)
-      : waiting
-        ? icon("attention", "status-warning", 14)
-        : running
-          ? icon("working", "text-interactive", 14)
-          : failed
-            ? icon("failed", "status-danger", 14)
-            : icon("done", "status-success", 14);
+  const glyph =
+    item.type === "reasoning"
+      ? icon("details", "text-weaker", 14)
+      : stopped
+        ? icon("close", "text-weaker", 14)
+        : resolution
+          ? icon("done", "status-success", 14)
+          : waiting
+            ? icon("attention", "status-warning", 14)
+            : running
+              ? icon("working", "text-interactive", 14)
+              : failed
+                ? icon("failed", "status-danger", 14)
+                : icon("done", "status-success", 14);
   let title = item.title;
   let meta = null;
   let reply = null;
@@ -230,7 +688,7 @@ function toolRow(item) {
       meta = item.results ? item.results.length + " found" : null;
       break;
     case "web_search":
-      title ??= "Searched the web";
+      title ??= item.query ? "Searched " + item.query : "Searched the web";
       break;
     case "file_change":
       title ??= item.fileName;
@@ -241,6 +699,14 @@ function toolRow(item) {
       meta = done + " of " + item.steps.length;
       break;
     }
+    case "reasoning":
+      title ??= "Thought";
+      break;
+    case "dynamic_tool":
+      title ??= item.viewedImagePath
+        ? "Viewed " + item.viewedImagePath.split("/").pop()
+        : (item.toolName ?? "Tool call");
+      break;
     case "approval_request":
       title = item.prompt?.match(/`([^`]+)`/)?.[1] ?? item.prompt ?? item.title ?? "Approval";
       meta = approvalLabel(resolution);
@@ -275,6 +741,8 @@ function toolRow(item) {
         ])
       : null;
   const approved = linked && !stopped && approvalLabel(answers.get(linked.requestId));
+  const expandable = hasToolDetail(item) && !!onToggle;
+  const isExpanded = expandable && openedTools.has(item.id);
   const line = row(
     {
       key: "tool-" + item.id,
@@ -285,6 +753,19 @@ function toolRow(item) {
       px: 14,
       gap: 10,
       align: "center",
+      ...(expandable
+        ? {
+            role: "button",
+            focusable: true,
+            label: title ?? "Tool details",
+            hover: "surface-hover",
+            onPress: () => {
+              if (openedTools.has(item.id)) openedTools.delete(item.id);
+              else openedTools.add(item.id);
+              onToggle();
+            },
+          }
+        : {}),
     },
     [
       glyph,
@@ -301,20 +782,54 @@ function toolRow(item) {
       }),
       approved ? label(approved, "meta", { shrink: false }) : null,
       changes ?? (meta ? label(meta, "reference", { shrink: false }) : toolTime(item)),
+      expandable
+        ? row({ w: 12, h: 12, center: true, shrink: false, rotate: isExpanded ? 90 : 0 }, [
+            icon("right", "text-weaker", 11),
+          ])
+        : null,
     ],
   );
-  if (!reply) return line;
-  return col({ key: "answered-" + item.id, w: "full", shrink: false, pb: 10 }, [
+  const inlineViewed =
+    !isExpanded && item.type === "dynamic_tool" && item.viewedImagePath
+      ? row({ w: "full", pl: 38, pr: 14, pb: 10 }, [
+          image(
+            {
+              src: item.viewedImagePath,
+              cwd: links?.cwd,
+              maxW: 240,
+              maxH: 160,
+              radius: radius.md,
+              zoomable: true,
+              alt: item.viewedImagePath,
+            },
+            [],
+          ),
+        ])
+      : null;
+  const detail = isExpanded ? toolDetail(item, links) : null;
+  if (!reply && !detail && !inlineViewed) return line;
+  return col({ key: "answered-" + item.id, w: "full", shrink: false }, [
     line,
-    label(reply, "control", { color: "text-strong", wrap: true, pl: 38, pr: 14, mt: -4 }),
+    reply
+      ? label(reply, "control", {
+          color: "text-strong",
+          wrap: true,
+          pl: 38,
+          pr: 14,
+          pb: 10,
+          mt: -4,
+        })
+      : null,
+    inlineViewed,
+    detail,
   ]);
 }
 
-function toolCard(items) {
+function toolCard(items, links, onToggle) {
   const rows = [];
   items.forEach((item, i) => {
     if (i > 0) rows.push(box({ w: "full", h: 1, shrink: false, fill: "border-weak" }));
-    rows.push(toolRow(item));
+    rows.push(toolRow(item, links, onToggle));
   });
   return col(
     {
@@ -327,6 +842,81 @@ function toolCard(items) {
       clip: true,
     },
     rows,
+  );
+}
+
+function planCard(item, links, onToggle) {
+  const collapsed = collapsedPlans.has(item.id);
+  const isHit = links?.hit?.item.id === item.id;
+  return col(
+    {
+      key: "plan-card-" + item.id,
+      w: "full",
+      fill: "bg-weak",
+      radius: radius.xl,
+      border: "border-base",
+      borderWidth: 0.5,
+      clip: true,
+    },
+    [
+      row(
+        {
+          key: "plan-header-" + item.id,
+          w: "full",
+          h: 36,
+          px: 14,
+          gap: 8,
+          align: "center",
+          fill: "surface-1",
+          shrink: false,
+        },
+        [
+          icon("markdown", "text-interactive", 14),
+          label(item.title || "Proposed Plan", "control", {
+            color: "text-strong",
+            weight: 500,
+            grow: 1,
+            minW: 0,
+            truncate: true,
+          }),
+          copyText({ text: item.markdown ?? "" }, [
+            iconButton({
+              key: "plan-copy-" + item.id,
+              title: "Copy plan markdown",
+              symbol: "copy",
+              size: 24,
+              color: "icon-weak",
+            }),
+          ]),
+          iconButton({
+            key: "plan-toggle-" + item.id,
+            title: collapsed ? "Expand plan" : "Collapse plan",
+            symbol: "down",
+            size: 24,
+            rotate: collapsed ? -90 : 0,
+            color: "icon-weak",
+            onPress: () => {
+              if (collapsed) collapsedPlans.delete(item.id);
+              else collapsedPlans.add(item.id);
+              onToggle?.();
+            },
+          }),
+        ],
+      ),
+      collapsed ? null : box({ w: "full", h: 1, shrink: false, fill: "border-weak" }),
+      collapsed
+        ? null
+        : col({ w: "full", px: 16, py: 14 }, [
+            renderMarkdown(
+              item.id,
+              item.markdown ?? "",
+              links,
+              item.streaming,
+              column - 32,
+              isHit ? links.hit : null,
+            ),
+          ]),
+    ],
   );
 }
 
@@ -465,6 +1055,77 @@ function withApprovals(items, working) {
   return items.filter((item) => !skip.has(item));
 }
 
+function renderMarkdown(
+  id,
+  content,
+  links,
+  streaming = false,
+  maxWidth = column,
+  hit = null,
+  onToggle = null,
+) {
+  const activeHit = hit ?? (links?.hit?.item.id === id ? links.hit : null);
+  const mdNode = markdown({
+    id,
+    text: content ?? "",
+    cwd: links?.cwd,
+    streaming: !!streaming,
+    maxWidth,
+    ...(activeHit
+      ? {
+          highlightQuery: activeHit.query,
+          highlightOccurrence: activeHit.occurrence,
+          highlightKey: "thread-match",
+        }
+      : {}),
+    onLink: links?.cwd
+      ? ({ href }) => {
+          const openPanel = fileTarget(href, links.cwd);
+          if (openPanel) patch(links.threadId, { openPanel });
+        }
+      : undefined,
+    onPreviewHtml: onToggle
+      ? ({ index, language, source }) => {
+          const cur = previewedHtml.get(id);
+          if (cur && cur.index === index) previewedHtml.delete(id);
+          else previewedHtml.set(id, { index, language, source });
+          onToggle();
+        }
+      : undefined,
+  });
+  const htmlPreview = previewedHtml.get(id);
+  const embeds = streaming ? [] : extractMarkdownPreviews(content);
+  if (!htmlPreview && embeds.length === 0) return mdNode;
+  const surfaceW = Math.max(280, Math.min(maxWidth, column));
+  return col({ w: "full", gap: 12 }, [
+    mdNode,
+    htmlPreview
+      ? webSurface({
+          id: "fence-html-" + id + "-" + htmlPreview.index,
+          kind: "html",
+          title: (htmlPreview.language || "html").toUpperCase() + " Preview",
+          html: htmlPreview.source,
+          cwd: links?.cwd,
+          width: surfaceW,
+          height: 320,
+        })
+      : null,
+    ...embeds.map((embed, idx) =>
+      embed.kind === "video" || embed.kind === "audio"
+        ? renderMediaChip(embed, "media-" + id + "-" + idx, links?.cwd)
+        : webSurface({
+            id: "embed-" + id + "-" + idx,
+            kind: embed.kind,
+            title: embed.title,
+            src: embed.src,
+            cwd: links?.cwd,
+            width: surfaceW,
+            height: embed.kind === "html" ? 340 : 360,
+          }),
+    ),
+  ]);
+}
+
 function workBlocks(items) {
   const blocks = [];
   let tools = [];
@@ -474,9 +1135,16 @@ function workBlocks(items) {
   };
   for (const item of items) {
     if (item.requestId && waitsOn(item)) continue;
+    if (item.type === "reasoning" && !item.text?.trim()) continue;
     if (item.type === "assistant_message") {
       flush();
       blocks.push({ message: item });
+    } else if (item.type === "proposed_plan") {
+      flush();
+      blocks.push({ plan: item });
+    } else if (item.type === "dynamic_tool" && inlineSurfaceForTool(item)) {
+      flush();
+      blocks.push({ surface: { item, spec: inlineSurfaceForTool(item) } });
     } else if (item.requestId || item.type === "run_interrupt_result") {
       flush();
       blocks.push({ tools: [item], notice: true });
@@ -486,21 +1154,37 @@ function workBlocks(items) {
   return blocks;
 }
 
-function drawBlock(block, links) {
-  if (block.tools) return toolCard(block.tools);
-  return col(
-    { key: "message-" + block.message.id, w: "full", gap: itemGap },
-    paragraphs(block.message.text).map((part, i) => text(block.message.id + "-" + i, part, links)),
-  );
+function drawBlock(block, links, onToggle) {
+  if (block.tools) return toolCard(block.tools, links, onToggle);
+  if (block.plan) return planCard(block.plan, links, onToggle);
+  if (block.surface) {
+    return webSurface({
+      id: "tool-surface-" + block.surface.item.id,
+      kind: block.surface.spec.kind,
+      title: block.surface.spec.title,
+      html: block.surface.spec.html,
+      src: block.surface.spec.src,
+      cwd: links?.cwd,
+      width: column,
+      height: block.surface.spec.height,
+    });
+  }
+  return col({ key: "message-" + block.message.id, w: "full" }, [
+    renderMarkdown(
+      block.message.id,
+      block.message.text,
+      links,
+      block.message.streaming,
+      column,
+      null,
+      onToggle,
+    ),
+  ]);
 }
 
 function timeline(detail, messages, request, hit) {
   const items = withApprovals(
-    messages.map((item) => {
-      if (item.type === "proposed_plan" && item.id === hit?.item.id)
-        return { ...item, type: "assistant_message", text: item.markdown };
-      return item.type === "command_execution" ? { ...item } : item;
-    }),
+    messages.map((item) => (item.type === "command_execution" ? { ...item } : item)),
     detail.working,
   );
   const runs = [];
@@ -558,18 +1242,17 @@ function timeline(detail, messages, request, hit) {
         working = null;
       }
       if (block.tools) rows.push({ key: "tools-" + block.tools[0].id, ...block });
-      else {
-        const { parts, nextCut } = splitParagraphs(block.message.text);
-        const start = rows.length;
-        parts.forEach((part, i) => rows.push({ key: block.message.id + "-" + i, paragraph: part }));
+      else if (block.surface) {
+        rows.push({ key: "surface-" + block.surface.item.id, surface: block.surface });
+      } else if (block.plan) {
+        const rowIndex = rows.length;
+        rows.push({ key: "plan-" + block.plan.id, plan: block.plan });
+        if (block.plan.streaming) streams.set(block.plan.id, { item: block.plan, rowIndex });
+      } else {
+        const rowIndex = rows.length;
+        rows.push({ key: "msg-" + block.message.id, message: block.message });
         if (block.message.streaming) {
-          streams.set(block.message.id, {
-            item: block.message,
-            start,
-            count: parts.length,
-            keep: Math.max(0, parts.length - 1),
-            cut: nextCut,
-          });
+          streams.set(block.message.id, { item: block.message, rowIndex });
         }
       }
     }
@@ -903,6 +1586,11 @@ function renderBotArtifacts(artifacts, threadId) {
 
 function drawRow(entry, first, last, threadId, links) {
   const frame = { w: "full", pt: first ? 32 - itemGap : 0, pb: last ? 16 : itemGap };
+  const bumpRow = () => {
+    const derived = stateOf(threadId).derived;
+    const index = derived?.rows.indexOf(entry) ?? -1;
+    if (index >= 0) derived.rowVersions[index]++;
+  };
   if (entry.working)
     return fold(frame, [
       centered(
@@ -922,17 +1610,53 @@ function drawRow(entry, first, last, threadId, links) {
     const mentions = typeof parsed === "object" && parsed ? parsed.mentions : null;
     const message = typeof parsed === "object" && parsed ? parsed.text : parsed;
     const isBotChat = !!links.bot;
+    const userAttachments = entry.user.attachments ?? [];
+    const attachmentNodes = userAttachments.map((a, idx) => {
+      const imgSrc = a.dataUrl ?? a.url ?? a.path ?? a.filePath ?? null;
+      if (imgSrc && isImagePath(imgSrc, a.mimeType ?? a.type)) {
+        return image(
+          {
+            key: "user-att-img-" + idx,
+            src: imgSrc,
+            cwd: links.cwd,
+            maxW: 260,
+            maxH: 180,
+            radius: radius.lg,
+            zoomable: true,
+            alt: a.name ?? "Attachment",
+          },
+          [
+            row({ gap: 6, align: "center" }, [
+              icon("image", "icon-weak", 13),
+              label(a.name ?? "Image", "reference", { truncate: true }),
+            ]),
+          ],
+        );
+      }
+      return row(
+        {
+          key: "user-att-file-" + idx,
+          gap: 6,
+          align: "center",
+          px: 8,
+          py: 4,
+          radius: radius.md,
+          fill: "surface-2",
+        },
+        [icon("attach", "icon-weak", 12), label(a.name ?? "File", "reference", { truncate: true })],
+      );
+    });
     return fold(first ? { ...frame, fadeIn: stateOf(threadId).entrance } : frame, [
       centered(
         row({ key: entry.key, w: "full", justify: fromBot ? "start" : "end" }, [
           col(
             {
-              maxW: isBotChat ? 460 : 460,
+              maxW: 460,
               minW: 0,
               shrink: true,
               py: 10,
               px: 14,
-              gap: fromBot || mentions?.length ? 6 : 0,
+              gap: fromBot || mentions?.length || attachmentNodes.length ? 8 : 0,
               fill: fromBot ? "surface-hover" : isBotChat ? "surface-2" : "surface-1",
               border: fromBot ? "border-weak" : undefined,
               borderWidth: fromBot ? 1 : 0,
@@ -943,9 +1667,7 @@ function drawRow(entry, first, last, threadId, links) {
                 ? label("From " + fromBot, "meta", { color: "text-weaker", weight: 500 })
                 : null,
               renderInlineMentions(mentions, threadId),
-              ...(entry.user.attachments ?? []).map((a) =>
-                label(a.name, "reference", { truncate: true }),
-              ),
+              ...attachmentNodes,
               entry.key === links.match?.key
                 ? rich(highlight([entry.user.text], links.match), {
                     key: "thread-match",
@@ -963,11 +1685,30 @@ function drawRow(entry, first, last, threadId, links) {
       ),
     ]);
   }
-  if (entry.paragraph) {
+  if (entry.plan) {
+    return fold(frame, [centered(planCard(entry.plan, links, bumpRow))]);
+  }
+  if (entry.surface) {
+    return fold(frame, [
+      centered(
+        webSurface({
+          id: "tool-surface-" + entry.surface.item.id,
+          kind: entry.surface.spec.kind,
+          title: entry.surface.spec.title,
+          html: entry.surface.spec.html,
+          src: entry.surface.spec.src,
+          cwd: links.cwd,
+          width: column,
+          height: entry.surface.spec.height,
+        }),
+      ),
+    ]);
+  }
+  if (entry.message) {
     if (links.bot) {
       return fold(frame, [
         centered(
-          row({ key: "bot-bubble-" + entry.key, w: "full", justify: "start" }, [
+          row({ key: "bot-bubble-" + entry.message.id + "-0", w: "full", justify: "start" }, [
             col(
               {
                 maxW: 480,
@@ -980,20 +1721,42 @@ function drawRow(entry, first, last, threadId, links) {
                 borderWidth: 1,
                 radius: radius.panel,
               },
-              [text(entry.key, entry.paragraph, links)],
+              [
+                renderMarkdown(
+                  entry.message.id,
+                  entry.message.text,
+                  links,
+                  entry.message.streaming,
+                  452,
+                  null,
+                  bumpRow,
+                ),
+              ],
             ),
           ]),
         ),
       ]);
     }
-    return fold(frame, [centered(text(entry.key, entry.paragraph, links))]);
+    return fold(frame, [
+      centered(
+        renderMarkdown(
+          entry.message.id,
+          entry.message.text,
+          links,
+          entry.message.streaming,
+          column,
+          null,
+          bumpRow,
+        ),
+      ),
+    ]);
   }
   if (links.bot) {
     const artifacts = botArtifacts(entry.tools ?? entry.fold);
     const rendered = renderBotArtifacts(artifacts, threadId);
     return rendered ? fold(frame, [centered(rendered)]) : null;
   }
-  if (entry.notice) return fold(frame, [centered(toolCard(entry.tools))]);
+  if (entry.notice) return fold(frame, [centered(toolCard(entry.tools, links, bumpRow))]);
   const open = opened.has(entry.key);
   const count = entry.tools?.length;
   const current = entry.tools?.find((item) => item.tracking);
@@ -1014,9 +1777,7 @@ function drawRow(entry, first, last, threadId, links) {
       onPress() {
         if (open) opened.delete(entry.key);
         else opened.add(entry.key);
-        const derived = stateOf(threadId).derived;
-        const index = derived?.rows.indexOf(entry) ?? -1;
-        if (index >= 0) derived.rowVersions[index]++;
+        bumpRow();
       },
     },
     [
@@ -1044,8 +1805,8 @@ function drawRow(entry, first, last, threadId, links) {
               col(
                 { w: "full", gap: itemGap, pt: 12 },
                 entry.tools
-                  ? [toolCard(entry.tools)]
-                  : workBlocks(entry.fold).map((b) => drawBlock(b, links)),
+                  ? [toolCard(entry.tools, links, bumpRow)]
+                  : workBlocks(entry.fold).map((b) => drawBlock(b, links, bumpRow)),
               ),
             ),
           ]
@@ -1236,37 +1997,8 @@ function appendText(threadId, ids) {
   }
   for (const id of ids) {
     const span = derived.streams.get(id);
-    const { parts, nextCut } = splitParagraphs(span.item.text, span.cut);
-    const oldTail = span.count - span.keep;
-    const newTail = parts.length;
-    if (newTail < oldTail) return false;
-    if (oldTail === 1 && newTail >= 1) {
-      const tailIndex = span.start + span.keep;
-      if (derived.rows[tailIndex].paragraph !== parts[0]) {
-        derived.rows[tailIndex].paragraph = parts[0];
-        derived.rowVersions[tailIndex]++;
-      }
-    }
-    const added = newTail - oldTail;
-    if (added > 0) {
-      const insertAt = span.start + span.count;
-      const extraRows = [];
-      const extraVersions = [];
-      for (let i = oldTail; i < newTail; i++) {
-        extraRows.push({ key: id + "-" + (span.keep + i), paragraph: parts[i] });
-        extraVersions.push(0);
-      }
-      derived.rows.splice(insertAt, 0, ...extraRows);
-      derived.rowVersions.splice(insertAt, 0, ...extraVersions);
-      span.count += added;
-      for (const other of derived.streams.values()) {
-        if (other !== span && other.start >= insertAt) other.start += added;
-      }
-      state.listVersion++;
-    }
-    if (parts.length >= 2) {
-      span.keep += parts.length - 1;
-      span.cut = nextCut;
+    if (span.rowIndex >= 0 && span.rowIndex < derived.rowVersions.length) {
+      derived.rowVersions[span.rowIndex]++;
     }
   }
   return true;
@@ -2350,7 +3082,9 @@ module.exports = {
         actions?.bot &&
         !entry.working &&
         !entry.user &&
-        !entry.paragraph &&
+        !entry.message &&
+        !entry.plan &&
+        !entry.surface &&
         botArtifacts(entry.tools ?? entry.fold).length === 0
       ) {
         continue;
@@ -2385,12 +3119,20 @@ module.exports = {
     const match = hit ? (hit.location ??= locate(hit, cwd)) : null;
     const selected = hit
       ? rows.findIndex(
-          (entry) => entry.key === match.key || entry.fold?.some((item) => item.id === hit.item.id),
+          (entry) =>
+            entry.message?.id === hit.item.id ||
+            entry.plan?.id === hit.item.id ||
+            entry.key === match.key ||
+            entry.fold?.some((item) => item.id === hit.item.id),
         )
       : -1;
     if (rows[selected]?.fold && !hit.revealed) {
       opened.add(rows[selected].key);
       hit.revealed = true;
+      rowVersions[selected]++;
+    }
+    if (rows[selected]?.plan && collapsedPlans.has(rows[selected].plan.id)) {
+      collapsedPlans.delete(rows[selected].plan.id);
       rowVersions[selected]++;
     }
     const list = "transcript-" + threadId;
@@ -2449,6 +3191,7 @@ module.exports = {
                   cwd,
                   bot: actions?.bot,
                   match,
+                  hit,
                 },
               );
               return index === selected && rows[index].fold && opened.has(rows[index].key)

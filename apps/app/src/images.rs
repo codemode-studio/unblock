@@ -1,5 +1,13 @@
-use rune::Pixels;
-use std::{collections::HashMap, sync::LazyLock};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use rune::{Image, ImageCache, Pixels};
+use std::{
+    collections::{HashMap, VecDeque},
+    path::{Path, PathBuf},
+    sync::{
+        Arc, LazyLock, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
+};
 
 const PROJECT_ICONS: [(&str, &[u8]); 4] = [
     (
@@ -20,17 +28,201 @@ const PROJECT_ICONS: [(&str, &[u8]); 4] = [
     ),
 ];
 
+const MAX_CACHED_IMAGES: usize = 128;
+
+static REVISION: AtomicU64 = AtomicU64::new(0);
+static WAKER: LazyLock<Mutex<Option<rune::Waker>>> = LazyLock::new(|| Mutex::new(None));
+
+static CACHE: LazyLock<ImageCache> = LazyLock::new(|| {
+    ImageCache::new(Arc::new(|| {
+        REVISION.fetch_add(1, Ordering::AcqRel);
+        if let Ok(guard) = WAKER.lock()
+            && let Some(waker) = guard.as_ref()
+        {
+            waker();
+        }
+    }))
+});
+
+#[derive(Default)]
+struct HandleRing {
+    map: HashMap<String, Option<Image>>,
+    order: VecDeque<String>,
+}
+
+impl HandleRing {
+    fn get(&self, key: &str) -> Option<&Option<Image>> {
+        self.map.get(key)
+    }
+
+    fn insert(&mut self, key: String, value: Option<Image>) {
+        if self.map.contains_key(&key) {
+            self.map.insert(key, value);
+            return;
+        }
+        while self.order.len() >= MAX_CACHED_IMAGES {
+            if let Some(evicted) = self.order.pop_front() {
+                self.map.remove(&evicted);
+            }
+        }
+        self.order.push_back(key.clone());
+        self.map.insert(key, value);
+    }
+}
+
+static HANDLES: LazyLock<Mutex<HandleRing>> = LazyLock::new(|| Mutex::new(HandleRing::default()));
+
+pub fn set_waker(waker: rune::Waker) {
+    if let Ok(mut guard) = WAKER.lock() {
+        *guard = Some(waker);
+    }
+}
+
+pub fn revision() -> u64 {
+    REVISION.load(Ordering::Acquire)
+}
+
 pub fn get(src: &str) -> Option<&'static Pixels> {
     static IMAGES: LazyLock<HashMap<&str, Pixels>> = LazyLock::new(|| {
         PROJECT_ICONS
             .iter()
-            .map(|(src, bytes)| (*src, decode(bytes)))
+            .map(|(src, bytes)| (*src, decode_png(bytes)))
             .collect()
     });
     IMAGES.get(src)
 }
 
-fn decode(png: &[u8]) -> Pixels {
+pub fn resolve_image(src: &str, cwd: Option<&str>) -> Option<Image> {
+    let trimmed = src.trim();
+    if trimmed.is_empty() || trimmed.contains('\0') {
+        return None;
+    }
+    if let Some(bytes) = PROJECT_ICONS.iter().find_map(|(k, v)| (*k == trimmed).then_some(*v)) {
+        let key = format!("builtin:{trimmed}");
+        if let Ok(guard) = HANDLES.lock()
+            && let Some(entry) = guard.get(&key)
+        {
+            return entry.clone();
+        }
+        let img = CACHE.load(bytes);
+        if let Ok(mut guard) = HANDLES.lock() {
+            guard.insert(key, Some(img.clone()));
+        }
+        return Some(img);
+    }
+    if trimmed.starts_with("data:") {
+        let key = format!("data:{}", blake3_hex(trimmed.as_bytes()));
+        if let Ok(guard) = HANDLES.lock()
+            && let Some(entry) = guard.get(&key)
+        {
+            return entry.clone();
+        }
+        let img = decode_data_url(trimmed);
+        if let Ok(mut guard) = HANDLES.lock() {
+            guard.insert(key, img.clone());
+        }
+        return img;
+    }
+    let path = resolve_local_path(trimmed, cwd)?;
+    let key = format!("file:{}", path.to_string_lossy());
+    if let Ok(guard) = HANDLES.lock()
+        && let Some(entry) = guard.get(&key)
+    {
+        return entry.clone();
+    }
+    let is_file = std::fs::metadata(&path).is_ok_and(|m| m.is_file() && m.len() > 0);
+    let img = is_file.then(|| CACHE.file(&path, 744.0, 2.0));
+    if let Ok(mut guard) = HANDLES.lock() {
+        guard.insert(key, img.clone());
+    }
+    img
+}
+
+pub fn resolve_local_path(src: &str, cwd: Option<&str>) -> Option<PathBuf> {
+    let trimmed = src.trim();
+    if trimmed.is_empty() || trimmed.contains('\0') {
+        return None;
+    }
+    let raw = if let Some(rest) = trimmed.strip_prefix("file://") {
+        let rest = rest.strip_prefix("localhost").unwrap_or(rest);
+        percent_decode(rest)
+    } else if trimmed.starts_with("http://")
+        || trimmed.starts_with("https://")
+        || trimmed.starts_with("mailto:")
+        || trimmed.starts_with("data:")
+        || trimmed.starts_with('#')
+    {
+        return None;
+    } else {
+        percent_decode(trimmed)
+    };
+    let clean = raw.split(['?', '#']).next().unwrap_or(&raw);
+    let path = Path::new(clean);
+    if path.is_absolute() {
+        return Some(path.to_path_buf());
+    }
+    let base = cwd.filter(|c| !c.is_empty())?;
+    Some(Path::new(base).join(path))
+}
+
+fn decode_data_url(url: &str) -> Option<Image> {
+    let rest = url.strip_prefix("data:")?;
+    let (meta, payload) = rest.split_once(',')?;
+    let mime = meta.split(';').next().unwrap_or("").trim();
+    if !mime.starts_with("image/") {
+        return None;
+    }
+    let is_base64 = meta.split(';').any(|p| p.eq_ignore_ascii_case("base64"));
+    let bytes = if is_base64 {
+        STANDARD.decode(payload.trim()).ok()?
+    } else {
+        percent_decode(payload).into_bytes()
+    };
+    if bytes.is_empty() {
+        return None;
+    }
+    Some(CACHE.load_mime(bytes, mime, 744.0, 2.0))
+}
+
+fn percent_decode(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(h), Some(l)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2])) {
+                out.push((h << 4) | l);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn hex_val(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn blake3_hex(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(bytes);
+    let mut out = String::with_capacity(16);
+    for b in &digest[..8] {
+        use std::fmt::Write;
+        let _ = write!(out, "{b:02x}");
+    }
+    out
+}
+
+fn decode_png(png: &[u8]) -> Pixels {
     let mut reader = png::Decoder::new(std::io::Cursor::new(png))
         .read_info()
         .expect("fixture image");

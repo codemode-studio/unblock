@@ -1671,3 +1671,154 @@ fn composer_centers_in_empty_draft_and_empty_thread_and_pins_bottom_after_first_
         "composer must stay pinned to bottom after reconnect snapshot: composer={restored_composer:?}"
     );
 }
+
+#[test]
+fn rich_markdown_code_blocks_tables_alerts_plans_and_expandable_tools() {
+    let (mut rt, _rx, stream) = active_thread();
+    let rich_md = "\
+### Architecture summary
+
+| Layer | Engine |
+|---|---|
+| Markdown | Native Rune |
+| Diagrams | Mermaid |
+
+> [!NOTE]
+> All rendering uses Unblock theme tokens.
+
+```rust
+fn main() {
+    println!(\"hello unblock\");
+}
+```
+
+```mermaid
+flowchart LR
+  A[Kernel] --> B[Rune]
+```
+";
+    deliver(
+        &mut rt,
+        &stream,
+        json!({
+            "kind": "snapshot",
+            "projection": {
+                "thread": { "id": "t" },
+                "runs": [{ "id": "r1", "status": "completed", "startedAt": "2026-01-01T00:00:00.000Z", "completedAt": "2026-01-01T00:00:05.000Z" }],
+                "visibleTurnItems": [
+                    { "item": { "id": "u1", "messageId": "m-u1", "type": "user_message", "runId": "r1", "text": "Show rich rendering" } },
+                    { "item": { "id": "cmd1", "type": "command_execution", "runId": "r1", "status": "completed", "input": "cargo test", "output": "test result: ok. 42 passed", "exitCode": 0 } },
+                    { "item": { "id": "todo1", "type": "todo_list", "runId": "r1", "planId": "p1", "status": "completed", "steps": [
+                        { "step": "Wire rune-kit markdown", "status": "completed" },
+                        { "step": "Add 3D previews", "status": "in_progress" }
+                    ] } },
+                    { "item": { "id": "plan1", "type": "proposed_plan", "runId": "r1", "planId": "plan-1", "markdown": "## Rollout Plan\n\n- Step one\n- Step two", "streaming": false } },
+                    { "item": { "id": "a1", "messageId": "m-a1", "type": "assistant_message", "phase": "final_answer", "runId": "r1", "text": rich_md, "streaming": false } }
+                ]
+            }
+        }),
+    );
+    rt.frame(0.3);
+
+    // Rich markdown heading, table cells, alert, code card, mermaid card
+    assert!(shows(&rt, "Architecture summary"));
+    assert!(shows(&rt, "Native Rune"));
+    assert!(shows(&rt, "Note"));
+    assert!(rt.find("a1-wrap-0").is_some(), "expected code block wrap control");
+    assert!(rt.find("a1-copy-code-0").is_some(), "expected code block copy control");
+    assert!(rt.find("a1-copy-diagram-1").is_some(), "expected mermaid diagram copy control");
+
+    // Toggle Wrap and Copy on the code block
+    rt.click("a1-wrap-0");
+    rt.frame(0.1);
+    assert!(shows(&rt, "Wrapped"));
+
+    rt.click("a1-copy-code-0");
+    rt.frame(0.1);
+    assert!(shows(&rt, "Copied"));
+
+    // Expand folded work section and verify Proposed Plan card + expandable tool rows
+    rt.click("fold-r1");
+    rt.frame(0.3);
+    assert!(rt.find("plan-card-plan1").is_some(), "proposed_plan must render its own card");
+    assert!(shows(&rt, "Rollout Plan"));
+
+    // Collapse and re-expand the plan card
+    rt.click("plan-toggle-plan1");
+    rt.frame(0.1);
+    assert!(!shows(&rt, "Rollout Plan"));
+    rt.click("plan-toggle-plan1");
+    rt.frame(0.1);
+    assert!(shows(&rt, "Rollout Plan"));
+
+    // Expand command_execution and todo_list rows
+    rt.click("tool-cmd1");
+    rt.frame(0.4);
+    assert!(
+        rt.find("tool-cmd-cmd1-copy-code-0").is_some(),
+        "clicking tool-cmd1 must open command output drawer"
+    );
+    assert!(
+        rt.elements().iter().any(|e| {
+            !e.exiting
+                && e.text
+                    .as_deref()
+                    .is_some_and(|t| t.contains("test result: ok. 42 passed"))
+        }),
+        "command output drawer must show command output"
+    );
+
+    rt.click("tool-todo1");
+    rt.frame(0.4);
+    assert!(shows(&rt, "Wire rune-kit markdown"));
+}
+
+#[test]
+fn inline_html_render_and_fenced_html_preview_mount_web_surface_cards() {
+    let (mut rt, _rx, stream) = active_thread();
+    deliver(
+        &mut rt,
+        &stream,
+        json!({
+            "kind": "snapshot",
+            "projection": {
+                "thread": { "id": "t" },
+                "runs": [{ "id": "r1", "status": "completed" }],
+                "visibleTurnItems": [
+                    { "item": { "id": "u1", "messageId": "m-u1", "type": "user_message", "runId": "r1", "text": "Render interactive preview" } },
+                    { "item": {
+                        "id": "html1",
+                        "type": "dynamic_tool",
+                        "runId": "r1",
+                        "status": "completed",
+                        "toolName": "html_render",
+                        "input": { "title": "Latency Chart", "html": "<h1>98ms p95</h1>" },
+                        "output": { "htmlRender": { "attachmentId": "att-html-1", "title": "Latency Chart", "height": 240 }, "html": "<h1>98ms p95</h1>" }
+                    } },
+                    { "item": {
+                        "id": "a1",
+                        "messageId": "m-a1",
+                        "type": "assistant_message",
+                        "phase": "final_answer",
+                        "runId": "r1",
+                        "text": "Here is an HTML snippet:\n\n```html\n<button>Click me</button>\n```\n\nAnd a scene: [demo.blend](/tmp/nonexistent-demo.blend)",
+                        "streaming": false
+                    } }
+                ]
+            }
+        }),
+    );
+    rt.frame(0.3);
+
+    // Inline html_render dynamic tool renders a webSurface card directly in the thread (when unfolded or top-level)
+    // And the assistant message renders the fenced HTML Preview button + Blender 3D embed card
+    assert!(rt.find("a1-preview-0").is_some(), "fenced html block must offer Preview button");
+    assert!(rt.find("ws-card-embed-a1-0-false").is_some(), "blender link must mount a webSurface card");
+    assert!(shows(&rt, "Blender"));
+
+    // Clicking Preview on the HTML code block toggles the live HTML preview card below the message
+    rt.click("a1-preview-0");
+    rt.frame(0.2);
+    assert!(rt.find("ws-card-fence-html-a1-0-false").is_some(), "clicking Preview must mount HTML webSurface card");
+    assert!(shows(&rt, "HTML Preview"));
+}

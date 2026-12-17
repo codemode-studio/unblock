@@ -29,6 +29,31 @@ pub fn open_folder() -> HostNode {
     .props(|p| p == "folder")
 }
 
+pub fn open_url() -> HostNode {
+    HostNode::new("openUrl", |args| {
+        let [child]: [El; 1] = std::mem::take(&mut args.children)
+            .try_into()
+            .map_err(|_| "Expected one child")?;
+        let url = args
+            .string("url")
+            .filter(|u| !u.is_empty())
+            .ok_or("Missing url")?
+            .to_owned();
+        if !(url.starts_with("http://")
+            || url.starts_with("https://")
+            || url.starts_with("mailto:"))
+        {
+            return Err("Expected an http, https, or mailto URL".into());
+        }
+        Ok(child.disabled(false).focusable(true).on_press(
+            move |_: &mut Window, tx: &mut rune::Tx| {
+                let _ = tx.open_url(&url);
+            },
+        ))
+    })
+    .props(|p| p == "url")
+}
+
 pub fn pick_folder() -> HostNode {
     HostNode::new("pickFolder", |args| {
         let [child]: [El; 1] = std::mem::take(&mut args.children)

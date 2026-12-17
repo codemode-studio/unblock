@@ -1,0 +1,1031 @@
+use crate::{icons, images, view::Motion, window::Window};
+use rune::{Align, Color, Cursor, El, Image, TextStyle, col, el, row, text};
+use rune_kit::{
+    Markdown, MarkdownStyle,
+    markdown::{Case, Highlight, MissingImage, TableShrink},
+    syntax::{Syntax, SyntaxTheme},
+};
+use rune_psychoscript::{Data, HostNode};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+    path::Path,
+    rc::Rc,
+};
+
+#[derive(Clone)]
+pub struct LightboxImage {
+    pub src: String,
+    pub alt: String,
+    pub image: Image,
+}
+
+#[derive(Default)]
+pub struct MarkdownState {
+    wrapped: RefCell<HashSet<String>>,
+    copied: RefCell<HashMap<String, f64>>,
+}
+
+impl MarkdownState {
+    pub fn poll(&self, now: f64, tx: &mut rune::Tx) -> bool {
+        let mut copied = self.copied.borrow_mut();
+        let before = copied.len();
+        copied.retain(|_, due| *due > now);
+        if let Some(next) = copied.values().copied().reduce(f64::min) {
+            tx.wake_at(next);
+        }
+        copied.len() != before
+    }
+
+    fn is_wrapped(&self, key: &str) -> bool {
+        self.wrapped.borrow().contains(key)
+    }
+
+    fn toggle_wrap(&self, key: String) {
+        let mut wrapped = self.wrapped.borrow_mut();
+        if !wrapped.remove(&key) {
+            wrapped.insert(key);
+        }
+    }
+
+    fn is_copied(&self, key: &str) -> bool {
+        self.copied.borrow().contains_key(key)
+    }
+
+    fn mark_copied(&self, key: String, until: f64) {
+        self.copied.borrow_mut().insert(key, until);
+    }
+
+    fn copy_digest(&self, prefix: &str) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        let copied = self.copied.borrow();
+        let mut keys: Vec<&str> = copied
+            .keys()
+            .filter(|k| k.starts_with(prefix))
+            .map(String::as_str)
+            .collect();
+        keys.sort_unstable();
+        keys.hash(&mut h);
+        h.finish()
+    }
+
+    fn wrap_digest(&self, prefix: &str) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        let wrapped = self.wrapped.borrow();
+        let mut keys: Vec<&str> = wrapped
+            .iter()
+            .filter(|k| k.starts_with(prefix))
+            .map(String::as_str)
+            .collect();
+        keys.sort_unstable();
+        keys.hash(&mut h);
+        h.finish()
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Palette {
+    bg_base: Color,
+    bg_weak: Color,
+    surface_1: Color,
+    surface_2: Color,
+    surface_3: Color,
+    surface_4: Color,
+    surface_hover: Color,
+    text_strong: Color,
+    text_weak: Color,
+    text_weaker: Color,
+    text_interactive: Color,
+    border_strong: Color,
+    border_base: Color,
+    border_weak: Color,
+    accent: Color,
+    status_success: Color,
+    status_warning: Color,
+    status_danger: Color,
+    status_info: Color,
+    status_success_bg: Color,
+    status_warning_bg: Color,
+    status_danger_bg: Color,
+    status_info_bg: Color,
+    md_heading: Color,
+    md_strong: Color,
+    md_quote: Color,
+    md_code: Color,
+    scrim: Color,
+}
+
+impl Palette {
+    fn from_map(map: &HashMap<String, Color>) -> Self {
+        let get = |k: &str, fallback: Color| map.get(k).copied().unwrap_or(fallback);
+        let hex = |s: &str| rune::color::hex(s).unwrap_or(Color::WHITE);
+        let text_strong = get("text-strong", Color::WHITE);
+        let text_weak = get("text-weak", text_strong.alpha(0.7));
+        let text_weaker = get("text-weaker", text_strong.alpha(0.5));
+        let text_interactive = get("text-interactive", hex("#A2BCFF"));
+        let bg_base = get("bg-base", hex("#161616"));
+        let bg_weak = get("bg-weak", hex("#080808"));
+        let surface_1 = get("surface-1", hex("#242424"));
+        let surface_2 = get("surface-2", hex("#2E2E2E"));
+        let surface_3 = get("surface-3", hex("#3A3A3A"));
+        let surface_4 = get("surface-4", hex("#5C5C5C"));
+        let surface_hover = get("surface-hover", Color::WHITE.alpha(0.06));
+        let border_strong = get("border-strong", Color::WHITE.alpha(0.2));
+        let border_base = get("border-base", Color::WHITE.alpha(0.1));
+        let border_weak = get("border-weak", Color::WHITE.alpha(0.08));
+        let accent = get("accent", hex("#3B5CF6"));
+        let status_success = get("status-success", hex("#6BD586"));
+        let status_warning = get("status-warning", hex("#F2CF76"));
+        let status_danger = get("status-danger", hex("#F17471"));
+        let status_info = get("status-info", hex("#7698FD"));
+        let status_success_bg = get("status-success-bg", status_success.alpha(0.16));
+        let status_warning_bg = get("status-warning-bg", status_warning.alpha(0.16));
+        let status_danger_bg = get("status-danger-bg", status_danger.alpha(0.16));
+        let status_info_bg = get("status-info-bg", status_info.alpha(0.16));
+        Self {
+            bg_base,
+            bg_weak,
+            surface_1,
+            surface_2,
+            surface_3,
+            surface_4,
+            surface_hover,
+            text_strong,
+            text_weak,
+            text_weaker,
+            text_interactive,
+            border_strong,
+            border_base,
+            border_weak,
+            accent,
+            status_success,
+            status_warning,
+            status_danger,
+            status_info,
+            status_success_bg,
+            status_warning_bg,
+            status_danger_bg,
+            status_info_bg,
+            md_heading: get("markdown-heading", text_strong),
+            md_strong: get("markdown-strong", text_strong),
+            md_quote: get("markdown-quote", text_weak),
+            md_code: get("markdown-code", text_interactive),
+            scrim: get("scrim", Color::BLACK.alpha(0.6)),
+        }
+    }
+
+    fn is_dark(&self) -> bool {
+        (0.2126 * self.bg_base.r + 0.7152 * self.bg_base.g + 0.0722 * self.bg_base.b) < 0.5
+    }
+}
+
+fn syntax_theme(p: &Palette) -> SyntaxTheme {
+    let base = SyntaxTheme::neutral(p.is_dark());
+    base.with(Syntax::Keyword, p.text_interactive)
+        .with(Syntax::String, p.status_success)
+        .with(Syntax::Number, p.status_warning)
+        .with(Syntax::Comment, p.text_weaker)
+        .with(Syntax::Type, p.status_warning.mix(p.text_strong, 0.2))
+        .with(Syntax::Function, p.status_info.mix(p.text_strong, 0.15))
+        .with(Syntax::Property, p.text_strong.mix(p.text_interactive, 0.25))
+        .with(Syntax::Punctuation, p.text_weak)
+        .with(Syntax::Operator, p.text_weak)
+        .with(Syntax::Inserted, p.status_success)
+        .with(Syntax::Deleted, p.status_danger)
+        .with(Syntax::Heading, p.md_heading)
+        .with(Syntax::Link, p.text_interactive)
+}
+
+fn markdown_style(p: &Palette, max_width: Option<f32>) -> MarkdownStyle {
+    let body = TextStyle::new(14.0, 400.0).lh(22.0);
+    let h1 = TextStyle::new(20.0, 600.0).lh(28.0);
+    let h2 = TextStyle::new(17.0, 600.0).lh(24.0);
+    let h3 = TextStyle::new(15.0, 600.0).lh(22.0);
+    let h4 = TextStyle::new(14.0, 600.0).lh(20.0);
+    let code = TextStyle::new(12.5, 400.0).mono().lh(19.0);
+    let table_font = TextStyle::new(13.0, 400.0).lh(20.0);
+
+    let mut style = MarkdownStyle::neutral(p.is_dark())
+        .text(p.text_strong)
+        .muted(p.text_weak)
+        .link(p.text_interactive)
+        .link_underline(p.text_interactive.alpha(0.38))
+        .link_hover(p.text_interactive)
+        .inline_code_bg(p.surface_2)
+        .inline_code_text(p.md_code)
+        .inline_code_font(0.9, 400.0)
+        .inline_code_pad(4.0)
+        .code_block(p.bg_weak, Color::TRANSPARENT)
+        .code_block_text(p.text_strong)
+        .plain_code_text(p.text_strong)
+        .code_block_font(code)
+        .code_block_padding(12.0, 10.0)
+        .code_block_radius(0.0)
+        .body_font(body)
+        .heading_font(1, h1)
+        .heading_font(2, h2)
+        .heading_font(3, h3)
+        .heading_font(4, h4)
+        .heading_color(p.md_heading)
+        .strong_weight(600.0)
+        .strong_color(p.md_strong)
+        .quote(p.border_strong, 2.5, 12.0, p.md_quote)
+        .rule(p.border_weak)
+        .list(24.0, 4.0)
+        .list_markers_outside(false)
+        .paragraph_margin(0.0, 10.0)
+        .heading_margin(1, 20.0, 8.0)
+        .heading_margin(2, 18.0, 6.0)
+        .heading_margin(3, 14.0, 4.0)
+        .heading_margin(4, 12.0, 4.0)
+        .image_margin(10.0, 10.0)
+        .code_margin(8.0, 10.0)
+        .table_margin(10.0, 12.0)
+        .table(p.border_weak, p.surface_1)
+        .table_outline(Some(p.border_base))
+        .table_rules(p.border_weak)
+        .table_header_fill(p.surface_1)
+        .table_header_text(p.text_strong)
+        .table_header_rule(p.border_base)
+        .table_header_weight(500.0)
+        .table_row_hover(Some(p.surface_hover))
+        .table_font(table_font)
+        .table_cell_padding(12.0, 8.0)
+        .table_scroll_bar(p.surface_3, p.surface_4)
+        .table_shrink(TableShrink::Proportional)
+        .diff(p.status_success_bg.alpha(0.55), p.status_danger_bg.alpha(0.55))
+        .diff_text(p.status_success, p.status_danger)
+        .diff_hunk(p.text_interactive)
+        .syntax_theme(syntax_theme(p))
+        .selection(p.accent.alpha(0.32))
+        .highlight_bg(p.status_warning.alpha(0.22))
+        .highlight_fg(Some(p.text_strong))
+        .highlight_current_bg(p.status_warning.alpha(0.38))
+        .highlight_current_fg(Some(p.text_strong))
+        .highlight_current_ring(Some((p.status_warning, 1.0)))
+        .diagram_surface(p.bg_weak, Color::TRANSPARENT, p.surface_1)
+        .diagram(p.surface_1, p.border_strong, p.text_weak)
+        .diagram_note(p.surface_2, p.border_base)
+        .diagram_hover(p.text_interactive, true)
+        .diagram_font(TextStyle::new(12.5, 400.0).lh(18.0))
+        .diagram_max_width(max_width.unwrap_or(720.0).max(240.0));
+
+    if let Some(w) = max_width.filter(|w| w.is_finite() && *w > 120.0) {
+        style = style.text_width(w);
+    }
+    style
+}
+
+fn header_button(
+    key: String,
+    label_text: &str,
+    icon_name: &str,
+    icon_color: Color,
+    text_color: Color,
+    hover_fill: Color,
+    active_fill: Option<Color>,
+) -> El {
+    let mut r = row()
+        .key(key)
+        .role("button")
+        .label(label_text)
+        .focusable(true)
+        .h(22.0)
+        .px(7.0)
+        .gap(5.0)
+        .align(Align::Center)
+        .radius(6.0)
+        .cursor(Cursor::Pointer)
+        .hover_fill(hover_fill);
+    if let Some(fill) = active_fill {
+        r = r.fill(fill);
+    }
+    if let Some(glyph) = icons::render(icon_name, 12.0, icon_color) {
+        r = r.child(glyph);
+    }
+    r.child(
+        text(label_text)
+            .font(TextStyle::new(11.5, 500.0).lh(14.0))
+            .color(text_color),
+    )
+}
+
+fn frame_card(
+    key: String,
+    title: &str,
+    p: Palette,
+    actions: Vec<El>,
+    body: El,
+) -> El {
+    let mut header = row()
+        .w_full()
+        .h(32.0)
+        .px(12.0)
+        .gap(8.0)
+        .align(Align::Center)
+        .fill(p.surface_1)
+        .child(
+            text(title)
+                .font(TextStyle::new(11.5, 500.0).mono().lh(14.0))
+                .color(p.text_weaker)
+                .grow(1.0),
+        );
+    for action in actions {
+        header = header.child(action);
+    }
+    col()
+        .key(key)
+        .w_full()
+        .fill(p.bg_weak)
+        .radius(10.0)
+        .border(0.5, p.border_base)
+        .clip_rounded(10.0)
+        .child(header)
+        .child(el().w_full().h(1.0).fill(p.border_weak))
+        .child(body)
+}
+
+struct AlertSpec {
+    title: &'static str,
+    icon: &'static str,
+    accent: Color,
+    bg: Color,
+}
+
+fn detect_alert<'a>(quote_text: &'a str, p: Palette) -> Option<(AlertSpec, &'a str)> {
+    let trimmed = quote_text.trim_start();
+    let kinds: [(&str, AlertSpec); 5] = [
+        (
+            "[!NOTE]",
+            AlertSpec {
+                title: "Note",
+                icon: "attention",
+                accent: p.status_info,
+                bg: p.status_info_bg,
+            },
+        ),
+        (
+            "[!TIP]",
+            AlertSpec {
+                title: "Tip",
+                icon: "done",
+                accent: p.status_success,
+                bg: p.status_success_bg,
+            },
+        ),
+        (
+            "[!IMPORTANT]",
+            AlertSpec {
+                title: "Important",
+                icon: "attention",
+                accent: p.text_interactive,
+                bg: p.status_info_bg,
+            },
+        ),
+        (
+            "[!WARNING]",
+            AlertSpec {
+                title: "Warning",
+                icon: "attention",
+                accent: p.status_warning,
+                bg: p.status_warning_bg,
+            },
+        ),
+        (
+            "[!CAUTION]",
+            AlertSpec {
+                title: "Caution",
+                icon: "failed",
+                accent: p.status_danger,
+                bg: p.status_danger_bg,
+            },
+        ),
+    ];
+    for (marker, spec) in kinds {
+        if let Some(rest) = trimmed.strip_prefix(marker)
+            && (rest.is_empty() || rest.starts_with(char::is_whitespace))
+        {
+            return Some((spec, rest.trim()));
+        }
+    }
+    None
+}
+
+fn strip_line_suffix(url: &str) -> &str {
+    if let Some((head, tail)) = url.rsplit_once("#L")
+        && !tail.is_empty()
+        && tail.bytes().all(|b| b.is_ascii_digit() || b == b'-' || b == b'L')
+    {
+        return head;
+    }
+    if let Some((head, tail)) = url.rsplit_once(':')
+        && !tail.is_empty()
+        && tail.bytes().all(|b| b.is_ascii_digit())
+    {
+        return head;
+    }
+    url
+}
+
+fn top_level_block_starts(src: &str) -> Vec<usize> {
+    use pulldown_cmark::{Event, Options, Parser, Tag};
+    let opts = Options::ENABLE_TABLES
+        | Options::ENABLE_STRIKETHROUGH
+        | Options::ENABLE_TASKLISTS;
+    let mut starts = Vec::new();
+    let mut depth = 0usize;
+    let line_start = |at: usize| {
+        let clamped = at.min(src.len());
+        src[..clamped].rfind('\n').map_or(0, |i| i + 1)
+    };
+    for (event, range) in Parser::new_ext(src, opts).into_offset_iter() {
+        match event {
+            Event::Start(
+                Tag::Paragraph
+                | Tag::Heading { .. }
+                | Tag::BlockQuote(_)
+                | Tag::CodeBlock(_)
+                | Tag::List(_)
+                | Tag::Table(_)
+                | Tag::HtmlBlock,
+            ) => {
+                if depth == 0 {
+                    let s = line_start(range.start);
+                    if starts.last() != Some(&s) {
+                        starts.push(s);
+                    }
+                }
+                depth += 1;
+            }
+            Event::End(
+                pulldown_cmark::TagEnd::Paragraph
+                | pulldown_cmark::TagEnd::Heading(_)
+                | pulldown_cmark::TagEnd::BlockQuote(_)
+                | pulldown_cmark::TagEnd::CodeBlock
+                | pulldown_cmark::TagEnd::List(_)
+                | pulldown_cmark::TagEnd::Table
+                | pulldown_cmark::TagEnd::HtmlBlock,
+            ) => {
+                depth = depth.saturating_sub(1);
+            }
+            Event::Rule => {
+                if depth == 0 {
+                    let s = line_start(range.start);
+                    if starts.last() != Some(&s) {
+                        starts.push(s);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    if starts.is_empty() && !src.trim().is_empty() {
+        starts.push(0);
+    }
+    starts
+}
+
+pub fn node(
+    palette_map: HashMap<String, Color>,
+    motion: Rc<Motion>,
+    state: Rc<MarkdownState>,
+) -> HostNode {
+    let palette = Palette::from_map(&palette_map);
+    HostNode::new("markdown", move |args| {
+        let src = args.string("text").unwrap_or_default().to_owned();
+        if src.is_empty() {
+            return Ok(el().w_full().h(0.0));
+        }
+        let doc_id = args.string("id").unwrap_or("md").to_owned();
+        let cwd = args.string("cwd").map(str::to_owned);
+        let streaming = args.flag("streaming");
+        let max_width = args.number("maxWidth").map(|n| n as f32);
+        let on_link = args.press_later("onLink");
+        let on_preview_html = args.press_later("onPreviewHtml");
+        let highlight_query = args
+            .string("highlightQuery")
+            .filter(|q| !q.is_empty())
+            .map(str::to_owned);
+        let highlight_occurrence = args.number("highlightOccurrence").map(|n| n as usize);
+        let highlight_key = args
+            .string("highlightKey")
+            .filter(|k| !k.is_empty())
+            .map(str::to_owned);
+
+        let style = markdown_style(&palette, max_width);
+        let mut md = Markdown::new(src.clone())
+            .streaming(streaming)
+            .selectable(true)
+            .scroll_wide(true)
+            .wrap_anywhere(true)
+            .missing_image(MissingImage::Glyph);
+
+        let block_starts = top_level_block_starts(&src);
+        let mut active_block_start = None;
+
+        if let Some(query) = &highlight_query {
+            let matches = Markdown::find(&src, query, Case::Insensitive);
+            let active = highlight_occurrence.and_then(|occ| {
+                if occ < matches.len() {
+                    Some(occ)
+                } else {
+                    matches.first().map(|_| 0)
+                }
+            });
+            if let Some(active_idx) = active
+                && let Some(first_range) = matches[active_idx].first()
+            {
+                active_block_start = block_starts
+                    .iter()
+                    .copied()
+                    .rfind(|&start| start <= first_range.start)
+                    .or_else(|| block_starts.first().copied());
+            }
+            let items: Vec<(Vec<std::ops::Range<usize>>, Highlight)> = matches
+                .into_iter()
+                .enumerate()
+                .map(|(idx, ranges)| {
+                    let hl = if active == Some(idx) {
+                        Highlight::current()
+                    } else {
+                        Highlight::new()
+                    };
+                    (ranges, hl)
+                })
+                .collect();
+            if !items.is_empty() {
+                md = md.highlights(items);
+            }
+        }
+
+        if !block_starts.is_empty() {
+            let keys: Vec<(usize, String)> = block_starts
+                .iter()
+                .enumerate()
+                .map(|(idx, &start)| {
+                    if active_block_start == Some(start)
+                        && let Some(key) = &highlight_key
+                    {
+                        (start, key.clone())
+                    } else {
+                        (start, format!("{doc_id}-{idx}"))
+                    }
+                })
+                .collect();
+            md = md.block_keys(keys);
+        }
+
+        // Link clicks: external URLs open directly via OS; in-workspace links notify JS (Code panel);
+        // out-of-workspace existing local paths open via OS handler.
+        let link_cwd = cwd.clone();
+        md = md.on_link_tx::<Window>(move |window, url, tx| {
+            let trimmed = url.trim();
+            if trimmed.starts_with("http://")
+                || trimmed.starts_with("https://")
+                || trimmed.starts_with("mailto:")
+            {
+                let _ = tx.open_url(trimmed);
+                return;
+            }
+            let stripped = strip_line_suffix(trimmed);
+            let in_workspace = link_cwd.as_deref().is_some_and(|dir| {
+                let raw = stripped.strip_prefix("file://").unwrap_or(stripped);
+                let p = Path::new(raw);
+                !p.is_absolute() || p.starts_with(Path::new(dir))
+            });
+            if in_workspace && let Some(handler) = &on_link {
+                handler.run(window, tx, vec![("href", Data::String(trimmed.to_owned()))]);
+                return;
+            }
+            if let Some(path) = images::resolve_local_path(stripped, link_cwd.as_deref())
+                && path.exists()
+            {
+                let _ = tx.open_path(&path);
+                return;
+            }
+            if let Some(handler) = &on_link {
+                handler.run(window, tx, vec![("href", Data::String(trimmed.to_owned()))]);
+            }
+        });
+
+        // Inline & block images via ImageCache + click-to-zoom lightbox
+        let image_cwd = cwd.clone();
+        md = md
+            .images(move |img_src| images::resolve_image(img_src, image_cwd.as_deref()))
+            .image_frame(move |img_el, frame| {
+                let src_owned = frame.src.to_owned();
+                let alt_owned = frame.alt.to_owned();
+                let img_owned = frame.image.clone();
+                img_el
+                    .radius(8.0)
+                    .border(0.5, palette.border_base)
+                    .on_press(move |window: &mut Window, tx: &mut rune::Tx| {
+                        window.open_lightbox(
+                            LightboxImage {
+                                src: src_owned.clone(),
+                                alt: alt_owned.clone(),
+                                image: img_owned.clone(),
+                            },
+                            tx,
+                        );
+                    })
+            });
+
+        // Per-block wrap state
+        let wrap_prefix = format!("{doc_id}:wrap:");
+        let wrap_state = state.clone();
+        let wrap_prefix_fn = wrap_prefix.clone();
+        md = md
+            .code_wrap_key(state.wrap_digest(&wrap_prefix))
+            .code_wrap(move |index, _| {
+                wrap_state.is_wrapped(&format!("{wrap_prefix_fn}{index}"))
+            });
+
+        // Code block card header (language + optional HTML preview + wrap + copy)
+        let copy_prefix = format!("{doc_id}:copy:");
+        let frame_key = (
+            state.copy_digest(&copy_prefix),
+            state.wrap_digest(&wrap_prefix),
+            on_preview_html.is_some(),
+        );
+        let code_state = state.clone();
+        let code_motion = motion.clone();
+        let code_doc_id = doc_id.clone();
+        let code_preview_cb = on_preview_html.clone();
+        md = md.code_frame_key(frame_key).code_frame(move |card, frame| {
+            let lang = frame.language.unwrap_or("text");
+            let copy_key = format!("{code_doc_id}:copy:code:{}", frame.index);
+            let wrap_key = format!("{code_doc_id}:wrap:{}", frame.index);
+            let is_copied = code_state.is_copied(&copy_key);
+            let is_wrapped = frame.wrapped;
+
+            let mut actions = Vec::new();
+            if let Some(preview_cb) = &code_preview_cb
+                && matches!(
+                    lang.to_ascii_lowercase().as_str(),
+                    "html" | "htm" | "svg"
+                )
+            {
+                let preview_cb = preview_cb.clone();
+                let source = frame.source.to_owned();
+                let language = lang.to_owned();
+                let idx = frame.index;
+                let btn = header_button(
+                    format!("{code_doc_id}-preview-{idx}"),
+                    "Preview",
+                    "eye",
+                    palette.text_interactive,
+                    palette.text_interactive,
+                    palette.surface_hover,
+                    None,
+                )
+                .on_press(move |window: &mut Window, tx: &mut rune::Tx| {
+                    preview_cb.run(
+                        window,
+                        tx,
+                        vec![
+                            ("index", Data::Integer(idx as i64)),
+                            ("language", Data::String(language.clone())),
+                            ("source", Data::String(source.clone())),
+                        ],
+                    );
+                });
+                actions.push(btn);
+            }
+
+            {
+                let st = code_state.clone();
+                let mo = code_motion.clone();
+                let wk = wrap_key.clone();
+                let btn = header_button(
+                    format!("{code_doc_id}-wrap-{}", frame.index),
+                    if is_wrapped { "Wrapped" } else { "Wrap" },
+                    "details",
+                    if is_wrapped {
+                        palette.text_strong
+                    } else {
+                        palette.text_weaker
+                    },
+                    if is_wrapped {
+                        palette.text_strong
+                    } else {
+                        palette.text_weak
+                    },
+                    palette.surface_hover,
+                    is_wrapped.then_some(palette.surface_2),
+                )
+                .on_press(move |_: &mut Window, tx: &mut rune::Tx| {
+                    st.toggle_wrap(wk.clone());
+                    mo.invalidate_media();
+                    tx.instant();
+                });
+                actions.push(btn);
+            }
+
+            {
+                let st = code_state.clone();
+                let mo = code_motion.clone();
+                let ck = copy_key.clone();
+                let source = frame.source.to_owned();
+                let btn = header_button(
+                    format!("{code_doc_id}-copy-code-{}", frame.index),
+                    if is_copied { "Copied" } else { "Copy" },
+                    if is_copied { "check" } else { "copy" },
+                    if is_copied {
+                        palette.status_success
+                    } else {
+                        palette.text_weaker
+                    },
+                    if is_copied {
+                        palette.status_success
+                    } else {
+                        palette.text_weak
+                    },
+                    palette.surface_hover,
+                    None,
+                )
+                .on_press(move |_: &mut Window, tx: &mut rune::Tx| {
+                    tx.copy(source.clone());
+                    let due = tx.clock() + 1.6;
+                    st.mark_copied(ck.clone(), due);
+                    mo.invalidate_media();
+                    tx.wake_at(due);
+                });
+                actions.push(btn);
+            }
+
+            frame_card(
+                format!("{code_doc_id}-code-card-{}", frame.index),
+                lang,
+                palette,
+                actions,
+                card,
+            )
+        });
+
+        // Diff block frame
+        let diff_state = state.clone();
+        let diff_motion = motion.clone();
+        let diff_doc_id = doc_id.clone();
+        md = md.diff_frame(move |card, frame| {
+            let copy_key = format!("{diff_doc_id}:copy:diff:{}", frame.index);
+            let is_copied = diff_state.is_copied(&copy_key);
+            let st = diff_state.clone();
+            let mo = diff_motion.clone();
+            let source = frame.source.to_owned();
+            let copy_btn = header_button(
+                format!("{diff_doc_id}-copy-diff-{}", frame.index),
+                if is_copied { "Copied" } else { "Copy" },
+                if is_copied { "check" } else { "copy" },
+                if is_copied {
+                    palette.status_success
+                } else {
+                    palette.text_weaker
+                },
+                if is_copied {
+                    palette.status_success
+                } else {
+                    palette.text_weak
+                },
+                palette.surface_hover,
+                None,
+            )
+            .on_press(move |_: &mut Window, tx: &mut rune::Tx| {
+                tx.copy(source.clone());
+                let due = tx.clock() + 1.6;
+                st.mark_copied(copy_key.clone(), due);
+                mo.invalidate_media();
+                tx.wake_at(due);
+            });
+            frame_card(
+                format!("{diff_doc_id}-diff-card-{}", frame.index),
+                "diff",
+                palette,
+                vec![copy_btn],
+                card,
+            )
+        });
+
+        // Mermaid diagram frame
+        let diag_state = state.clone();
+        let diag_motion = motion.clone();
+        let diag_doc_id = doc_id.clone();
+        md = md
+            .diagram_frame_key(state.copy_digest(&copy_prefix))
+            .diagram_frame(move |card, frame| {
+                let copy_key = format!("{diag_doc_id}:copy:diagram:{}", frame.index);
+                let is_copied = diag_state.is_copied(&copy_key);
+                let st = diag_state.clone();
+                let mo = diag_motion.clone();
+                let source = frame.source.to_owned();
+                let copy_btn = header_button(
+                    format!("{diag_doc_id}-copy-diagram-{}", frame.index),
+                    if is_copied { "Copied" } else { "Copy" },
+                    if is_copied { "check" } else { "copy" },
+                    if is_copied {
+                        palette.status_success
+                    } else {
+                        palette.text_weaker
+                    },
+                    if is_copied {
+                        palette.status_success
+                    } else {
+                        palette.text_weak
+                    },
+                    palette.surface_hover,
+                    None,
+                )
+                .on_press(move |_: &mut Window, tx: &mut rune::Tx| {
+                    tx.copy(source.clone());
+                    let due = tx.clock() + 1.6;
+                    st.mark_copied(copy_key.clone(), due);
+                    mo.invalidate();
+                    tx.wake_at(due);
+                });
+                frame_card(
+                    format!("{diag_doc_id}-diagram-card-{}", frame.index),
+                    "mermaid",
+                    palette,
+                    vec![copy_btn],
+                    card,
+                )
+            });
+
+        // GitHub Alert Callouts via quote_frame
+        md = md.quote_frame(move |quote, frame| {
+            let Some((spec, rest)) = detect_alert(frame.text, palette) else {
+                return quote;
+            };
+            let mut header = row().align(Align::Center).gap(6.0);
+            if let Some(glyph) = icons::render(spec.icon, 14.0, spec.accent) {
+                header = header.child(glyph);
+            }
+            header = header.child(
+                text(spec.title)
+                    .font(TextStyle::new(13.0, 600.0).lh(18.0))
+                    .color(spec.accent),
+            );
+            let body_el = if rest.is_empty() {
+                quote
+            } else {
+                text(rest.to_owned())
+                    .font(TextStyle::new(13.5, 400.0).lh(21.0))
+                    .color(palette.text_strong)
+                    .wrap()
+            };
+            row()
+                .w_full()
+                .radius(8.0)
+                .fill(spec.bg.alpha(0.32))
+                .border(0.5, spec.accent.alpha(0.28))
+                .clip_rounded(8.0)
+                .child(el().w(3.0).h_full().fill(spec.accent))
+                .child(
+                    col()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .px(12.0)
+                        .py(10.0)
+                        .gap(4.0)
+                        .child(header)
+                        .child(body_el),
+                )
+        });
+
+        Ok(col().key(format!("md-root-{doc_id}")).w_full().child(md.render(&style)))
+    })
+    .props(|p| {
+        matches!(
+            p,
+            "id" | "text"
+                | "cwd"
+                | "streaming"
+                | "maxWidth"
+                | "highlightQuery"
+                | "highlightOccurrence"
+                | "highlightKey"
+                | "onLink"
+                | "onPreviewHtml"
+        )
+    })
+}
+
+pub fn render_lightbox(
+    lightbox: &LightboxImage,
+    palette_map: &HashMap<String, Color>,
+    window_size: (f32, f32),
+) -> El {
+    let p = Palette::from_map(palette_map);
+    let max_w = (window_size.0 - 96.0).max(240.0);
+    let max_h = (window_size.1 - 140.0).max(200.0);
+    let caption = if !lightbox.alt.is_empty() {
+        lightbox.alt.clone()
+    } else {
+        Path::new(&lightbox.src)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or(&lightbox.src)
+            .to_owned()
+    };
+
+    let (disp_w, disp_h) = match lightbox.image.size() {
+        Some([w, h]) if w > 0 && h > 0 => {
+            let wf = w as f32;
+            let hf = h as f32;
+            let scale = (max_w / wf).min(max_h / hf).min(1.0);
+            ((wf * scale).max(64.0), (hf * scale).max(64.0))
+        }
+        _ => (max_w.min(640.0), max_h.min(420.0)),
+    };
+
+    let open_path = images::resolve_local_path(&lightbox.src, None);
+
+    let mut header = row()
+        .w_full()
+        .h(40.0)
+        .px(14.0)
+        .gap(8.0)
+        .align(Align::Center)
+        .fill(p.surface_1)
+        .child(
+            text(caption)
+                .font(TextStyle::new(13.0, 500.0).lh(18.0))
+                .color(p.text_strong)
+                .truncate()
+                .grow(1.0)
+                .min_w(0.0),
+        );
+
+    if let Some(path) = open_path.filter(|p| p.exists()) {
+        header = header.child(
+            header_button(
+                "lightbox-open".into(),
+                "Open",
+                "open-file",
+                p.text_weak,
+                p.text_weak,
+                p.surface_hover,
+                None,
+            )
+            .on_press(move |_: &mut Window, tx: &mut rune::Tx| {
+                let _ = tx.open_path(&path);
+            }),
+        );
+    }
+
+    let close_btn = row()
+        .key("lightbox-close")
+        .role("button")
+        .label("Close image preview")
+        .focusable(true)
+        .w(26.0)
+        .h(26.0)
+        .center()
+        .radius(6.0)
+        .cursor(Cursor::Pointer)
+        .hover_fill(p.surface_hover)
+        .on_press(|window: &mut Window, tx: &mut rune::Tx| {
+            window.close_lightbox(tx);
+        });
+    let close_btn = match icons::render("close", 14.0, p.text_weak) {
+        Some(glyph) => close_btn.child(glyph),
+        None => close_btn,
+    };
+    header = header.child(close_btn);
+
+    let picture = el()
+        .size(disp_w, disp_h)
+        .pixels(lightbox.image.pixels())
+        .radius(6.0);
+
+    let dialog = col()
+        .key("image-lightbox")
+        .fill(p.bg_base)
+        .radius(12.0)
+        .border(0.5, p.border_base)
+        .clip_rounded(12.0)
+        .child(header)
+        .child(el().w_full().h(1.0).fill(p.border_weak))
+        .child(col().px(16.0).py(16.0).center().child(picture))
+        .raise()
+        .modal_tx(true, |window: &mut Window, tx: &mut rune::Tx| {
+            window.close_lightbox(tx);
+        });
+
+    let backdrop = el()
+        .key("image-lightbox-scrim")
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .fill(p.scrim)
+        .a11y_hidden();
+
+    let container = col()
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .center()
+        .child(dialog);
+
+    el().key("image-lightbox-layer")
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .children([backdrop, container])
+}

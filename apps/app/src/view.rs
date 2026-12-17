@@ -1,4 +1,10 @@
-use crate::{icons, images, theme::Theme, window::Window};
+use crate::{
+    icons, images,
+    markdown::{self, LightboxImage, MarkdownState},
+    theme::Theme,
+    web_surface,
+    window::Window,
+};
 use rune::{Align, Anim, El, Shadow, Side, Spring, Transition, el};
 use rune_psychoscript::{
     Data, HostCtx, HostNode, JsFn, Press, Script, ScriptOptions, Sources, Val,
@@ -14,6 +20,7 @@ use std::{
 pub struct View {
     pub script: Script,
     pub(crate) motion: Rc<Motion>,
+    pub(crate) markdown: Rc<MarkdownState>,
     shortcuts: Shortcuts,
     released: Released,
     fields: TextFields,
@@ -55,6 +62,7 @@ pub(crate) struct Motion {
     reduced: Cell<bool>,
     opaque: Cell<bool>,
     revision: Cell<u64>,
+    media_revision: Cell<u64>,
 }
 
 const MOTION_FPS: f64 = 30.;
@@ -246,8 +254,14 @@ impl Motion {
         self.revision.get()
     }
 
-    fn invalidate(&self) {
+    pub(crate) fn invalidate(&self) {
         self.revision.set(self.revision.get().wrapping_add(1));
+    }
+
+    pub(crate) fn invalidate_media(&self) {
+        self.media_revision
+            .set(self.media_revision.get().wrapping_add(1));
+        self.invalidate();
     }
 
     pub fn poll(&self, now: f64, tx: &mut rune::Tx) {
@@ -365,6 +379,26 @@ impl Motion {
                 mounted: Weak::new(),
             },
         );
+        let media_rev = self.media_revision.get();
+        if media_rev != 0 {
+            let next_ver = match ctx.obj_get_str(list, "version") {
+                Some(existing) if ctx.array_len(existing).is_some() => {
+                    let len = ctx.array_len(existing).unwrap();
+                    let out = ctx.new_array(len + 1);
+                    for i in 0..len {
+                        let v = ctx.array_get(existing, i).unwrap_or(Val::UNDEFINED);
+                        ctx.array_push(out, v);
+                    }
+                    ctx.array_push(out, Val::from(media_rev as f64));
+                    out
+                }
+                Some(existing) if !existing.is_undefined() => {
+                    ctx.new_array_from(&[existing, Val::from(media_rev as f64)])
+                }
+                _ => Val::from(media_rev as f64),
+            };
+            ctx.obj_set_str(list, "version", next_ver);
+        }
         let Some(Reveal { at, skip, .. }) = reveal else {
             return Ok(Val::UNDEFINED);
         };
@@ -1089,14 +1123,59 @@ fn image() -> HostNode {
     HostNode::new("image", |args| {
         let fallback = std::mem::take(&mut args.children).into_iter().next();
         let src = args.string("src").ok_or("Missing image src")?;
-        let size = args.number("size").ok_or("Missing image size")? as f32;
+        let cwd = args.string("cwd");
+        let size = args.number("size").map(|n| n as f32);
+        let max_w = args.number("maxW").map(|n| n as f32);
+        let max_h = args.number("maxH").map(|n| n as f32);
         let radius = args.number("radius").unwrap_or(0.) as f32;
-        match images::get(src) {
-            Some(pixels) => Ok(el().size(size, size).radius(radius).pixels(pixels)),
-            None => fallback.ok_or_else(|| format!("No image at {src}")),
+        let zoomable = args.flag("zoomable");
+        let alt = args.string("alt").unwrap_or_default().to_owned();
+        if let Some(size) = size
+            && let Some(pixels) = images::get(src)
+        {
+            return Ok(el().size(size, size).radius(radius).pixels(pixels));
         }
+        let Some(img) = images::resolve_image(src, cwd) else {
+            return fallback.ok_or_else(|| format!("No image at {src}"));
+        };
+        if !img.is_ready() || img.error().is_some() {
+            return Ok(fallback.unwrap_or_else(|| el().size(size.unwrap_or(0.), size.unwrap_or(0.))));
+        }
+        let (w, h) = if let Some(s) = size {
+            (s, s)
+        } else {
+            match img.size() {
+                Some([iw, ih]) if iw > 0 && ih > 0 => {
+                    let wf = iw as f32;
+                    let hf = ih as f32;
+                    let sx = max_w.map_or(1.0, |m| (m / wf).min(1.0));
+                    let sy = max_h.map_or(1.0, |m| (m / hf).min(1.0));
+                    let scale = sx.min(sy);
+                    ((wf * scale).max(16.0), (hf * scale).max(16.0))
+                }
+                _ => (max_w.unwrap_or(160.0), max_h.unwrap_or(120.0)),
+            }
+        };
+        let mut node = el().size(w, h).radius(radius).pixels(img.pixels());
+        if zoomable {
+            let src_owned = src.to_owned();
+            let img_owned = img.clone();
+            node = node
+                .cursor(rune::Cursor::ZoomIn)
+                .on_press(move |window: &mut Window, tx: &mut rune::Tx| {
+                    window.open_lightbox(
+                        LightboxImage {
+                            src: src_owned.clone(),
+                            alt: alt.clone(),
+                            image: img_owned.clone(),
+                        },
+                        tx,
+                    );
+                });
+        }
+        Ok(node)
     })
-    .props(|p| matches!(p, "src" | "size" | "radius"))
+    .props(|p| matches!(p, "src" | "cwd" | "size" | "maxW" | "maxH" | "radius" | "zoomable" | "alt"))
 }
 
 fn hide_on_hover() -> HostNode {
@@ -1716,6 +1795,8 @@ fn submit_field(fields: TextFields) -> HostNode {
 impl View {
     pub fn load(name: &str, sources: Sources, theme: &Theme, slot: Option<HostNode>) -> Self {
         let colors = theme.palette();
+        let md_colors = colors.clone();
+        let ws_colors = colors.clone();
         let highlight = colors["surface-hover"];
         let edge = colors["border-strong"];
         let ring = edge.alpha(0.16);
@@ -1723,6 +1804,7 @@ impl View {
         let shade = rune::Color::BLACK.alpha(0.3);
         let contact = rune::Color::BLACK.alpha(0.4);
         let animations = Rc::new(Motion::default());
+        let markdown_state = Rc::new(MarkdownState::default());
         let state = animations.clone();
         let fields = TextFields::default();
         let released = Released::default();
@@ -1809,6 +1891,13 @@ impl View {
             .node(picker.node())
             .node(crate::files::pick_folder())
             .node(crate::files::open_folder())
+            .node(crate::files::open_url())
+            .node(markdown::node(
+                md_colors,
+                animations.clone(),
+                markdown_state.clone(),
+            ))
+            .node(web_surface::node(ws_colors))
             .node(icons::node());
         if let Some(node) = slot {
             options = options.node(node);
@@ -1829,6 +1918,7 @@ impl View {
             );
         Self {
             motion: animations,
+            markdown: markdown_state,
             shortcuts: keys,
             released,
             fields,

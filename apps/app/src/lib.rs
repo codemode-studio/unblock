@@ -2,8 +2,10 @@ mod files;
 mod icons;
 mod images;
 mod kernel;
+mod markdown;
 mod theme;
 mod view;
+mod web_surface;
 pub mod window;
 
 pub use icons::icon_names;

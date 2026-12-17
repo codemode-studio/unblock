@@ -12,20 +12,29 @@ path = "src/main.rs"
 [dependencies]
 rune = { git = "https://github.com/anomalyco/rune", rev = "6a7cb4fadafb212e16aca94369f8abea8066b036", default-features = false, features = [
   "accessibility",
+  "audio-decode",
   "dbus",
   "embedded-fonts",
   "metal-backend",
   "native-file-dialog",
+  "ogg-audio",
   "png",
   "svg",
   "tooling",
   "wayland-csd-frame",
   "x11",
 ] }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "6a7cb4fadafb212e16aca94369f8abea8066b036", features = [
+  "markdown",
+  "syntax",
+  "mermaid",
+  "math",
+] }
 rune-psychoscript = { git = "https://github.com/anomalyco/rune", rev = "6a7cb4fadafb212e16aca94369f8abea8066b036", features = [
   "serde",
 ] }
 png = "0.18"
+pulldown-cmark = { version = "0.13", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 base64 = "0.22"

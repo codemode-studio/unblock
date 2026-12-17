@@ -1,8 +1,13 @@
 use crate::kernel::{Event, Kernel, is_sidebar};
-use crate::{theme::Theme, view::View};
+use crate::{
+    markdown::{self, LightboxImage},
+    theme::Theme,
+    view::View,
+    web_surface::{self, SurfaceSpec},
+};
 use rune::{AppSpec, Chrome, Cx, El, memo::memo};
 use rune_psychoscript::{Data, HostNode, Sources};
-use std::rc::Rc;
+use std::{collections::HashMap, rc::Rc};
 
 pub struct Window {
     kernel: Option<Kernel>,
@@ -14,6 +19,11 @@ pub struct Window {
     pub(crate) primary: bool,
     pub(crate) text_fields: std::collections::HashMap<String, rune::TextEdit>,
     patched: std::cell::Cell<(u64, f64)>,
+    lightbox: Option<LightboxImage>,
+    expanded_surface: Option<SurfaceSpec>,
+    lightbox_palette: HashMap<String, rune::Color>,
+    image_revision: u64,
+    web_surface_revision: u64,
 }
 
 #[derive(Default)]
@@ -33,6 +43,32 @@ struct MenuHover {
 const MENU_WAKE: rune::WakeKey = rune::WakeKey::new(0x6d65_6e75);
 
 impl Window {
+    pub(crate) fn open_lightbox(&mut self, image: LightboxImage, tx: &mut rune::Tx) {
+        self.lightbox = Some(image);
+        tx.instant();
+    }
+
+    pub(crate) fn close_lightbox(&mut self, tx: &mut rune::Tx) {
+        if self.lightbox.take().is_some() {
+            tx.instant();
+        } else {
+            tx.live_only();
+        }
+    }
+
+    pub(crate) fn open_expanded_surface(&mut self, spec: SurfaceSpec, tx: &mut rune::Tx) {
+        self.expanded_surface = Some(spec);
+        tx.instant();
+    }
+
+    pub(crate) fn close_expanded_surface(&mut self, tx: &mut rune::Tx) {
+        if self.expanded_surface.take().is_some() {
+            tx.instant();
+        } else {
+            tx.live_only();
+        }
+    }
+
     pub(crate) fn hover_menu_item(
         &mut self,
         row: &Rc<str>,
@@ -409,6 +445,11 @@ impl Window {
             primary: false,
             text_fields: Default::default(),
             patched: Default::default(),
+            lightbox: None,
+            expanded_surface: None,
+            lightbox_palette: Theme::fixture().palette(),
+            image_revision: crate::images::revision(),
+            web_surface_revision: crate::web_surface::revision(),
         }
     }
 }
@@ -765,6 +806,20 @@ fn view(state: &Window, cx: &mut Cx<Window>) -> El {
             },
         ));
     }
+    if let Some(lightbox) = &state.lightbox {
+        root = root.child(markdown::render_lightbox(
+            lightbox,
+            &state.lightbox_palette,
+            (width, height),
+        ));
+    }
+    if let Some(surface) = &state.expanded_surface {
+        root = root.child(web_surface::render_expanded_modal(
+            surface,
+            &state.lightbox_palette,
+            (width, height),
+        ));
+    }
     root
 }
 
@@ -833,9 +888,22 @@ pub fn spec() -> AppSpec<Window> {
         }
         let mut moved = false;
         let mut polled = false;
+        let img_rev = crate::images::revision();
+        let ws_rev = crate::web_surface::revision();
+        if img_rev != s.image_revision || ws_rev != s.web_surface_revision {
+            s.image_revision = img_rev;
+            s.web_surface_revision = ws_rev;
+            for view in s.views() {
+                view.motion.invalidate_media();
+            }
+            moved = true;
+        }
         for view in s.views() {
             let before = view.motion.revision();
             view.motion.poll(t, tx);
+            if view.markdown.poll(t, tx) {
+                view.motion.invalidate_media();
+            }
             moved |= view.motion.revision() != before;
             polled |= view.script.poll(t, tx);
         }
@@ -863,7 +931,9 @@ pub fn spec() -> AppSpec<Window> {
             k.start(w.clone());
         }
         s.shell.script.set_waker(w.clone());
-        s.rows.script.set_waker(w);
+        s.rows.script.set_waker(w.clone());
+        crate::images::set_waker(w.clone());
+        crate::web_surface::set_waker(w);
     });
     spec
 }

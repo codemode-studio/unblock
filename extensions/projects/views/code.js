@@ -28,67 +28,9 @@ function highlight(text) {
   });
 }
 
-function parseMarkdown(lines) {
-  const blocks = [];
-  let code = null;
-  for (const line of lines) {
-    if (line.startsWith("```")) {
-      if (code) {
-        blocks.push({ kind: "code", text: code.join("\n") });
-        code = null;
-      } else code = [];
-    } else if (code) code.push(line);
-    else if (line.match(/^#{1,6} /)) {
-      blocks.push({
-        kind: "heading",
-        first: line.startsWith("# "),
-        text: line.replace(/^#+ /, ""),
-      });
-    } else if (line.trim()) {
-      const spans = line
-        .replace(/^[-*] /, "•  ")
-        .split("`")
-        .flatMap((part, i) =>
-          i % 2
-            ? [{ text: part, mono: true, size: 13, color: "markdown-code" }]
-            : part
-                .split("**")
-                .map((piece, k) =>
-                  k % 2 ? { text: piece, weight: 600, color: "markdown-strong" } : piece,
-                ),
-        );
-      blocks.push({ kind: "paragraph", spans });
-    }
-  }
-  return blocks;
-}
-
-function markdown(doc) {
-  doc.markdownBlocks ??= parseMarkdown(doc.lines);
-  const blocks = doc.markdownBlocks.map((block, index) => {
-    if (block.kind === "code")
-      return col({ w: "full", pad: 12, radius: radius.lg, fill: "bg-weak", shrink: false }, [
-        label(block.text, "reference", {
-          wrap: true,
-          selectable: true,
-          color: "markdown-code",
-        }),
-      ]);
-    if (block.kind === "heading")
-      return label(block.text, block.first ? "title" : "card", {
-        selectable: true,
-        wrap: true,
-        color: "markdown-heading",
-        pt: index ? 10 : 0,
-      });
-    return rich(block.spans, {
-      w: "full",
-      selectable: true,
-      wrap: true,
-      ...ui.type.body,
-      color: "text-strong",
-    });
-  });
+function markdown(input, doc) {
+  const cwd = input.project?.workspaceRoot;
+  const width = Math.max(240, (input.width ?? 520) - 44);
   return col(
     {
       key: "markdown-preview",
@@ -98,9 +40,26 @@ function markdown(doc) {
       scrollY: true,
       px: 22,
       py: 14,
-      gap: 10,
     },
-    blocks,
+    [
+      ui.markdown({
+        id: doc.key,
+        text: doc.body ?? doc.lines.join("\n"),
+        cwd,
+        maxWidth: width,
+        onLink: ({ href }) => {
+          const location = href.match(/(?::|#L)([1-9]\d*)$/);
+          const path = location ? href.slice(0, location.index) : href;
+          if (!path.startsWith("http://") && !path.startsWith("https://")) {
+            input.open({
+              kind: "code",
+              path: path.replace(/^\.\//, ""),
+              line: location ? Number(location[1]) : null,
+            });
+          }
+        },
+      }),
+    ],
   );
 }
 
@@ -174,21 +133,60 @@ function codeRows(doc, key, line) {
 function content(input, doc, file, line) {
   if (!file) return label("File unavailable", "body", { pad: 16 });
   if (file.binary) {
-    const size = Math.min(64, (input.width ?? 340) - 64, (input.height ?? 415) - 132);
+    const rel = file.relativePath ?? "";
+    const isImage = /\.(png|jpe?g|gif|webp|svg|bmp|ico|avif)$/i.test(rel);
+    const isBlend = /\.blend$/i.test(rel);
+    const is3d = /\.(glb|gltf|stl|obj)$/i.test(rel);
+    const maxW = Math.max(240, (input.width ?? 480) - 32);
+    const maxH = Math.max(220, (input.height ?? 520) - 108);
+    const src = input.project?.workspaceRoot ? input.project.workspaceRoot + "/" + rel : rel;
+    if (isBlend || is3d) {
+      return col({ key: "binary-preview", w: "full", grow: 1, minH: 0, pad: 12, center: true }, [
+        ui.webSurface({
+          id: "code-3d-" + doc.key,
+          kind: isBlend ? "blender" : "3d",
+          title: rel.split("/").pop() || rel,
+          src,
+          cwd: input.project?.workspaceRoot,
+          width: maxW,
+          height: maxH,
+        }),
+      ]);
+    }
     return col({ key: "binary-preview", w: "full", grow: 1, minH: 0, center: true, gap: 16 }, [
-      input.workspace.live
-        ? label("Binary file", "body")
-        : ui.image(
+      isImage
+        ? ui.image(
             {
-              src: input.project.workspaceRoot + "/" + file.relativePath,
-              size: Math.max(size, 32),
+              src,
+              cwd: input.project?.workspaceRoot,
+              maxW,
+              maxH,
+              radius: radius.lg,
+              zoomable: true,
+              alt: rel,
             },
             [label("No preview for this file", "body")],
-          ),
+          )
+        : label("Binary file", "body"),
       label(file.byteLength + " bytes", "meta"),
     ]);
   }
-  if (doc.markdown && !doc.source) return markdown(doc);
+  if (doc.markdown && !doc.source) return markdown(input, doc);
+  if (doc.html && !doc.source) {
+    const maxW = Math.max(240, (input.width ?? 480) - 32);
+    const maxH = Math.max(220, (input.height ?? 520) - 108);
+    return col({ key: "html-preview", w: "full", grow: 1, minH: 0, pad: 12, center: true }, [
+      ui.webSurface({
+        id: "code-html-" + doc.key,
+        kind: "html",
+        title: input.tab.path.split("/").pop() || input.tab.path,
+        html: doc.body ?? doc.lines.join("\n"),
+        cwd: input.project?.workspaceRoot,
+        width: maxW,
+        height: maxH,
+      }),
+    ]);
+  }
   return codeRows(doc, doc.key, line);
 }
 
@@ -201,7 +199,14 @@ module.exports = (input) => {
   if (!cache.has(key)) {
     const body = tab.side === "old" ? workspace.fileContents(path)?.oldContents : file?.contents;
     const lines = (body ?? "").replace(/\r?\n$/, "").split(/\r?\n/);
-    if (!file?.loading) cache.set(key, { key, lines, body, markdown: /\.md$/i.test(path) });
+    if (!file?.loading)
+      cache.set(key, {
+        key,
+        lines,
+        body,
+        markdown: /\.md$/i.test(path),
+        html: /\.html?$/i.test(path),
+      });
   }
   const doc = cache.get(key) ?? { lines: [] };
   if (doc.serial !== tab.serial) {
@@ -213,7 +218,7 @@ module.exports = (input) => {
     }
   }
   const find = doc.find;
-  const preview = doc.markdown && !doc.source;
+  const preview = (doc.markdown || doc.html) && !doc.source;
   const line = find?.query ? find.matches[find.index] : doc.line;
   return col({ key: "code-view", w: "full", grow: 1, minH: 0 }, [
     ui.toolbar([
@@ -234,10 +239,10 @@ module.exports = (input) => {
       file?.loading
         ? null
         : ui.toolbarActions([
-            doc.markdown
+            doc.markdown || doc.html
               ? iconButton({
                   key: "code-preview",
-                  title: preview ? "View source" : "Preview Markdown",
+                  title: preview ? "View source" : doc.html ? "Preview HTML" : "Preview Markdown",
                   symbol: preview ? "code" : "eye",
                   onPress: () => {
                     doc.source = !doc.source;
