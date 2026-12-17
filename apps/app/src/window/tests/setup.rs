@@ -696,11 +696,14 @@ fn provider_oauth_sign_in_and_sign_out_flow_works_in_settings() {
     assert!(rt.find("provider-change-account").is_some());
     assert!(rt.find("provider-sign-out").is_some());
 
-    // Switch to Grok Build -> interrupts previous auth stream, confirm Sign out calls threads.providerAuthLogout
+    // Switch to Grok Build -> interrupts previous auth stream; already signed in hides method picker
     setup_click(&mut rt, "provider-grok");
     let interrupt = rx.try_recv().expect("interrupt previous providerAuth stream");
     assert_eq!(interrupt["method"], "@effect/rpc/Interrupt");
-    assert!(rt.find("provider-auth-method-grok").is_some());
+    assert!(
+        rt.find("provider-auth-method-grok").is_none(),
+        "signed-in provider should not show sign-in method dropdown"
+    );
     setup_click(&mut rt, "provider-sign-out");
     assert!(rt.find("provider-logout-confirm").is_some());
     setup_click(&mut rt, "provider-logout-confirm");
@@ -709,4 +712,47 @@ fn provider_oauth_sign_in_and_sign_out_flow_works_in_settings() {
     assert_eq!(grok_sub["params"]["id"], "threads.providerAuth");
     let logout = next_page_rpc(&rx, "threads.providerAuthLogout");
     assert_eq!(logout["params"]["input"], json!({"instanceId": "grok"}));
+    reply(
+        &mut rt,
+        &logout,
+        json!({"instanceId": "grok", "phase": "idle", "message": "Signed out."}),
+    );
+    let after_logout = next_page_rpc(&rx, "threads.providers");
+    reply(
+        &mut rt,
+        &after_logout,
+        json!([
+            {
+                "id": "grok",
+                "name": "Grok Build",
+                "driver": "grok",
+                "available": false,
+                "installed": true,
+                "canAuthenticate": true,
+                "canLogout": true,
+                "authMethods": [
+                    {"id": "oauth", "name": "Browser sign-in", "type": "agent"},
+                    {"id": "device", "name": "Device code", "type": "agent"}
+                ],
+                "auth": {"status": "unauthenticated"},
+                "models": [{"slug": "grok-code", "name": "Grok Code"}]
+            },
+            {
+                "id": "opencode",
+                "name": "OpenCode",
+                "driver": "acpRegistry",
+                "available": false,
+                "installed": true,
+                "models": []
+            }
+        ]),
+    );
+    assert!(
+        rt.find("provider-auth-method-grok").is_some(),
+        "signed-out multi-method provider should show sign-in method dropdown"
+    );
+    assert!(
+        rt.find("provider-opencode").is_none(),
+        "unenabled ACP provider should not appear in configured Providers sidebar"
+    );
 }

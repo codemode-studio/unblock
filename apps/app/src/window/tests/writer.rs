@@ -129,14 +129,15 @@ fn settings_writer_searches_only_code_writers_and_saves_the_selected_model() {
 }
 
 #[test]
-fn settings_writer_can_leave_model_selection_to_the_agent() {
+fn settings_writer_omits_agent_default_and_selects_explicit_model() {
     let (mut rt, rx) = open_writer();
     rt.click("rail-local-codex");
     rt.frame(0.2);
-    rt.click("writer-default-local-codex");
+    assert!(rt.find("writer-default-local-codex").is_none());
+    rt.click("model-gpt-5");
     rt.frame(0.2);
     assert_eq!(
         next_page_rpc(&rx, "settings.set")["params"]["input"],
-        json!({"id":"threads.writer","layer":"user","value":{"agent":"local-codex"}})
+        json!({"id":"threads.writer","layer":"user","value":{"agent":"local-codex","model":"gpt-5"}})
     );
 }

@@ -652,6 +652,7 @@ module.exports = {
       pinProject,
     };
     if (developer) {
+      developer.beginRender?.();
       const allRows = data.rows ?? [];
       const currentSpaceInfo =
         snapshot.spaces?.spaces?.find((s) => s.current || s.id === snapshot.spaces?.current) ??
@@ -769,7 +770,12 @@ module.exports = {
       pages.overlay(chrome),
       picker.render(chrome, (answer) => addProject(answer, source)),
       toasts(draft, chrome, panel),
-      developer?.hud?.(chrome.devtools),
     );
+  },
+  perfHud(_view, devtools) {
+    return developer?.hud?.(devtools) ?? null;
+  },
+  devtoolsLive() {
+    return (developer?.hudVisible?.() ? 1 : 0) | (developer?.menuPerfVisible?.() ? 2 : 0);
   },
 };

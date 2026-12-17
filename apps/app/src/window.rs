@@ -10,9 +10,9 @@ use rune_psychoscript::{Data, HostNode, Sources};
 use std::{collections::HashMap, rc::Rc};
 
 #[cfg(debug_assertions)]
-const PERF_WINDOW: usize = 60;
+const PERF_WINDOW: usize = 120;
 #[cfg(debug_assertions)]
-const FPS_WINDOW: usize = 120;
+const FPS_WINDOW: usize = 300;
 #[cfg(debug_assertions)]
 const RPC_LOG_CAP: usize = 25;
 
@@ -47,8 +47,10 @@ struct DevTelemetry {
     frame_times: std::collections::VecDeque<std::time::Instant>,
     present_times: std::collections::VecDeque<std::time::Instant>,
     last_poll_t: Option<f64>,
-    live_perf: bool,
-    telemetry_rev: u64,
+    hud_visible: bool,
+    menu_perf_visible: bool,
+    hud_rev: u64,
+    menu_rev: u64,
     last_hud_push: Option<std::time::Instant>,
     hud_settle_pending: bool,
     self_hud_tick: bool,
@@ -1231,9 +1233,9 @@ fn view(state: &Window, cx: &mut Cx<Window>) -> El {
     #[cfg(debug_assertions)]
     let mut rebuilt = false;
     #[cfg(debug_assertions)]
-    let telemetry_rev = state.telemetry.borrow().telemetry_rev;
+    let menu_rev = state.telemetry.borrow().menu_rev;
     #[cfg(not(debug_assertions))]
-    let telemetry_rev = 0u64;
+    let menu_rev = 0u64;
     let window = memo(
         "window",
         (
@@ -1245,7 +1247,7 @@ fn view(state: &Window, cx: &mut Cx<Window>) -> El {
             height.to_bits(),
             state.shell.motion.revision(),
             state.rows.motion.revision(),
-            telemetry_rev,
+            menu_rev,
         ),
         || {
             #[cfg(debug_assertions)]
@@ -1276,13 +1278,17 @@ fn view(state: &Window, cx: &mut Cx<Window>) -> El {
                 let total_us = draw_start.elapsed().as_micros() as u64;
                 let thread_us = state.rows.total_draw_us().saturating_sub(rows_us_before);
                 let shell_us = total_us.saturating_sub(thread_us);
+                let flags = match state.shell.eval("devtoolsLive", &[]) {
+                    Some(Ok(Data::Integer(n))) => n,
+                    Some(Ok(Data::Number(n))) => n as i64,
+                    Some(Ok(Data::Bool(true))) => 3,
+                    _ => 0,
+                };
                 let mut telemetry = state.telemetry.borrow_mut();
                 telemetry.shell_draw_ms = shell_us as f64 / 1000.;
                 telemetry.thread_draw_ms = thread_us as f64 / 1000.;
-                telemetry.live_perf = matches!(
-                    state.shell.eval("devtoolsLive", &[]),
-                    Some(Ok(Data::Bool(true)))
-                );
+                telemetry.hud_visible = (flags & 1) != 0;
+                telemetry.menu_perf_visible = (flags & 2) != 0;
             }
             rendered
         },
@@ -1338,6 +1344,29 @@ fn view(state: &Window, cx: &mut Cx<Window>) -> El {
     }
     #[cfg(debug_assertions)]
     {
+        let (hud_visible, hud_rev) = {
+            let t = state.telemetry.borrow();
+            (t.hud_visible, t.hud_rev)
+        };
+        if hud_visible {
+            root = root.child(memo(
+                "perf-hud",
+                (
+                    hud_rev,
+                    state.shell.script.version(),
+                    reduced,
+                    width.to_bits(),
+                    height.to_bits(),
+                ),
+                || {
+                    let devtools = state.devtools_data(width, height, scale, &renderer);
+                    state
+                        .shell
+                        .draw("perfHud", "perf-hud", &[devtools])
+                        .instant_changes()
+                },
+            ));
+        }
         let now = std::time::Instant::now();
         let elapsed_ms = now.saturating_duration_since(frame_start).as_secs_f64() * 1000.;
         state
@@ -1372,6 +1401,7 @@ pub fn modifiers(window: &mut Window, mods: rune::Mods, tx: &mut rune::Tx) {
 pub fn app(socket: Option<std::path::PathBuf>) -> rune::App<Window> {
     let app = rune::App::new(spec())
         .chrome(CHROME)
+        .prewarm_effects(true)
         .on_modifiers(modifiers);
     match socket {
         Some(path) => app.init(move || live(path)),
@@ -1438,12 +1468,17 @@ pub fn spec() -> AppSpec<Window> {
             let now = std::time::Instant::now();
             let mut telemetry = s.telemetry.borrow_mut();
             let presented = telemetry.record_present(t, now);
-            if telemetry.live_perf {
+            if telemetry.hud_visible || telemetry.menu_perf_visible {
                 let due_push = telemetry
                     .last_hud_push
-                    .is_none_or(|at| now.saturating_duration_since(at) >= std::time::Duration::from_millis(160));
+                    .is_none_or(|at| now.saturating_duration_since(at) >= std::time::Duration::from_millis(125));
                 if presented && due_push {
-                    telemetry.telemetry_rev = telemetry.telemetry_rev.wrapping_add(1);
+                    if telemetry.hud_visible {
+                        telemetry.hud_rev = telemetry.hud_rev.wrapping_add(1);
+                    }
+                    if telemetry.menu_perf_visible {
+                        telemetry.menu_rev = telemetry.menu_rev.wrapping_add(1);
+                    }
                     telemetry.last_hud_push = Some(now);
                     telemetry.hud_settle_pending = true;
                     tx.wake_after(std::time::Duration::from_millis(600));
@@ -1451,7 +1486,12 @@ pub fn spec() -> AppSpec<Window> {
                 } else if telemetry.hud_settle_pending {
                     let (_, idle) = telemetry.fps(now);
                     if idle {
-                        telemetry.telemetry_rev = telemetry.telemetry_rev.wrapping_add(1);
+                        if telemetry.hud_visible {
+                            telemetry.hud_rev = telemetry.hud_rev.wrapping_add(1);
+                        }
+                        if telemetry.menu_perf_visible {
+                            telemetry.menu_rev = telemetry.menu_rev.wrapping_add(1);
+                        }
                         telemetry.last_hud_push = Some(now);
                         telemetry.hud_settle_pending = false;
                         telemetry.self_hud_tick = true;
@@ -1460,8 +1500,9 @@ pub fn spec() -> AppSpec<Window> {
                 }
             }
         }
-        let changed = s.receive() | due | rested.is_some() | moved | polled | hud_changed;
-        if swapping {
+        let other_changed = s.receive() | due | rested.is_some() | moved | polled;
+        let changed = other_changed | hud_changed;
+        if swapping || (hud_changed && !other_changed) {
             tx.instant();
         } else if changed {
             tx.animated();
@@ -10177,6 +10218,12 @@ diff --git a/unresolved "b/\377"
                 .any(|t| t.contains("1 total"))
         );
         assert!(rt.find("dev-copy-json").is_some());
+        let menu_box = rect(&rt, "developer-menu");
+        let copy_box = rect(&rt, "dev-copy-json");
+        assert!(
+            copy_box[1] + copy_box[3] <= menu_box[1] + menu_box[3] - 4.,
+            "dev-copy-json ({copy_box:?}) must stay inside developer-menu ({menu_box:?})"
+        );
 
         press(&mut rt, rune::Key::Escape);
         rt.frame(0.05);

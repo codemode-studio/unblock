@@ -177,38 +177,36 @@ module.exports = {
             ]),
       ],
     );
-    return panels.frame(
-      panel,
-      sidebar,
-      [
-        header,
-        ui.box({ w: "full", h: 1, shrink: false, fill: "border-weak" }),
-        current
+    return panels.frame(panel, sidebar, [
+      header,
+      ui.box({ w: "full", h: 1, shrink: false, fill: "border-weak" }),
+      current
+        ? ui.slot({
+            name: "thread.content",
+            id: "thread-" + current.threadId,
+            input: { thread: current, project },
+          })
+        : drafting
           ? ui.slot({
-              name: "thread.content",
-              id: "thread-" + current.threadId,
-              input: { thread: current, project },
-            })
-          : drafting
-            ? ui.slot({
-                name: "thread.draft",
-                id: "draft",
-                input: {
-                  project: draftProject,
-                  group: draftGroup,
-                  projects: snapshot.projects,
-                  template: {
-                    modelSelection: template?.modelSelection,
-                    runtimeMode: template?.runtimeMode,
-                  },
+              name: "thread.draft",
+              id: "draft",
+              input: {
+                project: draftProject,
+                group: draftGroup,
+                projects: snapshot.projects,
+                template: {
+                  modelSelection: template?.modelSelection,
+                  runtimeMode: template?.runtimeMode,
                 },
-              })
-            : null,
-      ],
-      developer?.hud?.(chrome.devtools),
-    );
+              },
+            })
+          : null,
+    ]);
+  },
+  perfHud(_view, devtools) {
+    return developer?.hud?.(devtools) ?? null;
   },
   devtoolsLive() {
-    return !!developer?.livePerf?.();
+    return (developer?.hudVisible?.() ? 1 : 0) | (developer?.menuPerfVisible?.() ? 2 : 0);
   },
 };

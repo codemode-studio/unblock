@@ -1208,13 +1208,21 @@ function settingsModelPicker({
       grokBuild: "Grok Build",
     }[agentId] ??
     "Provider";
+  const defaultWriterModel =
+    writer && !value?.model
+      ? (provider?.models?.find((m) => m.isDefault && m.supportsTextGeneration !== false) ??
+        provider?.models?.find((m) => m.supportsTextGeneration !== false))
+      : null;
+  const resolvedSlug = value?.model ?? defaultWriterModel?.slug;
   const display = value?.model
     ? displayName(model, value.model)
     : writer
-      ? agent + " · Default"
+      ? defaultWriterModel
+        ? displayName(defaultWriterModel, defaultWriterModel.slug)
+        : agent
       : (placeholder ?? "Choose model");
   const pick = writer
-    ? { provider: agentId, slug: value.model, options: {} }
+    ? { provider: agentId, slug: resolvedSlug, options: {} }
     : pickOf({ modelSelection: value }, providers, true);
   if (inline) {
     floating = null;
@@ -1306,13 +1314,11 @@ function settingsModelPicker({
           id,
           name,
           driver,
-          models: [
-            { name: "Agent default" },
-            ...(models ?? [])
-              .filter((m) => m.supportsTextGeneration !== false)
-              .map((m) => ({ slug: m.slug, name: m.name })),
-          ],
+          models: (models ?? [])
+            .filter((m) => m.supportsTextGeneration !== false)
+            .map((m) => ({ slug: m.slug, name: m.name })),
         }))
+        .filter((p) => p.models.length > 0)
     : (providers ?? []).filter((p) => p.available !== false && p.models?.length);
   const change = () =>
     onChange(

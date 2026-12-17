@@ -173,9 +173,9 @@ function loginFor(provider, preferences, customHome) {
   return null;
 }
 
-function heading(title, height = 36) {
+function heading(title, height = 35) {
   return row({ w: "full", h: height, align: "center", shrink: false }, [
-    label(title, "control", { weight: 500 }),
+    label(title, "control", { size: 13, lineHeight: 18, weight: 500, color: "text-weak" }),
   ]);
 }
 
@@ -279,8 +279,18 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
   let addSearchVersion = 0;
   let fieldVersion = 0;
 
+  function configuredProviders() {
+    const enabled = enabledAcpIds();
+    const customIds = new Set(customAcpAgents().map((a) => a.id));
+    return (providers ?? []).filter((item) => {
+      if (!acp(item)) return true;
+      return item.available || enabled.includes(item.id) || customIds.has(item.id);
+    });
+  }
+
   function active() {
-    return providers?.find((p) => p.id === selectedId);
+    const list = configuredProviders();
+    return list.find((p) => p.id === selectedId) ?? providers?.find((p) => p.id === selectedId);
   }
 
   function instancesFor(extension) {
@@ -575,9 +585,10 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
         refresh();
       } else {
         providers = frame.result.toSorted((a, b) => Number(hasModels(b)) - Number(hasModels(a)));
-        const current = active();
-        if (!current || (!setupOption(current) && providers.some(setupOption))) {
-          select((providers.find(setupOption) ?? providers[0])?.id);
+        const visible = configuredProviders();
+        const current = visible.find((p) => p.id === selectedId);
+        if (!current) {
+          select((visible.find(setupOption) ?? visible[0] ?? providers[0])?.id);
         }
       }
       return true;
@@ -879,7 +890,8 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
 
     const methodTriggerKey = "provider-auth-method-" + p.id;
     const showMethodPicker =
-      canAuth && !activeFlow && methods.length > 1 && confirmLogoutFor !== p.id;
+      canAuth && !activeFlow && !isSignedIn && methods.length > 1 && confirmLogoutFor !== p.id;
+    const needsManualCallback = interaction?.type === "browser" && interaction.acceptsCallback;
 
     const methodDropdown =
       showMethodPicker && authMethodOpen && !offline()
@@ -958,7 +970,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
                 key: "provider-auth-open-browser",
                 title: "Open browser",
                 compact: true,
-                primary: true,
+                primary: !needsManualCallback,
                 onPress: () => {},
               }),
             ]),
@@ -974,7 +986,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
                   key: "provider-auth-copy-url",
                   title: authCopied === "url" ? "Copied link" : "Copy sign-in link",
                   symbol: authCopied === "url" ? "check" : "copy",
-                  size: 26,
+                  size: 28,
                   onPress: () => {},
                 }),
               ],
@@ -992,16 +1004,39 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
         );
       } else {
         if (showMethodPicker) {
+          const methodDisabled = offline() || !!authCall;
           controls.push(
-            button({
-              key: methodTriggerKey,
-              title: selectedMethod.name,
-              compact: true,
-              disabled: offline() || !!authCall,
-              onPress: () => {
-                authMethodOpen = !authMethodOpen;
+            row(
+              {
+                key: methodTriggerKey,
+                role: "button",
+                label: "Sign-in method: " + selectedMethod.name,
+                focusable: !methodDisabled,
+                disabled: methodDisabled,
+                onPress: methodDisabled
+                  ? undefined
+                  : () => {
+                      authMethodOpen = !authMethodOpen;
+                    },
+                h: 28,
+                px: 10,
+                gap: 6,
+                align: "center",
+                radius: radius.lg,
+                fill: authMethodOpen ? "surface-press" : "surface-1",
+                hover: methodDisabled ? undefined : "surface-2",
+                press: "surface-press",
+                shadow: "button",
+                shrink: false,
               },
-            }),
+              [
+                label(selectedMethod.name, "control", {
+                  color: methodDisabled ? "text-weaker" : "text-strong",
+                  shrink: false,
+                }),
+                icon("down", methodDisabled ? "icon-weaker" : "icon-base", 12),
+              ],
+            ),
           );
         }
         if (isSignedIn) {
@@ -1065,22 +1100,28 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
     }
 
     const blocks = [
-      row({ w: "full", minH: 40, py: 4, align: "center", gap: 8, shrink: false }, [
-        col({ grow: 1, minW: 0, gap: 2 }, [
-          row({ align: "center", gap: 6 }, [
-            label("Account", "body", { color: "text-strong", shrink: false }),
-            isSignedIn && email ? privateValue("account", "account", email, "control") : null,
+      row({ w: "full", minH: 40, py: 4, align: "center", gap: 10, shrink: false }, [
+        col({ grow: 1, minW: 0, gap: 2, clip: true }, [
+          label("Account", "body", { color: "text-strong", shrink: false }),
+          row({ w: "full", align: "center", gap: 6, minW: 0 }, [
+            isSignedIn && email ? privateValue("account", "account", email, "meta") : null,
+            isSignedIn && email && statusDetail
+              ? label("·", "meta", { color: "text-weaker", shrink: false })
+              : null,
+            statusDetail
+              ? label(statusDetail, "meta", {
+                  color: activeFlow
+                    ? "text-weak"
+                    : p.auth?.status === "unauthenticated" || p.installed === false
+                      ? "status-warning"
+                      : "text-weak",
+                  grow: isSignedIn && email ? 1 : 0,
+                  minW: 0,
+                  truncate: isSignedIn && !!email,
+                  wrap: !(isSignedIn && email),
+                })
+              : null,
           ]),
-          statusDetail
-            ? label(statusDetail, "meta", {
-                color: activeFlow
-                  ? "text-weak"
-                  : p.auth?.status === "unauthenticated" || p.installed === false
-                    ? "status-warning"
-                    : "text-weak",
-                wrap: true,
-              })
-            : null,
         ]),
         row({ align: "center", gap: 6, shrink: false }, controls),
         methodDropdown,
@@ -1282,7 +1323,21 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
       blocks.push(signIn(p));
     }
 
-    return col({ key: "provider-auth-section-" + p.id, w: "full", gap: 6, shrink: false }, blocks);
+    return col(
+      {
+        key: "provider-auth-section-" + p.id,
+        w: "full",
+        gap: 8,
+        pb: showRefresh ? 10 : 0,
+        shrink: false,
+        enter: "none",
+        exit: "none",
+      },
+      [
+        ...blocks,
+        showRefresh ? box({ w: "full", h: 1, mt: 4, fill: "border-weak", shrink: false }) : null,
+      ],
+    );
   }
 
   function signIn(p) {
@@ -1833,6 +1888,54 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
               runtimeRow("agent-acp", "agents", "Custom ACP agents"),
             ].filter(Boolean)
           : [];
+    const modelRow = (model, shown) => {
+      const hasFast = (model.capabilities?.optionDescriptors ?? []).some(
+        (d) => d.id === "fastMode" || d.id === "serviceTier" || d.id === "speed",
+      );
+      return row(
+        {
+          key: "provider-model-" + model.slug,
+          w: "full",
+          h: 36,
+          gap: 8,
+          align: "center",
+          shrink: false,
+        },
+        [
+          row({ grow: 1, minW: 0, gap: 8, align: "center" }, [
+            label(model.name, "body", {
+              color: ready(p) && shown ? "text-strong" : "text-weaker",
+              truncate: true,
+              shrink: false,
+            }),
+            model.slug && model.slug !== model.name
+              ? label(model.slug, "reference", {
+                  size: 11,
+                  color: "text-weaker",
+                  grow: 1,
+                  minW: 0,
+                  truncate: true,
+                })
+              : null,
+          ]),
+          hasFast
+            ? label("Fast mode", "meta", {
+                color: "text-weaker",
+                shrink: false,
+              })
+            : null,
+          settingsSwitch({
+            key: "provider-model-toggle-" + model.slug,
+            title: (shown ? "Hide " : "Show ") + model.name + " in picker",
+            checked: shown,
+            disabled: offline(),
+            onPress: () => toggleModelVisibility(p.id, model.slug),
+          }),
+        ],
+      );
+    };
+    const shownModels = (p.models ?? []).filter((m) => !hidden.includes(m.slug));
+    const hiddenModels = (p.models ?? []).filter((m) => hidden.includes(m.slug));
     return col(
       {
         key: "provider-details-" + p.id,
@@ -1922,38 +2025,27 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
         runtimeRows.length ? heading("Runtime", 28) : null,
         ...runtimeRows,
         p.models?.length
-          ? row({ w: "full", h: 30, align: "center", shrink: false }, [
-              label("Models", "control", { weight: 500, grow: 1 }),
+          ? row({ w: "full", h: 32, align: "center", shrink: false }, [
+              label("Models", "control", {
+                size: 13,
+                lineHeight: 18,
+                weight: 500,
+                color: "text-weak",
+                grow: 1,
+              }),
               label("Show in picker", "meta", { color: "text-weaker" }),
             ])
           : null,
-        ...(p.models ?? []).map((model) => {
-          const shown = !hidden.includes(model.slug);
-          return row(
-            {
-              key: "provider-model-" + model.slug,
-              w: "full",
-              h: 36,
-              gap: 8,
-              align: "center",
-              shrink: false,
-            },
-            [
-              label(model.name, "body", {
-                color: ready(p) && shown ? "text-strong" : "text-weaker",
-                grow: 1,
-                truncate: true,
+        ...shownModels.map((model) => modelRow(model, true)),
+        hiddenModels.length
+          ? row({ w: "full", h: 30, pt: 6, align: "center", shrink: false }, [
+              label("Hidden from picker", "meta", {
+                color: "text-weaker",
+                weight: 500,
               }),
-              settingsSwitch({
-                key: "provider-model-toggle-" + model.slug,
-                title: (shown ? "Hide " : "Show ") + model.name + " in picker",
-                checked: shown,
-                disabled: offline(),
-                onPress: () => toggleModelVisibility(p.id, model.slug),
-              }),
-            ],
-          );
-        }),
+            ])
+          : null,
+        ...hiddenModels.map((model) => modelRow(model, false)),
       ],
     );
   }
@@ -2137,7 +2229,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
         {
           key: "provider-panes",
           w: "full",
-          h: 344,
+          h: 500,
           shrink: false,
           shadow: "raised",
           radius: radius.panel,
@@ -2157,7 +2249,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
             [
               col(
                 { w: "full", grow: 1, minH: 0, scrollY: true, clip: true, gap: 2 },
-                (providers ?? []).map((item) => {
+                configuredProviders().map((item) => {
                   const selected = item === p;
                   const tab = row(
                     {
@@ -2238,8 +2330,15 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
         ],
       ),
       row(
-        { key: "provider-new-threads-heading", w: "full", h: 36, align: "center", shrink: false },
-        [label("New threads", "section", { color: "text-strong", weight: 500 })],
+        { key: "provider-new-threads-heading", w: "full", h: 35, align: "center", shrink: false },
+        [
+          label("New threads", "control", {
+            size: 13,
+            lineHeight: 18,
+            weight: 500,
+            color: "text-weak",
+          }),
+        ],
       ),
       row(
         {

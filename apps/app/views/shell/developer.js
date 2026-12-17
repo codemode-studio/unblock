@@ -297,7 +297,7 @@ function perfTab(devtools) {
   const fpsCaption = idle ? "FPS · idle" : "FPS";
   const fpsTone = idle ? "text-weak" : "text-strong";
   const frameTone =
-    typeof perf.lastFrameMs === "number" && perf.lastFrameMs > 16.6
+    typeof perf.lastFrameMs === "number" && perf.lastFrameMs > 8.33
       ? "status-warning"
       : "text-strong";
   const p95 =
@@ -864,6 +864,7 @@ function developerMenu(live, devtools) {
       fill: "surface-floating",
       radius: radius.panel,
       shadow: "floating",
+      clip: true,
     },
     [
       row({ w: "full", align: "center", gap: 8, shrink: false }, [
@@ -885,26 +886,37 @@ function developerMenu(live, devtools) {
             })
           : null,
       ]),
-      segments(
-        TABS,
-        activeTab,
-        (next) => {
-          activeTab = next;
-          copied = null;
-          ensureTabData(live, next, false);
-        },
-        "dev-tab",
-      ),
-      col({ key: "dev-body", w: "full", maxH: bodyMaxHeight, scrollY: true, clip: true, pb: 8 }, [
-        body,
+      row({ w: "full", shrink: false }, [
+        segments(
+          TABS,
+          activeTab,
+          (next) => {
+            activeTab = next;
+            copied = null;
+            ensureTabData(live, next, false);
+          },
+          "dev-tab",
+        ),
       ]),
+      col(
+        {
+          key: "dev-body",
+          w: "full",
+          maxH: bodyMaxHeight,
+          minH: 0,
+          shrink: true,
+          scrollY: true,
+          clip: true,
+        },
+        [col({ w: "full", pb: 4, shrink: false }, [body])],
+      ),
     ],
   );
 }
 
 function hud(telemetry) {
   if (!perfHud) return null;
-  const perf = telemetry?.perf ?? {};
+  const perf = telemetry?.perf ?? telemetry?.telemetry?.perf ?? {};
   const idle = perf.idle === true;
   const fps = idle
     ? "Idle"
@@ -938,7 +950,7 @@ function hud(telemetry) {
       label(formatCompactMs(perf.lastFrameMs), "reference", {
         key: "perf-hud-frame",
         color:
-          typeof perf.lastFrameMs === "number" && perf.lastFrameMs > 16.6
+          typeof perf.lastFrameMs === "number" && perf.lastFrameMs > 8.33
             ? "status-warning"
             : "text-weak",
         shrink: false,
@@ -966,6 +978,8 @@ module.exports = {
   beginRender: () => {
     menuPerfVisible = false;
   },
+  hudVisible: () => perfHud,
+  menuPerfVisible: () => menuPerfVisible,
   livePerf: () => perfHud || menuPerfVisible,
   drain: () => outgoing.splice(0),
   receive,

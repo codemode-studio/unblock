@@ -1472,11 +1472,7 @@ module.exports = function createView({
         ],
       );
     };
-    const selectedMachineLabel = settings.target
-      ? settings.target.name
-      : settings.links.length > 0
-        ? "All machines"
-        : (ctx.localMachine?.name ?? "This machine");
+    const selectedMachineLabel = settings.target ? settings.target.name : "All machines";
     const needle = settings.filter.trim().toLowerCase();
     const searching = needle.length > 0;
 

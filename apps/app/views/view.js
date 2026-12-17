@@ -193,10 +193,19 @@ function menuItem({
       gap: 10,
       align: "center",
       radius: menuLayout.rowRadius,
-      fill: active ? "surface-hover" : undefined,
-      hover: inert ? undefined : "surface-hover",
+      hoverGroup: !inert,
+      hoverTransition: 0.075,
     },
     [
+      ...(inert && !active
+        ? []
+        : face(
+            "menu-" + key,
+            { left: 0, right: 0, top: 1, bottom: 1 },
+            menuLayout.rowRadius,
+            active ? "surface-hover" : false,
+            false,
+          )),
       glyph,
       detail
         ? ui.col({ grow: 1, minW: 0, gap: 2 }, [
@@ -403,7 +412,7 @@ function iconButton({
   rotate,
   corner = size < 28 ? radius.md : radius.lg,
 }) {
-  return ui.row(
+  const node = ui.row(
     {
       key,
       role: "button",
@@ -421,6 +430,7 @@ function iconButton({
     },
     [icon(symbol, color, iconSize)],
   );
+  return title ? ui.tooltip({ text: title }, [node]) : node;
 }
 
 function feedback(key, message, { dismiss, action: controlButton, inline, title } = {}) {

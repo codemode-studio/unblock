@@ -1309,6 +1309,19 @@ fn shortcuts(registry: Shortcuts) -> HostNode {
     .props(|p| matches!(p, "keys" | "focus" | "onPress"))
 }
 
+fn tooltip() -> HostNode {
+    HostNode::new("tooltip", |args| {
+        let [child]: [El; 1] = std::mem::take(&mut args.children)
+            .try_into()
+            .map_err(|_| "Expected one child inside tooltip")?;
+        let Some(text) = args.string("text").filter(|s| !s.is_empty()) else {
+            return Ok(child);
+        };
+        Ok(child.help(text).help_delay(0.35))
+    })
+    .props(|p| p == "text")
+}
+
 fn copy_text() -> HostNode {
     HostNode::new("copyText", |args| {
         let [child]: [El; 1] = std::mem::take(&mut args.children)
@@ -1898,6 +1911,7 @@ impl View {
             .node(shortcuts(keys.clone()))
             .node(drag_handle())
             .node(copy_text())
+            .node(tooltip())
             .node(picker.node())
             .node(crate::files::pick_folder())
             .node(crate::files::open_folder())

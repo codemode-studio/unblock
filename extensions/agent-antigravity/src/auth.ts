@@ -92,7 +92,7 @@ const extractUrlFromLine = (line: string): string | undefined => {
   return match ? antigravitySignInUrl(match[0]) : undefined;
 };
 
-const buildEnvironment = (chosen: Chosen, stripDisplay: boolean) =>
+const buildEnvironment = (chosen: Chosen, manual: boolean) =>
   Effect.gen(function* () {
     const {
       [THREAD_CREDENTIAL_ENV]: _credential,
@@ -106,12 +106,17 @@ const buildEnvironment = (chosen: Chosen, stripDisplay: boolean) =>
       ...base,
       AGY_CLI_DISABLE_AUTO_UPDATE: "true",
       AGY_ACP_FORCE_FILE_STORAGE: "1",
+      NO_COLOR: "1",
       ...(customHome ? { GEMINI_HOME: customHome } : {}),
       ...(caBundle ? { SSL_CERT_FILE: caBundle } : {}),
     };
-    if (stripDisplay) {
+    if (manual) {
       delete env.DISPLAY;
       delete env.WAYLAND_DISPLAY;
+    } else {
+      delete env.SSH_CLIENT;
+      delete env.SSH_CONNECTION;
+      delete env.SSH_TTY;
     }
     return env;
   });
@@ -152,24 +157,33 @@ export const makeAntigravityAuth = Effect.fn("AntigravityAuth.make")(function* (
         ),
       );
     const capturedPath = path.join(directory, "url");
-    const env = yield* buildEnvironment(chosen, true);
+    const manual = context.callbackMode === "client";
+    const env = yield* buildEnvironment(chosen, manual);
     const openedUrl = yield* Deferred.make<string>();
 
     if (platform !== "win32") {
-      const helper = path.join(directory, "browser");
-      const partial = path.join(directory, "url.partial");
+      const binDir = path.join(directory, "bin");
       yield* fileSystem
-        .writeFileString(
-          helper,
-          `#!/bin/sh\nprintf '%s\\n' "$1" > ${quoteShellArgument(partial)} && mv ${quoteShellArgument(partial)} ${quoteShellArgument(capturedPath)}\n`,
-          { mode: 0o700 },
-        )
+        .makeDirectory(binDir, { recursive: true })
         .pipe(
           Effect.mapError((cause) =>
             failure("start", "Could not prepare Antigravity sign-in.", cause),
           ),
         );
+      const partial = path.join(directory, "url.partial");
+      const helperBody = `#!/bin/sh\nprintf '%s\\n' "$1" > ${quoteShellArgument(partial)} && mv ${quoteShellArgument(partial)} ${quoteShellArgument(capturedPath)}\n`;
+      const helper = path.join(binDir, "browser");
+      const openShim = path.join(binDir, platform === "darwin" ? "open" : "xdg-open");
+      yield* Effect.all([
+        fileSystem.writeFileString(helper, helperBody, { mode: 0o700 }),
+        fileSystem.writeFileString(openShim, helperBody, { mode: 0o700 }),
+      ]).pipe(
+        Effect.mapError((cause) =>
+          failure("start", "Could not prepare Antigravity sign-in.", cause),
+        ),
+      );
       env.BROWSER = helper;
+      env.PATH = env.PATH ? `${binDir}:${env.PATH}` : binDir;
       const readCaptured = fileSystem.readFileString(capturedPath).pipe(
         Effect.map((text) => antigravitySignInUrl(text)),
         Effect.orElseSucceed(() => undefined),
@@ -198,7 +212,7 @@ export const makeAntigravityAuth = Effect.fn("AntigravityAuth.make")(function* (
     });
     yield* Effect.addFinalizer(() => reportChange);
 
-    const args = ["acp", ...splitLaunchArguments(chosen.launchArguments), "--login"];
+    const args = manual ? ["login", "--no-browser"] : ["login"];
     const resolved = yield* resolveSpawnCommand(program, args, { env }).pipe(
       Effect.mapError((cause) =>
         failure(

@@ -139,9 +139,10 @@ fn live_settings_matches_paper_geometry_and_handles_real_settings() {
         &space,
         json!({"space":{"id":"personal","name":"Personal"}}),
     );
-    assert!(shows(&rt, "Studio"));
+    assert!(shows(&rt, "All machines"));
     let links = next_page_rpc(&rx, "machines.links");
     reply(&mut rt, &links, json!({"links":[]}));
+    assert!(shows(&rt, "All machines"));
     let machine_rect = rect(&rt, "settings-machine");
     assert_eq!(machine_rect[0] + machine_rect[2] + 8., close_btn[0]);
     assert_eq!(machine_rect[3], 32.);
@@ -815,7 +816,7 @@ fn settings_machine_picker_scopes_reads_and_writes_and_discards_late_replies() {
     let (mut rt, rx) = live_header();
     workspace_action(&mut rt, "open-settings");
     rt.frame(0.2);
-    assert!(shows(&rt, "This machine"));
+    assert!(shows(&rt, "All machines"));
     let list = next_page_rpc(&rx, "settings.list");
     let ui = next_page_rpc(&rx, "settings.ui");
     let status = next_page_rpc(&rx, "machines.status");

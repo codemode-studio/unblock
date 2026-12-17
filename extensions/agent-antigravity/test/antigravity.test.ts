@@ -121,7 +121,7 @@ describe("agent-antigravity", () => {
     }
   });
 
-  it("validates Google OAuth URLs and drives agy acp --login code flow", async () => {
+  it("validates Google OAuth URLs and drives agy login loopback + manual code fallback", async () => {
     const codeUrl =
       "https://accounts.google.com/o/oauth2/auth?redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&state=s1";
     const loopbackUrl =
@@ -138,9 +138,23 @@ describe("agent-antigravity", () => {
     const folder = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "unblock-agy-auth-"));
     const scriptPath = NodePath.join(folder, "fake-agy");
     const receivedPath = NodePath.join(folder, "received.txt");
+    const gatePath = NodePath.join(folder, "loopback.done");
     NodeFS.writeFileSync(
       scriptPath,
-      `#!/bin/sh\necho '${codeUrl}'\nread line\nprintf '%s' "$line" > '${receivedPath}'\nexit 0\n`,
+      `#!/bin/sh
+if [ "$1" = "login" ] && [ "$2" = "--no-browser" ]; then
+  echo '${codeUrl}'
+  read line
+  printf '%s' "$line" > '${receivedPath}'
+  exit 0
+fi
+if [ "$1" = "login" ]; then
+  echo '${loopbackUrl}'
+  while [ ! -f '${gatePath}' ]; do sleep 0.02; done
+  exit 0
+fi
+exit 1
+`,
       { mode: 0o755 },
     );
     let refreshed = 0;
@@ -155,12 +169,40 @@ describe("agent-antigravity", () => {
                 refreshed++;
               }),
             });
-            const started = yield* controller.start(
+
+            // 1. Default local loopback OAuth (`agy login`): zero code pasting.
+            const loopStarted = yield* controller.start(
               "local",
               Effect.void,
               "oauth-personal",
               undefined,
               "server",
+            );
+            expect(loopStarted.phase).toBe("starting");
+            const loopWait = yield* Stream.runHead(
+              controller.subscribe("local").pipe(Stream.filter((s) => s.phase === "waiting")),
+            );
+            expect(loopWait._tag).toBe("Some");
+            if (loopWait._tag === "Some") {
+              expect(loopWait.value.authorizationUrl).toBe(loopbackUrl);
+              expect(loopWait.value.interaction?.type).toBe("browser");
+              if (loopWait.value.interaction?.type === "browser") {
+                expect(loopWait.value.interaction.acceptsCallback).toBe(false);
+              }
+              NodeFS.writeFileSync(gatePath, "ok");
+              const loopDone = yield* Stream.runHead(
+                controller.subscribe("local").pipe(Stream.filter((s) => s.phase === "succeeded")),
+              );
+              expect(loopDone._tag).toBe("Some");
+            }
+
+            // 2. Manual/remote fallback (`agy login --no-browser`): accepts pasted code/URL.
+            const started = yield* controller.start(
+              "local",
+              Effect.void,
+              "oauth-personal",
+              undefined,
+              "client",
             );
             expect(started.phase).toBe("starting");
             const waitState = yield* Stream.runHead(
@@ -191,7 +233,7 @@ describe("agent-antigravity", () => {
         ),
       );
       expect(NodeFS.readFileSync(receivedPath, "utf8")).toBe("hello-code");
-      expect(refreshed).toBeGreaterThanOrEqual(1);
+      expect(refreshed).toBeGreaterThanOrEqual(2);
     } finally {
       NodeFS.rmSync(folder, { recursive: true, force: true });
     }

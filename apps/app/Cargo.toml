@@ -54,6 +54,9 @@ naga = { git = "https://github.com/anomalyco/rune", rev = "6a7cb4fadafb212e16aca
 accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "6a7cb4fadafb212e16aca94369f8abea8066b036" }
 accesskit_unix = { git = "https://github.com/anomalyco/rune", rev = "6a7cb4fadafb212e16aca94369f8abea8066b036" }
 
+[profile.dev]
+opt-level = 2
+
 [profile.dev.package."*"]
 debug = false
 opt-level = 2
