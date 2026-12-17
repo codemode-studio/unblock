@@ -1,5 +1,5 @@
 use crate::{icons, images, view::Motion, window::Window};
-use rune::{Align, Color, Cursor, El, Image, TextStyle, col, el, row, text};
+use rune::{Color, Cursor, El, Image, TextStyle, col, el, row, text};
 use rune_kit::{
     Markdown, MarkdownStyle,
     markdown::{Case, Highlight, MissingImage, TableShrink},
@@ -295,7 +295,7 @@ fn header_button(
         .h(22.0)
         .px(7.0)
         .gap(5.0)
-        .align(Align::Center)
+        .center_y()
         .radius(6.0)
         .cursor(Cursor::Pointer)
         .hover_fill(hover_fill);
@@ -324,7 +324,7 @@ fn frame_card(
         .h(32.0)
         .px(12.0)
         .gap(8.0)
-        .align(Align::Center)
+        .center_y()
         .fill(p.surface_1)
         .child(
             text(title)
@@ -858,7 +858,7 @@ pub fn node(
             let Some((spec, rest)) = detect_alert(frame.text, palette) else {
                 return quote;
             };
-            let mut header = row().align(Align::Center).gap(6.0);
+            let mut header = row().center_y().gap(6.0);
             if let Some(glyph) = icons::render(spec.icon, 14.0, spec.accent) {
                 header = header.child(glyph);
             }
@@ -947,7 +947,7 @@ pub fn render_lightbox(
         .h(40.0)
         .px(14.0)
         .gap(8.0)
-        .align(Align::Center)
+        .center_y()
         .fill(p.surface_1)
         .child(
             text(caption)

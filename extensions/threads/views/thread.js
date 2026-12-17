@@ -234,10 +234,10 @@ function stripFencedCode(content) {
 
 function extractMarkdownPreviews(content) {
   if (!content) return [];
-  const text = stripFencedCode(content);
+  const body = stripFencedCode(content);
   const found = [];
   const seen = new Set();
-  for (const match of text.matchAll(/(!)?\[([^\]\n]*)\]\(([^()\n]+)\)/g)) {
+  for (const match of body.matchAll(/(!)?\[([^\]\n]*)\]\(([^()\n]+)\)/g)) {
     const isEmbed = !!match[1];
     const alt = (match[2] ?? "").trim();
     const rawDest = (match[3] ?? "").trim().replace(/^<|>$/g, "").split(/\s+/)[0];
@@ -1008,27 +1008,6 @@ function highlight(pieces, { start, end }) {
   });
 }
 
-function text(key, content, links) {
-  const hit = key === links?.match?.key;
-  const style = {
-    key: hit ? "thread-match" : key,
-    w: "full",
-    size: 14,
-    lineHeight: 22,
-    color: "text-strong",
-    wrap: true,
-  };
-  if (
-    !hit &&
-    !content.includes("`") &&
-    !content.includes("**") &&
-    !(links?.cwd && content.includes("]("))
-  )
-    return label(content, "body", style);
-  const pieces = spans(content, links, style);
-  return rich(hit ? highlight(pieces, links.match) : pieces, style);
-}
-
 function commandKey(item) {
   const ref = item.nativeItemRef;
   return ref?.strength === "strong" && ref.driver && ref.nativeId && item.runId
@@ -1182,7 +1161,7 @@ function drawBlock(block, links, onToggle) {
   ]);
 }
 
-function timeline(detail, messages, request, hit) {
+function timeline(detail, messages, request) {
   const items = withApprovals(
     messages.map((item) => (item.type === "command_execution" ? { ...item } : item)),
     detail.working,
@@ -1221,16 +1200,23 @@ function timeline(detail, messages, request, hit) {
     );
     const live = (detail.working && detail.working.id === run.runId) || rest.some(isLive);
     const foldWork = last && !live && answerAt >= 0;
+    const surfaced = [];
     if (foldWork || completed) {
-      const work = foldWork ? rest.slice(0, answerAt) : [];
-      const timed = work.filter((item) => item.startedAt);
+      const rawWork = foldWork ? rest.slice(0, answerAt) : [];
+      const work = [];
+      for (const item of rawWork) {
+        if (item.type === "proposed_plan" || inlineSurfaceForTool(item)) surfaced.push(item);
+        else work.push(item);
+      }
+      const timed = rawWork.filter((item) => item.startedAt);
       const start = summary?.startedAt ?? summary?.requestedAt ?? timed[0]?.startedAt;
       const end = summary?.completedAt ?? timed.at(-1)?.completedAt ?? timed.at(-1)?.startedAt;
       const worked = start && end ? duration(seconds(start, end)) : null;
       if (workBlocks(work).length) rows.push({ key: "fold-" + run.runId, fold: work, worked });
       else if (completed && worked) rows.push({ key: "worked-" + run.runId, worked });
     }
-    for (const block of workBlocks(foldWork ? rest.slice(answerAt) : rest)) {
+    const visible = foldWork ? [...surfaced, ...rest.slice(answerAt)] : rest;
+    for (const block of workBlocks(visible)) {
       if (
         working &&
         last &&

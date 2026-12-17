@@ -836,7 +836,7 @@ function developerMenu(live, devtools) {
   if (activeTab === "kernel" || activeTab === "mcp") {
     ensureTabData(live, activeTab, false);
   }
-  const bodyMaxHeight = Math.min(390, Math.max(180, (devtools?.chrome?.height ?? 900) - 180));
+  const bodyMaxHeight = Math.min(480, Math.max(180, (devtools?.chrome?.height ?? 900) - 180));
   const canRefresh =
     activeTab === "perf" || (live?.connected && (activeTab === "kernel" || activeTab === "mcp"));
   const body =
@@ -890,7 +890,9 @@ function developerMenu(live, devtools) {
         },
         "dev-tab",
       ),
-      col({ key: "dev-body", w: "full", maxH: bodyMaxHeight, scrollY: true }, [body]),
+      col({ key: "dev-body", w: "full", maxH: bodyMaxHeight, scrollY: true, clip: true, pb: 2 }, [
+        body,
+      ]),
     ],
   );
 }

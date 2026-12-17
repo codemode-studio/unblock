@@ -1,6 +1,6 @@
 use crate::{icons, images, window::Window};
 use base64::{Engine, engine::general_purpose::STANDARD};
-use rune::{Align, Color, Cursor, Drag, El, Phase, Pixels, TextStyle, WheelEvent, col, el, row, text};
+use rune::{Color, Cursor, Drag, El, Phase, Pixels, TextStyle, WheelEvent, col, el, row, text};
 use rune_psychoscript::HostNode;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -279,7 +279,7 @@ pub fn render_surface_card(
         .h(34.0)
         .px(12.0)
         .gap(8.0)
-        .align(Align::Center)
+        .center_y()
         .fill(surface_1);
     if let Some(glyph) = icons::render(spec.kind.icon(), 13.0, text_weak) {
         header = header.child(glyph);
@@ -492,7 +492,7 @@ fn small_action(
         .h(22.0)
         .px(7.0)
         .gap(5.0)
-        .align(Align::Center)
+        .center_y()
         .radius(6.0)
         .cursor(Cursor::Pointer)
         .hover_fill(hover_fill);
@@ -1011,7 +1011,9 @@ html, body {
   background: var(--background); color: var(--foreground);
   font-family: var(--font-sans); font-size: 14px; line-height: 1.5;
   -webkit-font-smoothing: antialiased;
+  scrollbar-width: none;
 }
+html::-webkit-scrollbar, body::-webkit-scrollbar { display: none; }
 </style>"#;
 
     if trimmed.starts_with("<svg") || trimmed.starts_with("<?xml") {

@@ -1737,9 +1737,7 @@ flowchart LR
     rt.frame(0.1);
     assert!(shows(&rt, "Copied"));
 
-    // Expand folded work section and verify Proposed Plan card + expandable tool rows
-    rt.click("fold-r1");
-    rt.frame(0.3);
+    // Proposed Plan card surfaces directly in the main timeline (never hidden inside Work fold)
     assert!(rt.find("plan-card-plan1").is_some(), "proposed_plan must render its own card");
     assert!(shows(&rt, "Rollout Plan"));
 
@@ -1750,6 +1748,10 @@ flowchart LR
     rt.click("plan-toggle-plan1");
     rt.frame(0.1);
     assert!(shows(&rt, "Rollout Plan"));
+
+    // Expand folded work section and verify expandable tool rows
+    rt.click("fold-r1");
+    rt.frame(0.3);
 
     // Expand command_execution and todo_list rows
     rt.click("tool-cmd1");
@@ -1821,4 +1823,99 @@ fn inline_html_render_and_fenced_html_preview_mount_web_surface_cards() {
     rt.frame(0.2);
     assert!(rt.find("ws-card-fence-html-a1-0-false").is_some(), "clicking Preview must mount HTML webSurface card");
     assert!(shows(&rt, "HTML Preview"));
+}
+
+#[test]
+#[ignore]
+fn visual_proof_live_html_and_blender_3d_rendering() {
+    let blend_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.scratch/proof/demo.blend")
+        .canonicalize()
+        .expect("demo.blend must exist for visual proof");
+    let (mut rt, _rx, stream) = active_thread();
+    let html_doc = r#"<!doctype html><html><body style="padding:16px">
+      <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:12px">
+        <div style="background:var(--card);border:1px solid var(--border);border-radius:10px;padding:14px">
+          <div style="font-size:11px;color:var(--muted-foreground)">P50 FRAME</div>
+          <div style="font-size:24px;font-weight:600;color:var(--success);margin-top:4px">1.12 ms</div>
+        </div>
+        <div style="background:var(--card);border:1px solid var(--border);border-radius:10px;padding:14px">
+          <div style="font-size:11px;color:var(--muted-foreground)">3D PIPELINE</div>
+          <div style="font-size:24px;font-weight:600;color:var(--info);margin-top:4px">WebGL2</div>
+        </div>
+        <div style="background:var(--card);border:1px solid var(--border);border-radius:10px;padding:14px">
+          <div style="font-size:11px;color:var(--muted-foreground)">BLENDER</div>
+          <div style="font-size:24px;font-weight:600;color:var(--warning);margin-top:4px">5.3.0</div>
+        </div>
+      </div>
+    </body></html>"#;
+    deliver(
+        &mut rt,
+        &stream,
+        json!({
+            "kind": "snapshot",
+            "projection": {
+                "thread": { "id": "t" },
+                "runs": [{ "id": "r1", "status": "completed" }],
+                "visibleTurnItems": [
+                    { "item": { "id": "u1", "messageId": "m-u1", "type": "user_message", "runId": "r1", "text": "Preview HTML metrics and our Blender scene" } },
+                    { "item": {
+                        "id": "html1",
+                        "type": "dynamic_tool",
+                        "runId": "r1",
+                        "status": "completed",
+                        "toolName": "html_render",
+                        "input": { "title": "Runtime Metrics", "html": html_doc },
+                        "output": { "htmlRender": { "attachmentId": "att-1", "title": "Runtime Metrics", "height": 130 }, "html": html_doc }
+                    } },
+                    { "item": {
+                        "id": "a1",
+                        "messageId": "m-a1",
+                        "type": "assistant_message",
+                        "phase": "final_answer",
+                        "runId": "r1",
+                        "text": format!("### Blender Scene Preview\n\nInteractive 3D export from [Suzanne & Torus]({}) rendered via headless Blender + WebGL2:", blend_path.display()),
+                        "streaming": false
+                    } }
+                ]
+            }
+        }),
+    );
+    // Wait up to 12s for Blender export + Chromium CDP frames to arrive
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(12);
+    loop {
+        rt.frame(1.0 / 30.0);
+        if rt.find("ws-canvas-embed-a1-0-false").is_some()
+            && rt.find("ws-canvas-tool-surface-html1-false").is_some()
+        {
+            for _ in 0..8 {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                rt.frame(1.0 / 30.0);
+            }
+            break;
+        }
+        if std::time::Instant::now() > deadline {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(40));
+    }
+    assert!(
+        rt.find("ws-canvas-embed-a1-0-false").is_some(),
+        "Blender 3D canvas must finish exporting and render live pixels"
+    );
+    let (w, h, rgba) = rt
+        .capture_subtree_pixels("thread-t")
+        .expect("capture thread-t")
+        .to_rgba()
+        .expect("rgba");
+    let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.scratch/proof/thread-html-and-blender.png");
+    let file = std::fs::File::create(&out).expect("create proof png");
+    let mut enc = png::Encoder::new(std::io::BufWriter::new(file), w, h);
+    enc.set_color(png::ColorType::Rgba);
+    enc.set_depth(png::BitDepth::Eight);
+    enc.write_header()
+        .expect("png header")
+        .write_image_data(&rgba)
+        .expect("png data");
 }
