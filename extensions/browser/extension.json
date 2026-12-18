@@ -2,5 +2,6 @@
   "icon": "globe",
   "name": "Browser",
   "version": "0.1.0",
-  "description": "Web pages and previews beside a thread."
+  "description": "Web pages and previews beside a thread.",
+  "capabilities": ["commands"]
 }
