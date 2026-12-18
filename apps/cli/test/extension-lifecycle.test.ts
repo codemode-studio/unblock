@@ -312,7 +312,16 @@ describe("extension lifecycle and per-space setup", () => {
               const byId = new Map<string, ExtensionStatus>(list.map((each) => [each.id, each]));
 
               const foundationRefusals = yield* Effect.forEach(
-                ["extensions", "settings", "spaces", "themes", "threads", "projects", "git"],
+                [
+                  "browser",
+                  "extensions",
+                  "settings",
+                  "spaces",
+                  "themes",
+                  "threads",
+                  "projects",
+                  "git",
+                ],
                 (id) =>
                   Effect.map(
                     why(invoke("extensions.setEnabled", { id, enabled: false })),
@@ -367,6 +376,7 @@ describe("extension lifecycle and per-space setup", () => {
                     typeof each.enabled === "boolean" && typeof each.canDisable === "boolean",
                 ),
                 foundations: [
+                  "browser",
                   "extensions",
                   "settings",
                   "spaces",
@@ -408,6 +418,7 @@ describe("extension lifecycle and per-space setup", () => {
           expect(initial.sourceControlInitialCanDisable).toBe(false);
           expect(initial.tailscaleInitialCanDisable).toBe(true);
           expect(initial.inboxInitialCanDisable).toBe(true);
+          expect(initial.foundationRefusals["browser"]).toContain("required foundation");
           expect(initial.foundationRefusals["extensions"]).toContain("required foundation");
           expect(initial.foundationRefusals["spaces"]).toContain("required foundation");
           expect(initial.foundationRefusals["themes"]).toContain("required foundation");

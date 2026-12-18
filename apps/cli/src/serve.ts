@@ -54,6 +54,7 @@ const SWEPT_MOST = 256;
 const STARTING_GRACE_MS = 10_000;
 
 const REQUIRED_EXTENSIONS: ReadonlyArray<ExtensionId> = [
+  "browser",
   "extensions",
   "settings",
   "spaces",
