@@ -252,8 +252,10 @@ export const make = Effect.fnUntraced(function* (options: {
           NodeFS.mkdirSync(NodePath.join(spaceDir, sub), { recursive: true, mode: 0o700 });
         }
         const packageFile = NodePath.join(spaceDir, "package.json");
-        if (!NodeFS.existsSync(packageFile)) {
-          NodeFS.writeFileSync(packageFile, '{"type":"module","private":true}\n');
+        try {
+          NodeFS.writeFileSync(packageFile, '{"type":"module","private":true}\n', { flag: "wx" });
+        } catch (error) {
+          if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error;
         }
         const record: StoredSpace = {
           id: input.id,

@@ -102,8 +102,10 @@ export const linkHostPackages = (directory: string, builtinDirectory: string) =>
 export const declareEsModules = (spaceDir: string) =>
   Effect.sync(() => {
     const file = NodePath.join(spaceDir, "package.json");
-    if (!NodeFS.existsSync(file)) {
-      NodeFS.writeFileSync(file, '{"type":"module","private":true}\n');
+    try {
+      NodeFS.writeFileSync(file, '{"type":"module","private":true}\n', { flag: "wx" });
+    } catch (error) {
+      if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error;
     }
   });
 
