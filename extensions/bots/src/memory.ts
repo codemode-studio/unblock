@@ -97,7 +97,9 @@ const resolveSafePath = (memoryPath: string, notePath: string) =>
           const stat = lstatOrMissing(cursor);
           if (stat === undefined) break;
           if (stat.isSymbolicLink()) {
-            throw new Error("Note path goes through a symlink, which a bot's memory never follows.");
+            throw new Error(
+              "Note path goes through a symlink, which a bot's memory never follows.",
+            );
           }
         }
         return { realRoot, target: candidate };
