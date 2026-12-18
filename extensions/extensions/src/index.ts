@@ -39,7 +39,7 @@ const Changes = Collection.make("changes", { schema: Change, key: "id" });
 const Removal = Schema.Struct({
   change: Schema.String,
   extension: ExtensionId,
-  folder: Schema.String,
+  folder: Schema.optional(Schema.String),
   at: Schema.String,
   disabled: Schema.Boolean,
 });
@@ -229,8 +229,8 @@ export default Extension.make({
     const changes = yield* Store.collection(Changes);
     const removals = yield* Store.collection(Removals);
     const removedFolders = path.join((yield* DataDirectory).path, "removed");
-    const removedFolder = (name: string) => {
-      const base = path.basename(name);
+    const removedFolder = (name: string | undefined) => {
+      const base = name === undefined ? "" : path.basename(name);
       return base === "" || base === "." || base === ".."
         ? undefined
         : path.join(removedFolders, base);
@@ -262,6 +262,13 @@ export default Extension.make({
             Effect.catch(() => Effect.succeed(false)),
           ),
       ).pipe(Effect.map((found) => found.includes(true)));
+
+    const disable = Effect.fnUntraced(function* (id: ExtensionId) {
+      const builtIn = (yield* extensions.list).some(
+        (each) => each.id === id && each.source === "builtin",
+      );
+      yield* builtIn ? extensions.setEnabled(id, false) : extensions.disableMissing(id);
+    });
 
     const recorded = (id: string) =>
       Effect.flatMap(changes.get(id), (change) =>
@@ -403,16 +410,18 @@ export default Extension.make({
               at: DateTime.formatIso(now),
               disabled: status?.enabled === false,
             });
-            const kept = (yield* removals.query()).toSorted((a, b) => b.at.localeCompare(a.at));
+            const kept = (yield* removals.query())
+              .filter((each) => each.folder !== undefined)
+              .toSorted((a, b) => b.at.localeCompare(a.at));
             yield* Effect.forEach(
               kept.slice(REMOVED_KEPT),
-              (old) => {
-                const stale = removedFolder(old.folder);
+              ({ folder: old, ...pruned }) => {
+                const stale = removedFolder(old);
                 return Effect.andThen(
                   stale === undefined
                     ? Effect.void
                     : fs.remove(stale, { recursive: true, force: true }),
-                  removals.delete(old.change),
+                  removals.put(pruned),
                 );
               },
               { discard: true },
@@ -434,9 +443,9 @@ export default Extension.make({
           }
           const message = commitMessage(`Undo: ${change.title}`, change.extension, caller);
           const removal = Option.getOrUndefined(yield* removals.get(change.id));
-          const kept = removal === undefined ? undefined : removedFolder(removal.folder);
-          if (removal !== undefined && kept !== undefined && (yield* fs.exists(kept))) {
-            if (removal.disabled) yield* extensions.disableMissing(change.extension);
+          const kept = removedFolder(removal?.folder);
+          if (removal?.disabled === true) yield* disable(change.extension);
+          if (kept !== undefined && (yield* fs.exists(kept))) {
             yield* fs.rename(kept, path.join(space, change.extension));
             yield* repository.record(change.extension, message);
           } else {

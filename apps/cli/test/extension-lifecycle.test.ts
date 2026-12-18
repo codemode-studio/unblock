@@ -156,6 +156,12 @@ const sourceOf = (id: string) =>
     (all) => all.find((each) => each.id === id)?.source,
   );
 
+const statusOf = (id: string) =>
+  Effect.map(invoke<ReadonlyArray<ExtensionStatus>>("extensions.list", {}), (all) => {
+    const status = all.find((each) => each.id === id);
+    return { source: status?.source, state: status?.state };
+  });
+
 const removeAs = (caller: Caller, id: string) =>
   invokeAs<{ readonly id: string; readonly title: string }>(caller, "extensions.remove", { id });
 
@@ -506,48 +512,81 @@ describe("extension lifecycle and per-space setup", () => {
     },
   );
 
-  it("brings a disabled extension back disabled when its removal is undone", SLOW, async () => {
-    await withShortFolder(async (runtime) => {
-      const home = NodePath.join(runtime, "home");
-      const env = { XDG_RUNTIME_DIR: runtime };
-      writeSpaceExtension(home, "default", "quiet", { code: simpleExtension("quiet", "pong") });
+  it(
+    "brings a disabled extension back disabled when its removal is undone, also over the built-in it replaced and after its folder was pruned",
+    SLOW,
+    async () => {
+      await withShortFolder(async (runtime) => {
+        const home = NodePath.join(runtime, "home");
+        const env = { XDG_RUNTIME_DIR: runtime };
+        const extensions = NodePath.join(home, "spaces", "default", "extensions");
+        for (const id of ["quiet", "tailscale", "pruned"]) {
+          writeSpaceExtension(home, "default", id, { code: simpleExtension(id, "pong") });
+        }
 
-      try {
-        const info = await startSpace(home, env);
-        const result = await onSocket(
-          info.socket,
-          Effect.gen(function* () {
-            yield* active("quiet");
-            yield* invoke("extensions.setEnabled", { id: "quiet", enabled: false });
-            const removal = yield* removeAs({ who: "person", level: "full-access" }, "quiet");
-            yield* gone("quiet");
-            yield* invoke("extensions.undo", { change: removal.id });
-            yield* waitForExtension((all) => all.has("quiet"));
-            const back = (yield* invoke<ReadonlyArray<ExtensionStatus>>(
-              "extensions.list",
-              {},
-            )).find(({ id }) => id === "quiet");
-            return {
-              state: back?.state,
-              command: (yield* Effect.flip(invoke("quiet.ping", {})))._tag,
-              enabledAgain: (yield* invoke<ExtensionStatus>("extensions.setEnabled", {
+        try {
+          const info = await startSpace(home, env);
+          const result = await onSocket(
+            info.socket,
+            Effect.gen(function* () {
+              const person: Caller = { who: "person", level: "full-access" };
+              const removeDisabled = Effect.fnUntraced(function* (id: string) {
+                yield* active(id);
+                yield* invoke("extensions.setEnabled", { id, enabled: false });
+                return yield* removeAs(person, id);
+              });
+
+              const removal = yield* removeDisabled("quiet");
+              yield* gone("quiet");
+              yield* invoke("extensions.undo", { change: removal.id });
+              yield* waitForExtension((all) => all.has("quiet"));
+              const back = yield* statusOf("quiet");
+              const command = (yield* Effect.flip(invoke("quiet.ping", {})))._tag;
+              const enabledAgain = (yield* invoke<ExtensionStatus>("extensions.setEnabled", {
                 id: "quiet",
                 enabled: true,
-              })).state,
-            };
-          }),
-        );
+              })).state;
 
-        expect(result).toEqual({
-          state: "disabled",
-          command: "CommandNotFound",
-          enabledAgain: "active",
-        });
-      } finally {
-        await stopSpace(home, env);
-      }
-    });
-  });
+              const replacing = yield* removeDisabled("tailscale");
+              yield* waitForExtension((all) => all.get("tailscale")?.source === "builtin");
+              yield* invoke("extensions.undo", { change: replacing.id });
+              yield* waitForExtension((all) => all.get("tailscale")?.source === "space");
+              const overBuiltIn = yield* statusOf("tailscale");
+
+              const pruned = yield* removeDisabled("pruned");
+              yield* gone("pruned");
+              for (let index = 0; index < REMOVED_KEPT; index++) {
+                const root = NodePath.join(extensions, `bulk-${index + 10}`);
+                NodeFS.mkdirSync(root);
+                NodeFS.writeFileSync(NodePath.join(root, "notes.md"), "notes");
+                yield* removeAs(person, `bulk-${index + 10}`);
+              }
+              yield* invoke("extensions.undo", { change: pruned.id });
+              yield* waitForExtension((all) => all.has("pruned"));
+
+              return {
+                state: back.state,
+                command,
+                enabledAgain,
+                overBuiltIn,
+                afterPruning: yield* statusOf("pruned"),
+              };
+            }),
+          );
+
+          expect(result).toEqual({
+            state: "disabled",
+            command: "CommandNotFound",
+            enabledAgain: "active",
+            overBuiltIn: { source: "space", state: "disabled" },
+            afterPruning: { source: "space", state: "disabled" },
+          });
+        } finally {
+          await stopSpace(home, env);
+        }
+      });
+    },
+  );
 
   it(
     "enforces foundations, dependency integrity, restart persistence, safe rollback and space isolation",
