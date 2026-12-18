@@ -1503,7 +1503,8 @@ pub fn app(socket: Option<std::path::PathBuf>) -> rune::App<Window> {
     let app = rune::App::new(spec())
         .chrome(CHROME)
         .prewarm_effects(true)
-        .on_modifiers(modifiers);
+        .on_modifiers(modifiers)
+        .on_quit(|_, _| web_surface::shutdown());
     match socket {
         Some(path) => app.init(move || live(path)),
         None => app,
@@ -1544,6 +1545,7 @@ pub fn spec() -> AppSpec<Window> {
         }
         let mut moved = false;
         let mut polled = false;
+        web_surface::close_unshown(tx);
         let img_rev = crate::images::revision();
         let ws_rev = crate::web_surface::revision();
         if img_rev != s.image_revision || ws_rev != s.web_surface_revision {

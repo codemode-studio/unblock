@@ -123,19 +123,25 @@ pub fn resolve_image(src: &str, cwd: Option<&str>) -> Option<Image> {
         }
         return img;
     }
-    let path = resolve_local_path(trimmed, cwd)?;
-    let key = format!("file:{}", path.to_string_lossy());
+    let key = format!("file:{}\0{trimmed}", cwd.unwrap_or_default());
     if let Ok(guard) = HANDLES.lock()
         && let Some(entry) = guard.get(&key)
     {
         return entry.clone();
     }
-    let is_file = std::fs::metadata(&path).is_ok_and(|m| m.is_file() && m.len() > 0);
-    let img = is_file.then(|| CACHE.file(&path, 744.0, 2.0));
+    let img = resolve_in_folder(trimmed, cwd)
+        .filter(|path| std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() > 0))
+        .map(|path| CACHE.file(&path, 744.0, 2.0));
     if let Ok(mut guard) = HANDLES.lock() {
         guard.insert(key, img.clone());
     }
     img
+}
+
+pub fn resolve_in_folder(src: &str, folder: Option<&str>) -> Option<PathBuf> {
+    let root = std::fs::canonicalize(folder.filter(|f| !f.is_empty())?).ok()?;
+    let path = std::fs::canonicalize(resolve_local_path(src, folder)?).ok()?;
+    path.starts_with(&root).then_some(path)
 }
 
 pub fn resolve_local_path(src: &str, cwd: Option<&str>) -> Option<PathBuf> {
@@ -254,5 +260,39 @@ mod tests {
             .collect();
         assert_eq!(icons.len(), 3);
         assert!(icons.iter().all(|src| get(src).is_some()), "{icons:?}");
+    }
+
+    #[test]
+    fn images_load_only_from_inside_the_folder_the_view_names() {
+        let base = crate::scratch_path("images");
+        let (thread, outside) = (base.join("thread"), base.join("outside"));
+        std::fs::create_dir_all(&thread).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        let png = PROJECT_ICONS[0].1;
+        std::fs::write(thread.join("in.png"), png).unwrap();
+        std::fs::write(outside.join("out.png"), png).unwrap();
+        let absolute = |path: PathBuf| {
+            std::fs::canonicalize(path)
+                .unwrap()
+                .to_string_lossy()
+                .into_owned()
+        };
+        let folder = absolute(thread.clone());
+        let shown = |src: &str, folder: Option<&str>| resolve_image(src, folder).is_some();
+
+        let inside = absolute(thread.join("in.png"));
+        let escaped = absolute(outside.join("out.png"));
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&escaped, thread.join("link.png")).unwrap();
+        let results = [
+            shown("in.png", Some(&folder)),
+            shown(&inside, Some(&folder)),
+            shown(&escaped, Some(&folder)),
+            shown("../outside/out.png", Some(&folder)),
+            shown("link.png", Some(&folder)),
+            shown(&inside, None),
+        ];
+        std::fs::remove_dir_all(&base).unwrap();
+        assert_eq!(results, [true, true, false, false, false, false]);
     }
 }

@@ -4338,6 +4338,7 @@ name = "unblock-app"
 version = "0.0.0"
 dependencies = [
  "base64",
+ "libc",
  "png",
  "pulldown-cmark",
  "rune",

@@ -5,6 +5,7 @@ use rune_psychoscript::HostNode;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
+    cell::RefCell,
     collections::{HashMap, hash_map::DefaultHasher},
     hash::{Hash, Hasher},
     io::{BufRead, BufReader, Read, Write},
@@ -22,6 +23,8 @@ use std::{
 const VIEWER_3D_HTML: &str = include_str!("../assets/viewer3d.html");
 const MAX_3D_BYTES: u64 = 48 * 1024 * 1024;
 const MAX_HTML_BYTES: u64 = 16 * 1024 * 1024;
+const REFUSING_PROXY: &str = "127.0.0.1:9";
+const PROXY_LOOPBACK_TOO: &str = "<-loopback>";
 
 static REVISION: AtomicU64 = AtomicU64::new(0);
 static WAKER: LazyLock<Mutex<Option<rune::Waker>>> = LazyLock::new(|| Mutex::new(None));
@@ -82,6 +85,14 @@ impl SurfaceKind {
     fn captures_wheel_inline(&self) -> bool {
         matches!(self, Self::Model3d | Self::Blender)
     }
+
+    fn loading(&self) -> &'static str {
+        match self {
+            Self::Blender => "Exporting Blender scene…",
+            Self::Model3d => "Loading 3D model…",
+            Self::Html | Self::McpApp => "Rendering preview…",
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -94,6 +105,7 @@ pub struct SurfaceSpec {
     pub cwd: Option<String>,
     pub width: u32,
     pub height: u32,
+    pub open: bool,
 }
 
 impl SurfaceSpec {
@@ -111,7 +123,7 @@ impl SurfaceSpec {
 
 #[derive(Clone, Debug)]
 enum SurfaceStatus {
-    Loading(String),
+    Loading(&'static str),
     Ready,
     Error(String),
 }
@@ -120,8 +132,6 @@ struct SurfaceSnapshot {
     pixels: Pixels,
     has_frame: bool,
     status: SurfaceStatus,
-    content_hash: u64,
-    reload_nonce: u64,
 }
 
 impl Default for SurfaceSnapshot {
@@ -129,18 +139,15 @@ impl Default for SurfaceSnapshot {
         Self {
             pixels: Pixels::new(),
             has_frame: false,
-            status: SurfaceStatus::Loading("Starting preview…".into()),
-            content_hash: 0,
-            reload_nonce: 0,
+            status: SurfaceStatus::Loading("Starting preview…"),
         }
     }
 }
 
 enum WorkerCmd {
-    Ensure {
+    Open {
         spec: SurfaceSpec,
         snapshot: Arc<Mutex<SurfaceSnapshot>>,
-        force_reload: bool,
     },
     Pointer {
         id: String,
@@ -158,74 +165,144 @@ enum WorkerCmd {
         dx: f64,
         dy: f64,
     },
+    Close {
+        id: String,
+    },
 }
 
-struct Store {
-    surfaces: Mutex<HashMap<String, Arc<Mutex<SurfaceSnapshot>>>>,
-    tx: Mutex<Option<mpsc::Sender<WorkerCmd>>>,
+struct Link {
+    send: Box<dyn FnMut(WorkerCmd)>,
+    thread: Option<std::thread::JoinHandle<()>>,
 }
 
-static STORE: LazyLock<Store> = LazyLock::new(|| Store {
-    surfaces: Mutex::new(HashMap::new()),
-    tx: Mutex::new(None),
-});
-
-impl Store {
-    fn ensure_worker(&self) -> mpsc::Sender<WorkerCmd> {
-        let mut guard = self.tx.lock().unwrap();
-        if let Some(tx) = guard.as_ref() {
-            return tx.clone();
-        }
+impl Link {
+    #[cfg(not(test))]
+    fn start() -> Self {
         let (tx, rx) = mpsc::channel();
-        std::thread::Builder::new()
+        let thread = std::thread::Builder::new()
             .name("unblock-web-surface".into())
             .spawn(move || worker_loop(rx))
             .expect("spawn web surface worker");
-        *guard = Some(tx.clone());
-        tx
+        Self {
+            send: Box::new(move |cmd| {
+                let _ = tx.send(cmd);
+            }),
+            thread: Some(thread),
+        }
     }
 
-    fn ensure(&self, spec: SurfaceSpec, force_reload: bool) -> Arc<Mutex<SurfaceSnapshot>> {
+    #[cfg(test)]
+    fn start() -> Self {
+        Self::inline(Worker::<CdpBrowser>::new(Box::new(|| {
+            Err("Tests install web_surface::fake to open a preview.".into())
+        })))
+    }
+
+    #[cfg(test)]
+    fn inline<B: Cdp + 'static>(mut worker: Worker<B>) -> Self {
+        Self {
+            send: Box::new(move |cmd| {
+                worker.handle(cmd);
+                worker.drain_frames();
+            }),
+            thread: None,
+        }
+    }
+}
+
+struct Shown {
+    card: String,
+    snapshot: Arc<Mutex<SurfaceSnapshot>>,
+    loaded: Option<u64>,
+}
+
+#[derive(Default)]
+struct Store {
+    surfaces: RefCell<HashMap<String, Shown>>,
+    clicked: RefCell<Option<String>>,
+    link: RefCell<Option<Link>>,
+}
+
+thread_local! {
+    static STORE: Store = Store::default();
+}
+
+const SWEEP: rune::WakeKey = rune::WakeKey::new(0x7773_7770);
+
+impl Store {
+    fn send(&self, cmd: WorkerCmd) {
+        (self.link.borrow_mut().get_or_insert_with(Link::start).send)(cmd);
+    }
+
+    fn mount(&self, spec: &SurfaceSpec, card: &str) -> Option<Arc<Mutex<SurfaceSnapshot>>> {
+        let clicked = self.clicked.borrow().as_deref() == Some(spec.id.as_str());
+        if clicked {
+            self.clicked.take();
+        }
+        let mut surfaces = self.surfaces.borrow_mut();
+        if !(spec.open || clicked || surfaces.contains_key(&spec.id)) {
+            return None;
+        }
+        let shown = surfaces.entry(spec.id.clone()).or_insert_with(|| Shown {
+            card: card.to_owned(),
+            snapshot: Arc::default(),
+            loaded: None,
+        });
         let hash = spec.content_hash();
-        let snapshot = {
-            let mut map = self.surfaces.lock().unwrap();
-            map.entry(spec.id.clone())
-                .or_insert_with(|| Arc::new(Mutex::new(SurfaceSnapshot::default())))
-                .clone()
-        };
-        let needs_load = {
-            let mut snap = snapshot.lock().unwrap();
-            if force_reload || snap.content_hash != hash {
-                snap.content_hash = hash;
-                if force_reload {
-                    snap.reload_nonce = snap.reload_nonce.wrapping_add(1);
+        if shown.loaded != Some(hash) {
+            shown.loaded = Some(hash);
+            self.load(spec, shown);
+        }
+        Some(shown.snapshot.clone())
+    }
+
+    fn load(&self, spec: &SurfaceSpec, shown: &Shown) {
+        shown.snapshot.lock().unwrap().status = SurfaceStatus::Loading(spec.kind.loading());
+        self.send(WorkerCmd::Open {
+            spec: spec.clone(),
+            snapshot: shown.snapshot.clone(),
+        });
+    }
+
+    fn reload(&self, spec: &SurfaceSpec) {
+        if let Some(shown) = self.surfaces.borrow().get(&spec.id) {
+            self.load(spec, shown);
+        }
+    }
+
+    fn close(&self, id: &str) {
+        if self.surfaces.borrow_mut().remove(id).is_some()
+            && let Some(link) = self.link.borrow_mut().as_mut()
+        {
+            (link.send)(WorkerCmd::Close { id: id.to_owned() });
+        }
+    }
+}
+
+pub fn close_unshown(tx: &mut rune::Tx) {
+    STORE.with(|store| {
+        let surfaces = store.surfaces.borrow();
+        if surfaces.is_empty() {
+            return;
+        }
+        for (id, shown) in surfaces.iter() {
+            let id = id.clone();
+            tx.read_layout(shown.card.clone(), move |_: &mut Window, rect, _| {
+                if rect.is_none() {
+                    STORE.with(|store| store.close(&id));
                 }
-                snap.status = SurfaceStatus::Loading(match spec.kind {
-                    SurfaceKind::Blender => "Exporting Blender scene…".into(),
-                    SurfaceKind::Model3d => "Loading 3D model…".into(),
-                    _ => "Rendering preview…".into(),
-                });
-                true
-            } else {
-                false
-            }
-        };
-        if needs_load {
-            let tx = self.ensure_worker();
-            let _ = tx.send(WorkerCmd::Ensure {
-                spec,
-                snapshot: snapshot.clone(),
-                force_reload,
             });
         }
-        snapshot
-    }
+        tx.wake_after_key(SWEEP, Duration::from_millis(500));
+    });
+}
 
-    fn send(&self, cmd: WorkerCmd) {
-        if let Ok(guard) = self.tx.lock()
-            && let Some(tx) = guard.as_ref()
-        {
-            let _ = tx.send(cmd);
+pub fn shutdown() {
+    let link = STORE.with(|store| store.link.take());
+    if let Some(Link { send, thread }) = link {
+        drop(send);
+        if let Some(thread) = thread {
+            let _ = thread.join();
         }
     }
 }
@@ -253,11 +330,8 @@ pub fn render_surface_card(
     let text_interactive = get("text-interactive", "#A2BCFF");
     let status_danger = get("status-danger", "#F17471");
 
-    let snapshot_arc = STORE.ensure(spec.clone(), false);
-    let (pixels, has_frame, status) = {
-        let snap = snapshot_arc.lock().unwrap();
-        (snap.pixels.clone(), snap.has_frame, snap.status.clone())
-    };
+    let card = format!("ws-card-{}-{}", spec.id, expanded);
+    let mounted = STORE.with(|store| store.mount(&spec, &card));
 
     let w = spec.width as f32;
     let h = spec.height as f32;
@@ -295,23 +369,24 @@ pub fn render_surface_card(
         )
         .child(badge);
 
-    // Reload button
-    let reload_spec = spec.clone();
-    let reload_btn = small_action(
-        format!("ws-reload-{}-{}", spec.id, expanded),
-        "Reload",
-        "reload",
-        text_weak,
-        surface_hover,
-    )
-    .on_press(move |_: &mut Window, tx: &mut rune::Tx| {
-        STORE.ensure(reload_spec.clone(), true);
-        wake();
-        tx.instant();
-    });
-    header = header.child(reload_btn);
+    if mounted.is_some() {
+        let reload_spec = spec.clone();
+        header = header.child(
+            small_action(
+                format!("ws-reload-{}-{}", spec.id, expanded),
+                "Reload",
+                "reload",
+                text_weak,
+                surface_hover,
+            )
+            .on_press(move |_: &mut Window, tx: &mut rune::Tx| {
+                STORE.with(|store| store.reload(&reload_spec));
+                wake();
+                tx.instant();
+            }),
+        );
+    }
 
-    // Open external file / URL button when `src` is present
     if let Some(src) = &spec.src {
         if src.starts_with("http://") || src.starts_with("https://") {
             let url = src.clone();
@@ -327,9 +402,7 @@ pub fn render_surface_card(
                     let _ = tx.open_url(&url);
                 }),
             );
-        } else if let Some(path) = images::resolve_local_path(src, spec.cwd.as_deref())
-            && path.exists()
-        {
+        } else if let Some(path) = images::resolve_in_folder(src, spec.cwd.as_deref()) {
             header = header.child(
                 small_action(
                     format!("ws-open-{}-{}", spec.id, expanded),
@@ -345,7 +418,6 @@ pub fn render_surface_card(
         }
     }
 
-    // Expand / Close button
     if expanded {
         header = header.child(
             small_action(
@@ -359,7 +431,7 @@ pub fn render_surface_card(
                 window.close_expanded_surface(tx);
             }),
         );
-    } else {
+    } else if mounted.is_some() {
         let expand_spec = spec.clone();
         header = header.child(
             small_action(
@@ -375,98 +447,119 @@ pub fn render_surface_card(
         );
     }
 
-    let body = match status {
-        SurfaceStatus::Error(err) => col()
-            .w(w)
-            .h(h.min(180.0))
-            .px(18.0)
-            .py(18.0)
-            .center()
-            .gap(8.0)
-            .fill(bg_weak)
-            .child(
-                text("Preview unavailable")
-                    .font(TextStyle::new(13.0, 500.0).lh(18.0))
-                    .color(status_danger),
-            )
-            .child(
-                text(err)
-                    .font(TextStyle::new(12.0, 400.0).lh(18.0))
-                    .color(text_weak)
-                    .wrap(),
-            ),
-        _ if !has_frame => {
-            let msg = match status {
-                SurfaceStatus::Loading(m) => m,
-                _ => "Rendering preview…".into(),
-            };
-            col()
-                .w(w)
-                .h(h)
-                .center()
-                .gap(8.0)
-                .fill(bg_weak)
-                .child(
-                    text(msg)
-                        .font(TextStyle::new(12.0, 400.0).mono().lh(16.0))
-                        .color(text_weaker),
+    let body = match mounted {
+        None => {
+            let id = spec.id.clone();
+            col().w(w).h(h).center().fill(bg_weak).child(
+                small_action(
+                    format!("ws-show-{}-{}", spec.id, expanded),
+                    "Show preview",
+                    "play",
+                    text_strong,
+                    surface_hover,
                 )
+                .fill(surface_2)
+                .on_press(move |_: &mut Window, tx: &mut rune::Tx| {
+                    STORE.with(|store| store.clicked.replace(Some(id.clone())));
+                    wake();
+                    tx.instant();
+                }),
+            )
         }
-        _ => {
-            let id_drag = spec.id.clone();
-            let id_wheel = spec.id.clone();
-            let capture_wheel = expanded || spec.kind.captures_wheel_inline();
-            let mut canvas = el()
-                .key(format!("ws-canvas-{}-{}", spec.id, expanded))
-                .size(w, h)
-                .pixels(&pixels)
-                .cursor(if spec.kind.captures_wheel_inline() {
-                    Cursor::Grab
-                } else {
-                    Cursor::Pointer
-                })
-                .on_drag(move |_: &mut Window, drag: &mut Drag, tx: &mut rune::Tx| {
-                    let (event_type, buttons, click_count) = match drag.phase {
-                        Phase::Down => ("mousePressed", 1, 1),
-                        Phase::Move => ("mouseMoved", 1, 0),
-                        Phase::Up => ("mouseReleased", 0, 1),
+        Some(snapshot) => {
+            let (pixels, has_frame, status) = {
+                let snap = snapshot.lock().unwrap();
+                (snap.pixels.clone(), snap.has_frame, snap.status.clone())
+            };
+            match status {
+                SurfaceStatus::Error(err) => col()
+                    .w(w)
+                    .h(h.min(180.0))
+                    .px(18.0)
+                    .py(18.0)
+                    .center()
+                    .gap(8.0)
+                    .fill(bg_weak)
+                    .child(
+                        text("Preview unavailable")
+                            .font(TextStyle::new(13.0, 500.0).lh(18.0))
+                            .color(status_danger),
+                    )
+                    .child(
+                        text(err)
+                            .font(TextStyle::new(12.0, 400.0).lh(18.0))
+                            .color(text_weak)
+                            .wrap(),
+                    ),
+                _ if !has_frame => {
+                    let msg = match status {
+                        SurfaceStatus::Loading(m) => m,
+                        _ => "Rendering preview…",
                     };
-                    STORE.send(WorkerCmd::Pointer {
-                        id: id_drag.clone(),
-                        event_type,
-                        x: f64::from(drag.x.clamp(0.0, w)),
-                        y: f64::from(drag.y.clamp(0.0, h)),
-                        button: if event_type == "mouseMoved" {
-                            "none"
+                    col().w(w).h(h).center().gap(8.0).fill(bg_weak).child(
+                        text(msg)
+                            .font(TextStyle::new(12.0, 400.0).mono().lh(16.0))
+                            .color(text_weaker),
+                    )
+                }
+                _ => {
+                    let (drag_id, wheel_id) = (spec.id.clone(), spec.id.clone());
+                    let capture_wheel = expanded || spec.kind.captures_wheel_inline();
+                    let mut canvas = el()
+                        .key(format!("ws-canvas-{}-{}", spec.id, expanded))
+                        .size(w, h)
+                        .pixels(&pixels)
+                        .cursor(if spec.kind.captures_wheel_inline() {
+                            Cursor::Grab
                         } else {
-                            "left"
-                        },
-                        buttons,
-                        click_count,
-                    });
-                    tx.live_only();
-                });
-            if capture_wheel {
-                canvas = canvas.on_wheel(
-                    move |_: &mut Window, event: WheelEvent, tx: &mut rune::Tx| {
-                        STORE.send(WorkerCmd::Wheel {
-                            id: id_wheel.clone(),
-                            x: f64::from(event.x.clamp(0.0, w)),
-                            y: f64::from(event.y.clamp(0.0, h)),
-                            dx: f64::from(-event.dx),
-                            dy: f64::from(-event.dy),
+                            Cursor::Pointer
+                        })
+                        .on_drag(move |_: &mut Window, drag: &mut Drag, tx: &mut rune::Tx| {
+                            let (event_type, buttons, click_count) = match drag.phase {
+                                Phase::Down => ("mousePressed", 1, 1),
+                                Phase::Move => ("mouseMoved", 1, 0),
+                                Phase::Up => ("mouseReleased", 0, 1),
+                            };
+                            let cmd = WorkerCmd::Pointer {
+                                id: drag_id.clone(),
+                                event_type,
+                                x: f64::from(drag.x.clamp(0.0, w)),
+                                y: f64::from(drag.y.clamp(0.0, h)),
+                                button: if event_type == "mouseMoved" {
+                                    "none"
+                                } else {
+                                    "left"
+                                },
+                                buttons,
+                                click_count,
+                            };
+                            STORE.with(|store| store.send(cmd));
+                            tx.live_only();
                         });
-                        tx.live_only();
-                        true
-                    },
-                );
+                    if capture_wheel {
+                        canvas = canvas.on_wheel(
+                            move |_: &mut Window, event: WheelEvent, tx: &mut rune::Tx| {
+                                let cmd = WorkerCmd::Wheel {
+                                    id: wheel_id.clone(),
+                                    x: f64::from(event.x.clamp(0.0, w)),
+                                    y: f64::from(event.y.clamp(0.0, h)),
+                                    dx: f64::from(-event.dx),
+                                    dy: f64::from(-event.dy),
+                                };
+                                STORE.with(|store| store.send(cmd));
+                                tx.live_only();
+                                true
+                            },
+                        );
+                    }
+                    canvas
+                }
             }
-            canvas
         }
     };
 
     col()
-        .key(format!("ws-card-{}-{}", spec.id, expanded))
+        .key(card)
         .w(w)
         .fill(bg_weak)
         .radius(10.0)
@@ -543,10 +636,16 @@ pub fn node(palette_map: HashMap<String, Color>) -> HostNode {
             cwd,
             width,
             height,
+            open: args.flag("open"),
         };
         Ok(render_surface_card(spec, &palette_map, false))
     })
-    .props(|p| matches!(p, "id" | "kind" | "title" | "html" | "src" | "cwd" | "width" | "height"))
+    .props(|p| {
+        matches!(
+            p,
+            "id" | "kind" | "title" | "html" | "src" | "cwd" | "width" | "height" | "open"
+        )
+    })
 }
 
 pub fn render_expanded_modal(
@@ -564,6 +663,7 @@ pub fn render_expanded_modal(
         id: format!("expanded-{}", spec.id),
         width: modal_w,
         height: modal_h,
+        open: true,
         ..spec.clone()
     };
     let card = render_surface_card(expanded_spec, palette_map, true)
@@ -585,204 +685,396 @@ pub fn render_expanded_modal(
         .children([backdrop, container])
 }
 
-// ============================================================================
-// Headless Chromium CDP Worker + Pure-Rust RFC 6455 WebSocket Client
-// ============================================================================
+trait Cdp {
+    fn call(
+        &mut self,
+        session_id: Option<&str>,
+        method: &str,
+        params: Value,
+    ) -> Result<Value, String>;
+    fn send(&mut self, session_id: Option<&str>, method: &str, params: Value);
+    fn poll_event(&mut self) -> Option<Value>;
+    fn shutdown(&mut self);
+}
 
-struct TabHandle {
+struct Tab {
     session_id: String,
     target_id: String,
     snapshot: Arc<Mutex<SurfaceSnapshot>>,
-    last_hash: u64,
-    last_reload: u64,
+    last_frame: Option<u64>,
 }
 
-fn worker_loop(rx: mpsc::Receiver<WorkerCmd>) {
-    let mut browser: Option<CdpBrowser> = None;
-    let mut tabs: HashMap<String, TabHandle> = HashMap::new();
-    let mut sessions_to_id: HashMap<String, String> = HashMap::new();
+impl Tab {
+    fn show(&mut self, png_base64: &str) {
+        let mut hasher = DefaultHasher::new();
+        png_base64.hash(&mut hasher);
+        let frame = hasher.finish();
+        if self.last_frame == Some(frame) {
+            return;
+        }
+        let Ok(bytes) = STANDARD.decode(png_base64) else {
+            return;
+        };
+        let Some((w, h, rgba)) = decode_png_rgba(&bytes) else {
+            return;
+        };
+        self.last_frame = Some(frame);
+        let became_ready = {
+            let mut snap = self.snapshot.lock().unwrap();
+            snap.pixels.set(w, h, rgba);
+            let was_ready = snap.has_frame && matches!(snap.status, SurfaceStatus::Ready);
+            snap.has_frame = true;
+            snap.status = SurfaceStatus::Ready;
+            !was_ready
+        };
+        if became_ready {
+            wake();
+        }
+    }
+}
 
+enum Page {
+    Url(String),
+    Document(String),
+    Model {
+        name: String,
+        ext: String,
+        base64: String,
+    },
+}
+
+impl Page {
+    fn of(spec: &SurfaceSpec) -> Result<Self, String> {
+        let in_folder = |src: &str| {
+            images::resolve_in_folder(src, spec.cwd.as_deref()).ok_or_else(|| {
+                format!("{src} is not a file inside this thread's or project's folder.")
+            })
+        };
+        match spec.kind {
+            SurfaceKind::Html | SurfaceKind::McpApp => {
+                if let Some(html) = &spec.html {
+                    return Ok(Self::Document(wrap_html_with_theme(html)));
+                }
+                let src = spec
+                    .src
+                    .as_deref()
+                    .ok_or("No HTML content or source URL provided.")?;
+                if src.starts_with("http://") || src.starts_with("https://") {
+                    return Ok(Self::Url(src.to_owned()));
+                }
+                let path = in_folder(src)?;
+                let meta = std::fs::metadata(&path)
+                    .map_err(|e| format!("Cannot read {}: {e}", path.display()))?;
+                if !meta.is_file() || meta.len() > MAX_HTML_BYTES {
+                    return Err(format!(
+                        "HTML file {} is unreadable or too large.",
+                        path.display()
+                    ));
+                }
+                let contents = std::fs::read_to_string(&path)
+                    .map_err(|e| format!("Cannot read {}: {e}", path.display()))?;
+                Ok(Self::Document(wrap_html_with_theme(&contents)))
+            }
+            SurfaceKind::Model3d | SurfaceKind::Blender => {
+                let src = spec
+                    .src
+                    .as_deref()
+                    .ok_or("Missing 3D or Blender file path")?;
+                let path = in_folder(src)?;
+                if !path.is_file() {
+                    return Err(format!("File not found: {}", path.display()));
+                }
+                let name = path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("model")
+                    .to_owned();
+                let extension = path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .unwrap_or("glb")
+                    .to_ascii_lowercase();
+                let (model_path, ext) = if spec.kind == SurfaceKind::Blender || extension == "blend"
+                {
+                    (export_blend_to_glb(&path)?, "glb".to_owned())
+                } else {
+                    (path, extension)
+                };
+                let meta = std::fs::metadata(&model_path)
+                    .map_err(|e| format!("Cannot read 3D file: {e}"))?;
+                if meta.len() > MAX_3D_BYTES {
+                    return Err(format!(
+                        "3D model exceeds {} MiB limit.",
+                        MAX_3D_BYTES / (1024 * 1024)
+                    ));
+                }
+                let bytes = std::fs::read(&model_path)
+                    .map_err(|e| format!("Cannot read 3D file: {e}"))?;
+                Ok(Self::Model {
+                    name,
+                    ext,
+                    base64: STANDARD.encode(&bytes),
+                })
+            }
+        }
+    }
+}
+
+struct Worker<B: Cdp> {
+    launch: Box<dyn FnMut() -> Result<B, String>>,
+    browser: Option<B>,
+    offline_context: Option<String>,
+    tabs: HashMap<String, Tab>,
+    surface_of_session: HashMap<String, String>,
+}
+
+impl<B: Cdp> Worker<B> {
+    fn new(launch: Box<dyn FnMut() -> Result<B, String>>) -> Self {
+        Self {
+            launch,
+            browser: None,
+            offline_context: None,
+            tabs: HashMap::new(),
+            surface_of_session: HashMap::new(),
+        }
+    }
+
+    fn handle(&mut self, cmd: WorkerCmd) {
+        match cmd {
+            WorkerCmd::Open { spec, snapshot } => {
+                self.close_tab(&spec.id);
+                match self.open_tab(&spec, snapshot.clone()) {
+                    Ok(tab) => {
+                        self.surface_of_session
+                            .insert(tab.session_id.clone(), spec.id.clone());
+                        self.tabs.insert(spec.id, tab);
+                    }
+                    Err(err) => {
+                        snapshot.lock().unwrap().status = SurfaceStatus::Error(err);
+                        wake();
+                    }
+                }
+            }
+            WorkerCmd::Pointer {
+                id,
+                event_type,
+                x,
+                y,
+                button,
+                buttons,
+                click_count,
+            } => {
+                if let (Some(cdp), Some(tab)) = (self.browser.as_mut(), self.tabs.get(&id)) {
+                    cdp.send(
+                        Some(&tab.session_id),
+                        "Input.dispatchMouseEvent",
+                        json!({
+                            "type": event_type,
+                            "x": x,
+                            "y": y,
+                            "button": button,
+                            "buttons": buttons,
+                            "clickCount": click_count,
+                        }),
+                    );
+                }
+            }
+            WorkerCmd::Wheel { id, x, y, dx, dy } => {
+                if let (Some(cdp), Some(tab)) = (self.browser.as_mut(), self.tabs.get(&id)) {
+                    cdp.send(
+                        Some(&tab.session_id),
+                        "Input.dispatchMouseEvent",
+                        json!({
+                            "type": "mouseWheel",
+                            "x": x,
+                            "y": y,
+                            "deltaX": dx,
+                            "deltaY": dy,
+                        }),
+                    );
+                }
+            }
+            WorkerCmd::Close { id } => self.close_tab(&id),
+        }
+        if self.tabs.is_empty() {
+            self.stop_browser();
+        }
+    }
+
+    fn close_tab(&mut self, id: &str) {
+        let Some(tab) = self.tabs.remove(id) else {
+            return;
+        };
+        self.surface_of_session.remove(&tab.session_id);
+        if let Some(cdp) = self.browser.as_mut() {
+            let _ = cdp.call(
+                None,
+                "Target.closeTarget",
+                json!({ "targetId": tab.target_id }),
+            );
+        }
+    }
+
+    fn stop_browser(&mut self) {
+        self.offline_context = None;
+        if let Some(mut browser) = self.browser.take() {
+            browser.shutdown();
+        }
+    }
+
+    fn offline_context(&mut self) -> Result<String, String> {
+        if let Some(context) = &self.offline_context {
+            return Ok(context.clone());
+        }
+        let cdp = self.browser.as_mut().ok_or("Chromium is not running.")?;
+        let context = cdp
+            .call(
+                None,
+                "Target.createBrowserContext",
+                json!({ "proxyServer": REFUSING_PROXY, "proxyBypassList": PROXY_LOOPBACK_TOO }),
+            )?
+            .get("browserContextId")
+            .and_then(Value::as_str)
+            .ok_or("Chromium did not return browserContextId")?
+            .to_owned();
+        self.offline_context = Some(context.clone());
+        Ok(context)
+    }
+
+    fn open_tab(
+        &mut self,
+        spec: &SurfaceSpec,
+        snapshot: Arc<Mutex<SurfaceSnapshot>>,
+    ) -> Result<Tab, String> {
+        let page = Page::of(spec)?;
+        if self.browser.is_none() {
+            self.browser = Some((self.launch)()?);
+        }
+        let mut target = json!({ "url": "about:blank" });
+        if !matches!(page, Page::Url(_)) {
+            target["browserContextId"] = Value::String(self.offline_context()?);
+        }
+        let cdp = self.browser.as_mut().ok_or("Chromium is not running.")?;
+        let target_id = cdp
+            .call(None, "Target.createTarget", target)?
+            .get("targetId")
+            .and_then(Value::as_str)
+            .ok_or("Chromium did not return targetId")?
+            .to_owned();
+        let session_id = match show_page(cdp, &target_id, spec, page) {
+            Ok(session_id) => session_id,
+            Err(err) => {
+                let _ = cdp.call(
+                    None,
+                    "Target.closeTarget",
+                    json!({ "targetId": target_id }),
+                );
+                return Err(err);
+            }
+        };
+        let mut tab = Tab {
+            session_id,
+            target_id,
+            snapshot,
+            last_frame: None,
+        };
+        if let Ok(shot) = cdp.call(
+            Some(&tab.session_id),
+            "Page.captureScreenshot",
+            json!({ "format": "png" }),
+        ) && let Some(data) = shot.get("data").and_then(Value::as_str)
+        {
+            tab.show(data);
+        }
+        let _ = cdp.call(
+            Some(&tab.session_id),
+            "Page.startScreencast",
+            json!({
+                "format": "png",
+                "maxWidth": spec.width * 2,
+                "maxHeight": spec.height * 2,
+                "everyNthFrame": 2,
+            }),
+        );
+        Ok(tab)
+    }
+
+    fn drain_frames(&mut self) {
+        let Some(cdp) = self.browser.as_mut() else {
+            return;
+        };
+        while let Some(msg) = cdp.poll_event() {
+            if msg.get("method").and_then(Value::as_str) == Some("Page.screencastFrame")
+                && let Some(session_id) = msg.get("sessionId").and_then(Value::as_str)
+                && let Some(params) = msg.get("params")
+                && let Some(data) = params.get("data").and_then(Value::as_str)
+            {
+                if let Some(ack_id) = params.get("sessionId").and_then(Value::as_i64) {
+                    cdp.send(
+                        Some(session_id),
+                        "Page.screencastFrameAck",
+                        json!({ "sessionId": ack_id }),
+                    );
+                }
+                if let Some(surface_id) = self.surface_of_session.get(session_id)
+                    && let Some(tab) = self.tabs.get_mut(surface_id)
+                {
+                    tab.show(data);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(not(test))]
+fn worker_loop(rx: mpsc::Receiver<WorkerCmd>) {
+    let mut worker = Worker::new(Box::new(CdpBrowser::launch));
     loop {
-        // Wait for first command if idle, otherwise poll briefly so CDP screencast frames drain smoothly
-        let cmd = if tabs.is_empty() {
+        let cmd = if worker.tabs.is_empty() {
             match rx.recv() {
-                Ok(c) => Some(c),
+                Ok(cmd) => Some(cmd),
                 Err(_) => break,
             }
         } else {
             match rx.recv_timeout(Duration::from_millis(16)) {
-                Ok(c) => Some(c),
+                Ok(cmd) => Some(cmd),
                 Err(mpsc::RecvTimeoutError::Timeout) => None,
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
             }
         };
-
-        if let Some(first) = cmd {
-            let mut batch = vec![first];
+        if let Some(cmd) = cmd {
+            worker.handle(cmd);
             while let Ok(more) = rx.try_recv() {
-                batch.push(more);
-            }
-            for item in batch {
-                match item {
-                    WorkerCmd::Ensure {
-                        spec,
-                        snapshot,
-                        force_reload,
-                    } => {
-                        if browser.is_none() {
-                            match CdpBrowser::launch() {
-                                Ok(b) => browser = Some(b),
-                                Err(err) => {
-                                    if let Ok(mut s) = snapshot.lock() {
-                                        s.status = SurfaceStatus::Error(err);
-                                    }
-                                    wake();
-                                    continue;
-                                }
-                            }
-                        }
-                        let Some(cdp) = browser.as_mut() else {
-                            continue;
-                        };
-                        let reload_nonce = snapshot.lock().map(|s| s.reload_nonce).unwrap_or(0);
-                        let hash = spec.content_hash();
-                        if !force_reload
-                            && let Some(existing) = tabs.get(&spec.id)
-                            && existing.last_hash == hash
-                            && existing.last_reload == reload_nonce
-                        {
-                            continue;
-                        }
-                        // Close previous tab if reloading / resizing
-                        if let Some(old) = tabs.remove(&spec.id) {
-                            sessions_to_id.remove(&old.session_id);
-                            let _ = cdp.call(
-                                None,
-                                "Target.closeTarget",
-                                json!({ "targetId": old.target_id }),
-                            );
-                        }
-                        match open_tab(cdp, &spec, snapshot.clone()) {
-                            Ok((target_id, session_id)) => {
-                                sessions_to_id.insert(session_id.clone(), spec.id.clone());
-                                tabs.insert(
-                                    spec.id.clone(),
-                                    TabHandle {
-                                        session_id,
-                                        target_id,
-                                        snapshot,
-                                        last_hash: hash,
-                                        last_reload: reload_nonce,
-                                    },
-                                );
-                            }
-                            Err(err) => {
-                                if let Ok(mut s) = snapshot.lock() {
-                                    s.status = SurfaceStatus::Error(err);
-                                }
-                                wake();
-                            }
-                        }
-                    }
-                    WorkerCmd::Pointer {
-                        id,
-                        event_type,
-                        x,
-                        y,
-                        button,
-                        buttons,
-                        click_count,
-                    } => {
-                        if let (Some(cdp), Some(tab)) = (browser.as_mut(), tabs.get(&id)) {
-                            let _ = cdp.send_only(
-                                Some(&tab.session_id),
-                                "Input.dispatchMouseEvent",
-                                json!({
-                                    "type": event_type,
-                                    "x": x,
-                                    "y": y,
-                                    "button": button,
-                                    "buttons": buttons,
-                                    "clickCount": click_count,
-                                }),
-                            );
-                        }
-                    }
-                    WorkerCmd::Wheel { id, x, y, dx, dy } => {
-                        if let (Some(cdp), Some(tab)) = (browser.as_mut(), tabs.get(&id)) {
-                            let _ = cdp.send_only(
-                                Some(&tab.session_id),
-                                "Input.dispatchMouseEvent",
-                                json!({
-                                    "type": "mouseWheel",
-                                    "x": x,
-                                    "y": y,
-                                    "deltaX": dx,
-                                    "deltaY": dy,
-                                }),
-                            );
-                        }
-                    }
-                }
+                worker.handle(more);
             }
         }
-
-        // Drain incoming CDP screencast frames
-        if let Some(cdp) = browser.as_mut() {
-            while let Some(msg) = cdp.poll_event() {
-                if msg.get("method").and_then(Value::as_str) == Some("Page.screencastFrame")
-                    && let Some(session_id) = msg.get("sessionId").and_then(Value::as_str)
-                    && let Some(params) = msg.get("params")
-                    && let Some(data) = params.get("data").and_then(Value::as_str)
-                {
-                    if let Some(ack_id) = params.get("sessionId").and_then(Value::as_i64) {
-                        let _ = cdp.send_only(
-                            Some(session_id),
-                            "Page.screencastFrameAck",
-                            json!({ "sessionId": ack_id }),
-                        );
-                    }
-                    if let Some(surface_id) = sessions_to_id.get(session_id)
-                        && let Some(tab) = tabs.get(surface_id)
-                    {
-                        apply_png_base64(&tab.snapshot, data);
-                    }
-                }
-            }
-        }
+        worker.drain_frames();
     }
-
-    if let Some(mut b) = browser {
-        b.shutdown();
-    }
+    worker.stop_browser();
 }
 
-fn open_tab(
-    cdp: &mut CdpBrowser,
+fn show_page<B: Cdp>(
+    cdp: &mut B,
+    target_id: &str,
     spec: &SurfaceSpec,
-    snapshot: Arc<Mutex<SurfaceSnapshot>>,
-) -> Result<(String, String), String> {
-    let created = cdp.call(None, "Target.createTarget", json!({ "url": "about:blank" }))?;
-    let target_id = created
-        .get("targetId")
-        .and_then(Value::as_str)
-        .ok_or("Chromium did not return targetId")?
-        .to_owned();
-    let attached = cdp.call(
-        None,
-        "Target.attachToTarget",
-        json!({ "targetId": target_id, "flatten": true }),
-    )?;
-    let session_id = attached
+    page: Page,
+) -> Result<String, String> {
+    let session_id = cdp
+        .call(
+            None,
+            "Target.attachToTarget",
+            json!({ "targetId": target_id, "flatten": true }),
+        )?
         .get("sessionId")
         .and_then(Value::as_str)
         .ok_or("Chromium did not return sessionId")?
         .to_owned();
+    let session = Some(session_id.as_str());
 
-    cdp.call(Some(&session_id), "Page.enable", json!({}))?;
-    cdp.call(Some(&session_id), "Runtime.enable", json!({}))?;
+    cdp.call(session, "Page.enable", json!({}))?;
+    cdp.call(session, "Runtime.enable", json!({}))?;
     cdp.call(
-        Some(&session_id),
+        session,
         "Emulation.setDeviceMetricsOverride",
         json!({
             "width": spec.width,
@@ -792,150 +1084,42 @@ fn open_tab(
         }),
     )?;
 
-    let tree = cdp.call(Some(&session_id), "Page.getFrameTree", json!({}))?;
-    let frame_id = tree
-        .pointer("/frameTree/frame/id")
-        .and_then(Value::as_str)
-        .ok_or("Missing root frame id")?
-        .to_owned();
-
-    match spec.kind {
-        SurfaceKind::Html | SurfaceKind::McpApp => {
-            if let Some(raw_html) = &spec.html {
-                let doc = wrap_html_with_theme(raw_html);
-                cdp.call(
-                    Some(&session_id),
-                    "Page.setDocumentContent",
-                    json!({ "frameId": frame_id, "html": doc }),
-                )?;
-            } else if let Some(src) = &spec.src {
-                if src.starts_with("http://") || src.starts_with("https://") {
-                    cdp.call(Some(&session_id), "Page.navigate", json!({ "url": src }))?;
-                } else {
-                    let path = images::resolve_local_path(src, spec.cwd.as_deref())
-                        .ok_or_else(|| format!("Invalid preview path: {src}"))?;
-                    let meta = std::fs::metadata(&path)
-                        .map_err(|e| format!("Cannot read {}: {e}", path.display()))?;
-                    if !meta.is_file() || meta.len() > MAX_HTML_BYTES {
-                        return Err(format!("HTML file {} is unreadable or too large.", path.display()));
-                    }
-                    let contents = std::fs::read_to_string(&path)
-                        .map_err(|e| format!("Cannot read {}: {e}", path.display()))?;
-                    let doc = wrap_html_with_theme(&contents);
-                    cdp.call(
-                        Some(&session_id),
-                        "Page.setDocumentContent",
-                        json!({ "frameId": frame_id, "html": doc }),
-                    )?;
-                }
-            } else {
-                return Err("No HTML content or source URL provided.".into());
-            }
+    match page {
+        Page::Url(url) => {
+            cdp.call(session, "Page.navigate", json!({ "url": url }))?;
         }
-        SurfaceKind::Model3d | SurfaceKind::Blender => {
-            let src = spec
-                .src
-                .as_deref()
-                .ok_or("Missing 3D or Blender file path")?;
-            let path = images::resolve_local_path(src, spec.cwd.as_deref())
-                .ok_or_else(|| format!("Invalid 3D path: {src}"))?;
-            if !path.is_file() {
-                return Err(format!("File not found: {}", path.display()));
-            }
-            let (model_path, ext, display_name) = if spec.kind == SurfaceKind::Blender
-                || path
-                    .extension()
-                    .and_then(|e| e.to_str())
-                    .is_some_and(|e| e.eq_ignore_ascii_case("blend"))
-            {
-                let glb = export_blend_to_glb(&path)?;
-                let name = path
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .unwrap_or("scene.blend")
-                    .to_owned();
-                (glb, "glb".to_owned(), name)
-            } else {
-                let ext = path
-                    .extension()
-                    .and_then(|e| e.to_str())
-                    .unwrap_or("glb")
-                    .to_ascii_lowercase();
-                let name = path
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .unwrap_or("model")
-                    .to_owned();
-                (path, ext, name)
-            };
-            let meta = std::fs::metadata(&model_path)
-                .map_err(|e| format!("Cannot read 3D file: {e}"))?;
-            if meta.len() > MAX_3D_BYTES {
-                return Err(format!(
-                    "3D model exceeds {} MiB limit.",
-                    MAX_3D_BYTES / (1024 * 1024)
-                ));
-            }
-            let bytes = std::fs::read(&model_path)
-                .map_err(|e| format!("Cannot read 3D file: {e}"))?;
-            let b64 = STANDARD.encode(&bytes);
-            cdp.call(
-                Some(&session_id),
-                "Page.setDocumentContent",
-                json!({ "frameId": frame_id, "html": VIEWER_3D_HTML }),
-            )?;
+        Page::Document(html) => set_document(cdp, session, &html)?,
+        Page::Model { name, ext, base64 } => {
+            set_document(cdp, session, VIEWER_3D_HTML)?;
             let expr = format!(
                 "window.__UNBLOCK_LOAD_3D__({}, {}, {})",
-                serde_json::to_string(&display_name).unwrap(),
+                serde_json::to_string(&name).unwrap(),
                 serde_json::to_string(&ext).unwrap(),
-                serde_json::to_string(&b64).unwrap(),
+                serde_json::to_string(&base64).unwrap(),
             );
             cdp.call(
-                Some(&session_id),
+                session,
                 "Runtime.evaluate",
                 json!({ "expression": expr, "awaitPromise": false }),
             )?;
         }
     }
-
-    // Grab an immediate crisp initial frame so static HTML / 3D shows right away
-    if let Ok(shot) = cdp.call(
-        Some(&session_id),
-        "Page.captureScreenshot",
-        json!({ "format": "png" }),
-    ) && let Some(data) = shot.get("data").and_then(Value::as_str)
-    {
-        apply_png_base64(&snapshot, data);
-    }
-
-    // Start live screencast for ongoing animations, 3D orbit, and interactive HTML state
-    let _ = cdp.call(
-        Some(&session_id),
-        "Page.startScreencast",
-        json!({
-            "format": "png",
-            "maxWidth": spec.width * 2,
-            "maxHeight": spec.height * 2,
-            "everyNthFrame": 2,
-        }),
-    );
-
-    Ok((target_id, session_id))
+    Ok(session_id)
 }
 
-fn apply_png_base64(snapshot: &Arc<Mutex<SurfaceSnapshot>>, b64: &str) {
-    let Ok(bytes) = STANDARD.decode(b64) else {
-        return;
-    };
-    let Some((w, h, rgba)) = decode_png_rgba(&bytes) else {
-        return;
-    };
-    if let Ok(mut snap) = snapshot.lock() {
-        snap.pixels.set(w, h, rgba);
-        snap.has_frame = true;
-        snap.status = SurfaceStatus::Ready;
-    }
-    wake();
+fn set_document<B: Cdp>(cdp: &mut B, session: Option<&str>, html: &str) -> Result<(), String> {
+    let frame_id = cdp
+        .call(session, "Page.getFrameTree", json!({}))?
+        .pointer("/frameTree/frame/id")
+        .and_then(Value::as_str)
+        .ok_or("Missing root frame id")?
+        .to_owned();
+    cdp.call(
+        session,
+        "Page.setDocumentContent",
+        json!({ "frameId": frame_id, "html": html }),
+    )?;
+    Ok(())
 }
 
 fn decode_png_rgba(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
@@ -1070,8 +1254,9 @@ fn export_blend_to_glb(blend_path: &Path) -> Result<PathBuf, String> {
     );
     let output = Command::new(&blender)
         .arg("--background")
-        .arg(blend_path)
         .arg("--factory-startup")
+        .arg("--disable-autoexec")
+        .arg(blend_path)
         .arg("--python-expr")
         .arg(&py)
         .stdin(Stdio::null())
@@ -1180,7 +1365,8 @@ impl CdpBrowser {
             std::env::temp_dir().join(format!("unblock-web-surface-{}-{stamp}", std::process::id()));
         std::fs::create_dir_all(&user_data_dir).map_err(|e| e.to_string())?;
 
-        let mut child = Command::new(&bin)
+        let mut command = Command::new(&bin);
+        command
             .args([
                 "--headless=new",
                 "--no-first-run",
@@ -1189,6 +1375,7 @@ impl CdpBrowser {
                 "--disable-sync",
                 "--disable-extensions",
                 "--mute-audio",
+                "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
                 "--use-gl=angle",
                 "--use-angle=swiftshader-webgl",
                 "--enable-unsafe-swiftshader",
@@ -1198,7 +1385,9 @@ impl CdpBrowser {
             .arg("about:blank")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::piped())
+            .stderr(Stdio::piped());
+        keep_only_stdio(&mut command);
+        let mut child = command
             .spawn()
             .map_err(|e| format!("Failed to spawn Chromium: {e}"))?;
 
@@ -1216,21 +1405,32 @@ impl CdpBrowser {
             let _ = ws_tx.send(Err("Chromium exited before opening DevTools socket.".into()));
         });
 
-        let ws_url = ws_rx
+        let connected = ws_rx
             .recv_timeout(Duration::from_secs(10))
-            .map_err(|_| "Timed out waiting for headless Chromium.".to_owned())??;
-
-        let ws = WsClient::connect(&ws_url)?;
-        Ok(Self {
-            child,
-            ws,
-            user_data_dir,
-            next_id: 1,
-            pending_events: Vec::new(),
-        })
+            .map_err(|_| "Timed out waiting for headless Chromium.".to_owned())
+            .flatten()
+            .and_then(|ws_url| WsClient::connect(&ws_url));
+        match connected {
+            Ok(ws) => Ok(Self {
+                child,
+                ws,
+                user_data_dir,
+                next_id: 1,
+                pending_events: Vec::new(),
+            }),
+            Err(err) => {
+                stop(&mut child, &user_data_dir);
+                Err(err)
+            }
+        }
     }
 
-    fn send_only(&mut self, session_id: Option<&str>, method: &str, params: Value) -> Result<u64, String> {
+    fn write(
+        &mut self,
+        session_id: Option<&str>,
+        method: &str,
+        params: Value,
+    ) -> Result<u64, String> {
         let id = self.next_id;
         self.next_id += 1;
         let mut msg = json!({
@@ -1244,9 +1444,20 @@ impl CdpBrowser {
         self.ws.send_text(&msg.to_string())?;
         Ok(id)
     }
+}
 
-    fn call(&mut self, session_id: Option<&str>, method: &str, params: Value) -> Result<Value, String> {
-        let id = self.send_only(session_id, method, params)?;
+impl Cdp for CdpBrowser {
+    fn send(&mut self, session_id: Option<&str>, method: &str, params: Value) {
+        let _ = self.write(session_id, method, params);
+    }
+
+    fn call(
+        &mut self,
+        session_id: Option<&str>,
+        method: &str,
+        params: Value,
+    ) -> Result<Value, String> {
+        let id = self.write(session_id, method, params)?;
         let deadline = Instant::now() + Duration::from_secs(15);
         while Instant::now() < deadline {
             if let Some(text) = self.ws.read_text(Duration::from_millis(50))?
@@ -1279,10 +1490,35 @@ impl CdpBrowser {
     }
 
     fn shutdown(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-        let _ = std::fs::remove_dir_all(&self.user_data_dir);
+        let _ = self.write(None, "Browser.close", json!({}));
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < deadline && matches!(self.child.try_wait(), Ok(None)) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        stop(&mut self.child, &self.user_data_dir);
     }
+}
+
+fn keep_only_stdio(command: &mut Command) {
+    use std::os::unix::process::CommandExt;
+    // SAFETY: the hook runs between fork and exec and only makes async-signal-safe system calls.
+    unsafe {
+        command.pre_exec(|| {
+            #[cfg(target_os = "linux")]
+            libc::close_range(3, libc::c_uint::MAX, libc::CLOSE_RANGE_CLOEXEC as libc::c_int);
+            #[cfg(not(target_os = "linux"))]
+            for fd in 3..libc::sysconf(libc::_SC_OPEN_MAX) as libc::c_int {
+                libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
+            }
+            Ok(())
+        });
+    }
+}
+
+fn stop(child: &mut Child, user_data_dir: &Path) {
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = std::fs::remove_dir_all(user_data_dir);
 }
 
 struct WsClient {
@@ -1471,5 +1707,217 @@ impl WsClient {
         }
         self.buf.drain(..idx + payload_len);
         Some((fin, opcode, payload))
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod fake {
+    use super::*;
+    use std::{collections::VecDeque, rc::Rc};
+
+    pub(crate) type Calls = Rc<RefCell<Vec<(String, Value)>>>;
+    pub(crate) type Events = Rc<RefCell<VecDeque<Value>>>;
+
+    pub(crate) struct Browser {
+        calls: Calls,
+        events: Events,
+        made: u32,
+    }
+
+    impl Browser {
+        pub(super) fn launcher(calls: &Calls, events: &Events) -> Box<dyn FnMut() -> Result<Self, String>> {
+            let (calls, events) = (calls.clone(), events.clone());
+            Box::new(move || {
+                calls.borrow_mut().push(("launch".into(), Value::Null));
+                Ok(Self {
+                    calls: calls.clone(),
+                    events: events.clone(),
+                    made: 0,
+                })
+            })
+        }
+    }
+
+    impl Cdp for Browser {
+        fn call(
+            &mut self,
+            _session_id: Option<&str>,
+            method: &str,
+            params: Value,
+        ) -> Result<Value, String> {
+            self.calls.borrow_mut().push((method.to_owned(), params));
+            self.made += 1;
+            Ok(match method {
+                "Target.createBrowserContext" => json!({ "browserContextId": "offline" }),
+                "Target.createTarget" => json!({ "targetId": format!("target-{}", self.made) }),
+                "Target.attachToTarget" => json!({ "sessionId": format!("session-{}", self.made) }),
+                "Page.getFrameTree" => json!({ "frameTree": { "frame": { "id": "frame" } } }),
+                _ => json!({}),
+            })
+        }
+
+        fn send(&mut self, _session_id: Option<&str>, method: &str, params: Value) {
+            self.calls.borrow_mut().push((method.to_owned(), params));
+        }
+
+        fn poll_event(&mut self) -> Option<Value> {
+            self.events.borrow_mut().pop_front()
+        }
+
+        fn shutdown(&mut self) {
+            self.calls.borrow_mut().push(("shutdown".into(), Value::Null));
+        }
+    }
+
+    pub(crate) fn install() -> Calls {
+        let calls = Calls::default();
+        let worker = Worker::new(Browser::launcher(&calls, &Events::default()));
+        STORE.with(|store| store.link.replace(Some(Link::inline(worker))));
+        calls
+    }
+
+    pub(crate) fn shown() -> usize {
+        STORE.with(|store| store.surfaces.borrow().len())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn html(id: &str, html: &str) -> SurfaceSpec {
+        SurfaceSpec {
+            id: id.into(),
+            kind: SurfaceKind::Html,
+            title: "Preview".into(),
+            html: Some(html.into()),
+            src: None,
+            cwd: None,
+            width: 320,
+            height: 240,
+            open: true,
+        }
+    }
+
+    fn png_base64(rgba: [u8; 4]) -> String {
+        let mut bytes = Vec::new();
+        let mut encoder = png::Encoder::new(&mut bytes, 1, 1);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&rgba).unwrap();
+        writer.finish().unwrap();
+        STANDARD.encode(bytes)
+    }
+
+    #[test]
+    fn a_spawned_browser_inherits_no_descriptor_beyond_stdio() {
+        use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+        let file = std::fs::File::open("Cargo.toml").unwrap();
+        // SAFETY: dup returns a new descriptor this test owns; unlike try_clone it is inheritable.
+        let inheritable = unsafe { OwnedFd::from_raw_fd(libc::dup(file.as_raw_fd())) };
+        let mut command = Command::new("/bin/sh");
+        command
+            .arg("-c")
+            .arg(format!("test ! -e /dev/fd/{}", inheritable.as_raw_fd()));
+        keep_only_stdio(&mut command);
+        assert!(command.status().unwrap().success());
+    }
+
+    #[test]
+    fn a_repeated_frame_is_not_drawn_again() {
+        let events = fake::Events::default();
+        let mut worker = Worker::new(fake::Browser::launcher(&fake::Calls::default(), &events));
+        let snapshot = Arc::<Mutex<SurfaceSnapshot>>::default();
+        worker.handle(WorkerCmd::Open {
+            spec: html("a", "<p>a</p>"),
+            snapshot: snapshot.clone(),
+        });
+        let session = worker.tabs["a"].session_id.clone();
+        let mut draw = |rgba| {
+            events.borrow_mut().push_back(json!({
+                "method": "Page.screencastFrame",
+                "sessionId": session,
+                "params": { "data": png_base64(rgba), "sessionId": 1 },
+            }));
+            worker.drain_frames();
+            snapshot.lock().unwrap().pixels.signature()
+        };
+        let red = draw([255, 0, 0, 255]);
+        assert_eq!(draw([255, 0, 0, 255]), red);
+        assert_ne!(draw([0, 255, 0, 255]), red);
+    }
+
+    #[test]
+    #[ignore = "launches headless Chromium"]
+    fn inline_html_cannot_reach_loopback_or_the_network() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let mut worker = Worker::new(Box::new(CdpBrowser::launch));
+        let snapshot = Arc::<Mutex<SurfaceSnapshot>>::default();
+        worker.handle(WorkerCmd::Open {
+            spec: html("offline", "<p>offline</p>"),
+            snapshot: snapshot.clone(),
+        });
+        let status = snapshot.lock().unwrap().status.clone();
+        assert!(matches!(status, SurfaceStatus::Ready), "{status:?}");
+        let session = worker.tabs["offline"].session_id.clone();
+        let mut fetch = |url: String| {
+            let reached = worker
+                .browser
+                .as_mut()
+                .unwrap()
+                .call(
+                    Some(&session),
+                    "Runtime.evaluate",
+                    json!({
+                        "expression": format!("fetch({url:?}, {{ mode: 'no-cors' }}).then(() => 'reached', () => 'refused')"),
+                        "awaitPromise": true,
+                        "returnByValue": true,
+                    }),
+                )
+                .unwrap();
+            reached["result"]["value"].as_str().map(str::to_owned)
+        };
+        let loopback = fetch(format!("http://127.0.0.1:{port}/"));
+        let named = fetch(format!("http://localhost:{port}/"));
+        let outside = fetch("https://example.com/".into());
+        let connected = listener.accept().is_ok();
+
+        let browser = worker.browser.as_mut().unwrap();
+        let online = browser
+            .call(None, "Target.createTarget", json!({ "url": "about:blank" }))
+            .unwrap();
+        let attached = browser
+            .call(
+                None,
+                "Target.attachToTarget",
+                json!({ "targetId": online["targetId"], "flatten": true }),
+            )
+            .unwrap();
+        browser
+            .call(
+                attached["sessionId"].as_str(),
+                "Runtime.evaluate",
+                json!({
+                    "expression": format!("fetch('http://127.0.0.1:{port}/', {{ mode: 'no-cors', signal: AbortSignal.timeout(1000) }}).catch(() => 0)"),
+                    "awaitPromise": true,
+                }),
+            )
+            .unwrap();
+        let listener_works = listener.accept().is_ok();
+
+        let profile = browser.user_data_dir.clone();
+        worker.handle(WorkerCmd::Close {
+            id: "offline".into(),
+        });
+        assert!(worker.browser.is_none(), "the last tab stops Chromium");
+        assert!(!profile.exists(), "Chromium left its profile behind");
+        assert_eq!(loopback.as_deref(), Some("refused"));
+        assert_eq!(named.as_deref(), Some("refused"));
+        assert_eq!(outside.as_deref(), Some("refused"));
+        assert!(!connected, "the page reached a loopback listener");
+        assert!(listener_works, "a page with the network reaches the listener");
     }
 }

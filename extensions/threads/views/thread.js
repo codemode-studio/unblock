@@ -1178,6 +1178,7 @@ function renderMarkdown(
           cwd: links?.cwd,
           width: surfaceW,
           height: 320,
+          open: true,
         })
       : null,
     ...embeds.map((embed, idx) =>
