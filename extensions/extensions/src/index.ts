@@ -448,7 +448,14 @@ export default Extension.make({
                   Effect.andThen(undoing(changes.delete(commit)), undoing(repository.drop(commit))),
                 ),
               );
-            }).pipe(Effect.onError(() => undoing(fs.rename(folder, root))));
+            }).pipe(
+              Effect.onError(() =>
+                Effect.andThen(
+                  status?.enabled === false ? undoing(disable(id)) : Effect.void,
+                  undoing(fs.rename(folder, root)),
+                ),
+              ),
+            );
             yield* prune;
             return change;
           }),

@@ -649,6 +649,9 @@ describe("extension lifecycle and per-space setup", () => {
           code: simpleExtension("stays", "pong"),
         });
         const original = filesOf(root);
+        writeSpaceExtension(home, "default", "stays-off", {
+          code: simpleExtension("stays-off", "pong"),
+        });
 
         try {
           const info = await startSpace(home, env);
@@ -657,6 +660,8 @@ describe("extension lifecycle and per-space setup", () => {
             Effect.gen(function* () {
               const person: Caller = { who: "person", level: "full-access" };
               yield* active("stays");
+              yield* active("stays-off");
+              yield* invoke("extensions.setEnabled", { id: "stays-off", enabled: false });
 
               inStore(
                 home,
@@ -665,6 +670,8 @@ describe("extension lifecycle and per-space setup", () => {
                   BEGIN SELECT RAISE(ABORT, 'refused by the test'); END`,
               );
               const refused = yield* why(removeAs(person, "stays"));
+              yield* Effect.flip(removeAs(person, "stays-off"));
+              yield* waitForExtension((all) => all.get("stays-off")?.state === "disabled");
               const afterRefusal = {
                 files: filesOf(root),
                 keptFolders: NodeFS.readdirSync(
@@ -672,6 +679,7 @@ describe("extension lifecycle and per-space setup", () => {
                 ),
                 history: gitIn(extensions, "log", "--format=%s").split("\n"),
                 unrecorded: (yield* invoke<{ diff: string }>("extensions.diff", {})).diff,
+                disabledOne: yield* statusOf("stays-off"),
               };
 
               inStore(home, "DROP TRIGGER refuse_removals");
@@ -691,6 +699,7 @@ describe("extension lifecycle and per-space setup", () => {
               keptFolders: [],
               history: ["Start recording changes"],
               unrecorded: "",
+              disabledOne: { source: "space", state: "disabled" },
             },
             later: "pong",
           });
