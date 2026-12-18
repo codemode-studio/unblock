@@ -537,6 +537,15 @@ const make = Effect.gen(function* () {
                 }),
               )
             : extensions.setEnabled(other, enabled),
+        disableMissing: (other) =>
+          activating
+            ? Effect.fail(
+                new Extensions.ExtensionToggleFailed({
+                  id: other,
+                  reason: `${id} tried to disable ${other} while activating. Try it from a command instead.`,
+                }),
+              )
+            : extensions.disableMissing(other),
       };
       return activation.pipe(
         Effect.provideService(ExtensionContext, { id, manifest, locales }),
