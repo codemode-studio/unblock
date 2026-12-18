@@ -229,7 +229,7 @@ describe("updates to the stable checkout", () => {
 
       const agent = { who: "agent", thread: "thread-1", level: "full-access" } as const;
       for (const id of ["updater.prepare", "updater.restart"]) {
-        expect(await as(agent, id)).toContain("A thread's agent can check for updates but not");
+        expect(await as(agent, id)).toBe(`${id} is not available to agents.`);
       }
       expect(refusal("updater.restart")).toContain("No update is ready.");
 

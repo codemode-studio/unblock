@@ -6,7 +6,6 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@unblock/contracts": "workspace:*",
     "@unblock/sdk": "workspace:*",
     "effect": "catalog:"
   },

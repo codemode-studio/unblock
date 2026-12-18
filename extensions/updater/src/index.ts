@@ -3,7 +3,6 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
-import type { Caller } from "@unblock/contracts/caller";
 import { Command, Extension, Extensions, KernelHome, Setting, Stream } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -60,7 +59,7 @@ const Check = Command.make("updater.check", {
   description:
     "Fetches release tags and answers the running version and the newest release on the update track.",
   access: "read",
-  expose: ["palette", "cli", "agent"],
+  expose: ["palette", "cli"],
   input: Schema.Struct({}),
   output: State,
 });
@@ -70,7 +69,7 @@ const Prepare = Command.make("updater.prepare", {
   description:
     "Checks out the newest release on the update track beside the running version and builds it there, in the background. updater.state follows its steps.",
   access: "admin",
-  expose: ["palette", "cli", "agent"],
+  expose: ["palette", "cli"],
   input: Schema.Struct({}),
   output: State,
 });
@@ -80,7 +79,7 @@ const Restart = Command.make("updater.restart", {
   description:
     "Stops the kernel, switches to the prepared release and starts it, going back to the running version when it does not start. With window, opens the desktop again.",
   access: "admin",
-  expose: ["palette", "cli", "agent"],
+  expose: ["palette", "cli"],
   input: Schema.Struct({ window: Schema.optional(Schema.Boolean) }),
   output: State,
 });
@@ -97,16 +96,6 @@ const Changes = Stream.make("updater.state", {
 const decodeChecked = Schema.decodeUnknownEffect(Schema.fromJsonString(Checked));
 const decodeStep = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ step: Step })));
 const decodeTrack = Schema.decodeUnknownOption(Track);
-
-const exceptThreadAgent = (caller: Caller) =>
-  caller.thread === undefined
-    ? Effect.void
-    : Effect.fail(
-        new Command.Failure({
-          reason:
-            "A thread's agent can check for updates but not install them. Ask the person to update in Settings or with `un run`.",
-        }),
-      );
 
 const refuse = (reason: string) => new Command.Failure({ reason });
 
@@ -239,9 +228,8 @@ export default Extension.make({
 
     yield* Command.handle(Check, () => Effect.andThen(check, SubscriptionRef.get(state)));
 
-    yield* Command.handle(Prepare, (_, caller) =>
+    yield* Command.handle(Prepare, () =>
       Effect.gen(function* () {
-        yield* exceptThreadAgent(caller);
         const started = yield* busy.withPermit(
           Effect.gen(function* () {
             const current = yield* supported;
@@ -261,9 +249,8 @@ export default Extension.make({
       }),
     );
 
-    yield* Command.handle(Restart, ({ window }, caller) =>
+    yield* Command.handle(Restart, ({ window }) =>
       Effect.gen(function* () {
-        yield* exceptThreadAgent(caller);
         const current = yield* supported;
         if (current.phase !== "ready") {
           return yield* refuse("No update is ready. Download one first.");

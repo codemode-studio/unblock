@@ -1169,9 +1169,6 @@ importers:
 
   extensions/updater:
     dependencies:
-      '@unblock/contracts':
-        specifier: workspace:*
-        version: link:../../packages/contracts
       '@unblock/sdk':
         specifier: workspace:*
         version: link:../../packages/sdk
