@@ -360,6 +360,72 @@ describe("extension lifecycle and per-space setup", () => {
   );
 
   it(
+    "refuses to remove an extension an enabled one requires unless a built-in takes its place",
+    SLOW,
+    async () => {
+      await withShortFolder(async (runtime) => {
+        const home = NodePath.join(runtime, "home");
+        const env = { XDG_RUNTIME_DIR: runtime };
+        const baseRoot = writeSpaceExtension(home, "default", "dep-base", {
+          code: simpleExtension("dep-base", "base"),
+        });
+        writeSpaceExtension(home, "default", "dep-child", {
+          code: simpleExtension("dep-child", "child"),
+          requires: ["dep-base"],
+        });
+        writeSpaceExtension(home, "default", "machines", {
+          code: simpleExtension("machines", "override"),
+        });
+
+        try {
+          const info = await startSpace(home, env);
+          const result = await onSocket(
+            info.socket,
+            Effect.gen(function* () {
+              const person: Caller = { who: "person", level: "full-access" };
+              const sourceOf = (id: string) =>
+                Effect.map(
+                  invoke<ReadonlyArray<ExtensionStatus>>("extensions.list", {}),
+                  (all) => all.find((each) => each.id === id)?.source,
+                );
+              yield* active("dep-child");
+
+              const required = yield* why(removeAs(person, "dep-base"));
+              const requiredFolderKept = NodeFS.existsSync(baseRoot);
+
+              const overriding = yield* sourceOf("machines");
+              yield* removeAs(person, "machines");
+              yield* waitForExtension((all) => all.get("machines")?.source === "builtin");
+
+              yield* invoke("extensions.setEnabled", { id: "dep-child", enabled: false });
+              yield* removeAs(person, "dep-base");
+
+              return {
+                required,
+                requiredFolderKept,
+                overriding,
+                afterOverrideRemoved: yield* sourceOf("machines"),
+                removedOnceNothingRequiresIt: !NodeFS.existsSync(baseRoot),
+              };
+            }),
+          );
+
+          expect(result).toEqual({
+            required:
+              "extensions.remove failed: dep-base cannot be removed while an enabled extension requires it. Disable or remove that extension first.",
+            requiredFolderKept: true,
+            overriding: "space",
+            afterOverrideRemoved: "builtin",
+            removedOnceNothingRequiresIt: true,
+          });
+        } finally {
+          await stopSpace(home, env);
+        }
+      });
+    },
+  );
+
+  it(
     "enforces foundations, dependency integrity, restart persistence, safe rollback and space isolation",
     SLOW,
     async () => {

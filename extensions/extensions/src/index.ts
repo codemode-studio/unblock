@@ -246,6 +246,16 @@ export default Extension.make({
         return yield* failure(`No extension named ${id} in the space's extension folder.`);
       });
 
+    const hasBuiltIn = (id: string) =>
+      Effect.forEach(
+        extensions.sources.filter(({ source }) => source === "builtin"),
+        ({ directory }) =>
+          fs.stat(path.join(directory, id)).pipe(
+            Effect.map((info) => info.type === "Directory"),
+            Effect.catch(() => Effect.succeed(false)),
+          ),
+      ).pipe(Effect.map((found) => found.includes(true)));
+
     const recorded = (id: string) =>
       Effect.flatMap(changes.get(id), (change) =>
         Option.isSome(change)
@@ -352,6 +362,12 @@ export default Extension.make({
             if (kind !== "Directory") {
               return yield* failure(
                 `${root} is not a folder, so it is not an extension. Delete it yourself.`,
+              );
+            }
+            const status = (yield* extensions.list).find((each) => each.id === id);
+            if (status?.canDisable === false && !(yield* hasBuiltIn(id))) {
+              return yield* failure(
+                `${id} cannot be removed while an enabled extension requires it. Disable or remove that extension first.`,
               );
             }
             yield* repository.record(
