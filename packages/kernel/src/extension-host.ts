@@ -121,6 +121,11 @@ const SLOW_UNLOAD = "10 seconds";
 const WATCH_RESTART_DELAY = 100;
 const WATCH_RETRY_LIMIT = 5_000;
 const WALK_CONCURRENCY = 16;
+/**
+ * Linux without multigrain timestamps stamps a file from a clock that advances
+ * once a tick, at worst every 10 ms.
+ */
+const TIMESTAMP_TICK = 10;
 const DISABLED_STORE_ID = ExtensionId.make("extensions");
 const DISABLED_STORE_KEY = "host.disabledExtensions";
 const isExtensionId = Schema.is(ExtensionId);
@@ -361,9 +366,9 @@ const make = Effect.gen(function* () {
 
   /**
    * Each of an extension's own files with its size, time and inode, as one
-   * string. Undefined, which equals no other, when a file changed in the
-   * millisecond the walk began or later, since a write after it in that
-   * millisecond could leave all three the same.
+   * string. Undefined, which equals no other, when a file's time is within a
+   * timestamp tick of the walk's start or later, since a write after the walk
+   * in that tick could leave all three the same.
    */
   const filesOf = Effect.fnUntraced(function* (root: string, source: ExtensionSource) {
     const began = yield* Clock.currentTimeMillis;
@@ -381,7 +386,7 @@ const make = Effect.gen(function* () {
                 Effect.flatMap(({ type, size, mtime, ino }) => {
                   if (entry.type === "Unknown" && type === "Directory") return walk(file);
                   const time = Option.getOrUndefined(mtime)?.getTime();
-                  if (time !== undefined && time >= began) racy = true;
+                  if (time !== undefined && time >= began - TIMESTAMP_TICK) racy = true;
                   return Effect.succeed([
                     `${path.relative(root, file)} ${size} ${time} ${Option.getOrUndefined(ino)}`,
                   ]);
