@@ -1,0 +1,50 @@
+name: Release
+
+on:
+  schedule:
+    # Avoid minute zero, when GitHub scheduled jobs are busiest.
+    - cron: "23 4 * * *"
+  workflow_dispatch:
+    inputs:
+      track:
+        description: "nightly tags the newest main commit whose CI passed; stable promotes the latest nightly's commit"
+        required: true
+        default: nightly
+        type: choice
+        options:
+          - nightly
+          - stable
+      version:
+        description: "Stable version to tag instead of the one the latest nightly previewed, such as 0.2.0"
+        required: false
+        type: string
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  tag:
+    name: Tag ${{ inputs.track || 'nightly' }}
+    if: github.repository == 'codemode-studio/unblock' && github.ref == 'refs/heads/main'
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: package.json
+      - name: Tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TRACK: ${{ inputs.track || 'nightly' }}
+          VERSION: ${{ inputs.version }}
+        run: node scripts/release.ts "$TRACK" ${VERSION:+--version "$VERSION"} --push
