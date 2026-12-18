@@ -71,6 +71,23 @@ fn the_palette_lists_what_can_run_now_filters_and_runs_it() {
     let (mut rt, rx) = live_header();
     chord(&mut rt, 'k', rune::Mods::default());
     assert!(rt.find("page-palette").is_some());
+    let [_, top, _, unfiltered] = rect(&rt, "page-palette");
+    let fields = rt
+        .elements()
+        .into_iter()
+        .filter(|e| {
+            let ours = e.key.as_deref().is_some_and(|key| key.starts_with("palette-"));
+            !e.exiting && e.role == "textbox" && ours
+        })
+        .map(|e| e.rect[1] - top)
+        .collect::<Vec<_>>();
+    assert!(
+        matches!(fields[..], [offset] if offset < 48.),
+        "the palette is one search field in its first row: {fields:?}"
+    );
+    assert!(focused(&rt).is_some_and(|key| key == "palette-query"));
+    assert!(!shows(&rt, "Commands"), "with no title row above it");
+    assert!(unfiltered <= 460.);
     let listing = rx.try_recv().expect("list the kernel's commands");
     assert_eq!(listing["method"], "command.list");
     let entry = |id: &str, title: &str, access: &str, required: Value| {
@@ -103,6 +120,12 @@ fn the_palette_lists_what_can_run_now_filters_and_runs_it() {
     rt.paste("sidebar");
     rt.frame(0.2);
     assert!(rt.find("palette-sidebar.toggle").is_some() && rt.find("palette-chat.new").is_none());
+    let [_, top, _, height] = rect(&rt, "page-palette");
+    let [_, row_top, _, row_height] = rect(&rt, "palette-sidebar.toggle");
+    assert!(
+        height < unfiltered && top + height - (row_top + row_height) <= 8.,
+        "the list ends where its results do"
+    );
     assert!(shows(&rt, if cfg!(target_os = "macos") { "⌘B" } else { "Ctrl B" }));
     press(&mut rt, rune::Key::Enter);
     rt.frame(0.5);

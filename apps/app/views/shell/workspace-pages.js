@@ -1115,7 +1115,7 @@ function modalFrame(
   { pageKey, title, symbol, width, height, headerActions = [], body, footer },
 ) {
   const focusReturn =
-    pageKey === "page-search" || pageKey === "page-palette"
+    pageKey === "page-search"
       ? "search"
       : pageKey === "page-inbox"
         ? "Inbox"
@@ -1276,58 +1276,83 @@ function renderSearch(chrome) {
 
 function renderPalette(chrome) {
   const items = paletteItems();
-  const body = col({ key: "palette-body", w: "full", grow: 1, minH: 0, pad: 16, gap: 12 }, [
-    filterField(
+  return modal({ focusReturn: "search", onDismiss: close }, [
+    box(
       {
-        id: "palette-query",
-        focusRequest: palette.revision,
-        placeholder: "Search commands",
-        autoFocus: true,
-        value: palette.query,
-        valueVersion: palette.revision,
-        keepText: true,
-        onChange: ({ text }) => {
-          palette.query = text;
-        },
-        onSubmit: () => runPaletteItem(items[0]),
-        onEscape: close,
+        key: "page-palette",
+        role: "dialog",
+        label: "Commands",
+        w: Math.min(600, chrome.width - 48),
+        fill: "surface-floating",
+        radius: radius.panel,
+        shadow: "overlay",
       },
-      palette.query
-        ? () => {
-            palette.query = "";
-            palette.revision++;
-          }
-        : null,
+      [
+        col({ w: "full", radius: radius.panel, clip: true }, [
+          row({ key: "palette-header", w: "full", h: 48, px: 16, align: "center", shrink: false }, [
+            searchField(
+              {
+                id: "palette-query",
+                focusRequest: palette.revision,
+                placeholder: "Search commands",
+                autoFocus: true,
+                value: palette.query,
+                valueVersion: palette.revision,
+                keepText: true,
+                onChange: ({ text }) => {
+                  palette.query = text;
+                },
+                onSubmit: () => runPaletteItem(items[0]),
+                onEscape: close,
+              },
+              palette.query
+                ? () => {
+                    palette.query = "";
+                    palette.revision++;
+                  }
+                : null,
+              true,
+            ),
+          ]),
+          box({ key: "palette-header-rule", w: "full", h: 1, shrink: false, fill: "border-weak" }),
+          palette.error
+            ? box({ w: "full", px: 16, pt: 8, shrink: false }, [
+                feedback("palette-error", palette.error, {
+                  dismiss: () => {
+                    palette.error = null;
+                  },
+                }),
+              ])
+            : null,
+          col(
+            {
+              key: "palette-results",
+              w: "full",
+              maxH: Math.min(460, chrome.height - 48) - 49,
+              pad: 8,
+              gap: 2,
+              scrollY: true,
+            },
+            [
+              items.length
+                ? items.map((item) =>
+                    menuItem({
+                      key: "palette-" + item.id,
+                      title: item.title,
+                      trailing: keymap.label(item.id)
+                        ? [label(keymap.label(item.id), "reference")]
+                        : [],
+                      disabled: !!palette.runKey,
+                      onPress: () => runPaletteItem(item),
+                    }),
+                  )
+                : label("No matching commands.", "meta", { key: "palette-empty", px: 6, py: 8 }),
+            ],
+          ),
+        ]),
+      ],
     ),
-    palette.error
-      ? feedback("palette-error", palette.error, {
-          dismiss: () => {
-            palette.error = null;
-          },
-        })
-      : null,
-    col({ key: "palette-results", w: "full", grow: 1, minH: 0, scrollY: true, gap: 2 }, [
-      items.length
-        ? items.map((item) =>
-            menuItem({
-              key: "palette-" + item.id,
-              title: item.title,
-              trailing: keymap.label(item.id) ? [label(keymap.label(item.id), "reference")] : [],
-              disabled: !!palette.runKey,
-              onPress: () => runPaletteItem(item),
-            }),
-          )
-        : label("No matching commands.", "meta", { key: "palette-empty", px: 6, py: 8 }),
-    ]),
   ]);
-  return modalFrame(chrome, {
-    pageKey: "page-palette",
-    title: "Commands",
-    symbol: "search",
-    width: 600,
-    height: 460,
-    body,
-  });
 }
 
 function defaultWorkspace(projectId) {
