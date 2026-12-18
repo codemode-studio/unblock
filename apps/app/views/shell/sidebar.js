@@ -1259,6 +1259,35 @@ function adjacentRow(snapshot, id, direction) {
   return order[index + direction]?.target ?? null;
 }
 
+const threadJumps = Array.from({ length: 9 }, (_, index) => "thread.jump." + (index + 1));
+
+function navigation(snapshot, selection, select) {
+  const threads = (snapshot.list?.focusOrder ?? [])
+    .map((entry) => entry.target)
+    .filter((id) => snapshot.threads.has(id));
+  const open = (id) => id && select(id);
+  const step = (by) =>
+    threads.includes(selection) && open(threads[threads.indexOf(selection) + by]);
+  const pages = snapshot.live?.connected ? snapshot.live.pages : null;
+  const run = {
+    "chat.new": () => select("new"),
+    "thread.previous": () => step(-1),
+    "thread.next": () => step(1),
+    ...(pages
+      ? {
+          "projectSearch.toggle": () => pages.toggle("search"),
+          "commandPalette.toggle": ({ available }) => pages.togglePalette(available),
+        }
+      : {}),
+  };
+  threadJumps.forEach((command, index) => {
+    run[command] = () => open(threads[index]);
+  });
+  return shortcuts({ commands: Object.keys(run), onPress: (event) => run[event.command](event) }, [
+    box({ key: "navigation-shortcuts", w: 0, h: 0 }),
+  ]);
+}
+
 function rowVersion(model, index, selection, live) {
   const entry = model.entries[index];
   if (entry.key === "projects") return live?.addProject ? "1" : "0";
@@ -1715,21 +1744,13 @@ function render(
   );
   const searchButton = live
     ? live.pages
-      ? shortcuts(
-          {
-            keys: live.connected ? ["mod+k"] : [],
-            onPress: () => live.pages.toggle("search"),
-          },
-          [
-            iconButton({
-              key: "search",
-              title: "Search",
-              symbol: "search",
-              pressed: activePage === "search",
-              onPress: live.connected ? () => live.pages.toggle("search") : undefined,
-            }),
-          ],
-        )
+      ? iconButton({
+          key: "search",
+          title: "Search",
+          symbol: "search",
+          pressed: activePage === "search",
+          onPress: live.connected ? () => live.pages.toggle("search") : undefined,
+        })
       : null
     : iconButton({ key: "search", title: "Search", symbol: "search" });
   const titlebar = windowDrag([
@@ -1798,5 +1819,6 @@ module.exports = {
   closeThreadMenu,
   startRenameThread,
   adjacentRow,
+  navigation,
   expandAll,
 };

@@ -1,4 +1,8 @@
-const factories = [require("./threads-settings"), require("./github-settings")];
+const factories = [
+  require("./threads-settings"),
+  require("./github-settings"),
+  require("./shortcuts-settings"),
+];
 
 module.exports = function createSettingsViews(host) {
   const views = new Map();

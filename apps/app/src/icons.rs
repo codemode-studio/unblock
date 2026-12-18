@@ -75,6 +75,7 @@ static ICONS: &[Icon] = &[
     Icon::svg("theme", include_str!("../icons/theme.svg")),
     Icon::svg("account", include_str!("../icons/account.svg")),
     Icon::svg("settings", include_str!("../icons/settings.svg")),
+    Icon::svg("keyboard", include_str!("../icons/keyboard.svg")),
     Icon::svg("terminal", include_str!("../icons/terminal.svg")),
     Icon::svg("access", include_str!("../icons/access.svg")),
     Icon::svg("attach", include_str!("../icons/attach.svg")),

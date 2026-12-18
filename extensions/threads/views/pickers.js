@@ -1,6 +1,5 @@
 const {
   agentIcon,
-  chord,
   control,
   selection,
   tabSize,
@@ -12,6 +11,7 @@ const {
   dragHandle,
   feedback,
   icon,
+  keymap,
   label,
   layer,
   menu,
@@ -310,7 +310,7 @@ function traitsOf(model, options) {
 }
 
 function shortcutLabel(index) {
-  return index < limit ? chord(String(index + 1)) : "";
+  return index < limit ? keymap.label("modelPicker.jump." + (index + 1)) : "";
 }
 
 function section(title) {
@@ -1086,6 +1086,14 @@ function controls(thread, providers, actions) {
   const { effort, symbols, summary } = traitsOf(entry?.model, pick.options);
   const picking = open === "model" || open === "presets";
   const field = "composer-" + thread.threadId;
+  function togglePicker() {
+    if (picking) return close();
+    if (actions) {
+      tab = pick.provider;
+      actions.refreshModels();
+    }
+    toggle("model");
+  }
   return {
     access: row(
       {
@@ -1105,8 +1113,15 @@ function controls(thread, providers, actions) {
     ),
     model: shortcuts(
       {
-        keys: presets.slice(0, limit).map((_, index) => "mod+" + (index + 1)),
-        onPress: ({ index }) => apply(pick, presets[index], providers),
+        commands: [
+          ...presets.slice(0, limit).map((_, index) => "modelPicker.jump." + (index + 1)),
+          ...(canPick ? ["modelPicker.toggle"] : []),
+        ],
+        context: picking ? { modelPickerOpen: true } : {},
+        onPress: ({ command, index }) =>
+          command === "modelPicker.toggle"
+            ? togglePicker()
+            : apply(pick, presets[index], providers),
       },
       [
         row(
@@ -1115,16 +1130,7 @@ function controls(thread, providers, actions) {
             role: "button",
             label: "Model: " + (summary ? name + ", " + summary : name),
             focusable: canPick,
-            onPress: canPick
-              ? () => {
-                  if (picking) return close();
-                  if (actions) {
-                    tab = pick.provider;
-                    actions.refreshModels();
-                  }
-                  toggle("model");
-                }
-              : undefined,
+            onPress: canPick ? togglePicker : undefined,
             minW: 0,
             h: 28,
             px: 8,

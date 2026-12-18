@@ -1,0 +1,277 @@
+fn shortcut_snapshot(edit: impl FnOnce(&mut Vec<Value>)) -> Value {
+    let mut snapshot: Value =
+        serde_json::from_str(include_str!("../../../fixtures/shortcuts.bindings.json")).unwrap();
+    edit(snapshot["bindings"].as_array_mut().unwrap());
+    snapshot
+}
+
+fn rebound(command: &str, key: char) -> Value {
+    shortcut_snapshot(|bindings| {
+        let binding = bindings
+            .iter_mut()
+            .find(|binding| binding["command"] == command)
+            .unwrap();
+        binding["key"] = json!(format!("mod+{key}"));
+        binding["shortcut"]["key"] = json!(key.to_string());
+        binding["source"] = json!("custom");
+    })
+}
+
+fn sidebar_width(rt: &Runtime<Window>) -> f32 {
+    rect(rt, "sidebar-clip")[2]
+}
+
+fn finding(rt: &Runtime<Window>) -> bool {
+    rt.elements()
+        .iter()
+        .any(|e| !e.exiting && e.key.as_deref().is_some_and(|key| key.starts_with("find-")))
+}
+
+#[test]
+fn a_rebound_key_runs_its_command_and_the_old_key_stops() {
+    let mut rt = desktop_runtime();
+    chord(&mut rt, 'b', rune::Mods::default());
+    assert_eq!(sidebar_width(&rt), 8., "the default key hides the sidebar");
+    chord(&mut rt, 'b', rune::Mods::default());
+    assert_eq!(sidebar_width(&rt), 280.);
+
+    rt.update(|window, _| window.set_shortcuts(&rebound("sidebar.toggle", 'e')));
+    rt.frame(0.016);
+    chord(&mut rt, 'b', rune::Mods::default());
+    assert_eq!(sidebar_width(&rt), 280., "the old key no longer runs it");
+    chord(&mut rt, 'e', rune::Mods::default());
+    assert_eq!(sidebar_width(&rt), 8., "the new key does");
+}
+
+#[test]
+fn a_condition_keeps_find_out_of_a_focused_terminal() {
+    let mut rt = desktop_runtime();
+    rt.click("thread-003");
+    rt.frame(0.5);
+    chord(&mut rt, 'j', rune::Mods::default());
+    assert!(
+        rt.find("terminal-view").is_some(),
+        "the terminal key opens the terminal"
+    );
+    assert!(focused(&rt).is_some_and(|key| key.starts_with("prompt-")));
+    chord(&mut rt, 'f', rune::Mods::default());
+    assert!(!finding(&rt), "Find stays out of a focused terminal");
+
+    rt.update(|_, tx| tx.focus("composer-thread-003", false));
+    rt.frame(0.016);
+    chord(&mut rt, 'f', rune::Mods::default());
+    assert!(finding(&rt), "outside the prompt the same key opens Find");
+
+    chord(&mut rt, 'j', rune::Mods::default());
+    assert!(rt.find("terminal-view").is_none(), "and its key closes it");
+}
+
+#[test]
+fn the_palette_lists_what_can_run_now_filters_and_runs_it() {
+    let (mut rt, rx) = live_header();
+    chord(&mut rt, 'k', rune::Mods::default());
+    assert!(rt.find("page-palette").is_some());
+    let listing = rx.try_recv().expect("list the kernel's commands");
+    assert_eq!(listing["method"], "command.list");
+    let entry = |id: &str, title: &str, access: &str, required: Value| {
+        json!({
+            "id": id, "extensionId": "x", "title": title, "access": access,
+            "expose": ["palette", "cli"],
+            "input": {"type": "object", "properties": {}, "required": required}
+        })
+    };
+    reply(
+        &mut rt,
+        &listing,
+        json!([
+            entry("inbox.refresh", "Refresh the inbox", "write", json!([])),
+            entry("threads.send", "Send a message", "write", json!(["threadId"])),
+            entry("settings.list", "List settings", "read", json!([])),
+        ]),
+    );
+    assert!(rt.find("palette-inbox.refresh").is_some());
+    assert!(
+        rt.find("palette-threads.send").is_none() && rt.find("palette-settings.list").is_none(),
+        "only actions that need no input are listed"
+    );
+    assert!(rt.find("palette-commandPalette.toggle").is_none());
+    assert!(
+        rt.find("palette-preview.refresh").is_none(),
+        "an action no view on screen handles is not offered"
+    );
+
+    rt.paste("sidebar");
+    rt.frame(0.2);
+    assert!(rt.find("palette-sidebar.toggle").is_some() && rt.find("palette-chat.new").is_none());
+    assert!(shows(&rt, if cfg!(target_os = "macos") { "⌘B" } else { "Ctrl B" }));
+    press(&mut rt, rune::Key::Enter);
+    rt.frame(0.5);
+    assert!(rt.find("page-palette").is_none());
+    assert_eq!(sidebar_width(&rt), 8., "Enter ran the first match");
+
+    chord(&mut rt, 'b', rune::Mods::default());
+    chord(&mut rt, 'k', rune::Mods::default());
+    assert!(rx.try_recv().is_ok_and(|call| call["method"] == "command.list"));
+    rt.paste("refresh");
+    rt.frame(0.2);
+    rt.click("palette-inbox.refresh");
+    rt.frame(0.2);
+    let refresh = next_page_rpc(&rx, "inbox.refresh");
+    assert_eq!(refresh["params"]["input"], json!({}));
+    assert!(rt.find("page-palette").is_some(), "it stays until the kernel answers");
+    fail_page_rpc(&mut rt, &refresh, "No code host is signed in.");
+    assert!(shows(&rt, "No code host is signed in."));
+    rt.click("palette-inbox.refresh");
+    rt.frame(0.2);
+    let again = next_page_rpc(&rx, "inbox.refresh");
+    reply(&mut rt, &again, json!({}));
+    assert!(rt.find("page-palette").is_none());
+}
+
+#[test]
+fn search_moved_to_its_own_key() {
+    let (mut rt, rx) = live_header();
+    chord(
+        &mut rt,
+        'f',
+        rune::Mods {
+            shift: true,
+            ..Default::default()
+        },
+    );
+    assert!(rt.find("page-search").is_some());
+    assert!(rx.try_recv().is_err());
+}
+
+fn open_shortcut_settings() -> (Runtime<Window>, Receiver<Value>) {
+    let (mut rt, rx) = live_header();
+    workspace_action(&mut rt, "open-settings");
+    rt.frame(0.2);
+    let list = next_page_rpc(&rx, "settings.list");
+    let ui = next_page_rpc(&rx, "settings.ui");
+    let machine = next_page_rpc(&rx, "machines.status");
+    let space = next_page_rpc(&rx, "spaces.current");
+    reply(&mut rt, &machine, json!({"name":"Studio"}));
+    reply(
+        &mut rt,
+        &space,
+        json!({"space":{"id":"personal","name":"Personal"}}),
+    );
+    let links = next_page_rpc(&rx, "machines.links");
+    reply(&mut rt, &links, json!({"links":[]}));
+    reply(&mut rt, &list, json!([]));
+    reply(
+        &mut rt,
+        &ui,
+        json!({
+            "pages": [
+                {"id":"general","extensionId":"settings","title":"General","icon":"settings","order":10},
+                {"id":"shortcuts","extensionId":"shortcuts","title":"Shortcuts","icon":"keyboard","order":30,"view":"shortcuts.page"}
+            ],
+            "sections": []
+        }),
+    );
+    rt.click("settings-nav-shortcuts");
+    rt.frame(0.3);
+    (rt, rx)
+}
+
+#[test]
+fn settings_record_clear_and_reset_a_shortcut_and_warn_about_a_shared_key() {
+    let (mut rt, rx) = open_shortcut_settings();
+    let keys = "shortcut-sidebar.toggle-0-keys";
+    assert!(shows(&rt, "Toggle sidebar") && shows(&rt, "No conflicts"));
+    assert_eq!(rect(&rt, "shortcut-sidebar.toggle-0")[3], 43.);
+    assert_eq!(rect(&rt, keys)[3], 32.);
+    assert!(rt.find("shortcut-sidebar.toggle-0-reset").is_none());
+
+    rt.click(keys);
+    rt.frame(0.2);
+    assert!(shows(&rt, "Record key") && rt.find(keys).is_none());
+    assert_eq!(rect(&rt, "shortcut-sidebar.toggle-0-recorder")[3], 32.);
+    press(&mut rt, rune::Key::Escape);
+    rt.frame(0.2);
+    assert!(
+        !shows(&rt, "Record key") && rt.find("page-settings").is_some(),
+        "Escape ends the recording and leaves Settings open"
+    );
+    assert!(rx.try_recv().is_err());
+
+    rt.click(keys);
+    rt.frame(0.2);
+    chord(&mut rt, 'b', rune::Mods::default());
+    let set = next_page_rpc(&rx, "shortcuts.set");
+    assert_eq!(
+        set["params"]["input"],
+        json!({"command":"sidebar.toggle","key":"mod+b","replace":{"key":"mod+b"}}),
+        "a key pressed while recording is recorded, not run"
+    );
+    assert_eq!(sidebar_width(&rt), 280.);
+    assert!(!shows(&rt, "Record key"));
+    fail_page_rpc(&mut rt, &set, "Only 256 shortcut rules can be saved.");
+    assert!(shows(&rt, "Only 256 shortcut rules can be saved."));
+
+    rt.click(keys);
+    rt.frame(0.2);
+    chord(&mut rt, 'k', rune::Mods::default());
+    let set = next_page_rpc(&rx, "shortcuts.set");
+    assert_eq!(set["params"]["input"]["key"], "mod+k");
+    let shared = shortcut_snapshot(|bindings| {
+        for binding in bindings.iter_mut() {
+            let other = match binding["command"].as_str() {
+                Some("sidebar.toggle") => "commandPalette.toggle",
+                Some("commandPalette.toggle") => "sidebar.toggle",
+                _ => continue,
+            };
+            binding["conflicts"] = json!([other]);
+            if other == "commandPalette.toggle" {
+                binding["key"] = json!("mod+k");
+                binding["shortcut"]["key"] = json!("k");
+                binding["source"] = json!("custom");
+            }
+        }
+    });
+    reply(&mut rt, &set, shared.clone());
+    deliver(&mut rt, "app:shortcuts", shared);
+    assert!(shows(&rt, "Also bound to Open command palette"));
+    assert!(shows(&rt, "Also bound to Toggle sidebar") && shows(&rt, "2 shortcuts conflict"));
+
+    rt.click("shortcut-sidebar.toggle-0-reset");
+    rt.frame(0.2);
+    let reset = next_page_rpc(&rx, "shortcuts.reset");
+    assert_eq!(reset["params"]["input"], json!({"command":"sidebar.toggle"}));
+    reply(&mut rt, &reset, shortcut_snapshot(|_| {}));
+    deliver(&mut rt, "app:shortcuts", shortcut_snapshot(|_| {}));
+    assert!(shows(&rt, "No conflicts"));
+
+    rt.click(keys);
+    rt.frame(0.2);
+    press(&mut rt, rune::Key::Backspace);
+    rt.frame(0.2);
+    let remove = next_page_rpc(&rx, "shortcuts.remove");
+    assert_eq!(
+        remove["params"]["input"],
+        json!({"command":"sidebar.toggle","key":"mod+b"})
+    );
+    let unassigned = shortcut_snapshot(|bindings| {
+        let binding = bindings
+            .iter_mut()
+            .find(|binding| binding["command"] == "sidebar.toggle")
+            .unwrap();
+        binding["when"] = json!("false");
+        binding["whenAst"] = json!({"type":"identifier","name":"false"});
+        binding["source"] = json!("custom");
+        binding["unassigned"] = json!(true);
+    });
+    reply(&mut rt, &remove, unassigned.clone());
+    deliver(&mut rt, "app:shortcuts", unassigned);
+    assert_eq!(
+        element(&rt, keys).label.as_deref(),
+        Some("Set shortcut"),
+        "a command without a key offers to set one"
+    );
+    rt.click("workspace-page-close");
+    rt.frame(0.3);
+    chord(&mut rt, 'b', rune::Mods::default());
+    assert_eq!(sidebar_width(&rt), 280., "and its old key does nothing");
+}

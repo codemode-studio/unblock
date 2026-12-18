@@ -30,6 +30,7 @@ Built-ins use the same SDK as extensions in a user's space. A folder's name is i
 | [terminal](extensions/terminal/)                                                                                     | Shells, replay, watchers and control                                             | Starts its own `@opencode/pty` daemon on demand                                                   |
 | [extensions](extensions/extensions/), [settings](extensions/settings/), [themes](extensions/themes/)                 | Changes to the user's setup                                                      | Record and undo edits, resolve preferences and theme tokens                                       |
 | [spaces](extensions/spaces/)                                                                                         | The spaces on this machine, and which one each kernel serves                     | Lists, creates, updates and removes spaces through `spaces.*` commands                            |
+| [shortcuts](extensions/shortcuts/)                                                                                   | Keyboard shortcuts: T3 Code's defaults and the rules saved over them             | Keeps rules in the `shortcuts.rules` setting and streams the resolved list to clients             |
 | [import](extensions/import/)                                                                                         | Projects, conversations and schedules brought in from other coding tools         | Defines `import/source`, with sources for T3 Code, Claude Code and Codex                          |
 
 ### `packages/`
@@ -92,6 +93,8 @@ The home kernel will supply views, layout and theme for a window. Remote machine
 | Shared crate       | Several features need the same facility     | Reusable rendering, input or storage primitives. Feature crates never depend on one another                |
 
 The app provides the `window` slot. The shell fills it and exposes smaller slots. A view can fill a compatible slot or replace a whole view by id. Keep files, processes, network and secrets behind commands. Generate types, documentation and Rust decoders from one additive view contract. Every extension will ship a `locales/` folder and be able to contribute options or custom sections to the Settings modal; see [Writing an extension](docs/writing-an-extension.md).
+
+A view names the shortcut commands it handles while it is on screen. The app follows `shortcuts.bindings`, finds the command a key is bound to and runs the newest view that names it. Conditions such as `terminalFocus` come from the views too, so the app knows no feature. Shortcut labels and the command palette read the same list.
 
 Cache renders by version and keep the last good drawing on failure. Native nodes own focus, motion and long lists. Preserve the timeline's scroll anchor during streaming, folding, pagination and reconnects. Keep drafts and selection local. The kernel decides how messages enter a run.
 
