@@ -1,0 +1,471 @@
+const { modal, shortcuts } = require("@rune/ui");
+const rpc = require("./rpc");
+const { ageOf } = require("./sidebar");
+const {
+  box,
+  button,
+  col,
+  feedback,
+  icon,
+  keymap,
+  label,
+  menuItem,
+  menuLayout,
+  noProject,
+  radius,
+  reveal,
+  row,
+  searchField,
+  tile,
+} = require("./view");
+
+const RECENT_THREAD_LIMIT = 12;
+const THREAD_LIMIT = 20;
+const SECONDARY_LIMIT = 3;
+const OPENERS = new Set(["commandPalette.toggle", "projectSearch.toggle"]);
+const MATCH_LABELS = {
+  branch: "Branch",
+  project: "Project",
+  "pull-request": "PR",
+  issue: "Issue",
+  environment: "Environment",
+  reference: "ID or link",
+};
+
+function fold(text) {
+  return String(text ?? "")
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+}
+
+function rank(query, title, ...terms) {
+  const name = fold(title);
+  if (name.startsWith(query)) return 2;
+  const words = query.split(/\s+/);
+  const texts = [name, ...terms.filter(Boolean).map(fold)];
+  if (!words.every((word) => texts.some((text) => text.includes(word)))) return 0;
+  return words.every((word) => name.includes(word)) ? 1.5 : 1;
+}
+
+function ranked(entries, query, terms) {
+  return entries
+    .map((entry) => Object.assign(entry, { score: rank(query, entry.title, ...terms(entry)) }))
+    .filter(({ score }) => score > 0)
+    .toSorted((left, right) => right.score - left.score)
+    .map((entry) => Object.assign(entry, { strong: entry.score >= 1.5 }));
+}
+
+function searchTerm(text) {
+  const trimmed = text.trim();
+  return text.startsWith(">") || trimmed.length < 2 ? null : trimmed;
+}
+
+function strong(group) {
+  return group.id !== "messages" && group.items.some((item) => item.strong);
+}
+
+function trailing(item) {
+  return [
+    item.status === "attention" ? icon("attention", "status-warning", 13) : null,
+    item.status === "working" ? icon("working", "text-interactive", 11) : null,
+    item.age ? label(item.age, "meta", { tabular: true }) : null,
+    item.shortcut ? label(item.shortcut, "reference") : null,
+  ];
+}
+
+module.exports = function createPalette({
+  ctx,
+  invoke,
+  request,
+  close,
+  selectThread,
+  openProject,
+}) {
+  const state = {
+    query: "",
+    revision: 0,
+    available: new Set(),
+    kernel: [],
+    listKey: null,
+    runKey: null,
+    error: null,
+    searchKey: null,
+    searching: null,
+    searched: null,
+    searchError: null,
+    submitWhenSearched: false,
+    highlighted: null,
+  };
+
+  function search(text) {
+    state.searchError = null;
+    state.searchKey = null;
+    const term = searchTerm(text);
+    if (!term || !ctx.connected || state.searched?.query === term) return;
+    state.searching = term;
+    state.searchKey = invoke("threads.search", { query: term, limit: THREAD_LIMIT });
+  }
+
+  function setQuery(text) {
+    state.query = text;
+    state.highlighted = null;
+    state.submitWhenSearched = false;
+    search(text);
+  }
+
+  function open(available) {
+    state.available = new Set(available);
+    state.error = null;
+    state.searched = null;
+    setQuery("");
+    state.revision++;
+    if (!ctx.connected || state.listKey) return;
+    state.listKey = request("command.list", { schemas: "input" });
+  }
+
+  function receive(frame) {
+    if (frame.id === state.listKey) {
+      state.listKey = null;
+      if (!frame.error)
+        state.kernel = frame.result
+          .filter(
+            (entry) =>
+              entry.expose.includes("palette") &&
+              entry.access !== "read" &&
+              !entry.input?.required?.length,
+          )
+          .toSorted((left, right) => left.title.localeCompare(right.title));
+      return true;
+    }
+    if (frame.id === state.runKey) {
+      state.runKey = null;
+      if (frame.error) state.error = rpc.reason(frame.error, "Couldn’t run the command.");
+      else close();
+      return true;
+    }
+    if (frame.id === state.searchKey) {
+      state.searchKey = null;
+      if (frame.error) {
+        state.submitWhenSearched = false;
+        state.searchError = rpc.reason(frame.error, "Unable to search threads.");
+        return true;
+      }
+      state.searched = { query: state.searching, matches: frame.result.matches };
+      if (state.submitWhenSearched) {
+        state.submitWhenSearched = false;
+        run(items()[0]);
+      }
+      return true;
+    }
+    return false;
+  }
+
+  function closed() {
+    state.searchKey = null;
+    state.submitWhenSearched = false;
+  }
+
+  function disconnect() {
+    state.listKey = null;
+    state.searchKey = null;
+    state.submitWhenSearched = false;
+    if (state.runKey) state.error = "Connection lost. Check before running the command again.";
+    state.runKey = null;
+  }
+
+  function actions() {
+    const local = keymap
+      .snapshot()
+      .commands.filter(({ id }) => state.available.has(id) && !OPENERS.has(id))
+      .map(({ id, title }) => ({ key: "palette-" + id, id, title, run: () => keymap.run(id) }));
+    const kernel = state.kernel.map(({ id, title }) => ({
+      key: "palette-" + id,
+      id,
+      title,
+      run() {
+        state.error = null;
+        state.runKey = invoke(id, {});
+      },
+    }));
+    return [...local, ...kernel].map((item) =>
+      Object.assign(item, { shortcut: keymap.label(item.id) }),
+    );
+  }
+
+  function threadItem(threadId, { title, projectId, detail, at, prefix = "palette-thread-" }) {
+    const thread = ctx.threads.get(threadId) ?? { threadId, title, projectId };
+    const project = thread.noProject
+      ? noProject
+      : (ctx.projectById.get(thread.projectId) ?? { title: thread.projectId });
+    const current = threadId === ctx.activeThread?.threadId;
+    return {
+      key: prefix + threadId,
+      title: thread.title || title || "Untitled thread",
+      detail:
+        detail ??
+        ([
+          project.noProject ? null : project.title,
+          thread.branch,
+          current ? "Current thread" : null,
+        ]
+          .filter(Boolean)
+          .join(" · ") ||
+          undefined),
+      project,
+      status: thread.needsYou ? "attention" : thread.working ? "working" : null,
+      age: ageOf(at ? { updatedAt: at } : thread, ctx.now),
+      current,
+      run: () => selectThread(threadId),
+    };
+  }
+
+  function recentThreads() {
+    return [...ctx.threads.values()]
+      .filter((thread) => thread.threadId !== ctx.activeThread?.threadId)
+      .toSorted((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt))
+      .slice(0, RECENT_THREAD_LIMIT)
+      .map((thread) => threadItem(thread.threadId, {}));
+  }
+
+  function matchedThreads(matches) {
+    const found = matches
+      .filter((match) => match.matchedIn !== "message")
+      .map((match) =>
+        Object.assign(
+          threadItem(match.threadId, {
+            title: match.title,
+            projectId: match.projectId,
+            detail:
+              match.matchedIn === "title"
+                ? undefined
+                : MATCH_LABELS[match.matchedIn] + ": " + match.excerpt,
+          }),
+          { strong: match.matchedIn === "title" },
+        ),
+      );
+    return [...found.filter((item) => !item.current), ...found.filter((item) => item.current)];
+  }
+
+  function messageThreads(matches, listed) {
+    return matches
+      .filter((match) => match.matchedIn === "message" && !listed.has(match.threadId))
+      .map((match) =>
+        threadItem(match.threadId, {
+          title: match.title,
+          projectId: match.projectId,
+          detail: match.excerpt,
+          at: match.messageCreatedAt,
+          prefix: "palette-message-",
+        }),
+      );
+  }
+
+  function groups() {
+    const actionsOnly = state.query.startsWith(">");
+    const query = fold((actionsOnly ? state.query.slice(1) : state.query).trim());
+    if (!query) {
+      return [
+        { id: "actions", label: "Actions", items: actions() },
+        { id: "recent", label: "Recent threads", items: actionsOnly ? [] : recentThreads() },
+      ];
+    }
+    const found = [
+      { id: "actions", label: "Actions", items: ranked(actions(), query, (item) => [item.id]) },
+    ];
+    if (!actionsOnly) {
+      const projects = [...ctx.projectById.values()].map((project) => ({
+        key: "palette-project-" + project.id,
+        title: project.title,
+        detail: project.workspaceRoot,
+        workspaceRoot: project.workspaceRoot,
+        project,
+        run: () => openProject(project),
+      }));
+      const matches =
+        state.searched?.query === searchTerm(state.query) ? state.searched.matches : [];
+      const threads = matchedThreads(matches);
+      const listed = new Set(
+        matches.filter((m) => m.matchedIn !== "message").map((m) => m.threadId),
+      );
+      found.push(
+        { id: "threads", label: "Threads", items: threads.slice(0, THREAD_LIMIT) },
+        {
+          id: "projects",
+          label: "Projects",
+          items: ranked(projects, query, (project) => [project.workspaceRoot]),
+        },
+        { id: "messages", label: "In messages", items: messageThreads(matches, listed) },
+      );
+      if (threads.length) {
+        for (const group of found)
+          if (group.id === "actions" || group.id === "projects")
+            group.items = group.items.slice(0, SECONDARY_LIMIT);
+      }
+    }
+    return found.toSorted((left, right) => Number(strong(right)) - Number(strong(left)));
+  }
+
+  function items() {
+    return groups().flatMap((group) => group.items);
+  }
+
+  function run(item) {
+    if (!item || state.runKey) return;
+    item.run();
+    if (!state.runKey) close();
+  }
+
+  function waitingForSearch() {
+    const term = searchTerm(state.query);
+    return !!term && !!state.searchKey && state.searched?.query !== term;
+  }
+
+  function render(chrome) {
+    const shown = groups().filter((group) => group.items.length);
+    const list = shown.flatMap((group) => group.items);
+    const active = list.find((item) => item.key === state.highlighted) ?? list[0] ?? null;
+    const waiting = waitingForSearch();
+
+    function move(step) {
+      if (!list.length) return;
+      const at = active ? list.indexOf(active) : 0;
+      state.highlighted = list[(at + step + list.length) % list.length].key;
+    }
+
+    function submit() {
+      if (waiting && !state.highlighted) state.submitWhenSearched = true;
+      else run(active);
+    }
+
+    const results = col(
+      {
+        key: "palette-results",
+        w: "full",
+        maxH: Math.min(460, chrome.height - 48) - 49,
+        pad: 8,
+        gap: 2,
+        scrollY: true,
+      },
+      list.length
+        ? shown.flatMap((group, index) =>
+            [
+              row(
+                {
+                  key: "palette-group-" + group.id,
+                  w: "full",
+                  h: 24,
+                  pt: index === 0 ? 2 : 6,
+                  px: menuLayout.rowPad,
+                  align: "center",
+                  shrink: false,
+                },
+                [label(group.label, "section")],
+              ),
+            ].concat(
+              group.items.map((item) =>
+                menuItem({
+                  key: item.key,
+                  leading: item.project ? tile(item.project, 18) : undefined,
+                  title: item.title,
+                  detail: item.detail,
+                  trailing: trailing(item),
+                  active: item === active,
+                  disabled: !!state.runKey,
+                  onPress: () => run(item),
+                }),
+              ),
+            ),
+          )
+        : waiting
+          ? []
+          : [
+              label(
+                state.query.startsWith(">")
+                  ? "No matching actions."
+                  : "No matching commands, projects, or threads.",
+                "meta",
+                { key: "palette-empty", px: 6, py: 8 },
+              ),
+            ],
+    );
+
+    const message = state.error ?? state.searchError;
+    return modal({ focusReturn: "search", onDismiss: close }, [
+      box(
+        {
+          key: "page-palette",
+          role: "dialog",
+          label: "Command palette",
+          w: Math.min(600, chrome.width - 48),
+          fill: "surface-floating",
+          radius: radius.panel,
+          shadow: "overlay",
+        },
+        [
+          shortcuts({ key: "palette-keys", commands: [...OPENERS], onPress: close, w: "full" }, [
+            col({ w: "full", radius: radius.panel, clip: true }, [
+              row(
+                { key: "palette-header", w: "full", h: 48, px: 16, align: "center", shrink: false },
+                [
+                  searchField(
+                    {
+                      id: "palette-query",
+                      focusRequest: state.revision,
+                      placeholder: "Search commands, projects, and threads",
+                      autoFocus: true,
+                      value: state.query,
+                      valueVersion: state.revision,
+                      keepText: true,
+                      onChange: ({ text }) => setQuery(text),
+                      onHistory: ({ step }) => move(step),
+                      onSubmit: submit,
+                      onSubmitBlank: submit,
+                      onEscape: close,
+                    },
+                    state.query
+                      ? () => {
+                          setQuery("");
+                          state.revision++;
+                        }
+                      : null,
+                    true,
+                  ),
+                ],
+              ),
+              box({
+                key: "palette-header-rule",
+                w: "full",
+                h: 1,
+                shrink: false,
+                fill: "border-weak",
+              }),
+              message
+                ? box({ w: "full", px: 16, pt: 8, shrink: false }, [
+                    feedback("palette-error", message, {
+                      action: state.error
+                        ? undefined
+                        : button({
+                            key: "palette-retry",
+                            title: "Retry",
+                            compact: true,
+                            disabled: !ctx.connected || !!state.searchKey,
+                            onPress: () => search(state.query),
+                          }),
+                      dismiss: () => {
+                        state.error = null;
+                        state.searchError = null;
+                      },
+                    }),
+                  ])
+                : null,
+              active ? reveal({ target: active.key }, [results]) : results,
+            ]),
+          ]),
+        ],
+      ),
+    ]);
+  }
+
+  return { open, closed, receive, disconnect, render };
+};

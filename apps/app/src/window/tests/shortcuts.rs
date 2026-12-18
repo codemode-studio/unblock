@@ -112,6 +112,7 @@ fn the_palette_lists_what_can_run_now_filters_and_runs_it() {
         "only actions that need no input are listed"
     );
     assert!(rt.find("palette-commandPalette.toggle").is_none());
+    assert!(rt.find("palette-projectSearch.toggle").is_none());
     assert!(
         rt.find("palette-preview.refresh").is_none(),
         "an action no view on screen handles is not offered"
@@ -119,6 +120,7 @@ fn the_palette_lists_what_can_run_now_filters_and_runs_it() {
 
     rt.paste("sidebar");
     rt.frame(0.2);
+    let search = next_page_rpc(&rx, "threads.search");
     assert!(rt.find("palette-sidebar.toggle").is_some() && rt.find("palette-chat.new").is_none());
     let [_, top, _, height] = rect(&rt, "page-palette");
     let [_, row_top, _, row_height] = rect(&rt, "palette-sidebar.toggle");
@@ -128,6 +130,9 @@ fn the_palette_lists_what_can_run_now_filters_and_runs_it() {
     );
     assert!(shows(&rt, if cfg!(target_os = "macos") { "⌘B" } else { "Ctrl B" }));
     press(&mut rt, rune::Key::Enter);
+    rt.frame(0.2);
+    assert!(rt.find("page-palette").is_some(), "Enter waits for the thread matches");
+    reply(&mut rt, &search, json!({"matches": []}));
     rt.frame(0.5);
     assert!(rt.find("page-palette").is_none());
     assert_eq!(sidebar_width(&rt), 8., "Enter ran the first match");
@@ -137,6 +142,7 @@ fn the_palette_lists_what_can_run_now_filters_and_runs_it() {
     assert!(rx.try_recv().is_ok_and(|call| call["method"] == "command.list"));
     rt.paste("refresh");
     rt.frame(0.2);
+    let _ = next_page_rpc(&rx, "threads.search");
     rt.click("palette-inbox.refresh");
     rt.frame(0.2);
     let refresh = next_page_rpc(&rx, "inbox.refresh");
@@ -152,18 +158,21 @@ fn the_palette_lists_what_can_run_now_filters_and_runs_it() {
 }
 
 #[test]
-fn search_moved_to_its_own_key() {
+fn search_shortcut_opens_and_closes_the_palette() {
     let (mut rt, rx) = live_header();
-    chord(
-        &mut rt,
-        'f',
-        rune::Mods {
-            shift: true,
-            ..Default::default()
-        },
-    );
-    assert!(rt.find("page-search").is_some());
-    assert!(rx.try_recv().is_err());
+    let shift = rune::Mods {
+        shift: true,
+        ..Default::default()
+    };
+    chord(&mut rt, 'f', shift);
+    assert!(rt.find("page-palette").is_some());
+    assert!(rt.find("page-search").is_none());
+    assert!(focused(&rt).is_some_and(|key| key == "palette-query"));
+    assert!(rx.try_recv().is_ok_and(|call| call["method"] == "command.list"));
+    assert!(rx.try_recv().is_err(), "opening the palette must not query threads.search");
+    chord(&mut rt, 'f', shift);
+    rt.frame(0.2);
+    assert!(rt.find("page-palette").is_none());
 }
 
 fn open_shortcut_settings() -> (Runtime<Window>, Receiver<Value>) {
@@ -423,10 +432,10 @@ fn an_open_modal_keeps_keys_from_the_views_behind_it() {
         ..Default::default()
     };
     chord(&mut rt, 'f', shift);
-    assert!(rt.find("page-search").is_some());
+    assert!(rt.find("page-palette").is_some());
     chord(&mut rt, 'f', shift);
     rt.frame(0.5);
-    assert!(rt.find("page-search").is_none(), "and so does search");
+    assert!(rt.find("page-palette").is_none(), "and so does the search shortcut");
 }
 
 #[test]

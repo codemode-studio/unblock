@@ -7,6 +7,7 @@ const {
   box,
   copyText,
   iconButton,
+  keymap,
   row,
   windowDrag,
   col,
@@ -1318,7 +1319,7 @@ function navigation(snapshot, selection, select) {
     "thread.next": () => step(1),
     ...(pages
       ? {
-          "projectSearch.toggle": () => pages.toggle("search"),
+          "projectSearch.toggle": ({ available }) => pages.togglePalette(available),
           "commandPalette.toggle": ({ available }) => pages.togglePalette(available),
         }
       : {}),
@@ -1797,8 +1798,8 @@ function render(
           key: "search",
           title: "Search",
           symbol: "search",
-          pressed: activePage === "search",
-          onPress: live.connected ? () => live.pages.toggle("search") : undefined,
+          pressed: activePage === "palette",
+          onPress: live.connected ? () => keymap.run("commandPalette.toggle") : undefined,
         })
       : null
     : iconButton({ key: "search", title: "Search", symbol: "search" });
@@ -1860,6 +1861,7 @@ function render(
   return sidebar;
 }
 module.exports = {
+  ageOf,
   indexSidebar,
   render,
   revealThread,

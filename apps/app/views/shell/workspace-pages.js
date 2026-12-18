@@ -1,4 +1,3 @@
-const { modal, shortcuts } = require("@rune/ui");
 const rpc = require("./rpc");
 const {
   anchored,
@@ -15,13 +14,10 @@ const {
   icon,
   setExtensionIcons,
   iconButton,
-  keymap,
   label,
   menuItem,
   radius,
   row,
-  searchField,
-  tile,
 } = require("./view");
 
 const lostThread = "Connection lost. Check the thread before trying again.";
@@ -53,7 +49,12 @@ let activeThread = null;
 const ctx = {
   connected: false,
   projects: new Map(),
+  projectById: new Map(),
   threads: new Map(),
+  now: Date.now(),
+  get activeThread() {
+    return activeThread;
+  },
   machineKey: null,
   localMachine: null,
   space: null,
@@ -65,25 +66,6 @@ const ctx = {
 
 let providers = null;
 let providersKey = null;
-
-const search = {
-  query: "",
-  ranQuery: "",
-  matches: [],
-  pendingKey: null,
-  error: null,
-  revision: 0,
-};
-
-const palette = {
-  query: "",
-  revision: 0,
-  available: new Set(),
-  kernel: [],
-  listKey: null,
-  runKey: null,
-  error: null,
-};
 
 const inbox = {
   filter: "active",
@@ -347,15 +329,20 @@ function updatesFrame(frame) {
   return true;
 }
 
-function invoke(id, input) {
+function request(method, params) {
   const key = "pages:" + ++serial;
-  outgoing.push({ id: key, method: "command.invoke", params: { id, input } });
+  outgoing.push({ id: key, method, params });
   return key;
+}
+
+function invoke(id, input) {
+  return request("command.invoke", { id, input });
 }
 
 function close(result) {
   if (currentDialog) {
     if (currentDialog === "setup" && result?.completed) completeSetup();
+    if (currentDialog === "palette") paletteView.closed();
     currentDialog = null;
     return;
   }
@@ -363,6 +350,7 @@ function close(result) {
 }
 
 function showThread() {
+  if (currentDialog === "palette") paletteView.closed();
   currentDialog = null;
   setupCheck = null;
   inbox.follow = false;
@@ -373,6 +361,30 @@ function activateThread(threadId) {
   if (!threadId) return;
   onSelect?.(threadId);
 }
+
+function openProject(project) {
+  const latest = [...ctx.threads.values()]
+    .filter(
+      (thread) =>
+        !thread.noProject &&
+        thread.projectId === project.id &&
+        thread.section !== "settled" &&
+        thread.section !== "snoozed",
+    )
+    .toSorted((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt))[0];
+  onSelect?.(latest ? latest.threadId : "new", latest ? undefined : project);
+}
+
+const paletteView = require("./palette")({
+  ctx,
+  invoke,
+  request,
+  close: () => {
+    if (currentDialog === "palette") close();
+  },
+  selectThread: activateThread,
+  openProject,
+});
 
 function pickModel(projectId) {
   const projectModel = projectId ? ctx.projects.get(projectId)?.defaultModelSelection : null;
@@ -398,20 +410,6 @@ function ensureProviders() {
 
 function waitsOnYou(thread) {
   return !!thread && ["approval", "input", "request"].includes(thread.needsYou);
-}
-
-function runSearch(text) {
-  search.query = text;
-  search.error = null;
-  const trimmed = text.trim();
-  if (trimmed.length < 2) {
-    search.pendingKey = null;
-    search.ranQuery = "";
-    search.matches = [];
-    return;
-  }
-  if (!ctx.connected) return;
-  search.pendingKey = invoke("threads.search", { query: trimmed, limit: 20 });
 }
 
 function fetchInbox() {
@@ -587,11 +585,6 @@ function open(page, initialProjectId) {
     pages.get(page).start();
     return;
   }
-  if (page === "search") {
-    runSearch("");
-    search.revision++;
-    return;
-  }
   if (page === "inbox") {
     fetchInbox();
     if (!pickModel(null)) ensureProviders();
@@ -633,38 +626,7 @@ function togglePalette(available) {
   if (currentDialog === "palette") return close();
   setupCheck = null;
   currentDialog = "palette";
-  palette.available = new Set(available);
-  palette.query = "";
-  palette.error = null;
-  palette.revision++;
-  if (!ctx.connected || palette.listKey) return;
-  palette.listKey = "pages:" + ++serial;
-  outgoing.push({ id: palette.listKey, method: "command.list", params: { schemas: "input" } });
-}
-
-function paletteItems() {
-  const needle = palette.query.trim().toLowerCase();
-  const actions = keymap
-    .snapshot()
-    .commands.filter(({ id }) => palette.available.has(id) && id !== "commandPalette.toggle")
-    .map(({ id, title }) => ({ id, title, run: () => keymap.run(id) }));
-  const commands = palette.kernel.map(({ id, title }) => ({
-    id,
-    title,
-    run() {
-      palette.error = null;
-      palette.runKey = invoke(id, {});
-    },
-  }));
-  return [...actions, ...commands].filter(
-    ({ id, title }) => title.toLowerCase().includes(needle) || id.toLowerCase().includes(needle),
-  );
-}
-
-function runPaletteItem(item) {
-  if (!item || palette.runKey) return;
-  item.run();
-  if (!palette.runKey) close();
+  paletteView.open(available);
 }
 
 function receive(frame) {
@@ -707,25 +669,7 @@ function receive(frame) {
     return true;
   }
   if (updates.key && frame.id === updates.key) return updatesFrame(frame);
-  if (frame.id === palette.listKey) {
-    palette.listKey = null;
-    if (!frame.error)
-      palette.kernel = frame.result
-        .filter(
-          (entry) =>
-            entry.expose.includes("palette") &&
-            entry.access !== "read" &&
-            !entry.input?.required?.length,
-        )
-        .toSorted((left, right) => left.title.localeCompare(right.title));
-    return true;
-  }
-  if (frame.id === palette.runKey) {
-    palette.runKey = null;
-    if (frame.error) palette.error = rpc.reason(frame.error, "Couldn’t run the command.");
-    else if (currentDialog === "palette") close();
-    return true;
-  }
+  if (paletteView.receive(frame)) return true;
   if (frame.id === setupCheck) {
     setupCheck = null;
     if (
@@ -749,18 +693,6 @@ function receive(frame) {
   if (frame.id === providersKey) {
     providersKey = null;
     if (!frame.error && Array.isArray(frame.result)) providers = frame.result;
-    return true;
-  }
-
-  if (frame.id === search.pendingKey) {
-    search.pendingKey = null;
-    if (frame.error) {
-      search.error = rpc.reason(frame.error, "Unable to search threads.");
-    } else {
-      search.error = null;
-      search.ranQuery = search.query.trim();
-      search.matches = frame.result?.matches ?? [];
-    }
     return true;
   }
 
@@ -1213,10 +1145,7 @@ function disconnect() {
   outgoing.length = 0;
   providersKey = null;
 
-  search.pendingKey = null;
-  palette.listKey = null;
-  if (palette.runKey) palette.error = "Connection lost. Check before running the command again.";
-  palette.runKey = null;
+  paletteView.disconnect();
 
   inbox.listKey = null;
   inbox.refreshKey = null;
@@ -1273,279 +1202,6 @@ function disconnect() {
     handoff.cancelKey = null;
     handoff.error = lostThread;
   }
-}
-
-function modalFrame(
-  chrome,
-  { pageKey, title, symbol, width, height, headerActions = [], body, footer },
-) {
-  const focusReturn =
-    pageKey === "page-search"
-      ? "search"
-      : pageKey === "page-inbox"
-        ? "Inbox"
-        : pageKey === "page-bots"
-          ? "Bots"
-          : "spaces";
-  return modal({ focusReturn, onDismiss: close }, [
-    box(
-      {
-        key: pageKey,
-        role: "dialog",
-        label: title,
-        w: Math.min(width, chrome.width - 48),
-        h: Math.min(height, chrome.height - 48),
-        fill: "surface-floating",
-        radius: radius.panel,
-        shadow: "overlay",
-      },
-      [
-        col({ w: "full", h: "full", radius: radius.panel, clip: true }, [
-          row(
-            {
-              key: pageKey + "-header",
-              w: "full",
-              h: 56,
-              px: 20,
-              gap: 10,
-              align: "center",
-              shrink: false,
-            },
-            [
-              symbol ? icon(symbol, "icon-base", 16) : null,
-              label(title, "card", { grow: 1, truncate: true, minW: 0 }),
-              ...headerActions,
-              iconButton({
-                key: "workspace-page-close",
-                title: "Close",
-                symbol: "close",
-                onPress: close,
-              }),
-            ],
-          ),
-          box({
-            key: pageKey + "-header-rule",
-            w: "full",
-            h: 1,
-            shrink: false,
-            fill: "border-weak",
-          }),
-          body,
-          footer
-            ? box({
-                key: pageKey + "-footer-rule",
-                w: "full",
-                h: 1,
-                shrink: false,
-                fill: "border-weak",
-              })
-            : null,
-          footer ?? null,
-        ]),
-      ],
-    ),
-  ]);
-}
-
-function filterField(field, clear) {
-  return row({ w: "full", h: 28, shrink: false }, [searchField(field, clear)]);
-}
-
-function renderSearch(chrome) {
-  const trimmed = search.query.trim();
-  const body = col({ key: "search-body", w: "full", grow: 1, minH: 0, pad: 16, gap: 12 }, [
-    filterField(
-      {
-        id: "search-query",
-        focusRequest: search.revision,
-        placeholder: "Search threads",
-        autoFocus: true,
-        value: search.query,
-        valueVersion: search.revision,
-        keepText: true,
-        onChange: ({ text }) => runSearch(text),
-        onSubmit: () => {
-          const first = search.matches[0];
-          if (first && search.ranQuery === trimmed) activateThread(first.threadId);
-        },
-        onEscape: close,
-      },
-      search.query
-        ? () => {
-            runSearch("");
-            search.revision++;
-          }
-        : null,
-    ),
-    search.error
-      ? feedback("search-error", search.error, {
-          action: button({
-            key: "search-retry",
-            title: "Retry",
-            compact: true,
-            disabled: !ctx.connected || !!search.pendingKey,
-            onPress: () => runSearch(search.query),
-          }),
-          dismiss: () => {
-            search.error = null;
-          },
-        })
-      : null,
-    col({ key: "search-results", w: "full", grow: 1, minH: 0, scrollY: true, gap: 2 }, [
-      trimmed.length === 0
-        ? label("Search by title, branch, project or message.", "meta", {
-            key: "search-hint-empty",
-            px: 6,
-            py: 8,
-          })
-        : trimmed.length === 1
-          ? label("Type at least two characters to search threads.", "meta", {
-              key: "search-hint-short",
-              px: 6,
-              py: 8,
-            })
-          : search.matches.length > 0
-            ? search.matches.map((match, index) => {
-                const project = ctx.projects.get(match.projectId);
-                const detail =
-                  match.matchedIn === "title"
-                    ? (project?.title ?? match.projectId)
-                    : match.excerpt || (project?.title ?? match.projectId);
-                return menuItem({
-                  key: "search-result-" + index,
-                  leading: project ? tile(project, 18) : tile({ title: match.projectId }, 18),
-                  title: match.title,
-                  detail,
-                  trailing:
-                    match.matchedIn && match.matchedIn !== "title"
-                      ? [label(match.matchedIn, "meta")]
-                      : [],
-                  onPress:
-                    search.ranQuery === trimmed ? () => activateThread(match.threadId) : undefined,
-                });
-              })
-            : search.ranQuery === trimmed && !search.pendingKey
-              ? label("No matching threads.", "meta", { key: "search-empty", px: 6, py: 8 })
-              : null,
-    ]),
-  ]);
-  return modalFrame(chrome, {
-    pageKey: "page-search",
-    title: "Search threads",
-    symbol: "search",
-    width: 600,
-    height: 460,
-    body: shortcuts(
-      {
-        key: "search-keys",
-        commands: ["projectSearch.toggle"],
-        onPress: close,
-        w: "full",
-        grow: 1,
-        minH: 0,
-      },
-      [body],
-    ),
-  });
-}
-
-function renderPalette(chrome) {
-  const items = paletteItems();
-  return modal({ focusReturn: "search", onDismiss: close }, [
-    box(
-      {
-        key: "page-palette",
-        role: "dialog",
-        label: "Commands",
-        w: Math.min(600, chrome.width - 48),
-        fill: "surface-floating",
-        radius: radius.panel,
-        shadow: "overlay",
-      },
-      [
-        shortcuts(
-          { key: "palette-keys", commands: ["commandPalette.toggle"], onPress: close, w: "full" },
-          [
-            col({ w: "full", radius: radius.panel, clip: true }, [
-              row(
-                { key: "palette-header", w: "full", h: 48, px: 16, align: "center", shrink: false },
-                [
-                  searchField(
-                    {
-                      id: "palette-query",
-                      focusRequest: palette.revision,
-                      placeholder: "Search commands",
-                      autoFocus: true,
-                      value: palette.query,
-                      valueVersion: palette.revision,
-                      keepText: true,
-                      onChange: ({ text }) => {
-                        palette.query = text;
-                      },
-                      onSubmit: () => runPaletteItem(items[0]),
-                      onEscape: close,
-                    },
-                    palette.query
-                      ? () => {
-                          palette.query = "";
-                          palette.revision++;
-                        }
-                      : null,
-                    true,
-                  ),
-                ],
-              ),
-              box({
-                key: "palette-header-rule",
-                w: "full",
-                h: 1,
-                shrink: false,
-                fill: "border-weak",
-              }),
-              palette.error
-                ? box({ w: "full", px: 16, pt: 8, shrink: false }, [
-                    feedback("palette-error", palette.error, {
-                      dismiss: () => {
-                        palette.error = null;
-                      },
-                    }),
-                  ])
-                : null,
-              col(
-                {
-                  key: "palette-results",
-                  w: "full",
-                  maxH: Math.min(460, chrome.height - 48) - 49,
-                  pad: 8,
-                  gap: 2,
-                  scrollY: true,
-                },
-                [
-                  items.length
-                    ? items.map((item) =>
-                        menuItem({
-                          key: "palette-" + item.id,
-                          title: item.title,
-                          trailing: keymap.label(item.id)
-                            ? [label(keymap.label(item.id), "reference")]
-                            : [],
-                          disabled: !!palette.runKey,
-                          onPress: () => runPaletteItem(item),
-                        }),
-                      )
-                    : label("No matching commands.", "meta", {
-                        key: "palette-empty",
-                        px: 6,
-                        py: 8,
-                      }),
-                ],
-              ),
-            ]),
-          ],
-        ),
-      ],
-    ),
-  ]);
 }
 
 function defaultWorkspace(projectId) {
@@ -2262,8 +1918,7 @@ function render(chrome, select, thread) {
 
 function dialog(chrome) {
   if (pages.has(currentDialog)) return pages.get(currentDialog).render(chrome);
-  if (currentDialog === "search") return renderSearch(chrome);
-  if (currentDialog === "palette") return renderPalette(chrome);
+  if (currentDialog === "palette") return paletteView.render(chrome);
   if (currentDialog === "settings") return settingsView.render(chrome);
   if (currentDialog === "handoff") return renderHandoff(chrome, activeThread);
   return null;
@@ -2294,7 +1949,9 @@ function sync(snapshot) {
   ctx.addProject = snapshot?.live?.addProjectFromSettings;
   ctx.projectsChanged = snapshot?.live?.projectsChanged;
   ctx.projects = snapshot?.live?.projects ?? snapshot?.projectById ?? new Map();
+  ctx.projectById = snapshot?.projectById ?? new Map();
   ctx.threads = snapshot?.threads ?? new Map();
+  ctx.now = snapshot?.now ?? Date.now();
 }
 
 module.exports = {

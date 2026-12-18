@@ -82,21 +82,24 @@ fn live_sidebar_exposes_only_real_surfaces_with_prefetched_bots() {
 }
 
 #[test]
-fn live_thread_search_runs_threads_search_drops_stale_replies_and_selects_match() {
+fn search_button_opens_palette_runs_threads_search_drops_stale_replies_and_selects_match() {
     let (mut rt, rx) = live_header();
 
     rt.click("search");
     rt.frame(0.2);
-    assert!(rt.find("page-search").is_some());
-    assert!(rt.find("search-query").is_some());
-    assert!(rect(&rt, "search-query-search")[3] <= 32.);
+    assert!(rt.find("page-palette").is_some());
+    assert!(rt.find("page-search").is_none());
+    assert!(rt.find("palette-query").is_some());
+    assert_eq!(focused(&rt).as_deref(), Some("palette-query"));
+    let listing = rx.try_recv().expect("list kernel commands on palette open");
+    assert_eq!(listing["method"], "command.list");
+    reply(&mut rt, &listing, json!([]));
     assert!(
         rx.try_recv().is_err(),
-        "opening search must not query empty string"
+        "opening palette must not invoke threads.search on empty query"
     );
-    no_loading_text(&rt, "search open");
+    no_loading_text(&rt, "palette open");
 
-    rt.click("search-query");
     rt.paste("a");
     rt.frame(0.2);
     assert!(
@@ -111,7 +114,7 @@ fn live_thread_search_runs_threads_search_drops_stale_replies_and_selects_match(
         first["params"]["input"],
         json!({"query": "abc", "limit": 20})
     );
-    no_loading_text(&rt, "search in flight");
+    no_loading_text(&rt, "palette search in flight");
 
     rt.paste("d");
     rt.frame(0.2);
@@ -152,14 +155,15 @@ fn live_thread_search_runs_threads_search_drops_stale_replies_and_selects_match(
             }]
         }),
     );
+    assert!(shows(&rt, "In messages"));
     assert!(shows(&rt, "Upgrade Effect 4"));
     assert!(shows(&rt, "Found abcd in migration notes"));
 
-    rt.click("search-result-0");
+    rt.click("palette-message-t-2");
     rt.frame(0.2);
     assert!(
-        rt.find("page-search").is_none(),
-        "selecting a result closes search"
+        rt.find("page-palette").is_none(),
+        "selecting a message match closes the palette"
     );
 
     let mut subscribed = false;
@@ -173,22 +177,194 @@ fn live_thread_search_runs_threads_search_drops_stale_replies_and_selects_match(
     }
     assert!(
         subscribed,
-        "clicking search match must activate that thread"
+        "clicking a palette thread match must activate that thread"
     );
 
     rt.click("search");
     rt.frame(0.2);
-    rt.click("search-query");
+    let listing = rx.try_recv().expect("refresh commands on reopen");
+    assert_eq!(listing["method"], "command.list");
+    reply(&mut rt, &listing, json!([]));
     rt.paste("err");
     rt.frame(0.2);
     let failed = next_page_rpc(&rx, "threads.search");
     fail_page_rpc(&mut rt, &failed, "Search index unavailable.");
-    assert!(rt.find("search-error").is_some());
+    assert!(rt.find("palette-error").is_some());
     assert!(shows(&rt, "Search index unavailable."));
-    rt.click("search-retry");
+    rt.click("palette-retry");
     rt.frame(0.2);
     let retried = next_page_rpc(&rx, "threads.search");
     assert_eq!(retried["params"]["input"]["query"], "err");
+}
+
+#[test]
+fn palette_finds_threads_and_projects_and_opens_the_pick_on_enter() {
+    let (mut rt, rx) = live_header();
+    for project in [
+        json!({"id": "p", "title": "unblock", "workspaceRoot": "/home/dev/unblock"}),
+        json!({"id": "p2", "title": "monodrive", "workspaceRoot": "/home/dev/monodrive"}),
+    ] {
+        sidebar_change(
+            &mut rt,
+            json!({"kind": "project.updated", "project": project}),
+        );
+    }
+    for (id, title, updated) in [
+        ("t", "Thread t", "2026-12-15T10:30:00Z"),
+        ("t-auth", "Fix session refresh", "2026-12-15T10:15:00Z"),
+        (
+            "t-billing",
+            "Billing invoice parser",
+            "2026-12-15T10:20:00Z",
+        ),
+    ] {
+        sidebar_change(
+            &mut rt,
+            json!({"kind": "row.updated", "row": {
+                "threadId": id, "projectId": "p", "title": title, "section": "active",
+                "orderKey": id, "updatedAt": updated, "needsYou": null
+            }}),
+        );
+    }
+    let list_projects = |rt: &mut Runtime<Window>| {
+        for frame in rx.try_iter() {
+            if frame["params"]["id"] == "projects.list" {
+                reply(
+                    rt,
+                    &frame,
+                    json!({"projects": [
+                        {"id": "p", "title": "unblock", "workspaceRoot": "/home/dev/unblock"},
+                        {"id": "p2", "title": "monodrive", "workspaceRoot": "/home/dev/monodrive"}
+                    ]}),
+                );
+            }
+        }
+    };
+    list_projects(&mut rt);
+
+    let open = |rt: &mut Runtime<Window>| {
+        rt.click("search");
+        rt.frame(0.2);
+        assert!(rt.find("page-palette").is_some());
+        let listing = rx
+            .try_iter()
+            .find(|frame| frame["method"] == "command.list")
+            .expect("the palette lists kernel commands");
+        reply(rt, &listing, json!([]));
+    };
+    let searched = || {
+        rx.try_iter()
+            .find(|frame| frame["params"]["id"] == "threads.search")
+            .expect("the query searches threads")
+    };
+    let opened = |expected: &str| {
+        rx.try_iter().any(|frame| {
+            frame["method"] == "stream.subscribe"
+                && frame["params"]["id"] == "threads.thread"
+                && frame["params"]["input"]["threadId"] == expected
+        })
+    };
+    let title_match = |id: &str, title: &str| json!({"threadId": id, "projectId": "p", "title": title, "matchedIn": "title", "excerpt": title});
+
+    open(&mut rt);
+    assert!(shows(&rt, "Recent threads"));
+    assert!(rt.find("palette-thread-t-billing").is_some());
+    assert!(
+        rt.find("palette-thread-t").is_none(),
+        "the open thread is not a recent thread to jump to"
+    );
+
+    rt.paste("Billing invoice");
+    rt.frame(0.2);
+    let search = searched();
+    press(&mut rt, rune::Key::Enter);
+    rt.frame(0.2);
+    assert!(
+        rt.find("page-palette").is_some(),
+        "Enter before the search answers waits for its matches"
+    );
+    reply(
+        &mut rt,
+        &search,
+        json!({"matches": [title_match("t-billing", "Billing invoice parser")]}),
+    );
+    rt.frame(0.3);
+    assert!(rt.find("page-palette").is_none());
+    assert!(
+        opened("t-billing"),
+        "Enter opens the thread whose title matched"
+    );
+
+    open(&mut rt);
+    rt.paste("fix-auth");
+    rt.frame(0.2);
+    let search = searched();
+    reply(
+        &mut rt,
+        &search,
+        json!({"matches": [
+            title_match("t-billing", "Billing invoice parser"),
+            {"threadId": "t-auth", "projectId": "p", "title": "Fix session refresh", "matchedIn": "branch", "excerpt": "fix-auth"}
+        ]}),
+    );
+    assert!(
+        shows(&rt, "Branch: fix-auth"),
+        "a match outside the title says where it matched"
+    );
+    let [_, open_row, _, _] = rect(&rt, "palette-thread-t-billing");
+    let [_, auth_row, _, _] = rect(&rt, "palette-thread-t-auth");
+    assert!(auth_row < open_row, "the open thread is listed last");
+    press(&mut rt, rune::Key::Down);
+    press(&mut rt, rune::Key::Up);
+    press(&mut rt, rune::Key::Enter);
+    rt.frame(0.3);
+    assert!(
+        opened("t-auth"),
+        "the arrows move the pick and Enter opens it"
+    );
+
+    open(&mut rt);
+    rt.paste("monodrive");
+    rt.frame(0.2);
+    let search = searched();
+    reply(&mut rt, &search, json!({"matches": []}));
+    assert!(shows(&rt, "Projects") && shows(&rt, "/home/dev/monodrive"));
+    press(&mut rt, rune::Key::Enter);
+    rt.frame(0.3);
+    assert!(rt.find("page-palette").is_none());
+    assert!(
+        element(&rt, "draft-project")
+            .label
+            .is_some_and(|label| label.contains("monodrive")),
+        "a project without open threads starts a new thread in it"
+    );
+
+    open(&mut rt);
+    rt.paste("unblock");
+    rt.frame(0.2);
+    let search = searched();
+    reply(&mut rt, &search, json!({"matches": []}));
+    press(&mut rt, rune::Key::Enter);
+    rt.frame(0.3);
+    assert!(opened("t"), "a project opens its latest thread");
+
+    open(&mut rt);
+    rt.paste(">zzz");
+    rt.frame(0.2);
+    assert!(shows(&rt, "No matching actions."));
+    assert!(
+        rx.try_iter()
+            .all(|frame| frame["params"]["id"] != "threads.search"),
+        "an actions-only query does not search threads"
+    );
+    rt.click("palette-query-clear");
+    rt.frame(0.2);
+    rt.paste("zzz");
+    rt.frame(0.2);
+    assert!(!shows(&rt, "No matching commands, projects, or threads."));
+    let search = searched();
+    reply(&mut rt, &search, json!({"matches": []}));
+    assert!(shows(&rt, "No matching commands, projects, or threads."));
 }
 
 include!("inbox.rs");
@@ -1431,11 +1607,11 @@ fn settings_and_search_keep_the_selected_bot_and_its_draft_mounted() {
     assert_bot(&rt);
     rt.click("search");
     rt.frame(0.2);
-    assert!(rt.find("page-search").is_some());
+    assert!(rt.find("page-palette").is_some());
     assert_bot(&rt);
     press(&mut rt, rune::Key::Escape);
     rt.frame(0.2);
-    assert!(rt.find("page-search").is_none());
+    assert!(rt.find("page-palette").is_none());
     assert_bot(&rt);
 }
 

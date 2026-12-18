@@ -1028,6 +1028,7 @@ fn connected_window(kernel: Kernel, checkout: Option<Arc<Path>>) -> Window {
             .with("settings-views.js", app_view!("shell/settings-views.js"))
             .with("about.js", extension_view!("settings/views/about.js"))
             .with("settings.js", app_view!("shell/settings.js"))
+            .with("palette.js", app_view!("shell/palette.js"))
             .with("workspace-pages.js", app_view!("shell/workspace-pages.js"))
             .from_checkout(checkout),
         theme,
