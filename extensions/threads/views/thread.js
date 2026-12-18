@@ -37,35 +37,12 @@ const { approval, pending, question } = require("./request");
 const { controls } = require("./pickers");
 const { formatResetTime } = require("./usage-limits");
 const checkpointsUi = require("./checkpoints");
+const dock = require("./dock");
 
 const column = 744;
 const itemGap = 20;
 let transcripts = {};
 
-function bannerInlineAction(key, title, disabled, onPress) {
-  return row(
-    {
-      key,
-      role: "button",
-      label: title,
-      focusable: !disabled,
-      disabled,
-      h: 22,
-      px: 6,
-      center: true,
-      shrink: false,
-      radius: radius.md,
-      hover: disabled ? undefined : "surface-hover",
-      onPress: disabled ? undefined : onPress,
-    },
-    [
-      label(title, "meta", {
-        color: disabled ? "text-weaker" : "text-strong",
-        weight: 500,
-      }),
-    ],
-  );
-}
 const opened = new Set();
 const openedTools = new Set();
 const collapsedPlans = new Set();
@@ -2206,12 +2183,10 @@ function composerFrame(
   children,
   props = {},
   below = null,
-  banner = null,
-  above = null,
+  dockNode = null,
   isCentered = false,
   scrollList = null,
 ) {
-  const hasEndControl = !!(banner?.copy || banner?.action || banner?.dismiss);
   const jumpToBottom = scrollList
     ? box({ w: "full", maxW: props.maxW ?? column, h: 0, shrink: false }, [
         box({ pin: { right: 0, bottom: 10 } }, [
@@ -2252,99 +2227,7 @@ function composerFrame(
     },
     [
       jumpToBottom,
-      above,
-      banner
-        ? col(
-            {
-              key: "send-recovery",
-              w: "full",
-              maxW: props.maxW ?? column,
-              px: 20,
-              shrink: false,
-              enter: "none",
-              exit: "none",
-            },
-            [
-              banner.variant === "warning"
-                ? row(
-                    {
-                      key: banner.key ?? "usage-limit-banner",
-                      role: "status",
-                      w: "full",
-                      wrap: true,
-                      gap: 8,
-                      align: "center",
-                      fill: "status-warning-bg",
-                      border: "status-warning",
-                      borderWidth: 0.5,
-                      shadow: "floating",
-                      radius: radius.panel,
-                      pl: 12,
-                      pr: 12,
-                      pt: 8,
-                      pb: 8 + radius.panel,
-                      mb: -radius.panel,
-                    },
-                    [
-                      row({ grow: 1, minW: 220, gap: 6, align: "center", clip: true }, [
-                        icon("gauge", "status-warning", 14),
-                        label(banner.title ?? "Usage limit reached", "meta", {
-                          color: "text-strong",
-                          weight: 500,
-                          shrink: false,
-                        }),
-                        banner.description
-                          ? label(banner.description, "meta", {
-                              color: "text-weak",
-                              grow: 1,
-                              minW: 0,
-                              truncate: true,
-                            })
-                          : null,
-                      ]),
-                      banner.actions?.length
-                        ? row({ gap: 6, align: "center", shrink: false }, banner.actions)
-                        : null,
-                    ],
-                  )
-                : row(
-                    {
-                      key: banner.key ?? "send-warning",
-                      role: "status",
-                      w: "full",
-                      gap: 6,
-                      align: "center",
-                      fill: "surface-1",
-                      shadow: "floating",
-                      radius: radius.panel,
-                      pl: 12,
-                      pr: hasEndControl ? 5 : 12,
-                      pt: hasEndControl ? 4 : 7,
-                      pb: (hasEndControl ? 4 : 7) + radius.panel,
-                      mb: -radius.panel,
-                    },
-                    [
-                      label(banner.reason, "meta", {
-                        grow: 1,
-                        minW: 0,
-                        wrap: true,
-                        color: "status-danger",
-                      }),
-                      banner.copy ?? banner.action ?? null,
-                      banner.dismiss
-                        ? iconButton({
-                            key: (banner.key ?? "send-warning") + "-dismiss",
-                            symbol: "close",
-                            size: 20,
-                            title: "Dismiss",
-                            onPress: banner.dismiss,
-                          })
-                        : null,
-                    ],
-                  ),
-            ],
-          )
-        : null,
+      dockNode,
       backdrop(
         {
           key: "composer",
@@ -2539,6 +2422,7 @@ function requestComposer(
   request,
   actions,
   answer = (payload) => settle(threadId, request, payload),
+  failure = null,
 ) {
   const runtime = runtimeRequests.get(request.requestId);
   const card =
@@ -2568,13 +2452,11 @@ function requestComposer(
             onEscape: card.dismiss,
           })
         : null,
-      actions?.commandFeedback,
       dialogActions(actionButtons, { key: "request-actions" }),
     ],
     { key: "request-card-" + request.requestId, enter: "fade scale:0.98 spring:0.18" },
     null,
-    null,
-    actions?.queueNode,
+    composerDock(threadId, actions, failure),
     false,
     "transcript-" + threadId,
   );
@@ -2594,7 +2476,6 @@ function movedNotice(thread) {
       ]),
     ],
     { key: "moved", pb: 14 },
-    null,
     null,
     null,
     false,
@@ -2822,91 +2703,13 @@ function draft(view, input, providers, actions) {
               : null,
           ],
   );
-  const fallbackInfo =
+  const strip = fallbackStrip(
     typeof actions?.fallbackNotice === "function"
       ? actions.fallbackNotice()
-      : actions?.fallbackNotice;
-  const fallbackStrip = fallbackInfo
-    ? row(
-        {
-          key: "fallback-model-notice",
-          role: "status",
-          w: "full",
-          maxW: column,
-          pt: 10,
-          shrink: false,
-        },
-        [
-          row(
-            {
-              w: "full",
-              minH: 34,
-              py: 5,
-              pl: 12,
-              pr: 6,
-              gap: 8,
-              wrap: true,
-              align: "center",
-              fill: "surface-1",
-              radius: radius.xl,
-              shadow: "raised",
-            },
-            [
-              row({ grow: 1, minW: 240, gap: 6, align: "center", clip: true }, [
-                icon("gauge", "icon-base", 14),
-                label("Using " + fallbackInfo.fallbackModelName, "meta", {
-                  color: "text-strong",
-                  weight: 500,
-                  shrink: false,
-                }),
-                label(
-                  fallbackInfo.defaultProviderName +
-                    " is out of usage" +
-                    (fallbackInfo.resetsAt
-                      ? " · resets " + (formatResetTime(fallbackInfo.resetsAt) ?? "")
-                      : ""),
-                  "meta",
-                  { color: "text-weak", grow: 1, minW: 0, truncate: true },
-                ),
-              ]),
-              row({ gap: 4, align: "center", shrink: false }, [
-                row(
-                  {
-                    key: "fallback-use-default",
-                    role: "button",
-                    label: "Use " + fallbackInfo.defaultModelName,
-                    focusable: true,
-                    h: 24,
-                    px: 6,
-                    center: true,
-                    shrink: false,
-                    radius: radius.md,
-                    hover: "surface-hover",
-                    onPress: fallbackInfo.onUseDefault,
-                  },
-                  [
-                    label("Use " + fallbackInfo.defaultModelName, "meta", {
-                      color: "text-strong",
-                      weight: 500,
-                    }),
-                  ],
-                ),
-                iconButton({
-                  key: "fallback-dismiss",
-                  title: "Dismiss fallback model notice",
-                  symbol: "close",
-                  size: 22,
-                  iconSize: 12,
-                  onPress: fallbackInfo.onDismiss,
-                }),
-              ]),
-            ],
-          ),
-        ],
-      )
-    : null;
-  const belowToolbar = fallbackStrip
-    ? col({ key: "draft-below", w: "full", maxW: column, shrink: false }, [toolbar, fallbackStrip])
+      : actions?.fallbackNotice,
+  );
+  const below = strip
+    ? col({ key: "draft-below", w: "full", maxW: column, shrink: false }, [toolbar, strip])
     : toolbar;
   const overlay =
     !project || !projects.length
@@ -2981,7 +2784,7 @@ function draft(view, input, providers, actions) {
       actions,
       {
         submit,
-        toolbar: belowToolbar,
+        toolbar: below,
         listed: projects.includes(project),
       },
       null,
@@ -3152,67 +2955,285 @@ function composerMentions(state) {
   );
 }
 
-function replyQuoteBar(state, maxW = column) {
-  if (!state.replyTo) return null;
+function limitRow(failure, actions) {
+  if (!failure || actions?.failedRun !== failure.runId) return null;
+  if (failure.failure?.class !== "usage_limit") return null;
+  const info = actions?.limitRecovery;
+  const resetAt = info?.resetAt ?? failure.failure?.resetAt ?? null;
+  const resetMs = resetAt ? Date.parse(resetAt) : NaN;
+  const stoppedMs = info?.stoppedAt ? Date.parse(info.stoppedAt) : NaN;
+  const nowMs = Date.now();
+  const resetPassed = Number.isFinite(resetMs) && resetMs <= nowMs;
+  const canSchedule =
+    !!info &&
+    !info.settled &&
+    !info.requestPending &&
+    resetAt !== null &&
+    Number.isFinite(resetMs) &&
+    (!Number.isFinite(stoppedMs) || resetMs > stoppedMs);
+  const rec = info?.recovery;
+  const scheduled =
+    canSchedule &&
+    rec?.runId === info.runId &&
+    rec?.resetAt === resetAt &&
+    rec?.autoResume === true;
+  const snoozed =
+    canSchedule &&
+    !resetPassed &&
+    rec?.runId === info.runId &&
+    rec?.resetAt === resetAt &&
+    rec?.snooze === true &&
+    info.snoozedUntil != null &&
+    Date.parse(info.snoozedUntil) > nowMs;
+  const shownAt =
+    scheduled && info.snoozedUntil && Date.parse(info.snoozedUntil) > resetMs
+      ? info.snoozedUntil
+      : resetAt;
+  const timeLabel = shownAt ? formatResetTime(shownAt, nowMs) : null;
+  const description =
+    timeLabel !== null
+      ? scheduled && !resetPassed
+        ? "Resumes " + timeLabel
+        : resetPassed
+          ? "Reset " + timeLabel
+          : "Resets " + timeLabel
+      : "Reset time unavailable; retry manually";
+  return dock.item({
+    key: "usage-limit-banner",
+    tone: "warning",
+    symbol: "gauge",
+    message: "Usage limit reached",
+    detail: description,
+    actions: canSchedule
+      ? [
+          dock.action({
+            key: "usage-limit-snooze",
+            title: snoozed ? "Wake now" : "Snooze until reset",
+            disabled: info.pending || (!snoozed && resetPassed),
+            onPress: () => info.onChange({ runId: info.runId, resetAt, snooze: !snoozed }),
+          }),
+          dock.action({
+            key: "usage-limit-resume",
+            title: scheduled
+              ? "Cancel auto-resume"
+              : resetPassed
+                ? "Resume now"
+                : "Resume at reset",
+            raised: true,
+            disabled: info.pending,
+            onPress: () => info.onChange({ runId: info.runId, resetAt, autoResume: !scheduled }),
+          }),
+        ]
+      : [],
+  });
+}
+
+function fallbackStrip(info) {
+  if (!info) return null;
   return row(
     {
-      key: "composer-reply-bar",
+      key: "fallback-model-notice",
+      role: "status",
       w: "full",
-      maxW,
-      mb: 6,
-      px: 12,
-      py: 8,
-      gap: 8,
-      align: "center",
-      fill: "surface-1",
-      border: "border-base",
-      borderWidth: 0.5,
-      radius: radius.xl,
+      maxW: column,
+      pt: 10,
       shrink: false,
-      enter: "none",
-      exit: "none",
     },
     [
-      box({
-        w: 2.5,
-        h: 28,
-        radius: 2,
-        fill: "text-interactive",
-        shrink: false,
-      }),
-      col({ grow: 1, minW: 0, gap: 2 }, [
-        row({ align: "center", gap: 5 }, [
-          icon("revert", "text-interactive", 12),
-          label("Replying to response", "meta", {
-            color: "text-weak",
-            weight: 500,
-          }),
-        ]),
-        label(state.replyTo.preview, "meta", {
-          key: "composer-reply-preview",
-          color: "text-weaker",
-          truncate: true,
-        }),
-      ]),
-      iconButton({
-        key: "composer-reply-dismiss",
-        title: "Cancel reply",
-        symbol: "close",
-        size: 22,
-        iconSize: 12,
-        color: "icon-weak",
-        onPress: () => {
-          state.replyTo = null;
+      row(
+        {
+          w: "full",
+          minH: 34,
+          py: 5,
+          pl: 12,
+          pr: 6,
+          gap: 8,
+          wrap: true,
+          align: "center",
+          fill: "surface-1",
+          radius: radius.xl,
+          shadow: "raised",
         },
-      }),
+        [
+          row({ grow: 1, minW: 240, gap: 6, align: "center", clip: true }, [
+            icon("gauge", "icon-base", 14),
+            label("Using " + info.fallbackModelName, "meta", {
+              color: "text-strong",
+              weight: 500,
+              shrink: false,
+            }),
+            label(
+              info.defaultProviderName +
+                " is out of usage" +
+                (info.resetsAt ? " · resets " + (formatResetTime(info.resetsAt) ?? "") : ""),
+              "meta",
+              { color: "text-weak", grow: 1, minW: 0, truncate: true },
+            ),
+          ]),
+          row({ gap: 4, align: "center", shrink: false }, [
+            row(
+              {
+                key: "fallback-use-default",
+                role: "button",
+                label: "Use " + info.defaultModelName,
+                focusable: true,
+                h: 24,
+                px: 6,
+                center: true,
+                shrink: false,
+                radius: radius.md,
+                hover: "surface-hover",
+                onPress: info.onUseDefault,
+              },
+              [
+                label("Use " + info.defaultModelName, "meta", {
+                  color: "text-strong",
+                  weight: 500,
+                }),
+              ],
+            ),
+            iconButton({
+              key: "fallback-dismiss",
+              title: "Dismiss fallback model notice",
+              symbol: "close",
+              size: 22,
+              iconSize: 12,
+              onPress: info.onDismiss,
+            }),
+          ]),
+        ],
+      ),
     ],
+  );
+}
+
+function errorRow({ key, symbol = "failed", reason, copy, copyKey, copyTitle, action, dismiss }) {
+  return dock.item({
+    key,
+    tone: "danger",
+    symbol,
+    ...dock.sentence(reason),
+    actions: [
+      copy ? dock.action({ key: copyKey, title: copyTitle, copy }) : null,
+      action
+        ? dock.action({
+            key: action.key,
+            title: action.title,
+            raised: true,
+            disabled: action.disabled,
+            onPress: action.onPress,
+          })
+        : null,
+    ],
+    dismiss,
+    dismissKey: key + "-dismiss",
+  });
+}
+
+function composerDock(threadId, actions, failure) {
+  const state = stateOf(threadId);
+  const bot = actions?.bot;
+  const queue = actions?.queue ?? { errors: [] };
+  const rewind = actions?.rewind;
+  const notice = rewind?.notice;
+  const recovery = actions?.recovery;
+  const commandError = actions?.commandError;
+  const runFailed =
+    failure &&
+    actions?.failedRun === failure.runId &&
+    failure.failure?.class !== "usage_limit" &&
+    state.dismissedFailure !== failure.id;
+  const runDetail = failure?.failure?.message ?? failure?.title ?? null;
+  return dock.dock(
+    [
+      state.replyTo
+        ? dock.item({
+            key: "composer-reply-bar",
+            symbol: "revert",
+            message: "Replying to",
+            detail: state.replyTo.preview,
+            detailKey: "composer-reply-preview",
+            dismiss: () => {
+              state.replyTo = null;
+            },
+            dismissKey: "composer-reply-dismiss",
+            dismissTitle: "Cancel reply",
+          })
+        : null,
+      queue.queue,
+      queue.editing,
+      notice
+        ? dock.item({
+            key: "rollback-notice",
+            symbol: "reload",
+            ...dock.sentence(checkpointsUi.noticeText(notice)),
+            messageKey: "rollback-notice-text",
+            actions: [
+              notice.restoreFiles && !notice.restoredBefore && notice.beforeRollback
+                ? dock.action({
+                    key: "rollback-undo-files",
+                    title: "Undo file revert",
+                    disabled: !!rewind.busy,
+                    onPress: rewind.undoFiles,
+                  })
+                : null,
+            ],
+            dismiss: rewind.dismiss,
+          })
+        : null,
+      limitRow(failure, actions),
+      queue.paused,
+      actions?.attachmentError
+        ? errorRow({
+            key: "attachment-error",
+            symbol: "attach",
+            reason: actions.attachmentError,
+            dismiss: actions.dismissAttachmentError,
+          })
+        : null,
+      commandError
+        ? errorRow({
+            key: commandError.key,
+            reason: commandError.reason,
+            copy: commandError.copy,
+            copyKey: "copy-unsent",
+            copyTitle: "Copy submitted text",
+            dismiss: commandError.dismiss,
+          })
+        : null,
+      ...queue.errors,
+      actions?.botError ? errorRow(actions.botError) : null,
+      runFailed
+        ? dock.item({
+            key: "run-error",
+            tone: "danger",
+            symbol: "failed",
+            message: "The run failed",
+            detail: runDetail === "The run failed." ? null : runDetail,
+            dismiss: () => {
+              state.dismissedFailure = failure.id;
+            },
+          })
+        : null,
+      recovery
+        ? errorRow({
+            key: "send-warning",
+            reason: recovery.reason,
+            copy: recovery.copy,
+            copyKey: "copy-unsent",
+            copyTitle: "Copy submitted text",
+          })
+        : null,
+    ],
+    bot ? 640 : column,
   );
 }
 
 function composer(thread, request, providers, actions, draftControls, failure, isCentered = false) {
   const threadId = thread.threadId;
   if (thread.move?.state === "departed") return movedNotice(thread);
-  if (request) return requestComposer(threadId, request, actions, actions?.answer(request));
+  if (request)
+    return requestComposer(threadId, request, actions, actions?.answer(request), failure);
   const bot = actions?.bot;
   const state = stateOf(threadId);
   const baseField = "composer-" + (actions?.draftId ?? bot?.id ?? threadId);
@@ -3389,98 +3410,6 @@ function composer(thread, request, providers, actions, draftControls, failure, i
         )
       : null;
 
-  const limitBanner = (() => {
-    if (!failure || actions?.failedRun !== failure.runId) return null;
-    if (failure.failure?.class !== "usage_limit") return null;
-    const info = actions?.limitRecovery;
-    const resetAt = info?.resetAt ?? failure.failure?.resetAt ?? null;
-    const resetMs = resetAt ? Date.parse(resetAt) : NaN;
-    const stoppedMs = info?.stoppedAt ? Date.parse(info.stoppedAt) : NaN;
-    const nowMs = Date.now();
-    const resetPassed = Number.isFinite(resetMs) && resetMs <= nowMs;
-    const canSchedule =
-      !!info &&
-      !info.settled &&
-      !info.requestPending &&
-      resetAt !== null &&
-      Number.isFinite(resetMs) &&
-      (!Number.isFinite(stoppedMs) || resetMs > stoppedMs);
-    const rec = info?.recovery;
-    const scheduled =
-      canSchedule &&
-      rec?.runId === info.runId &&
-      rec?.resetAt === resetAt &&
-      rec?.autoResume === true;
-    const snoozed =
-      canSchedule &&
-      !resetPassed &&
-      rec?.runId === info.runId &&
-      rec?.resetAt === resetAt &&
-      rec?.snooze === true &&
-      info.snoozedUntil != null &&
-      Date.parse(info.snoozedUntil) > nowMs;
-    const shownAt =
-      scheduled && info.snoozedUntil && Date.parse(info.snoozedUntil) > resetMs
-        ? info.snoozedUntil
-        : resetAt;
-    const timeLabel = shownAt ? formatResetTime(shownAt, nowMs) : null;
-    const description =
-      timeLabel !== null
-        ? scheduled && !resetPassed
-          ? "Resumes " + timeLabel
-          : resetPassed
-            ? "Reset " + timeLabel
-            : "Resets " + timeLabel
-        : "Reset time unavailable; retry manually";
-    const bannerActions = canSchedule
-      ? [
-          bannerInlineAction(
-            "usage-limit-resume",
-            scheduled ? "Cancel auto-resume" : resetPassed ? "Resume now" : "Resume at reset",
-            info.pending,
-            () =>
-              info.onChange({
-                runId: info.runId,
-                resetAt,
-                autoResume: !scheduled,
-              }),
-          ),
-          bannerInlineAction(
-            "usage-limit-snooze",
-            snoozed ? "Wake now" : "Snooze until reset",
-            info.pending || (!snoozed && resetPassed),
-            () =>
-              info.onChange({
-                runId: info.runId,
-                resetAt,
-                snooze: !snoozed,
-              }),
-          ),
-        ]
-      : [];
-    return {
-      key: "usage-limit-banner",
-      variant: "warning",
-      title: "Usage limit reached",
-      description,
-      actions: bannerActions,
-    };
-  })();
-
-  const replyBar = replyQuoteBar(state, bot ? 640 : column);
-  const noticeBar = checkpointsUi.rewindNotice({
-    notice: actions?.rewind?.notice,
-    maxW: bot ? 640 : column,
-    pending: actions?.rewind?.busy,
-    onUndoFiles: actions?.rewind?.undoFiles,
-    onDismiss: actions?.rewind?.dismiss,
-  });
-  const aboveParts = [actions?.queueNode, noticeBar, replyBar].filter(Boolean);
-  const aboveComposer =
-    aboveParts.length > 1
-      ? col({ w: "full", align: "center", gap: 6, shrink: false }, aboveParts)
-      : (aboveParts[0] ?? null);
-
   return composerFrame(
     [
       bot ? composerMentions(state) : null,
@@ -3550,7 +3479,6 @@ function composer(thread, request, providers, actions, draftControls, failure, i
             ? ({ primary }) => submit({ text: "", primary })
             : undefined,
       }),
-      !actions?.commandError ? actions?.commandFeedback : null,
       row({ key: "composer-controls", w: "full", align: "center", gap: toolbarLayout.gap }, [
         bot
           ? mentionButton
@@ -3572,26 +3500,8 @@ function composer(thread, request, providers, actions, draftControls, failure, i
       mentionPopover,
     ],
     bot ? { maxW: 640 } : {},
-    draftControls?.toolbar,
-    actions?.attachmentError
-      ? {
-          key: "attachment-error",
-          reason: actions.attachmentError,
-          dismiss: actions.dismissAttachmentError,
-        }
-      : (recovery ??
-          limitBanner ??
-          actions?.commandError ??
-          (failure && actions?.failedRun === failure.runId && state.dismissedFailure !== failure.id
-            ? {
-                key: "run-error",
-                reason: failure.failure?.message ?? failure.title ?? "The run failed.",
-                dismiss: () => {
-                  state.dismissedFailure = failure.id;
-                },
-              }
-            : null)),
-    aboveComposer,
+    draftControls?.toolbar ?? fallbackStrip(actions?.fallbackNotice),
+    composerDock(threadId, actions, failure),
     isCentered,
     !isCentered && !draftControls ? "transcript-" + threadId : null,
   );

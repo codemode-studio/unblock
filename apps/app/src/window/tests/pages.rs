@@ -1653,3 +1653,79 @@ fn new_bot_uses_the_bot_model_then_the_provider_default_after_reset() {
 }
 include!("themes.rs");
 include!("project_settings.rs");
+
+#[test]
+fn bot_composer_docks_its_errors_at_the_narrower_width() {
+    let (mut rt, rx) = live_header();
+    rt.click("Bots");
+    rt.frame(0.2);
+    rt.click("Bots");
+    rt.frame(0.2);
+    let list = next_page_rpc(&rx, "bots.list");
+    reply(
+        &mut rt,
+        &list,
+        json!({"bots": [{"id": "bot-radar", "name": "Radar", "avatar": {"color": "cyan"}, "accessMode": "approval-required", "threadId": "t-radar"}]}),
+    );
+    rt.click("bot-radar");
+    rt.frame(0.2);
+    let subscription = rx
+        .try_iter()
+        .find(|f| f["method"] == "stream.subscribe")
+        .unwrap();
+    deliver(
+        &mut rt,
+        subscription["id"].as_str().unwrap(),
+        json!({"kind":"snapshot","projection":{"thread":{"id":"t-radar"},"runs":[],"visibleTurnItems":[]}}),
+    );
+    rt.click("composer-bot-radar");
+    rt.paste("Summarize CI");
+    rt.frame(0.2);
+    rt.click("send");
+    rt.frame(0.2);
+    let send = rx
+        .try_iter()
+        .find(|f| f["params"]["id"] == "bots.send")
+        .unwrap();
+    receive(
+        &mut rt,
+        Data::from_json(
+            &json!({"id": send["id"], "error": {"message": "Radar is paused. Resume it in Settings."}}),
+        ),
+    );
+    rt.frame(0.3);
+
+    let dock = rect(&rt, "composer-dock");
+    let composer = rect(&rt, "composer");
+    assert_eq!(composer[2], 640.);
+    assert_eq!(dock[2], 600.);
+    assert_eq!(dock[0], composer[0] + 20.);
+    assert!(
+        element(&rt, "command-error")
+            .path
+            .starts_with(&format!("{}/", element(&rt, "composer-dock").path))
+    );
+    assert!(shows(&rt, "Radar is paused") && shows(&rt, "Resume it in Settings"));
+    assert!(rt.find("copy-unsent").is_some());
+
+    rt.click("command-error-dismiss");
+    rt.click("composer-bot-radar");
+    rt.paste("Again");
+    rt.click("send");
+    rt.frame(0.2);
+    let again = rx
+        .try_iter()
+        .find(|f| f["params"]["id"] == "bots.send")
+        .unwrap();
+    let long = "threads.create failed: the scripted agent is not available because it was signed out on this machine. Sign in again from Settings.";
+    receive(
+        &mut rt,
+        Data::from_json(&json!({"id": again["id"], "error": {"message": long}})),
+    );
+    rt.frame(0.3);
+    let message = rect(&rt, "command-error-message");
+    assert!(
+        message[0] + message[2] <= rect(&rt, "copy-unsent")[0],
+        "a long message truncates before the row's actions: {message:?}"
+    );
+}

@@ -1,5 +1,6 @@
 const ui = require("./view");
 const { theme, icons: glyphs } = require("./tokens");
+const dock = require("./dock");
 const { row, col, box, label, icon, radius } = ui;
 
 function copy(key, title, text) {
@@ -693,6 +694,117 @@ function surfaces() {
   ];
 }
 
+function composerDock() {
+  const composer = box({
+    w: "full",
+    h: 86,
+    radius: radius.panel,
+    shadow: "raised",
+    fill: "surface-1",
+  });
+  const queued = (n, text) =>
+    dock.queued({
+      key: "example-queued-" + n,
+      text,
+      actions: [
+        ui.iconButton({
+          key: "example-remove-" + n,
+          title: "Remove from queue",
+          symbol: "close",
+          size: 22,
+          onPress() {},
+        }),
+      ],
+    });
+  const stack = (rows, maxW = 744) =>
+    col({ w: "full", maxW, align: "center" }, [dock.dock(rows, maxW), composer]);
+  return [
+    intro(
+      "Composer dock",
+      "One row per state above the composer, least urgent at the top and most urgent nearest the box.",
+    ),
+    section("Reply and queue", [
+      stack([
+        dock.item({
+          key: "example-reply",
+          symbol: "revert",
+          message: "Replying to",
+          detail: "Cache the session token in memory and refresh it on 401",
+          dismiss() {},
+        }),
+        dock.item({
+          key: "example-queue",
+          symbol: "queue",
+          message: "4 queued",
+          children: [
+            queued(1, "Then run the checkout tests and fix anything that fails."),
+            queued(2, "Write the release note for the cart fix in CHANGELOG.md."),
+            dock.more({ key: "example-more", title: "Show 2 more", onPress() {} }),
+          ],
+        }),
+      ]),
+    ]),
+    section("Warning and errors", [
+      stack([
+        dock.item({
+          key: "example-limit",
+          tone: "warning",
+          symbol: "gauge",
+          message: "Usage limit reached",
+          detail: "Resets 3:40 PM",
+          actions: [
+            dock.action({ key: "example-snooze", title: "Snooze until reset", onPress() {} }),
+            dock.action({
+              key: "example-resume",
+              title: "Resume at reset",
+              raised: true,
+              onPress() {},
+            }),
+          ],
+        }),
+        dock.item({
+          key: "example-attach",
+          tone: "danger",
+          symbol: "attach",
+          ...dock.sentence("Attach report.pdf again."),
+          dismiss() {},
+        }),
+        dock.item({
+          key: "example-recovery",
+          tone: "danger",
+          symbol: "failed",
+          ...dock.sentence("Connection lost. Check the thread before trying again."),
+          actions: [
+            dock.action({ key: "example-copy", title: "Copy submitted text", onPress() {} }),
+          ],
+        }),
+      ]),
+    ]),
+    section("Bot", [
+      stack(
+        [
+          dock.item({
+            key: "example-bot-error",
+            tone: "danger",
+            symbol: "failed",
+            message: "Couldn't load the chat",
+            actions: [
+              dock.action({
+                key: "example-reconnect",
+                title: "Reconnect",
+                raised: true,
+                onPress() {},
+              }),
+            ],
+          }),
+        ],
+        640,
+      ),
+    ]),
+    code("dock.dock([dock.item({ key, tone, symbol, message, detail, actions, dismiss })], maxW)"),
+  ];
+}
+
 let glyphSize = "16";
 let glyphQuery = "";
 function icons() {
@@ -754,6 +866,7 @@ module.exports = {
   identities,
   status,
   rows: threadRows,
+  composerDock,
   typography,
   colors,
   surfaces,

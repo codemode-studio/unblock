@@ -1,16 +1,5 @@
 const rpc = require("./rpc");
-const {
-  button,
-  col,
-  feedback,
-  row,
-  label,
-  copyText,
-  iconButton,
-  keymap,
-  motion,
-  noProject,
-} = require("./view");
+const { button, col, feedback, row, label, keymap, motion, noProject } = require("./view");
 const timeline = require("./thread");
 const checkpoints = require("./checkpoints");
 const queue = require("./queue");
@@ -80,6 +69,7 @@ let loadError;
 const commandErrors = new Map();
 const unknownOutcome = "Connection lost. Check the thread before trying again.";
 const recoveries = new Map();
+const fallbackDismissed = new Set();
 let draftChoice;
 let draftFallbackDismissed = false;
 let draftFallbackVersion;
@@ -418,15 +408,7 @@ function recoveryFor(threadId) {
 }
 
 function copySubmission(text, onCopied) {
-  return copyText({ text, onCopied }, [
-    iconButton({
-      key: "copy-unsent",
-      symbol: "copy",
-      title: "Copy submitted text",
-      size: 22,
-      onPress: () => {},
-    }),
-  ]);
+  return { text, onCopied };
 }
 
 function previewResolved(messageId) {
@@ -1426,14 +1408,8 @@ function commandErrorFor(threadId) {
     key: "command-error",
     reason: failure.reason,
     dismiss,
-    action: failure.text ? copySubmission(failure.text, dismiss) : null,
+    copy: failure.text ? copySubmission(failure.text, dismiss) : null,
   };
-}
-
-function commandFeedback(threadId) {
-  const err = commandErrorFor(threadId);
-  if (!err) return null;
-  return feedback(err.key, err.reason, { dismiss: err.dismiss, action: err.action });
 }
 
 function steeringCapability(provider) {
@@ -1482,13 +1458,12 @@ function content(view, input, drawing) {
     departed: current?.move?.state === "departed",
     hasPendingRequest,
   });
-  const queueNode = queue.render({
+  const queueRows = queue.render({
     threadId,
     state: queueState,
     running,
     busy: !!pending,
     unavailable,
-    column: timeline.column,
     actions: {
       edit(runId, text) {
         if (unavailable || pending || runs.get(runId)?.status !== "queued") return;
@@ -1587,8 +1562,10 @@ function content(view, input, drawing) {
     mentionTargets: input.mentionTargets,
     activities: input.activities,
     commandError: commandErrorFor(bot?.id ?? threadId),
-    commandFeedback:
-      commandFeedback(bot?.id ?? threadId) ?? (bot ? headerFeedback(threadId, connected) : null),
+    botError: bot ? headerError(threadId, connected) : null,
+    fallbackNotice: bot
+      ? null
+      : liveFallback(threadId, modelSelection, input.defaultModel, input.fallbackModel),
     failedRun: run?.status === "failed" && !submission ? run.id : null,
     limitRecovery:
       !bot && run?.status === "failed" && !submission && selectedThread
@@ -1618,8 +1595,8 @@ function content(view, input, drawing) {
     running,
     older: older?.cursor && !holdingSnapshot ? older : null,
     steering,
-    queueNode,
-    hasQueue: queueState.entries.length > 0 || !!queueNode,
+    queue: queueRows,
+    hasQueue: queueState.entries.length > 0 || queueRows.errors.length > 0,
     canCenterEmpty: !thread || canCenterEmpty,
     send: bot
       ? (text, _primary, mentions) =>
@@ -1679,36 +1656,70 @@ function content(view, input, drawing) {
   return draw(view);
 }
 
-function headerFeedback(threadId, connected) {
+function headerError(threadId, connected) {
   if (active === threadId && loadError)
-    return feedback("thread-error", loadError, {
-      inline: true,
-      action: button({
+    return {
+      key: "thread-error",
+      reason: loadError,
+      action: {
         key: "retry",
         title: "Reconnect",
-        compact: true,
         disabled: !connected,
         onPress: () => subscribe(threadId),
-      }),
-    });
+      },
+    };
   const edit = edits.get(threadId);
   if (edit?.error)
-    return feedback("edit-error", edit.error, {
-      inline: true,
-      dismiss: () => edits.delete(threadId),
-    });
+    return { key: "edit-error", reason: edit.error, dismiss: () => edits.delete(threadId) };
   if (active === threadId && older?.error && !find?.result?.history)
-    return feedback("history-error", older.error, {
-      inline: true,
-      action: button({
+    return {
+      key: "history-error",
+      reason: older.error,
+      action: {
         key: "history-retry",
         title: "Retry",
-        compact: true,
         disabled: !loaded || !!older.key,
         onPress: older.load,
-      }),
-    });
+      },
+    };
   return null;
+}
+
+function headerFeedback(threadId, connected) {
+  const error = headerError(threadId, connected);
+  if (!error) return null;
+  const { key, title, disabled, onPress } = error.action ?? {};
+  return feedback(error.key, error.reason, {
+    inline: true,
+    dismiss: error.dismiss,
+    action: error.action ? button({ key, title, compact: true, disabled, onPress }) : null,
+  });
+}
+
+function liveFallback(threadId, modelSelection, defaultModel, fallbackModel) {
+  if (fallbackDismissed.has(threadId) || !fallbackModel || !modelSelection) return null;
+  if (
+    modelSelection.instanceId !== fallbackModel.instanceId ||
+    modelSelection.model !== fallbackModel.model
+  )
+    return null;
+  const { fallback } = resolveNewThreadModelSelection({
+    defaultSelection: defaultModel ?? null,
+    explicitSelection: null,
+    fallbackSelection: fallbackModel,
+    providers,
+  });
+  if (!fallback) return null;
+  return {
+    ...fallback,
+    onUseDefault: () => {
+      fallbackDismissed.add(threadId);
+      chooseModel(fallback.defaultSelection);
+    },
+    onDismiss: () => {
+      fallbackDismissed.add(threadId);
+    },
+  };
 }
 
 module.exports = {

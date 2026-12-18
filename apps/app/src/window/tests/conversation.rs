@@ -121,7 +121,12 @@ fn pending_command_keeps_typed_approval_and_custom_answers_intact() {
         &mut rt,
         Data::from_json(&json!({"id":respond["id"],"error":{"message":"Approval expired"}})),
     );
-    assert_local_feedback(&rt, "request-card-req-2", "Approval expired");
+    assert_local_feedback(&rt, "command-error", "Approval expired");
+    assert!(
+        rect(&rt, "composer-dock")[1] + rect(&rt, "composer-dock")[3]
+            < rect(&rt, "request-card-req-2")[1],
+        "a request card keeps the dock above it"
+    );
     assert!(rt.find("copy-unsent").is_some());
     assert!(element(&rt, "answer").focusable);
     rt.click("answer");
@@ -1668,7 +1673,7 @@ fn live_queue_visibility_actions_and_paused_stale_safety() {
         &mut rt,
         Data::from_json(&json!({"id": edit_cmd["id"], "error": {"message": "Queue locked"}})),
     );
-    assert_local_feedback(&rt, "queue-tray", "Queue locked");
+    assert_local_feedback(&rt, "queue-error", "Queue locked");
     assert_eq!(
         rt.state
             .text_fields
@@ -1827,11 +1832,8 @@ fn live_queue_visibility_actions_and_paused_stale_safety() {
     let lost_cancel = rx.try_recv().expect("in-flight cancelQueued");
     assert_eq!(lost_cancel["params"]["id"], "threads.cancelQueued");
     offline(&mut rt);
-    assert_local_feedback(
-        &rt,
-        "queue-tray",
-        "Connection lost. Check the thread before trying again.",
-    );
+    assert_local_feedback(&rt, "queue-error", "Connection lost");
+    assert_local_feedback(&rt, "queue-error", "Check the thread before trying again");
     let _stream2 = connect(&mut rt, &rx);
     assert!(
         !rx.try_iter()
@@ -3278,7 +3280,7 @@ fn persistent_drafts_keep_new_projects_separate_and_require_reattaching_expired_
         Data::from_json(&json!({"id":validate["id"],"error":{"message":"expired"}})),
     );
     assert!(shows(&rt, "Project notes") && !shows(&rt, "Other notes"));
-    assert!(shows(&rt, "Attach report.txt again.") && rt.find("attachment-0").is_none());
+    assert!(shows(&rt, "Attach report.txt again") && rt.find("attachment-0").is_none());
     assert!(rt.find("send").is_none());
     drop(rt);
     fs::remove_dir_all(workspace.home).unwrap();
@@ -3586,8 +3588,8 @@ fn a_turn_shows_its_changes_and_edit_from_here_confirms_before_rewinding() {
     assert!(rt.find("user-bubble-u2").is_none() && !shows(&rt, "Rewrote notes."));
     assert!(shows(&rt, "Wrote notes."));
     assert_eq!(
-        element(&rt, "rollback-notice-text").text.as_deref(),
-        Some("Rewound to Turn 1. Files restored.")
+        element(&rt, "rollback-notice").label.as_deref(),
+        Some("Rewound to Turn 1. Files restored")
     );
     assert_eq!(
         rt.state
@@ -3611,7 +3613,7 @@ fn a_turn_shows_its_changes_and_edit_from_here_confirms_before_rewinding() {
         json!({"beforeRollback": "refs/unblock/before-rollback/t"}),
     );
     assert_eq!(
-        element(&rt, "rollback-notice-text").text.as_deref(),
-        Some("Put back the files from before the rewind.")
+        element(&rt, "rollback-notice").label.as_deref(),
+        Some("Put back the files from before the rewind")
     );
 }

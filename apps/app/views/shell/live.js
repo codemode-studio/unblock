@@ -956,6 +956,9 @@ module.exports = {
                       hiddenModels: preferences["threads.hiddenModels"],
                       modelPresets: preferences["threads.modelPresets"],
                       modelOrder: preferences["threads.modelOrder"],
+                      defaultModel:
+                        project?.defaultModelSelection ?? preferences["threads.defaultModel"],
+                      fallbackModel: preferences["threads.fallbackModel"],
                       ...draftInput,
                     },
                   }),

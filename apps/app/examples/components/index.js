@@ -59,6 +59,14 @@ const pages = [
   ],
   [
     "Patterns",
+    "Composer dock",
+    "queue",
+    "reply queue rewind fallback usage limit error attachment recovery dismiss",
+    examples.composerDock,
+    thread + "dock.js",
+  ],
+  [
+    "Patterns",
     "Right panel",
     "panel",
     "surface picker diff review resize tabs files tree code markdown image terminal browser pull request checks linked issues",

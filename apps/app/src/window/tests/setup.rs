@@ -574,6 +574,42 @@ fn fallback_model_strip_activates_when_default_provider_is_out_of_usage() {
         rt.find("fallback-model-notice").is_none(),
         "switching back to default model hides the fallback strip"
     );
+
+    rt.update(|s, _| {
+        s.shell
+            .script
+            .call(
+                "sidebar",
+                [chunk(
+                    "1",
+                    json!({"kind": "row.updated", "row": {
+                        "threadId": "t", "projectId": "p", "title": "Live",
+                        "section": "active", "orderKey": "a", "updatedAt": "2026-12-17T20:00:00.000Z",
+                        "providerInstanceId": "codex", "modelSelection": {"instanceId": "codex", "model": "gpt-6.3-astra"}
+                    }}),
+                )],
+            )
+            .unwrap()
+    });
+    setup_click(&mut rt, "t");
+    let _ = rx.try_iter().collect::<Vec<_>>();
+    let strip = rect(&rt, "fallback-model-notice");
+    let composer = rect(&rt, "composer");
+    assert!(
+        strip[1] >= composer[1] + composer[3],
+        "a live thread on the fallback model shows the strip below its composer"
+    );
+    assert!(shows(&rt, "Using GPT-6.3 Astra") && rt.find("composer-dock").is_none());
+    setup_click(&mut rt, "fallback-use-default");
+    let switched = rx
+        .try_iter()
+        .find(|c| c["params"]["id"] == "threads.setModel")
+        .expect("threads.setModel");
+    assert_eq!(
+        switched["params"]["input"]["modelSelection"],
+        json!({"instanceId": "claudeAgent", "model": "claude-opus-5-5"})
+    );
+    assert!(rt.find("fallback-model-notice").is_none());
 }
 
 #[test]

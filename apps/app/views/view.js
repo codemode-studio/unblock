@@ -1409,6 +1409,7 @@ module.exports = {
   fold: ui.fold,
   scrollOrigin: ui.scrollOrigin,
   scrollStrip: ui.scrollStrip,
+  fadeScroll: ui.fadeScroll,
   reveal: ui.reveal,
   hoverIntent: ui.hoverIntent,
   contextMenu: ui.contextMenu,

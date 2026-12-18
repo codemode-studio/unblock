@@ -11,6 +11,10 @@ fn init() -> Window {
             .with("app.js", include_str!("../../views/shell/window.js"))
             .with("examples.js", include_str!("examples.js"))
             .with(
+                "dock.js",
+                include_str!("../../../../extensions/threads/views/dock.js"),
+            )
+            .with(
                 "tokens.js",
                 format!("module.exports = {{icons: {names}, theme: {theme}}};"),
             ),

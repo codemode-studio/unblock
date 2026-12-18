@@ -1,5 +1,5 @@
 const { modal } = require("@rune/ui");
-const { button, col, dialogActions, icon, iconButton, label, radius, row } = require("./view");
+const { button, col, dialogActions, icon, label, radius, row } = require("./view");
 
 const gone = new Set(["rolled_back", "cancelled", "queued"]);
 
@@ -207,54 +207,4 @@ function noticeText(notice) {
     : "Rewound to " + point + ". Files kept as they were.";
 }
 
-function rewindNotice({ notice, maxW, pending, onUndoFiles, onDismiss }) {
-  if (!notice) return null;
-  const canUndo = notice.restoreFiles && !notice.restoredBefore && !!notice.beforeRollback;
-  return row(
-    {
-      key: "rollback-notice",
-      role: "status",
-      w: "full",
-      maxW,
-      px: 12,
-      py: 6,
-      gap: 8,
-      align: "center",
-      fill: "surface-1",
-      border: "border-base",
-      borderWidth: 0.5,
-      radius: radius.xl,
-      shrink: false,
-    },
-    [
-      icon("revert", "icon-base", 13),
-      label(noticeText(notice), "meta", {
-        key: "rollback-notice-text",
-        color: "text-strong",
-        grow: 1,
-        minW: 0,
-        wrap: true,
-      }),
-      canUndo
-        ? button({
-            key: "rollback-undo-files",
-            title: "Undo file revert",
-            compact: true,
-            disabled: !!pending,
-            onPress: onUndoFiles,
-          })
-        : null,
-      iconButton({
-        key: "rollback-notice-dismiss",
-        title: "Dismiss",
-        symbol: "close",
-        size: 22,
-        iconSize: 12,
-        color: "icon-weak",
-        onPress: onDismiss,
-      }),
-    ],
-  );
-}
-
-module.exports = { createStore, derive, turnChanges, confirmRewind, rewindNotice };
+module.exports = { createStore, derive, turnChanges, confirmRewind, noticeText };

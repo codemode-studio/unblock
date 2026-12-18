@@ -935,6 +935,19 @@ fn scroll_strip() -> HostNode {
     .props(|p| matches!(p, "active" | "revision"))
 }
 
+fn fade_scroll() -> HostNode {
+    HostNode::new("fadeScroll", |args| {
+        let [content]: [El; 1] = std::mem::take(&mut args.children)
+            .try_into()
+            .map_err(|_| "Expected one column")?;
+        let fade = args.number("fade").unwrap_or(20.) as f32;
+        Ok(content
+            .scroll(rune::ScrollSpec { stick_bottom: true })
+            .scroll_fade(rune::ScrollFade::feather(fade)))
+    })
+    .props(|p| p == "fade")
+}
+
 fn scroll_origin() -> HostNode {
     HostNode::new("scrollOrigin", |args| {
         let [child]: [El; 1] = std::mem::take(&mut args.children)
@@ -1517,12 +1530,7 @@ pub(crate) enum Reach {
     Focus,
 }
 
-fn local_keys(
-    child: El,
-    target: String,
-    keys: &Data,
-    press: Option<Press>,
-) -> Result<El, String> {
+fn local_keys(child: El, target: String, keys: &Data, press: Option<Press>) -> Result<El, String> {
     let Data::List(keys) = keys else {
         return Err("Missing keys".into());
     };
@@ -3264,6 +3272,7 @@ impl View {
             .node(fold(animations.clone()))
             .node(scroll_origin())
             .node(scroll_strip())
+            .node(fade_scroll())
             .node(reveal())
             .node(hover_intent())
             .node(context_menu())
@@ -3554,7 +3563,10 @@ impl View {
             if s.within.as_ref().is_some_and(|key| !tx.focus_within(key)) {
                 return None;
             }
-            let index = s.keys.iter().position(|(chord, _)| chord.matches_tx(event, tx))?;
+            let index = s
+                .keys
+                .iter()
+                .position(|(chord, _)| chord.matches_tx(event, tx))?;
             Some((s.keys[index].1.clone(), index))
         })
     }

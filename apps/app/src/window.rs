@@ -532,6 +532,7 @@ fn thread_sources(entry: Source) -> ViewSources {
         .with("header.js", extension_view!("threads/views/header.js"))
         .with("line.js", extension_view!("threads/views/line.js"))
         .with("request.js", extension_view!("threads/views/request.js"))
+        .with("dock.js", extension_view!("threads/views/dock.js"))
         .with("pickers.js", extension_view!("threads/views/pickers.js"))
         .with(
             "checkpoints.js",
@@ -2057,6 +2058,7 @@ mod tests {
     use tear_pbt::prelude::*;
 
     mod conversation;
+    mod dock;
     mod motion_audit;
     mod native;
     mod pages;
@@ -3801,7 +3803,7 @@ mod tests {
         rt.resolve_file_dialog_files(Some(vec!["unused".into(); 101]))
             .unwrap();
         rt.frame(0.2);
-        assert_local_feedback(&rt, "composer-area", "Choose up to 100 files at a time.");
+        assert_local_feedback(&rt, "attachment-error", "Choose up to 100 files at a time");
         assert!(shows(&rt, "Keep my changes") && rx.try_recv().is_err());
         rt.click("t");
         rt.frame(0.2);
@@ -3922,7 +3924,11 @@ mod tests {
         rt.frame(0.1);
         rt.resolve_file_dialog_files(Some(vec![file; 100])).unwrap();
         rt.frame(0.2);
-        assert_local_feedback(&rt, "composer-area", "Attach up to 100 files per message.");
+        assert_local_feedback(
+            &rt,
+            "attachment-error",
+            "Attach up to 100 files per message",
+        );
         rt.click("attachment-error-dismiss");
         rt.frame(0.2);
         assert!(rt.find("attachment-error").is_none() && rt.find("attachment-0").is_some());
@@ -4058,11 +4064,8 @@ mod tests {
         assert!((y + 30. - composer[1]).abs() <= 1. && h >= 30.);
         assert!(rt.find("kernel-error").is_none() && rt.find("copy-unsent").is_some());
         assert!(rt.find("user-pending").is_none());
-        assert!(shows(
-            &rt,
-            "Connection lost. Check the thread before trying again."
-        ));
-        assert!(rt.find("send-warning").is_some());
+        assert_local_feedback(&rt, "send-warning", "Connection lost");
+        assert_local_feedback(&rt, "send-warning", "Check the thread before trying again");
         deliver(&mut rt, &restored, message("sent:original"));
         assert!(rt.find("send-warning").is_none());
         assert!(shows(&rt, "Separate edit"));
