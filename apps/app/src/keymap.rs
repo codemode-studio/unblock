@@ -166,3 +166,46 @@ pub(crate) fn spelled(event: &rune::KeyEvent, tx: &rune::Tx) -> Option<String> {
     parts.push(&key);
     Some(parts.join("+"))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Shortcut;
+
+    fn chord(key: &str) -> Option<rune::Chord> {
+        Shortcut {
+            key: key.to_owned(),
+            meta_key: false,
+            ctrl_key: false,
+            shift_key: false,
+            alt_key: false,
+            mod_key: true,
+        }
+        .chord()
+    }
+
+    #[test]
+    fn every_key_the_shortcuts_extension_accepts_makes_a_chord() {
+        let source = include_str!("../../../extensions/shortcuts/src/bindings.ts");
+        let listed = source
+            .split("NAMED_KEYS: ReadonlyArray<string> = [")
+            .nth(1)
+            .and_then(|rest| rest.split("...Array").next())
+            .expect("bindings.ts lists the named keys");
+        let named: Vec<String> = listed
+            .split('"')
+            .skip(1)
+            .step_by(2)
+            .map(str::to_owned)
+            .chain((1..=24).map(|number| format!("f{number}")))
+            .collect();
+        assert!(named.iter().any(|key| key == "arrowdown"), "{named:?}");
+        let dropped: Vec<&str> = named
+            .iter()
+            .map(String::as_str)
+            .chain(["k", "1", " ", "+", ",", "-", "/", "["])
+            .filter(|key| chord(key).is_none())
+            .collect();
+        assert!(dropped.is_empty(), "{dropped:?}");
+        assert!(chord("notakey").is_none());
+    }
+}

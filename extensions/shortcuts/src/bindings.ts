@@ -167,11 +167,36 @@ const compiled = (resolved: ResolvedKeybindingRule): Compiled => ({
 const unknownCommand = (command: string) =>
   `No command named ${command} takes a shortcut. List them with \`un run shortcuts.list\`.`;
 
+/** The keys the desktop matches a chord on, as `apps/app/src/keymap.rs` spells them. */
+export const NAMED_KEYS: ReadonlyArray<string> = [
+  "enter",
+  "tab",
+  "escape",
+  "backspace",
+  "delete",
+  "insert",
+  "home",
+  "end",
+  "pageup",
+  "pagedown",
+  "arrowleft",
+  "arrowright",
+  "arrowup",
+  "arrowdown",
+  ...Array.from({ length: 24 }, (_, index) => `f${index + 1}`),
+];
+
+const readByDesktop = (key: string) => [...key].length === 1 || NAMED_KEYS.includes(key);
+
 const compile = (rule: StoredRule): Compiled | string => {
   if (!supported.has(rule.command)) return unknownCommand(rule.command);
   const decoded = decodeRule(rule);
   const resolved = Option.isSome(decoded) ? compileResolvedKeybindingRule(decoded.value) : null;
-  if (resolved !== null) return compiled(resolved);
+  if (resolved !== null) {
+    return readByDesktop(resolved.shortcut.key)
+      ? compiled(resolved)
+      : `${JSON.stringify(rule.key)} ends in a key the desktop cannot read. End it in a letter, a digit, a symbol or a key such as enter, escape, space, arrowup or f5.`;
+  }
   return parseKeybindingShortcut(rule.key) === null
     ? `${JSON.stringify(rule.key)} is not a shortcut. Write keys joined with +, like mod+shift+k.`
     : `${JSON.stringify(rule.when)} is not a condition. Write one like !terminalFocus, or leave it out.`;

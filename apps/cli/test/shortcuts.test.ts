@@ -237,6 +237,9 @@ describe("keyboard shortcuts", () => {
             unknown: yield* why(invoke("shortcuts.set", { command: "usage.open", key: "mod+u" })),
             badKey: yield* why(invoke("shortcuts.set", { command: "sidebar.toggle", key: "mod+" })),
             badWhen: yield* why(invoke("shortcuts.set", { ...input, when: "terminalFocus &&" })),
+            noSuchKey: yield* why(
+              invoke("shortcuts.set", { command: "sidebar.toggle", key: "mod+notakey" }),
+            ),
             listed: yield* invoke<Snapshot>("shortcuts.list", {}),
           };
         }),
@@ -249,6 +252,7 @@ describe("keyboard shortcuts", () => {
       expect(result.unknown).toContain("No command named usage.open takes a shortcut");
       expect(result.badKey).toContain('"mod+" is not a shortcut');
       expect(result.badWhen).toContain('"terminalFocus &&" is not a condition');
+      expect(result.noSuchKey).toContain('"mod+notakey" ends in a key the desktop cannot read');
       expect(of(result.listed, "sidebar.toggle").map((each) => each.key)).toEqual(["mod+b"]);
     },
   );
@@ -258,6 +262,7 @@ describe("keyboard shortcuts", () => {
     SLOW,
     async () => {
       const broken = { key: "mod+", command: "sidebar.toggle" };
+      const noSuchKey = { key: "mod+notakey", command: "diff.toggle" };
       const result = await kernel.run(
         Effect.gen(function* () {
           const followed = yield* Effect.forkChild(
@@ -268,7 +273,7 @@ describe("keyboard shortcuts", () => {
           NodeFS.writeFileSync(
             settingsFile(),
             JSON.stringify({
-              "shortcuts.rules": [{ key: "mod+e", command: "sidebar.toggle" }, broken],
+              "shortcuts.rules": [{ key: "mod+e", command: "sidebar.toggle" }, broken, noSuchKey],
             }),
           );
           const edited = yield* Fiber.join(followed);
@@ -281,10 +286,13 @@ describe("keyboard shortcuts", () => {
 
       expect(result.edited?.issues).toEqual([
         '"mod+" is not a shortcut. Write keys joined with +, like mod+shift+k.',
+        '"mod+notakey" ends in a key the desktop cannot read. End it in a letter, a digit, a symbol or a key such as enter, escape, space, arrowup or f5.',
       ]);
+      expect(of(result.edited!, "diff.toggle").map((each) => each.key)).toEqual(["mod+d"]);
       expect(result.file).toEqual([
         { key: "mod+e", command: "sidebar.toggle" },
         broken,
+        noSuchKey,
         { key: "mod+n", command: "chat.new", when: "!terminalFocus" },
         { key: "mod+shift+o", command: "chat.new", when: "!terminalFocus" },
         { key: "mod+shift+y", command: "chat.new" },
