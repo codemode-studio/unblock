@@ -328,67 +328,69 @@ export default Extension.make({
     );
 
     yield* Command.handle(Remove, ({ id }, caller) =>
-      inRepository(
-        Effect.gen(function* () {
-          yield* requireOutsideThread(caller);
-          const root = path.join(space, id);
-          const kind = yield* fs.lstat(root).pipe(
-            Effect.map((info) => info.type),
-            Effect.catchTag("PlatformError", (error) =>
-              error.reason._tag === "NotFound" ? Effect.succeed(undefined) : Effect.fail(error),
-            ),
-          );
-          if (kind === undefined) {
-            const builtIn = (yield* extensions.list).some(
-              (each) => each.id === id && each.source === "builtin",
-            );
-            return yield* failure(
-              builtIn
-                ? `${id} is built in, so it cannot be removed. Disable it instead.`
-                : `No extension named ${id} in the space's extension folder.`,
-            );
-          }
-          if (kind !== "Directory") {
-            return yield* failure(
-              `${root} is not a folder, so it is not an extension. Delete it yourself.`,
-            );
-          }
-          yield* repository.record(
-            id,
-            commitMessage(`Record ${id} before removing it`, id, caller),
-          );
-          if (!(yield* repository.tracks(id))) {
-            return yield* failure(
-              `${id} holds no files to record, so removing it could not be undone. Delete ${root} yourself.`,
-            );
-          }
-          const now = yield* DateTime.now;
-          const folder = path.join(removedFolders, `${id}-${DateTime.toEpochMillis(now)}`);
-          yield* fs.makeDirectory(removedFolders, { recursive: true });
-          yield* fs.rename(root, folder);
-          const change = yield* record(id, `Remove ${id}`, caller);
-          if (change === undefined) {
-            yield* fs.rename(folder, root);
-            return yield* failure(`Removing ${id} could not be recorded, so it stays.`);
-          }
-          yield* removals.put({
-            change: change.id,
-            extension: id,
-            folder,
-            at: DateTime.formatIso(now),
-          });
-          const kept = (yield* removals.query()).toSorted((a, b) => b.at.localeCompare(a.at));
-          yield* Effect.forEach(
-            kept.slice(REMOVED_KEPT),
-            (old) =>
-              Effect.andThen(
-                fs.remove(old.folder, { recursive: true, force: true }),
-                removals.delete(old.change),
+      Effect.andThen(
+        requireOutsideThread(caller),
+        inRepository(
+          Effect.gen(function* () {
+            const root = path.join(space, id);
+            const kind = yield* fs.lstat(root).pipe(
+              Effect.map((info) => info.type),
+              Effect.catchTag("PlatformError", (error) =>
+                error.reason._tag === "NotFound" ? Effect.succeed(undefined) : Effect.fail(error),
               ),
-            { discard: true },
-          );
-          return change;
-        }),
+            );
+            if (kind === undefined) {
+              const builtIn = (yield* extensions.list).some(
+                (each) => each.id === id && each.source === "builtin",
+              );
+              return yield* failure(
+                builtIn
+                  ? `${id} is built in, so it cannot be removed. Disable it instead.`
+                  : `No extension named ${id} in the space's extension folder.`,
+              );
+            }
+            if (kind !== "Directory") {
+              return yield* failure(
+                `${root} is not a folder, so it is not an extension. Delete it yourself.`,
+              );
+            }
+            yield* repository.record(
+              id,
+              commitMessage(`Record ${id} before removing it`, id, caller),
+            );
+            if (!(yield* repository.tracks(id))) {
+              return yield* failure(
+                `${id} holds no files to record, so removing it could not be undone. Delete ${root} yourself.`,
+              );
+            }
+            const now = yield* DateTime.now;
+            const folder = path.join(removedFolders, `${id}-${DateTime.toEpochMillis(now)}`);
+            yield* fs.makeDirectory(removedFolders, { recursive: true });
+            yield* fs.rename(root, folder);
+            const change = yield* record(id, `Remove ${id}`, caller);
+            if (change === undefined) {
+              yield* fs.rename(folder, root);
+              return yield* failure(`Removing ${id} could not be recorded, so it stays.`);
+            }
+            yield* removals.put({
+              change: change.id,
+              extension: id,
+              folder,
+              at: DateTime.formatIso(now),
+            });
+            const kept = (yield* removals.query()).toSorted((a, b) => b.at.localeCompare(a.at));
+            yield* Effect.forEach(
+              kept.slice(REMOVED_KEPT),
+              (old) =>
+                Effect.andThen(
+                  fs.remove(old.folder, { recursive: true, force: true }),
+                  removals.delete(old.change),
+                ),
+              { discard: true },
+            );
+            return change;
+          }),
+        ),
       ),
     );
 

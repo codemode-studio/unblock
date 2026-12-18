@@ -256,10 +256,13 @@ describe("extension lifecycle and per-space setup", () => {
                 {},
               )).find(({ id }) => id === "handmade");
               const refusals = {
-                builtIn: yield* why(removeAs(person, "themes")),
                 threadAgent: yield* why(
                   removeAs({ who: "agent", level: "full-access", thread: "thread-1" }, "handmade"),
                 ),
+                recordingStarted: NodeFS.existsSync(
+                  NodePath.join(home, "spaces", "default", "extensions", ".git"),
+                ),
+                builtIn: yield* why(removeAs(person, "themes")),
                 belowFullAccess: (yield* Effect.flip(
                   removeAs({ who: "person", level: "auto" }, "handmade"),
                 ))._tag,
@@ -335,6 +338,7 @@ describe("extension lifecycle and per-space setup", () => {
                 "extensions.remove failed: themes is built in, so it cannot be removed. Disable it instead.",
               threadAgent:
                 "extensions.remove failed: A thread's agent cannot remove an extension. Ask the person to remove it.",
+              recordingStarted: false,
               belowFullAccess: "CommandNotAllowed",
               unknown:
                 "extensions.remove failed: No extension named no-such-extension in the space's extension folder.",
