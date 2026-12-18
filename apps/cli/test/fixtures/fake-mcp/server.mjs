@@ -1,6 +1,6 @@
 // A stdio MCP server for tests. Its state folder, the first argument, says how it behaves
 // (`mode`: hang, exit or flood on a call, hang-list on listing its tools, or hold-list to list
-// them only once the mode changes; `tools.json`: the tools it lists) and gets what it saw (`log`: each start, call and exit with its pid; `token`:
+// them only once the process gets SIGUSR2; `tools.json`: the tools it lists) and gets what it saw (`log`: each start, call and exit with its pid; `token`:
 // the NOTES_TOKEN it was given; `environment`: its environment at start, as JSON; `found`: what
 // a `planted` file in the folder it started in held, empty when there was none).
 import * as fs from "node:fs";
@@ -55,6 +55,12 @@ fs.writeFileSync(
   path.join(state, "found"),
   fs.existsSync("planted") ? fs.readFileSync("planted", "utf8") : "",
 );
+const held = [];
+let released = false;
+process.on("SIGUSR2", () => {
+  released = true;
+  for (const list of held.splice(0)) list();
+});
 log(`start ${process.cwd()}`);
 process.on("exit", () => log("exit"));
 process.on("SIGTERM", () => process.exit(0));
@@ -75,12 +81,8 @@ const answer = (message) => {
   if (method === "tools/list") {
     if (read("mode") === "hang-list") return;
     const list = () => send({ id, result: { tools: tools() } });
-    if (read("mode") !== "hold-list") return list();
-    const watcher = fs.watch(state, () => {
-      if (read("mode") === "hold-list") return;
-      watcher.close();
-      list();
-    });
+    if (read("mode") === "hold-list" && !released) held.push(list);
+    else list();
     return;
   }
   if (method !== "tools/call") {

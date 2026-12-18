@@ -102,6 +102,8 @@ const fake = (name: string) => {
         string,
         string
       >,
+    /** Lets the server with `pid` answer the listings it holds in hold-list. */
+    release: (pid: number) => process.kill(pid, "SIGUSR2"),
     /** Resolves once the server with `pid` logged its exit. */
     exit: (pid: number) => when(() => pids("exit").includes(pid)),
     /** Resolves with the pid of the first server that logged its start. */
@@ -966,6 +968,7 @@ describe("mcp servers", () => {
             env: { NOTES_TOKEN: { secret: rotated } },
           });
           notes.mode(undefined);
+          notes.release(old);
           const listed = yield* Fiber.join(first);
           const stopped = notes.exited().includes(old);
           const called = yield* agent.json<Called>("mcp-servers_call", {
@@ -1005,9 +1008,11 @@ describe("mcp servers", () => {
           yield* add("late", before.folder, { enabled: true });
           const agent = yield* agentIn(at("monodrive"));
           const first = yield* Effect.forkScoped(agent.json<Listing>("mcp-servers_tools", {}));
-          yield* Effect.promise(() => Promise.all(held.map((server) => server.start())));
+          const holding = yield* Effect.promise(() =>
+            Promise.all(held.map(async (server) => ({ server, pid: await server.start() }))),
+          );
           yield* add("late", after.folder, { enabled: true });
-          for (const server of held) server.mode(undefined);
+          for (const { server, pid } of holding) server.release(pid);
           const listed = yield* Fiber.join(first);
           const called = yield* agent.json<Called>("mcp-servers_call", {
             server: "late",
