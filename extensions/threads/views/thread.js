@@ -77,6 +77,7 @@ const choices = new Map();
 const local = new Map();
 const unacknowledged = [];
 let patched = 0;
+let drawnRows = 0;
 let now;
 const drafting = {
   from: null,
@@ -91,7 +92,7 @@ function bumpRowKey(threadId, key) {
   const derived = stateOf(threadId).derived;
   if (!derived) return;
   const index = derived.rows.findIndex((r) => r.key === key);
-  if (index >= 0) derived.rowVersions[index]++;
+  if (index >= 0) derived.rowVersions[index] = ++drawnRows;
 }
 
 function markCopied(actionKey, onUpdate) {
@@ -203,6 +204,7 @@ function stateOf(threadId) {
       replyTo: null,
       replyFocus: 0,
       version: 0,
+      received: 0,
       listVersion: 0,
       sent: 0,
       derived: null,
@@ -2373,10 +2375,39 @@ function composerFrame(
   ]);
 }
 
+function answerDrawn(entry, index, count, detail) {
+  const { message } = entry;
+  if (!message) return null;
+  const run = lookupRun(detail, message.runId);
+  const record = lookupMessage(detail, message.messageId);
+  return [
+    message,
+    message.text?.length,
+    message.streaming,
+    message.status,
+    index === 0,
+    index === count - 1,
+    run?.status,
+    run?.completedAt,
+    record?.updatedAt,
+    record?.createdAt,
+  ];
+}
+
+function keepsRows(previous, rows, find, edits) {
+  if (!previous || previous.hit !== find?.hit || previous.history !== !!find?.history) return false;
+  if (previous.edits !== edits) return false;
+  return (
+    previous.rows.length !== rows.length ||
+    rows.every((entry, index) => entry.key === previous.rows[index].key)
+  );
+}
+
 function derive(threadId, find) {
   const state = stateOf(threadId);
   if (state.derived?.version === state.version && state.derived.hit === find?.hit)
     return state.derived;
+  const previous = state.derived;
   const detail = transcripts[threadId];
   const rawItems = detail?.items ?? detail?.visibleTurnItems.map(({ item }) => item) ?? [];
   const items = rawItems.filter(
@@ -2394,12 +2425,26 @@ function derive(threadId, find) {
     request,
     find?.hit,
   );
+  const edits = state.version - state.received;
+  const kept = keepsRows(previous, rows, find, edits) ? previous : null;
+  const keptAt = kept && new Map(kept.rows.map((entry, index) => [entry.key, index]));
+  const drawnAnswers = rows.map((entry, index) => answerDrawn(entry, index, rows.length, detail));
   state.derived = {
     hit: find?.hit,
     history: !!find?.history,
     version: state.version,
+    edits,
+    list: kept ? kept.list : (previous?.list ?? 0) + 1,
     rows,
-    rowVersions: rows.map((entry) => (opened.has(entry.key) ? 1 : 0)),
+    drawnAnswers,
+    rowVersions: rows.map((entry, index) => {
+      const drawn = drawnAnswers[index];
+      const was = drawn ? keptAt?.get(entry.key) : undefined;
+      const before = was === undefined ? null : kept.drawnAnswers[was];
+      return before?.every((value, at) => value === drawn[at])
+        ? kept.rowVersions[was]
+        : ++drawnRows;
+    }),
     streams,
     live: !!detail?.working || items.some(isLive),
     failure: items.findLast((item) => item.type === "error"),
@@ -2419,7 +2464,13 @@ function appendText(threadId, ids) {
   for (const id of ids) {
     const span = derived.streams.get(id);
     if (span.rowIndex >= 0 && span.rowIndex < derived.rowVersions.length) {
-      derived.rowVersions[span.rowIndex]++;
+      derived.rowVersions[span.rowIndex] = ++drawnRows;
+      derived.drawnAnswers[span.rowIndex] = answerDrawn(
+        derived.rows[span.rowIndex],
+        span.rowIndex,
+        derived.rows.length,
+        transcripts[threadId],
+      );
     }
   }
   return true;
@@ -3605,7 +3656,9 @@ module.exports = {
         checkpoints: checkpointsData ?? null,
       },
     };
-    stateOf(threadId).version++;
+    const state = stateOf(threadId);
+    state.version++;
+    state.received++;
   },
   column,
   appendText,
@@ -3670,11 +3723,11 @@ module.exports = {
     if (rows[selected]?.fold && !hit.revealed) {
       opened.add(rows[selected].key);
       hit.revealed = true;
-      rowVersions[selected]++;
+      rowVersions[selected] += ":revealed";
     }
     if (rows[selected]?.plan && collapsedPlans.has(rows[selected].plan.id)) {
       collapsedPlans.delete(rows[selected].plan.id);
-      rowVersions[selected]++;
+      rowVersions[selected] += ":expanded";
     }
     const list = "transcript-" + threadId;
     const state = stateOf(threadId);
@@ -3712,7 +3765,8 @@ module.exports = {
             estimatedRowHeight: 60,
             version: [
               threadId,
-              state.version,
+              derived.list,
+              !!older,
               state.listVersion,
               cwd ?? "",
               hit?.key ?? "",

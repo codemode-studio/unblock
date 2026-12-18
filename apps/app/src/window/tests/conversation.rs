@@ -1097,6 +1097,41 @@ fn streamed_text_redraws_the_thread_without_its_header() {
 }
 
 #[test]
+fn a_tool_update_redraws_its_row_and_no_settled_answer() {
+    let redrawn = |answers: usize| {
+        let (mut rt, rx) = live_runtime();
+        let stream = connect(&mut rt, &rx);
+        let mut rows = vec![
+            json!({"item":{"id":"u","runId":"r","type":"user_message","text":"Check the upload"}}),
+        ];
+        rows.extend((0..answers).map(|i| {
+            json!({"item":{"id":format!("a{i}"),"runId":"r","type":"assistant_message","status":"completed","text":format!("Step {i} is done.")}})
+        }));
+        let tool = |status: &str| {
+            json!({"id":"c","runId":"r","type":"command_execution","status":status,"title":"Run check","input":"vp run check"})
+        };
+        rows.push(json!({"item":tool("running")}));
+        deliver(
+            &mut rt,
+            &stream,
+            json!({"kind":"snapshot","projection":{
+                "runs":[{"id":"r","ordinal":1,"status":"running","startedAt":"2026-01-01T00:00:00.000Z"}],
+                "visibleTurnItems": rows
+            }}),
+        );
+        assert!(shows(&rt, &format!("Step {} is done.", answers - 1)));
+        let calls = rt.state.rows.script.metrics().vm_calls;
+        deliver(
+            &mut rt,
+            &stream,
+            json!({"kind":"event","event":{"type":"turn-item.updated","payload":tool("completed")}}),
+        );
+        rt.state.rows.script.metrics().vm_calls - calls
+    };
+    assert_eq!(redrawn(1), redrawn(5));
+}
+
+#[test]
 fn lost_receipt_keeps_a_newer_attachment() {
     let (mut rt, rx) = live_runtime();
     let (wake, ready) = channel();
