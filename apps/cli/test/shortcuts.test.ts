@@ -290,6 +290,39 @@ describe("keyboard shortcuts", () => {
   );
 
   it(
+    "edits the layer it is asked to and leaves the rules of the other out of it",
+    SLOW,
+    async () => {
+      const result = await kernel.run(
+        Effect.gen(function* () {
+          yield* invoke("shortcuts.set", {
+            command: "sidebar.toggle",
+            key: "mod+e",
+            only: true,
+            layer: "space",
+          });
+          const user = yield* invoke<Snapshot>("shortcuts.set", {
+            command: "chat.find",
+            key: "mod+alt+f",
+            only: true,
+            layer: "user",
+          });
+          const userFile = savedRules();
+          yield* invoke("shortcuts.reset", { command: "chat.find", layer: "user" });
+          const afterUserReset = NodeFS.readFileSync(settingsFile(), "utf8");
+          const space = yield* invoke<Snapshot>("shortcuts.reset", { layer: "space" });
+          return { user, userFile, afterUserReset, space };
+        }),
+      );
+
+      expect(result.userFile).toEqual([{ key: "mod+alt+f", command: "chat.find" }]);
+      expect(of(result.user, "sidebar.toggle").map((each) => each.key)).toEqual(["mod+e"]);
+      expect(result.afterUserReset).not.toContain("shortcuts.rules");
+      expect(of(result.space, "sidebar.toggle").map((each) => each.key)).toEqual(["mod+b"]);
+    },
+  );
+
+  it(
     "follows a hand edit of the settings file, keeps a rule it could not read when it writes, and resets all",
     SLOW,
     async () => {

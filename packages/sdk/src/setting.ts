@@ -241,8 +241,13 @@ export class Settings extends Context.Service<
   {
     readonly list: Effect.Effect<ReadonlyArray<SettingState>, SettingsUnavailable>;
     readonly ui: Effect.Effect<SettingsUiSnapshot, SettingsUnavailable>;
+    /**
+     * The setting as it is in force. With `layer`, as that layer alone has it: its saved value,
+     * or the default with `layer` "default" when it saves none.
+     */
     readonly inspect: (
       id: string,
+      layer?: SettingLayer,
     ) => Effect.Effect<SettingState, SettingNotFound | SettingNotAllowed | SettingsUnavailable>;
     readonly set: (
       id: string,
@@ -547,7 +552,8 @@ export const list = Settings.use((settings) => settings.list);
 
 export const ui = Settings.use((settings) => settings.ui);
 
-export const inspect = (id: string) => Settings.use((settings) => settings.inspect(id));
+export const inspect = (id: string, layer?: SettingLayer) =>
+  Settings.use((settings) => settings.inspect(id, layer));
 
 export const set = (id: string, value: unknown, layer: SettingLayer) =>
   Settings.use((settings) => settings.set(id, value, layer));

@@ -251,9 +251,14 @@ const makeFor = Effect.fnUntraced(function* (registry: Registry["Service"], writ
       ...(issue === undefined ? {} : { issue }),
     }));
 
-  const inspect = (id: string) =>
+  const inspect = (id: string, layer?: SettingLayer) =>
     Effect.flatMap(find(id), (setting) =>
-      Effect.flatMap(readAll, (files) => stateOf(setting, files)),
+      Effect.flatMap(readAll, (files) =>
+        stateOf(
+          setting,
+          layer === undefined ? files : files.filter((file) => file.layer === layer),
+        ),
+      ),
     );
 
   const list = Effect.flatMap(Effect.all([declared, readAll]), ([all, files]) =>
@@ -506,7 +511,7 @@ const makeFor = Effect.fnUntraced(function* (registry: Registry["Service"], writ
         pages: snapshot.pages.filter((page) => mayReach(page.extensionId)),
         sections: snapshot.sections.filter((section) => mayReach(section.extensionId)),
       })),
-      inspect: (id) => Effect.andThen(reachable(id), inspect(id)),
+      inspect: (id, layer) => Effect.andThen(reachable(id), inspect(id, layer)),
       set: (id, value, layer) => Effect.andThen(reachable(id), set(id, value, layer)),
       reset: (id, layer) => Effect.andThen(reachable(id), reset(id, layer)),
       changes: changes(mayReach),

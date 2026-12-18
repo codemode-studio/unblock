@@ -124,10 +124,11 @@ export default Extension.make({
     });
     yield* Setting.declare(Rules);
 
-    const saved = Effect.gen(function* () {
-      const state = yield* Setting.inspect(Rules.id);
+    const savedIn = Effect.fnUntraced(function* (layer?: SettingLayer) {
+      const state = yield* Setting.inspect(Rules.id, layer);
       return { rules: yield* decodeRules(state.value), layer: state.layer };
     });
+    const saved = savedIn();
 
     const change = <E extends { readonly message: string }>(
       caller: Caller,
@@ -140,9 +141,9 @@ export default Extension.make({
         exceptThreadAgent(caller),
         writing.withPermit(
           Effect.gen(function* () {
-            const before = yield* saved;
-            const rules = yield* edit(before.rules);
-            const target = layer ?? (before.layer === "default" ? "user" : before.layer);
+            const inForce = yield* saved;
+            const target = layer ?? (inForce.layer === "default" ? "user" : inForce.layer);
+            const rules = yield* edit((yield* savedIn(target)).rules);
             if (rules.length === 0) yield* Setting.reset(Rules.id, target);
             else yield* Setting.set(Rules.id, rules, target);
             return Bindings.snapshot((yield* saved).rules, options);
