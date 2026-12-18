@@ -11,15 +11,15 @@ use std::{
 
 const PROJECT_ICONS: [(&str, &[u8]); 4] = [
     (
-        "/home/donnes/Work/donnes/unblock/public/favicon.png",
+        "fixture-icon://unblock",
         include_bytes!("../fixtures/project-icons/unblock.png"),
     ),
     (
-        "/home/donnes/Work/donnes/vorea/public/favicon.png",
+        "fixture-icon://vorea",
         include_bytes!("../fixtures/project-icons/vorea.png"),
     ),
     (
-        "/home/donnes/Work/donnes/monodrive/public/favicon.png",
+        "fixture-icon://monodrive",
         include_bytes!("../fixtures/project-icons/monodrive.png"),
     ),
     (
@@ -236,4 +236,23 @@ fn decode_png(png: &[u8]) -> Pixels {
     );
     rgba.truncate(info.buffer_size());
     Pixels::from_rgba(info.width, info.height, rgba)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fixture_projects_name_icons_the_binary_carries() {
+        let sidebar: serde_json::Value =
+            serde_json::from_str(include_str!("../fixtures/threads.sidebar.json")).unwrap();
+        let icons: Vec<&str> = sidebar["projects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|project| project["faviconPath"].as_str())
+            .collect();
+        assert_eq!(icons.len(), 3);
+        assert!(icons.iter().all(|src| get(src).is_some()), "{icons:?}");
+    }
 }

@@ -5195,7 +5195,7 @@ mod tests {
                         "id": format!("project-{name}"),
                         "title": title.as_deref().unwrap_or(name),
                         "workspaceRoot": format!("/home/donnes/Work/donnes/{name}"),
-                        "faviconPath": discovered.then_some("public/favicon.png"),
+                        "faviconPath": discovered.then(|| format!("fixture-icon://{name}")),
                         "projectIcon": icon,
                     })
                 })

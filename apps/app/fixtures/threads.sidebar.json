@@ -556,21 +556,21 @@
       "id": "project-unblock",
       "title": "unblock",
       "workspaceRoot": "/home/donnes/Work/donnes/unblock",
-      "faviconPath": "public/favicon.png",
+      "faviconPath": "fixture-icon://unblock",
       "projectIcon": null
     },
     {
       "id": "project-monodrive",
       "title": "monodrive",
       "workspaceRoot": "/home/donnes/Work/donnes/monodrive",
-      "faviconPath": "public/favicon.png",
+      "faviconPath": "fixture-icon://monodrive",
       "projectIcon": null
     },
     {
       "id": "project-vorea",
       "title": "vorea",
       "workspaceRoot": "/home/donnes/Work/donnes/vorea",
-      "faviconPath": "public/favicon.png",
+      "faviconPath": "fixture-icon://vorea",
       "projectIcon": null
     },
     {
