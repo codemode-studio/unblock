@@ -26,7 +26,7 @@ afterAll(async () => {
 });
 
 it(
-  "logs that Claude Code exited after it answered without what it printed on stderr, and keeps the thread's credential it printed out of the thread",
+  "logs that Claude Code exited after it answered and that its stream failed without what it printed on stderr, and keeps the thread's credential it printed out of the thread",
   { timeout: 60_000 },
   async () => {
     const read = await kernel.run(
@@ -65,6 +65,7 @@ it(
       }),
     );
     const exit = await kernel.logged("orchestration-v2.claude-startup-exit");
+    const failed = await kernel.logged("orchestration-v2.claude-query-stream-failed");
     const credential =
       new RegExp(`^${THREAD_CREDENTIAL_ENV}=(.+)$`, "m").exec(
         lastSessionEnvironment() ?? "",
@@ -73,6 +74,9 @@ it(
     expect(credential).not.toBe("");
     expect(exit).toContain("exited with code 1");
     expect(exit).not.toContain(credential);
+    expect(failed).toContain("ClaudeCodeStartupExitError");
+    expect(failed).not.toContain(credential);
+    expect(kernel.log.join("\n")).not.toContain(credential);
     expect(read).not.toContain(credential);
   },
 );

@@ -1213,6 +1213,19 @@ function claudeProcessExitFailure(
   return exit === undefined ? undefined : { message: `${exit.status}.`, code: exit.code };
 }
 
+function claudeFailureTags(error: unknown): ReadonlyArray<string> {
+  const tags: Array<string> = [];
+  for (
+    let at = error;
+    typeof at === "object" && at !== null && tags.length < 8;
+    at = Reflect.get(at, "cause")
+  ) {
+    const tag: unknown = Reflect.get(at, "_tag");
+    tags.push(typeof tag === "string" ? tag : at instanceof Error ? at.name : "unknown");
+  }
+  return tags;
+}
+
 function closeClaudeQuery(queryRuntime: ClaudeQuery) {
   return Effect.try({
     try: () => queryRuntime.close(),
@@ -11820,7 +11833,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               providerSessionId: input.providerSessionId,
               providerThreadId: context.input.providerThread.id,
               providerTurnId: context.providerTurnId,
-              cause,
+              error: claudeFailureTags(Cause.squash(cause)),
             });
           }
         });
