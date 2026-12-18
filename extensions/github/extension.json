@@ -1,5 +1,5 @@
 {
   "name": "GitHub",
   "version": "0.1.0",
-  "description": "GitHub as a code host: pull requests, checks and reviews through GitHub's API, with the accounts gh is signed in to."
+  "description": "Pull requests, checks and reviews on GitHub."
 }

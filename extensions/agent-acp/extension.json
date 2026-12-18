@@ -1,5 +1,5 @@
 {
   "name": "ACP agents",
   "version": "0.1.0",
-  "description": "Runs threads with agents that speak the Agent Client Protocol, on their own programs and sign-ins."
+  "description": "Runs threads with agents that speak ACP."
 }

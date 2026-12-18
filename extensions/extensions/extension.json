@@ -1,5 +1,5 @@
 {
   "name": "Extensions",
   "version": "0.1.0",
-  "description": "Create, check and record changes to the space's extensions, and undo them."
+  "description": "Create, change and undo extensions."
 }
