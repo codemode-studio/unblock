@@ -2247,7 +2247,6 @@ export const layerQueryRunner: Layer.Layer<
                   yield* Effect.logWarning("orchestration-v2.claude-startup-exit", {
                     threadId: input.threadId,
                     status: exitInfo.status,
-                    ...(answered ? {} : { stderr: stderrTail }),
                   });
                 }
                 return yield* queryRunnerError(
