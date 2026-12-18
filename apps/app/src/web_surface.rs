@@ -949,14 +949,14 @@ fn decode_png_rgba(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
         png::ColorType::Rgba => buf,
         png::ColorType::Rgb => {
             let mut out = Vec::with_capacity((info.width * info.height * 4) as usize);
-            for chunk in buf.chunks_exact(3) {
+            for chunk in buf.as_chunks::<3>().0 {
                 out.extend_from_slice(&[chunk[0], chunk[1], chunk[2], 255]);
             }
             out
         }
         png::ColorType::GrayscaleAlpha => {
             let mut out = Vec::with_capacity((info.width * info.height * 4) as usize);
-            for chunk in buf.chunks_exact(2) {
+            for chunk in buf.as_chunks::<2>().0 {
                 out.extend_from_slice(&[chunk[0], chunk[0], chunk[0], chunk[1]]);
             }
             out
@@ -1249,20 +1249,20 @@ impl CdpBrowser {
         let id = self.send_only(session_id, method, params)?;
         let deadline = Instant::now() + Duration::from_secs(15);
         while Instant::now() < deadline {
-            if let Some(text) = self.ws.read_text(Duration::from_millis(50))? {
-                if let Ok(val) = serde_json::from_str::<Value>(&text) {
-                    if val.get("id").and_then(Value::as_u64) == Some(id) {
-                        if let Some(err) = val.get("error") {
-                            let msg = err
-                                .get("message")
-                                .and_then(Value::as_str)
-                                .unwrap_or("CDP error");
-                            return Err(format!("{method}: {msg}"));
-                        }
-                        return Ok(val.get("result").cloned().unwrap_or(Value::Null));
+            if let Some(text) = self.ws.read_text(Duration::from_millis(50))?
+                && let Ok(val) = serde_json::from_str::<Value>(&text)
+            {
+                if val.get("id").and_then(Value::as_u64) == Some(id) {
+                    if let Some(err) = val.get("error") {
+                        let msg = err
+                            .get("message")
+                            .and_then(Value::as_str)
+                            .unwrap_or("CDP error");
+                        return Err(format!("{method}: {msg}"));
                     }
-                    self.pending_events.push(val);
+                    return Ok(val.get("result").cloned().unwrap_or(Value::Null));
                 }
+                self.pending_events.push(val);
             }
         }
         Err(format!("Timed out waiting for {method}"))

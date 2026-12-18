@@ -96,6 +96,30 @@ jobs:
           PORT_SKIP_MISSING_CLONE: ${{ matrix.arch == 'x86_64' && '0' || '1' }}
         run: vp run port verify
 
+  desktop:
+    name: Desktop (Rust)
+    runs-on: blacksmith-8vcpu-ubuntu-2404
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: apps/app
+    env:
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Restore cargo cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            .scratch/target/app
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/app/Cargo.lock', 'apps/app/rust-toolchain.toml') }}
+      - name: Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Tests
+        run: cargo test --locked --all-targets
+
   macos:
     name: macOS
     needs: changes

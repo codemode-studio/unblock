@@ -626,9 +626,7 @@ fn slot_node(
             let mut map = regions.borrow_mut();
             let epoch = slot_gen.get().wrapping_add(1);
             slot_gen.set(epoch);
-            let region = map
-                .entry(name.to_owned())
-                .or_insert_with(rune::RetainedRegion::new);
+            let region = map.entry(name.to_owned()).or_default();
             let memo_key = format!("slot-memo-{name}");
             let name = name.to_owned();
             let key = key.to_owned();
