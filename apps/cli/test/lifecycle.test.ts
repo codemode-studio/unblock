@@ -1022,6 +1022,21 @@ const followLog = async (home: string) => {
   };
 };
 
+describe("un status with threads at work", () => {
+  afterEach(stopAll);
+
+  it("counts the threads with a run in progress", async () => {
+    const { home } = await agentAtWork("status-threads");
+    const status = await un(home, "status", "--json");
+
+    expect((JSON.parse(status.stdout) as { threads: unknown }).threads).toEqual({
+      runsInProgress: 2,
+      waitingForInput: 0,
+      steps: 0,
+    });
+  });
+});
+
 describe("a kernel stopping with an agent's request in flight", () => {
   afterEach(stopAll);
 

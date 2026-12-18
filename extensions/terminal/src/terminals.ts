@@ -500,8 +500,8 @@ export const make = (options: {
       if (attachment.streams > 0 || attachments.get(attachmentId) !== attachment) return;
       attachments.delete(attachmentId);
       attachments.set(attachmentId, attachment);
-      const ended = [...attachments].filter(([, each]) => each.streams === 0);
-      for (const [id] of ended.slice(0, -ENDED_WATCHERS_MOST)) attachments.delete(id);
+      const resumable = [...attachments].filter(([, each]) => each.streams === 0);
+      for (const [id] of resumable.slice(0, -ENDED_WATCHERS_MOST)) attachments.delete(id);
     };
 
     const yours = (caller: Caller, terminalId: number, attachmentId: string) => {

@@ -232,6 +232,8 @@ const notLocalBranch = (base: string, at: string) =>
 const readOnly = (id: string, needs: string) =>
   `${id} needs the ${needs} level; this caller has read-only.`;
 const needsAuto = (id: string) => `${id} needs the auto level; this caller has auto-accept-edits.`;
+const onlyLists = (id: string) =>
+  `${id} failed: A thread's agent cannot change or refresh the inbox. Use inbox_list to read this project's items.`;
 const fence = (threadId: string) =>
   `Thread ${threadId} wasn't started through monodrive's link, so work from that link can't change it.`;
 
@@ -530,8 +532,6 @@ describe("work from a link", () => {
     SLOW,
     async () => {
       const ids = ["source-control:github.com/donnes:pr:donnes/unblock#1"];
-      const onlyLists = (id: string) =>
-        `${id} failed: A thread's agent cannot change or refresh the inbox. Use inbox_list to read this project's items.`;
       const result = await run(
         Effect.gen(function* () {
           yield* allowRepos;
