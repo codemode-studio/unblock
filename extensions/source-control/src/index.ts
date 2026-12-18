@@ -945,13 +945,6 @@ export default Extension.make({
         ),
       );
 
-    const cachedOrFail = (repositoryKey: string, number: number, fresh: boolean) =>
-      Effect.flatMap(reads.known(repositoryKey, number, fresh), (known) =>
-        known instanceof PullRequestReads.Unread
-          ? Effect.fail(new Command.Failure({ reason: known.reason }))
-          : Effect.succeed(known),
-      );
-
     /** The checkout at `cwd`, when it is one of the repository `name` names. */
     const checkoutOf = Effect.fnUntraced(function* (cwd: string, name: string, number: number) {
       const found = yield* threadIdentity(cwd);
@@ -1130,14 +1123,6 @@ export default Extension.make({
             if (Option.isNone(found)) return null;
             const key = `${found.value.identity.canonicalKey}\u0000${branch}`;
             const remembered = branchNumbers.get(key);
-            if (!fresh && remembered !== undefined) {
-              const cached = yield* cachedOrFail(
-                found.value.identity.canonicalKey,
-                remembered,
-                false,
-              );
-              if (cached !== undefined) return cached;
-            }
             const repository = yield* repositoryOf(found.value);
             if (!fresh && remembered !== undefined) {
               return yield* readForThread(repository, remembered, false);
@@ -1158,8 +1143,6 @@ export default Extension.make({
         read: ({ cwd, repository: name, number, fresh }) =>
           Effect.gen(function* () {
             const found = yield* checkoutOf(cwd, name, number);
-            const cached = yield* cachedOrFail(found.identity.canonicalKey, number, fresh);
-            if (cached !== undefined) return cached;
             return yield* readForThread(yield* repositoryOf(found), number, fresh);
           }).pipe(Effect.provideService(Registry, registry), Effect.mapError(unavailable)),
         name: ({ cwd, pullRequest }) =>
