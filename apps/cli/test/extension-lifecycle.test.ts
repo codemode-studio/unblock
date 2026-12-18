@@ -1,4 +1,5 @@
 import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
@@ -151,9 +152,36 @@ const removeAs = (caller: Caller, id: string) =>
   invokeAs<{ readonly id: string; readonly title: string }>(caller, "extensions.remove", { id });
 
 const filesOf = (root: string) =>
-  ["extension.json", "src/index.ts"].map((file) =>
-    NodeFS.readFileSync(NodePath.join(root, file), "utf8"),
-  );
+  NodeFS.readdirSync(root, { recursive: true, encoding: "utf8" })
+    .filter((file) => NodeFS.statSync(NodePath.join(root, file)).isFile())
+    .toSorted()
+    .map((file) => {
+      const content = NodeFS.readFileSync(NodePath.join(root, file));
+      return `${file} ${NodeCrypto.createHash("sha1").update(content).digest("hex")}`;
+    });
+
+const nestedRepository = (folder: string) => {
+  NodeFS.mkdirSync(folder, { recursive: true });
+  NodeFS.writeFileSync(NodePath.join(folder, "lib.ts"), "export const answer = 42;\n");
+  for (const args of [
+    ["init", "--quiet", "--initial-branch=main"],
+    ["add", "--all"],
+    ["commit", "--quiet", "-m", "Vendored"],
+  ]) {
+    NodeChildProcess.execFileSync("git", args, {
+      cwd: folder,
+      env: {
+        PATH: process.env["PATH"],
+        GIT_CONFIG_GLOBAL: "/dev/null",
+        GIT_CONFIG_NOSYSTEM: "1",
+        GIT_AUTHOR_NAME: "Test",
+        GIT_AUTHOR_EMAIL: "test@localhost",
+        GIT_COMMITTER_NAME: "Test",
+        GIT_COMMITTER_EMAIL: "test@localhost",
+      },
+    });
+  }
+};
 
 const simpleExtension = (
   id: string,
@@ -197,7 +225,7 @@ export default Extension.make({
 
 describe("extension lifecycle and per-space setup", () => {
   it(
-    "removes an extension added by hand, whether or not it was ever recorded, as a change undo brings back, and refuses built-ins, thread agents and callers below full access",
+    "removes an extension added by hand, whether or not it was ever recorded, as a change undo brings back with its ignored files and nested repositories, and refuses built-ins, thread agents and callers below full access",
     SLOW,
     async () => {
       await withShortFolder(async (runtime) => {
@@ -207,6 +235,10 @@ describe("extension lifecycle and per-space setup", () => {
           code: simpleExtension("handmade", "pong"),
           description: "Answers pong",
         });
+        const ignored = NodePath.join(beforeRecording, "node_modules", "dep");
+        NodeFS.mkdirSync(ignored, { recursive: true });
+        NodeFS.writeFileSync(NodePath.join(ignored, "index.js"), "module.exports = 1;\n");
+        nestedRepository(NodePath.join(beforeRecording, "vendor", "lib"));
         const original = filesOf(beforeRecording);
 
         try {
@@ -256,7 +288,29 @@ describe("extension lifecycle and per-space setup", () => {
               yield* invoke("extensions.undo", { change: second.id });
               yield* active("unrecorded");
 
+              const removedFolders = NodePath.join(
+                home,
+                "spaces",
+                "default",
+                "data",
+                "extensions",
+                "removed",
+              );
+              const emptyAfterUndo = NodeFS.readdirSync(removedFolders);
+              const bulk = Array.from({ length: 21 }, (_, index) => `bulk-${index + 10}`);
+              for (const id of bulk) {
+                const root = NodePath.join(home, "spaces", "default", "extensions", id);
+                NodeFS.mkdirSync(root);
+                NodeFS.writeFileSync(NodePath.join(root, "notes.md"), id);
+                yield* removeAs(person, id);
+              }
+              const keptFolders = NodeFS.readdirSync(removedFolders)
+                .map((name) => name.slice(0, "bulk-00".length))
+                .toSorted();
+
               return {
+                emptyAfterUndo,
+                keptFolders: { all: keptFolders, expected: bulk.slice(1) },
                 description: listed?.description,
                 refusals,
                 title: removal.title,
@@ -268,7 +322,9 @@ describe("extension lifecycle and per-space setup", () => {
             }),
           );
 
-          expect(result).toEqual({
+          expect(result.keptFolders.all).toEqual(result.keptFolders.expected);
+          expect(result).toMatchObject({
+            emptyAfterUndo: [],
             description: "Answers pong",
             refusals: {
               builtIn:

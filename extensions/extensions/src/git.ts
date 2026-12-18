@@ -107,6 +107,9 @@ export const makeRepository = Effect.fnUntraced(function* (directory: string) {
       return { added, removed };
     });
 
+  const tracks = (folder: string) =>
+    Effect.map(git(["ls-files", "--", folder]), (files) => files.trim() !== "");
+
   const isClean = (folder: string) =>
     Effect.map(git(["status", "--porcelain", "--", folder]), (status) => status.trim() === "");
 
@@ -140,5 +143,5 @@ export const makeRepository = Effect.fnUntraced(function* (directory: string) {
     return yield* git(["diff", "--cached", "--no-color", "HEAD"], scratchIndex);
   });
 
-  return { ensure, record, lineCounts, isClean, revert, diff };
+  return { ensure, record, lineCounts, tracks, isClean, revert, diff };
 });

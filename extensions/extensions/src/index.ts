@@ -1,7 +1,15 @@
 import { Caller } from "@unblock/contracts/caller";
 import type { CommandExposure } from "@unblock/contracts/command";
 import { ExtensionId, ExtensionStatus } from "@unblock/contracts/extension";
-import { Collection, Command, Extension, Extensions, Store, Stream } from "@unblock/sdk";
+import {
+  Collection,
+  Command,
+  DataDirectory,
+  Extension,
+  Extensions,
+  Store,
+  Stream,
+} from "@unblock/sdk";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -27,6 +35,16 @@ const Change = Schema.Struct({
 type Change = typeof Change.Type;
 
 const Changes = Collection.make("changes", { schema: Change, key: "id" });
+
+const Removal = Schema.Struct({
+  change: Schema.String,
+  extension: ExtensionId,
+  folder: Schema.String,
+  at: Schema.String,
+});
+
+const Removals = Collection.make("removals", { schema: Removal, key: "change" });
+const REMOVED_KEPT = 20;
 
 const expose: ReadonlyArray<CommandExposure> = ["palette", "cli", "agent"];
 const localOnly: ReadonlyArray<CommandExposure> = ["palette", "cli"];
@@ -100,7 +118,7 @@ const Undo = Command.make("extensions.undo", {
 const Remove = Command.make("extensions.remove", {
   title: "Remove an extension",
   description:
-    "Deletes a space extension's folder as a recorded change that extensions.undo brings back. Its stored data stays in the space's data folder. A built-in cannot be removed, only disabled.",
+    "Moves a space extension's folder out of the extension folder as a recorded change that extensions.undo brings back whole. The last 20 removed folders are kept. Its stored data stays in the space's data folder. A built-in cannot be removed, only disabled.",
   access: "admin",
   expose,
   input: OneExtension,
@@ -208,6 +226,8 @@ export default Extension.make({
     if (space === undefined) return yield* failure("This kernel has no space extension folder.");
     const repository = yield* makeRepository(space);
     const changes = yield* Store.collection(Changes);
+    const removals = yield* Store.collection(Removals);
+    const removedFolders = path.join((yield* DataDirectory).path, "removed");
     const setupCompleted = yield* Store.value("setupCompleted", Schema.Boolean);
     const oneAtATime = yield* Semaphore.make(1);
 
@@ -326,13 +346,36 @@ export default Extension.make({
             id,
             commitMessage(`Record ${id} before removing it`, id, caller),
           );
-          yield* fs.remove(root, { recursive: true });
-          const change = yield* record(id, `Remove ${id}`, caller);
-          if (change === undefined) {
+          if (!(yield* repository.tracks(id))) {
             return yield* failure(
-              `${id} is removed, but it held no files to record, so there is nothing to undo.`,
+              `${id} holds no files to record, so removing it could not be undone. Delete ${root} yourself.`,
             );
           }
+          const now = yield* DateTime.now;
+          const folder = path.join(removedFolders, `${id}-${DateTime.toEpochMillis(now)}`);
+          yield* fs.makeDirectory(removedFolders, { recursive: true });
+          yield* fs.rename(root, folder);
+          const change = yield* record(id, `Remove ${id}`, caller);
+          if (change === undefined) {
+            yield* fs.rename(folder, root);
+            return yield* failure(`Removing ${id} could not be recorded, so it stays.`);
+          }
+          yield* removals.put({
+            change: change.id,
+            extension: id,
+            folder,
+            at: DateTime.formatIso(now),
+          });
+          const kept = (yield* removals.query()).toSorted((a, b) => b.at.localeCompare(a.at));
+          yield* Effect.forEach(
+            kept.slice(REMOVED_KEPT),
+            (old) =>
+              Effect.andThen(
+                fs.remove(old.folder, { recursive: true, force: true }),
+                removals.delete(old.change),
+              ),
+            { discard: true },
+          );
           return change;
         }),
       ),
@@ -347,10 +390,15 @@ export default Extension.make({
               `${change.extension} has edits that are not recorded. Record them with extensions.commit before undoing.`,
             );
           }
-          yield* repository.revert(
-            change.id,
-            commitMessage(`Undo: ${change.title}`, change.extension, caller),
-          );
+          const message = commitMessage(`Undo: ${change.title}`, change.extension, caller);
+          const removal = Option.getOrUndefined(yield* removals.get(change.id));
+          if (removal !== undefined && (yield* fs.exists(removal.folder))) {
+            yield* fs.rename(removal.folder, path.join(space, change.extension));
+            yield* repository.record(change.extension, message);
+          } else {
+            yield* repository.revert(change.id, message);
+          }
+          if (removal !== undefined) yield* removals.delete(change.id);
           yield* changes.delete(change.id);
           return change;
         }),
