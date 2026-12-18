@@ -1586,7 +1586,10 @@ fn about_takes_an_update_from_available_to_restart() {
     deliver(
         &mut rt,
         preferences["id"].as_str().unwrap(),
-        json!({"_tag":"Snapshot","settings":[]}),
+        json!({"_tag":"Snapshot","settings":[],"pages":[
+            {"id":"general","extensionId":"settings","title":"General","icon":"settings","order":10},
+            {"id":"about","extensionId":"settings","title":"About","view":"settings.about","icon":"info"}
+        ],"sections":[]}),
     );
     let watch = rx
         .try_iter()
@@ -1612,33 +1615,13 @@ fn about_takes_an_update_from_available_to_restart() {
     deliver(&mut rt, &updates, state.clone());
     rt.click("update");
     rt.frame(0.2);
-    let list = rx
-        .try_iter()
-        .find(|v| v["params"]["id"] == "settings.list")
-        .expect("Update opens Settings");
-    let ui = rx
-        .try_iter()
-        .find(|v| v["params"]["id"] == "settings.ui")
-        .unwrap();
-    reply(&mut rt, &list, json!([]));
-    reply(
-        &mut rt,
-        &ui,
-        json!({
-            "pages":[
-                {"id":"general","extensionId":"settings","title":"General","icon":"settings","order":10},
-                {"id":"about","extensionId":"settings","title":"About","view":"settings.about","icon":"info"}
-            ],
-            "sections":[]
-        }),
-    );
     assert!(shows(&rt, "0.1.0") && shows(&rt, "Version 0.2.0-nightly.1 is available."));
     assert!(!shows(&rt, env!("CARGO_PKG_VERSION")));
     rt.click("about-update");
     rt.frame(0.2);
     let prepare = rx
         .try_iter()
-        .find(|v| v["method"] == "command.invoke")
+        .find(|v| v["params"]["id"].as_str().is_some_and(|id| id.starts_with("updater.")))
         .unwrap();
     assert_eq!(
         prepare["params"],
@@ -1659,7 +1642,7 @@ fn about_takes_an_update_from_available_to_restart() {
     rt.frame(0.2);
     let restart = rx
         .try_iter()
-        .find(|v| v["method"] == "command.invoke")
+        .find(|v| v["params"]["id"].as_str().is_some_and(|id| id.starts_with("updater.")))
         .unwrap();
     assert_eq!(
         restart["params"],
@@ -1685,7 +1668,10 @@ fn about_says_why_an_update_cannot_be_installed() {
     deliver(
         &mut rt,
         preferences["id"].as_str().unwrap(),
-        json!({"_tag":"Snapshot","settings":[]}),
+        json!({"_tag":"Snapshot","settings":[],"pages":[
+            {"id":"general","extensionId":"settings","title":"General","icon":"settings","order":10},
+            {"id":"about","extensionId":"settings","title":"About","view":"settings.about","icon":"info"}
+        ],"sections":[]}),
     );
     let watch = rx
         .try_iter()
@@ -1711,20 +1697,6 @@ fn about_says_why_an_update_cannot_be_installed() {
     );
     rt.click("update");
     rt.frame(0.2);
-    let list = rx
-        .try_iter()
-        .find(|v| v["params"]["id"] == "settings.list")
-        .unwrap();
-    let ui = rx
-        .try_iter()
-        .find(|v| v["params"]["id"] == "settings.ui")
-        .unwrap();
-    reply(&mut rt, &list, json!([]));
-    reply(
-        &mut rt,
-        &ui,
-        json!({"pages":[{"id":"about","extensionId":"settings","title":"About","view":"settings.about","icon":"info"}],"sections":[]}),
-    );
     assert!(shows(&rt, "This kernel didn’t start from the stable checkout."));
     assert!(rt.find("about-update").is_none());
     deliver(
