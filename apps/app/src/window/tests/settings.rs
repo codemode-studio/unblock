@@ -1574,3 +1574,172 @@ fn about_shows_health_and_persists_the_update_track_without_opening_setup() {
     assert!(shows(&rt, "Connected") && shows(&rt, "Down") && !shows(&rt, "Running"));
     assert_eq!(rect(&rt, marker)[0], rect(&rt, nightly)[0]);
 }
+
+#[test]
+fn about_takes_an_update_from_available_to_restart() {
+    let (mut rt, rx) = live_runtime();
+    connect_thread(&mut rt, &rx);
+    let preferences = rx
+        .try_iter()
+        .find(|v| v["params"]["id"] == "settings.changes")
+        .unwrap();
+    deliver(
+        &mut rt,
+        preferences["id"].as_str().unwrap(),
+        json!({"_tag":"Snapshot","settings":[]}),
+    );
+    let watch = rx
+        .try_iter()
+        .find(|v| v["method"] == "extension.watch")
+        .unwrap();
+    receive(
+        &mut rt,
+        Data::from_json(&json!({"id":watch["id"],"chunk":true,"result":[
+            {"_tag":"Snapshot","extensions":[{"id":"updater","state":"active"}]}
+        ]})),
+    );
+    let follow = rx
+        .try_iter()
+        .find(|v| v["params"]["id"] == "updater.state")
+        .expect("the shell follows the updater once it is active");
+    assert_eq!(follow["method"], "stream.subscribe");
+    let updates = follow["id"].as_str().unwrap().to_owned();
+    let mut state = json!({
+        "phase":"idle","track":"nightly",
+        "current":{"version":"0.1.0","commit":"7d0842275e05b5e3"},
+        "available":{"version":"0.2.0-nightly.1","tag":"v0.2.0-nightly.1","commit":"a24f01efa215"}
+    });
+    deliver(&mut rt, &updates, state.clone());
+    rt.click("update");
+    rt.frame(0.2);
+    let list = rx
+        .try_iter()
+        .find(|v| v["params"]["id"] == "settings.list")
+        .expect("Update opens Settings");
+    let ui = rx
+        .try_iter()
+        .find(|v| v["params"]["id"] == "settings.ui")
+        .unwrap();
+    reply(&mut rt, &list, json!([]));
+    reply(
+        &mut rt,
+        &ui,
+        json!({
+            "pages":[
+                {"id":"general","extensionId":"settings","title":"General","icon":"settings","order":10},
+                {"id":"about","extensionId":"settings","title":"About","view":"settings.about","icon":"info"}
+            ],
+            "sections":[]
+        }),
+    );
+    assert!(shows(&rt, "0.1.0") && shows(&rt, "Version 0.2.0-nightly.1 is available."));
+    assert!(!shows(&rt, env!("CARGO_PKG_VERSION")));
+    rt.click("about-update");
+    rt.frame(0.2);
+    let prepare = rx
+        .try_iter()
+        .find(|v| v["method"] == "command.invoke")
+        .unwrap();
+    assert_eq!(
+        prepare["params"],
+        json!({"id":"updater.prepare","input":{}})
+    );
+    state["phase"] = json!("preparing");
+    state["step"] = json!("build");
+    reply(&mut rt, &prepare, state.clone());
+    deliver(&mut rt, &updates, state.clone());
+    assert!(shows(&rt, "Building the desktop…") && shows(&rt, "Downloading…"));
+    state["phase"] = json!("ready");
+    state.as_object_mut().unwrap().remove("step");
+    deliver(&mut rt, &updates, state.clone());
+    assert!(shows(&rt, "Version 0.2.0-nightly.1 is ready."));
+    assert!(shows(&rt, "Restart to update"));
+    assert_eq!(rt.take_shell_request(), None);
+    rt.click("about-update");
+    rt.frame(0.2);
+    let restart = rx
+        .try_iter()
+        .find(|v| v["method"] == "command.invoke")
+        .unwrap();
+    assert_eq!(
+        restart["params"],
+        json!({"id":"updater.restart","input":{"window":true}})
+    );
+    state["phase"] = json!("restarting");
+    reply(&mut rt, &restart, state);
+    assert_eq!(
+        rt.take_shell_request(),
+        Some(rune::Shell::Quit),
+        "the window closes for the restart, which opens the new version's"
+    );
+}
+
+#[test]
+fn about_says_why_an_update_cannot_be_installed() {
+    let (mut rt, rx) = live_runtime();
+    connect_thread(&mut rt, &rx);
+    let preferences = rx
+        .try_iter()
+        .find(|v| v["params"]["id"] == "settings.changes")
+        .unwrap();
+    deliver(
+        &mut rt,
+        preferences["id"].as_str().unwrap(),
+        json!({"_tag":"Snapshot","settings":[]}),
+    );
+    let watch = rx
+        .try_iter()
+        .find(|v| v["method"] == "extension.watch")
+        .unwrap();
+    receive(
+        &mut rt,
+        Data::from_json(&json!({"id":watch["id"],"chunk":true,"result":[
+            {"_tag":"Snapshot","extensions":[{"id":"updater","state":"active"}]}
+        ]})),
+    );
+    let updates = rx
+        .try_iter()
+        .find(|v| v["params"]["id"] == "updater.state")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    deliver(
+        &mut rt,
+        &updates,
+        json!({"phase":"unsupported","track":"stable","reason":"This kernel didn’t start from the stable checkout."}),
+    );
+    rt.click("update");
+    rt.frame(0.2);
+    let list = rx
+        .try_iter()
+        .find(|v| v["params"]["id"] == "settings.list")
+        .unwrap();
+    let ui = rx
+        .try_iter()
+        .find(|v| v["params"]["id"] == "settings.ui")
+        .unwrap();
+    reply(&mut rt, &list, json!([]));
+    reply(
+        &mut rt,
+        &ui,
+        json!({"pages":[{"id":"about","extensionId":"settings","title":"About","view":"settings.about","icon":"info"}],"sections":[]}),
+    );
+    assert!(shows(&rt, "This kernel didn’t start from the stable checkout."));
+    assert!(rt.find("about-update").is_none());
+    deliver(
+        &mut rt,
+        &updates,
+        json!({
+            "phase":"ready","track":"stable",
+            "current":{"version":"0.1.0","commit":"7d0842275e05b5e3"},
+            "available":{"version":"0.2.0","tag":"v0.2.0","commit":"a24f01efa215"},
+            "failed":{"version":"0.2.0","commit":"a24f01efa215","reason":"The kernel didn't start."}
+        }),
+    );
+    assert!(shows(
+        &rt,
+        "Version 0.2.0 didn’t start, so Unblock kept 0.1.0. The kernel didn't start."
+    ));
+    assert!(shows(&rt, "Restart to update"));
+}

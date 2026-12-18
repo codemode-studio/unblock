@@ -1,4 +1,5 @@
 const { box, button, col, copyText, label, row } = require("./view");
+const rpc = require("./rpc");
 const appInfo = require("@unblock/appInfo");
 
 const notices = [
@@ -14,7 +15,7 @@ function heading(title) {
   ]);
 }
 
-function item(title, detail, action, version) {
+function item(title, detail, action, version, detailColor) {
   return row(
     { w: "full", minH: detail ? 54 : 43, py: 7, gap: 10, align: "center", shrink: false },
     [
@@ -23,11 +24,76 @@ function item(title, detail, action, version) {
           label(title, "body", { color: "text-strong", size: 14, lineHeight: 20 }),
           version ? label(version, "reference", { mono: true, color: "text-weak" }) : null,
         ]),
-        detail ? label(detail, "meta", { size: 12, lineHeight: 17, wrap: true }) : null,
+        detail
+          ? label(detail, "meta", { size: 12, lineHeight: 17, wrap: true, color: detailColor })
+          : null,
       ]),
       action,
     ],
   );
+}
+
+const steps = {
+  fetch: "Fetching releases…",
+  checkout: "Checking out the release…",
+  install: "Installing packages…",
+  build: "Building the desktop…",
+};
+
+function installed(update) {
+  const current = update?.current;
+  if (!current) return null;
+  return current.version ?? current.commit.slice(0, 8);
+}
+
+function updateRow(update, pending, error, run) {
+  const next = update.available?.version;
+  const failed = update.failed && update.failed.version === next ? update.failed : null;
+  let detail = next ? "Version " + next + " is available." : "Unblock is up to date.";
+  let title = next ? "Download" : "Check for updates";
+  let command = next ? "updater.prepare" : "updater.check";
+  if (update.phase === "unsupported") {
+    detail = update.reason;
+    title = command = null;
+  } else if (update.phase === "checking") {
+    detail = "Checking for updates…";
+    title = "Checking…";
+    command = null;
+  } else if (update.phase === "preparing") {
+    detail = steps[update.step] ?? "Preparing version " + next + "…";
+    title = "Downloading…";
+    command = null;
+  } else if (update.phase === "ready") {
+    detail = "Version " + next + " is ready.";
+    title = "Restart to update";
+    command = "updater.restart";
+  } else if (update.phase === "restarting") {
+    detail = "Restarting into version " + next + "…";
+    title = "Restarting…";
+    command = null;
+  }
+  if (failed && update.phase !== "restarting") {
+    detail =
+      "Version " +
+      next +
+      " didn’t start, so Unblock kept " +
+      installed(update) +
+      ". " +
+      failed.reason;
+  }
+  const problem = error ?? update.error;
+  if (problem) detail = problem;
+  const control = title
+    ? button({
+        key: "about-update",
+        title,
+        compact: true,
+        primary: command === "updater.restart",
+        disabled: !command || !!pending,
+        onPress: () => run(command),
+      })
+    : null;
+  return item("Updates", detail, control, null, problem ? "status-danger" : undefined);
 }
 
 function status(title, color) {
@@ -74,20 +140,41 @@ module.exports = function about(host) {
   let copied = false;
   let request;
   let info;
+  let pending = null;
+  let updateError = null;
   function reset() {
     license = null;
     copied = false;
     request = info = null;
+    updateError = null;
+  }
+  function run(command) {
+    updateError = null;
+    pending = {
+      key: host.invoke(command, command === "updater.restart" ? { window: true } : {}),
+      command,
+    };
   }
   return {
     "settings.about": {
       appOnly: true,
       onHide: reset,
-      disconnect: reset,
+      disconnect() {
+        reset();
+        pending = null;
+      },
       onShow({ connected }) {
         if (connected && !request && !info) request = host.kernelStatus();
       },
-      receive(frame) {
+      receive(frame, unwrap) {
+        if (pending && frame.id === pending.key) {
+          const { command } = pending;
+          pending = null;
+          if (frame.error || !unwrap(frame)) {
+            updateError = rpc.reason(frame.error, "Couldn’t reach the updater. Try again.");
+          } else if (command === "updater.restart") host.quit();
+          return true;
+        }
         if (!request || frame.id !== request) return false;
         request = null;
         info = frame.result ?? { failed: true };
@@ -97,8 +184,15 @@ module.exports = function about(host) {
         app ??= appInfo();
         const os = { linux: "Linux", macos: "macOS", windows: "Windows" }[app.os] ?? app.os;
         const system = os + " · " + app.arch;
-        const build = app.version === "0.0.0" ? "Development build · " + system : system;
-        const version = "Unblock " + app.version + " (" + build + ")";
+        const update = host.updates();
+        const current = installed(update);
+        const build = current
+          ? (current.includes("-nightly") ? "Nightly" : "Stable") + " · " + system
+          : app.version === "0.0.0"
+            ? "Development build · " + system
+            : system;
+        const shown = current ?? app.version;
+        const version = "Unblock " + shown + " (" + build + ")";
         const mcp = connected ? info?.mcp : null;
         const mcpStatus = mcp?.listening === undefined ? null : mcp.listening ? "Running" : "Down";
         const health = extensionHealth(extensionStates);
@@ -108,6 +202,7 @@ module.exports = function about(host) {
         const details = [
           version,
           track && "Update track " + track.value,
+          update?.available && "Available " + update.available.version,
           health && "Extensions " + health.summary,
           kernelVersion && "Kernel " + kernelVersion + " · Protocol " + protocol,
           mcp &&
@@ -138,8 +233,9 @@ module.exports = function about(host) {
                 }),
               ],
             ),
-            app.version,
+            shown,
           ),
+          update ? updateRow(update, pending, updateError, run) : null,
           ...page.entries.map(({ setting }) => host.settingRow(setting)),
           col({ w: "full", pt: 16, shrink: false }, [
             heading("Health"),

@@ -317,6 +317,7 @@ pub struct Window {
     has_retained_slots: bool,
     system_dark: std::cell::Cell<Option<bool>>,
     pending_fonts: Option<(String, String)>,
+    quit_requested: bool,
     developer_tools: Option<bool>,
     keymap: Keymap,
     shortcuts: Data,
@@ -826,6 +827,7 @@ impl Window {
             has_retained_slots: false,
             system_dark: Default::default(),
             pending_fonts: None,
+            quit_requested: false,
             developer_tools: None,
             keymap: Keymap::default(),
             shortcuts: Data::default(),
@@ -1237,6 +1239,9 @@ impl Window {
                 || id.starts_with("devtools:")
         }) {
             let result = self.shell.script.query("receive", [frame])?;
+            if matches!(result.get("quit"), Data::Bool(true)) {
+                self.quit_requested = true;
+            }
             if let Data::Bool(enabled) = result.get("developerTools") {
                 self.developer_tools = Some(*enabled);
                 if !enabled {
@@ -1907,6 +1912,9 @@ pub fn spec() -> AppSpec<Window> {
         let reloaded = s.edits.as_ref().is_some_and(|edits| edits.rang()) && s.load_edits();
         let other_changed =
             s.receive() | s.run_requested(tx) | due | rested.is_some() | moved | polled | reloaded;
+        if std::mem::take(&mut s.quit_requested) {
+            tx.quit();
+        }
         if let Some((sans, mono)) = s.pending_fonts.take() {
             tx.set_font_families(sans, mono);
         }

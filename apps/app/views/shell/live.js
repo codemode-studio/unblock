@@ -140,6 +140,7 @@ function receive(frame) {
       else if (reflow) reindex();
     }
     initialWorkspace();
+    if (pages.takeQuit()) return { ...(typeof result === "object" ? result : {}), quit: true };
     return result;
   }
   if (groupingKey && frame.id === groupingKey) {
@@ -750,7 +751,11 @@ module.exports = {
     const target = !projectsList && panel.sidebar && layout === "by-project" ? revealProject : null;
     if (target) revealProject = null;
     snapshot.activePanel = panel.active;
-    snapshot.spaces = pages.spaceManager.switcher();
+    snapshot.spaces = {
+      ...pages.spaceManager.switcher(),
+      updateReady: pages.updateReady(),
+      openUpdates: pages.openUpdates,
+    };
     snapshot.live = {
       persistent,
       testKernel: chrome.testKernel,

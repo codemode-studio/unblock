@@ -270,6 +270,7 @@ function extensionChanges(events) {
     inbox.follow = false;
   }
   if (!hadBots && enabled("bots")) fetchBots();
+  followUpdates();
   if (!hadShortcuts && enabled("shortcuts"))
     outgoing.push({
       id: "app:shortcuts",
@@ -321,6 +322,24 @@ function unsubscribe(requestId) {
   if (!requestId) return;
   const key = "pages:" + ++serial;
   outgoing.push({ id: key, method: "@effect/rpc/Interrupt", params: { requestId } });
+}
+
+const updates = { key: null, state: null, quit: false };
+
+function followUpdates() {
+  const loaded = extensionStates.get("updater") === "active";
+  if (loaded && !updates.key) updates.key = subscribe("updater.state", {});
+  if (!loaded && updates.key) {
+    unsubscribe(updates.key);
+    updates.key = updates.state = null;
+  }
+}
+
+function updatesFrame(frame) {
+  if (frame.chunk && Array.isArray(frame.result)) {
+    updates.state = frame.result.at(-1)?.item ?? updates.state;
+  } else if (frame.done || frame.error) updates.key = null;
+  return true;
 }
 
 function invoke(id, input) {
@@ -682,6 +701,7 @@ function receive(frame) {
     }
     return true;
   }
+  if (updates.key && frame.id === updates.key) return updatesFrame(frame);
   if (frame.id === palette.listKey) {
     palette.listKey = null;
     if (!frame.error)
@@ -1178,6 +1198,7 @@ function disconnect() {
   themeKey = appliedTheme = iconsKey = viewsKey = null;
   extensionWatch = null;
   ctx.extensionStates = null;
+  updates.key = updates.state = null;
   setupCheck = null;
   if (setupSave) setupFailure();
   setupSave = null;
@@ -2017,6 +2038,10 @@ const settingsView = require("./settings")({
   },
   subscribe,
   unsubscribe,
+  updates: () => updates.state,
+  quit: () => {
+    updates.quit = true;
+  },
   unwrap: (frame) => settingResult(frame),
   selectMachine,
   close,
@@ -2305,6 +2330,16 @@ module.exports = {
   },
   inline: () => !!currentPage,
   inboxUnread: () => inbox.unread,
+  updateReady: () => updates.state?.phase === "ready",
+  openUpdates() {
+    open("settings");
+    settings.group = "about";
+  },
+  takeQuit() {
+    const quit = updates.quit;
+    updates.quit = false;
+    return quit;
+  },
   chooseBot,
   newBot,
   botInspector,
