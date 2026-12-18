@@ -6186,6 +6186,15 @@ mod tests {
             &mut rt,
             json!({"kind":"project.updated","project":{"id":"other-project","title":"vorea","workspaceRoot":"/vorea"}}),
         );
+        let listing = rx
+            .try_iter()
+            .find(|frame| frame["params"]["id"] == "projects.list")
+            .expect("a project change refreshes the project list");
+        reply(
+            &mut rt,
+            &listing,
+            json!({"projects":[{"id":"other-project","title":"vorea","workspaceRoot":"/vorea"}]}),
+        );
         sidebar_change(
             &mut rt,
             json!({"kind":"row.updated","row":{

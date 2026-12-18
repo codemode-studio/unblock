@@ -719,7 +719,7 @@ module.exports = {
     }
     const previous = snapshot.threads.get(selection);
     const previousProject = snapshot.projectById.get(previous?.projectId);
-    if (changedProjects && (layout === "by-project" || selection === "new")) refreshProjects(true);
+    if (changedProjects) refreshProjects(true);
     reindex();
     if (restoring && connected) {
       const saved = selection || pages.inline() ? {} : restoring;
