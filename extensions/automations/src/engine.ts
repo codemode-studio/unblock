@@ -682,10 +682,37 @@ export const make = Effect.fnUntraced(function* (options: {
           );
     });
 
+  /**
+   * Schedules every timed trigger that has no next run though its kind, now among `kinds`, gives
+   * one: a kind that was away when its trigger came due left it with none.
+   */
+  const restoreSchedules = (kinds: ReadonlyArray<Kind>) =>
+    lock.withPermit(
+      Effect.gen(function* () {
+        const now = yield* Clock.currentTimeMillis;
+        for (const automation of cache.values()) {
+          if (!automation.enabled) continue;
+          const nextRuns = { ...automation.nextRuns };
+          for (const trigger of automation.triggers) {
+            if (trigger.id in nextRuns) continue;
+            const nextAfter = kinds.find((each) => each.descriptor.kind === trigger.kind)
+              ?.implementation.nextAfter;
+            const next = nextAfter === undefined ? null : yield* nextAfter(trigger, now);
+            if (next !== null) nextRuns[trigger.id] = next;
+          }
+          if (Object.keys(nextRuns).length !== Object.keys(automation.nextRuns).length) {
+            yield* save({ ...automation, nextRuns });
+          }
+        }
+        yield* arm;
+      }),
+    );
+
   const follow = options.kindChanges.pipe(
     Stream.switchMap((kinds) =>
       Stream.fromEffect(
         Effect.gen(function* () {
+          yield* restoreSchedules(kinds);
           for (const kind of kinds) {
             if (kind.implementation.follow === undefined) continue;
             yield* kind.implementation.follow(

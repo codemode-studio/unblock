@@ -631,6 +631,54 @@ describe("automations", () => {
     });
   });
 
+  it("schedules a timed trigger again when its kind comes back after being away at its due time", async () => {
+    const result = await test(
+      Effect.gen(function* () {
+        const fake = yield* fakeThreads(true);
+        const timer: Engine.Kind = {
+          extensionId: ExtensionId.make("hooks"),
+          descriptor: { kind: "hooks.timer", title: "Timer", description: "Hourly." },
+          implementation: {
+            check: Effect.succeed,
+            nextAfter: (_trigger, after) => Effect.succeed(after + HOUR),
+          },
+        };
+        let loaded: ReadonlyArray<Engine.Kind> = [...kinds, timer];
+        const changes = yield* Queue.unbounded<ReadonlyArray<Engine.Kind>>();
+        const load = (next: ReadonlyArray<Engine.Kind>) =>
+          Effect.gen(function* () {
+            loaded = next;
+            yield* Queue.offer(changes, next);
+            yield* settle;
+          });
+        const engine = yield* Engine.make({
+          threads: fake.threads,
+          commands: noCommands,
+          kinds: Effect.sync(() => loaded),
+          kindChanges: Stream.fromQueue(changes),
+          maxRunning: Effect.succeed(4),
+        }).pipe(Effect.provideService(Store.Storage, memoryStorage()));
+        yield* engine.start;
+        const automation = yield* engine.create(settings({ triggers: [{ kind: "hooks.timer" }] }), {
+          who: "person",
+        });
+        const nextRun = Effect.map(engine.get(automation.id), (each) => each.nextRunAt);
+
+        yield* load(kinds);
+        yield* TestClock.adjust(HOUR);
+        yield* settle;
+        const whileAway = yield* nextRun;
+        yield* load([...kinds, timer]);
+        const afterReturn = yield* nextRun;
+        yield* TestClock.adjust(HOUR);
+        yield* settle;
+        return { first: automation.nextRunAt, whileAway, afterReturn, runs: fake.count() };
+      }),
+    );
+
+    expect(result).toEqual({ first: HOUR, whileAway: null, afterReturn: 2 * HOUR, runs: 1 });
+  });
+
   it("fires once more for a run's own thread that ends before the run is marked done", async () => {
     const result = await test(
       Effect.gen(function* () {
