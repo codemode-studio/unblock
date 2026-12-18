@@ -66,6 +66,10 @@ const run = <A, E>(effect: Effect.Effect<A, E, KernelClient.KernelClient | Scope
 const invoke = (id: string, input: object) =>
   Effect.flatMap(KernelClient.KernelClient, (client) => client["command.invoke"]({ id, input }));
 
+interface Published {
+  readonly event: { readonly id: string; readonly seq: number; readonly source: string };
+}
+
 const waitActive = Effect.gen(function* () {
   const client = yield* KernelClient.KernelClient;
   yield* client["extension.watch"]().pipe(
@@ -116,6 +120,52 @@ afterAll(async () => {
 });
 
 describe("events bus, topic triggers, @mentions and bot-to-bot chats", () => {
+  it(
+    "resumes the stream with every event after the one given before it goes live",
+    SLOW,
+    async () => {
+      const result = await run(
+        Effect.gen(function* () {
+          const client = yield* KernelClient.KernelClient;
+          const published: Array<number> = [];
+          for (let index = 0; index < 8; index++) {
+            const { event } = (yield* invoke("events.publish", {
+              topic: "resume.tick",
+              payload: { index },
+            })) as Published;
+            published.push(event.seq);
+          }
+          const received = yield* Queue.unbounded<StreamItem>();
+          yield* client["stream.subscribe"]({
+            id: "events.stream",
+            input: { pattern: "resume.*", afterSeq: published[0]! - 1, limit: 3 },
+          }).pipe(
+            Stream.runForEach((item) => Queue.offer(received, item)),
+            Effect.forkScoped,
+          );
+          const snapshot = yield* Queue.take(received);
+          const live = (yield* invoke("events.publish", { topic: "resume.live" })) as Published;
+          const after: Array<number> = [];
+          while (after.at(-1) !== live.event.seq)
+            after.push((yield* Queue.take(received)).sequence);
+          return {
+            published,
+            snapshotSequence: snapshot.sequence,
+            inSnapshot: (snapshot.item as { events: ReadonlyArray<{ seq: number }> }).events.map(
+              (event) => event.seq,
+            ),
+            after,
+            live: live.event.seq,
+          };
+        }),
+      );
+
+      expect(result.inSnapshot).toEqual(result.published.slice(0, 3));
+      expect(result.snapshotSequence).toBe(result.published[2]);
+      expect(result.after).toEqual([...result.published.slice(3), result.live]);
+    },
+  );
+
   it(
     "publishes, lists, subscribes via CLI & RPC, streams live, and fires an events.topic bot routine",
     SLOW,

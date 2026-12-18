@@ -10,6 +10,7 @@ import {
   BusEvent,
   EventPayload,
   MAX_LIST_LIMIT,
+  DEFAULT_LIST_LIMIT,
   MatchFilter,
   Source,
   Subscription,
@@ -185,6 +186,11 @@ export const register = (engine: Deferred.Deferred<Engine.Engine>) =>
       Effect.flatMap(ready, (bus) => bus.unsubscribe(input.id).pipe(Effect.mapError(explain))),
     );
 
+const sent = (event: BusEvent) => ({
+  sequence: event.seq,
+  item: { kind: "event" as const, event },
+});
+
     yield* Command.handle(Subscriptions, (input) =>
       Effect.flatMap(ready, (bus) =>
         bus
@@ -202,34 +208,30 @@ export const register = (engine: Deferred.Deferred<Engine.Engine>) =>
           const bus = yield* ready;
           const subscription = yield* bus.subscribePubSub;
           const since = after ?? input.afterSeq;
-          const initial = yield* bus.list({
-            pattern: input.pattern,
-            match: input.match,
-            afterSeq: since,
-            limit: input.limit,
-          });
-          const seenUpTo = initial.latestSeq;
+          const limit = input.limit ?? DEFAULT_LIST_LIMIT;
+          const { pattern, match } = input;
+          const backlog =
+            since === undefined
+              ? yield* bus.list({ pattern, match, limit })
+              : yield* bus.since({ pattern, match, afterSeq: since });
+          const first = backlog.events.slice(0, limit);
+          const rest = backlog.events.slice(limit);
+          const lastOfPage = rest.length === 0 ? undefined : first.at(-1);
           const snapshot = Stream.succeed({
-            sequence: seenUpTo,
+            sequence: lastOfPage?.seq ?? backlog.latestSeq,
             item: {
               kind: "snapshot" as const,
-              events: initial.events,
-              latestSeq: initial.latestSeq,
+              events: first,
+              latestSeq: backlog.latestSeq,
             },
           });
           const live = Stream.fromSubscription(subscription).pipe(
             Stream.filter(
-              (event) => event.seq > seenUpTo && matchesEvent(event, input.pattern, input.match),
+              (event) => event.seq > backlog.latestSeq && matchesEvent(event, pattern, match),
             ),
-            Stream.map((event) => ({
-              sequence: event.seq,
-              item: {
-                kind: "event" as const,
-                event,
-              },
-            })),
+            Stream.map(sent),
           );
-          return Stream.concat(snapshot, live);
+          return Stream.concat(Stream.concat(snapshot, Stream.fromIterable(rest.map(sent))), live);
         }),
       ),
     );

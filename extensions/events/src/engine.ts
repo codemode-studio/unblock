@@ -149,20 +149,34 @@ export const make = (options: { readonly maxStoredEvents?: number | undefined } 
         return result;
       });
 
-    const list = (input: ListInput = {}) =>
+    /**
+     * Every stored event that matches, oldest first, and the sequence they are complete up to: one
+     * published while this reads is either among them or after that sequence, never neither.
+     */
+    const matching = (input: ListInput) =>
       Effect.gen(function* () {
-        const all = yield* events
-          .query(input.source === undefined ? {} : { source: input.source })
-          .pipe(Effect.mapError(mapStore));
-        const latestSeq = yield* currentSeq;
+        const known = yield* currentSeq;
+        const all = sortBySeq(
+          yield* events
+            .query(input.source === undefined ? {} : { source: input.source })
+            .pipe(Effect.mapError(mapStore)),
+        );
+        return {
+          events: all.filter((event) => {
+            if (input.afterSeq !== undefined && event.seq <= input.afterSeq) return false;
+            return matchesEvent(event, input.pattern, input.match);
+          }),
+          latestSeq: Math.max(known, all.at(-1)?.seq ?? 0),
+        } as const;
+      });
+
+    const list = (input: ListInput = {}) =>
+      Effect.map(matching(input), ({ events: found, latestSeq }) => {
         const limit = Math.min(Math.max(1, input.limit ?? DEFAULT_LIST_LIMIT), MAX_LIST_LIMIT);
-        const filtered = sortBySeq(all).filter((event) => {
-          if (input.afterSeq !== undefined && event.seq <= input.afterSeq) return false;
-          return matchesEvent(event, input.pattern, input.match);
-        });
-        const slice =
-          input.afterSeq === undefined ? filtered.slice(-limit) : filtered.slice(0, limit);
-        return { events: slice, latestSeq } as const;
+        return {
+          events: input.afterSeq === undefined ? found.slice(-limit) : found.slice(0, limit),
+          latestSeq,
+        } as const;
       });
 
     const subscribe = (input: SubscribeInput) =>
@@ -230,3 +244,5 @@ export const make = (options: { readonly maxStoredEvents?: number | undefined } 
   });
 
 export type Engine = Effect.Success<ReturnType<typeof make>>;
+      /** Every matching event after `afterSeq`, however many: what a stream resumes with. */
+      since: (input: ListInput & { readonly afterSeq: number }) => matching(input),
