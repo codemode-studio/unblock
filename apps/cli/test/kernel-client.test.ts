@@ -6,6 +6,8 @@ import * as NodeURL from "node:url";
 
 import * as KernelClient from "@unblock/client";
 import { PROTOCOL_VERSION } from "@unblock/contracts/kernel";
+import { KernelRpcs } from "@unblock/contracts/rpc";
+import { invokeFailureMessage } from "@unblock/contracts/wire";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -14,13 +16,16 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import { RpcClientError } from "effect/rpc/RpcClientError";
+import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Socket from "effect/socket/Socket";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
+import { SPEAKS_PROTOCOL } from "../src/fast-run.ts";
 import { socketPaths } from "../src/paths.ts";
 import "./fake-claude.ts";
 import "./fake-codex.ts";
@@ -61,6 +66,47 @@ const helloAfterAMinuteOfSilence = (
   }).pipe(Effect.scoped, Effect.provide(TestClock.layer()));
 
 describe("the kernel client", () => {
+  it("gives un run's fast path the message of every failure command.invoke answers with, for the protocol it speaks", () => {
+    const samples: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {
+      CommandNotFound: { id: "notes.add" },
+      CommandInputInvalid: { id: "notes.add", issue: "text is missing" },
+      CommandNotAllowed: { id: "notes.add", level: "approval-required", needs: "auto" },
+      CommandNotExposed: { id: "notes.add", only: "link" },
+      CommandFailed: { id: "notes.add", reason: "the disk is full" },
+      CommandFenced: { id: "notes.add", link: "fsearch" },
+      LinkGone: { link: "fsearch" },
+      ConnectionBusy: { limit: "starting", count: 256 },
+      CredentialInvalid: {},
+      KernelStopping: {},
+    };
+    const tagsOf = (schema: unknown): ReadonlyArray<string> => {
+      if (Predicate.hasProperty(schema, "members") && Array.isArray(schema.members)) {
+        return schema.members.flatMap(tagsOf);
+      }
+      if (
+        Predicate.hasProperty(schema, "fields") &&
+        Predicate.hasProperty(schema.fields, "_tag") &&
+        Predicate.hasProperty(schema.fields._tag, "schema") &&
+        Predicate.hasProperty(schema.fields._tag.schema, "literal")
+      ) {
+        return [String(schema.fields._tag.schema.literal)];
+      }
+      throw new Error("A failure of command.invoke has no tag.");
+    };
+    const failures = KernelRpcs.requests.get("command.invoke")?.errorSchema;
+    if (failures === undefined) throw new Error("The kernel has no command.invoke.");
+    const decode = Schema.decodeUnknownSync(failures);
+    const wire = tagsOf(failures).map((tag) => Object.assign({ _tag: tag }, samples[tag]));
+
+    expect(wire.map((failure) => [failure._tag, invokeFailureMessage(failure)])).toEqual(
+      wire.map((failure) => {
+        const decoded: unknown = decode(failure);
+        return [failure._tag, decoded instanceof Error ? decoded.message : undefined];
+      }),
+    );
+    expect(SPEAKS_PROTOCOL).toBe(PROTOCOL_VERSION);
+  });
+
   it("waits for a local kernel that stays silent, and gives up on a remote one", async () => {
     expect({
       local: await Effect.runPromise(helloAfterAMinuteOfSilence(KernelClient.layerLocalSocket)),
