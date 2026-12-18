@@ -1,4 +1,4 @@
-const { label } = require("./view");
+const { keymap, label } = require("./view");
 
 const page = require("./preview-page");
 const workspace = require("./workspace");
@@ -22,6 +22,7 @@ const { setDefaultPresets } = require("./pickers");
 let session;
 
 module.exports = {
+  shortcuts: keymap.receive,
   preview: require("./preview"),
   header(view, input, machine) {
     if (!input.thread) return header.draft(threadView.draftProject(input), input.compact);

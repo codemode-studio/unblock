@@ -1,0 +1,19 @@
+{
+  "name": "@unblock/extension-shortcuts",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@unblock/contracts": "workspace:*",
+    "@unblock/orchestration-contracts": "workspace:*",
+    "@unblock/orchestration-shared": "workspace:*",
+    "@unblock/sdk": "workspace:*",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "typescript": "catalog:"
+  }
+}

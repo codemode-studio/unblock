@@ -5,6 +5,7 @@ const {
   label,
   button,
   feedback,
+  keymap,
   recoveryToasts,
   openFolder,
   motion,
@@ -472,6 +473,8 @@ function toasts(draft, chrome, panel) {
 
 module.exports = {
   select,
+  shortcuts: keymap.receive,
+  takeCommand: keymap.take,
   deleted(id) {
     panels.remove(id);
     if (snapshot.threads.has(id)) {
@@ -799,6 +802,7 @@ module.exports = {
           ],
       inline ? null : page,
       pages.overlay(chrome),
+      sidebar.navigation(snapshot, inline ? null : selection, select),
       picker.render(chrome, (answer) => addProject(answer, source)),
       toasts(draft, chrome, panel),
     );

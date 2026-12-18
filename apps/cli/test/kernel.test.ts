@@ -690,6 +690,7 @@ describe("an extension's data, streams and settings", () => {
       "inbox.pollInterval",
       "machines.listen",
       "machines.name",
+      "shortcuts.rules",
       "source-control.accounts",
       "source-control.projectAccounts",
       "source-control.token",

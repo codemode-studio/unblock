@@ -937,6 +937,31 @@ importers:
         specifier: 'catalog:'
         version: 7.0.2
 
+  extensions/shortcuts:
+    dependencies:
+      '@unblock/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@unblock/orchestration-contracts':
+        specifier: workspace:*
+        version: link:../../packages/orchestration-contracts
+      '@unblock/orchestration-shared':
+        specifier: workspace:*
+        version: link:../../packages/orchestration-shared
+      '@unblock/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
+      effect:
+        specifier: 'catalog:'
+        version: 4.2.1
+    devDependencies:
+      '@types/node':
+        specifier: 'catalog:'
+        version: 24.12.4
+      typescript:
+        specifier: 'catalog:'
+        version: 7.0.2
+
   extensions/source-control:
     dependencies:
       '@effect/platform-node':

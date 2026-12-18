@@ -317,4 +317,18 @@ fn management_navigation_follows_extension_availability_without_a_restart() {
         rx.try_iter()
             .all(|rpc| rpc["params"]["id"] != "machines.status")
     );
+    send(
+        &mut rt,
+        json!({"_tag":"Updated","status":{"id":"shortcuts","state":"disabled"}}),
+    );
+    assert!(rx.try_recv().is_err());
+    send(
+        &mut rt,
+        json!({"_tag":"Updated","status":{"id":"shortcuts","state":"active"}}),
+    );
+    assert_eq!(
+        rx.try_recv().unwrap(),
+        json!({"id":"app:shortcuts","method":"stream.subscribe","params":{"id":"shortcuts.bindings","input":{}}}),
+        "a returning extension's shortcuts are followed again"
+    );
 }

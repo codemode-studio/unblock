@@ -291,29 +291,33 @@ function fields({ projects }) {
 
 let shortcut = 0;
 function shortcuts() {
-  const commands = ["Open thread", "Show details", "Toggle sidebar"];
+  const commands = [
+    ["chat.new", "New thread", "compose"],
+    ["chat.find", "Find", "find"],
+    ["sidebar.toggle", "Toggle sidebar", "sidebar"],
+  ];
   return [
     intro("Shortcuts", "Press a shortcut or select the command to change the active row."),
     ui.shortcuts(
       {
-        keys: commands.map((_, i) => "mod+" + (i + 1)),
+        commands: commands.map(([id]) => id),
         onPress: ({ index }) => (shortcut = index),
       },
       [
         col(
           { w: "full", gap: 4 },
-          commands.map((name, i) =>
+          commands.map(([id, name, symbol], i) =>
             ui.item("shortcut-" + i, name, shortcut === i, () => (shortcut = i), [
-              icon(["compose", "details", "sidebar"][i]),
+              icon(symbol),
               label(name, "body", { grow: 1 }),
-              label(ui.chord(String(i + 1)), "reference"),
+              label(ui.keymap.label(id), "reference"),
             ]),
           ),
         ),
       ],
     ),
     code(
-      'ui.shortcuts({ keys: ["mod+1", "mod+2", "mod+3"], onPress: ({ index }) => select(index) }, [list])',
+      'ui.shortcuts({ commands: ["chat.new", "chat.find", "sidebar.toggle"], onPress: ({ index }) => select(index) }, [list])',
     ),
   ];
 }

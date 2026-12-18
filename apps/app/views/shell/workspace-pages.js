@@ -14,6 +14,7 @@ const {
   feedback,
   icon,
   iconButton,
+  keymap,
   label,
   menuItem,
   radius,
@@ -69,6 +70,16 @@ const search = {
   pendingKey: null,
   error: null,
   revision: 0,
+};
+
+const palette = {
+  query: "",
+  revision: 0,
+  available: new Set(),
+  kernel: [],
+  listKey: null,
+  runKey: null,
+  error: null,
 };
 
 const inbox = {
@@ -170,6 +181,7 @@ function trackAvailability(status) {
 function extensionChanges(events) {
   const hadBots = enabled("bots");
   const hadMachines = enabled("machines");
+  const hadShortcuts = enabled("shortcuts");
   for (const event of events) {
     if (event._tag === "Snapshot") {
       unavailable.clear();
@@ -185,6 +197,12 @@ function extensionChanges(events) {
   pages.get("extensions")?.updateStatuses(events);
   if (!enabled(currentPage)) close();
   if (!hadBots && enabled("bots")) fetchBots();
+  if (!hadShortcuts && enabled("shortcuts"))
+    outgoing.push({
+      id: "app:shortcuts",
+      method: "stream.subscribe",
+      params: { id: "shortcuts.bindings", input: {} },
+    });
 }
 let setupCheck;
 let setupSave;
@@ -499,12 +517,69 @@ function toggle(page) {
   else open(page);
 }
 
+function togglePalette(available) {
+  if (currentPage === "palette") return close();
+  setupCheck = null;
+  currentPage = "palette";
+  palette.available = new Set(available);
+  palette.query = "";
+  palette.error = null;
+  palette.revision++;
+  if (!ctx.connected || palette.listKey) return;
+  palette.listKey = "pages:" + ++serial;
+  outgoing.push({ id: palette.listKey, method: "command.list", params: { schemas: "input" } });
+}
+
+function paletteItems() {
+  const needle = palette.query.trim().toLowerCase();
+  const actions = keymap
+    .snapshot()
+    .commands.filter(({ id }) => palette.available.has(id) && id !== "commandPalette.toggle")
+    .map(({ id, title }) => ({ id, title, run: () => keymap.run(id) }));
+  const commands = palette.kernel.map(({ id, title }) => ({
+    id,
+    title,
+    run() {
+      palette.error = null;
+      palette.runKey = invoke(id, {});
+    },
+  }));
+  return [...actions, ...commands].filter(
+    ({ id, title }) => title.toLowerCase().includes(needle) || id.toLowerCase().includes(needle),
+  );
+}
+
+function runPaletteItem(item) {
+  if (!item || palette.runKey) return;
+  item.run();
+  if (!palette.runKey) close();
+}
+
 function receive(frame) {
   if (!frame?.id?.startsWith("pages:")) return false;
 
   if (frame.id === extensionWatch) {
     if (frame.chunk) extensionChanges(frame.result);
     else extensionWatch = null;
+    return true;
+  }
+  if (frame.id === palette.listKey) {
+    palette.listKey = null;
+    if (!frame.error)
+      palette.kernel = frame.result
+        .filter(
+          (entry) =>
+            entry.expose.includes("palette") &&
+            entry.access !== "read" &&
+            !entry.input?.required?.length,
+        )
+        .toSorted((left, right) => left.title.localeCompare(right.title));
+    return true;
+  }
+  if (frame.id === palette.runKey) {
+    palette.runKey = null;
+    if (frame.error) palette.error = rpc.reason(frame.error, "Couldn’t run the command.");
+    else if (currentPage === "palette") close();
     return true;
   }
   if (frame.id === setupCheck) {
@@ -975,6 +1050,9 @@ function disconnect() {
   providersKey = null;
 
   search.pendingKey = null;
+  palette.listKey = null;
+  if (palette.runKey) palette.error = "Connection lost. Check before running the command again.";
+  palette.runKey = null;
 
   inbox.listKey = null;
   inbox.refreshKey = null;
@@ -1194,6 +1272,87 @@ function renderSearch(chrome) {
     height: 460,
     body,
   });
+}
+
+function renderPalette(chrome) {
+  const items = paletteItems();
+  return modal({ focusReturn: "search", onDismiss: close }, [
+    box(
+      {
+        key: "page-palette",
+        role: "dialog",
+        label: "Commands",
+        w: Math.min(600, chrome.width - 48),
+        fill: "surface-floating",
+        radius: radius.panel,
+        shadow: "overlay",
+      },
+      [
+        col({ w: "full", radius: radius.panel, clip: true }, [
+          row({ key: "palette-header", w: "full", h: 48, px: 16, align: "center", shrink: false }, [
+            searchField(
+              {
+                id: "palette-query",
+                focusRequest: palette.revision,
+                placeholder: "Search commands",
+                autoFocus: true,
+                value: palette.query,
+                valueVersion: palette.revision,
+                keepText: true,
+                onChange: ({ text }) => {
+                  palette.query = text;
+                },
+                onSubmit: () => runPaletteItem(items[0]),
+                onEscape: close,
+              },
+              palette.query
+                ? () => {
+                    palette.query = "";
+                    palette.revision++;
+                  }
+                : null,
+              true,
+            ),
+          ]),
+          box({ key: "palette-header-rule", w: "full", h: 1, shrink: false, fill: "border-weak" }),
+          palette.error
+            ? box({ w: "full", px: 16, pt: 8, shrink: false }, [
+                feedback("palette-error", palette.error, {
+                  dismiss: () => {
+                    palette.error = null;
+                  },
+                }),
+              ])
+            : null,
+          col(
+            {
+              key: "palette-results",
+              w: "full",
+              maxH: Math.min(460, chrome.height - 48) - 49,
+              pad: 8,
+              gap: 2,
+              scrollY: true,
+            },
+            [
+              items.length
+                ? items.map((item) =>
+                    menuItem({
+                      key: "palette-" + item.id,
+                      title: item.title,
+                      trailing: keymap.label(item.id)
+                        ? [label(keymap.label(item.id), "reference")]
+                        : [],
+                      disabled: !!palette.runKey,
+                      onPress: () => runPaletteItem(item),
+                    }),
+                  )
+                : label("No matching commands.", "meta", { key: "palette-empty", px: 6, py: 8 }),
+            ],
+          ),
+        ]),
+      ],
+    ),
+  ]);
 }
 
 function defaultWorkspace(projectId) {
@@ -1895,6 +2054,7 @@ function render(chrome, select, thread) {
   if (!currentPage) return null;
   if (pages.has(currentPage)) return pages.get(currentPage).render(chrome);
   if (currentPage === "search") return renderSearch(chrome);
+  if (currentPage === "palette") return renderPalette(chrome);
   if (currentPage === "inbox") return renderInbox(chrome);
   if (currentPage === "bots") return renderBots(chrome);
   if (currentPage === "settings") return settingsView.render(chrome);
@@ -1937,6 +2097,7 @@ module.exports = {
   select: activateThread,
   open,
   toggle,
+  togglePalette,
   close,
   sync,
   active: () => currentPage,

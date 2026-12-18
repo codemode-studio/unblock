@@ -2,11 +2,11 @@ const {
   anchored,
   box,
   button,
-  chord,
   col,
   copyText,
   icon,
   iconButton,
+  keymap,
   label,
   menu,
   menuLayout,
@@ -268,7 +268,7 @@ function options(thread, invoke, find, panelSearch, autoSettle, canDelete, delet
       title: "Find in thread",
       trailing: panelSearch
         ? undefined
-        : [label(chord("F"), "reference", { size: 11, lineHeight: 14 })],
+        : [label(keymap.label("chat.find"), "reference", { size: 11, lineHeight: 14 })],
     }),
     item(
       "pin",
@@ -726,7 +726,11 @@ module.exports = function header(
     row({ key: "options-anchor", ml: -15, pl: 15, shrink: false }, [
       find
         ? shortcuts(
-            { key: "thread-find-shortcut", keys: panelSearch ? [] : ["mod+f"], onPress: act(find) },
+            {
+              key: "thread-find-shortcut",
+              commands: panelSearch ? [] : ["chat.find"],
+              onPress: act(find),
+            },
             [optionsButton],
           )
         : optionsButton,

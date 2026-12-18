@@ -82,6 +82,19 @@ function toggle(panel) {
   else activate(panel, "picker");
 }
 
+function openSurface(panel, threadId, kind, live, preview) {
+  if (live && kind === "terminal") {
+    terminalRequest = threadId;
+    return activate(panel, { kind, id: "terminal-1" });
+  }
+  activate(panel, kind === "browser" && preview ? { kind, url: preview } : kind);
+}
+
+function toggleSurface(panel, threadId, kind, live, preview) {
+  if (panel.visible && panel.active?.kind === kind) toggle(panel);
+  else openSurface(panel, threadId, kind, live, preview);
+}
+
 function close(panel, tab) {
   const index = panel.tabs.indexOf(tab);
   if (index < 0) return;
@@ -100,11 +113,7 @@ function picker(panel, thread, height, preview, live, terminal) {
   const shortcuts = live ? available : choices;
   function choose(kind) {
     panel.tabs = panel.tabs.filter((tab) => tab.kind !== "picker");
-    if (live && kind === "terminal") {
-      terminalRequest = threadId;
-      return activate(panel, { kind, id: "terminal-1" });
-    }
-    activate(panel, kind === "browser" && preview ? { kind, url: preview } : kind);
+    openSurface(panel, threadId, kind, live, preview);
   }
   const list = col(
     { ...ui.track, key: "surface-list", w: "full", maxW: 320, gap: 2 },
@@ -402,8 +411,15 @@ function layout(
         [
           ui.shortcuts(
             {
-              keys: thread.noProject ? ["mod+j"] : ["mod+j", "mod+d"],
-              onPress: ({ index }) => (index === 0 ? toggle(panel) : activate(panel, "diff")),
+              commands: [
+                "rightPanel.toggle",
+                ...(terminal ? ["terminal.toggle"] : []),
+                ...(thread.noProject ? [] : ["diff.toggle"]),
+              ],
+              onPress: ({ command }) =>
+                command === "rightPanel.toggle"
+                  ? toggle(panel)
+                  : toggleSurface(panel, threadId, command.split(".")[0], live, preview),
             },
             [
               iconButton({
@@ -427,12 +443,14 @@ function layout(
     sidebarToggle: full
       ? null
       : row({ raise: true, pin: { left: toggleLeft, top: 18 } }, [
-          iconButton({
-            key: "toggle",
-            title: sidebar ? "Hide sidebar" : "Show sidebar",
-            symbol: "sidebar",
-            onPress: toggleSidebar,
-          }),
+          ui.shortcuts({ commands: ["sidebar.toggle"], onPress: toggleSidebar }, [
+            iconButton({
+              key: "toggle",
+              title: sidebar ? "Hide sidebar" : "Show sidebar",
+              symbol: "sidebar",
+              onPress: toggleSidebar,
+            }),
+          ]),
         ]),
     compact: visible && chrome.width - (sidebar ? 280 : 8) - 16 - width < 520,
     motion,

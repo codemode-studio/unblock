@@ -128,9 +128,71 @@ function item(key, title, selected, onPress, children, options = {}) {
   return result;
 }
 
-function chord(key, shift = false) {
-  return platform.mac ? (shift ? "⇧⌘" : "⌘") + key : (shift ? "Ctrl Shift " : "Ctrl ") + key;
+const keymap = {
+  snapshot: { bindings: [], commands: [], groups: [], issues: [] },
+  shortcuts: new Map(),
+  requested: null,
+};
+
+const keyNames = {
+  " ": "Space",
+  arrowup: "↑",
+  arrowdown: "↓",
+  arrowleft: "←",
+  arrowright: "→",
+  enter: "↵",
+  escape: "Esc",
+  backspace: "⌫",
+  delete: "Del",
+  tab: "Tab",
+  pageup: "Page Up",
+  pagedown: "Page Down",
+};
+
+function keycaps(shortcut) {
+  const held = platform.mac
+    ? [
+        [shortcut.ctrlKey, "⌃"],
+        [shortcut.altKey, "⌥"],
+        [shortcut.shiftKey, "⇧"],
+        [shortcut.metaKey || shortcut.modKey, "⌘"],
+      ]
+    : [
+        [shortcut.ctrlKey || shortcut.modKey, "Ctrl"],
+        [shortcut.metaKey, "Super"],
+        [shortcut.altKey, "Alt"],
+        [shortcut.shiftKey, "Shift"],
+      ];
+  const key = shortcut.key;
+  return [
+    ...held.filter(([on]) => on).map(([, name]) => name),
+    keyNames[key] ?? (key.length === 1 ? key.toUpperCase() : key[0].toUpperCase() + key.slice(1)),
+  ];
 }
+
+const shortcuts = {
+  receive(snapshot) {
+    keymap.snapshot = snapshot;
+    keymap.shortcuts = new Map();
+    for (const binding of snapshot.bindings) {
+      if (!binding.unassigned) keymap.shortcuts.set(binding.command, binding.shortcut);
+    }
+  },
+  snapshot: () => keymap.snapshot,
+  keycaps,
+  label(command) {
+    const shortcut = keymap.shortcuts.get(command);
+    return shortcut ? keycaps(shortcut).join(platform.mac ? "" : " ") : "";
+  },
+  run(command) {
+    keymap.requested = command;
+  },
+  take() {
+    const command = keymap.requested;
+    keymap.requested = null;
+    return command;
+  },
+};
 
 function titlebar(children) {
   return ui.row(
@@ -710,7 +772,7 @@ function searchField(field, clear, inline = false) {
   );
 }
 
-function findButton(key, title, find, setFind) {
+function findButton(key, title, find, setFind, context = {}) {
   function show() {
     setFind(
       find
@@ -718,7 +780,7 @@ function findButton(key, title, find, setFind) {
         : { query: "", index: 0, matches: [], revision: 0 },
     );
   }
-  return ui.shortcuts({ keys: ["mod+f"], onPress: show }, [
+  return ui.shortcuts({ commands: ["chat.find"], context, onPress: show }, [
     iconButton({
       key,
       title,
@@ -1241,7 +1303,6 @@ module.exports = {
   privateText,
   settingsSwitch,
   type,
-  chord,
   sidebarLayout,
   titlebar,
   label,
@@ -1312,6 +1373,8 @@ module.exports = {
   openFolder: ui.openFolder,
   openUrl: ui.openUrl,
   shortcuts: ui.shortcuts,
+  recordShortcut: ui.recordShortcut,
+  keymap: shortcuts,
   dragHandle: ui.dragHandle,
   col: ui.col,
   backdrop: ui.backdrop,
