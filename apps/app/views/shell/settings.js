@@ -18,6 +18,7 @@ const {
   radius,
   row,
   selection,
+  selectTrigger: settingsSelectTrigger,
   settingsSwitch,
   tabSize,
   textField,
@@ -333,49 +334,6 @@ function settingsTabs({ key, options, value, disabled = false, onChange }) {
       );
       return selected ? layer(-1, tab) : tab;
     }),
-  );
-}
-
-function settingsSelectTrigger({
-  symbol,
-  symbolColor,
-  valueColor,
-  key,
-  title,
-  valueText,
-  valueNode,
-  open,
-  disabled,
-  onPress,
-}) {
-  return row(
-    {
-      key,
-      role: "button",
-      label: title + ": " + valueText,
-      selected: open,
-      ...(disabled ? { disabled: true } : { onPress, focusable: true, hoverTransition: 0.1 }),
-      h: control.h,
-      px: 12,
-      gap: 6,
-      align: "center",
-      shrink: false,
-      radius: radius.lg,
-      shadow: "button",
-      fill: open ? "surface-press" : "surface-hover",
-      hover: disabled ? undefined : "surface-2",
-      press: "surface-press",
-    },
-    [
-      symbol ? icon(symbol, disabled ? "icon-weaker" : (symbolColor ?? "icon-base"), 15) : null,
-      valueNode ??
-        label(valueText, "control", {
-          color: disabled ? "text-weaker" : (valueColor ?? "text-strong"),
-          maxW: 240,
-          truncate: true,
-        }),
-      icon("down", disabled ? "icon-weaker" : "icon-base", 12),
-    ],
   );
 }
 
