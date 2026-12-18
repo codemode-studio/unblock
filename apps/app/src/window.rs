@@ -716,6 +716,7 @@ impl Window {
                 )
                 .with("browser.js", extension_view!("browser/views/browser.js"))
                 .with("terminal-fixture.js", app_view!("terminal-fixture.js"))
+                .with("rpc.js", app_view!("rpc.js"))
                 .from_checkout(checkout.clone()),
             theme,
             None,
@@ -907,6 +908,27 @@ fn connected_window(kernel: Kernel, checkout: Option<Arc<Path>>) -> Window {
             .with("queue.js", extension_view!("threads/views/queue.js"))
             .with("context.js", extension_view!("threads/views/context.js"))
             .with("session.js", extension_view!("terminal/views/session.js"))
+            .with("browser.js", extension_view!("browser/views/browser.js"))
+            .with(
+                "browser-session.js",
+                extension_view!("browser/views/session.js"),
+            )
+            .with(
+                "linked.js",
+                extension_view!("source-control/views/linked.js"),
+            )
+            .with(
+                "review-items.js",
+                extension_view!("source-control/views/review-items.js"),
+            )
+            .with(
+                "review-actions.js",
+                extension_view!("source-control/views/review-actions.js"),
+            )
+            .with(
+                "build-issue.js",
+                extension_view!("source-control/views/build-issue.js"),
+            )
             .with("checkout.js", extension_view!("projects/views/checkout.js"))
             .with(
                 "pull-request-live.js",
@@ -1868,6 +1890,7 @@ pub fn spec() -> AppSpec<Window> {
         let mut moved = false;
         let mut polled = false;
         web_surface::close_unshown(tx);
+        polled |= web_surface::poll(s, tx);
         let img_rev = crate::images::revision();
         let ws_rev = crate::web_surface::revision();
         if img_rev != s.image_revision || ws_rev != s.web_surface_revision {
@@ -6877,7 +6900,6 @@ mod tests {
         rt.click("right-panel");
         rt.frame(0.45);
         assert!(rt.find("surface-terminal").is_some());
-        assert!(rt.find("surface-globe").is_none());
         rt.click(key);
         rt.frame(0.016);
         assert!(

@@ -217,6 +217,11 @@ function enabled(id) {
   return !state || state === "active" || state === "warning";
 }
 
+function running(id) {
+  const state = extensionStates.get(id);
+  return state === "active" || state === "warning";
+}
+
 function trackAvailability(status) {
   extensionStates.set(
     status.id,
@@ -2301,6 +2306,7 @@ module.exports = {
     return true;
   },
   enabled,
+  running,
   initialWorkspace,
   spaceManager,
   setupNotice: () => setupNotice?.(),

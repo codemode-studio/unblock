@@ -20,7 +20,12 @@ const surfaces = [
 ];
 const liveSurfaces = surfaces.filter(
   ({ kind }) =>
-    kind === "files" || kind === "diff" || kind === "terminal" || kind === "pull-request",
+    kind === "browser" ||
+    kind === "terminal" ||
+    kind === "files" ||
+    kind === "diff" ||
+    kind === "linked" ||
+    kind === "pull-request",
 );
 const choices = surfaces.filter((entry) => entry.kind);
 const kinds = new Map(choices.map((entry) => [entry.kind, entry]));
@@ -99,10 +104,11 @@ function toggleSurface(panel, threadId, kind, live, preview) {
   else openSurface(panel, threadId, kind, live, preview);
 }
 
-function close(panel, tab) {
+function close(panel, tab, onClose) {
   const index = panel.tabs.indexOf(tab);
   if (index < 0) return;
   panel.tabs.splice(index, 1);
+  onClose?.(tab);
   if (panel.active !== tab) return;
   const next = panel.tabs[index] ?? panel.tabs[index - 1];
   if (next) select(panel, next);
@@ -112,13 +118,14 @@ function close(panel, tab) {
   }
 }
 
-function picker(panel, thread, height, preview, live, terminal) {
+function picker(panel, thread, height, preview, live, terminal, browser) {
   const { threadId, noProject } = thread;
   const available = live
     ? liveSurfaces.filter(
         ({ kind }) =>
           (!noProject || (kind !== "diff" && kind !== "pull-request")) &&
-          (terminal || kind !== "terminal"),
+          (terminal || kind !== "terminal") &&
+          (browser || kind !== "browser"),
       )
     : surfaces;
   const shortcuts = live ? available : choices;
@@ -195,7 +202,7 @@ function picker(panel, thread, height, preview, live, terminal) {
   );
 }
 
-function tabButton(panel, tab, maxW) {
+function tabButton(panel, tab, maxW, onClose) {
   const active = panel.active === tab;
   const { id, title, symbol } = tab;
   const node = row(
@@ -243,21 +250,21 @@ function tabButton(panel, tab, maxW) {
         title: "Close " + title,
         symbol: "close",
         size: 20,
-        onPress: () => close(panel, tab),
+        onPress: () => close(panel, tab, onClose),
       }),
     ],
   );
   return active ? ui.layer(-1, node) : node;
 }
 
-function tabs(panel, width) {
+function tabs(panel, width, onClose) {
   const available = width - 2 * ui.track.pad - ui.tabSize - 2;
   const maxW = Math.max(80, Math.min(220, available - 24));
   return row({ ...ui.track, key: "panel-tabs", align: "center", gap: 2, h: ui.control.h }, [
     ui.scrollStrip({ active: "tab-" + panel.active.id, revision: panel.active.title }, [
       row(
         { key: "panel-scroll", maxW: available, minW: 0, h: ui.tabSize, align: "center", gap: 2 },
-        panel.tabs.map((tab) => tabButton(panel, tab, maxW)),
+        panel.tabs.map((tab) => tabButton(panel, tab, maxW, onClose)),
       ),
     ]),
     iconButton({
@@ -273,7 +280,7 @@ function layout(
   thread,
   project,
   chrome,
-  { preview, projects, connected, confirmEnd, terminal = true },
+  { preview, projects, connected, confirmEnd, terminal = true, browser = true, onCloseTab },
 ) {
   const live = connected !== undefined;
   const threadId = thread?.threadId;
@@ -395,7 +402,11 @@ function layout(
                 pr: toggleInset,
               },
               [
-                tabs(panel, panelWidth - inset - actionsWidth),
+                tabs(
+                  panel,
+                  panelWidth - inset - actionsWidth,
+                  onCloseTab ? (closed) => onCloseTab(threadId, closed) : undefined,
+                ),
                 box({ grow: 1, minW: ui.toolbarLayout.groupGap }),
                 iconButton({
                   key: "panel-expand",
@@ -410,7 +421,7 @@ function layout(
             box({ w: "full", h: 1, shrink: false, fill: "border-weak" }),
             ui.motion({ key: "panel-body", w: "full", grow: 1, minH: 0 }, [
               active.kind === "picker"
-                ? picker(panel, thread, chrome.height, preview, live, terminal)
+                ? picker(panel, thread, chrome.height, preview, live, terminal, browser)
                 : ui.slot({
                     name: "panel.right",
                     id: "surface-" + threadId + "-" + active.id,
@@ -548,11 +559,20 @@ module.exports = {
   toggleInset,
   open(id, tab) {
     const panel = state(id);
-    if (tab.close)
+    if (tab.close || tab.closeBrowserTab)
       return close(
         panel,
-        panel.tabs.find((item) => item.id === tab.close),
+        panel.tabs.find((item) =>
+          tab.close ? item.id === tab.close : item.browserTabId === tab.closeBrowserTab,
+        ),
       );
+    if (tab.browserTabId != null) {
+      const existing = panel.tabs.find((item) => item.browserTabId === tab.browserTabId);
+      if (existing) {
+        Object.assign(existing, tab);
+        return select(panel, existing);
+      }
+    }
     if (tab.terminalId != null) {
       const existing = panel.tabs.find((item) => item.terminalId === tab.terminalId);
       if (existing) return select(panel, existing);

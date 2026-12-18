@@ -551,3 +551,297 @@ fn terminal_new_tab_restores_each_shell_and_close_requires_focus() {
     assert!(rt.find("panel-tab-terminal-2").is_some());
     activate(&mut rt, 23);
 }
+
+fn browser_tab(url: &str, revision: u32, status: &str, title: &str) -> Value {
+    json!({
+        "tabId":"tab-1","threadId":"t","url":url,"title":title,"status":status,"error":null,
+        "canGoBack":revision > 1,"canGoForward":false,"revision":revision,"openedBy":"person",
+        "reveal":false,"revealSeq":0,"updatedAt":"2026-12-18T10:00:00.000Z"
+    })
+}
+
+#[track_caller]
+fn next_call(rx: &Receiver<Value>, id: &str) -> Value {
+    let found = rx.try_iter().find(|frame| frame["params"]["id"] == id);
+    match found {
+        Some(frame) => frame,
+        None => panic!("no {id} call"),
+    }
+}
+
+#[test]
+fn live_browser_loads_an_entered_url_reports_the_page_and_follows_kernel_history() {
+    let browser = web_surface::fake::install_controller();
+    browser
+        .titles
+        .borrow_mut()
+        .insert("http://127.0.0.1:4123/".into(), "Monodrive preview".into());
+    browser.navigate_errors.borrow_mut().insert(
+        "http://127.0.0.1:9/".into(),
+        "net::ERR_CONNECTION_REFUSED".into(),
+    );
+    let (mut rt, rx) = live_header();
+    open_surface(&mut rt, "surface-globe");
+    let watch = next_call(&rx, "browser.tabs");
+    assert_eq!(watch["params"]["input"], json!({"threadId":"t"}));
+    let watch = watch["id"].as_str().unwrap().to_owned();
+    deliver(&mut rt, &watch, json!({"type":"snapshot","tabs":[]}));
+    assert!(rt.find("browser-back").is_some() && rt.find("ws-browser-browser-t-tab-1").is_none());
+
+    rt.click("browser-open");
+    rt.frame(0.2);
+    rt.paste("127.0.0.1:4123");
+    press(&mut rt, rune::Key::Enter);
+    let open = next_call(&rx, "browser.open");
+    assert_eq!(
+        open["params"]["input"],
+        json!({"threadId":"t","url":"127.0.0.1:4123","reveal":false})
+    );
+    let loading = browser_tab("http://127.0.0.1:4123/", 1, "loading", "127.0.0.1:4123");
+    reply(&mut rt, &open, json!({"tab": loading}));
+    rt.frame(0.2);
+    assert!(browser.calls.borrow().iter().any(|(method, params)| {
+        method == "Page.navigate" && params["url"] == "http://127.0.0.1:4123/"
+    }));
+    rt.frame(0.2);
+    let report = next_call(&rx, "browser.reportStatus");
+    assert_eq!(
+        report["params"]["input"],
+        json!({"threadId":"t","tabId":"tab-1","revision":1,"status":"ready",
+            "url":"http://127.0.0.1:4123/","title":"Monodrive preview","error":null})
+    );
+    reply(
+        &mut rt,
+        &report,
+        json!({"tab": browser_tab("http://127.0.0.1:4123/", 1, "ready", "Monodrive preview")}),
+    );
+    assert!(shows(&rt, "Monodrive preview"));
+    assert!(rt.find("ws-canvas-browser-t-tab-1").is_some());
+    assert_eq!(element(&rt, "browser-back").label.as_deref(), Some("Back"));
+    rt.click("browser-back");
+    rt.frame(0.1);
+    assert!(
+        rx.try_iter()
+            .all(|frame| frame["params"]["id"] != "browser.back"),
+        "Back with no history reached the kernel"
+    );
+
+    let navigations = |calls: &web_surface::fake::Calls| {
+        calls
+            .borrow()
+            .iter()
+            .filter(|(method, _)| method == "Page.navigate")
+            .count()
+    };
+    let before = navigations(&browser.calls);
+    deliver(
+        &mut rt,
+        &watch,
+        json!({"type":"updated","tab": browser_tab("http://127.0.0.1:9/", 2, "loading", "127.0.0.1:9")}),
+    );
+    assert_eq!(navigations(&browser.calls), before + 1);
+    assert!(shows(&rt, "This site can\u{2019}t be reached"));
+    rt.frame(0.2);
+    let failed = next_call(&rx, "browser.reportStatus");
+    assert_eq!(failed["params"]["input"]["status"], "error");
+    assert_eq!(failed["params"]["input"]["revision"], 2);
+    reply(&mut rt, &failed, json!({"tab": null}));
+
+    rt.click("browser-back");
+    rt.frame(0.1);
+    let back = next_call(&rx, "browser.back");
+    assert_eq!(
+        back["params"]["input"],
+        json!({"threadId":"t","tabId":"tab-1"})
+    );
+
+    deliver(
+        &mut rt,
+        &watch,
+        json!({"type":"updated","tab": browser_tab("http://127.0.0.1:9/", 2, "error", "127.0.0.1:9")}),
+    );
+    assert_eq!(
+        navigations(&browser.calls),
+        before + 1,
+        "a status change without a new revision reloaded the page"
+    );
+
+    let close = rt
+        .elements()
+        .into_iter()
+        .filter_map(|e| e.key)
+        .find(|key| key.starts_with("panel-close-browser-"))
+        .expect("the browser tab can close");
+    rt.click(&close);
+    rt.frame(0.3);
+    let close = next_call(&rx, "browser.close");
+    assert_eq!(
+        close["params"]["input"],
+        json!({"threadId":"t","tabId":"tab-1"})
+    );
+}
+
+fn browser_running(rt: &mut Runtime<Window>, rx: &Receiver<Value>) -> String {
+    let preferences = next_call(rx, "settings.changes");
+    deliver(
+        rt,
+        preferences["id"].as_str().unwrap(),
+        json!({"_tag":"Snapshot","settings":[]}),
+    );
+    let extensions = rx
+        .try_iter()
+        .find(|frame| frame["method"] == "extension.watch")
+        .expect("watch extensions");
+    receive(
+        rt,
+        Data::from_json(&json!({"id":extensions["id"],"chunk":true,"result":[
+            {"_tag":"Snapshot","extensions":[{"id":"browser","state":"active"}]}
+        ]})),
+    );
+    let watch = next_call(rx, "browser.tabs");
+    assert_eq!(watch["params"]["input"], json!({}));
+    watch["id"].as_str().unwrap().to_owned()
+}
+
+#[test]
+fn an_agent_opening_a_browser_tab_reveals_it_in_the_selected_thread() {
+    web_surface::fake::install_controller();
+    let (mut rt, rx) = live_runtime();
+    let stream = connect_thread(&mut rt, &rx);
+    let shell_watch = browser_running(&mut rt, &rx);
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","projection":{"thread":{"id":"t"},"runs":[],"visibleTurnItems":[]}}),
+    );
+    deliver(&mut rt, &shell_watch, json!({"type":"snapshot","tabs":[]}));
+    assert!(rt.find("panel-tab-browser-tab-7").is_none());
+
+    let mut agent = browser_tab("http://127.0.0.1:4123/", 1, "loading", "127.0.0.1:4123");
+    agent["tabId"] = json!("tab-7");
+    agent["openedBy"] = json!("agent");
+    agent["reveal"] = json!(true);
+    agent["revealSeq"] = json!(1);
+    let mut elsewhere = agent.clone();
+    elsewhere["threadId"] = json!("other");
+    elsewhere["tabId"] = json!("tab-8");
+    elsewhere["revealSeq"] = json!(2);
+    deliver(
+        &mut rt,
+        &shell_watch,
+        json!({"type":"updated","tab": elsewhere}),
+    );
+    assert!(rt.find("panel-tab-browser-tab-8").is_none());
+    deliver(
+        &mut rt,
+        &shell_watch,
+        json!({"type":"updated","tab": agent}),
+    );
+    rt.frame(0.4);
+    assert!(rt.find("panel-tab-browser-tab-7").is_some());
+    let watch = next_call(&rx, "browser.tabs");
+    assert_eq!(watch["params"]["input"], json!({"threadId":"t"}));
+    deliver(
+        &mut rt,
+        watch["id"].as_str().unwrap(),
+        json!({"type":"snapshot","tabs":[agent]}),
+    );
+    assert!(rt.find("browser-agent").is_some());
+    assert!(shows(&rt, "127.0.0.1:4123"));
+}
+
+fn linked_thread(issues: Value, pull_requests: Value) -> Value {
+    json!({"id":"t","issues":issues,"pullRequests":pull_requests})
+}
+
+#[test]
+fn live_linked_items_follow_the_thread_and_link_and_unlink_through_commands() {
+    let (mut rt, rx) = live_runtime();
+    let stream = connect(&mut rt, &rx);
+    let issue = json!({
+        "tracker":"github","host":"github.com","scope":"donnes/monodrive","key":"12",
+        "url":"https://github.com/donnes/monodrive/issues/12","displayKey":"#12",
+        "title":"Handle a full disk","source":"manual","linkedAt":"2026-12-18T10:00:00.000Z"
+    });
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","projection":{"thread":linked_thread(json!([issue]), json!([])),"runs":[],"visibleTurnItems":[]}}),
+    );
+    reply(&mut rt, &menu_check(&rx, "t"), json!({"allowed":true}));
+    open_surface(&mut rt, "surface-link");
+    let read = next_call(&rx, "source-control.issue");
+    assert_eq!(
+        read["params"]["input"],
+        json!({"folder":"/repo","issue":"https://github.com/donnes/monodrive/issues/12"})
+    );
+    reply(
+        &mut rt,
+        &read,
+        json!({"title":"Handle a full disk during sync","state":{"name":"Open","category":"open"},
+            "body":"","assignees":[],"comments":[],"commentCount":2,"linkedPullRequests":[]}),
+    );
+    assert!(rt.find("linked-issue-12").is_some());
+    assert!(shows(&rt, "Handle a full disk during sync"));
+
+    rt.click("linked-add");
+    rt.frame(0.2);
+    rt.click("linked-kind-pr");
+    rt.frame(0.1);
+    rt.paste("31");
+    press(&mut rt, rune::Key::Enter);
+    let link = next_call(&rx, "threads.linkPullRequest");
+    assert_eq!(
+        link["params"]["input"],
+        json!({"threadId":"t","pullRequest":"31"})
+    );
+    receive(
+        &mut rt,
+        Data::from_json(
+            &json!({"id":link["id"],"error":{"message":"No pull request 31 in donnes/monodrive."}}),
+        ),
+    );
+    assert!(shows(&rt, "No pull request 31 in donnes/monodrive."));
+    assert!(
+        rt.find("linked-input").is_some(),
+        "a refused link closed the form"
+    );
+
+    rt.click("linked-submit");
+    rt.frame(0.1);
+    let link = next_call(&rx, "threads.linkPullRequest");
+    reply(
+        &mut rt,
+        &link,
+        json!({"pullRequest":{"host":"github.com","repository":"donnes/monodrive","number":31,"url":"https://github.com/donnes/monodrive/pull/31"},"alreadyLinked":false}),
+    );
+    assert!(rt.find("linked-input").is_none());
+    let pull = json!({
+        "host":"github.com","repository":"donnes/monodrive","number":31,
+        "url":"https://github.com/donnes/monodrive/pull/31","source":"manual",
+        "snapshot":{"title":"Pause sync when the disk is full","state":"open","isDraft":false}
+    });
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"event","event":{"type":"thread.pull-request-synced","payload":linked_thread(json!([issue]), json!([pull]))}}),
+    );
+    assert!(rt.find("linked-pr-31").is_some());
+    assert!(shows(&rt, "Pause sync when the disk is full"));
+
+    rt.click("linked-unlink-issue-12");
+    rt.frame(0.1);
+    let unlink = next_call(&rx, "threads.unlinkIssue");
+    assert_eq!(
+        unlink["params"]["input"],
+        json!({"threadId":"t","issue":"https://github.com/donnes/monodrive/issues/12"})
+    );
+    reply(&mut rt, &unlink, json!({"wasLinked":true}));
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"event","event":{"type":"thread.issue-synced","payload":linked_thread(json!([]), json!([pull]))}}),
+    );
+    assert!(rt.find("linked-issue-12").is_none());
+    assert!(rt.find("linked-pr-31").is_some());
+}

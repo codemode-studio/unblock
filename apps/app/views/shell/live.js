@@ -61,6 +61,8 @@ const outgoing = [];
 let serial = 0;
 let connection = 0;
 let projectsList;
+let browserWatch = null;
+const browserRevealSeq = new Map();
 let addingFromSettings = false;
 const projectEdits = new Map();
 const groupEdits = new Map();
@@ -114,12 +116,53 @@ function initialWorkspace() {
   }
 }
 
+function watchBrowser() {
+  if (!connected || browserWatch || !pages.running("browser")) return;
+  browserWatch = "shell:" + ++serial;
+  outgoing.push({
+    id: browserWatch,
+    method: "stream.subscribe",
+    params: { id: "browser.tabs", input: {} },
+  });
+}
+
 function receive(frame) {
   if (frame.id.startsWith("devtools:")) return developer?.receive?.(frame) ?? false;
   if (frame.id.startsWith("project-picker:")) return picker.receive(frame);
+  if (browserWatch && frame.id === browserWatch) {
+    if (!frame.chunk) {
+      browserWatch = null;
+      return true;
+    }
+    for (const { item } of frame.result) {
+      if (item.type === "snapshot") {
+        browserRevealSeq.clear();
+        for (const tab of item.tabs ?? []) browserRevealSeq.set(tab.tabId, tab.revealSeq ?? 0);
+      } else if (item.type === "updated" && item.tab) {
+        const tab = item.tab;
+        const previous = browserRevealSeq.get(tab.tabId) ?? 0;
+        const next = tab.revealSeq ?? 0;
+        browserRevealSeq.set(tab.tabId, next);
+        if (tab.reveal && next > previous) {
+          panels.open(tab.threadId, {
+            kind: "browser",
+            id: "browser-" + tab.tabId,
+            browserTabId: tab.tabId,
+            url: tab.url,
+            title: tab.title || "Browser",
+          });
+        }
+      } else if (item.type === "closed") {
+        browserRevealSeq.delete(item.tabId);
+        panels.open(item.threadId, { closeBrowserTab: item.tabId });
+      }
+    }
+    return true;
+  }
   if (frame.id.startsWith("pages:")) {
     const before = pages.preferences();
     let result = pages.receive(frame);
+    watchBrowser();
     if (before !== pages.preferences()) {
       const next = Object.fromEntries(pages.preferences().map((entry) => [entry.id, entry.value]));
       const grouping = next["threads.sidebarGrouping"];
@@ -384,6 +427,8 @@ function disconnect() {
   pages.disconnect();
   outgoing.length = 0;
   projectsList = null;
+  browserWatch = null;
+  browserRevealSeq.clear();
   for (const edits of [projectEdits, groupEdits, threadEdits]) {
     const message =
       edits === projectEdits
@@ -582,6 +627,7 @@ module.exports = {
       offPage = { thread: { ...offPage?.thread, ...opened }, project: project ?? offPage?.project };
     }
     if (patches[selection]?.openHandoff && connected) pages.open("handoff");
+    if (patches[selection]?.panelTitle) panels.title(selection, patches[selection].panelTitle);
     const target = patches[selection]?.openPanel;
     if (target && connected && (snapshot.threads.has(selection) || offPage))
       panels.open(selection, target);
@@ -744,7 +790,14 @@ module.exports = {
     const panel = panels.layout(inline ? null : known, project, chrome, {
       connected,
       terminal: pages.enabled("terminal"),
+      browser: pages.enabled("browser"),
       confirmEnd: preferences["terminal.confirmEnd"] !== false,
+      projects: projects ? [...projects.values()] : [],
+      onCloseTab(threadId, closed) {
+        if (connected && closed?.kind === "browser" && closed.browserTabId) {
+          invoke("browser.close", { threadId, tabId: closed.browserTabId });
+        }
+      },
     });
     if (pages.selectedBot() && (!panel.sidebar || chrome.width >= 1040))
       panel.frame = pages.botInspector();

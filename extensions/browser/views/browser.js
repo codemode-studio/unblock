@@ -2,8 +2,7 @@ const ui = require("./view");
 const { label, col, row, box, icon, iconButton, radius } = ui;
 const tabs = new Map();
 
-function addressBar(state, go) {
-  const url = state.history[state.index];
+function addressBar(state, url, go, normalizeLocally) {
   const edit = () => {
     state.editing = true;
   };
@@ -35,7 +34,8 @@ function addressBar(state, go) {
           initial: url ?? "",
           onSubmit: ({ text }) => {
             const value = text.trim();
-            go(/^[a-z]+:\/\//i.test(value) ? value : "http://" + value);
+            state.editing = false;
+            go(normalizeLocally && !/^[a-z]+:\/\//i.test(value) ? "http://" + value : value);
           },
           onSubmitBlank: cancel,
           onEscape: cancel,
@@ -70,7 +70,123 @@ function addressBar(state, go) {
   );
 }
 
+function agentBadge() {
+  return row(
+    {
+      key: "browser-agent",
+      label: "Opened by the agent",
+      w: ui.toolbarLayout.size,
+      h: ui.toolbarLayout.size,
+      shrink: false,
+      center: true,
+    },
+    [icon("agent", "text-interactive", 15)],
+  );
+}
+
+function renderLive(input) {
+  const { tab, threadId, width, height, browser } = input;
+  const key = threadId + "-" + tab.id;
+  if (!tabs.has(key)) tabs.set(key, { editing: false });
+  const state = tabs.get(key);
+  const current = browser.tab;
+  const url = current?.url ?? null;
+  const canGoBack = !!current?.canGoBack;
+  const canGoForward = !!current?.canGoForward;
+  const pageHeight = Math.max(120, Math.round((height || 480) - 44 - (browser.error ? 44 : 0)));
+  const pageWidth = Math.max(240, Math.round(width || 520));
+
+  return col({ key: "browser-view", w: "full", grow: 1, minH: 0 }, [
+    ui.toolbar([
+      ui.toolbarActions([
+        iconButton({
+          key: "browser-back",
+          title: "Back",
+          symbol: "left",
+          color: canGoBack ? "icon-base" : "icon-weaker",
+          onPress: canGoBack ? browser.back : undefined,
+        }),
+        iconButton({
+          key: "browser-forward",
+          title: "Forward",
+          symbol: "forward",
+          color: canGoForward ? "icon-base" : "icon-weaker",
+          onPress: canGoForward ? browser.forward : undefined,
+        }),
+        ui.shortcuts(
+          {
+            commands: ["preview.focusUrl", "preview.refresh"],
+            context: { previewFocus: "browser-view" },
+            onPress: ({ command }) => {
+              if (command === "preview.focusUrl") state.editing = true;
+              else if (url) browser.reload();
+            },
+          },
+          [
+            iconButton({
+              key: "browser-reload",
+              title: "Reload",
+              symbol: "reload",
+              color: url ? "icon-base" : "icon-weaker",
+              onPress: url ? browser.reload : undefined,
+            }),
+          ],
+        ),
+      ]),
+      addressBar(state, url, browser.go, false),
+      current?.openedBy === "agent" ? agentBadge() : null,
+      iconButton({
+        key: "browser-terminal",
+        title: "New terminal",
+        symbol: "terminal",
+        onPress: () => input.open("terminal"),
+      }),
+    ]),
+    browser.error
+      ? ui.feedback("browser-error", browser.error, {
+          inline: true,
+          dismiss: browser.clearError,
+        })
+      : null,
+    box(
+      {
+        key: "browser-page-" + (current?.tabId ?? key),
+        w: "full",
+        minH: 0,
+        grow: 1,
+        clip: true,
+      },
+      [
+        url
+          ? ui.webSurface({
+              id: "browser-" + threadId + "-" + current.tabId,
+              kind: "browser",
+              src: url,
+              title: current.title || "Browser",
+              revision: current.revision,
+              width: pageWidth,
+              height: pageHeight,
+              open: true,
+              onState: (report) => browser.reportState(current, report),
+            })
+          : col({ w: "full", grow: 1, minH: 0, center: true, gap: 12 }, [
+              icon("globe", "icon-weak", 24),
+              label("Open a preview URL", "card"),
+              ui.button({
+                key: "browser-open",
+                title: "Enter URL",
+                onPress: () => {
+                  state.editing = true;
+                },
+              }),
+            ]),
+      ],
+    ),
+  ]);
+}
+
 module.exports = (input) => {
+  if (input.browser) return renderLive(input);
   const { tab, threadId, width, height } = input;
   const key = threadId + "-" + tab.id;
   if (!tabs.has(key)) tabs.set(key, { history: [tab.url], index: 0, revision: 0, page: {} });
@@ -127,7 +243,7 @@ module.exports = (input) => {
           ],
         ),
       ]),
-      addressBar(state, go),
+      addressBar(state, url, go, true),
       iconButton({
         key: "browser-terminal",
         title: "New terminal",

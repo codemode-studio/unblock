@@ -22,6 +22,8 @@ const diff = require("./diff");
 const checkout = require("./checkout");
 const session = require("./session");
 const pullRequestSession = require("./pull-request-live");
+const browserSession = require("./browser-session");
+const linkedView = require("./linked");
 const edits = new Map();
 const attachments = require("./attachments");
 const { resolveNewThreadModelSelection } = require("./usage-limits");
@@ -42,6 +44,8 @@ let comparison;
 let reader;
 let terminal;
 let pullRequest;
+let browser;
+let linked;
 let stream;
 let streamRevision = 0;
 let loaded = false;
@@ -283,12 +287,15 @@ function apply(item) {
       (type === "thread.auto-settle-set" ||
         type === "thread.settled" ||
         type === "thread.unsettled" ||
-        type === "thread.metadata-updated") &&
+        type === "thread.metadata-updated" ||
+        type === "thread.issue-synced" ||
+        type === "thread.pull-request-synced") &&
       payload?.id === active
     ) {
+      const linkedChanged = type === "thread.issue-synced" || type === "thread.pull-request-synced";
       const settledChanged = selectedThread?.settledOverride !== payload.settledOverride;
       selectedThread = payload;
-      return settledChanged;
+      return settledChanged || linkedChanged;
     }
     if (runChanged) {
       run = resolveRun();
@@ -503,14 +510,65 @@ function loadDiff(state) {
 
 function panel(view, input) {
   const { threadId, cwd: folder, connected } = input;
-  if (!connected || !folder) {
+  if (!connected) {
     comparison = null;
     reader = null;
     pullRequest?.detach();
     pullRequest = null;
-    return connected ? notice("No checkout for this thread.") : null;
+    browser?.detach();
+    browser = null;
+    linked = null;
+    return null;
   }
   const open = (openPanel) => timeline.patch(threadId, { openPanel });
+  if (input.tab.kind === "browser") {
+    pullRequest?.detach();
+    pullRequest = null;
+    if (terminal) {
+      terminal.detach();
+      terminal = null;
+    }
+    comparison = null;
+    reader = null;
+    linked = null;
+    if (browser?.threadId !== threadId || browser.tabId !== input.tab.id) {
+      browser?.detach();
+      const setTitle = (title) =>
+        timeline.patch(threadId, { panelTitle: { tabId: input.tab.id, title } });
+      browser = browserSession(input, call, interrupt, open, setTitle);
+    }
+    return motion({ w: "full", grow: 1, minH: 0 }, [browser.render(input)]);
+  }
+  if (browser) {
+    browser.detach();
+    browser = null;
+  }
+  if (input.tab.kind === "linked") {
+    pullRequest?.detach();
+    pullRequest = null;
+    if (terminal) {
+      terminal.detach();
+      terminal = null;
+    }
+    comparison = null;
+    reader = null;
+    if (linked?.threadId !== threadId) {
+      linked = linkedView.session({ threadId, cwd: folder }, call, open);
+    }
+    return motion({ w: "full", grow: 1, minH: 0 }, [
+      linked.render({
+        ...input,
+        cwd: folder,
+        thread: selectedThread?.id === threadId ? selectedThread : null,
+      }),
+    ]);
+  }
+  linked = null;
+  if (!folder) {
+    comparison = null;
+    reader = null;
+    return notice("No checkout for this thread.");
+  }
   if (input.tab.kind === "terminal") {
     pullRequest?.detach();
     pullRequest = null;
@@ -868,6 +926,8 @@ function receive(frame) {
     return;
   }
   if (terminal?.receive(frame)) return;
+  if (browser?.receive(frame)) return;
+  if (linked?.receive(frame)) return;
   if (reader?.receive(frame)) return;
   if (pullRequest?.receive(frame)) return;
   if (comparison?.key && frame.id === comparison.key) {
@@ -1012,6 +1072,9 @@ function offline() {
   terminal = null;
   pullRequest?.detach();
   pullRequest = null;
+  browser?.detach();
+  browser = null;
+  linked = null;
   reader = null;
   comparison = null;
   attachments.offline();
@@ -1685,6 +1748,14 @@ module.exports = {
       pullRequest.detach();
       pullRequest = null;
     }
+    if (
+      browser &&
+      (!connected || input.panel !== "browser" || thread?.threadId !== browser.threadId)
+    ) {
+      browser.detach();
+      browser = null;
+    }
+    if (input.panel !== "linked" || linked?.threadId !== thread?.threadId) linked = null;
     if (input.panel !== "diff" || comparison?.threadId !== thread?.threadId) comparison = null;
     if (
       (input.panel !== "files" && input.panel !== "code") ||
