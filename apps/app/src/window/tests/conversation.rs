@@ -2189,8 +2189,8 @@ fn user_message_renders_selectable_markdown_context_pills_and_attachment_preview
     );
     for _ in 0..20 {
         rt.frame(0.05);
-        std::thread::sleep(std::time::Duration::from_millis(5));
     }
+    decoded(&mut rt, tiny_png);
 
     // Markdown elements rendered inside the user bubble
     assert!(

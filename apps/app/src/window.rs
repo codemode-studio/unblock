@@ -2213,6 +2213,21 @@ mod tests {
         rt.frame(0.2);
     }
 
+    /// Waits for `src` to finish decoding on Rune's decode threads, then draws the frame its wake
+    /// asks for, so the view shows the image instead of its placeholder.
+    fn decoded(rt: &mut Runtime<Window>, src: &str) {
+        let (woke, woken) = channel();
+        crate::images::set_waker(std::sync::Arc::new(move || {
+            let _ = woke.send(());
+        }));
+        let image = crate::images::resolve_image(src, None).expect("an image source");
+        while !image.is_ready() {
+            woken.recv().unwrap();
+        }
+        assert!(image.error().is_none(), "{src} did not decode");
+        rt.frame(1. / 60.);
+    }
+
     fn shows(rt: &Runtime<Window>, text: &str) -> bool {
         rt.elements()
             .iter()
