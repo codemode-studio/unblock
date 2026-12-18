@@ -4,15 +4,17 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { parseArgs } from "node:util";
 
+import { format, newest, releases, type Track, versionOf } from "./release-tags.ts";
+
 const REPO = path.join(import.meta.dirname, "..");
 const DATA = process.env.XDG_DATA_HOME || path.join(os.homedir(), ".local", "share");
 const DIR = path.resolve(process.env.UNBLOCK_STABLE_DIR || path.join(DATA, "unblock", "stable"));
 const HOME = path.resolve(process.env.UNBLOCK_HOME || path.join(os.homedir(), ".un"));
 const MAIN = path.join(DIR, "apps/cli/src/main.ts");
-const TARGET = path.join(DIR, ".scratch/target/app");
-const BINARY = path.join(TARGET, "release/unblock");
-const BUILT = path.join(DIR, ".scratch/stable.json");
+const BINARY = path.join(DIR, ".scratch/target/app/release/unblock");
 const WINDOW_LOG = path.join(DIR, ".scratch/desktop.log");
+const SLOTS = [`${DIR}.a`, `${DIR}.b`] as const;
+const REPORT = `${DIR}.update.json`;
 const CI_REPOSITORY = "codemode-studio/unblock";
 const CI_FAILURES = new Set(["failure", "timed_out", "startup_failure"]);
 const THREAD_VARIABLES = [
@@ -28,8 +30,16 @@ const USAGE = `Usage: vp run stable <command>
   stop                   stop the kernel on the home with un stop
   status                 the pinned commit, how far it is behind origin/main, its CI state and whether the kernel runs
   path                   print where the stable checkout is
+  check [--track stable|nightly]
+                         fetch release tags from origin and print the newest release on the track, stable by default
+  prepare [--track stable|nightly]
+                         check out the newest release beside the stable checkout and build it there, printing each step
+  switch [--window] [--space id]
+                         stop the kernel, switch the stable checkout to the prepared release and start its kernel,
+                         going back to the version before when the new kernel does not start
 The ref is origin/main, fetched first, when left out. A commit whose CI failed needs --force.
 The checkout is a detached git worktree of this repository at $UNBLOCK_STABLE_DIR, or unblock/stable under $XDG_DATA_HOME (~/.local/share).
+Releases are prepared in $UNBLOCK_STABLE_DIR.a or .b, and the checkout becomes a link to the one in use.
 The home is $UNBLOCK_HOME, or ~/.un: your real Unblock.`;
 
 class StableError extends Error {}
@@ -50,7 +60,7 @@ const build = (cwd: string, command: string, args: string[], env: Record<string,
   });
   if (ran.status !== 0) {
     throw new StableError(
-      `\`${command} ${args.join(" ")}\` failed in ${cwd}, so the stable checkout cannot start. Fix what it printed and pin again.`,
+      `\`${command} ${args.join(" ")}\` failed in ${cwd}. Fix what it printed and try again.`,
     );
   }
 };
@@ -58,7 +68,7 @@ const build = (cwd: string, command: string, args: string[], env: Record<string,
 const un = (...args: string[]) =>
   spawnSync(process.execPath, [MAIN, ...args], {
     cwd: os.homedir(),
-    env: { ...process.env, UNBLOCK_HOME: HOME },
+    env: { ...process.env, UNBLOCK_HOME: HOME, UNBLOCK_STABLE_CHECKOUT: DIR },
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -74,12 +84,14 @@ const kernel = (): Kernel => {
   return JSON.parse(ran.stdout) as Kernel;
 };
 
-const checkedOut = () => fs.existsSync(path.join(DIR, ".git"));
+const checkedOut = (checkout = DIR) => fs.existsSync(path.join(checkout, ".git"));
 
-const builtCommit = () =>
-  fs.existsSync(BUILT)
-    ? (JSON.parse(fs.readFileSync(BUILT, "utf8")) as { commit: string }).commit
+const builtCommit = (checkout = DIR) => {
+  const marker = path.join(checkout, ".scratch/stable.json");
+  return fs.existsSync(marker)
+    ? (JSON.parse(fs.readFileSync(marker, "utf8")) as { commit: string }).commit
     : null;
+};
 
 const pinned = () => {
   if (!checkedOut()) {
@@ -93,6 +105,51 @@ const pinned = () => {
       `The stable checkout at ${DIR} is at ${commit.slice(0, 8)}, which was never built there. Run \`vp run stable pin\` again.`,
     );
   }
+  return commit;
+};
+
+const linked = () => fs.lstatSync(DIR, { throwIfNoEntry: false })?.isSymbolicLink() === true;
+
+const inUse = () => (linked() ? path.resolve(path.dirname(DIR), fs.readlinkSync(DIR)) : DIR);
+
+const spare = () => (linked() ? (SLOTS.find((slot) => slot !== inUse()) ?? SLOTS[1]) : SLOTS[1]);
+
+const pointAt = (slot: string) => {
+  const next = `${DIR}.link`;
+  fs.rmSync(next, { force: true });
+  fs.symlinkSync(path.basename(slot), next);
+  fs.renameSync(next, DIR);
+};
+
+const quoted = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`;
+
+/** The `un` the desktop runs from beside its binary, so a kernel it starts knows it is the stable one. */
+const launcher = () =>
+  [
+    "#!/bin/sh",
+    `UNBLOCK_STABLE_CHECKOUT=${quoted(DIR)}`,
+    "export UNBLOCK_STABLE_CHECKOUT",
+    `exec node ${quoted(MAIN)} "$@"`,
+    "",
+  ].join("\n");
+
+const buildCheckout = (checkout: string, step: (name: string) => void = () => {}) => {
+  const target = path.join(checkout, ".scratch/target/app");
+  fs.rmSync(path.join(checkout, ".scratch/stable.json"), { force: true });
+  step("install");
+  build(checkout, "vp", ["i", "--frozen-lockfile"]);
+  step("build");
+  build(
+    path.join(checkout, "apps/app"),
+    "cargo",
+    ["build", "--locked", "--release", "--bin", "unblock"],
+    {
+      CARGO_TARGET_DIR: target,
+    },
+  );
+  fs.writeFileSync(path.join(target, "release/un"), launcher(), { mode: 0o755 });
+  const commit = git(checkout, "rev-parse", "HEAD");
+  fs.writeFileSync(path.join(checkout, ".scratch/stable.json"), `${JSON.stringify({ commit })}\n`);
   return commit;
 };
 
@@ -158,27 +215,18 @@ const pin = (ref: string | undefined, force: boolean) => {
     );
   }
   if (exists) {
-    fs.rmSync(BUILT, { force: true });
+    fs.rmSync(path.join(DIR, ".scratch/stable.json"), { force: true });
     git(DIR, "checkout", "--quiet", "--detach", commit);
   } else {
     git(REPO, "worktree", "add", "--quiet", "--detach", DIR, commit);
   }
-  build(DIR, "vp", ["i", "--frozen-lockfile"]);
-  build(
-    path.join(DIR, "apps/app"),
-    "cargo",
-    ["build", "--locked", "--release", "--bin", "unblock"],
-    {
-      CARGO_TARGET_DIR: TARGET,
-    },
-  );
-  fs.writeFileSync(BUILT, `${JSON.stringify({ commit })}\n`);
+  buildCheckout(DIR);
   console.log(JSON.stringify({ path: DIR, commit, subject, ci }, null, 2));
 };
 
-const openWindow = () => {
+const openWindow = (space?: string) => {
   const log = fs.openSync(WINDOW_LOG, "a", 0o600);
-  const child = spawn(BINARY, [], {
+  const child = spawn(BINARY, space === undefined ? [] : ["--space", space], {
     cwd: os.homedir(),
     env: { ...process.env, UNBLOCK_HOME: HOME },
     detached: true,
@@ -245,31 +293,194 @@ const status = () => {
   );
 };
 
-const flagged = (args: string[], flag: string) => {
-  try {
-    const { values, positionals } = parseArgs({
-      args,
-      allowPositionals: true,
-      options: { [flag]: { type: "boolean", default: false } },
+const tagged = () =>
+  releases(
+    git(DIR, "for-each-ref", "--format=%(refname:short) %(*objectname) %(objectname)", "refs/tags")
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => {
+        const [tag = "", peeled = "", object = ""] = line.split(" ");
+        return { tag, commit: peeled || object };
+      }),
+  );
+
+const contains = (descendant: string, ancestor: string) =>
+  spawnSync("git", ["merge-base", "--is-ancestor", ancestor, descendant], { cwd: DIR }).status ===
+  0;
+
+const labelOf = (list: ReturnType<typeof tagged>, commit: string) => {
+  const release = versionOf(list, commit);
+  return release ? format(release.version) : null;
+};
+
+interface Failure {
+  readonly version: string;
+  readonly commit: string;
+  readonly reason: string;
+}
+
+const failedStart = () =>
+  fs.existsSync(REPORT)
+    ? (JSON.parse(fs.readFileSync(REPORT, "utf8")) as { failed?: Failure }).failed
+    : undefined;
+
+const readTrack = (value: string | undefined): Track => {
+  if (value === undefined || value === "stable" || value === "nightly") return value ?? "stable";
+  throw new StableError(`${value} is not a track. Use stable or nightly.`);
+};
+
+const check = (track: Track) => {
+  const head = pinned();
+  const fetched = spawnSync("git", ["fetch", "--quiet", "--tags", "origin"], {
+    cwd: DIR,
+    encoding: "utf8",
+  });
+  if (fetched.status !== 0) {
+    throw new StableError(`Couldn’t fetch releases from origin: ${fetched.stderr.trim()}`);
+  }
+  const list = tagged();
+  const target = newest(list, track);
+  const available =
+    target && target.commit !== head && !contains(head, target.commit)
+      ? { version: format(target.version), tag: target.tag, commit: target.commit }
+      : null;
+  const slot = spare();
+  const prepared =
+    available !== null &&
+    checkedOut(slot) &&
+    builtCommit(slot) === available.commit &&
+    git(slot, "rev-parse", "HEAD") === available.commit;
+  const failed = failedStart();
+  return {
+    path: DIR,
+    track,
+    current: { version: labelOf(list, head), commit: head },
+    available,
+    prepared,
+    ...(failed && failed.commit === available?.commit ? { failed } : {}),
+  };
+};
+
+const step = (name: string, more: object = {}) =>
+  console.log(JSON.stringify({ step: name, ...more }));
+
+const prepare = (track: Track) => {
+  step("fetch");
+  const state = check(track);
+  const { available } = state;
+  if (available === null) {
+    throw new StableError(`Unblock is already at the newest ${track} release.`);
+  }
+  if (!state.prepared) {
+    const slot = spare();
+    step("checkout", { version: available.version });
+    if (checkedOut(slot)) {
+      fs.rmSync(path.join(slot, ".scratch/stable.json"), { force: true });
+      git(slot, "checkout", "--quiet", "--force", "--detach", available.commit);
+    } else if (fs.existsSync(slot)) {
+      throw new StableError(
+        `${slot} is in the way and is not a checkout. Move it aside and try again.`,
+      );
+    } else {
+      git(DIR, "worktree", "add", "--quiet", "--detach", slot, available.commit);
+    }
+    fs.mkdirSync(path.join(slot, ".scratch"), { recursive: true });
+    const log = path.join(slot, ".scratch/prepare.log");
+    const fd = fs.openSync(log, "w", 0o600);
+    const built = spawnSync(process.execPath, [path.join(slot, "scripts/stable.ts"), "build"], {
+      cwd: slot,
+      env: { ...process.env, UNBLOCK_STABLE_DIR: DIR },
+      stdio: ["ignore", "inherit", fd],
     });
-    return { set: values[flag] === true, positionals };
+    fs.closeSync(fd);
+    if (built.status !== 0 || builtCommit(slot) !== available.commit) {
+      const said = fs.readFileSync(log, "utf8").trim().split("\n").at(-1) ?? "";
+      throw new StableError(
+        `Building ${available.version} failed${said ? `: ${said}` : ""}. See ${log}.`,
+      );
+    }
+  }
+  console.log(JSON.stringify({ ...state, prepared: true }));
+};
+
+const report = (outcome: object) => {
+  const written = `${REPORT}.${process.pid}`;
+  fs.writeFileSync(written, `${JSON.stringify(outcome)}\n`);
+  fs.renameSync(written, REPORT);
+};
+
+const spaceArgs = (space: string | undefined) => (space === undefined ? [] : ["--space", space]);
+
+const switchTo = (window: boolean, space: string | undefined) => {
+  const from = pinned();
+  const slot = spare();
+  const commit = builtCommit(slot);
+  if (commit === null || !checkedOut(slot) || git(slot, "rev-parse", "HEAD") !== commit) {
+    throw new StableError("No release is prepared. Run `vp run stable prepare` first.");
+  }
+  const list = tagged();
+  const version = labelOf(list, commit) ?? commit.slice(0, 8);
+  const before = labelOf(list, from) ?? from.slice(0, 8);
+  const stopped = un("stop", ...spaceArgs(space));
+  if (stopped.status !== 0) throw new StableError(stopped.stderr.trim());
+  let previous = inUse();
+  if (!linked()) {
+    const [first] = SLOTS;
+    if (fs.existsSync(first)) {
+      throw new StableError(`${first} is in the way. Move it aside and switch again.`);
+    }
+    git(slot, "worktree", "move", DIR, first);
+    previous = first;
+  }
+  pointAt(slot);
+  const started = un("serve", "--detach", ...spaceArgs(space));
+  if (started.status === 0) {
+    report({ updated: { from: before, to: version } });
+    console.log(
+      JSON.stringify({
+        path: DIR,
+        from: before,
+        to: version,
+        window: window ? openWindow(space) : null,
+      }),
+    );
+    return;
+  }
+  const reason = started.stderr.trim();
+  pointAt(previous);
+  const restarted = un("serve", "--detach", ...spaceArgs(space));
+  report({ failed: { version, commit, reason } });
+  if (window && restarted.status === 0) openWindow(space);
+  throw new StableError(
+    `${version} didn’t start, so the stable checkout went back to ${before}: ${reason}` +
+      (restarted.status === 0 ? "" : ` ${before} didn’t start either: ${restarted.stderr.trim()}`),
+  );
+};
+
+const parsed = <T>(parse: () => T) => {
+  try {
+    return parse();
   } catch {
     throw new StableError(USAGE);
   }
 };
 
 const main = () => {
-  const [command, ...rest] = process.argv.slice(2);
+  const [command, ...args] = process.argv.slice(2);
   switch (command) {
     case "pin": {
-      const { set, positionals } = flagged(rest, "force");
+      const { values, positionals } = parsed(() =>
+        parseArgs({ args, allowPositionals: true, options: { force: { type: "boolean" } } }),
+      );
       if (positionals.length > 1) throw new StableError(USAGE);
-      return pin(positionals[0], set);
+      return pin(positionals[0], values.force === true);
     }
     case "start": {
-      const { set, positionals } = flagged(rest, "no-window");
+      const { values, positionals } = parsed(() =>
+        parseArgs({ args, allowPositionals: true, options: { "no-window": { type: "boolean" } } }),
+      );
       if (positionals.length > 0) throw new StableError(USAGE);
-      return start(!set);
+      return start(values["no-window"] !== true);
     }
     case "stop":
       return stop();
@@ -277,6 +488,21 @@ const main = () => {
       return status();
     case "path":
       return console.log(DIR);
+    case "check":
+    case "prepare": {
+      const { values } = parsed(() => parseArgs({ args, options: { track: { type: "string" } } }));
+      const track = readTrack(values.track);
+      return command === "check" ? console.log(JSON.stringify(check(track))) : prepare(track);
+    }
+    case "build":
+      buildCheckout(REPO, step);
+      return;
+    case "switch": {
+      const { values } = parsed(() =>
+        parseArgs({ args, options: { window: { type: "boolean" }, space: { type: "string" } } }),
+      );
+      return switchTo(values.window === true, values.space);
+    }
     default:
       throw new StableError(USAGE);
   }

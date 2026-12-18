@@ -49,7 +49,16 @@ const kernelOn = (home: string, space: string): Kernel => {
 };
 
 const start = (main: string, home: string, space: string) => {
-  const ran = un(main, home, "serve", "--detach", "--space", space);
+  const ran = spawnSync(process.execPath, [main, "serve", "--detach", "--space", space], {
+    cwd: os.homedir(),
+    env: {
+      ...process.env,
+      UNBLOCK_HOME: home,
+      ...(main === STABLE_MAIN ? { UNBLOCK_STABLE_CHECKOUT: STABLE } : {}),
+    },
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  });
   if (ran.status !== 0) throw new DevError(ran.stderr.trim());
   return JSON.parse(ran.stdout) as { pid: number; socket: string };
 };
