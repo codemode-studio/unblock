@@ -1,0 +1,77 @@
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
+
+import * as KernelClient from "@unblock/client";
+import { THREAD_CREDENTIAL_ENV } from "@unblock/contracts/kernel";
+import * as Effect from "effect/Effect";
+import * as Stream from "effect/Stream";
+import { afterAll, beforeAll, expect, it } from "vite-plus/test";
+
+import { lastSessionEnvironment } from "./fake-claude.ts";
+import { invoke, start } from "./scripted-kernel.ts";
+
+const EXITING = NodeURL.fileURLToPath(new URL("./fixtures/fake-claude-exit", import.meta.url));
+
+let kernel: Awaited<ReturnType<typeof start>>;
+
+beforeAll(async () => {
+  kernel = await start("claude-exit-", {
+    PATH: `${EXITING}${NodePath.delimiter}${process.env.PATH ?? ""}`,
+  });
+});
+
+afterAll(async () => {
+  await kernel?.stop();
+});
+
+it(
+  "logs that Claude Code exited after it answered without what it printed on stderr, and keeps the thread's credential it printed out of the thread",
+  { timeout: 60_000 },
+  async () => {
+    const read = await kernel.run(
+      Effect.gen(function* () {
+        const client = yield* KernelClient.KernelClient;
+        yield* client["extension.watch"]().pipe(
+          Stream.filter((event) =>
+            event._tag === "Snapshot"
+              ? event.extensions.some(
+                  ({ id, state }) => id === "agent-claude" && state === "active",
+                )
+              : event._tag !== "Removed" &&
+                event.status.id === "agent-claude" &&
+                event.status.state === "active",
+          ),
+          Stream.runHead,
+        );
+        yield* invoke("agent-claude.refresh", {});
+        const folder = NodePath.join(kernel.home, "monodrive");
+        NodeFS.mkdirSync(folder, { recursive: true });
+        const { threadId } = yield* invoke<{ threadId: string }>("threads.create", {
+          folder,
+          modelSelection: { instanceId: "claudeAgent", model: "claude-sonnet-4-6" },
+          accessMode: "full-access",
+        });
+        const sent = yield* invoke<{ sequence: number }>("threads.send", {
+          threadId,
+          text: "Print your environment.",
+        });
+        yield* invoke("threads.wait", {
+          threadId,
+          afterSequence: sent.sequence,
+          timeoutSeconds: 30,
+        });
+        return JSON.stringify(yield* invoke("threads.read", { threadId }));
+      }),
+    );
+    const exit = await kernel.logged("orchestration-v2.claude-startup-exit");
+    const credential =
+      new RegExp(`^${THREAD_CREDENTIAL_ENV}=(.+)$`, "m").exec(lastSessionEnvironment() ?? "")?.[1] ??
+      "";
+
+    expect(credential).not.toBe("");
+    expect(exit).toContain("exited with code 1");
+    expect(exit).not.toContain(credential);
+    expect(read).not.toContain(credential);
+  },
+);
