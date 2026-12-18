@@ -39,6 +39,9 @@ const of = (snapshot: Snapshot, command: string) =>
       conflicts,
     }));
 
+const conflicts = (snapshot: Snapshot, command: string) =>
+  of(snapshot, command).map((each) => each.conflicts);
+
 const bindings = (until: (snapshot: Snapshot) => boolean) =>
   Effect.gen(function* () {
     const client = yield* KernelClient.KernelClient;
@@ -199,9 +202,6 @@ describe("keyboard shortcuts", () => {
           return { together, apart };
         }),
       );
-      const conflicts = (snapshot: Snapshot, command: string) =>
-        of(snapshot, command).map((each) => each.conflicts);
-
       expect(conflicts(result.together, "chat.find")).toEqual([["commandPalette.toggle"]]);
       expect(conflicts(result.together, "commandPalette.toggle")).toEqual([["chat.find"]]);
       expect(conflicts(result.apart, "chat.find")).toEqual([[]]);
