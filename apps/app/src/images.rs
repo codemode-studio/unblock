@@ -31,10 +31,9 @@ const PROJECT_ICONS: [(&str, &[u8]); 4] = [
 
 const MAX_CACHED_IMAGES: usize = 128;
 
-static WAKER: LazyLock<Mutex<Option<rune::Waker>>> = LazyLock::new(|| Mutex::new(None));
-
 struct Loaded {
     revision: Arc<AtomicU64>,
+    waker: Arc<Mutex<Option<rune::Waker>>>,
     cache: ImageCache,
     handles: RefCell<HandleRing>,
 }
@@ -42,12 +41,15 @@ struct Loaded {
 thread_local! {
     static LOADED: Loaded = {
         let revision = Arc::new(AtomicU64::new(0));
+        let waker: Arc<Mutex<Option<rune::Waker>>> = Arc::default();
         let decoded = revision.clone();
+        let wake = waker.clone();
         Loaded {
             revision,
+            waker,
             cache: ImageCache::new(Arc::new(move || {
                 decoded.fetch_add(1, Ordering::AcqRel);
-                if let Ok(guard) = WAKER.lock()
+                if let Ok(guard) = wake.lock()
                     && let Some(waker) = guard.as_ref()
                 {
                     waker();
@@ -85,9 +87,11 @@ impl HandleRing {
 }
 
 pub fn set_waker(waker: rune::Waker) {
-    if let Ok(mut guard) = WAKER.lock() {
-        *guard = Some(waker);
-    }
+    LOADED.with(|loaded| {
+        if let Ok(mut guard) = loaded.waker.lock() {
+            *guard = Some(waker);
+        }
+    });
 }
 
 pub fn revision() -> u64 {
