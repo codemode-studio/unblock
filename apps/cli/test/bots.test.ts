@@ -510,6 +510,37 @@ describe("bots", () => {
     },
   );
 
+  it("runs a bot's next turn at the access mode it was lowered to", SLOW, async () => {
+    const modes = await kernel.run(
+      Effect.gen(function* () {
+        const { bot } = yield* invoke<{ bot: BotRecord }>("bots.create", {
+          name: "Lowered",
+          modelSelection: scripted,
+          accessMode: "auto-accept-edits",
+        });
+        const first = yield* invoke<{ threadId: string }>("bots.send", {
+          bot: bot.id,
+          text: "Before the change",
+        });
+        const before = yield* invoke<{ turn: number; accessMode: string }>("scripted.next-turn", {
+          threadId: first.threadId,
+        });
+        yield* invoke("scripted.complete", { turn: before.turn });
+        yield* invoke("threads.wait", { threadId: first.threadId, timeoutSeconds: 30 });
+
+        yield* invoke("bots.update", { bot: bot.id, accessMode: "approval-required" });
+        yield* invoke("bots.send", { bot: bot.id, text: "After the change" });
+        const after = yield* invoke<{ turn: number; accessMode: string }>("scripted.next-turn", {
+          threadId: first.threadId,
+        });
+        yield* invoke("scripted.complete", { turn: after.turn });
+        return [before.accessMode, after.accessMode];
+      }),
+    );
+
+    expect(modes).toEqual(["auto-accept-edits", "approval-required"]);
+  });
+
   it(
     "creates owned routines (including daily memory consolidation), consolidates recent messages, and deletes owned routines when the bot is removed",
     SLOW,

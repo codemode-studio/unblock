@@ -108,6 +108,12 @@ export interface Threads {
     automationId: string,
     accessMode: AccessMode,
   ) => Effect.Effect<void, Refused>;
+  /** Sets the access mode the bot's thread works at from its next turn. */
+  readonly setThreadAccess?: (
+    bot: Bot,
+    threadId: string,
+    accessMode: AccessMode,
+  ) => Effect.Effect<void, Refused>;
 }
 
 export interface CreateInput {
@@ -429,56 +435,71 @@ export const make = Effect.fnUntraced(function* (options: {
                 return current;
               }),
             );
-            const updatedRoutines: Array<string> = [];
-            if (
-              change.accessMode !== undefined &&
-              change.accessMode !== before.accessMode &&
-              (before.routines ?? []).length > 0 &&
-              options.threads.updateRoutineAccess !== undefined
-            ) {
-              for (const automationId of before.routines ?? []) {
-                const updatedRoutine = yield* options.threads
-                  .updateRoutineAccess(before, automationId, change.accessMode)
-                  .pipe(Effect.result);
-                if (updatedRoutine._tag === "Failure") {
-                  for (const revertId of updatedRoutines) {
-                    yield* options.threads
-                      .updateRoutineAccess(
-                        { ...before, accessMode: change.accessMode },
-                        revertId,
-                        before.accessMode,
-                      )
-                      .pipe(Effect.ignore);
-                  }
-                  return yield* Effect.fail(updatedRoutine.failure);
-                }
-                updatedRoutines.push(automationId);
-              }
-            }
-            return yield* lock.withPermit(
-              Effect.gen(function* () {
-                const latest = yield* requireLocked(before.id);
-                if (change.name !== undefined && nameConflictLocked(change.name, latest.id)) {
-                  return yield* refuse(
-                    `A bot named ${change.name} already exists. Choose a different name.`,
+            const accessMode =
+              change.accessMode === undefined || change.accessMode === before.accessMode
+                ? undefined
+                : change.accessMode;
+            const changedBack = { ...before, ...(accessMode === undefined ? {} : { accessMode }) };
+            const undo: Array<Effect.Effect<void>> = [];
+            return yield* Effect.gen(function* () {
+              if (accessMode !== undefined) {
+                const { threadId } = before;
+                const { setThreadAccess, updateRoutineAccess } = options.threads;
+                if (
+                  threadId !== null &&
+                  setThreadAccess !== undefined &&
+                  (yield* options.threads.exists(threadId))
+                ) {
+                  yield* setThreadAccess(before, threadId, accessMode);
+                  undo.push(
+                    Effect.ignore(setThreadAccess(changedBack, threadId, before.accessMode)),
                   );
                 }
-                const now = yield* Clock.currentTimeMillis;
-                const next: Bot = {
-                  ...latest,
-                  ...(change.name === undefined ? {} : { name: change.name }),
-                  ...(change.avatar === undefined ? {} : { avatar: change.avatar }),
-                  ...(change.instructions === undefined
-                    ? {}
-                    : { instructions: change.instructions }),
-                  ...(change.modelSelection === undefined
-                    ? {}
-                    : { modelSelection: change.modelSelection }),
-                  ...(change.accessMode === undefined ? {} : { accessMode: change.accessMode }),
-                  updatedAt: now,
-                };
-                return yield* saveLocked(next);
-              }),
+                if (updateRoutineAccess !== undefined) {
+                  for (const automationId of before.routines ?? []) {
+                    yield* updateRoutineAccess(before, automationId, accessMode);
+                    undo.push(
+                      Effect.ignore(
+                        updateRoutineAccess(changedBack, automationId, before.accessMode),
+                      ),
+                    );
+                  }
+                }
+              }
+              return yield* lock.withPermit(
+                Effect.gen(function* () {
+                  const latest = yield* requireLocked(before.id);
+                  if (change.name !== undefined && nameConflictLocked(change.name, latest.id)) {
+                    return yield* refuse(
+                      `A bot named ${change.name} already exists. Choose a different name.`,
+                    );
+                  }
+                  if (accessMode !== undefined && latest.threadId !== before.threadId) {
+                    return yield* refuse(
+                      `${latest.name} got a new thread while its access mode was changing. Change it again.`,
+                    );
+                  }
+                  const now = yield* Clock.currentTimeMillis;
+                  const next: Bot = {
+                    ...latest,
+                    ...(change.name === undefined ? {} : { name: change.name }),
+                    ...(change.avatar === undefined ? {} : { avatar: change.avatar }),
+                    ...(change.instructions === undefined
+                      ? {}
+                      : { instructions: change.instructions }),
+                    ...(change.modelSelection === undefined
+                      ? {}
+                      : { modelSelection: change.modelSelection }),
+                    ...(change.accessMode === undefined ? {} : { accessMode: change.accessMode }),
+                    updatedAt: now,
+                  };
+                  return yield* saveLocked(next);
+                }),
+              );
+            }).pipe(
+              Effect.tapError(() =>
+                Effect.suspend(() => Effect.all(undo.toReversed(), { discard: true })),
+              ),
             );
           }),
         );
