@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { once } from "node:events";
-import { existsSync, mkdtempSync, rmSync, watch } from "node:fs";
-import { resolve, relative } from "node:path";
+import { on, once } from "node:events";
+import { existsSync, mkdtempSync, rmSync, watch, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve, relative } from "node:path";
 import { connect } from "node:net";
 import { createInterface } from "node:readline";
 
@@ -49,5 +50,73 @@ export async function withApp(args, out, drive, env = process.env, profile = "de
     app.kill();
     await exited;
     rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/**
+ * A headless sway of its own to open the window on, when sway is installed on Linux, and the
+ * environment that points the window at it. A compositor sends no frame callbacks to a window it
+ * hides, such as one on another workspace, and the inspector's clock, input and waits stall on the
+ * frames that never come. Dispose of it to stop sway.
+ */
+export async function headlessDisplay(env = process.env) {
+  if (process.platform !== "linux" || !hasSway()) {
+    if (process.platform === "linux") {
+      console.warn("sway is not installed; the window stalls whenever the desktop hides it");
+    }
+    return { env, async [Symbol.asyncDispose]() {} };
+  }
+  const runtime = mkdtempSync(join(env.XDG_RUNTIME_DIR ?? tmpdir(), "unblock-display-"));
+  const config = join(runtime, "config");
+  writeFileSync(config, "xwayland disable\noutput HEADLESS-1 resolution 1600x1200\n");
+  const watcher = watch(runtime);
+  const sway = spawn("sway", ["-c", config], {
+    env: {
+      ...env,
+      XDG_RUNTIME_DIR: runtime,
+      WLR_BACKENDS: "headless",
+      WAYLAND_DISPLAY: undefined,
+      DISPLAY: undefined,
+      SWAYSOCK: undefined,
+    },
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+  let log = "";
+  sway.stderr.on("data", (chunk) => (log += chunk));
+  const exited = once(sway, "exit");
+  const stopped = new AbortController();
+  sway.once("exit", () => stopped.abort());
+  const stop = async () => {
+    watcher.close();
+    if (sway.exitCode === null && sway.signalCode === null) {
+      sway.kill();
+      await exited;
+    }
+    rmSync(runtime, { recursive: true, force: true });
+  };
+  try {
+    for await (const [, name] of on(watcher, "change", {
+      signal: AbortSignal.any([stopped.signal, AbortSignal.timeout(15000)]),
+    })) {
+      if (/^wayland-\d+$/.test(String(name))) {
+        watcher.close();
+        return {
+          env: { ...env, WAYLAND_DISPLAY: join(runtime, String(name)), DISPLAY: undefined },
+          [Symbol.asyncDispose]: stop,
+        };
+      }
+    }
+  } catch (error) {
+    await stop();
+    throw new Error("sway did not open a headless display:\n" + log, { cause: error });
+  }
+}
+
+function hasSway() {
+  try {
+    execFileSync("sway", ["--version"], { stdio: "ignore" });
+    return true;
+  } catch {
+    return false;
   }
 }

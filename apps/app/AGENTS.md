@@ -18,7 +18,7 @@ For a manual panel check, open “Review the Effect 4 upgrade.” Open Files and
 
 ## Scratch kernel
 
-Run `vp run verify:desktop` from the root in a graphical session. It drives the real window through the private inspector against a disposable kernel with a scripted provider. Check the printed `.scratch/proof/` report and its screenshots. Verify that a restart restores one copy of the conversation and that a new project uses its configured model.
+Run `vp run verify:desktop` from the root in a graphical session. On Linux with sway installed, it opens the window on a headless sway of its own, because a window the desktop hides draws no frames and the inspector waits on them. It drives the real window through the private inspector against a disposable kernel with a scripted provider. Check the printed `.scratch/proof/` report and its screenshots. Verify that a restart restores one copy of the conversation and that a new project uses its configured model.
 
 For manual checks, pass `--kernel-socket PATH` to the desktop binary using the socket printed by a scripted scratch kernel. The app connects only to that socket. It keeps trying after a disconnect and never replays a pending command. Check the thread before submitting again if a result was lost. Never use a personal kernel for verification.
 

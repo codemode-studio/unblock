@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { withApp } from "../apps/app/inspector.mjs";
+import { headlessDisplay, withApp } from "../apps/app/inspector.mjs";
 import { SCRATCH } from "./git-isolation.ts";
 import { verification } from "./verification.ts";
 
@@ -182,7 +182,7 @@ await verify(async (socket) => {
   mkdirSync(out, { mode: 0o700 });
   console.log("Desktop evidence", out);
 
-  await withApp(["--kernel-socket", socket], out, async (call) => {
+  const drive = async (call) => {
     const { wait, tap, type, input, send, capture, decide } = inspector(call);
     const inspectConnection = async () => {
       await tap("developer");
@@ -847,5 +847,7 @@ await verify(async (socket) => {
       await capture("failure").catch(() => {});
       throw error;
     }
-  });
+  };
+  await using display = await headlessDisplay();
+  await withApp(["--kernel-socket", socket], out, drive, display.env);
 });
