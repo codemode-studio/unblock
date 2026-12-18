@@ -24,7 +24,7 @@ import {
 export const EventsCollection = Collection.make("events", {
   schema: BusEvent,
   key: "id",
-  indexes: ["topic", "source"],
+  indexes: ["topic", "source", "seq", "idempotencyKey"],
 });
 
 export const SubscriptionsCollection = Collection.make("subscriptions", {
@@ -106,12 +106,11 @@ export const make = (options: { readonly maxStoredEvents?: number | undefined } 
               );
             }
 
-            const all = yield* events.query().pipe(Effect.mapError(mapStore));
             if (input.idempotencyKey !== undefined) {
-              const existing = all.find(
-                (each) =>
-                  each.idempotencyKey === input.idempotencyKey && each.topic === input.topic,
-              );
+              const sameKey = yield* events
+                .query({ idempotencyKey: input.idempotencyKey })
+                .pipe(Effect.mapError(mapStore));
+              const existing = sameKey.find((each) => each.topic === input.topic);
               if (existing !== undefined) {
                 return { event: existing, duplicate: true } as const;
               }
@@ -133,11 +132,11 @@ export const make = (options: { readonly maxStoredEvents?: number | undefined } 
             yield* events.put(event).pipe(Effect.mapError(mapStore));
             yield* seqStore.set(seq).pipe(Effect.mapError(mapStore));
 
-            const ordered = sortBySeq([...all, event]);
-            if (ordered.length > maxStored) {
-              const overflow = ordered.slice(0, ordered.length - maxStored);
-              for (const stale of overflow) {
-                yield* events.delete(stale.id).pipe(Effect.mapError(mapStore));
+            for (let stale = seq - maxStored; stale > 0; stale--) {
+              const overflow = yield* events.query({ seq: stale }).pipe(Effect.mapError(mapStore));
+              if (overflow.length === 0) break;
+              for (const each of overflow) {
+                yield* events.delete(each.id).pipe(Effect.mapError(mapStore));
               }
             }
 
