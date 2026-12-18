@@ -272,10 +272,9 @@ export default Extension.make({
       ).pipe(Effect.map((found) => found.includes(true)));
 
     const disable = Effect.fnUntraced(function* (id: ExtensionId) {
-      const builtIn = (yield* extensions.list).some(
-        (each) => each.id === id && each.source === "builtin",
-      );
-      yield* builtIn ? extensions.setEnabled(id, false) : extensions.disableMissing(id);
+      yield* (yield* hasBuiltIn(id))
+        ? extensions.setEnabled(id, false)
+        : extensions.disableMissing(id);
     });
 
     const recorded = (id: string) =>

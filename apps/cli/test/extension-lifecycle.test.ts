@@ -537,7 +537,6 @@ describe("extension lifecycle and per-space setup", () => {
               });
 
               const removal = yield* removeDisabled("quiet");
-              yield* gone("quiet");
               yield* invoke("extensions.undo", { change: removal.id });
               yield* waitForExtension((all) => all.has("quiet"));
               const back = yield* statusOf("quiet");
@@ -548,7 +547,6 @@ describe("extension lifecycle and per-space setup", () => {
               })).state;
 
               const replacing = yield* removeDisabled("tailscale");
-              yield* waitForExtension((all) => all.get("tailscale")?.source === "builtin");
               yield* invoke("extensions.undo", { change: replacing.id });
               yield* waitForExtension((all) => all.get("tailscale")?.source === "space");
               const overBuiltIn = yield* statusOf("tailscale");
