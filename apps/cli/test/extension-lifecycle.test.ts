@@ -379,6 +379,7 @@ describe("extension lifecycle and per-space setup", () => {
                   enabled: byId.get(id)?.enabled,
                   canDisable: byId.get(id)?.canDisable,
                 })),
+                failed: list.filter((each) => each.state === "failed").map((each) => each.id),
                 machinesInitialCanDisable: byId.get("machines")?.canDisable,
                 sourceControlInitialCanDisable: byId.get("source-control")?.canDisable,
                 tailscaleInitialCanDisable: byId.get("tailscale")?.canDisable,
@@ -399,6 +400,7 @@ describe("extension lifecycle and per-space setup", () => {
           );
 
           expect(initial.allHaveFlags).toBe(true);
+          expect(initial.failed).toEqual([]);
           for (const entry of initial.foundations) {
             expect(entry).toEqual({ id: entry.id, enabled: true, canDisable: false });
           }
