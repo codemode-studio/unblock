@@ -503,7 +503,7 @@ fn keys_stay_behind(rt: &mut Runtime<Window>, preview: &str) {
     assert!(rt.find(preview).is_some());
     chord(rt, 'b', rune::Mods::default());
     assert_eq!(
-        sidebar_width(rt),
+        element(rt, "sidebar-clip").target[2],
         280.,
         "the sidebar key does not reach the shell behind it"
     );
@@ -511,7 +511,11 @@ fn keys_stay_behind(rt: &mut Runtime<Window>, preview: &str) {
     rt.frame(0.5);
     assert!(rt.find(preview).is_none(), "Escape closes it");
     chord(rt, 'b', rune::Mods::default());
-    assert!(sidebar_width(rt) < 280., "and the key works again");
+    assert_eq!(
+        element(rt, "sidebar-clip").target[2],
+        8.,
+        "and the key works again"
+    );
 }
 
 #[test]
