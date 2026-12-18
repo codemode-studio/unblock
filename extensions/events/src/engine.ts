@@ -196,7 +196,10 @@ export const make = (options: { readonly maxStoredEvents?: number | undefined } 
             (each) =>
               each.subscriber === input.subscriber &&
               each.pattern === input.pattern &&
-              JSON.stringify(each.match ?? null) === JSON.stringify(input.match ?? null),
+              JSON.stringify(each.match ?? null) === JSON.stringify(input.match ?? null) &&
+              each.createdBy?.who === input.createdBy?.who &&
+              each.createdBy?.thread === input.createdBy?.thread &&
+              each.createdBy?.extension === input.createdBy?.extension,
           );
           if (same !== undefined) return { subscription: same, created: false } as const;
           if (existing.length >= MAX_SUBSCRIPTIONS) {

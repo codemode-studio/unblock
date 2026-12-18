@@ -162,7 +162,7 @@ describe("events engine", () => {
     expect(result.message).toContain("exceeding");
   });
 
-  it("tracks durable subscriptions with deduplication and removal", async () => {
+  it("tracks durable subscriptions with deduplication per maker and removal", async () => {
     const storage = memoryStorage();
     const res = await Effect.runPromise(
       Effect.gen(function* () {
@@ -181,19 +181,47 @@ describe("events engine", () => {
           pattern: "bot.#",
           subscriber: "chief",
         });
+        const byThread = (thread: string) =>
+          engine.subscribe({
+            pattern: "deploy.*",
+            subscriber: "agent",
+            createdBy: { who: "agent", thread },
+          });
+        const first = yield* byThread("thread-a");
+        const second = yield* byThread("thread-b");
+        const firstAgain = yield* byThread("thread-a");
+        const perThread = {
+          created: [first.created, second.created, firstAgain.created],
+          shared: second.subscription.id === first.subscription.id,
+          again: firstAgain.subscription.id === first.subscription.id,
+        };
+        yield* engine.unsubscribe(first.subscription.id, () => true);
+        yield* engine.unsubscribe(second.subscription.id, () => true);
         const before = yield* engine.listSubscriptions();
         const onlyShipwright = yield* engine.listSubscriptions({ subscriber: "shipwright" });
         const refused = yield* Effect.flip(engine.unsubscribe(s1.subscription.id, () => false));
         const removed = yield* engine.unsubscribe(s1.subscription.id, () => true);
         const removedAgain = yield* engine.unsubscribe(s1.subscription.id, () => true);
         const after = yield* engine.listSubscriptions();
-        return { s1, s1Dup, s2, before, onlyShipwright, refused, removed, removedAgain, after };
+        return {
+          s1,
+          s1Dup,
+          s2,
+          perThread,
+          before,
+          onlyShipwright,
+          refused,
+          removed,
+          removedAgain,
+          after,
+        };
       }).pipe(Effect.provideService(Store.Storage, storage)),
     );
 
     expect(res.s1.created).toBe(true);
     expect(res.s1Dup.created).toBe(false);
     expect(res.s1Dup.subscription.id).toBe(res.s1.subscription.id);
+    expect(res.perThread).toEqual({ created: [true, true, false], shared: false, again: true });
     expect(res.before.subscriptions).toHaveLength(2);
     expect(res.onlyShipwright.subscriptions).toHaveLength(1);
     expect(res.refused.message).toContain("made by another caller");
