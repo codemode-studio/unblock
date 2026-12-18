@@ -3425,6 +3425,140 @@ describe("a thread in a Git repository", () => {
   );
 
   it(
+    "rewinds only the conversation when told to keep files, in a worktree and in a project folder, and refuses that to the thread's own agent",
+    SLOW,
+    async () => {
+      const scratch = scratchRepository("keep-files");
+      const result = await run(
+        Effect.gen(function* () {
+          const worktreeThread = yield* createIn(scratch.repo);
+          const worktree = worktreeThread.worktreePath ?? "";
+          const watchedWorktree = yield* watchThread(worktreeThread.threadId);
+          yield* turnWriting(watchedWorktree, worktreeThread.threadId, 1, {
+            "notes.txt": "turn one\n",
+          });
+          const worktreeSecond = yield* turnWriting(watchedWorktree, worktreeThread.threadId, 2, {
+            "notes.txt": "turn two\n",
+            "kept.txt": "keep me\n",
+          });
+
+          const cliRaw = NodeChildProcess.execFileSync(
+            process.execPath,
+            [
+              MAIN,
+              "run",
+              "threads.rollback",
+              "--input",
+              JSON.stringify({
+                threadId: worktreeThread.threadId,
+                turn: 1,
+                restoreFiles: false,
+              }),
+            ],
+            { env: { ...process.env, UNBLOCK_HOME: home }, encoding: "utf8" },
+          );
+          const cliRollback = JSON.parse(cliRaw) as {
+            sequence?: number;
+            beforeRollback: string;
+          };
+          yield* watchedWorktree.waitFor(runEnded(worktreeSecond.runId, "rolled_back"));
+
+          const invalidBeforeRollback = yield* refusalOf(
+            invoke("threads.rollback", {
+              threadId: worktreeThread.threadId,
+              turn: "beforeRollback",
+              restoreFiles: false,
+            }),
+          );
+
+          const folderThread = yield* createIn(scratch.repo, { type: "folder" });
+          const watchedFolder = yield* watchThread(folderThread.threadId);
+          yield* turnWriting(watchedFolder, folderThread.threadId, 1, {
+            "folder.txt": "from folder\n",
+          });
+          const folderRestoreFilesRefused = yield* refusalOf(
+            invoke("threads.rollback", {
+              threadId: folderThread.threadId,
+              turn: 0,
+            }),
+          );
+
+          yield* send(folderThread.threadId, "Check MCP refusal");
+          const activeTurn = yield* nextTurn(folderThread.threadId);
+          if (activeTurn.mcp === undefined) throw new Error("No MCP session.");
+          const agent = yield* Effect.promise(() =>
+            connect(activeTurn.mcp!.url, activeTurn.mcp!.authorization),
+          );
+          const ownAgentKeepFiles = yield* Effect.promise(() =>
+            agent.call("threads_rollback", {
+              threadId: folderThread.threadId,
+              turn: 0,
+              restoreFiles: false,
+            }),
+          );
+          yield* complete(activeTurn.turn);
+          yield* watchedFolder.waitFor(runEnded(activeTurn.runId, "completed"));
+
+          const folderKeepFiles = yield* invoke<{ sequence?: number; beforeRollback: string }>(
+            "threads.rollback",
+            {
+              threadId: folderThread.threadId,
+              turn: 1,
+              restoreFiles: false,
+            },
+          );
+          yield* watchedFolder.waitFor(runEnded(activeTurn.runId, "rolled_back"));
+
+          const worktreeAfter = {
+            notes: read(worktree, "notes.txt"),
+            kept: read(worktree, "kept.txt"),
+            beforeRollback: cliRollback.beforeRollback,
+            hasSequence: typeof cliRollback.sequence === "number",
+          };
+          const folderAfter = {
+            file: read(scratch.repo, "folder.txt"),
+            beforeRollback: folderKeepFiles.beforeRollback,
+            hasSequence: typeof folderKeepFiles.sequence === "number",
+          };
+
+          yield* deleteThread(worktreeThread.threadId, true);
+          yield* deleteThread(folderThread.threadId, true);
+          return {
+            worktreeAfter,
+            invalidBeforeRollback,
+            folderRestoreFilesRefused,
+            ownAgentKeepFiles,
+            folderAfter,
+            folderThreadId: folderThread.threadId,
+          };
+        }),
+      );
+
+      expect(result).toEqual({
+        folderThreadId: result.folderThreadId,
+        worktreeAfter: {
+          notes: "turn two\n",
+          kept: "keep me\n",
+          beforeRollback: "",
+          hasSequence: true,
+        },
+        invalidBeforeRollback:
+          "turn beforeRollback only restores files and cannot be used with restoreFiles set to false.",
+        folderRestoreFilesRefused: `Thread ${result.folderThreadId} works in its project folder, not in a worktree Unblock made for it, so its files cannot be rolled back.`,
+        ownAgentKeepFiles: {
+          text: "threads.rollback failed: A thread's agent cannot roll back its own thread; the person using Unblock does.",
+          isError: true,
+        },
+        folderAfter: {
+          file: "from folder\n",
+          beforeRollback: "",
+          hasSequence: true,
+        },
+      });
+    },
+  );
+
+  it(
     "lists a repository's branches current and default first, then the most recently committed, and browses a folder's subfolders with the projects already used",
     SLOW,
     async () => {

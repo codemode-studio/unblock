@@ -161,13 +161,14 @@ const Diff = Command.make("threads.diff", {
 const Rollback = Command.make("threads.rollback", {
   title: "Roll a thread back to a turn",
   description:
-    "Restores the thread's worktree to how it was after a turn (0 is the thread's start) and rewinds the conversation to it. What the worktree had just before is kept under beforeRollback, and turn beforeRollback puts those files back without changing the conversation. Only for a thread in a worktree Unblock made.",
+    "Restores the thread's worktree to how it was after a turn (0 is the thread's start) and rewinds the conversation to it. Pass restoreFiles: false to rewind only the conversation and keep workspace changes (also works outside an Unblock worktree). What the worktree had just before is kept under beforeRollback, and turn beforeRollback puts those files back without changing the conversation.",
   access: "destructive",
   expose: ["palette", "cli", "agent"],
   acceptsLinks: true,
   input: Schema.Struct({
     threadId: ThreadId,
     turn: Schema.Union([NonNegativeInt, Schema.Literal("beforeRollback")]),
+    restoreFiles: Schema.optional(Schema.Boolean),
   }),
   output: Schema.Struct({
     sequence: Schema.optional(OrchestrationV2DispatchCommandResult.fields.sequence),
@@ -754,8 +755,7 @@ export const register = Effect.fnUntraced(function* (
   const workspaces = yield* ThreadWorkspaces.ThreadWorkspaces;
   const diffs = yield* CheckpointDiffQuery.CheckpointDiffQuery;
   const uploads = yield* AttachmentUploads.AttachmentUploads;
-  /** The checkpoints of the thread's own folder, by the turn each was taken after (0: its start). */
-  const turnCheckpoints = (threadId: ThreadId) =>
+  const turnCheckpoints = (threadId: ThreadId, readyOnly = true) =>
     threads.getThreadSnapshotWindow(threadId, { rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT }).pipe(
       Effect.mapError(failure),
       Effect.map(({ projection }) => {
@@ -766,7 +766,7 @@ export const register = Effect.fnUntraced(function* (
         );
         return projection.checkpoints.flatMap((checkpoint) =>
           roots.has(checkpoint.scopeId) &&
-          checkpoint.status === "ready" &&
+          (readyOnly ? checkpoint.status === "ready" : checkpoint.status !== "stale") &&
           (checkpoint.appRunOrdinal !== null || checkpoint.ordinalWithinScope === 0)
             ? [{ turn: checkpoint.appRunOrdinal ?? 0, checkpoint }]
             : [],
@@ -1647,32 +1647,45 @@ export const register = Effect.fnUntraced(function* (
     ),
   );
 
-  yield* Command.handle(Rollback, ({ threadId, turn }, caller) =>
+  yield* Command.handle(Rollback, ({ threadId, turn, restoreFiles = true }, caller) =>
     Effect.gen(function* () {
       yield* notOwnAgent(caller, threadId, "roll back");
       const thread = yield* mayDrive(caller, threadId, "rolling it back");
       yield* notMoved(thread, "rolling it back");
-      if (!(yield* workspaces.ownsWorktree(thread))) {
+      if (turn === "beforeRollback") {
+        if (!restoreFiles) {
+          return yield* refuse(
+            "turn beforeRollback only restores files and cannot be used with restoreFiles set to false.",
+          );
+        }
+        if (!(yield* workspaces.ownsWorktree(thread))) {
+          return yield* refuse(
+            `Thread ${threadId} works in its project folder, not in a worktree Unblock made for it, so its files cannot be rolled back.`,
+          );
+        }
+        yield* workspaces.refuseWhileRunning(threadId, "rolling it back");
+        return { beforeRollback: yield* workspaces.restoreBeforeRollback(threadId) };
+      }
+      if (restoreFiles && !(yield* workspaces.ownsWorktree(thread))) {
         return yield* refuse(
           `Thread ${threadId} works in its project folder, not in a worktree Unblock made for it, so its files cannot be rolled back.`,
         );
       }
       yield* workspaces.refuseWhileRunning(threadId, "rolling it back");
-      if (turn === "beforeRollback") {
-        return { beforeRollback: yield* workspaces.restoreBeforeRollback(threadId) };
-      }
-      const target = (yield* turnCheckpoints(threadId)).find((entry) => entry.turn === turn);
+      const target = (yield* turnCheckpoints(threadId, restoreFiles)).find(
+        (entry) => entry.turn === turn,
+      );
       if (target === undefined) {
         return yield* refuse(`Thread ${threadId} has no checkpoint after turn ${turn}.`);
       }
-      const beforeRollback = yield* workspaces.beforeRollbackRef(threadId);
+      const beforeRollback = restoreFiles ? yield* workspaces.beforeRollbackRef(threadId) : "";
       const { sequence } = yield* dispatch({
         type: "checkpoint.rollback",
         commandId: CommandId.make(newId("command")),
         threadId,
         scopeId: target.checkpoint.scopeId,
         checkpointId: target.checkpoint.id,
-        restoreFiles: true,
+        restoreFiles,
       });
       return { sequence, beforeRollback };
     }).pipe(
