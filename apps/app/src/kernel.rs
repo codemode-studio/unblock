@@ -7,6 +7,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, Sender},
     },
     thread,
@@ -55,7 +56,7 @@ pub struct Kernel {
     pub connected_at: Option<Instant>,
     stop: Option<Sender<()>>,
     wake: Option<rune::Waker>,
-    send_failed: std::cell::Cell<bool>,
+    send_failed: Arc<AtomicBool>,
 }
 
 impl Kernel {
@@ -262,18 +263,27 @@ impl Kernel {
     }
 
     pub fn send(&self, frame: Value) {
-        if let Some(writer) = &self.writer
-            && writer.send(frame).is_err()
-        {
-            self.send_failed.set(true);
-            if let Some(wake) = &self.wake {
-                wake();
-            }
+        if let Some(send) = self.sender() {
+            send(frame);
         }
     }
 
+    pub fn sender(&self) -> Option<impl FnOnce(Value) + Send + use<>> {
+        let writer = self.writer.clone()?;
+        let failed = Arc::clone(&self.send_failed);
+        let wake = self.wake.clone();
+        Some(move |frame| {
+            if writer.send(frame).is_err() {
+                failed.store(true, Ordering::Release);
+                if let Some(wake) = wake {
+                    wake();
+                }
+            }
+        })
+    }
+
     pub fn next(&self) -> Option<Event> {
-        if self.send_failed.take() {
+        if self.send_failed.swap(false, Ordering::AcqRel) {
             return Some(Event::Offline);
         }
         if let Ok(event) = self.events.try_recv() {

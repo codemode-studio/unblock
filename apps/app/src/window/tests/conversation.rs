@@ -3028,6 +3028,39 @@ fn persistent_drafts_validate_uploads_and_reconcile_sends_after_reopening() {
 }
 
 #[test]
+fn a_persistent_send_the_writer_refuses_after_saving_takes_the_window_offline() {
+    let workspace = crate::persistent::Workspace {
+        home: crate::scratch_path("refused-send"),
+        space: "test".into(),
+        socket: "unused".into(),
+    };
+    std::fs::create_dir_all(workspace.home.join("spaces/test")).unwrap();
+    let (mut rt, rx) = live_runtime();
+    rt.update(|s, _| s.restore_session(workspace.session()).unwrap());
+    let stream = connect(&mut rt, &rx);
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","projection":{"runs":[],"visibleTurnItems":[]}}),
+    );
+    rt.click("composer-t");
+    rt.paste("Check these edits");
+    rt.frame(0.1);
+    assert!(rt.state.kernel.as_ref().unwrap().writer.is_some());
+    drop(rx);
+    press(&mut rt, rune::Key::Enter);
+    rt.frame(0.2);
+    rt.update(|s, _| s.session = None);
+    rt.frame(0.2);
+    let offline = rt.state.kernel.as_ref().unwrap().writer.is_none();
+    std::fs::remove_dir_all(workspace.home).unwrap();
+    assert!(
+        offline,
+        "the window still counts on a writer that refused the saved send"
+    );
+}
+
+#[test]
 fn persistent_drafts_keep_new_projects_separate_and_require_reattaching_expired_files() {
     use std::fs;
     let workspace = crate::persistent::Workspace {

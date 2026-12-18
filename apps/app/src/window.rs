@@ -1081,9 +1081,9 @@ impl Window {
                             payload["params"]["id"].as_str(),
                             Some("threads.send" | "threads.create")
                         )
-                        && let Some(writer) = &kernel.writer
+                        && let Some(send) = kernel.sender()
                     {
-                        session.dispatch_after_save(writer.clone(), payload);
+                        session.dispatch_after_save(move || send(payload));
                     } else {
                         kernel.send(payload);
                     }

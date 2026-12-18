@@ -102,8 +102,8 @@ impl Workspace {
                             state.edit(id, text);
                             changed = true;
                         }
-                        Update::Dispatch(tx, payload) => {
-                            forward = Some((tx, payload));
+                        Update::Dispatch(send) => {
+                            forward = Some(send);
                             break;
                         }
                     }
@@ -114,8 +114,8 @@ impl Workspace {
                         Err(error) => eprintln!("Could not save local drafts: {error}"),
                     }
                 }
-                if let Some((tx, payload)) = forward {
-                    let _ = tx.send(payload);
+                if let Some(send) = forward {
+                    send();
                 }
                 if let Some(bytes) = navigation
                     && let Err(error) = write(&path, &bytes)
@@ -201,7 +201,7 @@ enum Update {
     Navigation(Vec<u8>),
     Drafts(Drafts),
     Edit(String, String),
-    Dispatch(mpsc::Sender<serde_json::Value>, serde_json::Value),
+    Dispatch(Box<dyn FnOnce() + Send>),
 }
 
 pub(crate) struct Session {
@@ -248,16 +248,12 @@ impl Session {
             .send(Update::Edit(id.to_owned(), text.to_owned()));
     }
 
-    pub fn dispatch_after_save(
-        &self,
-        tx: mpsc::Sender<serde_json::Value>,
-        payload: serde_json::Value,
-    ) {
+    pub fn dispatch_after_save(&self, send: impl FnOnce() + Send + 'static) {
         let _ = self
             .tx
             .as_ref()
             .unwrap()
-            .send(Update::Dispatch(tx, payload));
+            .send(Update::Dispatch(Box::new(send)));
     }
 
     pub fn update(&self, change: impl FnOnce(&mut Drafts) -> bool) {
