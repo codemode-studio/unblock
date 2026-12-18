@@ -228,7 +228,13 @@ describe("keyboard shortcuts", () => {
           const removed = yield* invoke<Snapshot>("shortcuts.remove", { command: "chat.new" });
           const again = yield* invoke<Snapshot>("shortcuts.remove", { command: "chat.new" });
           const reset = yield* invoke<Snapshot>("shortcuts.reset", { command: "chat.new" });
-          return { only, added, removed, again, reset };
+          const oneDefaultLeft = yield* invoke<Snapshot>("shortcuts.remove", {
+            command: "chat.new",
+            key: "mod+shift+o",
+            when: "!terminalFocus",
+          });
+          yield* invoke("shortcuts.reset", { command: "chat.new" });
+          return { only, added, removed, again, reset, oneDefaultLeft };
         }),
       );
       const keys = (snapshot: Snapshot) => of(snapshot, "chat.new").map((each) => each.key);
@@ -248,6 +254,15 @@ describe("keyboard shortcuts", () => {
       ]);
       expect(of(result.again, "chat.new")).toEqual(of(result.removed, "chat.new"));
       expect(keys(result.reset)).toEqual(["mod+n", "mod+shift+o"]);
+      expect(of(result.oneDefaultLeft, "chat.new")).toEqual([
+        {
+          key: "mod+n",
+          when: "!terminalFocus",
+          source: "custom",
+          unassigned: false,
+          conflicts: [],
+        },
+      ]);
     },
   );
 

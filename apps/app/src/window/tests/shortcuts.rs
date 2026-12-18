@@ -482,3 +482,19 @@ fn a_view_written_before_commands_still_hears_its_keys() {
     rt.frame(0.1);
     assert!(shows(&rt, "pressed key 1"));
 }
+
+#[test]
+fn reset_all_is_offered_when_only_an_unreadable_rule_is_saved() {
+    let (mut rt, rx) = open_shortcut_settings();
+    let mut unreadable = shortcut_snapshot(|_| {});
+    unreadable["issues"] = json!(["\"mod+\" is not a shortcut."]);
+    deliver(&mut rt, "app:shortcuts", unreadable);
+    let [x, y, _, _] = rect(&rt, "page-settings");
+    rt.wheel(x + 500., y + 300., -6000.);
+    rt.frame(0.3);
+    assert!(shows(&rt, "\"mod+\" is not a shortcut."));
+    rt.click("shortcuts-reset");
+    rt.frame(0.2);
+    let reset = next_page_rpc(&rx, "shortcuts.reset");
+    assert_eq!(reset["params"]["input"], json!({}));
+}

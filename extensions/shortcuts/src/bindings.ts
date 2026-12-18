@@ -92,6 +92,7 @@ export const Binding = Schema.Struct({
   when: Schema.optional(Schema.String),
   shortcut: KeybindingShortcut,
   whenAst: Schema.optional(KeybindingWhenNode),
+  /** Custom when the command has a saved rule, even one that spells a default key. */
   source: Schema.Literals(["default", "custom"]),
   /** The person took this command's key away: the rule is kept so its default stays off. */
   unassigned: Schema.Boolean,
@@ -287,12 +288,13 @@ export const snapshot = (
   const effective = mergeWithDefaultKeybindings(custom.map((rule) => rule.resolved))
     .filter((rule) => supported.has(rule.command))
     .map(compiled);
+  const customized = new Set(custom.map((rule) => rule.command));
   return {
     bindings: effective.map((rule) => ({
       ...stored(rule),
       shortcut: rule.resolved.shortcut,
       ...(rule.resolved.whenAst === undefined ? {} : { whenAst: rule.resolved.whenAst }),
-      source: defaults.some((each) => same(each, rule)) ? "default" : "custom",
+      source: customized.has(rule.command) ? "custom" : "default",
       unassigned: rule.when === NEVER,
       conflicts: [
         ...new Set(

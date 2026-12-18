@@ -251,7 +251,7 @@ module.exports = function createShortcutsSettingsViews(host) {
                 title: "Reset all shortcuts",
                 symbol: "revert",
                 showTitle: true,
-                disabled: state.disabled || !!saving || !custom.length,
+                disabled: state.disabled || !!saving || !(custom.length || issues.length),
                 onPress: () => save(state, "shortcuts.reset", {}),
               }),
             ]),
