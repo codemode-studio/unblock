@@ -1,5 +1,6 @@
 import * as NodeCrypto from "node:crypto";
 
+import type { AccessLevel } from "@unblock/contracts/caller";
 import { Collection, Store } from "@unblock/sdk";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -18,13 +19,14 @@ import {
   MAX_STORED_EVENTS,
   MAX_SUBSCRIPTIONS,
   type MatchFilter,
+  type Subscriber,
   Subscription,
 } from "./model.ts";
 
 export const EventsCollection = Collection.make("events", {
   schema: BusEvent,
   key: "id",
-  indexes: ["topic", "source"],
+  indexes: ["topic", "source", "seq", "idempotencyKey"],
 });
 
 export const SubscriptionsCollection = Collection.make("subscriptions", {
@@ -43,6 +45,9 @@ export interface PublishInput {
   readonly payload?: EventPayload | undefined;
   readonly correlationId?: string | undefined;
   readonly idempotencyKey?: string | undefined;
+  readonly level?: AccessLevel | undefined;
+  readonly thread?: string | undefined;
+  readonly runDepth?: number | undefined;
 }
 
 export interface ListInput {
@@ -57,6 +62,7 @@ export interface SubscribeInput {
   readonly pattern: string;
   readonly match?: MatchFilter | undefined;
   readonly subscriber: string;
+  readonly createdBy?: Subscriber | undefined;
 }
 
 export interface ListSubscriptionsInput {
@@ -106,12 +112,11 @@ export const make = (options: { readonly maxStoredEvents?: number | undefined } 
               );
             }
 
-            const all = yield* events.query().pipe(Effect.mapError(mapStore));
             if (input.idempotencyKey !== undefined) {
-              const existing = all.find(
-                (each) =>
-                  each.idempotencyKey === input.idempotencyKey && each.topic === input.topic,
-              );
+              const sameKey = yield* events
+                .query({ idempotencyKey: input.idempotencyKey })
+                .pipe(Effect.mapError(mapStore));
+              const existing = sameKey.find((each) => each.topic === input.topic);
               if (existing !== undefined) {
                 return { event: existing, duplicate: true } as const;
               }
@@ -128,16 +133,19 @@ export const make = (options: { readonly maxStoredEvents?: number | undefined } 
               correlationId: input.correlationId ?? null,
               idempotencyKey: input.idempotencyKey ?? null,
               createdAt: now,
+              ...(input.level === undefined ? {} : { level: input.level }),
+              ...(input.thread === undefined ? {} : { thread: input.thread }),
+              ...(input.runDepth === undefined ? {} : { runDepth: input.runDepth }),
             };
 
             yield* events.put(event).pipe(Effect.mapError(mapStore));
             yield* seqStore.set(seq).pipe(Effect.mapError(mapStore));
 
-            const ordered = sortBySeq([...all, event]);
-            if (ordered.length > maxStored) {
-              const overflow = ordered.slice(0, ordered.length - maxStored);
-              for (const stale of overflow) {
-                yield* events.delete(stale.id).pipe(Effect.mapError(mapStore));
+            for (let stale = seq - maxStored; stale > 0; stale--) {
+              const overflow = yield* events.query({ seq: stale }).pipe(Effect.mapError(mapStore));
+              if (overflow.length === 0) break;
+              for (const each of overflow) {
+                yield* events.delete(each.id).pipe(Effect.mapError(mapStore));
               }
             }
 
@@ -150,20 +158,34 @@ export const make = (options: { readonly maxStoredEvents?: number | undefined } 
         return result;
       });
 
-    const list = (input: ListInput = {}) =>
+    /**
+     * Every stored event that matches, oldest first, and the sequence they are complete up to: one
+     * published while this reads is either among them or after that sequence, never neither.
+     */
+    const matching = (input: ListInput) =>
       Effect.gen(function* () {
-        const all = yield* events
-          .query(input.source === undefined ? {} : { source: input.source })
-          .pipe(Effect.mapError(mapStore));
-        const latestSeq = yield* currentSeq;
+        const known = yield* currentSeq;
+        const all = sortBySeq(
+          yield* events
+            .query(input.source === undefined ? {} : { source: input.source })
+            .pipe(Effect.mapError(mapStore)),
+        );
+        return {
+          events: all.filter((event) => {
+            if (input.afterSeq !== undefined && event.seq <= input.afterSeq) return false;
+            return matchesEvent(event, input.pattern, input.match);
+          }),
+          latestSeq: Math.max(known, all.at(-1)?.seq ?? 0),
+        } as const;
+      });
+
+    const list = (input: ListInput = {}) =>
+      Effect.map(matching(input), ({ events: found, latestSeq }) => {
         const limit = Math.min(Math.max(1, input.limit ?? DEFAULT_LIST_LIMIT), MAX_LIST_LIMIT);
-        const filtered = sortBySeq(all).filter((event) => {
-          if (input.afterSeq !== undefined && event.seq <= input.afterSeq) return false;
-          return matchesEvent(event, input.pattern, input.match);
-        });
-        const slice =
-          input.afterSeq === undefined ? filtered.slice(-limit) : filtered.slice(0, limit);
-        return { events: slice, latestSeq } as const;
+        return {
+          events: input.afterSeq === undefined ? found.slice(-limit) : found.slice(0, limit),
+          latestSeq,
+        } as const;
       });
 
     const subscribe = (input: SubscribeInput) =>
@@ -190,17 +212,25 @@ export const make = (options: { readonly maxStoredEvents?: number | undefined } 
             ...(input.match === undefined ? {} : { match: input.match }),
             subscriber: input.subscriber,
             createdAt: new Date(yield* Clock.currentTimeMillis).toISOString(),
+            ...(input.createdBy === undefined ? {} : { createdBy: input.createdBy }),
           };
           yield* subscriptions.put(subscription).pipe(Effect.mapError(mapStore));
           return { subscription, created: true } as const;
         }),
       );
 
-    const unsubscribe = (id: string) =>
+    const unsubscribe = (id: string, mayRemove: (subscription: Subscription) => boolean) =>
       gate.withPermits(1)(
         Effect.gen(function* () {
           const found = yield* subscriptions.get(id).pipe(Effect.mapError(mapStore));
           if (Option.isNone(found)) return { removed: false } as const;
+          if (!mayRemove(found.value)) {
+            return yield* Effect.fail(
+              new Refused({
+                message: `Subscription ${id} was made by another caller. Whoever made it removes it, or a person at full access.`,
+              }),
+            );
+          }
           yield* subscriptions.delete(id).pipe(Effect.mapError(mapStore));
           return { removed: true } as const;
         }),
@@ -223,6 +253,8 @@ export const make = (options: { readonly maxStoredEvents?: number | undefined } 
     return {
       publish,
       list,
+      /** Every matching event after `afterSeq`, however many: what a stream resumes with. */
+      since: (input: ListInput & { readonly afterSeq: number }) => matching(input),
       subscribe,
       unsubscribe,
       listSubscriptions,

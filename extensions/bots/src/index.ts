@@ -14,7 +14,10 @@ const runLevel = (mode: AccessMode): AccessMode =>
 const destructiveLevel = (mode: AccessMode): AccessMode =>
   rank(mode) >= rank("auto") ? mode : "auto";
 
+const higher = (a: AccessMode, b: AccessMode): AccessMode => (rank(a) >= rank(b) ? a : b);
+
 const Created = Schema.Struct({ threadId: Schema.String });
+const ModeSet = Schema.Struct({ sequence: Schema.Number });
 const Sent = Schema.Struct({ runId: Schema.String, sequence: Schema.Number });
 const ThreadDetail = Schema.Struct({
   projection: Schema.Struct({
@@ -316,13 +319,19 @@ const makeThreads = (calls: Calls.Calls["Service"]): Engine.Threads => {
             );
           }),
         ),
-    updateRoutineAccess: (bot, automationId, accessMode) => {
-      const authority = rank(bot.accessMode) >= rank(accessMode) ? bot.accessMode : accessMode;
-      return calls
+    setThreadAccess: (bot, threadId, accessMode) =>
+      call(
+        higher(bot.accessMode, accessMode),
+        "threads.setAccessMode",
+        { threadId, accessMode },
+        ModeSet,
+      ).pipe(Effect.asVoid),
+    updateRoutineAccess: (bot, automationId, accessMode) =>
+      calls
         .run(
           "automations.update",
           { automationId, accessMode },
-          { who: "bot", level: runLevel(authority) },
+          { who: "bot", level: runLevel(higher(bot.accessMode, accessMode)) },
         )
         .pipe(
           Effect.asVoid,
@@ -340,8 +349,7 @@ const makeThreads = (calls: Calls.Calls["Service"]): Engine.Threads => {
               }),
             );
           }),
-        );
-    },
+        ),
   };
 };
 
@@ -360,11 +368,7 @@ export default Extension.make({
         calls
           .run(
             "events.publish",
-            {
-              topic: event.topic,
-              source: event.source ?? "bots",
-              payload: event.payload,
-            },
+            { topic: event.topic, payload: event.payload },
             { who: "bot", level: "auto-accept-edits" },
           )
           .pipe(Effect.asVoid, Effect.ignore);

@@ -1,4 +1,6 @@
+import type { AccessLevel } from "@unblock/contracts/caller";
 import { ExtensionPoint } from "@unblock/sdk";
+import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
@@ -64,7 +66,26 @@ export interface Firing {
    * an automation's run's.
    */
   readonly startedByAgent?: boolean | undefined;
+  /**
+   * The access level of whoever caused this, for a kind anyone can cause a firing of. Below the
+   * automation's access mode it fires nothing, so nobody starts work above their own level.
+   */
+  readonly level?: AccessLevel | undefined;
+  /**
+   * The depth of the automation run that caused this, as `RunDepth` gave it: a depth-0 run's
+   * fires a depth-1 run, and a depth-1 run's fires nothing.
+   */
+  readonly runDepth?: number | undefined;
 }
+
+/**
+ * The depth of the automation run whose command action is running on this fiber. The caller a
+ * command sees names no run, so a command that fires triggers, as publishing an event does, reads
+ * the depth here and gives it back as a firing's `runDepth`.
+ */
+export const RunDepth = Context.Reference<number | undefined>("automations/RunDepth", {
+  defaultValue: () => undefined,
+});
 
 export interface Implementation {
   /** Checks a trigger of this kind as it is saved, and gives it back as it is kept. */

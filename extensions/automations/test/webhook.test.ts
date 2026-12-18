@@ -3,6 +3,7 @@ import * as NodeCrypto from "node:crypto";
 import type { Secrets } from "@unblock/sdk";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Queue from "effect/Queue";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { describe, expect, it } from "vite-plus/test";
@@ -12,8 +13,16 @@ import * as Webhook from "../src/webhook.ts";
 
 const memorySecrets = () => {
   const map = new Map<string, string>();
+  let awaited: { readonly ending: string; readonly read: Deferred.Deferred<void> } | undefined;
   const service: Secrets.Secrets["Service"] = {
-    get: (name) => Effect.sync(() => map.get(name)),
+    get: (name) =>
+      Effect.sync(() => {
+        if (awaited !== undefined && name.endsWith(awaited.ending)) {
+          Deferred.doneUnsafe(awaited.read, Exit.void);
+          awaited = undefined;
+        }
+        return map.get(name);
+      }),
     set: (name, value) =>
       Effect.sync(() => {
         map.set(name, value);
@@ -23,7 +32,14 @@ const memorySecrets = () => {
         map.delete(name);
       }),
   };
-  return { map, service };
+  /** Resolves when the next secret whose name ends with `ending` is read. */
+  const nextRead = (ending: string) =>
+    Effect.sync(() => {
+      const read = Deferred.makeUnsafe<void>();
+      awaited = { ending, read };
+      return Deferred.await(read);
+    });
+  return { map, service, nextRead };
 };
 
 const hmac = (secret: string, body: string, encoding: "hex" | "base64" = "hex") =>
@@ -72,7 +88,7 @@ describe("webhook trigger", () => {
   });
 
   it("listens only while armed, authenticates bearer + HMAC, filters, deduplicates, strips secrets and stops cleanly", async () => {
-    const { map: secretMap, service: secrets } = memorySecrets();
+    const { map: secretMap, service: secrets, nextRead } = memorySecrets();
     const trigger: Trigger.Trigger = {
       id: "gh",
       kind: "webhook",
@@ -146,6 +162,13 @@ describe("webhook trigger", () => {
           // GET is rejected with 405.
           const wrongMethod = yield* Effect.promise(() => fetch(url, { method: "GET" }));
           expect(wrongMethod.status).toBe(405);
+
+          // A URL that does not parse is the sender's mistake, not a server error.
+          const malformed = yield* Effect.promise(() =>
+            fetch(`${new URL(url).origin}//`, { method: "POST" }),
+          );
+          expect(malformed.status).toBe(400);
+          expect(yield* Effect.promise(() => malformed.text())).not.toContain("TypeError");
 
           // Unknown route is 404.
           const notFound = yield* Effect.promise(() =>
@@ -381,6 +404,7 @@ describe("webhook trigger", () => {
             body: payload,
           });
           yield* Deferred.await(entered);
+          const secondVerified = yield* nextRead(".hmac");
           const req2Promise = fetch(url, {
             method: "POST",
             headers: {
@@ -392,7 +416,7 @@ describe("webhook trigger", () => {
             },
             body: payload,
           });
-          yield* Effect.sleep("25 millis");
+          yield* secondVerified;
           yield* Deferred.succeed(release, undefined);
           const [res1, res2] = yield* Effect.promise(() => Promise.all([req1Promise, req2Promise]));
           expect(res1.status).toBe(500);

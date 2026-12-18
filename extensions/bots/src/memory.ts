@@ -15,6 +15,18 @@ export class MemoryError extends Schema.TaggedError<MemoryError>()("BotMemoryErr
 
 const fail = (message: string) => Effect.fail(new MemoryError({ message }));
 
+const isCode = (error: unknown, code: string) =>
+  error instanceof Error && "code" in error && error.code === code;
+
+const lstatOrMissing = (path: string) => {
+  try {
+    return NodeFS.lstatSync(path);
+  } catch (error) {
+    if (isCode(error, "ENOENT")) return undefined;
+    throw error;
+  }
+};
+
 const isWithin = (parent: string, child: string) => {
   const rel = NodePath.relative(parent, child);
   return rel === "" || (!rel.startsWith("..") && !NodePath.isAbsolute(rel));
@@ -24,8 +36,11 @@ export const ensureMemoryDir = (memoryPath: string) =>
   Effect.try({
     try: () => {
       NodeFS.mkdirSync(memoryPath, { recursive: true });
-      const index = NodePath.join(memoryPath, INDEX_FILE);
-      if (!NodeFS.existsSync(index)) NodeFS.writeFileSync(index, "", "utf8");
+      try {
+        NodeFS.writeFileSync(NodePath.join(memoryPath, INDEX_FILE), "", { flag: "wx" });
+      } catch (error) {
+        if (!isCode(error, "EEXIST")) throw error;
+      }
     },
     catch: (error) =>
       new MemoryError({
@@ -76,26 +91,15 @@ const resolveSafePath = (memoryPath: string, notePath: string) =>
         if (!isWithin(realRoot, candidate) || candidate === realRoot) {
           throw new Error("Note path escapes the bot's memory folder.");
         }
-        // Check every existing ancestor and the target itself so symlinks cannot escape.
-        let cursor = candidate;
-        const missing: Array<string> = [];
-        while (!NodeFS.existsSync(cursor)) {
-          missing.push(NodePath.basename(cursor));
-          const parent = NodePath.dirname(cursor);
-          if (parent === cursor) break;
-          cursor = parent;
-        }
-        const realAnchor = NodeFS.realpathSync(cursor);
-        if (!isWithin(realRoot, realAnchor)) {
-          throw new Error("Note path follows a symlink outside the bot's memory folder.");
-        }
-        if (missing.length === 0) {
-          const stat = NodeFS.lstatSync(candidate);
+        let cursor = realRoot;
+        for (const segment of notePath.split("/")) {
+          cursor = NodePath.join(cursor, segment);
+          const stat = lstatOrMissing(cursor);
+          if (stat === undefined) break;
           if (stat.isSymbolicLink()) {
-            const realTarget = NodeFS.realpathSync(candidate);
-            if (!isWithin(realRoot, realTarget)) {
-              throw new Error("Note path follows a symlink outside the bot's memory folder.");
-            }
+            throw new Error(
+              "Note path goes through a symlink, which a bot's memory never follows.",
+            );
           }
         }
         return { realRoot, target: candidate };
@@ -214,7 +218,18 @@ export const writeNote = (
     yield* Effect.try({
       try: () => {
         NodeFS.mkdirSync(NodePath.dirname(target), { recursive: true });
-        NodeFS.writeFileSync(target, content, "utf8");
+        const file = NodeFS.openSync(
+          target,
+          NodeFS.constants.O_WRONLY |
+            NodeFS.constants.O_CREAT |
+            NodeFS.constants.O_TRUNC |
+            NodeFS.constants.O_NOFOLLOW,
+        );
+        try {
+          NodeFS.writeFileSync(file, content, "utf8");
+        } finally {
+          NodeFS.closeSync(file);
+        }
       },
       catch: (error) =>
         new MemoryError({

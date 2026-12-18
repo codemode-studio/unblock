@@ -170,7 +170,7 @@ const Triggers = Command.make("automations.triggers", {
 const WebhookCommand = Command.make("automations.webhook", {
   title: "Inspect or configure a webhook trigger",
   description:
-    "Returns a webhook trigger's loopback URL and bearer token, optionally rotating the token or setting its HMAC-SHA256 signing secret.",
+    "Returns a webhook trigger's loopback URL and bearer token, optionally rotating the token or setting its HMAC-SHA256 signing secret. Refused to a thread's agent.",
   access: "write",
   expose: ["palette", "cli", "agent"],
   input: Schema.Struct({
@@ -419,6 +419,11 @@ export const register = Effect.fnUntraced(function* (options: {
 
   yield* Command.handle(WebhookCommand, (input, caller) =>
     Effect.gen(function* () {
+      if (caller.thread !== undefined) {
+        return yield* refuse(
+          "A thread's agent cannot read or change a webhook's token or signing secret. A person does, or an agent acting for one with un run or un mcp.",
+        );
+      }
       const automation = yield* existing(caller, input.automationId, "Configuring a webhook for");
       const trigger = automation.triggers.find((each) => each.id === input.triggerId);
       if (trigger === undefined) {

@@ -187,6 +187,36 @@ describe("bot memory", () => {
     expect(result.deleted).toBe(true);
     expect(result.afterDelete).toEqual(["index.md"]);
   });
+
+  it("refuses to write or create the index through a dangling symlink", async () => {
+    const dir = makeTempDir();
+    const outside = makeTempDir();
+    const memoryPath = NodePath.join(dir, "memory");
+    const linkedMemory = NodePath.join(dir, "linked-memory");
+    NodeFS.mkdirSync(linkedMemory);
+    NodeFS.symlinkSync(NodePath.join(outside, "index.md"), NodePath.join(linkedMemory, "index.md"));
+
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        yield* Memory.ensureMemoryDir(memoryPath);
+        NodeFS.symlinkSync(
+          NodePath.join(outside, "planted.md"),
+          NodePath.join(memoryPath, "dangling.md"),
+        );
+        NodeFS.symlinkSync(NodePath.join(outside, "folder"), NodePath.join(memoryPath, "linked"));
+        const note = yield* Effect.flip(Memory.writeNote(memoryPath, "dangling.md", "planted"));
+        const nested = yield* Effect.flip(
+          Memory.writeNote(memoryPath, "linked/note.md", "planted"),
+        );
+        yield* Memory.ensureMemoryDir(linkedMemory);
+        return { note: note.message, nested: nested.message };
+      }),
+    );
+
+    expect(result.note).toContain("symlink");
+    expect(result.nested).toContain("symlink");
+    expect(NodeFS.readdirSync(outside)).toEqual([]);
+  });
 });
 
 describe("bots engine", () => {
@@ -864,6 +894,78 @@ describe("bots engine", () => {
       r1Mode: "auto-accept-edits",
       r2Mode: "auto-accept-edits",
     });
+  });
+
+  it("moves the bot's thread to a changed access mode first, and keeps the bot as it was when the thread refuses", async () => {
+    const dataDir = makeTempDir();
+    const base = fakeThreads();
+    const threadModes = new Map<string, string>();
+    const routineModes = new Map<string, string>();
+    let threadRefuses = false;
+    const threads: Engine.Threads = {
+      ...base.threads,
+      createBotThread: (bot) =>
+        Effect.tap(base.threads.createBotThread(bot), ({ threadId }) =>
+          Effect.sync(() => threadModes.set(threadId, bot.accessMode)),
+        ),
+      createRoutine: (input) =>
+        Effect.map(base.threads.createRoutine(input), (id) => {
+          routineModes.set(id, input.bot.accessMode);
+          return id;
+        }),
+      updateRoutineAccess: (_bot, automationId, accessMode) =>
+        Effect.sync(() => void routineModes.set(automationId, accessMode)),
+      setThreadAccess: (_bot, threadId, accessMode) =>
+        threadRefuses
+          ? Effect.fail(new Engine.Refused({ message: "a run is in progress" }))
+          : Effect.sync(() => void threadModes.set(threadId, accessMode)),
+    };
+
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const engine = yield* Engine.make({ dataDir, threads });
+        yield* engine.start;
+        const bot = yield* engine.create({
+          name: "Followed",
+          modelSelection: model,
+          accessMode: "full-access",
+          machine: "machine-local",
+        });
+        const routine = yield* engine.addRoutine({
+          botId: bot.id,
+          name: "Ping",
+          triggers: [{ kind: "manual" }],
+          prompt: "Ping",
+        });
+        const { threadId } = yield* engine.send({ target: bot.id, text: "Hello" });
+        const modes = function* () {
+          return {
+            bot: (yield* engine.find(bot.id)).accessMode,
+            thread: threadModes.get(threadId),
+            routine: routineModes.get(routine.automationId),
+          };
+        };
+
+        threadRefuses = true;
+        const refused = yield* Effect.flip(engine.update(bot.id, { accessMode: "auto" }));
+        const afterRefusal = yield* modes();
+        threadRefuses = false;
+        yield* engine.update(bot.id, { accessMode: "auto" });
+        return { refused: refused.message, afterRefusal, afterChange: yield* modes() };
+      }).pipe(
+        Effect.scoped,
+        Effect.provideService(Store.Storage, memoryStorage()),
+        Effect.provide(TestClock.layer()),
+      ),
+    );
+
+    expect(result.refused).toContain("a run is in progress");
+    expect(result.afterRefusal).toEqual({
+      bot: "full-access",
+      thread: "full-access",
+      routine: "full-access",
+    });
+    expect(result.afterChange).toEqual({ bot: "auto", thread: "auto", routine: "auto" });
   });
 
   it("injects @thread and @routine context, auto-delivers @bot mentions, records pair chat + activity, and emits bus events", async () => {

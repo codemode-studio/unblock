@@ -1,3 +1,4 @@
+import { rank } from "@unblock/contracts/caller";
 import type { ExtensionPoint } from "@unblock/sdk";
 import { Collection, Store } from "@unblock/sdk";
 import * as Clock from "effect/Clock";
@@ -27,7 +28,7 @@ import {
   type TriggerInput,
   type Workspace,
 } from "./model.ts";
-import type * as Trigger from "./trigger.ts";
+import * as Trigger from "./trigger.ts";
 
 export const Automations = Collection.make("automations", { schema: Automation, key: "id" });
 export const ThreadDepths = Collection.make("threads", { schema: ThreadDepth, key: "threadId" });
@@ -424,6 +425,7 @@ export const make = Effect.fnUntraced(function* (options: {
       const outcome =
         run.threadId === null && action?.kind === "command"
           ? yield* options.commands.run(automation, action.command, commandInput(action, run)).pipe(
+              Effect.provideService(Trigger.RunDepth, run.depth),
               Effect.map((result) => ({ status: "succeeded" as const, error: null, result })),
               Effect.catch((failure) => Effect.succeed(failedWith(failure.message))),
               Effect.catchDefect((defect) =>
@@ -617,10 +619,16 @@ export const make = Effect.fnUntraced(function* (options: {
   /** The depth of the run `firing` makes, or undefined when it may make none. */
   const firingDepth = (firing: Trigger.Firing) =>
     Effect.gen(function* () {
-      if (firing.thread === undefined) return 0 as const;
-      const known = yield* depthOf([firing.thread, ...(firing.ancestors ?? [])]);
-      if (known === undefined) return firing.startedByAgent === true ? undefined : (0 as const);
-      return known === 0 ? (1 as const) : undefined;
+      const ofThread =
+        firing.thread === undefined
+          ? undefined
+          : yield* depthOf([firing.thread, ...(firing.ancestors ?? [])]);
+      const known =
+        ofThread === undefined || firing.runDepth === undefined
+          ? (ofThread ?? firing.runDepth)
+          : Math.max(ofThread, firing.runDepth);
+      if (known !== undefined) return known === 0 ? (1 as const) : undefined;
+      return firing.startedByAgent === true ? undefined : (0 as const);
     });
 
   const isTurn = Schema.is(Schema.Struct({ runId: Schema.String }));
@@ -650,6 +658,11 @@ export const make = Effect.fnUntraced(function* (options: {
         if (firing.verifyDispatch !== undefined && !(yield* firing.verifyDispatch())) {
           return;
         }
+        if (firing.level !== undefined && rank(firing.level) < rank(automation.accessMode)) {
+          return yield* Effect.logDebug(
+            `A caller at ${firing.level} fired ${automation.id}, which works at ${automation.accessMode}: nothing runs.`,
+          );
+        }
         const depth = yield* firingDepth(firing);
         if (depth !== undefined) yield* fireLocked(automation, trigger, firing, depth);
       }),
@@ -669,10 +682,37 @@ export const make = Effect.fnUntraced(function* (options: {
           );
     });
 
+  /**
+   * Schedules every timed trigger that has no next run though its kind, now among `kinds`, gives
+   * one: a kind that was away when its trigger came due left it with none.
+   */
+  const restoreSchedules = (kinds: ReadonlyArray<Kind>) =>
+    lock.withPermit(
+      Effect.gen(function* () {
+        const now = yield* Clock.currentTimeMillis;
+        for (const automation of cache.values()) {
+          if (!automation.enabled) continue;
+          const nextRuns = { ...automation.nextRuns };
+          for (const trigger of automation.triggers) {
+            if (trigger.id in nextRuns) continue;
+            const nextAfter = kinds.find((each) => each.descriptor.kind === trigger.kind)
+              ?.implementation.nextAfter;
+            const next = nextAfter === undefined ? null : yield* nextAfter(trigger, now);
+            if (next !== null) nextRuns[trigger.id] = next;
+          }
+          if (Object.keys(nextRuns).length !== Object.keys(automation.nextRuns).length) {
+            yield* save({ ...automation, nextRuns });
+          }
+        }
+        yield* arm;
+      }),
+    );
+
   const follow = options.kindChanges.pipe(
     Stream.switchMap((kinds) =>
       Stream.fromEffect(
         Effect.gen(function* () {
+          yield* restoreSchedules(kinds);
           for (const kind of kinds) {
             if (kind.implementation.follow === undefined) continue;
             yield* kind.implementation.follow(

@@ -1028,6 +1028,13 @@ describe("automations", () => {
               triggerId: "gh",
             }),
           );
+          const refusedThreadAgent = yield* why(
+            invokeAs(
+              { who: "agent", level: "full-access", thread: "thread:coding" },
+              "automations.webhook",
+              { automationId: created.id, triggerId: "gh", rotateToken: true },
+            ),
+          );
 
           const endpoint = yield* invoke<WebhookInfo>("automations.webhook", {
             automationId: created.id,
@@ -1086,12 +1093,14 @@ describe("automations", () => {
             promptText: turn.text,
             refusedLower,
             refusedReadOnly,
+            refusedThreadAgent,
           };
         }),
       );
 
       expect(beforeRestart.refusedLower).toContain("needs that level");
       expect(beforeRestart.refusedReadOnly).toContain("auto-accept-edits");
+      expect(beforeRestart.refusedThreadAgent).toContain("A thread's agent cannot read or change");
       expect(beforeRestart.promptText).toContain("Inspect the opened PR payload.");
       expect(beforeRestart.promptText).toContain('<trigger-data kind="webhook">');
       expect(beforeRestart.promptText).toContain("Webhook support");

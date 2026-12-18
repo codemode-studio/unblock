@@ -13,7 +13,7 @@ import { describe, expect, it } from "vite-plus/test";
 import * as Engine from "../src/engine.ts";
 import * as Kinds from "../src/kinds.ts";
 import { RunId, type Automation, type Run } from "../src/model.ts";
-import type * as Trigger from "../src/trigger.ts";
+import * as Trigger from "../src/trigger.ts";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -581,6 +581,102 @@ describe("automations", () => {
       byAgent: "none",
       afterRemove: 0,
     });
+  });
+
+  it("fires one run more for what a depth-0 run's command caused and nothing past it, and nothing for a caller below the automation's access", async () => {
+    const result = await test(
+      Effect.gen(function* () {
+        const fake = yield* fakeThreads(true);
+        const depthsSeen: Array<number | undefined> = [];
+        const commands: Engine.Commands = {
+          run: () =>
+            Effect.gen(function* () {
+              depthsSeen.push(yield* Trigger.RunDepth);
+              return null;
+            }),
+        };
+        const { engine } = yield* engineOn(memoryStorage(), fake.threads, 4, commands);
+        const chained = yield* engine.create(
+          settings({
+            prompt: "",
+            accessMode: "auto",
+            triggers: [{ kind: "manual", id: "event" }],
+            action: { kind: "command", command: "events.publish", input: { topic: "chain.next" } },
+          }),
+          { who: "person" },
+        );
+        const fired = (more: Partial<Trigger.Firing>) =>
+          Effect.gen(function* () {
+            yield* TestClock.adjust(1);
+            yield* engine.fire({ automationId: chained.id, triggerId: "event", ...more });
+            yield* settle;
+            return (yield* engine.runs(chained.id, 1000)).length;
+          });
+        return {
+          byPerson: yield* fired({ level: "full-access" }),
+          byDepth0Run: yield* fired({ level: "auto", runDepth: 0 }),
+          byDepth1Run: yield* fired({ level: "auto", runDepth: 1 }),
+          fromBelow: yield* fired({ level: "auto-accept-edits" }),
+          depthsSeen,
+        };
+      }),
+    );
+
+    expect(result).toEqual({
+      byPerson: 1,
+      byDepth0Run: 2,
+      byDepth1Run: 2,
+      fromBelow: 2,
+      depthsSeen: [0, 1],
+    });
+  });
+
+  it("schedules a timed trigger again when its kind comes back after being away at its due time", async () => {
+    const result = await test(
+      Effect.gen(function* () {
+        const fake = yield* fakeThreads(true);
+        const timer: Engine.Kind = {
+          extensionId: ExtensionId.make("hooks"),
+          descriptor: { kind: "hooks.timer", title: "Timer", description: "Hourly." },
+          implementation: {
+            check: Effect.succeed,
+            nextAfter: (_trigger, after) => Effect.succeed(after + HOUR),
+          },
+        };
+        let loaded: ReadonlyArray<Engine.Kind> = [...kinds, timer];
+        const changes = yield* Queue.unbounded<ReadonlyArray<Engine.Kind>>();
+        const load = (next: ReadonlyArray<Engine.Kind>) =>
+          Effect.gen(function* () {
+            loaded = next;
+            yield* Queue.offer(changes, next);
+            yield* settle;
+          });
+        const engine = yield* Engine.make({
+          threads: fake.threads,
+          commands: noCommands,
+          kinds: Effect.sync(() => loaded),
+          kindChanges: Stream.fromQueue(changes),
+          maxRunning: Effect.succeed(4),
+        }).pipe(Effect.provideService(Store.Storage, memoryStorage()));
+        yield* engine.start;
+        const automation = yield* engine.create(settings({ triggers: [{ kind: "hooks.timer" }] }), {
+          who: "person",
+        });
+        const nextRun = Effect.map(engine.get(automation.id), (each) => each.nextRunAt);
+
+        yield* load(kinds);
+        yield* TestClock.adjust(HOUR);
+        yield* settle;
+        const whileAway = yield* nextRun;
+        yield* load([...kinds, timer]);
+        const afterReturn = yield* nextRun;
+        yield* TestClock.adjust(HOUR);
+        yield* settle;
+        return { first: automation.nextRunAt, whileAway, afterReturn, runs: fake.count() };
+      }),
+    );
+
+    expect(result).toEqual({ first: HOUR, whileAway: null, afterReturn: 2 * HOUR, runs: 1 });
   });
 
   it("fires once more for a run's own thread that ends before the run is marked done", async () => {

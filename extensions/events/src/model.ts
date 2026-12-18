@@ -1,3 +1,4 @@
+import { AccessLevel, CallerKind } from "@unblock/contracts/caller";
 import * as Schema from "effect/Schema";
 
 export const MAX_STORED_EVENTS = 1_000;
@@ -66,8 +67,22 @@ export const BusEvent = Schema.Struct({
   correlationId: Schema.NullOr(Schema.String),
   idempotencyKey: Schema.NullOr(Schema.String),
   createdAt: Schema.String,
+  /** The access level of whoever published it: it fires no automation that works above that. */
+  level: Schema.optional(AccessLevel),
+  /** The thread whose agent published it. */
+  thread: Schema.optional(Schema.String),
+  /** The depth of the automation run whose command action published it. */
+  runDepth: Schema.optional(Schema.Int),
 });
 export type BusEvent = typeof BusEvent.Type;
+
+/** Who made a subscription, as the kernel named the caller. */
+export const Subscriber = Schema.Struct({
+  who: CallerKind,
+  thread: Schema.optional(Schema.String),
+  extension: Schema.optional(Schema.String),
+});
+export type Subscriber = typeof Subscriber.Type;
 
 export const Subscription = Schema.Struct({
   id: SubscriptionId,
@@ -75,5 +90,6 @@ export const Subscription = Schema.Struct({
   match: Schema.optional(MatchFilter),
   subscriber: Source,
   createdAt: Schema.String,
+  createdBy: Schema.optional(Subscriber),
 });
 export type Subscription = typeof Subscription.Type;
