@@ -7,6 +7,7 @@ import * as NodeURL from "node:url";
 import * as KernelClient from "@unblock/client";
 import type { Caller } from "@unblock/contracts/caller";
 import type { ExtensionStatus } from "@unblock/contracts/extension";
+import { THREAD_CREDENTIAL_ENV } from "@unblock/contracts/kernel";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -902,12 +903,12 @@ export default Extension.make({
               kind: "command",
               itemId: "env",
               command: "env",
-              output: `FSEARCH_TOKEN=${turn.environment.FSEARCH_TOKEN}\n`,
+              output: `FSEARCH_TOKEN=${turn.environment.FSEARCH_TOKEN}\n${THREAD_CREDENTIAL_ENV}=${turn.environment[THREAD_CREDENTIAL_ENV]}\n`,
             },
             {
               kind: "assistant",
               itemId: "answer",
-              text: `The token is ${turn.environment.FSEARCH_TOKEN}.`,
+              text: `The token is ${turn.environment.FSEARCH_TOKEN}, the credential ${turn.environment[THREAD_CREDENTIAL_ENV]}.`,
               completed: true,
             },
           ],
@@ -916,17 +917,23 @@ export default Extension.make({
         yield* invoke("threads.wait", { threadId, timeoutSeconds: 60 });
         return {
           given: turn.environment.FSEARCH_TOKEN,
+          credential: turn.environment[THREAD_CREDENTIAL_ENV] ?? "",
           read: JSON.stringify(yield* invoke("threads.read", { threadId })),
         };
       }),
     );
 
     expect(seen.given).toBe(secret);
+    expect(seen.credential).not.toBe("");
     expect(seen.read).not.toContain(secret);
-    expect(seen.read).toContain("The token is [secret].");
-    expect(filesHolding(NodePath.join(kernel.home, "spaces", "default", "data"), [secret])).toEqual(
-      [],
-    );
+    expect(seen.read).not.toContain(seen.credential);
+    expect(seen.read).toContain("The token is [secret], the credential [secret].");
+    expect(
+      filesHolding(NodePath.join(kernel.home, "spaces", "default", "data"), [
+        secret,
+        seen.credential,
+      ]),
+    ).toEqual([]);
   });
 
   it("follows the account order for a thread's agent in a folder that is no one repository", async () => {

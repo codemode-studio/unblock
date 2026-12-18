@@ -621,6 +621,46 @@ describe("a thread's terminal", () => {
     },
   );
 
+  it(
+    "keeps the credential of a shell an agent opened out of its thread's history",
+    SLOW,
+    async () => {
+      const seen = await kernel.run(
+        Effect.gen(function* () {
+          const { threadId } = yield* createThread(kernel.home, "fsearch-printed");
+          const ran = yield* invokeAs<Ran>(
+            { who: "agent", thread: threadId, level: "auto" },
+            "terminal.run",
+            { threadId, command: `printf '%s' "$UNBLOCK_THREAD_CREDENTIAL"` },
+          );
+          yield* invoke("threads.send", { threadId, text: "Print your shell's credential." });
+          const { turn } = yield* invoke<{ turn: number }>("scripted.next-turn", { threadId });
+          yield* invoke("scripted.items", {
+            turn,
+            items: [
+              {
+                kind: "assistant",
+                itemId: "answer",
+                text: `The shell holds ${ran.output}.`,
+                completed: true,
+              },
+            ],
+          });
+          yield* invoke("scripted.complete", { turn });
+          yield* invoke("threads.wait", { threadId, timeoutSeconds: 60 });
+          return {
+            credential: ran.output,
+            read: JSON.stringify(yield* invoke("threads.read", { threadId })),
+          };
+        }),
+      );
+
+      expect(seen.credential).not.toBe("");
+      expect(seen.read).not.toContain(seen.credential);
+      expect(seen.read).toContain("The shell holds [secret].");
+    },
+  );
+
   it("stops accepting an agent's terminal credential once its shell exits", SLOW, async () => {
     const opened = await kernel.run(
       Effect.gen(function* () {

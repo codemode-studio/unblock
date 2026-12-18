@@ -217,6 +217,7 @@ const replayed = (attached: Daemon.Attached) =>
 interface Opened {
   readonly openedBy: "person" | "agent";
   readonly scope: Scope.Closeable;
+  readonly token?: string;
 }
 
 interface Attachment {
@@ -259,9 +260,18 @@ export const make = (options: {
       }),
     );
 
+    const offers = ExtensionPoint.contributions(Workspaces.point).pipe(
+      Effect.provideService(Registry, registry),
+    );
+
+    const keepOut = (threads: Workspaces.Implementation, terminal: Opened) =>
+      terminal.token === undefined || threads.keepOut === undefined
+        ? Effect.void
+        : Scope.provide(threads.keepOut(terminal.token), terminal.scope);
+
     const workspace = (threadId: string) =>
       Effect.gen(function* () {
-        const [offer] = yield* ExtensionPoint.contributions(Workspaces.point);
+        const [offer] = yield* offers;
         const found =
           offer === undefined ? undefined : yield* offer.implementation.thread(threadId);
         if (found === undefined) {
@@ -272,7 +282,7 @@ export const make = (options: {
           );
         }
         return found;
-      }).pipe(Effect.provideService(Registry, registry));
+      });
 
     const toTerminal = (process: Daemon.ProcessInfo): Terminal => ({
       threadId: process.group_id,
@@ -399,7 +409,14 @@ export const make = (options: {
         }
         const terminalId = created.process.id;
         issuedFor.terminalId = terminalId;
-        opened.set(terminalId, { openedBy: byAgent ? "agent" : "person", scope });
+        const terminal: Opened = {
+          openedBy: byAgent ? "agent" : "person",
+          scope,
+          ...(credential === undefined ? {} : { token: credential.token }),
+        };
+        opened.set(terminalId, terminal);
+        const [offer] = yield* offers;
+        if (offer !== undefined) yield* keepOut(offer.implementation, terminal);
         return toTerminal(created.process);
       });
 
@@ -451,6 +468,13 @@ export const make = (options: {
       );
 
     yield* ExtensionPoint.watch(Workspaces.point).pipe(
+      Stream.tap(([offer]) =>
+        offer === undefined
+          ? Effect.void
+          : Effect.forEach(opened.values(), (terminal) => keepOut(offer.implementation, terminal), {
+              discard: true,
+            }),
+      ),
       Stream.switchMap(([offer]) =>
         offer === undefined
           ? Stream.empty
