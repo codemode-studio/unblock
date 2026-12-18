@@ -389,3 +389,42 @@ fn thread_keys_reach_rows_outside_groups_in_both_layouts() {
     rt.frame(0.3);
     assert_eq!(open_thread(&rt).as_deref(), Some("thread-007"));
 }
+
+#[test]
+fn an_open_modal_keeps_keys_from_the_views_behind_it() {
+    let (mut rt, _rx) = open_shortcut_settings();
+    chord(&mut rt, 'n', rune::Mods::default());
+    rt.frame(0.5);
+    assert!(
+        rt.find("page-settings").is_some(),
+        "the new thread key does not reach the sidebar behind Settings"
+    );
+    chord(&mut rt, 'b', rune::Mods::default());
+    assert_eq!(sidebar_width(&rt), 280., "nor does the sidebar key");
+    press(&mut rt, rune::Key::Escape);
+    rt.frame(0.5);
+    assert!(rt.find("page-settings").is_none(), "Escape still closes it");
+    chord(&mut rt, 'b', rune::Mods::default());
+    assert_eq!(sidebar_width(&rt), 8., "and the key works again");
+    chord(&mut rt, 'b', rune::Mods::default());
+
+    chord(&mut rt, 'k', rune::Mods::default());
+    assert!(rt.find("page-palette").is_some());
+    chord(&mut rt, 'b', rune::Mods::default());
+    assert_eq!(sidebar_width(&rt), 280.);
+    chord(&mut rt, 'k', rune::Mods::default());
+    rt.frame(0.5);
+    assert!(
+        rt.find("page-palette").is_none(),
+        "the palette hears its own key from inside the modal"
+    );
+    let shift = rune::Mods {
+        shift: true,
+        ..Default::default()
+    };
+    chord(&mut rt, 'f', shift);
+    assert!(rt.find("page-search").is_some());
+    chord(&mut rt, 'f', shift);
+    rt.frame(0.5);
+    assert!(rt.find("page-search").is_none(), "and so does search");
+}

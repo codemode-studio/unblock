@@ -3,7 +3,7 @@ use crate::keymap::Keymap;
 use crate::{
     markdown::{self, LightboxImage},
     theme::Theme,
-    view::View,
+    view::{Reach, View},
     web_surface::{self, SurfaceSpec},
 };
 use rune::{AppSpec, Chrome, Cx, El, memo::memo};
@@ -877,12 +877,12 @@ impl Window {
         }
     }
 
-    /// Runs `command` in the newest view on screen that handles it.
-    fn run_command(&mut self, command: &str, tx: &mut rune::Tx) -> bool {
+    /// Runs `command` in the newest view within `reach` that handles it.
+    fn run_command(&mut self, command: &str, reach: Reach, tx: &mut rune::Tx) -> bool {
         let Some(action) = self
             .rows
-            .shortcut(command)
-            .or_else(|| self.shell.shortcut(command))
+            .shortcut(command, reach, tx)
+            .or_else(|| self.shell.shortcut(command, reach, tx))
         else {
             return false;
         };
@@ -902,7 +902,7 @@ impl Window {
             return false;
         }
         match self.shell.eval("takeCommand", &[]) {
-            Some(Ok(Data::String(command))) => self.run_command(&command, tx),
+            Some(Ok(Data::String(command))) => self.run_command(&command, Reach::Screen, tx),
             _ => false,
         }
     }
@@ -1710,7 +1710,14 @@ pub fn spec() -> AppSpec<Window> {
         let Some(command) = s.keymap.command(event, tx, &context).map(str::to_owned) else {
             return false;
         };
-        s.run_command(&command, tx)
+        let behind_modal =
+            event.key != rune::Key::Escape && s.views().iter().any(|view| view.modal_open());
+        let reach = if behind_modal {
+            Reach::Focus
+        } else {
+            Reach::Screen
+        };
+        s.run_command(&command, reach, tx)
     });
     spec.setup = Some(|s, w| {
         if let Some(k) = &mut s.kernel {

@@ -1,4 +1,4 @@
-const { modal } = require("@rune/ui");
+const { modal, shortcuts } = require("@rune/ui");
 const rpc = require("./rpc");
 const {
   anchored,
@@ -1270,7 +1270,17 @@ function renderSearch(chrome) {
     symbol: "search",
     width: 600,
     height: 460,
-    body,
+    body: shortcuts(
+      {
+        key: "search-keys",
+        commands: ["projectSearch.toggle"],
+        onPress: close,
+        w: "full",
+        grow: 1,
+        minH: 0,
+      },
+      [body],
+    ),
   });
 }
 
@@ -1288,67 +1298,78 @@ function renderPalette(chrome) {
         shadow: "overlay",
       },
       [
-        col({ w: "full", radius: radius.panel, clip: true }, [
-          row({ key: "palette-header", w: "full", h: 48, px: 16, align: "center", shrink: false }, [
-            searchField(
+        shortcuts({ key: "palette-keys", commands: ["commandPalette.toggle"], onPress: close, w: "full" }, [
+          col({ w: "full", radius: radius.panel, clip: true }, [
+            row(
+              { key: "palette-header", w: "full", h: 48, px: 16, align: "center", shrink: false },
+              [
+                searchField(
+                  {
+                    id: "palette-query",
+                    focusRequest: palette.revision,
+                    placeholder: "Search commands",
+                    autoFocus: true,
+                    value: palette.query,
+                    valueVersion: palette.revision,
+                    keepText: true,
+                    onChange: ({ text }) => {
+                      palette.query = text;
+                    },
+                    onSubmit: () => runPaletteItem(items[0]),
+                    onEscape: close,
+                  },
+                  palette.query
+                    ? () => {
+                        palette.query = "";
+                        palette.revision++;
+                      }
+                    : null,
+                  true,
+                ),
+              ],
+            ),
+            box({
+              key: "palette-header-rule",
+              w: "full",
+              h: 1,
+              shrink: false,
+              fill: "border-weak",
+            }),
+            palette.error
+              ? box({ w: "full", px: 16, pt: 8, shrink: false }, [
+                  feedback("palette-error", palette.error, {
+                    dismiss: () => {
+                      palette.error = null;
+                    },
+                  }),
+                ])
+              : null,
+            col(
               {
-                id: "palette-query",
-                focusRequest: palette.revision,
-                placeholder: "Search commands",
-                autoFocus: true,
-                value: palette.query,
-                valueVersion: palette.revision,
-                keepText: true,
-                onChange: ({ text }) => {
-                  palette.query = text;
-                },
-                onSubmit: () => runPaletteItem(items[0]),
-                onEscape: close,
+                key: "palette-results",
+                w: "full",
+                maxH: Math.min(460, chrome.height - 48) - 49,
+                pad: 8,
+                gap: 2,
+                scrollY: true,
               },
-              palette.query
-                ? () => {
-                    palette.query = "";
-                    palette.revision++;
-                  }
-                : null,
-              true,
+              [
+                items.length
+                  ? items.map((item) =>
+                      menuItem({
+                        key: "palette-" + item.id,
+                        title: item.title,
+                        trailing: keymap.label(item.id)
+                          ? [label(keymap.label(item.id), "reference")]
+                          : [],
+                        disabled: !!palette.runKey,
+                        onPress: () => runPaletteItem(item),
+                      }),
+                    )
+                  : label("No matching commands.", "meta", { key: "palette-empty", px: 6, py: 8 }),
+              ],
             ),
           ]),
-          box({ key: "palette-header-rule", w: "full", h: 1, shrink: false, fill: "border-weak" }),
-          palette.error
-            ? box({ w: "full", px: 16, pt: 8, shrink: false }, [
-                feedback("palette-error", palette.error, {
-                  dismiss: () => {
-                    palette.error = null;
-                  },
-                }),
-              ])
-            : null,
-          col(
-            {
-              key: "palette-results",
-              w: "full",
-              maxH: Math.min(460, chrome.height - 48) - 49,
-              pad: 8,
-              gap: 2,
-              scrollY: true,
-            },
-            [
-              items.length
-                ? items.map((item) =>
-                    menuItem({
-                      key: "palette-" + item.id,
-                      title: item.title,
-                      trailing: keymap.label(item.id)
-                        ? [label(keymap.label(item.id), "reference")]
-                        : [],
-                      disabled: !!palette.runKey,
-                      onPress: () => runPaletteItem(item),
-                    }),
-                  )
-                : label("No matching commands.", "meta", { key: "palette-empty", px: 6, py: 8 }),
-            ],
-          ),
         ]),
       ],
     ),

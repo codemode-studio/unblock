@@ -22,6 +22,7 @@ pub struct View {
     pub(crate) motion: Rc<Motion>,
     pub(crate) markdown: Rc<MarkdownState>,
     shortcuts: Shortcuts,
+    modals: Mounted,
     released: Released,
     fields: TextFields,
     drawings: RefCell<HashMap<String, Drawing>>,
@@ -1160,8 +1161,8 @@ fn anchored() -> HostNode {
     })
 }
 
-fn modal() -> HostNode {
-    HostNode::new("modal", |args| {
+fn modal(open: Mounted) -> HostNode {
+    HostNode::new("modal", move |args| {
         let [child]: [El; 1] = std::mem::take(&mut args.children)
             .try_into()
             .map_err(|_| "Expected one dialog child")?;
@@ -1213,9 +1214,13 @@ fn modal() -> HostNode {
             .pin(Some(0.), Some(0.), Some(0.), Some(0.))
             .center()
             .child(dialog);
+        let region = rune::RetainedRegion::new();
+        let marker = rune::col().retained(&region, |_: &Window, _| el());
+        mount(&open, region);
         Ok(el().absolute(0., 0.).children([
             el().absolute(0., 0.).portal(FLOATING, backdrop),
             el().absolute(0., 0.).portal(FLOATING, container),
+            marker,
         ]))
     })
     .props(|p| matches!(p, "key" | "focusReturn" | "onDismiss" | "onPrimarySubmit"))
@@ -1400,11 +1405,43 @@ struct Condition {
 struct Shortcut {
     handlers: Vec<Handler>,
     conditions: Vec<Condition>,
+    /// The key of the region's own element, which a region inside a modal needs to be heard.
+    key: Option<String>,
+}
+
+/// What a view built that says something while it is on screen, with the region that tells
+/// whether it still is.
+struct OnScreen<T> {
+    what: T,
     region: rune::RetainedRegion,
     built: u64,
 }
 
-type Shortcuts = Rc<RefCell<Vec<Shortcut>>>;
+type Mounted<T = ()> = Rc<RefCell<Vec<OnScreen<T>>>>;
+type Shortcuts = Mounted<Shortcut>;
+
+fn mount(registry: &Mounted, region: rune::RetainedRegion) {
+    mount_with(registry, region, ());
+}
+
+fn mount_with<T>(registry: &Mounted<T>, region: rune::RetainedRegion, what: T) {
+    let built = rune::runtime_commit_generation();
+    let mut registry = registry.borrow_mut();
+    registry.retain(|entry| entry.region.is_mounted() || entry.built == built);
+    registry.push(OnScreen {
+        what,
+        region,
+        built,
+    });
+}
+
+/// Which shortcut regions hear a key: every one on screen, or, while a modal is open, only a
+/// keyed one that holds the focus, which is then inside the modal.
+#[derive(Clone, Copy)]
+pub(crate) enum Reach {
+    Screen,
+    Focus,
+}
 
 fn local_keys(
     child: El,
@@ -1480,20 +1517,30 @@ fn shortcuts(registry: Shortcuts) -> HostNode {
             None => Vec::new(),
             _ => return Err("Invalid context".into()),
         };
-        let built = rune::runtime_commit_generation();
+        let key = args.string("key").map(str::to_owned);
         let region = rune::RetainedRegion::new();
-        let host = rune::col().retained(&region, move |_: &Window, _| child.clone());
-        let mut registry = registry.borrow_mut();
-        registry.retain(|s| s.region.is_mounted() || s.built == built);
-        registry.push(Shortcut {
-            handlers,
-            conditions,
+        let host = match &key {
+            Some(key) => rune::col().key(key.clone()),
+            None => rune::col(),
+        }
+        .retained(&region, move |_: &Window, _| child.clone());
+        mount_with(
+            &registry,
             region,
-            built,
-        });
+            Shortcut {
+                handlers,
+                conditions,
+                key,
+            },
+        );
         Ok(host)
     })
-    .props(|p| matches!(p, "commands" | "context" | "keys" | "focus" | "onPress"))
+    .props(|p| {
+        matches!(
+            p,
+            "commands" | "context" | "keys" | "focus" | "onPress" | "key"
+        )
+    })
 }
 
 /// Hands the next key pressed while its focused child is on screen to `onRecord`, spelled as a
@@ -2790,6 +2837,7 @@ impl View {
         let fields = TextFields::default();
         let released = Released::default();
         let keys = Shortcuts::default();
+        let modals = Mounted::default();
         let picker = crate::files::Picker::default();
         let reader = picker.clone();
         let mut options = ScriptOptions::new()
@@ -2861,7 +2909,7 @@ impl View {
             .node(context_menu())
             .node(menu_row())
             .node(anchored())
-            .node(modal())
+            .node(modal(modals.clone()))
             .node(window_drag())
             .node(image())
             .node(scroll_to_bottom(animations.clone()))
@@ -2906,6 +2954,7 @@ impl View {
             motion: animations,
             markdown: markdown_state,
             shortcuts: keys,
+            modals,
             released,
             fields,
             script: Script::with_options(name, sources, options),
@@ -3006,13 +3055,28 @@ impl View {
         refreshed
     }
 
-    /// What the newest view on screen that handles `command` does for it.
-    pub(crate) fn shortcut(&self, command: &str) -> Option<ShortcutAction> {
+    /// Whether one of this view's modals is open.
+    pub(crate) fn modal_open(&self) -> bool {
+        self.modals.borrow().iter().any(|m| m.region.is_mounted())
+    }
+
+    /// What the newest view within `reach` that handles `command` does for it.
+    pub(crate) fn shortcut(
+        &self,
+        command: &str,
+        reach: Reach,
+        tx: &rune::Tx,
+    ) -> Option<ShortcutAction> {
         self.shortcuts
             .borrow()
             .iter()
             .rev()
             .filter(|s| s.region.is_mounted())
+            .map(|s| &s.what)
+            .filter(|s| match reach {
+                Reach::Screen => true,
+                Reach::Focus => s.key.as_ref().is_some_and(|key| tx.focus_within(key)),
+            })
             .flat_map(|s| &s.handlers)
             .find(|handler| handler.command == command)
             .map(|handler| handler.action.clone())
@@ -3024,7 +3088,7 @@ impl View {
             .borrow()
             .iter()
             .filter(|s| s.region.is_mounted())
-            .flat_map(|s| &s.handlers)
+            .flat_map(|s| &s.what.handlers)
             .map(|handler| handler.command.clone())
             .collect()
     }
@@ -3035,7 +3099,7 @@ impl View {
             .borrow()
             .iter()
             .filter(|s| s.region.is_mounted())
-            .flat_map(|s| &s.conditions)
+            .flat_map(|s| &s.what.conditions)
             .any(|condition| {
                 condition.name == name
                     && condition

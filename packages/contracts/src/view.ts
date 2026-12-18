@@ -267,6 +267,9 @@ export type ViewCopyText = typeof ViewCopyText.Type;
  * `context` names conditions a rule's `when` can test: `true` holds while the child is on
  * screen, a string only while focus is inside the element with that key.
  *
+ * While a modal is open, the views behind it hear no key but Escape. One inside the modal
+ * gives itself a `key`, and hears its commands while focus is inside its child.
+ *
  * With `focus`, `keys` are plain characters instead: `onPress` gets `{ index }` when one is
  * typed while the element keyed `focus` has focus, which it takes when it appears.
  */
@@ -281,6 +284,7 @@ export const ViewShortcuts = Schema.Struct({
   ),
   keys: Schema.optional(Schema.Array(Schema.String)),
   focus: Schema.optional(Schema.String),
+  key: Schema.optional(Schema.String),
 });
 export type ViewShortcuts = typeof ViewShortcuts.Type;
 
