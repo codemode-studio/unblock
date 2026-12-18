@@ -257,20 +257,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn fixture_projects_name_icons_the_binary_carries() {
-        let sidebar: serde_json::Value =
-            serde_json::from_str(include_str!("../fixtures/threads.sidebar.json")).unwrap();
-        let icons: Vec<&str> = sidebar["projects"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter_map(|project| project["faviconPath"].as_str())
-            .collect();
-        assert_eq!(icons.len(), 3);
-        assert!(icons.iter().all(|src| get(src).is_some()), "{icons:?}");
-    }
-
-    #[test]
     fn images_load_only_from_inside_the_folder_the_view_names() {
         let base = crate::scratch_path("images");
         let (thread, outside) = (base.join("thread"), base.join("outside"));

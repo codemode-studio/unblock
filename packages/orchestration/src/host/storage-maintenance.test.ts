@@ -377,27 +377,6 @@ it.live("a pass stops at its limits and the next takes up the rest", () => {
   }).pipe(Effect.provide(storeAt(folders.databasePath)));
 });
 
-it.live("a pass that runs out of time leaves the rest for the next", () => {
-  const folders = folderFor("time");
-  return Effect.gen(function* () {
-    const now = yield* DateTime.now;
-    const thread = makeThread("thread:time", now);
-    yield* writeThread(thread, now);
-    yield* deleteThread(thread, now);
-    const storage = yield* StorageMaintenance.make(folders);
-
-    const none = yield* storage.clean({
-      limits: { ...NO_LIMIT, time: Duration.zero },
-      pruneEventHistory: false,
-    });
-    assert.deepEqual([none.purgedThreads, none.reclaimedBytes, none.finished], [0, 0, false]);
-    assert.equal(
-      (yield* storage.clean({ limits: NO_LIMIT, pruneEventHistory: false })).purgedThreads,
-      1,
-    );
-  }).pipe(Effect.provide(storeAt(folders.databasePath)));
-});
-
 it.live(
   "a pass stopped in the middle of a purge logs no failure and the next takes the thread up again",
   () => {
@@ -765,30 +744,38 @@ it.live(
   },
 );
 
-it.effect("a pass stops a long purge when its time is up and the next finishes it", () => {
-  const folders = folderFor("long");
-  return Effect.gen(function* () {
-    const now = yield* DateTime.now;
-    const thread = makeThread("thread:long", now);
-    yield* writeThread(thread, now);
-    yield* deleteThread(thread, now);
-    const storage = yield* StorageMaintenance.make(folders);
-    const running = yield* storage
-      .clean({ limits: { ...NO_LIMIT, time: Duration.seconds(30) }, pruneEventHistory: false })
-      .pipe(
-        Effect.provideService(Statement.CurrentTransformer, slowDeletes(Duration.seconds(5))),
-        Effect.forkChild,
-      );
-    yield* TestClock.adjust("30 seconds");
-    const cut = yield* Fiber.join(running);
-    assert.isFalse(cut.finished);
-    assert.isAbove(yield* contentRows(thread.id), 0);
+it.effect(
+  "a pass with no time purges nothing, and one that runs out mid-purge leaves the rest for the next",
+  () => {
+    const folders = folderFor("long");
+    return Effect.gen(function* () {
+      const now = yield* DateTime.now;
+      const thread = makeThread("thread:long", now);
+      yield* writeThread(thread, now);
+      yield* deleteThread(thread, now);
+      const storage = yield* StorageMaintenance.make(folders);
+      const none = yield* storage.clean({
+        limits: { ...NO_LIMIT, time: Duration.zero },
+        pruneEventHistory: false,
+      });
+      assert.deepEqual([none.purgedThreads, none.reclaimedBytes, none.finished], [0, 0, false]);
+      const running = yield* storage
+        .clean({ limits: { ...NO_LIMIT, time: Duration.seconds(30) }, pruneEventHistory: false })
+        .pipe(
+          Effect.provideService(Statement.CurrentTransformer, slowDeletes(Duration.seconds(5))),
+          Effect.forkChild,
+        );
+      yield* TestClock.adjust("30 seconds");
+      const cut = yield* Fiber.join(running);
+      assert.isFalse(cut.finished);
+      assert.isAbove(yield* contentRows(thread.id), 0);
 
-    const rest = yield* storage.clean({ limits: ONE_BATCH, pruneEventHistory: false });
-    assert.equal(rest.purgedThreads, 1);
-    assert.equal(yield* contentRows(thread.id), 0);
-  }).pipe(Effect.provide(storeAt(folders.databasePath)));
-});
+      const rest = yield* storage.clean({ limits: ONE_BATCH, pruneEventHistory: false });
+      assert.equal(rest.purgedThreads, 1);
+      assert.equal(yield* contentRows(thread.id), 0);
+    }).pipe(Effect.provide(storeAt(folders.databasePath)));
+  },
+);
 
 it.effect("with event history pruning on, a pass still ends when its time is up", () => {
   const folders = folderFor("prune-time");
