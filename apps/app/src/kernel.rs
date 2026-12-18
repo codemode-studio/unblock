@@ -42,6 +42,8 @@ pub struct Kernel {
     pub hello: Option<HelloInfo>,
     pub connected_at: Option<Instant>,
     stop: Option<Sender<()>>,
+    wake: Option<rune::Waker>,
+    send_failed: std::cell::Cell<bool>,
 }
 
 impl Kernel {
@@ -57,6 +59,8 @@ impl Kernel {
             hello: None,
             connected_at: None,
             stop: None,
+            wake: None,
+            send_failed: Default::default(),
         }
     }
 
@@ -80,6 +84,7 @@ impl Kernel {
         let path = self.path.clone();
         let (stop, stopped) = mpsc::channel();
         self.stop = Some(stop);
+        self.wake = Some(wake.clone());
         thread::spawn(move || {
             let emit = |event| {
                 events.send(event).map_err(|_| io::ErrorKind::BrokenPipe)?;
@@ -157,14 +162,26 @@ impl Kernel {
         (socket(current) == self.path).then(|| socket(id))
     }
 
+    pub fn send(&self, frame: Value) {
+        if let Some(writer) = &self.writer
+            && writer.send(frame).is_err()
+        {
+            self.send_failed.set(true);
+            if let Some(wake) = &self.wake {
+                wake();
+            }
+        }
+    }
+
     pub fn next(&self) -> Option<Event> {
+        if self.send_failed.take() {
+            return Some(Event::Offline);
+        }
         if let Ok(event) = self.events.try_recv() {
             if let Event::Message(frame) = &event
-                && let Some(writer) = &self.writer
                 && frame["chunk"] == true
             {
-                let _ = writer
-                    .send(json!({"method":"@effect/rpc/Ack","params":{"requestId":frame["id"]}}));
+                self.send(json!({"method":"@effect/rpc/Ack","params":{"requestId":frame["id"]}}));
             }
             return Some(event);
         }

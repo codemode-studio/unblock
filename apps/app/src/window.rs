@@ -959,9 +959,9 @@ impl Window {
         let Some(kernel) = &self.kernel else {
             return;
         };
-        let Some(tx) = &kernel.writer else {
+        if kernel.writer.is_none() {
             return;
-        };
+        }
         let versions = (self.shell.script.version(), self.rows.script.version());
         let drawn = (self.shell.drawn(), self.rows.drawn());
         let prev_versions = kernel.dispatch_at.get();
@@ -972,23 +972,23 @@ impl Window {
             return;
         }
         if drain_rows {
-            self.drain_into(&self.rows, tx);
+            self.drain_into(&self.rows, kernel);
         }
         if drain_shell {
-            self.drain_into(&self.shell, tx);
+            self.drain_into(&self.shell, kernel);
         }
         kernel.dispatch_at.set(versions);
         kernel.dispatch_drawn.set(drawn);
     }
 
-    fn drain_into(&self, view: &View, tx: &std::sync::mpsc::Sender<serde_json::Value>) {
+    fn drain_into(&self, view: &View, kernel: &Kernel) {
         match view.eval("drain", &[]) {
             Some(Ok(Data::List(batch))) => {
                 for frame in batch {
                     let payload = frame.to_json();
                     #[cfg(debug_assertions)]
                     self.telemetry.borrow_mut().record_outgoing(&payload);
-                    let _ = tx.send(payload);
+                    kernel.send(payload);
                 }
             }
             Some(Err(error)) => eprintln!("kernel dispatch: {}", error.message),
@@ -3481,6 +3481,31 @@ mod tests {
             json!({"kind":"snapshot","projection":{"runs":[],"visibleTurnItems":[]}}),
         );
         assert!(rt.find("attachment-0").is_some() && shows(&rt, "Check the icon"));
+    }
+
+    #[test]
+    fn a_send_the_writer_refuses_takes_the_window_offline_in_the_same_turn() {
+        let (mut rt, rx) = live_runtime();
+        let stream = connect(&mut rt, &rx);
+        let empty = json!({"kind":"snapshot","projection":{"runs":[],"visibleTurnItems":[]}});
+        deliver(&mut rt, &stream, empty.clone());
+        drop(rx);
+        rt.click("composer-t");
+        rt.paste("Check these edits");
+        press(&mut rt, rune::Key::Enter);
+        rt.frame(0.2);
+        assert!(
+            rt.state.kernel.as_ref().unwrap().writer.is_none(),
+            "the window still counts on a writer that refused the send"
+        );
+        assert!(rt.find("user-pending").is_some());
+
+        let (writer, rx) = channel();
+        rt.update(|s, _| s.kernel.as_mut().unwrap().writer = Some(writer));
+        let restored = connect_thread(&mut rt, &rx);
+        deliver(&mut rt, &restored, empty);
+        let check = rx.try_recv().expect("read the receipt on reconnect");
+        assert_eq!(check["params"]["id"], "threads.checkSend");
     }
 
     #[test]
