@@ -183,6 +183,8 @@ export const Automation = Schema.Struct({
   createdBy: CreatedBy,
   /** Who made the latest change, or created it when nobody has changed it since. */
   updatedBy: CreatedBy,
+  /** Who set what it does: its maker, then whoever last changed its action. */
+  actionBy: Schema.optional(CreatedBy),
   createdAt: Millis,
   updatedAt: Millis,
   /** When each timed trigger is next due, by trigger id. */
@@ -191,6 +193,19 @@ export const Automation = Schema.Struct({
   lastRun: Schema.NullOr(RunSummary),
 });
 export type Automation = typeof Automation.Type;
+
+/** Who set what `automation` does. One kept before `actionBy` answers its agent, when one made or last changed it. */
+export const actionBy = (
+  automation: Pick<Automation, "actionBy" | "createdBy" | "updatedBy">,
+): typeof CreatedBy.Type => {
+  const makers = [automation.updatedBy, automation.createdBy];
+  return (
+    automation.actionBy ??
+    makers.find((by) => by.who === "agent" && by.thread !== undefined) ??
+    makers.find((by) => by.who === "agent") ??
+    automation.updatedBy
+  );
+};
 
 export const summaryOf = (run: Run): RunSummary => ({
   id: run.id,

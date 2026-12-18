@@ -11,6 +11,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import {
   type Action,
+  actionBy,
   Automation,
   AutomationId,
   type CreatedBy,
@@ -121,7 +122,7 @@ const RAISED =
   "The automation's access was raised above the level of whoever caused this run before it started.";
 export const MAX_AUTOMATIONS = 100;
 
-const sameTrigger = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 const executionConfigDigest = (automation: Automation, triggerId: string) =>
   JSON.stringify({
@@ -667,7 +668,7 @@ export const make = Effect.fnUntraced(function* (options: {
         const automation = cache.get(firing.automationId);
         const trigger = automation?.triggers.find((each) => each.id === firing.triggerId);
         if (automation === undefined || trigger === undefined || !automation.enabled) return;
-        if (firing.expectedTrigger !== undefined && !sameTrigger(trigger, firing.expectedTrigger)) {
+        if (firing.expectedTrigger !== undefined && !sameJson(trigger, firing.expectedTrigger)) {
           return;
         }
         if (firing.verifyDispatch !== undefined && !(yield* firing.verifyDispatch())) {
@@ -778,7 +779,7 @@ export const make = Effect.fnUntraced(function* (options: {
           ),
         );
         const before = existing.find((each) => each.id === id);
-        if (before !== undefined && sameTrigger(before, trigger)) {
+        if (before !== undefined && sameJson(before, trigger)) {
           kept.push(before);
           continue;
         }
@@ -791,7 +792,7 @@ export const make = Effect.fnUntraced(function* (options: {
         const checked = yield* kind.implementation
           .check(trigger)
           .pipe(Effect.mapError((invalid) => new Refused({ message: invalid.message })));
-        kept.push(before !== undefined && sameTrigger(before, checked) ? before : checked);
+        kept.push(before !== undefined && sameJson(before, checked) ? before : checked);
       }
       return kept;
     });
@@ -834,6 +835,7 @@ export const make = Effect.fnUntraced(function* (options: {
             threadId: null,
             createdBy,
             updatedBy: createdBy,
+            actionBy: createdBy,
             createdAt: now,
             updatedAt: now,
             nextRuns: {},
@@ -861,6 +863,10 @@ export const make = Effect.fnUntraced(function* (options: {
             triggers,
             threadId: movedThread ? null : before.threadId,
             updatedBy: by,
+            actionBy:
+              change.action !== undefined && !sameJson(change.action, before.action)
+                ? by
+                : actionBy(before),
             updatedAt: now,
           };
           const addedTriggers = after.triggers.filter(

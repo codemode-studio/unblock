@@ -5,23 +5,24 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import { type Commands, RunFailed } from "./engine.ts";
-import type { AccessMode, Automation } from "./model.ts";
+import { type AccessMode, actionBy, type Automation } from "./model.ts";
 
 export type Named = (id: string) => Effect.Effect<CommandDescriptor | undefined>;
 
+type Made = Pick<Automation, "actionBy" | "createdBy" | "updatedBy">;
+
 /** An agent's automation runs only what that agent could call itself. */
-export const byAgent = (automation: Pick<Automation, "createdBy" | "updatedBy">) =>
-  automation.createdBy.who === "agent" || automation.updatedBy.who === "agent";
+export const byAgent = (automation: Made) => actionBy(automation).who === "agent";
 
 /**
- * The agent an automation's commands run for: the thread's agent that made or last changed it, so
- * every fence on that thread holds through the automation. Undefined for a person's.
+ * The agent an automation's commands run for: the thread's agent that set what it does, so every
+ * fence on that thread holds through the automation. Undefined for a person's.
  */
 const agentOf = (automation: Automation): Caller | undefined => {
-  const thread = [automation.updatedBy, automation.createdBy].find(
-    (by) => by.who === "agent" && by.thread !== undefined,
-  )?.thread;
-  return thread === undefined ? undefined : { who: "agent", level: automation.accessMode, thread };
+  const by = actionBy(automation);
+  return by.who === "agent" && by.thread !== undefined
+    ? { who: "agent", level: automation.accessMode, thread: by.thread }
+    : undefined;
 };
 
 /** Why an automation at `accessMode` may not run `command` as its action, or undefined when it may. */

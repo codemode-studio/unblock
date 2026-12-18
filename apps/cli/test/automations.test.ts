@@ -680,7 +680,7 @@ describe("automations", () => {
   );
 
   it(
-    "runs a thread's agent's command action as that thread, so it edits no bot's memory but its own, and a person's as before",
+    "runs a thread's agent's command action as that thread, so it edits no bot's memory but its own even once a person renames the automation, and a person's as before",
     SLOW,
     async () => {
       const agent = { who: "agent", level: "auto-accept-edits", thread: "thread-parent" } as const;
@@ -712,12 +712,22 @@ describe("automations", () => {
             "automations.create",
             writes("note.md"),
           );
+          const { automation: taken } = yield* invoke<{ automation: Automation }>(
+            "automations.create",
+            writes("held.md"),
+          );
+          yield* invokeAs(agent, "automations.update", {
+            automationId: taken.id,
+            action: writes("swapped.md").action,
+          });
+          yield* invoke("automations.update", { automationId: taken.id, name: "Renamed" });
           return {
             direct: yield* why(
               invokeAs(agent, "bots.memoryWrite", writes("direct.md").action.input),
             ),
             byAgent: yield* ranToEnd(agents.id),
             byPerson: yield* ranToEnd(persons.id),
+            renamedByPerson: yield* ranToEnd(taken.id),
             notes: (yield* invoke<{ notes: ReadonlyArray<string> }>("bots.memoryRead", {
               bot: bot.id,
             })).notes,
@@ -733,6 +743,10 @@ describe("automations", () => {
           error: `bots.memoryWrite: bots.memoryWrite failed: ${refused}`,
         },
         byPerson: { status: "succeeded", error: null },
+        renamedByPerson: {
+          status: "failed",
+          error: `bots.memoryWrite: bots.memoryWrite failed: ${refused}`,
+        },
         notes: ["index.md", "note.md"],
       });
     },
