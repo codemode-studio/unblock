@@ -1674,7 +1674,9 @@ function renderBots(chrome) {
               : null,
             mentionTargets: buildMentionTargets(selected),
             activities: bots.activityByBot.get(selected.id) ?? [],
-            hiddenModels: settings.local["threads.hiddenModels"],
+            hiddenModels: ctx.preferences["threads.hiddenModels"],
+            modelPresets: ctx.preferences["threads.modelPresets"],
+            modelOrder: ctx.preferences["threads.modelOrder"],
             connected: ctx.connected,
           },
         })

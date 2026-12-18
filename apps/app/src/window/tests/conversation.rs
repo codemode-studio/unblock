@@ -608,6 +608,145 @@ fn provider_model_slug_collisions_stay_distinct_including_presets() {
 }
 
 #[test]
+fn live_presets_follow_settings_and_save_pick_reorder_and_remove_through_commands() {
+    let (mut rt, rx) = live_runtime();
+    let stream = connect_thread(&mut rt, &rx);
+    let mut prefs = None;
+    for call in rx.try_iter().collect::<Vec<_>>() {
+        match call["params"]["id"].as_str() {
+            Some("bots.list") => reply(&mut rt, &call, json!({"bots":[]})),
+            Some("projects.list") => reply(
+                &mut rt,
+                &call,
+                json!({"projects":[{"id":"p","title":"Project","workspaceRoot":"/repo"}]}),
+            ),
+            Some("settings.changes") => prefs = call["id"].as_str().map(str::to_owned),
+            _ => {}
+        }
+    }
+    let prefs = prefs.expect("settings.changes subscription");
+    let deep = json!({"id":"deep","name":"Deep","instanceId":"agent","model":"demo","options":[{"id":"effort","value":"high"}]});
+    let quick = json!({"id":"quick","instanceId":"agent","model":"demo","options":[{"id":"effort","value":"low"},{"id":"fastMode","value":true}]});
+    deliver(
+        &mut rt,
+        &prefs,
+        json!({"_tag":"Snapshot","settings":[{"id":"threads.modelPresets","value":[deep, quick]}]}),
+    );
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","projection":{"runs":[],"visibleTurnItems":[]}}),
+    );
+    let catalog = json!([{
+        "id":"agent","name":"Demo","driver":"codex","available":true,
+        "models":[{"slug":"demo","name":"Demo model","capabilities":{"optionDescriptors":[
+          {"id":"effort","type":"select","label":"Effort","options":[{"id":"low","label":"Low"},{"id":"high","label":"High"}]},
+          {"id":"fastMode","type":"boolean","label":"Fast"}
+        ]}}]
+    }]);
+    let open = |rt: &mut Runtime<Window>| {
+        rt.click("model");
+        rt.frame(0.2);
+        let refresh = rx
+            .try_iter()
+            .find(|f| f["params"]["id"] == "threads.providers")
+            .expect("refresh providers");
+        reply(rt, &refresh, catalog.clone());
+    };
+    let top = |rt: &Runtime<Window>, key: &str| rect(rt, key)[1];
+
+    open(&mut rt);
+    assert!(
+        top(&rt, "deep") < top(&rt, "quick"),
+        "the picker opens on saved presets in their saved order"
+    );
+    assert!(shows(&rt, "Deep"), "a named preset shows its name");
+    rt.click("quick");
+    rt.frame(0.2);
+    let set_model = rx
+        .try_iter()
+        .find(|f| f["params"]["id"] == "threads.setModel")
+        .expect("picking a preset sets the thread's model");
+    assert_eq!(
+        set_model["params"]["input"]["modelSelection"],
+        json!({"instanceId":"agent","model":"demo","options":[{"id":"effort","value":"low"},{"id":"fastMode","value":true}]})
+    );
+    assert!(rt.find("model-menu").is_none());
+
+    open(&mut rt);
+    rt.click("presets-edit");
+    rt.frame(0.2);
+    let (x, y) = rt.find("deep-grip").unwrap();
+    rt.pointer_down(x, y);
+    for step in 1..=5 {
+        rt.pointer_move(x, y + step as f32 * 10.);
+        rt.frame(0.016);
+    }
+    rt.pointer_up(x, y + 50.);
+    rt.frame(0.3);
+    let reorder = rx
+        .try_iter()
+        .find(|f| f["params"]["id"] == "threads.reorderPresets")
+        .expect("a drag saves the new order");
+    assert_eq!(
+        reorder["params"],
+        json!({"id":"threads.reorderPresets","input":{"ids":["quick","deep"]}})
+    );
+    assert!(
+        top(&rt, "quick-grip") < top(&rt, "deep-grip"),
+        "the new order shows before the kernel answers"
+    );
+    receive(
+        &mut rt,
+        Data::from_json(&json!({"id":reorder["id"],"error":{"message":"Refused"}})),
+    );
+    assert!(
+        top(&rt, "deep-grip") < top(&rt, "quick-grip"),
+        "a refused reorder puts the saved order back"
+    );
+
+    let (x, y) = rt.find("deep-grip").unwrap();
+    rt.pointer_down(x, y);
+    for step in 1..=5 {
+        rt.pointer_move(x, y + step as f32 * 10.);
+        rt.frame(0.016);
+    }
+    rt.pointer_up(x, y + 50.);
+    rt.frame(0.3);
+    let reorder = rx
+        .try_iter()
+        .find(|f| f["params"]["id"] == "threads.reorderPresets")
+        .expect("a second drag saves again");
+    reply(&mut rt, &reorder, json!({"presets":[quick, deep]}));
+    deliver(
+        &mut rt,
+        &prefs,
+        json!({"_tag":"Changed","setting":{"id":"threads.modelPresets","value":[quick, deep]}}),
+    );
+    assert!(top(&rt, "quick-grip") < top(&rt, "deep-grip"));
+
+    rt.click("deep-delete");
+    rt.frame(0.2);
+    let remove = rx
+        .try_iter()
+        .find(|f| f["params"]["id"] == "threads.removePreset")
+        .expect("delete removes the preset in the kernel");
+    assert_eq!(remove["params"]["input"], json!({"id":"deep"}));
+    assert!(rt.find("deep-grip").is_none());
+
+    rt.click("presets-add");
+    rt.frame(0.2);
+    let save = rx
+        .try_iter()
+        .find(|f| f["params"]["id"] == "threads.savePreset")
+        .expect("add saves the current choice as a preset");
+    assert_eq!(
+        save["params"]["input"],
+        json!({"instanceId":"agent","model":"demo","options":[{"id":"effort","value":"low"},{"id":"fastMode","value":true}]})
+    );
+}
+
+#[test]
 fn send_recovery_clears_confirmed_ids_outside_bounded_history_without_flicker() {
     let (mut rt, rx) = live_runtime();
     let stream = connect(&mut rt, &rx);

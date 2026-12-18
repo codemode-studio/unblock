@@ -1,6 +1,14 @@
 const ui = require("@rune/ui");
 const rpc = require("./rpc");
-const { settingsModelPicker } = require("./pickers");
+const {
+  editPresetRow,
+  fit,
+  fromKernelPreset,
+  orderProviders,
+  settingsModelPicker,
+  sortModels,
+  toKernelPreset,
+} = require("./pickers");
 const { formatResetTime } = require("./usage-limits");
 const {
   anchored,
@@ -13,6 +21,7 @@ const {
   confirmDialog,
   copyText,
   dialogActions,
+  dragHandle,
   feedback,
   icon,
   iconButton,
@@ -20,6 +29,7 @@ const {
   layer,
   menu,
   menuItem,
+  motion,
   openUrl,
   providerAccentColors,
   radius,
@@ -32,6 +42,8 @@ const {
 const defaultModel = "threads.defaultModel";
 const fallbackModel = "threads.fallbackModel";
 const hiddenModelsKey = "threads.hiddenModels";
+const modelPresetsKey = "threads.modelPresets";
+const modelOrderKey = "threads.modelOrder";
 const acpEnabled = "agent-acp.enabled";
 const acpAgentsKey = "agent-acp.agents";
 const managedExtensions = new Set([
@@ -271,6 +283,15 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
   let pendingHidden;
   let pendingInstances = {};
   let pendingCustomAcp;
+  let pendingPresets;
+  let seenPresets;
+  const presetCalls = new Map();
+  let presetDrag = null;
+  let presetSub = null;
+  let pendingModelOrder = {};
+  let seenModelOrder;
+  const modelOrderCalls = new Map();
+  let modelDrag = null;
 
   let setupSearch = "";
   let setupSearchVersion = 0;
@@ -486,6 +507,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
     copied = false;
     picker = false;
     fallbackPicker = false;
+    modelDrag = null;
   }
 
   function hideTransient() {
@@ -496,6 +518,9 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
     addModal = null;
     authMethodOpen = false;
     confirmLogoutFor = null;
+    presetSub = null;
+    presetDrag = null;
+    modelDrag = null;
     stopAuthSub();
   }
 
@@ -594,6 +619,29 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
       }
       return true;
     }
+    if (presetCalls.has(frame.id)) {
+      presetCalls.delete(frame.id);
+      if (frame.error) {
+        if (presetCalls.size === 0) pendingPresets = undefined;
+        error = "Couldn’t save model presets. Try again.";
+      } else if (Array.isArray(frame.result?.presets)) {
+        pendingPresets = frame.result.presets;
+      }
+      return true;
+    }
+    if (modelOrderCalls.has(frame.id)) {
+      const providerId = modelOrderCalls.get(frame.id);
+      modelOrderCalls.delete(frame.id);
+      if (frame.error) {
+        const next = { ...pendingModelOrder };
+        delete next[providerId];
+        pendingModelOrder = next;
+        error = "Couldn’t save model order. Try again.";
+      } else if (Array.isArray(frame.result?.modelOrder)) {
+        pendingModelOrder = { ...pendingModelOrder, [providerId]: frame.result.modelOrder };
+      }
+      return true;
+    }
     if (!saving || frame.id !== saving.key) return false;
     const { id, done } = saving;
     saving = null;
@@ -624,6 +672,15 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
     pendingHidden = undefined;
     pendingInstances = {};
     pendingCustomAcp = undefined;
+    pendingPresets = undefined;
+    seenPresets = undefined;
+    presetCalls.clear();
+    presetDrag = null;
+    presetSub = null;
+    pendingModelOrder = {};
+    seenModelOrder = undefined;
+    modelOrderCalls.clear();
+    modelDrag = null;
     addModal = null;
     clearAuthState();
     select(selectedId);
@@ -1853,6 +1910,146 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
     return raw && typeof raw === "object" ? raw : {};
   }
 
+  function modelOrderMap() {
+    const raw = ctx.preferences?.[modelOrderKey];
+    if (raw !== seenModelOrder) {
+      seenModelOrder = raw;
+      if (modelOrderCalls.size === 0) pendingModelOrder = {};
+    }
+    const base = raw && typeof raw === "object" ? raw : {};
+    return { ...base, ...pendingModelOrder };
+  }
+
+  function savedPresets() {
+    const raw = ctx.preferences?.[modelPresetsKey];
+    if (raw !== seenPresets) {
+      seenPresets = raw;
+      if (presetCalls.size === 0) pendingPresets = undefined;
+    }
+    const list = pendingPresets ?? (Array.isArray(raw) ? raw : []);
+    return list.map(fromKernelPreset).filter(Boolean);
+  }
+
+  function savePreset(item) {
+    if (offline()) return;
+    error = null;
+    const payload = toKernelPreset(item);
+    const key = invoke("threads.savePreset", payload);
+    presetCalls.set(key, "save");
+    const current = savedPresets().map(toKernelPreset);
+    if (payload.id) {
+      const index = current.findIndex((entry) => entry.id === payload.id);
+      pendingPresets = index >= 0 ? current.with(index, payload) : [...current, payload];
+    } else {
+      pendingPresets = [...current, { ...payload, id: "pending-" + key }];
+    }
+  }
+
+  function removePreset(chosen) {
+    if (offline()) return;
+    error = null;
+    const key = invoke("threads.removePreset", { id: chosen.id });
+    presetCalls.set(key, "remove");
+    pendingPresets = savedPresets()
+      .filter((entry) => entry.id !== chosen.id)
+      .map(toKernelPreset);
+  }
+
+  function resetPresets() {
+    if (offline()) return;
+    error = null;
+    presetSub = null;
+    const key = invoke("threads.resetPresets", {});
+    presetCalls.set(key, "reset");
+    pendingPresets = [];
+  }
+
+  function reorderPreset(id, { phase, steps, keyboard }) {
+    if (offline() || (keyboard && presetDrag)) return;
+    const source = savedPresets();
+    if (!presetDrag) {
+      const from = source.findIndex((entry) => entry.id === id);
+      if (from < 0) return;
+      presetDrag = { from, order: source, current: source };
+    }
+    const { from, order } = presetDrag;
+    if (phase === "move") {
+      const to = Math.min(order.length - 1, Math.max(0, from + steps));
+      presetDrag.current = order.toSpliced(from, 1).toSpliced(to, 0, order[from]);
+      return;
+    }
+    const finalOrder = presetDrag.current;
+    presetDrag = null;
+    if (phase === "cancel") return;
+    const changed =
+      finalOrder.length === order.length &&
+      finalOrder.some((entry, index) => entry.id !== order[index]?.id);
+    if (!changed) return;
+    error = null;
+    const ids = finalOrder.map((entry) => entry.id);
+    const key = invoke("threads.reorderPresets", { ids });
+    presetCalls.set(key, "reorder");
+    pendingPresets = finalOrder.map(toKernelPreset);
+  }
+
+  function defaultPresetCandidate(readyProviders) {
+    const chosen = modelValue();
+    if (chosen?.instanceId && chosen?.model) {
+      const provider = readyProviders.find((entry) => entry.id === chosen.instanceId);
+      const model = provider?.models?.find((entry) => entry.slug === chosen.model);
+      if (provider && model) {
+        const opts = Array.isArray(chosen.options)
+          ? Object.fromEntries(chosen.options.map(({ id, value }) => [id, value]))
+          : {};
+        return { provider: provider.id, slug: model.slug, options: fit(model, opts) };
+      }
+    }
+    const current = active();
+    const provider =
+      (current && readyProviders.find((entry) => entry.id === current.id)) ?? readyProviders[0];
+    const model = provider?.models?.find((entry) => entry.isDefault) ?? provider?.models?.[0];
+    if (!provider || !model) return null;
+    return { provider: provider.id, slug: model.slug, options: fit(model, {}) };
+  }
+
+  function reorderModel(
+    providerId,
+    group,
+    slug,
+    shownModels,
+    hiddenModels,
+    { phase, steps, keyboard },
+  ) {
+    if (offline() || (keyboard && modelDrag)) return;
+    const groupModels = group === "shown" ? shownModels : hiddenModels;
+    const slugs = groupModels.map((entry) => entry.slug);
+    if (!modelDrag || modelDrag.providerId !== providerId || modelDrag.group !== group) {
+      const from = slugs.indexOf(slug);
+      if (from < 0) return;
+      modelDrag = { providerId, group, from, order: slugs, current: slugs };
+    }
+    const { from, order } = modelDrag;
+    if (phase === "move") {
+      const to = Math.min(order.length - 1, Math.max(0, from + steps));
+      modelDrag.current = order.toSpliced(from, 1).toSpliced(to, 0, order[from]);
+      return;
+    }
+    const finalSlugs = modelDrag.current;
+    modelDrag = null;
+    if (phase === "cancel") return;
+    const changed =
+      finalSlugs.length === order.length &&
+      finalSlugs.some((entry, index) => entry !== order[index]);
+    if (!changed) return;
+    const shownSlugs = group === "shown" ? finalSlugs : shownModels.map((entry) => entry.slug);
+    const hiddenSlugs = group === "hidden" ? finalSlugs : hiddenModels.map((entry) => entry.slug);
+    const nextOrder = [...shownSlugs, ...hiddenSlugs];
+    error = null;
+    const key = invoke("threads.reorderModels", { instanceId: providerId, modelOrder: nextOrder });
+    modelOrderCalls.set(key, providerId);
+    pendingModelOrder = { ...pendingModelOrder, [providerId]: nextOrder };
+  }
+
   function toggleModelVisibility(providerId, slug) {
     const current = hiddenMap();
     const list = Array.isArray(current[providerId]) ? current[providerId] : [];
@@ -1869,6 +2066,18 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
     const customCfg = instanceConfigFor(p);
     const isCustomInstance = (info && !info.defaultInstance) || (isAcp && !!customCfg);
     const hidden = Array.isArray(hiddenMap()[p.id]) ? hiddenMap()[p.id] : [];
+    const orderMap = modelOrderMap();
+    const sortedModels = sortModels(p.models ?? [], orderMap[p.id]);
+    const baseShown = sortedModels.filter((m) => !hidden.includes(m.slug));
+    const baseHidden = sortedModels.filter((m) => hidden.includes(m.slug));
+    const applyDrag = (group, list) => {
+      if (modelDrag?.providerId !== p.id || modelDrag.group !== group) return list;
+      const bySlug = new Map(list.map((m) => [m.slug, m]));
+      const reordered = modelDrag.current.map((s) => bySlug.get(s)).filter(Boolean);
+      return reordered.length === list.length ? reordered : list;
+    };
+    const shownModels = applyDrag("shown", baseShown);
+    const hiddenModels = applyDrag("hidden", baseHidden);
     const runtimeRows =
       info && info.defaultInstance
         ? [
@@ -1896,6 +2105,40 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
           shrink: false,
         },
         [
+          dragHandle(
+            {
+              pitch: 36,
+              onMove: offline()
+                ? undefined
+                : (gesture) =>
+                    reorderModel(
+                      p.id,
+                      shown ? "shown" : "hidden",
+                      model.slug,
+                      baseShown,
+                      baseHidden,
+                      gesture,
+                    ),
+            },
+            [
+              row(
+                {
+                  key: "provider-model-grip-" + model.slug,
+                  role: "button",
+                  label: "Reorder " + model.name,
+                  focusable: !offline(),
+                  disabled: offline(),
+                  w: 20,
+                  h: 28,
+                  center: true,
+                  shrink: false,
+                  radius: radius.md,
+                  hover: offline() ? undefined : "surface-hover",
+                },
+                [icon("grip", "text-weaker", 15)],
+              ),
+            ],
+          ),
           row({ grow: 1, minW: 0, gap: 8, align: "center" }, [
             label(model.name, "body", {
               color: ready(p) && shown ? "text-strong" : "text-weaker",
@@ -1928,8 +2171,6 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
         ],
       );
     };
-    const shownModels = (p.models ?? []).filter((m) => !hidden.includes(m.slug));
-    const hiddenModels = (p.models ?? []).filter((m) => hidden.includes(m.slug));
     return col(
       {
         key: "provider-details-" + p.id,
@@ -2030,7 +2271,12 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
               label("Show in picker", "meta", { color: "text-weaker" }),
             ])
           : null,
-        ...shownModels.map((model) => modelRow(model, true)),
+        shownModels.length
+          ? motion(
+              { moveFrame: true },
+              shownModels.map((model) => modelRow(model, true)),
+            )
+          : null,
         hiddenModels.length
           ? row({ w: "full", h: 30, pt: 6, align: "center", shrink: false }, [
               label("Hidden from picker", "meta", {
@@ -2039,7 +2285,12 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
               }),
             ])
           : null,
-        ...hiddenModels.map((model) => modelRow(model, false)),
+        hiddenModels.length
+          ? motion(
+              { moveFrame: true },
+              hiddenModels.map((model) => modelRow(model, false)),
+            )
+          : null,
       ],
     );
   }
@@ -2154,14 +2405,18 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
   function render(state) {
     const { width, page } = state;
     const p = active();
+    const orderMap = modelOrderMap();
+    const readyProviders = orderProviders(providers?.filter(ready) ?? null, orderMap);
     const model = settingsModelPicker({
-      providers: providers?.filter(ready) ?? null,
+      providers: providers ? readyProviders : null,
+      modelOrder: orderMap,
       value: modelValue(),
       open: picker,
       error,
       disabled: offline(),
       onOpen: () => {
         fallbackPicker = false;
+        presetSub = null;
         picker = true;
       },
       onDismiss: () => {
@@ -2174,13 +2429,15 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
       key: "setting-fallback-model",
       placeholder: "None",
       labelPrefix: "Fallback model: ",
-      providers: providers?.filter(ready) ?? null,
+      providers: providers ? readyProviders : null,
+      modelOrder: orderMap,
       value: fallbackModelValue(),
       open: fallbackPicker,
       error,
       disabled: offline(),
       onOpen: () => {
         picker = false;
+        presetSub = null;
         fallbackPicker = true;
       },
       onDismiss: () => {
@@ -2189,11 +2446,16 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
       refresh,
       onChange: (value) => save(fallbackModel, value),
     });
+    const presetList = presetDrag ? presetDrag.current : savedPresets();
+    const presetCandidate = defaultPresetCandidate(readyProviders);
+    let presetFloating = null;
     const remaining = page.entries.filter(
       ({ setting }) =>
         setting.id !== defaultModel &&
         setting.id !== fallbackModel &&
         setting.id !== hiddenModelsKey &&
+        setting.id !== modelPresetsKey &&
+        setting.id !== modelOrderKey &&
         !managedExtensions.has(setting.extensionId),
     );
     return [
@@ -2315,10 +2577,91 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
       ),
       row(
         {
-          key: "provider-new-threads-heading",
+          key: "provider-presets-heading",
           w: "full",
           mt: 16,
-          h: 35,
+          h: 32,
+          gap: 6,
+          align: "center",
+          shrink: false,
+        },
+        [
+          label("Presets", "control", {
+            size: 13,
+            lineHeight: 18,
+            weight: 500,
+            color: "text-weak",
+            grow: 1,
+          }),
+          button({
+            key: "provider-presets-reset",
+            compact: true,
+            quiet: true,
+            title: "Reset to defaults",
+            disabled: offline() || presetList.length === 0,
+            onPress: offline() || presetList.length === 0 ? undefined : resetPresets,
+          }),
+          button({
+            key: "provider-presets-add",
+            compact: true,
+            title: "Add preset",
+            disabled: offline() || !presetCandidate,
+            onPress: offline() || !presetCandidate ? undefined : () => savePreset(presetCandidate),
+          }),
+        ],
+      ),
+      col(
+        {
+          key: "provider-presets-list",
+          w: "full",
+          py: 2,
+          shrink: false,
+        },
+        [
+          presetList.length
+            ? motion(
+                { moveFrame: true },
+                presetList.map((chosen, index) =>
+                  editPresetRow({
+                    chosen,
+                    index,
+                    providers: readyProviders,
+                    keyPrefix: "provider-preset-",
+                    activeSub: presetSub,
+                    onToggleSub: (key) => {
+                      picker = false;
+                      fallbackPicker = false;
+                      presetSub = presetSub === key ? null : key;
+                    },
+                    onOpenSub: (key) => {
+                      picker = false;
+                      fallbackPicker = false;
+                      presetSub = key;
+                    },
+                    onCloseSub: () => {
+                      presetSub = null;
+                    },
+                    onFloating: (node) => {
+                      presetFloating = node;
+                    },
+                    onMove: reorderPreset,
+                    onUpdate: savePreset,
+                    onDelete: removePreset,
+                    disabled: offline(),
+                  }),
+                ),
+              )
+            : row({ key: "provider-presets-empty", w: "full", h: 36, px: 4, align: "center" }, [
+                label("No presets saved", "meta", { color: "text-weaker" }),
+              ]),
+        ],
+      ),
+      row(
+        {
+          key: "provider-new-threads-heading",
+          w: "full",
+          mt: 12,
+          h: 32,
           align: "center",
           shrink: false,
         },
@@ -2380,6 +2723,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
         ],
       ),
       ...(remaining.length ? host.renderSections({ ...page, entries: remaining }, state) : []),
+      presetFloating,
       renderAddModal(),
       confirmLogoutFor && p && confirmLogoutFor === p.id
         ? confirmDialog({

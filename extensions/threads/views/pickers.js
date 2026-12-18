@@ -35,6 +35,7 @@ const access = [
 ];
 
 const limit = 9;
+const maxPresets = 50;
 const pickerWidth = 412;
 const footerPad = 12;
 const footerGap = 10;
@@ -44,9 +45,69 @@ const rowPitch = 31;
 const editPitch = 38;
 
 let made = 0;
-function preset(provider, slug, options) {
-  made += 1;
-  return { id: "preset-" + made, provider, slug, options };
+function preset(provider, slug, options, id, name) {
+  if (!id) made += 1;
+  return {
+    id: id ?? "preset-" + made,
+    ...(name ? { name } : {}),
+    provider,
+    slug,
+    options: options ? { ...options } : {},
+  };
+}
+
+function fromKernelPreset(item) {
+  if (!item || typeof item !== "object") return null;
+  const provider = item.instanceId ?? item.provider;
+  const slug = item.model ?? item.slug;
+  if (!provider || !slug || !item.id) return null;
+  const options = Array.isArray(item.options)
+    ? Object.fromEntries(item.options.map(({ id, value }) => [id, value]))
+    : item.options && typeof item.options === "object"
+      ? { ...item.options }
+      : {};
+  return {
+    id: item.id,
+    ...(item.name ? { name: item.name } : {}),
+    provider,
+    slug,
+    options,
+  };
+}
+
+function toKernelPreset(item) {
+  const options = Object.entries(item.options ?? {})
+    .filter(([, value]) => value !== undefined)
+    .map(([id, value]) => ({ id, value }));
+  return {
+    ...(item.id ? { id: item.id } : {}),
+    ...(item.name ? { name: item.name } : {}),
+    instanceId: item.provider,
+    model: item.slug,
+    options,
+  };
+}
+
+function sortModels(models, order) {
+  if (!Array.isArray(models) || !Array.isArray(order) || order.length === 0) return models ?? [];
+  const rank = new Map(order.map((slug, index) => [slug, index]));
+  const original = new Map(models.map((model, index) => [model.slug, index]));
+  return models.toSorted((left, right) => {
+    const a = rank.get(left.slug) ?? Number.POSITIVE_INFINITY;
+    const b = rank.get(right.slug) ?? Number.POSITIVE_INFINITY;
+    if (a !== b) return a - b;
+    return (original.get(left.slug) ?? 0) - (original.get(right.slug) ?? 0);
+  });
+}
+
+function orderProviders(providers, modelOrder) {
+  if (!Array.isArray(providers) || !modelOrder || typeof modelOrder !== "object")
+    return providers ?? [];
+  return providers.map((provider) => {
+    const order = modelOrder[provider.id];
+    if (!Array.isArray(order) || order.length === 0) return provider;
+    return { ...provider, models: sortModels(provider.models ?? [], order) };
+  });
 }
 
 let initial = [];
@@ -354,24 +415,27 @@ function choiceRow({ key, title, selected, onPress, leading, trailing, inline })
   );
 }
 
-function presetRow(chosen, index, pick, providers) {
+function presetRow(chosen, index, pick, providers, change, dismiss = close) {
   const entry = entryOf(providers, chosen.provider, chosen.slug);
   if (!entry) return null;
-  const name = short(entry.model.name);
+  const modelName = short(entry.model.name);
   const { summary: traits } = traitsOf(entry.model, chosen.options);
+  const title = chosen.name ?? modelName;
+  const meta = chosen.name ? [modelName, traits].filter(Boolean).join(" · ") : traits;
   const selected = same(pick, chosen);
   return choiceRow({
     key: chosen.id,
-    title: traits ? name + ", " + traits : name,
+    title: meta ? title + ", " + meta : title,
     selected,
     onPress() {
       apply(pick, chosen, providers);
-      close();
+      change?.();
+      dismiss();
     },
     leading: [
       agentIcon(entry.provider.driver, 14, entry.provider.id, entry.provider.accentColor),
-      label(name, "control", { color: "text-strong", weight: selected ? 500 : 400 }),
-      traits ? label(traits, "meta", { truncate: true }) : null,
+      label(title, "control", { color: "text-strong", weight: selected ? 500 : 400 }),
+      meta ? label(meta, "meta", { truncate: true }) : null,
     ],
     trailing: [label(shortcutLabel(index), "reference", { size: 11, lineHeight: 14 })],
   });
@@ -442,7 +506,7 @@ function optionItem(props) {
   return menuItem({ height: 30, active: props.marked, autoFocus: props.marked, ...props });
 }
 
-function effortMenu(key, effort, options, width, change) {
+function effortMenu(key, effort, options, width, change, onClose = dismissDropdown) {
   return menu(
     { key: key + "-menu", width, label: "Effort" },
     effort.options.map((choice) =>
@@ -453,7 +517,7 @@ function effortMenu(key, effort, options, width, change) {
         onPress() {
           options[effort.id] = choice.id;
           change?.();
-          sub = null;
+          onClose();
         },
       }),
     ),
@@ -466,7 +530,7 @@ function toggleGlyph(on) {
   ]);
 }
 
-function modeMenu(key, model, options, width, change) {
+function modeMenu(key, model, options, width, change, onClose = dismissDropdown) {
   const speeds = speedsOf(model);
   const ultracode = ultracodeOf(model);
   return menu({ key, width, label: speeds.length ? "Speed" : "Mode" }, [
@@ -481,7 +545,7 @@ function modeMenu(key, model, options, width, change) {
         onPress() {
           speed.set(options);
           change?.();
-          sub = null;
+          onClose();
         },
       }),
     ),
@@ -506,7 +570,7 @@ function dismissDropdown() {
   sub = null;
 }
 
-function dropdown(anchor, side, align, child) {
+function dropdown(anchor, side, align, child, onDismiss = dismissDropdown) {
   const gap = side === "top" ? 6 : 4;
   return anchored(
     {
@@ -515,8 +579,8 @@ function dropdown(anchor, side, align, child) {
       align,
       gap,
       focusReturn: anchor,
-      onDismiss: dismissDropdown,
-      onTab: dismissDropdown,
+      onDismiss,
+      onTab: onDismiss,
     },
     [child],
   );
@@ -594,19 +658,23 @@ function modelOptions(current, pick, change, inline) {
   );
 }
 
-function modelMenu(pick, providers, change, actions, dismiss = close) {
+function modelMenu(pick, providers, change, actions, dismiss = close, presetStore = null) {
   const ready = providers.length > 0;
   if (!ready && !actions?.catalogPending && !actions?.catalogError)
     return menu({ key: "empty-models", width: 220, label: "Model" }, [
       row({ pad: 8 }, [label("No models available", "control")]),
     ]);
-  if (ready && change && !providers.some((p) => p.id === tab))
+  const showPresets = !actions?.hidePresets;
+  if (ready && (!showPresets || tab !== "presets") && !providers.some((p) => p.id === tab))
     tab = providers.find((p) => p.id === pick.provider)?.id ?? providers[0]?.id;
   const entries = entriesOf(providers);
   const keys = modelKeys(providers);
-  const current = entryOf(providers, pick.provider, pick.slug);
+  const presetProviders = presetStore?.providers ?? providers;
+  const current =
+    entryOf(presetProviders, pick.provider, pick.slug) ??
+    entryOf(providers, pick.provider, pick.slug);
   const preview =
-    actions?.inline || query || current?.provider.id === tab
+    actions?.inline || query || tab === "presets" || current?.provider.id === tab
       ? null
       : providers.find((p) => p.id === tab);
   const firstModel = preview?.models[0];
@@ -636,7 +704,7 @@ function modelMenu(pick, providers, change, actions, dismiss = close) {
     change?.();
     if (!stay) dismiss();
   };
-  const availablePresets = change ? [] : presets;
+  const availablePresets = showPresets ? (presetStore?.list ?? presets) : [];
   const inline = actions?.inline;
   const needle = (inline?.query ?? query).trim().toLowerCase();
   const matches = ({ provider, model }) =>
@@ -665,9 +733,12 @@ function modelMenu(pick, providers, change, actions, dismiss = close) {
       .map((chosen, index) => ({
         chosen,
         index,
-        entry: entryOf(providers, chosen.provider, chosen.slug),
+        entry: entryOf(presetProviders, chosen.provider, chosen.slug),
       }))
-      .filter(({ entry }) => entry && matches(entry));
+      .filter(
+        ({ chosen, entry }) =>
+          entry && (matches(entry) || chosen.name?.toLowerCase().includes(needle)),
+      );
     const models = entries.filter(matches);
     resultsHeight =
       (found.length ? found.length * rowPitch + 28 : 0) +
@@ -677,7 +748,9 @@ function modelMenu(pick, providers, change, actions, dismiss = close) {
       : models[0] && keys.keyOf(models[0].provider, models[0].model);
     list = [
       found.length ? section("Presets") : null,
-      ...found.map(({ chosen, index }) => presetRow(chosen, index, pick, providers)),
+      ...found.map(({ chosen, index }) =>
+        presetRow(chosen, index, pick, presetProviders, change, dismiss),
+      ),
       models.length ? section("Models") : null,
       ...models.map((entry) =>
         modelRow(entry, pick, choose, true, keys.keyOf(entry.provider, entry.model)),
@@ -688,11 +761,54 @@ function modelMenu(pick, providers, change, actions, dismiss = close) {
             label("No models match", "control", { color: "text-weaker" }),
           ]),
     ];
-  } else if (!change && tab === "presets") {
-    first = presets[0]?.id ?? "presets-edit";
+  } else if (showPresets && tab === "presets") {
+    const visiblePresets = availablePresets
+      .map((chosen, index) => ({
+        chosen,
+        index,
+        node: presetRow(chosen, index, pick, presetProviders, change, dismiss),
+      }))
+      .filter(({ node }) => node !== null);
+    const canSaveCurrent =
+      !!presetStore?.live &&
+      !!pick.provider &&
+      !!pick.slug &&
+      !!entryOf(presetProviders, pick.provider, pick.slug) &&
+      availablePresets.length < maxPresets &&
+      !availablePresets.some((chosen) => same(pick, chosen));
+    first =
+      visiblePresets[0]?.chosen.id ?? (canSaveCurrent ? "presets-save-current" : "presets-edit");
     list = [
-      ...presets.map((chosen, index) => presetRow(chosen, index, pick, providers)),
-      presets.length ? menuDivider() : null,
+      ...visiblePresets.map(({ node }) => node),
+      canSaveCurrent
+        ? row(
+            {
+              key: "presets-save-current",
+              enter: "none",
+              exit: "none",
+              role: "menuitem",
+              label: "Save current as preset",
+              focusable: true,
+              onPress() {
+                presetStore.add({
+                  provider: pick.provider,
+                  slug: pick.slug,
+                  options: { ...pick.options },
+                });
+              },
+              w: "full",
+              h: 30,
+              shrink: false,
+              px: menuLayout.rowPad,
+              gap: 8,
+              align: "center",
+              radius: radius.md,
+              hover: "surface-hover",
+            },
+            [icon("preset", "text-weak", 14), label("Save current as preset", "control")],
+          )
+        : null,
+      visiblePresets.length || canSaveCurrent ? menuDivider() : null,
       row(
         {
           key: "presets-edit",
@@ -726,7 +842,7 @@ function modelMenu(pick, providers, change, actions, dismiss = close) {
   }
   const tallest = Math.max(
     resultsHeight,
-    availablePresets.length * rowPitch + 40,
+    showPresets ? availablePresets.length * rowPitch + (presetStore?.live ? 72 : 40) : 0,
     ...providers.map((provider) => provider.models.length * rowPitch),
   );
   return col(
@@ -744,14 +860,14 @@ function modelMenu(pick, providers, change, actions, dismiss = close) {
         ready
           ? col({ w: 48, py: 10, align: "center", shrink: false }, [
               col({ ...track, key: "model-rail", role: "tablist", gap: 2, w: control.h }, [
-                change
-                  ? null
-                  : railButton(
+                showPresets
+                  ? railButton(
                       "presets",
                       icon("preset", "text-weak", 15),
                       tab === "presets",
                       "Presets",
-                    ),
+                    )
+                  : null,
                 ...providers.map((p) =>
                   railButton(
                     p.id,
@@ -813,99 +929,216 @@ function modelMenu(pick, providers, change, actions, dismiss = close) {
   );
 }
 
-function select(key, title, props, children) {
+function select(key, title, props, children, state = null) {
+  const activeKey = state ? state.activeKey : sub;
+  const disabled = !!state?.disabled;
+  const onPress = disabled ? undefined : state ? () => state.onToggle(key) : () => toggleSub(key);
+  const onOpen = disabled ? undefined : state ? () => state.onOpen(key) : () => (sub = key);
   const trigger = row(
     {
       key,
       role: "button",
       label: title,
-      focusable: true,
-      onPress: () => toggleSub(key),
+      focusable: !disabled,
+      disabled,
+      onPress,
       ...control,
       shrink: false,
-      fill: sub === key ? "surface-press" : "surface-hover",
-      hover: "surface-2",
+      fill: activeKey === key ? "surface-press" : "surface-hover",
+      hover: disabled ? undefined : "surface-2",
       ...props,
     },
     [...children, chevron()],
   );
-  return menuRow({ id: key, onOpen: () => (sub = key) }, [trigger]);
+  return menuRow({ id: key, onOpen }, [trigger]);
 }
 
-function reorder(id, { phase, steps, keyboard }) {
-  if (keyboard && dragging) return;
-  dragging ??= { from: presets.findIndex((p) => p.id === id), order: presets };
-  const { from, order } = dragging;
-  if (phase === "move") {
-    const to = Math.min(order.length - 1, Math.max(0, from + steps));
-    presets = order.toSpliced(from, 1).toSpliced(to, 0, order[from]);
-    return;
-  }
-  dragging = null;
-  if (phase === "cancel") presets = order;
-}
-
-function editRow(chosen, index, providers) {
-  const entry = entryOf(providers, chosen.provider, chosen.slug);
-  if (!entry) return null;
-  const name = short(entry.model.name);
-  const level = effortOf(entry.model, chosen.options);
-  const effort = effortLabel(level.selected) ?? "Default";
-  const mode = modeOf(entry.model, chosen.options);
-  const keys = {
-    model: chosen.id + "-model",
-    effort: chosen.id + "-effort",
-    mode: chosen.id + "-mode",
+function makePresetStore(actions, presetProviders) {
+  const live = !!actions?.presetActions;
+  const source = live ? (actions.presets ?? []).map(fromKernelPreset).filter(Boolean) : presets;
+  const list = dragging ? dragging.current : source;
+  return {
+    live,
+    providers: presetProviders,
+    list,
+    canAdd: live ? list.length < maxPresets : list.length < limit,
+    add(item) {
+      if (live) {
+        actions.presetActions.save(toKernelPreset(item));
+      } else {
+        presets.push(preset(item.provider, item.slug, { ...item.options }));
+      }
+    },
+    update(updated) {
+      if (live) {
+        actions.presetActions.save(toKernelPreset(updated));
+      } else {
+        const target = presets.find((p) => p.id === updated.id);
+        if (target) {
+          target.provider = updated.provider;
+          target.slug = updated.slug;
+          target.options = { ...updated.options };
+        }
+      }
+    },
+    remove(chosen, index) {
+      if (live) {
+        actions.presetActions.remove(chosen.id);
+      } else {
+        presets.splice(index, 1);
+      }
+    },
+    reset() {
+      if (live) {
+        actions.presetActions.reset();
+      } else {
+        presets = defaults();
+      }
+    },
+    reorder(id, { phase, steps, keyboard }) {
+      if (keyboard && dragging) return;
+      if (!dragging) {
+        const from = source.findIndex((p) => p.id === id);
+        if (from < 0) return;
+        dragging = { from, order: source, current: source };
+      }
+      const { from, order } = dragging;
+      if (phase === "move") {
+        const to = Math.min(order.length - 1, Math.max(0, from + steps));
+        const next = order.toSpliced(from, 1).toSpliced(to, 0, order[from]);
+        dragging.current = next;
+        if (!live) presets = next;
+        return;
+      }
+      const finalOrder = dragging.current;
+      dragging = null;
+      if (phase === "cancel") {
+        if (!live) presets = order;
+        return;
+      }
+      const changed =
+        finalOrder.length === order.length &&
+        finalOrder.some((item, index) => item.id !== order[index]?.id);
+      if (live && changed) {
+        actions.presetActions.reorder(finalOrder.map((item) => item.id));
+      }
+    },
   };
-  if (sub === keys.model) {
-    const dropdownKeys = modelKeys(providers, keys.model + "-");
-    floating = dropdown(
-      keys.model,
-      "bottom",
-      "start",
-      menu(
-        { key: keys.model + "-menu", width: 240, label: "Model" },
-        providers.flatMap((provider, i) => [
-          i ? menuDivider() : null,
-          ...provider.models.map((model) =>
-            menuItem({
-              key: dropdownKeys.keyOf(provider, model),
-              title: short(model.name),
-              leading: agentIcon(provider.driver, 14, provider.id, provider.accentColor),
-              trailing: dropdownKeys.colliding(model.slug)
-                ? [label(provider.name, "meta")]
-                : undefined,
-              marked: chosen.provider === provider.id && chosen.slug === model.slug,
-              height: 30,
-              onPress() {
-                chosen.provider = provider.id;
-                chosen.slug = model.slug;
-                chosen.options = fit(model, chosen.options, entry.model);
-                sub = null;
-              },
-            }),
-          ),
-        ]),
+}
+
+function editPresetRow({
+  chosen,
+  index,
+  providers,
+  keyPrefix = "",
+  activeSub,
+  onToggleSub,
+  onOpenSub,
+  onCloseSub,
+  onFloating,
+  onMove,
+  onUpdate,
+  onDelete,
+  disabled = false,
+}) {
+  const entry = entryOf(providers, chosen.provider, chosen.slug);
+  const name = entry ? short(entry.model.name) : displayName(null, chosen.slug);
+  const level = entry ? effortOf(entry.model, chosen.options) : { options: [] };
+  const effort = entry ? (effortLabel(level.selected) ?? "Default") : "Default";
+  const mode = entry ? modeOf(entry.model, chosen.options) : { words: [], offered: false };
+  const base = keyPrefix + chosen.id;
+  const keys = {
+    model: base + "-model",
+    effort: base + "-effort",
+    mode: base + "-mode",
+  };
+  const selectState = {
+    activeKey: activeSub,
+    onToggle: onToggleSub,
+    onOpen: onOpenSub,
+    disabled,
+  };
+  const selectableProviders = providers.filter((provider) => provider.models?.length);
+  if (!disabled && activeSub === keys.model && selectableProviders.length) {
+    const dropdownKeys = modelKeys(selectableProviders, keys.model + "-");
+    onFloating(
+      dropdown(
+        keys.model,
+        "bottom",
+        "start",
+        menu(
+          { key: keys.model + "-menu", width: 240, label: "Model" },
+          selectableProviders.flatMap((provider, i) => [
+            i ? menuDivider() : null,
+            ...provider.models.map((model) =>
+              menuItem({
+                key: dropdownKeys.keyOf(provider, model),
+                title: short(model.name),
+                leading: agentIcon(provider.driver, 14, provider.id, provider.accentColor),
+                trailing: dropdownKeys.colliding(model.slug)
+                  ? [label(provider.name, "meta")]
+                  : undefined,
+                marked: chosen.provider === provider.id && chosen.slug === model.slug,
+                height: 30,
+                onPress() {
+                  const next = {
+                    ...chosen,
+                    provider: provider.id,
+                    slug: model.slug,
+                    options: fit(model, chosen.options, entry?.model),
+                  };
+                  onUpdate(next);
+                  onCloseSub();
+                },
+              }),
+            ),
+          ]),
+        ),
+        onCloseSub,
       ),
     );
   }
-  if (sub === keys.effort)
-    floating = dropdown(
-      keys.effort,
-      "bottom",
-      "start",
-      effortMenu(keys.effort, level, chosen.options, 160),
+  if (!disabled && activeSub === keys.effort && level.options.length) {
+    const draftOptions = { ...chosen.options };
+    onFloating(
+      dropdown(
+        keys.effort,
+        "bottom",
+        "start",
+        effortMenu(
+          keys.effort,
+          level,
+          draftOptions,
+          160,
+          () => onUpdate({ ...chosen, options: draftOptions }),
+          onCloseSub,
+        ),
+        onCloseSub,
+      ),
     );
-  if (sub === keys.mode)
-    floating = dropdown(
-      keys.mode,
-      "bottom",
-      "start",
-      modeMenu(keys.mode + "-menu", entry.model, chosen.options, 248),
+  }
+  if (!disabled && activeSub === keys.mode && entry && mode.offered) {
+    const draftOptions = { ...chosen.options };
+    onFloating(
+      dropdown(
+        keys.mode,
+        "bottom",
+        "start",
+        modeMenu(
+          keys.mode + "-menu",
+          entry.model,
+          draftOptions,
+          248,
+          () => onUpdate({ ...chosen, options: draftOptions }),
+          onCloseSub,
+        ),
+        onCloseSub,
+      ),
     );
+  }
   return row(
     {
-      key: "edit-" + chosen.id,
+      key: (keyPrefix || "edit-") + chosen.id,
       w: "full",
       h: editPitch,
       py: 1,
@@ -915,57 +1148,94 @@ function editRow(chosen, index, providers) {
       align: "center",
     },
     [
-      dragHandle({ pitch: editPitch, onMove: (gesture) => reorder(chosen.id, gesture) }, [
-        row(
-          {
-            key: chosen.id + "-grip",
-            role: "button",
-            label: "Reorder " + name,
-            focusable: true,
-            w: 20,
-            h: 28,
-            center: true,
-            shrink: false,
-            radius: radius.md,
-            hover: "surface-hover",
-          },
-          [icon("grip", "text-weaker", 15)],
-        ),
-      ]),
+      dragHandle(
+        {
+          pitch: editPitch,
+          onMove: disabled ? undefined : (gesture) => onMove(chosen.id, gesture),
+        },
+        [
+          row(
+            {
+              key: base + "-grip",
+              role: "button",
+              label: "Reorder " + name,
+              focusable: !disabled,
+              disabled,
+              w: 20,
+              h: 28,
+              center: true,
+              shrink: false,
+              radius: radius.md,
+              hover: disabled ? undefined : "surface-hover",
+            },
+            [icon("grip", "text-weaker", 15)],
+          ),
+        ],
+      ),
       row({ w: 44, shrink: false }, [
         label(shortcutLabel(index), "reference", { size: 11, lineHeight: 14 }),
       ]),
-      select(keys.model, "Model: " + name, { grow: 1, minW: 0 }, [
-        agentIcon(entry.provider.driver, 13, entry.provider.id, entry.provider.accentColor),
-        label(name, "control", { color: "text-strong", grow: 1, truncate: true }),
-      ]),
-      select(keys.effort, "Effort: " + effort, { w: 106 }, [
-        label(effort, "control", { color: "text-strong", grow: 1 }),
-      ]),
+      select(
+        keys.model,
+        "Model: " + name,
+        { grow: 1, minW: 0 },
+        [
+          entry
+            ? agentIcon(entry.provider.driver, 13, entry.provider.id, entry.provider.accentColor)
+            : agentIcon(chosen.provider, 13, chosen.provider),
+          label(name, "control", {
+            color: entry ? "text-strong" : "text-weaker",
+            grow: 1,
+            truncate: true,
+          }),
+        ],
+        selectState,
+      ),
+      level.options.length
+        ? select(
+            keys.effort,
+            "Effort: " + effort,
+            { w: 106 },
+            [label(effort, "control", { color: "text-strong", grow: 1 })],
+            selectState,
+          )
+        : row({ w: 106, px: 8, shrink: false }, [label("Default", "meta")]),
       mode.offered
-        ? select(keys.mode, "Mode: " + (mode.words.join(", ") || "Standard"), { w: 132 }, [
-            label(mode.words.join(" · ") || "Standard", "control", {
-              color: "text-strong",
-              grow: 1,
-              truncate: true,
-            }),
-          ])
+        ? select(
+            keys.mode,
+            "Mode: " + (mode.words.join(", ") || "Standard"),
+            { w: 132 },
+            [
+              label(mode.words.join(" · ") || "Standard", "control", {
+                color: "text-strong",
+                grow: 1,
+                truncate: true,
+              }),
+            ],
+            selectState,
+          )
         : row({ w: 132, px: 8, shrink: false }, [label("Standard only", "meta")]),
       button({
-        key: chosen.id + "-delete",
+        key: base + "-delete",
         title: "Delete " + name,
         symbol: "delete",
         danger: true,
-        onPress() {
-          presets.splice(index, 1);
-          sub = null;
-        },
+        disabled,
+        onPress: disabled
+          ? undefined
+          : () => {
+              onDelete(chosen, index);
+              onCloseSub();
+            },
       }),
     ],
   );
 }
 
-function presetsEditor(pick, providers) {
+function presetsEditor(pick, providers, presetStore) {
+  const defaultEntry =
+    entryOf(providers, pick.provider, pick.slug) ?? entriesOf(providers)[0] ?? null;
+  const canAdd = presetStore.canAdd && !!defaultEntry;
   return col(
     {
       key: "presets-editor",
@@ -991,11 +1261,33 @@ function presetsEditor(pick, providers) {
         }),
       ]),
       box({ w: "full", h: 1, fill: "border-weak", shrink: false }),
-      col({ w: "full", px: 6, py: 5, minH: 0, shrink: true, scrollY: true }, [
-        motion(
-          { moveFrame: true },
-          presets.map((chosen, index) => editRow(chosen, index, providers)),
-        ),
+      col({ w: "full", px: 6, py: 5, maxH: 340, minH: 0, shrink: true, scrollY: true }, [
+        presetStore.list.length
+          ? motion(
+              { moveFrame: true },
+              presetStore.list.map((chosen, index) =>
+                editPresetRow({
+                  chosen,
+                  index,
+                  providers,
+                  activeSub: sub,
+                  onToggleSub: toggleSub,
+                  onOpenSub: (key) => {
+                    sub = key;
+                  },
+                  onCloseSub: dismissDropdown,
+                  onFloating: (node) => {
+                    floating = node;
+                  },
+                  onMove: presetStore.reorder,
+                  onUpdate: presetStore.update,
+                  onDelete: presetStore.remove,
+                }),
+              ),
+            )
+          : row({ w: "full", h: 36, px: 8, align: "center" }, [
+              label("No presets saved", "meta", { color: "text-weaker" }),
+            ]),
       ]),
       box({ w: "full", h: 1, fill: "border-weak", shrink: false }),
       row({ w: "full", pad: 8, gap: 4, align: "center", shrink: false }, [
@@ -1003,12 +1295,18 @@ function presetsEditor(pick, providers) {
           key: "presets-add",
           compact: true,
           title: "Add preset",
-          onPress:
-            presets.length < limit
-              ? () => {
-                  presets.push(preset(pick.provider, pick.slug, { ...pick.options }));
-                }
-              : undefined,
+          onPress: canAdd
+            ? () => {
+                const adding = entryOf(providers, pick.provider, pick.slug)
+                  ? { provider: pick.provider, slug: pick.slug, options: { ...pick.options } }
+                  : {
+                      provider: defaultEntry.provider.id,
+                      slug: defaultEntry.model.slug,
+                      options: fit(defaultEntry.model, {}),
+                    };
+                presetStore.add(adding);
+              }
+            : undefined,
         }),
         box({ grow: 1 }),
         button({
@@ -1017,7 +1315,7 @@ function presetsEditor(pick, providers) {
           title: "Reset to defaults",
           quiet: true,
           onPress() {
-            presets = defaults();
+            presetStore.reset();
             sub = null;
           },
         }),
@@ -1067,6 +1365,13 @@ function controls(thread, providers, actions) {
           p.available !== false && p.models.length && (!actions.running || p.id === pick.provider),
       )
     : providers;
+  const presetProviders = actions?.allProviders
+    ? actions.allProviders.filter(
+        (p) =>
+          p.available !== false && p.models.length && (!actions.running || p.id === pick.provider),
+      )
+    : available;
+  const presetStore = makePresetStore(actions, presetProviders);
   const levels =
     actions && provider?.supportedRuntimeModes
       ? access.filter((a) => provider.supportedRuntimeModes.includes(a.mode))
@@ -1080,17 +1385,26 @@ function controls(thread, providers, actions) {
       actions?.running &&
       provider?.capabilities?.sessions?.supportsRuntimeModeSwitchInSession === false
     );
-  if ((open === "model" && !canPick) || (open === "access" && !canSetAccess)) close();
-  const entry = entryOf(providers, pick.provider, pick.slug);
+  if (
+    ((open === "model" || open === "presets") && !canPick) ||
+    (open === "access" && !canSetAccess)
+  )
+    close();
+  const entry =
+    entryOf(presetProviders, pick.provider, pick.slug) ??
+    entryOf(providers, pick.provider, pick.slug);
   const level = access.find((a) => a.mode === pick.mode) ?? access[2];
   const name = displayName(entry?.model, pick.slug);
   const { effort, symbols, summary } = traitsOf(entry?.model, pick.options);
   const picking = open === "model" || open === "presets";
   const field = "composer-" + thread.threadId;
+  const hasUsablePreset = presetStore.list.some(
+    (chosen) => !!entryOf(presetProviders, chosen.provider, chosen.slug),
+  );
   function togglePicker() {
     if (picking) return close();
     if (actions) {
-      tab = pick.provider;
+      tab = hasUsablePreset ? "presets" : (pick.provider ?? available[0]?.id ?? "presets");
       actions.refreshModels();
     }
     toggle("model");
@@ -1115,14 +1429,18 @@ function controls(thread, providers, actions) {
     model: shortcuts(
       {
         commands: [
-          ...presets.slice(0, limit).map((_, index) => "modelPicker.jump." + (index + 1)),
+          ...presetStore.list.slice(0, limit).map((_, index) => "modelPicker.jump." + (index + 1)),
           ...(canPick ? ["modelPicker.toggle"] : []),
         ],
         context: picking ? { modelPickerOpen: true } : {},
-        onPress: ({ command, index }) =>
-          command === "modelPicker.toggle"
-            ? togglePicker()
-            : apply(pick, presets[index], providers),
+        onPress: ({ command, index }) => {
+          if (command === "modelPicker.toggle") return togglePicker();
+          if (!canPick) return;
+          const chosen = presetStore.list[index];
+          if (!chosen || !entryOf(presetProviders, chosen.provider, chosen.slug)) return;
+          apply(pick, chosen, presetProviders);
+          change?.();
+        },
       },
       [
         row(
@@ -1174,9 +1492,14 @@ function controls(thread, providers, actions) {
     ),
     overlay:
       open === "model"
-        ? popover("model", "end", field, modelMenu(pick, available, change, actions))
+        ? popover(
+            "model",
+            "end",
+            field,
+            modelMenu(pick, available, change, actions, close, presetStore),
+          )
         : open === "presets"
-          ? popover("model", "end", field, presetsEditor(pick, providers))
+          ? popover("model", "end", field, presetsEditor(pick, presetProviders, presetStore))
           : open === "access"
             ? popover("access", "start", field, accessMenu(pick, levels, actions?.access))
             : null,
@@ -1194,6 +1517,7 @@ function settingsModelPicker({
   placeholder,
   labelPrefix,
   providers,
+  modelOrder,
   disabled,
   onChange,
   refresh,
@@ -1202,9 +1526,10 @@ function settingsModelPicker({
   onDismiss,
   error,
 }) {
+  const ordered = orderProviders(providers, modelOrder);
   const key = customKey ?? (writer ? "setting-writer" : "setting-model");
   const agentId = writer ? value.agent : value?.instanceId;
-  const provider = providers?.find((p) => p.id === agentId);
+  const provider = ordered?.find((p) => p.id === agentId);
   const model = provider?.models?.find((m) => m.slug === value?.model);
   const agent =
     provider?.name ??
@@ -1231,14 +1556,14 @@ function settingsModelPicker({
       : (placeholder ?? "Choose model");
   const pick = writer
     ? { provider: agentId, slug: resolvedSlug, options: {} }
-    : pickOf({ modelSelection: value }, providers, true);
+    : pickOf({ modelSelection: value }, ordered, true);
   if (inline) {
     floating = null;
     const content = modelMenu(
       pick,
-      providers,
+      ordered,
       () => onChange(selectionOf(pick).modelSelection),
-      { inline },
+      { inline, hidePresets: true },
       dismissDropdown,
     );
     return { content, options: floating };
@@ -1309,7 +1634,7 @@ function settingsModelPicker({
   if (!isOpen) return { trigger, overlay: null };
 
   const available = writer
-    ? (providers ?? [])
+    ? (ordered ?? [])
         .filter(
           (p) =>
             p.available &&
@@ -1327,7 +1652,7 @@ function settingsModelPicker({
             .map((m) => ({ slug: m.slug, name: m.name })),
         }))
         .filter((p) => p.models.length > 0)
-    : (providers ?? []).filter((p) => p.available !== false && p.models?.length);
+    : (ordered ?? []).filter((p) => p.available !== false && p.models?.length);
   const change = () =>
     onChange(
       writer
@@ -1336,6 +1661,7 @@ function settingsModelPicker({
     );
   const actions = {
     keepOpen: !writer,
+    hidePresets: true,
     inherited,
     catalogPending: providers === null,
     catalogError: error,
@@ -1349,4 +1675,15 @@ function settingsModelPicker({
   return { trigger, overlay, options: floating };
 }
 
-module.exports = { access, controls, setDefaultPresets, settingsModelPicker };
+module.exports = {
+  access,
+  controls,
+  editPresetRow,
+  fit,
+  fromKernelPreset,
+  orderProviders,
+  setDefaultPresets,
+  settingsModelPicker,
+  sortModels,
+  toKernelPreset,
+};

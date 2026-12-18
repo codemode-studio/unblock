@@ -334,6 +334,28 @@ fn providers_hide_account_details_again_when_selection_changes_and_use_the_live_
         element(&rt, "provider-model-toggle-mini").label.as_deref(),
         Some("Hide Mini in picker")
     );
+    let (x, y) = rt.find("provider-model-grip-mini").unwrap();
+    rt.pointer_down(x, y);
+    for step in 1..=5 {
+        rt.pointer_move(x, y + step as f32 * 8.);
+        rt.frame(0.016);
+    }
+    rt.pointer_up(x, y + 40.);
+    rt.frame(0.3);
+    let reorder = next_page_rpc(&rx, "threads.reorderModels");
+    assert_eq!(
+        reorder["params"]["input"],
+        json!({"instanceId":"codex","modelOrder":["large","mini"]})
+    );
+    assert!(
+        rect(&rt, "provider-model-grip-large")[1] < rect(&rt, "provider-model-grip-mini")[1],
+        "the dragged order shows before the kernel answers"
+    );
+    reply(
+        &mut rt,
+        &reorder,
+        json!({"instanceId":"codex","modelOrder":["large","mini"]}),
+    );
     setup_click(&mut rt, "provider-model-toggle-mini");
     let hide = next_page_rpc(&rx, "settings.set");
     assert_eq!(

@@ -27,6 +27,7 @@ const browserSession = require("./browser-session");
 const linkedView = require("./linked");
 const edits = new Map();
 const attachments = require("./attachments");
+const { orderProviders } = require("./pickers");
 const { resolveNewThreadModelSelection } = require("./usage-limits");
 let serial = 1;
 const outgoing = [];
@@ -92,6 +93,9 @@ let catalog;
 let catalogPending = false;
 let catalogError;
 let providers = [];
+const presetCalls = new Map();
+let pendingPresets = null;
+let seenModelPresets = null;
 
 function call(method, id, input) {
   const key = String(++serial);
@@ -1044,6 +1048,15 @@ function receive(frame) {
       return;
     }
   }
+  if (presetCalls.has(frame.id)) {
+    presetCalls.delete(frame.id);
+    if (frame.error) {
+      if (presetCalls.size === 0) pendingPresets = null;
+    } else if (Array.isArray(frame.result?.presets)) {
+      pendingPresets = frame.result.presets;
+    }
+    return;
+  }
   if (catalog && frame.id === catalog) {
     catalogPending = false;
     if (frame.error) {
@@ -1201,6 +1214,9 @@ function offline() {
   catalog = null;
   catalogPending = false;
   catalogError = null;
+  presetCalls.clear();
+  pendingPresets = null;
+  seenModelPresets = null;
   outgoing.length = 0;
   resetThread(active);
   return restore;
@@ -1229,6 +1245,52 @@ function draftInput({ project, projects, draftVersion, group, draftDetached, def
   };
 }
 
+function resolvePresets(input) {
+  if (input.modelPresets !== seenModelPresets) {
+    seenModelPresets = input.modelPresets;
+    if (presetCalls.size === 0) pendingPresets = null;
+  }
+  return pendingPresets ?? (Array.isArray(input.modelPresets) ? input.modelPresets : []);
+}
+
+function presetActionsFor(connected, currentPresets) {
+  return {
+    save(preset) {
+      if (!connected) return;
+      const key = call("command.invoke", "threads.savePreset", preset);
+      presetCalls.set(key, "save");
+      if (preset.id) {
+        const index = currentPresets.findIndex((p) => p.id === preset.id);
+        pendingPresets =
+          index >= 0 ? currentPresets.with(index, preset) : [...currentPresets, preset];
+      } else {
+        pendingPresets = [...currentPresets, { ...preset, id: "pending-" + key }];
+      }
+    },
+    reorder(ids) {
+      if (!connected) return;
+      const byId = new Map(currentPresets.map((p) => [p.id, p]));
+      const next = ids.map((id) => byId.get(id)).filter(Boolean);
+      if (next.length !== currentPresets.length) return;
+      const key = call("command.invoke", "threads.reorderPresets", { ids });
+      presetCalls.set(key, "reorder");
+      pendingPresets = next;
+    },
+    remove(id) {
+      if (!connected) return;
+      const key = call("command.invoke", "threads.removePreset", { id });
+      presetCalls.set(key, "remove");
+      pendingPresets = currentPresets.filter((p) => p.id !== id);
+    },
+    reset() {
+      if (!connected) return;
+      const key = call("command.invoke", "threads.resetPresets", {});
+      presetCalls.set(key, "reset");
+      pendingPresets = [];
+    },
+  };
+}
+
 function visibleProviders(list, hiddenModels, currentSelection) {
   if (!hiddenModels || typeof hiddenModels !== "object") return list;
   return list
@@ -1252,15 +1314,20 @@ function draftComposer(view, input) {
     draftFallbackVersion = input.draftVersion;
     draftFallbackDismissed = false;
   }
+  const orderedProviders = orderProviders(providers, input.modelOrder);
   const shownProviders = visibleProviders(
-    providers,
+    orderedProviders,
     input.hiddenModels,
     draftChoice?.modelSelection,
   );
+  const currentPresets = resolvePresets(input);
   let activeFallback = null;
   return timeline.draft(view, base, shownProviders, {
     loadError: input.projectError,
     refreshModels,
+    allProviders: orderedProviders,
+    presets: currentPresets,
+    presetActions: presetActionsFor(input.connected, currentPresets),
     catalogPending,
     catalogError,
     recovery: recoveries.get(draftId)?.groupId === draftGroup ? recoveryFor(draftId) : undefined,
@@ -1445,10 +1512,15 @@ function content(view, input) {
     (loaded || emptyThreads.has(threadId)) &&
     !submission &&
     !recovery?.preview;
-  const shownProviders = visibleProviders(providers, input.hiddenModels, modelSelection);
+  const orderedProviders = orderProviders(providers, input.modelOrder);
+  const shownProviders = visibleProviders(orderedProviders, input.hiddenModels, modelSelection);
+  const currentPresets = resolvePresets(input);
   const rewindBusy = unavailable || !!pending || !!running || !!rewinding;
   return timeline.render(view, { thread: { ...current, modelSelection }, cwd }, shownProviders, {
     refreshModels,
+    allProviders: orderedProviders,
+    presets: currentPresets,
+    presetActions: presetActionsFor(connected, currentPresets),
     find,
     catalogPending,
     catalogError,

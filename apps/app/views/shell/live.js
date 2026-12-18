@@ -954,6 +954,8 @@ module.exports = {
                       draft,
                       source: draft ? (draftMember ?? last) : null,
                       hiddenModels: preferences["threads.hiddenModels"],
+                      modelPresets: preferences["threads.modelPresets"],
+                      modelOrder: preferences["threads.modelOrder"],
                       ...draftInput,
                     },
                   }),
