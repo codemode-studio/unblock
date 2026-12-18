@@ -282,6 +282,7 @@ fn markdown_style(p: &Palette, max_width: Option<f32>) -> MarkdownStyle {
     style
 }
 
+#[allow(clippy::too_many_arguments)]
 fn header_button(
     key: String,
     label_text: &str,
@@ -362,7 +363,7 @@ struct AlertSpec {
     bg: Color,
 }
 
-fn detect_alert<'a>(quote_text: &'a str, p: Palette) -> Option<(AlertSpec, &'a str)> {
+fn detect_alert(quote_text: &str, p: Palette) -> Option<(AlertSpec, &str)> {
     let trimmed = quote_text.trim_start();
     let kinds: [(&str, AlertSpec); 5] = [
         (
@@ -478,12 +479,10 @@ fn top_level_block_starts(src: &str) -> Vec<usize> {
             ) => {
                 depth = depth.saturating_sub(1);
             }
-            Event::Rule => {
-                if depth == 0 {
-                    let s = line_start(range.start);
-                    if starts.last() != Some(&s) {
-                        starts.push(s);
-                    }
+            Event::Rule if depth == 0 => {
+                let s = line_start(range.start);
+                if starts.last() != Some(&s) {
+                    starts.push(s);
                 }
             }
             _ => {}

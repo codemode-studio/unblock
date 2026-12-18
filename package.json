@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "check": "vp check && vp run typecheck && vp run test && node scripts/port-tests.ts && vp run tear && vp run port verify",
+    "check": "vp check && vp run typecheck && vp run test && node scripts/port-tests.ts && vp run tear && vp run port verify && vp run check:desktop",
+    "check:desktop": "cd apps/app && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked --all-targets",
     "fmt": "vp fmt",
     "lint": "vp lint",
     "test": "vp run -r --cache --concurrency-limit 2 test",

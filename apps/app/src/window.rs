@@ -626,9 +626,7 @@ fn slot_node(
             let mut map = regions.borrow_mut();
             let epoch = slot_gen.get().wrapping_add(1);
             slot_gen.set(epoch);
-            let region = map
-                .entry(name.to_owned())
-                .or_insert_with(rune::RetainedRegion::new);
+            let region = map.entry(name.to_owned()).or_default();
             let memo_key = format!("slot-memo-{name}");
             let name = name.to_owned();
             let key = key.to_owned();
@@ -961,9 +959,9 @@ impl Window {
         let Some(kernel) = &self.kernel else {
             return;
         };
-        let Some(tx) = &kernel.writer else {
+        if kernel.writer.is_none() {
             return;
-        };
+        }
         let versions = (self.shell.script.version(), self.rows.script.version());
         let drawn = (self.shell.drawn(), self.rows.drawn());
         let prev_versions = kernel.dispatch_at.get();
@@ -974,23 +972,23 @@ impl Window {
             return;
         }
         if drain_rows {
-            self.drain_into(&self.rows, tx);
+            self.drain_into(&self.rows, kernel);
         }
         if drain_shell {
-            self.drain_into(&self.shell, tx);
+            self.drain_into(&self.shell, kernel);
         }
         kernel.dispatch_at.set(versions);
         kernel.dispatch_drawn.set(drawn);
     }
 
-    fn drain_into(&self, view: &View, tx: &std::sync::mpsc::Sender<serde_json::Value>) {
+    fn drain_into(&self, view: &View, kernel: &Kernel) {
         match view.eval("drain", &[]) {
             Some(Ok(Data::List(batch))) => {
                 for frame in batch {
                     let payload = frame.to_json();
                     #[cfg(debug_assertions)]
                     self.telemetry.borrow_mut().record_outgoing(&payload);
-                    let _ = tx.send(payload);
+                    kernel.send(payload);
                 }
             }
             Some(Err(error)) => eprintln!("kernel dispatch: {}", error.message),
@@ -1505,7 +1503,8 @@ pub fn app(socket: Option<std::path::PathBuf>) -> rune::App<Window> {
     let app = rune::App::new(spec())
         .chrome(CHROME)
         .prewarm_effects(true)
-        .on_modifiers(modifiers);
+        .on_modifiers(modifiers)
+        .on_quit(|_, _| web_surface::shutdown());
     match socket {
         Some(path) => app.init(move || live(path)),
         None => app,
@@ -1546,6 +1545,7 @@ pub fn spec() -> AppSpec<Window> {
         }
         let mut moved = false;
         let mut polled = false;
+        web_surface::close_unshown(tx);
         let img_rev = crate::images::revision();
         let ws_rev = crate::web_surface::revision();
         if img_rev != s.image_revision || ws_rev != s.web_surface_revision {
@@ -3486,6 +3486,31 @@ mod tests {
     }
 
     #[test]
+    fn a_send_the_writer_refuses_takes_the_window_offline_in_the_same_turn() {
+        let (mut rt, rx) = live_runtime();
+        let stream = connect(&mut rt, &rx);
+        let empty = json!({"kind":"snapshot","projection":{"runs":[],"visibleTurnItems":[]}});
+        deliver(&mut rt, &stream, empty.clone());
+        drop(rx);
+        rt.click("composer-t");
+        rt.paste("Check these edits");
+        press(&mut rt, rune::Key::Enter);
+        rt.frame(0.2);
+        assert!(
+            rt.state.kernel.as_ref().unwrap().writer.is_none(),
+            "the window still counts on a writer that refused the send"
+        );
+        assert!(rt.find("user-pending").is_some());
+
+        let (writer, rx) = channel();
+        rt.update(|s, _| s.kernel.as_mut().unwrap().writer = Some(writer));
+        let restored = connect_thread(&mut rt, &rx);
+        deliver(&mut rt, &restored, empty);
+        let check = rx.try_recv().expect("read the receipt on reconnect");
+        assert_eq!(check["params"]["id"], "threads.checkSend");
+    }
+
+    #[test]
     fn live_shutdown_clears_both_streams_and_keeps_an_uncertain_send_recoverable() {
         let (mut rt, rx) = live_runtime();
         let stream = connect(&mut rt, &rx);
@@ -5172,7 +5197,7 @@ mod tests {
                         "id": format!("project-{name}"),
                         "title": title.as_deref().unwrap_or(name),
                         "workspaceRoot": format!("/home/donnes/Work/donnes/{name}"),
-                        "faviconPath": discovered.then_some("public/favicon.png"),
+                        "faviconPath": discovered.then(|| format!("fixture-icon://{name}")),
                         "projectIcon": icon,
                     })
                 })

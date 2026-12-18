@@ -42,6 +42,8 @@ pub struct Kernel {
     pub hello: Option<HelloInfo>,
     pub connected_at: Option<Instant>,
     stop: Option<Sender<()>>,
+    wake: Option<rune::Waker>,
+    send_failed: std::cell::Cell<bool>,
 }
 
 impl Kernel {
@@ -57,6 +59,8 @@ impl Kernel {
             hello: None,
             connected_at: None,
             stop: None,
+            wake: None,
+            send_failed: Default::default(),
         }
     }
 
@@ -80,6 +84,7 @@ impl Kernel {
         let path = self.path.clone();
         let (stop, stopped) = mpsc::channel();
         self.stop = Some(stop);
+        self.wake = Some(wake.clone());
         thread::spawn(move || {
             let emit = |event| {
                 events.send(event).map_err(|_| io::ErrorKind::BrokenPipe)?;
@@ -157,14 +162,26 @@ impl Kernel {
         (socket(current) == self.path).then(|| socket(id))
     }
 
+    pub fn send(&self, frame: Value) {
+        if let Some(writer) = &self.writer
+            && writer.send(frame).is_err()
+        {
+            self.send_failed.set(true);
+            if let Some(wake) = &self.wake {
+                wake();
+            }
+        }
+    }
+
     pub fn next(&self) -> Option<Event> {
+        if self.send_failed.take() {
+            return Some(Event::Offline);
+        }
         if let Ok(event) = self.events.try_recv() {
             if let Event::Message(frame) = &event
-                && let Some(writer) = &self.writer
                 && frame["chunk"] == true
             {
-                let _ = writer
-                    .send(json!({"method":"@effect/rpc/Ack","params":{"requestId":frame["id"]}}));
+                self.send(json!({"method":"@effect/rpc/Ack","params":{"requestId":frame["id"]}}));
             }
             return Some(event);
         }
@@ -308,28 +325,43 @@ fn session_with_timeout(
             .shutdown(Shutdown::Both);
     });
     emit(Event::Connected(tx, hello_info))?;
-    loop {
-        line.clear();
-        if reader.read_line(&mut line)? == 0 {
-            break;
+    let socket = reader.get_ref().try_clone()?;
+    let (frames, received) = mpsc::channel();
+    thread::scope(|scope| {
+        let reading = scope.spawn(move || -> io::Result<()> {
+            loop {
+                line.clear();
+                if reader.read_line(&mut line)? == 0 {
+                    return Ok(());
+                }
+                if line.trim().is_empty() {
+                    continue;
+                }
+                let frame: Value = serde_json::from_str(&line)?;
+                if frame["method"] == "@effect/rpc/Ping" {
+                    writer
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .write_all(PONG_FRAME)?;
+                    continue;
+                }
+                if sidebar_reloading(&frame) {
+                    return reader.get_ref().shutdown(Shutdown::Both);
+                }
+                if frames.send(frame).is_err() {
+                    return Ok(());
+                }
+            }
+        });
+        let forwarded = received
+            .into_iter()
+            .try_for_each(|frame| emit(Event::Message(frame)));
+        if forwarded.is_err() {
+            let _ = socket.shutdown(Shutdown::Both);
         }
-        if line.trim().is_empty() {
-            continue;
-        }
-        let frame: Value = serde_json::from_str(&line)?;
-        if frame["method"] == "@effect/rpc/Ping" {
-            writer
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .write_all(PONG_FRAME)?;
-            continue;
-        }
-        if sidebar_reloading(&frame) {
-            reader.get_ref().shutdown(Shutdown::Both)?;
-            break;
-        }
-        emit(Event::Message(frame))?;
-    }
+        let read = reading.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+        forwarded.and(read)
+    })?;
     Ok(None)
 }
 
@@ -586,7 +618,7 @@ mod tests {
                 "caller":{"who":"person","level":"full-access","fenced":false}}})
         )
         .unwrap();
-        for i in 0..63 {
+        for i in 0..200 {
             writeln!(
                 peer,
                 "{}",

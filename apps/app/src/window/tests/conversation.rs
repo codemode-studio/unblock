@@ -1777,6 +1777,7 @@ flowchart LR
 
 #[test]
 fn inline_html_render_and_fenced_html_preview_mount_web_surface_cards() {
+    let browser = web_surface::fake::install();
     let (mut rt, _rx, stream) = active_thread();
     deliver(
         &mut rt,
@@ -1818,11 +1819,100 @@ fn inline_html_render_and_fenced_html_preview_mount_web_surface_cards() {
     assert!(rt.find("ws-card-embed-a1-0-false").is_some(), "blender link must mount a webSurface card");
     assert!(shows(&rt, "Blender"));
 
+    assert!(browser.borrow().is_empty(), "a card nobody clicked started a browser");
+
     // Clicking Preview on the HTML code block toggles the live HTML preview card below the message
     rt.click("a1-preview-0");
     rt.frame(0.2);
     assert!(rt.find("ws-card-fence-html-a1-0-false").is_some(), "clicking Preview must mount HTML webSurface card");
     assert!(shows(&rt, "HTML Preview"));
+    assert_eq!(
+        browser.borrow().iter().filter(|(method, _)| method == "Target.createTarget").count(),
+        1,
+        "the Preview click is the only one that opens a page"
+    );
+}
+
+#[test]
+fn previews_start_on_a_click_and_stop_when_nothing_shows_them() {
+    let browser = web_surface::fake::install();
+    let (mut rt, _rx, stream) = active_thread();
+    let chart = |id: &str| {
+        json!({ "item": {
+            "id": id,
+            "type": "dynamic_tool",
+            "runId": "r1",
+            "status": "completed",
+            "toolName": "html_render",
+            "input": { "title": id, "html": "<h1>98ms p95</h1>" },
+            "output": { "htmlRender": { "attachmentId": id, "title": id, "height": 240 }, "html": "<h1>98ms p95</h1>" }
+        } })
+    };
+    let thread = |answer: &str| {
+        json!({
+            "kind": "snapshot",
+            "projection": {
+                "thread": { "id": "t" },
+                "runs": [{ "id": "r1", "status": "completed" }],
+                "visibleTurnItems": [
+                    { "item": { "id": "u1", "messageId": "m-u1", "type": "user_message", "runId": "r1", "text": "Chart the latency" } },
+                    chart("chart-a"),
+                    chart("chart-b"),
+                    { "item": { "id": "a1", "messageId": "m-a1", "type": "assistant_message", "phase": "final_answer", "runId": "r1", "text": answer, "streaming": false } }
+                ]
+            }
+        })
+    };
+    deliver(&mut rt, &stream, thread("Two charts."));
+    rt.frame(0.3);
+    let made = |method: &str| -> Vec<Value> {
+        browser
+            .borrow()
+            .iter()
+            .filter(|(name, _)| name == method)
+            .map(|(_, params)| params.clone())
+            .collect()
+    };
+
+    assert!(rt.find("ws-card-tool-surface-chart-a-false").is_some());
+    assert!(rt.find("ws-card-tool-surface-chart-b-false").is_some());
+    assert!(browser.borrow().is_empty(), "a card nobody clicked started a browser");
+
+    for id in ["chart-a", "chart-b"] {
+        rt.click(&format!("ws-show-tool-surface-{id}-false"));
+        rt.frame(0.2);
+    }
+    let offline = json!({ "url": "about:blank", "browserContextId": "offline" });
+    assert_eq!(made("launch").len(), 1);
+    assert_eq!(
+        made("Target.createBrowserContext"),
+        [json!({ "proxyServer": "127.0.0.1:9", "proxyBypassList": "<-loopback>" })]
+    );
+    assert_eq!(made("Target.createTarget"), [offline.clone(), offline.clone()]);
+
+    deliver(&mut rt, &stream, thread("Two charts, drawn again."));
+    rt.frame(0.3);
+    assert_eq!(made("Target.createTarget").len(), 2);
+    assert_eq!(made("Target.closeTarget").len(), 0);
+
+    rt.click("ws-expand-tool-surface-chart-a");
+    rt.frame(0.3);
+    assert_eq!(made("Target.createTarget").len(), 3);
+    rt.click("ws-close-expanded-tool-surface-chart-a");
+    rt.frame(0.3);
+    rt.frame(0.6);
+    assert_eq!(made("Target.closeTarget").len(), 1);
+    assert_eq!(web_surface::fake::shown(), 2);
+
+    rt.click("new-thread");
+    rt.frame(0.3);
+    rt.frame(0.6);
+    let mut closed = made("Target.closeTarget");
+    closed.sort_by_key(Value::to_string);
+    closed.dedup();
+    assert_eq!(closed.len(), 3, "every target closes once its card is gone");
+    assert_eq!(browser.borrow().last().unwrap().0, "shutdown");
+    assert_eq!(web_surface::fake::shown(), 0);
 }
 
 #[test]

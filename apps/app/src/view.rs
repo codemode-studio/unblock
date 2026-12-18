@@ -1840,7 +1840,7 @@ fn parse_block_line(
     theme: &ComposerMarkdownTheme,
     spans: &mut Vec<rune::Span>,
 ) {
-    let bytes = text[line_start..line_end].as_bytes();
+    let bytes = &text.as_bytes()[line_start..line_end];
     let indent = bytes.iter().take_while(|&&b| b == b' ').count();
 
     if indent <= 3 && bytes.get(indent) == Some(&b'#') {
@@ -3023,7 +3023,7 @@ mod tests {
         ComposerMarkdownTheme::from_colors(&Theme::fixture().palette())
     }
 
-    fn flat_span_at<'a>(spans: &'a [rune::Span], offset: usize) -> Option<&'a rune::Span> {
+    fn flat_span_at(spans: &[rune::Span], offset: usize) -> Option<&rune::Span> {
         spans
             .iter()
             .find(|s| (s.start as usize) <= offset && offset < (s.end as usize))
