@@ -178,6 +178,38 @@ describe("keyboard shortcuts", () => {
   );
 
   it(
+    "reports a collision between conditions that can hold together, and none between ones that cannot",
+    SLOW,
+    async () => {
+      const result = await kernel.run(
+        Effect.gen(function* () {
+          const together = yield* invoke<Snapshot>("shortcuts.set", {
+            command: "chat.find",
+            key: "mod+k",
+            when: "!terminalFocus && !previewFocus",
+            only: true,
+          });
+          const apart = yield* invoke<Snapshot>("shortcuts.set", {
+            command: "chat.find",
+            key: "mod+k",
+            when: "terminalFocus || false",
+            only: true,
+          });
+          yield* invoke("shortcuts.reset", { command: "chat.find" });
+          return { together, apart };
+        }),
+      );
+      const conflicts = (snapshot: Snapshot, command: string) =>
+        of(snapshot, command).map((each) => each.conflicts);
+
+      expect(conflicts(result.together, "chat.find")).toEqual([["commandPalette.toggle"]]);
+      expect(conflicts(result.together, "commandPalette.toggle")).toEqual([["chat.find"]]);
+      expect(conflicts(result.apart, "chat.find")).toEqual([[]]);
+      expect(conflicts(result.apart, "commandPalette.toggle")).toEqual([[]]);
+    },
+  );
+
+  it(
     "gives a command with two keys a single one, and takes every key away at once",
     SLOW,
     async () => {

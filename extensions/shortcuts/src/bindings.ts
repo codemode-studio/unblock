@@ -225,10 +225,47 @@ const chord = ({ shortcut }: ResolvedKeybindingRule, mac: boolean) =>
     shortcut.altKey,
   ].join("|");
 
-const always = (when: string | undefined) => when === undefined || when === "true";
+type When = KeybindingWhenNode | undefined;
 
-const overlaps = (left: string | undefined, right: string | undefined) =>
-  left !== NEVER && right !== NEVER && (always(left) || always(right) || left === right);
+const flagsOf = (node: When, into: Set<string>) => {
+  if (node === undefined) return;
+  if (node.type === "identifier") into.add(node.name);
+  else if (node.type === "not") flagsOf(node.node, into);
+  else {
+    flagsOf(node.left, into);
+    flagsOf(node.right, into);
+  }
+};
+
+const holds = (node: When, on: ReadonlySet<string>): boolean => {
+  if (node === undefined) return true;
+  switch (node.type) {
+    case "identifier":
+      return node.name === "true" || (node.name !== "false" && on.has(node.name));
+    case "not":
+      return !holds(node.node, on);
+    case "and":
+      return holds(node.left, on) && holds(node.right, on);
+    case "or":
+      return holds(node.left, on) || holds(node.right, on);
+  }
+};
+
+const MOST_FLAGS_TRIED = 12;
+
+/** Whether some state of the flags the two conditions name lets both hold. */
+const overlaps = (left: When, right: When) => {
+  const named = new Set<string>();
+  flagsOf(left, named);
+  flagsOf(right, named);
+  const flags = [...named];
+  if (flags.length > MOST_FLAGS_TRIED) return true;
+  for (let state = 0; state < 1 << flags.length; state++) {
+    const on = new Set(flags.filter((_, index) => (state & (1 << index)) !== 0));
+    if (holds(left, on) && holds(right, on)) return true;
+  }
+  return false;
+};
 
 const split = (rules: ReadonlyArray<StoredRule>) => {
   const custom: Array<Compiled> = [];
@@ -264,7 +301,7 @@ export const snapshot = (
               (other) =>
                 other.command !== rule.command &&
                 chord(other.resolved, options.mac) === chord(rule.resolved, options.mac) &&
-                overlaps(other.when, rule.when),
+                overlaps(other.resolved.whenAst, rule.resolved.whenAst),
             )
             .map((other) => other.command),
         ),
