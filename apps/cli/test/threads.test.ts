@@ -530,11 +530,13 @@ describe("the threads extension", () => {
             plain: shownAtStoredEvents(plain.seen),
             live: shownAtStoredEvents(live.seen),
             plainLiveDeltas: plain.seen.filter(({ item }) => item.live === true).length,
+            liveOffsets: live.seen.flatMap(({ item }) => (item.live === true ? [item.offset] : [])),
           };
         }),
       );
 
       expect(result.plainLiveDeltas).toBe(0);
+      expect(result.liveOffsets).toEqual([...new Set(result.liveOffsets)]);
       expect(result.plain.map((text) => text.split("\n\n").length - 1)).toEqual([1, 4]);
       expect(result.live.length).toBe(result.plain.length);
       result.plain.forEach((text, index) => {

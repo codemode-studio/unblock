@@ -43,7 +43,10 @@ type LiveTextOf =
       readonly updatedAt: DateTime.Utc;
     };
 
-/** What changed for one thread since a subscriber last pulled: each item's latest text. */
+/**
+ * What changed for one thread since a subscriber last pulled: each item's latest text. A message's
+ * text waits for the next text of the turn item that mirrors it, so both come in one frame.
+ */
 export interface LiveTextFrame {
   readonly kind: "live-text";
   readonly texts: Arr.NonEmptyReadonlyArray<LiveText>;
@@ -286,15 +289,29 @@ export const make = Effect.sync((): AssistantTextHubShape => {
     setBounded(settled, key, text, MAX_SETTLED_TEXTS);
   };
 
-  const changed = (threadId: ThreadId, key: string) =>
-    Effect.forEach(
-      subscribers.get(threadId) ?? [],
+  const changed = (text: LiveText, key: string) => {
+    const wakes = text.target !== "message" || !hasMirror(text);
+    return Effect.forEach(
+      subscribers.get(text.threadId) ?? [],
       (subscriber) => {
         subscriber.changed.add(key);
-        return Queue.offer(subscriber.wake, undefined);
+        return wakes ? Queue.offer(subscriber.wake, undefined) : Effect.void;
       },
       { discard: true },
     );
+  };
+
+  const hasMirror = (message: LiveText) => {
+    for (const { text } of entries.values()) {
+      if (
+        text.target === "turn-item" &&
+        text.messageId === message.id &&
+        text.threadId === message.threadId
+      )
+        return true;
+    }
+    return false;
+  };
 
   return {
     deliver: ({ attemptId, event, occurredAt }) =>
@@ -319,10 +336,10 @@ export const make = Effect.sync((): AssistantTextHubShape => {
         }
         settled.delete(key);
         const evicted = setBounded(entries, key, { text, attemptId }, MAX_LIVE_TEXTS);
-        if (evicted === undefined) return Effect.as(changed(text.threadId, key), undefined);
+        if (evicted === undefined) return Effect.as(changed(text, key), undefined);
         const [evictedKey, evictedEntry] = evicted;
         settle(evictedKey, evictedEntry.text);
-        return changed(text.threadId, key).pipe(
+        return changed(text, key).pipe(
           Effect.andThen(owners.get(evictedEntry.attemptId)?.evicted(evictedKey) ?? Effect.void),
           Effect.as(evictedEntry.text),
         );
