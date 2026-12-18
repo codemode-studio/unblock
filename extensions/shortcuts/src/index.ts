@@ -32,7 +32,7 @@ const List = Command.make("shortcuts.list", {
 const SetShortcut = Command.make("shortcuts.set", {
   title: "Set a keyboard shortcut",
   description:
-    "Binds a key such as mod+shift+k to a command, beside its other keys or in place of the one in replace. A condition such as !terminalFocus limits where it applies. Saved in the layer the rules are in, the user's by default.",
+    "Binds a key such as mod+shift+k to a command, beside its other keys, in place of the one in replace or, with only, in place of them all. A condition such as !terminalFocus limits where it applies. Saved in the layer the rules are in, the user's by default.",
   input: Schema.Struct({
     command: Schema.String,
     key: Schema.String,
@@ -40,6 +40,7 @@ const SetShortcut = Command.make("shortcuts.set", {
     replace: Schema.optional(
       Schema.Struct({ key: Schema.String, when: Schema.optional(Schema.String) }),
     ),
+    only: Schema.optional(Schema.Boolean),
     layer: LayerInput,
   }),
   output: Bindings.Snapshot,
@@ -50,10 +51,10 @@ const SetShortcut = Command.make("shortcuts.set", {
 const Remove = Command.make("shortcuts.remove", {
   title: "Remove a keyboard shortcut",
   description:
-    "Takes one key away from a command. A command left without keys stays unassigned until it is reset.",
+    "Takes one key away from a command, or all of them without a key. A command left without keys stays unassigned until it is reset.",
   input: Schema.Struct({
     command: Schema.String,
-    key: Schema.String,
+    key: Schema.optional(Schema.String),
     when: Schema.optional(Schema.String),
     layer: LayerInput,
   }),

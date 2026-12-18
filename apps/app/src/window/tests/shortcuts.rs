@@ -202,16 +202,53 @@ fn open_shortcut_settings() -> (Runtime<Window>, Receiver<Value>) {
 #[test]
 fn settings_record_clear_and_reset_a_shortcut_and_warn_about_a_shared_key() {
     let (mut rt, rx) = open_shortcut_settings();
-    let keys = "shortcut-sidebar.toggle-0-keys";
+    let keys = "shortcut-sidebar.toggle-keys";
     assert!(shows(&rt, "Toggle sidebar") && shows(&rt, "No conflicts"));
-    assert_eq!(rect(&rt, "shortcut-sidebar.toggle-0")[3], 43.);
+    assert_eq!(rect(&rt, "shortcut-sidebar.toggle")[3], 43.);
     assert_eq!(rect(&rt, keys)[3], 32.);
-    assert!(rt.find("shortcut-sidebar.toggle-0-reset").is_none());
+    assert!(rt.find("shortcut-sidebar.toggle-reset").is_none());
+    let new_thread = rt
+        .elements()
+        .into_iter()
+        .filter(|e| {
+            !e.exiting
+                && e.key.as_deref().is_some_and(|key| {
+                    key.starts_with("shortcut-chat.new") && key.ends_with("-keys")
+                })
+        })
+        .map(|e| e.label.unwrap_or_default())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        new_thread,
+        [if cfg!(target_os = "macos") {
+            "New thread: ⌘ N, ⇧ ⌘ O"
+        } else {
+            "New thread: Ctrl N, Ctrl Shift O"
+        }],
+        "a command with two keys is one row showing both"
+    );
+    rt.click("shortcut-chat.new-keys");
+    rt.frame(0.2);
+    chord(&mut rt, 'y', rune::Mods::default());
+    let set = next_page_rpc(&rx, "shortcuts.set");
+    assert_eq!(
+        set["params"]["input"],
+        json!({"command":"chat.new","key":"mod+y","when":"!terminalFocus","only":true}),
+        "a recorded key takes the place of both"
+    );
+    reply(&mut rt, &set, shortcut_snapshot(|_| {}));
+    rt.click("shortcut-chat.new-keys");
+    rt.frame(0.2);
+    press(&mut rt, rune::Key::Backspace);
+    rt.frame(0.2);
+    let remove = next_page_rpc(&rx, "shortcuts.remove");
+    assert_eq!(remove["params"]["input"], json!({"command":"chat.new"}));
+    reply(&mut rt, &remove, shortcut_snapshot(|_| {}));
 
     rt.click(keys);
     rt.frame(0.2);
     assert!(shows(&rt, "Record key") && rt.find(keys).is_none());
-    assert_eq!(rect(&rt, "shortcut-sidebar.toggle-0-recorder")[3], 32.);
+    assert_eq!(rect(&rt, "shortcut-sidebar.toggle-recorder")[3], 32.);
     press(&mut rt, rune::Key::Escape);
     rt.frame(0.2);
     assert!(
@@ -226,7 +263,7 @@ fn settings_record_clear_and_reset_a_shortcut_and_warn_about_a_shared_key() {
     let set = next_page_rpc(&rx, "shortcuts.set");
     assert_eq!(
         set["params"]["input"],
-        json!({"command":"sidebar.toggle","key":"mod+b","replace":{"key":"mod+b"}}),
+        json!({"command":"sidebar.toggle","key":"mod+b","only":true}),
         "a key pressed while recording is recorded, not run"
     );
     assert_eq!(sidebar_width(&rt), 280.);
@@ -259,7 +296,7 @@ fn settings_record_clear_and_reset_a_shortcut_and_warn_about_a_shared_key() {
     assert!(shows(&rt, "Also bound to Open command palette"));
     assert!(shows(&rt, "Also bound to Toggle sidebar") && shows(&rt, "2 shortcuts conflict"));
 
-    rt.click("shortcut-sidebar.toggle-0-reset");
+    rt.click("shortcut-sidebar.toggle-reset");
     rt.frame(0.2);
     let reset = next_page_rpc(&rx, "shortcuts.reset");
     assert_eq!(reset["params"]["input"], json!({"command":"sidebar.toggle"}));
@@ -272,10 +309,7 @@ fn settings_record_clear_and_reset_a_shortcut_and_warn_about_a_shared_key() {
     press(&mut rt, rune::Key::Backspace);
     rt.frame(0.2);
     let remove = next_page_rpc(&rx, "shortcuts.remove");
-    assert_eq!(
-        remove["params"]["input"],
-        json!({"command":"sidebar.toggle","key":"mod+b"})
-    );
+    assert_eq!(remove["params"]["input"], json!({"command":"sidebar.toggle"}));
     let unassigned = shortcut_snapshot(|bindings| {
         let binding = bindings
             .iter_mut()

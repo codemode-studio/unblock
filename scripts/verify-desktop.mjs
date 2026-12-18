@@ -607,15 +607,15 @@ await verify(async (socket) => {
       await tap("spaces");
       await tap("open-settings");
       await tap("settings-nav-shortcuts");
-      const keys = "shortcut-sidebar.toggle-0-keys";
+      const keys = "shortcut-sidebar.toggle-keys";
       await wait({ key: keys });
       const defaults = await capture("settings-shortcuts");
-      assert.ok(!defaults.some((e) => e.key === "shortcut-sidebar.toggle-0-reset"));
+      assert.ok(!defaults.some((e) => e.key === "shortcut-sidebar.toggle-reset"));
       await tap(keys);
-      await wait({ key: "shortcut-sidebar.toggle-0-recorder" });
+      await wait({ key: "shortcut-sidebar.toggle-recorder" });
       await capture("settings-shortcuts-recording");
       await chord("e");
-      await wait({ key: "shortcut-sidebar.toggle-0-reset" });
+      await wait({ key: "shortcut-sidebar.toggle-reset" });
       await capture("settings-shortcuts-custom");
       const toggles = (await run("shortcuts.list")).bindings.filter(
         (binding) => binding.command === "sidebar.toggle",
@@ -634,7 +634,7 @@ await verify(async (socket) => {
       await tap("spaces");
       await tap("open-settings");
       await tap("settings-nav-shortcuts");
-      await tap("shortcut-sidebar.toggle-0-reset");
+      await tap("shortcut-sidebar.toggle-reset");
       await wait({ key: keys, text: "B" });
       await tap("workspace-page-close");
       await chord("b");

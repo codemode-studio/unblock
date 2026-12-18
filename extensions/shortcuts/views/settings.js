@@ -87,8 +87,7 @@ module.exports = function createShortcutsSettingsViews(host) {
     saving = host.invoke(command, input);
   }
 
-  function recorder(state, binding, id) {
-    const replace = { key: binding.key, ...(binding.when ? { when: binding.when } : {}) };
+  function recorder(state, command, keys, id) {
     const stop = () => {
       if (recording === id) recording = null;
     };
@@ -96,13 +95,13 @@ module.exports = function createShortcutsSettingsViews(host) {
       {
         focus: id + "-recorder",
         onCancel: stop,
-        onClear: () => save(state, "shortcuts.remove", { command: binding.command, ...replace }),
+        onClear: keys.length ? () => save(state, "shortcuts.remove", { command }) : stop,
         onRecord: ({ key }) =>
           save(state, "shortcuts.set", {
-            command: binding.command,
+            command,
             key,
-            ...(binding.when && !binding.unassigned ? { when: binding.when } : {}),
-            replace,
+            ...(keys[0]?.when ? { when: keys[0].when } : {}),
+            only: true,
           }),
       },
       [
@@ -132,41 +131,53 @@ module.exports = function createShortcutsSettingsViews(host) {
     );
   }
 
-  function bindingRow(state, entry, title, index, titles) {
-    const id = "shortcut-" + entry.command + "-" + index;
+  function commandRow(state, command, entries, titles) {
+    const id = "shortcut-" + command.id;
+    const keys = entries.filter((entry) => !entry.unassigned);
+    const chords = keys.map((entry) => keymap.keycaps(entry.shortcut));
     const start = state.disabled ? undefined : () => (recording = id);
-    const conflict = entry.conflicts.length
-      ? "Also bound to " + entry.conflicts.map((command) => titles.get(command)).join(", ")
-      : null;
-    return setting(id, title, conflict, [
-      entry.source === "custom" && recording !== id
-        ? iconButton({
-            key: id + "-reset",
-            title: "Reset to default",
-            symbol: "revert",
-            onPress: state.disabled
-              ? undefined
-              : () => save(state, "shortcuts.reset", { command: entry.command }),
-          })
+    const conflicts = [...new Set(entries.flatMap((entry) => entry.conflicts))];
+    return setting(
+      id,
+      command.title,
+      conflicts.length
+        ? "Also bound to " + conflicts.map((other) => titles.get(other)).join(", ")
         : null,
-      recording === id
-        ? recorder(state, entry, id)
-        : entry.unassigned
-          ? button({ key: id + "-keys", title: "Set shortcut", showTitle: true, onPress: start })
-          : row(
-              {
-                key: id + "-keys",
-                role: "button",
-                label: title + ": " + keymap.keycaps(entry.shortcut).join(" "),
-                focusable: !!start,
-                onPress: start,
-                h: 32,
-                gap: 4,
-                align: "center",
-              },
-              keymap.keycaps(entry.shortcut).map((text) => keycap(text)),
-            ),
-    ]);
+      [
+        entries.some((entry) => entry.source === "custom") && recording !== id
+          ? iconButton({
+              key: id + "-reset",
+              title: "Reset to default",
+              symbol: "revert",
+              onPress: state.disabled
+                ? undefined
+                : () => save(state, "shortcuts.reset", { command: command.id }),
+            })
+          : null,
+        recording === id
+          ? recorder(state, command.id, keys, id)
+          : chords.length
+            ? row(
+                {
+                  key: id + "-keys",
+                  role: "button",
+                  label: command.title + ": " + chords.map((caps) => caps.join(" ")).join(", "),
+                  focusable: !!start,
+                  onPress: start,
+                  h: 32,
+                  gap: 12,
+                  align: "center",
+                },
+                chords.map((caps) =>
+                  row(
+                    { gap: 4, align: "center" },
+                    caps.map((text) => keycap(text)),
+                  ),
+                ),
+              )
+            : button({ key: id + "-keys", title: "Set shortcut", showTitle: true, onPress: start }),
+      ],
+    );
   }
 
   return {
@@ -221,11 +232,10 @@ module.exports = function createShortcutsSettingsViews(host) {
             : null,
           ...groups.map((group) => {
             const members = commands.filter((command) => command.group === group.id);
-            const rows = members.flatMap((command) =>
-              bindings
-                .filter((entry) => entry.command === command.id)
-                .map((entry, index) => bindingRow(state, entry, command.title, index, titles)),
-            );
+            const rows = members.flatMap((command) => {
+              const entries = bindings.filter((entry) => entry.command === command.id);
+              return entries.length ? [commandRow(state, command, entries, titles)] : [];
+            });
             return rows.length
               ? col({ key: "shortcuts-group-" + group.id, w: "full", shrink: false }, [
                   heading("shortcuts-heading-" + group.id, group.title),

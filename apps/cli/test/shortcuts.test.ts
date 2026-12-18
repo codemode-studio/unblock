@@ -178,6 +178,48 @@ describe("keyboard shortcuts", () => {
   );
 
   it(
+    "gives a command with two keys a single one, and takes every key away at once",
+    SLOW,
+    async () => {
+      const result = await kernel.run(
+        Effect.gen(function* () {
+          const only = yield* invoke<Snapshot>("shortcuts.set", {
+            command: "chat.new",
+            key: "mod+shift+y",
+            when: "!terminalFocus",
+            only: true,
+          });
+          const added = yield* invoke<Snapshot>("shortcuts.set", {
+            command: "chat.new",
+            key: "mod+alt+y",
+          });
+          const removed = yield* invoke<Snapshot>("shortcuts.remove", { command: "chat.new" });
+          const again = yield* invoke<Snapshot>("shortcuts.remove", { command: "chat.new" });
+          const reset = yield* invoke<Snapshot>("shortcuts.reset", { command: "chat.new" });
+          return { only, added, removed, again, reset };
+        }),
+      );
+      const keys = (snapshot: Snapshot) => of(snapshot, "chat.new").map((each) => each.key);
+
+      expect(of(result.only, "chat.new")).toEqual([
+        {
+          key: "mod+shift+y",
+          when: "!terminalFocus",
+          source: "custom",
+          unassigned: false,
+          conflicts: [],
+        },
+      ]);
+      expect(keys(result.added)).toEqual(["mod+shift+y", "mod+alt+y"]);
+      expect(of(result.removed, "chat.new")).toEqual([
+        { key: "mod+shift+y", when: "false", source: "custom", unassigned: true, conflicts: [] },
+      ]);
+      expect(of(result.again, "chat.new")).toEqual(of(result.removed, "chat.new"));
+      expect(keys(result.reset)).toEqual(["mod+n", "mod+shift+o"]);
+    },
+  );
+
+  it(
     "refuses a thread's agent, an unknown command and a key that is not one, and changes nothing",
     SLOW,
     async () => {

@@ -301,12 +301,16 @@ const replace = (
 };
 
 /**
- * Binds `key` to a command beside the keys it already has, or in place of `replace`. Giving an
- * unassigned command a key again brings back its default condition unless `when` names one.
+ * Binds `key` to a command beside the keys it already has, in place of `replace`, or with `only`
+ * in place of them all. Giving an unassigned command a key again brings back its default
+ * condition unless `when` names one.
  */
 export const set = Effect.fnUntraced(function* (
   rules: ReadonlyArray<StoredRule>,
-  input: Target & { readonly replace?: Omit<Target, "command"> | undefined },
+  input: Target & {
+    readonly replace?: Omit<Target, "command"> | undefined;
+    readonly only?: boolean | undefined;
+  },
 ) {
   yield* known(input.command);
   const { custom } = split(rules);
@@ -321,10 +325,14 @@ export const set = Effect.fnUntraced(function* (
       ? original?.when
       : input.when;
   const rule = yield* target({ ...input, when: inherits });
-  const kept = before.filter(
-    (each) =>
-      each.when !== NEVER && !same(each, rule) && (replaced === undefined || !same(each, replaced)),
-  );
+  const kept = input.only
+    ? []
+    : before.filter(
+        (each) =>
+          each.when !== NEVER &&
+          !same(each, rule) &&
+          (replaced === undefined || !same(each, replaced)),
+      );
   const next = replace(rules, input.command, [...kept, rule]);
   return next.length > MAX_KEYBINDINGS_COUNT
     ? yield* new ShortcutRefused({
@@ -334,27 +342,37 @@ export const set = Effect.fnUntraced(function* (
 });
 
 /**
- * Takes one key away from a command. A command left with no key keeps a rule that never
- * applies, so its default does not come back until it is reset.
+ * Takes one key away from a command, or all of them when `key` is left out. A command left with
+ * no key keeps a rule that never applies, so its default does not come back until it is reset.
  */
 export const remove = Effect.fnUntraced(function* (
   rules: ReadonlyArray<StoredRule>,
-  input: Target,
+  input: Omit<Target, "key"> & { readonly key?: string | undefined },
 ) {
   yield* known(input.command);
-  const removed = yield* target(input);
   const before = current(split(rules).custom, input.command);
+  const { command, key } = input;
+  const hasDefault = defaults.some((rule) => rule.command === command);
+  if (key === undefined) {
+    const assigned = before.find((rule) => rule.when !== NEVER);
+    if (assigned === undefined) return rules;
+    return replace(
+      rules,
+      command,
+      hasDefault ? [yield* target({ command, key: assigned.key, when: NEVER })] : [],
+    );
+  }
+  const removed = yield* target({ ...input, key });
   if (!before.some((rule) => same(rule, removed))) {
     return yield* new ShortcutRefused({
       reason: `${input.command} has no shortcut ${removed.key}${removed.when === undefined ? "" : ` when ${removed.when}`}. See its shortcuts with \`un run shortcuts.list\`.`,
     });
   }
   const kept = before.filter((rule) => !same(rule, removed));
-  const hasDefault = defaults.some((rule) => rule.command === input.command);
   if (kept.length > 0 || removed.when === NEVER || !hasDefault) {
-    return replace(rules, input.command, kept);
+    return replace(rules, command, kept);
   }
-  return replace(rules, input.command, [yield* target({ ...input, when: NEVER })]);
+  return replace(rules, command, [yield* target({ command, key, when: NEVER })]);
 });
 
 /** Forgets every saved rule, or those of one command, so the defaults answer again. */
