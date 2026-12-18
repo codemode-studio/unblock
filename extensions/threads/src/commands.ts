@@ -9,7 +9,7 @@ import {
   fenced,
   type LinkOrigin,
   linkConnection,
-  rank,
+  mayGrant,
 } from "@unblock/contracts/caller";
 import { levelNeeded } from "@unblock/contracts/command";
 import {
@@ -633,7 +633,7 @@ export const threadOf = (caller: Caller, threadId: ThreadId | undefined) =>
 
 /** Nobody hands an agent more access than they have themselves. */
 export const atLeast = (caller: Caller, mode: AccessLevel, doing: string) =>
-  rank(caller.level) >= rank(mode)
+  mayGrant(caller, mode)
     ? Effect.void
     : refuse(`${doing} needs the ${mode} level; this caller has ${caller.level}.`);
 
