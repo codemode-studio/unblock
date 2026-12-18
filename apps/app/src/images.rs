@@ -1,6 +1,7 @@
 use base64::{Engine, engine::general_purpose::STANDARD};
 use rune::{Image, ImageCache, Pixels};
 use std::{
+    cell::RefCell,
     collections::{HashMap, VecDeque},
     path::{Path, PathBuf},
     sync::{
@@ -30,19 +31,32 @@ const PROJECT_ICONS: [(&str, &[u8]); 4] = [
 
 const MAX_CACHED_IMAGES: usize = 128;
 
-static REVISION: AtomicU64 = AtomicU64::new(0);
 static WAKER: LazyLock<Mutex<Option<rune::Waker>>> = LazyLock::new(|| Mutex::new(None));
 
-static CACHE: LazyLock<ImageCache> = LazyLock::new(|| {
-    ImageCache::new(Arc::new(|| {
-        REVISION.fetch_add(1, Ordering::AcqRel);
-        if let Ok(guard) = WAKER.lock()
-            && let Some(waker) = guard.as_ref()
-        {
-            waker();
+struct Loaded {
+    revision: Arc<AtomicU64>,
+    cache: ImageCache,
+    handles: RefCell<HandleRing>,
+}
+
+thread_local! {
+    static LOADED: Loaded = {
+        let revision = Arc::new(AtomicU64::new(0));
+        let decoded = revision.clone();
+        Loaded {
+            revision,
+            cache: ImageCache::new(Arc::new(move || {
+                decoded.fetch_add(1, Ordering::AcqRel);
+                if let Ok(guard) = WAKER.lock()
+                    && let Some(waker) = guard.as_ref()
+                {
+                    waker();
+                }
+            })),
+            handles: RefCell::default(),
         }
-    }))
-});
+    };
+}
 
 #[derive(Default)]
 struct HandleRing {
@@ -70,8 +84,6 @@ impl HandleRing {
     }
 }
 
-static HANDLES: LazyLock<Mutex<HandleRing>> = LazyLock::new(|| Mutex::new(HandleRing::default()));
-
 pub fn set_waker(waker: rune::Waker) {
     if let Ok(mut guard) = WAKER.lock() {
         *guard = Some(waker);
@@ -79,7 +91,7 @@ pub fn set_waker(waker: rune::Waker) {
 }
 
 pub fn revision() -> u64 {
-    REVISION.load(Ordering::Acquire)
+    LOADED.with(|loaded| loaded.revision.load(Ordering::Acquire))
 }
 
 pub fn get(src: &str) -> Option<&'static Pixels> {
@@ -97,48 +109,37 @@ pub fn resolve_image(src: &str, cwd: Option<&str>) -> Option<Image> {
     if trimmed.is_empty() || trimmed.contains('\0') {
         return None;
     }
-    if let Some(bytes) = PROJECT_ICONS
-        .iter()
-        .find_map(|(k, v)| (*k == trimmed).then_some(*v))
-    {
-        let key = format!("builtin:{trimmed}");
-        if let Ok(guard) = HANDLES.lock()
-            && let Some(entry) = guard.get(&key)
+    LOADED.with(|loaded| {
+        let cache = &loaded.cache;
+        let once = |key: String, load: &dyn Fn() -> Option<Image>| {
+            if let Some(entry) = loaded.handles.borrow().get(&key) {
+                return entry.clone();
+            }
+            let img = load();
+            loaded.handles.borrow_mut().insert(key, img.clone());
+            img
+        };
+        if let Some(bytes) = PROJECT_ICONS
+            .iter()
+            .find_map(|(k, v)| (*k == trimmed).then_some(*v))
         {
-            return entry.clone();
+            return once(format!("builtin:{trimmed}"), &|| Some(cache.load(bytes)));
         }
-        let img = CACHE.load(bytes);
-        if let Ok(mut guard) = HANDLES.lock() {
-            guard.insert(key, Some(img.clone()));
+        if trimmed.starts_with("data:") {
+            let key = format!("data:{}", blake3_hex(trimmed.as_bytes()));
+            return once(key, &|| decode_data_url(cache, trimmed));
         }
-        return Some(img);
-    }
-    if trimmed.starts_with("data:") {
-        let key = format!("data:{}", blake3_hex(trimmed.as_bytes()));
-        if let Ok(guard) = HANDLES.lock()
-            && let Some(entry) = guard.get(&key)
-        {
-            return entry.clone();
-        }
-        let img = decode_data_url(trimmed);
-        if let Ok(mut guard) = HANDLES.lock() {
-            guard.insert(key, img.clone());
-        }
-        return img;
-    }
-    let key = format!("file:{}\0{trimmed}", cwd.unwrap_or_default());
-    if let Ok(guard) = HANDLES.lock()
-        && let Some(entry) = guard.get(&key)
-    {
-        return entry.clone();
-    }
-    let img = resolve_in_folder(trimmed, cwd)
-        .filter(|path| std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() > 0))
-        .map(|path| CACHE.file(&path, 744.0, 2.0));
-    if let Ok(mut guard) = HANDLES.lock() {
-        guard.insert(key, img.clone());
-    }
-    img
+        once(
+            format!("file:{}\0{trimmed}", cwd.unwrap_or_default()),
+            &|| {
+                resolve_in_folder(trimmed, cwd)
+                    .filter(|path| {
+                        std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() > 0)
+                    })
+                    .map(|path| cache.file(&path, 744.0, 2.0))
+            },
+        )
+    })
 }
 
 pub fn resolve_in_folder(src: &str, folder: Option<&str>) -> Option<PathBuf> {
@@ -174,7 +175,7 @@ pub fn resolve_local_path(src: &str, cwd: Option<&str>) -> Option<PathBuf> {
     Some(Path::new(base).join(path))
 }
 
-fn decode_data_url(url: &str) -> Option<Image> {
+fn decode_data_url(cache: &ImageCache, url: &str) -> Option<Image> {
     let rest = url.strip_prefix("data:")?;
     let (meta, payload) = rest.split_once(',')?;
     let mime = meta.split(';').next().unwrap_or("").trim();
@@ -190,7 +191,7 @@ fn decode_data_url(url: &str) -> Option<Image> {
     if bytes.is_empty() {
         return None;
     }
-    Some(CACHE.load_mime(bytes, mime, 744.0, 2.0))
+    Some(cache.load_mime(bytes, mime, 744.0, 2.0))
 }
 
 fn percent_decode(input: &str) -> String {

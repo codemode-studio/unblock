@@ -38,7 +38,6 @@ const MAX_HTML_BYTES: u64 = 16 * 1024 * 1024;
 const REFUSING_PROXY: &str = "127.0.0.1:9";
 const PROXY_LOOPBACK_TOO: &str = "<-loopback>";
 
-static REVISION: AtomicU64 = AtomicU64::new(0);
 static WAKER: LazyLock<Mutex<Option<rune::Waker>>> = LazyLock::new(|| Mutex::new(None));
 
 pub fn set_waker(waker: rune::Waker) {
@@ -48,15 +47,24 @@ pub fn set_waker(waker: rune::Waker) {
 }
 
 pub fn revision() -> u64 {
-    REVISION.load(Ordering::Acquire)
+    STORE.with(|store| store.changes.count())
 }
 
-fn wake() {
-    REVISION.fetch_add(1, Ordering::AcqRel);
-    if let Ok(guard) = WAKER.lock()
-        && let Some(waker) = guard.as_ref()
-    {
-        waker();
+#[derive(Clone, Default)]
+struct Changes(Arc<AtomicU64>);
+
+impl Changes {
+    fn count(&self) -> u64 {
+        self.0.load(Ordering::Acquire)
+    }
+
+    fn wake(&self) {
+        self.0.fetch_add(1, Ordering::AcqRel);
+        if let Ok(guard) = WAKER.lock()
+            && let Some(waker) = guard.as_ref()
+        {
+            waker();
+        }
     }
 }
 
@@ -189,11 +197,11 @@ struct Link {
 
 impl Link {
     #[cfg(not(test))]
-    fn start() -> Self {
+    fn start(changes: Changes) -> Self {
         let (tx, rx) = mpsc::channel();
         let thread = std::thread::Builder::new()
             .name("unblock-web-surface".into())
-            .spawn(move || worker_loop(rx))
+            .spawn(move || worker_loop(rx, changes))
             .expect("spawn web surface worker");
         Self {
             send: Box::new(move |cmd| {
@@ -204,10 +212,11 @@ impl Link {
     }
 
     #[cfg(test)]
-    fn start() -> Self {
-        Self::inline(Worker::<CdpBrowser>::new(Box::new(|| {
-            Err("Tests install web_surface::fake to open a preview.".into())
-        })))
+    fn start(changes: Changes) -> Self {
+        Self::inline(Worker::<CdpBrowser>::new(
+            Box::new(|| Err("Tests install web_surface::fake to open a preview.".into())),
+            changes,
+        ))
     }
 
     #[cfg(test)]
@@ -230,6 +239,7 @@ struct Shown {
 
 #[derive(Default)]
 struct Store {
+    changes: Changes,
     surfaces: RefCell<HashMap<String, Shown>>,
     clicked: RefCell<Option<String>>,
     link: RefCell<Option<Link>>,
@@ -243,7 +253,11 @@ const SWEEP: rune::WakeKey = rune::WakeKey::new(0x7773_7770);
 
 impl Store {
     fn send(&self, cmd: WorkerCmd) {
-        (self.link.borrow_mut().get_or_insert_with(Link::start).send)(cmd);
+        (self
+            .link
+            .borrow_mut()
+            .get_or_insert_with(|| Link::start(self.changes.clone()))
+            .send)(cmd);
     }
 
     fn mount(&self, spec: &SurfaceSpec, card: &str) -> Option<Arc<Mutex<SurfaceSnapshot>>> {
@@ -392,8 +406,10 @@ pub fn render_surface_card(
                 surface_hover,
             )
             .on_press(move |_: &mut Window, tx: &mut rune::Tx| {
-                STORE.with(|store| store.reload(&reload_spec));
-                wake();
+                STORE.with(|store| {
+                    store.reload(&reload_spec);
+                    store.changes.wake();
+                });
                 tx.instant();
             }),
         );
@@ -472,8 +488,10 @@ pub fn render_surface_card(
                 )
                 .fill(surface_2)
                 .on_press(move |_: &mut Window, tx: &mut rune::Tx| {
-                    STORE.with(|store| store.clicked.replace(Some(id.clone())));
-                    wake();
+                    STORE.with(|store| {
+                        store.clicked.replace(Some(id.clone()));
+                        store.changes.wake();
+                    });
                     tx.instant();
                 }),
             )
@@ -714,6 +732,7 @@ struct Tab {
     target_id: String,
     snapshot: Arc<Mutex<SurfaceSnapshot>>,
     last_frame: Option<u64>,
+    changes: Changes,
 }
 
 impl Tab {
@@ -740,7 +759,7 @@ impl Tab {
             !was_ready
         };
         if became_ready {
-            wake();
+            self.changes.wake();
         }
     }
 }
@@ -838,11 +857,13 @@ struct Worker<B: Cdp> {
     offline_context: Option<String>,
     tabs: HashMap<String, Tab>,
     surface_of_session: HashMap<String, String>,
+    changes: Changes,
 }
 
 impl<B: Cdp> Worker<B> {
-    fn new(launch: Box<dyn FnMut() -> Result<B, String>>) -> Self {
+    fn new(launch: Box<dyn FnMut() -> Result<B, String>>, changes: Changes) -> Self {
         Self {
+            changes,
             launch,
             browser: None,
             offline_context: None,
@@ -863,7 +884,7 @@ impl<B: Cdp> Worker<B> {
                     }
                     Err(err) => {
                         snapshot.lock().unwrap().status = SurfaceStatus::Error(err);
-                        wake();
+                        self.changes.wake();
                     }
                 }
             }
@@ -989,6 +1010,7 @@ impl<B: Cdp> Worker<B> {
             target_id,
             snapshot,
             last_frame: None,
+            changes: self.changes.clone(),
         };
         if let Ok(shot) = cdp.call(
             Some(&tab.session_id),
@@ -1039,8 +1061,8 @@ impl<B: Cdp> Worker<B> {
 }
 
 #[cfg(not(test))]
-fn worker_loop(rx: mpsc::Receiver<WorkerCmd>) {
-    let mut worker = Worker::new(Box::new(CdpBrowser::launch));
+fn worker_loop(rx: mpsc::Receiver<WorkerCmd>, changes: Changes) {
+    let mut worker = Worker::new(Box::new(CdpBrowser::launch), changes);
     loop {
         let cmd = if worker.tabs.is_empty() {
             match rx.recv() {
@@ -1812,8 +1834,13 @@ pub(crate) mod fake {
 
     pub(crate) fn install() -> Calls {
         let calls = Calls::default();
-        let worker = Worker::new(Browser::launcher(&calls, &Events::default()));
-        STORE.with(|store| store.link.replace(Some(Link::inline(worker))));
+        STORE.with(|store| {
+            let worker = Worker::new(
+                Browser::launcher(&calls, &Events::default()),
+                store.changes.clone(),
+            );
+            store.link.replace(Some(Link::inline(worker)));
+        });
         calls
     }
 
@@ -1868,7 +1895,10 @@ mod tests {
     #[test]
     fn a_repeated_frame_is_not_drawn_again() {
         let events = fake::Events::default();
-        let mut worker = Worker::new(fake::Browser::launcher(&fake::Calls::default(), &events));
+        let mut worker = Worker::new(
+            fake::Browser::launcher(&fake::Calls::default(), &events),
+            Changes::default(),
+        );
         let snapshot = Arc::<Mutex<SurfaceSnapshot>>::default();
         worker.handle(WorkerCmd::Open {
             spec: html("a", "<p>a</p>"),
@@ -1895,7 +1925,7 @@ mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
         let port = listener.local_addr().unwrap().port();
-        let mut worker = Worker::new(Box::new(CdpBrowser::launch));
+        let mut worker = Worker::new(Box::new(CdpBrowser::launch), Changes::default());
         let snapshot = Arc::<Mutex<SurfaceSnapshot>>::default();
         worker.handle(WorkerCmd::Open {
             spec: html("offline", "<p>offline</p>"),
