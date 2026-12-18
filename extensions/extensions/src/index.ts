@@ -229,6 +229,12 @@ export default Extension.make({
     const changes = yield* Store.collection(Changes);
     const removals = yield* Store.collection(Removals);
     const removedFolders = path.join((yield* DataDirectory).path, "removed");
+    const removedFolder = (name: string) => {
+      const base = path.basename(name);
+      return base === "" || base === "." || base === ".."
+        ? undefined
+        : path.join(removedFolders, base);
+    };
     const setupCompleted = yield* Store.value("setupCompleted", Schema.Boolean);
     const oneAtATime = yield* Semaphore.make(1);
 
@@ -381,7 +387,8 @@ export default Extension.make({
               );
             }
             const now = yield* DateTime.now;
-            const folder = path.join(removedFolders, `${id}-${DateTime.toEpochMillis(now)}`);
+            const name = `${id}-${DateTime.toEpochMillis(now)}`;
+            const folder = path.join(removedFolders, name);
             yield* fs.makeDirectory(removedFolders, { recursive: true });
             yield* fs.rename(root, folder);
             const change = yield* record(id, `Remove ${id}`, caller);
@@ -392,18 +399,22 @@ export default Extension.make({
             yield* removals.put({
               change: change.id,
               extension: id,
-              folder,
+              folder: name,
               at: DateTime.formatIso(now),
               disabled: status?.enabled === false,
             });
             const kept = (yield* removals.query()).toSorted((a, b) => b.at.localeCompare(a.at));
             yield* Effect.forEach(
               kept.slice(REMOVED_KEPT),
-              (old) =>
-                Effect.andThen(
-                  fs.remove(old.folder, { recursive: true, force: true }),
+              (old) => {
+                const stale = removedFolder(old.folder);
+                return Effect.andThen(
+                  stale === undefined
+                    ? Effect.void
+                    : fs.remove(stale, { recursive: true, force: true }),
                   removals.delete(old.change),
-                ),
+                );
+              },
               { discard: true },
             );
             return change;
@@ -423,9 +434,10 @@ export default Extension.make({
           }
           const message = commitMessage(`Undo: ${change.title}`, change.extension, caller);
           const removal = Option.getOrUndefined(yield* removals.get(change.id));
-          if (removal !== undefined && (yield* fs.exists(removal.folder))) {
+          const kept = removal === undefined ? undefined : removedFolder(removal.folder);
+          if (removal !== undefined && kept !== undefined && (yield* fs.exists(kept))) {
             if (removal.disabled) yield* extensions.disableMissing(change.extension);
-            yield* fs.rename(removal.folder, path.join(space, change.extension));
+            yield* fs.rename(kept, path.join(space, change.extension));
             yield* repository.record(change.extension, message);
           } else {
             yield* repository.revert(change.id, message);

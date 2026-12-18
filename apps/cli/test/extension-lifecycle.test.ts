@@ -2,6 +2,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import * as NodeURL from "node:url";
 
 import * as KernelClient from "@unblock/client";
@@ -24,6 +25,7 @@ import { runOptions } from "./test-signal.ts";
 const REPO = NodeURL.fileURLToPath(new URL("../../../", import.meta.url));
 const MAIN = NodePath.join(REPO, "apps/cli/src/main.ts");
 const SLOW = { timeout: 90_000 };
+const REMOVED_KEPT = 20;
 
 interface CliResult {
   readonly code: number | null;
@@ -165,6 +167,16 @@ const filesOf = (root: string) =>
       const content = NodeFS.readFileSync(NodePath.join(root, file));
       return `${file} ${NodeCrypto.createHash("sha1").update(content).digest("hex")}`;
     });
+
+const inStore = (home: string, statement: string, ...values: ReadonlyArray<string>) => {
+  const database = new DatabaseSync(NodePath.join(home, "spaces", "default", "data.db"));
+  try {
+    database.exec("PRAGMA busy_timeout = 5000");
+    database.prepare(statement).run(...values);
+  } finally {
+    database.close();
+  }
+};
 
 const nestedRepository = (folder: string) => {
   NodeFS.mkdirSync(folder, { recursive: true });
@@ -418,6 +430,74 @@ describe("extension lifecycle and per-space setup", () => {
             overriding: "space",
             afterOverrideRemoved: "builtin",
             removedOnceNothingRequiresIt: true,
+          });
+        } finally {
+          await stopSpace(home, env);
+        }
+      });
+    },
+  );
+
+  it(
+    "reaches a removed extension's folder only inside the space's removal folder, to prune it or to bring it back",
+    SLOW,
+    async () => {
+      await withShortFolder(async (runtime) => {
+        const home = NodePath.join(runtime, "home");
+        const env = { XDG_RUNTIME_DIR: runtime };
+        const extensions = NodePath.join(home, "spaces", "default", "extensions");
+        writeSpaceExtension(home, "default", "pruned", { code: simpleExtension("pruned", "one") });
+        const undone = writeSpaceExtension(home, "default", "undone", {
+          code: simpleExtension("undone", "two"),
+        });
+        const outside = (name: string) => {
+          const folder = NodePath.join(runtime, "outside", name);
+          NodeFS.mkdirSync(folder, { recursive: true });
+          NodeFS.writeFileSync(NodePath.join(folder, "keep.txt"), name);
+          return folder;
+        };
+        const prunedTarget = outside("pruned-target");
+        const undoneTarget = outside("undone-target");
+        const pointAt = (change: string, folder: string) =>
+          inStore(
+            home,
+            `UPDATE store_documents SET data = json_set(data, '$.folder', ?)
+              WHERE extension_id = 'extensions' AND collection = 'removals' AND key = ?`,
+            folder,
+            change,
+          );
+
+        try {
+          const info = await startSpace(home, env);
+          const result = await onSocket(
+            info.socket,
+            Effect.gen(function* () {
+              const person: Caller = { who: "person", level: "full-access" };
+              yield* active("undone");
+
+              pointAt((yield* removeAs(person, "pruned")).id, prunedTarget);
+              for (let index = 0; index < REMOVED_KEPT - 1; index++) {
+                const root = NodePath.join(extensions, `bulk-${index + 10}`);
+                NodeFS.mkdirSync(root);
+                NodeFS.writeFileSync(NodePath.join(root, "notes.md"), "notes");
+                yield* removeAs(person, `bulk-${index + 10}`);
+              }
+              const last = yield* removeAs(person, "undone");
+              pointAt(last.id, undoneTarget);
+              yield* invoke("extensions.undo", { change: last.id });
+
+              return {
+                prunedTargetKept: NodeFS.existsSync(NodePath.join(prunedTarget, "keep.txt")),
+                undoneTargetKept: NodeFS.existsSync(NodePath.join(undoneTarget, "keep.txt")),
+                broughtBack: NodeFS.readdirSync(undone).toSorted(),
+              };
+            }),
+          );
+
+          expect(result).toEqual({
+            prunedTargetKept: true,
+            undoneTargetKept: true,
+            broughtBack: ["extension.json", "src"],
           });
         } finally {
           await stopSpace(home, env);
