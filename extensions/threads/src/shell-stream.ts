@@ -78,8 +78,23 @@ const boundedSnapshot = Effect.fnUntraced(function* (window: Sidebar.Input = {})
   });
 });
 
-const shellItems = (after: number | undefined, window?: Sidebar.Input) =>
-  Stream.unwrap(
+/**
+ * The shell's items after `after`, or a snapshot and what follows it. Given `caughtUp`, that comes
+ * between what was already there when the subscription began and what happens after.
+ */
+const shellItems = <CaughtUp = never>(
+  after: number | undefined,
+  window?: Sidebar.Input,
+  caughtUp?: CaughtUp,
+) => {
+  const thenLive = <A, E, R, A2, E2, R2>(
+    already: Stream.Stream<A, E, R>,
+    live: Stream.Stream<A2, E2, R2>,
+  ) =>
+    caughtUp === undefined
+      ? Stream.concat(already, live)
+      : Stream.concat(already, Stream.concat(Stream.succeed(caughtUp), live));
+  return Stream.unwrap(
     Effect.gen(function* () {
       const threadManagement = yield* ThreadManagementService.ThreadManagementService;
       const applicationEvents = yield* OrchestrationEventStore.OrchestrationEventStore;
@@ -173,7 +188,7 @@ const shellItems = (after: number | undefined, window?: Sidebar.Input) =>
         );
 
       const snapshotThenLive = Effect.map(loadSnapshot, (snapshot) =>
-        Stream.concat(
+        thenLive(
           Stream.fromIterable(
             shellStreamItemsFromInitialSnapshot({ snapshot, resolvedRepositoryIdentityRoots: [] }),
           ),
@@ -215,7 +230,7 @@ const shellItems = (after: number | undefined, window?: Sidebar.Input) =>
           replayed = events.map(toShellApplicationEvent);
         }
       }
-      return Stream.concat(toShellStream(Stream.fromIterable(replayed)), liveFrom(highWater));
+      return thenLive(toShellStream(Stream.fromIterable(replayed)), liveFrom(highWater));
     }).pipe(
       Effect.mapError(
         () => new ShellStreamFailed({ message: "Failed to prepare the list of threads." }),
@@ -226,6 +241,7 @@ const shellItems = (after: number | undefined, window?: Sidebar.Input) =>
       () => new ShellStreamFailed({ message: "Failed while streaming the list of threads." }),
     ),
   );
+};
 
 export const subscribe = (input: Input, after: number | undefined) =>
   shellItems(after).pipe(
@@ -261,9 +277,10 @@ export const sidebar = (
   Stream.unwrap(
     Effect.map(Effect.context<ThreadManagementService.ThreadManagementService>(), (services) =>
       Sidebar.fromShell(
-        shellItems(undefined, input),
+        (appliedThrough) => shellItems(appliedThrough, input, Sidebar.CAUGHT_UP),
         {
           environmentId,
+          window: JSON.stringify(input),
           countOlderSettled: (before) =>
             countOlderSettled(before).pipe(
               Effect.provideContext(services),
