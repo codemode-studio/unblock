@@ -1,4 +1,4 @@
-import type { AccessLevel } from "@unblock/contracts/caller";
+import type { AccessLevel, Caller } from "@unblock/contracts/caller";
 import type { StreamItem } from "@unblock/contracts/stream";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
@@ -9,6 +9,12 @@ import type * as Stream from "effect/Stream";
 export interface As {
   readonly who: "automation" | "bot";
   readonly level: AccessLevel;
+  /**
+   * The caller whose request this call carries out, as a command's handler received it. The call
+   * keeps that caller's link and thread and never runs above its level, so a link's fence holds
+   * through the extension.
+   */
+  readonly for?: Caller | undefined;
 }
 
 export class CallsNotAllowed extends Schema.TaggedError<CallsNotAllowed>()("CallsNotAllowed", {

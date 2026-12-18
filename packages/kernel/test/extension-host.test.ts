@@ -4,7 +4,7 @@ import * as NodeURL from "node:url";
 
 import { AccessLevel, type Caller } from "@unblock/contracts/caller";
 import { ExtensionId, type ExtensionStatus } from "@unblock/contracts/extension";
-import { MachineId } from "@unblock/contracts/machine";
+import { DeviceId, MachineId } from "@unblock/contracts/machine";
 import { KernelRpcs, serialization } from "@unblock/contracts/rpc";
 import {
   Calls,
@@ -111,7 +111,8 @@ let lingering:
  * own activation while activating, and answers how that went). "relays:<id>"
  * runs `<id>.say` as an automation at read only, or at the level after an `@`
  * and as the caller kind after a second `@`, and answers its output or the
- * failure's tag. "admin" answers its `say`,
+ * failure's tag. "forwards:<id>" accepts links and runs `<id>.say` as an
+ * automation at full access for its own caller. "admin" answers its `say`,
  * which needs full access.
  */
 const loader = Layer.succeed(ExtensionLoader.ExtensionLoader, {
@@ -151,6 +152,22 @@ const loader = Layer.succeed(ExtensionLoader.ExtensionLoader, {
             const calls = yield* Calls.Calls;
             yield* Command.handle(say, () =>
               calls.run(target, {}, as).pipe(
+                Effect.map(String),
+                Effect.catch((failure) =>
+                  Effect.succeed(failure._tag === "CallFailed" ? failure.error : failure._tag),
+                ),
+              ),
+            );
+          }),
+        });
+      }
+      if (behavior.startsWith("forwards:")) {
+        const target = `${behavior.slice("forwards:".length)}.say`;
+        return Extension.make({
+          activate: Effect.gen(function* () {
+            const calls = yield* Calls.Calls;
+            yield* Command.handle({ ...say, expose: ["agent"], acceptsLinks: true }, (_, caller) =>
+              calls.run(target, {}, { who: "automation", level: "full-access", for: caller }).pipe(
                 Effect.map(String),
                 Effect.catch((failure) =>
                   Effect.succeed(failure._tag === "CallFailed" ? failure.error : failure._tag),
@@ -635,6 +652,57 @@ describe("ExtensionHost", () => {
       admin: "CommandNotAllowed",
       asPerson: "CallerRefused",
       byPerson: "ran",
+    });
+  });
+
+  it("keeps the link, thread and level of the caller an extension runs a command for, so the link's fence still holds", async () => {
+    setup();
+    write(space(), "target", "caller");
+    write(space(), "forwards", "forwards:target", ["commands"]);
+    const link = Schema.decodeSync(DeviceId)(`ed25519:${"B".repeat(43)}`);
+    const owner: Caller = { who: "person", level: "full-access" };
+    const caller: Caller = {
+      who: "agent",
+      level: "auto",
+      thread: "t1",
+      origin: { link, label: "fsearch" },
+    };
+
+    const result = await run(
+      Effect.gen(function* () {
+        const devices = yield* Devices.Devices;
+        const commands = yield* Commands.Commands;
+        const machine = devices.forExtension({
+          id: Schema.decodeSync(ExtensionId)("machines"),
+          manifest: { name: "machines", version: "1", capabilities: ["devices"] },
+        });
+        const { code } = yield* machine.pair({ level: "full-access", by: owner, kind: "link" });
+        yield* devices
+          .admit(
+            { key: link, binding: new Uint8Array(8), route: "direct", address: "a" },
+            { _tag: "Redeem", code, name: "fsearch" },
+            () => Effect.void,
+          )
+          .pipe(Effect.scoped);
+        const unfenced = yield* commands.invoke(
+          "forwards.say",
+          {},
+          { ...caller, level: "full-access" },
+        );
+        const fenced = yield* commands.invoke("forwards.say", {}, caller);
+        return { unfenced: JSON.parse(String(unfenced)) as unknown, fenced };
+      }),
+    );
+
+    expect(result).toEqual({
+      unfenced: {
+        who: "automation",
+        level: "full-access",
+        extension: "forwards",
+        thread: "t1",
+        origin: { link, label: "fsearch" },
+      },
+      fenced: "CommandFenced",
     });
   });
 
