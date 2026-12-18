@@ -2,6 +2,8 @@ import { AccessLevel, CallerKind } from "@unblock/contracts/caller";
 import * as Schema from "effect/Schema";
 
 export const MAX_STORED_EVENTS = 1_000;
+/** The most events a stream reader may be behind before a fresh snapshot replaces them. */
+export const STREAM_BUFFER = 256;
 export const MAX_SUBSCRIPTIONS = 200;
 export const MAX_PAYLOAD_BYTES = 16 * 1024;
 export const DEFAULT_LIST_LIMIT = 50;

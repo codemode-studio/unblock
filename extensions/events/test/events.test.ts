@@ -8,6 +8,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import * as Engine from "../src/engine.ts";
 import { matchesEvent, matchesPayload, matchesTopic } from "../src/match.ts";
+import { STREAM_BUFFER } from "../src/model.ts";
 import * as Trigger from "../src/trigger.ts";
 
 const memoryStorage = (): Store.Storage["Service"] => {
@@ -142,6 +143,39 @@ describe("events engine", () => {
     );
     expect(reloaded.next.event.seq).toBe(5);
     expect(reloaded.all.events.map((e) => e.seq)).toEqual([3, 4, 5]);
+  });
+
+  it("holds a stream reader that stopped no more than its buffer, then gives it a fresh snapshot and the events after it", async () => {
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const engine = yield* Engine.make();
+        const live = (yield* engine.subscribeLive)({ pattern: "ci.*", limit: 2, afterSeq: 0 });
+        const published = STREAM_BUFFER + 4;
+        for (let index = 0; index < published; index++) {
+          yield* engine.publish({
+            topic: index % 2 === 0 ? "ci.failed" : "bot.said",
+            source: "ci",
+          });
+        }
+        const next = Effect.map(Stream.runCollect(Stream.take(live, 1)), ([item]) =>
+          item?.kind === "snapshot"
+            ? { snapshot: item.events.map((event) => event.seq), latestSeq: item.latestSeq }
+            : { event: item?.event.seq },
+        );
+        const behind = yield* next;
+        yield* engine.publish({ topic: "ci.passed", source: "ci" });
+        return { published, behind, after: yield* next };
+      }).pipe(Effect.scoped, Effect.provideService(Store.Storage, memoryStorage())),
+    );
+
+    expect(result).toEqual({
+      published: result.published,
+      behind: {
+        snapshot: [result.published - 3, result.published - 1],
+        latestSeq: result.published,
+      },
+      after: { event: result.published + 1 },
+    });
   });
 
   it("rejects oversized payloads", async () => {

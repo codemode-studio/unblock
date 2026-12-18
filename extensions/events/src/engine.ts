@@ -8,6 +8,7 @@ import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
 
 import { matchesEvent } from "./match.ts";
 import {
@@ -19,6 +20,7 @@ import {
   MAX_STORED_EVENTS,
   MAX_SUBSCRIPTIONS,
   type MatchFilter,
+  STREAM_BUFFER,
   type Subscriber,
   Subscription,
 } from "./model.ts";
@@ -58,6 +60,15 @@ export interface ListInput {
   readonly limit?: number | undefined;
 }
 
+/** What a stream reader gets after its first snapshot: each event, or a snapshot when it fell behind. */
+export type Live =
+  | { readonly kind: "event"; readonly event: BusEvent }
+  | {
+      readonly kind: "snapshot";
+      readonly events: ReadonlyArray<BusEvent>;
+      readonly latestSeq: number;
+    };
+
 export interface SubscribeInput {
   readonly pattern: string;
   readonly match?: MatchFilter | undefined;
@@ -86,6 +97,7 @@ export const make = (options: { readonly maxStoredEvents?: number | undefined } 
     const seqStore = yield* Store.value("seq", Schema.Int);
     const gate = yield* Semaphore.make(1);
     const bus = yield* PubSub.unbounded<BusEvent>();
+    const streamed = yield* PubSub.sliding<BusEvent>(STREAM_BUFFER);
 
     const currentSeq = Effect.gen(function* () {
       const stored = yield* seqStore.get.pipe(Effect.mapError(mapStore));
@@ -154,6 +166,7 @@ export const make = (options: { readonly maxStoredEvents?: number | undefined } 
         );
         if (!result.duplicate) {
           yield* PubSub.publish(bus, result.event);
+          yield* PubSub.publish(streamed, result.event);
         }
         return result;
       });
@@ -253,6 +266,38 @@ export const make = (options: { readonly maxStoredEvents?: number | undefined } 
         } as const;
       });
 
+    /**
+     * Subscribes to what is published from now on, and gives the matching events after a sequence.
+     * A reader more than STREAM_BUFFER events behind loses them and gets a fresh snapshot in their
+     * place, then the events after it, so one that stops reading is held no more than that.
+     */
+    const subscribeLive = Effect.map(
+      PubSub.subscribe(streamed),
+      (subscription) =>
+        (input: Pick<ListInput, "pattern" | "match" | "limit"> & { readonly afterSeq: number }) => {
+          let seen = input.afterSeq;
+          return Stream.fromSubscription(subscription).pipe(
+            Stream.mapEffect((event): Effect.Effect<ReadonlyArray<Live>, Refused> => {
+              if (event.seq <= seen) return Effect.succeed([]);
+              if (event.seq === seen + 1) {
+                seen = event.seq;
+                return Effect.succeed(
+                  matchesEvent(event, input.pattern, input.match) ? [{ kind: "event", event }] : [],
+                );
+              }
+              return Effect.map(
+                list({ pattern: input.pattern, match: input.match, limit: input.limit }),
+                (fresh) => {
+                  seen = Math.max(fresh.latestSeq, event.seq);
+                  return [{ kind: "snapshot", ...fresh }];
+                },
+              );
+            }),
+            Stream.flattenIterable,
+          );
+        },
+    );
+
     return {
       publish,
       list,
@@ -261,7 +306,9 @@ export const make = (options: { readonly maxStoredEvents?: number | undefined } 
       subscribe,
       unsubscribe,
       listSubscriptions,
+      /** Every event as it is published, none dropped: what automations fire from. */
       subscribePubSub: PubSub.subscribe(bus),
+      subscribeLive,
     } as const;
   });
 

@@ -7,7 +7,6 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import type * as Engine from "./engine.ts";
-import { matchesEvent } from "./match.ts";
 import {
   BusEvent,
   DEFAULT_LIST_LIMIT,
@@ -267,7 +266,7 @@ export const register = (engine: Deferred.Deferred<Engine.Engine>) =>
       Stream.unwrap(
         Effect.gen(function* () {
           const bus = yield* ready;
-          const subscription = yield* bus.subscribePubSub;
+          const published = yield* bus.subscribeLive;
           const since = after ?? input.afterSeq;
           const limit = input.limit ?? DEFAULT_LIST_LIMIT;
           const { pattern, match } = input;
@@ -286,11 +285,10 @@ export const register = (engine: Deferred.Deferred<Engine.Engine>) =>
               latestSeq: backlog.latestSeq,
             },
           });
-          const live = Stream.fromSubscription(subscription).pipe(
-            Stream.filter(
-              (event) => event.seq > backlog.latestSeq && matchesEvent(event, pattern, match),
+          const live = published({ pattern, match, limit, afterSeq: backlog.latestSeq }).pipe(
+            Stream.map((item) =>
+              item.kind === "event" ? sent(item.event) : { sequence: item.latestSeq, item },
             ),
-            Stream.map(sent),
           );
           return Stream.concat(Stream.concat(snapshot, Stream.fromIterable(rest.map(sent))), live);
         }),
