@@ -25,10 +25,11 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
-import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as EffectStream from "effect/Stream";
+
+import * as Feeds from "./feeds.ts";
 
 export interface SettingsFile {
   readonly layer: SettingLayer;
@@ -133,7 +134,7 @@ const makeFor = Effect.fnUntraced(function* (registry: Registry["Service"], writ
   const { layers, withLayerLock, externalChanges } = yield* SettingsConfig;
 
   const writes = yield* Semaphore.make(1);
-  const events = yield* PubSub.unbounded<Event>();
+  const events = Feeds.make<Event>();
   let sequence = yield* Clock.currentTimeMillis;
   let owners = new Set<ExtensionId>();
   let lastPublished: Map<string, string> | undefined;
@@ -279,7 +280,7 @@ const makeFor = Effect.fnUntraced(function* (registry: Registry["Service"], writ
 
   const announce = (state: SettingState) =>
     Effect.suspend(() =>
-      PubSub.publish(events, { sequence: ++sequence, item: { _tag: "Changed", setting: state } }),
+      events.publish({ sequence: ++sequence, item: { _tag: "Changed", setting: state } }),
     ).pipe(Effect.as(state));
 
   const recordPublished = (settings: ReadonlyArray<SettingState>) => {
@@ -306,7 +307,7 @@ const makeFor = Effect.fnUntraced(function* (registry: Registry["Service"], writ
       lastPublished = next;
       if (prior === undefined && localId === undefined) {
         const ui = yield* uiSnapshot;
-        yield* PubSub.publish(events, {
+        yield* events.publish({
           sequence: ++sequence,
           item: { _tag: "Snapshot", settings, pages: ui.pages, sections: ui.sections },
         });
@@ -387,55 +388,48 @@ const makeFor = Effect.fnUntraced(function* (registry: Registry["Service"], writ
     );
 
   const changes = (mayReach: (owner: ExtensionId) => boolean) => (after: number | undefined) =>
-    EffectStream.unwrap(
-      Effect.gen(function* () {
-        const subscription = yield* PubSub.subscribe(events);
-        const snapshot = yield* writes.withPermit(
-          Effect.map(Effect.all([list, uiSnapshot]), ([settings, ui]) => {
-            if (lastPublished === undefined) recordPublished(settings);
-            return {
-              sequence,
-              item: {
-                _tag: "Snapshot" as const,
-                settings: settings.filter((state) => mayReach(state.extensionId)),
-                pages: ui.pages.filter((page) => mayReach(page.extensionId)),
-                sections: ui.sections.filter((section) => mayReach(section.extensionId)),
-              },
-            };
-          }),
-        );
-        const head: EffectStream.Stream<Event> =
-          after === snapshot.sequence ? EffectStream.empty : EffectStream.succeed(snapshot);
-        const live = EffectStream.fromSubscription(subscription).pipe(
-          EffectStream.map((event): ReadonlyArray<Event> => {
-            if (event.sequence <= snapshot.sequence) return [];
-            const { item } = event;
-            if (item._tag === "Changed") {
-              return mayReach(item.setting.extensionId) ? [event] : [];
-            }
-            return [
-              {
-                sequence: event.sequence,
-                item: {
-                  _tag: "Snapshot",
-                  settings: item.settings.filter((state) => mayReach(state.extensionId)),
-                  ...(item.pages === undefined
-                    ? {}
-                    : { pages: item.pages.filter((page) => mayReach(page.extensionId)) }),
-                  ...(item.sections === undefined
-                    ? {}
-                    : {
-                        sections: item.sections.filter((section) => mayReach(section.extensionId)),
-                      }),
-                },
-              },
-            ];
-          }),
-          EffectStream.flattenIterable,
-        );
-        return EffectStream.concat(head, live);
-      }),
-    );
+    events.subscribe({
+      snapshot: writes.withPermit(
+        Effect.map(Effect.all([list, uiSnapshot]), ([settings, ui]): Event => {
+          if (lastPublished === undefined) recordPublished(settings);
+          return {
+            sequence,
+            item: {
+              _tag: "Snapshot",
+              settings: settings.filter((state) => mayReach(state.extensionId)),
+              pages: ui.pages.filter((page) => mayReach(page.extensionId)),
+              sections: ui.sections.filter((section) => mayReach(section.extensionId)),
+            },
+          };
+        }),
+      ),
+      first: (snapshot) => (after === snapshot.sequence ? [] : [snapshot]),
+      again: (snapshot) => [snapshot],
+      each: (event, snapshot): ReadonlyArray<Event> => {
+        if (event.sequence <= snapshot.sequence) return [];
+        const { item } = event;
+        if (item._tag === "Changed") {
+          return mayReach(item.setting.extensionId) ? [event] : [];
+        }
+        return [
+          {
+            sequence: event.sequence,
+            item: {
+              _tag: "Snapshot",
+              settings: item.settings.filter((state) => mayReach(state.extensionId)),
+              ...(item.pages === undefined
+                ? {}
+                : { pages: item.pages.filter((page) => mayReach(page.extensionId)) }),
+              ...(item.sections === undefined
+                ? {}
+                : {
+                    sections: item.sections.filter((section) => mayReach(section.extensionId)),
+                  }),
+            },
+          },
+        ];
+      },
+    });
 
   const extensionChanged = (id: ExtensionId) =>
     writes
@@ -464,7 +458,7 @@ const makeFor = Effect.fnUntraced(function* (registry: Registry["Service"], writ
             }
           }
           recordPublished(settings);
-          yield* PubSub.publish(events, {
+          yield* events.publish({
             sequence: ++sequence,
             item: { _tag: "Snapshot", settings, pages: ui.pages, sections: ui.sections },
           });

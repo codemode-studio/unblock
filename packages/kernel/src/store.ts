@@ -4,10 +4,11 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Predicate from "effect/Predicate";
-import * as PubSub from "effect/PubSub";
 import * as Semaphore from "effect/Semaphore";
 import * as EffectStream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
+
+import * as Feeds from "./feeds.ts";
 
 type Storage = SdkStore.Storage["Service"];
 type Item = Stream.Sequenced<Collection.Change<unknown>>;
@@ -34,16 +35,25 @@ const matches = (document: unknown, where: SdkStore.Where) =>
     ([field, value]) => Predicate.hasProperty(document, field) && document[field] === value,
   );
 
+const snapshotItem = (snapshot: {
+  readonly documents: ReadonlyArray<unknown>;
+  readonly sequence: number;
+}): Item => ({
+  sequence: snapshot.sequence,
+  item: { _tag: "Snapshot", documents: snapshot.documents },
+});
+
 const fail = (reason: string) => Effect.fail(new SdkStore.StoreError({ reason }));
 
+const toStoreError = (error: unknown) =>
+  error instanceof SdkStore.StoreError
+    ? error
+    : new SdkStore.StoreError({
+        reason: `The store failed: ${error instanceof Error ? error.message : String(error)}`,
+      });
+
 const storeError = <A, R>(effect: Effect.Effect<A, unknown, R>) =>
-  Effect.mapError(effect, (error) =>
-    error instanceof SdkStore.StoreError
-      ? error
-      : new SdkStore.StoreError({
-          reason: `The store failed: ${error instanceof Error ? error.message : String(error)}`,
-        }),
-  );
+  Effect.mapError(effect, toStoreError);
 
 const checkName = (collection: string) =>
   NAME.test(collection)
@@ -121,7 +131,7 @@ export const layer = Layer.effect(
       PRIMARY KEY (extension_id, key)
     )`;
 
-    const changes = yield* PubSub.unbounded<DocumentChange>();
+    const changes = Feeds.make<DocumentChange>();
     const writes = yield* Semaphore.make(1);
     const watcherCounts = new Map<string, number>();
     const isWatched = (extensionId: string, collection: string) =>
@@ -194,7 +204,7 @@ export const layer = Layer.effect(
                 : undefined;
             }),
           );
-          if (change !== undefined) yield* PubSub.publish(changes, change);
+          if (change !== undefined) yield* changes.publish(change);
         }),
       );
 
@@ -247,22 +257,16 @@ export const layer = Layer.effect(
                   else watcherCounts.set(watchedKey, next);
                 }),
             );
-            const subscription = yield* PubSub.subscribe(changes);
-            const snapshot = yield* writes.withPermit(
-              Effect.all({
-                documents: select(extensionId, collection, where),
-                sequence: currentSequence(extensionId, collection),
-              }),
-            );
-            const head: EffectStream.Stream<Item> =
-              after === snapshot.sequence
-                ? EffectStream.empty
-                : EffectStream.succeed({
-                    sequence: snapshot.sequence,
-                    item: { _tag: "Snapshot", documents: snapshot.documents },
-                  });
-            const live = EffectStream.fromSubscription(subscription).pipe(
-              EffectStream.map((change): ReadonlyArray<Item> => {
+            return changes.subscribe({
+              snapshot: writes.withPermit(
+                Effect.all({
+                  documents: select(extensionId, collection, where),
+                  sequence: currentSequence(extensionId, collection),
+                }),
+              ),
+              first: (snapshot) => (after === snapshot.sequence ? [] : [snapshotItem(snapshot)]),
+              again: (snapshot) => [snapshotItem(snapshot)],
+              each: (change, snapshot): ReadonlyArray<Item> => {
                 if (
                   change.extensionId !== extensionId ||
                   change.collection !== collection ||
@@ -278,12 +282,10 @@ export const layer = Layer.effect(
                   return [{ sequence, item: { _tag: "Deleted", key } }];
                 }
                 return [];
-              }),
-              EffectStream.flattenIterable,
-            );
-            return EffectStream.concat(head, live);
-          }).pipe(storeError),
-        ),
+              },
+            });
+          }),
+        ).pipe(EffectStream.mapError(toStoreError)),
       getValue: (key) =>
         Effect.map(
           sql<{ readonly data: string }>`SELECT data FROM store_values

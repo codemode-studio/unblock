@@ -614,6 +614,24 @@ const setup = () => {
   givenWatcher = undefined;
 };
 
+/** What `stream` gives after its first item, once `burst` ran with nothing read meanwhile. */
+const afterFallingBehind = <A, E, R>(
+  stream: Stream.Stream<A, E, R>,
+  burst: Effect.Effect<void, unknown, R>,
+) =>
+  Effect.gen(function* () {
+    const hold = yield* Deferred.make<void>();
+    const seen = yield* Queue.unbounded<A>();
+    yield* stream.pipe(
+      Stream.runForEach((item) => Effect.andThen(Queue.offer(seen, item), Deferred.await(hold))),
+      Effect.forkScoped,
+    );
+    yield* Queue.take(seen);
+    yield* burst;
+    yield* Deferred.succeed(hold, undefined);
+    return yield* Queue.take(seen);
+  }).pipe(Effect.scoped);
+
 describe("ExtensionHost", () => {
   afterEach(() => {
     NodeFS.rmSync(home, { recursive: true, force: true });
@@ -665,14 +683,14 @@ describe("ExtensionHost", () => {
 
     const result = await run(
       Effect.gen(function* () {
-        const devices = yield* Devices.Devices;
+        const paired = yield* Devices.Devices;
         const commands = yield* Commands.Commands;
-        const machine = devices.forExtension({
+        const machine = paired.forExtension({
           id: Schema.decodeSync(ExtensionId)("machines"),
           manifest: { name: "machines", version: "1", capabilities: ["devices"] },
         });
         const { code } = yield* machine.pair({ level: "full-access", by: owner, kind: "link" });
-        yield* devices
+        yield* paired
           .admit(
             { key: link, binding: new Uint8Array(8), route: "direct", address: "a" },
             { _tag: "Redeem", code, name: "fsearch" },
@@ -1304,6 +1322,63 @@ describe("ExtensionHost", () => {
     expect(result).toEqual(
       Option.some({ sequence: 2, item: { _tag: "Put", document: { id: "b" } } }),
     );
+  });
+
+  it("gives a watcher of extensions, of a collection or of settings that falls behind a fresh snapshot instead of an ever longer queue", async () => {
+    setup();
+    write(space(), "counter", "counter");
+    write(space(), "notes", "v1");
+    write(space(), "chooser", "setting");
+    const notes = Schema.decodeSync(ExtensionId)("notes");
+
+    const result = await run(
+      Effect.gen(function* () {
+        const host = yield* ExtensionHost.ExtensionHost;
+        const storage = (yield* Store.Store).forExtension(Schema.decodeSync(ExtensionId)("keeper"));
+        const chooser = (yield* Settings.Settings).forExtension({
+          id: Schema.decodeSync(ExtensionId)("chooser"),
+          manifest: { name: "chooser", version: "1.0.0" },
+        });
+        yield* storage.declare("docs", []);
+        return {
+          extensions: yield* afterFallingBehind(
+            host.watch,
+            Effect.forEach(
+              Array.from({ length: 300 }, (_, index) => index % 2 === 1),
+              (enabled) =>
+                seenHost === undefined
+                  ? Effect.die("No extension saw the host.")
+                  : seenHost.setEnabled(notes, enabled),
+              { discard: true },
+            ),
+          ),
+          collection: yield* afterFallingBehind(
+            storage.watch("docs", {}, undefined),
+            Effect.forEach(
+              Array.from({ length: 300 }, (_, index) => `doc${index}`),
+              (id) => storage.put("docs", id, 1, { id }),
+              { discard: true },
+            ),
+          ),
+          settings: yield* afterFallingBehind(
+            chooser.changes(undefined),
+            Effect.forEach(
+              Array.from({ length: 300 }, (_, index) => `choice${index}`),
+              (choice) => chooser.set("chooser.choice", choice, "user"),
+              { discard: true },
+            ),
+          ),
+        };
+      }),
+    );
+
+    expect(result).toMatchObject({
+      extensions: { _tag: "Snapshot" },
+      collection: { sequence: 300, item: { _tag: "Snapshot" } },
+      settings: {
+        item: { _tag: "Snapshot", settings: [{ id: "chooser.choice", value: "choice299" }] },
+      },
+    });
   });
 
   it("lets a client narrow its transport's caller but never widen it or take another name", async () => {
