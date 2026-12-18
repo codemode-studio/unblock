@@ -81,6 +81,17 @@ const write = (
   NodeFS.writeFileSync(NodePath.join(root, "behavior"), behavior);
 };
 
+/** Dates each file of `id` an hour back, as files the host first reads long after they were written. */
+const backdate = (directory: string, id: string) => {
+  const anHourAgo = new Date(Date.now() - 3_600_000);
+  const root = NodePath.join(directory, id);
+  for (const entry of NodeFS.readdirSync(root, { recursive: true, withFileTypes: true })) {
+    if (entry.isFile()) {
+      NodeFS.utimesSync(NodePath.join(entry.parentPath, entry.name), anHourAgo, anHourAgo);
+    }
+  }
+};
+
 const boom = (): never => {
   throw new Error("boom");
 };
@@ -324,7 +335,7 @@ const changed = (directory: string, id: string) => {
   for (const report of reporters) report(directory, id);
 };
 
-const extraEvents = (directory: string) =>
+const extraEvents = (directory: string, registered: () => void) =>
   Stream.merge(
     Stream.fromIterable(
       (replayed.get(directory) ?? []).map((path) => ({ _tag: "Update" as const, path })),
@@ -334,7 +345,10 @@ const extraEvents = (directory: string) =>
         if (changedIn === directory) Queue.offerUnsafe(queue, { _tag: "Update", path });
       };
       return Effect.acquireRelease(
-        Effect.sync(() => reporters.add(report)),
+        Effect.sync(() => {
+          reporters.add(report);
+          registered();
+        }),
         () => Effect.sync(() => reporters.delete(report)),
       );
     }),
@@ -385,7 +399,15 @@ const fileSystem = Layer.effect(
         });
       },
       watch: (path, options) => {
-        const events = Stream.merge(fs.watch(path, options), extraEvents(path));
+        let starting = 2;
+        const started = () => {
+          starting -= 1;
+          if (starting === 0) options?.onReady?.();
+        };
+        const events = Stream.merge(
+          fs.watch(path, { ...options, onReady: started }),
+          extraEvents(path, started),
+        );
         if (broken.has(path)) return events;
         broken.add(path);
         const failure = Stream.unwrap(
@@ -895,6 +917,8 @@ describe("ExtensionHost", () => {
     const nested = NodePath.join(space(), "notes", "src", "index.ts");
     NodeFS.mkdirSync(NodePath.dirname(nested));
     NodeFS.writeFileSync(nested, "a");
+    backdate(space(), "notes");
+    backdate(space(), "other");
     replayed.set(space(), ["space", "notes", "notes/extension.json", "notes/behavior"]);
 
     const result = await run(
@@ -930,6 +954,8 @@ describe("ExtensionHost", () => {
     write(builtin(), "other", "v1");
     const views = NodePath.join(builtin(), "notes", "views");
     NodeFS.mkdirSync(views);
+    backdate(builtin(), "notes");
+    backdate(builtin(), "other");
     const result = await run(
       Effect.gen(function* () {
         const host = yield* ExtensionHost.ExtensionHost;
@@ -949,7 +975,7 @@ describe("ExtensionHost", () => {
     expect(result).toEqual({ afterView: 1, afterCode: "updated" });
   });
 
-  it("reloads an extension one of whose files changed in the millisecond its files were read, though nothing looks different", async () => {
+  it("reloads an extension one of whose files changed within a timestamp tick of when its files were read, though nothing looks different", async () => {
     setup();
     write(space(), "racy", "v1");
     write(space(), "settled", "v1");
@@ -957,10 +983,10 @@ describe("ExtensionHost", () => {
     const now = Date.now() - 60_000;
     stoppedAt = now;
     for (const [id, behavior] of [
-      ["racy", now],
-      ["settled", now - 1],
+      ["racy", now - 10],
+      ["settled", now - 11],
     ] as const) {
-      mtimes.set(NodePath.join(space(), id, "extension.json"), new Date(now - 1));
+      mtimes.set(NodePath.join(space(), id, "extension.json"), new Date(now - 11));
       mtimes.set(NodePath.join(space(), id, "behavior"), new Date(behavior));
     }
 
@@ -1259,6 +1285,8 @@ describe("ExtensionHost", () => {
     setup();
     write(space(), "chooser", "setting");
     write(space(), "other", "v1");
+    backdate(space(), "chooser");
+    backdate(space(), "other");
 
     const next = await run(
       Effect.gen(function* () {
