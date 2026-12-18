@@ -436,7 +436,6 @@ function layout(
     ? row(
         {
           key: "panel-toggle",
-          raise: true,
           pin: { right: 16, top: 14 },
           pad: 4,
           radius: radius.lg,
@@ -476,7 +475,7 @@ function layout(
     headerInset: sidebar ? 20 : toggleLeft + ui.toolbarLayout.size,
     sidebarToggle: full
       ? null
-      : row({ raise: true, pin: { left: toggleLeft, top: 18 } }, [
+      : row({ pin: { left: toggleLeft, top: 18 } }, [
           ui.shortcuts({ commands: ["sidebar.toggle"], onPress: toggleSidebar }, [
             iconButton({
               key: "toggle",

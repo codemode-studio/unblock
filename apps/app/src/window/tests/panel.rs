@@ -845,3 +845,20 @@ fn live_linked_items_follow_the_thread_and_link_and_unlink_through_commands() {
     assert!(rt.find("linked-issue-12").is_none());
     assert!(rt.find("linked-pr-31").is_some());
 }
+
+#[test]
+fn a_thread_at_rest_raises_nothing_so_paint_reuses_the_last_frame() {
+    let mut rt = desktop_runtime();
+    rt.click("thread-003");
+    rt.click("right-panel");
+    rt.frame(0.45);
+    rt.click("surface-diff");
+    rt.frame(0.45);
+    let raised: Vec<_> = rt
+        .elements()
+        .into_iter()
+        .filter(|e| e.raised)
+        .map(|e| e.path)
+        .collect();
+    assert!(raised.is_empty(), "raised at rest: {raised:?}");
+}
