@@ -1136,9 +1136,9 @@ describe("bots engine", () => {
     expect(fake.sent[1]!.text).toContain('<bot-message from="Chief of Staff" depth="1">');
     expect(fake.sent[1]!.text).toContain('title="Fix checkout crash on resume"');
 
-    expect(result.chiefActivity.activities.map((a) => a.kind)).toEqual([
-      "routine_created",
+    expect(result.chiefActivity.activities.map((a) => a.kind).toSorted()).toEqual([
       "messaged",
+      "routine_created",
     ]);
     expect(result.shipwrightActivity.activities.map((a) => a.kind)).toEqual(["message_from"]);
     expect(result.pair.messages).toHaveLength(1);

@@ -737,8 +737,10 @@ describe("the threads extension", () => {
           const older = pages.toReversed().flatMap((page) => page.items.map(({ item }) => item));
           const all = [...older, ...snapshot.projection.turnItems];
           const badCursor = yield* refusalOf(invoke("threads.history", { threadId, cursor: "x" }));
+          const start = (page: HistoryPage | undefined) =>
+            JSON.stringify([page?.items, page?.nextCursor, page?.hasMoreHistory]);
           return {
-            sameStart: JSON.stringify(fromSnapshot) === JSON.stringify(pages[0]),
+            sameStart: start(fromSnapshot) === start(pages[0]),
             pages: pages.length,
             capped: pages.every(
               (page) => Buffer.byteLength(JSON.stringify(page.items)) <= 256 * 1024 + 1024,

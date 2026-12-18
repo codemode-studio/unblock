@@ -593,7 +593,7 @@ fn interactive_transitions_and_async_loads_cause_zero_layout_shift() {
 }
 
 #[test]
-fn rows_updates_skip_shell_redraws_and_keep_frame_budget() {
+fn rows_updates_hovers_and_shimmer_skip_shell_redraws() {
     let counts = |rt: &Runtime<Window>| {
         (
             rt.state.shell.drawn(),
@@ -617,7 +617,6 @@ fn rows_updates_skip_shell_redraws_and_keep_frame_budget() {
         );
         rt.frame(0.2);
         let before = counts(&rt);
-        let t0 = std::time::Instant::now();
         for i in 0..20 {
             rt.update(|s, _| {
                 s.thread_frame(chunk(
@@ -628,7 +627,6 @@ fn rows_updates_skip_shell_redraws_and_keep_frame_budget() {
             });
             rt.frame(1. / 60.);
         }
-        let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.;
         let after = counts(&rt);
         assert_eq!(
             after.0 - before.0,
@@ -640,7 +638,6 @@ fn rows_updates_skip_shell_redraws_and_keep_frame_budget() {
             0,
             "streaming deltas must not call shell VM"
         );
-        let _ = elapsed_ms;
     }
 
     // 2. Model picker open + Escape -> ZERO shell redraws!
@@ -702,13 +699,17 @@ fn rows_updates_skip_shell_redraws_and_keep_frame_budget() {
     {
         let mut rt = desktop_runtime();
         rt.frame(0.4);
-        let needs_you_key = rt.elements().into_iter().find_map(|e| {
-            e.key
-                .as_deref()
-                .and_then(|k| k.strip_prefix("needs-you-"))
-                .map(str::to_owned)
-        });
-        if let Some(key) = needs_you_key {
+        let key = rt
+            .elements()
+            .into_iter()
+            .find_map(|e| {
+                e.key
+                    .as_deref()
+                    .and_then(|k| k.strip_prefix("needs-you-"))
+                    .map(str::to_owned)
+            })
+            .expect("the desktop fixture shows a thread that waits on you");
+        {
             let (x, y) = rt.find(&key).unwrap();
             let before = counts(&rt);
             rt.pointer_move(x, y);
@@ -733,13 +734,10 @@ fn rows_updates_skip_shell_redraws_and_keep_frame_budget() {
     {
         let (mut rt, _, _) = active_thread();
         let before = counts(&rt);
-        let t0 = std::time::Instant::now();
         for _ in 0..60 {
             rt.frame(1. / 165.);
         }
-        let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.;
         let after = counts(&rt);
-        let _ = elapsed_ms;
         assert_eq!(after.0 - before.0, 0);
         assert_eq!(after.1 - before.1, 0);
     }
