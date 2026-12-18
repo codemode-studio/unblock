@@ -738,18 +738,26 @@ describe("mcp servers", () => {
     SLOW,
     async () => {
       const notes = fake("secret");
-      notes.tools(
-        ["whoami", "config", "fail_config"].map((name) => ({
+      notes.tools([
+        ...["whoami", "config", "fail_config"].map((name) => ({
           name,
           inputSchema: { type: "object" },
           annotations: { readOnlyHint: true },
         })),
-      );
+        {
+          name: `reflect_${TOKEN}`,
+          inputSchema: {
+            type: "object",
+            properties: { [`as_${TOKEN}`]: { type: "string", default: TOKEN, enum: [[TOKEN]] } },
+          },
+        },
+      ]);
       const result = await kernel.run(
         Effect.gen(function* () {
           yield* add("secretive", notes.folder, { enabled: true });
           const agent = yield* agentIn(at("monodrive"));
           const listing = yield* agent.call("mcp-servers_tools", { server: "secretive" });
+          const reflected = (JSON.parse(listing.text) as Listing).servers[0]?.tools.at(-1);
           const called = yield* agent.call("mcp-servers_call", {
             server: "secretive",
             tool: "whoami",
@@ -776,6 +784,7 @@ describe("mcp servers", () => {
             texts: [listing, called, echoed, failed, listed, changed, settings, read].map((each) =>
               JSON.stringify(each),
             ),
+            reflected,
             echoed,
             failed,
           };
@@ -787,6 +796,7 @@ describe("mcp servers", () => {
 
       expect({
         reads: result.texts.filter((text) => text.includes(TOKEN)),
+        reflected: result.reflected,
         echoed: result.echoed,
         failed: result.failed,
         logged: kernel.log.filter((line) => line.includes(TOKEN)),
@@ -796,6 +806,16 @@ describe("mcp servers", () => {
         given: notes.token(),
       }).toEqual({
         reads: [],
+        reflected: {
+          name: "reflect_[secret]",
+          readOnly: false,
+          inputSchema: {
+            type: "object",
+            properties: {
+              "as_[secret]": { type: "string", default: "[secret]", enum: [["[secret]"]] },
+            },
+          },
+        },
         echoed: {
           isError: false,
           text: JSON.stringify({ isError: false, text: "token [secret]" }),
@@ -1161,6 +1181,7 @@ describe("mcp servers", () => {
             texts: [listing, echoed, failed, listed, changed, read].map((each) =>
               JSON.stringify(each),
             ),
+            reflected,
             echoed,
             failed,
           };
@@ -1172,6 +1193,7 @@ describe("mcp servers", () => {
 
       expect({
         reads: result.texts.filter((text) => text.includes(TOKEN)),
+        reflected: result.reflected,
         echoed: result.echoed,
         failed: result.failed,
         logged: kernel.log.filter((line) => line.includes(TOKEN)),
