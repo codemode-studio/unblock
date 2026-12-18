@@ -1280,4 +1280,35 @@ describe("extension lifecycle and per-space setup", () => {
       });
     },
   );
+
+  it(
+    "finds no problems in a valid space extension whose home has no package.json above it",
+    SLOW,
+    async () => {
+      await withShortFolder(async (runtime) => {
+        const home = NodePath.join(runtime, "home");
+        const env = { XDG_RUNTIME_DIR: runtime };
+        writeSpaceExtension(home, "default", "outside", {
+          code: simpleExtension("outside", "pong"),
+        });
+
+        try {
+          const info = await startSpace(home, env);
+          const checked = await onSocket(
+            info.socket,
+            Effect.gen(function* () {
+              yield* active("outside");
+              return yield* invoke<{ problems: ReadonlyArray<unknown> }>("extensions.check", {
+                id: "outside",
+              });
+            }),
+          );
+
+          expect(checked.problems).toEqual([]);
+        } finally {
+          await stopSpace(home, env);
+        }
+      });
+    },
+  );
 });
