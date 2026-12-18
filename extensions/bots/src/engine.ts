@@ -224,7 +224,6 @@ const memoryRefusal = (error: Memory.MemoryError) => new Refused({ message: erro
 export interface EmitEvent {
   readonly topic: string;
   readonly payload: Readonly<Record<string, Schema.Json>>;
-  readonly source?: string | undefined;
 }
 
 export const make = Effect.fnUntraced(function* (options: {
@@ -439,7 +438,7 @@ export const make = Effect.fnUntraced(function* (options: {
               change.accessMode === undefined || change.accessMode === before.accessMode
                 ? undefined
                 : change.accessMode;
-            const changedBack = { ...before, ...(accessMode === undefined ? {} : { accessMode }) };
+            const changedBot = { ...before, ...(accessMode === undefined ? {} : { accessMode }) };
             const undo: Array<Effect.Effect<void>> = [];
             return yield* Effect.gen(function* () {
               if (accessMode !== undefined) {
@@ -452,7 +451,7 @@ export const make = Effect.fnUntraced(function* (options: {
                 ) {
                   yield* setThreadAccess(before, threadId, accessMode);
                   undo.push(
-                    Effect.ignore(setThreadAccess(changedBack, threadId, before.accessMode)),
+                    Effect.ignore(setThreadAccess(changedBot, threadId, before.accessMode)),
                   );
                 }
                 if (updateRoutineAccess !== undefined) {
@@ -460,7 +459,7 @@ export const make = Effect.fnUntraced(function* (options: {
                     yield* updateRoutineAccess(before, automationId, accessMode);
                     undo.push(
                       Effect.ignore(
-                        updateRoutineAccess(changedBack, automationId, before.accessMode),
+                        updateRoutineAccess(changedBot, automationId, before.accessMode),
                       ),
                     );
                   }
@@ -656,7 +655,6 @@ export const make = Effect.fnUntraced(function* (options: {
             });
             yield* emit({
               topic: "bot.routine.created",
-              source: updated.id,
               payload: {
                 botId: updated.id,
                 botName: updated.name,
@@ -937,7 +935,6 @@ export const make = Effect.fnUntraced(function* (options: {
           );
           yield* emit({
             topic: "bot.memory.consolidated",
-            source: bot.id,
             payload: {
               botId: bot.id,
               botName: bot.name,
@@ -1065,7 +1062,6 @@ export const make = Effect.fnUntraced(function* (options: {
             }
             yield* emit({
               topic: "bot.message.sent",
-              source: prepared.sender?.id ?? "person",
               payload: {
                 botId: prepared.bot.id,
                 botName: prepared.bot.name,
@@ -1175,7 +1171,6 @@ export const make = Effect.fnUntraced(function* (options: {
               });
               yield* emit({
                 topic: "bot.mentioned",
-                source: callerSender?.id ?? "person",
                 payload: {
                   botId: peer.id,
                   botName: peer.name,
@@ -1249,7 +1244,6 @@ export const make = Effect.fnUntraced(function* (options: {
         (started) =>
           emit({
             topic: "bot.thread.started",
-            source: input.bot.id,
             payload: {
               botId: input.bot.id,
               botName: input.bot.name,

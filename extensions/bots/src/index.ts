@@ -368,11 +368,7 @@ export default Extension.make({
         calls
           .run(
             "events.publish",
-            {
-              topic: event.topic,
-              source: event.source ?? "bots",
-              payload: event.payload,
-            },
+            { topic: event.topic, payload: event.payload },
             { who: "bot", level: "auto-accept-edits" },
           )
           .pipe(Effect.asVoid, Effect.ignore);

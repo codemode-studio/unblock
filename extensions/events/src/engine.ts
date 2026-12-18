@@ -1,5 +1,6 @@
 import * as NodeCrypto from "node:crypto";
 
+import type { AccessLevel } from "@unblock/contracts/caller";
 import { Collection, Store } from "@unblock/sdk";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -18,6 +19,7 @@ import {
   MAX_STORED_EVENTS,
   MAX_SUBSCRIPTIONS,
   type MatchFilter,
+  type Subscriber,
   Subscription,
 } from "./model.ts";
 
@@ -43,6 +45,9 @@ export interface PublishInput {
   readonly payload?: EventPayload | undefined;
   readonly correlationId?: string | undefined;
   readonly idempotencyKey?: string | undefined;
+  readonly level?: AccessLevel | undefined;
+  readonly thread?: string | undefined;
+  readonly runDepth?: number | undefined;
 }
 
 export interface ListInput {
@@ -57,6 +62,7 @@ export interface SubscribeInput {
   readonly pattern: string;
   readonly match?: MatchFilter | undefined;
   readonly subscriber: string;
+  readonly createdBy?: Subscriber | undefined;
 }
 
 export interface ListSubscriptionsInput {
@@ -127,6 +133,9 @@ export const make = (options: { readonly maxStoredEvents?: number | undefined } 
               correlationId: input.correlationId ?? null,
               idempotencyKey: input.idempotencyKey ?? null,
               createdAt: now,
+              ...(input.level === undefined ? {} : { level: input.level }),
+              ...(input.thread === undefined ? {} : { thread: input.thread }),
+              ...(input.runDepth === undefined ? {} : { runDepth: input.runDepth }),
             };
 
             yield* events.put(event).pipe(Effect.mapError(mapStore));
@@ -203,17 +212,25 @@ export const make = (options: { readonly maxStoredEvents?: number | undefined } 
             ...(input.match === undefined ? {} : { match: input.match }),
             subscriber: input.subscriber,
             createdAt: new Date(yield* Clock.currentTimeMillis).toISOString(),
+            ...(input.createdBy === undefined ? {} : { createdBy: input.createdBy }),
           };
           yield* subscriptions.put(subscription).pipe(Effect.mapError(mapStore));
           return { subscription, created: true } as const;
         }),
       );
 
-    const unsubscribe = (id: string) =>
+    const unsubscribe = (id: string, mayRemove: (subscription: Subscription) => boolean) =>
       gate.withPermits(1)(
         Effect.gen(function* () {
           const found = yield* subscriptions.get(id).pipe(Effect.mapError(mapStore));
           if (Option.isNone(found)) return { removed: false } as const;
+          if (!mayRemove(found.value)) {
+            return yield* Effect.fail(
+              new Refused({
+                message: `Subscription ${id} was made by another caller. Whoever made it removes it, or a person at full access.`,
+              }),
+            );
+          }
           yield* subscriptions.delete(id).pipe(Effect.mapError(mapStore));
           return { removed: true } as const;
         }),
@@ -236,6 +253,8 @@ export const make = (options: { readonly maxStoredEvents?: number | undefined } 
     return {
       publish,
       list,
+      /** Every matching event after `afterSeq`, however many: what a stream resumes with. */
+      since: (input: ListInput & { readonly afterSeq: number }) => matching(input),
       subscribe,
       unsubscribe,
       listSubscriptions,
@@ -244,5 +263,3 @@ export const make = (options: { readonly maxStoredEvents?: number | undefined } 
   });
 
 export type Engine = Effect.Success<ReturnType<typeof make>>;
-      /** Every matching event after `afterSeq`, however many: what a stream resumes with. */
-      since: (input: ListInput & { readonly afterSeq: number }) => matching(input),

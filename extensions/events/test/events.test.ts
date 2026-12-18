@@ -183,10 +183,11 @@ describe("events engine", () => {
         });
         const before = yield* engine.listSubscriptions();
         const onlyShipwright = yield* engine.listSubscriptions({ subscriber: "shipwright" });
-        const removed = yield* engine.unsubscribe(s1.subscription.id);
-        const removedAgain = yield* engine.unsubscribe(s1.subscription.id);
+        const refused = yield* Effect.flip(engine.unsubscribe(s1.subscription.id, () => false));
+        const removed = yield* engine.unsubscribe(s1.subscription.id, () => true);
+        const removedAgain = yield* engine.unsubscribe(s1.subscription.id, () => true);
         const after = yield* engine.listSubscriptions();
-        return { s1, s1Dup, s2, before, onlyShipwright, removed, removedAgain, after };
+        return { s1, s1Dup, s2, before, onlyShipwright, refused, removed, removedAgain, after };
       }).pipe(Effect.provideService(Store.Storage, storage)),
     );
 
@@ -195,6 +196,7 @@ describe("events engine", () => {
     expect(res.s1Dup.subscription.id).toBe(res.s1.subscription.id);
     expect(res.before.subscriptions).toHaveLength(2);
     expect(res.onlyShipwright.subscriptions).toHaveLength(1);
+    expect(res.refused.message).toContain("made by another caller");
     expect(res.removed.removed).toBe(true);
     expect(res.removedAgain.removed).toBe(false);
     expect(res.after.subscriptions.map((s) => s.id)).toEqual([res.s2.subscription.id]);
@@ -254,6 +256,9 @@ describe("events.topic automation trigger", () => {
             topic: "ci.failed",
             source: "github",
             payload: { repo: "donnes/monodrive", runId: 42 },
+            level: "auto-accept-edits",
+            thread: "thread-monodrive",
+            runDepth: 1,
           });
 
           const fired = yield* Queue.take(firings);
@@ -267,6 +272,11 @@ describe("events.topic automation trigger", () => {
     expect(result.fired.automationId).toBe("auto-1");
     expect(result.fired.triggerId).toBe("t1");
     expect(result.fired.eventKey).toBe(result.matched.event.id);
+    expect(result.fired).toMatchObject({
+      level: "auto-accept-edits",
+      thread: "thread-monodrive",
+      runDepth: 1,
+    });
     expect(result.fired.data).toMatchObject({
       topic: "ci.failed",
       source: "github",

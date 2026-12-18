@@ -13,7 +13,7 @@ import { describe, expect, it } from "vite-plus/test";
 import * as Engine from "../src/engine.ts";
 import * as Kinds from "../src/kinds.ts";
 import { RunId, type Automation, type Run } from "../src/model.ts";
-import type * as Trigger from "../src/trigger.ts";
+import * as Trigger from "../src/trigger.ts";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -580,6 +580,54 @@ describe("automations", () => {
       fromReview: "none",
       byAgent: "none",
       afterRemove: 0,
+    });
+  });
+
+  it("fires one run more for what a depth-0 run's command caused and nothing past it, and nothing for a caller below the automation's access", async () => {
+    const result = await test(
+      Effect.gen(function* () {
+        const fake = yield* fakeThreads(true);
+        const depthsSeen: Array<number | undefined> = [];
+        const commands: Engine.Commands = {
+          run: () =>
+            Effect.gen(function* () {
+              depthsSeen.push(yield* Trigger.RunDepth);
+              return null;
+            }),
+        };
+        const { engine } = yield* engineOn(memoryStorage(), fake.threads, 4, commands);
+        const chained = yield* engine.create(
+          settings({
+            prompt: "",
+            accessMode: "auto",
+            triggers: [{ kind: "manual", id: "event" }],
+            action: { kind: "command", command: "events.publish", input: { topic: "chain.next" } },
+          }),
+          { who: "person" },
+        );
+        const fired = (more: Partial<Trigger.Firing>) =>
+          Effect.gen(function* () {
+            yield* TestClock.adjust(1);
+            yield* engine.fire({ automationId: chained.id, triggerId: "event", ...more });
+            yield* settle;
+            return (yield* engine.runs(chained.id, 1000)).length;
+          });
+        return {
+          byPerson: yield* fired({ level: "full-access" }),
+          byDepth0Run: yield* fired({ level: "auto", runDepth: 0 }),
+          byDepth1Run: yield* fired({ level: "auto", runDepth: 1 }),
+          fromBelow: yield* fired({ level: "auto-accept-edits" }),
+          depthsSeen,
+        };
+      }),
+    );
+
+    expect(result).toEqual({
+      byPerson: 1,
+      byDepth0Run: 2,
+      byDepth1Run: 2,
+      fromBelow: 2,
+      depthsSeen: [0, 1],
     });
   });
 
