@@ -232,7 +232,7 @@ Copy the artboard "Sidebar · one line" on the Components page, then mark the op
 - **Inbox** is a feed from integrations (issues, pull requests, mentions), never agents' questions, which stay on their threads. A row shows the source's icon, its reference, the title, a reason chip, and "In a thread" when it is being worked on.
 - **Automations:** a row has a trigger icon, a name, a "when · where" line, the last run's status and a switch. Detail has Settings and Runs; Runs shows a red dot after a failure.
 - **Machines:** List and Map tabs and a "Pair" button. Every machine card and device row has a "⋯" menu, so the list can do what the map does. A selection's details float in a card beside the selected machine or link, and the map fills the page. "Relink" appears only on an expired link, in `status-warning`.
-- **Extensions:** compact one-line cards in sections, with a switch or Install. Installed has three tiers: Always on (no switch; a changed one shows "Modified" in `status-warning` and "Reset to original"), Built in (a switch), Added by you (a switch and a "⋯" menu).
+- **Extensions:** compact one-line cards in sections, with a switch or Install. Installed has three tiers: Always on (no switch), Built in (a switch), Added by you (a switch and a "⋯" menu with Check extension, Record change, Copy path and Remove). Remove asks first and is undone from Changes. A "Modified" state with "Reset to original" waits until the status reports a space copy shadowing a built-in.
 - **A bot** is managed from one screen: the chat and an inspector. There is no bot home page, no description, and the inspector does not show the model.
 
 ## Icons
