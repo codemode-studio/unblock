@@ -348,7 +348,7 @@ export default Extension.make({
         const projects = yield* projectsToRead.pipe(Effect.mapError(refuse));
         const checkout = projects.find((entry) => entry.projectId === project);
         if (!checkout) return yield* refuse("This project is no longer active. Refresh the inbox.");
-        const as = { who: "automation", level: caller.level } as const;
+        const as = { who: "automation", level: caller.level, for: caller } as const;
         const { threadId } = yield* calls
           .run(
             "threads.create",
