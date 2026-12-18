@@ -552,12 +552,9 @@ describe("a thread's terminal", () => {
           const running = yield* invokeAs<Ran>(
             { who: "agent", thread: threadId, level: "auto" },
             "terminal.run",
-            { ...key, command: "sleep 60", timeoutSeconds: 120 },
+            { ...key, command: "printf '%s-%s\\n' run started; sleep 60", timeoutSeconds: 120 },
           ).pipe(Effect.forkScoped);
-          yield* person.waitFor(
-            ({ item }) =>
-              item.type === "controller" && (item.attachmentId?.startsWith("run-") ?? false),
-          );
+          yield* person.shows("run-started");
           yield* invoke("terminal.control", { ...key, attachmentId: mine, cols: 80, rows: 24 });
           const ran = yield* Fiber.join(running);
           yield* invoke("terminal.write", {
