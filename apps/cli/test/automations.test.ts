@@ -156,6 +156,17 @@ const untilAutomation = (automationId: string, predicate: (automation: Automatio
     );
   });
 
+/** Runs `automationId` by hand and answers how its run ended. */
+const ranToEnd = (automationId: string) =>
+  Effect.gen(function* () {
+    yield* invoke("automations.run", { automationId });
+    const done = yield* untilAutomation(
+      automationId,
+      (each) => each.lastRun?.status === "failed" || each.lastRun?.status === "succeeded",
+    );
+    return { status: done?.lastRun?.status, error: done?.lastRun?.error };
+  });
+
 /** The next turn on the thread of `automationId`'s newest run once that run is one `which` names. */
 const turnOfRun = (automationId: string, which: (run: Run) => boolean) =>
   Effect.gen(function* () {
@@ -665,6 +676,65 @@ describe("automations", () => {
 
       expect(result).toContain("raised.ping");
       expect(result).toContain("auto");
+    },
+  );
+
+  it(
+    "runs a thread's agent's command action as that thread, so it edits no bot's memory but its own, and a person's as before",
+    SLOW,
+    async () => {
+      const agent = { who: "agent", level: "auto-accept-edits", thread: "thread-parent" } as const;
+      const result = await run(
+        Effect.gen(function* () {
+          yield* until((all) => all.get("bots")?.state === "active");
+          const { bot } = yield* invoke<{ bot: { id: string } }>("bots.create", {
+            name: "Courier",
+            modelSelection: scripted,
+            accessMode: "auto-accept-edits",
+          });
+          const writes = (path: string) => ({
+            name: `Write ${path}`,
+            triggers: [{ kind: "manual" }],
+            projectId,
+            accessMode: "auto-accept-edits",
+            action: {
+              kind: "command",
+              command: "bots.memoryWrite",
+              input: { bot: bot.id, path, content: "nope" },
+            },
+          });
+          const { automation: agents } = yield* invokeAs<{ automation: Automation }>(
+            agent,
+            "automations.create",
+            writes("tamper.md"),
+          );
+          const { automation: persons } = yield* invoke<{ automation: Automation }>(
+            "automations.create",
+            writes("note.md"),
+          );
+          return {
+            direct: yield* why(
+              invokeAs(agent, "bots.memoryWrite", writes("direct.md").action.input),
+            ),
+            byAgent: yield* ranToEnd(agents.id),
+            byPerson: yield* ranToEnd(persons.id),
+            notes: (yield* invoke<{ notes: ReadonlyArray<string> }>("bots.memoryRead", {
+              bot: bot.id,
+            })).notes,
+          };
+        }),
+      );
+
+      const refused = "A thread's agent can edit only its own bot's memory, not Courier's.";
+      expect(result).toEqual({
+        direct: `bots.memoryWrite failed: ${refused}`,
+        byAgent: {
+          status: "failed",
+          error: `bots.memoryWrite: bots.memoryWrite failed: ${refused}`,
+        },
+        byPerson: { status: "succeeded", error: null },
+        notes: ["index.md", "note.md"],
+      });
     },
   );
 
