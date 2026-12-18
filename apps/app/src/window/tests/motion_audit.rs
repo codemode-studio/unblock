@@ -746,6 +746,32 @@ fn rows_updates_skip_shell_redraws_and_keep_frame_budget() {
 }
 
 #[test]
+fn media_loaded_for_a_window_on_another_thread_redraws_nothing_here() {
+    let mut rt = desktop_runtime();
+    rt.frame(0.4);
+    let drawn = |rt: &Runtime<Window>| (rt.state.shell.drawn(), rt.state.rows.drawn());
+    let before = drawn(&rt);
+    std::thread::spawn(|| {
+        let (decoded, woken) = channel();
+        crate::images::set_waker(std::sync::Arc::new(move || {
+            let _ = decoded.send(());
+        }));
+        let images = crate::images::revision();
+        crate::images::resolve_image("provider-icon://antigravity", None).unwrap();
+        while crate::images::revision() == images {
+            woken.recv().unwrap();
+        }
+        let previews = web_surface::revision();
+        let _shown = super::pages::shown_preview();
+        assert_ne!(web_surface::revision(), previews);
+    })
+    .join()
+    .unwrap();
+    rt.frame(1. / 60.);
+    assert_eq!(drawn(&rt), before);
+}
+
+#[test]
 fn cross_app_elevation_geometry_and_composer_mask_invariants() {
     // 1. Settings header: Machine selector and Close button share 32px height,
     //    and page-settings outer shell never clips its own overlay shadow.

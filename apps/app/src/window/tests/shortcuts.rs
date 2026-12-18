@@ -554,10 +554,9 @@ fn an_open_image_preview_keeps_keys_from_the_views_behind_it() {
     keys_stay_behind(&mut rt, "image-lightbox");
 }
 
-#[test]
-fn an_expanded_preview_keeps_keys_from_the_views_behind_it() {
+pub(super) fn shown_preview() -> (Runtime<Window>, Receiver<Value>) {
     web_surface::fake::install();
-    let (mut rt, _rx, stream) = active_thread();
+    let (mut rt, rx, stream) = active_thread();
     deliver(
         &mut rt,
         &stream,
@@ -584,6 +583,12 @@ fn an_expanded_preview_keeps_keys_from_the_views_behind_it() {
     rt.frame(0.3);
     rt.click("ws-show-tool-surface-chart-false");
     rt.frame(0.2);
+    (rt, rx)
+}
+
+#[test]
+fn an_expanded_preview_keeps_keys_from_the_views_behind_it() {
+    let (mut rt, _rx) = shown_preview();
     rt.click("ws-expand-tool-surface-chart");
     rt.frame(0.3);
     keys_stay_behind(&mut rt, "ws-close-expanded-tool-surface-chart");

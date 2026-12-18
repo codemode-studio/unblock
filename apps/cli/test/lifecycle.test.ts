@@ -260,8 +260,11 @@ export default Extension.make({
     const after = await un(home, "status", "--json");
     const stoppedAgain = await un(home, "stop");
     const restarted = await detach(home);
-    const fresh = NodePath.join(home, "nested", "home");
-    await detach(fresh);
+    NodeFS.mkdirSync(NodePath.join(home, "nested"));
+    NodeFS.symlinkSync("nested", NodePath.join(home, "linked"));
+    const fresh = NodePath.join(home, "linked", "home");
+    const freshStarted = await detach(fresh);
+    const freshAnswers = await Effect.runPromise(isListening(freshStarted.socket));
     const freshStopped = await un(fresh, "stop");
 
     expect({
@@ -289,6 +292,7 @@ export default Extension.make({
       stoppedAgain: { code: stoppedAgain.code, stdout: stoppedAgain.stdout },
       restartedElsewhere: restarted.pid !== started.pid,
       modes: { narrowed, fresh: modeOf(fresh), freshStopped: freshStopped.code },
+      freshAnswers,
     }).toEqual({
       started: {
         home,
@@ -325,6 +329,7 @@ export default Extension.make({
       stoppedAgain: { code: 0, stdout: `No kernel is running on ${home}.\n` },
       restartedElsewhere: true,
       modes: { narrowed: 0o700, fresh: 0o700, freshStopped: 0 },
+      freshAnswers: true,
     });
   });
 
