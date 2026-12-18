@@ -1,5 +1,8 @@
 import { Command, type ExtensionPoint, Setting } from "@unblock/sdk";
+import * as Cache from "effect/Cache";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
@@ -125,6 +128,43 @@ const savedToken = (host: string, login: string) =>
 
 export const NO_ACCOUNT = "No account is signed in on";
 
+export interface Active {
+  readonly on: (
+    provider: ProviderContribution,
+    host: string,
+  ) => Effect.Effect<string | null, Provider.Unavailable>;
+  readonly forget: Effect.Effect<void>;
+}
+
+const ACTIVE_KEPT = "1 minute";
+const HOSTS_KEPT = 64;
+
+/**
+ * The login each host's command has active, asked of the command once a minute
+ * per host however many ask, since asking starts a process. A host whose
+ * command has no account, or could not answer, is asked again each time.
+ */
+export const makeActive = Effect.sync((): Active => {
+  type Asked = Cache.Cache<string, string | null, Provider.Unavailable>;
+  let asked = new WeakMap<ProviderContribution, Asked>();
+  return {
+    on: Effect.fnUntraced(function* (provider, host) {
+      const known =
+        asked.get(provider) ??
+        (yield* Cache.makeWith(provider.implementation.active, {
+          capacity: HOSTS_KEPT,
+          timeToLive: (exit) =>
+            Exit.isSuccess(exit) && exit.value !== null ? ACTIVE_KEPT : Duration.zero,
+        }));
+      asked.set(provider, known);
+      return yield* Cache.get(known, host);
+    }),
+    forget: Effect.sync(() => {
+      asked = new WeakMap();
+    }),
+  };
+});
+
 /**
  * The account to act as on `host`, for the repository keyed `key` when there
  * is one: the repository's choice, then the host's, then the account the
@@ -136,6 +176,7 @@ export const choose = Effect.fnUntraced(function* (
   provider: ProviderContribution,
   host: string,
   key: string | undefined,
+  active: Active["on"] = (asked, on) => asked.implementation.active(on),
 ) {
   const settings = yield* Setting.Settings;
   const projects = yield* readSetting(ProjectAccounts);
@@ -161,8 +202,8 @@ export const choose = Effect.fnUntraced(function* (
     const saved = yield* savedFor(host, wanted);
     return saved === undefined ? commandAccount(wanted, by) : savedAccount(saved.login, by);
   }
-  const active = yield* provider.implementation.active(host).pipe(Effect.mapError(unavailable));
-  if (active !== null) return commandAccount(active, "command");
+  const login = yield* active(provider, host).pipe(Effect.mapError(unavailable));
+  if (login !== null) return commandAccount(login, "command");
   const saved = yield* savedFor(host, undefined);
   if (saved !== undefined) return savedAccount(saved.login, "saved");
   const command = provider.descriptor.command;
