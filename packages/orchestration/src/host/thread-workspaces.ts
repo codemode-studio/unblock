@@ -497,8 +497,11 @@ export const make = Effect.gen(function* () {
     return { projectId, worktreePath: agentFolder, branch: null, agentFolder, submodules: null };
   }).pipe(explained("Could not prepare a folder for this conversation."));
 
-  const prepare: ThreadWorkspaces["Service"]["prepare"] = Effect.fn("ThreadWorkspaces.prepare")(
-    function* ({ folder, workspace }) {
+  const prepareWorktree = Effect.fn("ThreadWorkspaces.prepare")(
+    function* (
+      { folder, workspace }: Parameters<ThreadWorkspaces["Service"]["prepare"]>[0],
+      writesIndexNext: boolean,
+    ) {
       if (folder === null) {
         if (workspace !== undefined) {
           return yield* fail("Choose a project to use its folder or a worktree.");
@@ -550,6 +553,7 @@ export const make = Effect.gen(function* () {
             path: null,
           },
           {
+            refreshIndexBeforeReturning: writesIndexNext,
             progress: {
               onWorktreeClaimed: (worktreePath) =>
                 Effect.map(realOrResolved(worktreePath), (real) => {
@@ -592,6 +596,7 @@ export const make = Effect.gen(function* () {
     },
     (effect, { folder }) => explained(`Could not prepare a worktree for ${folder}.`)(effect),
   );
+  const prepare: ThreadWorkspaces["Service"]["prepare"] = (input) => prepareWorktree(input, false);
 
   const prepareFork: ThreadWorkspaces["Service"]["prepareFork"] = Effect.fn(
     "ThreadWorkspaces.prepareFork",
@@ -606,10 +611,13 @@ export const make = Effect.gen(function* () {
               "--quiet",
               `${checkpoint}^1^{commit}`,
             ]).pipe(Effect.orElseSucceed(() => null));
-      const prepared = yield* prepare({
-        folder,
-        workspace: { type: "worktree", baseBranch: base ?? (yield* headCommit(headOf)) },
-      });
+      const prepared = yield* prepareWorktree(
+        {
+          folder,
+          workspace: { type: "worktree", baseBranch: base ?? (yield* headCommit(headOf)) },
+        },
+        base !== null,
+      );
       if (base === null || checkpoint === null || prepared.worktreePath === null) {
         return { ...prepared, files: "head" as const };
       }
