@@ -22,6 +22,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
 import * as PubSub from "effect/PubSub";
@@ -115,6 +116,8 @@ const refused = (reason: string) => Effect.fail(new Secrets.SecretsUnavailable({
 const failed = (error: SettingsUnavailable) =>
   new Secrets.SecretsUnavailable({ reason: error.reason });
 
+const SETTLED_AFTER = 2_000;
+
 const unchangeable = new SettingsUnavailable({
   reason: "Settings cannot be changed while an extension is being tried.",
 });
@@ -135,10 +138,39 @@ const makeFor = Effect.fnUntraced(function* (registry: Registry["Service"], writ
   let owners = new Set<ExtensionId>();
   let lastPublished: Map<string, string> | undefined;
 
+  const lastRead = new Map<string, { readonly mark: string; readonly text: string }>();
+
+  /**
+   * The file's text, or undefined when there is none. It is read again only when its size, time
+   * or inode changed, or it changed within `SETTLED_AFTER`, when a write could leave all three.
+   */
+  const readText = Effect.fnUntraced(function* (file: string) {
+    const now = yield* Clock.currentTimeMillis;
+    const info = yield* fs.stat(file).pipe(
+      Effect.catchIf(
+        (error) => error.reason._tag === "NotFound",
+        () => Effect.undefined,
+      ),
+    );
+    if (info === undefined) {
+      lastRead.delete(file);
+      return undefined;
+    }
+    const modified = Option.getOrUndefined(info.mtime)?.getTime();
+    const mark = `${info.size} ${modified} ${Option.getOrUndefined(info.ino)}`;
+    const last = lastRead.get(file);
+    if (last?.mark === mark) return last.text;
+    const text = yield* fs.readFileString(file);
+    if (modified !== undefined && modified < now - SETTLED_AFTER)
+      lastRead.set(file, { mark, text });
+    else lastRead.delete(file);
+    return text;
+  });
+
   const readLayer = (file: string) =>
     Effect.gen(function* () {
-      if (!(yield* fs.exists(file))) return {};
-      const text = yield* fs.readFileString(file);
+      const text = yield* readText(file);
+      if (text === undefined) return {};
       const parsed = yield* Effect.try({
         try: (): unknown => JSON.parse(text),
         catch: () => unavailable(file, "it is not valid JSON."),

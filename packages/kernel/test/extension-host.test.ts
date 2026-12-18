@@ -361,22 +361,17 @@ const fileSystem = Layer.effect(
     const broken = new Set<string>();
     return {
       ...fs,
-      exists: (path) =>
-        Effect.andThen(
-          Effect.sync(() => {
-            if (path.endsWith("settings.json")) noticeRead();
-          }),
-          fs.exists(path),
-        ),
       readDirectoryEntries: (path) =>
         Effect.map(fs.readDirectoryEntries(path), (entries) =>
           entries.map(({ name }) => ({ name, type: "Unknown" as const })),
         ),
-      stat: (path) =>
-        Effect.map(fs.stat(path), (info) => {
+      stat: (path) => {
+        if (path.endsWith("settings.json")) noticeRead();
+        return Effect.map(fs.stat(path), (info) => {
           const mtime = mtimes.get(path);
           return mtime === undefined ? info : { ...info, mtime: Option.some(mtime) };
-        }),
+        });
+      },
       watch: (path, options) => {
         const events = Stream.merge(fs.watch(path, options), extraEvents(path));
         if (broken.has(path)) return events;
@@ -1230,6 +1225,32 @@ describe("ExtensionHost", () => {
     );
 
     expect(next).toBe("Changed");
+  });
+
+  it("reads a settings file changed outside the kernel, however long it had stayed the same before", async () => {
+    setup();
+    write(space(), "chooser", "setting");
+    const file = NodePath.join(home, "settings.json");
+    NodeFS.writeFileSync(file, `{"chooser.choice":"b"}`);
+    const anHourAgo = new Date(Date.now() - 3_600_000);
+    NodeFS.utimesSync(file, anHourAgo, anHourAgo);
+
+    const result = await run(
+      Effect.gen(function* () {
+        const chooser = (yield* Settings.Settings).forExtension({
+          id: Schema.decodeSync(ExtensionId)("chooser"),
+          manifest: { name: "chooser", version: "1.0.0" },
+        });
+        const before = [
+          yield* chooser.read("chooser.choice"),
+          yield* chooser.read("chooser.choice"),
+        ];
+        NodeFS.writeFileSync(file, `{"chooser.choice":"c"}`);
+        return { before, after: yield* chooser.read("chooser.choice") };
+      }),
+    );
+
+    expect(result).toEqual({ before: ["b", "b"], after: "c" });
   });
 
   it("sends a fresh settings snapshot to a client resuming after a restart", async () => {
