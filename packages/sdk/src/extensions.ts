@@ -63,6 +63,12 @@ export class Extensions extends Context.Service<
       id: ExtensionId,
       enabled: boolean,
     ) => Effect.Effect<ExtensionStatus, ExtensionToggleFailed>;
+    /**
+     * Marks an extension whose folder is gone as disabled, so it stays off
+     * when the folder comes back. It fails while the folder is there, and
+     * when an activation calls it.
+     */
+    readonly disableMissing: (id: ExtensionId) => Effect.Effect<void, ExtensionToggleFailed>;
     /** Runs the TypeScript compiler with the SDK resolvable from every extension folder. */
     readonly typechecker: { readonly command: string; readonly args: ReadonlyArray<string> };
   }

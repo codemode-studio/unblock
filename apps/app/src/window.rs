@@ -1,8 +1,9 @@
 use crate::kernel::{Event, Kernel, is_sidebar};
+use crate::keymap::Keymap;
 use crate::{
     markdown::{self, LightboxImage},
     theme::Theme,
-    view::View,
+    view::{Reach, View},
     web_surface::{self, SurfaceSpec},
 };
 use rune::{AppSpec, Chrome, Cx, El, memo::memo};
@@ -311,8 +312,12 @@ pub struct Window {
     system_dark: std::cell::Cell<Option<bool>>,
     pending_fonts: Option<(String, String)>,
     developer_tools: Option<bool>,
+    keymap: Keymap,
+    asked_shell_at: u64,
     telemetry: std::cell::RefCell<DevTelemetry>,
 }
+
+const SHORTCUTS_STREAM: &str = "app:shortcuts";
 
 #[derive(Default)]
 struct Hover {
@@ -803,6 +808,15 @@ impl Window {
     }
 
     fn from_views(shell: View, rows: Rc<View>, kernel: Option<Kernel>) -> Self {
+        let mut window = Self::without_shortcuts(shell, rows, kernel);
+        window.set_shortcuts(
+            &serde_json::from_str(include_str!("../fixtures/shortcuts.bindings.json"))
+                .expect("shortcuts.bindings"),
+        );
+        window
+    }
+
+    fn without_shortcuts(shell: View, rows: Rc<View>, kernel: Option<Kernel>) -> Self {
         Self {
             kernel,
             session: None,
@@ -824,7 +838,65 @@ impl Window {
             system_dark: Default::default(),
             pending_fonts: None,
             developer_tools: None,
+            keymap: Keymap::default(),
+            asked_shell_at: u64::MAX,
             telemetry: std::cell::RefCell::default(),
+        }
+    }
+
+    /// Takes the rules `shortcuts.list` answered and hands them to both views for their labels.
+    fn set_shortcuts(&mut self, snapshot: &serde_json::Value) {
+        match Keymap::from_snapshot(snapshot) {
+            Ok(keymap) => self.keymap = keymap,
+            Err(error) => return eprintln!("shortcuts: {error}"),
+        }
+        let snapshot = Data::from_json(snapshot);
+        for view in self.views() {
+            if let Err(error) = view.script.call("shortcuts", [snapshot.clone()]) {
+                eprintln!("shortcuts: {}", error.message);
+            }
+        }
+    }
+
+    fn shortcut_condition(&self, name: &str, tx: &rune::Tx) -> bool {
+        match name {
+            "isMac" => cfg!(target_os = "macos"),
+            "isDesktop" => true,
+            "editableFocus" => tx.text_focused(),
+            name => self
+                .views()
+                .iter()
+                .any(|view| view.shortcut_condition(name, tx)),
+        }
+    }
+
+    /// Runs `command` in the newest view within `reach` that handles it.
+    fn run_command(&mut self, command: &str, reach: Reach, tx: &mut rune::Tx) -> bool {
+        let Some(action) = self
+            .rows
+            .shortcut(command, reach, tx)
+            .or_else(|| self.shell.shortcut(command, reach, tx))
+        else {
+            return false;
+        };
+        let available = self
+            .views()
+            .iter()
+            .flat_map(|view| view.shortcut_commands())
+            .collect();
+        action.run(command, available, self, tx);
+        true
+    }
+
+    /// Runs the command the shell asked for since its last change, as the command palette does.
+    fn run_requested(&mut self, tx: &mut rune::Tx) -> bool {
+        let version = self.shell.script.version();
+        if std::mem::replace(&mut self.asked_shell_at, version) == version {
+            return false;
+        }
+        match self.shell.eval("takeCommand", &[]) {
+            Some(Ok(Data::String(command))) => self.run_command(&command, Reach::Screen, tx),
+            _ => false,
         }
     }
 }
@@ -945,6 +1017,10 @@ fn connected_window(kernel: Kernel) -> Window {
             .with(
                 "bots-settings.js",
                 include_str!("../../../extensions/bots/views/settings.js"),
+            )
+            .with(
+                "shortcuts-settings.js",
+                include_str!("../../../extensions/shortcuts/views/settings.js"),
             )
             .with(
                 "settings-views.js",
@@ -1099,6 +1175,14 @@ impl Window {
             self.telemetry.get_mut().record_incoming(&frame);
         }
         let id = frame.get("id").as_str();
+        if id == Some(SHORTCUTS_STREAM) {
+            if let Some(serde_json::Value::Array(items)) = frame.to_json().get("result")
+                && let Some(latest) = items.last()
+            {
+                self.set_shortcuts(&latest["item"]);
+            }
+            return Ok(());
+        }
         if id.is_none_or(is_sidebar) {
             return self.shell.script.call("sidebar", [frame]);
         }
@@ -1246,6 +1330,11 @@ impl Window {
                             self.telemetry.get_mut().record_outgoing(&payload);
                         }
                         let _ = writer.send(payload);
+                        let _ = writer.send(serde_json::json!({
+                            "id": SHORTCUTS_STREAM,
+                            "method": "stream.subscribe",
+                            "params": {"id": "shortcuts.bindings", "input": {}},
+                        }));
                         kernel.writer = Some(writer);
                         kernel.hello = Some(hello);
                         kernel.connected_at = Some(std::time::Instant::now());
@@ -1751,7 +1840,8 @@ pub fn spec() -> AppSpec<Window> {
             }
         }
         let waiting_for_workspace = s.session.is_none();
-        let other_changed = s.receive() | due | rested.is_some() | moved | polled;
+        let other_changed =
+            s.receive() | s.run_requested(tx) | due | rested.is_some() | moved | polled;
         if let Some((sans, mono)) = s.pending_fonts.take() {
             tx.set_font_families(sans, mono);
         }
@@ -1770,14 +1860,27 @@ pub fn spec() -> AppSpec<Window> {
         if tx.key_repeat() {
             return false;
         }
-        let found = s
+        let behind_modal = s.lightbox.is_some()
+            || s.expanded_surface.is_some()
+            || s.views().iter().any(|view| view.modal_open());
+        let reach = if behind_modal {
+            Reach::Focus
+        } else {
+            Reach::Screen
+        };
+        let context = |name: &str| s.shortcut_condition(name, tx);
+        let command = s.keymap.command(event, tx, &context).map(str::to_owned);
+        if command.is_some_and(|command| s.run_command(&command, reach, tx)) {
+            return true;
+        }
+        let own = s
             .rows
-            .shortcut(event, tx)
-            .or_else(|| s.shell.shortcut(event, tx));
-        let Some(action) = found else {
+            .own_key(event, reach, tx)
+            .or_else(|| s.shell.own_key(event, reach, tx));
+        let Some((press, index)) = own else {
             return false;
         };
-        action.run(s, tx);
+        press.run(s, tx, vec![("index", Data::Number(index as f64))]);
         true
     });
     spec.setup = Some(|s, w| {
@@ -1814,6 +1917,23 @@ mod tests {
         list.key(event.clone());
         list.key_up(event);
         list.frame(0.016);
+    }
+
+    /// Presses `key` with the platform's command key, and whatever `held` adds.
+    fn chord(rt: &mut Runtime<Window>, key: char, held: rune::Mods) {
+        let mac = cfg!(target_os = "macos");
+        let event = rune::KeyEvent {
+            key: rune::Key::Command(key),
+            mods: rune::Mods {
+                cmd: true,
+                ctrl: !mac,
+                logo: mac,
+                ..held
+            },
+        };
+        rt.key(event.clone());
+        rt.key_up(event);
+        rt.frame(0.3);
     }
 
     fn focused(rt: &Runtime<Window>) -> Option<String> {
@@ -7218,16 +7338,7 @@ mod tests {
     }
 
     fn find_shortcut(rt: &mut Runtime<Window>) {
-        let event = rune::KeyEvent {
-            key: rune::Key::Command('f'),
-            mods: rune::Mods {
-                ctrl: true,
-                ..Default::default()
-            },
-        };
-        rt.key(event.clone());
-        rt.key_up(event);
-        rt.frame(0.2);
+        chord(rt, 'f', rune::Mods::default());
     }
 
     fn check_find_field(rt: &Runtime<Window>, field: &str, bounds: [f32; 4]) {
@@ -7283,7 +7394,9 @@ mod tests {
         let shortcut = rune::KeyEvent {
             key: rune::Key::Command('f'),
             mods: rune::Mods {
-                ctrl: true,
+                cmd: true,
+                ctrl: !cfg!(target_os = "macos"),
+                logo: cfg!(target_os = "macos"),
                 ..Default::default()
             },
         };
@@ -9601,17 +9714,25 @@ diff --git a/unresolved "b/\377"
                 .and_then(|e| e.label)
                 .unwrap_or_default()
         };
-        let chord = |rt: &mut Runtime<Window>, c: char| {
-            let event = rune::KeyEvent {
-                key: rune::Key::Command(c),
-                mods: rune::Mods {
-                    ctrl: true,
+        let picker = |rt: &mut Runtime<Window>| {
+            chord(
+                rt,
+                'm',
+                rune::Mods {
+                    shift: true,
                     ..Default::default()
                 },
-            };
-            rt.key(event.clone());
-            rt.key_up(event);
-            rt.frame(0.3);
+            )
+        };
+        let chord = |rt: &mut Runtime<Window>, c: char| {
+            let open = rt.find("model-menu").is_some();
+            if !open {
+                picker(rt);
+            }
+            chord(rt, c, rune::Mods::default());
+            if !open && rt.find("model-menu").is_some() {
+                picker(rt);
+            }
         };
         chord(&mut rt, '2');
         assert_eq!(model(&rt), "Model: Fable 5.2, Max · Ultracode");
@@ -9890,17 +10011,14 @@ diff --git a/unresolved "b/\377"
         let clipboard = rune::clipboard::memory();
         rt.use_clipboard(&clipboard);
         let chord = |rt: &mut Runtime<Window>, c, shift| {
-            let event = rune::KeyEvent {
-                key: rune::Key::Command(c),
-                mods: rune::Mods {
-                    ctrl: true,
+            chord(
+                rt,
+                c,
+                rune::Mods {
                     shift,
                     ..Default::default()
                 },
-            };
-            rt.key(event.clone());
-            rt.key_up(event);
-            rt.frame(0.1);
+            )
         };
         let copied = || clipboard.content().map(|content| content.text().to_owned());
         rt.click("thread-003");

@@ -6,7 +6,15 @@ import {
   ExtensionStatus,
   ExtensionViewSource,
 } from "@unblock/contracts/extension";
-import { Collection, Command, Extension, Extensions, Store, Stream } from "@unblock/sdk";
+import {
+  Collection,
+  Command,
+  DataDirectory,
+  Extension,
+  Extensions,
+  Store,
+  Stream,
+} from "@unblock/sdk";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -32,6 +40,17 @@ const Change = Schema.Struct({
 type Change = typeof Change.Type;
 
 const Changes = Collection.make("changes", { schema: Change, key: "id" });
+
+const Removal = Schema.Struct({
+  change: Schema.String,
+  extension: ExtensionId,
+  folder: Schema.optional(Schema.String),
+  at: Schema.String,
+  disabled: Schema.Boolean,
+});
+
+const Removals = Collection.make("removals", { schema: Removal, key: "change" });
+const REMOVED_KEPT = 20;
 
 const expose: ReadonlyArray<CommandExposure> = ["palette", "cli", "agent"];
 const localOnly: ReadonlyArray<CommandExposure> = ["palette", "cli"];
@@ -113,10 +132,20 @@ const Commit = Command.make("extensions.commit", {
 const Undo = Command.make("extensions.undo", {
   title: "Undo a change to an extension",
   description:
-    "Reverts a recorded change, and the extension reloads. Undoing the change that created an extension removes it.",
+    "Reverts a recorded change, and the extension reloads. Undoing the change that created an extension removes it, and undoing a removal brings the extension back.",
   access: "admin",
   expose,
   input: OneChange,
+  output: Change,
+});
+
+const Remove = Command.make("extensions.remove", {
+  title: "Remove an extension",
+  description:
+    "Moves a space extension's folder out of the extension folder as a recorded change that extensions.undo brings back whole. The last 20 removed folders are kept. Its stored data stays in the space's data folder. A built-in cannot be removed, only disabled.",
+  access: "admin",
+  expose,
+  input: OneExtension,
   output: Change,
 });
 
@@ -196,6 +225,13 @@ const requireLocalPerson = (caller: Caller, action: string) => {
   return Effect.void;
 };
 
+const requireOutsideThread = (caller: Caller) =>
+  caller.thread !== undefined || !["person", "agent"].includes(caller.who ?? "person")
+    ? Effect.fail(
+        failure("A thread's agent cannot remove an extension. Ask the person to remove it."),
+      )
+    : Effect.void;
+
 const commitMessage = (title: string, id: string, caller: Caller) =>
   [
     title,
@@ -214,6 +250,14 @@ export default Extension.make({
     if (space === undefined) return yield* failure("This kernel has no space extension folder.");
     const repository = yield* makeRepository(space);
     const changes = yield* Store.collection(Changes);
+    const removals = yield* Store.collection(Removals);
+    const removedFolders = path.join((yield* DataDirectory).path, "removed");
+    const removedFolder = (name: string | undefined) => {
+      const base = name === undefined ? "" : path.basename(name);
+      return base === "" || base === "." || base === ".."
+        ? undefined
+        : path.join(removedFolders, base);
+    };
     const setupCompleted = yield* Store.value("setupCompleted", Schema.Boolean);
     const oneAtATime = yield* Semaphore.make(1);
 
@@ -232,12 +276,79 @@ export default Extension.make({
         return yield* failure(`No extension named ${id} in the space's extension folder.`);
       });
 
+    const kindOf = (file: string) =>
+      fs.lstat(file).pipe(
+        Effect.map((info) => info.type),
+        Effect.catchTag("PlatformError", (error) =>
+          error.reason._tag === "NotFound" ? Effect.succeed(undefined) : Effect.fail(error),
+        ),
+      );
+
+    const hasBuiltIn = (id: string) =>
+      Effect.forEach(
+        extensions.sources.filter(({ source }) => source === "builtin"),
+        ({ directory }) =>
+          fs.stat(path.join(directory, id)).pipe(
+            Effect.map((info) => info.type === "Directory"),
+            Effect.catch(() => Effect.succeed(false)),
+          ),
+      ).pipe(Effect.map((found) => found.includes(true)));
+
+    const disable = Effect.fnUntraced(function* (id: ExtensionId) {
+      yield* (yield* hasBuiltIn(id))
+        ? extensions.setEnabled(id, false)
+        : extensions.disableMissing(id);
+    });
+
     const recorded = (id: string) =>
       Effect.flatMap(changes.get(id), (change) =>
         Option.isSome(change)
           ? Effect.succeed(change.value)
           : Effect.fail(failure(`No recorded change ${id}. extensions.changes lists them.`)),
       );
+
+    const store = Effect.fnUntraced(function* (
+      commit: string,
+      id: ExtensionId,
+      title: string,
+      caller: Caller,
+    ) {
+      const change: Change = {
+        id: commit,
+        extension: id,
+        title,
+        by: caller,
+        at: DateTime.formatIso(yield* DateTime.now),
+        ...(yield* repository.lineCounts(commit)),
+        reviewed: false,
+      };
+      yield* changes.put(change);
+      return change;
+    });
+
+    const record = Effect.fnUntraced(function* (id: ExtensionId, title: string, caller: Caller) {
+      const commit = yield* repository.record(id, commitMessage(title, id, caller));
+      return commit === undefined ? undefined : yield* store(commit, id, title, caller);
+    });
+
+    const undoing = Effect.ignore({ log: "Warn", message: "Could not take a removal back" });
+
+    const prune = Effect.gen(function* () {
+      const kept = (yield* removals.query())
+        .filter((each) => each.folder !== undefined)
+        .toSorted((a, b) => b.at.localeCompare(a.at));
+      yield* Effect.forEach(
+        kept.slice(REMOVED_KEPT),
+        ({ folder: old, ...pruned }) => {
+          const stale = removedFolder(old);
+          return Effect.andThen(
+            stale === undefined ? Effect.void : fs.remove(stale, { recursive: true, force: true }),
+            removals.put(pruned),
+          );
+        },
+        { discard: true },
+      );
+    }).pipe(Effect.ignore({ log: "Warn", message: "Could not prune removed extensions" }));
 
     yield* Command.handle(List, () =>
       Effect.map(extensions.list, (all) => all.toSorted((a, b) => a.id.localeCompare(b.id))),
@@ -308,21 +419,88 @@ export default Extension.make({
               );
             }
           }
-          const changeTitle = title ?? `Change ${id}`;
-          const commit = yield* repository.record(id, commitMessage(changeTitle, id, caller));
-          if (commit === undefined) return yield* failure(`${id} has no edits to record.`);
-          const change: Change = {
-            id: commit,
-            extension: id,
-            title: changeTitle,
-            by: caller,
-            at: DateTime.formatIso(yield* DateTime.now),
-            ...(yield* repository.lineCounts(commit)),
-            reviewed: false,
-          };
-          yield* changes.put(change);
+          const change = yield* record(id, title ?? `Change ${id}`, caller);
+          if (change === undefined) return yield* failure(`${id} has no edits to record.`);
           return change;
         }),
+      ),
+    );
+
+    yield* Command.handle(Remove, ({ id }, caller) =>
+      Effect.andThen(
+        requireOutsideThread(caller),
+        inRepository(
+          Effect.gen(function* () {
+            const root = path.join(space, id);
+            const kind = yield* kindOf(root);
+            if (kind === undefined) {
+              const builtIn = (yield* extensions.list).some(
+                (each) => each.id === id && each.source === "builtin",
+              );
+              return yield* failure(
+                builtIn
+                  ? `${id} is built in, so it cannot be removed. Disable it instead.`
+                  : `No extension named ${id} in the space's extension folder.`,
+              );
+            }
+            if (kind !== "Directory") {
+              return yield* failure(
+                `${root} is not a folder, so it is not an extension. Delete it yourself.`,
+              );
+            }
+            const status = (yield* extensions.list).find((each) => each.id === id);
+            if (status?.canDisable === false && !(yield* hasBuiltIn(id))) {
+              return yield* failure(
+                `${id} cannot be removed while an enabled extension requires it. Disable or remove that extension first.`,
+              );
+            }
+            yield* repository.record(
+              id,
+              commitMessage(`Record ${id} before removing it`, id, caller),
+            );
+            if (!(yield* repository.tracks(id))) {
+              return yield* failure(
+                `${id} holds no files to record, so removing it could not be undone. Delete ${root} yourself.`,
+              );
+            }
+            const now = yield* DateTime.now;
+            const name = `${id}-${DateTime.toEpochMillis(now)}`;
+            const folder = path.join(removedFolders, name);
+            yield* fs.makeDirectory(removedFolders, { recursive: true });
+            yield* fs.rename(root, folder);
+            const title = `Remove ${id}`;
+            const change = yield* Effect.gen(function* () {
+              const commit = yield* repository.record(id, commitMessage(title, id, caller));
+              if (commit === undefined) {
+                return yield* failure(`Removing ${id} could not be recorded, so it stays.`);
+              }
+              return yield* Effect.gen(function* () {
+                const stored = yield* store(commit, id, title, caller);
+                yield* removals.put({
+                  change: commit,
+                  extension: id,
+                  folder: name,
+                  at: DateTime.formatIso(now),
+                  disabled: status?.enabled === false,
+                });
+                return stored;
+              }).pipe(
+                Effect.onError(() =>
+                  Effect.andThen(undoing(changes.delete(commit)), undoing(repository.drop(commit))),
+                ),
+              );
+            }).pipe(
+              Effect.onError(() =>
+                Effect.andThen(
+                  status?.enabled === false ? undoing(disable(id)) : Effect.void,
+                  undoing(fs.rename(folder, root)),
+                ),
+              ),
+            );
+            yield* prune;
+            return change;
+          }),
+        ),
       ),
     );
 
@@ -330,15 +508,26 @@ export default Extension.make({
       inRepository(
         Effect.gen(function* () {
           const change = yield* recorded(id);
+          const root = path.join(space, change.extension);
+          const removal = Option.getOrUndefined(yield* removals.get(change.id));
+          if (removal !== undefined && (yield* kindOf(root)) !== undefined) {
+            return yield* failure(`${change.extension} exists again. Remove it before undoing.`);
+          }
           if (!(yield* repository.isClean(change.extension))) {
             return yield* failure(
               `${change.extension} has edits that are not recorded. Record them with extensions.commit before undoing.`,
             );
           }
-          yield* repository.revert(
-            change.id,
-            commitMessage(`Undo: ${change.title}`, change.extension, caller),
-          );
+          const message = commitMessage(`Undo: ${change.title}`, change.extension, caller);
+          const kept = removedFolder(removal?.folder);
+          if (removal?.disabled === true) yield* disable(change.extension);
+          if (kept !== undefined && (yield* fs.exists(kept))) {
+            yield* fs.rename(kept, root);
+            yield* repository.record(change.extension, message);
+          } else {
+            yield* repository.revert(change.id, message);
+          }
+          if (removal !== undefined) yield* removals.delete(change.id);
           yield* changes.delete(change.id);
           return change;
         }),

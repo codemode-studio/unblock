@@ -2,7 +2,7 @@
   "icon": "automations",
   "name": "Automations",
   "version": "0.1.0",
-  "description": "Start threads by themselves: on a schedule, when a thread in a project finishes, on a webhook, or by hand, each run kept with its trigger and thread.",
+  "description": "Starts threads on a schedule or an event.",
   "capabilities": ["commands", "secrets"],
   "offers": ["@unblock/extension-automations/trigger"]
 }

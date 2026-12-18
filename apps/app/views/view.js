@@ -149,9 +149,71 @@ function item(key, title, selected, onPress, children, options = {}) {
   return result;
 }
 
-function chord(key, shift = false) {
-  return platform.mac ? (shift ? "⇧⌘" : "⌘") + key : (shift ? "Ctrl Shift " : "Ctrl ") + key;
+const keymap = {
+  snapshot: { bindings: [], commands: [], groups: [], issues: [] },
+  shortcuts: new Map(),
+  requested: null,
+};
+
+const keyNames = {
+  " ": "Space",
+  arrowup: "↑",
+  arrowdown: "↓",
+  arrowleft: "←",
+  arrowright: "→",
+  enter: "↵",
+  escape: "Esc",
+  backspace: "⌫",
+  delete: "Del",
+  tab: "Tab",
+  pageup: "Page Up",
+  pagedown: "Page Down",
+};
+
+function keycaps(shortcut) {
+  const held = platform.mac
+    ? [
+        [shortcut.ctrlKey, "⌃"],
+        [shortcut.altKey, "⌥"],
+        [shortcut.shiftKey, "⇧"],
+        [shortcut.metaKey || shortcut.modKey, "⌘"],
+      ]
+    : [
+        [shortcut.ctrlKey || shortcut.modKey, "Ctrl"],
+        [shortcut.metaKey, "Super"],
+        [shortcut.altKey, "Alt"],
+        [shortcut.shiftKey, "Shift"],
+      ];
+  const key = shortcut.key;
+  return [
+    ...held.filter(([on]) => on).map(([, name]) => name),
+    keyNames[key] ?? (key.length === 1 ? key.toUpperCase() : key[0].toUpperCase() + key.slice(1)),
+  ];
 }
+
+const shortcuts = {
+  receive(snapshot) {
+    keymap.snapshot = snapshot;
+    keymap.shortcuts = new Map();
+    for (const binding of snapshot.bindings) {
+      if (!binding.unassigned) keymap.shortcuts.set(binding.command, binding.shortcut);
+    }
+  },
+  snapshot: () => keymap.snapshot,
+  keycaps,
+  label(command) {
+    const shortcut = keymap.shortcuts.get(command);
+    return shortcut ? keycaps(shortcut).join(platform.mac ? "" : " ") : "";
+  },
+  run(command) {
+    keymap.requested = command;
+  },
+  take() {
+    const command = keymap.requested;
+    keymap.requested = null;
+    return command;
+  },
+};
 
 function titlebar(children) {
   return ui.row(
@@ -733,7 +795,7 @@ function searchField(field, clear, inline = false) {
   );
 }
 
-function findButton(key, title, find, setFind) {
+function findButton(key, title, find, setFind, context = {}) {
   function show() {
     setFind(
       find
@@ -741,7 +803,7 @@ function findButton(key, title, find, setFind) {
         : { query: "", index: 0, matches: [], revision: 0 },
     );
   }
-  return ui.shortcuts({ keys: ["mod+f"], onPress: show }, [
+  return ui.shortcuts({ commands: ["chat.find"], context, onPress: show }, [
     iconButton({
       key,
       title,
@@ -930,7 +992,7 @@ function segments(options, value, onChange, group) {
       h: control.h,
       ...(group ? { key: group, grow: 1, role: "radiogroup" } : {}),
     },
-    options.map(({ key, title, symbol, warning }, index) => {
+    options.map(({ key, title, symbol, count, warning }, index) => {
       const selected = key === value;
       const id = group ? group + "-" + key : key;
       const pin = {
@@ -945,11 +1007,11 @@ function segments(options, value, onChange, group) {
         {
           key: id,
           role: group ? "radio" : "button",
-          label: title,
+          label: count ? title + ", " + count : title,
           selected,
           h: tabSize,
           ...(group ? { grow: 1, px: 5 } : { px: 11, shrink: false }),
-          gap: symbol ? 6 : 0,
+          gap: symbol ? 6 : count ? 5 : 0,
           center: true,
           focusable: true,
           radius: radius.md,
@@ -968,10 +1030,54 @@ function segments(options, value, onChange, group) {
             color: tone,
             weight: 500,
           }),
+          count ? label(String(count), "meta", { size: 11, lineHeight: 14, tabular: true }) : null,
         ],
       );
       return selected ? layer(-1, tab) : tab;
     }),
+  );
+}
+
+function selectTrigger({
+  symbol,
+  symbolColor,
+  valueColor,
+  key,
+  title,
+  valueText,
+  valueNode,
+  open,
+  disabled,
+  onPress,
+}) {
+  return ui.row(
+    {
+      key,
+      role: "button",
+      label: title + ": " + valueText,
+      selected: open,
+      ...(disabled ? { disabled: true } : { onPress, focusable: true, hoverTransition: 0.1 }),
+      h: control.h,
+      px: 12,
+      gap: 6,
+      align: "center",
+      shrink: false,
+      radius: radius.lg,
+      shadow: "button",
+      fill: open ? "surface-press" : "surface-hover",
+      hover: disabled ? undefined : "surface-2",
+      press: "surface-press",
+    },
+    [
+      symbol ? icon(symbol, disabled ? "icon-weaker" : (symbolColor ?? "icon-base"), 15) : null,
+      valueNode ??
+        label(valueText, "control", {
+          color: disabled ? "text-weaker" : (valueColor ?? "text-strong"),
+          maxW: 240,
+          truncate: true,
+        }),
+      icon("down", disabled ? "icon-weaker" : "icon-base", 12),
+    ],
   );
 }
 
@@ -1265,7 +1371,6 @@ module.exports = {
   privateText,
   settingsSwitch,
   type,
-  chord,
   sidebarLayout,
   titlebar,
   label,
@@ -1290,6 +1395,7 @@ module.exports = {
   layer,
   accessLevels,
   segments,
+  selectTrigger,
   radius,
   button,
   buttonFace,
@@ -1337,6 +1443,8 @@ module.exports = {
   openFolder: ui.openFolder,
   openUrl: ui.openUrl,
   shortcuts: ui.shortcuts,
+  recordShortcut: ui.recordShortcut,
+  keymap: shortcuts,
   dragHandle: ui.dragHandle,
   col: ui.col,
   backdrop: ui.backdrop,

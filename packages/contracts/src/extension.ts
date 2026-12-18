@@ -72,6 +72,7 @@ export const ExtensionStatus = Schema.Struct({
   generation: Schema.Int,
   name: Schema.optional(Schema.String),
   version: Schema.optional(Schema.String),
+  description: Schema.optional(Schema.String),
   error: Schema.optional(Schema.String),
   enabled: Schema.optional(Schema.Boolean),
   canDisable: Schema.optional(Schema.Boolean),

@@ -2,7 +2,7 @@
   "icon": "pull-request",
   "name": "Source control",
   "version": "0.1.0",
-  "description": "Pull requests, checks, reviews and issues on your code hosts, with the account you choose for each host and project.",
+  "description": "Code hosts and the account for each.",
   "capabilities": ["secrets"],
   "offers": ["@unblock/extension-source-control/provider", "@unblock/source-control-core"]
 }

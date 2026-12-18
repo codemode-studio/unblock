@@ -2,6 +2,7 @@ mod files;
 mod icons;
 mod images;
 mod kernel;
+mod keymap;
 mod markdown;
 mod persistent;
 mod theme;

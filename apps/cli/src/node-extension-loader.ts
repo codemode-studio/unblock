@@ -94,6 +94,21 @@ export const linkHostPackages = (directory: string, builtinDirectory: string) =>
     }
   });
 
+/**
+ * Writes the package.json that makes every file under the space at `spaceDir`
+ * an ES module, unless the space has one. Without it, Node and the type
+ * checker take the module kind from whatever project the home sits in.
+ */
+export const declareEsModules = (spaceDir: string) =>
+  Effect.sync(() => {
+    const file = NodePath.join(spaceDir, "package.json");
+    try {
+      NodeFS.writeFileSync(file, '{"type":"module","private":true}\n', { flag: "wx" });
+    } catch (error) {
+      if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error;
+    }
+  });
+
 /** The TypeScript compiler this kernel was installed with. */
 export const typechecker = () => ({
   command: process.execPath,

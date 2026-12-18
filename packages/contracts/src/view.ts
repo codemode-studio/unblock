@@ -269,14 +269,48 @@ export const ViewCopyText = Schema.Struct({
 export type ViewCopyText = typeof ViewCopyText.Type;
 
 /**
- * Calls `onPress` with `{ index }` when the command chord of `keys[index]` is pressed while its
- * single child is on screen and the focused control does not take the key. A key is `mod+` and
- * one character: Command on macOS, Control elsewhere.
+ * Says which shortcut commands its single child's view handles while it is on screen. The app
+ * finds the command a key is bound to in `shortcuts.list` and calls `onPress` of the newest
+ * view on screen that names it, with `{ command, index, available }`: the place of the command
+ * in `commands` and every command some view on screen handles. A command given as
+ * `{ id, copy }` copies its text and calls nothing.
+ *
+ * `context` names conditions a rule's `when` can test: `true` holds while the child is on
+ * screen, a string only while focus is inside the element with that key.
+ *
+ * While a modal is open, the views behind it hear no key but Escape. One inside the modal
+ * gives itself a `key`, and hears its commands while focus is inside its child.
+ *
+ * With `focus`, `keys` are plain characters instead: `onPress` gets `{ index }` when one is
+ * typed while the element keyed `focus` has focus, which it takes when it appears.
+ *
+ * Without `focus`, `keys` are chords such as `mod+e`, the form from before commands: `onPress`
+ * gets `{ index }` when one is pressed that no command a view on screen handles is bound to.
  */
 export const ViewShortcuts = Schema.Struct({
-  keys: Schema.Array(Schema.String.check(Schema.isPattern(/^mod\+.$/u))),
+  commands: Schema.optional(
+    Schema.Array(
+      Schema.Union([Schema.String, Schema.Struct({ id: Schema.String, copy: Schema.String })]),
+    ),
+  ),
+  context: Schema.optional(
+    Schema.Record(Schema.String, Schema.Union([Schema.Literal(true), Schema.String])),
+  ),
+  keys: Schema.optional(Schema.Array(Schema.String)),
+  focus: Schema.optional(Schema.String),
+  key: Schema.optional(Schema.String),
 });
 export type ViewShortcuts = typeof ViewShortcuts.Type;
+
+/**
+ * Hands the next key pressed to `onRecord` as `{ key }`, spelled as a shortcut rule spells it
+ * (`mod+shift+k`), while its single child, the element keyed `focus`, has focus. Escape or
+ * losing focus calls `onCancel` and Backspace `onClear`.
+ */
+export const ViewShortcutRecorder = Schema.Struct({
+  focus: Schema.String,
+});
+export type ViewShortcutRecorder = typeof ViewShortcutRecorder.Type;
 
 /**
  * Lets its single child be dragged up and down a list of rows `pitch` points apart, or moved a

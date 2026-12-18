@@ -110,9 +110,10 @@ module.exports = (input) => {
         }),
         ui.shortcuts(
           {
-            keys: ["mod+l", "mod+r"],
-            onPress: ({ index }) => {
-              if (index === 0) state.editing = true;
+            commands: ["preview.focusUrl", "preview.refresh"],
+            context: { previewFocus: "browser-view" },
+            onPress: ({ command }) => {
+              if (command === "preview.focusUrl") state.editing = true;
               else if (url) reload();
             },
           },

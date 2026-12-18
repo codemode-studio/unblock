@@ -7,6 +7,7 @@ const {
   label,
   copyText,
   iconButton,
+  keymap,
   motion,
   noProject,
 } = require("./view");
@@ -1387,6 +1388,7 @@ function headerFeedback(threadId, connected) {
 
 module.exports = {
   setTypography: require("./view").setTypography,
+  shortcuts: keymap.receive,
   render(view, input) {
     const driver = input.byProject
       ? providers.find((p) => p.id === input.thread.providerInstanceId)?.driver

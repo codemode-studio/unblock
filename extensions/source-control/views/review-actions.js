@@ -1,8 +1,8 @@
 const {
   anchored,
-  chord,
   copyText,
   iconButton,
+  keymap,
   label,
   menu,
   menuDivider,
@@ -25,9 +25,9 @@ module.exports = (input, state, issue) => {
   const title = issue ? "Issue actions" : "Pull request actions";
   const anchor = prefix + "-actions";
   const commands = [
-    { key: "mod+shift+c", copy: target.url, id: "link", title: "Copy link" },
+    { command: "thread.copyReference", copy: target.url, id: "link", title: "Copy link" },
     {
-      key: "mod+shift+k",
+      command: "pullRequest.copyNumber",
       copy: issue?.key ?? String(request.number),
       id: "number",
       title: !issue
@@ -37,18 +37,21 @@ module.exports = (input, state, issue) => {
           : "Copy issue ID",
     },
   ];
-  const trigger = shortcuts({ keys: commands.map(({ key, copy }) => ({ key, copy })) }, [
-    iconButton({
-      key: anchor,
-      title,
-      symbol: "more",
-      pressed: state.menu,
-      onPress: () => {
-        state.confirm = false;
-        state.menu = true;
-      },
-    }),
-  ]);
+  const trigger = shortcuts(
+    { commands: commands.map(({ command, copy }) => ({ id: command, copy })) },
+    [
+      iconButton({
+        key: anchor,
+        title,
+        symbol: "more",
+        pressed: state.menu,
+        onPress: () => {
+          state.confirm = false;
+          state.menu = true;
+        },
+      }),
+    ],
+  );
   if (!state.menu) return { trigger };
 
   const dismiss = () => {
@@ -155,13 +158,13 @@ module.exports = (input, state, issue) => {
         action(tracker, "open-file", destinations[tracker] ?? "Open in browser", () =>
           input.open({ kind: "browser", url: target.url }),
         ),
-        ...commands.map(({ id, title: name, key, copy }) =>
+        ...commands.map(({ id, title: name, command, copy }) =>
           copyText({ text: copy }, [
             menuItem({
               key: prefix + "-copy-" + id,
               symbol: id === "link" ? "link" : "copy",
               title: name,
-              trailing: [label(chord(key.slice(-1).toUpperCase(), true), "reference")],
+              trailing: [label(keymap.label(command), "reference")],
               onPress: dismiss,
             }),
           ]),

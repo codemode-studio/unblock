@@ -25,6 +25,7 @@ pub struct View {
     pub(crate) motion: Rc<Motion>,
     pub(crate) markdown: Rc<MarkdownState>,
     shortcuts: Shortcuts,
+    modals: Mounted,
     released: Released,
     fields: TextFields,
     drawings: RefCell<HashMap<String, Drawing>>,
@@ -1166,8 +1167,8 @@ fn anchored() -> HostNode {
     })
 }
 
-fn modal() -> HostNode {
-    HostNode::new("modal", |args| {
+fn modal(open: Mounted) -> HostNode {
+    HostNode::new("modal", move |args| {
         let [child]: [El; 1] = std::mem::take(&mut args.children)
             .try_into()
             .map_err(|_| "Expected one dialog child")?;
@@ -1219,9 +1220,13 @@ fn modal() -> HostNode {
             .pin(Some(0.), Some(0.), Some(0.), Some(0.))
             .center()
             .child(dialog);
+        let region = rune::RetainedRegion::new();
+        let marker = rune::col().retained(&region, |_: &Window, _| el());
+        mount(&open, region);
         Ok(el().absolute(0., 0.).children([
             el().absolute(0., 0.).portal(FLOATING, backdrop),
             el().absolute(0., 0.).portal(FLOATING, container),
+            marker,
         ]))
     })
     .props(|p| matches!(p, "key" | "focusReturn" | "onDismiss" | "onPrimarySubmit"))
@@ -1398,67 +1403,152 @@ pub(crate) enum ShortcutAction {
 }
 
 impl ShortcutAction {
-    pub(crate) fn run(self, window: &mut Window, tx: &mut rune::Tx) {
+    /// `command` and the ids in `available` (every command with a handler on screen) reach the
+    /// view's `onPress`, which is how the command palette learns what it can run.
+    pub(crate) fn run(
+        self,
+        command: &str,
+        available: Vec<String>,
+        window: &mut Window,
+        tx: &mut rune::Tx,
+    ) {
         match self {
-            Self::Fire(press, index) => {
-                press.run(window, tx, vec![("index", Data::Number(index as f64))]);
-            }
+            Self::Fire(press, index) => press.run(
+                window,
+                tx,
+                vec![
+                    ("index", Data::Number(index as f64)),
+                    ("command", Data::String(command.to_owned())),
+                    (
+                        "available",
+                        Data::List(available.into_iter().map(Data::String).collect()),
+                    ),
+                ],
+            ),
             Self::Copy(text) => tx.copy(text),
         }
     }
 }
 
-struct Binding {
-    letter: char,
-    shift: bool,
+struct Handler {
+    command: String,
     action: ShortcutAction,
 }
 
-impl Binding {
-    fn parse(key: &Data, local: bool, press: Option<&Press>, index: usize) -> Result<Self, String> {
-        let (key, action) = match key {
-            Data::String(key) => (
-                key,
-                ShortcutAction::Fire(press.ok_or("Missing shortcut handler")?.clone(), index),
-            ),
-            Data::Map(item) if !local => {
-                let (Some(Data::String(key)), Some(Data::String(text))) =
-                    (item.get("key"), item.get("copy"))
+impl Handler {
+    fn parse(command: &Data, press: Option<&Press>, index: usize) -> Result<Self, String> {
+        match command {
+            Data::String(command) => Ok(Self {
+                command: command.clone(),
+                action: ShortcutAction::Fire(
+                    press.ok_or("Missing shortcut handler")?.clone(),
+                    index,
+                ),
+            }),
+            Data::Map(item) => {
+                let (Some(Data::String(command)), Some(Data::String(text))) =
+                    (item.get("id"), item.get("copy"))
                 else {
                     return Err("Invalid copy shortcut".into());
                 };
-                (key, ShortcutAction::Copy(text.clone()))
+                Ok(Self {
+                    command: command.clone(),
+                    action: ShortcutAction::Copy(text.clone()),
+                })
             }
-            _ => return Err("Invalid shortcut".into()),
-        };
-        let invalid = || format!("Invalid shortcut {key}");
-        let (letter, shift) = if local {
-            (key.as_str(), false)
-        } else if let Some(c) = key.strip_prefix("mod+shift+") {
-            (c, true)
-        } else {
-            (key.strip_prefix("mod+").ok_or_else(invalid)?, false)
-        };
-        let mut chars = letter.chars();
-        let (Some(letter), None) = (chars.next(), chars.next()) else {
-            return Err(invalid());
-        };
-        Ok(Self {
-            letter,
-            shift,
-            action,
-        })
+            _ => Err("Invalid shortcut command".into()),
+        }
     }
 }
 
-struct Shortcut {
+/// A condition name a view holds true while it is on screen, or only while focus is inside
+/// the element keyed `within`.
+struct Condition {
+    name: String,
     within: Option<String>,
-    keys: Vec<Binding>,
+}
+
+struct Shortcut {
+    handlers: Vec<Handler>,
+    /// Chords a view names itself in `keys`, the form from before commands, each with its press.
+    keys: Vec<(rune::Chord, Press)>,
+    /// The key of the element the focus must be inside for `keys` to be heard.
+    within: Option<String>,
+    conditions: Vec<Condition>,
+    /// The key of the region's own element, which a region inside a modal needs to be heard.
+    key: Option<String>,
+}
+
+/// What a view built that says something while it is on screen, with the region that tells
+/// whether it still is.
+struct OnScreen<T> {
+    what: T,
     region: rune::RetainedRegion,
     built: u64,
 }
 
-type Shortcuts = Rc<RefCell<Vec<Shortcut>>>;
+type Mounted<T = ()> = Rc<RefCell<Vec<OnScreen<T>>>>;
+type Shortcuts = Mounted<Shortcut>;
+
+fn mount(registry: &Mounted, region: rune::RetainedRegion) {
+    mount_with(registry, region, ());
+}
+
+fn mount_with<T>(registry: &Mounted<T>, region: rune::RetainedRegion, what: T) {
+    let built = rune::runtime_commit_generation();
+    let mut registry = registry.borrow_mut();
+    registry.retain(|entry| entry.region.is_mounted() || entry.built == built);
+    registry.push(OnScreen {
+        what,
+        region,
+        built,
+    });
+}
+
+/// Which shortcut regions hear a key: every one on screen, or, while a modal is open, only a
+/// keyed one that holds the focus, which is then inside the modal.
+#[derive(Clone, Copy)]
+pub(crate) enum Reach {
+    Screen,
+    Focus,
+}
+
+fn local_keys(
+    child: El,
+    target: String,
+    keys: &Data,
+    press: Option<Press>,
+) -> Result<El, String> {
+    let Data::List(keys) = keys else {
+        return Err("Missing keys".into());
+    };
+    let press = press.ok_or("Missing shortcut handler")?;
+    let letters = keys
+        .iter()
+        .map(|key| {
+            let mut chars = key.as_str().unwrap_or_default().chars();
+            match (chars.next(), chars.next()) {
+                (Some(letter), None) => Ok(letter),
+                _ => Err("Invalid shortcut".to_owned()),
+            }
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(child
+        .on_mount(move |_: &mut Window, tx| tx.focus(target.clone(), false))
+        .chain_on_key(move |window: &mut Window, event, tx| {
+            let rune::Key::Text(text) = &event.key else {
+                return false;
+            };
+            if !plain(event) || tx.key_repeat() {
+                return false;
+            }
+            let Some(index) = letters.iter().position(|letter| text.chars().eq([*letter])) else {
+                return false;
+            };
+            press.run(window, tx, vec![("index", Data::Number(index as f64))]);
+            true
+        }))
+}
 
 fn shortcuts(registry: Shortcuts) -> HostNode {
     HostNode::new("shortcuts", move |args| {
@@ -1466,46 +1556,119 @@ fn shortcuts(registry: Shortcuts) -> HostNode {
             .try_into()
             .map_err(|_| "Expected one child")?;
         let press = args.press_later("onPress");
-        let focus = args.string("focus").map(str::to_owned);
-        let keys = match args.data("keys") {
-            Some(Data::List(keys)) => keys
+        if let Some(target) = args.string("focus").map(str::to_owned) {
+            let keys = args.data("keys").ok_or("Missing keys")?;
+            return local_keys(child, target, &keys, press);
+        }
+        let handlers = match args.data("commands") {
+            Some(Data::List(commands)) => commands
                 .iter()
                 .enumerate()
-                .map(|(index, key)| Binding::parse(key, focus.is_some(), press.as_ref(), index))
+                .map(|(index, command)| Handler::parse(command, press.as_ref(), index))
                 .collect::<Result<Vec<_>, _>>()?,
-            _ => return Err("Missing keys".into()),
+            None => Vec::new(),
+            _ => return Err("Invalid commands".into()),
         };
-        if let Some(target) = focus {
-            return Ok(child
-                .on_mount(move |_: &mut Window, tx| tx.focus(target.clone(), false))
-                .chain_on_key(move |window: &mut Window, event, tx| {
-                    let rune::Key::Text(text) = &event.key else {
-                        return false;
-                    };
-                    if !plain(event) || tx.key_repeat() {
-                        return false;
-                    }
-                    let Some(binding) = keys.iter().find(|b| text.chars().eq([b.letter])) else {
-                        return false;
-                    };
-                    binding.action.clone().run(window, tx);
-                    true
-                }));
-        }
-        let built = rune::runtime_commit_generation();
+        let conditions = match args.data("context") {
+            Some(Data::Map(context)) => context
+                .iter()
+                .map(|(name, within)| match within {
+                    Data::Bool(true) => Ok(Condition {
+                        name: name.clone(),
+                        within: None,
+                    }),
+                    Data::String(key) => Ok(Condition {
+                        name: name.clone(),
+                        within: Some(key.clone()),
+                    }),
+                    _ => Err(format!("Invalid condition {name}")),
+                })
+                .collect::<Result<Vec<_>, _>>()?,
+            None => Vec::new(),
+            _ => return Err("Invalid context".into()),
+        };
+        let keys = match (args.data("keys"), &press) {
+            (Some(Data::List(keys)), Some(press)) => keys
+                .iter()
+                .map(|key| {
+                    let chord = key.as_str().and_then(|key| rune::Chord::parse(key).ok());
+                    Ok((chord.ok_or("Invalid shortcut")?, press.clone()))
+                })
+                .collect::<Result<Vec<_>, &str>>()?,
+            (Some(Data::List(_)), None) => return Err("Missing shortcut handler".into()),
+            (None, _) => Vec::new(),
+            _ => return Err("Invalid keys".into()),
+        };
+        let key = args.string("key").map(str::to_owned);
         let region = rune::RetainedRegion::new();
-        let host = rune::col().retained(&region, move |_: &Window, _| child.clone());
-        let mut registry = registry.borrow_mut();
-        registry.retain(|s| s.region.is_mounted() || s.built == built);
-        registry.push(Shortcut {
-            within: args.string("within").map(str::to_owned),
-            keys,
+        let host = match &key {
+            Some(key) => rune::col().key(key.clone()),
+            None => rune::col(),
+        }
+        .retained(&region, move |_: &Window, _| child.clone());
+        mount_with(
+            &registry,
             region,
-            built,
-        });
+            Shortcut {
+                handlers,
+                keys,
+                within: args.string("within").map(str::to_owned),
+                conditions,
+                key,
+            },
+        );
         Ok(host)
     })
-    .props(|p| matches!(p, "keys" | "focus" | "within" | "onPress"))
+    .props(|p| {
+        matches!(
+            p,
+            "commands" | "context" | "keys" | "focus" | "within" | "onPress" | "key"
+        )
+    })
+}
+
+/// Hands the next key pressed while its focused child is on screen to `onRecord`, spelled as a
+/// rule spells it. Escape calls `onCancel`, as losing focus does, and Backspace `onClear`.
+fn record_shortcut() -> HostNode {
+    HostNode::new("recordShortcut", |args| {
+        let [child]: [El; 1] = std::mem::take(&mut args.children)
+            .try_into()
+            .map_err(|_| "Expected one child")?;
+        let target = args.string("focus").ok_or("Missing focus")?.to_owned();
+        let record = args.press_later("onRecord").ok_or("Missing onRecord")?;
+        let cancel = args.press_later("onCancel").ok_or("Missing onCancel")?;
+        let clear = args.press_later("onClear");
+        let blurred = cancel.clone();
+        Ok(child
+            .on_mount(move |_: &mut Window, tx| tx.focus(target.clone(), false))
+            .on_focus_change(move |window: &mut Window, focused, tx| {
+                if !focused {
+                    blurred.run(window, tx, vec![]);
+                }
+            })
+            .chain_on_key_preview(move |window: &mut Window, event, tx| {
+                if matches!(event.key, rune::Key::Modifier { .. } | rune::Key::Tab) {
+                    return false;
+                }
+                if tx.key_repeat() {
+                    return true;
+                }
+                match (&event.key, plain(event)) {
+                    (rune::Key::Escape, true) => cancel.run(window, tx, vec![]),
+                    (rune::Key::Backspace, true) => match &clear {
+                        Some(clear) => clear.run(window, tx, vec![]),
+                        None => cancel.run(window, tx, vec![]),
+                    },
+                    _ => {
+                        if let Some(key) = crate::keymap::spelled(event, tx) {
+                            record.run(window, tx, vec![("key", Data::String(key))]);
+                        }
+                    }
+                }
+                true
+            }))
+    })
+    .props(|p| matches!(p, "focus" | "onRecord" | "onCancel" | "onClear"))
 }
 
 fn tooltip() -> HostNode {
@@ -2993,6 +3156,7 @@ impl View {
         let fields = TextFields::default();
         let released = Released::default();
         let keys = Shortcuts::default();
+        let modals = Mounted::default();
         let picker = crate::files::Picker::default();
         let reader = picker.clone();
         let mut options = ScriptOptions::new()
@@ -3096,7 +3260,7 @@ impl View {
             .node(context_menu())
             .node(menu_row())
             .node(anchored())
-            .node(modal())
+            .node(modal(modals.clone()))
             .node(window_overlay())
             .node(window_drag())
             .node(image())
@@ -3111,6 +3275,7 @@ impl View {
             .node(field_action(fields.clone()))
             .node(submit_field(fields.clone()))
             .node(shortcuts(keys.clone()))
+            .node(record_shortcut())
             .node(drag_handle())
             .node(copy_text())
             .node(tooltip())
@@ -3148,6 +3313,7 @@ impl View {
             motion: animations,
             markdown: markdown_state,
             shortcuts: keys,
+            modals,
             released,
             fields,
             colors: current,
@@ -3276,20 +3442,86 @@ impl View {
         refreshed
     }
 
-    pub(crate) fn shortcut(&self, event: &rune::KeyEvent, tx: &rune::Tx) -> Option<ShortcutAction> {
-        if event.mods.alt {
-            return None;
-        }
+    /// Whether one of this view's modals is open.
+    pub(crate) fn modal_open(&self) -> bool {
+        self.modals.borrow().iter().any(|m| m.region.is_mounted())
+    }
+
+    /// The first thing `find` makes of a shortcut region within `reach`, newest first.
+    fn in_reach<T>(
+        &self,
+        reach: Reach,
+        tx: &rune::Tx,
+        find: impl Fn(&Shortcut) -> Option<T>,
+    ) -> Option<T> {
         self.shortcuts
             .borrow()
             .iter()
             .rev()
-            .filter(|s| {
-                s.region.is_mounted() && s.within.as_deref().is_none_or(|key| tx.focus_within(key))
+            .filter(|s| s.region.is_mounted())
+            .map(|s| &s.what)
+            .filter(|s| match reach {
+                Reach::Screen => true,
+                Reach::Focus => s.key.as_ref().is_some_and(|key| tx.focus_within(key)),
             })
-            .flat_map(|s| &s.keys)
-            .find(|b| b.shift == event.mods.shift && event.is_command(b.letter))
-            .map(|b| b.action.clone())
+            .find_map(find)
+    }
+
+    /// What the newest view within `reach` that handles `command` does for it.
+    pub(crate) fn shortcut(
+        &self,
+        command: &str,
+        reach: Reach,
+        tx: &rune::Tx,
+    ) -> Option<ShortcutAction> {
+        self.in_reach(reach, tx, |s| {
+            let handler = s.handlers.iter().find(|h| h.command == command)?;
+            Some(handler.action.clone())
+        })
+    }
+
+    /// The press, and its place in `keys`, of the newest view within `reach` that names the
+    /// chord of `event` itself.
+    pub(crate) fn own_key(
+        &self,
+        event: &rune::KeyEvent,
+        reach: Reach,
+        tx: &rune::Tx,
+    ) -> Option<(Press, usize)> {
+        self.in_reach(reach, tx, |s| {
+            if s.within.as_ref().is_some_and(|key| !tx.focus_within(key)) {
+                return None;
+            }
+            let index = s.keys.iter().position(|(chord, _)| chord.matches_tx(event, tx))?;
+            Some((s.keys[index].1.clone(), index))
+        })
+    }
+
+    /// The commands a view on screen handles.
+    pub(crate) fn shortcut_commands(&self) -> Vec<String> {
+        self.shortcuts
+            .borrow()
+            .iter()
+            .filter(|s| s.region.is_mounted())
+            .flat_map(|s| &s.what.handlers)
+            .map(|handler| handler.command.clone())
+            .collect()
+    }
+
+    /// Whether a view on screen holds the condition `name` true.
+    pub(crate) fn shortcut_condition(&self, name: &str, tx: &rune::Tx) -> bool {
+        self.shortcuts
+            .borrow()
+            .iter()
+            .filter(|s| s.region.is_mounted())
+            .flat_map(|s| &s.what.conditions)
+            .any(|condition| {
+                condition.name == name
+                    && condition
+                        .within
+                        .as_ref()
+                        .is_none_or(|key| tx.focus_within(key))
+            })
     }
 
     pub(crate) fn released_fields(&self) -> Vec<(String, bool)> {

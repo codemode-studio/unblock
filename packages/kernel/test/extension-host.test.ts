@@ -108,7 +108,8 @@ let lingering:
  * activations in the store, declares and reads a setting named after the load,
  * and answers the count), "slow" (see `holding`), "lingers" (whose `say` adds a finalizer that
  * waits on `lingering`, as an extension that loads a module on first use does) and "tries-itself" (tries its
- * own activation while activating, and answers how that went). "relays:<id>"
+ * own activation while activating, and answers how that went). "disables:<id>"
+ * disables the missing `<id>` while activating, and answers how that went. "relays:<id>"
  * runs `<id>.say` as an automation at read only, or at the level after an `@`
  * and as the caller kind after a second `@`, and answers its output or the
  * failure's tag. "forwards:<id>" accepts links and runs `<id>.say` as an
@@ -266,6 +267,17 @@ const loader = Layer.succeed(ExtensionLoader.ExtensionLoader, {
             const extensions = yield* SdkExtensions.Extensions;
             const tried = yield* Effect.flip(extensions.tryActivate(NodePath.basename(root)));
             yield* Command.handle(say, () => Effect.succeed(tried.message));
+          }),
+        });
+      }
+      if (behavior.startsWith("disables:")) {
+        const target = ExtensionId.make(behavior.slice("disables:".length));
+        return Extension.make({
+          activate: Effect.gen(function* () {
+            const extensions = yield* SdkExtensions.Extensions;
+            seenHost = extensions;
+            const refused = yield* Effect.flip(extensions.disableMissing(target));
+            yield* Command.handle(say, () => Effect.succeed(refused.message));
           }),
         });
       }
@@ -1041,6 +1053,30 @@ describe("ExtensionHost", () => {
     expect(answer).toBe(
       "selfish tried to activate selfish while activating. Try it from a command instead.",
     );
+  });
+
+  it("refuses to disable a missing extension while one activates, live or on trial, instead of waiting for itself or disabling it", async () => {
+    setup();
+    write(space(), "meddler", "disables:later");
+
+    const result = await run(
+      Effect.gen(function* () {
+        const live = yield* say("meddler");
+        const trial = yield* Effect.result(tryActivate("meddler"));
+        write(space(), "later", "loaded");
+        changed(space(), "later");
+        yield* until((extensions) => extensions.has("later"));
+        const host = yield* ExtensionHost.ExtensionHost;
+        const later = (yield* host.list).find(({ id }) => id === "later");
+        return { live, trial: trial._tag, later: later?.state };
+      }),
+    );
+
+    expect(result).toEqual({
+      live: "meddler tried to disable later while activating. Try it from a command instead.",
+      trial: "Success",
+      later: "active",
+    });
   });
 
   it("gives up on a trial that does not finish activating", async () => {

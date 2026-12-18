@@ -27,10 +27,6 @@ fn management_extensions_protect_required_entries_and_review_only_the_selected_c
         json!({"_tag":"Snapshot","documents":[change]}),
     );
     assert_eq!(rect(&rt, "page-extensions-header")[3], 48.);
-    assert_eq!(
-        rect(&rt, "extensions-refresh")[3],
-        rect(&rt, "extensions-new")[3]
-    );
     assert_eq!(rect(&rt, "extension-terminal")[3], 56.);
     assert!((rect(&rt, "extension-terminal")[2] - 319.).abs() < 1.);
     assert_eq!(rect(&rt, "extension-terminal-toggle")[2..], [26., 16.]);
@@ -38,18 +34,38 @@ fn management_extensions_protect_required_entries_and_review_only_the_selected_c
     assert!(shows(&rt, "private-sample"));
     rt.click("extension-local-0-options");
     rt.frame(0.2);
-    assert!(shows(&rt, "/private-sample/local"));
+    assert_eq!(rect(&rt, "extension-menu")[2], 196.);
     rt.click("extension-check");
     let check = next_page_rpc(&rx, "extensions.check");
     assert_eq!(check["params"]["input"], json!({"id":"private-sample"}));
     reply(
         &mut rt,
         &check,
-        json!({"problems":[{"file":"src/index.ts","message":"private-sample-diagnostic"}]}),
+        json!({"problems":[{"file":"/private-sample/local/src/index.ts","line":14,"message":"private-sample-diagnostic"}]}),
     );
-    assert!(shows(&rt, "src/index.ts · private-sample-diagnostic"));
+    assert!(rt.find("extension-menu").is_none());
+    assert_eq!(rect(&rt, "extension-details")[2], 320.);
+    assert!(shows(&rt, "/private-sample/local"));
+    assert!(shows(&rt, "src/index.ts:14 · private-sample-diagnostic"));
     press(&mut rt, rune::Key::Escape);
     rt.frame(0.2);
+    rt.click("extension-local-0-options");
+    rt.frame(0.2);
+    rt.click("extension-remove");
+    rt.frame(0.2);
+    assert!(rx.try_recv().is_err());
+    assert!(shows(&rt, "Remove private-sample?"));
+    rt.click("extension-removal-confirm");
+    let remove = next_page_rpc(&rx, "extensions.remove");
+    assert_eq!(remove["params"]["input"], json!({"id":"private-sample"}));
+    reply(
+        &mut rt,
+        &remove,
+        json!({"id":"private-sample-removal","title":"Remove private-sample","extension":"private-sample","added":0,"removed":9,"reviewed":false,"at":"2025-12-31T12:00:00Z"}),
+    );
+    rt.frame(0.2);
+    assert!(rt.find("extension-local-0").is_none());
+    assert!(rt.find("extension-removal").is_none());
     rt.click("extension-terminal-toggle");
     let toggle = next_page_rpc(&rx, "extensions.setEnabled");
     assert_eq!(
@@ -148,16 +164,21 @@ fn management_machines() -> (Runtime<Window>, Receiver<Value>, String) {
 fn management_machines_mask_both_layouts_and_confirm_before_unlinking() {
     let (mut rt, rx, _) = management_machines();
     assert_eq!(rect(&rt, "page-machines-header")[3], 48.);
-    assert_eq!(
-        rect(&rt, "machines-refresh")[3],
-        rect(&rt, "machines-pair")[3]
-    );
     assert_eq!(rect(&rt, "machine-local")[2..], [318., 94.]);
     assert_eq!(
         rect(&rt, "machine-link-0")[0] - rect(&rt, "machine-local")[0],
         330.
     );
     assert!(shows(&rt, "private-sample-local") && shows(&rt, "private-sample-phone"));
+    rt.click("machine-link-0-options");
+    rt.frame(0.2);
+    assert_eq!(rect(&rt, "machine-menu")[2], 172.);
+    rt.click("machine-menu-remove");
+    rt.frame(0.2);
+    assert!(rx.try_recv().is_err());
+    assert!(shows(&rt, "Unlink private-sample-link?"));
+    rt.click("machine-cancel");
+    rt.frame(0.2);
     rt.click("machines-map");
     rt.frame(0.2);
     assert_eq!(rect(&rt, "machine-local-node")[2..], [220., 56.]);
@@ -236,11 +257,16 @@ fn management_pairing_starts_read_only_and_requires_a_separate_reveal_for_codes_
     rt.click("machine-reveal-phrase");
     rt.frame(0.2);
     assert!(shows(&rt, "secret-verify-phrase"));
+    rt.click("machines-level");
+    rt.frame(0.2);
+    rt.click("machines-level-auto-accept-edits");
+    rt.frame(0.2);
+    assert!(rt.find("machines-level-menu").is_none());
     rt.click("machine-approve");
     let approve = next_page_rpc(&rx, "machines.approve");
     assert_eq!(
         approve["params"]["input"],
-        json!({"request":"req-1","level":"read-only"})
+        json!({"request":"req-1","level":"auto-accept-edits"})
     );
     deliver(
         &mut rt,
@@ -322,6 +348,20 @@ fn management_navigation_follows_extension_availability_without_a_restart() {
     assert!(
         rx.try_iter()
             .all(|rpc| rpc["params"]["id"] != "machines.status")
+    );
+    send(
+        &mut rt,
+        json!({"_tag":"Updated","status":{"id":"shortcuts","state":"disabled"}}),
+    );
+    assert!(rx.try_recv().is_err());
+    send(
+        &mut rt,
+        json!({"_tag":"Updated","status":{"id":"shortcuts","state":"active"}}),
+    );
+    assert_eq!(
+        rx.try_recv().unwrap(),
+        json!({"id":"app:shortcuts","method":"stream.subscribe","params":{"id":"shortcuts.bindings","input":{}}}),
+        "a returning extension's shortcuts are followed again"
     );
 }
 

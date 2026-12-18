@@ -2,6 +2,6 @@
   "icon": "settings",
   "name": "Settings",
   "version": "0.1.0",
-  "description": "Read and change every extension's settings, and hear each change.",
+  "description": "Reads and changes every setting.",
   "capabilities": ["settings"]
 }

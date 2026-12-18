@@ -1,17 +1,33 @@
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { withApp } from "../apps/app/inspector.mjs";
 import { SCRATCH } from "./git-isolation.ts";
 import { verification } from "./verification.ts";
 
-const { verify, name, repo, status, run, un, nextTurn, steps, passed } = verification("desktop");
+const { verify, name, home, repo, status, run, un, nextTurn, steps, passed } =
+  verification("desktop");
 const out = join(SCRATCH, "proof", name);
 const projectTitle = "Monodrive";
 const threadTitle = "Review offline sync";
 const modelSelection = { instanceId: "scripted", model: "scripted-model" };
 const accessMode = "approval-required";
+
+const handMadeExtension = `import { Command, Extension } from "@unblock/sdk";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+
+const Total = Command.make("cost-on-rows.total", {
+  title: "Total cost",
+  access: "read",
+  expose: ["cli"],
+  input: Schema.Struct({}),
+  output: Schema.Number,
+});
+
+export default Extension.make({ activate: Command.handle(Total, () => Effect.succeed(0)) });
+`;
 
 const waitForRun = async ({ threadId, runId }, expected) => {
   const result = await run("threads.wait", { threadId, runId, timeoutSeconds: 15 });
@@ -641,6 +657,64 @@ await verify(async (socket) => {
       assert.ok(withSidebar.some((e) => e.key === "diff-empty"));
       passed("Previewed another worktree and toggled the sidebar without leaving the clean diff");
 
+      const chord = (letter) =>
+        input(
+          { type: "key", name: letter, cmd: true },
+          { type: "key-up", name: letter, cmd: true },
+        );
+      await chord("k");
+      await wait({ key: "page-palette" });
+      await input({ type: "type", text: "sidebar", every: 0 });
+      await wait({ key: "palette-sidebar.toggle" });
+      const palette = await capture("command-palette");
+      assert.ok(!palette.some((e) => e.key === "palette-chat.new"));
+      await input({ type: "key", name: "Enter" }, { type: "key-up", name: "Enter" });
+      const ranFromPalette = await capture("command-palette-ran");
+      assert.ok(!ranFromPalette.some((e) => e.key === "sidebar" || e.key === "page-palette"));
+      await chord("b");
+      await wait({ key: created.threadId, text: resumed });
+
+      await tap("spaces");
+      await tap("open-settings");
+      await tap("settings-nav-shortcuts");
+      const keys = "shortcut-sidebar.toggle-keys";
+      await wait({ key: keys });
+      const defaults = await capture("settings-shortcuts");
+      assert.ok(!defaults.some((e) => e.key === "shortcut-sidebar.toggle-reset"));
+      await tap(keys);
+      await wait({ key: "shortcut-sidebar.toggle-recorder" });
+      await capture("settings-shortcuts-recording");
+      await chord("e");
+      await wait({ key: "shortcut-sidebar.toggle-reset" });
+      await capture("settings-shortcuts-custom");
+      const toggles = (await run("shortcuts.list")).bindings.filter(
+        (binding) => binding.command === "sidebar.toggle",
+      );
+      assert.deepEqual(
+        toggles.map((binding) => [binding.key, binding.source]),
+        [["mod+e", "custom"]],
+      );
+      await tap("workspace-page-close");
+      await chord("b");
+      assert.ok((await capture("old-shortcut")).some((e) => e.key === "sidebar"));
+      await chord("e");
+      assert.ok(!(await capture("new-shortcut")).some((e) => e.key === "sidebar"));
+      await chord("e");
+      await wait({ key: created.threadId, text: resumed });
+      await tap("spaces");
+      await tap("open-settings");
+      await tap("settings-nav-shortcuts");
+      await tap("shortcut-sidebar.toggle-reset");
+      await wait({ key: keys, text: "B" });
+      await tap("workspace-page-close");
+      await chord("b");
+      assert.ok(!(await capture("reset-shortcut")).some((e) => e.key === "sidebar"));
+      await chord("b");
+      await wait({ key: created.threadId, text: resumed });
+      passed(
+        "The palette ran a filtered action, and a key recorded in Settings replaced the default until it was reset",
+      );
+
       await tap(created.threadId);
       await wait({ key: "composer-" + created.threadId, text: reply });
       await threadOption("delete");
@@ -705,6 +779,70 @@ await verify(async (socket) => {
         !recoveredDraft.some((e) => e.key === "thread-options" || e.key === "draft-workspace"),
       );
       passed("Deleting the selected thread from the CLI preserved the unsent draft in No project");
+
+      const added = join(home, "spaces", "default", "extensions", "cost-on-rows");
+      mkdirSync(join(added, "src"), { recursive: true });
+      writeFileSync(join(added, "src", "index.ts"), handMadeExtension);
+      writeFileSync(
+        join(added, "extension.json"),
+        JSON.stringify({
+          name: "Cost on rows",
+          version: "0.1.0",
+          description: "What each thread has spent",
+        }),
+      );
+      const escape = () =>
+        input({ type: "key", name: "Escape" }, { type: "key-up", name: "Escape" });
+      await tap("spaces");
+      await tap("open-extensions");
+      await wait({ text: "Cost on rows" });
+      const installed = await capture("extensions");
+      once(installed, "What each thread has spent");
+      const card = installed.find((e) => e.text === "Cost on rows").key.replace(/-name$/, "");
+      assert.match(card, /^extension-local-\d+$/);
+      await tap(card + "-options");
+      await wait({ key: "extension-remove" });
+      await capture("extensions-menu");
+      await tap("extension-check");
+      await wait({ key: "extension-details", text: "Passed" });
+      await capture("extensions-details");
+      await escape();
+      await tap(card + "-options");
+      await tap("extension-remove");
+      await wait({ key: "extension-removal", text: "Remove Cost on rows?" });
+      await capture("extensions-remove");
+      assert.ok(existsSync(added));
+      await tap("extension-removal-confirm");
+      await wait({ text: "Changes, 1" });
+      await tap("extensions-changes");
+      await wait({ text: "Remove cost-on-rows" });
+      assert.ok(!existsSync(added));
+      await tap("extension-change-1-reveal");
+      await wait({ key: "extension-undo" });
+      await capture("extensions-changes");
+      await tap("extension-undo");
+      await tap("extension-undo-confirm");
+      await tap("extensions-installed");
+      await wait({ key: card + "-name", text: "Cost on rows" });
+      assert.ok(existsSync(join(added, "extension.json")));
+      assert.equal(await run("cost-on-rows.total"), "0");
+      passed("Removed an extension added by hand from its menu and brought it back from Changes");
+
+      await tap("spaces");
+      await tap("open-machines");
+      await wait({ key: "machine-local-name", text: "Studio" });
+      await capture("machines");
+      await tap("machine-local-options");
+      await wait({ key: "machine-details" });
+      await capture("machines-menu");
+      await escape();
+      await tap("machines-pair");
+      await tap("machines-level");
+      await wait({ key: "machines-level-full-access" });
+      await capture("machines-pair-access");
+      await tap("machines-level-auto-accept-edits");
+      await wait({ key: "machines-level", text: "Accept edits" });
+      passed("Opened a machine's menu and chose a pairing access level from the shared select");
     } catch (error) {
       await capture("failure").catch(() => {});
       throw error;

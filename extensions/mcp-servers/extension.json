@@ -1,6 +1,6 @@
 {
   "name": "MCP servers",
   "version": "0.1.0",
-  "description": "Your own MCP servers, added once and offered to the threads you choose, whatever agent runs them.",
+  "description": "Your MCP servers, offered to threads.",
   "capabilities": ["secrets"]
 }

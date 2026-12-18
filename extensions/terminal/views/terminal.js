@@ -485,7 +485,9 @@ module.exports = (input) => {
                   ])
                 : box({ key: "terminal-spacer", grow: 1 }),
               ui.toolbarActions([
-                ui.findButton("terminal-find", "Find in terminal", find, setFind),
+                ui.findButton("terminal-find", "Find in terminal", find, setFind, {
+                  terminalFocus: "terminal-prompt",
+                }),
                 iconButton({
                   key: "terminal-new",
                   title: "New terminal",

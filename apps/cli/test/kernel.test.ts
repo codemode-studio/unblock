@@ -713,6 +713,7 @@ describe("an extension's data, streams and settings", () => {
       "machines.name",
       "settings.developerTools",
       "settings.updateTrack",
+      "shortcuts.rules",
       "source-control.accounts",
       "source-control.projectAccounts",
       "source-control.token",

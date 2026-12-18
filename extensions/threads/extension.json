@@ -2,7 +2,7 @@
   "icon": "comment",
   "name": "Threads",
   "version": "0.1.0",
-  "description": "Conversations with agents and their runs: start a thread, send it messages, steer, stop and answer it, and follow it live.",
+  "description": "Conversations with agents and their runs.",
   "capabilities": ["credentials", "links"],
   "offers": [
     "@unblock/extension-threads/provider",

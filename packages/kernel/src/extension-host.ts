@@ -137,6 +137,7 @@ const sameStatus = (a: ExtensionStatus, b: ExtensionStatus) =>
   a.generation === b.generation &&
   a.name === b.name &&
   a.version === b.version &&
+  a.description === b.description &&
   a.error === b.error &&
   a.enabled === b.enabled &&
   a.canDisable === b.canDisable &&
@@ -164,6 +165,21 @@ const resolveIcon = (
 const MAX_ICON_BYTES = 64 * 1024;
 const MAX_VIEW_BYTES = 256 * 1024;
 const utf8Bytes = (text: string) => new TextEncoder().encode(text).byteLength;
+
+const described = ({ name, version, description }: ExtensionManifest) => ({
+  name,
+  version,
+  ...(description === undefined ? {} : { description }),
+});
+
+const lastDescribed = (loaded: Loaded | undefined) => {
+  const { name, version, description } = loaded?.status ?? {};
+  return {
+    ...(name === undefined ? {} : { name }),
+    ...(version === undefined ? {} : { version }),
+    ...(description === undefined ? {} : { description }),
+  };
+};
 
 const isIgnored = (name: string, source: ExtensionSource, topLevel: boolean) =>
   name === "node_modules" ||
@@ -675,6 +691,15 @@ const make = Effect.gen(function* () {
                 }),
               )
             : extensions.setEnabled(other, enabled),
+        disableMissing: (other) =>
+          activating
+            ? Effect.fail(
+                new Extensions.ExtensionToggleFailed({
+                  id: other,
+                  reason: `${id} tried to disable ${other} while activating. Try it from a command instead.`,
+                }),
+              )
+            : extensions.disableMissing(other),
       };
       return activation.pipe(
         Effect.provideService(ExtensionContext, { id, manifest, locales }),
@@ -842,8 +867,7 @@ const make = Effect.gen(function* () {
                   ...place,
                   state: "active",
                   generation: current?.status.generation ?? 0,
-                  name: active.manifest.name,
-                  version: active.manifest.version,
+                  ...described(active.manifest),
                   error: reason,
                   enabled: true,
                   canDisable: disableRefusal(id) === undefined,
@@ -878,8 +902,7 @@ const make = Effect.gen(function* () {
           ...place,
           state: "active",
           generation: (current?.status.generation ?? 0) + 1,
-          name: manifest.name,
-          version: manifest.version,
+          ...described(manifest),
           enabled: true,
           canDisable: disableRefusal(id) === undefined,
           ...(icon === undefined ? {} : { icon }),
@@ -931,8 +954,7 @@ const make = Effect.gen(function* () {
       if (preloadFiber !== undefined) preloadedAtStart.delete(id);
       const manifest = yield* readManifest(location.root).pipe(Effect.option);
       if (Option.isSome(manifest)) updateManifestRequires(id, manifest.value);
-      const name = Option.isSome(manifest) ? manifest.value.name : current?.status.name;
-      const version = Option.isSome(manifest) ? manifest.value.version : current?.status.version;
+      const about = Option.isSome(manifest) ? described(manifest.value) : lastDescribed(current);
       const nextStatus: ExtensionStatus = {
         id,
         source: location.source,
@@ -940,8 +962,7 @@ const make = Effect.gen(function* () {
         state: "disabled",
         ...(Option.isSome(manifest) && manifest.value.icon ? { icon: manifest.value.icon } : {}),
         generation: current?.status.generation ?? 0,
-        ...(name === undefined ? {} : { name }),
-        ...(version === undefined ? {} : { version }),
+        ...about,
         enabled: false,
         canDisable: disableRefusal(id) === undefined,
       };
@@ -1008,10 +1029,9 @@ const make = Effect.gen(function* () {
               ? Option.none()
               : yield* readManifest(location.root).pipe(Effect.option);
           if (Option.isSome(manifest)) updateManifestRequires(id, manifest.value);
-          const name = Option.isSome(manifest) ? manifest.value.name : current?.status.name;
-          const version = Option.isSome(manifest)
-            ? manifest.value.version
-            : current?.status.version;
+          const about = Option.isSome(manifest)
+            ? described(manifest.value)
+            : lastDescribed(current);
           const nextStatus: ExtensionStatus = {
             id,
             source: location?.source ?? current!.status.source,
@@ -1021,8 +1041,7 @@ const make = Effect.gen(function* () {
               ? { icon: manifest.value.icon }
               : {}),
             generation: current?.status.generation ?? 0,
-            ...(name === undefined ? {} : { name }),
-            ...(version === undefined ? {} : { version }),
+            ...about,
             enabled: false,
             canDisable: disableRefusal(id) === undefined,
           };
@@ -1072,8 +1091,7 @@ const make = Effect.gen(function* () {
           path: location.root,
           state: "active",
           generation: (current?.status.generation ?? 0) + 1,
-          name: manifest.name,
-          version: manifest.version,
+          ...described(manifest),
           enabled: true,
           canDisable: disableRefusal(id) === undefined,
           ...(icon === undefined ? {} : { icon }),
@@ -1090,13 +1108,34 @@ const make = Effect.gen(function* () {
       }),
     );
 
-  const syncQueued = (id: ExtensionId, atStart = false) =>
-    oneAtATime.withPermit(
-      sync(id, atStart).pipe(
-        Effect.onExit((exit) =>
-          Exit.isSuccess(exit) && !exit.value ? Effect.void : settings.extensionChanged(id),
-        ),
+  const syncAndTell = (id: ExtensionId, atStart = false) =>
+    sync(id, atStart).pipe(
+      Effect.onExit((exit) =>
+        Exit.isSuccess(exit) && !exit.value ? Effect.void : settings.extensionChanged(id),
       ),
+    );
+
+  const syncQueued = (id: ExtensionId, atStart = false) =>
+    oneAtATime.withPermit(syncAndTell(id, atStart));
+
+  const disableMissing = (id: ExtensionId) =>
+    oneAtATime.withPermit(
+      Effect.gen(function* () {
+        const failToggle = (reason: string) => new Extensions.ExtensionToggleFailed({ id, reason });
+        yield* syncAndTell(id);
+        if (loaded.has(id)) {
+          return yield* failToggle(`${id} has a folder, so disable it as any other extension.`);
+        }
+        if (disabled.has(id)) return;
+        const nextDisabled = new Set(disabled);
+        nextDisabled.add(id);
+        yield* persistDisabled(nextDisabled).pipe(
+          Effect.mapError((error) =>
+            failToggle(`Could not save disabled state for ${id}: ${error.message}`),
+          ),
+        );
+        disabled.add(id);
+      }),
     );
 
   const statuses = Effect.sync(() => [...loaded.values()].map((entry) => entry.status));
@@ -1169,6 +1208,7 @@ const make = Effect.gen(function* () {
     started: Deferred.await(loadedAtStart),
     tryActivate,
     setEnabled,
+    disableMissing,
     typechecker,
   };
 

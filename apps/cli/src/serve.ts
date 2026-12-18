@@ -54,6 +54,7 @@ const SWEPT_MOST = 256;
 const STARTING_GRACE_MS = 10_000;
 
 const REQUIRED_EXTENSIONS: ReadonlyArray<ExtensionId> = [
+  "browser",
   "extensions",
   "settings",
   "spaces",
@@ -243,6 +244,7 @@ export const serve = (options: {
     yield* claimSocket(paths);
     yield* fs.makeDirectory(NodePath.dirname(paths.database), { recursive: true });
     yield* NodeExtensionLoader.linkHostPackages(paths.spacePackages, paths.builtinExtensions);
+    yield* NodeExtensionLoader.declareEsModules(paths.spaceDir);
     const key = yield* Identity.load(paths.kernelKey);
     const stopping = yield* Deferred.make<void>();
     const startedAt = Date.now();

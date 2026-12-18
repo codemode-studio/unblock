@@ -430,6 +430,7 @@ fn live_bots_lists_inspects_memory_sends_and_manages_bots_without_showing_model(
 }
 
 include!("settings.rs");
+include!("shortcuts.rs");
 
 #[test]
 fn live_handoff_inspects_targets_moves_cancels_and_never_replays_on_disconnect() {

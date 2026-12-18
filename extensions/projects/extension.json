@@ -2,6 +2,6 @@
   "icon": "folder",
   "name": "Projects",
   "version": "0.1.0",
-  "description": "The folders threads work in: add, create, rename, pin and remove them, and read, search and edit their files.",
+  "description": "The folders threads work in.",
   "offers": ["@unblock/extension-projects/store"]
 }
