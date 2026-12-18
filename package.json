@@ -18,6 +18,7 @@
     "verify:desktop": "node scripts/verify-desktop.mjs",
     "verify:inbox": "node scripts/verify-inbox.ts",
     "scratch": "node scripts/scratch.ts",
+    "stable": "node scripts/stable.ts",
     "bench": "node scripts/bench/main.ts"
   },
   "devDependencies": {
