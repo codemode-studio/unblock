@@ -6,6 +6,7 @@ import * as NodeURL from "node:url";
 import * as KernelClient from "@unblock/client";
 import type { ExtensionStatus } from "@unblock/contracts/extension";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";
 import { afterAll, beforeAll, describe, expect, it, onTestFinished } from "vite-plus/test";
 
@@ -70,6 +71,20 @@ const fake = (name: string) => {
   };
   const pids = (word: string) =>
     log().flatMap((line) => (line.startsWith(`${word} `) ? [Number(line.split(" ").at(-1))] : []));
+  /** Resolves once `done` holds, checked as the folder reports changes. */
+  const when = (done: () => boolean) =>
+    new Promise<void>((resolve) => {
+      const watcher = NodeFS.watch(folder, () => {
+        if (done()) {
+          watcher.close();
+          resolve();
+        }
+      });
+      if (done()) {
+        watcher.close();
+        resolve();
+      }
+    });
   return {
     folder,
     mode: (mode: string | undefined) =>
@@ -87,22 +102,10 @@ const fake = (name: string) => {
         string,
         string
       >,
-    /** Resolves once the server with `pid` logged its exit, as the folder reports changes. */
-    exit: (pid: number) => {
-      const done = () => pids("exit").includes(pid);
-      return new Promise<void>((resolve) => {
-        const watcher = NodeFS.watch(folder, () => {
-          if (done()) {
-            watcher.close();
-            resolve();
-          }
-        });
-        if (done()) {
-          watcher.close();
-          resolve();
-        }
-      });
-    },
+    /** Resolves once the server with `pid` logged its exit. */
+    exit: (pid: number) => when(() => pids("exit").includes(pid)),
+    /** Resolves with the pid of the first server that logged its start. */
+    start: () => when(() => pids("start").length > 0).then(() => pids("start")[0] ?? -1),
   };
 };
 
@@ -939,6 +942,49 @@ describe("mcp servers", () => {
           error: `slow-${index} did not answer within the call's 1 seconds, so it was stopped.`,
         })),
         started: 4,
+      });
+    },
+  );
+
+  it(
+    "starts a server again with what a person changed while its first start was still listing its tools",
+    SLOW,
+    async () => {
+      const notes = fake("rotated");
+      const rotated = "notes-token-rotated-3c7d1e9f40";
+      notes.mode("hold-list");
+      const result = await kernel.run(
+        Effect.gen(function* () {
+          yield* add("rotating", notes.folder, { enabled: true });
+          const agent = yield* agentIn(at("monodrive"));
+          const first = yield* Effect.forkScoped(
+            agent.json<Listing>("mcp-servers_tools", { server: "rotating" }),
+          );
+          const old = yield* Effect.promise(() => notes.start());
+          yield* add("rotating", notes.folder, {
+            enabled: true,
+            env: { NOTES_TOKEN: { secret: rotated } },
+          });
+          notes.mode(undefined);
+          const listed = yield* Fiber.join(first);
+          const stopped = notes.exited().includes(old);
+          const called = yield* agent.json<Called>("mcp-servers_call", {
+            server: "rotating",
+            tool: "echo",
+            arguments: { text: "after" },
+          });
+          yield* finish(agent.turn);
+          yield* invoke("mcp-servers.remove", { name: "rotating" });
+          return { first: listed.servers[0]?.error, stopped, called: called.text };
+        }),
+      );
+
+      expect({ ...result, given: notes.token(), starts: notes.started().length }).toEqual({
+        first: "rotating changed while it was starting. Call it again.",
+        stopped: true,
+        called: "after",
+        given: rotated,
+        starts: 2,
       });
     },
   );
