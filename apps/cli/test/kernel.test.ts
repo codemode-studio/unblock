@@ -1403,6 +1403,7 @@ export default Extension.make({ activate: Command.handle(Ping, () => Effect.succ
 `,
       );
       const afterChange = await changed;
+      const added = await mcp.request("tools/call", { name: "extra_ping", arguments: {} });
 
       expect({
         server: initialized.result?.serverInfo?.name,
@@ -1443,6 +1444,7 @@ export default Extension.make({ activate: Command.handle(Ping, () => Effect.succ
         hiddenViaCall,
         longName: (longName?.content?.[0] as { text?: string } | undefined)?.text?.length,
         added: afterChange.filter((name) => !listed.includes(name)),
+        addedAnswers: added.result?.content?.[0]?.text,
       }).toEqual({
         server: "un",
         listChanged: true,
@@ -1514,6 +1516,7 @@ export default Extension.make({ activate: Command.handle(Ping, () => Effect.succ
         },
         longName: "No tool named . Find one with searchTools.".length + 200,
         added: ["extra_ping"],
+        addedAnswers: '"pong"',
       });
     } finally {
       mcp.child.kill();
@@ -1961,7 +1964,7 @@ export default Extension.make({ activate: Effect.sync(() => NodeFS.existsSync(St
       `import { Extension } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import "@unblock/kernel";
-import "@unblock/extension-threads/providers";
+import "@unblock/extension-threads/fence";
 
 const count: number = "three";
 
@@ -1995,7 +1998,7 @@ export default Extension.make({ activate: Effect.sync(() => count) });
     ).toEqual([
       { file: entry, line: 3, message: `Imports "@unblock/kernel"` },
       { file: entry, line: 6, message: "TS2322: Type 'string' is not assignable to type 'number'" },
-      { file: entry, line: undefined, message: `Imports "@unblock/extension-threads/providers"` },
+      { file: entry, line: undefined, message: `Imports "@unblock/extension-threads/fence"` },
       { file: entry, line: undefined, message: "Could not load src/index" },
     ]);
   });

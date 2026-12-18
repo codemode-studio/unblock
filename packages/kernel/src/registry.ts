@@ -104,7 +104,13 @@ type Validate = (descriptor: unknown) => Effect.Effect<unknown, { readonly messa
 
 const MAX_AGENT_COMMAND_ID = 64;
 
-const decodeCommand = Schema.decodeUnknownEffect(CommandDescriptor);
+const {
+  input: _commandInput,
+  output: _commandOutput,
+  ...checkedOfCommand
+} = CommandDescriptor.fields;
+const { input: _streamInput, item: _streamItem, ...checkedOfStream } = StreamDescriptor.fields;
+const decodeCommand = Schema.decodeUnknownEffect(Schema.Struct(checkedOfCommand));
 const validateCommand: Validate = (descriptor) =>
   Effect.flatMap(decodeCommand(descriptor), (command) =>
     (command.expose.includes("agent") || command.expose.includes("link")) &&
@@ -118,7 +124,7 @@ const validateCommand: Validate = (descriptor) =>
 /** The points whose descriptors name their owner. */
 const owned: Record<string, Validate> = {
   [Command.point.id]: validateCommand,
-  [Stream.point.id]: Schema.decodeUnknownEffect(StreamDescriptor),
+  [Stream.point.id]: Schema.decodeUnknownEffect(Schema.Struct(checkedOfStream)),
   [Setting.point.id]: Schema.decodeUnknownEffect(SettingDescriptor),
 };
 
@@ -127,15 +133,31 @@ const kernelPoints: Record<string, Validate> = {
   [Theme.point.id]: Schema.decodeUnknownEffect(ThemeDescriptor),
 };
 
-/** A deep copy of plain data that cannot be changed. Anything else, a function, is kept as it is. */
-const frozenCopy = <A>(value: A): A => {
-  if (Array.isArray(value)) return Object.freeze(value.map(frozenCopy)) as A;
+/**
+ * A deep copy of plain data that cannot be changed, with `overrides` in place of its own fields.
+ * Anything else, a function, is kept as it is. A getter, such as the SDK's for a JSON Schema, is
+ * read the first time the copy's field is, and what it gave then is copied and kept.
+ */
+const frozenCopy = <A>(value: A, overrides: Readonly<Record<string, unknown>> = {}): A => {
+  if (Array.isArray(value)) return Object.freeze(value.map((item) => frozenCopy(item))) as A;
   if (!Predicate.isObject(value) || typeof value === "function") return value;
   const prototype = Object.getPrototypeOf(value);
   if (prototype !== Object.prototype && prototype !== null) return value;
-  return Object.freeze(
-    Object.fromEntries(Object.entries(value).map(([key, field]) => [key, frozenCopy(field)])),
-  ) as A;
+  const copy: Record<string, unknown> = {};
+  for (const [key, property] of Object.entries(Object.getOwnPropertyDescriptors(value))) {
+    if (!property.enumerable || Object.hasOwn(overrides, key)) continue;
+    const read = property.get;
+    if (read === undefined) {
+      copy[key] = frozenCopy(property.value);
+      continue;
+    }
+    let kept: { readonly value: unknown } | undefined;
+    Object.defineProperty(copy, key, {
+      enumerable: true,
+      get: () => (kept ??= { value: frozenCopy(read.call(value)) }).value,
+    });
+  }
+  return Object.freeze(Object.assign(copy, overrides)) as A;
 };
 
 /**
@@ -178,9 +200,8 @@ export const forExtension = (
           });
         }
         const descriptor = frozenCopy(
-          Object.hasOwn(owned, point.id)
-            ? { ...contribution.descriptor, extensionId }
-            : contribution.descriptor,
+          contribution.descriptor,
+          Object.hasOwn(owned, point.id) ? { extensionId } : {},
         );
         const validate = Object.hasOwn(kernelPoints, point.id) ? kernelPoints[point.id] : undefined;
         if (validate !== undefined) {

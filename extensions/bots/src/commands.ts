@@ -1,4 +1,4 @@
-import { type Caller, rank } from "@unblock/contracts/caller";
+import { type Caller, mayGrant, rank } from "@unblock/contracts/caller";
 import { Collection, Command, Store, Stream } from "@unblock/sdk";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -334,7 +334,7 @@ const explain = (error: { readonly message: string }) =>
   new Command.Failure({ reason: error.message });
 
 const within = (caller: Caller, mode: AccessMode, doing: string) =>
-  rank(caller.level) >= rank(mode)
+  mayGrant(caller, mode)
     ? Effect.void
     : refuse(`${doing} works at ${mode}, which needs that level; this caller has ${caller.level}.`);
 

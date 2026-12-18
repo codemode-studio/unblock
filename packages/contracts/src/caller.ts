@@ -23,6 +23,9 @@ export type CallerKind = typeof CallerKind.Type;
 
 export const rank = (level: AccessLevel) => AccessLevel.literals.indexOf(level);
 
+/** Nobody grants more access than they have: whether `caller` may hand out or change work at `level`. */
+export const mayGrant = (caller: Caller, level: AccessLevel) => rank(caller.level) >= rank(level);
+
 /**
  * The most work that came through a link below full access may do: a person
  * on this machine still approves each shell command its agents run.

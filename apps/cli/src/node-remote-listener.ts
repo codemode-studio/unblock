@@ -14,7 +14,7 @@ import * as Layer from "effect/Layer";
 import type * as Scope from "effect/Scope";
 import { createWebSocketStream, type WebSocket, WebSocketServer } from "ws";
 
-import { readLine } from "./channel/lines.ts";
+import { capLines, readLine } from "./channel/lines.ts";
 import * as Tls from "./channel/tls.ts";
 import type { KeyPair } from "./identity.ts";
 
@@ -107,7 +107,8 @@ const closing = (ws: WebSocket, tls: TLSSocket) =>
  * as plain IPv4, from its TCP accept until the kernel
  * takes its stream or it closes, and is
  * closed when its handshake has not finished `HANDSHAKE_DEADLINE`, or its
- * opening line arrived `OPENING_DEADLINE`, after the upgrade.
+ * opening line arrived `OPENING_DEADLINE`, after the upgrade. Once the kernel
+ * has its stream, a line past `REQUEST_LIMIT` closes it.
  */
 export const layer = (key: KeyPair) =>
   Layer.sync(RemoteListener.RemoteListener, () => {
@@ -229,7 +230,15 @@ export const layer = (key: KeyPair) =>
                 socket: Effect.suspend(() => {
                   secure.off("readable", early);
                   release();
-                  return NodeSocket.fromDuplex(Effect.succeed(secure), { disableReconnects: true });
+                  const capped = capLines(secure, RemoteListener.REQUEST_LIMIT, () => {
+                    run(
+                      Effect.logWarning(
+                        `Closed a connection from ${from}: it sent a line longer than ${RemoteListener.REQUEST_LIMIT} bytes.`,
+                      ),
+                    );
+                    teardown();
+                  });
+                  return NodeSocket.fromDuplex(Effect.succeed(capped), { disableReconnects: true });
                 }),
               });
               yield* closing(opened.ws, secure);

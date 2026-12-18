@@ -1,4 +1,4 @@
-import type { Caller } from "@unblock/contracts/caller";
+import { type Caller, rank } from "@unblock/contracts/caller";
 import type { CommandAccess } from "@unblock/contracts/command";
 import type { ExtensionId, ExtensionManifest } from "@unblock/contracts/extension";
 import { Calls as Sdk } from "@unblock/sdk";
@@ -10,8 +10,10 @@ import type { Streams } from "./streams.ts";
 
 const callerOf = (as: Sdk.As, extension: ExtensionId): Caller => ({
   who: as.who,
-  level: as.level,
+  level: as.for !== undefined && rank(as.for.level) < rank(as.level) ? as.for.level : as.level,
   extension,
+  ...(as.for?.thread === undefined ? {} : { thread: as.for.thread }),
+  ...(as.for?.origin === undefined ? {} : { origin: as.for.origin }),
 });
 
 const failed = (id: string) => (error: { readonly _tag: string; readonly message: string }) =>

@@ -269,8 +269,8 @@ const connect = (open: Open | string, key = newKey()) =>
 const ids = (listing: { readonly streams: ReadonlyArray<{ readonly id: string }> }) =>
   listing.streams.map((stream) => stream.id).toSorted();
 
-/** A client of the kernel as the Unix socket serves it: the local user at full access. */
-const local = Effect.gen(function* () {
+/** A client of the kernel on a transport of its own whose clients are no more than `ceiling`. */
+const servedAs = Effect.fnUntraced(function* (ceiling: Caller) {
   const [kernelSide, clientSide] = duplexPair();
   const kernelSocket = yield* NodeSocket.fromDuplex(Effect.succeed(kernelSide), {
     disableReconnects: true,
@@ -279,7 +279,7 @@ const local = Effect.gen(function* () {
     address: NetAddress.unixPathAddress("local"),
     run: (handler) => Effect.andThen(Effect.exit(handler(kernelSocket)), Effect.never),
   });
-  yield* Rpc.serve(Rpc.localUser).pipe(
+  yield* Rpc.serve(ceiling).pipe(
     Effect.provide(
       RpcServer.layerProtocolSocketServer.pipe(
         Layer.provide(serialization),
@@ -299,6 +299,9 @@ const local = Effect.gen(function* () {
   );
   return yield* RpcClient.make(KernelRpcs).pipe(Effect.provideContext(protocol));
 });
+
+/** A client of the kernel as the Unix socket serves it: the local user at full access. */
+const local = servedAs(Rpc.localUser);
 
 const machine = Effect.map(Devices.Devices, (devices) =>
   devices.forExtension({
@@ -331,6 +334,13 @@ const run = <A, E>(effect: Effect.Effect<A, E, Layer.Success<typeof kernel> | Sc
   );
 
 const callerFrom = (answer: unknown) => JSON.parse(String(answer)) as unknown;
+
+/** Whether `call` was answered, or the tag of what it failed with. */
+const outcome = <A, E extends { readonly _tag: string }>(call: Effect.Effect<A, E>) =>
+  call.pipe(
+    Effect.as("answered"),
+    Effect.catch((error) => Effect.succeed(error._tag)),
+  );
 
 describe("Remote", () => {
   it("serves a paired device at its own level, and lets it say only that it is an agent", async () => {
@@ -693,6 +703,37 @@ describe("Remote", () => {
       "This client speaks protocol 2 and the kernel only 1. Update Unblock on the kernel's machine.",
     );
     expect(result.fencedStatus).toEqual({ version: "0.0.0", pid: 1, startedAt: 0 });
+  });
+
+  it("holds extension.list, extension.watch and kernel.status to a link's level now, and refuses all three once the link is removed", async () => {
+    const result = await run(
+      Effect.gen(function* () {
+        const link = yield* redeemAt("full-access", { kind: "link" });
+        yield* link.reply();
+        const client = yield* servedAs({
+          who: "agent",
+          level: "full-access",
+          thread: "t1",
+          origin: { link: link.key, label: "laptop" },
+        });
+        const outcomes = Effect.all({
+          list: outcome(client["extension.list"]()),
+          watch: outcome(Stream.runDrain(client["extension.watch"]())),
+          status: outcome(client["kernel.status"]()),
+        });
+        const atFullAccess = yield* outcomes;
+        yield* (yield* machine).narrow(link.key, "read-only", owner);
+        const lowered = yield* outcomes;
+        yield* (yield* machine).forget(link.key, owner);
+        return { atFullAccess, lowered, removed: yield* outcomes };
+      }),
+    );
+
+    expect(result).toEqual({
+      atFullAccess: { list: "answered", watch: "answered", status: "answered" },
+      lowered: { list: "CommandFenced", watch: "CommandFenced", status: "answered" },
+      removed: { list: "LinkGone", watch: "LinkGone", status: "LinkGone" },
+    });
   });
 
   it("lists the streams a caller may subscribe to, held to what command.list shows it", async () => {

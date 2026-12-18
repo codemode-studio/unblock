@@ -1,4 +1,4 @@
-import { type AccessLevel, type Caller, rank } from "@unblock/contracts/caller";
+import { type AccessLevel, type Caller, mayGrant, rank } from "@unblock/contracts/caller";
 import {
   WorkflowQuestion,
   WorkflowRun,
@@ -183,7 +183,7 @@ const isPerson = (caller: Caller) =>
   (caller.who ?? "person") === "person" && caller.thread === undefined;
 
 const within = (caller: Caller, mode: AccessLevel, doing: string) =>
-  rank(caller.level) >= rank(mode)
+  mayGrant(caller, mode)
     ? Effect.void
     : refuse(`${doing} works at ${mode}, which needs that level; this caller has ${caller.level}.`);
 

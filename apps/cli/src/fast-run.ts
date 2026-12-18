@@ -1,36 +1,21 @@
-import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";
-import * as NodeOS from "node:os";
-import * as NodePath from "node:path";
 import { StringDecoder } from "node:string_decoder";
 
-import { DEFAULT_SPACE, homeFolder, isSpaceId, selectedSpace } from "./home-pure.ts";
+import {
+  CREDENTIAL_HEADER,
+  invokeFailureMessage,
+  PROTOCOL_VERSION,
+  THREAD_CREDENTIAL_ENV,
+  THREAD_SOCKET_ENV,
+} from "@unblock/contracts/wire";
+
+import { homeFolder, isSpaceId, selectedSpace } from "./home-pure.ts";
+import { KERNEL_NOT_RUNNING, socketFitsPath, socketPaths } from "./local-kernel.ts";
 import { printable } from "./printable.ts";
 
-const SOCKET_PATH_MOST = process.platform === "darwin" ? 103 : 107;
-const THREAD_CREDENTIAL_ENV = "UNBLOCK_THREAD_CREDENTIAL";
-const THREAD_SOCKET_ENV = "UNBLOCK_THREAD_SOCKET";
-const CREDENTIAL_HEADER = "unblock-credential";
-
-const socketFitsPath = (socketPath: string) => Buffer.byteLength(socketPath) <= SOCKET_PATH_MOST;
-
-const localSocketPaths = (home: string, space: string) => {
-  let realHome = NodePath.resolve(home);
-  try {
-    realHome = NodeFS.realpathSync(home);
-  } catch {}
-  const key = space === DEFAULT_SPACE ? realHome : `${realHome}\0${space}`;
-  const hash = NodeCrypto.createHash("sha256").update(key).digest("hex").slice(0, 16);
-  const under = (base: string) => {
-    const runDirectory = NodePath.join(base, `un-${NodeOS.userInfo().uid}`);
-    return { runDirectory, socket: NodePath.join(runDirectory, `${hash}.sock`) };
-  };
-  const runtime = process.env.XDG_RUNTIME_DIR;
-  if (runtime !== undefined && runtime !== "") return under(runtime);
-  const temporary = under(NodeOS.tmpdir());
-  return socketFitsPath(temporary.socket) ? temporary : under("/tmp");
-};
+/** The protocol whose requests and answers this file writes and reads by hand. */
+export const SPEAKS_PROTOCOL: number = 1;
 
 const runDirectoryReady = (directory: string) => {
   let info: NodeFS.Stats;
@@ -92,42 +77,6 @@ const parseRunArgs = (args: ReadonlyArray<string>): ParsedRun | undefined => {
   return { id, input, space };
 };
 
-const formatTaggedError = (error: Record<string, unknown>): string | undefined => {
-  switch (error._tag) {
-    case "CommandNotFound":
-      return `No command named ${String(error.id)}.`;
-    case "CommandInputInvalid":
-      return `Input for ${String(error.id)} is invalid: ${String(error.issue)}`;
-    case "CommandFailed":
-      return `${String(error.id)} failed: ${String(error.reason)}`;
-    case "CommandNotAllowed": {
-      const approvals =
-        error.level === "approval-required" ? " Approvals are not available yet." : "";
-      return `${String(error.id)} needs the ${String(error.needs)} level; this caller has ${String(error.level)}.${approvals}`;
-    }
-    case "CommandNotExposed":
-      return error.only === "link"
-        ? `${String(error.id)} is only for a machine linked to this one, calling over its link.`
-        : `${String(error.id)} is not available to agents.`;
-    case "CommandFenced":
-      return `${String(error.id)} isn't open to work that came from ${String(error.link)} through a link below full access. Its owner can run it on the machine this ran on.`;
-    case "LinkGone":
-      return `The link from ${String(error.link)} that started this work was removed.`;
-    case "ConnectionBusy":
-      return error.limit === "waiting"
-        ? `This connection already has ${String(error.count)} commands waiting to run. Wait for some to finish, then send again.`
-        : error.limit === "streams"
-          ? `This connection already has ${String(error.count)} streams open. Close one before opening another.`
-          : `The kernel is starting and already holds ${String(error.count)} calls waiting for it. Send again once it has started.`;
-    case "KernelStopping":
-      return "The kernel stopped before it finished starting, so nothing was run. Start it again with `un serve`.";
-    case "CredentialInvalid":
-      return "This shell belongs to a thread whose credential is no longer valid here: its agent session ended, or the thread is gone. Nothing was run.";
-    default:
-      return undefined;
-  }
-};
-
 const formatDefect = (defect: unknown): string | undefined => {
   if (typeof defect === "string" && defect.length > 0) return defect;
   if (typeof defect === "object" && defect !== null) {
@@ -152,7 +101,7 @@ const formatRpcError = (rpcError: unknown): string => {
         if (rec._tag === "Fail") {
           const inner = rec.error;
           if (typeof inner === "object" && inner !== null) {
-            const formatted = formatTaggedError(inner as Record<string, unknown>);
+            const formatted = invokeFailureMessage(inner);
             if (formatted !== undefined) return formatted;
             if (typeof (inner as Record<string, unknown>).message === "string") {
               return (inner as Record<string, unknown>).message as string;
@@ -179,6 +128,7 @@ const formatRpcError = (rpcError: unknown): string => {
  * sending anything so the full Effect CLI handles flags, remote machines, or startup errors.
  */
 export const tryFastRun = async (args: ReadonlyArray<string>): Promise<boolean> => {
+  if (SPEAKS_PROTOCOL !== PROTOCOL_VERSION) return false;
   const parsed = parseRunArgs(args);
   if (parsed === undefined) return false;
 
@@ -186,7 +136,7 @@ export const tryFastRun = async (args: ReadonlyArray<string>): Promise<boolean> 
   const space = selectedSpace(parsed.space);
   if (!isSpaceId(space)) return false;
 
-  const { runDirectory, socket } = localSocketPaths(home, space);
+  const { runDirectory, socket } = socketPaths(home, space);
   const token = process.env[THREAD_CREDENTIAL_ENV];
   const issuingSocket = process.env[THREAD_SOCKET_ENV];
   let presented: string | undefined;
@@ -285,7 +235,7 @@ export const tryFastRun = async (args: ReadonlyArray<string>): Promise<boolean> 
         finish(false);
         return;
       }
-      process.stderr.write("The kernel isn't running. Start it with `un serve`.\n");
+      process.stderr.write(`${KERNEL_NOT_RUNNING}\n`);
       process.exitCode = 1;
       finish(true);
     });
@@ -296,7 +246,7 @@ export const tryFastRun = async (args: ReadonlyArray<string>): Promise<boolean> 
         finish(false);
         return;
       }
-      process.stderr.write("The kernel isn't running. Start it with `un serve`.\n");
+      process.stderr.write(`${KERNEL_NOT_RUNNING}\n`);
       process.exitCode = 1;
       finish(true);
     });

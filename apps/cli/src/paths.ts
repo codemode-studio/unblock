@@ -1,6 +1,4 @@
-import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
-import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
@@ -8,35 +6,9 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import { DEFAULT_SPACE, homeFolder, selectedSpace } from "./home.ts";
+import { SOCKET_PATH_MOST, socketFitsPath, socketPaths } from "./local-kernel.ts";
 
-/** The longest path a Unix socket may have, in bytes: 104 on macOS and 108 on Linux, with the NUL. */
-const SOCKET_PATH_MOST = process.platform === "darwin" ? 103 : 107;
-
-const fits = (path: string) => Buffer.byteLength(path) <= SOCKET_PATH_MOST;
-
-/**
- * The socket lives in the user's runtime folder under a hash of the home's
- * real path (plus the space id for non-default spaces): short wherever the
- * home is, and one per home and space however it is reached. Without
- * XDG_RUNTIME_DIR it goes in the temporary folder, or in /tmp when that
- * folder's path is too long for a socket.
- */
-export const socketPaths = (home: string, space = DEFAULT_SPACE) => {
-  let realHome = NodePath.resolve(home);
-  try {
-    realHome = NodeFS.realpathSync(home);
-  } catch {}
-  const key = space === DEFAULT_SPACE ? realHome : `${realHome}\0${space}`;
-  const hash = NodeCrypto.createHash("sha256").update(key).digest("hex").slice(0, 16);
-  const under = (base: string) => {
-    const runDirectory = NodePath.join(base, `un-${NodeOS.userInfo().uid}`);
-    return { runDirectory, socket: NodePath.join(runDirectory, `${hash}.sock`) };
-  };
-  const runtime = process.env.XDG_RUNTIME_DIR;
-  if (runtime !== undefined && runtime !== "") return under(runtime);
-  const temporary = under(NodeOS.tmpdir());
-  return fits(temporary.socket) ? temporary : under("/tmp");
-};
+export { socketPaths };
 
 export class SocketPathTooLong extends Schema.TaggedError<SocketPathTooLong>()(
   "SocketPathTooLong",
@@ -49,7 +21,7 @@ export class SocketPathTooLong extends Schema.TaggedError<SocketPathTooLong>()(
 
 /** Fails when `socket` is too long for this system to open. */
 export const socketFits = (socket: string) =>
-  fits(socket) ? Effect.void : Effect.fail(new SocketPathTooLong({ socket }));
+  socketFitsPath(socket) ? Effect.void : Effect.fail(new SocketPathTooLong({ socket }));
 
 /** Where this kernel keeps its state, in the home `homeFolder` names and the chosen space. */
 export const resolvePaths = (spaceOverride?: string) => {

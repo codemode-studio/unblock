@@ -2,6 +2,7 @@ import * as Schema from "effect/Schema";
 
 import { AccessLevel, Caller } from "./caller.ts";
 import { ExtensionId } from "./extension.ts";
+import { invokeFailures } from "./wire.ts";
 
 export const CommandId = Schema.String.pipe(
   Schema.check(Schema.isPattern(/^[a-z][a-z0-9-]*(\.[a-z][a-zA-Z0-9-]*)+$/)),
@@ -49,7 +50,7 @@ export class CommandNotFound extends Schema.TaggedError<CommandNotFound>()("Comm
   id: Schema.String,
 }) {
   override get message() {
-    return `No command named ${this.id}.`;
+    return invokeFailures.CommandNotFound(this);
   }
 }
 
@@ -58,7 +59,7 @@ export class CommandInputInvalid extends Schema.TaggedError<CommandInputInvalid>
   { id: Schema.String, issue: Schema.String },
 ) {
   override get message() {
-    return `Input for ${this.id} is invalid: ${this.issue}`;
+    return invokeFailures.CommandInputInvalid(this);
   }
 }
 
@@ -67,7 +68,7 @@ export class CommandFailed extends Schema.TaggedError<CommandFailed>()("CommandF
   reason: Schema.String,
 }) {
   override get message() {
-    return `${this.id} failed: ${this.reason}`;
+    return invokeFailures.CommandFailed(this);
   }
 }
 
@@ -76,8 +77,7 @@ export class CommandNotAllowed extends Schema.TaggedError<CommandNotAllowed>()(
   { id: Schema.String, level: AccessLevel, needs: AccessLevel },
 ) {
   override get message() {
-    const approvals = this.level === "approval-required" ? " Approvals are not available yet." : "";
-    return `${this.id} needs the ${this.needs} level; this caller has ${this.level}.${approvals}`;
+    return invokeFailures.CommandNotAllowed(this);
   }
 }
 
@@ -86,9 +86,7 @@ export class CommandNotExposed extends Schema.TaggedError<CommandNotExposed>()(
   { id: Schema.String, only: Schema.optional(Schema.Literals(["link"])) },
 ) {
   override get message() {
-    return this.only === "link"
-      ? `${this.id} is only for a machine linked to this one, calling over its link.`
-      : `${this.id} is not available to agents.`;
+    return invokeFailures.CommandNotExposed(this);
   }
 }
 
@@ -97,7 +95,7 @@ export class CommandFenced extends Schema.TaggedError<CommandFenced>()("CommandF
   link: Schema.String,
 }) {
   override get message() {
-    return `${this.id} isn't open to work that came from ${this.link} through a link below full access. Its owner can run it on the machine this ran on.`;
+    return invokeFailures.CommandFenced(this);
   }
 }
 
@@ -105,7 +103,7 @@ export class LinkGone extends Schema.TaggedError<LinkGone>()("LinkGone", {
   link: Schema.String,
 }) {
   override get message() {
-    return `The link from ${this.link} that started this work was removed.`;
+    return invokeFailures.LinkGone(this);
   }
 }
 

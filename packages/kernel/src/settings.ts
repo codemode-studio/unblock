@@ -22,12 +22,14 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
-import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as EffectStream from "effect/Stream";
+
+import * as Feeds from "./feeds.ts";
 
 export interface SettingsFile {
   readonly layer: SettingLayer;
@@ -115,6 +117,8 @@ const refused = (reason: string) => Effect.fail(new Secrets.SecretsUnavailable({
 const failed = (error: SettingsUnavailable) =>
   new Secrets.SecretsUnavailable({ reason: error.reason });
 
+const SETTLED_AFTER = 2_000;
+
 const unchangeable = new SettingsUnavailable({
   reason: "Settings cannot be changed while an extension is being tried.",
 });
@@ -130,15 +134,44 @@ const makeFor = Effect.fnUntraced(function* (registry: Registry["Service"], writ
   const { layers, withLayerLock, externalChanges } = yield* SettingsConfig;
 
   const writes = yield* Semaphore.make(1);
-  const events = yield* PubSub.unbounded<Event>();
+  const events = Feeds.make<Event>();
   let sequence = yield* Clock.currentTimeMillis;
   let owners = new Set<ExtensionId>();
   let lastPublished: Map<string, string> | undefined;
 
+  const lastRead = new Map<string, { readonly mark: string; readonly text: string }>();
+
+  /**
+   * The file's text, or undefined when there is none. It is read again only when its size, time
+   * or inode changed, or it changed within `SETTLED_AFTER`, when a write could leave all three.
+   */
+  const readText = Effect.fnUntraced(function* (file: string) {
+    const now = yield* Clock.currentTimeMillis;
+    const info = yield* fs.stat(file).pipe(
+      Effect.catchIf(
+        (error) => error.reason._tag === "NotFound",
+        () => Effect.undefined,
+      ),
+    );
+    if (info === undefined) {
+      lastRead.delete(file);
+      return undefined;
+    }
+    const modified = Option.getOrUndefined(info.mtime)?.getTime();
+    const mark = `${info.size} ${modified} ${Option.getOrUndefined(info.ino)}`;
+    const last = lastRead.get(file);
+    if (last?.mark === mark) return last.text;
+    const text = yield* fs.readFileString(file);
+    if (modified !== undefined && modified < now - SETTLED_AFTER)
+      lastRead.set(file, { mark, text });
+    else lastRead.delete(file);
+    return text;
+  });
+
   const readLayer = (file: string) =>
     Effect.gen(function* () {
-      if (!(yield* fs.exists(file))) return {};
-      const text = yield* fs.readFileString(file);
+      const text = yield* readText(file);
+      if (text === undefined) return {};
       const parsed = yield* Effect.try({
         try: (): unknown => JSON.parse(text),
         catch: () => unavailable(file, "it is not valid JSON."),
@@ -247,7 +280,7 @@ const makeFor = Effect.fnUntraced(function* (registry: Registry["Service"], writ
 
   const announce = (state: SettingState) =>
     Effect.suspend(() =>
-      PubSub.publish(events, { sequence: ++sequence, item: { _tag: "Changed", setting: state } }),
+      events.publish({ sequence: ++sequence, item: { _tag: "Changed", setting: state } }),
     ).pipe(Effect.as(state));
 
   const recordPublished = (settings: ReadonlyArray<SettingState>) => {
@@ -274,7 +307,7 @@ const makeFor = Effect.fnUntraced(function* (registry: Registry["Service"], writ
       lastPublished = next;
       if (prior === undefined && localId === undefined) {
         const ui = yield* uiSnapshot;
-        yield* PubSub.publish(events, {
+        yield* events.publish({
           sequence: ++sequence,
           item: { _tag: "Snapshot", settings, pages: ui.pages, sections: ui.sections },
         });
@@ -355,55 +388,48 @@ const makeFor = Effect.fnUntraced(function* (registry: Registry["Service"], writ
     );
 
   const changes = (mayReach: (owner: ExtensionId) => boolean) => (after: number | undefined) =>
-    EffectStream.unwrap(
-      Effect.gen(function* () {
-        const subscription = yield* PubSub.subscribe(events);
-        const snapshot = yield* writes.withPermit(
-          Effect.map(Effect.all([list, uiSnapshot]), ([settings, ui]) => {
-            if (lastPublished === undefined) recordPublished(settings);
-            return {
-              sequence,
-              item: {
-                _tag: "Snapshot" as const,
-                settings: settings.filter((state) => mayReach(state.extensionId)),
-                pages: ui.pages.filter((page) => mayReach(page.extensionId)),
-                sections: ui.sections.filter((section) => mayReach(section.extensionId)),
-              },
-            };
-          }),
-        );
-        const head: EffectStream.Stream<Event> =
-          after === snapshot.sequence ? EffectStream.empty : EffectStream.succeed(snapshot);
-        const live = EffectStream.fromSubscription(subscription).pipe(
-          EffectStream.map((event): ReadonlyArray<Event> => {
-            if (event.sequence <= snapshot.sequence) return [];
-            const { item } = event;
-            if (item._tag === "Changed") {
-              return mayReach(item.setting.extensionId) ? [event] : [];
-            }
-            return [
-              {
-                sequence: event.sequence,
-                item: {
-                  _tag: "Snapshot",
-                  settings: item.settings.filter((state) => mayReach(state.extensionId)),
-                  ...(item.pages === undefined
-                    ? {}
-                    : { pages: item.pages.filter((page) => mayReach(page.extensionId)) }),
-                  ...(item.sections === undefined
-                    ? {}
-                    : {
-                        sections: item.sections.filter((section) => mayReach(section.extensionId)),
-                      }),
-                },
-              },
-            ];
-          }),
-          EffectStream.flattenIterable,
-        );
-        return EffectStream.concat(head, live);
-      }),
-    );
+    events.subscribe({
+      snapshot: writes.withPermit(
+        Effect.map(Effect.all([list, uiSnapshot]), ([settings, ui]): Event => {
+          if (lastPublished === undefined) recordPublished(settings);
+          return {
+            sequence,
+            item: {
+              _tag: "Snapshot",
+              settings: settings.filter((state) => mayReach(state.extensionId)),
+              pages: ui.pages.filter((page) => mayReach(page.extensionId)),
+              sections: ui.sections.filter((section) => mayReach(section.extensionId)),
+            },
+          };
+        }),
+      ),
+      first: (snapshot) => (after === snapshot.sequence ? [] : [snapshot]),
+      again: (snapshot) => [snapshot],
+      each: (event, snapshot): ReadonlyArray<Event> => {
+        if (event.sequence <= snapshot.sequence) return [];
+        const { item } = event;
+        if (item._tag === "Changed") {
+          return mayReach(item.setting.extensionId) ? [event] : [];
+        }
+        return [
+          {
+            sequence: event.sequence,
+            item: {
+              _tag: "Snapshot",
+              settings: item.settings.filter((state) => mayReach(state.extensionId)),
+              ...(item.pages === undefined
+                ? {}
+                : { pages: item.pages.filter((page) => mayReach(page.extensionId)) }),
+              ...(item.sections === undefined
+                ? {}
+                : {
+                    sections: item.sections.filter((section) => mayReach(section.extensionId)),
+                  }),
+            },
+          },
+        ];
+      },
+    });
 
   const extensionChanged = (id: ExtensionId) =>
     writes
@@ -432,7 +458,7 @@ const makeFor = Effect.fnUntraced(function* (registry: Registry["Service"], writ
             }
           }
           recordPublished(settings);
-          yield* PubSub.publish(events, {
+          yield* events.publish({
             sequence: ++sequence,
             item: { _tag: "Snapshot", settings, pages: ui.pages, sections: ui.sections },
           });
