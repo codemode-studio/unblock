@@ -3688,6 +3688,8 @@ module.exports = {
       !failure &&
       thread.move?.state !== "departed" &&
       (actions ? !!actions.canCenterEmpty : true);
+    const drawComposer = () =>
+      composer(thread, activeRequest, providers, actions, null, failure, false);
     const body = emptyPane
       ? col({ key: "thread-empty-" + threadId, w: "full", grow: 1, minH: 0 }, [
           box({ grow: 1, minH: 0 }),
@@ -3751,7 +3753,11 @@ module.exports = {
             },
           },
           [box({ h: itemGap, shrink: false })],
-          composer(thread, activeRequest, providers, actions, null, failure, false),
+          actions?.drawing
+            ? view.Memo("thread-composer", actions.drawing, () =>
+                col({ w: "full", shrink: false }, [drawComposer()]),
+              )
+            : drawComposer(),
         );
     return col({ key: "thread-" + threadId, w: "full", grow: 1, minH: 0 }, [
       body,

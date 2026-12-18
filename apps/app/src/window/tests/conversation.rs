@@ -1052,6 +1052,51 @@ fn text_delta_streams_incrementally_across_paragraphs() {
 }
 
 #[test]
+fn streamed_text_redraws_the_thread_without_its_header() {
+    let (mut rt, rx) = live_runtime();
+    let stream = connect(&mut rt, &rx);
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","projection":{
+            "runs":[{"id":"r","ordinal":1,"status":"running","startedAt":"2026-01-01T00:00:00.000Z"}],
+            "visibleTurnItems":[
+                {"item":{"id":"u","runId":"r","type":"user_message","text":"Stream an answer"}},
+                {"item":{"id":"a","runId":"r","type":"assistant_message","streaming":true,"status":"running","text":"One"}}
+            ]
+        }}),
+    );
+    let drawn = rt.state.rows.drawn();
+    let delta = |offset: usize, chunk: &str| {
+        json!({"kind":"text-delta","live":true,"target":"turn-item","id":"a","offset":offset,"chunk":chunk})
+    };
+    deliver(&mut rt, &stream, delta(3, " two"));
+    assert!(shows(&rt, "One two"));
+    deliver(&mut rt, &stream, delta(7, " three"));
+    assert!(shows(&rt, "One two three"));
+    assert_eq!(rt.state.rows.drawn() - drawn, 2);
+
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"event","event":{"type":"node.updated","payload":{"id":"n","runId":"r"}}}),
+    );
+    assert_eq!(rt.state.rows.drawn() - drawn, 3);
+
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"event","event":{"type":"thread.metadata-updated","payload":{
+            "id":"t","title":"Renamed","autoSettleDisabledAt":"2026-01-01T00:00:00.000Z"
+        }}}),
+    );
+    assert_eq!(rt.state.rows.drawn() - drawn, 5);
+    rt.click("composer-t");
+    press(&mut rt, rune::Key::Text("x".into()));
+    assert_eq!(element(&rt, "send").label.as_deref(), Some("Send"));
+}
+
+#[test]
 fn lost_receipt_keeps_a_newer_attachment() {
     let (mut rt, rx) = live_runtime();
     let (wake, ready) = channel();

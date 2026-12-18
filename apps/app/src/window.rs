@@ -569,14 +569,21 @@ pub fn with_shell(sources: impl Into<ViewSources>) -> Window {
     )
 }
 
+#[derive(Default)]
+struct RetainedSlot {
+    region: rune::RetainedRegion,
+    key: String,
+    input: Data,
+    revision: u64,
+}
+
 fn slot_node(
     rows: Rc<View>,
-    resolve: impl Fn(&str, &str, Data, &View) -> Result<El, String> + 'static,
+    resolve: impl Fn(&str, &str, &[Data], &View) -> Result<El, String> + 'static,
 ) -> HostNode {
     let resolve = Rc::new(resolve);
-    let regions: Rc<std::cell::RefCell<HashMap<String, rune::RetainedRegion>>> =
+    let slots: Rc<std::cell::RefCell<HashMap<String, RetainedSlot>>> =
         Rc::new(std::cell::RefCell::new(HashMap::new()));
-    let slot_gen = Rc::new(std::cell::Cell::new(0u64));
     HostNode::new("slot", move |args| {
         let key = args
             .string("id")
@@ -614,26 +621,39 @@ fn slot_node(
             _ => None,
         };
         if let Some(container) = container {
-            let mut map = regions.borrow_mut();
-            let epoch = slot_gen.get().wrapping_add(1);
-            slot_gen.set(epoch);
-            let region = map.entry(name.to_owned()).or_default();
+            let mut map = slots.borrow_mut();
+            let slot = map.entry(name.to_owned()).or_default();
+            if slot.key != key || slot.input != input {
+                slot.key = key.to_owned();
+                slot.input = input.clone();
+                slot.revision = slot.revision.wrapping_add(1);
+            }
+            let asked = slot.revision;
+            let streams = name == "thread.content";
             let memo_key = format!("slot-memo-{name}");
             let name = name.to_owned();
             let key = key.to_owned();
             let resolve = resolve.clone();
-            return Ok(container.retained(region, move |window: &Window, cx| {
+            return Ok(container.retained(&slot.region, move |window: &Window, cx| {
+                let structure = window.rows.structure();
+                let motion = window.rows.motion.revision();
+                let reduced = cx.is_reduced_motion();
+                let version = if streams {
+                    window.rows.script.version()
+                } else {
+                    structure
+                };
                 memo(
                     &memo_key,
-                    (
-                        epoch,
-                        &key,
-                        window.rows.script.version(),
-                        window.rows.motion.revision(),
-                        cx.is_reduced_motion(),
-                    ),
+                    (asked, &key, version, motion, reduced),
                     || {
-                        let child = resolve(&name, &key, input.clone(), &window.rows)
+                        let mut args = vec![input.clone()];
+                        if streams {
+                            args.push(Data::String(format!(
+                                "{asked}:{structure}:{motion}:{reduced}"
+                            )));
+                        }
+                        let child = resolve(&name, &key, &args, &window.rows)
                             .unwrap_or_else(|_| rune::el());
                         match name.as_str() {
                             "thread.header" => rune::row()
@@ -659,7 +679,7 @@ fn slot_node(
                 )
             }));
         }
-        resolve(name, key, input, &rows)
+        resolve(name, key, &[input], &rows)
     })
     .props(|p| matches!(p, "name" | "id" | "input"))
 }
@@ -773,18 +793,21 @@ impl Window {
             Data::from_json(&session["now"]),
             Data::from_json(&session["previews"]),
         ];
-        let slot = slot_node(rows.clone(), move |name, key, input, renderer| match name {
-            "sidebar.thread-row" => Ok(renderer.slot("render", key, &[input])),
-            "sidebar.thread-menu" => Ok(renderer.slot("contextMenu", key, &[input])),
-            "panel.right" => Ok(renderer.slot("panel", key, &[input])),
-            "git.summary" => Ok(renderer.slot("summary", key, &[input])),
-            "thread.header" => Ok(renderer.slot("header", key, &[input, machine.clone()])),
-            "thread.content" => Ok(renderer.slot("thread", key, &[input, providers.clone()])),
-            "thread.draft" => Ok(renderer.slot("draft", key, &[input, providers.clone()])),
-            "sidebar.thread-preview" => {
-                Ok(renderer.slot("preview", key, &[input, machine.clone(), providers.clone()]))
+        let slot = slot_node(rows.clone(), move |name, key, args, renderer| {
+            let input = args[0].clone();
+            match name {
+                "sidebar.thread-row" => Ok(renderer.slot("render", key, &[input])),
+                "sidebar.thread-menu" => Ok(renderer.slot("contextMenu", key, &[input])),
+                "panel.right" => Ok(renderer.slot("panel", key, &[input])),
+                "git.summary" => Ok(renderer.slot("summary", key, &[input])),
+                "thread.header" => Ok(renderer.slot("header", key, &[input, machine.clone()])),
+                "thread.content" => Ok(renderer.slot("thread", key, &[input, providers.clone()])),
+                "thread.draft" => Ok(renderer.slot("draft", key, &[input, providers.clone()])),
+                "sidebar.thread-preview" => {
+                    Ok(renderer.slot("preview", key, &[input, machine.clone(), providers.clone()]))
+                }
+                _ => Err("Unknown slot".into()),
             }
-            _ => Err("Unknown slot".into()),
         });
         let shell = View::load("shell", sources, theme, Some(slot));
         if let Err(error) = shell.script.call("initialize", data.clone()) {
@@ -959,7 +982,7 @@ fn connected_window(kernel: Kernel, checkout: Option<Arc<Path>>) -> Window {
         theme,
         None,
     ));
-    let slot = slot_node(rows.clone(), |name, key, input, renderer| {
+    let slot = slot_node(rows.clone(), |name, key, args, renderer| {
         let entry = match name {
             "sidebar.thread-row" => "render",
             "sidebar.thread-menu" => "contextMenu",
@@ -969,7 +992,7 @@ fn connected_window(kernel: Kernel, checkout: Option<Arc<Path>>) -> Window {
             "panel.right" => "panel",
             _ => return Err("Unknown slot".into()),
         };
-        Ok(renderer.slot(entry, key, &[input]))
+        Ok(renderer.slot(entry, key, args))
     });
     let shell = View::load(
         "shell",
@@ -1327,7 +1350,11 @@ impl Window {
             }
             return self.update_composer(result);
         }
+        self.rows.structure();
         let result = self.rows.script.query("receive", [frame])?;
+        if matches!(result.get("sameStructure"), Data::Bool(true)) {
+            self.rows.keep_structure();
+        }
         self.update_composer(result)
     }
 

@@ -50,6 +50,7 @@ let browser;
 let linked;
 let stream;
 let streamRevision = 0;
+let drawnThread = null;
 let loaded = false;
 let items = new Map();
 const decisions = new Map();
@@ -1080,6 +1081,7 @@ function receive(frame) {
     }
     let full = false;
     let deltas = null;
+    let sameStructure = true;
     for (const { item } of frame.result) {
       if (frame.id !== stream) break;
       if (
@@ -1088,9 +1090,19 @@ function receive(frame) {
         item.event.payload.id === active
       )
         return { deletedThread: active };
+      const usage = meter?.usage;
+      const thread = selectedThread;
       const change = apply(item);
       if (change === true) full = true;
       else if (change) (deltas ??= new Set()).add(change.delta);
+      else if (
+        item.kind !== "text-delta" &&
+        (item.kind !== "event" ||
+          item.event.type === "provider-session.updated" ||
+          meter?.usage !== usage ||
+          selectedThread !== thread)
+      )
+        sameStructure = false;
     }
     if (full || deltas) streamRevision++;
     if (rewinding?.threadId === active && rewound(rewinding)) {
@@ -1101,6 +1113,7 @@ function receive(frame) {
     if (!loaded) return;
     if (full) return refresh();
     if (deltas && !timeline.appendText(active, deltas)) return refresh();
+    if (sameStructure && frame.id === stream) return { sameStructure };
   } else if (pending && frame.id === pending.key) {
     const { id, text, model, threadId: owner, rollback } = pending;
     pending = null;
@@ -1438,7 +1451,7 @@ function steeringCapability(provider) {
   );
 }
 
-function content(view, input) {
+function content(view, input, drawing) {
   const { thread, connected, draft, cwd } = input;
   if (draft && !(pending?.id === "threads.create" && activeDraft === submission?.draftVersion))
     return draftComposer(view, input);
@@ -1516,7 +1529,9 @@ function content(view, input) {
   const shownProviders = visibleProviders(orderedProviders, input.hiddenModels, modelSelection);
   const currentPresets = resolvePresets(input);
   const rewindBusy = unavailable || !!pending || !!running || !!rewinding;
-  return timeline.render(view, { thread: { ...current, modelSelection }, cwd }, shownProviders, {
+  const shown = { thread: { ...current, modelSelection }, cwd };
+  const actions = {
+    drawing,
     refreshModels,
     allProviders: orderedProviders,
     presets: currentPresets,
@@ -1658,7 +1673,10 @@ function content(view, input) {
         }
       };
     },
-  });
+  };
+  const draw = (onto) => timeline.render(onto, shown, shownProviders, actions);
+  if (drawing !== undefined) drawnThread = { drawing, draw };
+  return draw(view);
 }
 
 function headerFeedback(threadId, connected) {
@@ -1944,7 +1962,10 @@ module.exports = {
       },
     );
   },
-  thread(view, input) {
+  thread(view, input, drawing) {
+    const frame = { w: "full", minH: 0, grow: 1 };
+    if (drawnThread && drawnThread.drawing === drawing) return col(frame, [drawnThread.draw(view)]);
+    drawnThread = null;
     const { thread, connected, draft } = input;
     if (
       terminal &&
@@ -2017,6 +2038,6 @@ module.exports = {
         messageId: recovery.clientId,
       });
     }
-    return col({ w: "full", minH: 0, grow: 1 }, [content(view, input)]);
+    return col(frame, [content(view, input, drawing)]);
   },
 };

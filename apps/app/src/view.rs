@@ -38,6 +38,7 @@ pub struct View {
     last_draw_us: Cell<u64>,
     max_draw_us: Cell<u64>,
     total_draw_us: Cell<u64>,
+    structure: Cell<(u64, u64)>,
     slot_hits: Cell<u64>,
     slot_misses: Cell<u64>,
 }
@@ -3340,6 +3341,7 @@ impl View {
             last_draw_us: Cell::default(),
             max_draw_us: Cell::default(),
             total_draw_us: Cell::default(),
+            structure: Cell::default(),
             slot_hits: Cell::default(),
             slot_misses: Cell::default(),
         }
@@ -3354,6 +3356,25 @@ impl View {
             cache.decorations.spans.len(),
             cache.decorations.line_fills.len(),
         ))
+    }
+
+    /// Counts the script's changes, except the ones `keep_structure` passed over.
+    pub(crate) fn structure(&self) -> u64 {
+        let (seen, revision) = self.structure.get();
+        let version = self.script.version();
+        if version == seen {
+            return revision;
+        }
+        let revision = revision.wrapping_add(1);
+        self.structure.set((version, revision));
+        revision
+    }
+
+    /// Passes over the script's changes since `structure` was last read: they changed nothing a
+    /// view draws but a streaming row's text, so whatever is keyed on `structure` stays as drawn.
+    pub(crate) fn keep_structure(&self) {
+        let (_, revision) = self.structure.get();
+        self.structure.set((self.script.version(), revision));
     }
 
     pub(crate) fn drawn(&self) -> u64 {
