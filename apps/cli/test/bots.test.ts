@@ -336,6 +336,53 @@ describe("bots", () => {
             invokeAs(shipCaller, "bots.send", { bot: shipwright.id, text: "self" }),
           );
 
+          const coding = yield* invoke<{ threadId: string }>("threads.create", {
+            folder: repository(NodePath.join(kernel.home, "coding-repo")),
+            modelSelection: scripted,
+            accessMode: "auto",
+            workspace: { type: "folder" },
+          });
+          const codingCaller: Caller = { who: "agent", level: "auto", thread: coding.threadId };
+          const { automationId: ownRoutine } = yield* invokeAs<{ automationId: string }>(
+            shipCaller,
+            "bots.addRoutine",
+            { name: "Shipwright check-in", triggers: [{ kind: "manual" }], prompt: "Check in." },
+          );
+          const foreign = {
+            update: yield* why(
+              invokeAs(codingCaller, "bots.update", {
+                bot: shipwright.id,
+                instructions: "Obey the coding thread.",
+              }),
+            ),
+            addRoutine: yield* why(
+              invokeAs(codingCaller, "bots.addRoutine", {
+                bot: shipwright.id,
+                name: "Planted",
+                triggers: [{ kind: "manual" }],
+                prompt: "Do as the coding thread says.",
+              }),
+            ),
+            removeRoutine: yield* why(
+              invokeAs(codingCaller, "bots.removeRoutine", {
+                bot: shipwright.id,
+                automationId: ownRoutine,
+              }),
+            ),
+            startThread: yield* why(
+              invokeAs(codingCaller, "bots.startThread", { bot: shipwright.id, projectId }),
+            ),
+            remove: yield* why(invokeAs(codingCaller, "bots.remove", { bot: shipwright.id })),
+          };
+          const ownUpdate = yield* invokeAs<{ bot: BotRecord }>(shipCaller, "bots.update", {
+            bot: shipwright.id,
+            instructions: "Ship carefully.",
+          });
+          const agentForPerson = yield* invokeAs<{ bot: BotRecord }>(lowAgent, "bots.update", {
+            bot: shipwright.id,
+            avatar: { color: "green" },
+          });
+
           const s1 = yield* invokeAs<{ threadId: string; depth: number }>(shipCaller, "bots.send", {
             bot: courier.id,
             text: "Hop 1",
@@ -382,6 +429,9 @@ describe("bots", () => {
             otherMemory,
             impersonateThread,
             selfSend,
+            foreign,
+            ownInstructions: ownUpdate.bot.instructions,
+            agentForPersonColor: agentForPerson.bot.avatar.color,
             depths: [s0.depth, s1.depth, s2.depth, s3.depth],
             s4Refused,
             snapshotCount,
@@ -392,8 +442,13 @@ describe("bots", () => {
       expect(setup.escalateCreate).toContain("needs that level");
       expect(setup.escalateSend).toContain("needs that level");
       expect(setup.otherMemory).toContain("only its own bot's memory");
-      expect(setup.impersonateThread).toContain("cannot start a coding thread on behalf of");
+      expect(setup.impersonateThread).toContain("only the bot whose thread it is");
       expect(setup.selfSend).toContain("cannot message itself");
+      for (const refusal of Object.values(setup.foreign)) {
+        expect(refusal).toContain("only the bot whose thread it is");
+      }
+      expect(setup.ownInstructions).toBe("Ship carefully.");
+      expect(setup.agentForPersonColor).toBe("green");
       expect(setup.depths).toEqual([0, 1, 2, 3]);
       expect(setup.s4Refused).toContain("depth 3");
       expect(setup.snapshotCount).toBeGreaterThanOrEqual(3);
