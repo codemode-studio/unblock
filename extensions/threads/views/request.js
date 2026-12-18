@@ -127,15 +127,15 @@ function approval(item, respond, runtime) {
     (runtime?.responseCapability?.type !== "live" ||
       runtime.responseCapability.supportsFeedback !== false);
   const command = item.requestKind === "command" && item.prompt?.match(/`([^`]+)`/)?.[1];
-  const options = (
-    item.options ?? [
-      { decision: "cancel", label: "Cancel" },
-      { decision: "decline", label: "Decline" },
-      { decision: "acceptForSession", label: "Always allow this session" },
-      { decision: "accept", label: "Approve" },
-    ]
-  ).toSorted((a, b) => (order[a.decision] ?? 1) - (order[b.decision] ?? 1));
-  const decline = options.find((o) => o.decision === "decline");
+  const offered = item.options ?? [
+    { decision: "decline", label: "Decline" },
+    { decision: "acceptForSession", label: "Always allow this session" },
+    { decision: "accept", label: "Approve" },
+  ];
+  const decline = offered.find((o) => o.decision === "decline");
+  const options = offered
+    .filter((o) => !(decline && o.decision === "cancel"))
+    .toSorted((a, b) => (order[a.decision] ?? 1) - (order[b.decision] ?? 1));
   const refusal = decline ?? options.find((o) => o.decision === "cancel");
   const canAnswer = !!respond && !notResumable;
   const warnings = options.map((o) => o.warning).filter(Boolean);
