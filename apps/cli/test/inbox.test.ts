@@ -1119,7 +1119,23 @@ describe("the inbox across restarts and failures", () => {
               },
             },
           );
-          return { badField, readOnly, prAutoId: prAuto.id, issueAutoId: issueAuto.id };
+          const { automation: arrivalAuto } = yield* invoke<{ automation: AutomationRecord }>(
+            "automations.create",
+            {
+              name: "Note every arrival",
+              triggers: [{ kind: "events.topic", topic: "inbox.item.arrived" }],
+              projectId: unblockProject.projectId,
+              accessMode: "auto",
+              action: { kind: "command", command: "scripted.echo", input: {} },
+            },
+          );
+          return {
+            badField,
+            readOnly,
+            prAutoId: prAuto.id,
+            issueAutoId: issueAuto.id,
+            arrivalAutoId: arrivalAuto.id,
+          };
         }),
       );
       expect(setup.badField).toContain("repo");
@@ -1162,6 +1178,10 @@ describe("the inbox across restarts and failures", () => {
           });
           yield* invoke("scripted.complete", { turn: turn.turn });
           yield* untilRun(setup.prAutoId, (auto) => auto.lastRun?.status === "succeeded");
+          const arrivalDone = yield* untilRun(
+            setup.arrivalAutoId,
+            (auto) => auto.lastRun?.status === "succeeded",
+          );
 
           const allItems = yield* listed();
           const prItem = allItems.items.find((each) => each.number === pr.number)!;
@@ -1180,10 +1200,12 @@ describe("the inbox across restarts and failures", () => {
             prRuns: prRuns.runs,
             issueRuns: issueRuns.runs,
             issueDone: issueDone._tag,
+            arrivalDone: arrivalDone._tag,
           };
         }),
       );
 
+      expect(firstPass.arrivalDone).toBe("Some");
       expect(firstPass.prRuns).toHaveLength(1);
       expect(firstPass.prRuns[0]).toMatchObject({
         status: "succeeded",

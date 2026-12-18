@@ -300,7 +300,7 @@ export default Extension.make({
                   url: change.item.url,
                 },
               },
-              { who: "automation", level: "auto-accept-edits" },
+              { who: "automation", level: "full-access" },
             )
             .pipe(Effect.ignore);
         }),
