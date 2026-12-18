@@ -534,6 +534,10 @@ fn thread_sources(entry: Source) -> ViewSources {
         .with("request.js", extension_view!("threads/views/request.js"))
         .with("pickers.js", extension_view!("threads/views/pickers.js"))
         .with(
+            "checkpoints.js",
+            extension_view!("threads/views/checkpoints.js"),
+        )
+        .with(
             "usage-limits.js",
             extension_view!("threads/views/usage-limits.js"),
         )

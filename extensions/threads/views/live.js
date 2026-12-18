@@ -12,6 +12,7 @@ const {
   noProject,
 } = require("./view");
 const timeline = require("./thread");
+const checkpoints = require("./checkpoints");
 const queue = require("./queue");
 const requestCard = require("./request");
 const header = require("./header");
@@ -54,6 +55,11 @@ const decisions = new Map();
 const runtimeRequests = new Map();
 const messages = new Map();
 const providerSessions = new Map();
+const checkpointStore = checkpoints.createStore();
+let rollbackDialog = null;
+let rollbackNotice = null;
+let rewinding = null;
+let requestedTurnDiff = null;
 const occupiedThreads = new Set();
 const emptyThreads = new Set();
 let run;
@@ -93,7 +99,7 @@ function call(method, id, input) {
   return key;
 }
 
-function command(id, input, text) {
+function command(id, input, text, rollback) {
   if (pending) return;
   const threadId = input.threadId ?? input.bot ?? "new";
   commandErrors.delete(threadId);
@@ -103,6 +109,7 @@ function command(id, input, text) {
     threadId,
     text,
     model: input.modelSelection,
+    rollback,
   };
 }
 
@@ -132,6 +139,11 @@ function resetThread(threadId) {
     messages.clear();
     providerSessions.clear();
     runs.clear();
+    checkpointStore.clear();
+    rollbackDialog = null;
+    rollbackNotice = null;
+    rewinding = null;
+    requestedTurnDiff = null;
   } else if (older) older.key = null;
   stream = null;
   active = threadId;
@@ -188,6 +200,7 @@ function resolveRun() {
     }
     if (
       candidate.status !== "cancelled" &&
+      candidate.status !== "rolled_back" &&
       (!latest || (candidate.ordinal ?? 0) >= (latest.ordinal ?? 0))
     )
       latest = candidate;
@@ -235,6 +248,7 @@ function apply(item) {
     for (const entry of item.projection.visibleTurnItems) items.set(entry.item.id, entry.item);
     runs.clear();
     for (const r of item.projection.runs) runs.set(r.id, r);
+    checkpointStore.loadSnapshot(item.projection);
     run = resolveRun();
     meter = context(item.projection, runs);
     selectedThread = item.projection.thread;
@@ -315,6 +329,7 @@ function apply(item) {
       recordDecision(payload);
       return true;
     }
+    if (checkpointStore.applyEvent(type, payload)) return true;
     if (type !== "turn-item.updated") return false;
     if (older?.items.has(payload.id)) older.items.set(payload.id, payload);
     else items.set(payload.id, payload);
@@ -460,6 +475,7 @@ function refresh() {
     older?.items,
     runtimeRequests,
     messages,
+    checkpoints.derive({ thread: selectedThread, runs, store: checkpointStore }),
   );
   if (received) {
     markOccupied(current);
@@ -487,6 +503,7 @@ function submit(threadId, text, primary) {
   if (pending) return;
   const key = threadId === "new" ? draftId : threadId;
   if (!recoveries.get(key)?.edited) recoveries.delete(key);
+  if (rollbackNotice?.threadId === threadId) rollbackNotice = null;
   find = null;
   const before = new Set();
   for (const item of items.values()) if (item.type === "user_message") before.add(item.id);
@@ -505,7 +522,63 @@ function loadDiff(state) {
   if (state !== comparison) return;
   state.menu = false;
   state.error = null;
+  state.git = null;
   state.key = call("command.invoke", "git.diff", { folder: state.folder, baseRef: state.baseRef });
+  state.turnKey =
+    state.turn == null
+      ? null
+      : call("command.invoke", "threads.diff", { threadId: state.threadId, turn: state.turn });
+}
+
+function reloadChanges(threadId, turn) {
+  if (details?.threadId === threadId) details.repo = null;
+  if (comparison?.threadId !== threadId) return;
+  if (turn !== undefined && comparison.turn > turn) comparison.turn = comparison.turnSource = null;
+  loadDiff(comparison);
+}
+
+function rewound({ turn, rolledBack, failure }) {
+  const failed = selectedThread?.rollbackFailure;
+  if (failed && failed.requestId !== failure) return true;
+  for (const candidate of runs.values()) {
+    if (
+      candidate.status === "rolled_back" &&
+      candidate.ordinal > turn &&
+      !rolledBack.has(candidate.id)
+    )
+      return true;
+  }
+  return false;
+}
+
+function finishRewind() {
+  const { threadId, turn, restoreFiles, beforeRollback, prompt, failure } = rewinding;
+  rewinding = null;
+  const failed = selectedThread?.rollbackFailure;
+  if (failed && failed.requestId !== failure) {
+    rollbackDialog = { ...rollbackDialog, pending: false, error: failed.message };
+    return;
+  }
+  rollbackDialog = null;
+  rollbackNotice = { threadId, turn, restoreFiles, beforeRollback };
+  if (restoreFiles) reloadChanges(threadId, turn);
+  if (prompt) return { restoreDraft: threadId, text: prompt };
+}
+
+function settleDiff(state) {
+  if (state.turnKey || !state.git) return;
+  state.key = null;
+  const { sources, error } = state.git;
+  state.sources = state.turnSource ? [state.turnSource, ...sources] : sources;
+  if (!state.sources.length) {
+    state.error = error;
+    return;
+  }
+  state.source =
+    (state.showTurn && state.turnSource) ||
+    state.sources.find((source) => source.id === state.source?.id) ||
+    state.sources[0];
+  state.showTurn = false;
 }
 
 function panel(view, input) {
@@ -617,6 +690,12 @@ function panel(view, input) {
     comparison.baseRef !== baseRef
   ) {
     comparison = { threadId, folder, baseRef, folded: new Set() };
+  }
+  if (requestedTurnDiff?.threadId === threadId) {
+    comparison.turn = requestedTurnDiff.turn;
+    comparison.showTurn = true;
+    requestedTurnDiff = null;
+    comparison.request = null;
   }
   if (comparison.request !== input.tab.serial) {
     comparison.request = input.tab.serial;
@@ -930,16 +1009,22 @@ function receive(frame) {
   if (linked?.receive(frame)) return;
   if (reader?.receive(frame)) return;
   if (pullRequest?.receive(frame)) return;
+  if (comparison?.turnKey && frame.id === comparison.turnKey) {
+    comparison.turnKey = null;
+    const patch = frame.result?.diff;
+    comparison.turnSource =
+      typeof patch === "string"
+        ? { id: "turn", kind: "turn", title: "Turn " + comparison.turn, diff: patch }
+        : null;
+    return settleDiff(comparison);
+  }
   if (comparison?.key && frame.id === comparison.key) {
-    comparison.key = null;
     const sources = frame.result?.sources;
-    if (frame.error || !Array.isArray(sources) || !sources.length) {
-      comparison.error = rpc.reason(frame.error, "Could not load changes. Try refreshing.");
-    } else {
-      comparison.sources = sources;
-      comparison.source = sources.find((s) => s.id === comparison.source?.id) ?? sources[0];
-    }
-    return;
+    comparison.git =
+      frame.error || !Array.isArray(sources) || !sources.length
+        ? { sources: [], error: rpc.reason(frame.error, "Could not load changes. Try refreshing.") }
+        : { sources };
+    return settleDiff(comparison);
   }
   if (attachments.receive(frame)) return;
   if (!frame.chunk && edits.size) {
@@ -995,11 +1080,16 @@ function receive(frame) {
       else if (change) (deltas ??= new Set()).add(change.delta);
     }
     if (full || deltas) streamRevision++;
+    if (rewinding?.threadId === active && rewound(rewinding)) {
+      const restore = finishRewind();
+      if (loaded) refresh();
+      return restore;
+    }
     if (!loaded) return;
     if (full) return refresh();
     if (deltas && !timeline.appendText(active, deltas)) return refresh();
   } else if (pending && frame.id === pending.key) {
-    const { id, text, model, threadId: owner } = pending;
+    const { id, text, model, threadId: owner, rollback } = pending;
     pending = null;
     if (frame.error) {
       const interrupted = rpc.interrupted(frame.error);
@@ -1011,6 +1101,10 @@ function receive(frame) {
         if (id === "threads.create") created = null;
         return restore;
       }
+      if (id === "threads.rollback" && rollbackDialog?.threadId === owner) {
+        rollbackDialog = { ...rollbackDialog, pending: false, error: reason };
+        return;
+      }
       if (QUEUE_COMMANDS.has(id)) {
         queue.recordResult(owner, id, reason, text);
         return;
@@ -1018,6 +1112,11 @@ function receive(frame) {
       commandErrors.set(owner, { reason, text });
       if ((id === "threads.setModel" || id === "bots.update") && active === owner)
         modelChoice = null;
+    } else if (id === "threads.rollback" && rollback.undoFiles) {
+      rollbackNotice = { ...rollbackNotice, threadId: owner, restoredBefore: true };
+      reloadChanges(owner);
+    } else if (id === "threads.rollback") {
+      rewinding = { ...rollback, threadId: owner, beforeRollback: frame.result?.beforeRollback };
     } else if (id === "bots.send") {
       timeline.patch(owner, { botThread: frame.result.threadId, botSent: true });
     } else if (id === "bots.update") {
@@ -1084,7 +1183,9 @@ function offline() {
   let restore;
   if (pending?.id === "threads.send" || pending?.id === "threads.create")
     restore = recover(unknownOutcome, true);
-  else if (pending && QUEUE_COMMANDS.has(pending.id)) {
+  else if (pending?.id === "threads.rollback" && rollbackDialog?.pending) {
+    rollbackDialog = { ...rollbackDialog, pending: false, error: unknownOutcome };
+  } else if (pending && QUEUE_COMMANDS.has(pending.id)) {
     queue.recordResult(pending.threadId, pending.id, unknownOutcome, pending.text);
   } else if (pending) {
     commandErrors.set(pending.threadId, { reason: unknownOutcome, text: pending.text });
@@ -1345,12 +1446,57 @@ function content(view, input) {
     !submission &&
     !recovery?.preview;
   const shownProviders = visibleProviders(providers, input.hiddenModels, modelSelection);
+  const rewindBusy = unavailable || !!pending || !!running || !!rewinding;
   return timeline.render(view, { thread: { ...current, modelSelection }, cwd }, shownProviders, {
     refreshModels,
     find,
     catalogPending,
     catalogError,
     bot,
+    rewind: bot
+      ? null
+      : {
+          busy: rewindBusy,
+          dialog: rollbackDialog?.threadId === threadId ? rollbackDialog : null,
+          notice: rollbackNotice?.threadId === threadId ? rollbackNotice : null,
+          version: checkpointStore.version,
+          openDiff(turn) {
+            if (unavailable || !cwd) return;
+            requestedTurnDiff = { threadId, turn };
+            timeline.patch(threadId, { openPanel: "diff" });
+          },
+          edit(target) {
+            if (rewindBusy) return;
+            rollbackDialog = { threadId, ...target, focusReturn: "rewind-" + target.messageItemId };
+          },
+          cancel() {
+            if (!rollbackDialog?.pending) rollbackDialog = null;
+          },
+          confirm(restoreFiles) {
+            if (!rollbackDialog || rewindBusy) return;
+            const { turn, prompt } = rollbackDialog;
+            rollbackDialog = { ...rollbackDialog, pending: true, error: null };
+            const rolledBack = new Set();
+            for (const candidate of runs.values())
+              if (candidate.status === "rolled_back") rolledBack.add(candidate.id);
+            command("threads.rollback", { threadId, turn, restoreFiles }, undefined, {
+              turn,
+              restoreFiles,
+              prompt,
+              rolledBack,
+              failure: selectedThread?.rollbackFailure?.requestId,
+            });
+          },
+          undoFiles() {
+            if (rewindBusy || !rollbackNotice?.beforeRollback) return;
+            command("threads.rollback", { threadId, turn: "beforeRollback" }, undefined, {
+              undoFiles: true,
+            });
+          },
+          dismiss() {
+            rollbackNotice = null;
+          },
+        },
     mentionTargets: input.mentionTargets,
     activities: input.activities,
     commandError: commandErrorFor(bot?.id ?? threadId),

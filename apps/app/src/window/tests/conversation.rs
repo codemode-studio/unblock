@@ -1873,7 +1873,10 @@ fn inline_html_render_and_fenced_html_preview_mount_web_surface_cards() {
     );
     assert!(shows(&rt, "Blender"));
 
-    assert!(browser.borrow().is_empty(), "a card nobody clicked started a browser");
+    assert!(
+        browser.borrow().is_empty(),
+        "a card nobody clicked started a browser"
+    );
 
     // Clicking Preview on the HTML code block toggles the live HTML preview card below the message
     rt.click("a1-preview-0");
@@ -1884,7 +1887,11 @@ fn inline_html_render_and_fenced_html_preview_mount_web_surface_cards() {
     );
     assert!(shows(&rt, "HTML Preview"));
     assert_eq!(
-        browser.borrow().iter().filter(|(method, _)| method == "Target.createTarget").count(),
+        browser
+            .borrow()
+            .iter()
+            .filter(|(method, _)| method == "Target.createTarget")
+            .count(),
         1,
         "the Preview click is the only one that opens a page"
     );
@@ -1933,7 +1940,10 @@ fn previews_start_on_a_click_and_stop_when_nothing_shows_them() {
 
     assert!(rt.find("ws-card-tool-surface-chart-a-false").is_some());
     assert!(rt.find("ws-card-tool-surface-chart-b-false").is_some());
-    assert!(browser.borrow().is_empty(), "a card nobody clicked started a browser");
+    assert!(
+        browser.borrow().is_empty(),
+        "a card nobody clicked started a browser"
+    );
 
     for id in ["chart-a", "chart-b"] {
         rt.click(&format!("ws-show-tool-surface-{id}-false"));
@@ -1945,7 +1955,10 @@ fn previews_start_on_a_click_and_stop_when_nothing_shows_them() {
         made("Target.createBrowserContext"),
         [json!({ "proxyServer": "127.0.0.1:9", "proxyBypassList": "<-loopback>" })]
     );
-    assert_eq!(made("Target.createTarget"), [offline.clone(), offline.clone()]);
+    assert_eq!(
+        made("Target.createTarget"),
+        [offline.clone(), offline.clone()]
+    );
 
     deliver(&mut rt, &stream, thread("Two charts, drawn again."));
     rt.frame(0.3);
@@ -3252,4 +3265,134 @@ fn bot_composer_stays_out_of_persistent_thread_drafts() {
         "bot input persisted as a thread draft"
     );
     std::fs::remove_dir_all(&workspace.home).unwrap();
+}
+
+fn rewind_snapshot(rolled_back: bool) -> Value {
+    let second = if rolled_back {
+        "rolled_back"
+    } else {
+        "completed"
+    };
+    json!({
+        "kind": "snapshot",
+        "projection": {
+            "thread": { "id": "t", "worktreePath": "/repo/.worktrees/t" },
+            "runs": [
+                { "id": "r1", "ordinal": 1, "status": "completed" },
+                { "id": "r2", "ordinal": 2, "status": second }
+            ],
+            "visibleTurnItems": [
+                { "item": { "id": "u1", "type": "user_message", "runId": "r1", "text": "Write notes" } },
+                { "item": { "id": "a1", "type": "assistant_message", "phase": "final_answer", "runId": "r1", "text": "Wrote notes.", "status": "completed" } },
+                { "item": { "id": "u2", "type": "user_message", "runId": "r2", "text": "Rewrite them" } },
+                { "item": { "id": "a2", "type": "assistant_message", "phase": "final_answer", "runId": "r2", "text": "Rewrote notes.", "status": "completed" } }
+            ],
+            "checkpointScopes": [{ "id": "root", "kind": "root_run" }],
+            "checkpoints": [
+                { "id": "c0", "scopeId": "root", "runId": null, "ordinalWithinScope": 0, "appRunOrdinal": null, "status": "ready", "files": [] },
+                { "id": "c1", "scopeId": "root", "runId": "r1", "ordinalWithinScope": 1, "appRunOrdinal": 1, "status": "ready",
+                  "files": [{ "path": "notes.txt", "kind": "added", "additions": 2, "deletions": 0 }] },
+                { "id": "c2", "scopeId": "root", "runId": "r2", "ordinalWithinScope": 2, "appRunOrdinal": 2, "status": if rolled_back { "stale" } else { "ready" },
+                  "files": [{ "path": "notes.txt", "kind": "modified", "additions": 1, "deletions": 1 }] }
+            ]
+        }
+    })
+}
+
+#[test]
+fn a_turn_shows_its_changes_and_edit_from_here_confirms_before_rewinding() {
+    let (mut rt, rx, stream) = active_thread();
+    deliver(&mut rt, &stream, rewind_snapshot(false));
+    rt.frame(0.3);
+    let _ = rx.try_iter().collect::<Vec<_>>();
+
+    assert_eq!(
+        element(&rt, "checkpoint-diff-r1").label.as_deref(),
+        Some("View Turn 1 diff")
+    );
+    assert!(shows(&rt, "1 file changed") && shows(&rt, "+2"));
+
+    rt.click("rewind-u2");
+    rt.frame(0.2);
+    assert!(
+        rx.try_recv().is_err(),
+        "opening the dialog must not roll back"
+    );
+    assert!(element(&rt, "rollback-files").focusable);
+    assert!(shows(
+        &rt,
+        "Rewinds the conversation to before this message, removing 1 turn. Your prompt returns to the composer. Revert files too also undoes every file change made since."
+    ));
+
+    rt.click("rollback-keep-files");
+    rt.frame(0.1);
+    let refused = rx.try_recv().expect("threads.rollback");
+    assert_eq!(
+        refused["params"],
+        json!({"id": "threads.rollback", "input": {"threadId": "t", "turn": 1, "restoreFiles": false}})
+    );
+    receive(
+        &mut rt,
+        Data::from_json(&json!({"id": refused["id"], "error": {"message": "Stop the run first."}})),
+    );
+    assert_eq!(
+        element(&rt, "rollback-error").text.as_deref(),
+        Some("Stop the run first.")
+    );
+    assert!(
+        rt.find("user-bubble-u2").is_some(),
+        "a refused rewind keeps the conversation"
+    );
+
+    rt.click("rollback-files");
+    rt.frame(0.1);
+    let confirmed = rx.try_recv().expect("threads.rollback");
+    assert_eq!(
+        confirmed["params"],
+        json!({"id": "threads.rollback", "input": {"threadId": "t", "turn": 1, "restoreFiles": true}})
+    );
+    reply(
+        &mut rt,
+        &confirmed,
+        json!({"sequence": 9, "beforeRollback": "refs/unblock/before-rollback/t"}),
+    );
+    assert!(
+        rt.find("rollback-confirm").is_some() && rt.find("rollback-notice").is_none(),
+        "the rewind is done only when the kernel rolls the turn back"
+    );
+    deliver(&mut rt, &stream, rewind_snapshot(true));
+    rt.frame(0.3);
+
+    assert!(rt.find("rollback-confirm").is_none());
+    assert!(rt.find("user-bubble-u2").is_none() && !shows(&rt, "Rewrote notes."));
+    assert!(shows(&rt, "Wrote notes."));
+    assert_eq!(
+        element(&rt, "rollback-notice-text").text.as_deref(),
+        Some("Rewound to Turn 1. Files restored.")
+    );
+    assert_eq!(
+        rt.state
+            .text_fields
+            .get("composer-t")
+            .map(|e| e.text.as_str()),
+        Some("Rewrite them")
+    );
+
+    let _ = rx.try_iter().collect::<Vec<_>>();
+    rt.click("rollback-undo-files");
+    rt.frame(0.1);
+    let undo = rx.try_recv().expect("threads.rollback");
+    assert_eq!(
+        undo["params"],
+        json!({"id": "threads.rollback", "input": {"threadId": "t", "turn": "beforeRollback"}})
+    );
+    reply(
+        &mut rt,
+        &undo,
+        json!({"beforeRollback": "refs/unblock/before-rollback/t"}),
+    );
+    assert_eq!(
+        element(&rt, "rollback-notice-text").text.as_deref(),
+        Some("Put back the files from before the rewind.")
+    );
 }

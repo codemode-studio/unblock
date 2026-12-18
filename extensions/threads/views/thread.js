@@ -36,6 +36,7 @@ const {
 const { approval, pending, question } = require("./request");
 const { controls } = require("./pickers");
 const { formatResetTime } = require("./usage-limits");
+const checkpointsUi = require("./checkpoints");
 
 const column = 744;
 const itemGap = 20;
@@ -1274,6 +1275,7 @@ function timeline(detail, messages, request) {
   for (const item of items) {
     if (hidden.has(item.type)) continue;
     if (isBackgroundCompaction(item, detail)) continue;
+    if (item.runId && detail.runs?.get(item.runId)?.status === "rolled_back") continue;
     if (
       item.type === "user_message" &&
       ((item.inputIntent === "queued_turn" &&
@@ -1345,6 +1347,9 @@ function timeline(detail, messages, request) {
           streams.set(block.message.id, { item: block.message, rowIndex });
         }
       }
+    }
+    if (last && !live && run.runId && detail.checkpoints?.byRunId?.get(run.runId)?.fileCount > 0) {
+      rows.push({ key: "checkpoint-" + run.runId, checkpointRunId: run.runId });
     }
   }
   if (detail.submitted) rows.push({ key: "user-pending", user: detail.submitted });
@@ -1690,6 +1695,19 @@ function drawRow(entry, first, last, threadId, links) {
   if (entry.activity) {
     return fold(frame, [renderActivityRow(entry.activity, threadId, entry.showTime !== false)]);
   }
+  if (entry.checkpointRunId) {
+    const checkpoint = links.detail?.checkpoints?.byRunId.get(entry.checkpointRunId);
+    if (!checkpoint) return null;
+    return fold(frame, [
+      centered(
+        checkpointsUi.turnChanges({
+          runId: entry.checkpointRunId,
+          checkpoint,
+          onOpenDiff: links.rewind?.openDiff,
+        }),
+      ),
+    ]);
+  }
   if (entry.user) {
     const parsed = botMessage(entry.user.text, links.bot);
     const fromBot = typeof parsed === "object" && parsed ? parsed.fromBot : null;
@@ -1844,6 +1862,10 @@ function drawRow(entry, first, last, threadId, links) {
     const msgCopied = copiedTimers.has(copyMsgKey);
     const linkCopied = copiedTimers.has(copyLinkKey);
     const linkId = entry.user.messageId ?? entry.user.id;
+    const rewindTarget =
+      links.rewind && committed && entry.user.runId
+        ? links.detail?.checkpoints?.rewindTo(entry.user)
+        : null;
     const userFooter = committed
       ? row(
           {
@@ -1863,6 +1885,17 @@ function drawRow(entry, first, last, threadId, links) {
                   color: "text-weaker",
                   tabular: true,
                   pr: 2,
+                })
+              : null,
+            rewindTarget
+              ? iconButton({
+                  key: "rewind-" + rewindTarget.messageItemId,
+                  title: "Edit from here",
+                  symbol: "rename",
+                  size: 24,
+                  iconSize: 13,
+                  color: links.rewind.busy ? "icon-weaker" : "icon-weak",
+                  onPress: links.rewind.busy ? undefined : () => links.rewind.edit(rewindTarget),
                 })
               : null,
             copyText(
@@ -2345,7 +2378,10 @@ function derive(threadId, find) {
   if (state.derived?.version === state.version && state.derived.hit === find?.hit)
     return state.derived;
   const detail = transcripts[threadId];
-  const items = detail?.items ?? detail?.visibleTurnItems.map(({ item }) => item) ?? [];
+  const rawItems = detail?.items ?? detail?.visibleTurnItems.map(({ item }) => item) ?? [];
+  const items = rawItems.filter(
+    (item) => !(item.runId && detail?.runs?.get(item.runId)?.status === "rolled_back"),
+  );
   const request = pending(items, answers, detail?.runtimeRequests ?? runtimeRequests);
   const messages = find?.history
     ? find.history.map(({ item }) => item)
@@ -3381,10 +3417,18 @@ function composer(thread, request, providers, actions, draftControls, failure, i
   })();
 
   const replyBar = replyQuoteBar(state, bot ? 640 : column);
+  const noticeBar = checkpointsUi.rewindNotice({
+    notice: actions?.rewind?.notice,
+    maxW: bot ? 640 : column,
+    pending: actions?.rewind?.busy,
+    onUndoFiles: actions?.rewind?.undoFiles,
+    onDismiss: actions?.rewind?.dismiss,
+  });
+  const aboveParts = [actions?.queueNode, noticeBar, replyBar].filter(Boolean);
   const aboveComposer =
-    actions?.queueNode && replyBar
-      ? col({ w: "full", align: "center", gap: 6, shrink: false }, [actions.queueNode, replyBar])
-      : (replyBar ?? actions?.queueNode);
+    aboveParts.length > 1
+      ? col({ w: "full", align: "center", gap: 6, shrink: false }, aboveParts)
+      : (aboveParts[0] ?? null);
 
   return composerFrame(
     [
@@ -3534,6 +3578,7 @@ module.exports = {
     older,
     requests,
     conversationMessages,
+    checkpointsData,
   ) {
     if (submitted && (threadId === "new" || submitted.entrance)) {
       submitted.entrance ??= ++drafting.started;
@@ -3557,6 +3602,7 @@ module.exports = {
         older,
         runtimeRequests,
         messages: conversationMessages ?? null,
+        checkpoints: checkpointsData ?? null,
       },
     };
     stateOf(threadId).version++;
@@ -3638,6 +3684,7 @@ module.exports = {
       !older &&
       !activeRequest &&
       !actions?.hasQueue &&
+      !actions?.rewind?.notice &&
       !failure &&
       thread.move?.state !== "departed" &&
       (actions ? !!actions.canCenterEmpty : true);
@@ -3671,6 +3718,8 @@ module.exports = {
               !!actions?.bot?.index,
               !!actions?.forking,
               !!actions?.unavailable,
+              !!actions?.rewind?.busy,
+              actions?.rewind?.version ?? 0,
               activities.length,
               activities[activities.length - 1]?.id ?? "",
             ],
@@ -3692,6 +3741,7 @@ module.exports = {
                   fork: actions?.fork,
                   forking: actions?.forking,
                   unavailable: actions?.unavailable,
+                  rewind: actions?.rewind,
                   detail: transcripts[threadId],
                 },
               );
@@ -3710,6 +3760,11 @@ module.exports = {
             findBar("thread", find, null, find.dismiss),
           ])
         : null,
+      checkpointsUi.confirmRewind({
+        dialog: actions?.rewind?.dialog,
+        onCancel: actions?.rewind?.cancel,
+        onConfirm: actions?.rewind?.confirm,
+      }),
     ]);
   },
 };
