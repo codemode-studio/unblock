@@ -332,3 +332,60 @@ fn settings_record_clear_and_reset_a_shortcut_and_warn_about_a_shared_key() {
     chord(&mut rt, 'b', rune::Mods::default());
     assert_eq!(sidebar_width(&rt), 280., "and its old key does nothing");
 }
+
+fn open_thread(rt: &Runtime<Window>) -> Option<String> {
+    rt.elements().into_iter().find_map(|e| {
+        let key = e.key.filter(|_| !e.exiting)?;
+        key.strip_prefix("thread-thread-").map(|id| format!("thread-{id}"))
+    })
+}
+
+#[test]
+fn thread_keys_reach_rows_outside_groups_in_both_layouts() {
+    let shift = rune::Mods {
+        shift: true,
+        ..Default::default()
+    };
+    let mut rt = desktop_runtime();
+    assert_eq!(open_thread(&rt).as_deref(), Some("thread-001"));
+    chord(&mut rt, '5', rune::Mods::default());
+    rt.frame(0.3);
+    assert_eq!(
+        open_thread(&rt).as_deref(),
+        Some("thread-003"),
+        "the fifth row by status is a thread outside any group"
+    );
+    chord(&mut rt, ']', shift);
+    rt.frame(0.3);
+    assert_eq!(open_thread(&rt).as_deref(), Some("thread-007"));
+    chord(&mut rt, '[', shift);
+    chord(&mut rt, '[', shift);
+    rt.frame(0.3);
+    assert_eq!(open_thread(&rt).as_deref(), Some("thread-005"));
+    chord(&mut rt, '1', rune::Mods::default());
+    rt.frame(0.3);
+    assert_eq!(open_thread(&rt).as_deref(), Some("thread-001"));
+
+    workspace_action(&mut rt, "by-project");
+    rt.frame(0.5);
+    rt.click("entry-snoozed");
+    rt.frame(0.5);
+    let shelf = rect(&rt, "entry-snoozed")[1];
+    let snoozed = rt
+        .elements()
+        .into_iter()
+        .filter(|e| !e.exiting && e.role == "button" && e.rect[1] > shelf)
+        .filter_map(|e| e.key.filter(|key| key.starts_with("thread-0")))
+        .next()
+        .expect("a snoozed thread under its shelf");
+    chord(&mut rt, '7', rune::Mods::default());
+    rt.frame(0.3);
+    assert_eq!(
+        open_thread(&rt),
+        Some(snoozed),
+        "the seventh row by project is the first snoozed thread, after six in projects"
+    );
+    chord(&mut rt, '[', shift);
+    rt.frame(0.3);
+    assert_eq!(open_thread(&rt).as_deref(), Some("thread-007"));
+}

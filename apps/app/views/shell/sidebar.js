@@ -1263,7 +1263,7 @@ const threadJumps = Array.from({ length: 9 }, (_, index) => "thread.jump." + (in
 
 function navigation(snapshot, selection, select) {
   const threads = (snapshot.list?.focusOrder ?? [])
-    .map((entry) => entry.target)
+    .map((entry) => entry.id)
     .filter((id) => snapshot.threads.has(id));
   const open = (id) => id && select(id);
   const step = (by) =>
