@@ -274,6 +274,65 @@ describe("the servers' runtime", () => {
   );
 
   it(
+    "never starts a program its server changed away from while its start waited for another's end",
+    { timeout: 30_000 },
+    async () => {
+      NodeFS.mkdirSync(SCRATCH, { recursive: true });
+      const root = NodeFS.mkdtempSync(NodePath.join(SCRATCH, "mcp-room-"));
+      const remote = NodePath.join(root, "remote");
+      const late = NodePath.join(root, "late");
+      for (const state of [remote, late]) NodeFS.mkdirSync(state);
+      const fake = httpFake(remote);
+      try {
+        const port = await fake.port;
+        let generation = 0;
+        const result = await Effect.gen(function* () {
+          const runtime = yield* Runtime.make((server) => (server === "late" ? generation : 0));
+          for (let index = 0; index < Runtime.RUNNING_MOST; index += 1) {
+            yield* runtime.call(
+              {
+                server: `remote-${index}`,
+                threadId: "thread-monodrive",
+                generation: 0,
+                secrets: [],
+                transport: { kind: "http", url: `http://127.0.0.1:${port}/mcp`, headers: {} },
+              },
+              "echo",
+              { text: "warm" },
+            );
+            yield* TestClock.adjust(1);
+          }
+          NodeFS.writeFileSync(NodePath.join(remote, "mode"), "hang-close");
+          const start = yield* Effect.forkChild(
+            Effect.flip(runtime.call(specOf("late", late), "echo", { text: "old" })),
+          );
+          yield* loggedLine(remote, "end session-1");
+          generation = 1;
+          NodeFS.rmSync(NodePath.join(remote, "mode"));
+          yield* Effect.promise(() =>
+            fetch(`http://127.0.0.1:${port}/release`, { method: "POST" }),
+          );
+          const refused = yield* Fiber.join(start);
+          return { refused: refused.reason, starts: pids(late, "start").length };
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(TestClock.layer()),
+          Effect.provide(NodeServices.layer),
+          Effect.runPromise,
+        );
+
+        expect(result).toEqual({
+          refused: "late changed before it started. Call it again.",
+          starts: 0,
+        });
+      } finally {
+        fake.child.kill();
+        NodeFS.rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it(
     "answers a call that hangs past its limit while the session's end is still held, and starts a new session once it ends",
     { timeout: 30_000 },
     async () => {

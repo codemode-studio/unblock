@@ -307,9 +307,10 @@ export const make = Effect.fnUntraced(function* (generationOf: (server: string) 
   const acquire = (spec: Spec): Effect.Effect<Running, Command.Failure> =>
     Effect.suspend(() => {
       const current = () => spec.generation === generationOf(spec.server);
-      if (!current()) {
-        return Effect.fail(fail(`${spec.server} changed before it started. Call it again.`));
-      }
+      const changedBefore = Effect.fail(
+        fail(`${spec.server} changed before it started. Call it again.`),
+      );
+      if (!current()) return changedBefore;
       const key = keyOf(spec.server, spec.threadId);
       const found = running.get(key);
       if (found !== undefined) return Effect.succeed(found);
@@ -321,10 +322,11 @@ export const make = Effect.fnUntraced(function* (generationOf: (server: string) 
         started: Deferred.makeUnsafe<Running, Command.Failure>(),
       };
       starting.set(key, mine);
+      const unchanged = () => starting.get(key) === mine && current();
       return makeRoom.pipe(
-        Effect.andThen(launch(spec)),
+        Effect.andThen(Effect.suspend(() => (unchanged() ? launch(spec) : changedBefore))),
         Effect.flatMap((entry) => {
-          if (starting.get(key) === mine && current()) {
+          if (unchanged()) {
             running.set(key, entry);
             return Effect.succeed(entry);
           }
