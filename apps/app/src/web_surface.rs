@@ -1499,15 +1499,25 @@ impl Cdp for CdpBrowser {
     }
 }
 
+/// Where marking descriptors one by one stops when the open-file limit is unknown or huge.
+const DESCRIPTORS_MARKED_MOST: libc::c_long = 65_536;
+
 fn keep_only_stdio(command: &mut Command) {
     use std::os::unix::process::CommandExt;
     // SAFETY: the hook runs between fork and exec and only makes async-signal-safe system calls.
     unsafe {
         command.pre_exec(|| {
             #[cfg(target_os = "linux")]
-            libc::close_range(3, libc::c_uint::MAX, libc::CLOSE_RANGE_CLOEXEC as libc::c_int);
-            #[cfg(not(target_os = "linux"))]
-            for fd in 3..libc::sysconf(libc::_SC_OPEN_MAX) as libc::c_int {
+            if libc::close_range(3, libc::c_uint::MAX, libc::CLOSE_RANGE_CLOEXEC as libc::c_int) == 0 {
+                return Ok(());
+            }
+            let limit = libc::sysconf(libc::_SC_OPEN_MAX);
+            let end = if limit < 0 {
+                DESCRIPTORS_MARKED_MOST
+            } else {
+                limit.min(DESCRIPTORS_MARKED_MOST)
+            };
+            for fd in 3..end as libc::c_int {
                 libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
             }
             Ok(())
