@@ -339,7 +339,8 @@ const iso = (dateTime: DateTime.Utc) => DateTime.formatIso(dateTime);
 export const isSettled = (shell: OrchestrationV2ThreadShell) =>
   shell.settledOverride === "settled" || shell.settledAt !== null;
 
-const threadStatus = (shell: OrchestrationV2ThreadShell) => shell.activityRunStatus ?? shell.status;
+export const threadStatus = (shell: OrchestrationV2ThreadShell) =>
+  shell.activityRunStatus ?? shell.status;
 
 export const listItem = (shell: OrchestrationV2ThreadShell): ThreadListItem => {
   const move = moveOf(shell.handoff);
@@ -382,6 +383,12 @@ export const encodeListCursor = (shell: OrchestrationV2ThreadShell) =>
   Buffer.from(
     Schema.encodeSync(ListCursor)([DateTime.toEpochMillis(shell.updatedAt), shell.id]),
   ).toString("base64url");
+
+/** Where the list continues after `shell`. */
+export const listPosition = (shell: OrchestrationV2ThreadShell): ThreadListPosition => ({
+  updatedAt: iso(shell.updatedAt),
+  threadId: shell.id,
+});
 
 /** Where a cursor from encodeListCursor continues, or null when it is not one. */
 export const decodeListCursor = (cursor: string): ThreadListPosition | null => {

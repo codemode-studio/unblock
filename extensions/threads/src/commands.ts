@@ -412,6 +412,21 @@ const List = Command.make("threads.list", {
   }),
 });
 
+const Status = Command.make("threads.status", {
+  title: "Count threads at work",
+  description:
+    "How many threads that are not settled have a run in progress, one waiting for a person among them, how many have a request waiting for a person, and how many steps extensions' runs have.",
+  access: "read",
+  expose: ["cli"],
+  acceptsLinks: true,
+  input: Schema.Struct({}),
+  output: Schema.Struct({
+    runsInProgress: NonNegativeInt,
+    waitingForInput: NonNegativeInt,
+    steps: NonNegativeInt,
+  }),
+});
+
 const Read = Command.make("threads.read", {
   title: "Read a thread",
   description:
@@ -676,6 +691,7 @@ const notListed = (folder: string) =>
   );
 
 const IN_PROGRESS = new Set([...STILL_WORKING, "waiting"]);
+const STATUS_PAGE = 500;
 const RUNNING_PER_LINK = 8;
 const KEPT_PER_LINK = 32;
 
@@ -1324,6 +1340,31 @@ export const register = Effect.fnUntraced(function* (
           total: page.total,
         };
       }),
+  );
+
+  yield* Command.handle(Status, () =>
+    Effect.gen(function* () {
+      let after: ReturnType<typeof ThreadRead.listPosition> | undefined;
+      let runsInProgress = 0;
+      let waitingForInput = 0;
+      while (true) {
+        const page = yield* listThreadPage({ settled: false, after, limit: STATUS_PAGE });
+        for (const shell of page.threads) {
+          if (IN_PROGRESS.has(ThreadRead.threadStatus(shell))) runsInProgress += 1;
+          if (shell.pendingRuntimeRequest !== null) waitingForInput += 1;
+        }
+        const last = page.threads.at(-1);
+        if (!page.more || last === undefined) break;
+        after = ThreadRead.listPosition(last);
+      }
+      const steps = yield* listThreadPage({
+        settled: false,
+        after: undefined,
+        limit: 1,
+        owner: {},
+      });
+      return { runsInProgress, waitingForInput, steps: steps.total };
+    }).pipe(Effect.mapError(failure)),
   );
 
   yield* Command.handle(Read, (input, caller) =>

@@ -1828,6 +1828,64 @@ describe("the threads extension", () => {
   );
 
   it(
+    "counts in `un status` the threads with a run in progress and those waiting for a person",
+    SLOW,
+    async () => {
+      const counts = async () => {
+        const status = await unWith({}, ["status", "--json"]);
+        const { threads } = JSON.parse(status.stdout) as {
+          threads: { runsInProgress: number; waitingForInput: number; steps: number };
+        };
+        return threads;
+      };
+      const before = await counts();
+      const started = await run(
+        Effect.gen(function* () {
+          const threadId = yield* createThread;
+          yield* send(threadId, "Remove the build folder");
+          return { threadId, ...(yield* nextTurn(threadId)) };
+        }),
+      );
+      const running = await counts();
+      const requestId = await run(
+        Effect.gen(function* () {
+          const asked = yield* invoke<{ requestId: string }>("scripted.approval", {
+            turn: started.turn,
+            nativeId: "approve-rm",
+          });
+          yield* invoke("threads.wait", { threadId: started.threadId, timeoutSeconds: 60 });
+          return asked.requestId;
+        }),
+      );
+      const waiting = await counts();
+      await run(
+        Effect.gen(function* () {
+          yield* invoke("threads.respond", {
+            threadId: started.threadId,
+            requestId,
+            decision: "accept",
+          });
+          yield* invoke("scripted.next-response", {});
+          yield* complete(started.turn);
+          yield* invoke("threads.wait", { threadId: started.threadId, timeoutSeconds: 60 });
+        }),
+      );
+      const after = await counts();
+      const since = (now: typeof before) => ({
+        runsInProgress: now.runsInProgress - before.runsInProgress,
+        waitingForInput: now.waitingForInput - before.waitingForInput,
+        steps: now.steps - before.steps,
+      });
+
+      expect({ running: since(running), waiting: since(waiting), after: since(after) }).toEqual({
+        running: { runsInProgress: 1, waitingForInput: 0, steps: 0 },
+        waiting: { runsInProgress: 1, waitingForInput: 1, steps: 0 },
+        after: { runsInProgress: 0, waitingForInput: 0, steps: 0 },
+      });
+    },
+  );
+
+  it(
     "runs `un` from a thread's shell as that thread's agent only on the kernel that issued its credential, and refuses everything with a credential that kernel doesn't know or no longer accepts",
     SLOW,
     async () => {
