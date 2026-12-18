@@ -425,14 +425,17 @@ describe("a thread's terminal", () => {
     },
   );
 
-  it("redraws a watcher that resumes from an offset the daemon no longer holds", SLOW, async () => {
+  it("redraws a watcher that resumes, after its stream ended, from an offset the daemon no longer holds", SLOW, async () => {
     const result = await kernel.run(
       Effect.gen(function* () {
         const { threadId } = yield* createThread(kernel.home, "vorea-resume");
         const opened = yield* invoke<Terminal>("terminal.open", { threadId });
         const key = { threadId, terminalId: opened.terminalId };
-        const first = yield* watch(key);
-        const snapshot = yield* first.waitFor(({ item }) => item.type === "snapshot");
+        const snapshot = yield* Effect.scoped(
+          Effect.flatMap(watch(key), (first) =>
+            first.waitFor(({ item }) => item.type === "snapshot"),
+          ),
+        );
         const id = snapshot.item.type === "snapshot" ? snapshot.item.attachmentId : "";
         yield* invoke<Ran>("terminal.run", {
           threadId,
