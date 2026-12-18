@@ -814,6 +814,17 @@ export const make = Effect.fnUntraced(function* (options: {
         : Effect.succeed(automation);
     });
 
+  const foundWithin = (id: string, level: AccessLevel | undefined) =>
+    Effect.flatMap(found(id), (automation) =>
+      level !== undefined && rank(level) < rank(automation.accessMode)
+        ? Effect.fail(
+            new Refused({
+              message: `${automation.name} works at ${automation.accessMode}, which needs that level; this caller has ${level}.`,
+            }),
+          )
+        : Effect.succeed(automation),
+    );
+
   return {
     start,
     fire,
@@ -851,10 +862,16 @@ export const make = Effect.fnUntraced(function* (options: {
           return yield* save(yield* scheduleFrom(draft, now, () => undefined));
         }),
       ),
-    update: (id: string, change: Partial<Settings>, by: typeof CreatedBy.Type) =>
+    /** Changes it for a caller at `level`, refused below what the automation works at by then. */
+    update: (
+      id: string,
+      change: Partial<Settings>,
+      by: typeof CreatedBy.Type,
+      level?: AccessLevel,
+    ) =>
       changed(
         Effect.gen(function* () {
-          const before = yield* found(id);
+          const before = yield* foundWithin(id, level);
           const now = yield* Clock.currentTimeMillis;
           const triggers =
             change.triggers === undefined
@@ -913,10 +930,11 @@ export const make = Effect.fnUntraced(function* (options: {
           return cache.get(id) ?? saved;
         }),
       ),
-    remove: (id: AutomationId) =>
+    /** Removes it for a caller at `level`, refused below what the automation works at by then. */
+    remove: (id: AutomationId, level?: AccessLevel) =>
       changed(
         Effect.gen(function* () {
-          const before = yield* found(id);
+          const before = yield* foundWithin(id, level);
           const running = active.get(id);
           if (running !== undefined) yield* Fiber.interrupt(running);
           for (const run of yield* Effect.orDie(runs.query({ automationId: id }))) {
@@ -937,12 +955,7 @@ export const make = Effect.fnUntraced(function* (options: {
     runNow: (id: string, by: { readonly level?: AccessLevel; readonly evenIfOff?: boolean } = {}) =>
       lock.withPermit(
         Effect.gen(function* () {
-          const automation = yield* found(id);
-          if (by.level !== undefined && rank(by.level) < rank(automation.accessMode)) {
-            return yield* new Refused({
-              message: `${automation.name} works at ${automation.accessMode}, which needs that level; this caller has ${by.level}.`,
-            });
-          }
+          const automation = yield* foundWithin(id, by.level);
           if (!automation.enabled && by.evenIfOff !== true) {
             return yield* new Refused({
               message: `Automation ${id} is turned off. A person can run it by hand to try it, or turn it on with automations.update.`,

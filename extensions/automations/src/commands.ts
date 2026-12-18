@@ -357,7 +357,7 @@ export const register = Effect.fnUntraced(function* (options: {
       yield* freshContext(change.threadMode);
       yield* projectExists(change.projectId);
       const automation = yield* (yield* engine)
-        .update(automationId, change, byOf(caller))
+        .update(automationId, change, byOf(caller), caller.level)
         .pipe(Effect.mapError(explain));
       return { automation };
     }),
@@ -367,7 +367,7 @@ export const register = Effect.fnUntraced(function* (options: {
     Effect.gen(function* () {
       yield* existing(caller, automationId, enabled ? "Turning on" : "Turning off");
       const automation = yield* (yield* engine)
-        .update(automationId, { enabled }, byOf(caller))
+        .update(automationId, { enabled }, byOf(caller), caller.level)
         .pipe(Effect.mapError(explain));
       return { automation };
     }),
@@ -376,7 +376,7 @@ export const register = Effect.fnUntraced(function* (options: {
   yield* Command.handle(Remove, ({ automationId }, caller) =>
     Effect.gen(function* () {
       yield* existing(caller, automationId, "Deleting");
-      yield* (yield* engine).remove(automationId).pipe(Effect.mapError(explain));
+      yield* (yield* engine).remove(automationId, caller.level).pipe(Effect.mapError(explain));
       return { removed: true };
     }),
   );

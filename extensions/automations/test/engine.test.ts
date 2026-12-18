@@ -182,6 +182,9 @@ const runsOf = (engine: Engine.Engine, automation: Automation) =>
     runs.toReversed().map((run) => ({ status: run.status, threadId: run.threadId })),
   );
 
+const outcome = <A>(effect: Effect.Effect<A, Engine.Refused>) =>
+  Effect.match(effect, { onFailure: (refused) => refused.message, onSuccess: () => "done" });
+
 const test = <A, E>(effect: Effect.Effect<A, E, Scope.Scope>) =>
   Effect.runPromise(effect.pipe(Effect.scoped, Effect.provide(TestClock.layer())));
 
@@ -905,6 +908,42 @@ describe("automations", () => {
       listed: 0,
       runs: 0,
       gone: expect.stringContaining("There is no automation"),
+    });
+  });
+
+  it("refuses a change and a removal from a caller below the access their automation was raised to while they waited for it", async () => {
+    const result = await test(
+      Effect.gen(function* () {
+        const fake = yield* fakeThreads();
+        const { engine } = yield* engineOn(memoryStorage(), fake.threads);
+        const automation = yield* engine.create(settings(), { who: "person" });
+        const [, changed, removed] = yield* Effect.all(
+          [
+            engine.update(automation.id, { accessMode: "full-access" }, { who: "person" }),
+            outcome(
+              engine.update(
+                automation.id,
+                { prompt: "Something else." },
+                { who: "agent" },
+                "auto-accept-edits",
+              ),
+            ),
+            outcome(engine.remove(automation.id, "auto-accept-edits")),
+          ],
+          { concurrency: "unbounded" },
+        );
+        const kept = yield* engine.get(automation.id);
+        return { changed, removed, prompt: kept.prompt, updatedBy: kept.updatedBy.who };
+      }),
+    );
+
+    const refused =
+      "Nightly review works at full-access, which needs that level; this caller has auto-accept-edits.";
+    expect(result).toEqual({
+      changed: refused,
+      removed: refused,
+      prompt: "Review what changed today.",
+      updatedBy: "person",
     });
   });
 
