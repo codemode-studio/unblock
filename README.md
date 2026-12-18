@@ -116,10 +116,37 @@ vp run stable status   # the pinned commit, how far it is behind origin/main, it
 ```
 
 `pin` takes another ref and refuses a commit whose CI failed unless you pass
-`--force`. To update, close the window and run
-`vp run stable stop && vp run stable pin && vp run stable start`. For a `un`
-that follows the stable checkout, alias it to the path `vp run stable path`
-prints: `alias un='node ~/.local/share/unblock/stable/apps/cli/src/main.ts'`.
+`--force`. For a `un` that follows the stable checkout, alias it to the path
+`vp run stable path` prints:
+`alias un='node ~/.local/share/unblock/stable/apps/cli/src/main.ts'`.
+
+### Updates
+
+The stable checkout updates itself from release tags on origin. Settings →
+About shows the running version and the newest release on the update track,
+Stable or Nightly. Download fetches that release and builds it beside the
+running one, in `stable.a` or `stable.b` next to the checkout, which becomes a
+link to the one in use. Restart to update closes the window, stops the kernel,
+switches the link, starts the new kernel and opens its window. When the new
+kernel does not start, the checkout goes back to the version before and About
+says why. The same steps are `un run updater.check`, `updater.prepare` and
+`updater.restart`, or `vp run stable check|prepare|switch` from a terminal.
+Only a kernel started by `vp run stable start`, or by the stable window, can
+update itself. To pin a commit by hand, close the window and run
+`vp run stable stop && vp run stable pin <ref> && vp run stable start`.
+
+The [Release workflow](.github/workflows/release.yml) makes the tags:
+
+- **Nightly**, daily or by hand: the newest `main` commit whose CI passed, when
+  it is ahead of the last nightly, as `vX.Y.Z-nightly.N`. `X.Y.Z` is the
+  version after the newest stable release.
+- **Stable**, by hand only: the latest nightly's commit as the `X.Y.Z` it
+  previewed, so stable ships only what nightly already ran. To cut one, run
+  Actions → Release → Run workflow on `main` with track `stable`, and a
+  version to use another number.
+
+`node scripts/release.ts nightly|stable` prints the tag a run would make
+without pushing it.
 
 ## Back up and recover a space
 
