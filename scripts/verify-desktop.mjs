@@ -587,6 +587,64 @@ await verify(async (socket) => {
       assert.ok(withSidebar.some((e) => e.key === "diff-empty"));
       passed("Previewed another worktree and toggled the sidebar without leaving the clean diff");
 
+      const chord = (letter) =>
+        input(
+          { type: "key", name: letter, cmd: true },
+          { type: "key-up", name: letter, cmd: true },
+        );
+      await chord("k");
+      await wait({ key: "page-palette" });
+      await input({ type: "type", text: "sidebar", every: 0 });
+      await wait({ key: "palette-sidebar.toggle" });
+      const palette = await capture("command-palette");
+      assert.ok(!palette.some((e) => e.key === "palette-chat.new"));
+      await input({ type: "key", name: "Enter" }, { type: "key-up", name: "Enter" });
+      const ranFromPalette = await capture("command-palette-ran");
+      assert.ok(!ranFromPalette.some((e) => e.key === "sidebar" || e.key === "page-palette"));
+      await chord("b");
+      await wait({ key: created.threadId, text: resumed });
+
+      await tap("spaces");
+      await tap("open-settings");
+      await tap("settings-nav-shortcuts");
+      const keys = "shortcut-sidebar.toggle-0-keys";
+      await wait({ key: keys });
+      const defaults = await capture("settings-shortcuts");
+      assert.ok(!defaults.some((e) => e.key === "shortcut-sidebar.toggle-0-reset"));
+      await tap(keys);
+      await wait({ key: "shortcut-sidebar.toggle-0-recorder" });
+      await capture("settings-shortcuts-recording");
+      await chord("e");
+      await wait({ key: "shortcut-sidebar.toggle-0-reset" });
+      await capture("settings-shortcuts-custom");
+      const toggles = (await run("shortcuts.list")).bindings.filter(
+        (binding) => binding.command === "sidebar.toggle",
+      );
+      assert.deepEqual(
+        toggles.map((binding) => [binding.key, binding.source]),
+        [["mod+e", "custom"]],
+      );
+      await tap("workspace-page-close");
+      await chord("b");
+      assert.ok((await capture("old-shortcut")).some((e) => e.key === "sidebar"));
+      await chord("e");
+      assert.ok(!(await capture("new-shortcut")).some((e) => e.key === "sidebar"));
+      await chord("e");
+      await wait({ key: created.threadId, text: resumed });
+      await tap("spaces");
+      await tap("open-settings");
+      await tap("settings-nav-shortcuts");
+      await tap("shortcut-sidebar.toggle-0-reset");
+      await wait({ key: keys, text: "B" });
+      await tap("workspace-page-close");
+      await chord("b");
+      assert.ok(!(await capture("reset-shortcut")).some((e) => e.key === "sidebar"));
+      await chord("b");
+      await wait({ key: created.threadId, text: resumed });
+      passed(
+        "The palette ran a filtered action, and a key recorded in Settings replaced the default until it was reset",
+      );
+
       await tap(created.threadId);
       await wait({ key: "composer-" + created.threadId, text: reply });
       await threadOption("delete");
