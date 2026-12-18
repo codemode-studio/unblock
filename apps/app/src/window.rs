@@ -1706,8 +1706,9 @@ pub fn spec() -> AppSpec<Window> {
         if tx.key_repeat() {
             return false;
         }
-        let behind_modal =
-            event.key != rune::Key::Escape && s.views().iter().any(|view| view.modal_open());
+        let behind_modal = s.lightbox.is_some()
+            || s.expanded_surface.is_some()
+            || s.views().iter().any(|view| view.modal_open());
         let reach = if behind_modal {
             Reach::Focus
         } else {

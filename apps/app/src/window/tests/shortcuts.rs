@@ -498,3 +498,89 @@ fn reset_all_is_offered_when_only_an_unreadable_rule_is_saved() {
     let reset = next_page_rpc(&rx, "shortcuts.reset");
     assert_eq!(reset["params"]["input"], json!({}));
 }
+
+fn keys_stay_behind(rt: &mut Runtime<Window>, preview: &str) {
+    assert!(rt.find(preview).is_some());
+    chord(rt, 'b', rune::Mods::default());
+    assert_eq!(
+        sidebar_width(rt),
+        280.,
+        "the sidebar key does not reach the shell behind it"
+    );
+    press(rt, rune::Key::Escape);
+    rt.frame(0.5);
+    assert!(rt.find(preview).is_none(), "Escape closes it");
+    chord(rt, 'b', rune::Mods::default());
+    assert!(sidebar_width(rt) < 280., "and the key works again");
+}
+
+#[test]
+fn an_open_image_preview_keeps_keys_from_the_views_behind_it() {
+    let tiny_png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+    let (mut rt, _rx, stream) = active_thread();
+    deliver(
+        &mut rt,
+        &stream,
+        json!({
+            "kind": "snapshot",
+            "projection": {
+                "thread": { "id": "t" },
+                "runs": [{ "id": "r1", "status": "completed" }],
+                "visibleTurnItems": [{ "item": {
+                    "id": "u1",
+                    "messageId": "m-u1",
+                    "type": "user_message",
+                    "runId": "r1",
+                    "text": "A screenshot",
+                    "attachments": [{
+                        "type": "image",
+                        "id": "att-img-1",
+                        "name": "shot.png",
+                        "mimeType": "image/png",
+                        "sizeBytes": 1024,
+                        "dataUrl": tiny_png
+                    }]
+                } }]
+            }
+        }),
+    );
+    rt.frame(0.3);
+    rt.click("user-att-img-u1-0");
+    rt.frame(0.1);
+    keys_stay_behind(&mut rt, "image-lightbox");
+}
+
+#[test]
+fn an_expanded_preview_keeps_keys_from_the_views_behind_it() {
+    web_surface::fake::install();
+    let (mut rt, _rx, stream) = active_thread();
+    deliver(
+        &mut rt,
+        &stream,
+        json!({
+            "kind": "snapshot",
+            "projection": {
+                "thread": { "id": "t" },
+                "runs": [{ "id": "r1", "status": "completed" }],
+                "visibleTurnItems": [{ "item": {
+                    "id": "chart",
+                    "type": "dynamic_tool",
+                    "runId": "r1",
+                    "status": "completed",
+                    "toolName": "html_render",
+                    "input": { "title": "chart", "html": "<h1>98ms p95</h1>" },
+                    "output": {
+                        "htmlRender": { "attachmentId": "chart", "title": "chart", "height": 240 },
+                        "html": "<h1>98ms p95</h1>"
+                    }
+                } }]
+            }
+        }),
+    );
+    rt.frame(0.3);
+    rt.click("ws-show-tool-surface-chart-false");
+    rt.frame(0.2);
+    rt.click("ws-expand-tool-surface-chart");
+    rt.frame(0.3);
+    keys_stay_behind(&mut rt, "ws-close-expanded-tool-surface-chart");
+}
