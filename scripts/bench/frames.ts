@@ -1,0 +1,574 @@
+import assert from "node:assert/strict";
+import { execFile, execFileSync } from "node:child_process";
+import * as crypto from "node:crypto";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { parseArgs, promisify } from "node:util";
+
+import * as S from "effect/Schema";
+
+import { type InspectorCall, withApp } from "../../apps/app/inspector.mjs";
+import { GIT_ENV, SCRATCH } from "../git-isolation.ts";
+import {
+  BUDGET_MS,
+  compareFrameFiles,
+  flattenMetrics,
+  formatRunSummary,
+  FRAME_SCENARIOS,
+  type FrameBenchFile,
+  type FrameBenchRun,
+  type FrameScenarioName,
+  parseFrameLog,
+  type RawFrameRecord,
+  type ScenarioSummary,
+  type ScenarioWindow,
+  summarizeScenario,
+  TARGET_HZ,
+} from "./frames-report.ts";
+import { RUN_MARKER, watchMachine } from "./machine.ts";
+import { loadWarnings, round } from "./report.ts";
+import { indexes, inSequence } from "./scenarios.ts";
+
+const REPO = path.join(import.meta.dirname, "..", "..");
+const RESULTS = path.join(SCRATCH, "bench");
+const MODEL_SELECTION = { instanceId: "scripted", model: "scripted-model" };
+const ACCESS_MODE = "auto-accept-edits";
+
+const USAGE = `Usage: node scripts/bench/frames.ts <command>
+  run [--runs N] [--only <scenario>]... [--profile perf] [--out <file>] [--keep-log]
+                         measure sustained desktop frame times in a real window built with a Cargo profile
+  compare <before.json> <after.json> [--threshold 10] [--floor 0.25]
+                         compare two frame benchmark JSON files; exits 1 on regression
+Scenarios: ${FRAME_SCENARIOS.join(", ")}. Target: ${TARGET_HZ} Hz (${round(BUDGET_MS, 2)} ms budget).`;
+
+class FramesBenchError extends Error {}
+
+const stamp = () =>
+  new Date()
+    .toISOString()
+    .replaceAll(":", "-")
+    .replace(/\.\d+Z$/, "Z");
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+const git = (...args: string[]) => {
+  try {
+    return execFileSync("git", args, { cwd: REPO, encoding: "utf8" }).trim();
+  } catch {
+    return "";
+  }
+};
+
+const readJson = <A>(file: string): A => {
+  if (!fs.existsSync(file)) throw new FramesBenchError(`There is no file at ${file}.`);
+  return JSON.parse(fs.readFileSync(file, "utf8")) as A;
+};
+
+const writeJson = (file: string, value: unknown) => {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`);
+};
+
+const positive = (value: string | undefined, name: string) => {
+  if (value === undefined) return undefined;
+  const parsed = Number(value);
+  if (!Number.isInteger(parsed) || parsed < 1) {
+    throw new FramesBenchError(`${name} takes a whole number above 0.`);
+  }
+  return parsed;
+};
+
+const scenariosOf = (only: ReadonlyArray<string>): ReadonlyArray<FrameScenarioName> => {
+  if (only.length === 0) return FRAME_SCENARIOS;
+  const unknown = only.filter((name) => !(FRAME_SCENARIOS as ReadonlyArray<string>).includes(name));
+  if (unknown.length > 0) {
+    throw new FramesBenchError(
+      `Unknown scenario: ${unknown.join(", ")}. Scenarios: ${FRAME_SCENARIOS.join(", ")}.`,
+    );
+  }
+  return only as ReadonlyArray<FrameScenarioName>;
+};
+
+const LaunchSchema = S.decodeUnknownSync(
+  S.Struct({ socket: S.NonEmptyString, env: S.Record(S.String, S.String) }),
+);
+
+const ScriptedTurnSchema = S.decodeUnknownSync(
+  S.Struct({
+    turn: S.Number,
+    threadId: S.String,
+    runId: S.String,
+    text: S.String,
+    cwd: S.String,
+  }),
+);
+
+interface TreeElement {
+  readonly key?: string;
+  readonly text?: string;
+  readonly rect?: readonly [number, number, number, number];
+}
+
+const turnMarkdown = (index: number) =>
+  [
+    `## Analysis step ${index}: sync queue and frame budget`,
+    "",
+    `Reviewed \`packages/orchestration/src/host/assistant-text-hub.ts\` and \`apps/app/src/view.rs\` for turn **${index}**. When streaming deltas arrive, the desktop must avoid rebuilding untouched rows or re-shaping unchanged markdown blocks.`,
+    "",
+    `- Checked **virtual list** overscan bounds for batch \`#${index}\``,
+    `- Verified *retained region* invalidation stays local to active rows`,
+    `- Confirmed inline code \`FrameStage::Layout\` stays within 6.06 ms`,
+    "",
+    "```typescript",
+    `export function applyBatch${index}(entries: ReadonlyArray<string>, limit: number): string[] {`,
+    `  const out: string[] = [];`,
+    `  for (const entry of entries) {`,
+    `    if (out.length >= limit) break;`,
+    `    out.push(entry.trim());`,
+    `  }`,
+    `  return out;`,
+    "}",
+    "```",
+    "",
+    `> [!NOTE]`,
+    `> Turn ${index} summary: keep layout, text shaping, and paint passes bounded while scrolling or streaming.`,
+  ].join("\n");
+
+const sampleSource = (version: number) =>
+  Array.from(
+    { length: 48 },
+    (_, i) =>
+      `export const step${i + 1} = (input: number) => input * ${version} + ${i + 1}; // line ${i + 1}`,
+  ).join("\n") + "\n";
+
+const runSingle = async (
+  selected: ReadonlyArray<FrameScenarioName>,
+  keepLog: boolean,
+  profile: string,
+): Promise<{
+  readonly run: FrameBenchRun;
+  readonly refreshHz: number | null;
+  readonly logPath: string | null;
+}> => {
+  const id = crypto.randomBytes(4).toString("hex");
+  const name = `frames-${id}`;
+  const folder = path.join(SCRATCH, "tmp", name);
+  const home = path.join(folder, "home");
+  const repo = path.join(folder, "repo");
+  const frameLogPath = path.join(folder, "frames.jsonl");
+
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  for (const key of Object.keys(env)) {
+    if (/^(UNBLOCK_|GIT_|GH_|GITHUB_)/.test(key)) delete env[key];
+  }
+  Object.assign(env, GIT_ENV, {
+    GIT_ALLOW_PROTOCOL: "file",
+    HOME: folder,
+    XDG_CONFIG_HOME: path.join(folder, ".config"),
+    UNBLOCK_HOME: home,
+    [RUN_MARKER]: id,
+  });
+
+  const execFileAsync = promisify(execFile);
+  const execute = async (file: string, args: string[]) => {
+    const { stdout } = await execFileAsync(process.execPath, [file, ...args], {
+      cwd: REPO,
+      env,
+      timeout: 120_000,
+    });
+    return stdout.trim();
+  };
+  const scratch = (...args: string[]) => execute("scripts/scratch.ts", args);
+  const un = async (...args: string[]) => {
+    const output = await execute("apps/cli/src/main.ts", args);
+    return output.startsWith("{") ? (JSON.parse(output) as Record<string, unknown>) : output;
+  };
+  const invoke = (cmd: string, input: object = {}) =>
+    un("run", cmd, "--input", JSON.stringify(input));
+  const nextTurn = async (threadId: string) =>
+    ScriptedTurnSchema(
+      JSON.parse(
+        await execute("apps/cli/src/main.ts", [
+          "run",
+          "scripted.next-turn",
+          "--input",
+          JSON.stringify({ threadId }),
+        ]),
+      ),
+    );
+  const waitForRun = async (threadId: string, runId: string) => {
+    const res = (await invoke("threads.wait", {
+      threadId,
+      runId,
+      timeoutSeconds: 30,
+    })) as { timedOut: boolean };
+    assert.equal(res.timedOut, false, "scripted run timed out");
+  };
+
+  let savedLogPath: string | null = null;
+  const watcher = watchMachine(id);
+
+  try {
+    const launched = LaunchSchema(
+      JSON.parse(await scratch("up", name, "--scripted", "--fake-agents", "--repo")),
+    );
+    Object.assign(env, launched.env);
+
+    await invoke("projects.add", { folder: repo, title: "Monodrive" });
+    await invoke("projects.writeFile", {
+      cwd: repo,
+      relativePath: "src/sync-engine.ts",
+      contents: sampleSource(1),
+    });
+    await invoke("projects.writeFile", {
+      cwd: repo,
+      relativePath: "src/conflict-resolver.ts",
+      contents: sampleSource(2),
+    });
+
+    const created = (await invoke("threads.create", {
+      folder: repo,
+      title: "Sustained frame benchmark",
+      modelSelection: MODEL_SELECTION,
+      accessMode: ACCESS_MODE,
+    })) as { threadId: string };
+    const { threadId } = created;
+
+    const historyTurns = 18;
+    await inSequence(indexes(historyTurns), async (i) => {
+      const n = i + 1;
+      const sent = (await invoke("threads.send", {
+        threadId,
+        text: `Turn ${n}: inspect frame timing and markdown layout for batch ${n}.`,
+      })) as { runId: string };
+      const turn = await nextTurn(threadId);
+      await invoke("scripted.items", {
+        turn: turn.turn,
+        items: [
+          {
+            kind: "reasoning",
+            itemId: `reason-${n}`,
+            text: `Checking layout cache and text shaping metrics for batch ${n}.`,
+            completed: true,
+          },
+          {
+            kind: "command",
+            itemId: `cmd-${n}`,
+            title: "Run check",
+            command: `git diff --stat -- src/sync-engine.ts`,
+            output: ` src/sync-engine.ts | ${10 + n} +++++-----\n 1 file changed`,
+          },
+          {
+            kind: "assistant",
+            itemId: `ans-${n}`,
+            text: turnMarkdown(n),
+            completed: true,
+          },
+        ],
+      });
+      await invoke("scripted.complete", { turn: turn.turn });
+      await waitForRun(threadId, sent.runId);
+    });
+
+    const windows: ScenarioWindow[] = [];
+    const want = new Set(selected);
+
+    const appEnv: NodeJS.ProcessEnv = {
+      ...process.env,
+      UNBLOCK_FRAME_LOG: frameLogPath,
+      [RUN_MARKER]: id,
+    };
+
+    const drive = async (call: InspectorCall) => {
+      const wait = (params: Record<string, unknown>) => call("wait", { timeout: 20, ...params });
+      const input = (events: ReadonlyArray<Record<string, unknown>>, awaitFrame = true) =>
+        call("input", { events, awaitFrame, timeout: 15 });
+      const tap = async (key: string) => {
+        await wait({ key, idle: true });
+        await input([{ type: "tap", key }]);
+      };
+      const settle = async () => {
+        await wait({ idle: true });
+        await sleep(180);
+      };
+      const measure = async (scenario: FrameScenarioName, action: () => Promise<void>) => {
+        if (!want.has(scenario)) return;
+        await settle();
+        const startEpochMs = Date.now();
+        await action();
+        const endEpochMs = Date.now();
+        windows.push({ name: scenario, startEpochMs, endEpochMs });
+        await sleep(120);
+      };
+
+      await wait({ key: threadId });
+      await tap(threadId);
+      await wait({ text: `Turn ${historyTurns} summary:` });
+      await settle();
+
+      const viewportKey = `transcript-${threadId}-viewport`;
+
+      await measure("idle", async () => {
+        await sleep(2_000);
+      });
+
+      await measure("scroll", async () => {
+        await input([{ type: "move", key: viewportKey }]);
+        await inSequence(indexes(40), async () => {
+          await input([{ type: "wheel", key: viewportKey, dy: 160, precise: true }]);
+        });
+        await input([{ type: "fling", key: viewportKey, v: 3200 }]);
+        await sleep(350);
+        await inSequence(indexes(40), async () => {
+          await input([{ type: "wheel", key: viewportKey, dy: -160, precise: true }]);
+        });
+        await input([{ type: "fling", key: viewportKey, v: -3200 }]);
+        await sleep(350);
+      });
+
+      await measure("stream-burst", async () => {
+        const sent = (await invoke("threads.send", {
+          threadId,
+          text: "Stream a burst response.",
+        })) as { runId: string };
+        const turn = await nextTurn(threadId);
+        await invoke("scripted.text-deltas", {
+          turn: turn.turn,
+          itemId: `burst-${turn.turn}`,
+          count: 140,
+          paragraphChars: 140,
+        });
+        await invoke("scripted.complete", { turn: turn.turn });
+        await waitForRun(threadId, sent.runId);
+        await wait({ text: "Paragraph 140." });
+        await sleep(120);
+      });
+
+      await measure("stream-paced", async () => {
+        const sent = (await invoke("threads.send", {
+          threadId,
+          text: "Stream a paced response.",
+        })) as { runId: string };
+        const turn = await nextTurn(threadId);
+        await invoke("scripted.text-deltas", {
+          turn: turn.turn,
+          itemId: `paced-${turn.turn}`,
+          count: 60,
+          intervalMs: 25,
+          paragraphChars: 140,
+        });
+        await invoke("scripted.complete", { turn: turn.turn });
+        await waitForRun(threadId, sent.runId);
+        await wait({ text: "Paragraph 60." });
+        await sleep(120);
+      });
+
+      await measure("panels", async () => {
+        await tap("right-panel");
+        await tap("surface-diff");
+        await wait({ key: "panel-resize", idle: true });
+
+        const treeResult = (await call("tree")) as {
+          tree: { elements: ReadonlyArray<TreeElement> };
+        };
+        const handle = treeResult.tree.elements.find((e) => e.key === "panel-resize");
+        assert.ok(handle?.rect, "Expected panel-resize handle rect");
+        const startX = handle.rect[0] + handle.rect[2] / 2;
+        const startY = handle.rect[1] + handle.rect[3] / 2;
+
+        await input([{ type: "down", at: [startX, startY] }]);
+        const steps = 28;
+        await inSequence(indexes(steps), async (i) => {
+          const x = startX - ((i + 1) / steps) * 180;
+          await input([{ type: "move", at: [x, startY] }]);
+        });
+        await inSequence(indexes(steps), async (i) => {
+          const x = startX - 180 + ((i + 1) / steps) * 180;
+          await input([{ type: "move", at: [x, startY] }]);
+        });
+        await input([{ type: "up", at: [startX, startY] }]);
+        await sleep(150);
+
+        await tap("toggle");
+        await tap("toggle");
+        await tap("right-panel");
+        await sleep(150);
+      });
+
+      await measure("typing", async () => {
+        const composerKey = `composer-${threadId}`;
+        await tap(composerKey);
+        const prompt =
+          "# Frame check\nInspect **layout**, *text shaping*, and `apps/app/src/view.rs` across 165 Hz frames while typing a realistic multi-line prompt.";
+        await inSequence(indexes(prompt.length), async (i) => {
+          const ch = prompt[i] ?? "";
+          if (ch === "\n") {
+            await input([
+              { type: "key", name: "Enter", shift: true },
+              { type: "key-up", name: "Enter", shift: true },
+            ]);
+          } else {
+            await input([{ type: "type", text: ch, every: 0 }]);
+          }
+        });
+        await sleep(120);
+      });
+
+      await sleep(150);
+    };
+
+    await withApp(["--kernel-socket", launched.socket], folder, drive, appEnv, profile);
+
+    const machine = watcher.stop();
+    const rawContent = fs.existsSync(frameLogPath) ? fs.readFileSync(frameLogPath, "utf8") : "";
+    if (keepLog && rawContent.length > 0) {
+      savedLogPath = path.join(RESULTS, `frames-raw-${id}.jsonl`);
+      fs.mkdirSync(path.dirname(savedLogPath), { recursive: true });
+      fs.writeFileSync(savedLogPath, rawContent);
+    }
+
+    const records = parseFrameLog(rawContent);
+    const hzRecord = records.find(
+      (r): r is RawFrameRecord => r.type === "frame" && typeof r.refreshHz === "number",
+    );
+    const refreshHz = hzRecord?.refreshHz ?? null;
+
+    const scenarios: Record<string, ScenarioSummary> = {};
+    for (const window of windows) {
+      scenarios[window.name] = summarizeScenario(window, records, BUDGET_MS);
+    }
+
+    return {
+      run: {
+        machine,
+        scenarios,
+        metrics: flattenMetrics(scenarios),
+      },
+      refreshHz,
+      logPath: savedLogPath,
+    };
+  } finally {
+    watcher.stop();
+    if (fs.existsSync(path.join(folder, "scratch.json"))) {
+      await scratch("down", name);
+    } else if (fs.existsSync(folder)) {
+      fs.rmSync(folder, { recursive: true, force: true });
+    }
+  }
+};
+
+const runCommand = async (args: string[]) => {
+  const { values } = parseArgs({
+    args,
+    options: {
+      runs: { type: "string" },
+      only: { type: "string", multiple: true, default: [] },
+      out: { type: "string" },
+      "keep-log": { type: "boolean", default: false },
+      profile: { type: "string", default: "perf" },
+    },
+  });
+  const runs = positive(values.runs, "--runs") ?? 1;
+  const scenarios = scenariosOf(values.only);
+  const out = path.resolve(values.out ?? path.join(RESULTS, `frames-${stamp()}.json`));
+  const keepLog = values["keep-log"];
+
+  const started = performance.now();
+  const measured: FrameBenchRun[] = [];
+  let displayRefreshHz: number | null = null;
+  const rawLogs: string[] = [];
+
+  await inSequence(indexes(runs), async (index) => {
+    console.error(`frames run ${index + 1}/${runs} (${scenarios.join(", ")})`);
+    const result = await runSingle(scenarios, keepLog, values.profile);
+    measured.push(result.run);
+    if (result.refreshHz !== null) displayRefreshHz = result.refreshHz;
+    if (result.logPath) rawLogs.push(result.logPath);
+  });
+
+  const file: FrameBenchFile = {
+    meta: {
+      targetHz: TARGET_HZ,
+      budgetMs: round(BUDGET_MS, 4),
+      displayRefreshHz,
+      profile: values.profile,
+      scenarios,
+      commit: git("rev-parse", "HEAD") || null,
+      dirty: git("status", "--porcelain") !== "",
+      platform: `${process.platform}-${process.arch}`,
+      cpus: os.availableParallelism(),
+      node: process.version,
+      startedAt: new Date().toISOString(),
+    },
+    runs: measured,
+  };
+  writeJson(out, file);
+  console.log(formatRunSummary(file));
+  for (const warning of loadWarnings("this run", file)) {
+    console.error(`warning: ${warning}`);
+  }
+  const latestMachine = measured.at(-1)?.machine;
+  if (latestMachine) {
+    console.log(
+      `\nMachine: load1=${latestMachine.load1 ?? "n/a"}, otherCpuCores=${latestMachine.otherCpuCores ?? "n/a"} on ${file.meta.cpus} CPUs`,
+    );
+  }
+  for (const logPath of rawLogs) {
+    console.log(`Raw log: ${logPath}`);
+  }
+  console.log(`${out} (${Math.round((performance.now() - started) / 1_000)} s)`);
+};
+
+const compareCommand = (args: string[]) => {
+  const { values, positionals } = parseArgs({
+    args,
+    allowPositionals: true,
+    options: {
+      threshold: { type: "string", default: "10" },
+      floor: { type: "string", default: "0.25" },
+    },
+  });
+  const [beforePath, afterPath] = positionals;
+  if (!beforePath || !afterPath) {
+    throw new FramesBenchError("compare takes <before.json> <after.json>.");
+  }
+  const threshold = Number(values.threshold);
+  const floorMs = Number(values.floor);
+  const before = readJson<FrameBenchFile>(beforePath);
+  const after = readJson<FrameBenchFile>(afterPath);
+  for (const warning of [...loadWarnings("before", before), ...loadWarnings("after", after)]) {
+    console.error(`warning: ${warning}`);
+  }
+  const result = compareFrameFiles(before, after, { threshold, floorMs });
+  console.log(result.table);
+  if (result.improved.length > 0) {
+    console.log(`\nimproved (${result.improved.length}): ${result.improved.join(", ")}`);
+  }
+  if (result.regressed.length > 0) {
+    console.log(`\nregressed (${result.regressed.length}): ${result.regressed.join(", ")}`);
+    process.exitCode = 1;
+  }
+};
+
+export const runFramesCli = async (args: string[]) => {
+  const [command, ...rest] = args;
+  switch (command) {
+    case "run":
+      return runCommand(rest);
+    case "compare":
+      return compareCommand(rest);
+    default:
+      throw new FramesBenchError(USAGE);
+  }
+};
+
+if (import.meta.main) {
+  try {
+    await runFramesCli(process.argv.slice(2));
+  } catch (error) {
+    if (!(error instanceof FramesBenchError)) throw error;
+    console.error(error.message);
+    process.exitCode = 2;
+  }
+}

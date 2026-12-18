@@ -1,4 +1,5 @@
 mod files;
+mod frame_log;
 mod icons;
 mod images;
 mod kernel;

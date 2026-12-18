@@ -47,6 +47,7 @@ const USAGE = `Usage: vp run bench <command>
                          unpack a commit of this repository under .scratch/bench/src/ and install it, for ab
   wire [--out <file>]    measure what the kernel sends in upstream's budgeted situations, beside
                          the budgets read from refs/src/t3code (default under .scratch/bench/)
+  frames <run|compare>   measure sustained desktop frame times in a real window against 165 Hz (6.06 ms)
 Scenarios: ${SCENARIOS.join(", ")}. Keep the machine quiet while it runs.`;
 
 class BenchError extends Error {}
@@ -500,6 +501,10 @@ const main = async () => {
       return exportCommit(rest);
     case "wire":
       return wire(rest);
+    case "frames": {
+      const { runFramesCli } = await import("./frames.ts");
+      return runFramesCli(rest);
+    }
     default:
       throw new BenchError(USAGE);
   }

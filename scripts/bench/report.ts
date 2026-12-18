@@ -82,7 +82,13 @@ export interface BenchFile {
 }
 
 /** One line per side whose runs shared the machine with heavy load, so its numbers are suspect. */
-export const loadWarnings = (side: string, file: BenchFile) => {
+export const loadWarnings = (
+  side: string,
+  file: {
+    readonly meta: { readonly cpus: number };
+    readonly runs: ReadonlyArray<{ readonly machine: MachineState }>;
+  },
+) => {
   const { cpus } = file.meta;
   const loaded = file.runs.flatMap(({ machine }) =>
     (

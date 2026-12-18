@@ -26,6 +26,10 @@ Live and fixture threads share the composer and pickers. Settings → Providers 
 
 For file picker changes, click Attach files in the live window and choose a scratch file. Send it and compare its SHA-256 with `attachments` in `scripted.next-turn`. Rune’s in-memory dialog tests bypass the OS picker and can pass with native dialogs disabled.
 
+## Frame times
+
+`vp run bench frames run` drives a real window against a scripted scratch kernel and reports p50, p95 and p99 frame cost and dropped frames against 165 Hz (6.06 ms) per scenario. It builds the `perf` profile and writes JSON under `.scratch/bench/`. Compare two runs with `vp run bench frames compare <before.json> <after.json>`. Keep the machine quiet and the window unobscured while it runs.
+
 ## Dev mode
 
 `vp run dev` builds the desktop from this checkout in debug and opens it on the user's real workspace: the home `~/.un`, or `UNBLOCK_HOME`. It only connects to the kernel that runs there. With none running it starts the stable checkout's kernel, or says to run `vp run stable pin && vp run stable start` when no stable checkout exists. It keeps its own session in the space's `desktop-dev.json` and `desktop-dev-drafts.json`, so it and a stable desktop can be open on one kernel without overwriting each other's selected thread, layout or drafts.

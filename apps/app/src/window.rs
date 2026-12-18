@@ -1834,11 +1834,13 @@ pub enum Launch {
 
 /// The app for `launch`. With `checkout`, views load from that copy of the repository and reload when edited.
 pub fn app(launch: Launch, checkout: Option<PathBuf>) -> rune::App<Window> {
-    let app = rune::App::new(spec())
-        .chrome(CHROME)
-        .prewarm_effects(true)
-        .on_modifiers(modifiers)
-        .on_quit(|_, _| web_surface::shutdown());
+    let app = crate::frame_log::attach(
+        rune::App::new(spec())
+            .chrome(CHROME)
+            .prewarm_effects(true)
+            .on_modifiers(modifiers)
+            .on_quit(|_, _| web_surface::shutdown()),
+    );
     let checkout = checkout.map(Arc::<Path>::from);
     match launch {
         Launch::Fixture => app.init(move || with_shell(desktop().from_checkout(checkout))),

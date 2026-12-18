@@ -6,15 +6,18 @@ import { resolve, relative } from "node:path";
 import { connect } from "node:net";
 import { createInterface } from "node:readline";
 
-export async function withApp(args, out, drive, env = process.env) {
+export async function withApp(args, out, drive, env = process.env, profile = "dev") {
   const cwd = import.meta.dirname;
-  execFileSync("cargo", ["build", "--locked", "--bin", "unblock"], { cwd, stdio: "inherit" });
+  execFileSync("cargo", ["build", "--locked", "--profile", profile, "--bin", "unblock"], {
+    cwd,
+    stdio: "inherit",
+  });
   const dir = mkdtempSync(resolve(out, "ui-"));
   const path = resolve(dir, "i");
   const watcher = watch(dir);
   const ready = once(watcher, "change", { signal: AbortSignal.timeout(15000) });
   const app = spawn(
-    "../../.scratch/target/app/debug/unblock",
+    `../../.scratch/target/app/${profile === "dev" ? "debug" : profile}/unblock`,
     [...args, "--inspect-socket", relative(cwd, path)],
     { cwd, env, stdio: "inherit" },
   );
