@@ -332,7 +332,13 @@ export default Extension.make({
         Effect.gen(function* () {
           yield* requireOutsideThread(caller);
           const root = path.join(space, id);
-          if (!(yield* fs.exists(root))) {
+          const kind = yield* fs.lstat(root).pipe(
+            Effect.map((info) => info.type),
+            Effect.catchTag("PlatformError", (error) =>
+              error.reason._tag === "NotFound" ? Effect.succeed(undefined) : Effect.fail(error),
+            ),
+          );
+          if (kind === undefined) {
             const builtIn = (yield* extensions.list).some(
               (each) => each.id === id && each.source === "builtin",
             );
@@ -340,6 +346,11 @@ export default Extension.make({
               builtIn
                 ? `${id} is built in, so it cannot be removed. Disable it instead.`
                 : `No extension named ${id} in the space's extension folder.`,
+            );
+          }
+          if (kind !== "Directory") {
+            return yield* failure(
+              `${root} is not a folder, so it is not an extension. Delete it yourself.`,
             );
           }
           yield* repository.record(

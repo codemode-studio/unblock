@@ -225,7 +225,7 @@ export default Extension.make({
 
 describe("extension lifecycle and per-space setup", () => {
   it(
-    "removes an extension added by hand, whether or not it was ever recorded, as a change undo brings back with its ignored files and nested repositories, and refuses built-ins, thread agents and callers below full access",
+    "removes an extension added by hand, whether or not it was ever recorded, as a change undo brings back with its ignored files and nested repositories, and refuses built-ins, files, thread agents and callers below full access",
     SLOW,
     async () => {
       await withShortFolder(async (runtime) => {
@@ -240,6 +240,8 @@ describe("extension lifecycle and per-space setup", () => {
         NodeFS.writeFileSync(NodePath.join(ignored, "index.js"), "module.exports = 1;\n");
         nestedRepository(NodePath.join(beforeRecording, "vendor", "lib"));
         const original = filesOf(beforeRecording);
+        const strayFile = NodePath.join(home, "spaces", "default", "extensions", "stray");
+        NodeFS.writeFileSync(strayFile, "not an extension");
 
         try {
           const info = await startSpace(home, env);
@@ -262,6 +264,8 @@ describe("extension lifecycle and per-space setup", () => {
                   removeAs({ who: "person", level: "auto" }, "handmade"),
                 ))._tag,
                 unknown: yield* why(removeAs(person, "no-such-extension")),
+                notAFolder: yield* why(removeAs(person, "stray")),
+                fileKept: NodeFS.existsSync(strayFile),
                 folderKept: NodeFS.existsSync(beforeRecording),
               };
 
@@ -334,6 +338,8 @@ describe("extension lifecycle and per-space setup", () => {
               belowFullAccess: "CommandNotAllowed",
               unknown:
                 "extensions.remove failed: No extension named no-such-extension in the space's extension folder.",
+              notAFolder: `extensions.remove failed: ${strayFile} is not a folder, so it is not an extension. Delete it yourself.`,
+              fileKept: true,
               folderKept: true,
             },
             title: "Remove handmade",
