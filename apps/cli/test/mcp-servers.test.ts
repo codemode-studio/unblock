@@ -989,6 +989,55 @@ describe("mcp servers", () => {
     },
   );
 
+  it(
+    "starts a server with what a person changed before its start began, while its listing waited behind four others",
+    SLOW,
+    async () => {
+      const held = Array.from({ length: 4 }, (_, index) => fake(`held-${index}`));
+      const before = fake("late");
+      const after = fake("late-moved");
+      const result = await kernel.run(
+        Effect.gen(function* () {
+          for (const [index, server] of held.entries()) {
+            server.mode("hold-list");
+            yield* add(`held-${index}`, server.folder, { enabled: true });
+          }
+          yield* add("late", before.folder, { enabled: true });
+          const agent = yield* agentIn(at("monodrive"));
+          const first = yield* Effect.forkScoped(agent.json<Listing>("mcp-servers_tools", {}));
+          yield* Effect.promise(() => Promise.all(held.map((server) => server.start())));
+          yield* add("late", after.folder, { enabled: true });
+          for (const server of held) server.mode(undefined);
+          const listed = yield* Fiber.join(first);
+          const called = yield* agent.json<Called>("mcp-servers_call", {
+            server: "late",
+            tool: "echo",
+            arguments: { text: "after" },
+          });
+          yield* finish(agent.turn);
+          for (const name of [...held.keys()].map((index) => `held-${index}`).concat("late")) {
+            yield* invoke("mcp-servers.remove", { name });
+          }
+          return {
+            first: listed.servers.find(({ name }) => name === "late")?.error,
+            called: called.text,
+          };
+        }),
+      );
+
+      expect({
+        ...result,
+        startsBefore: before.started().length,
+        startsAfter: after.started().length,
+      }).toEqual({
+        first: "late changed before it started. Call it again.",
+        called: "after",
+        startsBefore: 0,
+        startsAfter: 1,
+      });
+    },
+  );
+
   it("stops a thread's server when the thread is deleted", SLOW, async () => {
     const notes = fake("deleted");
     const { pid, threadId } = await kernel.run(

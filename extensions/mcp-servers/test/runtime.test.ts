@@ -53,6 +53,7 @@ const exited = (state: string) => logged(state, "exit");
 const specOf = (server: string, state: string): Runtime.Spec => ({
   server,
   threadId: "thread-monodrive",
+  generation: 0,
   secrets: [],
   transport: {
     kind: "program",
@@ -120,11 +121,12 @@ const heldEnd = async (
     const spec: Runtime.Spec = {
       server: "remote",
       threadId: "thread-monodrive",
+      generation: 0,
       secrets: [],
       transport: { kind: "http", url: `http://127.0.0.1:${port}/mcp`, headers: {} },
     };
     return await Effect.gen(function* () {
-      const runtime = yield* Runtime.make;
+      const runtime = yield* Runtime.make(() => 0);
       yield* runtime.call(spec, "echo", { text: "warm" });
       NodeFS.writeFileSync(NodePath.join(state, "mode"), `${hang} hang-close`);
       const caller = yield* Effect.forkChild(
@@ -188,7 +190,7 @@ describe("the servers' runtime", () => {
       try {
         const result = await Effect.runPromise(
           Effect.gen(function* () {
-            const runtime = yield* Runtime.make;
+            const runtime = yield* Runtime.make(() => 0);
             const echo = runtime.call(specOf("notes", state), "echo", { text: "hi" });
             yield* echo;
             yield* TestClock.adjust(Duration.subtract(Runtime.IDLE, Duration.minutes(1)));
@@ -226,7 +228,7 @@ describe("the servers' runtime", () => {
       try {
         const result = await Effect.runPromise(
           Effect.gen(function* () {
-            const runtime = yield* Runtime.make;
+            const runtime = yield* Runtime.make(() => 0);
             const busy = states.slice(0, Runtime.RUNNING_MOST);
             const calls = [];
             for (const [index, state] of busy.entries()) {

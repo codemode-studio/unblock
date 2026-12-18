@@ -58,6 +58,8 @@ export interface Remote {
 export interface Spec {
   readonly server: string;
   readonly threadId: string;
+  /** The server's configuration generation this was read at; an older one never starts. */
+  readonly generation: number;
   readonly transport: Program | Remote;
   /** The values of the server's secrets, replaced in all it says. */
   readonly secrets: ReadonlyArray<string>;
@@ -175,7 +177,8 @@ const resultOf = (result: McpSchema.CallToolResult, secrets: ReadonlyArray<strin
   };
 };
 
-export const make = Effect.gen(function* () {
+/** `generationOf` counts the changes to a server's configuration, so a spec read before one is refused. */
+export const make = Effect.fnUntraced(function* (generationOf: (server: string) => number) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const running = new Map<string, Running>();
   const starting = new Map<string, Starting>();
@@ -303,6 +306,10 @@ export const make = Effect.gen(function* () {
   /** The thread's process of a server, started when it first needs it. */
   const acquire = (spec: Spec): Effect.Effect<Running, Command.Failure> =>
     Effect.suspend(() => {
+      const current = () => spec.generation === generationOf(spec.server);
+      if (!current()) {
+        return Effect.fail(fail(`${spec.server} changed before it started. Call it again.`));
+      }
       const key = keyOf(spec.server, spec.threadId);
       const found = running.get(key);
       if (found !== undefined) return Effect.succeed(found);
@@ -317,7 +324,7 @@ export const make = Effect.gen(function* () {
       return makeRoom.pipe(
         Effect.andThen(launch(spec)),
         Effect.flatMap((entry) => {
-          if (starting.get(key) === mine) {
+          if (starting.get(key) === mine && current()) {
             running.set(key, entry);
             return Effect.succeed(entry);
           }
@@ -406,4 +413,4 @@ export const make = Effect.gen(function* () {
   };
 });
 
-export type Runtime = Effect.Success<typeof make>;
+export type Runtime = Effect.Success<ReturnType<typeof make>>;
