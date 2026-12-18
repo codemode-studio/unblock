@@ -163,6 +163,13 @@ describe("webhook trigger", () => {
               method: "POST",
               headers: {
                 authorization: `Bearer ${live.token}`,
+          // A URL that does not parse is the sender's mistake, not a server error.
+          const malformed = yield* Effect.promise(() =>
+            fetch(`${new URL(url).origin}//`, { method: "POST" }),
+          );
+          expect(malformed.status).toBe(400);
+          expect(yield* Effect.promise(() => malformed.text())).not.toContain("TypeError");
+
                 "content-type": "application/json",
               },
               body: "{}",

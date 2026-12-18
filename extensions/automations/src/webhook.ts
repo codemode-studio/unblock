@@ -19,6 +19,11 @@ const MAX_DEDUPE_PER_TRIGGER = 1_000;
 const MAX_FILTERS = 16;
 const MAX_HEADER_VALUES = 32;
 const READY_WAIT_MS = 5_000;
+const MAX_CONNECTIONS = 64;
+const MAX_HANDLERS = 16;
+const HEADERS_WITHIN_MS = 10_000;
+const REQUEST_WITHIN_MS = 30_000;
+const IDLE_CLOSE_MS = 5_000;
 
 const ALLOWED_FIELDS = new Set([
   "id",
@@ -521,7 +526,11 @@ export const make = Effect.fnUntraced(function* (options: {
         sendJson(res, 405, { error: "Webhooks accept POST requests only." }, { allow: "POST" });
         return;
       }
-      const parsedUrl = new URL(req.url ?? "/", "http://127.0.0.1");
+      const parsedUrl = URL.parse(req.url ?? "/", "http://127.0.0.1");
+      if (parsedUrl === null) {
+        sendJson(res, 400, { error: "The request's URL is not valid." });
+        return;
+      }
       const segments = parsedUrl.pathname.split("/").filter((seg) => seg.length > 0);
       const [, rawAutomationId, rawTriggerId] = segments;
       if (
@@ -764,9 +773,36 @@ export const make = Effect.fnUntraced(function* (options: {
         yield* SubscriptionRef.set(state, { status: "starting" });
         const server = yield* Effect.acquireRelease(
           Effect.callback<NodeHttp.Server, string>((resume) => {
-            const created = NodeHttp.createServer((req, res) => {
-              runRequest(handleRequest(req, res, fire));
-            });
+            let handling = 0;
+            const created = NodeHttp.createServer(
+              {
+                headersTimeout: HEADERS_WITHIN_MS,
+                requestTimeout: REQUEST_WITHIN_MS,
+                keepAliveTimeout: IDLE_CLOSE_MS,
+                connectionsCheckingInterval: IDLE_CLOSE_MS,
+              },
+              (req, res) => {
+                if (handling >= MAX_HANDLERS) {
+                  sendJson(
+                    res,
+                    503,
+                    { error: "Too many webhooks are being handled. Send it again shortly." },
+                    { "retry-after": "1", connection: "close" },
+                  );
+                  return;
+                }
+                handling += 1;
+                runRequest(
+                  Effect.ensuring(
+                    handleRequest(req, res, fire),
+                    Effect.sync(() => {
+                      handling -= 1;
+                    }),
+                  ),
+                );
+              },
+            );
+            created.maxConnections = MAX_CONNECTIONS;
             const onError = (error: Error) => {
               created.off("listening", onListening);
               resume(Effect.fail(error.message));
