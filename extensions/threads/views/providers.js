@@ -2091,11 +2091,8 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
               runtimeRow("agent-acp", "agents", "Custom ACP agents"),
             ].filter(Boolean)
           : [];
-    const modelRow = (model, shown) => {
-      const hasFast = (model.capabilities?.optionDescriptors ?? []).some(
-        (d) => d.id === "fastMode" || d.id === "serviceTier" || d.id === "speed",
-      );
-      return row(
+    const modelRow = (model, shown) =>
+      row(
         {
           key: "provider-model-" + model.slug,
           w: "full",
@@ -2139,28 +2136,12 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
               ),
             ],
           ),
-          row({ grow: 1, minW: 0, gap: 8, align: "center" }, [
-            label(model.name, "body", {
-              color: ready(p) && shown ? "text-strong" : "text-weaker",
-              truncate: true,
-              shrink: false,
-            }),
-            model.slug && model.slug !== model.name
-              ? label(model.slug, "reference", {
-                  size: 11,
-                  color: "text-weaker",
-                  grow: 1,
-                  minW: 0,
-                  truncate: true,
-                })
-              : null,
-          ]),
-          hasFast
-            ? label("Fast mode", "meta", {
-                color: "text-weaker",
-                shrink: false,
-              })
-            : null,
+          label(model.name, "body", {
+            color: ready(p) && shown ? "text-strong" : "text-weaker",
+            truncate: true,
+            grow: 1,
+            minW: 0,
+          }),
           settingsSwitch({
             key: "provider-model-toggle-" + model.slug,
             title: (shown ? "Hide " : "Show ") + model.name + " in picker",
@@ -2170,7 +2151,6 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
           }),
         ],
       );
-    };
     return col(
       {
         key: "provider-details-" + p.id,
