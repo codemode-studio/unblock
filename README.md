@@ -102,6 +102,25 @@ Save it and `vp run un run hello.greet --input '{"name":"Ana"}'` answers.
 Edit it and the next call uses the new code. Delete the folder and the command
 is gone.
 
+## Using Unblock daily
+
+Built-in extensions and the desktop's views load from the checkout, so an
+Unblock run from the development checkout changes with every merge. Develop
+here and run your own Unblock from a second checkout, pinned to a commit you
+choose:
+
+```sh
+vp run stable pin      # a git worktree at origin/main, installed, its desktop built in release mode
+vp run stable start    # the kernel on ~/.un from that checkout, then its window
+vp run stable status   # the pinned commit, how far it is behind origin/main, its CI state, the kernel
+```
+
+`pin` takes another ref and refuses a commit whose CI failed unless you pass
+`--force`. To update, close the window and run
+`vp run stable stop && vp run stable pin && vp run stable start`. For a `un`
+that follows the stable checkout, alias it to the path `vp run stable path`
+prints: `alias un='node ~/.local/share/unblock/stable/apps/cli/src/main.ts'`.
+
 ## Back up and recover a space
 
 Close its windows, finish any runs and stop editing the space. From a local
