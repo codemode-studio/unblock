@@ -1403,6 +1403,7 @@ export default Extension.make({ activate: Command.handle(Ping, () => Effect.succ
 `,
       );
       const afterChange = await changed;
+      const added = await mcp.request("tools/call", { name: "extra_ping", arguments: {} });
 
       expect({
         server: initialized.result?.serverInfo?.name,
@@ -1443,6 +1444,7 @@ export default Extension.make({ activate: Command.handle(Ping, () => Effect.succ
         hiddenViaCall,
         longName: (longName?.content?.[0] as { text?: string } | undefined)?.text?.length,
         added: afterChange.filter((name) => !listed.includes(name)),
+        addedAnswers: added.result?.content?.[0]?.text,
       }).toEqual({
         server: "un",
         listChanged: true,
@@ -1514,6 +1516,7 @@ export default Extension.make({ activate: Command.handle(Ping, () => Effect.succ
         },
         longName: "No tool named . Find one with searchTools.".length + 200,
         added: ["extra_ping"],
+        addedAnswers: '"pong"',
       });
     } finally {
       mcp.child.kill();
