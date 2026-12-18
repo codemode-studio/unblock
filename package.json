@@ -14,6 +14,7 @@
     "un": "UNBLOCK_HOME=${UNBLOCK_HOME:-$PWD/.scratch/home} node apps/cli/src/main.ts",
     "port": "node scripts/port.ts",
     "desktop": "cd apps/app && cargo run --locked --bin unblock --",
+    "dev": "node scripts/dev.ts",
     "verify:persistent": "node scripts/verify-persistent.mjs",
     "verify:desktop": "node scripts/verify-desktop.mjs",
     "verify:inbox": "node scripts/verify-inbox.ts",

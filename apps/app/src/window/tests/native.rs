@@ -363,7 +363,7 @@ fn live_picked_symlink_uploads_regular_target_and_rejects_dir_symlink() {
 #[test]
 fn modifiers_stay_live_only_when_no_action_changes_and_work_in_fixture_mode() {
     let size = spec().size;
-    let mut fixture = app(Launch::Fixture).headless_runtime(size, Env::new(true, 1.));
+    let mut fixture = app(Launch::Fixture, None).headless_runtime(size, Env::new(true, 1.));
     fixture.frame(0.);
     fixture.frame(0.016);
     let live_only_before = fixture.live_only_events();
@@ -399,8 +399,8 @@ fn modifiers_stay_live_only_when_no_action_changes_and_work_in_fixture_mode() {
     assert_eq!(fixture.state.shell.script.metrics().renders, shell_before);
     assert_eq!(fixture.state.rows.script.metrics().renders, rows_before);
 
-    let mut live_rt =
-        app(Launch::Socket("unused.sock".into())).headless_runtime(size, Env::new(true, 1.));
+    let mut live_rt = app(Launch::Socket("unused.sock".into(), None), None)
+        .headless_runtime(size, Env::new(true, 1.));
     live_rt.frame(0.);
     live_rt.physical_input(rune::PhysicalInput::Modifiers(rune::Mods {
         cmd: true,

@@ -60,6 +60,7 @@ Use Node 22.20 or newer, Bun for Tear and Vite+ (`vp`) for all tasks. Install wi
 - Use the printed export in a subshell, then try `vp run un status` and `vp run un run themes.list`. For a test repository, add `--repo` at startup and use `vp run scratch git <name> -- <args>` to isolate the user's Git settings.
 - Finish with `vp run scratch down <name>` only for a kernel you created. It stops the kernel and deletes that scratch folder.
 - Develop in this checkout. The user's own Unblock runs on `~/.un` from a pinned checkout (`vp run stable path`), updated with `vp run stable stop && vp run stable pin && vp run stable start`. Leave that checkout and its kernel alone unless asked.
+- `vp run dev` opens this checkout's desktop on the user's real workspace, as a client of the kernel that already runs there, and reloads a view when its file changes. Read [apps/app/AGENTS.md](apps/app/AGENTS.md) before using it or `--kernel`.
 
 ## Verifying
 

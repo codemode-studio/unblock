@@ -57,6 +57,7 @@ pub struct Kernel {
     stop: Option<Sender<()>>,
     wake: Option<rune::Waker>,
     send_failed: Arc<AtomicBool>,
+    restarting: std::cell::Cell<bool>,
 }
 
 impl Kernel {
@@ -82,6 +83,7 @@ impl Kernel {
             stop: None,
             wake: None,
             send_failed: Default::default(),
+            restarting: Default::default(),
         }
     }
 
@@ -95,6 +97,14 @@ impl Kernel {
 
     pub fn ready(&mut self, workspace: Workspace) {
         self.target = Target::Ready(workspace);
+    }
+
+    /// Closes this connection to the kernel, which opens a new one as it does after any disconnect.
+    /// Frames still queued from the closed one are dropped.
+    pub fn restart_session(&mut self) {
+        self.restarting.set(self.writer.take().is_some());
+        self.hello = None;
+        self.connected_at = None;
     }
 
     pub fn start(&mut self, wake: rune::Waker) {
@@ -286,11 +296,18 @@ impl Kernel {
         if self.send_failed.swap(false, Ordering::AcqRel) {
             return Some(Event::Offline);
         }
-        if let Ok(event) = self.events.try_recv() {
-            if let Event::Message(frame) = &event
-                && frame["chunk"] == true
-            {
-                self.send(json!({"method":"@effect/rpc/Ack","params":{"requestId":frame["id"]}}));
+        while let Ok(event) = self.events.try_recv() {
+            match &event {
+                Event::Message(_) if self.restarting.get() => continue,
+                Event::Message(frame) if frame["chunk"] == true => {
+                    self.send(
+                        json!({"method":"@effect/rpc/Ack","params":{"requestId":frame["id"]}}),
+                    );
+                }
+                Event::Message(_) | Event::Workspace(..) => {}
+                Event::Offline | Event::Rejected(_) | Event::Connected(..) => {
+                    self.restarting.set(false);
+                }
             }
             return Some(event);
         }

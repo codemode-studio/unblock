@@ -2,6 +2,7 @@ use crate::{
     icons, images,
     markdown::{self, LightboxImage, MarkdownState},
     theme::Theme,
+    views::app_view,
     web_surface,
     window::Window,
 };
@@ -22,6 +23,8 @@ pub struct View {
     colors: crate::theme::Colors,
     composer_colors: Rc<Cell<ComposerMarkdownTheme>>,
     sizes: Rc<Cell<(f32, f32)>>,
+    typography: RefCell<Option<Data>>,
+    checkout: Option<crate::views::Checkout>,
     pub(crate) motion: Rc<Motion>,
     pub(crate) markdown: Rc<MarkdownState>,
     shortcuts: Shortcuts,
@@ -3144,7 +3147,12 @@ fn submit_field(fields: TextFields) -> HostNode {
 }
 
 impl View {
-    pub fn load(name: &str, sources: Sources, theme: &Theme, slot: Option<HostNode>) -> Self {
+    pub fn load(
+        name: &str,
+        sources: impl Into<crate::views::ViewSources>,
+        theme: &Theme,
+        slot: Option<HostNode>,
+    ) -> Self {
         let colors = theme.palette();
         let md_theme = Rc::new(Cell::new(ComposerMarkdownTheme::from_colors(&colors)));
         let sizes = Rc::new(Cell::new((14., 13.)));
@@ -3295,9 +3303,12 @@ impl View {
         if let Some(node) = slot {
             options = options.node(node);
         }
+        let (sources, checkout) = sources
+            .into()
+            .with("view.js", app_view!("view.js"))
+            .with("time.js", app_view!("time.js"))
+            .load(name);
         let sources = sources
-            .with("view.js", include_str!("../views/view.js"))
-            .with("time.js", include_str!("../views/time.js"))
             .with(
                 "platform.js",
                 format!("module.exports = {{ mac: {} }};", cfg!(target_os = "macos")),
@@ -3319,6 +3330,8 @@ impl View {
             colors: current,
             composer_colors: md_theme,
             sizes,
+            typography: RefCell::default(),
+            checkout,
             script: Script::with_options(name, sources, options),
             drawings: RefCell::default(),
             exports: RefCell::default(),
@@ -3384,7 +3397,35 @@ impl View {
         }
         self.script.call("setTypography", [fonts.clone()])?;
         self.sizes.set(sizes);
+        self.typography.replace(Some(fonts.clone()));
         Ok(true)
+    }
+
+    pub(crate) fn checkout_paths(&self) -> Vec<std::path::PathBuf> {
+        self.checkout
+            .iter()
+            .flat_map(|checkout| checkout.paths())
+            .collect()
+    }
+
+    /// The view's files as its checkout holds them now, when they changed since it last loaded.
+    pub(crate) fn edited(&self) -> Option<Sources> {
+        self.checkout
+            .as_ref()?
+            .changed(self.script.name(), &self.script.sources())
+    }
+
+    pub(crate) fn refuse(&self, sources: Sources) {
+        if let Some(checkout) = &self.checkout {
+            checkout.refuse(sources);
+        }
+    }
+
+    pub(crate) fn restore_typography(&self) -> Result<(), rune_psychoscript::ScriptError> {
+        match self.typography.borrow().clone() {
+            Some(fonts) => self.script.query("setTypography", [fonts]).map(drop),
+            None => Ok(()),
+        }
     }
 
     pub(crate) fn apply_colors(&self, colors: &HashMap<String, rune::Color>) {

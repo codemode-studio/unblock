@@ -26,6 +26,17 @@ Live and fixture threads share the composer and pickers. Settings → Providers 
 
 For file picker changes, click Attach files in the live window and choose a scratch file. Send it and compare its SHA-256 with `attachments` in `scripted.next-turn`. Rune’s in-memory dialog tests bypass the OS picker and can pass with native dialogs disabled.
 
+## Dev mode
+
+`vp run dev` builds the desktop from this checkout in debug and opens it on the user's real workspace: the home `~/.un`, or `UNBLOCK_HOME`. It only connects to the kernel that runs there. With none running it starts the stable checkout's kernel, or says to run `vp run stable pin && vp run stable start` when no stable checkout exists. It keeps its own session in the space's `desktop-dev.json` and `desktop-dev-drafts.json`, so it and a stable desktop can be open on one kernel without overwriting each other's selected thread, layout or drafts.
+
+Every view under `apps/app/views/` and each built-in extension's `views/` is read from the checkout, not from the copy built into the binary. Saving one reloads its view in place within a fraction of a second. The window stays open, reconnects to the kernel and returns to the open thread and page with its drafts. An edit that fails to load or throws while starting leaves the last good view on screen and prints the error to the terminal, as other view errors are. Rust changes and new view files need another `vp run dev`. Release builds ignore `UNBLOCK_DEV_VIEWS` and keep their built-in views.
+
+- `vp run dev --kernel` runs this checkout's unreviewed kernel on the real workspace instead. Its storage migrations are one-way, so take `un backup` first. It refuses while another kernel runs there.
+- Add `--no-window` to prepare the kernel without opening the desktop, `--space ID` for another space, and desktop arguments after `--`, such as `vp run dev -- --fixture`.
+
+Kernel core changes need that kernel stopped and started again. Verify dev mode against scratch homes only: set `UNBLOCK_HOME` to a folder under `.scratch/`.
+
 ## Component reference
 
 From `apps/app`, run `cargo run --locked --example components` to open the standalone Rune window. Search by name or behavior and press Enter to open the first match. The pattern pages share a local fixture session. Relaunch to reset it.

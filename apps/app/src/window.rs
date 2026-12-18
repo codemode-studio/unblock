@@ -4,11 +4,17 @@ use crate::{
     markdown::{self, LightboxImage},
     theme::Theme,
     view::{Reach, View},
+    views::{Source, ViewSources, app_view, extension_view},
     web_surface::{self, SurfaceSpec},
 };
 use rune::{AppSpec, Chrome, Cx, El, memo::memo};
 use rune_psychoscript::{Data, HostNode, Sources};
-use std::{collections::HashMap, rc::Rc};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    rc::Rc,
+    sync::Arc,
+};
 
 const PERF_WINDOW: usize = 120;
 const FPS_WINDOW: usize = 300;
@@ -313,8 +319,23 @@ pub struct Window {
     pending_fonts: Option<(String, String)>,
     developer_tools: Option<bool>,
     keymap: Keymap,
+    shortcuts: Data,
     asked_shell_at: u64,
     telemetry: std::cell::RefCell<DevTelemetry>,
+    fixture: Option<Fixture>,
+    edits: Option<crate::views::Watch>,
+}
+
+/// What a fixture window gave its views at launch, kept to give again to a view reloaded from its checkout.
+struct Fixture {
+    rows: Vec<Data>,
+    shell: Vec<Data>,
+}
+
+#[derive(Clone, Copy)]
+enum Loaded {
+    Shell,
+    Rows,
 }
 
 const SHORTCUTS_STREAM: &str = "app:shortcuts";
@@ -499,72 +520,42 @@ impl Window {
     }
 }
 
-fn thread_sources(entry: &'static str) -> Sources {
-    Sources::single(entry)
-        .with(
-            "terminal.js",
-            include_str!("../../../extensions/terminal/views/terminal.js"),
-        )
-        .with(
-            "files.js",
-            include_str!("../../../extensions/projects/views/files.js"),
-        )
-        .with(
-            "code.js",
-            include_str!("../../../extensions/projects/views/code.js"),
-        )
-        .with(
-            "diff.js",
-            include_str!("../../../extensions/git/views/diff.js"),
-        )
-        .with(
-            "thread.js",
-            include_str!("../../../extensions/threads/views/thread.js"),
-        )
-        .with(
-            "preview.js",
-            include_str!("../../../extensions/threads/views/preview.js"),
-        )
-        .with(
-            "header.js",
-            include_str!("../../../extensions/threads/views/header.js"),
-        )
-        .with(
-            "line.js",
-            include_str!("../../../extensions/threads/views/line.js"),
-        )
-        .with(
-            "request.js",
-            include_str!("../../../extensions/threads/views/request.js"),
-        )
-        .with(
-            "pickers.js",
-            include_str!("../../../extensions/threads/views/pickers.js"),
-        )
+fn thread_sources(entry: Source) -> ViewSources {
+    ViewSources::single(entry)
+        .with("terminal.js", extension_view!("terminal/views/terminal.js"))
+        .with("files.js", extension_view!("projects/views/files.js"))
+        .with("code.js", extension_view!("projects/views/code.js"))
+        .with("diff.js", extension_view!("git/views/diff.js"))
+        .with("thread.js", extension_view!("threads/views/thread.js"))
+        .with("preview.js", extension_view!("threads/views/preview.js"))
+        .with("header.js", extension_view!("threads/views/header.js"))
+        .with("line.js", extension_view!("threads/views/line.js"))
+        .with("request.js", extension_view!("threads/views/request.js"))
+        .with("pickers.js", extension_view!("threads/views/pickers.js"))
         .with(
             "usage-limits.js",
-            include_str!("../../../extensions/threads/views/usage-limits.js"),
+            extension_view!("threads/views/usage-limits.js"),
         )
 }
 
-fn shell_sources(sources: Sources) -> Sources {
-    let developer = include_str!("../views/shell/developer.js");
+fn shell_sources(sources: impl Into<ViewSources>) -> ViewSources {
     sources
-        .with("rpc.js", include_str!("../views/rpc.js"))
-        .with("developer.js", developer)
-        .with("panel.js", include_str!("../views/shell/panel.js"))
-        .with("sidebar.js", include_str!("../views/shell/sidebar.js"))
+        .into()
+        .with("rpc.js", app_view!("rpc.js"))
+        .with("developer.js", app_view!("shell/developer.js"))
+        .with("panel.js", app_view!("shell/panel.js"))
+        .with("sidebar.js", app_view!("shell/sidebar.js"))
 }
 
-fn desktop() -> Sources {
-    Sources::single(include_str!("../views/shell/window.js"))
+fn desktop() -> ViewSources {
+    ViewSources::single(app_view!("shell/window.js"))
 }
 
 fn init() -> Window {
     with_shell(desktop())
 }
 
-pub fn with_shell(sources: Sources) -> Window {
+pub fn with_shell(sources: impl Into<ViewSources>) -> Window {
     Window::new(
         shell_sources(sources),
         serde_json::from_str(include_str!("../fixtures/threads.sidebar.json"))
@@ -673,7 +664,7 @@ impl Window {
         [&self.shell, &*self.rows]
     }
 
-    fn new(sources: Sources, sidebar: serde_json::Value, bots: serde_json::Value) -> Self {
+    fn new(sources: ViewSources, sidebar: serde_json::Value, bots: serde_json::Value) -> Self {
         let session =
             serde_json::from_str(include_str!("../fixtures/session.json")).expect("session");
         let providers = serde_json::from_str(include_str!("../fixtures/threads.providers.json"))
@@ -682,53 +673,49 @@ impl Window {
     }
 
     fn fixture(
-        sources: Sources,
+        sources: ViewSources,
         sidebar: serde_json::Value,
         bots: serde_json::Value,
         session: serde_json::Value,
         providers: Data,
     ) -> Self {
         let theme = Theme::fixture();
+        let checkout = sources.checkout();
         let rows = Rc::new(View::load(
             "threads",
-            thread_sources(include_str!("../../../extensions/threads/views/row.js"))
-                .with("workspace.js", include_str!("../views/workspace.js"))
+            thread_sources(extension_view!("threads/views/row.js"))
+                .with("workspace.js", app_view!("workspace.js"))
                 .with(
                     "source-control-fixture.js",
-                    include_str!("../views/source-control-fixture.js"),
+                    app_view!("source-control-fixture.js"),
                 )
                 .with(
                     "pull-request.js",
-                    include_str!("../../../extensions/source-control/views/pull-request.js"),
+                    extension_view!("source-control/views/pull-request.js"),
                 )
                 .with(
                     "review-actions.js",
-                    include_str!("../../../extensions/source-control/views/review-actions.js"),
+                    extension_view!("source-control/views/review-actions.js"),
                 )
                 .with(
                     "review-items.js",
-                    include_str!("../../../extensions/source-control/views/review-items.js"),
+                    extension_view!("source-control/views/review-items.js"),
                 )
                 .with(
                     "build-issue.js",
-                    include_str!("../../../extensions/source-control/views/build-issue.js"),
+                    extension_view!("source-control/views/build-issue.js"),
                 )
                 .with(
                     "linked.js",
-                    include_str!("../../../extensions/source-control/views/linked.js"),
+                    extension_view!("source-control/views/linked.js"),
                 )
                 .with(
                     "preview-page.js",
                     include_str!("../fixtures/preview-page.js"),
                 )
-                .with(
-                    "browser.js",
-                    include_str!("../../../extensions/browser/views/browser.js"),
-                )
-                .with(
-                    "terminal-fixture.js",
-                    include_str!("../views/terminal-fixture.js"),
-                ),
+                .with("browser.js", extension_view!("browser/views/browser.js"))
+                .with("terminal-fixture.js", app_view!("terminal-fixture.js"))
+                .from_checkout(checkout.clone()),
             theme,
             None,
         ));
@@ -757,15 +744,13 @@ impl Window {
             )
         })
         .collect();
-        if let Err(error) = rows.script.call(
-            "initialize",
-            [
-                Data::from_json(&transcripts),
-                Data::from_json(&session),
-                Data::from_json(&changes),
-                Data::Map(panels),
-            ],
-        ) {
+        let threads = vec![
+            Data::from_json(&transcripts),
+            Data::from_json(&session),
+            Data::from_json(&changes),
+            Data::Map(panels),
+        ];
+        if let Err(error) = rows.script.call("initialize", threads.clone()) {
             eprintln!("threads initialize: {}", error.message);
         }
         let [machine, spaces] = [
@@ -774,7 +759,7 @@ impl Window {
         ]
         .map(|json| Data::from_json(&serde_json::from_str(json).expect("fixture snapshot")));
         let sidebar = Data::from_json(&sidebar);
-        let data = [
+        let data = vec![
             sidebar,
             providers.clone(),
             Data::from_json(&bots),
@@ -796,7 +781,7 @@ impl Window {
             _ => Err("Unknown slot".into()),
         });
         let shell = View::load("shell", sources, theme, Some(slot));
-        if let Err(error) = shell.script.call("initialize", data) {
+        if let Err(error) = shell.script.call("initialize", data.clone()) {
             eprintln!("initialize: {}", error.message);
             if let Err(error) = shell.script.reload(shell.script.sources()) {
                 eprintln!("reload: {}", error.message);
@@ -804,6 +789,10 @@ impl Window {
         }
         let mut w = Self::from_views(shell, rows, None);
         w.has_retained_slots = true;
+        w.fixture = checkout.map(|_| Fixture {
+            rows: threads,
+            shell: data,
+        });
         w
     }
 
@@ -839,8 +828,11 @@ impl Window {
             pending_fonts: None,
             developer_tools: None,
             keymap: Keymap::default(),
+            shortcuts: Data::default(),
             asked_shell_at: u64::MAX,
             telemetry: std::cell::RefCell::default(),
+            fixture: None,
+            edits: None,
         }
     }
 
@@ -850,9 +842,9 @@ impl Window {
             Ok(keymap) => self.keymap = keymap,
             Err(error) => return eprintln!("shortcuts: {error}"),
         }
-        let snapshot = Data::from_json(snapshot);
+        self.shortcuts = Data::from_json(snapshot);
         for view in self.views() {
-            if let Err(error) = view.script.call("shortcuts", [snapshot.clone()]) {
+            if let Err(error) = view.script.call("shortcuts", [self.shortcuts.clone()]) {
                 eprintln!("shortcuts: {}", error.message);
             }
         }
@@ -901,36 +893,25 @@ impl Window {
     }
 }
 
-pub fn live(path: std::path::PathBuf) -> Window {
-    connected_window(Kernel::new(path))
+pub fn live(path: PathBuf) -> Window {
+    connected_window(Kernel::new(path), None)
 }
 
-fn connected_window(kernel: Kernel) -> Window {
+fn connected_window(kernel: Kernel, checkout: Option<Arc<Path>>) -> Window {
     let theme = Theme::fixture();
     let rows = Rc::new(View::load(
         "threads",
-        thread_sources(include_str!("../../../extensions/threads/views/live.js"))
-            .with(
-                "queue.js",
-                include_str!("../../../extensions/threads/views/queue.js"),
-            )
-            .with(
-                "context.js",
-                include_str!("../../../extensions/threads/views/context.js"),
-            )
-            .with(
-                "session.js",
-                include_str!("../../../extensions/terminal/views/session.js"),
-            )
-            .with(
-                "checkout.js",
-                include_str!("../../../extensions/projects/views/checkout.js"),
-            )
+        thread_sources(extension_view!("threads/views/live.js"))
+            .with("queue.js", extension_view!("threads/views/queue.js"))
+            .with("context.js", extension_view!("threads/views/context.js"))
+            .with("session.js", extension_view!("terminal/views/session.js"))
+            .with("checkout.js", extension_view!("projects/views/checkout.js"))
             .with(
                 "attachments.js",
-                include_str!("../../../extensions/threads/views/attachments.js"),
+                extension_view!("threads/views/attachments.js"),
             )
-            .with("rpc.js", include_str!("../views/rpc.js")),
+            .with("rpc.js", app_view!("rpc.js"))
+            .from_checkout(checkout.clone()),
         theme,
         None,
     ));
@@ -948,93 +929,67 @@ fn connected_window(kernel: Kernel) -> Window {
     });
     let shell = View::load(
         "shell",
-        shell_sources(Sources::single(include_str!("../views/shell/live.js")))
-            .with(
-                "add-project.js",
-                include_str!("../views/shell/add-project.js"),
-            )
-            .with("inbox.js", include_str!("../views/shell/inbox.js"))
-            .with(
-                "pickers.js",
-                include_str!("../../../extensions/threads/views/pickers.js"),
-            )
-            .with(
-                "setup.js",
-                include_str!("../../../extensions/threads/views/setup.js"),
-            )
+        shell_sources(ViewSources::single(app_view!("shell/live.js")))
+            .with("add-project.js", app_view!("shell/add-project.js"))
+            .with("inbox.js", app_view!("shell/inbox.js"))
+            .with("pickers.js", extension_view!("threads/views/pickers.js"))
+            .with("setup.js", extension_view!("threads/views/setup.js"))
             .with(
                 "providers.js",
-                include_str!("../../../extensions/threads/views/providers.js"),
+                extension_view!("threads/views/providers.js"),
             )
             .with(
                 "usage-limits.js",
-                include_str!("../../../extensions/threads/views/usage-limits.js"),
+                extension_view!("threads/views/usage-limits.js"),
             )
             .with(
                 "extensions.js",
-                include_str!("../../../extensions/extensions/views/extensions.js"),
+                extension_view!("extensions/views/extensions.js"),
             )
-            .with(
-                "machines.js",
-                include_str!("../../../extensions/machines/views/machines.js"),
-            )
-            .with(
-                "spaces.js",
-                include_str!("../../../extensions/spaces/views/spaces.js"),
-            )
-            .with(
-                "new-bot.js",
-                include_str!("../../../extensions/bots/views/new-bot.js"),
-            )
+            .with("machines.js", extension_view!("machines/views/machines.js"))
+            .with("spaces.js", extension_view!("spaces/views/spaces.js"))
+            .with("new-bot.js", extension_view!("bots/views/new-bot.js"))
             .with(
                 "bot-inspector.js",
-                include_str!("../../../extensions/bots/views/inspector.js"),
+                extension_view!("bots/views/inspector.js"),
             )
             .with(
                 "bot-routine-modal.js",
-                include_str!("../../../extensions/bots/views/routine-modal.js"),
+                extension_view!("bots/views/routine-modal.js"),
             )
             .with(
                 "bot-memory-modal.js",
-                include_str!("../../../extensions/bots/views/memory-modal.js"),
+                extension_view!("bots/views/memory-modal.js"),
             )
             .with(
                 "threads-settings.js",
-                include_str!("../../../extensions/threads/views/settings.js"),
+                extension_view!("threads/views/settings.js"),
             )
             .with(
                 "github-settings.js",
-                include_str!("../../../extensions/github/views/settings.js"),
+                extension_view!("github/views/settings.js"),
             )
             .with(
                 "themes-settings.js",
-                include_str!("../../../extensions/themes/views/settings.js"),
+                extension_view!("themes/views/settings.js"),
             )
             .with(
                 "projects-settings.js",
-                include_str!("../../../extensions/projects/views/settings.js"),
+                extension_view!("projects/views/settings.js"),
             )
             .with(
                 "bots-settings.js",
-                include_str!("../../../extensions/bots/views/settings.js"),
+                extension_view!("bots/views/settings.js"),
             )
             .with(
                 "shortcuts-settings.js",
-                include_str!("../../../extensions/shortcuts/views/settings.js"),
+                extension_view!("shortcuts/views/settings.js"),
             )
-            .with(
-                "settings-views.js",
-                include_str!("../views/shell/settings-views.js"),
-            )
-            .with(
-                "about.js",
-                include_str!("../../../extensions/settings/views/about.js"),
-            )
-            .with("settings.js", include_str!("../views/shell/settings.js"))
-            .with(
-                "workspace-pages.js",
-                include_str!("../views/shell/workspace-pages.js"),
-            ),
+            .with("settings-views.js", app_view!("shell/settings-views.js"))
+            .with("about.js", extension_view!("settings/views/about.js"))
+            .with("settings.js", app_view!("shell/settings.js"))
+            .with("workspace-pages.js", app_view!("shell/workspace-pages.js"))
+            .from_checkout(checkout),
         theme,
         Some(slot),
     );
@@ -1121,7 +1076,7 @@ impl Window {
         session: crate::persistent::Session,
     ) -> Result<(), rune_psychoscript::ScriptError> {
         let saved = session.load().unwrap_or_default();
-        {
+        let pending = {
             let drafts = session.saved.borrow();
             for (id, text) in &drafts.text {
                 if id.starts_with("composer-") && id.len() <= 1024 && !text.is_empty() {
@@ -1130,18 +1085,107 @@ impl Window {
                         .or_insert_with(|| rune::TextEdit::new(text));
                 }
             }
-            if let Data::List(restore) = self
-                .rows
-                .script
-                .query("restoreDrafts", [Data::from_json(&drafts.pending)])?
-            {
-                for result in restore {
-                    self.update_composer(result)?;
-                }
-            }
-        }
+            Data::from_json(&drafts.pending)
+        };
+        self.restore_drafts(pending)?;
         self.session = Some(session);
         self.shell.script.call("restore", [saved])
+    }
+
+    fn restore_drafts(&mut self, pending: Data) -> Result<(), rune_psychoscript::ScriptError> {
+        if let Data::List(restore) = self.rows.script.query("restoreDrafts", [pending])? {
+            for result in restore {
+                self.update_composer(result)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Loads the views whose checkout files changed. An edit that fails to load leaves the view
+    /// that runs in place, and a loaded one starts over as it does on a new connection.
+    fn load_edits(&mut self) -> bool {
+        let edits = [
+            (Loaded::Shell, self.shell.edited()),
+            (Loaded::Rows, self.rows.edited()),
+        ];
+        if edits.iter().all(|(_, edit)| edit.is_none()) {
+            return false;
+        }
+        self.save_drafts();
+        let navigation = self
+            .session
+            .as_ref()
+            .and_then(|session| session.load())
+            .unwrap_or_default();
+        let mut loaded = false;
+        for (view, edit) in edits {
+            if let Some(edit) = edit {
+                loaded |= self.load_edit(view, edit, &navigation);
+            }
+        }
+        if loaded {
+            self.patched.take();
+            if let Some(kernel) = &mut self.kernel {
+                kernel.restart_session();
+            }
+        }
+        loaded
+    }
+
+    fn load_edit(&mut self, loaded: Loaded, edit: Sources, navigation: &Data) -> bool {
+        let view = self.view(loaded);
+        let name = view.script.name().to_owned();
+        let last_good = view.script.sources();
+        if let Err(error) = view.script.reload(edit.clone()) {
+            eprintln!("{name}: {}", error.message);
+            view.refuse(edit);
+            return false;
+        }
+        let Err(error) = self.prime(loaded, navigation) else {
+            return true;
+        };
+        eprintln!("{name}: {}", error.message);
+        let view = self.view(loaded);
+        view.refuse(edit);
+        let restored = view.script.reload(last_good).map(drop);
+        if let Err(error) = restored.and_then(|()| self.prime(loaded, navigation)) {
+            eprintln!("{name}: {}", error.message);
+        }
+        true
+    }
+
+    /// Gives a view loaded from its checkout what the one before it was given, and fails when
+    /// the new view throws on it.
+    fn prime(
+        &mut self,
+        loaded: Loaded,
+        navigation: &Data,
+    ) -> Result<(), rune_psychoscript::ScriptError> {
+        let script = &self.view(loaded).script;
+        self.view(loaded).restore_typography()?;
+        match (loaded, &self.fixture) {
+            (Loaded::Shell, Some(fixture)) => script.query("initialize", fixture.shell.clone()),
+            (Loaded::Rows, Some(fixture)) => script.query("initialize", fixture.rows.clone()),
+            (Loaded::Shell, None) if self.session.is_some() => {
+                script.query("restore", [navigation.clone()])
+            }
+            _ => Ok(Data::Nil),
+        }?;
+        if let (Loaded::Rows, Some(session)) = (loaded, &self.session) {
+            let pending = Data::from_json(&session.saved.borrow().pending);
+            self.restore_drafts(pending)?;
+        }
+        self.view(loaded)
+            .script
+            .query("shortcuts", [self.shortcuts.clone()])
+            .map(drop)
+    }
+
+    fn view(&self, loaded: Loaded) -> &View {
+        match loaded {
+            Loaded::Shell => &self.shell,
+            Loaded::Rows => &self.rows,
+        }
     }
 
     fn drain_into(&self, view: &View, kernel: &Kernel) {
@@ -1323,28 +1367,7 @@ impl Window {
                     self.telemetry.borrow_mut().clear_connection();
                     self.shell.script.call("rejected", [Data::String(reason)])
                 }
-                Event::Connected(writer, hello) => match self.shell.eval("subscribe", &[]) {
-                    Some(Ok(request)) => {
-                        let payload = request.to_json();
-                        if self.developer_tools.unwrap_or(hello.test_kernel) {
-                            self.telemetry.get_mut().record_outgoing(&payload);
-                        }
-                        let _ = writer.send(payload);
-                        let _ = writer.send(serde_json::json!({
-                            "id": SHORTCUTS_STREAM,
-                            "method": "stream.subscribe",
-                            "params": {"id": "shortcuts.bindings", "input": {}},
-                        }));
-                        kernel.writer = Some(writer);
-                        kernel.hello = Some(hello);
-                        kernel.connected_at = Some(std::time::Instant::now());
-                        kernel.dispatch_at.set((u64::MAX, u64::MAX));
-                        kernel.dispatch_drawn.set((u64::MAX, u64::MAX));
-                        Ok(())
-                    }
-                    Some(Err(error)) => Err(error),
-                    None => Ok(()),
-                },
+                Event::Connected(writer, hello) => self.connected(writer, hello),
                 Event::Message(frame) => self.thread_frame(Data::from_json(&frame)),
             };
             if let Err(error) = result {
@@ -1352,6 +1375,34 @@ impl Window {
             }
         }
         changed
+    }
+
+    fn connected(
+        &mut self,
+        writer: std::sync::mpsc::Sender<serde_json::Value>,
+        hello: crate::kernel::HelloInfo,
+    ) -> Result<(), rune_psychoscript::ScriptError> {
+        let Some(request) = self.shell.eval("subscribe", &[]) else {
+            return Ok(());
+        };
+        let payload = request?.to_json();
+        if self.developer_tools.unwrap_or(hello.test_kernel) {
+            self.telemetry.get_mut().record_outgoing(&payload);
+        }
+        let _ = writer.send(payload);
+        let _ = writer.send(serde_json::json!({
+            "id": SHORTCUTS_STREAM,
+            "method": "stream.subscribe",
+            "params": {"id": "shortcuts.bindings", "input": {}},
+        }));
+        if let Some(kernel) = &mut self.kernel {
+            kernel.writer = Some(writer);
+            kernel.hello = Some(hello);
+            kernel.connected_at = Some(std::time::Instant::now());
+            kernel.dispatch_at.set((u64::MAX, u64::MAX));
+            kernel.dispatch_drawn.set((u64::MAX, u64::MAX));
+        }
+        Ok(())
     }
 }
 
@@ -1732,20 +1783,33 @@ pub fn modifiers(window: &mut Window, mods: rune::Mods, tx: &mut rune::Tx) {
 
 pub enum Launch {
     Fixture,
-    Socket(std::path::PathBuf),
+    /// The kernel's socket and, to keep the window's session between launches, the file to keep it in.
+    Socket(PathBuf, Option<PathBuf>),
     Persistent(Option<String>),
 }
 
-pub fn app(launch: Launch) -> rune::App<Window> {
+/// The app for `launch`. With `checkout`, views load from that copy of the repository and reload when edited.
+pub fn app(launch: Launch, checkout: Option<PathBuf>) -> rune::App<Window> {
     let app = rune::App::new(spec())
         .chrome(CHROME)
         .prewarm_effects(true)
         .on_modifiers(modifiers)
         .on_quit(|_, _| web_surface::shutdown());
+    let checkout = checkout.map(Arc::<Path>::from);
     match launch {
-        Launch::Fixture => app,
-        Launch::Socket(path) => app.init(move || live(path)),
-        Launch::Persistent(space) => app.init(move || connected_window(Kernel::persistent(space))),
+        Launch::Fixture => app.init(move || with_shell(desktop().from_checkout(checkout))),
+        Launch::Socket(path, session) => app.init(move || {
+            let mut window = connected_window(Kernel::new(path), checkout);
+            if let Some(file) = session
+                && let Err(error) = window.restore_session(crate::persistent::Session::open(&file))
+            {
+                eprintln!("session: {}", error.message);
+            }
+            window
+        }),
+        Launch::Persistent(space) => {
+            app.init(move || connected_window(Kernel::persistent(space), checkout))
+        }
     }
 }
 
@@ -1840,14 +1904,16 @@ pub fn spec() -> AppSpec<Window> {
             }
         }
         let waiting_for_workspace = s.session.is_none();
+        let reloaded = s.edits.as_ref().is_some_and(|edits| edits.rang()) && s.load_edits();
         let other_changed =
-            s.receive() | s.run_requested(tx) | due | rested.is_some() | moved | polled;
+            s.receive() | s.run_requested(tx) | due | rested.is_some() | moved | polled | reloaded;
         if let Some((sans, mono)) = s.pending_fonts.take() {
             tx.set_font_families(sans, mono);
         }
         let changed = other_changed | hud_changed;
         if (waiting_for_workspace && s.session.is_some())
             || swapping
+            || reloaded
             || (hud_changed && !other_changed)
         {
             tx.instant();
@@ -1887,6 +1953,14 @@ pub fn spec() -> AppSpec<Window> {
         if let Some(k) = &mut s.kernel {
             k.start(w.clone());
         }
+        let files: Vec<_> = s
+            .views()
+            .iter()
+            .flat_map(|view| view.checkout_paths())
+            .collect();
+        if !files.is_empty() {
+            s.edits = Some(crate::views::watch(files, w.clone()));
+        }
         s.shell.script.set_waker(w.clone());
         s.rows.script.set_waker(w.clone());
         crate::images::set_waker(w.clone());
@@ -1907,6 +1981,7 @@ mod tests {
     mod pages;
     mod panel;
     mod projects;
+    mod reload;
     mod shell;
 
     fn press(list: &mut Runtime<Window>, key: rune::Key) {

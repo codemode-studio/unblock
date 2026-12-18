@@ -1,10 +1,13 @@
 use std::path::PathBuf;
 use unblock_app::window::Launch;
 
+const EXPECTED: &str = "Expected --kernel-socket PATH, --session FILE or --space ID.";
+
 fn options(args: impl Iterator<Item = String>) -> Result<(Launch, Vec<String>), &'static str> {
     let mut args = args;
     let mut rune_args = Vec::new();
     let mut launch = None;
+    let mut session = None;
     while let Some(arg) = args.next() {
         let (name, value) = arg
             .split_once('=')
@@ -13,11 +16,17 @@ fn options(args: impl Iterator<Item = String>) -> Result<(Launch, Vec<String>), 
             value
                 .or_else(|| args.next())
                 .filter(|s| !s.is_empty() && !s.starts_with('-'))
-                .ok_or("Expected --kernel-socket PATH or --space ID.")
+                .ok_or(EXPECTED)
         };
         let choice = match name {
-            "--kernel-socket" => Launch::Socket(PathBuf::from(required()?)),
+            "--kernel-socket" => Launch::Socket(PathBuf::from(required()?), None),
             "--space" => Launch::Persistent(Some(required()?)),
+            "--session" => {
+                if session.replace(PathBuf::from(required()?)).is_some() {
+                    return Err("Use --session FILE once.");
+                }
+                continue;
+            }
             "--fixture" if arg == name => Launch::Fixture,
             "--fixture" => return Err("Use --fixture without a value."),
             _ => {
@@ -29,7 +38,18 @@ fn options(args: impl Iterator<Item = String>) -> Result<(Launch, Vec<String>), 
             return Err("Use only one of --fixture, --space ID or --kernel-socket PATH.");
         }
     }
-    Ok((launch.unwrap_or(Launch::Persistent(None)), rune_args))
+    let launch = match (launch.unwrap_or(Launch::Persistent(None)), session) {
+        (Launch::Socket(path, _), session) => Launch::Socket(path, session),
+        (launch, None) => launch,
+        (_, Some(_)) => return Err("Use --session FILE with --kernel-socket PATH."),
+    };
+    Ok((launch, rune_args))
+}
+
+/// The repository to read views from, which only a debug build honors.
+fn checkout() -> Option<PathBuf> {
+    let folder = std::env::var_os("UNBLOCK_DEV_VIEWS").filter(|folder| !folder.is_empty())?;
+    cfg!(debug_assertions).then(|| PathBuf::from(folder))
 }
 
 fn main() {
@@ -37,7 +57,9 @@ fn main() {
         eprintln!("{reason}");
         std::process::exit(2);
     });
-    unblock_app::window::app(launch).args(args).run();
+    unblock_app::window::app(launch, checkout())
+        .args(args)
+        .run();
 }
 
 #[cfg(test)]
@@ -53,7 +75,10 @@ mod tests {
             matches!(parse("--space=lab"), Ok((Launch::Persistent(Some(id)), _)) if id == "lab")
         );
         assert!(
-            matches!(parse("--kernel-socket s --inspect-socket i"), Ok((Launch::Socket(p), args)) if p == std::path::Path::new("s") && args == ["--inspect-socket", "i"])
+            matches!(parse("--kernel-socket s --inspect-socket i"), Ok((Launch::Socket(p, None), args)) if p == std::path::Path::new("s") && args == ["--inspect-socket", "i"])
+        );
+        assert!(
+            matches!(parse("--session f --kernel-socket s"), Ok((Launch::Socket(p, Some(f)), _)) if p == std::path::Path::new("s") && f == std::path::Path::new("f"))
         );
         for invalid in [
             "--kernel-socket",
@@ -61,6 +86,10 @@ mod tests {
             "--space --fixture",
             "--fixture --space a",
             "--space a --kernel-socket b",
+            "--session f",
+            "--session f --space a",
+            "--session f --fixture",
+            "--session",
         ] {
             assert!(parse(invalid).is_err());
         }

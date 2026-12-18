@@ -7,6 +7,7 @@ mod markdown;
 mod persistent;
 mod theme;
 mod view;
+pub mod views;
 mod web_surface;
 pub mod window;
 

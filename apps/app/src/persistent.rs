@@ -78,58 +78,13 @@ impl Workspace {
     }
 
     pub fn session(&self) -> Session {
-        let root = self.home.join("spaces").join(&self.space);
-        let path = root.join("desktop.json");
-        let drafts = root.join("desktop-drafts.json");
-        let previous = read(&path).unwrap_or_default();
-        let saved = Drafts::load(&drafts);
-        let (tx, rx) = mpsc::channel();
-        let mut state = saved.clone();
-        let worker = thread::spawn(move || {
-            let mut previous_state = state.clone();
-            while let Ok(first) = rx.recv() {
-                let mut navigation = None;
-                let mut changed = false;
-                let mut forward = None;
-                for update in std::iter::once(first).chain(rx.try_iter()) {
-                    match update {
-                        Update::Navigation(bytes) => navigation = Some(bytes),
-                        Update::Drafts(snapshot) => {
-                            state = snapshot;
-                            changed = true;
-                        }
-                        Update::Edit(id, text) => {
-                            state.edit(id, text);
-                            changed = true;
-                        }
-                        Update::Dispatch(send) => {
-                            forward = Some(send);
-                            break;
-                        }
-                    }
-                }
-                if changed {
-                    match state.save(&drafts, &previous_state) {
-                        Ok(()) => previous_state.clone_from(&state),
-                        Err(error) => eprintln!("Could not save local drafts: {error}"),
-                    }
-                }
-                if let Some(send) = forward {
-                    send();
-                }
-                if let Some(bytes) = navigation
-                    && let Err(error) = write(&path, &bytes)
-                {
-                    eprintln!("Could not save the desktop session: {error}");
-                }
-            }
-        });
-        Session {
-            previous: RefCell::new(previous),
-            saved: RefCell::new(saved),
-            tx: Some(tx),
-            worker: Some(worker),
-        }
+        Session::open(
+            &self
+                .home
+                .join("spaces")
+                .join(&self.space)
+                .join("desktop.json"),
+        )
     }
 }
 
@@ -221,6 +176,62 @@ impl Drop for Session {
 }
 
 impl Session {
+    /// Keeps a window's selection and layout in `path` and its drafts in a file beside it.
+    pub fn open(path: &Path) -> Self {
+        let path = path.to_owned();
+        let name = path.file_stem().unwrap_or_default().to_string_lossy();
+        let drafts = path.with_file_name(format!("{name}-drafts.json"));
+        let previous = read(&path).unwrap_or_default();
+        let saved = Drafts::load(&drafts);
+        let (tx, rx) = mpsc::channel();
+        let mut state = saved.clone();
+        let worker = thread::spawn(move || {
+            let mut previous_state = state.clone();
+            while let Ok(first) = rx.recv() {
+                let mut navigation = None;
+                let mut changed = false;
+                let mut forward = None;
+                for update in std::iter::once(first).chain(rx.try_iter()) {
+                    match update {
+                        Update::Navigation(bytes) => navigation = Some(bytes),
+                        Update::Drafts(snapshot) => {
+                            state = snapshot;
+                            changed = true;
+                        }
+                        Update::Edit(id, text) => {
+                            state.edit(id, text);
+                            changed = true;
+                        }
+                        Update::Dispatch(send) => {
+                            forward = Some(send);
+                            break;
+                        }
+                    }
+                }
+                if changed {
+                    match state.save(&drafts, &previous_state) {
+                        Ok(()) => previous_state.clone_from(&state),
+                        Err(error) => eprintln!("Could not save local drafts: {error}"),
+                    }
+                }
+                if let Some(send) = forward {
+                    send();
+                }
+                if let Some(bytes) = navigation
+                    && let Err(error) = write(&path, &bytes)
+                {
+                    eprintln!("Could not save the desktop session: {error}");
+                }
+            }
+        });
+        Self {
+            previous: RefCell::new(previous),
+            saved: RefCell::new(saved),
+            tx: Some(tx),
+            worker: Some(worker),
+        }
+    }
+
     pub fn load(&self) -> Option<Data> {
         let value: serde_json::Value = serde_json::from_slice(&self.previous.borrow()).ok()?;
         value.is_object().then(|| Data::from_json(&value))
