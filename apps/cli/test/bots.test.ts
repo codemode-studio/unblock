@@ -666,3 +666,71 @@ describe("bots", () => {
     },
   );
 });
+
+it(
+  "moves a bot's access past a thread that is gone, and refuses to while threads cannot say whether it is",
+  SLOW,
+  async () => {
+    const kernel = await startKernel("threads-away");
+    const result = await kernel.run(
+      Effect.gen(function* () {
+        const made = (name: string) =>
+          Effect.gen(function* () {
+            const { bot } = yield* invoke<{ bot: BotRecord }>("bots.create", {
+              name,
+              modelSelection: scripted,
+              accessMode: "auto-accept-edits",
+            });
+            const { threadId } = yield* invoke<{ threadId: string }>("bots.send", {
+              bot: bot.id,
+              text: "Hello",
+            });
+            yield* completeNextTurn(threadId);
+            return { id: bot.id, threadId };
+          });
+        const lowered = (bot: string) =>
+          invoke<{ bot: BotRecord }>("bots.update", { bot, accessMode: "approval-required" });
+        const gone = yield* made("Gone");
+        const kept = yield* made("Kept");
+        yield* invoke("threads.delete", { threadId: gone.threadId });
+        const pastGone = (yield* lowered(gone.id)).bot.accessMode;
+
+        const stub = NodePath.join(kernel.home, "spaces", "default", "extensions", "threads");
+        NodeFS.mkdirSync(NodePath.join(stub, "src"), { recursive: true });
+        NodeFS.writeFileSync(
+          NodePath.join(stub, "src", "index.ts"),
+          [
+            'import { Extension } from "@unblock/sdk";',
+            'import * as Effect from "effect/Effect";',
+            "export default Extension.make({ activate: Effect.void });",
+          ].join("\n"),
+        );
+        NodeFS.writeFileSync(
+          NodePath.join(stub, "extension.json"),
+          JSON.stringify({ name: "Threads", version: "9.9.9" }),
+        );
+        yield* until(
+          (all) =>
+            all.get("threads")?.version === "9.9.9" &&
+            ["threads", "bots"].every((id) => all.get(id)?.state === "active"),
+        );
+        const away = yield* Effect.match(lowered(kept.id), {
+          onFailure: (error) => error.message,
+          onSuccess: ({ bot }) => bot.accessMode,
+        });
+        const { bot: after } = yield* invoke<{ bot: BotRecord }>("bots.get", { bot: kept.id });
+        return {
+          pastGone,
+          away: away.replace(kept.threadId, "<thread>"),
+          keptMode: after.accessMode,
+        };
+      }),
+    );
+
+    expect(result).toEqual({
+      pastGone: "approval-required",
+      away: "bots.update failed: Could not tell whether thread <thread> is still there: No command named threads.get.",
+      keptMode: "auto-accept-edits",
+    });
+  },
+);

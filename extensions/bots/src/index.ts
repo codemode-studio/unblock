@@ -76,7 +76,18 @@ const makeThreads = (calls: Calls.Calls["Service"]): Engine.Threads => {
     exists: (threadId) =>
       calls.run("threads.get", { threadId }, { who: "bot", level: "read-only" }).pipe(
         Effect.as(true),
-        Effect.orElseSucceed(() => false),
+        Effect.catch((error) =>
+          error._tag === "CallFailed" &&
+          error.error === "CommandFailed" &&
+          error.reason ===
+            `threads.get failed: No orchestration projection exists for thread ${threadId}.`
+            ? Effect.succeed(false)
+            : Effect.fail(
+                new Engine.Refused({
+                  message: `Could not tell whether thread ${threadId} is still there: ${error.message}`,
+                }),
+              ),
+        ),
       ),
     readThreadSummary: (threadId) =>
       calls.run("threads.get", { threadId }, { who: "bot", level: "read-only" }).pipe(

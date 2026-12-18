@@ -55,7 +55,8 @@ export interface ThreadSummary {
 }
 
 export interface Threads {
-  readonly exists: (threadId: string) => Effect.Effect<boolean>;
+  /** False only when threads says the thread is gone; it fails while threads cannot say. */
+  readonly exists: (threadId: string) => Effect.Effect<boolean, Refused>;
   readonly readThreadSummary?: (threadId: string) => Effect.Effect<ThreadSummary | null>;
   readonly createBotThread: (
     bot: Bot,
