@@ -187,6 +187,36 @@ describe("bot memory", () => {
     expect(result.deleted).toBe(true);
     expect(result.afterDelete).toEqual(["index.md"]);
   });
+
+  it("refuses to write or create the index through a dangling symlink", async () => {
+    const dir = makeTempDir();
+    const outside = makeTempDir();
+    const memoryPath = NodePath.join(dir, "memory");
+    const linkedMemory = NodePath.join(dir, "linked-memory");
+    NodeFS.mkdirSync(linkedMemory);
+    NodeFS.symlinkSync(NodePath.join(outside, "index.md"), NodePath.join(linkedMemory, "index.md"));
+
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        yield* Memory.ensureMemoryDir(memoryPath);
+        NodeFS.symlinkSync(
+          NodePath.join(outside, "planted.md"),
+          NodePath.join(memoryPath, "dangling.md"),
+        );
+        NodeFS.symlinkSync(NodePath.join(outside, "folder"), NodePath.join(memoryPath, "linked"));
+        const note = yield* Effect.flip(Memory.writeNote(memoryPath, "dangling.md", "planted"));
+        const nested = yield* Effect.flip(
+          Memory.writeNote(memoryPath, "linked/note.md", "planted"),
+        );
+        yield* Memory.ensureMemoryDir(linkedMemory);
+        return { note: note.message, nested: nested.message };
+      }),
+    );
+
+    expect(result.note).toContain("symlink");
+    expect(result.nested).toContain("symlink");
+    expect(NodeFS.readdirSync(outside)).toEqual([]);
+  });
 });
 
 describe("bots engine", () => {
