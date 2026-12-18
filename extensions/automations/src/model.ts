@@ -137,7 +137,7 @@ export const Run = Schema.Struct({
   data: Schema.optional(Schema.Json),
   /** Snapshot digest of the execution configuration when a webhook run was accepted. */
   configDigest: Schema.optional(Schema.String),
-  /** The level of whoever caused the run, for a trigger anyone can cause a firing of. */
+  /** The level of whoever caused the run, by hand or through a trigger anyone can cause a firing of. */
   level: Schema.optional(AccessLevel),
   /** The command a command action ran, set as it starts. */
   command: Schema.optional(Schema.String),

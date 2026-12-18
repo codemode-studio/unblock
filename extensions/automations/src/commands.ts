@@ -399,7 +399,7 @@ export const register = Effect.fnUntraced(function* (options: {
     Effect.gen(function* () {
       yield* existing(caller, automationId, "Running");
       const run = yield* (yield* engine)
-        .runNow(automationId, isPerson(caller))
+        .runNow(automationId, { level: caller.level, evenIfOff: isPerson(caller) })
         .pipe(Effect.mapError(explain));
       return { run };
     }),

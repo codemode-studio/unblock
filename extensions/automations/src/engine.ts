@@ -924,12 +924,20 @@ export const make = Effect.fnUntraced(function* (options: {
           }
         }),
       ),
-    /** Runs it now; one that is off runs only `evenIfOff`, as a person trying it before turning it on. */
-    runNow: (id: string, evenIfOff = false) =>
+    /**
+     * Runs it now for a caller at `level`, refused below the automation's. One that is off runs
+     * only `evenIfOff`, as a person trying it before turning it on.
+     */
+    runNow: (id: string, by: { readonly level?: AccessLevel; readonly evenIfOff?: boolean } = {}) =>
       lock.withPermit(
         Effect.gen(function* () {
           const automation = yield* found(id);
-          if (!automation.enabled && !evenIfOff) {
+          if (by.level !== undefined && rank(by.level) < rank(automation.accessMode)) {
+            return yield* new Refused({
+              message: `${automation.name} works at ${automation.accessMode}, which needs that level; this caller has ${by.level}.`,
+            });
+          }
+          if (!automation.enabled && by.evenIfOff !== true) {
             return yield* new Refused({
               message: `Automation ${id} is turned off. A person can run it by hand to try it, or turn it on with automations.update.`,
             });
@@ -938,7 +946,7 @@ export const make = Effect.fnUntraced(function* (options: {
             id: "manual",
             kind: "manual",
           };
-          return yield* fireLocked(automation, trigger, {});
+          return yield* fireLocked(automation, trigger, { level: by.level });
         }),
       ),
   };

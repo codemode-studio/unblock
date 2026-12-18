@@ -185,8 +185,11 @@ const runsOf = (engine: Engine.Engine, automation: Automation) =>
 const test = <A, E>(effect: Effect.Effect<A, E, Scope.Scope>) =>
   Effect.runPromise(effect.pipe(Effect.scoped, Effect.provide(TestClock.layer())));
 
-/** A run queued behind a full slot by a caller at auto-accept-edits, its automation then raised to full access. */
-const queuedThenRaised = (how: "slot frees" | "restart") =>
+/**
+ * A run queued behind a full slot by a caller at auto-accept-edits, as an event or by hand, its
+ * automation then raised to full access and that caller running it by hand once more.
+ */
+const queuedThenRaised = (cause: "event" | "by hand", how: "slot frees" | "restart") =>
   test(
     Effect.gen(function* () {
       const fake = yield* fakeThreads();
@@ -204,18 +207,21 @@ const queuedThenRaised = (how: "slot frees" | "restart") =>
       yield* engine.runNow(holder.id);
       yield* Queue.take(fake.started);
       yield* TestClock.adjust(1);
-      yield* engine.fire({
-        automationId: raised.id,
-        triggerId: "event",
-        level: "auto-accept-edits",
-      });
+      const byHand = engine.runNow(raised.id, { level: "auto-accept-edits" });
+      yield* cause === "by hand"
+        ? byHand
+        : engine.fire({ automationId: raised.id, triggerId: "event", level: "auto-accept-edits" });
       yield* engine.update(raised.id, { accessMode: "full-access" }, { who: "person" });
+      const late = yield* Effect.match(byHand, {
+        onFailure: (refused) => refused.message,
+        onSuccess: (run) => run.status,
+      });
       const after =
         how === "slot frees"
           ? engine
           : (yield* Effect.andThen(first.stop, engineOn(storage, fake.threads, 1))).engine;
       yield* fake.end("thread-1");
-      return { runs: yield* runsOf(after, raised), threads: fake.count() };
+      return { runs: yield* runsOf(after, raised), threads: fake.count(), late };
     }),
   );
 
@@ -665,10 +671,16 @@ describe("automations", () => {
     });
   });
 
-  it("starts no queued run above the level of whoever caused it once the automation's access is raised, when its slot frees or after a restart", async () => {
-    const skipped = { runs: [{ status: "skipped", threadId: null }], threads: 1 };
-    expect(await queuedThenRaised("slot frees")).toEqual(skipped);
-    expect(await queuedThenRaised("restart")).toEqual(skipped);
+  it("starts no queued run above the level of whoever caused it, by an event or by hand, once the automation's access is raised, when its slot frees or after a restart", async () => {
+    const skipped = {
+      runs: [{ status: "skipped", threadId: null }],
+      threads: 1,
+      late: "raised works at full-access, which needs that level; this caller has auto-accept-edits.",
+    };
+    expect(await queuedThenRaised("by hand", "slot frees")).toEqual(skipped);
+    expect(await queuedThenRaised("by hand", "restart")).toEqual(skipped);
+    expect(await queuedThenRaised("event", "slot frees")).toEqual(skipped);
+    expect(await queuedThenRaised("event", "restart")).toEqual(skipped);
   });
 
   it("schedules a timed trigger again when its kind comes back after being away at its due time", async () => {
