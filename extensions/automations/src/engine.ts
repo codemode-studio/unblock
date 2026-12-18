@@ -122,7 +122,13 @@ const RAISED =
   "The automation's access was raised above the level of whoever caused this run before it started.";
 export const MAX_AUTOMATIONS = 100;
 
-const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+const keysSorted = (_key: string, value: unknown) =>
+  value !== null && typeof value === "object" && !Array.isArray(value)
+    ? Object.fromEntries(Object.entries(value).toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+    : value;
+
+const sameJson = (a: unknown, b: unknown) =>
+  JSON.stringify(a, keysSorted) === JSON.stringify(b, keysSorted);
 
 const executionConfigDigest = (automation: Automation, triggerId: string) =>
   JSON.stringify({

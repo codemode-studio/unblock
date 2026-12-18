@@ -680,7 +680,7 @@ describe("automations", () => {
   );
 
   it(
-    "runs a thread's agent's command action as that thread, so it edits no bot's memory but its own even once a person renames the automation, and a person's as before",
+    "runs a thread's agent's command action as that thread, so it edits no bot's memory but its own even once a person renames the automation or saves the same action again, and a person's as before",
     SLOW,
     async () => {
       const agent = { who: "agent", level: "auto-accept-edits", thread: "thread-parent" } as const;
@@ -721,6 +721,14 @@ describe("automations", () => {
             action: writes("swapped.md").action,
           });
           yield* invoke("automations.update", { automationId: taken.id, name: "Renamed" });
+          yield* invoke("automations.update", {
+            automationId: taken.id,
+            action: {
+              kind: "command",
+              command: "bots.memoryWrite",
+              input: { content: "nope", path: "swapped.md", bot: bot.id },
+            },
+          });
           return {
             direct: yield* why(
               invokeAs(agent, "bots.memoryWrite", writes("direct.md").action.input),
