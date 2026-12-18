@@ -40,11 +40,12 @@ Agent orchestration follows [T3 Code](https://github.com/pingdotgg/t3code).
 ## Development
 
 Requires Node 22.20 or newer and [Vite+](https://viteplus.dev) (`vp`), which
-runs every task here and drives pnpm underneath.
+runs every task here and drives pnpm underneath. The desktop app needs Rust
+through rustup, which installs the toolchain `apps/app` pins.
 
 ```sh
-vp i
-vp run check    # format check, lint, typecheck, tests
+vp i --frozen-lockfile
+vp run check    # format check, lint, typecheck, tests, then Clippy and tests for the Rust desktop app
 ```
 
 With Rust and a graphical desktop, `vp run desktop` opens the same home as

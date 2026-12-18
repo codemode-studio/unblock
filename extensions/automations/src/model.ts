@@ -1,4 +1,4 @@
-import { CallerKind } from "@unblock/contracts/caller";
+import { AccessLevel, CallerKind } from "@unblock/contracts/caller";
 import * as Schema from "effect/Schema";
 
 export const AutomationId = Schema.String.check(Schema.isPattern(/^automation-[a-z0-9-]+$/)).pipe(
@@ -137,6 +137,8 @@ export const Run = Schema.Struct({
   data: Schema.optional(Schema.Json),
   /** Snapshot digest of the execution configuration when a webhook run was accepted. */
   configDigest: Schema.optional(Schema.String),
+  /** The level of whoever caused the run, by hand or through a trigger anyone can cause a firing of. */
+  level: Schema.optional(AccessLevel),
   /** The command a command action ran, set as it starts. */
   command: Schema.optional(Schema.String),
   /** What that command returned, cut at 16 KB. */
@@ -181,6 +183,8 @@ export const Automation = Schema.Struct({
   createdBy: CreatedBy,
   /** Who made the latest change, or created it when nobody has changed it since. */
   updatedBy: CreatedBy,
+  /** Who set what it does: its maker, then whoever last changed its action. */
+  actionBy: Schema.optional(CreatedBy),
   createdAt: Millis,
   updatedAt: Millis,
   /** When each timed trigger is next due, by trigger id. */
@@ -189,6 +193,19 @@ export const Automation = Schema.Struct({
   lastRun: Schema.NullOr(RunSummary),
 });
 export type Automation = typeof Automation.Type;
+
+/** Who set what `automation` does. One kept before `actionBy` answers its agent, when one made or last changed it. */
+export const actionBy = (
+  automation: Pick<Automation, "actionBy" | "createdBy" | "updatedBy">,
+): typeof CreatedBy.Type => {
+  const makers = [automation.updatedBy, automation.createdBy];
+  return (
+    automation.actionBy ??
+    makers.find((by) => by.who === "agent" && by.thread !== undefined) ??
+    makers.find((by) => by.who === "agent") ??
+    automation.updatedBy
+  );
+};
 
 export const summaryOf = (run: Run): RunSummary => ({
   id: run.id,

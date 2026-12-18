@@ -28,25 +28,27 @@ export const mcp = Effect.fnUntraced(function* (level: AccessLevel, short: boole
   yield* kernel["command.list"]();
 
   let generation = 0;
-  let listing: ReadonlyArray<CommandEntry> | undefined;
-  const listed = Effect.suspend(() => {
-    if (listing !== undefined) return Effect.succeed(listing);
-    const asked = generation;
-    return reachable(kernel["command.list"]({ schemas: "input", caller })).pipe(
-      Effect.tap((fresh) =>
+  const untilExtensionsChange = <E>(list: Effect.Effect<ReadonlyArray<CommandEntry>, E>) => {
+    let kept: { readonly generation: number; readonly list: ReadonlyArray<CommandEntry> };
+    return Effect.suspend(() => {
+      if (kept?.generation === generation) return Effect.succeed(kept.list);
+      const asked = generation;
+      return Effect.tap(list, (fresh) =>
         Effect.sync(() => {
-          if (asked === generation) listing = fresh;
+          if (asked === generation) kept = { generation: asked, list: fresh };
         }),
-      ),
-    );
-  });
+      );
+    });
+  };
 
   const context = yield* Layer.build(
     McpServer.layerStdio({
       ...McpTools.server,
       registrations: McpTools.tools({
-        list: reachable(kernel["command.list"]()),
-        listed,
+        list: untilExtensionsChange(reachable(kernel["command.list"]())),
+        listed: untilExtensionsChange(
+          reachable(kernel["command.list"]({ schemas: "input", caller })),
+        ),
         level: Effect.succeed(level),
         short: Effect.succeed(short),
         invoke: (id, input) => reachable(kernel["command.invoke"]({ id, input, caller })),
@@ -58,7 +60,6 @@ export const mcp = Effect.fnUntraced(function* (level: AccessLevel, short: boole
     Stream.tap(() =>
       Effect.sync(() => {
         generation += 1;
-        listing = undefined;
       }),
     ),
   );

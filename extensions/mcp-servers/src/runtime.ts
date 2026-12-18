@@ -58,6 +58,8 @@ export interface Remote {
 export interface Spec {
   readonly server: string;
   readonly threadId: string;
+  /** The server's configuration generation this was read at; an older one never starts. */
+  readonly generation: number;
   readonly transport: Program | Remote;
   /** The values of the server's secrets, replaced in all it says. */
   readonly secrets: ReadonlyArray<string>;
@@ -99,6 +101,12 @@ interface Running {
   tools: ReadonlyArray<McpSchema.Tool>;
   busy: number;
   lastUsed: number;
+}
+
+interface Starting {
+  readonly server: string;
+  readonly threadId: string;
+  readonly started: Deferred.Deferred<Running, Command.Failure>;
 }
 
 const keyOf = (server: string, threadId: string) => `${server}\u0000${threadId}`;
@@ -169,10 +177,11 @@ const resultOf = (result: McpSchema.CallToolResult, secrets: ReadonlyArray<strin
   };
 };
 
-export const make = Effect.gen(function* () {
+/** `generationOf` counts the changes to a server's configuration, so a spec read before one is refused. */
+export const make = Effect.fnUntraced(function* (generationOf: (server: string) => number) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const running = new Map<string, Running>();
-  const starting = new Map<string, Deferred.Deferred<Running, Command.Failure>>();
+  const starting = new Map<string, Starting>();
   const timers = yield* FiberMap.make<string>();
   const background = yield* FiberSet.make();
 
@@ -199,14 +208,18 @@ export const make = Effect.gen(function* () {
       ),
     );
 
-  const stopWhere = (matches: (entry: Running) => boolean) =>
-    Effect.suspend(() =>
-      Effect.forEach(
+  /** Stops what matches; a start still under way is forgotten, and stops when it ends. */
+  const stopWhere = (matches: (entry: Running | Starting) => boolean) =>
+    Effect.suspend(() => {
+      for (const [key, entry] of starting) {
+        if (matches(entry)) starting.delete(key);
+      }
+      return Effect.forEach(
         [...running].filter(([, entry]) => matches(entry)).map(([key]) => key),
         stop,
         { concurrency: "unbounded", discard: true },
-      ),
-    );
+      );
+    });
 
   yield* Effect.addFinalizer(() => stopWhere(() => true));
 
@@ -293,21 +306,43 @@ export const make = Effect.gen(function* () {
   /** The thread's process of a server, started when it first needs it. */
   const acquire = (spec: Spec): Effect.Effect<Running, Command.Failure> =>
     Effect.suspend(() => {
+      const current = () => spec.generation === generationOf(spec.server);
+      const changedBefore = Effect.fail(
+        fail(`${spec.server} changed before it started. Call it again.`),
+      );
+      if (!current()) return changedBefore;
       const key = keyOf(spec.server, spec.threadId);
       const found = running.get(key);
       if (found !== undefined) return Effect.succeed(found);
       const pending = starting.get(key);
-      if (pending !== undefined) return Deferred.await(pending);
-      const started = Deferred.makeUnsafe<Running, Command.Failure>();
-      starting.set(key, started);
+      if (pending !== undefined) return Deferred.await(pending.started);
+      const mine: Starting = {
+        server: spec.server,
+        threadId: spec.threadId,
+        started: Deferred.makeUnsafe<Running, Command.Failure>(),
+      };
+      starting.set(key, mine);
+      const unchanged = () => starting.get(key) === mine && current();
       return makeRoom.pipe(
-        Effect.andThen(launch(spec)),
-        Effect.tap((entry) => Effect.sync(() => running.set(key, entry))),
+        Effect.andThen(Effect.suspend(() => (unchanged() ? launch(spec) : changedBefore))),
+        Effect.flatMap((entry) => {
+          if (unchanged()) {
+            running.set(key, entry);
+            return Effect.succeed(entry);
+          }
+          return Scope.close(entry.scope, Exit.void).pipe(
+            Effect.andThen(
+              Effect.fail(fail(`${spec.server} changed while it was starting. Call it again.`)),
+            ),
+          );
+        }),
         Effect.onExit((exit) =>
-          Effect.sync(() => starting.delete(key)).pipe(
+          Effect.sync(() => {
+            if (starting.get(key) === mine) starting.delete(key);
+          }).pipe(
             Effect.andThen(
               Deferred.done(
-                started,
+                mine.started,
                 Exit.hasInterrupts(exit)
                   ? Exit.fail(fail(`${spec.server} was still starting when its caller left.`))
                   : exit,
@@ -380,4 +415,4 @@ export const make = Effect.gen(function* () {
   };
 });
 
-export type Runtime = Effect.Success<typeof make>;
+export type Runtime = Effect.Success<ReturnType<typeof make>>;

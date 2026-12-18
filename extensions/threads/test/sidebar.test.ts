@@ -27,6 +27,7 @@ import {
   toSortableTimestamp,
 } from "@unblock/orchestration-client-runtime/state/threadSort";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
@@ -483,17 +484,21 @@ const sidebarOver = (options: {
   readonly counts?: () => ReadonlyArray<{ readonly projectId: ProjectId; readonly count: number }>;
   readonly journal?: Sidebar.Journal;
   readonly after?: number;
+  readonly window?: string;
 }) =>
   Effect.gen(function* () {
-    const shellItems = yield* Queue.unbounded<OrchestrationV2ShellStreamItem>();
+    const shellItems = yield* Queue.unbounded<Sidebar.ShellItem>();
     const out = yield* Queue.unbounded<{
       readonly sequence: number;
       readonly item: Sidebar.Item;
     }>();
+    const asked = yield* Deferred.make<number | undefined>();
     yield* Sidebar.fromShell(
-      Stream.fromQueue(shellItems),
+      (shellAfter) =>
+        Stream.unwrap(Effect.as(Deferred.succeed(asked, shellAfter), Stream.fromQueue(shellItems))),
       {
         environmentId,
+        window: options.window ?? "recent",
         countOlderSettled: () => Effect.sync(() => options.counts?.() ?? []),
         journal: options.journal ?? (yield* Sidebar.makeJournal),
       },
@@ -502,11 +507,13 @@ const sidebarOver = (options: {
       Stream.runForEach((sequenced) => Queue.offer(out, sequenced)),
       Effect.forkScoped,
     );
-    const offer = (item: OrchestrationV2ShellStreamItem) => Queue.offer(shellItems, item);
+    const offer = (item: Sidebar.ShellItem) => Queue.offer(shellItems, item);
     const takeSequenced = Queue.take(out);
     const take = Effect.map(takeSequenced, ({ item }) => item);
     const idle = Effect.map(Queue.poll(out), (next) => next._tag === "None");
-    return { offer, take, takeSequenced, idle };
+    /** The shell sequence the sidebar asked the shell to go on after, or undefined for a snapshot. */
+    const shellAskedAfter = Deferred.await(asked);
+    return { offer, take, takeSequenced, idle, shellAskedAfter };
   });
 
 const updated = (
@@ -833,6 +840,70 @@ describe("resuming the sidebar", () => {
         });
         yield* current.offer(snapshotNow("2026-05-20T00:00:00.000Z"));
         assert.deepStrictEqual(yield* current.take, { kind: "resumed" });
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "asks the shell only for what came after the state a client resumes from, and for a snapshot when that state was sent for another window",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(nowMs);
+        const journal = yield* Sidebar.makeJournal;
+        const projects = [project("project-a")];
+        const renamed = shell("plain", { title: "Renamed" });
+        const later = shell("later", { title: "Came later" });
+
+        const live = yield* sidebarOver({ journal });
+        yield* live.offer(snapshotOf([shell("plain"), shell("other")], projects));
+        let client = fold(
+          { rows: new Map(), projects: new Map(), olderSettled: [] },
+          yield* live.take,
+        );
+        yield* live.offer(updated(7, renamed));
+        const seen = yield* live.takeSequenced;
+        client = fold(client, seen.item);
+
+        const resumed = yield* sidebarOver({ journal, after: seen.sequence });
+        const askedAfter = yield* resumed.shellAskedAfter;
+        yield* resumed.offer(updated(9, later));
+        const missed = yield* resumed.take;
+        yield* resumed.offer(Sidebar.CAUGHT_UP);
+        const end = yield* resumed.take;
+
+        const current = yield* sidebarOver({ journal, after: seen.sequence });
+        yield* current.offer(Sidebar.CAUGHT_UP);
+        const onlyResumed = yield* current.take;
+
+        const fresh = yield* sidebarOver({ journal });
+        yield* fresh.offer(snapshotOf([renamed, shell("other"), later], projects));
+        const expected = fold(
+          { rows: new Map(), projects: new Map(), olderSettled: [] },
+          yield* fresh.take,
+        );
+
+        const otherWindow = yield* sidebarOver({
+          journal,
+          after: seen.sequence,
+          window: "everything",
+        });
+
+        assert.deepStrictEqual(
+          {
+            askedAfter,
+            missed: missed.kind === "row.updated" ? missed.row.threadId : missed.kind,
+            end,
+            onlyResumed,
+            otherWindowAskedAfter: yield* otherWindow.shellAskedAfter,
+          },
+          {
+            askedAfter: 7,
+            missed: "later",
+            end: { kind: "resumed" },
+            onlyResumed: { kind: "resumed" },
+            otherWindowAskedAfter: undefined,
+          },
+        );
+        assert.deepStrictEqual(comparable(fold(client, missed)), comparable(expected));
       }).pipe(Effect.scoped),
   );
 });

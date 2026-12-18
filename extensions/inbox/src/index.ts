@@ -199,13 +199,13 @@ const NOT_FOLLOWED =
   "The inbox stream includes every project. Use inbox_list to read this thread's project.";
 const OTHER_PROJECT = "A thread's agent can list inbox items only for its own project.";
 
-const threadAgent = (caller: Caller) => caller.thread !== undefined && caller.origin === undefined;
+const threadAgent = (caller: Caller) => caller.thread !== undefined;
 
 const projectOf = Effect.fnUntraced(function* (
   caller: Caller,
   offer: Workspaces.Implementation | undefined,
 ) {
-  if (caller.thread === undefined || caller.origin !== undefined) return undefined;
+  if (caller.thread === undefined) return undefined;
   const found = offer === undefined ? undefined : yield* offer.thread(caller.thread);
   if (found === undefined) {
     return yield* refuse(`There is no thread ${caller.thread} to read the inbox for.`);
@@ -303,7 +303,7 @@ export default Extension.make({
                   url: change.item.url,
                 },
               },
-              { who: "automation", level: "auto-accept-edits" },
+              { who: "automation", level: "full-access" },
             )
             .pipe(Effect.ignore);
         }),
@@ -351,7 +351,7 @@ export default Extension.make({
         const projects = yield* projectsToRead.pipe(Effect.mapError(refuse));
         const checkout = projects.find((entry) => entry.projectId === project);
         if (!checkout) return yield* refuse("This project is no longer active. Refresh the inbox.");
-        const as = { who: "automation", level: caller.level } as const;
+        const as = { who: "automation", level: caller.level, for: caller } as const;
         const { threadId } = yield* calls
           .run(
             "threads.create",

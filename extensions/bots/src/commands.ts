@@ -1,4 +1,4 @@
-import { type Caller, rank } from "@unblock/contracts/caller";
+import { type Caller, mayGrant, rank } from "@unblock/contracts/caller";
 import { Collection, Command, Setting, Store, Stream } from "@unblock/sdk";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -334,7 +334,7 @@ const explain = (error: { readonly message: string }) =>
   new Command.Failure({ reason: error.message });
 
 const within = (caller: Caller, mode: AccessMode, doing: string) =>
-  rank(caller.level) >= rank(mode)
+  mayGrant(caller, mode)
     ? Effect.void
     : refuse(`${doing} works at ${mode}, which needs that level; this caller has ${caller.level}.`);
 
@@ -349,6 +349,17 @@ const resolveBot = (
     if (own !== undefined) return own;
     return yield* refuse("Specify bot (its id or name), or call from a bot's own thread.");
   });
+
+/** A thread's agent changes only the bot whose thread it is; a person or their agent is not held to it. */
+const ownBotOnly = (ready: Engine.Engine, caller: Caller, bot: Bot, refusal: string) =>
+  caller.thread === undefined
+    ? Effect.void
+    : Effect.flatMap(ready.findByThread(caller.thread), (callerBot) =>
+        callerBot?.id === bot.id ? Effect.void : refuse(refusal),
+      );
+
+const notItsThread = (doing: string, bot: Bot) =>
+  `A thread's agent can ${doing} only the bot whose thread it is, not ${bot.name}.`;
 
 export const register = Effect.fnUntraced(function* (options: {
   readonly engine: Deferred.Deferred<Engine.Engine>;
@@ -442,6 +453,7 @@ export const register = Effect.fnUntraced(function* (options: {
       const ready = yield* engine;
       const before = yield* ready.find(ref).pipe(Effect.mapError(explain));
       yield* within(caller, before.accessMode, `Changing ${before.name}, which`);
+      yield* ownBotOnly(ready, caller, before, notItsThread("change", before));
       if (change.accessMode !== undefined) {
         yield* within(caller, change.accessMode, "The change");
       }
@@ -455,6 +467,7 @@ export const register = Effect.fnUntraced(function* (options: {
       const ready = yield* engine;
       const before = yield* ready.find(ref).pipe(Effect.mapError(explain));
       yield* within(caller, before.accessMode, `Deleting ${before.name}, which`);
+      yield* ownBotOnly(ready, caller, before, notItsThread("delete", before));
       yield* ready.remove(before.id).pipe(Effect.mapError(explain));
       return { removed: true };
     }),
@@ -465,10 +478,7 @@ export const register = Effect.fnUntraced(function* (options: {
       const ready = yield* engine;
       const bot = yield* resolveBot(ready, input.bot, caller);
       yield* within(caller, bot.accessMode, `Adding a routine to ${bot.name}, which`);
-      const callerBot = yield* ready.findByThread(caller.thread);
-      if (callerBot !== undefined && callerBot.id !== bot.id) {
-        return yield* refuse(`Bot ${callerBot.name} cannot add routines to ${bot.name}.`);
-      }
+      yield* ownBotOnly(ready, caller, bot, notItsThread("add routines to", bot));
       return yield* ready
         .addRoutine({
           botId: bot.id,
@@ -488,10 +498,7 @@ export const register = Effect.fnUntraced(function* (options: {
       const ready = yield* engine;
       const bot = yield* resolveBot(ready, input.bot, caller);
       yield* within(caller, bot.accessMode, `Removing a routine from ${bot.name}, which`);
-      const callerBot = yield* ready.findByThread(caller.thread);
-      if (callerBot !== undefined && callerBot.id !== bot.id) {
-        return yield* refuse(`Bot ${callerBot.name} cannot remove routines from ${bot.name}.`);
-      }
+      yield* ownBotOnly(ready, caller, bot, notItsThread("remove routines from", bot));
       return yield* ready.removeRoutine(bot.id, input.automationId).pipe(Effect.mapError(explain));
     }),
   );
@@ -501,14 +508,12 @@ export const register = Effect.fnUntraced(function* (options: {
       const ready = yield* engine;
       const bot = yield* resolveBot(ready, input.bot, caller);
       yield* within(caller, bot.accessMode, `Consolidating ${bot.name}'s memory, which`);
-      if (caller.thread !== undefined) {
-        const callerBot = yield* ready.findByThread(caller.thread);
-        if (callerBot === undefined || callerBot.id !== bot.id) {
-          return yield* refuse(
-            `A thread's agent can consolidate only its own bot's memory, not ${bot.name}'s.`,
-          );
-        }
-      }
+      yield* ownBotOnly(
+        ready,
+        caller,
+        bot,
+        `A thread's agent can consolidate only its own bot's memory, not ${bot.name}'s.`,
+      );
       return yield* ready
         .consolidate({ botId: bot.id, force: input.force })
         .pipe(Effect.mapError(explain));
@@ -556,12 +561,7 @@ export const register = Effect.fnUntraced(function* (options: {
     Effect.gen(function* () {
       const ready = yield* engine;
       const bot = yield* resolveBot(ready, input.bot, caller);
-      const callerBot = yield* ready.findByThread(caller.thread);
-      if (callerBot !== undefined && callerBot.id !== bot.id) {
-        return yield* refuse(
-          `Bot ${callerBot.name} cannot start a coding thread on behalf of ${bot.name}.`,
-        );
-      }
+      yield* ownBotOnly(ready, caller, bot, notItsThread("start a coding thread for", bot));
       const accessMode = input.accessMode ?? bot.accessMode;
       yield* within(caller, accessMode, "Starting this thread");
       if (rank(accessMode) > rank(bot.accessMode)) {
@@ -605,14 +605,12 @@ export const register = Effect.fnUntraced(function* (options: {
       const ready = yield* engine;
       const bot = yield* resolveBot(ready, input.bot, caller);
       yield* within(caller, bot.accessMode, `Editing ${bot.name}'s memory, which`);
-      if (caller.thread !== undefined) {
-        const callerBot = yield* ready.findByThread(caller.thread);
-        if (callerBot === undefined || callerBot.id !== bot.id) {
-          return yield* refuse(
-            `A thread's agent can edit only its own bot's memory, not ${bot.name}'s.`,
-          );
-        }
-      }
+      yield* ownBotOnly(
+        ready,
+        caller,
+        bot,
+        `A thread's agent can edit only its own bot's memory, not ${bot.name}'s.`,
+      );
       if (input.delete === true) {
         const deleted = yield* Memory.deleteNote(bot.memoryPath, input.path).pipe(
           Effect.mapError(explain),

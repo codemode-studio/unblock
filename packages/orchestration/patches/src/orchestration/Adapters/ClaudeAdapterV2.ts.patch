@@ -14,7 +14,27 @@
    }
  }
  
-@@ -2042,7 +2047,6 @@ export const layerQueryRunner: Layer.Layer<
+@@ -1208,6 +1213,19 @@ function claudeProcessExitFailure(
+   return exit === undefined ? undefined : { message: `${exit.status}.`, code: exit.code };
+ }
+ 
++function claudeFailureTags(error: unknown): ReadonlyArray<string> {
++  const tags: Array<string> = [];
++  for (
++    let at = error;
++    typeof at === "object" && at !== null && tags.length < 8;
++    at = Reflect.get(at, "cause")
++  ) {
++    const tag: unknown = Reflect.get(at, "_tag");
++    tags.push(typeof tag === "string" ? tag : at instanceof Error ? at.name : "unknown");
++  }
++  return tags;
++}
++
+ function closeClaudeQuery(queryRuntime: ClaudeQuery) {
+   return Effect.try({
+     try: () => queryRuntime.close(),
+@@ -2042,7 +2060,6 @@ export const layerQueryRunner: Layer.Layer<
        let answered = false;
        let conversationMissing = false;
        const appendStderr = (text: string) => {
@@ -22,7 +42,7 @@
          stderrTail = (stderrTail + text).slice(-CLAUDE_STDERR_TAIL_LENGTH);
        };
        let descendants: ReturnType<typeof trackDescendants> | undefined;
-@@ -2088,7 +2092,10 @@ export const layerQueryRunner: Layer.Layer<
+@@ -2088,7 +2105,10 @@ export const layerQueryRunner: Layer.Layer<
              else child.once("spawn", () => child.pid !== undefined && hold(child.pid));
              child.once("exit", stopScope);
            }
@@ -34,7 +54,7 @@
            return child;
          });
        let spawnedProcess: ClaudeSpawnedProcess | undefined;
-@@ -2218,18 +2225,15 @@ export const layerQueryRunner: Layer.Layer<
+@@ -2218,19 +2238,15 @@ export const layerQueryRunner: Layer.Layer<
            Stream.catch((cause) =>
              Stream.fromEffect(
                Effect.gen(function* () {
@@ -55,11 +75,12 @@
                    yield* Effect.logWarning("orchestration-v2.claude-startup-exit", {
                      threadId: input.threadId,
 -                    status: startupExit.status,
+-                    stderr: stderrTail,
 +                    status: exitInfo.status,
-                     stderr: stderrTail,
                    });
                  }
-@@ -2239,9 +2243,9 @@ export const layerQueryRunner: Layer.Layer<
+                 return yield* queryRunnerError(
+@@ -2239,9 +2255,9 @@ export const layerQueryRunner: Layer.Layer<
                      : conversationMissing ||
                          (!answered && stderrTail.includes(CLAUDE_CONVERSATION_NOT_FOUND))
                        ? new ClaudeConversationNotFoundError({ cause })
@@ -71,7 +92,7 @@
                              guidance: providerProcessExitGuidance(stderrTail),
                              cause,
                            })
-@@ -2794,23 +2798,6 @@ function splitClaudeSleepTimerSteps(tail: string): string[] | undefined {
+@@ -2794,23 +2810,6 @@ function splitClaudeSleepTimerSteps(tail: string): string[] | undefined {
  
  const LISTED_BACKGROUND_TASK_IDS_MAX = 256;
  
@@ -95,7 +116,7 @@
  // Claude reads a CLAUDE.md that names a missing browser CLI as the user asking for it, and installs it.
  const CLAUDE_BROWSER_INSTRUCTIONS = `${UNBLOCK_BROWSER_TOOL_INSTRUCTIONS.trim()} A browser tool that project docs name but that is not installed is no reason to switch: use preview, and do not install it.`;
  
-@@ -3017,13 +3004,12 @@ export function makeClaudeQueryOptions(input: {
+@@ -3017,13 +3016,12 @@ export function makeClaudeQueryOptions(input: {
          buildRuntimeInstructions({
            harness: "Claude Code",
            agentFeedback,
@@ -110,7 +131,7 @@
                (browserInstructions ? `\n${CLAUDE_BROWSER_INSTRUCTIONS}\n` : "") +
                (deviceInstructions
                  ? `\n${UNBLOCK_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH}\n`
-@@ -3155,29 +3141,6 @@ export const readClaudeLaunchArgSettings = Effect.fn("ClaudeAdapterV2.readLaunch
+@@ -3155,29 +3153,6 @@ export const readClaudeLaunchArgSettings = Effect.fn("ClaudeAdapterV2.readLaunch
  
  export const CLAUDE_UNBLOCK_MCP_TOOL_WILDCARD = "mcp__un__*";
  
@@ -140,7 +161,7 @@
  // The name this adapter registers Unblock's MCP server under, and so the one Claude gives for it.
  const CLAUDE_UNBLOCK_MCP_SERVER = "un";
  
-@@ -3202,7 +3165,7 @@ export function claudeMcpQueryOverrides(input: {
+@@ -3202,7 +3177,7 @@ export function claudeMcpQueryOverrides(input: {
    }
    const tools = session.tools ?? McpProviderSession.EMPTY_MCP_PROVIDER_SESSION_TOOLS;
    const mcpAllowedTools = input.readOnlySandbox
@@ -149,7 +170,16 @@
      : [CLAUDE_UNBLOCK_MCP_TOOL_WILDCARD];
    // The user's servers are not pre-approved: full access already skips the
    // prompt, so an allow rule would only bypass the modes that ask to approve.
-@@ -15594,13 +15557,16 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
+@@ -11857,7 +11832,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
+               providerSessionId: input.providerSessionId,
+               providerThreadId: context.input.providerThread.id,
+               providerTurnId: context.providerTurnId,
+-              cause,
++              error: claudeFailureTags(Cause.squash(cause)),
+             });
+           }
+         });
+@@ -15594,13 +15569,16 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
              promptSuggestions:
                !isDelegatedAppThread(turnInput.appThread) && (yield* promptSuggestionsEnabled),
              ...(sdkSettings === undefined ? {} : { sdkSettings }),

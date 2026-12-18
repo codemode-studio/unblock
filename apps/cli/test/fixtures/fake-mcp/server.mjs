@@ -1,6 +1,6 @@
 // A stdio MCP server for tests. Its state folder, the first argument, says how it behaves
-// (`mode`: hang, exit or flood on a call, or hang-list on listing its tools; `tools.json`: the
-// tools it lists) and gets what it saw (`log`: each start, call and exit with its pid; `token`:
+// (`mode`: hang, exit or flood on a call, hang-list on listing its tools, or hold-list to list
+// them only once the mode changes; `tools.json`: the tools it lists) and gets what it saw (`log`: each start, call and exit with its pid; `token`:
 // the NOTES_TOKEN it was given; `environment`: its environment at start, as JSON; `found`: what
 // a `planted` file in the folder it started in held, empty when there was none).
 import * as fs from "node:fs";
@@ -74,7 +74,14 @@ const answer = (message) => {
   }
   if (method === "tools/list") {
     if (read("mode") === "hang-list") return;
-    return send({ id, result: { tools: tools() } });
+    const list = () => send({ id, result: { tools: tools() } });
+    if (read("mode") !== "hold-list") return list();
+    const watcher = fs.watch(state, () => {
+      if (read("mode") === "hold-list") return;
+      watcher.close();
+      list();
+    });
+    return;
   }
   if (method !== "tools/call") {
     return send({ id, error: { code: -32601, message: `No method ${method}` } });

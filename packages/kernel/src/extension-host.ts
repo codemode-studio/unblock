@@ -36,7 +36,6 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import * as PubSub from "effect/PubSub";
 import type * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -49,6 +48,7 @@ import { Commands } from "./commands.ts";
 import { Credentials as KernelCredentials } from "./credentials.ts";
 import { Devices } from "./devices.ts";
 import { ExtensionLoadError, ExtensionLoader } from "./extension-loader.ts";
+import * as Feeds from "./feeds.ts";
 import { Links } from "./links.ts";
 import * as KernelRegistry from "./registry.ts";
 import { Settings } from "./settings.ts";
@@ -116,6 +116,7 @@ interface Loaded {
 
 const RELOAD_DEBOUNCE = "100 millis";
 const TRIAL_LIMIT = "10 seconds";
+const ACTIVATION_LIMIT = "30 seconds";
 const SLOW_UNLOAD = "10 seconds";
 const WATCH_RESTART_DELAY = 100;
 const WATCH_RETRY_LIMIT = 5_000;
@@ -323,7 +324,7 @@ const make = Effect.gen(function* () {
   }
 
   let loads = 0;
-  const changes = yield* PubSub.unbounded<ExtensionEvent>();
+  const changes = Feeds.make<ExtensionEvent>();
   const oneAtATime = yield* Semaphore.make(1);
   const walking = yield* Semaphore.make(WALK_CONCURRENCY);
   const loadedAtStart = yield* Deferred.make<void>();
@@ -736,18 +737,23 @@ const make = Effect.gen(function* () {
       Effect.flatMap((services) =>
         withServices(id, manifest, locales, services, extension.activate),
       ),
+      Effect.timeoutOption(ACTIVATION_LIMIT),
       Scope.provide(inner),
       Effect.exit,
     );
-    if (Exit.isSuccess(exit)) return { scope: outer };
+    if (Exit.isSuccess(exit) && Option.isSome(exit.value)) return { scope: outer };
     yield* Scope.close(outer, exit);
-    return { reason: `Activation failed: ${Cause.pretty(exit.cause)}` };
+    return {
+      reason: Exit.isSuccess(exit)
+        ? `Activation did not finish within ${ACTIVATION_LIMIT}.`
+        : `Activation failed: ${Cause.pretty(exit.cause)}`,
+    };
   });
 
   const publish = (id: ExtensionId, next: Loaded) =>
     Effect.sync(() => loaded.set(id, next)).pipe(
       Effect.andThen(logStatus(next.status)),
-      Effect.andThen(PubSub.publish(changes, { _tag: "Updated", status: next.status })),
+      Effect.andThen(changes.publish({ _tag: "Updated", status: next.status })),
     );
 
   const refreshCanDisable = Effect.fnUntraced(function* () {
@@ -756,7 +762,7 @@ const make = Effect.gen(function* () {
       if (entry.status.canDisable === nextCanDisable) continue;
       const status: ExtensionStatus = { ...entry.status, canDisable: nextCanDisable };
       loaded.set(otherId, { ...entry, status });
-      yield* PubSub.publish(changes, { _tag: "Updated", status });
+      yield* changes.publish({ _tag: "Updated", status });
     }
   });
 
@@ -915,7 +921,7 @@ const make = Effect.gen(function* () {
         );
       }
       yield* Effect.logDebug("Extension removed").pipe(Effect.annotateLogs({ extension: id }));
-      yield* PubSub.publish(changes, { _tag: "Removed", id });
+      yield* changes.publish({ _tag: "Removed", id });
       yield* refreshCanDisable();
       return true;
     }
@@ -1324,13 +1330,12 @@ const make = Effect.gen(function* () {
   return ExtensionHost.of({
     list: statuses,
     unloading: Effect.sync(() => [...unloading]),
-    watch: Stream.unwrap(
-      Effect.gen(function* () {
-        const subscription = yield* PubSub.subscribe(changes);
-        const snapshot: ExtensionEvent = { _tag: "Snapshot", extensions: yield* statuses };
-        return Stream.concat(Stream.succeed(snapshot), Stream.fromSubscription(subscription));
-      }),
-    ),
+    watch: changes.subscribe<ExtensionEvent, ExtensionEvent, never, never>({
+      snapshot: Effect.map(statuses, (all) => ({ _tag: "Snapshot", extensions: all })),
+      first: (snapshot) => [snapshot],
+      again: (snapshot) => [snapshot],
+      each: (event) => [event],
+    }),
   });
 });
 

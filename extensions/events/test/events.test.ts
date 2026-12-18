@@ -8,6 +8,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import * as Engine from "../src/engine.ts";
 import { matchesEvent, matchesPayload, matchesTopic } from "../src/match.ts";
+import { STREAM_BUFFER } from "../src/model.ts";
 import * as Trigger from "../src/trigger.ts";
 
 const memoryStorage = (): Store.Storage["Service"] => {
@@ -144,6 +145,39 @@ describe("events engine", () => {
     expect(reloaded.all.events.map((e) => e.seq)).toEqual([3, 4, 5]);
   });
 
+  it("holds a stream reader that stopped no more than its buffer, then gives it a fresh snapshot and the events after it", async () => {
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const engine = yield* Engine.make();
+        const live = (yield* engine.subscribeLive)({ pattern: "ci.*", limit: 2, afterSeq: 0 });
+        const published = STREAM_BUFFER + 4;
+        for (let index = 0; index < published; index++) {
+          yield* engine.publish({
+            topic: index % 2 === 0 ? "ci.failed" : "bot.said",
+            source: "ci",
+          });
+        }
+        const next = Effect.map(Stream.runCollect(Stream.take(live, 1)), ([item]) =>
+          item?.kind === "snapshot"
+            ? { snapshot: item.events.map((event) => event.seq), latestSeq: item.latestSeq }
+            : { event: item?.event.seq },
+        );
+        const behind = yield* next;
+        yield* engine.publish({ topic: "ci.passed", source: "ci" });
+        return { published, behind, after: yield* next };
+      }).pipe(Effect.scoped, Effect.provideService(Store.Storage, memoryStorage())),
+    );
+
+    expect(result).toEqual({
+      published: result.published,
+      behind: {
+        snapshot: [result.published - 3, result.published - 1],
+        latestSeq: result.published,
+      },
+      after: { event: result.published + 1 },
+    });
+  });
+
   it("rejects oversized payloads", async () => {
     const storage = memoryStorage();
     const result = await Effect.runPromise(
@@ -162,7 +196,7 @@ describe("events engine", () => {
     expect(result.message).toContain("exceeding");
   });
 
-  it("tracks durable subscriptions with deduplication and removal", async () => {
+  it("tracks durable subscriptions with deduplication per maker and removal", async () => {
     const storage = memoryStorage();
     const res = await Effect.runPromise(
       Effect.gen(function* () {
@@ -181,20 +215,50 @@ describe("events engine", () => {
           pattern: "bot.#",
           subscriber: "chief",
         });
+        const byThread = (thread: string) =>
+          engine.subscribe({
+            pattern: "deploy.*",
+            subscriber: "agent",
+            createdBy: { who: "agent", thread },
+          });
+        const first = yield* byThread("thread-a");
+        const second = yield* byThread("thread-b");
+        const firstAgain = yield* byThread("thread-a");
+        const perThread = {
+          created: [first.created, second.created, firstAgain.created],
+          shared: second.subscription.id === first.subscription.id,
+          again: firstAgain.subscription.id === first.subscription.id,
+        };
+        yield* engine.unsubscribe(first.subscription.id, () => true);
+        yield* engine.unsubscribe(second.subscription.id, () => true);
         const before = yield* engine.listSubscriptions();
         const onlyShipwright = yield* engine.listSubscriptions({ subscriber: "shipwright" });
-        const removed = yield* engine.unsubscribe(s1.subscription.id);
-        const removedAgain = yield* engine.unsubscribe(s1.subscription.id);
+        const refused = yield* Effect.flip(engine.unsubscribe(s1.subscription.id, () => false));
+        const removed = yield* engine.unsubscribe(s1.subscription.id, () => true);
+        const removedAgain = yield* engine.unsubscribe(s1.subscription.id, () => true);
         const after = yield* engine.listSubscriptions();
-        return { s1, s1Dup, s2, before, onlyShipwright, removed, removedAgain, after };
+        return {
+          s1,
+          s1Dup,
+          s2,
+          perThread,
+          before,
+          onlyShipwright,
+          refused,
+          removed,
+          removedAgain,
+          after,
+        };
       }).pipe(Effect.provideService(Store.Storage, storage)),
     );
 
     expect(res.s1.created).toBe(true);
     expect(res.s1Dup.created).toBe(false);
     expect(res.s1Dup.subscription.id).toBe(res.s1.subscription.id);
+    expect(res.perThread).toEqual({ created: [true, true, false], shared: false, again: true });
     expect(res.before.subscriptions).toHaveLength(2);
     expect(res.onlyShipwright.subscriptions).toHaveLength(1);
+    expect(res.refused.message).toContain("made by another caller");
     expect(res.removed.removed).toBe(true);
     expect(res.removedAgain.removed).toBe(false);
     expect(res.after.subscriptions.map((s) => s.id)).toEqual([res.s2.subscription.id]);
@@ -254,6 +318,9 @@ describe("events.topic automation trigger", () => {
             topic: "ci.failed",
             source: "github",
             payload: { repo: "donnes/monodrive", runId: 42 },
+            level: "auto-accept-edits",
+            thread: "thread-monodrive",
+            runDepth: 1,
           });
 
           const fired = yield* Queue.take(firings);
@@ -267,6 +334,11 @@ describe("events.topic automation trigger", () => {
     expect(result.fired.automationId).toBe("auto-1");
     expect(result.fired.triggerId).toBe("t1");
     expect(result.fired.eventKey).toBe(result.matched.event.id);
+    expect(result.fired).toMatchObject({
+      level: "auto-accept-edits",
+      thread: "thread-monodrive",
+      runDepth: 1,
+    });
     expect(result.fired.data).toMatchObject({
       topic: "ci.failed",
       source: "github",

@@ -425,30 +425,37 @@ describe("a thread's terminal", () => {
     },
   );
 
-  it("redraws a watcher that resumes from an offset the daemon no longer holds", SLOW, async () => {
-    const result = await kernel.run(
-      Effect.gen(function* () {
-        const { threadId } = yield* createThread(kernel.home, "vorea-resume");
-        const opened = yield* invoke<Terminal>("terminal.open", { threadId });
-        const key = { threadId, terminalId: opened.terminalId };
-        const first = yield* watch(key);
-        const snapshot = yield* first.waitFor(({ item }) => item.type === "snapshot");
-        const id = snapshot.item.type === "snapshot" ? snapshot.item.attachmentId : "";
-        yield* invoke<Ran>("terminal.run", {
-          threadId,
-          terminalId: opened.terminalId,
-          command: "head -c 3000000 /dev/zero | tr '\\0' a; printf '\\n'",
-          timeoutSeconds: 120,
-        });
-        const resumed = yield* watch({ ...key, attachmentId: id }, snapshot.sequence);
-        const head = yield* resumed.waitFor(() => true);
-        yield* invoke("terminal.close", key);
-        return head.item.type;
-      }),
-    );
+  it(
+    "redraws a watcher that resumes, after its stream ended, from an offset the daemon no longer holds",
+    SLOW,
+    async () => {
+      const result = await kernel.run(
+        Effect.gen(function* () {
+          const { threadId } = yield* createThread(kernel.home, "vorea-resume");
+          const opened = yield* invoke<Terminal>("terminal.open", { threadId });
+          const key = { threadId, terminalId: opened.terminalId };
+          const snapshot = yield* Effect.scoped(
+            Effect.flatMap(watch(key), (first) =>
+              first.waitFor(({ item }) => item.type === "snapshot"),
+            ),
+          );
+          const id = snapshot.item.type === "snapshot" ? snapshot.item.attachmentId : "";
+          yield* invoke<Ran>("terminal.run", {
+            threadId,
+            terminalId: opened.terminalId,
+            command: "head -c 3000000 /dev/zero | tr '\\0' a; printf '\\n'",
+            timeoutSeconds: 120,
+          });
+          const resumed = yield* watch({ ...key, attachmentId: id }, snapshot.sequence);
+          const head = yield* resumed.waitFor(() => true);
+          yield* invoke("terminal.close", key);
+          return head.item.type;
+        }),
+      );
 
-    expect(result).toBe("snapshot");
-  });
+      expect(result).toBe("snapshot");
+    },
+  );
 
   it(
     "gives a shell the thread's credential only when its agent opened it, runs an agent's command in its own terminal unless it names another, and fences agents to their own thread",
@@ -618,6 +625,46 @@ describe("a thread's terminal", () => {
       expect(result.refused).toBe(
         `terminal.write failed: Terminal ${result.terminalId}'s shell exited with code 3.`,
       );
+    },
+  );
+
+  it(
+    "keeps the credential of a shell an agent opened out of its thread's history",
+    SLOW,
+    async () => {
+      const seen = await kernel.run(
+        Effect.gen(function* () {
+          const { threadId } = yield* createThread(kernel.home, "fsearch-printed");
+          const ran = yield* invokeAs<Ran>(
+            { who: "agent", thread: threadId, level: "auto" },
+            "terminal.run",
+            { threadId, command: `printf '%s' "$UNBLOCK_THREAD_CREDENTIAL"` },
+          );
+          yield* invoke("threads.send", { threadId, text: "Print your shell's credential." });
+          const { turn } = yield* invoke<{ turn: number }>("scripted.next-turn", { threadId });
+          yield* invoke("scripted.items", {
+            turn,
+            items: [
+              {
+                kind: "assistant",
+                itemId: "answer",
+                text: `The shell holds ${ran.output}.`,
+                completed: true,
+              },
+            ],
+          });
+          yield* invoke("scripted.complete", { turn });
+          yield* invoke("threads.wait", { threadId, timeoutSeconds: 60 });
+          return {
+            credential: ran.output,
+            read: JSON.stringify(yield* invoke("threads.read", { threadId })),
+          };
+        }),
+      );
+
+      expect(seen.credential).not.toBe("");
+      expect(seen.read).not.toContain(seen.credential);
+      expect(seen.read).toContain("The shell holds [secret].");
     },
   );
 

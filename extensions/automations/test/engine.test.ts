@@ -13,7 +13,7 @@ import { describe, expect, it } from "vite-plus/test";
 import * as Engine from "../src/engine.ts";
 import * as Kinds from "../src/kinds.ts";
 import { RunId, type Automation, type Run } from "../src/model.ts";
-import type * as Trigger from "../src/trigger.ts";
+import * as Trigger from "../src/trigger.ts";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -182,8 +182,51 @@ const runsOf = (engine: Engine.Engine, automation: Automation) =>
     runs.toReversed().map((run) => ({ status: run.status, threadId: run.threadId })),
   );
 
+const outcome = <A>(effect: Effect.Effect<A, Engine.Refused>) =>
+  Effect.match(effect, { onFailure: (refused) => refused.message, onSuccess: () => "done" });
+
 const test = <A, E>(effect: Effect.Effect<A, E, Scope.Scope>) =>
   Effect.runPromise(effect.pipe(Effect.scoped, Effect.provide(TestClock.layer())));
+
+/**
+ * A run queued behind a full slot by a caller at auto-accept-edits, as an event or by hand, its
+ * automation then raised to full access and that caller running it by hand once more.
+ */
+const queuedThenRaised = (cause: "event" | "by hand", how: "slot frees" | "restart") =>
+  test(
+    Effect.gen(function* () {
+      const fake = yield* fakeThreads();
+      const storage = memoryStorage();
+      const first = yield* engineOn(storage, fake.threads, 1);
+      const { engine } = first;
+      const holder = yield* engine.create(
+        settings({ name: "holder", triggers: [{ kind: "manual" }] }),
+        { who: "person" },
+      );
+      const raised = yield* engine.create(
+        settings({ name: "raised", triggers: [{ kind: "manual", id: "event" }] }),
+        { who: "person" },
+      );
+      yield* engine.runNow(holder.id);
+      yield* Queue.take(fake.started);
+      yield* TestClock.adjust(1);
+      const byHand = engine.runNow(raised.id, { level: "auto-accept-edits" });
+      yield* cause === "by hand"
+        ? byHand
+        : engine.fire({ automationId: raised.id, triggerId: "event", level: "auto-accept-edits" });
+      yield* engine.update(raised.id, { accessMode: "full-access" }, { who: "person" });
+      const late = yield* Effect.match(byHand, {
+        onFailure: (refused) => refused.message,
+        onSuccess: (run) => run.status,
+      });
+      const after =
+        how === "slot frees"
+          ? engine
+          : (yield* Effect.andThen(first.stop, engineOn(storage, fake.threads, 1))).engine;
+      yield* fake.end("thread-1");
+      return { runs: yield* runsOf(after, raised), threads: fake.count(), late };
+    }),
+  );
 
 describe("automations", () => {
   it("runs an interval when it comes due, and keeps the run with its trigger and thread", async () => {
@@ -583,6 +626,114 @@ describe("automations", () => {
     });
   });
 
+  it("fires one run more for what a depth-0 run's command caused and nothing past it, and nothing for a caller below the automation's access", async () => {
+    const result = await test(
+      Effect.gen(function* () {
+        const fake = yield* fakeThreads(true);
+        const depthsSeen: Array<number | undefined> = [];
+        const commands: Engine.Commands = {
+          run: () =>
+            Effect.gen(function* () {
+              depthsSeen.push(yield* Trigger.RunDepth);
+              return null;
+            }),
+        };
+        const { engine } = yield* engineOn(memoryStorage(), fake.threads, 4, commands);
+        const chained = yield* engine.create(
+          settings({
+            prompt: "",
+            accessMode: "auto",
+            triggers: [{ kind: "manual", id: "event" }],
+            action: { kind: "command", command: "events.publish", input: { topic: "chain.next" } },
+          }),
+          { who: "person" },
+        );
+        const fired = (more: Partial<Trigger.Firing>) =>
+          Effect.gen(function* () {
+            yield* TestClock.adjust(1);
+            yield* engine.fire({ automationId: chained.id, triggerId: "event", ...more });
+            yield* settle;
+            return (yield* engine.runs(chained.id, 1000)).length;
+          });
+        return {
+          byPerson: yield* fired({ level: "full-access" }),
+          byDepth0Run: yield* fired({ level: "auto", runDepth: 0 }),
+          byDepth1Run: yield* fired({ level: "auto", runDepth: 1 }),
+          fromBelow: yield* fired({ level: "auto-accept-edits" }),
+          depthsSeen,
+        };
+      }),
+    );
+
+    expect(result).toEqual({
+      byPerson: 1,
+      byDepth0Run: 2,
+      byDepth1Run: 2,
+      fromBelow: 2,
+      depthsSeen: [0, 1],
+    });
+  });
+
+  it("starts no queued run above the level of whoever caused it, by an event or by hand, once the automation's access is raised, when its slot frees or after a restart", async () => {
+    const skipped = {
+      runs: [{ status: "skipped", threadId: null }],
+      threads: 1,
+      late: "raised works at full-access, which needs that level; this caller has auto-accept-edits.",
+    };
+    expect(await queuedThenRaised("by hand", "slot frees")).toEqual(skipped);
+    expect(await queuedThenRaised("by hand", "restart")).toEqual(skipped);
+    expect(await queuedThenRaised("event", "slot frees")).toEqual(skipped);
+    expect(await queuedThenRaised("event", "restart")).toEqual(skipped);
+  });
+
+  it("schedules a timed trigger again when its kind comes back after being away at its due time", async () => {
+    const result = await test(
+      Effect.gen(function* () {
+        const fake = yield* fakeThreads(true);
+        const timer: Engine.Kind = {
+          extensionId: ExtensionId.make("hooks"),
+          descriptor: { kind: "hooks.timer", title: "Timer", description: "Hourly." },
+          implementation: {
+            check: Effect.succeed,
+            nextAfter: (_trigger, after) => Effect.succeed(after + HOUR),
+          },
+        };
+        let loaded: ReadonlyArray<Engine.Kind> = [...kinds, timer];
+        const changes = yield* Queue.unbounded<ReadonlyArray<Engine.Kind>>();
+        const load = (next: ReadonlyArray<Engine.Kind>) =>
+          Effect.gen(function* () {
+            loaded = next;
+            yield* Queue.offer(changes, next);
+            yield* settle;
+          });
+        const engine = yield* Engine.make({
+          threads: fake.threads,
+          commands: noCommands,
+          kinds: Effect.sync(() => loaded),
+          kindChanges: Stream.fromQueue(changes),
+          maxRunning: Effect.succeed(4),
+        }).pipe(Effect.provideService(Store.Storage, memoryStorage()));
+        yield* engine.start;
+        const automation = yield* engine.create(settings({ triggers: [{ kind: "hooks.timer" }] }), {
+          who: "person",
+        });
+        const nextRun = Effect.map(engine.get(automation.id), (each) => each.nextRunAt);
+
+        yield* load(kinds);
+        yield* TestClock.adjust(HOUR);
+        yield* settle;
+        const whileAway = yield* nextRun;
+        yield* load([...kinds, timer]);
+        const afterReturn = yield* nextRun;
+        yield* TestClock.adjust(HOUR);
+        yield* settle;
+        return { first: automation.nextRunAt, whileAway, afterReturn, runs: fake.count() };
+      }),
+    );
+
+    expect(result).toEqual({ first: HOUR, whileAway: null, afterReturn: 2 * HOUR, runs: 1 });
+  });
+
   it("fires once more for a run's own thread that ends before the run is marked done", async () => {
     const result = await test(
       Effect.gen(function* () {
@@ -757,6 +908,42 @@ describe("automations", () => {
       listed: 0,
       runs: 0,
       gone: expect.stringContaining("There is no automation"),
+    });
+  });
+
+  it("refuses a change and a removal from a caller below the access their automation was raised to while they waited for it", async () => {
+    const result = await test(
+      Effect.gen(function* () {
+        const fake = yield* fakeThreads();
+        const { engine } = yield* engineOn(memoryStorage(), fake.threads);
+        const automation = yield* engine.create(settings(), { who: "person" });
+        const [, changed, removed] = yield* Effect.all(
+          [
+            engine.update(automation.id, { accessMode: "full-access" }, { who: "person" }),
+            outcome(
+              engine.update(
+                automation.id,
+                { prompt: "Something else." },
+                { who: "agent" },
+                "auto-accept-edits",
+              ),
+            ),
+            outcome(engine.remove(automation.id, "auto-accept-edits")),
+          ],
+          { concurrency: "unbounded" },
+        );
+        const kept = yield* engine.get(automation.id);
+        return { changed, removed, prompt: kept.prompt, updatedBy: kept.updatedBy.who };
+      }),
+    );
+
+    const refused =
+      "Nightly review works at full-access, which needs that level; this caller has auto-accept-edits.";
+    expect(result).toEqual({
+      changed: refused,
+      removed: refused,
+      prompt: "Review what changed today.",
+      updatedBy: "person",
     });
   });
 

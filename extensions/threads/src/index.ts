@@ -467,13 +467,23 @@ const makeSecrets = () => {
   return {
     current: () => all,
     set: (token: string, values: ReadonlyArray<string>) => {
-      if (values.length === 0 && !byToken.has(token)) return;
       byToken.set(token, values);
       changed();
     },
     drop: (token: string) => {
       if (byToken.delete(token)) changed();
     },
+    keepOut: (secret: string) =>
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          byToken.set(secret, [secret]);
+          changed();
+        }),
+        () =>
+          Effect.sync(() => {
+            if (byToken.delete(secret)) changed();
+          }),
+      ),
   };
 };
 
@@ -531,7 +541,7 @@ const mcpCredentials = (
       credential: { readonly token: string; readonly socket: string },
     ) =>
       Effect.map(variablesOf(threadId), (given) => {
-        secrets.set(credential.token, given.secrets);
+        secrets.set(credential.token, [credential.token, ...given.secrets]);
         let canonicalHome = NodePath.resolve(home);
         try {
           canonicalHome = NodeFS.realpathSync(home);
@@ -758,7 +768,7 @@ export default Extension.make({
     yield* Delegation.register(drive).pipe(Effect.provideContext(services));
     yield* Fork.register(drive).pipe(Effect.provideContext(services));
     const folders = yield* GitFolders.register.pipe(Effect.provideContext(services));
-    yield* offerWorkspaces(machine).pipe(Effect.provideContext(services));
+    yield* offerWorkspaces(machine, secrets.keepOut).pipe(Effect.provideContext(services));
     yield* Projects.register(folders).pipe(Effect.provideContext(services));
     yield* Handoff.register({
       drive,

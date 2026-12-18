@@ -6,6 +6,7 @@ import { ExtensionPoint } from "@unblock/sdk";
 import type * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
+import type * as Scope from "effect/Scope";
 import type * as Stream from "effect/Stream";
 
 export { RuntimeMode } from "@unblock/orchestration-contracts/providerPolicy";
@@ -76,6 +77,8 @@ export interface Implementation {
    * worktree goes with it.
    */
   readonly removed: (known: ReadonlyArray<string>) => Stream.Stream<string>;
+  /** Keeps `secret`, such as a credential a thread's agent can print, out of every thread's history until the Scope closes. */
+  readonly keepOut?: (secret: string) => Effect.Effect<void, never, Scope.Scope>;
 }
 
 export const point = ExtensionPoint.make<Descriptor, Implementation>("threads/workspaces");

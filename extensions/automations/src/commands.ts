@@ -1,4 +1,4 @@
-import { type Caller, rank } from "@unblock/contracts/caller";
+import { type Caller, mayGrant } from "@unblock/contracts/caller";
 import { type Calls, Collection, Command, Store, Stream } from "@unblock/sdk";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -185,7 +185,7 @@ const TriggerOptions = Command.make("automations.triggerOptions", {
 const WebhookCommand = Command.make("automations.webhook", {
   title: "Inspect or configure a webhook trigger",
   description:
-    "Returns a webhook trigger's loopback URL and bearer token, optionally rotating the token or setting its HMAC-SHA256 signing secret.",
+    "Returns a webhook trigger's loopback URL and bearer token, optionally rotating the token or setting its HMAC-SHA256 signing secret. Refused to a thread's agent.",
   access: "write",
   expose: ["palette", "cli", "agent"],
   input: Schema.Struct({
@@ -221,7 +221,7 @@ const explain = (error: { readonly message: string }) =>
 
 /** Nobody gives an automation more access than they have, nor changes one that has more. */
 const within = (caller: Caller, mode: AccessMode, doing: string) =>
-  rank(caller.level) >= rank(mode)
+  mayGrant(caller, mode)
     ? Effect.void
     : refuse(`${doing} works at ${mode}, which needs that level; this caller has ${caller.level}.`);
 
@@ -372,7 +372,7 @@ export const register = Effect.fnUntraced(function* (options: {
       yield* freshContext(change.threadMode);
       yield* projectExists(change.projectId);
       const automation = yield* (yield* engine)
-        .update(automationId, change, byOf(caller))
+        .update(automationId, change, byOf(caller), caller.level)
         .pipe(Effect.mapError(explain));
       return { automation };
     }),
@@ -382,7 +382,7 @@ export const register = Effect.fnUntraced(function* (options: {
     Effect.gen(function* () {
       yield* existing(caller, automationId, enabled ? "Turning on" : "Turning off");
       const automation = yield* (yield* engine)
-        .update(automationId, { enabled }, byOf(caller))
+        .update(automationId, { enabled }, byOf(caller), caller.level)
         .pipe(Effect.mapError(explain));
       return { automation };
     }),
@@ -391,7 +391,7 @@ export const register = Effect.fnUntraced(function* (options: {
   yield* Command.handle(Remove, ({ automationId }, caller) =>
     Effect.gen(function* () {
       yield* existing(caller, automationId, "Deleting");
-      yield* (yield* engine).remove(automationId).pipe(Effect.mapError(explain));
+      yield* (yield* engine).remove(automationId, caller.level).pipe(Effect.mapError(explain));
       return { removed: true };
     }),
   );
@@ -414,7 +414,7 @@ export const register = Effect.fnUntraced(function* (options: {
     Effect.gen(function* () {
       yield* existing(caller, automationId, "Running");
       const run = yield* (yield* engine)
-        .runNow(automationId, isPerson(caller))
+        .runNow(automationId, { level: caller.level, evenIfOff: isPerson(caller) })
         .pipe(Effect.mapError(explain));
       return { run };
     }),
@@ -456,6 +456,11 @@ export const register = Effect.fnUntraced(function* (options: {
 
   yield* Command.handle(WebhookCommand, (input, caller) =>
     Effect.gen(function* () {
+      if (caller.thread !== undefined) {
+        return yield* refuse(
+          "A thread's agent cannot read or change a webhook's token or signing secret. A person does, or an agent acting for one with un run or un mcp.",
+        );
+      }
       const automation = yield* existing(caller, input.automationId, "Configuring a webhook for");
       const trigger = automation.triggers.find((each) => each.id === input.triggerId);
       if (trigger === undefined) {

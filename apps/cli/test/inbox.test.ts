@@ -8,6 +8,7 @@ import * as KernelClient from "@unblock/client";
 import type { Caller } from "@unblock/contracts/caller";
 import type { ExtensionStatus } from "@unblock/contracts/extension";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
@@ -15,7 +16,9 @@ import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
+import * as Identity from "../src/identity.ts";
 import { socketPaths } from "../src/paths.ts";
+import * as Remote from "../src/remote.ts";
 import "./fake-claude.ts";
 import "./fake-codex.ts";
 import { signInGh } from "./fake-gh.ts";
@@ -702,6 +705,57 @@ describe("the inbox across restarts and failures", () => {
     await kernel.stop();
   });
 
+  it("starts a thread for a linked machine as that link's thread", SLOW, async () => {
+    const kernel = await startKernel("link");
+    const repository = github.repository("donnes-personal", "inbox-from-link");
+    github.issue(repository, { title: "Resume a paused sync", author: "donnes-personal" });
+    await project(kernel, "donnes-personal", "inbox-from-link");
+    await kernel.run(invoke("inbox.refresh", {}));
+    const [item] = (await kernel.run(listed())).items;
+    const origin = await kernel.run(
+      Effect.gen(function* () {
+        yield* invoke("settings.set", {
+          id: "machines.listen",
+          value: { enabled: true, host: "127.0.0.1", port: 0 },
+        });
+        const { listen } = yield* invoke<{ listen: { url?: string } }>("machines.status", {});
+        const { code } = yield* invoke<{ code: string }>("machines.pair", {
+          kind: "link",
+          level: "full-access",
+        });
+        const key = yield* Effect.orDie(
+          Identity.load(NodePath.join(kernel.home, "links", "monodrive.key")),
+        );
+        const linked = yield* Effect.orDie(
+          Remote.connect({
+            url: listen.url ?? "",
+            key,
+            pin: { _tag: "Code", fingerprint: code.split("-")[1] ?? "" },
+            open: { _tag: "Redeem", code, name: "monodrive" },
+          }),
+        );
+        const started = yield* Context.get(linked.client, KernelClient.KernelClient)[
+          "command.invoke"
+        ]({
+          id: "inbox.startThread",
+          input: {
+            id: item!.id,
+            modelSelection: { instanceId: "scripted", model: "scripted-model" },
+            accessMode: "auto",
+            workspace: "folder",
+          },
+        });
+        const { threadId } = started as { threadId: string };
+        const got = yield* invoke<{
+          projection: { thread: { linkOrigin?: { label: string; access: string } | null } };
+        }>("threads.get", { threadId });
+        return got.projection.thread.linkOrigin;
+      }),
+    );
+    expect(origin).toMatchObject({ label: "monodrive", access: "full-access" });
+    await kernel.stop();
+  });
+
   it(
     "keeps seen, snoozed and done across un stop and a start, brings a done item back when it changes upstream, and closes out one that left",
     SLOW,
@@ -1065,7 +1119,23 @@ describe("the inbox across restarts and failures", () => {
               },
             },
           );
-          return { badField, readOnly, prAutoId: prAuto.id, issueAutoId: issueAuto.id };
+          const { automation: arrivalAuto } = yield* invoke<{ automation: AutomationRecord }>(
+            "automations.create",
+            {
+              name: "Note every arrival",
+              triggers: [{ kind: "events.topic", topic: "inbox.item.arrived" }],
+              projectId: unblockProject.projectId,
+              accessMode: "auto",
+              action: { kind: "command", command: "scripted.echo", input: {} },
+            },
+          );
+          return {
+            badField,
+            readOnly,
+            prAutoId: prAuto.id,
+            issueAutoId: issueAuto.id,
+            arrivalAutoId: arrivalAuto.id,
+          };
         }),
       );
       expect(setup.badField).toContain("repo");
@@ -1108,6 +1178,10 @@ describe("the inbox across restarts and failures", () => {
           });
           yield* invoke("scripted.complete", { turn: turn.turn });
           yield* untilRun(setup.prAutoId, (auto) => auto.lastRun?.status === "succeeded");
+          const arrivalDone = yield* untilRun(
+            setup.arrivalAutoId,
+            (auto) => auto.lastRun?.status === "succeeded",
+          );
 
           const allItems = yield* listed();
           const prItem = allItems.items.find((each) => each.number === pr.number)!;
@@ -1126,10 +1200,12 @@ describe("the inbox across restarts and failures", () => {
             prRuns: prRuns.runs,
             issueRuns: issueRuns.runs,
             issueDone: issueDone._tag,
+            arrivalDone: arrivalDone._tag,
           };
         }),
       );
 
+      expect(firstPass.arrivalDone).toBe("Some");
       expect(firstPass.prRuns).toHaveLength(1);
       expect(firstPass.prRuns[0]).toMatchObject({
         status: "succeeded",

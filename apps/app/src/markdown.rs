@@ -288,6 +288,7 @@ fn markdown_style(p: &Palette, max_width: Option<f32>, (sans, mono): (f32, f32))
     style
 }
 
+#[allow(clippy::too_many_arguments)]
 fn header_button(
     key: String,
     label_text: &str,

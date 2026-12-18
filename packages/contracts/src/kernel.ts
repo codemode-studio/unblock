@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema";
 import { AccessLevel, Caller, CallerKind } from "./caller.ts";
 import { DeviceId, MachineId } from "./key.ts";
 import { DeviceKind } from "./machine.ts";
+import { invokeFailures } from "./wire.ts";
 
 /** What `kernel.status` says about the process that runs the kernel. */
 export const KernelInfo = Schema.Struct({
@@ -21,8 +22,13 @@ export const KernelInfo = Schema.Struct({
 });
 export type KernelInfo = typeof KernelInfo.Type;
 
-/** The protocol this kernel speaks. A client sends its own in `kernel.hello`. */
-export const PROTOCOL_VERSION = 1;
+export {
+  CREDENTIAL_HEADER,
+  PROTOCOL_VERSION,
+  THREAD_CREDENTIAL_ENV,
+  THREAD_HOME_ENV,
+  THREAD_SOCKET_ENV,
+} from "./wire.ts";
 
 export const ClientHello = Schema.Struct({
   protocol: Schema.Int,
@@ -76,18 +82,14 @@ export class ConnectionBusy extends Schema.TaggedError<ConnectionBusy>()("Connec
   count: Schema.Int,
 }) {
   override get message() {
-    return this.limit === "waiting"
-      ? `This connection already has ${this.count} commands waiting to run. Wait for some to finish, then send again.`
-      : this.limit === "streams"
-        ? `This connection already has ${this.count} streams open. Close one before opening another.`
-        : `The kernel is starting and already holds ${this.count} calls waiting for it. Send again once it has started.`;
+    return invokeFailures.ConnectionBusy(this);
   }
 }
 
 /** The kernel stopped before it finished starting, while this call waited for it; nothing was run. */
 export class KernelStopping extends Schema.TaggedError<KernelStopping>()("KernelStopping", {}) {
   override get message() {
-    return "The kernel stopped before it finished starting, so nothing was run. Start it again with `un serve`.";
+    return invokeFailures.KernelStopping();
   }
 }
 
@@ -99,24 +101,12 @@ export class StopRefused extends Schema.TaggedError<StopRefused>()("StopRefused"
   }
 }
 
-/** The variable a thread's agent process gets its credential in, which `un` presents to the kernel. */
-export const THREAD_CREDENTIAL_ENV = "UNBLOCK_THREAD_CREDENTIAL";
-
-/** The variable that names the socket of the kernel that issued the thread's credential; `un` presents the credential only there. */
-export const THREAD_SOCKET_ENV = "UNBLOCK_THREAD_SOCKET";
-
-/** The variable that names the canonical home of the kernel that issued the thread's credential. */
-export const THREAD_HOME_ENV = "UNBLOCK_THREAD_HOME";
-
-/** The request header that carries a thread's credential on the kernel's socket. */
-export const CREDENTIAL_HEADER = "unblock-credential";
-
 /** A request presented a credential this kernel doesn't know or no longer accepts; nothing ran. */
 export class CredentialInvalid extends Schema.TaggedError<CredentialInvalid>()(
   "CredentialInvalid",
   {},
 ) {
   override get message() {
-    return "This shell belongs to a thread whose credential is no longer valid here: its agent session ended, or the thread is gone. Nothing was run.";
+    return invokeFailures.CredentialInvalid();
   }
 }

@@ -583,11 +583,17 @@ export default Extension.make({
       Effect.forkIn(scope),
     );
 
+    const activeAccounts = yield* Accounts.makeActive;
     yield* EffectStream.unwrap(Setting.changes()).pipe(
-      EffectStream.filter(
-        ({ item }) => item._tag === "Changed" && item.setting.id === Accounts.SavedToken.id,
-      ),
-      EffectStream.runForEach(() => close((each) => each.source !== "saved")),
+      EffectStream.runForEach(({ item }) => {
+        const changed = item._tag === "Changed" ? item.setting.id : undefined;
+        if (changed === Accounts.HostAccounts.id) return activeAccounts.forget;
+        if (changed !== Accounts.SavedToken.id) return Effect.void;
+        return Effect.andThen(
+          activeAccounts.forget,
+          close((each) => each.source !== "saved"),
+        );
+      }),
       withSettings,
       Effect.forkIn(scope),
     );
@@ -775,8 +781,8 @@ export default Extension.make({
     );
 
     type Found = Effect.Success<ReturnType<typeof identityAt>>;
-    const accountFor = (found: Found, provider: Provided) =>
-      withSettings(Accounts.choose(provider, found.host, found.identity.canonicalKey));
+    const accountFor = (found: Found, provider: Provided, active?: Accounts.Active["on"]) =>
+      withSettings(Accounts.choose(provider, found.host, found.identity.canonicalKey, active));
     const repositoryWith = Effect.fnUntraced(function* (
       found: Found,
       provider: Provided,
@@ -1044,13 +1050,6 @@ export default Extension.make({
         ),
       );
 
-    const cachedOrFail = (repositoryKey: string, number: number, fresh: boolean) =>
-      Effect.flatMap(reads.known(repositoryKey, number, fresh), (known) =>
-        known instanceof PullRequestReads.Unread
-          ? Effect.fail(new Command.Failure({ reason: known.reason }))
-          : Effect.succeed(known),
-      );
-
     /** The checkout at `cwd`, when it is one of the repository `name` names. */
     const checkoutOf = Effect.fnUntraced(function* (cwd: string, name: string, number: number) {
       const found = yield* threadIdentity(cwd);
@@ -1229,14 +1228,6 @@ export default Extension.make({
             if (Option.isNone(found)) return null;
             const key = `${found.value.identity.canonicalKey}\u0000${branch}`;
             const remembered = branchNumbers.get(key);
-            if (!fresh && remembered !== undefined) {
-              const cached = yield* cachedOrFail(
-                found.value.identity.canonicalKey,
-                remembered,
-                false,
-              );
-              if (cached !== undefined) return cached;
-            }
             const repository = yield* repositoryOf(found.value);
             if (!fresh && remembered !== undefined) {
               return yield* readForThread(repository, remembered, false);
@@ -1257,8 +1248,6 @@ export default Extension.make({
         read: ({ cwd, repository: name, number, fresh }) =>
           Effect.gen(function* () {
             const found = yield* checkoutOf(cwd, name, number);
-            const cached = yield* cachedOrFail(found.identity.canonicalKey, number, fresh);
-            if (cached !== undefined) return cached;
             return yield* readForThread(yield* repositoryOf(found), number, fresh);
           }).pipe(Effect.provideService(Registry, registry), Effect.mapError(unavailable)),
         name: ({ cwd, pullRequest }) =>
@@ -1284,7 +1273,7 @@ export default Extension.make({
             const provider = yield* providerFor(found.info?.kind, found.host).pipe(
               Effect.mapError(unavailable),
             );
-            const account = yield* accountFor(found, provider).pipe(
+            const account = yield* accountFor(found, provider, activeAccounts.on).pipe(
               Effect.mapError(
                 (refused) =>
                   new PullRequests.Unavailable({

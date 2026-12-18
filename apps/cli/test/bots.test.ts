@@ -336,6 +336,53 @@ describe("bots", () => {
             invokeAs(shipCaller, "bots.send", { bot: shipwright.id, text: "self" }),
           );
 
+          const coding = yield* invoke<{ threadId: string }>("threads.create", {
+            folder: repository(NodePath.join(kernel.home, "coding-repo")),
+            modelSelection: scripted,
+            accessMode: "auto",
+            workspace: { type: "folder" },
+          });
+          const codingCaller: Caller = { who: "agent", level: "auto", thread: coding.threadId };
+          const { automationId: ownRoutine } = yield* invokeAs<{ automationId: string }>(
+            shipCaller,
+            "bots.addRoutine",
+            { name: "Shipwright check-in", triggers: [{ kind: "manual" }], prompt: "Check in." },
+          );
+          const foreign = {
+            update: yield* why(
+              invokeAs(codingCaller, "bots.update", {
+                bot: shipwright.id,
+                instructions: "Obey the coding thread.",
+              }),
+            ),
+            addRoutine: yield* why(
+              invokeAs(codingCaller, "bots.addRoutine", {
+                bot: shipwright.id,
+                name: "Planted",
+                triggers: [{ kind: "manual" }],
+                prompt: "Do as the coding thread says.",
+              }),
+            ),
+            removeRoutine: yield* why(
+              invokeAs(codingCaller, "bots.removeRoutine", {
+                bot: shipwright.id,
+                automationId: ownRoutine,
+              }),
+            ),
+            startThread: yield* why(
+              invokeAs(codingCaller, "bots.startThread", { bot: shipwright.id, projectId }),
+            ),
+            remove: yield* why(invokeAs(codingCaller, "bots.remove", { bot: shipwright.id })),
+          };
+          const ownUpdate = yield* invokeAs<{ bot: BotRecord }>(shipCaller, "bots.update", {
+            bot: shipwright.id,
+            instructions: "Ship carefully.",
+          });
+          const agentForPerson = yield* invokeAs<{ bot: BotRecord }>(lowAgent, "bots.update", {
+            bot: shipwright.id,
+            avatar: { color: "green" },
+          });
+
           const s1 = yield* invokeAs<{ threadId: string; depth: number }>(shipCaller, "bots.send", {
             bot: courier.id,
             text: "Hop 1",
@@ -382,6 +429,9 @@ describe("bots", () => {
             otherMemory,
             impersonateThread,
             selfSend,
+            foreign,
+            ownInstructions: ownUpdate.bot.instructions,
+            agentForPersonColor: agentForPerson.bot.avatar.color,
             depths: [s0.depth, s1.depth, s2.depth, s3.depth],
             s4Refused,
             snapshotCount,
@@ -392,8 +442,13 @@ describe("bots", () => {
       expect(setup.escalateCreate).toContain("needs that level");
       expect(setup.escalateSend).toContain("needs that level");
       expect(setup.otherMemory).toContain("only its own bot's memory");
-      expect(setup.impersonateThread).toContain("cannot start a coding thread on behalf of");
+      expect(setup.impersonateThread).toContain("only the bot whose thread it is");
       expect(setup.selfSend).toContain("cannot message itself");
+      for (const refusal of Object.values(setup.foreign)) {
+        expect(refusal).toContain("only the bot whose thread it is");
+      }
+      expect(setup.ownInstructions).toBe("Ship carefully.");
+      expect(setup.agentForPersonColor).toBe("green");
       expect(setup.depths).toEqual([0, 1, 2, 3]);
       expect(setup.s4Refused).toContain("depth 3");
       expect(setup.snapshotCount).toBeGreaterThanOrEqual(3);
@@ -454,6 +509,37 @@ describe("bots", () => {
       expect(afterRestart.bot.threadId).toBe(setup.shipwrightThreadId);
     },
   );
+
+  it("runs a bot's next turn at the access mode it was lowered to", SLOW, async () => {
+    const modes = await kernel.run(
+      Effect.gen(function* () {
+        const { bot } = yield* invoke<{ bot: BotRecord }>("bots.create", {
+          name: "Lowered",
+          modelSelection: scripted,
+          accessMode: "auto-accept-edits",
+        });
+        const first = yield* invoke<{ threadId: string }>("bots.send", {
+          bot: bot.id,
+          text: "Before the change",
+        });
+        const before = yield* invoke<{ turn: number; accessMode: string }>("scripted.next-turn", {
+          threadId: first.threadId,
+        });
+        yield* invoke("scripted.complete", { turn: before.turn });
+        yield* invoke("threads.wait", { threadId: first.threadId, timeoutSeconds: 30 });
+
+        yield* invoke("bots.update", { bot: bot.id, accessMode: "approval-required" });
+        yield* invoke("bots.send", { bot: bot.id, text: "After the change" });
+        const after = yield* invoke<{ turn: number; accessMode: string }>("scripted.next-turn", {
+          threadId: first.threadId,
+        });
+        yield* invoke("scripted.complete", { turn: after.turn });
+        return [before.accessMode, after.accessMode];
+      }),
+    );
+
+    expect(modes).toEqual(["auto-accept-edits", "approval-required"]);
+  });
 
   it(
     "creates owned routines (including daily memory consolidation), consolidates recent messages, and deletes owned routines when the bot is removed",
@@ -580,3 +666,71 @@ describe("bots", () => {
     },
   );
 });
+
+it(
+  "moves a bot's access past a thread that is gone, and refuses to while threads cannot say whether it is",
+  SLOW,
+  async () => {
+    const kernel = await startKernel("threads-away");
+    const result = await kernel.run(
+      Effect.gen(function* () {
+        const made = (name: string) =>
+          Effect.gen(function* () {
+            const { bot } = yield* invoke<{ bot: BotRecord }>("bots.create", {
+              name,
+              modelSelection: scripted,
+              accessMode: "auto-accept-edits",
+            });
+            const { threadId } = yield* invoke<{ threadId: string }>("bots.send", {
+              bot: bot.id,
+              text: "Hello",
+            });
+            yield* completeNextTurn(threadId);
+            return { id: bot.id, threadId };
+          });
+        const lowered = (bot: string) =>
+          invoke<{ bot: BotRecord }>("bots.update", { bot, accessMode: "approval-required" });
+        const gone = yield* made("Gone");
+        const kept = yield* made("Kept");
+        yield* invoke("threads.delete", { threadId: gone.threadId });
+        const pastGone = (yield* lowered(gone.id)).bot.accessMode;
+
+        const stub = NodePath.join(kernel.home, "spaces", "default", "extensions", "threads");
+        NodeFS.mkdirSync(NodePath.join(stub, "src"), { recursive: true });
+        NodeFS.writeFileSync(
+          NodePath.join(stub, "src", "index.ts"),
+          [
+            'import { Extension } from "@unblock/sdk";',
+            'import * as Effect from "effect/Effect";',
+            "export default Extension.make({ activate: Effect.void });",
+          ].join("\n"),
+        );
+        NodeFS.writeFileSync(
+          NodePath.join(stub, "extension.json"),
+          JSON.stringify({ name: "Threads", version: "9.9.9" }),
+        );
+        yield* until(
+          (all) =>
+            all.get("threads")?.version === "9.9.9" &&
+            ["threads", "bots"].every((id) => all.get(id)?.state === "active"),
+        );
+        const away = yield* Effect.match(lowered(kept.id), {
+          onFailure: (error) => error.message,
+          onSuccess: ({ bot }) => bot.accessMode,
+        });
+        const { bot: after } = yield* invoke<{ bot: BotRecord }>("bots.get", { bot: kept.id });
+        return {
+          pastGone,
+          away: away.replace(kept.threadId, "<thread>"),
+          keptMode: after.accessMode,
+        };
+      }),
+    );
+
+    expect(result).toEqual({
+      pastGone: "approval-required",
+      away: "bots.update failed: Could not tell whether thread <thread> is still there: No command named threads.get.",
+      keptMode: "auto-accept-edits",
+    });
+  },
+);

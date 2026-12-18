@@ -156,6 +156,17 @@ const untilAutomation = (automationId: string, predicate: (automation: Automatio
     );
   });
 
+/** Runs `automationId` by hand and answers how its run ended. */
+const ranToEnd = (automationId: string) =>
+  Effect.gen(function* () {
+    yield* invoke("automations.run", { automationId });
+    const done = yield* untilAutomation(
+      automationId,
+      (each) => each.lastRun?.status === "failed" || each.lastRun?.status === "succeeded",
+    );
+    return { status: done?.lastRun?.status, error: done?.lastRun?.error };
+  });
+
 /** The next turn on the thread of `automationId`'s newest run once that run is one `which` names. */
 const turnOfRun = (automationId: string, which: (run: Run) => boolean) =>
   Effect.gen(function* () {
@@ -668,6 +679,87 @@ describe("automations", () => {
     },
   );
 
+  it(
+    "runs a thread's agent's command action as that thread, so it edits no bot's memory but its own even once a person renames the automation or saves the same action again, and a person's as before",
+    SLOW,
+    async () => {
+      const agent = { who: "agent", level: "auto-accept-edits", thread: "thread-parent" } as const;
+      const result = await run(
+        Effect.gen(function* () {
+          yield* until((all) => all.get("bots")?.state === "active");
+          const { bot } = yield* invoke<{ bot: { id: string } }>("bots.create", {
+            name: "Courier",
+            modelSelection: scripted,
+            accessMode: "auto-accept-edits",
+          });
+          const writes = (path: string) => ({
+            name: `Write ${path}`,
+            triggers: [{ kind: "manual" }],
+            projectId,
+            accessMode: "auto-accept-edits",
+            action: {
+              kind: "command",
+              command: "bots.memoryWrite",
+              input: { bot: bot.id, path, content: "nope" },
+            },
+          });
+          const { automation: agents } = yield* invokeAs<{ automation: Automation }>(
+            agent,
+            "automations.create",
+            writes("tamper.md"),
+          );
+          const { automation: persons } = yield* invoke<{ automation: Automation }>(
+            "automations.create",
+            writes("note.md"),
+          );
+          const { automation: taken } = yield* invoke<{ automation: Automation }>(
+            "automations.create",
+            writes("held.md"),
+          );
+          yield* invokeAs(agent, "automations.update", {
+            automationId: taken.id,
+            action: writes("swapped.md").action,
+          });
+          yield* invoke("automations.update", { automationId: taken.id, name: "Renamed" });
+          yield* invoke("automations.update", {
+            automationId: taken.id,
+            action: {
+              kind: "command",
+              command: "bots.memoryWrite",
+              input: { content: "nope", path: "swapped.md", bot: bot.id },
+            },
+          });
+          return {
+            direct: yield* why(
+              invokeAs(agent, "bots.memoryWrite", writes("direct.md").action.input),
+            ),
+            byAgent: yield* ranToEnd(agents.id),
+            byPerson: yield* ranToEnd(persons.id),
+            renamedByPerson: yield* ranToEnd(taken.id),
+            notes: (yield* invoke<{ notes: ReadonlyArray<string> }>("bots.memoryRead", {
+              bot: bot.id,
+            })).notes,
+          };
+        }),
+      );
+
+      const refused = "A thread's agent can edit only its own bot's memory, not Courier's.";
+      expect(result).toEqual({
+        direct: `bots.memoryWrite failed: ${refused}`,
+        byAgent: {
+          status: "failed",
+          error: `bots.memoryWrite: bots.memoryWrite failed: ${refused}`,
+        },
+        byPerson: { status: "succeeded", error: null },
+        renamedByPerson: {
+          status: "failed",
+          error: `bots.memoryWrite: bots.memoryWrite failed: ${refused}`,
+        },
+        notes: ["index.md", "note.md"],
+      });
+    },
+  );
+
   it("never lets a caller give an automation more access than it has", SLOW, async () => {
     const agent = { who: "agent", level: "auto-accept-edits", thread: "thread-parent" } as const;
     const result = await run(
@@ -1028,6 +1120,13 @@ describe("automations", () => {
               triggerId: "gh",
             }),
           );
+          const refusedThreadAgent = yield* why(
+            invokeAs(
+              { who: "agent", level: "full-access", thread: "thread:coding" },
+              "automations.webhook",
+              { automationId: created.id, triggerId: "gh", rotateToken: true },
+            ),
+          );
 
           const endpoint = yield* invoke<WebhookInfo>("automations.webhook", {
             automationId: created.id,
@@ -1086,12 +1185,14 @@ describe("automations", () => {
             promptText: turn.text,
             refusedLower,
             refusedReadOnly,
+            refusedThreadAgent,
           };
         }),
       );
 
       expect(beforeRestart.refusedLower).toContain("needs that level");
       expect(beforeRestart.refusedReadOnly).toContain("auto-accept-edits");
+      expect(beforeRestart.refusedThreadAgent).toContain("A thread's agent cannot read or change");
       expect(beforeRestart.promptText).toContain("Inspect the opened PR payload.");
       expect(beforeRestart.promptText).toContain('<trigger-data kind="webhook">');
       expect(beforeRestart.promptText).toContain("Webhook support");

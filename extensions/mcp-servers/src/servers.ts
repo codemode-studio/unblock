@@ -158,6 +158,16 @@ export const fail = (reason: string) => new Command.Failure({ reason });
 export const scrub = (text: string, secrets: ReadonlyArray<string>) =>
   secrets.reduce((current, secret) => current.replaceAll(secret, "[secret]"), text);
 
+/** `value` with every string it holds scrubbed, its objects' keys among them. */
+export const scrubAll = (value: unknown, secrets: ReadonlyArray<string>): unknown => {
+  if (typeof value === "string") return scrub(value, secrets);
+  if (Array.isArray(value)) return value.map((each) => scrubAll(each, secrets));
+  if (value === null || typeof value !== "object") return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([key, each]) => [scrub(key, secrets), scrubAll(each, secrets)]),
+  );
+};
+
 const SCRUBBED_PART_LEAST = 8;
 
 const credentialOf = (headerValue: string) => {

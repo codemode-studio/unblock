@@ -5,6 +5,12 @@ import type * as Scope from "effect/Scope";
 import type * as Socket from "effect/socket/Socket";
 
 /**
+ * The most one line a let-in peer sends may take, newline aside: four times a link's largest
+ * command input, and what the kernel may hold for a connection before it has a whole request.
+ */
+export const REQUEST_LIMIT = 1024 * 1024;
+
+/**
  * One connection a transport has authenticated with TLS and read the opening
  * line of. Nothing in it comes from what the peer said about itself, except
  * `opening`.
@@ -28,7 +34,10 @@ export interface RemoteConnection {
   readonly reply: (line: string) => Effect.Effect<void>;
   /** Completes when the peer goes away, or sends anything before it is let in. */
   readonly closed: Effect.Effect<void>;
-  /** The stream after the opening. Taking it stops `closed` watching for early bytes. */
+  /**
+   * The stream after the opening. Taking it stops `closed` watching for early bytes. A line past
+   * `REQUEST_LIMIT` is never passed on and closes the connection.
+   */
   readonly socket: Effect.Effect<Socket.Socket>;
 }
 

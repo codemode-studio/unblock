@@ -17,6 +17,7 @@ import * as Schema from "effect/Schema";
 import { DEFAULT_SPACE, InvalidSpaceId, isSpaceId } from "./home.ts";
 import * as Identity from "./identity.ts";
 import * as KnownMachines from "./known-machines.ts";
+import { KERNEL_NOT_RUNNING } from "./local-kernel.ts";
 import { resolvePaths, runDirectoryExists, socketFits, socketPaths } from "./paths.ts";
 import { printable } from "./printable.ts";
 
@@ -25,7 +26,7 @@ export class KernelNotRunning extends Schema.TaggedError<KernelNotRunning>()(
   {},
 ) {
   override get message() {
-    return "The kernel isn't running. Start it with `un serve`.";
+    return KERNEL_NOT_RUNNING;
   }
 }
 

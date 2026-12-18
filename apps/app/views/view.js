@@ -1135,8 +1135,13 @@ const noProject = { id: null, title: "No project", noProject: true };
 
 function tile(project, size = 20) {
   if (project.noProject) return icon("folder", "icon-weak", size);
-  const src = project.faviconPath && project.workspaceRoot + "/" + project.faviconPath;
-  return identityTile(project.title, size, project.projectIcon, src);
+  return identityTile(
+    project.title,
+    size,
+    project.projectIcon,
+    project.faviconPath,
+    project.workspaceRoot,
+  );
 }
 
 function tileRadius(size) {
@@ -1151,7 +1156,7 @@ function avatarFill(color) {
   };
 }
 
-function identityTile(name, size, chosen, src) {
+function identityTile(name, size, chosen, src, cwd) {
   const corner = tileRadius(size);
   if (chosen?.kind === "emoji") {
     return ui.row({ w: size, h: size, center: true, shrink: false }, [
@@ -1187,7 +1192,7 @@ function identityTile(name, size, chosen, src) {
     },
     [glyph],
   );
-  const picture = !chosen && src ? ui.image({ src, size, radius: corner }, [letter]) : letter;
+  const picture = !chosen && src ? ui.image({ src, cwd, size, radius: corner }, [letter]) : letter;
   return ui.box({ w: size, h: size, shrink: false }, [picture, ring]);
 }
 

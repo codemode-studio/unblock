@@ -5,6 +5,7 @@ import * as NodeReadline from "node:readline";
 import * as NodeURL from "node:url";
 
 import * as KernelClient from "@unblock/client";
+import type { Caller } from "@unblock/contracts/caller";
 import type { StreamItem } from "@unblock/contracts/stream";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import * as Effect from "effect/Effect";
@@ -66,6 +67,56 @@ const run = <A, E>(effect: Effect.Effect<A, E, KernelClient.KernelClient | Scope
 const invoke = (id: string, input: object) =>
   Effect.flatMap(KernelClient.KernelClient, (client) => client["command.invoke"]({ id, input }));
 
+const invokeAs = (caller: Caller, id: string, input: object) =>
+  Effect.flatMap(KernelClient.KernelClient, (client) =>
+    client["command.invoke"]({ id, input, caller }),
+  );
+
+interface Published {
+  readonly event: { readonly id: string; readonly seq: number; readonly source: string };
+}
+
+/** The events matching `pattern` from now on, in the order the bus sent them. */
+const following = (pattern: string) =>
+  Effect.gen(function* () {
+    const client = yield* KernelClient.KernelClient;
+    const received = yield* Queue.unbounded<StreamItem>();
+    yield* client["stream.subscribe"]({ id: "events.stream", input: { pattern } }).pipe(
+      Stream.runForEach((item) => Queue.offer(received, item)),
+      Effect.forkScoped,
+    );
+    yield* Queue.take(received);
+    return Effect.map(
+      Queue.take(received),
+      ({ item }) => (item as { event: { topic: string; source: string } }).event,
+    );
+  });
+
+/** An automation that publishes `publishes` when an event on `topic` fires it, or by hand without one. */
+const publisherOn = (
+  projectId: string,
+  name: string,
+  accessMode: string,
+  topic: string | undefined,
+  publishes: string,
+) =>
+  Effect.map(
+    invoke("automations.create", {
+      name,
+      projectId,
+      accessMode,
+      triggers: [topic === undefined ? { kind: "manual" } : { kind: "events.topic", topic }],
+      action: { kind: "command", command: "events.publish", input: { topic: publishes } },
+    }),
+    (created) => (created as { automation: { id: string } }).automation.id,
+  );
+
+const runsOf = (automationId: string) =>
+  Effect.map(
+    invoke("automations.runs", { automationId }),
+    (listed) => (listed as { runs: ReadonlyArray<{ depth: number }> }).runs,
+  );
+
 const waitActive = Effect.gen(function* () {
   const client = yield* KernelClient.KernelClient;
   yield* client["extension.watch"]().pipe(
@@ -116,6 +167,162 @@ afterAll(async () => {
 });
 
 describe("events bus, topic triggers, @mentions and bot-to-bot chats", () => {
+  it(
+    "fires no automation above the publisher's access, names who published, and keeps a subscription its maker's",
+    SLOW,
+    async () => {
+      const folder = NodePath.join(home, "spoof-repo");
+      NodeFS.mkdirSync(folder, { recursive: true });
+
+      const result = await run(
+        Effect.gen(function* () {
+          const { project } = (yield* invoke("projects.add", { folder })) as {
+            project: { id: string };
+          };
+          const { threadId } = (yield* invoke("threads.create", {
+            folder,
+            modelSelection: MODEL,
+            accessMode: "auto-accept-edits",
+          })) as { threadId: string };
+          const agent: Caller = { who: "agent", level: "auto-accept-edits", thread: threadId };
+          const high = yield* publisherOn(project.id, "High", "auto", "spoof.ping", "spoof.high");
+          yield* publisherOn(project.id, "Low", "auto-accept-edits", "spoof.ping", "spoof.low");
+          const next = yield* following("spoof.*");
+
+          const spoofed = (yield* invokeAs(agent, "events.publish", {
+            topic: "spoof.ping",
+            source: "inbox",
+          })) as Published;
+          const afterAgent = [yield* next, yield* next].map((event) => event.topic);
+          const highRunsAfterAgent = (yield* runsOf(high)).length;
+
+          yield* invoke("events.publish", { topic: "spoof.ping" });
+          let fromHigh = yield* next;
+          while (fromHigh.topic !== "spoof.high") fromHigh = yield* next;
+
+          const personSub = (yield* invoke("events.subscribe", { pattern: "spoof.*" })) as {
+            subscription: { id: string };
+          };
+          const agentSub = (yield* invokeAs(agent, "events.subscribe", {
+            pattern: "spoof.ping",
+          })) as { subscription: { id: string } };
+          const foreign = yield* invokeAs(agent, "events.unsubscribe", {
+            id: personSub.subscription.id,
+          }).pipe(
+            Effect.as("removed"),
+            Effect.catch((refused) => Effect.succeed(refused.message)),
+          );
+          const own = (yield* invokeAs(agent, "events.unsubscribe", {
+            id: agentSub.subscription.id,
+          })) as { removed: boolean };
+          const byPerson = (yield* invoke("events.unsubscribe", {
+            id: personSub.subscription.id,
+          })) as { removed: boolean };
+
+          return {
+            spoofedSource: spoofed.event.source,
+            afterAgent,
+            highRunsAfterAgent,
+            automationSource: fromHigh.source,
+            foreign,
+            own: own.removed,
+            byPerson: byPerson.removed,
+          };
+        }),
+      );
+
+      expect(result.highRunsAfterAgent).toBe(0);
+      expect(result.afterAgent).toEqual(["spoof.ping", "spoof.low"]);
+      expect(result.spoofedSource).toBe("agent:inbox");
+      expect(result.automationSource).toBe("automations");
+      expect(result.foreign).toContain("made by another caller");
+      expect(result.own).toBe(true);
+      expect(result.byPerson).toBe(true);
+    },
+  );
+
+  it("stops a chain of automations that publish events after one generation", SLOW, async () => {
+    const folder = NodePath.join(home, "chain-repo");
+    NodeFS.mkdirSync(folder, { recursive: true });
+
+    const result = await run(
+      Effect.gen(function* () {
+        const { project } = (yield* invoke("projects.add", { folder })) as {
+          project: { id: string };
+        };
+        const on = (name: string, topic: string | undefined, publishes: string) =>
+          publisherOn(project.id, name, "auto-accept-edits", topic, publishes);
+        const first = yield* on("First", undefined, "chain.second");
+        const second = yield* on("Second", "chain.second", "chain.third");
+        const third = yield* on("Third", "chain.third", "chain.fourth");
+        yield* on("Marker", "chain.end", "chain.ended");
+        const next = yield* following("chain.*");
+
+        yield* invoke("automations.run", { automationId: first });
+        const chained = [yield* next, yield* next].map((event) => event.topic);
+        yield* invoke("events.publish", { topic: "chain.end" });
+        const ended = [yield* next, yield* next].map((event) => event.topic);
+        return {
+          chained,
+          ended,
+          depths: [yield* runsOf(first), yield* runsOf(second), yield* runsOf(third)].map((runs) =>
+            runs.map((each) => each.depth),
+          ),
+        };
+      }),
+    );
+
+    expect(result.chained).toEqual(["chain.second", "chain.third"]);
+    expect(result.ended).toEqual(["chain.end", "chain.ended"]);
+    expect(result.depths).toEqual([[0], [1], []]);
+  });
+
+  it(
+    "resumes the stream with every event after the one given before it goes live",
+    SLOW,
+    async () => {
+      const result = await run(
+        Effect.gen(function* () {
+          const client = yield* KernelClient.KernelClient;
+          const published: Array<number> = [];
+          for (let index = 0; index < 8; index++) {
+            const { event } = (yield* invoke("events.publish", {
+              topic: "resume.tick",
+              payload: { index },
+            })) as Published;
+            published.push(event.seq);
+          }
+          const received = yield* Queue.unbounded<StreamItem>();
+          yield* client["stream.subscribe"]({
+            id: "events.stream",
+            input: { pattern: "resume.*", afterSeq: published[0]! - 1, limit: 3 },
+          }).pipe(
+            Stream.runForEach((item) => Queue.offer(received, item)),
+            Effect.forkScoped,
+          );
+          const snapshot = yield* Queue.take(received);
+          const live = (yield* invoke("events.publish", { topic: "resume.live" })) as Published;
+          const after: Array<number> = [];
+          while (after.at(-1) !== live.event.seq)
+            after.push((yield* Queue.take(received)).sequence);
+          return {
+            published,
+            snapshotSequence: snapshot.sequence,
+            inSnapshot: (snapshot.item as { events: ReadonlyArray<{ seq: number }> }).events.map(
+              (event) => event.seq,
+            ),
+            after,
+            live: live.event.seq,
+          };
+        }),
+      );
+
+      expect(result.inSnapshot).toEqual(result.published.slice(0, 3));
+      expect(result.snapshotSequence).toBe(result.published[2]);
+      expect(result.after).toEqual([...result.published.slice(3), result.live]);
+    },
+  );
+
   it(
     "publishes, lists, subscribes via CLI & RPC, streams live, and fires an events.topic bot routine",
     SLOW,

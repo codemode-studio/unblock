@@ -11,6 +11,7 @@ import { CHANNEL_SUBPROTOCOL, MachineId, Open, Reply } from "@unblock/contracts/
 import { KernelRpcs, serialization } from "@unblock/contracts/rpc";
 import * as Kernel from "@unblock/kernel";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -310,6 +311,60 @@ describe("the listener", () => {
     );
 
     expect(result).toBe("refused");
+  });
+
+  it("closes a connection the kernel took when it sends a line past 1 MiB, passing on none of what crossed it", async () => {
+    let passedOn = 0;
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const crossed = yield* Deferred.make<void>();
+        return yield* listening(
+          ({ url }) =>
+            Effect.gen(function* () {
+              const context = Effect.runSync(Tls.secureContext(keyAt("client.key")));
+              const channel = yield* Effect.orDie(dial(url, context));
+              yield* channel.send('{"_tag":"Connect"}\n');
+              yield* Effect.orDie(channel.reply);
+              const piece = "a".repeat(64 * 1024);
+              const pieces = Kernel.RemoteListener.REQUEST_LIMIT / piece.length + 1;
+              yield* Effect.forkScoped(
+                Effect.forEach(
+                  Array.from({ length: pieces }),
+                  () =>
+                    Effect.callback<void>((resume) => {
+                      channel.tls.write(piece, () => resume(Effect.void));
+                    }),
+                  { discard: true },
+                ),
+              );
+              return yield* Effect.raceFirst(
+                Effect.as(
+                  Effect.promise(() => channel.closed),
+                  "closed",
+                ),
+                Effect.as(Deferred.await(crossed), "passed on"),
+              );
+            }),
+          (connection) =>
+            Effect.gen(function* () {
+              yield* connection.reply(connection.opening);
+              const socket = yield* connection.socket;
+              yield* Socket.toStream(socket).pipe(
+                Stream.runForEach((chunk) => {
+                  passedOn += chunk.length;
+                  return passedOn > Kernel.RemoteListener.REQUEST_LIMIT
+                    ? Deferred.succeed(crossed, undefined)
+                    : Effect.void;
+                }),
+                Effect.ignore,
+              );
+            }),
+        );
+      }),
+    );
+
+    expect(result).toBe("closed");
+    expect(passedOn).toBeLessThanOrEqual(Kernel.RemoteListener.REQUEST_LIMIT);
   });
 
   it("refuses an upgrade to another path, without the channel's subprotocol, or from a web page", async () => {

@@ -205,10 +205,13 @@ export default Extension.make({
     const { path: data } = yield* DataDirectory;
     const folderOf = (server: string) => NodePath.join(data, "servers", server);
 
+    const generations = new Map<string, number>();
+    const generationOf = (server: string) => generations.get(server) ?? 0;
+
     let loaded: Runtime.Runtime | undefined;
     const runtimeOnce = yield* Effect.cached(
       Effect.promise(() => import("./runtime.ts")).pipe(
-        Effect.flatMap((module) => module.make),
+        Effect.flatMap((module) => module.make(generationOf)),
         Effect.tap((made) =>
           Effect.sync(() => {
             loaded = made;
@@ -220,6 +223,12 @@ export default Extension.make({
     );
     const whenLoaded = (use: (live: Runtime.Runtime) => Effect.Effect<void>) =>
       Effect.suspend(() => (loaded === undefined ? Effect.void : use(loaded)));
+    /** After a server's configuration is stored: what was read before never starts, and its processes stop. */
+    const changed = (server: string) =>
+      Effect.suspend(() => {
+        generations.set(server, generationOf(server) + 1);
+        return whenLoaded((live) => live.stopServer(server));
+      });
 
     const workspaces = Effect.map(
       ExtensionPoint.contributions(Workspaces.point),
@@ -248,6 +257,7 @@ export default Extension.make({
       server: Servers.Server,
       threadId: string,
       threadFolder: string,
+      generation: number,
     ): Effect.Effect<Runtime.Spec, Command.Failure> => {
       const kind = Servers.kindOf(server);
       switch (kind?.kind) {
@@ -255,6 +265,7 @@ export default Extension.make({
           return Effect.map(store.environment(server), ({ env, secrets }) => ({
             server: server.name,
             threadId,
+            generation,
             secrets,
             transport: {
               kind: "program",
@@ -270,6 +281,7 @@ export default Extension.make({
             Effect.map(([address, sent]) => ({
               server: server.name,
               threadId,
+              generation,
               secrets: [...address.secrets, ...sent.secrets],
               transport: { kind: "http", url: address.url, headers: sent.headers },
             })),
@@ -287,6 +299,7 @@ export default Extension.make({
     const specsFor = (threadId: string, only: string | undefined) =>
       Effect.gen(function* () {
         const found = yield* workspace(threadId);
+        const read = new Map(generations);
         const candidates = only === undefined ? yield* store.all : [yield* store.get(only)];
         const offered = yield* Effect.filter(candidates, (server) =>
           store.offeredTo(server, threadId, found, workspaceOf),
@@ -298,7 +311,7 @@ export default Extension.make({
         }
         return offered.map((server) => ({
           server,
-          spec: specOf(server, threadId, found.folder),
+          spec: specOf(server, threadId, found.folder, read.get(server.name) ?? 0),
         }));
       });
 
@@ -331,7 +344,7 @@ export default Extension.make({
     yield* Command.handle(Save, (input) =>
       Effect.gen(function* () {
         const server = yield* store.save(input);
-        yield* whenLoaded((live) => live.stopServer(server.name));
+        yield* changed(server.name);
         return listed(server);
       }),
     );
@@ -339,7 +352,7 @@ export default Extension.make({
     yield* Command.handle(Remove, (input) =>
       Effect.gen(function* () {
         yield* store.remove(input.name);
-        yield* whenLoaded((live) => live.stopServer(input.name));
+        yield* changed(input.name);
         yield* Effect.sync(() =>
           NodeFS.rmSync(folderOf(input.name), { recursive: true, force: true }),
         );
@@ -362,7 +375,7 @@ export default Extension.make({
           }
         }
         const server = yield* store.offer(input);
-        yield* whenLoaded((live) => live.stopServer(server.name));
+        yield* changed(server.name);
         return listed(server);
       }),
     );
@@ -386,7 +399,7 @@ export default Extension.make({
               name: server.name,
               toolCount: tools.length,
               tools: tools.map((tool) => ({
-                name: tool.name,
+                name: Servers.scrub(tool.name, made.secrets),
                 ...(tool.description === undefined
                   ? {}
                   : {
@@ -396,7 +409,9 @@ export default Extension.make({
                       ),
                     }),
                 readOnly: tool.annotations?.readOnlyHint === true,
-                ...(detailed ? { inputSchema: tool.inputSchema } : {}),
+                ...(detailed
+                  ? { inputSchema: Servers.scrubAll(tool.inputSchema, made.secrets) }
+                  : {}),
               })),
             };
           }).pipe(

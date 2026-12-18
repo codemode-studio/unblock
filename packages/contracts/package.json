@@ -14,7 +14,8 @@
     "./setting": "./src/setting.ts",
     "./stream": "./src/stream.ts",
     "./theme": "./src/theme.ts",
-    "./view": "./src/view.ts"
+    "./view": "./src/view.ts",
+    "./wire": "./src/wire.ts"
   },
   "scripts": {
     "test": "vp test run --config ../../vite.config.ts --dir .",

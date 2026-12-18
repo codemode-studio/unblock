@@ -232,6 +232,8 @@ const notLocalBranch = (base: string, at: string) =>
 const readOnly = (id: string, needs: string) =>
   `${id} needs the ${needs} level; this caller has read-only.`;
 const needsAuto = (id: string) => `${id} needs the auto level; this caller has auto-accept-edits.`;
+const onlyLists = (id: string) =>
+  `${id} failed: A thread's agent cannot change or refresh the inbox. Use inbox_list to read this project's items.`;
 const fence = (threadId: string) =>
   `Thread ${threadId} wasn't started through monodrive's link, so work from that link can't change it.`;
 
@@ -524,6 +526,49 @@ describe("work from a link", () => {
       ),
     );
   });
+
+  it(
+    "fences the agent of a thread a full-access link started to its own project's inbox, as any thread's agent",
+    SLOW,
+    async () => {
+      const ids = ["source-control:github.com/donnes:pr:donnes/unblock#1"];
+      const result = await run(
+        Effect.gen(function* () {
+          yield* allowRepos;
+          const link = yield* linkAs("inbox-thread", "full-access");
+          const { threadId } = yield* link.call<{ threadId: string }>("threads.create", {
+            folder: folder(),
+            modelSelection: scripted,
+            accessMode: "full-access",
+          });
+          yield* link.call("threads.send", { threadId, text: "What needs me?" });
+          const turn = yield* nextTurn(threadId);
+          const agent = yield* Effect.promise(() =>
+            connect(turn.mcp?.url ?? "", turn.mcp?.authorization ?? ""),
+          );
+          const call = (tool: string, input: object) =>
+            Effect.promise(() => agent.call(tool, input));
+          const own = yield* call("inbox_list", {});
+          const refused = yield* Effect.all([
+            call("inbox_list", { project: "project:another" }),
+            call("inbox_markSeen", { ids }),
+            call("inbox_refresh", {}),
+          ]);
+          yield* complete(turn.turn);
+          return { own: own.isError ?? false, refused: refused.map(({ text }) => text) };
+        }),
+      );
+
+      expect(result).toEqual({
+        own: false,
+        refused: [
+          "inbox.list failed: A thread's agent can list inbox items only for its own project.",
+          onlyLists("inbox.markSeen"),
+          onlyLists("inbox.refresh"),
+        ],
+      });
+    },
+  );
 
   it(
     "keeps a link below full access from having this machine's agents write commit messages, pull requests or branch names",

@@ -218,12 +218,17 @@ const replayed = (attached: Daemon.Attached) =>
 interface Opened {
   readonly openedBy: "person" | "agent";
   readonly scope: Scope.Closeable;
+  readonly token?: string;
 }
 
 interface Attachment {
   readonly terminalId: number;
   readonly owner: string;
+  streams: number;
 }
+
+/** Watchers whose stream ended that can still resume by their id; past it the oldest is forgotten. */
+const ENDED_WATCHERS_MOST = 256;
 
 type Ran =
   | { readonly kind: "finished"; readonly result: Run.Finished }
@@ -260,9 +265,18 @@ export const make = (options: {
       }),
     );
 
+    const offers = ExtensionPoint.contributions(Workspaces.point).pipe(
+      Effect.provideService(Registry, registry),
+    );
+
+    const keepOut = (threads: Workspaces.Implementation, terminal: Opened) =>
+      terminal.token === undefined || threads.keepOut === undefined
+        ? Effect.void
+        : Scope.provide(threads.keepOut(terminal.token), terminal.scope);
+
     const workspace = (threadId: string) =>
       Effect.gen(function* () {
-        const [offer] = yield* ExtensionPoint.contributions(Workspaces.point);
+        const [offer] = yield* offers;
         const found =
           offer === undefined ? undefined : yield* offer.implementation.thread(threadId);
         if (found === undefined) {
@@ -273,7 +287,7 @@ export const make = (options: {
           );
         }
         return found;
-      }).pipe(Effect.provideService(Registry, registry));
+      });
 
     const toTerminal = (process: Daemon.ProcessInfo): Terminal => ({
       threadId: process.group_id,
@@ -403,7 +417,14 @@ export const make = (options: {
         }
         const terminalId = created.process.id;
         issuedFor.terminalId = terminalId;
-        opened.set(terminalId, { openedBy: byAgent ? "agent" : "person", scope });
+        const terminal: Opened = {
+          openedBy: byAgent ? "agent" : "person",
+          scope,
+          ...(credential === undefined ? {} : { token: credential.token }),
+        };
+        opened.set(terminalId, terminal);
+        const [offer] = yield* offers;
+        if (offer !== undefined) yield* keepOut(offer.implementation, terminal);
         return toTerminal(created.process);
       });
 
@@ -455,6 +476,13 @@ export const make = (options: {
       );
 
     yield* ExtensionPoint.watch(Workspaces.point).pipe(
+      Stream.tap(([offer]) =>
+        offer === undefined
+          ? Effect.void
+          : Effect.forEach(opened.values(), (terminal) => keepOut(offer.implementation, terminal), {
+              discard: true,
+            }),
+      ),
       Stream.switchMap(([offer]) =>
         offer === undefined
           ? Stream.empty
@@ -470,6 +498,15 @@ export const make = (options: {
       Effect.provideService(Registry, registry),
       Effect.forkScoped,
     );
+
+    const endWatch = (attachmentId: string, attachment: Attachment) => {
+      attachment.streams -= 1;
+      if (attachment.streams > 0 || attachments.get(attachmentId) !== attachment) return;
+      attachments.delete(attachmentId);
+      attachments.set(attachmentId, attachment);
+      const resumable = [...attachments].filter(([, each]) => each.streams === 0);
+      for (const [id] of resumable.slice(0, -ENDED_WATCHERS_MOST)) attachments.delete(id);
+    };
 
     const yours = (caller: Caller, terminalId: number, attachmentId: string) => {
       const attachment = attachments.get(attachmentId);
@@ -780,7 +817,19 @@ export const make = (options: {
             yield* yours(caller, input.terminalId, input.attachmentId);
           }
           const attachmentId = input.attachmentId ?? `watch-${NodeCrypto.randomUUID()}`;
-          attachments.set(attachmentId, { terminalId: input.terminalId, owner: ownerOf(caller) });
+          yield* Effect.acquireRelease(
+            Effect.sync(() => {
+              const attachment = attachments.get(attachmentId) ?? {
+                terminalId: input.terminalId,
+                owner: ownerOf(caller),
+                streams: 0,
+              };
+              attachment.streams += 1;
+              attachments.set(attachmentId, attachment);
+              return attachment;
+            }),
+            (attachment) => Effect.sync(() => endWatch(attachmentId, attachment)),
+          );
           const attach = (offset: number) =>
             daemon
               .subscribe(input.terminalId, { offset, attachmentId, claimIfFree: input.claimIfFree })

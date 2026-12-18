@@ -1,17 +1,29 @@
-import { rank } from "@unblock/contracts/caller";
+import { type Caller, rank } from "@unblock/contracts/caller";
 import { type CommandDescriptor, levelNeeded } from "@unblock/contracts/command";
 import type { Calls } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import { type Commands, RunFailed } from "./engine.ts";
-import type { AccessMode, Automation } from "./model.ts";
+import { type AccessMode, actionBy, type Automation } from "./model.ts";
 
 export type Named = (id: string) => Effect.Effect<CommandDescriptor | undefined>;
 
+type Made = Pick<Automation, "actionBy" | "createdBy" | "updatedBy">;
+
 /** An agent's automation runs only what that agent could call itself. */
-export const byAgent = (automation: Pick<Automation, "createdBy" | "updatedBy">) =>
-  automation.createdBy.who === "agent" || automation.updatedBy.who === "agent";
+export const byAgent = (automation: Made) => actionBy(automation).who === "agent";
+
+/**
+ * The agent an automation's commands run for: the thread's agent that set what it does, so every
+ * fence on that thread holds through the automation. Undefined for a person's.
+ */
+const agentOf = (automation: Automation): Caller | undefined => {
+  const by = actionBy(automation);
+  return by.who === "agent" && by.thread !== undefined
+    ? { who: "agent", level: automation.accessMode, thread: by.thread }
+    : undefined;
+};
 
 /** Why an automation at `accessMode` may not run `command` as its action, or undefined when it may. */
 export const refusal = (
@@ -45,7 +57,11 @@ export const make = (calls: Calls.Calls["Service"], named: Named): Commands => (
       });
       if (refused !== undefined) return yield* new RunFailed({ message: refused });
       return yield* calls
-        .run(command, input, { who: "automation", level: automation.accessMode })
+        .run(command, input, {
+          who: "automation",
+          level: automation.accessMode,
+          for: agentOf(automation),
+        })
         .pipe(
           Effect.flatMap(Schema.decodeUnknownEffect(Schema.Json)),
           Effect.mapError((error) => new RunFailed({ message: `${command}: ${error.message}` })),

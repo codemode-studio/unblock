@@ -53,6 +53,7 @@ const exited = (state: string) => logged(state, "exit");
 const specOf = (server: string, state: string): Runtime.Spec => ({
   server,
   threadId: "thread-monodrive",
+  generation: 0,
   secrets: [],
   transport: {
     kind: "program",
@@ -120,11 +121,12 @@ const heldEnd = async (
     const spec: Runtime.Spec = {
       server: "remote",
       threadId: "thread-monodrive",
+      generation: 0,
       secrets: [],
       transport: { kind: "http", url: `http://127.0.0.1:${port}/mcp`, headers: {} },
     };
     return await Effect.gen(function* () {
-      const runtime = yield* Runtime.make;
+      const runtime = yield* Runtime.make(() => 0);
       yield* runtime.call(spec, "echo", { text: "warm" });
       NodeFS.writeFileSync(NodePath.join(state, "mode"), `${hang} hang-close`);
       const caller = yield* Effect.forkChild(
@@ -188,7 +190,7 @@ describe("the servers' runtime", () => {
       try {
         const result = await Effect.runPromise(
           Effect.gen(function* () {
-            const runtime = yield* Runtime.make;
+            const runtime = yield* Runtime.make(() => 0);
             const echo = runtime.call(specOf("notes", state), "echo", { text: "hi" });
             yield* echo;
             yield* TestClock.adjust(Duration.subtract(Runtime.IDLE, Duration.minutes(1)));
@@ -226,7 +228,7 @@ describe("the servers' runtime", () => {
       try {
         const result = await Effect.runPromise(
           Effect.gen(function* () {
-            const runtime = yield* Runtime.make;
+            const runtime = yield* Runtime.make(() => 0);
             const busy = states.slice(0, Runtime.RUNNING_MOST);
             const calls = [];
             for (const [index, state] of busy.entries()) {
@@ -266,6 +268,65 @@ describe("the servers' runtime", () => {
           stopped: 1,
         });
       } finally {
+        NodeFS.rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it(
+    "never starts a program its server changed away from while its start waited for another's end",
+    { timeout: 30_000 },
+    async () => {
+      NodeFS.mkdirSync(SCRATCH, { recursive: true });
+      const root = NodeFS.mkdtempSync(NodePath.join(SCRATCH, "mcp-room-"));
+      const remote = NodePath.join(root, "remote");
+      const late = NodePath.join(root, "late");
+      for (const state of [remote, late]) NodeFS.mkdirSync(state);
+      const fake = httpFake(remote);
+      try {
+        const port = await fake.port;
+        let generation = 0;
+        const result = await Effect.gen(function* () {
+          const runtime = yield* Runtime.make((server) => (server === "late" ? generation : 0));
+          for (let index = 0; index < Runtime.RUNNING_MOST; index += 1) {
+            yield* runtime.call(
+              {
+                server: `remote-${index}`,
+                threadId: "thread-monodrive",
+                generation: 0,
+                secrets: [],
+                transport: { kind: "http", url: `http://127.0.0.1:${port}/mcp`, headers: {} },
+              },
+              "echo",
+              { text: "warm" },
+            );
+            yield* TestClock.adjust(1);
+          }
+          NodeFS.writeFileSync(NodePath.join(remote, "mode"), "hang-close");
+          const start = yield* Effect.forkChild(
+            Effect.flip(runtime.call(specOf("late", late), "echo", { text: "old" })),
+          );
+          yield* loggedLine(remote, "end session-1");
+          generation = 1;
+          NodeFS.rmSync(NodePath.join(remote, "mode"));
+          yield* Effect.promise(() =>
+            fetch(`http://127.0.0.1:${port}/release`, { method: "POST" }),
+          );
+          const refused = yield* Fiber.join(start);
+          return { refused: refused.reason, starts: pids(late, "start").length };
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(TestClock.layer()),
+          Effect.provide(NodeServices.layer),
+          Effect.runPromise,
+        );
+
+        expect(result).toEqual({
+          refused: "late changed before it started. Call it again.",
+          starts: 0,
+        });
+      } finally {
+        fake.child.kill();
         NodeFS.rmSync(root, { recursive: true, force: true });
       }
     },

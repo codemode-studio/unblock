@@ -1,0 +1,61 @@
+#!/usr/bin/env node
+// A `claude` whose session answers its start, then prints the thread's credential on stderr and
+// exits with code 1, as a CLI that dies mid-turn after a command echoed its environment does.
+// A prompt asking it to exit before answering gets the same stderr and exit with no message first.
+// Its environment goes to `session-env` in FAKE_CLAUDE_STATE, as the plain fake's does.
+import * as fs from "node:fs";
+import * as path from "node:path";
+import * as readline from "node:readline";
+
+const state = process.env.FAKE_CLAUDE_STATE;
+const send = (message) => process.stdout.write(`${JSON.stringify(message)}\n`);
+
+switch (process.argv[2]) {
+  case "--version":
+    console.log("2.1.337 (Claude Code)");
+    break;
+  case "auth":
+    console.log('{"loggedIn": true}');
+    break;
+  case "-p":
+    process.stdin.resume().on("end", () =>
+      console.log('{"structured_output": {"title": "Fake Claude title"}}'),
+    );
+    break;
+  default: {
+    if (state) {
+      fs.writeFileSync(
+        path.join(state, "session-env"),
+        Object.entries(process.env)
+          .map(([name, value]) => `${name}=${value}\n`)
+          .join(""),
+      );
+    }
+    readline.createInterface({ input: process.stdin }).on("line", (line) => {
+      const message = JSON.parse(line);
+      if (message.type === "control_request") {
+        return send({
+          type: "control_response",
+          response: {
+            subtype: "success",
+            request_id: message.request_id,
+            response: { added: [], removed: [], errors: {} },
+          },
+        });
+      }
+      if (message.type !== "user") return;
+      if (!JSON.stringify(message).includes("Exit before answering")) {
+        send({
+          type: "system",
+          subtype: "status",
+          status: null,
+          session_id: "fake-claude-exit",
+          uuid: "00000000-0000-4000-8000-000000000001",
+        });
+      }
+      process.stderr.write(`Error: request failed, sent ${process.env.UNBLOCK_THREAD_CREDENTIAL}\n`, () =>
+        process.exit(1),
+      );
+    });
+  }
+}

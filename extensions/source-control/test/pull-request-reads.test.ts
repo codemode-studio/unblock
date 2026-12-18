@@ -146,6 +146,81 @@ describe("reading threads' pull requests", () => {
     expect(asked).toEqual([1, 2]);
   });
 
+  it("keeps what one account read from another, when both ask at once and once it is read", async () => {
+    const outcome = await run(
+      Effect.gen(function* () {
+        const reads = yield* PullRequestReads.make<Pull & { readonly by: string }>();
+        const asked: Array<string> = [];
+        const as = (account: string, number: number) =>
+          reads
+            .read({
+              repository: REPOSITORY,
+              number,
+              account,
+              fresh: false,
+              read: Effect.suspend(() => {
+                asked.push(`${account} ${number}`);
+                return Effect.as(TestClock.adjust("1 second"), {
+                  number,
+                  state: "merged" as const,
+                  updatedAt: new Date(0).toISOString(),
+                  closedAt: new Date(0).toISOString(),
+                  by: account,
+                });
+              }),
+            })
+            .pipe(Effect.map((read) => read.by));
+        const one = yield* as("github.com/donnes-personal", 7);
+        const other = yield* as("github.com/donnes-work", 7);
+        const together = yield* Effect.all(
+          [as("github.com/donnes-personal", 8), as("github.com/donnes-work", 8)],
+          { concurrency: "unbounded" },
+        );
+        const again = yield* as("github.com/donnes-work", 7);
+        return { one, other, together, again, asked };
+      }),
+    );
+
+    expect(outcome).toEqual({
+      one: "github.com/donnes-personal",
+      other: "github.com/donnes-work",
+      together: ["github.com/donnes-personal", "github.com/donnes-work"],
+      again: "github.com/donnes-work",
+      asked: [
+        "github.com/donnes-personal 7",
+        "github.com/donnes-work 7",
+        "github.com/donnes-personal 8",
+        "github.com/donnes-work 8",
+      ],
+    });
+  });
+
+  it("forgets the oldest merged pull request past the most it keeps, and reads it once more when asked", async () => {
+    const asked = await run(
+      Effect.gen(function* () {
+        const pulls = yield* host((number) =>
+          Effect.succeed({
+            number,
+            state: "merged" as const,
+            updatedAt: new Date(0).toISOString(),
+            closedAt: new Date(0).toISOString(),
+          }),
+        );
+        for (let number = 1; number <= PullRequestReads.SETTLED_MOST + 1; number++) {
+          yield* pulls.read(number, { fresh: true });
+        }
+        yield* TestClock.adjust("1 minute");
+        const before = pulls.asked.length;
+        yield* pulls.read(PullRequestReads.SETTLED_MOST + 1);
+        const kept = pulls.asked.length - before;
+        yield* pulls.read(1);
+        return { kept, forgotten: pulls.asked.length - before };
+      }),
+    );
+
+    expect(asked).toEqual({ kept: 0, forgotten: 1 });
+  });
+
   it("keeps an account under its reads a minute, and spreads its pull requests out", async () => {
     const asked = await run(
       Effect.gen(function* () {

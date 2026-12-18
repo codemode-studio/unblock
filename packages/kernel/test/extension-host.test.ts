@@ -4,7 +4,7 @@ import * as NodeURL from "node:url";
 
 import { AccessLevel, type Caller } from "@unblock/contracts/caller";
 import { ExtensionId, type ExtensionStatus } from "@unblock/contracts/extension";
-import { MachineId } from "@unblock/contracts/machine";
+import { DeviceId, MachineId } from "@unblock/contracts/machine";
 import { KernelRpcs, serialization } from "@unblock/contracts/rpc";
 import {
   Calls,
@@ -21,6 +21,7 @@ import * as NodeSocketServer from "@effect/platform-node/NodeSocketServer";
 import * as SqliteClient from "@effect/sql-sqlite-node/SqliteClient";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -110,7 +111,8 @@ let lingering:
  * own activation while activating, and answers how that went). "relays:<id>"
  * runs `<id>.say` as an automation at read only, or at the level after an `@`
  * and as the caller kind after a second `@`, and answers its output or the
- * failure's tag. "admin" answers its `say`,
+ * failure's tag. "forwards:<id>" accepts links and runs `<id>.say` as an
+ * automation at full access for its own caller. "admin" answers its `say`,
  * which needs full access.
  */
 const loader = Layer.succeed(ExtensionLoader.ExtensionLoader, {
@@ -150,6 +152,22 @@ const loader = Layer.succeed(ExtensionLoader.ExtensionLoader, {
             const calls = yield* Calls.Calls;
             yield* Command.handle(say, () =>
               calls.run(target, {}, as).pipe(
+                Effect.map(String),
+                Effect.catch((failure) =>
+                  Effect.succeed(failure._tag === "CallFailed" ? failure.error : failure._tag),
+                ),
+              ),
+            );
+          }),
+        });
+      }
+      if (behavior.startsWith("forwards:")) {
+        const target = `${behavior.slice("forwards:".length)}.say`;
+        return Extension.make({
+          activate: Effect.gen(function* () {
+            const calls = yield* Calls.Calls;
+            yield* Command.handle({ ...say, expose: ["agent"], acceptsLinks: true }, (_, caller) =>
+              calls.run(target, {}, { who: "automation", level: "full-access", for: caller }).pipe(
                 Effect.map(String),
                 Effect.catch((failure) =>
                   Effect.succeed(failure._tag === "CallFailed" ? failure.error : failure._tag),
@@ -343,22 +361,17 @@ const fileSystem = Layer.effect(
     const broken = new Set<string>();
     return {
       ...fs,
-      exists: (path) =>
-        Effect.andThen(
-          Effect.sync(() => {
-            if (path.endsWith("settings.json")) noticeRead();
-          }),
-          fs.exists(path),
-        ),
       readDirectoryEntries: (path) =>
         Effect.map(fs.readDirectoryEntries(path), (entries) =>
           entries.map(({ name }) => ({ name, type: "Unknown" as const })),
         ),
-      stat: (path) =>
-        Effect.map(fs.stat(path), (info) => {
+      stat: (path) => {
+        if (path.endsWith("settings.json")) noticeRead();
+        return Effect.map(fs.stat(path), (info) => {
           const mtime = mtimes.get(path);
           return mtime === undefined ? info : { ...info, mtime: Option.some(mtime) };
-        }),
+        });
+      },
       watch: (path, options) => {
         const events = Stream.merge(fs.watch(path, options), extraEvents(path));
         if (broken.has(path)) return events;
@@ -516,6 +529,47 @@ const runStopped = <A, E>(effect: Parameters<typeof run<A, E>>[0]) =>
     ),
   );
 
+/**
+ * Runs `effect` with a clock whose 30 second sleeps, the time an activation is given, each wait
+ * for `expire`, which ends the oldest one still waiting. Every other sleep is the live clock's.
+ */
+const withActivationLimits = <A, E, R>(
+  effect: (expire: Effect.Effect<void>) => Effect.Effect<A, E, R>,
+) =>
+  Effect.gen(function* () {
+    const limits = yield* Queue.unbounded<{ reached: Deferred.Deferred<void>; waiting: boolean }>();
+    const expire: Effect.Effect<void> = Effect.flatMap(Queue.take(limits), (limit) =>
+      limit.waiting ? Effect.asVoid(Deferred.succeed(limit.reached, undefined)) : expire,
+    );
+    return yield* effect(expire).pipe(
+      Effect.provideServiceEffect(
+        Clock.Clock,
+        Clock.clockWith((live) =>
+          Effect.succeed<Clock.Clock>({
+            currentTimeMillisUnsafe: () => live.currentTimeMillisUnsafe(),
+            currentTimeMillis: live.currentTimeMillis,
+            currentTimeNanosUnsafe: () => live.currentTimeNanosUnsafe(),
+            currentTimeNanos: live.currentTimeNanos,
+            monotonicTimeNanosUnsafe: () => live.monotonicTimeNanosUnsafe(),
+            monotonicTimeNanos: live.monotonicTimeNanos,
+            sleep: (duration) => {
+              if (Duration.toMillis(duration) !== 30_000) return live.sleep(duration);
+              const limit = { reached: Deferred.makeUnsafe<void>(), waiting: true };
+              return Queue.offer(limits, limit).pipe(
+                Effect.andThen(Deferred.await(limit.reached)),
+                Effect.ensuring(
+                  Effect.sync(() => {
+                    limit.waiting = false;
+                  }),
+                ),
+              );
+            },
+          }),
+        ),
+      ),
+    );
+  });
+
 type Extensions = ReadonlyMap<string, ExtensionStatus>;
 const Extensions = { none: (): Extensions => new Map() };
 
@@ -560,6 +614,24 @@ const setup = () => {
   givenWatcher = undefined;
 };
 
+/** What `stream` gives after its first item, once `burst` ran with nothing read meanwhile. */
+const afterFallingBehind = <A, E, R>(
+  stream: Stream.Stream<A, E, R>,
+  burst: Effect.Effect<void, unknown, R>,
+) =>
+  Effect.gen(function* () {
+    const hold = yield* Deferred.make<void>();
+    const seen = yield* Queue.unbounded<A>();
+    yield* stream.pipe(
+      Stream.runForEach((item) => Effect.andThen(Queue.offer(seen, item), Deferred.await(hold))),
+      Effect.forkScoped,
+    );
+    yield* Queue.take(seen);
+    yield* burst;
+    yield* Deferred.succeed(hold, undefined);
+    return yield* Queue.take(seen);
+  }).pipe(Effect.scoped);
+
 describe("ExtensionHost", () => {
   afterEach(() => {
     NodeFS.rmSync(home, { recursive: true, force: true });
@@ -593,6 +665,57 @@ describe("ExtensionHost", () => {
       admin: "CommandNotAllowed",
       asPerson: "CallerRefused",
       byPerson: "ran",
+    });
+  });
+
+  it("keeps the link, thread and level of the caller an extension runs a command for, so the link's fence still holds", async () => {
+    setup();
+    write(space(), "target", "caller");
+    write(space(), "forwards", "forwards:target", ["commands"]);
+    const link = Schema.decodeSync(DeviceId)(`ed25519:${"B".repeat(43)}`);
+    const owner: Caller = { who: "person", level: "full-access" };
+    const caller: Caller = {
+      who: "agent",
+      level: "auto",
+      thread: "t1",
+      origin: { link, label: "fsearch" },
+    };
+
+    const result = await run(
+      Effect.gen(function* () {
+        const paired = yield* Devices.Devices;
+        const commands = yield* Commands.Commands;
+        const machine = paired.forExtension({
+          id: Schema.decodeSync(ExtensionId)("machines"),
+          manifest: { name: "machines", version: "1", capabilities: ["devices"] },
+        });
+        const { code } = yield* machine.pair({ level: "full-access", by: owner, kind: "link" });
+        yield* paired
+          .admit(
+            { key: link, binding: new Uint8Array(8), route: "direct", address: "a" },
+            { _tag: "Redeem", code, name: "fsearch" },
+            () => Effect.void,
+          )
+          .pipe(Effect.scoped);
+        const unfenced = yield* commands.invoke(
+          "forwards.say",
+          {},
+          { ...caller, level: "full-access" },
+        );
+        const fenced = yield* commands.invoke("forwards.say", {}, caller);
+        return { unfenced: JSON.parse(String(unfenced)) as unknown, fenced };
+      }),
+    );
+
+    expect(result).toEqual({
+      unfenced: {
+        who: "automation",
+        level: "full-access",
+        extension: "forwards",
+        thread: "t1",
+        origin: { link, label: "fsearch" },
+      },
+      fenced: "CommandFenced",
     });
   });
 
@@ -938,6 +1061,79 @@ describe("ExtensionHost", () => {
     expect(reason).toBe("Activation did not finish within 10 seconds.");
   });
 
+  it("starts with an extension failed when its activation never finishes", async () => {
+    setup();
+    write(space(), "slow", "slow");
+
+    const result = await Effect.runPromise(
+      withActivationLimits((expire) =>
+        Effect.gen(function* () {
+          const begun = yield* Deferred.make<void>();
+          holding = begun;
+          const starting = yield* Effect.forkChild(
+            Layer.buildWithScope(kernel(), yield* Effect.scope),
+          );
+          yield* Deferred.await(begun);
+          yield* expire;
+          const started = yield* Fiber.join(starting);
+          return yield* Effect.gen(function* () {
+            const host = yield* ExtensionHost.ExtensionHost;
+            const [slow] = yield* host.list;
+            write(space(), "notes", "loaded");
+            changed(space(), "notes");
+            yield* until((extensions) => extensions.get("notes")?.state === "active");
+            return { state: slow?.state, error: slow?.error, later: yield* say("notes") };
+          }).pipe(Effect.provide(started));
+        }),
+      ).pipe(Effect.scoped),
+    );
+
+    expect(result).toEqual({
+      state: "failed",
+      error: "Activation did not finish within 30 seconds.",
+      later: "loaded",
+    });
+  });
+
+  it("keeps the last good version and reloads other extensions when a newer one never finishes activating", async () => {
+    setup();
+    write(space(), "slow", "slow");
+    write(space(), "other", "v1");
+
+    const result = await Effect.runPromise(
+      withActivationLimits((expire) =>
+        Effect.gen(function* () {
+          const host = yield* ExtensionHost.ExtensionHost;
+          const begun = yield* Deferred.make<void>();
+          holding = begun;
+          write(space(), "slow", "slow");
+          changed(space(), "slow");
+          yield* Deferred.await(begun);
+          holding = undefined;
+          yield* expire;
+          yield* until((extensions) => extensions.get("slow")?.error !== undefined);
+          const slow = (yield* host.list).find((status) => status.id === "slow");
+          write(space(), "other", "v2");
+          changed(space(), "other");
+          yield* until((extensions) => extensions.get("other")?.generation === 2);
+          return {
+            state: slow?.state,
+            error: slow?.error,
+            kept: yield* say("slow"),
+            other: yield* say("other"),
+          };
+        }).pipe(Effect.provide(kernel()), Effect.scoped),
+      ),
+    );
+
+    expect(result).toEqual({
+      state: "active",
+      error: "Activation did not finish within 30 seconds.",
+      kept: "done",
+      other: "v2",
+    });
+  });
+
   it("warns about an extension still unloading after 10 seconds, counting what it added to its scope after it activated, and never about one that finished", async () => {
     setup();
     write(space(), "lingers", "lingers");
@@ -1049,6 +1245,32 @@ describe("ExtensionHost", () => {
     expect(next).toBe("Changed");
   });
 
+  it("reads a settings file changed outside the kernel, however long it had stayed the same before", async () => {
+    setup();
+    write(space(), "chooser", "setting");
+    const file = NodePath.join(home, "settings.json");
+    NodeFS.writeFileSync(file, `{"chooser.choice":"b"}`);
+    const anHourAgo = new Date(Date.now() - 3_600_000);
+    NodeFS.utimesSync(file, anHourAgo, anHourAgo);
+
+    const result = await run(
+      Effect.gen(function* () {
+        const chooser = (yield* Settings.Settings).forExtension({
+          id: Schema.decodeSync(ExtensionId)("chooser"),
+          manifest: { name: "chooser", version: "1.0.0" },
+        });
+        const before = [
+          yield* chooser.read("chooser.choice"),
+          yield* chooser.read("chooser.choice"),
+        ];
+        NodeFS.writeFileSync(file, `{"chooser.choice":"c"}`);
+        return { before, after: yield* chooser.read("chooser.choice") };
+      }),
+    );
+
+    expect(result).toEqual({ before: ["b", "b"], after: "c" });
+  });
+
   it("sends a fresh settings snapshot to a client resuming after a restart", async () => {
     setup();
     write(space(), "chooser", "setting");
@@ -1100,6 +1322,63 @@ describe("ExtensionHost", () => {
     expect(result).toEqual(
       Option.some({ sequence: 2, item: { _tag: "Put", document: { id: "b" } } }),
     );
+  });
+
+  it("gives a watcher of extensions, of a collection or of settings that falls behind a fresh snapshot instead of an ever longer queue", async () => {
+    setup();
+    write(space(), "counter", "counter");
+    write(space(), "notes", "v1");
+    write(space(), "chooser", "setting");
+    const notes = Schema.decodeSync(ExtensionId)("notes");
+
+    const result = await run(
+      Effect.gen(function* () {
+        const host = yield* ExtensionHost.ExtensionHost;
+        const storage = (yield* Store.Store).forExtension(Schema.decodeSync(ExtensionId)("keeper"));
+        const chooser = (yield* Settings.Settings).forExtension({
+          id: Schema.decodeSync(ExtensionId)("chooser"),
+          manifest: { name: "chooser", version: "1.0.0" },
+        });
+        yield* storage.declare("docs", []);
+        return {
+          extensions: yield* afterFallingBehind(
+            host.watch,
+            Effect.forEach(
+              Array.from({ length: 300 }, (_, index) => index % 2 === 1),
+              (enabled) =>
+                seenHost === undefined
+                  ? Effect.die("No extension saw the host.")
+                  : seenHost.setEnabled(notes, enabled),
+              { discard: true },
+            ),
+          ),
+          collection: yield* afterFallingBehind(
+            storage.watch("docs", {}, undefined),
+            Effect.forEach(
+              Array.from({ length: 300 }, (_, index) => `doc${index}`),
+              (id) => storage.put("docs", id, 1, { id }),
+              { discard: true },
+            ),
+          ),
+          settings: yield* afterFallingBehind(
+            chooser.changes(undefined),
+            Effect.forEach(
+              Array.from({ length: 300 }, (_, index) => `choice${index}`),
+              (choice) => chooser.set("chooser.choice", choice, "user"),
+              { discard: true },
+            ),
+          ),
+        };
+      }),
+    );
+
+    expect(result).toMatchObject({
+      extensions: { _tag: "Snapshot" },
+      collection: { sequence: 300, item: { _tag: "Snapshot" } },
+      settings: {
+        item: { _tag: "Snapshot", settings: [{ id: "chooser.choice", value: "choice299" }] },
+      },
+    });
   });
 
   it("lets a client narrow its transport's caller but never widen it or take another name", async () => {

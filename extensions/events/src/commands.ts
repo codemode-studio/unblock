@@ -1,3 +1,5 @@
+import * as AutomationsTrigger from "@unblock/extension-automations/trigger";
+import type { Caller } from "@unblock/contracts/caller";
 import { Command, Stream as SdkStream } from "@unblock/sdk";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -5,13 +7,14 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import type * as Engine from "./engine.ts";
-import { matchesEvent } from "./match.ts";
 import {
   BusEvent,
+  DEFAULT_LIST_LIMIT,
   EventPayload,
   MAX_LIST_LIMIT,
   MatchFilter,
   Source,
+  type Subscriber,
   Subscription,
   SubscriptionId,
   Topic,
@@ -22,10 +25,54 @@ const everyone = ["palette", "cli", "agent"] as const;
 const explain = (error: { readonly message: string }) =>
   new Command.Failure({ reason: error.message });
 
+const MAX_SOURCE = 120;
+
+const isExtension = (caller: Caller): caller is Caller & { readonly extension: string } =>
+  caller.extension !== undefined && caller.thread === undefined;
+
+/**
+ * An extension's events come from it by its id. Anyone else's say who published them before the
+ * name they gave, with a colon no extension's id has, so none passes for an extension's.
+ */
+const sourceFor = (caller: Caller, given: string | undefined) => {
+  if (isExtension(caller)) return Effect.succeed(caller.extension);
+  const publisher = `${caller.who ?? "person"}:`;
+  const room = MAX_SOURCE - publisher.length;
+  return given !== undefined && given.length > room
+    ? Effect.fail(
+        new Command.Failure({
+          reason: `source can be at most ${room} characters here, since ${publisher} goes before it.`,
+        }),
+      )
+    : Effect.succeed(`${publisher}${given ?? "unnamed"}`);
+};
+
+const subscriberOf = (caller: Caller): Subscriber => ({
+  who: caller.who ?? "person",
+  ...(caller.thread === undefined ? {} : { thread: caller.thread }),
+  ...(caller.extension === undefined ? {} : { extension: caller.extension }),
+});
+
+const isPersonAtFullAccess = (caller: Caller) =>
+  (caller.who ?? "person") === "person" &&
+  caller.thread === undefined &&
+  caller.level === "full-access";
+
+const madeBy = (caller: Caller, subscription: Subscription) => {
+  const by = subscriberOf(caller);
+  const made = subscription.createdBy;
+  return (
+    made !== undefined &&
+    made.who === by.who &&
+    made.thread === by.thread &&
+    made.extension === by.extension
+  );
+};
+
 const Publish = Command.make("events.publish", {
   title: "Publish an event",
   description:
-    "Publishes a typed event onto the space event bus, persisting it to the log and firing matching automations and live subscribers.",
+    "Publishes an event to the space bus and its log, firing live subscribers and matching automations at or below the caller's access level. source gets the caller's kind first, as agent:ci.",
   access: "write",
   expose: everyone,
   acceptsAutomations: true,
@@ -85,7 +132,8 @@ const Subscribe = Command.make("events.subscribe", {
 
 const Unsubscribe = Command.make("events.unsubscribe", {
   title: "Remove an event subscription",
-  description: "Removes a previously registered event subscription by id.",
+  description:
+    "Removes an event subscription the caller made; a person at full access removes any.",
   access: "write",
   expose: everyone,
   input: Schema.Struct({
@@ -137,22 +185,32 @@ const EventsStream = SdkStream.make("events.stream", {
   item: EventsStreamItem,
 });
 
+const sent = (event: BusEvent) => ({
+  sequence: event.seq,
+  item: { kind: "event" as const, event },
+});
+
 export const register = (engine: Deferred.Deferred<Engine.Engine>) =>
   Effect.gen(function* () {
     const ready = Deferred.await(engine);
 
     yield* Command.handle(Publish, (input, caller) =>
-      Effect.flatMap(ready, (bus) =>
-        bus
+      Effect.gen(function* () {
+        const source = yield* sourceFor(caller, input.source);
+        const bus = yield* ready;
+        return yield* bus
           .publish({
             topic: input.topic,
-            source: input.source ?? caller.who ?? "person",
+            source,
             payload: input.payload,
             correlationId: input.correlationId,
             idempotencyKey: input.idempotencyKey,
+            level: caller.level,
+            thread: caller.thread,
+            runDepth: yield* AutomationsTrigger.RunDepth,
           })
-          .pipe(Effect.mapError(explain)),
-      ),
+          .pipe(Effect.mapError(explain));
+      }),
     );
 
     yield* Command.handle(List, (input) =>
@@ -176,13 +234,21 @@ export const register = (engine: Deferred.Deferred<Engine.Engine>) =>
             pattern: input.pattern,
             match: input.match,
             subscriber: input.subscriber ?? caller.who ?? "person",
+            createdBy: subscriberOf(caller),
           })
           .pipe(Effect.mapError(explain)),
       ),
     );
 
-    yield* Command.handle(Unsubscribe, (input) =>
-      Effect.flatMap(ready, (bus) => bus.unsubscribe(input.id).pipe(Effect.mapError(explain))),
+    yield* Command.handle(Unsubscribe, (input, caller) =>
+      Effect.flatMap(ready, (bus) =>
+        bus
+          .unsubscribe(
+            input.id,
+            (subscription) => isPersonAtFullAccess(caller) || madeBy(caller, subscription),
+          )
+          .pipe(Effect.mapError(explain)),
+      ),
     );
 
     yield* Command.handle(Subscriptions, (input) =>
@@ -200,36 +266,31 @@ export const register = (engine: Deferred.Deferred<Engine.Engine>) =>
       Stream.unwrap(
         Effect.gen(function* () {
           const bus = yield* ready;
-          const subscription = yield* bus.subscribePubSub;
+          const published = yield* bus.subscribeLive;
           const since = after ?? input.afterSeq;
-          const initial = yield* bus.list({
-            pattern: input.pattern,
-            match: input.match,
-            afterSeq: since,
-            limit: input.limit,
-          });
-          const seenUpTo = initial.latestSeq;
+          const limit = input.limit ?? DEFAULT_LIST_LIMIT;
+          const { pattern, match } = input;
+          const backlog =
+            since === undefined
+              ? yield* bus.list({ pattern, match, limit })
+              : yield* bus.since({ pattern, match, afterSeq: since });
+          const first = backlog.events.slice(0, limit);
+          const rest = backlog.events.slice(limit);
+          const lastOfPage = rest.length === 0 ? undefined : first.at(-1);
           const snapshot = Stream.succeed({
-            sequence: seenUpTo,
+            sequence: lastOfPage?.seq ?? backlog.latestSeq,
             item: {
               kind: "snapshot" as const,
-              events: initial.events,
-              latestSeq: initial.latestSeq,
+              events: first,
+              latestSeq: backlog.latestSeq,
             },
           });
-          const live = Stream.fromSubscription(subscription).pipe(
-            Stream.filter(
-              (event) => event.seq > seenUpTo && matchesEvent(event, input.pattern, input.match),
+          const live = published({ pattern, match, limit, afterSeq: backlog.latestSeq }).pipe(
+            Stream.map((item) =>
+              item.kind === "event" ? sent(item.event) : { sequence: item.latestSeq, item },
             ),
-            Stream.map((event) => ({
-              sequence: event.seq,
-              item: {
-                kind: "event" as const,
-                event,
-              },
-            })),
           );
-          return Stream.concat(snapshot, live);
+          return Stream.concat(Stream.concat(snapshot, Stream.fromIterable(rest.map(sent))), live);
         }),
       ),
     );
