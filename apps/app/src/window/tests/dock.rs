@@ -153,3 +153,84 @@ fn dock_queue_shows_two_messages_then_the_rest_on_request() {
     rt.frame(0.2);
     assert_eq!(listed(&rt), [true, true, false, false]);
 }
+
+#[test]
+fn resolved_approvals_are_work_rows_and_an_interrupt_is_a_divider() {
+    let (mut rt, rx) = live_runtime();
+    let stream = connect(&mut rt, &rx);
+    let approval = |id: &str, command: &str, status: &str| {
+        json!({"item": {
+            "id": id, "runId": "r", "type": "approval_request", "status": status,
+            "requestId": format!("request:{id}"), "requestKind": "command",
+            "prompt": format!("Run `{command}`?")
+        }})
+    };
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind": "snapshot", "projection": {
+            "runs": [{"id": "r", "status": "interrupted"}],
+            "runtimeRequests": [
+                {"id": "request:ran", "status": "resolved", "decision": "accept"},
+                {"id": "request:declined", "status": "resolved", "decision": "decline"}
+            ],
+            "visibleTurnItems": [
+                {"item": {"id": "u", "type": "user_message", "runId": "r", "text": "Check the edits"}},
+                approval("ran", "git diff --check", "completed"),
+                approval("declined", "rm -rf build/", "cancelled"),
+                {"item": {"id": "stop", "type": "run_interrupt_result", "status": "interrupted", "title": "Interrupted", "message": "Stopped by user", "runId": "r"}}
+            ]
+        }}),
+    );
+    rt.frame(0.3);
+    let _ = rx.try_iter().collect::<Vec<_>>();
+
+    for (id, verb, command) in [
+        ("ran", "Ran", "git diff --check"),
+        ("declined", "Declined", "rm -rf build/"),
+    ] {
+        let row = element(&rt, &format!("work-{id}"));
+        assert_eq!(
+            element(&rt, &format!("work-verb-{id}")).text.as_deref(),
+            Some(verb)
+        );
+        assert_eq!(
+            element(&rt, &format!("work-text-{id}")).text.as_deref(),
+            Some(command)
+        );
+        assert!(
+            row.fill.a == 0. && row.radius == 0.,
+            "{id} must not be a card"
+        );
+        assert!(rt.find(&format!("tool-card-{id}")).is_none());
+        assert_eq!(row.rect[3], 24.);
+    }
+    assert!(!shows(&rt, "Approved") && !shows(&rt, "Interrupted"));
+    let ran = rect(&rt, "work-ran");
+    assert_eq!(
+        rect(&rt, "work-declined")[1] - (ran[1] + ran[3]),
+        4.,
+        "adjacent work rows stack as one log"
+    );
+
+    let divider = element(&rt, "interrupt-stop");
+    assert!(divider.fill.a == 0. && rt.find("tool-card-stop").is_none());
+    assert!(inside(&rt, "interrupt-stop", "interrupt-stop-label"));
+    assert_eq!(
+        element(&rt, "interrupt-stop-label").text.as_deref(),
+        Some("Run interrupted")
+    );
+    assert!(shows(&rt, "· Stopped by user"));
+    let hairlines: Vec<_> = rt
+        .elements()
+        .into_iter()
+        .filter(|e| {
+            !e.exiting
+                && e.path.starts_with(&format!("{}/", divider.path))
+                && e.rect[3] == 1.
+                && e.fill.a > 0.
+        })
+        .collect();
+    assert_eq!(hairlines.len(), 2, "a hairline on each side");
+    assert!(hairlines[0].rect[0] < hairlines[1].rect[0]);
+}

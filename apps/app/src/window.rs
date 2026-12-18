@@ -4294,14 +4294,11 @@ mod tests {
                 "runs":[], "runtimeRequests":requests, "visibleTurnItems":[{"item":item}]
             }})
         };
-        for (choice, label) in [
-            ("accept", "Approved"),
-            ("acceptForSession", "Approved for session"),
-        ] {
+        for choice in ["accept", "acceptForSession"] {
             let mut approved = decision.clone();
             approved["decision"] = json!(choice);
             deliver(&mut rt, &stream, history("completed", json!([approved])));
-            assert!(shows(&rt, label));
+            assert!(shows(&rt, "Ran") && !shows(&rt, "Approved"));
         }
         deliver(&mut rt, &stream, history("cancelled", json!([decision])));
         assert!(shows(&rt, "git config --local --list"));
@@ -4334,7 +4331,7 @@ mod tests {
         assert_eq!(
             rt.elements()
                 .into_iter()
-                .filter(|e| e.text.as_deref() == Some("Interrupted"))
+                .filter(|e| e.text.as_deref() == Some("Run interrupted"))
                 .count(),
             1
         );
@@ -9755,7 +9752,7 @@ diff --git a/unresolved "b/\377"
         assert!(
             rt.elements()
                 .into_iter()
-                .any(|e| e.text.as_deref() == Some("Allow once") && !e.exiting)
+                .any(|e| e.text.as_deref() == Some("Ran") && !e.exiting)
         );
         rt.click("thread-002");
         rt.frame(0.5);

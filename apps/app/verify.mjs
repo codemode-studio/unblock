@@ -464,7 +464,7 @@ await withApp(["--fixture"], out, async (call) => {
   const answered = await capture("answered");
   assert(!find(answered, "needs-you-thread-001"));
   assert(find(answered, "send"));
-  assert(shows(answered, "transcript-thread-001", "Allow once"));
+  assert(shows(answered, "transcript-thread-001", "Ran"));
 
   await tap("right-panel");
   await tap("surface-diff");

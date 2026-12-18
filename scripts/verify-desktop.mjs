@@ -280,7 +280,8 @@ await verify(async (socket) => {
       duration(done, agent.runId);
       once(done, message);
       once(done, answer);
-      once(done, "Approved");
+      once(done, "Ran");
+      once(done, "git diff --check");
       assert.ok(
         !done.some(
           (e) => [partial, continued].includes(e.text) || e.key === "request-card-" + approved.id,
@@ -326,10 +327,10 @@ await verify(async (socket) => {
       const folders = "Only the sync folder changed.";
       await finish(next, "folders", folders);
       await wait({ text: folders, key: "worked-" + next.runId });
-      await wait({ key: "send", text: "Interrupted" });
+      await wait({ key: "send", text: "Run interrupted" });
       const stopped = await capture("interrupted");
       once(stopped, followUp);
-      once(stopped, "Interrupted");
+      once(stopped, "Run interrupted");
       once(stopped, steer);
       once(stopped, queued);
       const queuedDuration = duration(stopped, next.runId);
@@ -393,8 +394,8 @@ await verify(async (socket) => {
       once(reconnected, queued);
       once(reconnected, resumed);
       assert.equal(duration(reconnected, next.runId), queuedDuration);
-      once(reconnected, "Approved");
-      once(reconnected, "Interrupted");
+      once(reconnected, "Ran");
+      once(reconnected, "Run interrupted");
       assert.ok(!reconnected.some((e) => e.key === "kernel-status"));
       messages.push(["user", resume], ["assistant", resumed]);
       runs.push("completed");

@@ -898,6 +898,109 @@ function toolRow(item, links, onToggle) {
   ]);
 }
 
+const acceptedVerbs = { command: "Ran", "file-read": "Read", "file-change": "Edited" };
+const requestSymbols = { command: "terminal", "file-read": "file", "file-change": "rename" };
+
+function workRow(item) {
+  const resolution = answers.get(item.requestId);
+  const asked = item.type === "user_input_request";
+  const stopped = stoppedLabel(item.status, resolution?.decision);
+  const failed = item.status === "failed";
+  const verb =
+    stopped ??
+    (failed
+      ? "Failed"
+      : resolution?.note
+        ? "Redirected"
+        : asked
+          ? "Asked"
+          : (acceptedVerbs[item.requestKind] ?? "Allowed"));
+  const text = asked
+    ? (item.questions[0]?.question ?? item.title ?? "Question")
+    : (item.prompt?.match(/`([^`]+)`/)?.[1] ?? item.prompt ?? item.title ?? "Approval");
+  const mono = !asked && !!item.prompt?.includes("`");
+  const reply =
+    resolution?.note ??
+    (asked ? formatAnswers(item.questionAnswer?.answers ?? resolution?.answers) : null);
+  const line = row({ key: "work-" + item.id, w: "full", minH: 24, gap: 6, align: "center" }, [
+    row({ w: 24, h: 24, center: true, shrink: false }, [
+      icon(asked ? "comment" : (requestSymbols[item.requestKind] ?? "lock"), "icon-weak", 14),
+    ]),
+    label(verb, "control", {
+      key: "work-verb-" + item.id,
+      color: failed ? "status-danger" : "text-weaker",
+      shrink: false,
+    }),
+    label(text, mono ? "reference" : "control", {
+      key: "work-text-" + item.id,
+      color: "text-weak",
+      grow: 1,
+      minW: 0,
+      truncate: true,
+    }),
+  ]);
+  if (!reply) return line;
+  return col({ key: "answered-" + item.id, w: "full", gap: 2 }, [
+    line,
+    label(reply, "control", { color: "text-strong", wrap: true, pl: 30 }),
+  ]);
+}
+
+function interruptDivider(item) {
+  const reason = item.message?.trim();
+  const rule = () => box({ grow: 1, minW: 16, h: 1, fill: "border-weak" });
+  return row(
+    {
+      key: "interrupt-" + item.id,
+      role: "status",
+      label: reason ? "Run interrupted. " + reason : "Run interrupted",
+      w: "full",
+      minH: 24,
+      gap: 8,
+      align: "center",
+    },
+    [
+      rule(),
+      row({ gap: 6, align: "center", minW: 0 }, [
+        box(
+          {
+            w: 12,
+            h: 12,
+            center: true,
+            shrink: false,
+            radius: 6,
+            border: "text-weaker",
+            borderWidth: 1.2,
+          },
+          [box({ w: 4.5, h: 4.5, radius: 1, fill: "text-weaker" })],
+        ),
+        label("Run interrupted", "meta", {
+          key: "interrupt-" + item.id + "-label",
+          color: "text-weaker",
+          weight: 500,
+          shrink: false,
+        }),
+        reason
+          ? label("· " + reason, "meta", { color: "text-weaker", minW: 0, truncate: true })
+          : null,
+      ]),
+      rule(),
+    ],
+  );
+}
+
+function workLog(item) {
+  return item.type === "approval_request" || item.type === "user_input_request";
+}
+
+function noticeRow(items, links, onToggle) {
+  const [item] = items;
+  if (item.type === "run_interrupt_result") return interruptDivider(item);
+  if (!workLog(item)) return toolCard(items, links, onToggle);
+  if (items.length === 1) return workRow(item);
+  return col({ key: "work-log-" + item.id, w: "full", gap: 4 }, items.map(workRow));
+}
+
 function toolCard(items, links, onToggle) {
   const rows = [];
   items.forEach((item, i) => {
@@ -1198,7 +1301,9 @@ function workBlocks(items) {
       blocks.push({ surface: { item, spec: inlineSurfaceForTool(item) } });
     } else if (item.requestId || item.type === "run_interrupt_result") {
       flush();
-      blocks.push({ tools: [item], notice: true });
+      const last = blocks.at(-1);
+      if (workLog(item) && last?.notice && workLog(last.tools[0])) last.tools.push(item);
+      else blocks.push({ tools: [item], notice: true });
     } else tools.push(item);
   }
   flush();
@@ -1206,6 +1311,7 @@ function workBlocks(items) {
 }
 
 function drawBlock(block, links, onToggle) {
+  if (block.notice) return noticeRow(block.tools, links, onToggle);
   if (block.tools) return toolCard(block.tools, links, onToggle);
   if (block.plan) return planCard(block.plan, links, onToggle);
   if (block.surface) {
@@ -2120,7 +2226,7 @@ function drawRow(entry, first, last, threadId, links) {
     const rendered = renderBotArtifacts(artifacts, threadId);
     return rendered ? fold(frame, [centered(rendered)]) : null;
   }
-  if (entry.notice) return fold(frame, [centered(toolCard(entry.tools, links, bumpRow))]);
+  if (entry.notice) return fold(frame, [centered(noticeRow(entry.tools, links, bumpRow))]);
   const open = opened.has(entry.key);
   const count = entry.tools?.length;
   const current = entry.tools?.find((item) => item.tracking);
