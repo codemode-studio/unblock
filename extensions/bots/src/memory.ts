@@ -35,7 +35,20 @@ const isWithin = (parent: string, child: string) => {
 export const ensureMemoryDir = (memoryPath: string) =>
   Effect.try({
     try: () => {
-      NodeFS.mkdirSync(memoryPath, { recursive: true });
+      const botDir = NodePath.dirname(memoryPath);
+      NodeFS.mkdirSync(NodePath.dirname(botDir), { recursive: true });
+      for (const folder of [botDir, memoryPath]) {
+        try {
+          NodeFS.mkdirSync(folder);
+        } catch (error) {
+          if (!isCode(error, "EEXIST")) throw error;
+        }
+        if (!NodeFS.lstatSync(folder).isDirectory()) {
+          throw new Error(
+            `${folder} is a symlink or a file, and a bot's memory never follows one. Make it a real folder again.`,
+          );
+        }
+      }
       try {
         NodeFS.writeFileSync(NodePath.join(memoryPath, INDEX_FILE), "", { flag: "wx" });
       } catch (error) {
