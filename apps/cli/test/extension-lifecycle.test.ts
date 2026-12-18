@@ -192,18 +192,22 @@ const nestedRepository = (folder: string) => {
     ["add", "--all"],
     ["commit", "--quiet", "-m", "Vendored"],
   ]) {
-    NodeChildProcess.execFileSync("git", args, {
-      cwd: folder,
-      env: {
-        PATH: process.env["PATH"],
-        GIT_CONFIG_GLOBAL: "/dev/null",
-        GIT_CONFIG_NOSYSTEM: "1",
-        GIT_AUTHOR_NAME: "Test",
-        GIT_AUTHOR_EMAIL: "test@localhost",
-        GIT_COMMITTER_NAME: "Test",
-        GIT_COMMITTER_EMAIL: "test@localhost",
+    NodeChildProcess.execFileSync(
+      "git",
+      ["-c", "maintenance.auto=false", "-c", "gc.auto=0", ...args],
+      {
+        cwd: folder,
+        env: {
+          PATH: process.env["PATH"],
+          GIT_CONFIG_GLOBAL: "/dev/null",
+          GIT_CONFIG_NOSYSTEM: "1",
+          GIT_AUTHOR_NAME: "Test",
+          GIT_AUTHOR_EMAIL: "test@localhost",
+          GIT_COMMITTER_NAME: "Test",
+          GIT_COMMITTER_EMAIL: "test@localhost",
+        },
       },
-    });
+    );
   }
 };
 
