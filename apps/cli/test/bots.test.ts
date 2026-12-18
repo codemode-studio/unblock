@@ -148,7 +148,7 @@ describe("bots", () => {
 
   beforeAll(async () => {
     kernel = await startKernel("main");
-    const folder = repository(kernel.home);
+    const folder = repository(NodePath.join(kernel.home, "project"));
     const added = await kernel.run(invoke<{ project: { id: string } }>("projects.add", { folder }));
     projectId = added.project.id;
   }, 60_000);

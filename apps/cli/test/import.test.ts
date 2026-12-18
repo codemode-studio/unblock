@@ -254,7 +254,7 @@ describe("importing from other apps", () => {
 
   beforeAll(async () => {
     kernel = await startKernel("main");
-    folder = repository(kernel.home);
+    folder = repository(NodePath.join(kernel.home, "project"));
     dbPath = buildSourceDb(kernel.home, folder);
   }, 60_000);
 
