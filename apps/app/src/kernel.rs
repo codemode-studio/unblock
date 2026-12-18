@@ -16,6 +16,8 @@ const PROTOCOL: i64 = 1;
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
 const PONG_FRAME: &[u8] = b"{\"jsonrpc\":\"2.0\",\"method\":\"@effect/rpc/Pong\"}\n";
+/// Frames read ahead of the UI's queue. Past them the session disconnects, and reconnecting resumes.
+const READ_AHEAD: usize = 1024;
 
 #[derive(Clone, Debug, Default)]
 pub struct HelloInfo {
@@ -326,7 +328,7 @@ fn session_with_timeout(
     });
     emit(Event::Connected(tx, hello_info))?;
     let socket = reader.get_ref().try_clone()?;
-    let (frames, received) = mpsc::channel();
+    let (frames, received) = mpsc::sync_channel(READ_AHEAD);
     thread::scope(|scope| {
         let reading = scope.spawn(move || -> io::Result<()> {
             loop {
@@ -348,8 +350,12 @@ fn session_with_timeout(
                 if sidebar_reloading(&frame) {
                     return reader.get_ref().shutdown(Shutdown::Both);
                 }
-                if frames.send(frame).is_err() {
-                    return Ok(());
+                match frames.try_send(frame) {
+                    Ok(()) => {}
+                    Err(mpsc::TrySendError::Full(_)) => {
+                        return reader.get_ref().shutdown(Shutdown::Both);
+                    }
+                    Err(mpsc::TrySendError::Disconnected(_)) => return Ok(()),
                 }
             }
         });
@@ -435,6 +441,56 @@ mod tests {
                 assert!(matches!(&frames[1],Event::Message(frame) if *frame==failure));
             }
         }
+    }
+
+    #[test]
+    fn a_ui_that_stops_draining_still_answers_pings_and_disconnects_past_the_read_ahead() {
+        let (app, mut peer) = UnixStream::pair().unwrap();
+        let (entered, blocked) = mpsc::channel();
+        let (release, released) = mpsc::channel::<()>();
+        let running = thread::spawn(move || {
+            let mut delivered = 0;
+            let mut connected = None;
+            let reason = session(app, |event| {
+                if matches!(event, Event::Message(_)) {
+                    if delivered == 0 {
+                        entered.send(()).unwrap();
+                        released.recv().unwrap();
+                    }
+                    delivered += 1;
+                } else {
+                    connected = Some(event);
+                }
+                Ok(())
+            });
+            (reason.unwrap(), delivered)
+        });
+        let hello = json!({"id":"0","result":{"protocol":1,"version":"1","machine":{"id":"m"},
+            "caller":{"who":"person","level":"full-access","fenced":false}}});
+        let frame = json!({"id":"2","chunk":true,"values":[1]});
+        writeln!(peer, "{hello}\n{frame}").unwrap();
+        blocked.recv().unwrap();
+        let ping = b"{\"jsonrpc\":\"2.0\",\"method\":\"@effect/rpc/Ping\"}\n";
+        peer.write_all(ping).unwrap();
+        let mut answers = BufReader::new(peer.try_clone().unwrap()).lines();
+        let ponged = |line: io::Result<String>| {
+            line.is_ok_and(|line| line.as_bytes() == PONG_FRAME.trim_ascii_end())
+        };
+        assert!(answers.any(ponged));
+        for _ in 0..READ_AHEAD + 8 {
+            if writeln!(peer, "{frame}").is_err() {
+                break;
+            }
+        }
+        let _ = peer.write_all(ping);
+        let answered_past_the_read_ahead = answers.any(ponged);
+        let _ = peer.shutdown(Shutdown::Write);
+        release.send(()).unwrap();
+
+        let (reason, delivered) = running.join().unwrap();
+        assert!(!answered_past_the_read_ahead);
+        assert!(reason.is_none());
+        assert_eq!(delivered, 1 + READ_AHEAD);
     }
 
     #[test]
