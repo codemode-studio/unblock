@@ -28,6 +28,18 @@ const PULLED_IN_BY =
 const LIBRARY = /^\s+(?:Default library|Library referenced via)/;
 const DECLARATION_FILE = /\.d\.[cm]?ts$/;
 
+// Node loads an extension's files as ES modules wherever its folder is. tsc's
+// `nodenext` reads the module kind from the nearest package.json, and a space
+// has none above it, so the check names the kind and Node's `node` condition.
+const ES_MODULES_AS_NODE_LOADS_THEM = [
+  "--module",
+  "esnext",
+  "--moduleResolution",
+  "bundler",
+  "--customConditions",
+  "node",
+];
+
 const COMPILER_OPTIONS = [
   "--ignoreConfig",
   "--noEmit",
@@ -36,8 +48,7 @@ const COMPILER_OPTIONS = [
   "--strict",
   "--target",
   "esnext",
-  "--module",
-  "nodenext",
+  ...ES_MODULES_AS_NODE_LOADS_THEM,
   "--moduleDetection",
   "force",
   "--types",
