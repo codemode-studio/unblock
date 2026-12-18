@@ -107,9 +107,7 @@ struct Palette {
     status_danger: Color,
     status_info: Color,
     status_success_bg: Color,
-    status_warning_bg: Color,
     status_danger_bg: Color,
-    status_info_bg: Color,
     md_heading: Color,
     md_strong: Color,
     md_quote: Color,
@@ -141,9 +139,7 @@ impl Palette {
         let status_danger = get("status-danger", hex("#F17471"));
         let status_info = get("status-info", hex("#7698FD"));
         let status_success_bg = get("status-success-bg", status_success.alpha(0.16));
-        let status_warning_bg = get("status-warning-bg", status_warning.alpha(0.16));
         let status_danger_bg = get("status-danger-bg", status_danger.alpha(0.16));
-        let status_info_bg = get("status-info-bg", status_info.alpha(0.16));
         Self {
             bg_base,
             bg_weak,
@@ -165,9 +161,7 @@ impl Palette {
             status_danger,
             status_info,
             status_success_bg,
-            status_warning_bg,
             status_danger_bg,
-            status_info_bg,
             md_heading: get("markdown-heading", text_strong),
             md_strong: get("markdown-strong", text_strong),
             md_quote: get("markdown-quote", text_weak),
@@ -224,7 +218,7 @@ fn markdown_style(p: &Palette, max_width: Option<f32>, (sans, mono): (f32, f32))
         .inline_code_text(p.md_code)
         .inline_code_font(0.9, 400.0)
         .inline_code_pad(4.0)
-        .code_block(p.bg_weak, Color::TRANSPARENT)
+        .code_block(Color::TRANSPARENT, Color::TRANSPARENT)
         .code_block_text(p.text_strong)
         .plain_code_text(p.text_strong)
         .code_block_font(code)
@@ -333,7 +327,6 @@ fn frame_card(key: String, title: &str, p: Palette, actions: Vec<El>, body: El) 
         .px(12.0)
         .gap(8.0)
         .center_y()
-        .fill(p.surface_1)
         .child(
             text(title)
                 .font(TextStyle::new(11.5, 500.0).mono().lh(14.0))
@@ -346,7 +339,7 @@ fn frame_card(key: String, title: &str, p: Palette, actions: Vec<El>, body: El) 
     col()
         .key(key)
         .w_full()
-        .fill(p.bg_weak)
+        .fill(p.surface_1)
         .radius(10.0)
         .border(0.5, p.border_base)
         .clip_rounded(10.0)
@@ -359,7 +352,6 @@ struct AlertSpec {
     title: &'static str,
     icon: &'static str,
     accent: Color,
-    bg: Color,
 }
 
 fn detect_alert(quote_text: &str, p: Palette) -> Option<(AlertSpec, &str)> {
@@ -370,8 +362,7 @@ fn detect_alert(quote_text: &str, p: Palette) -> Option<(AlertSpec, &str)> {
             AlertSpec {
                 title: "Note",
                 icon: "attention",
-                accent: p.status_info,
-                bg: p.status_info_bg,
+                accent: p.text_weak,
             },
         ),
         (
@@ -379,8 +370,7 @@ fn detect_alert(quote_text: &str, p: Palette) -> Option<(AlertSpec, &str)> {
             AlertSpec {
                 title: "Tip",
                 icon: "done",
-                accent: p.status_success,
-                bg: p.status_success_bg,
+                accent: p.text_weak,
             },
         ),
         (
@@ -388,8 +378,7 @@ fn detect_alert(quote_text: &str, p: Palette) -> Option<(AlertSpec, &str)> {
             AlertSpec {
                 title: "Important",
                 icon: "attention",
-                accent: p.text_interactive,
-                bg: p.status_info_bg,
+                accent: p.text_weak,
             },
         ),
         (
@@ -397,8 +386,7 @@ fn detect_alert(quote_text: &str, p: Palette) -> Option<(AlertSpec, &str)> {
             AlertSpec {
                 title: "Warning",
                 icon: "attention",
-                accent: p.status_warning,
-                bg: p.status_warning_bg,
+                accent: p.text_weak,
             },
         ),
         (
@@ -406,8 +394,7 @@ fn detect_alert(quote_text: &str, p: Palette) -> Option<(AlertSpec, &str)> {
             AlertSpec {
                 title: "Caution",
                 icon: "failed",
-                accent: p.status_danger,
-                bg: p.status_danger_bg,
+                accent: p.text_weak,
             },
         ),
     ];
@@ -912,7 +899,7 @@ pub fn node(
             }
             header = header.child(
                 text(spec.title)
-                    .font(TextStyle::new(13.0, 600.0).lh(18.0))
+                    .font(TextStyle::new(13.0, 500.0).lh(18.0))
                     .color(spec.accent),
             );
             let body_el = if rest.is_empty() {
@@ -925,18 +912,13 @@ pub fn node(
             };
             row()
                 .w_full()
-                .radius(8.0)
-                .fill(spec.bg.alpha(0.32))
-                .border(0.5, spec.accent.alpha(0.28))
-                .clip_rounded(8.0)
-                .child(el().w(3.0).h_full().fill(spec.accent))
+                .child(el().w(2.0).h_full().fill(palette.border_strong))
                 .child(
                     col()
                         .grow(1.0)
                         .min_w(0.0)
-                        .px(12.0)
-                        .py(10.0)
-                        .gap(4.0)
+                        .pl(12.0)
+                        .gap(2.0)
                         .child(header)
                         .child(body_el),
                 )
