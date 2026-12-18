@@ -1,6 +1,6 @@
 {
   "name": "Spaces",
   "version": "0.1.0",
-  "description": "Manage isolated spaces on this machine, each with its own extensions, settings, secrets, store and threads.",
+  "description": "Isolated spaces on this machine.",
   "capabilities": []
 }

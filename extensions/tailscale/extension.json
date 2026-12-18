@@ -1,5 +1,5 @@
 {
   "name": "Tailscale",
   "version": "0.1.0",
-  "description": "Makes this machine reachable on your tailnet when you turn it on, and finds the machines there that run Unblock."
+  "description": "Reaches machines over your tailnet."
 }

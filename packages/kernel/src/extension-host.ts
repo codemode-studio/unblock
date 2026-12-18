@@ -132,9 +132,25 @@ const sameStatus = (a: ExtensionStatus, b: ExtensionStatus) =>
   a.generation === b.generation &&
   a.name === b.name &&
   a.version === b.version &&
+  a.description === b.description &&
   a.error === b.error &&
   a.enabled === b.enabled &&
   a.canDisable === b.canDisable;
+
+const described = ({ name, version, description }: ExtensionManifest) => ({
+  name,
+  version,
+  ...(description === undefined ? {} : { description }),
+});
+
+const lastDescribed = (loaded: Loaded | undefined) => {
+  const { name, version, description } = loaded?.status ?? {};
+  return {
+    ...(name === undefined ? {} : { name }),
+    ...(version === undefined ? {} : { version }),
+    ...(description === undefined ? {} : { description }),
+  };
+};
 
 const isIgnored = (name: string, source: ExtensionSource, topLevel: boolean) =>
   name === "node_modules" ||
@@ -688,8 +704,7 @@ const make = Effect.gen(function* () {
                   ...place,
                   state: "active",
                   generation: current?.status.generation ?? 0,
-                  name: active.manifest.name,
-                  version: active.manifest.version,
+                  ...described(active.manifest),
                   error: reason,
                   enabled: true,
                   canDisable: disableRefusal(id) === undefined,
@@ -721,8 +736,7 @@ const make = Effect.gen(function* () {
           ...place,
           state: "active",
           generation: (current?.status.generation ?? 0) + 1,
-          name: manifest.name,
-          version: manifest.version,
+          ...described(manifest),
           enabled: true,
           canDisable: disableRefusal(id) === undefined,
         },
@@ -771,16 +785,14 @@ const make = Effect.gen(function* () {
       if (preloadFiber !== undefined) preloadedAtStart.delete(id);
       const manifest = yield* readManifest(location.root).pipe(Effect.option);
       if (Option.isSome(manifest)) updateManifestRequires(id, manifest.value);
-      const name = Option.isSome(manifest) ? manifest.value.name : current?.status.name;
-      const version = Option.isSome(manifest) ? manifest.value.version : current?.status.version;
+      const about = Option.isSome(manifest) ? described(manifest.value) : lastDescribed(current);
       const nextStatus: ExtensionStatus = {
         id,
         source: location.source,
         path: location.root,
         state: "disabled",
         generation: current?.status.generation ?? 0,
-        ...(name === undefined ? {} : { name }),
-        ...(version === undefined ? {} : { version }),
+        ...about,
         enabled: false,
         canDisable: disableRefusal(id) === undefined,
       };
@@ -847,18 +859,16 @@ const make = Effect.gen(function* () {
               ? Option.none()
               : yield* readManifest(location.root).pipe(Effect.option);
           if (Option.isSome(manifest)) updateManifestRequires(id, manifest.value);
-          const name = Option.isSome(manifest) ? manifest.value.name : current?.status.name;
-          const version = Option.isSome(manifest)
-            ? manifest.value.version
-            : current?.status.version;
+          const about = Option.isSome(manifest)
+            ? described(manifest.value)
+            : lastDescribed(current);
           const nextStatus: ExtensionStatus = {
             id,
             source: location?.source ?? current!.status.source,
             path: location?.root ?? current!.status.path,
             state: "disabled",
             generation: current?.status.generation ?? 0,
-            ...(name === undefined ? {} : { name }),
-            ...(version === undefined ? {} : { version }),
+            ...about,
             enabled: false,
             canDisable: disableRefusal(id) === undefined,
           };
@@ -908,8 +918,7 @@ const make = Effect.gen(function* () {
           path: location.root,
           state: "active",
           generation: (current?.status.generation ?? 0) + 1,
-          name: manifest.name,
-          version: manifest.version,
+          ...described(manifest),
           enabled: true,
           canDisable: disableRefusal(id) === undefined,
         };

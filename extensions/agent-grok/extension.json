@@ -1,5 +1,5 @@
 {
   "name": "Grok Build",
   "version": "0.1.0",
-  "description": "Runs threads with Grok Build over ACP, on its own sign-in and settings."
+  "description": "Runs threads with Grok Build."
 }

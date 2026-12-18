@@ -1,17 +1,33 @@
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { withApp } from "../apps/app/inspector.mjs";
 import { SCRATCH } from "./git-isolation.ts";
 import { verification } from "./verification.ts";
 
-const { verify, name, repo, status, run, un, nextTurn, steps, passed } = verification("desktop");
+const { verify, name, home, repo, status, run, un, nextTurn, steps, passed } =
+  verification("desktop");
 const out = join(SCRATCH, "proof", name);
 const projectTitle = "Monodrive";
 const threadTitle = "Review offline sync";
 const modelSelection = { instanceId: "scripted", model: "scripted-model" };
 const accessMode = "approval-required";
+
+const handMadeExtension = `import { Command, Extension } from "@unblock/sdk";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+
+const Total = Command.make("cost-on-rows.total", {
+  title: "Total cost",
+  access: "read",
+  expose: ["cli"],
+  input: Schema.Struct({}),
+  output: Schema.Number,
+});
+
+export default Extension.make({ activate: Command.handle(Total, () => Effect.succeed(0)) });
+`;
 
 const waitForRun = async ({ threadId, runId }, expected) => {
   const result = await run("threads.wait", { threadId, runId, timeoutSeconds: 15 });
@@ -709,6 +725,70 @@ await verify(async (socket) => {
         !recoveredDraft.some((e) => e.key === "thread-options" || e.key === "draft-workspace"),
       );
       passed("Deleting the selected thread from the CLI preserved the unsent draft in No project");
+
+      const added = join(home, "spaces", "default", "extensions", "cost-on-rows");
+      mkdirSync(join(added, "src"), { recursive: true });
+      writeFileSync(join(added, "src", "index.ts"), handMadeExtension);
+      writeFileSync(
+        join(added, "extension.json"),
+        JSON.stringify({
+          name: "Cost on rows",
+          version: "0.1.0",
+          description: "What each thread has spent",
+        }),
+      );
+      const escape = () =>
+        input({ type: "key", name: "Escape" }, { type: "key-up", name: "Escape" });
+      await tap("spaces");
+      await tap("open-extensions");
+      await wait({ text: "Cost on rows" });
+      const installed = await capture("extensions");
+      once(installed, "What each thread has spent");
+      const card = installed.find((e) => e.text === "Cost on rows").key.replace(/-name$/, "");
+      assert.match(card, /^extension-local-\d+$/);
+      await tap(card + "-options");
+      await wait({ key: "extension-remove" });
+      await capture("extensions-menu");
+      await tap("extension-check");
+      await wait({ key: "extension-details", text: "Passed" });
+      await capture("extensions-details");
+      await escape();
+      await tap(card + "-options");
+      await tap("extension-remove");
+      await wait({ key: "extension-removal", text: "Remove Cost on rows?" });
+      await capture("extensions-remove");
+      assert.ok(existsSync(added));
+      await tap("extension-removal-confirm");
+      await wait({ text: "Changes, 1" });
+      await tap("extensions-changes");
+      await wait({ text: "Remove cost-on-rows" });
+      assert.ok(!existsSync(added));
+      await tap("extension-change-1-reveal");
+      await wait({ key: "extension-undo" });
+      await capture("extensions-changes");
+      await tap("extension-undo");
+      await tap("extension-undo-confirm");
+      await tap("extensions-installed");
+      await wait({ key: card + "-name", text: "Cost on rows" });
+      assert.ok(existsSync(join(added, "extension.json")));
+      assert.equal(await run("cost-on-rows.total"), "0");
+      passed("Removed an extension added by hand from its menu and brought it back from Changes");
+
+      await tap("spaces");
+      await tap("open-machines");
+      await wait({ key: "machine-local-name", text: "Studio" });
+      await capture("machines");
+      await tap("machine-local-options");
+      await wait({ key: "machine-details" });
+      await capture("machines-menu");
+      await escape();
+      await tap("machines-pair");
+      await tap("machines-level");
+      await wait({ key: "machines-level-full-access" });
+      await capture("machines-pair-access");
+      await tap("machines-level-auto-accept-edits");
+      await wait({ key: "machines-level", text: "Accept edits" });
+      passed("Opened a machine's menu and chose a pairing access level from the shared select");
     } catch (error) {
       await capture("failure").catch(() => {});
       throw error;

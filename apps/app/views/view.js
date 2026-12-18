@@ -969,7 +969,7 @@ function segments(options, value, onChange, group) {
       h: control.h,
       ...(group ? { key: group, grow: 1, role: "radiogroup" } : {}),
     },
-    options.map(({ key, title, symbol, warning }, index) => {
+    options.map(({ key, title, symbol, count, warning }, index) => {
       const selected = key === value;
       const id = group ? group + "-" + key : key;
       const pin = {
@@ -984,11 +984,11 @@ function segments(options, value, onChange, group) {
         {
           key: id,
           role: group ? "radio" : "button",
-          label: title,
+          label: count ? title + ", " + count : title,
           selected,
           h: tabSize,
           ...(group ? { grow: 1, px: 5 } : { px: 11, shrink: false }),
-          gap: symbol ? 6 : 0,
+          gap: symbol ? 6 : count ? 5 : 0,
           center: true,
           focusable: true,
           radius: radius.md,
@@ -1007,10 +1007,54 @@ function segments(options, value, onChange, group) {
             color: tone,
             weight: 500,
           }),
+          count ? label(String(count), "meta", { size: 11, lineHeight: 14, tabular: true }) : null,
         ],
       );
       return selected ? layer(-1, tab) : tab;
     }),
+  );
+}
+
+function selectTrigger({
+  symbol,
+  symbolColor,
+  valueColor,
+  key,
+  title,
+  valueText,
+  valueNode,
+  open,
+  disabled,
+  onPress,
+}) {
+  return ui.row(
+    {
+      key,
+      role: "button",
+      label: title + ": " + valueText,
+      selected: open,
+      ...(disabled ? { disabled: true } : { onPress, focusable: true, hoverTransition: 0.1 }),
+      h: control.h,
+      px: 12,
+      gap: 6,
+      align: "center",
+      shrink: false,
+      radius: radius.lg,
+      shadow: "button",
+      fill: open ? "surface-press" : "surface-hover",
+      hover: disabled ? undefined : "surface-2",
+      press: "surface-press",
+    },
+    [
+      symbol ? icon(symbol, disabled ? "icon-weaker" : (symbolColor ?? "icon-base"), 15) : null,
+      valueNode ??
+        label(valueText, "control", {
+          color: disabled ? "text-weaker" : (valueColor ?? "text-strong"),
+          maxW: 240,
+          truncate: true,
+        }),
+      icon("down", disabled ? "icon-weaker" : "icon-base", 12),
+    ],
   );
 }
 
@@ -1327,6 +1371,7 @@ module.exports = {
   layer,
   accessLevels,
   segments,
+  selectTrigger,
   radius,
   button,
   buttonFace,

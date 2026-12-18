@@ -1,6 +1,6 @@
 {
   "name": "Events",
   "version": "0.1.0",
-  "description": "Persistent space event bus with topic wildcards, live streams and automation triggers.",
+  "description": "An event bus for the space.",
   "capabilities": ["commands"]
 }
