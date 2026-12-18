@@ -60,6 +60,7 @@ import * as IssueLinks from "./issue-links.ts";
 import * as PullRequestLinks from "./pull-request-links.ts";
 import * as Lifecycle from "./lifecycle.ts";
 import * as Pickers from "./pickers.ts";
+import * as Presets from "./presets.ts";
 import * as Projects from "./projects.ts";
 import * as Provider from "./provider.ts";
 import * as ProviderAuth from "./provider-auth.ts";
@@ -665,6 +666,8 @@ export default Extension.make({
     yield* Setting.declare(DefaultModel);
     yield* Setting.declare(FallbackModel);
     yield* Setting.declare(HiddenModels);
+    yield* Setting.declare(Presets.ModelPresetsSetting);
+    yield* Setting.declare(Presets.ModelOrderSetting);
     yield* Setting.declare(DefaultPermissions);
     yield* Setting.declare(DefaultWorkspace);
     yield* Setting.declare(ResponseStreaming);
@@ -763,6 +766,7 @@ export default Extension.make({
     yield* Attachments.register.pipe(Effect.provideContext(services));
     yield* Composer.register(drive, agents.list).pipe(Effect.provideContext(services));
     yield* Pickers.register(drive, linkFolders).pipe(Effect.provideContext(services));
+    yield* Presets.register;
     yield* Queue.register(drive).pipe(Effect.provideContext(services));
     yield* Search.register(drive).pipe(Effect.provideContext(services));
     yield* Delegation.register(drive).pipe(Effect.provideContext(services));

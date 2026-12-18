@@ -732,6 +732,8 @@ describe("an extension's data, streams and settings", () => {
       "threads.fallbackModel",
       "threads.hiddenModels",
       "threads.linkFolders",
+      "threads.modelOrder",
+      "threads.modelPresets",
       "threads.projectOrder",
       "threads.pruneEventHistory",
       "threads.responseStreaming",
