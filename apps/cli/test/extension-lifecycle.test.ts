@@ -589,6 +589,57 @@ describe("extension lifecycle and per-space setup", () => {
   );
 
   it(
+    "refuses to undo a removal while an extension with that id exists again, and undoes it once that one is removed",
+    SLOW,
+    async () => {
+      await withShortFolder(async (runtime) => {
+        const home = NodePath.join(runtime, "home");
+        const env = { XDG_RUNTIME_DIR: runtime };
+        writeSpaceExtension(home, "default", "twice", { code: simpleExtension("twice", "first") });
+
+        try {
+          const info = await startSpace(home, env);
+          const result = await onSocket(
+            info.socket,
+            Effect.gen(function* () {
+              const person: Caller = { who: "person", level: "full-access" };
+              yield* active("twice");
+              const removal = yield* removeAs(person, "twice");
+              yield* gone("twice");
+
+              writeSpaceExtension(home, "default", "twice", {
+                code: simpleExtension("twice", "second"),
+              });
+              yield* active("twice");
+              const recreated = yield* removeAs(person, "twice");
+              yield* gone("twice");
+              yield* invoke("extensions.undo", { change: recreated.id });
+              yield* active("twice");
+              const refused = yield* why(invoke("extensions.undo", { change: removal.id }));
+              const stillThere = yield* invoke<string>("twice.ping", {});
+
+              yield* removeAs(person, "twice");
+              yield* gone("twice");
+              yield* invoke("extensions.undo", { change: removal.id });
+              yield* active("twice");
+
+              return { refused, stillThere, undone: yield* invoke<string>("twice.ping", {}) };
+            }),
+          );
+
+          expect(result).toEqual({
+            refused: "extensions.undo failed: twice exists again. Remove it before undoing.",
+            stillThere: "second",
+            undone: "first",
+          });
+        } finally {
+          await stopSpace(home, env);
+        }
+      });
+    },
+  );
+
+  it(
     "enforces foundations, dependency integrity, restart persistence, safe rollback and space isolation",
     SLOW,
     async () => {

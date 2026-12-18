@@ -253,6 +253,14 @@ export default Extension.make({
         return yield* failure(`No extension named ${id} in the space's extension folder.`);
       });
 
+    const kindOf = (file: string) =>
+      fs.lstat(file).pipe(
+        Effect.map((info) => info.type),
+        Effect.catchTag("PlatformError", (error) =>
+          error.reason._tag === "NotFound" ? Effect.succeed(undefined) : Effect.fail(error),
+        ),
+      );
+
     const hasBuiltIn = (id: string) =>
       Effect.forEach(
         extensions.sources.filter(({ source }) => source === "builtin"),
@@ -357,12 +365,7 @@ export default Extension.make({
         inRepository(
           Effect.gen(function* () {
             const root = path.join(space, id);
-            const kind = yield* fs.lstat(root).pipe(
-              Effect.map((info) => info.type),
-              Effect.catchTag("PlatformError", (error) =>
-                error.reason._tag === "NotFound" ? Effect.succeed(undefined) : Effect.fail(error),
-              ),
-            );
+            const kind = yield* kindOf(root);
             if (kind === undefined) {
               const builtIn = (yield* extensions.list).some(
                 (each) => each.id === id && each.source === "builtin",
@@ -436,17 +439,21 @@ export default Extension.make({
       inRepository(
         Effect.gen(function* () {
           const change = yield* recorded(id);
+          const root = path.join(space, change.extension);
+          const removal = Option.getOrUndefined(yield* removals.get(change.id));
+          if (removal !== undefined && (yield* kindOf(root)) !== undefined) {
+            return yield* failure(`${change.extension} exists again. Remove it before undoing.`);
+          }
           if (!(yield* repository.isClean(change.extension))) {
             return yield* failure(
               `${change.extension} has edits that are not recorded. Record them with extensions.commit before undoing.`,
             );
           }
           const message = commitMessage(`Undo: ${change.title}`, change.extension, caller);
-          const removal = Option.getOrUndefined(yield* removals.get(change.id));
           const kept = removedFolder(removal?.folder);
           if (removal?.disabled === true) yield* disable(change.extension);
           if (kept !== undefined && (yield* fs.exists(kept))) {
-            yield* fs.rename(kept, path.join(space, change.extension));
+            yield* fs.rename(kept, root);
             yield* repository.record(change.extension, message);
           } else {
             yield* repository.revert(change.id, message);
