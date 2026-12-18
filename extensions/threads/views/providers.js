@@ -2253,7 +2253,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
           : null,
         shownModels.length
           ? motion(
-              { moveFrame: true },
+              { key: "provider-models-shown", moveFrame: true },
               shownModels.map((model) => modelRow(model, true)),
             )
           : null,
@@ -2267,7 +2267,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
           : null,
         hiddenModels.length
           ? motion(
-              { moveFrame: true },
+              { key: "provider-models-hidden", moveFrame: true },
               hiddenModels.map((model) => modelRow(model, false)),
             )
           : null,
@@ -2557,9 +2557,75 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
       ),
       row(
         {
-          key: "provider-presets-heading",
+          key: "provider-new-threads-heading",
           w: "full",
           mt: 16,
+          h: 32,
+          align: "center",
+          shrink: false,
+        },
+        [
+          label("New threads", "control", {
+            size: 13,
+            lineHeight: 18,
+            weight: 500,
+            color: "text-weak",
+          }),
+        ],
+      ),
+      row(
+        {
+          key: "provider-default-model-row",
+          w: "full",
+          h: 43,
+          align: "center",
+          gap: 4,
+          shrink: false,
+        },
+        [
+          label("Default model", "body", { color: "text-strong", grow: 1 }),
+          modelValue()
+            ? iconButton({
+                key: "provider-reset-model",
+                title: "Reset to default",
+                symbol: "revert",
+                onPress: offline() ? undefined : () => save(defaultModel),
+              })
+            : null,
+          model.trigger,
+          model.overlay,
+          model.options,
+        ],
+      ),
+      row(
+        {
+          key: "provider-fallback-model-row",
+          w: "full",
+          h: 43,
+          align: "center",
+          gap: 4,
+          shrink: false,
+        },
+        [
+          label("Fallback model", "body", { color: "text-strong", grow: 1 }),
+          fallbackModelValue()
+            ? iconButton({
+                key: "provider-reset-fallback-model",
+                title: "Clear fallback model",
+                symbol: "revert",
+                onPress: offline() ? undefined : () => save(fallbackModel),
+              })
+            : null,
+          fallback.trigger,
+          fallback.overlay,
+          fallback.options,
+        ],
+      ),
+      row(
+        {
+          key: "provider-presets-heading",
+          w: "full",
+          mt: 12,
           h: 32,
           gap: 6,
           align: "center",
@@ -2634,72 +2700,6 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
             : row({ key: "provider-presets-empty", w: "full", h: 36, px: 4, align: "center" }, [
                 label("No presets saved", "meta", { color: "text-weaker" }),
               ]),
-        ],
-      ),
-      row(
-        {
-          key: "provider-new-threads-heading",
-          w: "full",
-          mt: 12,
-          h: 32,
-          align: "center",
-          shrink: false,
-        },
-        [
-          label("New threads", "control", {
-            size: 13,
-            lineHeight: 18,
-            weight: 500,
-            color: "text-weak",
-          }),
-        ],
-      ),
-      row(
-        {
-          key: "provider-default-model-row",
-          w: "full",
-          h: 43,
-          align: "center",
-          gap: 4,
-          shrink: false,
-        },
-        [
-          label("Default model", "body", { color: "text-strong", grow: 1 }),
-          modelValue()
-            ? iconButton({
-                key: "provider-reset-model",
-                title: "Reset to default",
-                symbol: "revert",
-                onPress: offline() ? undefined : () => save(defaultModel),
-              })
-            : null,
-          model.trigger,
-          model.overlay,
-          model.options,
-        ],
-      ),
-      row(
-        {
-          key: "provider-fallback-model-row",
-          w: "full",
-          h: 43,
-          align: "center",
-          gap: 4,
-          shrink: false,
-        },
-        [
-          label("Fallback model", "body", { color: "text-strong", grow: 1 }),
-          fallbackModelValue()
-            ? iconButton({
-                key: "provider-reset-fallback-model",
-                title: "Clear fallback model",
-                symbol: "revert",
-                onPress: offline() ? undefined : () => save(fallbackModel),
-              })
-            : null,
-          fallback.trigger,
-          fallback.overlay,
-          fallback.options,
         ],
       ),
       ...(remaining.length ? host.renderSections({ ...page, entries: remaining }, state) : []),

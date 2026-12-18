@@ -3194,7 +3194,10 @@ mod tests {
         rt.frame(0.3);
         rt.click("model");
         rt.frame(0.3);
-        assert!(rt.find("rail-presets").is_none());
+        assert!(
+            rt.find("rail-presets").is_some(),
+            "a live draft offers saved presets"
+        );
         rt.click("effort");
         rt.frame(0.2);
         rt.click("effort-high");
