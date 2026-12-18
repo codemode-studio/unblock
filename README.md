@@ -43,7 +43,7 @@ Requires Node 22.20 or newer and [Vite+](https://viteplus.dev) (`vp`), which
 runs every task here and drives pnpm underneath.
 
 ```sh
-vp i
+vp i --frozen-lockfile
 vp run check    # format check, lint, typecheck, tests
 ```
 
