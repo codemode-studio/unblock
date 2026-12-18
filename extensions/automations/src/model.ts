@@ -1,4 +1,4 @@
-import { CallerKind } from "@unblock/contracts/caller";
+import { AccessLevel, CallerKind } from "@unblock/contracts/caller";
 import * as Schema from "effect/Schema";
 
 export const AutomationId = Schema.String.check(Schema.isPattern(/^automation-[a-z0-9-]+$/)).pipe(
@@ -137,6 +137,8 @@ export const Run = Schema.Struct({
   data: Schema.optional(Schema.Json),
   /** Snapshot digest of the execution configuration when a webhook run was accepted. */
   configDigest: Schema.optional(Schema.String),
+  /** The level of whoever caused the run, for a trigger anyone can cause a firing of. */
+  level: Schema.optional(AccessLevel),
   /** The command a command action ran, set as it starts. */
   command: Schema.optional(Schema.String),
   /** What that command returned, cut at 16 KB. */

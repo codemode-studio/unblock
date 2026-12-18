@@ -185,6 +185,40 @@ const runsOf = (engine: Engine.Engine, automation: Automation) =>
 const test = <A, E>(effect: Effect.Effect<A, E, Scope.Scope>) =>
   Effect.runPromise(effect.pipe(Effect.scoped, Effect.provide(TestClock.layer())));
 
+/** A run queued behind a full slot by a caller at auto-accept-edits, its automation then raised to full access. */
+const queuedThenRaised = (how: "slot frees" | "restart") =>
+  test(
+    Effect.gen(function* () {
+      const fake = yield* fakeThreads();
+      const storage = memoryStorage();
+      const first = yield* engineOn(storage, fake.threads, 1);
+      const { engine } = first;
+      const holder = yield* engine.create(
+        settings({ name: "holder", triggers: [{ kind: "manual" }] }),
+        { who: "person" },
+      );
+      const raised = yield* engine.create(
+        settings({ name: "raised", triggers: [{ kind: "manual", id: "event" }] }),
+        { who: "person" },
+      );
+      yield* engine.runNow(holder.id);
+      yield* Queue.take(fake.started);
+      yield* TestClock.adjust(1);
+      yield* engine.fire({
+        automationId: raised.id,
+        triggerId: "event",
+        level: "auto-accept-edits",
+      });
+      yield* engine.update(raised.id, { accessMode: "full-access" }, { who: "person" });
+      const after =
+        how === "slot frees"
+          ? engine
+          : (yield* Effect.andThen(first.stop, engineOn(storage, fake.threads, 1))).engine;
+      yield* fake.end("thread-1");
+      return { runs: yield* runsOf(after, raised), threads: fake.count() };
+    }),
+  );
+
 describe("automations", () => {
   it("runs an interval when it comes due, and keeps the run with its trigger and thread", async () => {
     const result = await test(
@@ -629,6 +663,12 @@ describe("automations", () => {
       fromBelow: 2,
       depthsSeen: [0, 1],
     });
+  });
+
+  it("starts no queued run above the level of whoever caused it once the automation's access is raised, when its slot frees or after a restart", async () => {
+    const skipped = { runs: [{ status: "skipped", threadId: null }], threads: 1 };
+    expect(await queuedThenRaised("slot frees")).toEqual(skipped);
+    expect(await queuedThenRaised("restart")).toEqual(skipped);
   });
 
   it("schedules a timed trigger again when its kind comes back after being away at its due time", async () => {
