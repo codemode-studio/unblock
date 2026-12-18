@@ -98,6 +98,7 @@ const writeSpaceExtension = (
     readonly code: string;
     readonly requires?: ReadonlyArray<string>;
     readonly name?: string;
+    readonly description?: string;
   },
 ) => {
   const root = NodePath.join(home, "spaces", space, "extensions", id);
@@ -109,6 +110,7 @@ const writeSpaceExtension = (
       {
         name: options.name ?? id,
         version: "0.1.0",
+        ...(options.description === undefined ? {} : { description: options.description }),
         ...(options.requires === undefined ? {} : { requires: options.requires }),
       },
       null,
@@ -141,6 +143,17 @@ const waitForExtension = (
       Stream.runHead,
     );
   });
+
+const active = (id: string) => waitForExtension((all) => all.get(id)?.state === "active");
+const gone = (id: string) => waitForExtension((all) => !all.has(id));
+
+const removeAs = (caller: Caller, id: string) =>
+  invokeAs<{ readonly id: string; readonly title: string }>(caller, "extensions.remove", { id });
+
+const filesOf = (root: string) =>
+  ["extension.json", "src/index.ts"].map((file) =>
+    NodeFS.readFileSync(NodePath.join(root, file), "utf8"),
+  );
 
 const simpleExtension = (
   id: string,
@@ -183,6 +196,103 @@ export default Extension.make({
 `;
 
 describe("extension lifecycle and per-space setup", () => {
+  it(
+    "removes an extension added by hand, whether or not it was ever recorded, as a change undo brings back, and refuses built-ins, thread agents and callers below full access",
+    SLOW,
+    async () => {
+      await withShortFolder(async (runtime) => {
+        const home = NodePath.join(runtime, "home");
+        const env = { XDG_RUNTIME_DIR: runtime };
+        const beforeRecording = writeSpaceExtension(home, "default", "handmade", {
+          code: simpleExtension("handmade", "pong"),
+          description: "Answers pong",
+        });
+        const original = filesOf(beforeRecording);
+
+        try {
+          const info = await startSpace(home, env);
+          const result = await onSocket(
+            info.socket,
+            Effect.gen(function* () {
+              const person: Caller = { who: "person", level: "full-access" };
+
+              yield* active("handmade");
+              const listed = (yield* invoke<ReadonlyArray<ExtensionStatus>>(
+                "extensions.list",
+                {},
+              )).find(({ id }) => id === "handmade");
+              const refusals = {
+                builtIn: yield* why(removeAs(person, "themes")),
+                threadAgent: yield* why(
+                  removeAs({ who: "agent", level: "full-access", thread: "thread-1" }, "handmade"),
+                ),
+                belowFullAccess: (yield* Effect.flip(
+                  removeAs({ who: "person", level: "auto" }, "handmade"),
+                ))._tag,
+                unknown: yield* why(removeAs(person, "no-such-extension")),
+                folderKept: NodeFS.existsSync(beforeRecording),
+              };
+
+              const removal = yield* removeAs({ who: "agent", level: "full-access" }, "handmade");
+              yield* gone("handmade");
+              const afterRemoval = {
+                folder: NodeFS.existsSync(beforeRecording),
+                command: (yield* Effect.flip(invoke("handmade.ping", {})))._tag,
+              };
+              yield* invoke("extensions.undo", { change: removal.id });
+              yield* active("handmade");
+              const afterUndo = {
+                files: filesOf(beforeRecording),
+                command: yield* invoke<string>("handmade.ping", {}),
+              };
+
+              const neverRecorded = writeSpaceExtension(home, "default", "unrecorded", {
+                code: simpleExtension("unrecorded", "still here"),
+              });
+              yield* active("unrecorded");
+              const second = yield* removeAs(person, "unrecorded");
+              yield* gone("unrecorded");
+              const unrecordedFolderAfterRemoval = NodeFS.existsSync(neverRecorded);
+              yield* invoke("extensions.undo", { change: second.id });
+              yield* active("unrecorded");
+
+              return {
+                description: listed?.description,
+                refusals,
+                title: removal.title,
+                afterRemoval,
+                afterUndo,
+                unrecordedFolderAfterRemoval,
+                unrecordedAfterUndo: yield* invoke<string>("unrecorded.ping", {}),
+              };
+            }),
+          );
+
+          expect(result).toEqual({
+            description: "Answers pong",
+            refusals: {
+              builtIn:
+                "extensions.remove failed: themes is built in, so it cannot be removed. Disable it instead.",
+              threadAgent:
+                "extensions.remove failed: A thread's agent cannot remove an extension. Ask the person to remove it.",
+              belowFullAccess: "CommandNotAllowed",
+              unknown:
+                "extensions.remove failed: No extension named no-such-extension in the space's extension folder.",
+              folderKept: true,
+            },
+            title: "Remove handmade",
+            afterRemoval: { folder: false, command: "CommandNotFound" },
+            afterUndo: { files: original, command: "pong" },
+            unrecordedFolderAfterRemoval: false,
+            unrecordedAfterUndo: "still here",
+          });
+        } finally {
+          await stopSpace(home, env);
+        }
+      });
+    },
+  );
+
   it(
     "enforces foundations, dependency integrity, restart persistence, safe rollback and space isolation",
     SLOW,

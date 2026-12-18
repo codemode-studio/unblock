@@ -90,10 +90,20 @@ const Commit = Command.make("extensions.commit", {
 const Undo = Command.make("extensions.undo", {
   title: "Undo a change to an extension",
   description:
-    "Reverts a recorded change, and the extension reloads. Undoing the change that created an extension removes it.",
+    "Reverts a recorded change, and the extension reloads. Undoing the change that created an extension removes it, and undoing a removal brings the extension back.",
   access: "admin",
   expose,
   input: OneChange,
+  output: Change,
+});
+
+const Remove = Command.make("extensions.remove", {
+  title: "Remove an extension",
+  description:
+    "Deletes a space extension's folder as a recorded change that extensions.undo brings back. Its stored data stays in the space's data folder. A built-in cannot be removed, only disabled.",
+  access: "admin",
+  expose,
+  input: OneExtension,
   output: Change,
 });
 
@@ -173,6 +183,13 @@ const requireLocalPerson = (caller: Caller, action: string) => {
   return Effect.void;
 };
 
+const requireOutsideThread = (caller: Caller) =>
+  caller.thread !== undefined || !["person", "agent"].includes(caller.who ?? "person")
+    ? Effect.fail(
+        failure("A thread's agent cannot remove an extension. Ask the person to remove it."),
+      )
+    : Effect.void;
+
 const commitMessage = (title: string, id: string, caller: Caller) =>
   [
     title,
@@ -215,6 +232,22 @@ export default Extension.make({
           ? Effect.succeed(change.value)
           : Effect.fail(failure(`No recorded change ${id}. extensions.changes lists them.`)),
       );
+
+    const record = Effect.fnUntraced(function* (id: ExtensionId, title: string, caller: Caller) {
+      const commit = yield* repository.record(id, commitMessage(title, id, caller));
+      if (commit === undefined) return undefined;
+      const change: Change = {
+        id: commit,
+        extension: id,
+        title,
+        by: caller,
+        at: DateTime.formatIso(yield* DateTime.now),
+        ...(yield* repository.lineCounts(commit)),
+        reviewed: false,
+      };
+      yield* changes.put(change);
+      return change;
+    });
 
     yield* Command.handle(List, () =>
       Effect.map(extensions.list, (all) => all.toSorted((a, b) => a.id.localeCompare(b.id))),
@@ -267,19 +300,39 @@ export default Extension.make({
               );
             }
           }
-          const changeTitle = title ?? `Change ${id}`;
-          const commit = yield* repository.record(id, commitMessage(changeTitle, id, caller));
-          if (commit === undefined) return yield* failure(`${id} has no edits to record.`);
-          const change: Change = {
-            id: commit,
-            extension: id,
-            title: changeTitle,
-            by: caller,
-            at: DateTime.formatIso(yield* DateTime.now),
-            ...(yield* repository.lineCounts(commit)),
-            reviewed: false,
-          };
-          yield* changes.put(change);
+          const change = yield* record(id, title ?? `Change ${id}`, caller);
+          if (change === undefined) return yield* failure(`${id} has no edits to record.`);
+          return change;
+        }),
+      ),
+    );
+
+    yield* Command.handle(Remove, ({ id }, caller) =>
+      inRepository(
+        Effect.gen(function* () {
+          yield* requireOutsideThread(caller);
+          const root = path.join(space, id);
+          if (!(yield* fs.exists(root))) {
+            const builtIn = (yield* extensions.list).some(
+              (each) => each.id === id && each.source === "builtin",
+            );
+            return yield* failure(
+              builtIn
+                ? `${id} is built in, so it cannot be removed. Disable it instead.`
+                : `No extension named ${id} in the space's extension folder.`,
+            );
+          }
+          yield* repository.record(
+            id,
+            commitMessage(`Record ${id} before removing it`, id, caller),
+          );
+          yield* fs.remove(root, { recursive: true });
+          const change = yield* record(id, `Remove ${id}`, caller);
+          if (change === undefined) {
+            return yield* failure(
+              `${id} is removed, but it held no files to record, so there is nothing to undo.`,
+            );
+          }
           return change;
         }),
       ),
