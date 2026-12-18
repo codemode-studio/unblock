@@ -199,13 +199,13 @@ const NOT_FOLLOWED =
   "The inbox stream includes every project. Use inbox_list to read this thread's project.";
 const OTHER_PROJECT = "A thread's agent can list inbox items only for its own project.";
 
-const threadAgent = (caller: Caller) => caller.thread !== undefined && caller.origin === undefined;
+const threadAgent = (caller: Caller) => caller.thread !== undefined;
 
 const projectOf = Effect.fnUntraced(function* (
   caller: Caller,
   offer: Workspaces.Implementation | undefined,
 ) {
-  if (caller.thread === undefined || caller.origin !== undefined) return undefined;
+  if (caller.thread === undefined) return undefined;
   const found = offer === undefined ? undefined : yield* offer.thread(caller.thread);
   if (found === undefined) {
     return yield* refuse(`There is no thread ${caller.thread} to read the inbox for.`);

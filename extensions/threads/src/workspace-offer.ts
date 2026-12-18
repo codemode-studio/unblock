@@ -61,7 +61,10 @@ export const agentCaller =
     Effect.flatMap(projections.getThread(threadId), (thread) => callerOfThread(thread, machine));
 
 /** Offers every extension a thread's folder, its agent and its end, such as the terminal to start a shell there and close it. */
-export const register = (machine: EnvironmentId) =>
+export const register = (
+  machine: EnvironmentId,
+  keepOut: NonNullable<Workspaces.Implementation["keepOut"]>,
+) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -183,6 +186,7 @@ export const register = (machine: EnvironmentId) =>
             );
           }),
         ).pipe(Stream.orDie),
+      keepOut,
     };
     yield* ExtensionPoint.offer(Workspaces.point, {
       descriptor: { title: "Threads" },

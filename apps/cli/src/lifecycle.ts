@@ -240,14 +240,11 @@ const Devices = Schema.Struct({
   requests: Schema.Array(PendingRequest),
 });
 const Links = Schema.Struct({ links: Schema.Array(LinkState) });
-const ThreadPage = Schema.Struct({
-  threads: Schema.Array(Schema.Struct({ status: Schema.String, waitingForInput: Schema.Boolean })),
-  nextCursor: Schema.NullOr(Schema.String),
+const ThreadsStatus = Schema.Struct({
+  runsInProgress: Schema.Number,
+  waitingForInput: Schema.Number,
+  steps: Schema.Number,
 });
-
-const StepCount = Schema.Struct({ total: Schema.Number });
-
-const IN_PROGRESS = new Set(["preparing", "queued", "starting", "running", "waiting"]);
 
 const ask = <A>(id: string, input: unknown, output: Schema.Codec<A, unknown>) =>
   Effect.gen(function* () {
@@ -281,26 +278,11 @@ const machinesSummary = Effect.gen(function* () {
   };
 }).pipe(Effect.option, Effect.map(Option.getOrNull));
 
-/** Runs in progress across every thread threads.list pages through, when the threads extension is loaded. */
-const threadsSummary = Effect.gen(function* () {
-  let cursor: string | undefined;
-  let runs = 0;
-  let waitingForInput = 0;
-  do {
-    const page = yield* ask(
-      "threads.list",
-      { limit: 100, ...(cursor === undefined ? {} : { cursor }) },
-      ThreadPage,
-    );
-    for (const thread of page.threads) {
-      if (IN_PROGRESS.has(thread.status)) runs += 1;
-      if (thread.waitingForInput) waitingForInput += 1;
-    }
-    cursor = page.nextCursor ?? undefined;
-  } while (cursor !== undefined);
-  const steps = yield* ask("threads.list", { owner: {}, limit: 1 }, StepCount);
-  return { runsInProgress: runs, waitingForInput, steps: steps.total };
-}).pipe(Effect.option, Effect.map(Option.getOrNull));
+/** What threads are doing, when the threads extension is loaded. */
+const threadsSummary = ask("threads.status", {}, ThreadsStatus).pipe(
+  Effect.option,
+  Effect.map(Option.getOrNull),
+);
 
 const extensionsSummary = (all: ReadonlyArray<ExtensionStatus>) => ({
   active: all

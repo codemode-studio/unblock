@@ -386,7 +386,7 @@ export default Extension.make({
               name: server.name,
               toolCount: tools.length,
               tools: tools.map((tool) => ({
-                name: tool.name,
+                name: Servers.scrub(tool.name, made.secrets),
                 ...(tool.description === undefined
                   ? {}
                   : {
@@ -396,7 +396,9 @@ export default Extension.make({
                       ),
                     }),
                 readOnly: tool.annotations?.readOnlyHint === true,
-                ...(detailed ? { inputSchema: tool.inputSchema } : {}),
+                ...(detailed
+                  ? { inputSchema: Servers.scrubAll(tool.inputSchema, made.secrets) }
+                  : {}),
               })),
             };
           }).pipe(

@@ -34,7 +34,7 @@
            return child;
          });
        let spawnedProcess: ClaudeSpawnedProcess | undefined;
-@@ -2218,18 +2225,15 @@ export const layerQueryRunner: Layer.Layer<
+@@ -2218,19 +2225,16 @@ export const layerQueryRunner: Layer.Layer<
            Stream.catch((cause) =>
              Stream.fromEffect(
                Effect.gen(function* () {
@@ -55,10 +55,12 @@
                    yield* Effect.logWarning("orchestration-v2.claude-startup-exit", {
                      threadId: input.threadId,
 -                    status: startupExit.status,
+-                    stderr: stderrTail,
 +                    status: exitInfo.status,
-                     stderr: stderrTail,
++                    ...(answered ? {} : { stderr: stderrTail }),
                    });
                  }
+                 return yield* queryRunnerError(
 @@ -2239,9 +2243,9 @@ export const layerQueryRunner: Layer.Layer<
                      : conversationMissing ||
                          (!answered && stderrTail.includes(CLAUDE_CONVERSATION_NOT_FOUND))

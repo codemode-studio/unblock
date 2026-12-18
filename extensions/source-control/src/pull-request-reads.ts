@@ -11,7 +11,11 @@ const MINUTE_MS = 60 * 1_000;
 const RATE_LIMIT_PAUSE_MS = 60 * 1_000;
 const MISSING_RETRY_MS = 15 * 60 * 1_000;
 
-const keyOf = (repository: string, number: number) => `${repository}#${number}`;
+/** Pull requests kept that are never read again; past it the oldest is forgotten, and read once more if asked for. */
+export const SETTLED_MOST = 500;
+
+const keyOf = (account: string, repository: string, number: number) =>
+  `${account}\u0000${repository}#${number}`;
 
 export interface Pulled extends Schedule.Read {
   readonly number: number;
@@ -79,7 +83,8 @@ export const take = (accounts: Accounts, account: string, count: number, fresh: 
   });
 
 /**
- * What threads' pull requests read, kept per pull request: each is read at
+ * What threads' pull requests read, kept per pull request and the account
+ * that read it, so one account is never shown what another read: each is read at
  * most once however many threads link to it, again only when its cadence
  * says (`schedule.ts`) or a caller has reason to think it changed, and never
  * while a failed read backs off or its account is paused by a rate limit.
@@ -102,6 +107,14 @@ export const make = <P extends Pulled>(accounts: Accounts = makeAccounts()) =>
       return (followed * MINUTE_MS) / READS_PER_MINUTE;
     };
 
+    const settled = (entry: Entry<P>) => !Number.isFinite(entry.nextAt);
+
+    const forgetOldestSettled = () => {
+      const kept = [...entries].filter(([, entry]) => settled(entry));
+      const oldest = kept[0];
+      if (kept.length > SETTLED_MOST && oldest !== undefined) entries.delete(oldest[0]);
+    };
+
     const spend = (account: string, now: number) => {
       const recent = (spent.get(account) ?? []).filter((at) => now - at < MINUTE_MS);
       if (recent.length >= READS_PER_MINUTE) {
@@ -112,10 +125,10 @@ export const make = <P extends Pulled>(accounts: Accounts = makeAccounts()) =>
       return true;
     };
 
-    /** What is known of pull request `number` of `repository` without a read, while that is good enough. */
-    const known = (repository: string, number: number, fresh: boolean) =>
+    /** What `account` knows of pull request `number` of `repository` without a read, while that is good enough. */
+    const known = (repository: string, number: number, account: string, fresh: boolean) =>
       Effect.map(Clock.currentTimeMillis, (now): P | Unread | undefined => {
-        const entry = entries.get(keyOf(repository, number));
+        const entry = entries.get(keyOf(account, repository, number));
         if (entry === undefined || now >= entry.nextAt) return undefined;
         if (entry.failure !== undefined)
           return entry.pullRequest ?? new Unread({ reason: entry.failure.reason });
@@ -126,18 +139,21 @@ export const make = <P extends Pulled>(accounts: Accounts = makeAccounts()) =>
     const remember = (repository: string, account: string, pullRequest: P) =>
       Effect.map(Clock.currentTimeMillis, (now) => {
         const wait = Schedule.nextRead(pullRequest, now);
-        entries.set(keyOf(repository, pullRequest.number), {
+        const key = keyOf(account, repository, pullRequest.number);
+        entries.delete(key);
+        entries.set(key, {
           account,
           pullRequest,
           nextAt: wait === null ? Infinity : now + Math.max(wait, spacing(account)),
           failure: undefined,
         });
+        if (wait === null) forgetOldestSettled();
         return pullRequest;
       });
 
     const failed = (repository: string, number: number, account: string, error: Failed) =>
       Effect.map(Clock.currentTimeMillis, (now) => {
-        const key = keyOf(repository, number);
+        const key = keyOf(account, repository, number);
         const entry = entries.get(key);
         if (error.reason === "rate-limited") {
           pauseOf(accounts, account, error.retryAt, now);
@@ -175,10 +191,10 @@ export const make = <P extends Pulled>(accounts: Accounts = makeAccounts()) =>
     }): Effect.Effect<P, Unread, R> =>
       Effect.gen(function* () {
         const { repository, number, account } = input;
-        const remembered = yield* known(repository, number, input.fresh);
+        const remembered = yield* known(repository, number, account, input.fresh);
         if (remembered instanceof Unread) return yield* Effect.fail(remembered);
         if (remembered !== undefined) return remembered;
-        const key = keyOf(repository, number);
+        const key = keyOf(account, repository, number);
         const pending = reading.get(key);
         if (pending !== undefined) return yield* Deferred.await(pending);
         const now = yield* Clock.currentTimeMillis;
@@ -222,5 +238,5 @@ export const make = <P extends Pulled>(accounts: Accounts = makeAccounts()) =>
         (now) => (pausedUntil.get(account) ?? 0) <= now && spend(account, now),
       );
 
-    return { known, read, remember, spend: allow };
+    return { read, remember, spend: allow };
   });
