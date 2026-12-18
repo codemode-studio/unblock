@@ -41,6 +41,7 @@ const Removal = Schema.Struct({
   extension: ExtensionId,
   folder: Schema.String,
   at: Schema.String,
+  disabled: Schema.Boolean,
 });
 
 const Removals = Collection.make("removals", { schema: Removal, key: "change" });
@@ -393,6 +394,7 @@ export default Extension.make({
               extension: id,
               folder,
               at: DateTime.formatIso(now),
+              disabled: status?.enabled === false,
             });
             const kept = (yield* removals.query()).toSorted((a, b) => b.at.localeCompare(a.at));
             yield* Effect.forEach(
@@ -422,6 +424,7 @@ export default Extension.make({
           const message = commitMessage(`Undo: ${change.title}`, change.extension, caller);
           const removal = Option.getOrUndefined(yield* removals.get(change.id));
           if (removal !== undefined && (yield* fs.exists(removal.folder))) {
+            if (removal.disabled) yield* extensions.disableMissing(change.extension);
             yield* fs.rename(removal.folder, path.join(space, change.extension));
             yield* repository.record(change.extension, message);
           } else {

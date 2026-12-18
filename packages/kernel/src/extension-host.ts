@@ -932,13 +932,34 @@ const make = Effect.gen(function* () {
       }),
     );
 
-  const syncQueued = (id: ExtensionId, atStart = false) =>
-    oneAtATime.withPermit(
-      sync(id, atStart).pipe(
-        Effect.onExit((exit) =>
-          Exit.isSuccess(exit) && !exit.value ? Effect.void : settings.extensionChanged(id),
-        ),
+  const syncAndTell = (id: ExtensionId, atStart = false) =>
+    sync(id, atStart).pipe(
+      Effect.onExit((exit) =>
+        Exit.isSuccess(exit) && !exit.value ? Effect.void : settings.extensionChanged(id),
       ),
+    );
+
+  const syncQueued = (id: ExtensionId, atStart = false) =>
+    oneAtATime.withPermit(syncAndTell(id, atStart));
+
+  const disableMissing = (id: ExtensionId) =>
+    oneAtATime.withPermit(
+      Effect.gen(function* () {
+        const failToggle = (reason: string) => new Extensions.ExtensionToggleFailed({ id, reason });
+        yield* syncAndTell(id);
+        if (loaded.has(id)) {
+          return yield* failToggle(`${id} has a folder, so disable it as any other extension.`);
+        }
+        if (disabled.has(id)) return;
+        const nextDisabled = new Set(disabled);
+        nextDisabled.add(id);
+        yield* persistDisabled(nextDisabled).pipe(
+          Effect.mapError((error) =>
+            failToggle(`Could not save disabled state for ${id}: ${error.message}`),
+          ),
+        );
+        disabled.add(id);
+      }),
     );
 
   const statuses = Effect.sync(() => [...loaded.values()].map((entry) => entry.status));
@@ -999,6 +1020,7 @@ const make = Effect.gen(function* () {
     started: Deferred.await(loadedAtStart),
     tryActivate,
     setEnabled,
+    disableMissing,
     typechecker,
   };
 

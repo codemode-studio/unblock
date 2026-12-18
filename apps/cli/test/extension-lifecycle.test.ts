@@ -426,6 +426,53 @@ describe("extension lifecycle and per-space setup", () => {
   );
 
   it(
+    "brings a disabled extension back disabled when its removal is undone",
+    SLOW,
+    async () => {
+      await withShortFolder(async (runtime) => {
+        const home = NodePath.join(runtime, "home");
+        const env = { XDG_RUNTIME_DIR: runtime };
+        writeSpaceExtension(home, "default", "quiet", { code: simpleExtension("quiet", "pong") });
+
+        try {
+          const info = await startSpace(home, env);
+          const result = await onSocket(
+            info.socket,
+            Effect.gen(function* () {
+              yield* active("quiet");
+              yield* invoke("extensions.setEnabled", { id: "quiet", enabled: false });
+              const removal = yield* removeAs({ who: "person", level: "full-access" }, "quiet");
+              yield* gone("quiet");
+              yield* invoke("extensions.undo", { change: removal.id });
+              yield* waitForExtension((all) => all.has("quiet"));
+              const back = (yield* invoke<ReadonlyArray<ExtensionStatus>>(
+                "extensions.list",
+                {},
+              )).find(({ id }) => id === "quiet");
+              return {
+                state: back?.state,
+                command: (yield* Effect.flip(invoke("quiet.ping", {})))._tag,
+                enabledAgain: (yield* invoke<ExtensionStatus>("extensions.setEnabled", {
+                  id: "quiet",
+                  enabled: true,
+                })).state,
+              };
+            }),
+          );
+
+          expect(result).toEqual({
+            state: "disabled",
+            command: "CommandNotFound",
+            enabledAgain: "active",
+          });
+        } finally {
+          await stopSpace(home, env);
+        }
+      });
+    },
+  );
+
+  it(
     "enforces foundations, dependency integrity, restart persistence, safe rollback and space isolation",
     SLOW,
     async () => {
