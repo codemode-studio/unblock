@@ -27,6 +27,7 @@ import * as PullRequests from "@unblock/extension-threads/pull-requests";
 import * as ThreadsWriter from "@unblock/extension-threads/writer";
 import { parseGitRemoteHost } from "@unblock/source-control-core/shared/definition";
 import {
+  Calls,
   Command,
   DataDirectory,
   Extension,
@@ -201,8 +202,22 @@ const Create = Command.make("source-control.create", {
     base: Schema.optional(Branch),
     head: Schema.optional(Branch),
     draft: Schema.optional(Schema.Boolean),
+    threadId: Schema.optional(
+      TrimmedNonEmptyString.check(Schema.isMaxLength(64)).annotate({
+        description: "A thread to link the pull request to.",
+      }),
+    ),
   }),
-  output: Schema.Struct({ created: Schema.Boolean, pullRequest: Summary }),
+  output: Schema.Struct({
+    created: Schema.Boolean,
+    pullRequest: Summary,
+    linkError: Schema.optional(
+      Schema.String.annotate({
+        description:
+          "Why the pull request was not linked to threadId. Retry threads.linkPullRequest.",
+      }),
+    ),
+  }),
 });
 
 const WritePullRequest = Command.make("source-control.writePullRequest", {
@@ -365,7 +380,11 @@ const Refresh = Command.make("source-control.refresh", {
   access: "read",
   expose: human,
   acceptsAutomations: true,
-  input: Schema.Struct({ folder: Folder, number: Number }),
+  input: Schema.Struct({
+    folder: Folder,
+    number: Number,
+    force: Schema.optional(Schema.Boolean),
+  }),
   output: Schema.Struct({}),
 });
 
@@ -1435,7 +1454,28 @@ export default Extension.make({
       }),
     );
 
-    yield* Command.handle(Create, ({ folder, title, body, base, head, draft }, caller) =>
+    const calls = yield* Calls.Calls;
+    const linked = <A extends { readonly pullRequest: Summary }>(
+      result: A,
+      threadId: string | undefined,
+      caller: Caller,
+    ) =>
+      threadId === undefined
+        ? Effect.succeed(result)
+        : calls
+            .run(
+              "threads.linkPullRequest",
+              { threadId, pullRequest: result.pullRequest.url },
+              { who: "automation", level: caller.level, for: caller },
+            )
+            .pipe(
+              Effect.match({
+                onSuccess: () => result,
+                onFailure: (error) => ({ ...result, linkError: error.message }),
+              }),
+            );
+
+    yield* Command.handle(Create, ({ folder, title, body, base, head, draft, threadId }, caller) =>
       Effect.gen(function* () {
         const repository = yield* repositoryAt(folder, caller);
         const current = yield* currentBranch(repository.root).pipe(
@@ -1475,7 +1515,7 @@ export default Extension.make({
         }
         const existing = yield* findFor(repository, branch);
         if (existing !== null && existing.state === "open") {
-          return { created: false, pullRequest: existing };
+          return yield* linked({ created: false, pullRequest: existing }, threadId, caller);
         }
         const baseBranch =
           base ??
@@ -1517,7 +1557,7 @@ export default Extension.make({
             reason: `${repository.host} accepted the pull request from ${branch}, but does not list it yet. Find it with source-control.find in a moment.`,
           });
         }
-        return { created: true, pullRequest: created };
+        return yield* linked({ created: true, pullRequest: created }, threadId, caller);
       }),
     );
 
@@ -1625,7 +1665,9 @@ export default Extension.make({
           .pipe(Effect.mapError(explain));
         const wanted: ReadonlyArray<ProviderCheckReference> = detail.checks.filter((each) =>
           check === undefined
-            ? each.status === "failure" || each.status === "cancelled"
+            ? each.status === "failure" ||
+              each.status === "cancelled" ||
+              each.status === "action-required"
             : each.name === check,
         );
         if (wanted.length === 0) {
@@ -1646,6 +1688,9 @@ export default Extension.make({
       }),
     );
 
+    const followKey = (repository: Repository, number: number) =>
+      `${repository.host}/${repository.repository}#${number}\u0000${repository.account.login}`;
+
     const acted = (repository: Repository, number: number) =>
       repository.connection.pullRequests.getChangeRequest({ ...ref(repository), number }).pipe(
         Effect.flatMap((read) =>
@@ -1657,6 +1702,7 @@ export default Extension.make({
             Effect.as(Option.none<PullRequests.PullRequest>()),
           ),
         ),
+        Effect.tap(() => follower.refresh(followKey(repository, number), { force: true })),
         Effect.tap(() =>
           PubSub.publish(changes, {
             host: repository.host,
@@ -1745,7 +1791,9 @@ export default Extension.make({
           .pipe(Effect.mapError(explain));
         const wanted: ReadonlyArray<ProviderCheckReference> = detail.checks.filter((each) =>
           check === undefined
-            ? each.status === "failure" || each.status === "cancelled"
+            ? each.status === "failure" ||
+              each.status === "cancelled" ||
+              each.status === "action-required"
             : each.name === check,
         );
         if (wanted.length === 0) {
@@ -1919,18 +1967,23 @@ export default Extension.make({
       }),
     );
 
-    const followKey = (repository: Repository, number: number) =>
-      `${repository.host}/${repository.repository}#${number}\u0000${repository.account.login}`;
-
-    yield* Command.handle(Refresh, ({ folder, number }, caller) =>
+    yield* Command.handle(Refresh, ({ folder, number, force }, caller) =>
       Effect.gen(function* () {
+        if (force === true && ownsWork(caller)) {
+          return yield* new Command.Failure({
+            reason: "Only a person may force an immediate pull request refresh.",
+          });
+        }
         const repository = yield* repositoryAt(folder, caller);
         if (ownsWork(caller) && !(yield* reads.spend(accountOf(repository)))) {
           return yield* new Command.Failure({
             reason: `${repository.account.login} has read its share of pull requests for now. Refresh it again in a minute.`,
           });
         }
-        yield* follower.refresh(followKey(repository, number));
+        yield* follower.refresh(
+          followKey(repository, number),
+          force === true ? { force: true } : undefined,
+        );
         yield* PubSub.publish(changes, {
           host: repository.host,
           repository: repository.repository,

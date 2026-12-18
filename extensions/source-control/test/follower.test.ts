@@ -86,6 +86,24 @@ describe("following a pull request", () => {
     expect(result).toEqual({ soon: 1, later: 2 });
   });
 
+  it("wakes an active follower immediately when forced within ten seconds", async () => {
+    const result = await run(
+      Effect.gen(function* () {
+        const { follower, subscribe, reads } = yield* following(["ok"]);
+        const items = yield* subscribe;
+        const first = yield* Queue.take(items);
+        yield* follower.refresh("github.com/donnes/monodrive#7", { force: true });
+        const second = yield* Queue.take(items);
+        return {
+          first: first._tag === "pullRequest" ? first.pullRequest.read : null,
+          second: second._tag === "pullRequest" ? second.pullRequest.read : null,
+          reads: reads(),
+        };
+      }),
+    );
+    expect(result).toEqual({ first: 1, second: 2, reads: 2 });
+  });
+
   it("starts one poller for subscribers that arrive together", async () => {
     const result = await run(
       Effect.gen(function* () {

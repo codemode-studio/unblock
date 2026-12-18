@@ -143,13 +143,15 @@ export const make = <A extends Schedule.Read, Owner>(scope: Scope.Scope) => {
             ),
         ),
       ),
-    /** Reads `key` now, when someone follows it and its latest read began ten seconds ago or more. */
-    refresh: (key: string) =>
+    /** Reads `key` now, when someone follows it and either `force` is set or its latest read began ten seconds ago or more. */
+    refresh: (key: string, options?: { readonly force?: boolean }) =>
       Effect.gen(function* () {
         const entry = following.get(key);
         if (entry === undefined) return;
-        const now = yield* Clock.currentTimeMillis;
-        if (entry.readAt !== undefined && now - entry.readAt < FRESH_MS) return;
+        if (options?.force !== true) {
+          const now = yield* Clock.currentTimeMillis;
+          if (entry.readAt !== undefined && now - entry.readAt < FRESH_MS) return;
+        }
         yield* Queue.offer(entry.wake, undefined);
       }),
     /** Ends following everything whose owner is gone; its subscribers get why. */

@@ -2047,6 +2047,19 @@ const issuesOf = (threadId: string) =>
         .issues ?? [],
   );
 
+const unRun = (home: string, command: string, input: unknown) =>
+  new Promise<string>((resolve, reject) => {
+    NodeChildProcess.execFile(
+      process.execPath,
+      [MAIN, "run", command, "--input", JSON.stringify(input)],
+      { cwd: REPO, env: { ...process.env, UNBLOCK_HOME: home }, encoding: "utf8" },
+      (error, stdout, stderr) => {
+        if (error) reject(new Error(`${error.message}\n${stderr}`));
+        else resolve(stdout);
+      },
+    );
+  });
+
 const createThread = (folder: string) =>
   Effect.map(
     invoke("threads.create", {
@@ -2746,5 +2759,247 @@ describe("pull requests on threads", () => {
       requests: 0,
       count: 20,
     });
+  });
+
+  it("streams comments, permissions and immediate updates after actions or a forced person refresh, and refuses forced automation refreshes", async () => {
+    const kernel = await startKernel("live-stream");
+    const repository = github.repository("donnes-personal", "monodrive-live");
+    const pull = github.pull(repository, {
+      title: "Stream live PR state",
+      head: "live-pr",
+      author: "donnes-work",
+      isDraft: true,
+      comments: [
+        {
+          id: "IC_init",
+          author: "donnes-work",
+          body: "Opening as draft while checks settle.",
+          createdAt: "2026-12-11T10:00:00.000Z",
+        },
+      ],
+      threads: [
+        {
+          id: "T_live",
+          path: "src/index.ts",
+          line: 12,
+          resolved: false,
+          comments: [{ id: "C_live", author: "donnes-work", body: "Check this edge case." }],
+        },
+      ],
+    });
+    const work = await checkout(kernel, "donnes-personal", "monodrive-live", "live-pr");
+    const target = { folder: work, number: pull.number };
+
+    const cliRead = JSON.parse(await unRun(kernel.home, "source-control.read", target)) as {
+      comments: ReadonlyArray<{ body: string }>;
+      viewerPermissions: { verdicts: ReadonlyArray<string>; actions: ReadonlyArray<string> };
+      mergeCapabilities: { merge: boolean };
+    };
+    expect(cliRead.comments).toMatchObject([{ body: "Opening as draft while checks settle." }]);
+    expect(cliRead.viewerPermissions.verdicts).toContain("approve");
+    expect(cliRead.viewerPermissions.actions).toContain("merge");
+    expect(cliRead.mergeCapabilities.merge).toBe(true);
+
+    type FollowedItem =
+      | {
+          _tag: "pullRequest";
+          pullRequest: {
+            isDraft: boolean;
+            state: string;
+            mergeBlocked?: string;
+            comments: ReadonlyArray<{ body: string }>;
+            reviewThreads: ReadonlyArray<{
+              isResolved: boolean;
+              comments: ReadonlyArray<{ body: string }>;
+            }>;
+          };
+        }
+      | { _tag: "unavailable"; reason: string };
+
+    const result = await kernel.run(
+      Effect.gen(function* () {
+        const client = yield* KernelClient.KernelClient;
+        const threadId = yield* createThread(work);
+        const ownFolder =
+          (
+            (yield* invoke("threads.read", { threadId })) as {
+              thread: { worktreePath: string | null };
+            }
+          ).thread.worktreePath ?? work;
+        yield* invoke("threads.send", {
+          threadId,
+          messageId: "mcp-read-detail",
+          text: "Read the pull request over MCP.",
+        });
+        const turn = (yield* invoke("scripted.next-turn", { threadId })) as {
+          turn: number;
+          mcp?: { url: string; authorization: string };
+        };
+        const mcp = yield* Effect.promise(() =>
+          connect(turn.mcp?.url ?? "", turn.mcp?.authorization ?? ""),
+        );
+        const mcpRead = yield* Effect.promise(() =>
+          mcp.call("source-control_read", { folder: ownFolder, number: pull.number }),
+        );
+        yield* invoke("scripted.complete", { turn: turn.turn });
+
+        const items = yield* Queue.unbounded<FollowedItem>();
+        yield* client["stream.subscribe"]({ id: "source-control.pullRequest", input: target }).pipe(
+          Stream.runForEach(({ item }) => Queue.offer(items, item as FollowedItem)),
+          Effect.forkScoped,
+        );
+        const initial = yield* Queue.take(items);
+        yield* invoke("source-control.respond", {
+          ...target,
+          reviewThreadId: "T_live",
+          body: "Handled it.",
+          resolved: true,
+        });
+        const afterRespond = yield* Queue.take(items);
+        yield* invoke("source-control.update", { ...target, ready: true });
+        const afterReady = yield* Queue.take(items);
+        pull.comments.push({
+          id: "IC_external",
+          author: "donnes-work",
+          body: "Looks good from GitHub.",
+          createdAt: new Date().toISOString(),
+        });
+        pull.updatedAt = new Date().toISOString();
+        const refusedForced = yield* refusal(
+          "source-control.refresh",
+          { ...target, force: true },
+          { who: "automation", level: "auto" },
+        );
+        yield* Effect.promise(() =>
+          unRun(kernel.home, "source-control.refresh", { ...target, force: true }),
+        );
+        const afterForceRefresh = yield* Queue.take(items);
+        return { mcpRead, initial, afterRespond, afterReady, refusedForced, afterForceRefresh };
+      }),
+    );
+    await stopKernel(kernel.home);
+
+    expect(result.mcpRead.isError, result.mcpRead.text).not.toBe(true);
+    expect(JSON.parse(result.mcpRead.text)).toMatchObject({
+      comments: [{ body: "Opening as draft while checks settle." }],
+      viewerPermissions: { verdicts: expect.arrayContaining(["approve", "request-changes"]) },
+    });
+    expect(result.initial).toMatchObject({
+      _tag: "pullRequest",
+      pullRequest: { isDraft: true, mergeBlocked: "Draft", reviewThreads: [{ isResolved: false }] },
+    });
+    expect(result.afterRespond).toMatchObject({
+      _tag: "pullRequest",
+      pullRequest: {
+        reviewThreads: [
+          {
+            isResolved: true,
+            comments: [{ body: "Check this edge case." }, { body: "Handled it." }],
+          },
+        ],
+      },
+    });
+    expect(result.afterReady).toMatchObject({
+      _tag: "pullRequest",
+      pullRequest: { isDraft: false },
+    });
+    expect(
+      result.afterReady._tag === "pullRequest" && result.afterReady.pullRequest.mergeBlocked,
+    ).not.toBe("Draft");
+    expect(result.refusedForced).toContain(
+      "Only a person may force an immediate pull request refresh.",
+    );
+    expect(result.afterForceRefresh).toMatchObject({
+      _tag: "pullRequest",
+      pullRequest: {
+        comments: [
+          { body: "Opening as draft while checks settle." },
+          { body: "Looks good from GitHub." },
+        ],
+      },
+    });
+  });
+  it("opens a pull request from a thread and links it there, for a person through un run and for the thread's agent over MCP", async () => {
+    const kernel = await startKernel("create-linked");
+    const repository = github.repository("donnes-personal", "monodrive-create");
+    const work = await checkout(kernel, "donnes-personal", "monodrive-create");
+    const threadId = await kernel.run(createThread(work));
+    const thread = (await kernel.run(invoke("threads.read", { threadId }))) as {
+      thread: { branch: string; worktreePath: string | null };
+    };
+    const folder = thread.thread.worktreePath ?? work;
+    const open = { folder, title: "Sync folders", threadId };
+
+    const created = JSON.parse(await unRun(kernel.home, "source-control.create", open)) as {
+      created: boolean;
+      pullRequest: { number: number; url: string };
+      linkError?: string;
+    };
+    const links = (await kernel.run(invoke("threads.pullRequests", { threadId }))) as {
+      pullRequests: ReadonlyArray<{ number: number }>;
+    };
+
+    const result = await kernel.run(
+      Effect.gen(function* () {
+        const other = yield* createThread(work);
+        const own = (
+          (yield* invoke("threads.read", { threadId: other })) as {
+            thread: { worktreePath: string | null };
+          }
+        ).thread.worktreePath;
+        yield* invoke("threads.send", {
+          threadId: other,
+          messageId: "mcp-create",
+          text: "Open it.",
+        });
+        const turn = (yield* invoke("scripted.next-turn", { threadId: other })) as {
+          turn: number;
+          mcp?: { url: string; authorization: string };
+        };
+        const mcp = yield* Effect.promise(() =>
+          connect(turn.mcp?.url ?? "", turn.mcp?.authorization ?? ""),
+        );
+        const agentOpen = { folder: own ?? work, title: "Sync faster" };
+        const toAnother = yield* Effect.promise(() =>
+          mcp.call("source-control_create", { ...agentOpen, threadId }),
+        );
+        const toOwn = yield* Effect.promise(() =>
+          mcp.call("source-control_create", { ...agentOpen, threadId: other }),
+        );
+        yield* invoke("scripted.complete", { turn: turn.turn });
+        return {
+          toAnother,
+          toOwn,
+          ownLinks: (yield* invoke("threads.pullRequests", { threadId: other })) as {
+            pullRequests: ReadonlyArray<{ number: number }>;
+          },
+        };
+      }),
+    );
+    await stopKernel(kernel.home);
+
+    expect(created).toMatchObject({
+      created: true,
+      pullRequest: { headBranch: thread.thread.branch },
+    });
+    expect(created.linkError).toBeUndefined();
+    expect(repository.pulls).toMatchObject([
+      { title: "Sync folders", head: thread.thread.branch },
+      { title: "Sync faster" },
+    ]);
+    expect(links.pullRequests).toMatchObject([{ number: created.pullRequest.number }]);
+    expect(result.toAnother.isError, result.toAnother.text).not.toBe(true);
+    const another = JSON.parse(result.toAnother.text) as {
+      created: boolean;
+      pullRequest: { number: number };
+      linkError?: string;
+    };
+    expect(another).toMatchObject({ created: true });
+    expect(another.linkError).toContain("can act only on its own thread");
+    expect(JSON.parse(result.toOwn.text)).toEqual({
+      created: false,
+      pullRequest: another.pullRequest,
+    });
+    expect(result.ownLinks.pullRequests).toMatchObject([{ number: another.pullRequest.number }]);
   });
 });
