@@ -111,6 +111,7 @@ interface Loaded {
 
 const RELOAD_DEBOUNCE = "100 millis";
 const TRIAL_LIMIT = "10 seconds";
+const ACTIVATION_LIMIT = "30 seconds";
 const SLOW_UNLOAD = "10 seconds";
 const WATCH_RESTART_DELAY = 100;
 const WATCH_RETRY_LIMIT = 5_000;
@@ -582,12 +583,17 @@ const make = Effect.gen(function* () {
       Effect.flatMap((services) =>
         withServices(id, manifest, locales, services, extension.activate),
       ),
+      Effect.timeoutOption(ACTIVATION_LIMIT),
       Scope.provide(inner),
       Effect.exit,
     );
-    if (Exit.isSuccess(exit)) return { scope: outer };
+    if (Exit.isSuccess(exit) && Option.isSome(exit.value)) return { scope: outer };
     yield* Scope.close(outer, exit);
-    return { reason: `Activation failed: ${Cause.pretty(exit.cause)}` };
+    return {
+      reason: Exit.isSuccess(exit)
+        ? `Activation did not finish within ${ACTIVATION_LIMIT}.`
+        : `Activation failed: ${Cause.pretty(exit.cause)}`,
+    };
   });
 
   const publish = (id: ExtensionId, next: Loaded) =>

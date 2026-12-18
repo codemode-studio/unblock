@@ -21,6 +21,7 @@ import * as NodeSocketServer from "@effect/platform-node/NodeSocketServer";
 import * as SqliteClient from "@effect/sql-sqlite-node/SqliteClient";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -516,6 +517,47 @@ const runStopped = <A, E>(effect: Parameters<typeof run<A, E>>[0]) =>
     ),
   );
 
+/**
+ * Runs `effect` with a clock whose 30 second sleeps, the time an activation is given, each wait
+ * for `expire`, which ends the oldest one still waiting. Every other sleep is the live clock's.
+ */
+const withActivationLimits = <A, E, R>(
+  effect: (expire: Effect.Effect<void>) => Effect.Effect<A, E, R>,
+) =>
+  Effect.gen(function* () {
+    const limits = yield* Queue.unbounded<{ reached: Deferred.Deferred<void>; waiting: boolean }>();
+    const expire: Effect.Effect<void> = Effect.flatMap(Queue.take(limits), (limit) =>
+      limit.waiting ? Effect.asVoid(Deferred.succeed(limit.reached, undefined)) : expire,
+    );
+    return yield* effect(expire).pipe(
+      Effect.provideServiceEffect(
+        Clock.Clock,
+        Clock.clockWith((live) =>
+          Effect.succeed<Clock.Clock>({
+            currentTimeMillisUnsafe: () => live.currentTimeMillisUnsafe(),
+            currentTimeMillis: live.currentTimeMillis,
+            currentTimeNanosUnsafe: () => live.currentTimeNanosUnsafe(),
+            currentTimeNanos: live.currentTimeNanos,
+            monotonicTimeNanosUnsafe: () => live.monotonicTimeNanosUnsafe(),
+            monotonicTimeNanos: live.monotonicTimeNanos,
+            sleep: (duration) => {
+              if (Duration.toMillis(duration) !== 30_000) return live.sleep(duration);
+              const limit = { reached: Deferred.makeUnsafe<void>(), waiting: true };
+              return Queue.offer(limits, limit).pipe(
+                Effect.andThen(Deferred.await(limit.reached)),
+                Effect.ensuring(
+                  Effect.sync(() => {
+                    limit.waiting = false;
+                  }),
+                ),
+              );
+            },
+          }),
+        ),
+      ),
+    );
+  });
+
 type Extensions = ReadonlyMap<string, ExtensionStatus>;
 const Extensions = { none: (): Extensions => new Map() };
 
@@ -936,6 +978,79 @@ describe("ExtensionHost", () => {
     );
 
     expect(reason).toBe("Activation did not finish within 10 seconds.");
+  });
+
+  it("starts with an extension failed when its activation never finishes", async () => {
+    setup();
+    write(space(), "slow", "slow");
+
+    const result = await Effect.runPromise(
+      withActivationLimits((expire) =>
+        Effect.gen(function* () {
+          const begun = yield* Deferred.make<void>();
+          holding = begun;
+          const starting = yield* Effect.forkChild(
+            Layer.buildWithScope(kernel(), yield* Effect.scope),
+          );
+          yield* Deferred.await(begun);
+          yield* expire;
+          const started = yield* Fiber.join(starting);
+          return yield* Effect.gen(function* () {
+            const host = yield* ExtensionHost.ExtensionHost;
+            const [slow] = yield* host.list;
+            write(space(), "notes", "loaded");
+            changed(space(), "notes");
+            yield* until((extensions) => extensions.get("notes")?.state === "active");
+            return { state: slow?.state, error: slow?.error, later: yield* say("notes") };
+          }).pipe(Effect.provide(started));
+        }),
+      ).pipe(Effect.scoped),
+    );
+
+    expect(result).toEqual({
+      state: "failed",
+      error: "Activation did not finish within 30 seconds.",
+      later: "loaded",
+    });
+  });
+
+  it("keeps the last good version and reloads other extensions when a newer one never finishes activating", async () => {
+    setup();
+    write(space(), "slow", "slow");
+    write(space(), "other", "v1");
+
+    const result = await Effect.runPromise(
+      withActivationLimits((expire) =>
+        Effect.gen(function* () {
+          const host = yield* ExtensionHost.ExtensionHost;
+          const begun = yield* Deferred.make<void>();
+          holding = begun;
+          write(space(), "slow", "slow");
+          changed(space(), "slow");
+          yield* Deferred.await(begun);
+          holding = undefined;
+          yield* expire;
+          yield* until((extensions) => extensions.get("slow")?.error !== undefined);
+          const slow = (yield* host.list).find((status) => status.id === "slow");
+          write(space(), "other", "v2");
+          changed(space(), "other");
+          yield* until((extensions) => extensions.get("other")?.generation === 2);
+          return {
+            state: slow?.state,
+            error: slow?.error,
+            kept: yield* say("slow"),
+            other: yield* say("other"),
+          };
+        }).pipe(Effect.provide(kernel()), Effect.scoped),
+      ),
+    );
+
+    expect(result).toEqual({
+      state: "active",
+      error: "Activation did not finish within 30 seconds.",
+      kept: "done",
+      other: "v2",
+    });
   });
 
   it("warns about an extension still unloading after 10 seconds, counting what it added to its scope after it activated, and never about one that finished", async () => {
