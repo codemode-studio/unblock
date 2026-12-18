@@ -164,13 +164,21 @@ fn management_machines() -> (Runtime<Window>, Receiver<Value>, String) {
 fn management_machines_mask_both_layouts_and_confirm_before_unlinking() {
     let (mut rt, rx, _) = management_machines();
     assert_eq!(rect(&rt, "page-machines-header")[3], 48.);
-    assert_eq!(rect(&rt, "machines-refresh")[3], rect(&rt, "machines-pair")[3]);
     assert_eq!(rect(&rt, "machine-local")[2..], [318., 94.]);
     assert_eq!(
         rect(&rt, "machine-link-0")[0] - rect(&rt, "machine-local")[0],
         330.
     );
     assert!(shows(&rt, "private-sample-local") && shows(&rt, "private-sample-phone"));
+    rt.click("machine-link-0-options");
+    rt.frame(0.2);
+    assert_eq!(rect(&rt, "machine-menu")[2], 172.);
+    rt.click("machine-menu-remove");
+    rt.frame(0.2);
+    assert!(rx.try_recv().is_err());
+    assert!(shows(&rt, "Unlink private-sample-link?"));
+    rt.click("machine-cancel");
+    rt.frame(0.2);
     rt.click("machines-map");
     rt.frame(0.2);
     assert_eq!(rect(&rt, "machine-local-node")[2..], [220., 56.]);
@@ -249,11 +257,16 @@ fn management_pairing_starts_read_only_and_requires_a_separate_reveal_for_codes_
     rt.click("machine-reveal-phrase");
     rt.frame(0.2);
     assert!(shows(&rt, "secret-verify-phrase"));
+    rt.click("machines-level");
+    rt.frame(0.2);
+    rt.click("machines-level-auto-accept-edits");
+    rt.frame(0.2);
+    assert!(rt.find("machines-level-menu").is_none());
     rt.click("machine-approve");
     let approve = next_page_rpc(&rx, "machines.approve");
     assert_eq!(
         approve["params"]["input"],
-        json!({"request":"req-1","level":"read-only"})
+        json!({"request":"req-1","level":"auto-accept-edits"})
     );
     deliver(
         &mut rt,

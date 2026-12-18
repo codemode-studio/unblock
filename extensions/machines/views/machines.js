@@ -5,7 +5,7 @@ const {
   box,
   button,
   col,
-  control,
+  confirmDialog,
   copyText,
   dialogActions,
   feedback,
@@ -13,12 +13,16 @@ const {
   iconButton,
   iconTextButton,
   label,
+  menu,
+  menuDivider,
   menuItem,
   radius,
   row,
   segments,
+  selectTrigger,
   windowDrag,
 } = require("./view");
+const { ago } = require("./time");
 
 const levels = {
   "read-only": "Read only",
@@ -37,12 +41,10 @@ const errors = {
   unlink: "Couldn’t remove the link.",
 };
 
-function age(time) {
-  const minutes = Math.floor((Date.now() - time) / 60000);
-  if (minutes < 1) return "Just now";
-  if (minutes < 60) return minutes + "m ago";
-  if (minutes < 1440) return Math.floor(minutes / 60) + "h ago";
-  return Math.floor(minutes / 1440) + "d ago";
+function routeName(route) {
+  if (route === "tailscale") return "Tailscale";
+  if (route === "ssh") return "SSH";
+  return route ? route[0].toUpperCase() + route.slice(1) : null;
 }
 
 function count(n, noun) {
@@ -58,6 +60,16 @@ function tile(symbol) {
 
 function rule() {
   return box({ w: "full", h: 1, shrink: false, fill: "border-weak" });
+}
+
+function fact(name, value, minH = 32) {
+  return col({ w: "full", shrink: false }, [
+    rule(),
+    row({ w: "full", minH, gap: 12, align: "center" }, [
+      row({ w: 52, shrink: false }, [label(name, "meta")]),
+      ...value,
+    ]),
+  ]);
 }
 
 function identityText(key, data, style = "card") {
@@ -98,6 +110,14 @@ function identity(item, inMap = false) {
   ]);
 }
 
+function removalOf({ type, data }) {
+  return type === "link" && data.machine
+    ? "Unlink machine"
+    : type === "device"
+      ? "Forget device"
+      : null;
+}
+
 module.exports = function createPage({ invoke, subscribe, ctx }) {
   let machine = null;
   let links = [];
@@ -110,9 +130,13 @@ module.exports = function createPage({ invoke, subscribe, ctx }) {
   let error = null;
   let tab = "machines-list";
   let panel = null;
+  let options = null;
+  let removing = null;
 
   function dismiss() {
     panel = null;
+    options = null;
+    removing = null;
   }
 
   function refresh() {
@@ -177,13 +201,13 @@ module.exports = function createPage({ invoke, subscribe, ctx }) {
   function receive(frame) {
     if (frame.id === statusKey) {
       statusKey = null;
-      if (frame.error) error = "Couldn’t read this machine.";
+      if (frame.error) error = { message: "Couldn’t read this machine.", retry: true };
       else machine = frame.result;
       return true;
     }
     if (frame.id === linksKey) {
       linksKey = null;
-      if (frame.error) error = "Couldn’t list linked machines.";
+      if (frame.error) error = { message: "Couldn’t list linked machines.", retry: true };
       else links = frame.result.links;
       return true;
     }
@@ -192,7 +216,7 @@ module.exports = function createPage({ invoke, subscribe, ctx }) {
         for (const { item } of frame.result) access(item);
       } else {
         accessKey = null;
-        error = "Couldn’t follow paired devices and requests.";
+        error = { message: "Couldn’t follow paired devices and requests.", retry: true };
       }
       return true;
     }
@@ -200,7 +224,7 @@ module.exports = function createPage({ invoke, subscribe, ctx }) {
     const { action, input, panel: target } = pending;
     pending = null;
     if (frame.error) {
-      error = errors[action];
+      error = { message: errors[action] };
       dismiss();
     } else if (action === "pair") {
       if (panel === target) panel.pairing = frame.result;
@@ -208,7 +232,9 @@ module.exports = function createPage({ invoke, subscribe, ctx }) {
       if (action === "unlink") {
         links = links.filter((l) => l.name !== input.name);
         if (frame.result.there === "unreachable")
-          error = "Link removed here. Forget this machine on the other computer too.";
+          error = {
+            message: "Link removed here. Forget this machine on the other computer too.",
+          };
       }
       if (panel === target) dismiss();
     }
@@ -216,6 +242,7 @@ module.exports = function createPage({ invoke, subscribe, ctx }) {
   }
 
   function select(anchor, item) {
+    options = null;
     panel =
       panel?.anchor === anchor
         ? null
@@ -236,26 +263,60 @@ module.exports = function createPage({ invoke, subscribe, ctx }) {
     });
   }
 
-  function levelOptions(kind, current) {
-    const options = Object.keys(levels);
-    return col(
-      { w: "full", gap: 2 },
-      options
-        .slice(0, current ? options.indexOf(current) : options.length)
-        .filter((level) => kind !== "link" || level !== "auto")
-        .map((level) =>
-          menuItem({
-            key: "machines-level-" + level,
-            symbol: accessLevels[level]?.symbol,
-            title: levels[level],
-            height: 28,
-            marked: panel.level === level,
-            warning: level === "full-access",
-            onPress: () => {
-              panel.level = level;
-            },
-          }),
-        ),
+  function accessFact(kind, current) {
+    const all = Object.keys(levels);
+    const closeMenu = () => {
+      if (panel) panel.choosing = false;
+    };
+    return fact(
+      "Access",
+      [
+        box({ grow: 1 }),
+        selectTrigger({
+          key: "machines-level",
+          title: "Access",
+          valueText: levels[panel.level],
+          valueColor: panel.level === "full-access" ? "status-warning" : undefined,
+          open: !!panel.choosing,
+          onPress: () => {
+            panel.choosing = !panel.choosing;
+          },
+        }),
+        panel.choosing
+          ? anchored(
+              {
+                anchor: "machines-level",
+                side: "bottom",
+                align: "end",
+                gap: 4,
+                onDismiss: closeMenu,
+                focusReturn: "machines-level",
+              },
+              [
+                menu(
+                  { key: "machines-level-menu", width: 200, label: "Access" },
+                  all
+                    .slice(0, current ? all.indexOf(current) : all.length)
+                    .filter((level) => kind !== "link" || level !== "auto")
+                    .map((level) =>
+                      menuItem({
+                        key: "machines-level-" + level,
+                        symbol: accessLevels[level]?.symbol,
+                        title: levels[level],
+                        marked: panel.level === level,
+                        warning: level === "full-access",
+                        onPress: () => {
+                          panel.level = level;
+                          panel.choosing = false;
+                        },
+                      }),
+                    ),
+                ),
+              ],
+            )
+          : null,
+      ],
+      44,
     );
   }
 
@@ -275,7 +336,7 @@ module.exports = function createPage({ invoke, subscribe, ctx }) {
           },
           "pair-kind",
         ),
-        levelOptions(kind),
+        accessFact(kind),
         kind === "link"
           ? label(
               "Agents on the linked machine can run commands here at this access level.",
@@ -337,20 +398,26 @@ module.exports = function createPage({ invoke, subscribe, ctx }) {
   }
 
   function requestContent(request) {
+    const route = routeName(request.route);
     return [
-      row({ w: "full", align: "center", gap: 8 }, [
-        col({ grow: 1, minW: 0, gap: 4 }, [
-          label(request.name, "card", { key: "machine-request-name", color: "text-strong" }),
+      label(request.name, "card", { key: "machine-request-name", color: "text-strong" }),
+      col({ w: "full", shrink: false }, [
+        fact("Phrase", [
           panelSecret("machine-reveal-phrase", "phrase", request.phrase, "reference"),
         ]),
+        route ? fact("Route", [label(route, "meta", { color: "text-strong" })]) : null,
+        accessFact("client"),
       ]),
-      label("Approve only if the phrase matches the one on the device.", "meta", { wrap: true }),
-      levelOptions("client"),
+      label("Approve only if the phrase matches the one on the device.", "meta", {
+        wrap: true,
+        color: "text-weak",
+      }),
       dialogActions([
         button({
           key: "machine-approve",
           title: "Approve",
           primary: true,
+          compact: true,
           disabled: !panel.visible.has("machine-reveal-phrase") || !!pending || !ctx.connected,
           onPress: () => run("approve", { request: request.id, level: panel.level }),
         }),
@@ -358,34 +425,39 @@ module.exports = function createPage({ invoke, subscribe, ctx }) {
     ];
   }
 
+  function removal() {
+    if (!removing) return null;
+    const { item, anchor } = removing;
+    const link = item.type === "link";
+    return confirmDialog({
+      key: "machine-removal",
+      title: (link ? "Unlink " : "Forget ") + item.data.name + "?",
+      message: link
+        ? "This ends calls in progress and removes the link."
+        : "This ends the device’s connections. Pair it again to restore access.",
+      confirmKey: "machine-confirm",
+      confirmTitle: removalOf(item),
+      confirmSymbol: null,
+      cancelKey: "machine-cancel",
+      disabled: !!pending || !ctx.connected,
+      focusReturn: anchor,
+      onCancel: () => {
+        removing = null;
+      },
+      onConfirm: () => {
+        removing = null;
+        if (link) run("unlink", { name: item.data.name });
+        else run("forget", { device: item.data.id });
+      },
+    });
+  }
+
   function details(item) {
     const { type, data } = item;
     const device = type === "device";
     const link = type === "link";
-    const canRemove = device || (link && !!data.machine);
-    const remove = link ? "Unlink machine" : "Forget device";
+    const remove = removalOf(item);
     const busy = !!pending || !ctx.connected;
-    if (panel.confirm)
-      return [
-        label(
-          link
-            ? "This ends calls in progress and removes the link."
-            : "This ends the device’s connections. Pair it again to restore access.",
-          "control",
-          { wrap: true },
-        ),
-        dialogActions([
-          button({ key: "machine-cancel", title: "Cancel", quiet: true, onPress: dismiss }),
-          button({
-            key: "machine-confirm",
-            title: remove,
-            danger: true,
-            disabled: busy,
-            onPress: () =>
-              link ? run("unlink", { name: data.name }) : run("forget", { device: data.id }),
-          }),
-        ]),
-      ];
     return [
       row({ w: "full", align: "center", gap: 8 }, [
         col({ grow: 1, minW: 0, gap: 4 }, [
@@ -412,8 +484,7 @@ module.exports = function createPage({ invoke, subscribe, ctx }) {
       item.activity ? label(item.activity, "meta") : null,
       device && data.level !== "read-only" && data.status === "active"
         ? [
-            rule(),
-            levelOptions(data.kind, data.level),
+            accessFact(data.kind, data.level),
             label("Changing access ends current connections.", "meta", { wrap: true }),
             button({
               key: "machine-narrow",
@@ -423,7 +494,7 @@ module.exports = function createPage({ invoke, subscribe, ctx }) {
             }),
           ]
         : [],
-      canRemove
+      remove
         ? dialogActions([
             button({
               key: "machine-remove",
@@ -431,7 +502,9 @@ module.exports = function createPage({ invoke, subscribe, ctx }) {
               danger: true,
               disabled: busy,
               onPress: () => {
-                panel.confirm = true;
+                const anchor = panel.anchor;
+                dismiss();
+                removing = { item, anchor };
               },
             }),
           ])
@@ -467,7 +540,7 @@ module.exports = function createPage({ invoke, subscribe, ctx }) {
             key: "machine-popover",
             role: "dialog",
             label: title,
-            w: 304,
+            w: 300,
             maxH: height - 96,
             radius: radius.panel,
             fill: "surface-floating",
@@ -478,25 +551,27 @@ module.exports = function createPage({ invoke, subscribe, ctx }) {
               {
                 w: "full",
                 maxH: height - 96,
-                pad: 12,
+                pad: 14,
                 gap: 10,
                 scrollY: true,
                 radius: radius.panel,
               },
               [
-                row({ key: "machine-title", w: "full", align: "center" }, [
-                  label(title, "card", { grow: 1 }),
-                  iconButton({
-                    key: "machine-close",
-                    symbol: "close",
-                    title: "Close",
-                    onPress: dismiss,
-                    size: 22,
-                  }),
-                ]),
+                request
+                  ? null
+                  : row({ key: "machine-title", w: "full", align: "center" }, [
+                      label(title, "card", { grow: 1 }),
+                      iconButton({
+                        key: "machine-close",
+                        symbol: "close",
+                        title: "Close",
+                        onPress: dismiss,
+                        size: 22,
+                      }),
+                    ]),
                 col(
                   {
-                    key: panel.confirm ? "confirm" : panel.pairing ? "pairing" : anchor,
+                    key: panel.pairing ? "pairing" : anchor,
                     gap: 10,
                     w: "full",
                     shrink: false,
@@ -516,8 +591,23 @@ module.exports = function createPage({ invoke, subscribe, ctx }) {
     return row({ ...card, key, w: "full", align: "center", pl: 14, pr: 10, py: 10, gap: 10 }, [
       tile("machines"),
       col({ grow: 1, minW: 0, gap: 2 }, [
-        identityText(key, data),
-        label("Wants to connect", "meta"),
+        label(data.name + " wants to connect", "card", {
+          key: key + "-name",
+          color: "text-strong",
+          truncate: true,
+        }),
+        label(
+          [
+            routeName(data.route),
+            data.expiresAt
+              ? "expires in " + Math.max(1, Math.ceil((data.expiresAt - Date.now()) / 60000)) + "m"
+              : null,
+          ]
+            .filter(Boolean)
+            .join(" · "),
+          "meta",
+          { truncate: true },
+        ),
       ]),
       data.phrase
         ? button({
@@ -545,9 +635,57 @@ module.exports = function createPage({ invoke, subscribe, ctx }) {
       title: "Connection options",
       symbol: "more",
       size: 22,
-      pressed: panel?.anchor === key,
-      onPress: () => select(key, item),
+      pressed: options === key || panel?.anchor === key,
+      onPress: () => {
+        const open = options === key;
+        dismiss();
+        options = open ? null : key;
+      },
     });
+  }
+
+  function optionsMenu(item) {
+    const key = item.key + "-options";
+    if (options !== key) return null;
+    const remove = removalOf(item);
+    return anchored(
+      {
+        anchor: key,
+        side: "bottom",
+        align: "end",
+        gap: 6,
+        focusReturn: key,
+        onDismiss: () => {
+          options = null;
+        },
+      },
+      [
+        menu({ key: "machine-menu", width: 172, label: "Connection options" }, [
+          menuItem({
+            key: "machine-details",
+            title: "Details",
+            symbol: "details",
+            height: 28,
+            onPress: () => select(key, item),
+          }),
+          remove ? menuDivider() : null,
+          remove
+            ? menuItem({
+                key: "machine-menu-remove",
+                title: remove,
+                symbol: "close",
+                danger: true,
+                height: 28,
+                disabled: !!pending || !ctx.connected,
+                onPress: () => {
+                  dismiss();
+                  removing = { item, anchor: key };
+                },
+              })
+            : null,
+        ]),
+      ],
+    );
   }
 
   function machineCard(item, width) {
@@ -570,6 +708,7 @@ module.exports = function createPage({ invoke, subscribe, ctx }) {
             )
           : null,
         optionsButton(item),
+        optionsMenu(item),
       ]),
       col({ w: "full" }, [
         rule(),
@@ -591,13 +730,19 @@ module.exports = function createPage({ invoke, subscribe, ctx }) {
         icon(item.icon),
         row({ w: Math.min(220, width * 0.32), minW: 0 }, [identityText(item.key, data, "control")]),
         width >= 520
-          ? label(data.pairedBy === "approval" ? "Approved" : "Pairing code", "meta", { grow: 1 })
+          ? label(
+              (data.pairedBy === "approval" ? "Approved" : "Pairing code") +
+                (levels[data.level] ? " · " + levels[data.level] : ""),
+              "meta",
+              { grow: 1, truncate: true },
+            )
           : box({ grow: 1 }),
         label(item.activity, "meta", {
           truncate: true,
           color: item.expired ? "status-warning" : "text-weaker",
         }),
         optionsButton(item),
+        optionsMenu(item),
       ]),
       rule(),
     ]);
@@ -850,7 +995,7 @@ module.exports = function createPage({ invoke, subscribe, ctx }) {
             : link.status === "reachable"
               ? "Reachable"
               : "Linked machine",
-        last: link.lastReachedAt ? age(link.lastReachedAt) : null,
+        last: link.lastReachedAt ? ago(link.lastReachedAt) : null,
       };
     });
     const clients = Array.from(devices.values()).map((data, index) => {
@@ -862,7 +1007,7 @@ module.exports = function createPage({ invoke, subscribe, ctx }) {
         icon: data.kind === "link" ? "machines" : "phone",
         expired,
         color: expired ? "status-warning" : data.connections ? "status-success" : "icon-weaker",
-        activity: expired ? "Expired" : data.connections ? "Active now" : age(data.lastUsedAt),
+        activity: expired ? "Expired" : data.connections ? "Active now" : ago(data.lastUsedAt),
       };
     });
     const compact = width - chrome.headerInset < 460;
@@ -906,13 +1051,6 @@ module.exports = function createPage({ invoke, subscribe, ctx }) {
                 },
               ),
               box({ grow: 1 }),
-              iconButton({
-                key: "machines-refresh",
-                title: "Refresh machines",
-                symbol: "reload",
-                size: control.h,
-                onPress: statusKey || linksKey || pending || !ctx.connected ? undefined : refresh,
-              }),
               iconTextButton({
                 key: "machines-pair",
                 title: "Pair",
@@ -926,7 +1064,16 @@ module.exports = function createPage({ invoke, subscribe, ctx }) {
         ]),
         rule(),
         error
-          ? feedback("machines-error", error, {
+          ? feedback("machines-error", error.message, {
+              action:
+                error.retry && ctx.connected
+                  ? button({
+                      key: "machines-retry",
+                      title: "Retry",
+                      compact: true,
+                      onPress: refresh,
+                    })
+                  : null,
               dismiss: () => {
                 error = null;
               },
@@ -936,6 +1083,7 @@ module.exports = function createPage({ invoke, subscribe, ctx }) {
           ? list(local ? [local, ...remote] : remote, clients, width)
           : map(local, [...remote, ...clients], width),
         popover(chrome.height),
+        removal(),
       ],
     );
   }
