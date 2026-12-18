@@ -152,6 +152,12 @@ describe("spaces", () => {
           );
           expect(createdCli.code, createdCli.stderr).toBe(0);
           expect(createdCli.stdout).toContain("Created space work (Work Space)");
+          const workPackage = NodePath.join(home, "spaces", "work", "package.json");
+          expect(NodeFS.readFileSync(workPackage, "utf8")).toBe(
+            '{"type":"module","private":true}\n',
+          );
+          const ownPackage = '{"type":"module","private":true,"name":"work"}\n';
+          NodeFS.writeFileSync(workPackage, ownPackage);
 
           // Start a second concurrent kernel for "work" while "default" stays running.
           const startedWork = await un(home, ["serve", "--detach", "--space", "work"], env);
@@ -166,6 +172,7 @@ describe("spaces", () => {
           expect(workInfo.pid).not.toBe(defaultInfo.pid);
           expect(workInfo.socket).not.toBe(defaultInfo.socket);
           expect(workInfo.log).toContain("space-work.log");
+          expect(NodeFS.readFileSync(workPackage, "utf8")).toBe(ownPackage);
 
           // Status reports each space independently.
           const workStatus = await un(home, ["status", "--json", "--space", "work"], env);

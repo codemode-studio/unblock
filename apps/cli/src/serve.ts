@@ -237,6 +237,7 @@ export const serve = (options: {
     yield* claimSocket(paths);
     yield* fs.makeDirectory(NodePath.dirname(paths.database), { recursive: true });
     yield* NodeExtensionLoader.linkHostPackages(paths.spacePackages, paths.builtinExtensions);
+    yield* NodeExtensionLoader.declareEsModules(paths.spaceDir);
     const key = yield* Identity.load(paths.kernelKey);
     const stopping = yield* Deferred.make<void>();
     const startedAt = Date.now();

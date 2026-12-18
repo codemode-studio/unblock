@@ -227,6 +227,30 @@ export default Extension.make({
 });
 `;
 
+const deferredImportExtension = (
+  id: string,
+  specifier: string,
+) => `import { Command, Extension } from "@unblock/sdk";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+
+const Ping = Command.make("${id}.ping", {
+  title: "Ping ${id}",
+  access: "read",
+  expose: ["palette", "cli"],
+  input: Schema.Struct({}),
+  output: Schema.String,
+});
+
+export default Extension.make({
+  activate: Command.handle(Ping, () =>
+    Effect.promise(() => import(${JSON.stringify(specifier)})).pipe(
+      Effect.map((runtime) => runtime.answer),
+    ),
+  ),
+});
+`;
+
 const failingExtension = (id: string) => `import { Command, Extension } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -1305,6 +1329,84 @@ describe("extension lifecycle and per-space setup", () => {
           );
 
           expect(checked.problems).toEqual([]);
+        } finally {
+          await stopSpace(home, env);
+        }
+      });
+    },
+  );
+
+  it(
+    "reports a command's deferred import that names no file extension, which Node cannot resolve",
+    SLOW,
+    async () => {
+      await withShortFolder(async (runtime) => {
+        const home = NodePath.join(runtime, "home");
+        const env = { XDG_RUNTIME_DIR: runtime };
+        const root = writeSpaceExtension(home, "default", "deferred", {
+          code: deferredImportExtension("deferred", "./runtime"),
+        });
+        NodeFS.writeFileSync(
+          NodePath.join(root, "src", "runtime.ts"),
+          'export const answer = "pong";\n',
+        );
+
+        try {
+          const info = await startSpace(home, env);
+          const checked = await onSocket(
+            info.socket,
+            Effect.gen(function* () {
+              yield* active("deferred");
+              return yield* invoke<{ problems: ReadonlyArray<unknown> }>("extensions.check", {
+                id: "deferred",
+              });
+            }),
+          );
+
+          expect(checked.problems).toEqual([
+            expect.objectContaining({
+              file: NodePath.join(root, "src", "index.ts"),
+              message: expect.stringMatching(/^TS2835: /),
+            }),
+          ]);
+        } finally {
+          await stopSpace(home, env);
+        }
+      });
+    },
+  );
+
+  it(
+    "checks and loads a space extension as ES modules under a project that says commonjs",
+    SLOW,
+    async () => {
+      await withShortFolder(async (runtime) => {
+        const project = NodePath.join(runtime, "project");
+        const home = NodePath.join(project, "home");
+        const env = { XDG_RUNTIME_DIR: runtime };
+        NodeFS.mkdirSync(project);
+        NodeFS.writeFileSync(NodePath.join(project, "package.json"), '{"type":"commonjs"}\n');
+        writeSpaceExtension(home, "default", "nested", { code: simpleExtension("nested", "pong") });
+
+        try {
+          const info = await startSpace(home, env);
+          const result = await onSocket(
+            info.socket,
+            Effect.gen(function* () {
+              yield* waitForExtension((all) => all.has("nested"));
+              const checked = yield* invoke<{ problems: ReadonlyArray<unknown> }>(
+                "extensions.check",
+                { id: "nested" },
+              );
+              return {
+                problems: checked.problems,
+                answer: yield* Effect.result(invoke<string>("nested.ping", {})),
+              };
+            }),
+          );
+
+          expect(result.problems).toEqual([]);
+          expect(result.answer).toMatchObject({ _tag: "Success", success: "pong" });
         } finally {
           await stopSpace(home, env);
         }
