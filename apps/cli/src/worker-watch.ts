@@ -3,7 +3,9 @@
  * one FSEvents stream per event loop, which it recreates whenever any watcher
  * on that loop starts or stops; a write in that gap is never reported. A
  * worker thread has its own loop, so a watch held there loses nothing to the
- * other watchers in the kernel.
+ * other watchers in the kernel. FSEvents also starts that stream after
+ * `fs.watch` returns, so the worker reports ready only once the stream delivers
+ * the change it makes by setting the folder's mode to the mode it has.
  */
 import { Worker } from "node:worker_threads";
 
@@ -38,12 +40,26 @@ const watchInWorker = () => {
     const stats = NodeFS.statSync(root, { throwIfNoEntry: false });
     return stats?.isDirectory() ? stats.ino : undefined;
   };
+  let probing: ReturnType<typeof setInterval> | undefined;
+  const ready = () => {
+    clearInterval(probing);
+    probing = undefined;
+    post({ _tag: "Ready" });
+  };
+  const probe = () => {
+    try {
+      NodeFS.chmodSync(root, NodeFS.statSync(root).mode & 0o7777);
+    } catch (error) {
+      fail(error);
+    }
+  };
   try {
     const ino = folder();
     if (ino === undefined) throw new Error(`${root} is not a folder.`);
     const watcher = NodeFS.watch(root, { recursive: true }, (event, name) => {
       try {
         if (folder() !== ino) throw new Error(`${root} was removed or replaced.`);
+        if (probing !== undefined) return ready();
         if (!name) return;
         if (event === "change") return post({ _tag: "Update", path: name });
         const exists = NodeFS.lstatSync(NodePath.join(root, name), { throwIfNoEntry: false });
@@ -53,7 +69,9 @@ const watchInWorker = () => {
       }
     });
     watcher.on("error", fail);
-    post({ _tag: "Ready" });
+    if (process.platform !== "darwin") return ready();
+    probing = setInterval(probe, 100);
+    probe();
   } catch (error) {
     fail(error);
   }
