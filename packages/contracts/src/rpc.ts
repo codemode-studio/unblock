@@ -69,14 +69,17 @@ export class KernelRpcs extends RpcGroup.make(
   }),
   Rpc.make("extension.list", {
     success: Schema.Array(ExtensionStatus),
-    error: Schema.Union([CommandFenced, CredentialInvalid]),
+    error: Schema.Union([CommandFenced, LinkGone, CredentialInvalid]),
   }),
   Rpc.make("extension.watch", {
     success: ExtensionEvent,
-    error: Schema.Union([CommandFenced, ConnectionBusy, CredentialInvalid]),
+    error: Schema.Union([CommandFenced, LinkGone, ConnectionBusy, CredentialInvalid]),
     stream: true,
   }),
-  Rpc.make("kernel.status", { success: KernelInfo, error: CredentialInvalid }),
+  Rpc.make("kernel.status", {
+    success: KernelInfo,
+    error: Schema.Union([LinkGone, CredentialInvalid]),
+  }),
   Rpc.make("kernel.stop", {
     payload: KernelStop,
     error: Schema.Union([StopRefused, CredentialInvalid]),

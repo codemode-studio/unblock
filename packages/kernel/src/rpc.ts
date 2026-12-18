@@ -224,6 +224,10 @@ const handlersFor = (transport: Caller, limits?: Limits) =>
         );
       };
 
+      /** `ceilingOf` held to its link's level now, for what takes no caller of its own. */
+      const ceilingNow = (headers: Headers.Headers) =>
+        Effect.flatMap(ceilingOf(headers), (ceiling) => capped(devices.linkLevelOf, ceiling));
+
       return KernelRpcs.of({
         "kernel.hello": ({ protocol, caller }, { headers }) =>
           Effect.gen(function* () {
@@ -282,14 +286,14 @@ const handlersFor = (transport: Caller, limits?: Limits) =>
           );
         },
         "extension.list": (_, { headers }) =>
-          Effect.flatMap(ceilingOf(headers), (ceiling) =>
+          Effect.flatMap(ceilingNow(headers), (ceiling) =>
             fenced(ceiling)
               ? Effect.fail(new CommandFenced({ id: "extension.list", link: ceiling.origin.label }))
               : host.list,
           ),
         "extension.watch": (_, { headers }) =>
           Stream.unwrap(
-            Effect.flatMap(ceilingOf(headers), (ceiling) =>
+            Effect.flatMap(ceilingNow(headers), (ceiling) =>
               fenced(ceiling)
                 ? Effect.fail(
                     new CommandFenced({ id: "extension.watch", link: ceiling.origin.label }),
@@ -297,7 +301,7 @@ const handlersFor = (transport: Caller, limits?: Limits) =>
                 : Effect.succeed(limits === undefined ? host.watch : opened(limits, host.watch)),
             ),
           ),
-        "kernel.status": (_, { headers }) => Effect.andThen(ceilingOf(headers), process.info),
+        "kernel.status": (_, { headers }) => Effect.andThen(ceilingNow(headers), process.info),
         "kernel.stop": ({ caller }, { headers }) =>
           Effect.flatMap(ceilingOf(headers), (ceiling) => {
             const reason = stopRefusal(transport, narrowed(ceiling, caller));
