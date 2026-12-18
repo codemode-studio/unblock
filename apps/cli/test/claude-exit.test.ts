@@ -66,8 +66,9 @@ it(
     );
     const exit = await kernel.logged("orchestration-v2.claude-startup-exit");
     const credential =
-      new RegExp(`^${THREAD_CREDENTIAL_ENV}=(.+)$`, "m").exec(lastSessionEnvironment() ?? "")?.[1] ??
-      "";
+      new RegExp(`^${THREAD_CREDENTIAL_ENV}=(.+)$`, "m").exec(
+        lastSessionEnvironment() ?? "",
+      )?.[1] ?? "";
 
     expect(credential).not.toBe("");
     expect(exit).toContain("exited with code 1");

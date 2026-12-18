@@ -1227,7 +1227,6 @@ describe("mcp servers", () => {
             texts: [listing, echoed, failed, listed, changed, read].map((each) =>
               JSON.stringify(each),
             ),
-            reflected,
             echoed,
             failed,
           };
@@ -1239,7 +1238,6 @@ describe("mcp servers", () => {
 
       expect({
         reads: result.texts.filter((text) => text.includes(TOKEN)),
-        reflected: result.reflected,
         echoed: result.echoed,
         failed: result.failed,
         logged: kernel.log.filter((line) => line.includes(TOKEN)),

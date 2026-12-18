@@ -425,33 +425,37 @@ describe("a thread's terminal", () => {
     },
   );
 
-  it("redraws a watcher that resumes, after its stream ended, from an offset the daemon no longer holds", SLOW, async () => {
-    const result = await kernel.run(
-      Effect.gen(function* () {
-        const { threadId } = yield* createThread(kernel.home, "vorea-resume");
-        const opened = yield* invoke<Terminal>("terminal.open", { threadId });
-        const key = { threadId, terminalId: opened.terminalId };
-        const snapshot = yield* Effect.scoped(
-          Effect.flatMap(watch(key), (first) =>
-            first.waitFor(({ item }) => item.type === "snapshot"),
-          ),
-        );
-        const id = snapshot.item.type === "snapshot" ? snapshot.item.attachmentId : "";
-        yield* invoke<Ran>("terminal.run", {
-          threadId,
-          terminalId: opened.terminalId,
-          command: "head -c 3000000 /dev/zero | tr '\\0' a; printf '\\n'",
-          timeoutSeconds: 120,
-        });
-        const resumed = yield* watch({ ...key, attachmentId: id }, snapshot.sequence);
-        const head = yield* resumed.waitFor(() => true);
-        yield* invoke("terminal.close", key);
-        return head.item.type;
-      }),
-    );
+  it(
+    "redraws a watcher that resumes, after its stream ended, from an offset the daemon no longer holds",
+    SLOW,
+    async () => {
+      const result = await kernel.run(
+        Effect.gen(function* () {
+          const { threadId } = yield* createThread(kernel.home, "vorea-resume");
+          const opened = yield* invoke<Terminal>("terminal.open", { threadId });
+          const key = { threadId, terminalId: opened.terminalId };
+          const snapshot = yield* Effect.scoped(
+            Effect.flatMap(watch(key), (first) =>
+              first.waitFor(({ item }) => item.type === "snapshot"),
+            ),
+          );
+          const id = snapshot.item.type === "snapshot" ? snapshot.item.attachmentId : "";
+          yield* invoke<Ran>("terminal.run", {
+            threadId,
+            terminalId: opened.terminalId,
+            command: "head -c 3000000 /dev/zero | tr '\\0' a; printf '\\n'",
+            timeoutSeconds: 120,
+          });
+          const resumed = yield* watch({ ...key, attachmentId: id }, snapshot.sequence);
+          const head = yield* resumed.waitFor(() => true);
+          yield* invoke("terminal.close", key);
+          return head.item.type;
+        }),
+      );
 
-    expect(result).toBe("snapshot");
-  });
+      expect(result).toBe("snapshot");
+    },
+  );
 
   it(
     "gives a shell the thread's credential only when its agent opened it, runs an agent's command in its own terminal unless it names another, and fences agents to their own thread",
