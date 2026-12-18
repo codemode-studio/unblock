@@ -1410,10 +1410,9 @@ impl CdpBrowser {
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_nanos();
-        let user_data_dir = std::env::temp_dir().join(format!(
-            "unblock-web-surface-{}-{stamp}",
-            std::process::id()
-        ));
+        sweep_profiles(&std::env::temp_dir());
+        let user_data_dir =
+            std::env::temp_dir().join(format!("{PROFILE_PREFIX}{}-{stamp}", std::process::id()));
         std::fs::create_dir_all(&user_data_dir).map_err(|e| e.to_string())?;
 
         let mut command = Command::new(&bin);
@@ -1575,6 +1574,31 @@ fn keep_only_stdio(command: &mut Command) {
             }
             Ok(())
         });
+    }
+}
+
+const PROFILE_PREFIX: &str = "unblock-web-surface-";
+
+/// Removes the Chromium profiles in `folder` whose app process no longer runs, such as one killed before it could clean up.
+fn sweep_profiles(folder: &Path) {
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(pid) = name
+            .to_str()
+            .and_then(|name| name.strip_prefix(PROFILE_PREFIX))
+            .and_then(|rest| rest.split('-').next())
+            .and_then(|pid| pid.parse::<libc::pid_t>().ok())
+        else {
+            continue;
+        };
+        let gone = unsafe { libc::kill(pid, 0) } != 0
+            && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
+        if gone {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
     }
 }
 
@@ -1990,5 +2014,31 @@ mod tests {
         assert_eq!(outside.as_deref(), Some("refused"));
         assert!(!connected, "the page reached a loopback listener");
         assert!(listener_works, "a page with the network reaches the listener");
+    }
+}
+
+#[cfg(test)]
+mod profiles {
+    use super::*;
+
+    #[test]
+    fn a_launch_removes_only_the_profiles_of_processes_that_are_gone() {
+        let folder = crate::scratch_path("web-surface-profiles");
+        let mut finished = Command::new("true").spawn().unwrap();
+        let gone = finished.id();
+        finished.wait().unwrap();
+        let left = folder.join(format!("{PROFILE_PREFIX}{gone}-1"));
+        let live = folder.join(format!("{PROFILE_PREFIX}{}-1", std::process::id()));
+        let other = folder.join("unrelated");
+        for each in [&left, &live, &other] {
+            std::fs::create_dir_all(each).unwrap();
+        }
+
+        sweep_profiles(&folder);
+
+        assert!(!left.exists());
+        assert!(live.exists());
+        assert!(other.exists());
+        std::fs::remove_dir_all(folder).unwrap();
     }
 }
