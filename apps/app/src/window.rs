@@ -1706,10 +1706,6 @@ pub fn spec() -> AppSpec<Window> {
         if tx.key_repeat() {
             return false;
         }
-        let context = |name: &str| s.shortcut_condition(name, tx);
-        let Some(command) = s.keymap.command(event, tx, &context).map(str::to_owned) else {
-            return false;
-        };
         let behind_modal =
             event.key != rune::Key::Escape && s.views().iter().any(|view| view.modal_open());
         let reach = if behind_modal {
@@ -1717,7 +1713,20 @@ pub fn spec() -> AppSpec<Window> {
         } else {
             Reach::Screen
         };
-        s.run_command(&command, reach, tx)
+        let context = |name: &str| s.shortcut_condition(name, tx);
+        let command = s.keymap.command(event, tx, &context).map(str::to_owned);
+        if command.is_some_and(|command| s.run_command(&command, reach, tx)) {
+            return true;
+        }
+        let own = s
+            .rows
+            .own_key(event, reach, tx)
+            .or_else(|| s.shell.own_key(event, reach, tx));
+        let Some((press, index)) = own else {
+            return false;
+        };
+        press.run(s, tx, vec![("index", Data::Number(index as f64))]);
+        true
     });
     spec.setup = Some(|s, w| {
         if let Some(k) = &mut s.kernel {

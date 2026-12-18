@@ -428,3 +428,57 @@ fn an_open_modal_keeps_keys_from_the_views_behind_it() {
     rt.frame(0.5);
     assert!(rt.find("page-search").is_none(), "and so does search");
 }
+
+#[test]
+fn a_view_written_before_commands_still_hears_its_keys() {
+    let shell_src = r#"
+        const { col, label, shortcuts } = require("./view");
+        let pressed = "nothing pressed";
+        module.exports = {
+            render() {
+                return shortcuts(
+                    {
+                        keys: ["mod+e", "mod+shift+g"],
+                        onPress: ({ index }) => {
+                            pressed = "pressed key " + index;
+                        },
+                    },
+                    [col({ w: "full", h: "full" }, [label(pressed, "body", { key: "pressed" })])],
+                );
+            },
+        };
+    "#;
+    let rows_src = "module.exports = { changes() { return null; } };";
+    let theme = Theme::fixture();
+    let rows = Rc::new(View::load("threads", Sources::single(rows_src), theme, None));
+    let slot = HostNode::new("slot", |_| Ok(rune::el()));
+    let shell = View::load("shell", Sources::single(shell_src), theme, Some(slot));
+    let s = spec();
+    let mut rt = Runtime::new(
+        Window::from_views(shell, rows, None),
+        s.view,
+        (800., 400.),
+        Env::new(false, 1.),
+    );
+    rt.poll = s.poll;
+    rt.on_key = s.on_key;
+    rt.frame(0.);
+    assert!(shows(&rt, "nothing pressed"));
+
+    chord(&mut rt, 'e', rune::Mods::default());
+    rt.frame(0.1);
+    assert!(shows(&rt, "pressed key 0"));
+    chord(&mut rt, 'g', rune::Mods::default());
+    rt.frame(0.1);
+    assert!(shows(&rt, "pressed key 0"), "the second key needs Shift");
+    chord(
+        &mut rt,
+        'g',
+        rune::Mods {
+            shift: true,
+            ..Default::default()
+        },
+    );
+    rt.frame(0.1);
+    assert!(shows(&rt, "pressed key 1"));
+}

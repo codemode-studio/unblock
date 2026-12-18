@@ -272,6 +272,9 @@ export type ViewCopyText = typeof ViewCopyText.Type;
  *
  * With `focus`, `keys` are plain characters instead: `onPress` gets `{ index }` when one is
  * typed while the element keyed `focus` has focus, which it takes when it appears.
+ *
+ * Without `focus`, `keys` are chords such as `mod+e`, the form from before commands: `onPress`
+ * gets `{ index }` when one is pressed that no command a view on screen handles is bound to.
  */
 export const ViewShortcuts = Schema.Struct({
   commands: Schema.optional(

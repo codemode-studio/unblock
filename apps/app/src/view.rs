@@ -1404,6 +1404,8 @@ struct Condition {
 
 struct Shortcut {
     handlers: Vec<Handler>,
+    /// Chords a view names itself in `keys`, the form from before commands, each with its press.
+    keys: Vec<(rune::Chord, Press)>,
     conditions: Vec<Condition>,
     /// The key of the region's own element, which a region inside a modal needs to be heard.
     key: Option<String>,
@@ -1517,6 +1519,18 @@ fn shortcuts(registry: Shortcuts) -> HostNode {
             None => Vec::new(),
             _ => return Err("Invalid context".into()),
         };
+        let keys = match (args.data("keys"), &press) {
+            (Some(Data::List(keys)), Some(press)) => keys
+                .iter()
+                .map(|key| {
+                    let chord = key.as_str().and_then(|key| rune::Chord::parse(key).ok());
+                    Ok((chord.ok_or("Invalid shortcut")?, press.clone()))
+                })
+                .collect::<Result<Vec<_>, &str>>()?,
+            (Some(Data::List(_)), None) => return Err("Missing shortcut handler".into()),
+            (None, _) => Vec::new(),
+            _ => return Err("Invalid keys".into()),
+        };
         let key = args.string("key").map(str::to_owned);
         let region = rune::RetainedRegion::new();
         let host = match &key {
@@ -1529,6 +1543,7 @@ fn shortcuts(registry: Shortcuts) -> HostNode {
             region,
             Shortcut {
                 handlers,
+                keys,
                 conditions,
                 key,
             },
@@ -3060,13 +3075,13 @@ impl View {
         self.modals.borrow().iter().any(|m| m.region.is_mounted())
     }
 
-    /// What the newest view within `reach` that handles `command` does for it.
-    pub(crate) fn shortcut(
+    /// The first thing `find` makes of a shortcut region within `reach`, newest first.
+    fn in_reach<T>(
         &self,
-        command: &str,
         reach: Reach,
         tx: &rune::Tx,
-    ) -> Option<ShortcutAction> {
+        find: impl Fn(&Shortcut) -> Option<T>,
+    ) -> Option<T> {
         self.shortcuts
             .borrow()
             .iter()
@@ -3077,9 +3092,34 @@ impl View {
                 Reach::Screen => true,
                 Reach::Focus => s.key.as_ref().is_some_and(|key| tx.focus_within(key)),
             })
-            .flat_map(|s| &s.handlers)
-            .find(|handler| handler.command == command)
-            .map(|handler| handler.action.clone())
+            .find_map(find)
+    }
+
+    /// What the newest view within `reach` that handles `command` does for it.
+    pub(crate) fn shortcut(
+        &self,
+        command: &str,
+        reach: Reach,
+        tx: &rune::Tx,
+    ) -> Option<ShortcutAction> {
+        self.in_reach(reach, tx, |s| {
+            let handler = s.handlers.iter().find(|h| h.command == command)?;
+            Some(handler.action.clone())
+        })
+    }
+
+    /// The press, and its place in `keys`, of the newest view within `reach` that names the
+    /// chord of `event` itself.
+    pub(crate) fn own_key(
+        &self,
+        event: &rune::KeyEvent,
+        reach: Reach,
+        tx: &rune::Tx,
+    ) -> Option<(Press, usize)> {
+        self.in_reach(reach, tx, |s| {
+            let index = s.keys.iter().position(|(chord, _)| chord.matches_tx(event, tx))?;
+            Some((s.keys[index].1.clone(), index))
+        })
     }
 
     /// The commands a view on screen handles.
