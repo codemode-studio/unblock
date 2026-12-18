@@ -8,9 +8,11 @@ The command exits nonzero on a failed assertion. Inspect the PNGs and matching e
 
 Reserve `cua-driver` for third-party apps or OS behavior the inspector cannot observe, such as native menus or window manager interactions.
 
-The app starts in fixture mode by default. Approvals and messages exercise the UI without running commands or contacting a provider. The terminal replays local output, Browser opens recorded pages and pull request actions change only the running app.
+For isolated checks, run `vp run verify:persistent` from the root. Normal launch starts or reuses the kernel for the selected home and space and keeps it alive after the window closes. Use the exported scratch environment for manual tests. Pass `--space ID` to select a different local space.
 
-Use the Spaces menu at the bottom of the sidebar to group threads by status or project. Debug builds add a separate Developer button (`</>`) beside Spaces. It opens Developer Tools with live rendering telemetry, a Performance HUD toggle, kernel and stream diagnostics, MCP and extension status, and workspace state.
+Use `--fixture` to start in fixture mode. Approvals and messages exercise the UI without running commands or contacting a provider. The terminal replays local output, Browser opens recorded pages and pull request actions change only the running app.
+
+Use the Spaces menu at the bottom of the sidebar to group threads by status or project. Settings → General → Show developer tools adds a `</>` button to the left of Update. Test kernels show it by default in orange. Other kernels default to off. It opens Developer Tools with live rendering telemetry, a Performance HUD toggle, kernel and stream diagnostics, MCP and extension status, and workspace state.
 
 For a manual panel check, open “Review the Effect 4 upgrade.” Open Files and several documents, narrow the panel and scroll the tabs with the wheel. In Linked items, use Build on #208 or MON-42. Choose the suggested project or another one and check the new thread’s project, linked issue and unsent draft. The fixture Inbox shows grouping only. Verify Start thread against a scratch kernel with a test issue. Check that it opens a linked thread with an empty composer and keeps the original draft.
 
@@ -20,7 +22,7 @@ Run `vp run verify:desktop` from the root in a graphical session. It drives the 
 
 For manual checks, pass `--kernel-socket PATH` to the desktop binary using the socket printed by a scripted scratch kernel. The app connects only to that socket. It keeps trying after a disconnect and never replays a pending command. Check the thread before submitting again if a result was lost. Never use a personal kernel for verification.
 
-Live and fixture threads share the composer and pickers. Settings → Threads controls the desktop defaults for model, permissions and workspace. A project’s model and checkout preferences take priority. With no defaults, drafts use the current checkout, require approval and can inherit the selected thread’s model. Check that Send keeps the composer visible through the first snapshot. The desktop check verifies the selected worktree and access at the agent, then checks model, effort and access changes against `threads.get`.
+Live and fixture threads share the composer and pickers. Settings → Providers controls the default and fallback models. New bots follow that default unless Settings → Bots specifies a model. Settings → Threads controls the desktop defaults for permissions and workspace. A project’s model and checkout preferences take priority. With no defaults, drafts use the current checkout, require approval and can inherit the selected thread’s model. Check that Send keeps the composer visible through the first snapshot. The desktop check verifies the selected worktree and access at the agent, then checks model, effort and access changes against `threads.get`.
 
 For file picker changes, click Attach files in the live window and choose a scratch file. Send it and compare its SHA-256 with `attachments` in `scripted.next-turn`. Rune’s in-memory dialog tests bypass the OS picker and can pass with native dialogs disabled.
 

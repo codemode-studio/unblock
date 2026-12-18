@@ -59,7 +59,17 @@ const newHome = (name: string) => {
 
 const spawnUn = (home: string, args: ReadonlyArray<string>, input?: string) => {
   const child = NodeChildProcess.spawn(process.execPath, [MAIN, ...args], {
-    env: { ...process.env, UNBLOCK_HOME: home, UNBLOCK_MACHINE: "", UNBLOCK_LOG_LEVEL: "" },
+    env: {
+      ...process.env,
+      UNBLOCK_HOME: home,
+      UNBLOCK_SPACE: undefined,
+      UNBLOCK_THREAD_CREDENTIAL: undefined,
+      UNBLOCK_THREAD_SOCKET: undefined,
+      UNBLOCK_THREAD_HOME: undefined,
+      UNBLOCK_TEST_KERNEL: undefined,
+      UNBLOCK_MACHINE: "",
+      UNBLOCK_LOG_LEVEL: "",
+    },
     stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
   });
   if (input !== undefined) child.stdin!.end(input);
@@ -185,6 +195,29 @@ const stopAs = (caller: Caller) =>
 
 describe("a kernel in the background", () => {
   afterEach(stopAll);
+
+  it("opens concurrent desktop windows on one kernel and recovers the same space after stopping", async () => {
+    const home = newHome("desktop");
+    const ensure = () => un(home, "serve", "--ensure");
+    const launches = await Promise.all([ensure(), ensure()]);
+    const target = { home, space: "default", socket: socketPaths(home).socket };
+    for (const launch of launches) {
+      expect(launch.code, launch.stderr).toBe(0);
+      expect(JSON.parse(launch.stdout)).toMatchObject(target);
+    }
+    const started = launches.map((l) => JSON.parse(l.stdout)).filter((l) => l.pid !== undefined);
+    expect(started).toHaveLength(1);
+    const status = async () => JSON.parse((await un(home, "status", "--json")).stdout);
+    const first = await status();
+    expect(first.running).toBe(true);
+    expect(started[0].pid).toBe(first.pid);
+    expect((await ensure()).code).toBe(0);
+    expect((await status()).pid).toBe(first.pid);
+    expect((await un(home, "stop")).code).toBe(0);
+    await leftBehind(target.socket);
+    expect(JSON.parse((await ensure()).stdout)).toMatchObject(target);
+    expect((await status()).pid).not.toBe(first.pid);
+  }, 60_000);
 
   it("starts, closes its home to other users, reports itself past a links.json it can't read, stops in order through its extensions' scopes, and leaves the home free for the next", async () => {
     const home = newHome("cycle");
@@ -450,6 +483,29 @@ export default Extension.make({
         else process.env.XDG_RUNTIME_DIR = before;
       }
     });
+  });
+
+  it("requires an explicit isolated home for every test kernel launch", () => {
+    const folder = newHome("test-env");
+    for (const flags of [[], ["--detach"], ["--ensure"]]) {
+      const ran = NodeChildProcess.spawnSync(
+        process.execPath,
+        [MAIN, "serve", ...flags, "--space", "missing"],
+        {
+          env: {
+            ...process.env,
+            HOME: folder,
+            UNBLOCK_HOME: undefined,
+            UNBLOCK_TEST_KERNEL: "1",
+            UNBLOCK_SPACE: undefined,
+          },
+          encoding: "utf8",
+        },
+      );
+      expect(ran.status).toBe(1);
+      expect(ran.stderr).toContain("Set UNBLOCK_HOME");
+      expect(NodeFS.existsSync(NodePath.join(folder, ".un"))).toBe(false);
+    }
   });
 
   it("refuses an empty UNBLOCK_HOME, which would make the current folder the home", () => {

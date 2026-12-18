@@ -946,8 +946,7 @@ fn lost_receipt_keeps_a_newer_attachment() {
     assert!(rt.find("attachment-0").is_some(), "lost newer attachment");
     assert!(shows(&rt, "New draft"));
 }
-#[test]
-fn create_refusal_does_not_cross_groups() {
+fn grouped_draft_runtime() -> (Runtime<Window>, Receiver<Value>) {
     let (mut rt, rx) = live_header();
     for id in ["a", "b"] {
         sidebar_change(
@@ -959,29 +958,66 @@ fn create_refusal_does_not_cross_groups() {
             }}),
         );
     }
-    let open = |rt: &mut Runtime<Window>, id: &str| {
-        rt.click(&format!("options-active-group-{id}"));
-        rt.frame(0.3);
-        rt.click("group-new-thread");
-        rt.frame(0.3);
-        let list = rx
-            .try_iter()
-            .find(|f| f["params"]["id"] == "projects.list")
-            .unwrap();
-        reply(
-            rt,
-            &list,
-            json!({"projects":[{"id":"p","title":"Project","workspaceRoot":"/repo"}]}),
-        );
+    (rt, rx)
+}
+
+fn open_group_draft(rt: &mut Runtime<Window>, rx: &Receiver<Value>, id: &str) {
+    rt.click(&format!("options-active-group-{id}"));
+    rt.frame(0.3);
+    rt.click("group-new-thread");
+    rt.frame(0.3);
+    let list = rx
+        .try_iter()
+        .find(|f| f["params"]["id"] == "projects.list")
+        .unwrap();
+    reply(
+        rt,
+        &list,
+        json!({"projects":[{"id":"p","title":"Project","workspaceRoot":"/repo"}]}),
+    );
+}
+
+#[test]
+fn persistent_drafts_keep_groups_of_the_same_project_separate() {
+    let workspace = crate::persistent::Workspace {
+        home: crate::scratch_path("grouped-drafts"),
+        space: "test".into(),
+        socket: "unused".into(),
     };
-    open(&mut rt, "a");
+    std::fs::create_dir_all(workspace.home.join("spaces/test")).unwrap();
+    let (mut rt, rx) = grouped_draft_runtime();
+    rt.update(|s, _| s.restore_session(workspace.session()).unwrap());
+    open_group_draft(&mut rt, &rx, "a");
+    rt.click("composer-new");
+    rt.paste("Private to A");
+    rt.frame(0.2);
+    open_group_draft(&mut rt, &rx, "b");
+    assert!(!shows(&rt, "Private to A"));
+    rt.click("composer-new");
+    rt.paste("Private to B");
+    rt.frame(0.2);
+    drop(rt);
+    let (mut rt, rx) = grouped_draft_runtime();
+    rt.update(|s, _| s.restore_session(workspace.session()).unwrap());
+    open_group_draft(&mut rt, &rx, "a");
+    assert!(shows(&rt, "Private to A") && !shows(&rt, "Private to B"));
+    open_group_draft(&mut rt, &rx, "b");
+    assert!(shows(&rt, "Private to B") && !shows(&rt, "Private to A"));
+    drop(rt);
+    std::fs::remove_dir_all(&workspace.home).unwrap();
+}
+
+#[test]
+fn create_refusal_does_not_cross_groups() {
+    let (mut rt, rx) = grouped_draft_runtime();
+    open_group_draft(&mut rt, &rx, "a");
     rt.click("composer-new");
     rt.paste("Private to A");
     rt.click("send");
     rt.frame(0.1);
     let create = rx.try_recv().unwrap();
     assert_eq!(create["params"]["input"]["groupId"], "a");
-    open(&mut rt, "b");
+    open_group_draft(&mut rt, &rx, "b");
     receive(
         &mut rt,
         Data::from_json(&json!({"id":create["id"],"error":{"message":"Failed group A"}})),
@@ -990,7 +1026,7 @@ fn create_refusal_does_not_cross_groups() {
         !shows(&rt, "Private to A") && rt.find("send-warning").is_none(),
         "draft leaked from A"
     );
-    open(&mut rt, "a");
+    open_group_draft(&mut rt, &rx, "a");
     assert!(rt.find("copy-unsent").is_some());
 }
 
@@ -1724,9 +1760,18 @@ flowchart LR
     assert!(shows(&rt, "Architecture summary"));
     assert!(shows(&rt, "Native Rune"));
     assert!(shows(&rt, "Note"));
-    assert!(rt.find("a1-wrap-0").is_some(), "expected code block wrap control");
-    assert!(rt.find("a1-copy-code-0").is_some(), "expected code block copy control");
-    assert!(rt.find("a1-copy-diagram-1").is_some(), "expected mermaid diagram copy control");
+    assert!(
+        rt.find("a1-wrap-0").is_some(),
+        "expected code block wrap control"
+    );
+    assert!(
+        rt.find("a1-copy-code-0").is_some(),
+        "expected code block copy control"
+    );
+    assert!(
+        rt.find("a1-copy-diagram-1").is_some(),
+        "expected mermaid diagram copy control"
+    );
 
     // Toggle Wrap and Copy on the code block
     rt.click("a1-wrap-0");
@@ -1738,7 +1783,10 @@ flowchart LR
     assert!(shows(&rt, "Copied"));
 
     // Proposed Plan card surfaces directly in the main timeline (never hidden inside Work fold)
-    assert!(rt.find("plan-card-plan1").is_some(), "proposed_plan must render its own card");
+    assert!(
+        rt.find("plan-card-plan1").is_some(),
+        "proposed_plan must render its own card"
+    );
     assert!(shows(&rt, "Rollout Plan"));
 
     // Collapse and re-expand the plan card
@@ -1814,14 +1862,23 @@ fn inline_html_render_and_fenced_html_preview_mount_web_surface_cards() {
 
     // Inline html_render dynamic tool renders a webSurface card directly in the thread (when unfolded or top-level)
     // And the assistant message renders the fenced HTML Preview button + Blender 3D embed card
-    assert!(rt.find("a1-preview-0").is_some(), "fenced html block must offer Preview button");
-    assert!(rt.find("ws-card-embed-a1-0-false").is_some(), "blender link must mount a webSurface card");
+    assert!(
+        rt.find("a1-preview-0").is_some(),
+        "fenced html block must offer Preview button"
+    );
+    assert!(
+        rt.find("ws-card-embed-a1-0-false").is_some(),
+        "blender link must mount a webSurface card"
+    );
     assert!(shows(&rt, "Blender"));
 
     // Clicking Preview on the HTML code block toggles the live HTML preview card below the message
     rt.click("a1-preview-0");
     rt.frame(0.2);
-    assert!(rt.find("ws-card-fence-html-a1-0-false").is_some(), "clicking Preview must mount HTML webSurface card");
+    assert!(
+        rt.find("ws-card-fence-html-a1-0-false").is_some(),
+        "clicking Preview must mount HTML webSurface card"
+    );
     assert!(shows(&rt, "HTML Preview"));
 }
 
@@ -1894,15 +1951,24 @@ fn user_message_renders_selectable_markdown_context_pills_and_attachment_preview
     }
 
     // Markdown elements rendered inside the user bubble
-    assert!(rt.find("md-root-u1").is_some(), "user message must render via markdown host node");
+    assert!(
+        rt.find("md-root-u1").is_some(),
+        "user message must render via markdown host node"
+    );
     assert!(shows(&rt, "Inspect build"));
     assert!(shows(&rt, "Verify list rendering"));
-    assert!(rt.find("u1-copy-code-0").is_some(), "fenced code block in user message must render copy button");
-    assert!(rt.find("u1-wrap-0").is_some(), "fenced code block in user message must render wrap button");
     assert!(
-        rt.elements()
-            .iter()
-            .any(|e| !e.exiting && e.role == "link" && e.key.as_deref() == Some("t3-context://file/src/lib.rs")),
+        rt.find("u1-copy-code-0").is_some(),
+        "fenced code block in user message must render copy button"
+    );
+    assert!(
+        rt.find("u1-wrap-0").is_some(),
+        "fenced code block in user message must render wrap button"
+    );
+    assert!(
+        rt.elements().iter().any(|e| !e.exiting
+            && e.role == "link"
+            && e.key.as_deref() == Some("t3-context://file/src/lib.rs")),
         "t3-context:// link must render as an interactive markdown link"
     );
 
@@ -2028,7 +2094,10 @@ fn user_message_footer_shows_local_time_copy_and_copy_link_with_feedback() {
         clipboard.content().unwrap().text(),
         "Review the diff carefully"
     );
-    assert_eq!(element(&rt, "copy-user-u1").label.as_deref(), Some("Copied"));
+    assert_eq!(
+        element(&rt, "copy-user-u1").label.as_deref(),
+        Some("Copied")
+    );
     rt.frame(1.7);
     assert_eq!(
         element(&rt, "copy-user-u1").label.as_deref(),
@@ -2484,7 +2553,9 @@ fn composer_live_markdown_styles_and_submits_cleanly() {
     );
 
     press(&mut rt, rune::Key::Enter);
-    let sent = rx.try_recv().expect("enter submits closed markdown message");
+    let sent = rx
+        .try_recv()
+        .expect("enter submits closed markdown message");
     assert_send(&sent, json!({"threadId":"t","text":body}));
     assert_eq!(
         rt.state
@@ -2568,7 +2639,10 @@ fn composer_unclosed_code_fence_enter_inserts_newline_and_primary_enter_submits(
     let sent_primary = rx
         .try_recv()
         .expect("Cmd/Ctrl+Enter must still submit inside an unclosed code fence");
-    assert_send(&sent_primary, json!({"threadId":"t","text":"```py\nprint(1)"}));
+    assert_send(
+        &sent_primary,
+        json!({"threadId":"t","text":"```py\nprint(1)"}),
+    );
 }
 
 #[test]
@@ -2712,4 +2786,442 @@ fn scroll_to_bottom_button_appears_above_composer_right_edge_when_scrolled_up_an
         element(&rt, "scroll-to-bottom").opacity < 0.01,
         "scroll-to-bottom button must hide once scrolled back to the bottom"
     );
+}
+
+#[test]
+fn composer_shift_enter_turns_a_plain_fence_into_an_editable_code_block() {
+    let (mut rt, rx) = live_runtime();
+    let stream = connect(&mut rt, &rx);
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","projection":{"runs":[],"visibleTurnItems":[]}}),
+    );
+    let shift_enter = rune::KeyEvent {
+        key: rune::Key::Enter,
+        mods: rune::Mods {
+            shift: true,
+            ..Default::default()
+        },
+    };
+    rt.click("composer-t");
+    rt.paste("```");
+    rt.frame(0.016);
+    assert_eq!(
+        rt.state.rows.field_markdown_stats("composer-t"),
+        Some((0, 0)),
+        "the opening line should still look like ordinary text"
+    );
+    rt.key(shift_enter.clone());
+    rt.key_up(shift_enter.clone());
+    rt.frame(0.016);
+    assert!(shows(&rt, "Plain text"));
+    assert!(rx.try_recv().is_err());
+    press(&mut rt, rune::Key::Backspace);
+    assert_eq!(rt.state.text_fields["composer-t"].text, "");
+    rt.paste("```");
+    rt.key(shift_enter.clone());
+    rt.key_up(shift_enter);
+    rt.frame(0.016);
+    for c in "fn main() {}".chars() {
+        press(&mut rt, rune::Key::Text(c.into()));
+    }
+    rt.frame(0.016);
+    assert_eq!(
+        rt.state.text_fields["composer-t"].text,
+        "```\nfn main() {}\n```"
+    );
+    rt.click("composer-t-language-trigger");
+    let [x, y, ..] = element(&rt, "composer-t-language-option-bash").rect;
+    rt.wheel(x + 10., y + 10., -180.);
+    rt.frame(0.3);
+    rt.click("composer-t-language-option-rust");
+    rt.frame(0.2);
+    assert!(shows(&rt, "Rust"));
+    press(&mut rt, rune::Key::Enter);
+    press(&mut rt, rune::Key::Text("//".into()));
+    rt.click("send");
+    let sent = rx.try_recv().expect("the fenced draft is sent once");
+    assert_send(
+        &sent,
+        json!({"threadId":"t","text":"```rust\nfn main() {}\n//\n```"}),
+    );
+}
+
+#[test]
+fn persistent_drafts_validate_uploads_and_reconcile_sends_after_reopening() {
+    use std::{fs, os::unix::fs::PermissionsExt, sync::Arc};
+    let workspace = crate::persistent::Workspace {
+        home: crate::scratch_path("drafts"),
+        space: "test".into(),
+        socket: "unused".into(),
+    };
+    let root = workspace.home.join("spaces/test");
+    fs::create_dir_all(&root).unwrap();
+    let open = || {
+        let (mut rt, rx) = live_runtime();
+        rt.update(|s, _| s.restore_session(workspace.session()).unwrap());
+        (rt, rx)
+    };
+    let snapshot = json!({"kind":"snapshot","projection":{"runs":[],"visibleTurnItems":[]}});
+    let (mut rt, rx) = open();
+    let stream = connect(&mut rt, &rx);
+    deliver(&mut rt, &stream, snapshot.clone());
+    let (wake, ready) = channel();
+    rt.update(|s, _| {
+        s.rows.script.set_waker(Arc::new(move || {
+            let _ = wake.send(());
+        }))
+    });
+    attach_svg(&mut rt, &rx, &ready);
+    rt.click("composer-t");
+    rt.paste("Review these files");
+    rt.frame(0.1);
+    assert!(shows(&rt, "Review these files"));
+    drop(rt);
+    let path = root.join("desktop-drafts.json");
+    assert_eq!(
+        fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    let (mut rt, rx) = open();
+    let stream = connect(&mut rt, &rx);
+    deliver(&mut rt, &stream, snapshot.clone());
+    assert!(shows(&rt, "Review these files"));
+    let check = rx.try_recv().unwrap();
+    assert_eq!(
+        check["params"],
+        json!({"id":"threads.attachmentFinish","input":{"attachmentId":"att-1"}})
+    );
+    assert!(rt.find("send").is_none());
+    reply(
+        &mut rt,
+        &check,
+        json!({"attachment":{"name":"attach.svg","id":"att-1","type":"file"}}),
+    );
+    assert!(rt.find("attachment-0").is_some());
+    rt.click("send");
+    rt.frame(0.1);
+    let send = rx.recv_timeout(std::time::Duration::from_secs(3)).unwrap();
+    assert_send(
+        &send,
+        json!({"threadId":"t","text":"Review these files","attachments":["att-1"]}),
+    );
+    rt.click("composer-t");
+    rt.paste("Newer edit");
+    rt.frame(0.1);
+    drop(rt);
+    let (mut rt, rx) = open();
+    let stream = connect_thread(&mut rt, &rx);
+    let receipt = rx.try_recv().unwrap();
+    assert_eq!(
+        receipt["params"],
+        json!({"id":"threads.checkSend","input":{"threadId":"t","messageId":send["params"]["input"]["messageId"]}})
+    );
+    answer_projects(&mut rt, &rx);
+    reply(
+        &mut rt,
+        &receipt,
+        json!({"recorded":true,"messageId":"sent:one"}),
+    );
+    deliver(&mut rt, &stream, snapshot.clone());
+    assert!(shows(&rt, "Newer edit"));
+    assert!(rx.try_recv().is_err());
+    drop(rt);
+    let (mut rt, rx) = open();
+    let stream = connect(&mut rt, &rx);
+    deliver(&mut rt, &stream, snapshot);
+    assert!(shows(&rt, "Newer edit") && !shows(&rt, "Review these files"));
+    assert!(rt.find("attachment-0").is_none() && rx.try_recv().is_err());
+    drop(rt);
+    fs::remove_dir_all(workspace.home).unwrap();
+}
+
+#[test]
+fn persistent_drafts_keep_new_projects_separate_and_require_reattaching_expired_files() {
+    use std::fs;
+    let workspace = crate::persistent::Workspace {
+        home: crate::scratch_path("project-drafts"),
+        space: "test".into(),
+        socket: "unused".into(),
+    };
+    let root = workspace.home.join("spaces/test");
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("desktop-drafts.json"), b"{").unwrap();
+    let (mut rt, rx) = live_runtime();
+    rt.update(|s, _| s.restore_session(workspace.session()).unwrap());
+    let stream = connect(&mut rt, &rx);
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","projection":{"runs":[],"visibleTurnItems":[]}}),
+    );
+    rt.click("new-thread");
+    rt.frame(0.3);
+    let list = rx
+        .try_iter()
+        .find(|f| f["params"]["id"] == "projects.list")
+        .unwrap();
+    reply(
+        &mut rt,
+        &list,
+        json!({"projects":[{"id":"p","title":"Project","workspaceRoot":"/repo"}]}),
+    );
+    rt.click("composer-new");
+    rt.paste("Project notes");
+    rt.frame(0.1);
+    rt.click("draft-project");
+    rt.frame(0.3);
+    rt.click("draft-project-none");
+    rt.frame(0.3);
+    assert!(!shows(&rt, "Project notes"));
+    rt.click("composer-new");
+    rt.paste("Other notes");
+    rt.frame(0.1);
+    rt.click("draft-project");
+    rt.frame(0.3);
+    rt.click("draft-project-p");
+    rt.frame(0.3);
+    assert!(shows(&rt, "Project notes") && !shows(&rt, "Other notes"));
+    drop(rt);
+    let mut data: Value =
+        serde_json::from_slice(&fs::read(root.join("desktop-drafts.json")).unwrap()).unwrap();
+    data["pending"]["files"] =
+        json!([{"threadId":"new@p","list":[{"id":"lost","name":"report.txt"}]}]);
+    fs::write(
+        root.join("desktop-drafts.json"),
+        serde_json::to_vec(&data).unwrap(),
+    )
+    .unwrap();
+    let (mut rt, rx) = live_runtime();
+    rt.update(|s, _| s.restore_session(workspace.session()).unwrap());
+    deliver(
+        &mut rt,
+        "1",
+        json!({"kind":"snapshot","projects":[{"id":"p","title":"Project","workspaceRoot":"/repo"}],"rows":[],"olderSettled":[]}),
+    );
+    let list = rx
+        .try_iter()
+        .find(|f| f["params"]["id"] == "projects.list")
+        .unwrap();
+    reply(
+        &mut rt,
+        &list,
+        json!({"projects":[{"id":"p","title":"Project","workspaceRoot":"/repo"}]}),
+    );
+    let validate = rx
+        .try_iter()
+        .find(|f| f["params"]["id"] == "threads.attachmentFinish")
+        .unwrap();
+    receive(
+        &mut rt,
+        Data::from_json(&json!({"id":validate["id"],"error":{"message":"expired"}})),
+    );
+    assert!(shows(&rt, "Project notes") && !shows(&rt, "Other notes"));
+    assert!(shows(&rt, "Attach report.txt again.") && rt.find("attachment-0").is_none());
+    assert!(rt.find("send").is_none());
+    drop(rt);
+    fs::remove_dir_all(workspace.home).unwrap();
+}
+
+#[test]
+fn uncertain_upload_blocks_send_until_explicitly_dismissed() {
+    let (mut rt, rx) = live_runtime();
+    let (wake, ready) = channel();
+    rt.update(|s, _| {
+        s.rows.script.set_waker(std::sync::Arc::new(move || {
+            let _ = wake.send(());
+        }))
+    });
+    let empty = json!({"kind":"snapshot","projection":{"runs":[],"visibleTurnItems":[]}});
+    let stream = connect(&mut rt, &rx);
+    deliver(&mut rt, &stream, empty.clone());
+    attach_svg(&mut rt, &rx, &ready);
+    rt.click("composer-t");
+    rt.paste("Read this file");
+    press(&mut rt, rune::Key::Enter);
+    let send = rx.try_recv().unwrap();
+    assert_eq!(send["params"]["input"]["attachments"], json!(["att-1"]));
+    offline(&mut rt);
+    let stream = connect_thread(&mut rt, &rx);
+    let receipt = rx.try_recv().unwrap();
+    answer_projects(&mut rt, &rx);
+    deliver(&mut rt, &stream, empty);
+    reply(
+        &mut rt,
+        &receipt,
+        json!({"recorded":false,"messageId":"sent:one"}),
+    );
+    assert!(shows(&rt, "Read this file"));
+    rt.click("composer-t");
+    press(&mut rt, rune::Key::Enter);
+    assert!(
+        rx.try_recv().is_err(),
+        "sent without the missing attachment"
+    );
+    rt.click("attachment-error-dismiss");
+    rt.frame(0.2);
+    rt.click("send");
+    rt.frame(0.2);
+    assert_send(
+        &rx.try_recv().unwrap(),
+        json!({"threadId":"t","text":"Read this file"}),
+    );
+}
+
+#[test]
+fn interrupted_upload_validation_keeps_the_draft_for_reconnect() {
+    let (mut rt, rx) = live_runtime();
+    let (wake, ready) = channel();
+    rt.update(|s, _| {
+        s.rows.script.set_waker(std::sync::Arc::new(move || {
+            let _ = wake.send(());
+        }))
+    });
+    let empty = json!({"kind":"snapshot","projection":{"runs":[],"visibleTurnItems":[]}});
+    let stream = connect(&mut rt, &rx);
+    deliver(&mut rt, &stream, empty.clone());
+    attach_svg(&mut rt, &rx, &ready);
+    offline(&mut rt);
+    let stream = connect(&mut rt, &rx);
+    deliver(&mut rt, &stream, empty.clone());
+    let check = rx.try_recv().unwrap();
+    assert_eq!(check["params"]["id"], "threads.attachmentFinish");
+    receive(
+        &mut rt,
+        Data::from_json(
+            &json!({"id":check["id"],"error":{"data":[{"_tag":"Fail","error":{"_tag":"KernelStopping"}}]}}),
+        ),
+    );
+    offline(&mut rt);
+    let stream = connect(&mut rt, &rx);
+    deliver(&mut rt, &stream, empty);
+    let retry = rx
+        .try_recv()
+        .expect("revalidate the existing file after disconnect");
+    assert_eq!(check["params"], retry["params"]);
+    reply(
+        &mut rt,
+        &check,
+        json!({"attachment":{"name":"wrong.svg","id":"att-1"}}),
+    );
+    assert!(rt.find("send").is_none());
+    reply(
+        &mut rt,
+        &retry,
+        json!({"attachment":{"name":"attach.svg","id":"att-1"}}),
+    );
+    assert!(rt.find("attachment-0").is_some() && rt.find("send").is_some());
+}
+
+#[test]
+fn recorded_queued_send_replaces_its_preview_without_a_turn_item() {
+    reconnect_queued_send("queued");
+    reconnect_queued_send("cancelled");
+}
+
+fn reconnect_queued_send(status: &str) {
+    let (mut rt, rx) = live_runtime();
+    let stream = connect(&mut rt, &rx);
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","projection":{"runs":[{"id":"r","ordinal":1,"status":"running"}],"visibleTurnItems":[]}}),
+    );
+    rt.click("composer-t");
+    rt.paste("Handle this next");
+    press(&mut rt, rune::Key::Enter);
+    assert_eq!(rx.try_recv().unwrap()["params"]["id"], "threads.send");
+    offline(&mut rt);
+    let stream = connect_thread(&mut rt, &rx);
+    let receipt = rx.try_recv().unwrap();
+    answer_projects(&mut rt, &rx);
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","projection":{
+            "runs":[{"id":"r","ordinal":1,"status":"running"},{"id":"q","ordinal":2,"status":status,"userMessageId":"sent:q","queuePosition":1}],
+            "messages":[{"id":"sent:q","role":"user","text":"Handle this next"}],"visibleTurnItems":[]
+        }}),
+    );
+    reply(
+        &mut rt,
+        &receipt,
+        json!({"recorded":true,"messageId":"sent:q"}),
+    );
+    assert!(
+        rt.find("user-pending").is_none(),
+        "still showing a preview for a {status} send"
+    );
+    assert_eq!(shows(&rt, "Handle this next"), status == "queued");
+}
+
+#[test]
+fn concurrent_desktop_sessions_preserve_other_threads() {
+    let workspace = crate::persistent::Workspace {
+        home: crate::scratch_path("concurrent-drafts"),
+        space: "test".into(),
+        socket: "unused".into(),
+    };
+    std::fs::create_dir_all(workspace.home.join("spaces/test")).unwrap();
+    let first = workspace.session();
+    let second = workspace.session();
+    first.edit("composer-a", "A");
+    first.update(|state| {
+        state.pending = json!({"files":[{"threadId":"a","list":[{"id":"file-a","name":"Readme.md"}]}],"sends":[]});
+        true
+    });
+    drop(first);
+    second.edit("composer-b", "B");
+    second.update(|state| {
+        state.pending =
+            json!({"files":[],"sends":[{"key":"b","text":"Earlier","clientId":"receipt-b"}]});
+        true
+    });
+    drop(second);
+    let reopened = workspace.session();
+    let drafts = reopened.saved.borrow();
+    assert_eq!(drafts.text.get("composer-a").map(String::as_str), Some("A"));
+    assert_eq!(drafts.text.get("composer-b").map(String::as_str), Some("B"));
+    assert_eq!(drafts.pending["files"][0]["threadId"], "a");
+    assert_eq!(drafts.pending["sends"][0]["clientId"], "receipt-b");
+    std::fs::remove_dir_all(&workspace.home).unwrap();
+}
+
+#[test]
+fn bot_composer_stays_out_of_persistent_thread_drafts() {
+    let workspace = crate::persistent::Workspace {
+        home: crate::scratch_path("bot-drafts"),
+        space: "test".into(),
+        socket: "unused".into(),
+    };
+    let root = workspace.home.join("spaces/test");
+    std::fs::create_dir_all(&root).unwrap();
+    let (mut rt, rx) = live_header();
+    rt.update(|s, _| s.restore_session(workspace.session()).unwrap());
+    rt.click("Bots");
+    rt.frame(0.2);
+    rt.click("Bots");
+    rt.frame(0.2);
+    let list = rx
+        .try_iter()
+        .find(|f| f["params"]["id"] == "bots.list")
+        .unwrap();
+    reply(
+        &mut rt,
+        &list,
+        json!({"bots":[{"id":"bot-radar","name":"Radar","accessMode":"auto","machine":"local","instructions":"Watch CI.","avatar":{"color":"cyan"},"modelSelection":{"instanceId":"scripted","model":"mini"}}]}),
+    );
+    rt.click("bot-radar");
+    rt.frame(0.2);
+    rt.click("composer-bot-radar");
+    rt.paste("Private bot note");
+    rt.frame(0.2);
+    assert!(shows(&rt, "Private bot note"));
+    drop(rt);
+    assert!(
+        workspace.session().saved.borrow().text.is_empty(),
+        "bot input persisted as a thread draft"
+    );
+    std::fs::remove_dir_all(&workspace.home).unwrap();
 }

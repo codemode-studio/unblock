@@ -19,7 +19,19 @@ use std::{
     time::{Duration, Instant, UNIX_EPOCH},
 };
 
-const VIEWER_3D_HTML: &str = include_str!("../assets/viewer3d.html");
+static FONT_STYLE: LazyLock<String> = LazyLock::new(|| {
+    ["Geist", "Geist Mono"].into_iter().zip(crate::theme::FONTS).map(|(name,bytes)| {
+        let data = STANDARD.encode(bytes);
+        format!(r#"<style>@font-face{{font-family:"{name}";font-weight:100 900;src:url(data:font/ttf;base64,{data}) format("truetype")}}</style>"#)
+    }).collect()
+});
+static VIEWER_3D_HTML: LazyLock<String> = LazyLock::new(|| {
+    include_str!("../assets/viewer3d.html").replacen(
+        "</head>",
+        &format!("{}</head>", *FONT_STYLE),
+        1,
+    )
+});
 const MAX_3D_BYTES: u64 = 48 * 1024 * 1024;
 const MAX_HTML_BYTES: u64 = 16 * 1024 * 1024;
 
@@ -400,17 +412,11 @@ pub fn render_surface_card(
                 SurfaceStatus::Loading(m) => m,
                 _ => "Rendering preview…".into(),
             };
-            col()
-                .w(w)
-                .h(h)
-                .center()
-                .gap(8.0)
-                .fill(bg_weak)
-                .child(
-                    text(msg)
-                        .font(TextStyle::new(12.0, 400.0).mono().lh(16.0))
-                        .color(text_weaker),
-                )
+            col().w(w).h(h).center().gap(8.0).fill(bg_weak).child(
+                text(msg)
+                    .font(TextStyle::new(12.0, 400.0).mono().lh(16.0))
+                    .color(text_weaker),
+            )
         }
         _ => {
             let id_drag = spec.id.clone();
@@ -506,7 +512,7 @@ fn small_action(
     )
 }
 
-pub fn node(palette_map: HashMap<String, Color>) -> HostNode {
+pub fn node(palette_map: crate::theme::Colors) -> HostNode {
     HostNode::new("webSurface", move |args| {
         let id = args
             .string("id")
@@ -544,9 +550,14 @@ pub fn node(palette_map: HashMap<String, Color>) -> HostNode {
             width,
             height,
         };
-        Ok(render_surface_card(spec, &palette_map, false))
+        Ok(render_surface_card(spec, &palette_map.borrow(), false))
     })
-    .props(|p| matches!(p, "id" | "kind" | "title" | "html" | "src" | "cwd" | "width" | "height"))
+    .props(|p| {
+        matches!(
+            p,
+            "id" | "kind" | "title" | "html" | "src" | "cwd" | "width" | "height"
+        )
+    })
 }
 
 pub fn render_expanded_modal(
@@ -817,7 +828,10 @@ fn open_tab(
                     let meta = std::fs::metadata(&path)
                         .map_err(|e| format!("Cannot read {}: {e}", path.display()))?;
                     if !meta.is_file() || meta.len() > MAX_HTML_BYTES {
-                        return Err(format!("HTML file {} is unreadable or too large.", path.display()));
+                        return Err(format!(
+                            "HTML file {} is unreadable or too large.",
+                            path.display()
+                        ));
                     }
                     let contents = std::fs::read_to_string(&path)
                         .map_err(|e| format!("Cannot read {}: {e}", path.display()))?;
@@ -868,21 +882,21 @@ fn open_tab(
                     .to_owned();
                 (path, ext, name)
             };
-            let meta = std::fs::metadata(&model_path)
-                .map_err(|e| format!("Cannot read 3D file: {e}"))?;
+            let meta =
+                std::fs::metadata(&model_path).map_err(|e| format!("Cannot read 3D file: {e}"))?;
             if meta.len() > MAX_3D_BYTES {
                 return Err(format!(
                     "3D model exceeds {} MiB limit.",
                     MAX_3D_BYTES / (1024 * 1024)
                 ));
             }
-            let bytes = std::fs::read(&model_path)
-                .map_err(|e| format!("Cannot read 3D file: {e}"))?;
+            let bytes =
+                std::fs::read(&model_path).map_err(|e| format!("Cannot read 3D file: {e}"))?;
             let b64 = STANDARD.encode(&bytes);
             cdp.call(
                 Some(&session_id),
                 "Page.setDocumentContent",
-                json!({ "frameId": frame_id, "html": VIEWER_3D_HTML }),
+                json!({ "frameId": frame_id, "html": &*VIEWER_3D_HTML }),
             )?;
             let expr = format!(
                 "window.__UNBLOCK_LOAD_3D__({}, {}, {})",
@@ -949,14 +963,14 @@ fn decode_png_rgba(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
         png::ColorType::Rgba => buf,
         png::ColorType::Rgb => {
             let mut out = Vec::with_capacity((info.width * info.height * 4) as usize);
-            for chunk in buf.chunks_exact(3) {
+            for chunk in buf.as_chunks::<3>().0 {
                 out.extend_from_slice(&[chunk[0], chunk[1], chunk[2], 255]);
             }
             out
         }
         png::ColorType::GrayscaleAlpha => {
             let mut out = Vec::with_capacity((info.width * info.height * 4) as usize);
-            for chunk in buf.chunks_exact(2) {
+            for chunk in buf.as_chunks::<2>().0 {
                 out.extend_from_slice(&[chunk[0], chunk[0], chunk[0], chunk[1]]);
             }
             out
@@ -1002,8 +1016,8 @@ fn wrap_html_with_theme(raw: &str) -> String {
   --code-background: #080808;
   --code-foreground: #A2BCFF;
   --radius: 0.625rem;
-  --font-sans: Inter, -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
-  --font-mono: "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace;
+  --font-sans: Geist, -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, Menlo, Consolas, monospace;
 }
 * { box-sizing: border-box; }
 html, body {
@@ -1016,6 +1030,7 @@ html, body {
 html::-webkit-scrollbar, body::-webkit-scrollbar { display: none; }
 </style>"#;
 
+    let theme_style = format!("{}{theme_style}", *FONT_STYLE);
     if trimmed.starts_with("<svg") || trimmed.starts_with("<?xml") {
         return format!(
             "<!doctype html><html><head><meta charset=\"utf-8\">{theme_style}<style>html,body{{width:100%;height:100%;display:flex;align-items:center;justify-content:center;padding:16px;background:#0c0c0d;}}svg{{max-width:100%;max-height:100%;height:auto;}}</style></head><body>{trimmed}</body></html>"
@@ -1029,7 +1044,9 @@ html::-webkit-scrollbar, body::-webkit-scrollbar { display: none; }
     if lower.starts_with("<!doctype") || lower.starts_with("<html") {
         return format!("{theme_style}\n{trimmed}");
     }
-    format!("<!doctype html><html><head><meta charset=\"utf-8\">{theme_style}</head><body>{trimmed}</body></html>")
+    format!(
+        "<!doctype html><html><head><meta charset=\"utf-8\">{theme_style}</head><body>{trimmed}</body></html>"
+    )
 }
 
 fn export_blend_to_glb(blend_path: &Path) -> Result<PathBuf, String> {
@@ -1082,11 +1099,23 @@ fn export_blend_to_glb(blend_path: &Path) -> Result<PathBuf, String> {
 
     if !output.status.success() || !out_glb.is_file() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        let tail = stderr.lines().rev().take(4).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join(" ");
+        let tail = stderr
+            .lines()
+            .rev()
+            .take(4)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect::<Vec<_>>()
+            .join(" ");
         return Err(format!(
             "Blender export failed (exit {:?}): {}",
             output.status.code(),
-            if tail.is_empty() { "no output".into() } else { tail }
+            if tail.is_empty() {
+                "no output".into()
+            } else {
+                tail
+            }
         ));
     }
     Ok(out_glb)
@@ -1176,8 +1205,10 @@ impl CdpBrowser {
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_nanos();
-        let user_data_dir =
-            std::env::temp_dir().join(format!("unblock-web-surface-{}-{stamp}", std::process::id()));
+        let user_data_dir = std::env::temp_dir().join(format!(
+            "unblock-web-surface-{}-{stamp}",
+            std::process::id()
+        ));
         std::fs::create_dir_all(&user_data_dir).map_err(|e| e.to_string())?;
 
         let mut child = Command::new(&bin)
@@ -1208,7 +1239,9 @@ impl CdpBrowser {
             let reader = BufReader::new(stderr);
             for line in reader.lines().map_while(Result::ok) {
                 if let Some(idx) = line.find("DevTools listening on ") {
-                    let url = line[idx + "DevTools listening on ".len()..].trim().to_owned();
+                    let url = line[idx + "DevTools listening on ".len()..]
+                        .trim()
+                        .to_owned();
                     let _ = ws_tx.send(Ok(url));
                     return;
                 }
@@ -1230,7 +1263,12 @@ impl CdpBrowser {
         })
     }
 
-    fn send_only(&mut self, session_id: Option<&str>, method: &str, params: Value) -> Result<u64, String> {
+    fn send_only(
+        &mut self,
+        session_id: Option<&str>,
+        method: &str,
+        params: Value,
+    ) -> Result<u64, String> {
         let id = self.next_id;
         self.next_id += 1;
         let mut msg = json!({
@@ -1245,24 +1283,29 @@ impl CdpBrowser {
         Ok(id)
     }
 
-    fn call(&mut self, session_id: Option<&str>, method: &str, params: Value) -> Result<Value, String> {
+    fn call(
+        &mut self,
+        session_id: Option<&str>,
+        method: &str,
+        params: Value,
+    ) -> Result<Value, String> {
         let id = self.send_only(session_id, method, params)?;
         let deadline = Instant::now() + Duration::from_secs(15);
         while Instant::now() < deadline {
-            if let Some(text) = self.ws.read_text(Duration::from_millis(50))? {
-                if let Ok(val) = serde_json::from_str::<Value>(&text) {
-                    if val.get("id").and_then(Value::as_u64) == Some(id) {
-                        if let Some(err) = val.get("error") {
-                            let msg = err
-                                .get("message")
-                                .and_then(Value::as_str)
-                                .unwrap_or("CDP error");
-                            return Err(format!("{method}: {msg}"));
-                        }
-                        return Ok(val.get("result").cloned().unwrap_or(Value::Null));
+            if let Some(text) = self.ws.read_text(Duration::from_millis(50))?
+                && let Ok(val) = serde_json::from_str::<Value>(&text)
+            {
+                if val.get("id").and_then(Value::as_u64) == Some(id) {
+                    if let Some(err) = val.get("error") {
+                        let msg = err
+                            .get("message")
+                            .and_then(Value::as_str)
+                            .unwrap_or("CDP error");
+                        return Err(format!("{method}: {msg}"));
                     }
-                    self.pending_events.push(val);
+                    return Ok(val.get("result").cloned().unwrap_or(Value::Null));
                 }
+                self.pending_events.push(val);
             }
         }
         Err(format!("Timed out waiting for {method}"))

@@ -1,15 +1,5 @@
-#[test]
-fn live_inbox_lists_marks_refreshes_and_starts_linked_threads() {
-    let (mut rt, rx) = live_header();
-
-    rt.click("Inbox");
-    rt.frame(0.2);
-    assert!(rt.find("page-inbox").is_some());
-    let list = next_page_rpc(&rx, "inbox.list");
-    assert_eq!(list["params"]["input"], json!({"limit": 50}));
-    no_loading_text(&rt, "inbox initial read");
-
-    let pr_item = json!({
+fn inbox_pull_request() -> Value {
+    json!({
         "id": "gh:donnes/unblock:pr:48",
         "source": "source-control",
         "account": "github.com/donnes",
@@ -27,7 +17,21 @@ fn live_inbox_lists_marks_refreshes_and_starts_linked_threads() {
         "doneAt": null,
         "goneAt": null,
         "ref": "unblock#48"
-    });
+    })
+}
+
+#[test]
+fn live_inbox_lists_marks_refreshes_and_starts_linked_threads() {
+    let (mut rt, rx) = live_header();
+
+    rt.click("Inbox");
+    rt.frame(0.2);
+    assert!(rt.find("page-inbox").is_some());
+    let list = next_page_rpc(&rx, "inbox.list");
+    assert_eq!(list["params"]["input"], json!({"limit": 50}));
+    no_loading_text(&rt, "inbox initial read");
+
+    let pr_item = inbox_pull_request();
     let linked_item = json!({
         "id": "gh:donnes/unblock:issue:12",
         "source": "source-control",
@@ -340,5 +344,38 @@ fn live_inbox_lists_marks_refreshes_and_starts_linked_threads() {
         !rx.try_iter()
             .any(|f| f["params"]["input"]["threadId"] == "late"),
         "late creation stole the selection"
+    );
+}
+
+#[test]
+fn inbox_starts_with_the_provider_default_before_the_open_threads_model() {
+    let (mut rt, rx) = live_runtime();
+    connect_thread(&mut rt, &rx);
+    let watch = rx
+        .try_iter()
+        .find(|rpc| rpc["params"]["id"] == "settings.changes")
+        .unwrap();
+    answer_projects(&mut rt, &rx);
+    let model =
+        json!({"instanceId":"agent","model":"default","options":[{"id":"effort","value":"high"}]});
+    deliver(
+        &mut rt,
+        watch["id"].as_str().unwrap(),
+        json!({"_tag":"Snapshot","settings":[{"id":"threads.defaultModel","value":model}]}),
+    );
+    setup_click(&mut rt, "Inbox");
+    let list = rx
+        .try_iter()
+        .find(|rpc| rpc["params"]["id"] == "inbox.list")
+        .unwrap();
+    reply(
+        &mut rt,
+        &list,
+        json!({"items":[inbox_pull_request()],"sources":[],"unread":1}),
+    );
+    setup_click(&mut rt, "inbox-start-thread");
+    assert_eq!(
+        next_page_rpc(&rx, "inbox.startThread")["params"]["input"]["modelSelection"],
+        model
     );
 }

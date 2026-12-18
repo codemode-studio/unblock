@@ -1,3 +1,3 @@
-[IBM Plex Mono Regular](https://github.com/anomalyco/rune/tree/6a7cb4fadafb212e16aca94369f8abea8066b036/crates/rune/assets)
-comes from the pinned Rune revision under the [SIL Open Font License](IBMPlexMono-LICENSE.txt).
-Rune embeds this font on the web. The desktop app registers the same file for branches and paths.
+Unblock bundles Geist and Geist Mono from Vercel’s [geist 1.10.0](https://www.npmjs.com/package/geist/v/1.10.0) under the [SIL Open Font License](Geist-LICENSE.txt).
+
+The variable TrueType files come from `dist/fonts/geist-sans` and `dist/fonts/geist-mono` in that package.

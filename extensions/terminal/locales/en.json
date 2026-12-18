@@ -4,7 +4,7 @@
   "section.confirmations": "Confirmations",
   "section.sessions": "Sessions",
   "setting.confirmEnd.label": "Ask before ending a terminal session",
-  "setting.confirmEnd.hint": "Ending a session stops its commands. Closing a tab leaves them running.",
+  "setting.confirmEnd.hint": "Always ask when a command is running or its status is unknown. The tab’s × leaves the session running.",
   "setting.shell.label": "Default shell",
   "setting.shell.hint": "Leave blank to use the system shell for new sessions.",
   "setting.shell.placeholder": "System default",

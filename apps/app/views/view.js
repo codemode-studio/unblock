@@ -29,12 +29,33 @@ const sidebarLayout = {
   gap: { status: 2, projects: 4 },
 };
 
-function label(content, style = "body", props = {}) {
-  return ui.text(content, { ...type[style], ...props });
+let sansOffset = 0,
+  monoOffset = 0;
+function setTypography({ sansSize, monoSize }) {
+  sansOffset = sansSize - 14;
+  monoOffset = monoSize - 13;
 }
 
-function icon(name, color = "icon-base", size = 16) {
-  return ui.icon({ name, color, size });
+function sized(props) {
+  const offset = props.mono ? monoOffset : sansOffset;
+  if (!offset || !(props.size >= 10)) return props;
+  return { ...props, size: Math.max(10, props.size + offset) };
+}
+
+function label(content, style = "body", props = {}) {
+  return ui.text(content, sized({ ...type[style], ...props }));
+}
+
+let extensionIcons = new Map();
+function setExtensionIcons(icons) {
+  extensionIcons = new Map(
+    icons.map(({ name, svg }) => [name, "data:image/svg+xml," + encodeURIComponent(svg)]),
+  );
+}
+function icon(name, color = "icon-base", size = 16, fallback = "grid") {
+  const src = extensionIcons.get(name);
+  const glyph = ui.icon({ name, color, size, fallback });
+  return src ? ui.image({ src, size, radius: 0 }, [glyph]) : glyph;
 }
 
 function elapsed(key, since, style = "meta", { shimmer = null, ...props } = {}) {
@@ -139,13 +160,14 @@ function titlebar(children) {
   );
 }
 
-function menu({ key, width, label: name }, children) {
+function menu({ key, width, height, label: name, header }, children) {
   return ui.col(
     {
       key,
       role: "menu",
       label: name,
       w: width,
+      h: height,
       minH: 0,
       shrink: true,
       fill: "surface-floating",
@@ -153,6 +175,7 @@ function menu({ key, width, label: name }, children) {
       shadow: "floating",
     },
     [
+      ...(header ? [header] : []),
       ui.col(
         {
           w: "full",
@@ -1232,6 +1255,7 @@ function virtualRows(props, source, before = [], footer) {
 }
 
 module.exports = {
+  setExtensionIcons,
   iconTextButton,
   privateText,
   settingsSwitch,
@@ -1278,7 +1302,8 @@ module.exports = {
   hoverIntent: ui.hoverIntent,
   contextMenu: ui.contextMenu,
   row: ui.row,
-  rich: ui.rich,
+  setTypography,
+  rich: (spans, props = {}) => ui.rich(spans, sized(props)),
   markdown: ui.markdown,
   webSurface: ui.webSurface,
   image: ui.image,

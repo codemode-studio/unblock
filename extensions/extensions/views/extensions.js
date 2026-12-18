@@ -19,29 +19,6 @@ const {
   windowDrag,
 } = require("./view");
 
-const glyphs = {
-  "agent-acp": "acp",
-  "agent-antigravity": "antigravity",
-  "agent-claude": "claude",
-  "agent-codex": "codex",
-  "agent-grok": "grokBuild",
-  automations: "automations",
-  bots: "agent",
-  browser: "globe",
-  git: "branch",
-  github: "github",
-  import: "move",
-  inbox: "inbox",
-  machines: "machines",
-  projects: "folder",
-  settings: "settings",
-  "source-control": "pull-request",
-  spaces: "group",
-  terminal: "terminal",
-  themes: "theme",
-  threads: "comment",
-  workflows: "queue",
-};
 const card = { radius: radius.panel, fill: "surface-1", shadow: "raised", shrink: false };
 const errors = {
   list: "Couldn’t list extensions.",
@@ -54,6 +31,9 @@ const errors = {
   undo: "Couldn’t undo the change. Record any outstanding edits first.",
 };
 
+function extensionIcon(entry) {
+  return icon(entry.icon ?? "extensions", "icon-strong", 14, "extensions");
+}
 module.exports = function createPage({ invoke, subscribe, ctx }) {
   let installed = [];
   const changes = new Map();
@@ -318,7 +298,7 @@ module.exports = function createPage({ invoke, subscribe, ctx }) {
         [
           !local && entry.id === "agent-antigravity"
             ? agentIcon("antigravity", 15, "antigravity")
-            : icon(local ? "extensions" : (glyphs[entry.id] ?? "extensions"), "icon-strong", 14),
+            : extensionIcon(entry),
         ],
       ),
       col(

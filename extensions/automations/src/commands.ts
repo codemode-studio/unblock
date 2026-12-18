@@ -160,11 +160,26 @@ const Runs = Command.make("automations.runs", {
 
 const Triggers = Command.make("automations.triggers", {
   title: "List trigger kinds",
-  description: "The kinds of trigger an automation can have.",
+  description: "The kinds of trigger an automation can have, with their declarative fields.",
   access: "read",
-  expose: ["palette", "cli"],
+  expose: ["palette", "cli", "agent"],
   input: Schema.Struct({}),
   output: Schema.Struct({ kinds: Schema.Array(Trigger.Descriptor) }),
+});
+
+const TriggerOptions = Command.make("automations.triggerOptions", {
+  title: "List live options for a trigger field",
+  description:
+    "Asks the extension owning a trigger kind for live choices on a dynamic field, such as repositories or projects.",
+  access: "read",
+  expose: ["palette", "cli", "agent"],
+  input: Schema.Struct({
+    kind: Schema.NonEmptyString,
+    field: Schema.NonEmptyString,
+    query: Schema.optional(Schema.String),
+    values: Schema.optional(Schema.Record(Schema.String, Schema.Json)),
+  }),
+  output: Trigger.OptionsResult,
 });
 
 const WebhookCommand = Command.make("automations.webhook", {
@@ -415,6 +430,28 @@ export const register = Effect.fnUntraced(function* (options: {
 
   yield* Command.handle(Triggers, () =>
     Effect.map(options.kinds, (kinds) => ({ kinds: kinds.map((kind) => kind.descriptor) })),
+  );
+
+  yield* Command.handle(TriggerOptions, (input) =>
+    Effect.gen(function* () {
+      const kinds = yield* options.kinds;
+      const found = kinds.find((each) => each.descriptor.kind === input.kind);
+      if (found === undefined) {
+        return yield* refuse(
+          `There is no trigger kind ${input.kind}. automations.triggers lists the active kinds.`,
+        );
+      }
+      if (found.implementation.options === undefined) {
+        return { options: [] };
+      }
+      return yield* found.implementation
+        .options({
+          field: input.field,
+          query: input.query,
+          values: input.values,
+        })
+        .pipe(Effect.mapError(explain));
+    }),
   );
 
   yield* Command.handle(WebhookCommand, (input, caller) =>

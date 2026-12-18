@@ -1,7 +1,7 @@
 const rpc = require("./rpc");
 const { settingsModelPicker } = require("./pickers");
 
-module.exports = function createThreadsSettingsViews(host) {
+function makePickerView(host, settingId, { writer = false, fallback } = {}) {
   let catalog = null;
   let catalogError = null;
   let catalogKey = null;
@@ -49,54 +49,54 @@ module.exports = function createThreadsSettingsViews(host) {
     catalogKey = null;
   }
 
-  function makePickerView(settingId, writer) {
-    return {
-      onShow(state) {
-        if (state?.byId?.has(settingId)) ensureLoaded(state);
-      },
-      onTargetChange() {
-        resetCatalog();
-      },
-      onHide() {
-        if (host.isOpenSelect(settingId)) host.closeSelect();
-      },
-      receive,
-      disconnect,
-      render(state) {
-        const setting = state.byId.get(settingId);
-        if (!setting) return null;
-        const uiMeta = setting.ui ?? {};
-        const title = uiMeta.label ?? setting.title ?? "Model";
-        const hint = uiMeta.hint;
-        const disabled = state.disabled;
-        const picker = settingsModelPicker({
-          writer,
-          value: setting.value,
-          providers: catalog,
-          error: catalogError,
-          disabled,
-          open: host.isOpenSelect(settingId),
-          onOpen: () => host.openSelect(settingId),
-          onDismiss: () => host.closeSelect(),
-          refresh: () => refresh(state),
-          onChange: (value) => host.writeSetting(setting, value, !writer),
-        });
-        return host.shared.settingRow({
-          setting,
-          title,
-          hint,
-          disabled,
-          rightControl: picker.trigger,
-          extra: [picker.overlay, picker.options],
-        });
-      },
-    };
-  }
-
-  const providers = require("./providers").settings(host);
   return {
-    "threads.settings.providers": providers,
-    "threads.settings.defaultModel": makePickerView("threads.defaultModel", false),
-    "threads.settings.writer": makePickerView("threads.writer", true),
+    onShow(state) {
+      if (state?.byId?.has(settingId)) ensureLoaded(state);
+    },
+    onTargetChange() {
+      resetCatalog();
+    },
+    onHide() {
+      if (host.isOpenSelect(settingId)) host.closeSelect();
+    },
+    receive,
+    disconnect,
+    render(state) {
+      const setting = state.byId.get(settingId);
+      if (!setting) return null;
+      const uiMeta = setting.ui ?? {};
+      const title = uiMeta.label ?? setting.title ?? "Model";
+      const hint = uiMeta.hint;
+      const disabled = state.disabled;
+      const picker = settingsModelPicker({
+        writer,
+        inherited: !!fallback && !setting.value,
+        value: setting.value ?? state.byId.get(fallback)?.value,
+        providers: catalog,
+        error: catalogError,
+        disabled,
+        open: host.isOpenSelect(settingId),
+        onOpen: () => host.openSelect(settingId),
+        onDismiss: () => host.closeSelect(),
+        refresh: () => refresh(state),
+        onChange: (value) => host.writeSetting(setting, value, !writer),
+      });
+      return host.shared.settingRow({
+        setting,
+        title,
+        hint,
+        disabled,
+        rightControl: picker.trigger,
+        extra: [picker.overlay, picker.options],
+      });
+    },
+  };
+}
+
+module.exports = function createThreadsSettingsViews(host) {
+  return {
+    "threads.settings.providers": require("./providers").settings(host),
+    "threads.settings.writer": makePickerView(host, "threads.writer", { writer: true }),
   };
 };
+module.exports.makePickerView = makePickerView;

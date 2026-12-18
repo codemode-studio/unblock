@@ -1,4 +1,10 @@
-import type { ExtensionId, ExtensionSource, ExtensionStatus } from "@unblock/contracts/extension";
+import type {
+  ExtensionIcon,
+  ExtensionId,
+  ExtensionSource,
+  ExtensionStatus,
+  ExtensionViewSource,
+} from "@unblock/contracts/extension";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -29,6 +35,10 @@ export class Extensions extends Context.Service<
   Extensions,
   {
     readonly list: Effect.Effect<ReadonlyArray<ExtensionStatus>>;
+    /** SVG icons shipped by active extensions in their `icons/` folders. */
+    readonly icons: Effect.Effect<ReadonlyArray<ExtensionIcon>>;
+    /** Dynamic JS view modules shipped by active extensions via `extension.json` `views`. */
+    readonly views: Effect.Effect<ReadonlyArray<ExtensionViewSource>>;
     /** Where extensions are found. A later source replaces the same id in an earlier one. */
     readonly sources: ReadonlyArray<{
       readonly source: ExtensionSource;

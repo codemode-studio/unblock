@@ -3217,7 +3217,7 @@ describe("a thread in a Git repository", () => {
   );
 
   it(
-    "leaves submodules empty and the repository's config alone by default, checks them out when threads.worktreeSubmodules asks, and deletes such a worktree unless a submodule holds work",
+    "checks out submodules recursively by default, leaves the repository alone when disabled, and deletes such a worktree unless a submodule holds work",
     SLOW,
     async () => {
       const library = scratchRepository("submodule-library");
@@ -3241,18 +3241,19 @@ describe("a thread in a Git repository", () => {
 
       const result = await run(
         Effect.gen(function* () {
+          const initial = yield* invoke("settings.get", { id: "threads.worktreeSubmodules" });
+          expect(initial).toMatchObject({ value: "recursive" });
+          yield* invoke("settings.set", { id: "threads.worktreeSubmodules", value: "none" });
           const off = yield* createIn(repo);
           const afterOff = recordsSubmodules();
-          yield* invoke("settings.set", { id: "threads.worktreeSubmodules", value: "top-level" });
+          yield* invoke("settings.reset", { id: "threads.worktreeSubmodules" });
           const [on, holding] = yield* Effect.all([createIn(repo), createIn(repo)]).pipe(
             Effect.ensuring(
-              invoke("settings.set", { id: "threads.worktreeSubmodules", value: "none" }).pipe(
-                Effect.orDie,
-              ),
+              invoke("settings.reset", { id: "threads.worktreeSubmodules" }).pipe(Effect.orDie),
             ),
           );
           const afterOn = recordsSubmodules();
-          const files = { byDefault: submoduleFiles(off), topLevel: submoduleFiles(on) };
+          const files = { disabled: submoduleFiles(off), byDefault: submoduleFiles(on) };
           const removed = yield* deleteThread(on.threadId);
           const holdingLib = NodePath.join(holding.worktreePath ?? "", "lib");
           gitIn(holdingLib, "commit", "-q", "--allow-empty", "-m", "pushed nowhere");
@@ -3276,7 +3277,7 @@ describe("a thread in a Git repository", () => {
         afterOff: false,
         afterOn: true,
         submodules: ["off", "initialized"],
-        files: { byDefault: [], topLevel: ["README.md", "app.txt"] },
+        files: { disabled: [], byDefault: ["README.md", "app.txt"] },
         removed: true,
         onGone: false,
         unpushed: `This would erase 1 commit in ${result.holding.branch}/lib. Save a copy first.`,

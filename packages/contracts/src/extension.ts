@@ -6,11 +6,36 @@ export const ExtensionId = Schema.String.pipe(
 );
 export type ExtensionId = typeof ExtensionId.Type;
 
+export const ExtensionViewManifest = Schema.Struct({
+  id: Schema.String,
+  entry: Schema.String,
+});
+export type ExtensionViewManifest = typeof ExtensionViewManifest.Type;
+
+export const ExtensionIcon = Schema.Struct({
+  name: Schema.String,
+  extensionId: ExtensionId,
+  svg: Schema.String,
+});
+export type ExtensionIcon = typeof ExtensionIcon.Type;
+
+export const ExtensionViewSource = Schema.Struct({
+  id: Schema.String,
+  extensionId: ExtensionId,
+  entry: Schema.String,
+  source: Schema.String,
+});
+export type ExtensionViewSource = typeof ExtensionViewSource.Type;
+
 export const ExtensionManifest = Schema.Struct({
   name: Schema.String,
   version: Schema.String,
   description: Schema.optional(Schema.String),
   entry: Schema.optional(Schema.String),
+  /** Icon stem inside `icons/` (e.g. `"logo"`) or a built-in icon name (e.g. `"github"`). */
+  icon: Schema.optional(Schema.String),
+  /** Declarative JS view modules inside this extension (e.g. Settings pages/sections). */
+  views: Schema.optional(Schema.Array(ExtensionViewManifest)),
   /**
    * What the extension may do beyond the defaults. `secrets` lets it read its
    * own secrets; `settings` lets it reach other extensions' settings;
@@ -50,6 +75,9 @@ export const ExtensionStatus = Schema.Struct({
   error: Schema.optional(Schema.String),
   enabled: Schema.optional(Schema.Boolean),
   canDisable: Schema.optional(Schema.Boolean),
+  icon: Schema.optional(Schema.String),
+  hasIcons: Schema.optional(Schema.Boolean),
+  views: Schema.optional(Schema.Array(Schema.String)),
 });
 export type ExtensionStatus = typeof ExtensionStatus.Type;
 

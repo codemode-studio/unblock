@@ -1,6 +1,8 @@
 import * as AutomationsTrigger from "@unblock/extension-automations/trigger";
+import type { Calls } from "@unblock/sdk";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import type * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
@@ -166,20 +168,147 @@ export const matchChange = (
   };
 };
 
+const ProjectList = Schema.Struct({
+  projects: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      title: Schema.String,
+      workspaceRoot: Schema.String,
+    }),
+  ),
+});
+const decodeProjectList = Schema.decodeUnknownOption(ProjectList);
+
+export interface TriggerDependencies {
+  readonly sources?: Effect.Effect<
+    ReadonlyArray<{ readonly implementation: Source.Implementation }>
+  >;
+  readonly calls?: Calls.Calls["Service"];
+}
+
 export const make = (
   subscribeChanges: Effect.Effect<PubSub.Subscription<Engine.ItemChange>, never, Scope.Scope>,
+  deps?: TriggerDependencies,
 ): {
   readonly descriptor: AutomationsTrigger.Descriptor;
   readonly implementation: AutomationsTrigger.Implementation;
 } => ({
   descriptor: {
     kind: "inbox.item",
-    title: "When an inbox item arrives or updates",
+    title: "Inbox item",
     description:
       "When a pull request or issue arrives in the inbox or updates upstream. Optional filters: itemKind, reason, state, repository, project, and on (arrived, updated or any; defaults to arrived).",
+    icon: "inbox",
+    fields: [
+      {
+        name: "itemKind",
+        defaultValue: "pull_request",
+        label: "Type",
+        kind: "select",
+        emptyLabel: "Any",
+        options: [
+          { value: "pull_request", label: "Pull request" },
+          { value: "issue", label: "Issue" },
+        ],
+      },
+      {
+        name: "reason",
+        defaultValue: "review_requested",
+        label: "Reason",
+        kind: "select",
+        emptyLabel: "Any",
+        options: [
+          { value: "review_requested", label: "Review requested" },
+          { value: "assigned", label: "Assigned" },
+          { value: "mentioned", label: "Mentioned" },
+          { value: "authored", label: "Authored" },
+        ],
+      },
+      {
+        name: "state",
+        defaultValue: "open",
+        label: "State",
+        kind: "select",
+        emptyLabel: "Any",
+        options: [
+          { value: "open", label: "Open" },
+          { value: "merged", label: "Merged" },
+          { value: "closed", label: "Closed" },
+          { value: "draft", label: "Draft" },
+        ],
+      },
+      {
+        name: "repository",
+        label: "Repository",
+        kind: "select",
+        emptyLabel: "Any repository",
+        placeholder: "Search repositories (owner/repo)",
+        dynamicOptions: true,
+        allowCustom: true,
+      },
+    ],
   },
   implementation: {
     check: checked,
+    options: ({ field, query }) => {
+      if (field === "repository") {
+        if (deps?.sources === undefined) return Effect.succeed({ options: [] });
+        return Effect.gen(function* () {
+          const all = yield* deps.sources!;
+          const seen = new Set<string>();
+          const options: Array<AutomationsTrigger.FieldOption> = [];
+          const notes: Array<string> = [];
+          for (const source of all) {
+            if (source.implementation.repositories === undefined) continue;
+            const res = yield* source.implementation
+              .repositories(query)
+              .pipe(
+                Effect.catch(() => Effect.succeed<Source.RepositoryOptionsResult>({ options: [] })),
+              );
+            if (res.note !== undefined && res.note !== "") notes.push(res.note);
+            for (const opt of res.options) {
+              const key = opt.value.toLowerCase();
+              if (seen.has(key)) continue;
+              seen.add(key);
+              options.push({
+                value: opt.value,
+                label: opt.label,
+                ...(opt.description === undefined ? {} : { description: opt.description }),
+              });
+            }
+          }
+          return {
+            options,
+            ...(notes.length > 0 ? { note: notes[0] } : {}),
+          };
+        });
+      }
+      if (field === "project" && deps?.calls !== undefined) {
+        return deps.calls.run("projects.list", {}, { who: "automation", level: "read-only" }).pipe(
+          Effect.map((raw) => {
+            const decoded = decodeProjectList(raw);
+            if (Option.isNone(decoded)) return { options: [] };
+            const needle = query?.trim().toLowerCase() ?? "";
+            return {
+              options: decoded.value.projects
+                .filter(
+                  (project) =>
+                    needle === "" ||
+                    project.title.toLowerCase().includes(needle) ||
+                    project.workspaceRoot.toLowerCase().includes(needle),
+                )
+                .map((project) => ({
+                  value: project.id,
+                  label: project.title,
+                  description: project.workspaceRoot,
+                })),
+            };
+          }),
+          Effect.catch(() => Effect.succeed({ options: [] })),
+        );
+      }
+      return Effect.succeed({ options: [] });
+    },
     follow: (armed, fire) =>
       Effect.gen(function* () {
         const current = yield* Ref.make<ReadonlyArray<AutomationsTrigger.Armed>>([]);

@@ -967,6 +967,20 @@ export const makeFakeGitHub = async () => {
     accept: string | undefined,
   ) => {
     if (method === "GET" && path === "/user") return json(response, 200, { login: viewer, id: 1 });
+    if (method === "GET" && path === "/user/repos") {
+      const visible = [...repositories.values()]
+        .filter((each) => each.members === undefined || each.members.includes(viewer))
+        .map((each) => ({
+          id: each.name.length,
+          name: each.name,
+          full_name: `${each.owner}/${each.name}`,
+          description: null,
+          private: each.members !== undefined,
+          default_branch: each.defaultBranch,
+          owner: { login: each.owner },
+        }));
+      return json(response, 200, visible);
+    }
     const repo = /^\/repos\/([^/]+)\/([^/]+)(\/.*)?$/.exec(path);
     const repository = repo === null ? undefined : repositoryOf(repo[1], repo[2], viewer);
     if (repo === null || repository === undefined) {

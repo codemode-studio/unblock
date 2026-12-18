@@ -73,6 +73,8 @@ let created;
 let submission;
 let activeDraft;
 let draftGroup;
+let persistent = false;
+let draftId = "new";
 let catalog;
 let catalogPending = false;
 let catalogError;
@@ -330,6 +332,7 @@ function apply(item) {
 function recover(reason, interrupted) {
   const preview = interrupted && submission.clientId ? submission : null;
   const { threadId, clientId, text, attachments: files } = submission;
+  const key = submission.draftId ?? threadId;
   submission = null;
   const send = {
     text,
@@ -337,27 +340,29 @@ function recover(reason, interrupted) {
     groupId: threadId === "new" ? created?.input.groupId : undefined,
     clientId: interrupted ? clientId : null,
     preview,
-    reattach: interrupted && !!files?.length,
+    reattach: interrupted ? files?.map((file) => file.name) : undefined,
   };
-  recoveries.set(threadId, send);
+  recoveries.set(key, send);
   if (preview) return;
-  if (threadId === "new" && send.groupId !== draftGroup) {
+  if (threadId === "new" && key === draftId && send.groupId !== draftGroup) {
     send.edited = true;
-    send.reattach = !!files?.length;
+    send.reattach = files?.map((file) => file.name);
     refresh();
     return;
   }
+  if (send.reattach?.length) attachments.requireFiles(key, send.reattach);
   if (!interrupted && files?.length) {
-    attachments.restore({ threadId, attachments: files });
+    attachments.restore({ threadId: key, attachments: files });
     send.restoredFiles = true;
   }
   refresh();
-  return { restoreDraft: threadId, text };
+  return { restoreDraft: key, text };
 }
 
 function confirmed(threadId) {
   const send = recoveries.get(threadId);
   recoveries.delete(threadId);
+  if (send.reattach?.length && !send.preview) attachments.dismissMissing(threadId);
   if (!send.preview && !send.edited && send.text) return { clearDraft: threadId };
 }
 
@@ -365,7 +370,8 @@ function recoveryFor(threadId) {
   const send = recoveries.get(threadId);
   if (!send || send.preview) return;
   return {
-    reason: send.reattach ? send.reason + " Attach the files again." : send.reason,
+    reason:
+      send.edited && send.reattach?.length ? send.reason + " Attach the files again." : send.reason,
     checking: !send.edited && !!(send.key || send.checkOnReconnect),
     onChange: send.edited
       ? undefined
@@ -393,7 +399,13 @@ function copySubmission(text, onCopied) {
   ]);
 }
 
-function hasMessage(messageId) {
+function previewResolved(messageId) {
+  for (const candidate of runs.values())
+    if (
+      candidate.userMessageId === messageId &&
+      (candidate.status === "queued" || candidate.status === "cancelled")
+    )
+      return true;
   for (const page of [items, older?.items]) {
     if (!page) continue;
     for (const item of page.values())
@@ -410,13 +422,13 @@ function refresh() {
   const outsideHistory = loaded && !!older?.cursor;
   const received =
     !!recovery?.canonical &&
-    (hasMessage(recovery.canonical) || (outsideHistory && !!recovery.recorded));
+    (previewResolved(recovery.canonical) || (outsideHistory && !!recovery.recorded));
   const list = Array.from(items.values());
   let preview = received ? null : recovery?.preview;
   if (submission?.threadId === current) {
     if (
       submission.messageId &&
-      (hasMessage(submission.messageId) || (outsideHistory && submission.reconnected))
+      (previewResolved(submission.messageId) || (outsideHistory && submission.reconnected))
     )
       submission = null;
     else {
@@ -463,13 +475,15 @@ function sendSubmitted(queued) {
 
 function submit(threadId, text, primary) {
   if (pending) return;
-  if (!recoveries.get(threadId)?.edited) recoveries.delete(threadId);
+  const key = threadId === "new" ? draftId : threadId;
+  if (!recoveries.get(key)?.edited) recoveries.delete(key);
   find = null;
   const before = new Set();
   for (const item of items.values()) if (item.type === "user_message") before.add(item.id);
-  submission = { threadId, text, before, attachments: attachments.take(threadId) };
+  submission = { threadId, text, before, attachments: attachments.take(key) };
   if (threadId === "new") {
     submission.draftVersion = activeDraft;
+    submission.draftId = key;
     command("threads.create", created.input, text);
   } else {
     sendSubmitted(primary && activeRun());
@@ -491,10 +505,15 @@ function panel(view, input) {
     reader = null;
     return connected ? notice("No checkout for this thread.") : null;
   }
+  const open = (openPanel) => timeline.patch(threadId, { openPanel });
   if (input.tab.kind === "terminal") {
-    if (terminal?.threadId !== threadId || terminal.cwd !== folder) {
+    if (
+      terminal?.threadId !== threadId ||
+      terminal.cwd !== folder ||
+      terminal.tabId !== input.tab.id
+    ) {
       terminal?.detach();
-      terminal = session(input, call, interrupt);
+      terminal = session(input, call, interrupt, open);
     }
     return terminal.render(input);
   }
@@ -502,7 +521,6 @@ function panel(view, input) {
     terminal.detach();
     terminal = null;
   }
-  const open = (openPanel) => timeline.patch(threadId, { openPanel });
   if (input.tab.kind !== "diff") {
     comparison = null;
     if (reader?.threadId !== threadId || reader.cwd !== folder || reader.id !== input.tab.id)
@@ -781,10 +799,11 @@ function receive(frame) {
           if (threadId === active) return refresh();
           return;
         }
-        if (threadId === active && hasMessage(send.canonical)) return refresh();
+        if (threadId === active && previewResolved(send.canonical)) return refresh();
       }
       if (!send.preview) return;
       send.preview = null;
+      if (send.reattach?.length) attachments.requireFiles(threadId, send.reattach);
       if (threadId === active) refresh();
       return { restoreDraft: threadId, text: send.text };
     }
@@ -931,11 +950,14 @@ function receive(frame) {
         chooseModel(modelChoice);
     } else if (id === "threads.create") {
       const { threadId } = frame.result;
-      recoveries.delete("new");
+      const source = submission.draftId;
+      recoveries.delete(source);
       created.threadId = threadId;
       submission.threadId = threadId;
+      submission.draftId = null;
       sendSubmitted(false);
-      if (!active && activeDraft === submission.draftVersion) return threadId;
+      if (!active && activeDraft === submission.draftVersion && source === draftId)
+        return { createdThread: threadId, source };
     } else if (id === "threads.fork") {
       const forkedId = frame.result?.threadId;
       if (forkedId && (!active || active === owner)) {
@@ -1003,11 +1025,12 @@ function refreshModels() {
   catalog = call("command.invoke", "threads.providers", {});
 }
 
-function draftInput({ project, projects, draftVersion, group, defaultWorkspace }) {
+function draftInput({ project, projects, draftVersion, group, draftDetached, defaultWorkspace }) {
   const target =
     projects?.find((p) => p.id === project?.id) ?? (group && project ? project : noProject);
   return {
     group,
+    draftDetached,
     defaultWorkspace,
     draftVersion,
     project: projects ? target : project,
@@ -1049,13 +1072,16 @@ function draftComposer(view, input) {
     refreshModels,
     catalogPending,
     catalogError,
-    recovery: recoveries.get("new")?.groupId === draftGroup ? recoveryFor("new") : undefined,
+    recovery: recoveries.get(draftId)?.groupId === draftGroup ? recoveryFor(draftId) : undefined,
     chooseGroup(group) {
       draftGroup = group?.id;
+      timeline.patch("new", { draftDetached: !group });
       if (group) return;
-      if (recoveries.get("new")?.groupId === base.group?.id && base.group) recoveries.delete("new");
+      if (recoveries.get(draftId)?.groupId === base.group?.id && base.group)
+        recoveries.delete(draftId);
     },
-    ...attachments.controls("new", call, !!pending || !projectReady),
+    draftId,
+    ...attachments.controls(draftId, call, !!pending || !projectReady),
     template(selected) {
       if (draftChoice?.projectId !== selected.id) {
         draftChoice = {
@@ -1260,7 +1286,12 @@ function content(view, input) {
         : null,
     unavailable,
     recovery: recoveryFor(threadId),
-    ...attachments.controls(threadId, call, !!pending || !!awaitingRun || unavailable),
+    draftId: draft ? draftId : undefined,
+    ...attachments.controls(
+      draft ? draftId : threadId,
+      call,
+      !!pending || !!awaitingRun || unavailable,
+    ),
     running,
     older: older?.cursor && !holdingSnapshot ? older : null,
     steering,
@@ -1355,6 +1386,7 @@ function headerFeedback(threadId, connected) {
 }
 
 module.exports = {
+  setTypography: require("./view").setTypography,
   render(view, input) {
     const driver = input.byProject
       ? providers.find((p) => p.id === input.thread.providerInstanceId)?.driver
@@ -1368,11 +1400,62 @@ module.exports = {
   panel,
   offline,
   receive,
+  draftState() {
+    const sends = [];
+    for (const [key, send] of recoveries) {
+      if (send.recorded) continue;
+      const { text, clientId, edited, reattach, groupId } = send;
+      sends.push({ key, text, clientId, edited, reattach, groupId, preview: !!send.preview });
+    }
+    if (submission && !submission.messageId) {
+      sends.push({
+        key: submission.draftId ?? submission.threadId,
+        text: submission.text,
+        clientId: submission.clientId,
+        groupId: submission.draftId ? created?.input.groupId : undefined,
+        preview: true,
+        reattach: submission.attachments?.map((file) => file.name),
+      });
+    }
+    return { sends, files: attachments.snapshot() };
+  },
+  restoreDrafts(state) {
+    persistent = true;
+    attachments.load(state?.files);
+    const restore = [];
+    if (!Array.isArray(state?.sends)) return restore;
+    for (const send of state.sends) {
+      if (typeof send?.key !== "string" || !send.key || typeof send.text !== "string") continue;
+      const { key, text } = send;
+      const clientId = typeof send.clientId === "string" ? send.clientId : null;
+      const reattach = Array.isArray(send.reattach)
+        ? send.reattach.filter((name) => typeof name === "string").slice(0, 100)
+        : send.reattach === true
+          ? [""]
+          : [];
+      if (send.preview && !clientId) {
+        if (reattach.length) attachments.requireFiles(key, reattach);
+        restore.push({ restoreDraft: key, text });
+      }
+      recoveries.set(key, {
+        text,
+        clientId,
+        groupId: typeof send.groupId === "string" ? send.groupId : undefined,
+        preview: send.preview && clientId ? { text, threadId: key, clientId } : null,
+        reattach,
+        edited: !!send.edited,
+        checkOnReconnect: !!clientId,
+        reason: unknownOutcome,
+      });
+    }
+    return restore;
+  },
   keepDraft(threadId) {
     const send = recoveries.get(threadId);
     if (!send) return;
     send.edited = true;
-    if (send.restoredFiles && attachments.take(threadId)?.length) send.reattach = true;
+    if (send.reattach?.length) attachments.dismissMissing(threadId);
+    if (send.restoredFiles) send.reattach = attachments.take(threadId)?.map((file) => file.name);
   },
   drain() {
     return outgoing.splice(0);
@@ -1571,7 +1654,7 @@ module.exports = {
     )
       reader = null;
     if (active !== thread?.threadId || (connected && thread && !stream)) {
-      if (active !== null && active !== thread?.threadId) attachments.dismiss(active ?? "new");
+      if (active !== thread?.threadId) attachments.dismiss(active ?? draftId);
       if (connected) subscribe(thread?.threadId);
       else resetThread(thread?.threadId);
     }
@@ -1582,9 +1665,17 @@ module.exports = {
     if (connected && (!catalog || (draft && activeDraft !== input.draftVersion))) refreshModels();
     if (activeDraft !== input.draftVersion) {
       draftChoice = null;
-      if (draft) draftGroup = input.group?.id;
+      if (draft) draftGroup = input.draftDetached ? undefined : input.group?.id;
     }
     activeDraft = input.draftVersion;
+    if (draft) {
+      let key = "new";
+      if (persistent && input.group)
+        key = "new-group@" + JSON.stringify([input.draftProjectId, input.group.id]);
+      else if (persistent && input.draftProjectId) key = "new@" + input.draftProjectId;
+      if (key !== draftId) attachments.dismiss(draftId);
+      draftId = key;
+    }
     if (connected && thread && !details && !draft && !input.bot) {
       machine ??= { key: call("command.invoke", "machines.status", {}) };
       details = { threadId: thread.threadId, folder: input.cwd, noProject: thread.noProject };

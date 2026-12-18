@@ -1,10 +1,26 @@
 const read = require("@unblock/readPicked");
 const chunk = require("@unblock/pickedChunk");
-const { reason } = require("./rpc");
+const { reason, interrupted } = require("./rpc");
 const chunkSize = 160 * 1024;
 const files = new Map();
 let batch;
+let connection = 0;
 const errors = new Map();
+const checks = new Map();
+const missingFiles = new Map();
+
+function pendingFiles(list) {
+  return list
+    .filter((file) => typeof file?.id === "string" && file.id && typeof file.name === "string")
+    .slice(0, 100)
+    .map(({ id, name }) => ({ id, name, pending: true }));
+}
+
+function markMissing(threadId, name) {
+  const names = missingFiles.get(threadId) ?? [];
+  names.push(name);
+  missingFiles.set(threadId, names);
+}
 
 function clear() {
   batch = null;
@@ -35,6 +51,29 @@ async function start(next) {
 }
 
 function receive(frame) {
+  const check = checks.get(frame.id);
+  if (check) {
+    checks.delete(frame.id);
+    const { threadId, file } = check;
+    const failure = frame.error?.data?.[0]?.error?._tag ?? frame.error?._tag;
+    if (interrupted(frame.error) || failure === "KernelStopping") return true;
+    if (failure === "ConnectionBusy" && !file.retried) {
+      file.key = null;
+      file.retried = true;
+      return true;
+    }
+    const list = files.get(threadId);
+    const index = list?.indexOf(file) ?? -1;
+    if (index < 0) return true;
+    const saved = frame.result?.attachment;
+    if (!frame.error && saved?.id === file.id && saved.name === file.name) {
+      list[index] = saved;
+    } else {
+      list.splice(index, 1);
+      markMissing(threadId, file.name);
+    }
+    return true;
+  }
   if (!batch?.key || frame.id !== batch.key) return false;
   if (frame.error) {
     fail(batch.threadId, reason(frame.error, "Unable to attach the file. Choose it again."));
@@ -43,6 +82,13 @@ function receive(frame) {
   const { attachment, attachmentId, missing } = frame.result;
   if (attachment) {
     const list = files.get(batch.threadId) ?? [];
+    const lost = missingFiles.get(batch.threadId);
+    if (lost) {
+      const index = lost.indexOf(attachment.name);
+      if (index >= 0) lost.splice(index, 1);
+      else if (lost.includes("")) lost.splice(lost.indexOf(""), 1);
+      if (!lost.length) missingFiles.delete(batch.threadId);
+    }
     list.push(attachment);
     files.set(batch.threadId, list);
     advance(batch);
@@ -67,22 +113,65 @@ function receive(frame) {
 
 module.exports = {
   receive,
+  snapshot() {
+    const result = [];
+    const ids = new Set([...files.keys(), ...missingFiles.keys()]);
+    if (batch) ids.add(batch.threadId);
+    for (const threadId of ids) {
+      const list = files.get(threadId) ?? [];
+      const missing = [...(missingFiles.get(threadId) ?? [])];
+      if (batch?.threadId === threadId) missing.push("");
+      if (list.length || missing.length)
+        result.push({ threadId, list: list.map(({ id, name }) => ({ id, name })), missing });
+    }
+    return result;
+  },
+  load(entries) {
+    if (!Array.isArray(entries)) return;
+    for (const entry of entries) {
+      if (typeof entry?.threadId !== "string" || !entry.threadId) continue;
+      if (Array.isArray(entry.list)) files.set(entry.threadId, pendingFiles(entry.list));
+      if (Array.isArray(entry.missing))
+        for (const name of entry.missing)
+          if (typeof name === "string") markMissing(entry.threadId, name);
+    }
+  },
+  requireFiles(threadId, names) {
+    missingFiles.set(threadId, [...names]);
+  },
+  dismissMissing: (threadId) => missingFiles.delete(threadId),
   dismiss: (threadId) => errors.delete(threadId),
   controls(threadId, call, busy) {
+    const source = connection;
     const list = files.get(threadId) ?? [];
     const uploading = batch?.threadId === threadId;
-    const locked = busy || uploading;
+    const pending = list.filter((file) => file.pending);
+    if (!busy) {
+      for (const file of pending) {
+        if (file.key) continue;
+        file.key = call("command.invoke", "threads.attachmentFinish", { attachmentId: file.id });
+        checks.set(file.key, { threadId, file });
+      }
+    }
+    const locked = busy || uploading || pending.length > 0;
+    const lost = missingFiles.get(threadId);
     return {
-      busy: locked,
+      busy: locked || !!lost,
       uploading,
       attachments: list,
       removeAttachment: locked ? undefined : (index) => list.splice(index, 1),
-      attachmentError: errors.get(threadId),
-      dismissAttachmentError: () => errors.delete(threadId),
+      attachmentError:
+        errors.get(threadId) ??
+        (lost ? "Attach " + (lost.filter(Boolean).join(", ") || "the files") + " again." : null),
+      dismissAttachmentError: () => {
+        errors.delete(threadId);
+        missingFiles.delete(threadId);
+      },
       pick:
-        busy || batch
+        locked || batch
           ? undefined
           : (result) => {
+              if (source !== connection || batch) return;
               if (result.error) return fail(threadId, result.error);
               if (!result.count) return;
               if (result.count + list.length > 100)
@@ -103,10 +192,10 @@ module.exports = {
     if (attachments?.length) files.set(threadId, [...attachments]);
   },
   offline() {
-    const message = "Connection lost. Attach the files again.";
-    if (batch) errors.set(batch.threadId, message);
-    for (const [id, list] of files) if (list.length) errors.set(id, message);
-    files.clear();
+    connection++;
+    checks.clear();
+    if (batch) markMissing(batch.threadId, "");
+    for (const [id, list] of files) files.set(id, pendingFiles(list));
     clear();
   },
 };

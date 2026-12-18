@@ -31,6 +31,17 @@ import "./fake-codex.ts";
 import "./fake-tailscale.ts";
 import { connect, post } from "./http-mcp.ts";
 
+const themeIds = [
+  "themes.unblock",
+  "themes.graphite",
+  "themes.forest",
+  "themes.dawn",
+  "themes.midnight",
+  "themes.opencode",
+  "themes.catppuccin",
+  "themes.catppuccin-frappe",
+  "themes.catppuccin-macchiato",
+];
 const REPO = NodeURL.fileURLToPath(new URL("../../../", import.meta.url));
 const MAIN = NodePath.join(REPO, "apps/cli/src/main.ts");
 
@@ -509,8 +520,17 @@ describe("un serve", () => {
     const message = JSON.parse(reply) as {
       jsonrpc: string;
       id: number;
-      result: Array<{ id: string }>;
+      result: Array<{
+        id: string;
+        light?: { colors: Record<string, string> };
+        dark?: { colors: Record<string, string> };
+      }>;
     };
+    for (const theme of message.result) {
+      expect(theme.light?.colors["bg-base"], theme.id).toBeDefined();
+      expect(theme.dark?.colors["bg-base"], theme.id).toBeDefined();
+      expect(theme.light?.colors["bg-base"], theme.id).not.toBe(theme.dark?.colors["bg-base"]);
+    }
     expect({
       jsonrpc: message.jsonrpc,
       id: message.id,
@@ -518,7 +538,7 @@ describe("un serve", () => {
     }).toEqual({
       jsonrpc: "2.0",
       id: 7,
-      themes: ["themes.dark"],
+      themes: themeIds,
     });
   });
 });
@@ -685,11 +705,14 @@ describe("an extension's data, streams and settings", () => {
       "automations.maxRunning",
       "automations.webhookHost",
       "automations.webhookPort",
+      "bots.defaultModel",
       "git.fetchInterval",
       "github.apiUrl",
       "inbox.pollInterval",
       "machines.listen",
       "machines.name",
+      "settings.developerTools",
+      "settings.updateTrack",
       "source-control.accounts",
       "source-control.projectAccounts",
       "source-control.token",
@@ -1322,7 +1345,17 @@ describe("secrets and other extensions' settings", () => {
         "evil.report by evil for cli",
       ],
       locked: "evil.locked needs the full-access level; this caller has read-only.",
-      themes: ["themes.dark Dark"],
+      themes: [
+        "themes.unblock Unblock",
+        "themes.graphite Graphite",
+        "themes.forest Forest",
+        "themes.dawn Dawn",
+        "themes.midnight Midnight",
+        "themes.opencode OpenCode",
+        "themes.catppuccin Catppuccin Mocha",
+        "themes.catppuccin-frappe Catppuccin Frappé",
+        "themes.catppuccin-macchiato Catppuccin Macchiato",
+      ],
       escape: "settings.set failed: No setting named evil.escape.",
     });
     expect(NodeFS.existsSync(NodePath.join(home, "escaped-evil"))).toBe(false);
@@ -1466,8 +1499,8 @@ export default Extension.make({ activate: Command.handle(Ping, () => Effect.succ
           "threads_send",
           "threads_wait",
         ],
-        themes: ["themes.dark"],
-        resolved: { appearance: "light", tokens: ThemeToken.literals.length, textMuted: "#AEAEAE" },
+        themes: themeIds,
+        resolved: { appearance: "light", tokens: ThemeToken.literals.length, textMuted: "#445C75" },
         unknownTheme: {
           content: [
             {

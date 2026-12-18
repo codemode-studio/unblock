@@ -1,5 +1,5 @@
 import { type Caller, rank } from "@unblock/contracts/caller";
-import { Collection, Command, Store, Stream } from "@unblock/sdk";
+import { Collection, Command, Setting, Store, Stream } from "@unblock/sdk";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -66,7 +66,7 @@ const Create = Command.make("bots.create", {
     name: BotName,
     avatar: Schema.optional(Avatar),
     instructions: Schema.optional(Instructions),
-    modelSelection: ModelSelection,
+    modelSelection: Schema.optionalKey(ModelSelection),
     accessMode: AccessMode,
     machine: Schema.optional(Machine),
     dailyMemory: Schema.optional(Schema.Boolean),
@@ -355,6 +355,13 @@ export const register = Effect.fnUntraced(function* (options: {
   readonly machine: string;
 }) {
   const engine = Deferred.await(options.engine);
+  const settings = yield* Setting.Settings;
+  const defaultModel = Effect.gen(function* () {
+    const value =
+      (yield* settings.read("bots.defaultModel")) ?? (yield* settings.read("threads.defaultModel"));
+    if (!value) return yield* refuse("Choose a model for this bot or set a default in Settings.");
+    return yield* Schema.decodeUnknownEffect(ModelSelection)(value);
+  }).pipe(Effect.mapError((error) => (error instanceof Command.Failure ? error : explain(error))));
 
   const onThisMachine = (machine: string | undefined) =>
     machine === undefined || machine === options.machine
@@ -397,7 +404,7 @@ export const register = Effect.fnUntraced(function* (options: {
           name: input.name,
           avatar: input.avatar,
           instructions: input.instructions,
-          modelSelection: input.modelSelection,
+          modelSelection: input.modelSelection ?? (yield* defaultModel),
           accessMode: input.accessMode,
           machine: options.machine,
         })

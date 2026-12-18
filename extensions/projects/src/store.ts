@@ -4,6 +4,7 @@ import type {
   ProjectIconOverride,
   ProjectId,
   ProjectScript,
+  ProjectTrackedFolder,
   RepositoryIdentity,
   ThreadEnvMode,
 } from "@unblock/orchestration-contracts";
@@ -25,6 +26,7 @@ export interface Changes {
   readonly projectIcon?: ProjectIconOverride | null;
   readonly defaultModelSelection?: ModelSelection | null;
   readonly defaultThreadEnvMode?: ThreadEnvMode | null;
+  readonly trackedFolders?: ReadonlyArray<ProjectTrackedFolder>;
   readonly scripts?: ReadonlyArray<ProjectScript>;
   readonly pinned?: boolean;
   readonly archived?: boolean;
@@ -38,6 +40,13 @@ export interface Implementation {
   ) => Effect.Effect<OrchestrationProjectShell | undefined, Refused>;
   /** The project of `folder`, a real absolute folder, made once; the one threads started there use. */
   readonly add: (folder: string) => Effect.Effect<ProjectId, Refused>;
+  readonly usage: (projectId: ProjectId) => Effect.Effect<
+    {
+      readonly threadCount: number;
+      readonly checkouts: ReadonlyArray<{ readonly path: string; readonly branch?: string }>;
+    },
+    Refused
+  >;
   readonly update: (projectId: ProjectId, changes: Changes) => Effect.Effect<void, Refused>;
   /** Deletes the record, refused while the project keeps threads; its folder is never touched. */
   readonly remove: (projectId: ProjectId) => Effect.Effect<void, Refused>;

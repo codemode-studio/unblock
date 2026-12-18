@@ -46,6 +46,7 @@ const writeSpaceExtension = (
   id: string,
   files: {
     readonly version: string;
+    readonly panel?: boolean;
     readonly source: string;
     readonly locales?: Readonly<Record<string, string>>;
   },
@@ -62,9 +63,25 @@ const writeSpaceExtension = (
   } else {
     NodeFS.rmSync(localesDir, { recursive: true, force: true });
   }
+  if (files.panel) {
+    NodeFS.mkdirSync(NodePath.join(root, "icons"), { recursive: true });
+    NodeFS.mkdirSync(NodePath.join(root, "views"), { recursive: true });
+    NodeFS.writeFileSync(
+      NodePath.join(root, "icons/icon.svg"),
+      '<svg xmlns="http://www.w3.org/2000/svg"><circle r="4"/></svg>',
+    );
+    NodeFS.writeFileSync(
+      NodePath.join(root, "views/settings.js"),
+      'exports.render = () => require("@rune/ui").text("' + files.version + '");',
+    );
+  }
   NodeFS.writeFileSync(
     NodePath.join(root, "extension.json"),
-    JSON.stringify({ name: id, version: files.version }),
+    JSON.stringify({
+      name: id,
+      version: files.version,
+      ...(files.panel ? { views: [{ id: id + ".overview", entry: "views/settings.js" }] } : {}),
+    }),
   );
   return root;
 };
@@ -76,11 +93,13 @@ beforeAll(async () => {
       [
         "settings",
         "threads",
+        "bots",
         "terminal",
         "inbox",
         "themes",
         "git",
         "github",
+        "projects",
         "source-control",
         "agent-antigravity",
         "agent-claude",
@@ -121,13 +140,31 @@ describe("extension-owned Settings UI and locales", () => {
       );
 
       const byId = new Map<string, SettingState>(result.settings.map((entry) => [entry.id, entry]));
+      expect(byId.get("settings.developerTools")).toMatchObject({
+        value: false,
+        ui: { page: "general", control: "switch" },
+      });
+      expect(byId.get("settings.updateTrack")).toMatchObject({
+        value: "stable",
+        ui: {
+          page: "about",
+          control: "segmented",
+          options: [
+            { value: "stable", label: "Stable" },
+            { value: "nightly", label: "Nightly" },
+          ],
+        },
+      });
       const pageIds = new Set<string>(result.ui.pages.map((page) => page.id));
       for (const expectedPage of [
         "general",
+        "about",
         "themes",
         "threads",
+        "bots",
         "terminal",
         "providers",
+        "projects",
         "source-control",
         "worktrees",
         "accounts",
@@ -136,11 +173,23 @@ describe("extension-owned Settings UI and locales", () => {
         expect(pageIds.has(expectedPage)).toBe(true);
       }
       expect(pageIds.has("automations")).toBe(false);
-      expect(byId.get("automations.maxRunning")?.ui).toBeUndefined();
-      expect(byId.get("workflows.maxSteps")?.ui).toBeUndefined();
+      for (const id of [
+        "automations.maxRunning",
+        "automations.webhookHost",
+        "automations.webhookPort",
+        "workflows.maxSteps",
+        "workflows.maxRunning",
+      ])
+        expect(byId.get(id)?.ui?.hidden).toBe(true);
 
       const sectionIds = new Set<string>(result.ui.sections.map((section) => section.id));
-      expect(sectionIds.has("threads.defaultModel")).toBe(true);
+      expect(sectionIds.has("threads.defaultModel")).toBe(false);
+      expect(sectionIds.has("bots.defaultModel")).toBe(true);
+      for (const id of ["threads.defaultModel", "threads.fallbackModel"]) {
+        expect(byId.get(id)?.ui?.page).toBe("providers");
+        expect(byId.get(id)?.ui?.hidden).toBeFalsy();
+      }
+      expect(byId.get("bots.defaultModel")?.ui?.page).toBe("bots");
       expect(sectionIds.has("threads.writer")).toBe(true);
       expect(sectionIds.has("github.accounts")).toBe(true);
       expect(sectionIds.has("github.accountSummary")).toBe(true);
@@ -254,6 +303,7 @@ export default Extension.make({
 
       const root = writeSpaceExtension(id, {
         version: "0.1.0",
+        panel: true,
         source: validSource("custom-prefs.overview"),
         locales: {
           "en.json": JSON.stringify({
@@ -279,10 +329,34 @@ export default Extension.make({
           };
           const setting = (yield* invoke("settings.get", { id: `${id}.depth` })) as SettingState;
           const ui = (yield* invoke("settings.ui", {})) as SettingsUiSnapshot;
-          return { check, setting, ui };
+          const status = (
+            (yield* invoke("extensions.list", {})) as readonly ExtensionStatus[]
+          ).find((s) => s.id === id);
+          return {
+            check,
+            setting,
+            ui,
+            status,
+            icons: yield* invoke("extensions.icons", {}),
+            views: yield* invoke("extensions.views", {}),
+          };
         }),
       );
 
+      expect(loaded.status).toMatchObject({ icon: id + "/icon", views: [id + ".overview"] });
+      expect(loaded.icons).toMatchObject({
+        icons: expect.arrayContaining([
+          expect.objectContaining({ name: id + "/icon", svg: expect.stringContaining("<svg") }),
+        ]),
+      });
+      expect(loaded.views).toMatchObject({
+        views: expect.arrayContaining([
+          expect.objectContaining({
+            id: id + ".overview",
+            source: expect.stringContaining("0.1.0"),
+          }),
+        ]),
+      });
       expect(loaded.check.problems).toEqual([]);
       expect(loaded.setting.ui).toMatchObject({
         page: id,
@@ -308,6 +382,7 @@ export default Extension.make({
 
           writeSpaceExtension(id, {
             version: "0.2.0",
+            panel: true,
             source: validSource("custom-prefs.overview"),
             locales: {
               "en.json": JSON.stringify({
@@ -352,6 +427,7 @@ export default Extension.make({
       // Failed reload: invalid non-flat locale catalog must fail check & preserve v0.2.0 live!
       writeSpaceExtension(id, {
         version: "0.3.0",
+        panel: true,
         source: validSource("custom-prefs.overview"),
         locales: {
           "en.json": JSON.stringify({ nested: { bad: true } }),
@@ -366,11 +442,19 @@ export default Extension.make({
           };
           const setting = (yield* invoke("settings.get", { id: `${id}.depth` })) as SettingState;
           const ui = (yield* invoke("settings.ui", {})) as SettingsUiSnapshot;
-          return { check, setting, ui };
+          return { check, setting, ui, views: yield* invoke("extensions.views", {}) };
         }),
       );
 
       expect(failed.check.problems.some((p) => p.message.includes("flat JSON object"))).toBe(true);
+      expect(failed.views).toMatchObject({
+        views: expect.arrayContaining([
+          expect.objectContaining({
+            id: id + ".overview",
+            source: expect.stringContaining("0.2.0"),
+          }),
+        ]),
+      });
       expect(failed.setting.ui?.label).toBe("Updated depth");
       expect(failed.ui.pages.find((p) => p.id === id)?.title).toBe("Custom prefs v2");
 
@@ -381,9 +465,16 @@ export default Extension.make({
           yield* watchExtensionsUntil((all) => !all.has(id));
           const settings = (yield* invoke("settings.list", {})) as ReadonlyArray<SettingState>;
           const ui = (yield* invoke("settings.ui", {})) as SettingsUiSnapshot;
-          return { settings, ui };
+          return {
+            settings,
+            ui,
+            icons: yield* invoke("extensions.icons", {}),
+            views: yield* invoke("extensions.views", {}),
+          };
         }),
       );
+      for (const result of [removed.icons, removed.views])
+        expect(JSON.stringify(result)).not.toContain(id);
 
       expect(removed.settings.some((s) => s.extensionId === id)).toBe(false);
       expect(removed.ui.pages.some((p) => p.extensionId === id)).toBe(false);

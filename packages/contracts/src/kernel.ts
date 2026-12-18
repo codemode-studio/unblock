@@ -7,9 +7,17 @@ import { DeviceKind } from "./machine.ts";
 /** What `kernel.status` says about the process that runs the kernel. */
 export const KernelInfo = Schema.Struct({
   version: Schema.String,
+  mcp: Schema.optionalKey(
+    Schema.Struct({
+      version: Schema.String,
+      protocols: Schema.Array(Schema.String),
+      listening: Schema.optionalKey(Schema.Boolean),
+    }),
+  ),
   pid: Schema.Int,
   /** When the kernel started, in milliseconds since the epoch. */
   startedAt: Schema.Int,
+  testKernel: Schema.optionalKey(Schema.Boolean),
 });
 export type KernelInfo = typeof KernelInfo.Type;
 
@@ -41,6 +49,7 @@ export const KernelHello = Schema.Struct({
   version: Schema.String,
   machine: Schema.Struct({ id: MachineId, name: Schema.optional(Schema.String) }),
   caller: CallerSummary,
+  testKernel: Schema.optionalKey(Schema.Boolean),
   /** Present only while the kernel is starting; commands and streams wait until it has started. */
   starting: Schema.optional(KernelStarting),
 });

@@ -193,7 +193,10 @@ fn syntax_theme(p: &Palette) -> SyntaxTheme {
         .with(Syntax::Comment, p.text_weaker)
         .with(Syntax::Type, p.status_warning.mix(p.text_strong, 0.2))
         .with(Syntax::Function, p.status_info.mix(p.text_strong, 0.15))
-        .with(Syntax::Property, p.text_strong.mix(p.text_interactive, 0.25))
+        .with(
+            Syntax::Property,
+            p.text_strong.mix(p.text_interactive, 0.25),
+        )
         .with(Syntax::Punctuation, p.text_weak)
         .with(Syntax::Operator, p.text_weak)
         .with(Syntax::Inserted, p.status_success)
@@ -202,14 +205,14 @@ fn syntax_theme(p: &Palette) -> SyntaxTheme {
         .with(Syntax::Link, p.text_interactive)
 }
 
-fn markdown_style(p: &Palette, max_width: Option<f32>) -> MarkdownStyle {
-    let body = TextStyle::new(14.0, 400.0).lh(22.0);
-    let h1 = TextStyle::new(20.0, 600.0).lh(28.0);
-    let h2 = TextStyle::new(17.0, 600.0).lh(24.0);
-    let h3 = TextStyle::new(15.0, 600.0).lh(22.0);
-    let h4 = TextStyle::new(14.0, 600.0).lh(20.0);
-    let code = TextStyle::new(12.5, 400.0).mono().lh(19.0);
-    let table_font = TextStyle::new(13.0, 400.0).lh(20.0);
+fn markdown_style(p: &Palette, max_width: Option<f32>, (sans, mono): (f32, f32)) -> MarkdownStyle {
+    let body = TextStyle::new(sans, 400.0).lh(22.0);
+    let h1 = TextStyle::new(sans + 6., 600.0).lh(28.0);
+    let h2 = TextStyle::new(sans + 3., 600.0).lh(24.0);
+    let h3 = TextStyle::new(sans + 1., 600.0).lh(22.0);
+    let h4 = TextStyle::new(sans, 600.0).lh(20.0);
+    let code = TextStyle::new(mono - 0.5, 400.0).mono().lh(19.0);
+    let table_font = TextStyle::new(sans - 1., 400.0).lh(20.0);
 
     let mut style = MarkdownStyle::neutral(p.is_dark())
         .text(p.text_strong)
@@ -259,7 +262,10 @@ fn markdown_style(p: &Palette, max_width: Option<f32>) -> MarkdownStyle {
         .table_cell_padding(12.0, 8.0)
         .table_scroll_bar(p.surface_3, p.surface_4)
         .table_shrink(TableShrink::Proportional)
-        .diff(p.status_success_bg.alpha(0.55), p.status_danger_bg.alpha(0.55))
+        .diff(
+            p.status_success_bg.alpha(0.55),
+            p.status_danger_bg.alpha(0.55),
+        )
         .diff_text(p.status_success, p.status_danger)
         .diff_hunk(p.text_interactive)
         .syntax_theme(syntax_theme(p))
@@ -288,8 +294,7 @@ fn header_button(
     icon_name: &str,
     icon_color: Color,
     text_color: Color,
-    hover_fill: Color,
-    active_fill: Option<Color>,
+    (hover_fill, active_fill): (Color, Option<Color>),
     min_w: Option<f32>,
 ) -> El {
     let mut r = row()
@@ -320,13 +325,7 @@ fn header_button(
     )
 }
 
-fn frame_card(
-    key: String,
-    title: &str,
-    p: Palette,
-    actions: Vec<El>,
-    body: El,
-) -> El {
+fn frame_card(key: String, title: &str, p: Palette, actions: Vec<El>, body: El) -> El {
     let mut header = row()
         .w_full()
         .h(32.0)
@@ -362,7 +361,7 @@ struct AlertSpec {
     bg: Color,
 }
 
-fn detect_alert<'a>(quote_text: &'a str, p: Palette) -> Option<(AlertSpec, &'a str)> {
+fn detect_alert(quote_text: &str, p: Palette) -> Option<(AlertSpec, &str)> {
     let trimmed = quote_text.trim_start();
     let kinds: [(&str, AlertSpec); 5] = [
         (
@@ -424,7 +423,9 @@ fn detect_alert<'a>(quote_text: &'a str, p: Palette) -> Option<(AlertSpec, &'a s
 fn strip_line_suffix(url: &str) -> &str {
     if let Some((head, tail)) = url.rsplit_once("#L")
         && !tail.is_empty()
-        && tail.bytes().all(|b| b.is_ascii_digit() || b == b'-' || b == b'L')
+        && tail
+            .bytes()
+            .all(|b| b.is_ascii_digit() || b == b'-' || b == b'L')
     {
         return head;
     }
@@ -439,9 +440,7 @@ fn strip_line_suffix(url: &str) -> &str {
 
 fn top_level_block_starts(src: &str) -> Vec<usize> {
     use pulldown_cmark::{Event, Options, Parser, Tag};
-    let opts = Options::ENABLE_TABLES
-        | Options::ENABLE_STRIKETHROUGH
-        | Options::ENABLE_TASKLISTS;
+    let opts = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
     let mut starts = Vec::new();
     let mut depth = 0usize;
     let line_start = |at: usize| {
@@ -478,12 +477,10 @@ fn top_level_block_starts(src: &str) -> Vec<usize> {
             ) => {
                 depth = depth.saturating_sub(1);
             }
-            Event::Rule => {
-                if depth == 0 {
-                    let s = line_start(range.start);
-                    if starts.last() != Some(&s) {
-                        starts.push(s);
-                    }
+            Event::Rule if depth == 0 => {
+                let s = line_start(range.start);
+                if starts.last() != Some(&s) {
+                    starts.push(s);
                 }
             }
             _ => {}
@@ -496,12 +493,13 @@ fn top_level_block_starts(src: &str) -> Vec<usize> {
 }
 
 pub fn node(
-    palette_map: HashMap<String, Color>,
+    palette_map: crate::theme::Colors,
     motion: Rc<Motion>,
     state: Rc<MarkdownState>,
+    sizes: Rc<std::cell::Cell<(f32, f32)>>,
 ) -> HostNode {
-    let palette = Palette::from_map(&palette_map);
     HostNode::new("markdown", move |args| {
+        let palette = Palette::from_map(&palette_map.borrow());
         let src = args.string("text").unwrap_or_default().to_owned();
         if src.is_empty() {
             return Ok(el().w_full().h(0.0));
@@ -526,7 +524,7 @@ pub fn node(
             .filter(|k| !k.is_empty())
             .map(str::to_owned);
 
-        let style = markdown_style(&palette, max_width);
+        let style = markdown_style(&palette, max_width, sizes.get());
         let mut md = Markdown::new(src.clone())
             .streaming(streaming)
             .selectable(selectable)
@@ -690,9 +688,7 @@ pub fn node(
         let wrap_prefix_fn = wrap_prefix.clone();
         md = md
             .code_wrap_key(state.wrap_digest(&wrap_prefix))
-            .code_wrap(move |index, _| {
-                wrap_state.is_wrapped(&format!("{wrap_prefix_fn}{index}"))
-            });
+            .code_wrap(move |index, _| wrap_state.is_wrapped(&format!("{wrap_prefix_fn}{index}")));
 
         // Code block card header (language + optional HTML preview + wrap + copy)
         let copy_prefix = format!("{doc_id}:copy:");
@@ -714,10 +710,7 @@ pub fn node(
 
             let mut actions = Vec::new();
             if let Some(preview_cb) = &code_preview_cb
-                && matches!(
-                    lang.to_ascii_lowercase().as_str(),
-                    "html" | "htm" | "svg"
-                )
+                && matches!(lang.to_ascii_lowercase().as_str(), "html" | "htm" | "svg")
             {
                 let preview_cb = preview_cb.clone();
                 let source = frame.source.to_owned();
@@ -729,8 +722,7 @@ pub fn node(
                     "eye",
                     palette.text_interactive,
                     palette.text_interactive,
-                    palette.surface_hover,
-                    None,
+                    (palette.surface_hover, None),
                     None,
                 )
                 .on_press(move |window: &mut Window, tx: &mut rune::Tx| {
@@ -765,8 +757,10 @@ pub fn node(
                     } else {
                         palette.text_weak
                     },
-                    palette.surface_hover,
-                    is_wrapped.then_some(palette.surface_2),
+                    (
+                        palette.surface_hover,
+                        is_wrapped.then_some(palette.surface_2),
+                    ),
                     Some(82.0),
                 )
                 .on_press(move |_: &mut Window, tx: &mut rune::Tx| {
@@ -796,8 +790,7 @@ pub fn node(
                     } else {
                         palette.text_weak
                     },
-                    palette.surface_hover,
-                    None,
+                    (palette.surface_hover, None),
                     Some(72.0),
                 )
                 .on_press(move |_: &mut Window, tx: &mut rune::Tx| {
@@ -843,8 +836,7 @@ pub fn node(
                 } else {
                     palette.text_weak
                 },
-                palette.surface_hover,
-                None,
+                (palette.surface_hover, None),
                 Some(72.0),
             )
             .on_press(move |_: &mut Window, tx: &mut rune::Tx| {
@@ -889,8 +881,7 @@ pub fn node(
                     } else {
                         palette.text_weak
                     },
-                    palette.surface_hover,
-                    None,
+                    (palette.surface_hover, None),
                     Some(72.0),
                 )
                 .on_press(move |_: &mut Window, tx: &mut rune::Tx| {
@@ -950,7 +941,10 @@ pub fn node(
                 )
         });
 
-        Ok(col().key(format!("md-root-{doc_id}")).w_full().child(md.render(&style)))
+        Ok(col()
+            .key(format!("md-root-{doc_id}"))
+            .w_full()
+            .child(md.render(&style)))
     })
     .props(|p| {
         matches!(
@@ -1023,8 +1017,7 @@ pub fn render_lightbox(
                 "open-file",
                 p.text_weak,
                 p.text_weak,
-                p.surface_hover,
-                None,
+                (p.surface_hover, None),
                 None,
             )
             .on_press(move |_: &mut Window, tx: &mut rune::Tx| {

@@ -2,6 +2,13 @@ use rune::Color;
 use serde::Deserialize;
 use std::{collections::HashMap, sync::LazyLock};
 
+pub(crate) const FONTS: &[&[u8]; 2] = &[
+    include_bytes!("../fonts/Geist-Variable.ttf"),
+    include_bytes!("../fonts/GeistMono-Variable.ttf"),
+];
+
+pub(crate) type Colors = std::rc::Rc<std::cell::RefCell<HashMap<String, Color>>>;
+
 #[derive(Deserialize)]
 pub struct Theme {
     pub fonts: HashMap<String, String>,

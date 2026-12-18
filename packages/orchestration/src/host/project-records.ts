@@ -10,6 +10,7 @@ import {
   type ProjectIconOverride,
   type ProjectId,
   type ProjectScript,
+  type ProjectTrackedFolder,
   type ThreadEnvMode,
 } from "@unblock/orchestration-contracts";
 import * as NodeSqliteClient from "@unblock/orchestration-shared/nodeSqliteClient";
@@ -34,6 +35,7 @@ export interface ProjectChanges {
   readonly projectIcon?: ProjectIconOverride | null;
   readonly defaultModelSelection?: ModelSelection | null;
   readonly defaultThreadEnvMode?: ThreadEnvMode | null;
+  readonly trackedFolders?: ReadonlyArray<ProjectTrackedFolder>;
   readonly scripts?: ReadonlyArray<ProjectScript>;
   readonly pinned?: boolean;
   readonly archived?: boolean;
@@ -93,6 +95,29 @@ export const threadCount = (projectId: ProjectId) =>
     `.pipe(NodeSqliteClient.readOnly);
     return rows[0]?.count ?? 0;
   });
+
+export const usage = (projectId: ProjectId) =>
+  explained(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const rows = yield* sql<{
+        readonly path: string;
+        readonly branch: string | null;
+        readonly threads: number;
+      }>`
+        SELECT COALESCE(json_extract(t.payload_json, '$.worktreePath'), p.workspace_root) AS path,
+               MAX(json_extract(t.payload_json, '$.branch')) AS branch, COUNT(*) AS threads
+        FROM orchestration_v2_projection_threads t
+        JOIN projection_projects p ON p.project_id = t.project_id
+        WHERE t.project_id = ${projectId} AND t.deleted_at IS NULL
+        GROUP BY path ORDER BY path
+      `.pipe(NodeSqliteClient.readOnly);
+      return {
+        threadCount: rows.reduce((sum, row) => sum + row.threads, 0),
+        checkouts: rows.map(({ path, branch }) => (branch ? { path, branch } : { path })),
+      };
+    }),
+  );
 
 /** Deletes the project's record, refused while any of its threads is kept. Its folder is never touched. */
 export const remove = (projectId: ProjectId) =>

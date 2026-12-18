@@ -67,8 +67,8 @@
     "scrim": "#00000099"
   },
   "fonts": {
-    "sans": "Inter",
-    "mono": "IBM Plex Mono"
+    "sans": "Geist",
+    "mono": "Geist Mono"
   },
   "radius": {
     "xs": 2,

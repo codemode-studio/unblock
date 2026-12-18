@@ -194,6 +194,57 @@ fn live_thread_search_runs_threads_search_drops_stale_replies_and_selects_match(
 include!("inbox.rs");
 
 #[test]
+fn stacked_bot_avatars_switch_bots_without_expanding_the_sidebar_section() {
+    let (mut rt, rx) = live_header();
+    rt.click("Bots");
+    rt.frame(0.2);
+    rt.click("Bots");
+    rt.frame(0.2);
+    let list = next_page_rpc(&rx, "bots.list");
+    reply(
+        &mut rt,
+        &list,
+        json!({"bots": [
+            {"id":"alpha", "name":"Alpha", "accessMode":"approval-required", "avatar":{"color":"blue"}},
+            {"id":"beta", "name":"Beta", "accessMode":"approval-required", "avatar":{"color":"green"}}
+        ]}),
+    );
+    rt.frame(0.3);
+    rt.click("Bots");
+    rt.frame(0.4);
+    for (initial, id, name) in [("B", "beta", "Beta"), ("A", "alpha", "Alpha")] {
+        let [left, top, width, height] = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.text.as_deref() == Some(initial))
+            .unwrap()
+            .rect;
+        let (x, y) = (left + width / 2., top + height / 2.);
+        rt.pointer_move(x, y);
+        rt.frame(0.);
+        rt.frame(0.4);
+        assert_eq!(rt.help_tooltip().map(|(text, _)| text), Some(name));
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.3);
+        assert!(
+            rt.find("page-bots").is_some(),
+            "stack click should open the bot"
+        );
+        assert_eq!(
+            rect(&rt, "alpha")[1],
+            rect(&rt, "beta")[1],
+            "avatars must stay stacked"
+        );
+        let detail = rx
+            .try_iter()
+            .find(|r| r["params"]["id"] == "bots.get")
+            .unwrap();
+        assert_eq!(detail["params"]["input"]["bot"], id);
+    }
+}
+
+#[test]
 fn live_bots_lists_inspects_memory_sends_and_manages_bots_without_showing_model() {
     let (mut rt, rx) = live_header();
 
@@ -249,7 +300,11 @@ fn live_bots_lists_inspects_memory_sends_and_manages_bots_without_showing_model(
         "opaque machine identifier in the bot inspector"
     );
     let activity = next_page_rpc(&rx, "bots.activity");
-    reply(&mut rt, &activity, json!({"botId": "bot-radar", "activities": []}));
+    reply(
+        &mut rt,
+        &activity,
+        json!({"botId": "bot-radar", "activities": []}),
+    );
     let machine = next_page_rpc(&rx, "machines.status");
     reply(
         &mut rt,
@@ -289,7 +344,9 @@ fn live_bots_lists_inspects_memory_sends_and_manages_bots_without_showing_model(
     assert!(
         !rt.elements().iter().any(|e| {
             !e.exiting
-                && e.text.as_deref().is_some_and(|t| t.contains("secret-model-name"))
+                && e.text
+                    .as_deref()
+                    .is_some_and(|t| t.contains("secret-model-name"))
                 && e.rect[0] >= inspector_rect[0]
                 && e.rect[0] < inspector_rect[0] + inspector_rect[2]
         }),
@@ -733,6 +790,9 @@ fn bot_inspector_settings_routines_memory_and_chat_bubbles_work_end_to_end() {
     // Add routine via Routine modal
     rt.click("bot-routine-add");
     rt.frame(0.2);
+    let triggers_1 = next_page_rpc(&rx, "automations.triggers");
+    reply(&mut rt, &triggers_1, json!({"kinds": []}));
+    rt.frame(0.2);
     assert!(rt.find("modal-bot-routine").is_some());
     rt.click("routine-name-1");
     rt.paste("Nightly check");
@@ -776,6 +836,9 @@ fn bot_inspector_settings_routines_memory_and_chat_bubbles_work_end_to_end() {
 
     // Open existing routine in Routine modal (Settings + Runs + Delete button in footer)
     rt.click("bot-routine-auto-1");
+    rt.frame(0.2);
+    let triggers_2 = next_page_rpc(&rx, "automations.triggers");
+    reply(&mut rt, &triggers_2, json!({"kinds": []}));
     rt.frame(0.2);
     assert!(rt.find("modal-bot-routine").is_some());
     assert!(rt.find("routine-delete").is_some());
@@ -835,7 +898,6 @@ fn bot_inspector_settings_routines_memory_and_chat_bubbles_work_end_to_end() {
     assert_eq!(save_perm["params"]["input"]["accessMode"], "full-access");
     reply(&mut rt, &save_perm, json!({"bot": bot}));
 
-    // Dedicated Memory modal: index.md has no Delete, deps.md has Delete, Consolidate shows local status
     rt.click("bot-memory");
     rt.frame(0.2);
     assert!(rt.find("modal-bot-memory").is_some());
@@ -843,6 +905,7 @@ fn bot_inspector_settings_routines_memory_and_chat_bubbles_work_end_to_end() {
         rt.find("bot-memory-delete").is_none(),
         "index.md must not show a Delete button"
     );
+    let footer_button = rect(&rt, "bot-memory-consolidate");
     rt.click("bot-memory-consolidate");
     rt.frame(0.2);
     let cons = next_page_rpc(&rx, "bots.consolidate");
@@ -855,7 +918,14 @@ fn bot_inspector_settings_routines_memory_and_chat_bubbles_work_end_to_end() {
         &cons,
         json!({"botId": "bot-chief", "consolidated": true, "reason": null, "messageCount": 3, "threadId": "t-chief", "runId": "r2"}),
     );
-    assert!(shows(&rt, "Consolidating 3 messages."));
+    assert_local_feedback(&rt, "bot-memory-toast", "Review started for 3 messages.");
+    let [x, y, width, _] = rect(&rt, "bot-memory-toast");
+    assert_eq!([spec().size.0 - x - width, y], [12., 61.]);
+    assert_eq!(
+        rect(&rt, "bot-memory-consolidate"),
+        footer_button,
+        "the consolidation status must not push the button toward the modal edge"
+    );
     let refresh_after_cons = next_page_rpc(&rx, "bots.get");
     reply(
         &mut rt,
@@ -866,9 +936,17 @@ fn bot_inspector_settings_routines_memory_and_chat_bubbles_work_end_to_end() {
         if req["params"]["id"] == "automations.list" {
             reply(&mut rt, &req, json!({"automations": []}));
         } else if req["params"]["id"] == "bots.activity" {
-            reply(&mut rt, &req, json!({"botId": "bot-chief", "activities": []}));
+            reply(
+                &mut rt,
+                &req,
+                json!({"botId": "bot-chief", "activities": []}),
+            );
         }
     }
+    rt.click("bot-memory-toast-dismiss");
+    rt.frame(0.2);
+    assert!(rt.find("bot-memory-toast").is_none());
+    assert!(rt.find("modal-bot-memory").is_some());
     rt.click("bot-memory-note-1");
     rt.frame(0.2);
     let read_note = next_page_rpc(&rx, "bots.memoryRead");
@@ -1030,22 +1108,43 @@ fn bot_mentions_pair_chat_and_event_topic_routine_work_end_to_end() {
     rt.frame(0.2);
 
     // 1. Centered activity lines and inline mentions in user bubble render cleanly
-    assert!(rt.find("bot-activity-btn-act-1").is_some(), "expected Message from Shipwright activity row");
-    assert!(rt.find("bot-activity-btn-act-2").is_some(), "expected Created routine activity row");
-    assert!(rt.find("mention-thread-0").is_some(), "expected inline thread mention in bubble");
-    assert!(rt.find("mention-bot-1").is_some(), "expected inline bot mention in bubble");
+    assert!(
+        rt.find("bot-activity-btn-act-1").is_some(),
+        "expected Message from Shipwright activity row"
+    );
+    assert!(
+        rt.find("bot-activity-btn-act-2").is_some(),
+        "expected Created routine activity row"
+    );
+    assert!(
+        rt.find("mention-thread-0").is_some(),
+        "expected inline thread mention in bubble"
+    );
+    assert!(
+        rt.find("mention-bot-1").is_some(),
+        "expected inline bot mention in bubble"
+    );
     assert!(shows(&rt, "Check what broke CI here."));
-    assert!(!shows(&rt, "<bot-mentions>"), "raw metadata tag must be stripped");
+    assert!(
+        !shows(&rt, "<bot-mentions>"),
+        "raw metadata tag must be stripped"
+    );
 
     // 2. Open @ mention popover, pick Shipwright and Fix checkout crash on resume, and send!
     rt.click("bot-mention-trigger");
     rt.frame(0.2);
-    assert!(rt.find("bot-mention-popover").is_some(), "expected @ mention popover");
+    assert!(
+        rt.find("bot-mention-popover").is_some(),
+        "expected @ mention popover"
+    );
     assert!(rt.find("mention-opt-bot:bot-ship").is_some());
     assert!(rt.find("mention-opt-routine:auto-ev").is_some());
     rt.click("mention-opt-bot:bot-ship");
     rt.frame(0.2);
-    assert!(rt.find("composer-mention-bot:bot-ship").is_some(), "expected composer bot mention chip");
+    assert!(
+        rt.find("composer-mention-bot:bot-ship").is_some(),
+        "expected composer bot mention chip"
+    );
 
     rt.click("composer-bot-chief-1");
     rt.paste("Please take a look");
@@ -1058,12 +1157,19 @@ fn bot_mentions_pair_chat_and_event_topic_routine_work_end_to_end() {
     assert_eq!(sent["params"]["input"]["bot"], "bot-chief");
     assert_eq!(sent["params"]["input"]["mentions"][0]["kind"], "bot");
     assert_eq!(sent["params"]["input"]["mentions"][0]["id"], "bot-ship");
-    reply(&mut rt, &sent, json!({"botId": "bot-chief", "threadId": "t-chief", "runId": "r2", "sequence": 2, "depth": 0}));
+    reply(
+        &mut rt,
+        &sent,
+        json!({"botId": "bot-chief", "threadId": "t-chief", "runId": "r2", "sequence": 2, "depth": 0}),
+    );
 
     // 3. Click 'Message from Shipwright' -> opens Bot ↔ Bot pair chat view!
     rt.click("bot-activity-btn-act-1");
     rt.frame(0.2);
-    assert!(rt.find("pair-header-pill").is_some(), "expected Bot <-> Bot header pill");
+    assert!(
+        rt.find("pair-header-pill").is_some(),
+        "expected Bot <-> Bot header pill"
+    );
     let pair_req = rx
         .try_iter()
         .find(|f| f["params"]["id"] == "bots.pairMessages")
@@ -1090,23 +1196,46 @@ fn bot_mentions_pair_chat_and_event_topic_routine_work_end_to_end() {
             }]
         }),
     );
-    assert!(shows(&rt, "CI failed on donnes/monodrive twice this morning."));
+    assert!(shows(
+        &rt,
+        "CI failed on donnes/monodrive twice this morning."
+    ));
     rt.click("pair-close-chat");
     rt.frame(0.2);
-    assert!(rt.find("pair-header-pill").is_none(), "Close chat must return to bot DM");
+    assert!(
+        rt.find("pair-header-pill").is_none(),
+        "Close chat must return to bot DM"
+    );
 
     // 4. Add an Event topic routine via Routine modal
     rt.click("bot-routine-add");
     rt.frame(0.2);
+    let initial_triggers = next_page_rpc(&rx, "automations.triggers");
+    assert!(
+        !element(&rt, "routine-add-trigger").focusable,
+        "Only installed trigger kinds may be offered while the catalog loads"
+    );
+    reply(
+        &mut rt,
+        &initial_triggers,
+        json!({"kinds": [
+          {"kind":"schedule", "title":"Schedule"},
+          {"kind":"events.topic","title":"Event topic","fields":[
+            {"name":"topic","label":"Topic","kind":"text","required":true},
+            {"name":"match","label":"Match","kind":"key-value"}
+          ]}
+        ]}),
+    );
+    rt.frame(0.2);
     rt.click("routine-add-trigger");
     rt.frame(0.2);
-    rt.click("routine-add-event-topic");
+    rt.click("routine-add-events.topic");
     rt.frame(0.2);
     rt.click("routine-name-2");
     rt.paste("Watch deploy");
-    rt.click("routine-event-topic-1-2");
+    rt.click("routine-field-1-topic-2");
     rt.paste("deploy.failed");
-    rt.click("routine-event-match-1-2");
+    rt.click("routine-field-1-match-2");
     rt.paste("repo=donnes/monodrive");
     rt.click("routine-prompt-2");
     rt.paste("Alert on failed deploy");
@@ -1114,14 +1243,236 @@ fn bot_mentions_pair_chat_and_event_topic_routine_work_end_to_end() {
     rt.click("routine-submit");
     rt.frame(0.2);
     let add_ev = next_page_rpc(&rx, "bots.addRoutine");
-    assert_eq!(add_ev["params"]["input"]["triggers"][1]["kind"], "events.topic");
-    assert_eq!(add_ev["params"]["input"]["triggers"][1]["topic"], "deploy.failed");
+    assert_eq!(
+        add_ev["params"]["input"]["triggers"][1]["kind"],
+        "events.topic"
+    );
+    assert_eq!(
+        add_ev["params"]["input"]["triggers"][1]["topic"],
+        "deploy.failed"
+    );
     assert_eq!(
         add_ev["params"]["input"]["triggers"][1]["match"],
         json!({"repo": "donnes/monodrive"})
+    );
+    reply(
+        &mut rt,
+        &add_ev,
+        json!({"automation": {"id": "auto-ev", "name": "Watch deploy", "enabled": true, "triggers": add_ev["params"]["input"]["triggers"]}}),
+    );
+    rt.frame(0.2);
+    for _ in rx.try_iter() {}
+
+    // 5. Extension-driven trigger kinds (GitHub live repo picker + custom Linear extension trigger)
+    rt.click("bot-routine-add");
+    rt.frame(0.2);
+    let triggers_req = next_page_rpc(&rx, "automations.triggers");
+    reply(
+        &mut rt,
+        &triggers_req,
+        json!({
+            "kinds": [
+                {"kind": "schedule", "title": "Schedule", "description": "On a schedule", "icon": "clock"},
+                {
+                    "kind": "inbox.item",
+                    "title": "GitHub / Inbox item",
+                    "description": "When a PR or issue arrives",
+                    "icon": "github",
+                    "fields": [
+                        {"name": "itemKind", "label": "Type", "kind": "select", "emptyLabel": "Any", "options": [{"value": "pull_request", "label": "Pull request"}, {"value": "issue", "label": "Issue"}]},
+                        {"name": "repository", "label": "Repository", "kind": "select", "emptyLabel": "Any repository", "placeholder": "Search repositories", "dynamicOptions": true, "allowCustom": true}
+                    ]
+                },
+                {
+                    "kind": "linear.issue",
+                    "title": "Linear issue",
+                    "description": "When a Linear issue matches",
+                    "icon": "linear",
+                    "fields": [
+                        {"name": "team", "label": "Team", "kind": "select", "required": true, "emptyLabel": "Choose team", "dynamicOptions": true}
+                    ]
+                }
+            ]
+        }),
+    );
+    rt.frame(0.2);
+    rt.click("routine-add-trigger");
+    rt.frame(0.2);
+    assert!(
+        rt.find("routine-add-linear.issue").is_some(),
+        "custom extension trigger kind from automations.triggers must appear in Add trigger menu"
+    );
+    rt.click("routine-add-inbox.item");
+    rt.frame(0.2);
+    rt.click("routine-field-select-1-repository");
+    rt.frame(0.2);
+    let repo_opts = next_page_rpc(&rx, "automations.triggerOptions");
+    assert_eq!(repo_opts["params"]["input"]["kind"], "inbox.item");
+    assert_eq!(repo_opts["params"]["input"]["field"], "repository");
+    reply(
+        &mut rt,
+        &repo_opts,
+        json!({
+            "options": [
+                {"value": "donnes/monodrive", "label": "donnes/monodrive", "description": "Private"},
+                {"value": "donnes/unblock", "label": "donnes/unblock", "description": "Public"}
+            ]
+        }),
+    );
+    rt.frame(0.2);
+    assert!(shows(&rt, "donnes/monodrive"));
+    rt.click("routine-field-opt-0");
+    rt.frame(0.2);
+    assert!(
+        rt.find("routine-field-menu").is_none(),
+        "selecting a live repository option must close the dropdown menu"
+    );
+    let name_field_key = rt
+        .elements()
+        .iter()
+        .find_map(|el| {
+            el.key
+                .as_deref()
+                .filter(|k| k.starts_with("routine-name-") && !k.ends_with("-field"))
+                .map(str::to_string)
+        })
+        .expect("routine name input");
+    let prompt_field_key = rt
+        .elements()
+        .iter()
+        .find_map(|el| {
+            el.key
+                .as_deref()
+                .filter(|k| k.starts_with("routine-prompt-") && !k.ends_with("-field"))
+                .map(str::to_string)
+        })
+        .expect("routine prompt input");
+    rt.click(&name_field_key);
+    rt.frame(0.1);
+    rt.paste("Watch Monodrive PRs");
+    rt.frame(0.1);
+    rt.click(&prompt_field_key);
+    rt.frame(0.1);
+    rt.paste("Review incoming PRs on monodrive");
+    rt.frame(0.2);
+    let submit_el = rt
+        .elements()
+        .into_iter()
+        .find(|el| el.key.as_deref() == Some("routine-submit"))
+        .expect("routine-submit");
+    assert!(
+        submit_el.focusable,
+        "routine-submit should be enabled (name={name_field_key}, prompt={prompt_field_key}, err={:?})",
+        rt.elements()
+            .iter()
+            .find(|el| el.key.as_deref() == Some("routine-error"))
+            .and_then(|e| e.text.clone())
+    );
+    rt.click("routine-submit");
+    rt.frame(0.2);
+    let add_gh = next_page_rpc(&rx, "bots.addRoutine");
+    assert_eq!(
+        add_gh["params"]["input"]["triggers"][1]["kind"],
+        "inbox.item"
+    );
+    assert_eq!(
+        add_gh["params"]["input"]["triggers"][1]["repository"],
+        "donnes/monodrive"
     );
 }
 include!("writer.rs");
 include!("spaces.rs");
 include!("setup.rs");
 include!("management.rs");
+
+#[test]
+fn settings_and_search_keep_the_selected_bot_and_its_draft_mounted() {
+    let (mut rt, rx) = live_header();
+    rt.click("Bots");
+    rt.frame(0.2);
+    rt.click("Bots");
+    rt.frame(0.2);
+    let list = next_page_rpc(&rx, "bots.list");
+    reply(
+        &mut rt,
+        &list,
+        json!({"bots": [{
+            "id": "bot-radar",
+            "name": "Radar",
+            "accessMode": "auto",
+            "machine": "local",
+            "instructions": "Watch CI.",
+            "avatar": {"color": "cyan"},
+            "modelSelection": {"instanceId": "scripted", "model": "mini"}
+        }]}),
+    );
+    rt.click("bot-radar");
+    rt.frame(0.2);
+    rt.click("composer-bot-radar");
+    rt.paste("Check CI");
+    rt.frame(0.2);
+    let assert_bot = |rt: &Runtime<Window>| {
+        assert!(rt.find("page-bots").is_some());
+        assert!(rt.find("bot-inspector").is_some());
+        assert_eq!(
+            element(rt, "composer-bot-radar").text.as_deref(),
+            Some("Check CI")
+        );
+    };
+    assert_bot(&rt);
+    workspace_action(&mut rt, "open-settings");
+    rt.frame(0.2);
+    assert!(rt.find("page-settings").is_some());
+    assert_bot(&rt);
+    rt.click("workspace-page-close");
+    rt.frame(0.2);
+    assert!(rt.find("page-settings").is_none());
+    assert_bot(&rt);
+    rt.click("search");
+    rt.frame(0.2);
+    assert!(rt.find("page-search").is_some());
+    assert_bot(&rt);
+    press(&mut rt, rune::Key::Escape);
+    rt.frame(0.2);
+    assert!(rt.find("page-search").is_none());
+    assert_bot(&rt);
+}
+
+#[test]
+fn new_bot_uses_the_bot_model_then_the_provider_default_after_reset() {
+    let (mut rt, rx) = live_runtime();
+    connect_thread(&mut rt, &rx);
+    let watch = rx
+        .try_iter()
+        .find(|request| request["params"]["id"] == "settings.changes")
+        .unwrap();
+    let id = watch["id"].as_str().unwrap();
+    deliver(
+        &mut rt,
+        id,
+        json!({"_tag":"Snapshot","settings":[
+            {"id":"threads.defaultModel","value":{"instanceId":"codex","model":"mini"}},
+            {"id":"bots.defaultModel","value":{"instanceId":"codex","model":"large"}}
+        ]}),
+    );
+    rt.click("bot-new");
+    rt.frame(0.2);
+    let providers = rx
+        .try_iter()
+        .find(|request| request["params"]["id"] == "threads.providers")
+        .unwrap();
+    reply(&mut rt, &providers, setup_catalog());
+    assert!(shows(&rt, "Large"));
+    rt.click("bot-create-close");
+    rt.frame(0.2);
+    deliver(
+        &mut rt,
+        id,
+        json!({"_tag":"Changed","setting":{"id":"bots.defaultModel","value":null}}),
+    );
+    rt.click("bot-new");
+    rt.frame(0.2);
+    assert!(shows(&rt, "Mini"));
+}
+include!("themes.rs");
+include!("project_settings.rs");

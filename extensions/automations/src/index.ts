@@ -31,6 +31,7 @@ const named = (kinds: ReadonlyArray<Engine.Kind>) =>
   );
 
 const MaxRunning = Setting.make("automations.maxRunning", {
+  ui: { page: "automations", hidden: true },
   title: "Runs at once",
   description:
     "How many automation runs may be in flight at once across every automation. The rest wait as pending, in the order they came due.",
@@ -39,6 +40,7 @@ const MaxRunning = Setting.make("automations.maxRunning", {
 });
 
 const WebhookHost = Setting.make("automations.webhookHost", {
+  ui: { page: "automations", hidden: true },
   title: "Webhook bind host",
   description:
     "The address the loopback webhook listener binds when a webhook automation is enabled. Defaults to 127.0.0.1.",
@@ -47,6 +49,7 @@ const WebhookHost = Setting.make("automations.webhookHost", {
 });
 
 const WebhookPort = Setting.make("automations.webhookPort", {
+  ui: { page: "automations", hidden: true },
   title: "Webhook bind port",
   description:
     "The TCP port for incoming webhooks when a webhook automation is enabled. 0 chooses an available port automatically.",

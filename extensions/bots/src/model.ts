@@ -89,6 +89,7 @@ export const Bot = Schema.Struct({
   chainDepth: Schema.Int,
   routines: Schema.optional(Schema.Array(Schema.String)),
   memoryProjectId: Schema.optional(Schema.NullOr(Schema.String)),
+  pendingRoutineProjectId: Schema.optional(Schema.String),
   lastConsolidatedAt: Schema.optional(Schema.NullOr(Schema.Number)),
   lastConsolidatedPosition: Schema.optional(Schema.NullOr(Schema.Int)),
   lastConsolidationRunId: Schema.optional(Schema.NullOr(Schema.String)),

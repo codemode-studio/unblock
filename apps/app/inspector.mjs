@@ -6,7 +6,7 @@ import { resolve, relative } from "node:path";
 import { connect } from "node:net";
 import { createInterface } from "node:readline";
 
-export async function withApp(args, out, drive) {
+export async function withApp(args, out, drive, env = process.env) {
   const cwd = import.meta.dirname;
   execFileSync("cargo", ["build", "--locked", "--bin", "unblock"], { cwd, stdio: "inherit" });
   const dir = mkdtempSync(resolve(out, "ui-"));
@@ -16,7 +16,7 @@ export async function withApp(args, out, drive) {
   const app = spawn(
     "../../.scratch/target/app/debug/unblock",
     [...args, "--inspect-socket", relative(cwd, path)],
-    { cwd, stdio: "inherit" },
+    { cwd, env, stdio: "inherit" },
   );
   const exited = once(app, "exit");
   let socket;

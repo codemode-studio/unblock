@@ -91,9 +91,25 @@ export const make = (
 } => ({
   descriptor: {
     kind: "events.topic",
-    title: "When an event is published",
+    title: "Event topic",
     description:
       "When a space event matches a topic pattern (such as ci.failed, ci.* or bot.#) and optional key-value payload match.",
+    icon: "automations",
+    fields: [
+      {
+        name: "topic",
+        label: "Topic",
+        kind: "text",
+        required: true,
+        placeholder: "ci.failed or ci.*",
+      },
+      {
+        name: "match",
+        label: "Match",
+        kind: "key-value",
+        placeholder: "repo=donnes/monodrive",
+      },
+    ],
   },
   implementation: {
     check: checkTrigger,

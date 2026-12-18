@@ -180,6 +180,91 @@ export const check = Effect.fnUntraced(function* (id: string, root: string) {
     }
   }
 
+  const validAsset = Effect.fnUntraced(function* (file: string, limit: number) {
+    const resolved = yield* Effect.all([fs.realPath(root), fs.realPath(file), fs.stat(file)]).pipe(
+      Effect.option,
+    );
+    if (resolved._tag === "None" || !resolved.value[1].startsWith(resolved.value[0] + path.sep)) {
+      problems.push({
+        file,
+        message: "Extension assets must be files inside the extension folder.",
+      });
+      return false;
+    }
+    if (resolved.value[2].type !== "File" || resolved.value[2].size > BigInt(limit)) {
+      problems.push({ file, message: `Expected a file of at most ${limit} bytes.` });
+      return false;
+    }
+    return true;
+  });
+  const iconsFolder = path.join(root, "icons");
+  const hasIcons = yield* fs.stat(iconsFolder).pipe(
+    Effect.map((info) => info.type === "Directory"),
+    Effect.catch(() => Effect.succeed(false)),
+  );
+  if (hasIcons) {
+    const iconNames = yield* fs
+      .readDirectory(iconsFolder)
+      .pipe(Effect.catch(() => Effect.succeed<Array<string>>([])));
+    for (const name of iconNames.toSorted()) {
+      if (name.startsWith(".")) continue;
+      const file = path.join(iconsFolder, name);
+      if (!name.endsWith(".svg")) {
+        problems.push({ file, message: "Extension icons must be .svg files." });
+        continue;
+      }
+      const stem = name.slice(0, -4);
+      if (!/^[a-z0-9][a-z0-9-]*$/.test(stem)) {
+        problems.push({ file, message: `${name} must use a lowercase kebab-case filename.` });
+        continue;
+      }
+      if (!(yield* validAsset(file, 64 * 1024))) continue;
+      const svg = yield* fs.readFileString(file).pipe(
+        Effect.mapError((error) => `Could not read ${name}: ${error.message}`),
+        Effect.result,
+      );
+      if (svg._tag === "Failure") {
+        problems.push({ file, message: svg.failure });
+      } else if (!svg.success.includes("<svg")) {
+        problems.push({ file, message: `${name} must contain an <svg> element.` });
+      }
+    }
+  }
+
+  if (manifest._tag === "Success" && manifest.success.views !== undefined) {
+    const resolvedRoot = path.resolve(root);
+    const seen = new Set<string>();
+    for (const view of manifest.success.views) {
+      const viewId = view.id.trim();
+      const viewEntry = view.entry.trim();
+      if (!viewId.startsWith(id + ".") || seen.has(viewId)) {
+        problems.push({
+          file: manifestFile,
+          message: `Duplicate or unqualified view id "${view.id}".`,
+        });
+        continue;
+      }
+      seen.add(viewId);
+      const viewFile = path.resolve(resolvedRoot, viewEntry);
+      if (
+        !viewFile.startsWith(path.join(resolvedRoot, "views") + path.sep) ||
+        !viewFile.endsWith(".js")
+      ) {
+        problems.push({
+          file: manifestFile,
+          message: `View "${viewId}" entry "${viewEntry}" must be a .js file inside the extension.`,
+        });
+        continue;
+      }
+      if (!(yield* fs.exists(viewFile))) {
+        problems.push({
+          file: viewFile,
+          message: `View "${viewId}" entry "${viewEntry}" does not exist.`,
+        });
+      } else yield* validAsset(viewFile, 256 * 1024);
+    }
+  }
+
   const packageFolders: Array<string> = [];
   const types = new Set([...IMPORTABLE, "@types/node", ...offered.map(packageName)]);
   for (const name of types) {

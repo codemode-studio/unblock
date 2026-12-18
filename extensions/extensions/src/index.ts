@@ -1,6 +1,11 @@
 import { Caller } from "@unblock/contracts/caller";
 import type { CommandExposure } from "@unblock/contracts/command";
-import { ExtensionId, ExtensionStatus } from "@unblock/contracts/extension";
+import {
+  ExtensionIcon,
+  ExtensionId,
+  ExtensionStatus,
+  ExtensionViewSource,
+} from "@unblock/contracts/extension";
 import { Collection, Command, Extension, Extensions, Store, Stream } from "@unblock/sdk";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -41,6 +46,24 @@ const List = Command.make("extensions.list", {
   expose,
   input: Schema.Struct({}),
   output: Schema.Array(ExtensionStatus),
+});
+
+const Icons = Command.make("extensions.icons", {
+  title: "List extension icons",
+  description: "SVG icons shipped by active extensions in their icons/ folders.",
+  access: "read",
+  expose: ["cli"],
+  input: Schema.Struct({}),
+  output: Schema.Struct({ icons: Schema.Array(ExtensionIcon) }),
+});
+
+const Views = Command.make("extensions.views", {
+  title: "List extension views",
+  description: "Dynamic JS view modules declared by active extensions.",
+  access: "read",
+  expose: ["cli"],
+  input: Schema.Struct({}),
+  output: Schema.Struct({ views: Schema.Array(ExtensionViewSource) }),
 });
 
 const Create = Command.make("extensions.create", {
@@ -218,6 +241,24 @@ export default Extension.make({
 
     yield* Command.handle(List, () =>
       Effect.map(extensions.list, (all) => all.toSorted((a, b) => a.id.localeCompare(b.id))),
+    );
+
+    yield* Command.handle(Icons, (_, caller) =>
+      Effect.andThen(
+        requireLocalPerson(caller, "read extension icons"),
+        Effect.map(extensions.icons, (icons) => ({
+          icons: icons.toSorted((a, b) => a.name.localeCompare(b.name)),
+        })),
+      ),
+    );
+
+    yield* Command.handle(Views, (_, caller) =>
+      Effect.andThen(
+        requireLocalPerson(caller, "read extension views"),
+        Effect.map(extensions.views, (views) => ({
+          views: views.toSorted((a, b) => a.id.localeCompare(b.id)),
+        })),
+      ),
     );
 
     yield* Command.handle(Create, ({ id, name, description }) =>

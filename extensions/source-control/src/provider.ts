@@ -69,6 +69,18 @@ export interface ChangeRequestAddress {
   readonly number: number;
 }
 
+/** One repository returned by a code host provider for live pickers (e.g. automations). */
+export const RepositorySummary = Schema.Struct({
+  fullName: Schema.String,
+  description: Schema.optional(Schema.String),
+  private: Schema.optional(Schema.Boolean),
+});
+export type RepositorySummary = typeof RepositorySummary.Type;
+export interface RepositoryList {
+  readonly items: ReadonlyArray<RepositorySummary>;
+  readonly truncated: boolean;
+}
+
 export interface Implementation {
   /** The accounts the host's command is signed in to on `host`, checked with the host, so it may reach the network. */
   readonly signedIn: (host: string) => Effect.Effect<ReadonlyArray<SignedIn>, Unavailable>;
@@ -99,6 +111,11 @@ export interface Implementation {
   readonly connect: (
     account: Account,
   ) => Effect.Effect<Connection, never, Scope.Scope | SourceControlHost>;
+  /** Lists repositories accessible to `account` (optionally filtered by `query`) for live pickers. */
+  readonly repositories?: (
+    account: Account,
+    query?: string,
+  ) => Effect.Effect<RepositoryList, Unavailable>;
 }
 
 export const point = ExtensionPoint.make<Descriptor, Implementation>("source-control/provider");

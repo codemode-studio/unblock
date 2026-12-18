@@ -13,6 +13,7 @@ const {
   menu,
   feedback,
   icon,
+  setExtensionIcons,
   iconButton,
   label,
   menuItem,
@@ -44,6 +45,8 @@ const reasonLabels = {
 const outgoing = [];
 let serial = 0;
 let currentPage = null;
+let currentDialog = null;
+const active = () => currentDialog ?? currentPage;
 let onSelect = null;
 let activeThread = null;
 const ctx = {
@@ -128,6 +131,7 @@ const settings = {
   remoteUiKey: null,
   writeKey: null,
   writeId: null,
+  writeTarget: null,
   group: "all",
   filter: "",
   editingId: null,
@@ -159,12 +163,60 @@ const loaders = {
 };
 const spaceManager = require("./spaces")({ ctx, invoke, open });
 let extensionWatch;
-const unavailable = new Set();
-const enabled = (id) => !unavailable.has(id);
+const assets = new Map();
+let iconsKey, viewsKey;
+let appearance = "dark",
+  themeKey,
+  appliedTheme;
+function resolveTheme() {
+  const selected = settings.local.find((entry) => entry.id === "themes.selected")?.value;
+  const scheme =
+    selected?.scheme === "light" || selected?.scheme === "dark" ? selected.scheme : appearance;
+  const id = selected?.[scheme];
+  if (!id) return;
+  const key = JSON.stringify([
+    scheme,
+    id,
+    selected.sans,
+    selected.mono,
+    selected.sansSize,
+    selected.monoSize,
+  ]);
+  if (appliedTheme === key) return;
+  appliedTheme = key;
+  themeKey = invoke("themes.resolve", { id, appearance: scheme });
+}
+function systemAppearance(value) {
+  appearance = value;
+  ctx.appearance = value;
+  resolveTheme();
+}
+function loadAssets(kind) {
+  const needed = Array.from(assets.values()).some((status) =>
+    kind === "icons" ? status.hasIcons || status.icon?.includes("/") : status.views?.length,
+  );
+  const kept = (ctx[kind] ?? []).filter((asset) => assets.has(asset.extensionId));
+  ctx[kind] = needed ? kept : [];
+  if (kind === "icons") setExtensionIcons(ctx.icons);
+  return needed ? invoke("extensions." + kind, {}) : null;
+}
+const extensionStates = new Map();
+function enabled(id) {
+  const state = extensionStates.get(id);
+  return !state || state === "active" || state === "warning";
+}
 
 function trackAvailability(status) {
-  if (status.state === "active") unavailable.delete(status.id);
-  else unavailable.add(status.id);
+  extensionStates.set(
+    status.id,
+    status.error && status.state === "active" ? "warning" : status.state,
+  );
+  if (
+    status.state === "active" &&
+    (status.hasIcons || status.icon?.includes("/") || status.views?.length)
+  )
+    assets.set(status.id, status);
+  else assets.delete(status.id);
 }
 
 function extensionChanges(events) {
@@ -172,18 +224,39 @@ function extensionChanges(events) {
   const hadMachines = enabled("machines");
   for (const event of events) {
     if (event._tag === "Snapshot") {
-      unavailable.clear();
+      extensionStates.clear();
+      assets.clear();
       for (const status of event.extensions) trackAvailability(status);
     } else if (event._tag === "Updated") trackAvailability(event.status);
-    else if (event._tag === "Removed") unavailable.add(event.id);
+    else if (event._tag === "Removed") {
+      extensionStates.set(event.id, "removed");
+      assets.delete(event.id);
+    }
   }
+  ctx.extensionStates = extensionStates;
+  const selected = settings.local.find((e) => e.id === "themes.selected")?.value;
+  if (
+    events.some((event) => {
+      const owner = event.status?.id ?? event.id;
+      return owner && [selected?.light, selected?.dark].some((id) => id?.startsWith(owner + "."));
+    })
+  ) {
+    appliedTheme = null;
+    resolveTheme();
+  }
+  iconsKey = loadAssets("icons");
+  viewsKey = loadAssets("views");
   if (hadMachines && !enabled("machines")) {
     ctx.localMachine = ctx.machineKey = settings.linksKey = null;
     settings.links = [];
     if (settings.target || settings.requested) selectMachine(null);
   }
   pages.get("extensions")?.updateStatuses(events);
-  if (!enabled(currentPage)) close();
+  if (!enabled(currentDialog)) currentDialog = null;
+  if (!enabled(currentPage)) {
+    currentPage = null;
+    inbox.follow = false;
+  }
   if (!hadBots && enabled("bots")) fetchBots();
 }
 let setupCheck;
@@ -195,7 +268,7 @@ function initialWorkspace(empty) {
   if (!initial || !settings.subscribed) return false;
   initial = false;
   if (!empty) return false;
-  if (!currentPage && !ctx.preferences["threads.defaultModel"])
+  if (!active() && !ctx.preferences["threads.defaultModel"])
     setupCheck = invoke("extensions.setupStatus", {});
   return true;
 }
@@ -239,7 +312,16 @@ function invoke(id, input) {
 }
 
 function close(result) {
-  if (currentPage === "setup" && result?.completed) completeSetup();
+  if (currentDialog) {
+    if (currentDialog === "setup" && result?.completed) completeSetup();
+    currentDialog = null;
+    return;
+  }
+  showThread();
+}
+
+function showThread() {
+  currentDialog = null;
   setupCheck = null;
   inbox.follow = false;
   currentPage = null;
@@ -247,13 +329,14 @@ function close(result) {
 
 function activateThread(threadId) {
   if (!threadId) return;
-  close();
   onSelect?.(threadId);
 }
 
 function pickModel(projectId) {
   const projectModel = projectId ? ctx.projects.get(projectId)?.defaultModelSelection : null;
   if (projectModel?.instanceId && projectModel?.model) return projectModel;
+  const defaultModel = ctx.preferences["threads.defaultModel"];
+  if (defaultModel?.instanceId && defaultModel?.model) return defaultModel;
   if (activeThread?.modelSelection?.instanceId && activeThread?.modelSelection?.model)
     return activeThread.modelSelection;
   if (Array.isArray(providers)) {
@@ -393,6 +476,7 @@ function invokeSetting(command, input, target = settings.target) {
 }
 
 function showSettings(target, items = null, ui = null) {
+  if (target?.remote) settings.initialProjectId = null;
   settings.target = target;
   settings.remote = items;
   settings.remoteUi = target?.remote ? (ui ?? { pages: [], sections: [] }) : null;
@@ -425,12 +509,15 @@ function fetchHandoff(threadId) {
   handoff.optionsKey = invoke("threads.handoffOptions", { threadId });
 }
 
-function open(page) {
+function open(page, initialProjectId) {
   if (!enabled(page)) return;
   setupCheck = null;
-  currentPage = page;
+  if (["inbox", "bots", "extensions", "machines"].includes(page)) {
+    currentDialog = null;
+    currentPage = page;
+  } else currentDialog = page;
   if (page === "spaces" || page === "new-space") {
-    currentPage = "settings";
+    currentDialog = "settings";
     settings.group = "spaces";
     settings.filter = "";
     settings.editingId = null;
@@ -451,7 +538,7 @@ function open(page) {
           ctx,
           open,
           close: (result) => {
-            if (currentPage === page) close(result);
+            if (active() === page) close(result);
           },
         }),
       );
@@ -469,11 +556,12 @@ function open(page) {
     return;
   }
   if (page === "settings" || page === "providers") {
-    currentPage = "settings";
+    currentDialog = "settings";
     settings.editingId = null;
-    settings.group = page === "providers" ? page : "general";
+    settings.initialProjectId = initialProjectId;
+    settings.group = initialProjectId ? "projects" : page === "providers" ? page : "general";
     settingsView.onOpen();
-    selectMachine(null);
+    selectMachine(initialProjectId ? ctx.localMachine : null);
     fetchSettings();
     return;
   }
@@ -495,16 +583,47 @@ function open(page) {
 }
 
 function toggle(page) {
-  if (currentPage === page) close();
+  if (active() === page) close();
   else open(page);
 }
 
 function receive(frame) {
   if (!frame?.id?.startsWith("pages:")) return false;
 
+  if (frame.id === themeKey) {
+    themeKey = null;
+    if (!frame.result?.colors) {
+      appliedTheme = null;
+      return true;
+    }
+    const selected = settings.local.find((entry) => entry.id === "themes.selected")?.value;
+    return {
+      palette: frame.result.colors,
+      typography: {
+        sans: selected?.sans ?? frame.result.fonts?.sans ?? "Geist",
+        mono: selected?.mono ?? frame.result.fonts?.mono ?? "Geist Mono",
+        sansSize: selected?.sansSize ?? 14,
+        monoSize: selected?.monoSize ?? 13,
+      },
+    };
+  }
+  if (frame.id === iconsKey) {
+    iconsKey = null;
+    ctx.icons = frame.result?.icons ?? [];
+    setExtensionIcons(ctx.icons);
+    return true;
+  }
+  if (frame.id === viewsKey) {
+    viewsKey = null;
+    ctx.views = frame.result?.views ?? [];
+    return true;
+  }
   if (frame.id === extensionWatch) {
     if (frame.chunk) extensionChanges(frame.result);
-    else extensionWatch = null;
+    else {
+      extensionWatch = null;
+      ctx.extensionStates = null;
+    }
     return true;
   }
   if (frame.id === setupCheck) {
@@ -512,7 +631,7 @@ function receive(frame) {
     if (
       !frame.error &&
       frame.result?.completed === false &&
-      !currentPage &&
+      !active() &&
       !ctx.threads.size &&
       !ctx.projects.size
     )
@@ -641,7 +760,7 @@ function receive(frame) {
         };
       } else if (threadId) {
         inbox.pendingLink = null;
-        if (inbox.follow && currentPage === "inbox" && inbox.selectedId === started?.id)
+        if (inbox.follow && active() === "inbox" && inbox.selectedId === started?.id)
           activateThread(threadId);
       }
     }
@@ -662,7 +781,7 @@ function receive(frame) {
     } else if (inbox.pendingLink) {
       const { threadId, itemId } = inbox.pendingLink;
       inbox.pendingLink = null;
-      if (inbox.follow && currentPage === "inbox" && inbox.selectedId === itemId)
+      if (inbox.follow && active() === "inbox" && inbox.selectedId === itemId)
         activateThread(threadId);
     }
     return true;
@@ -692,6 +811,14 @@ function receive(frame) {
   if (frame.id === ctx.machineKey) {
     ctx.machineKey = null;
     ctx.localMachine = frame.result ?? null;
+    if (
+      ctx.localMachine &&
+      currentDialog === "settings" &&
+      settings.initialProjectId &&
+      !settings.target &&
+      !settings.requested
+    )
+      settings.target = ctx.localMachine;
     return true;
   }
 
@@ -772,7 +899,7 @@ function receive(frame) {
     settings.subscribed = !!frame.chunk;
     if (!frame.chunk) {
       settings.stream = null;
-      if (currentPage === "settings" && !settings.listKey) fetchSettings();
+      if (currentDialog === "settings" && !settings.listKey) fetchSettings();
       return true;
     }
     for (const { item } of frame.result) {
@@ -797,6 +924,7 @@ function receive(frame) {
         );
       }
     }
+    resolveTheme();
     return true;
   }
   if (frame.id === settings.linksKey) {
@@ -857,6 +985,7 @@ function receive(frame) {
       settings.error = rpc.reason(frame.error, "Unable to load settings.");
     } else {
       settings.local = visibleSettings(frame.result);
+      resolveTheme();
     }
     return true;
   }
@@ -869,7 +998,9 @@ function receive(frame) {
 
   if (frame.id === settings.writeKey) {
     const id = settings.writeId;
-    const result = settingResult(frame);
+    const target = settings.writeTarget;
+    const result = settingResult(frame, target);
+    settings.writeTarget = null;
     settings.writeKey = null;
     settings.writeId = null;
     if (frame.error || result?.id !== id) {
@@ -878,13 +1009,14 @@ function receive(frame) {
         : rpc.reason(frame.error, "Unable to update setting.");
     } else {
       settings.error = null;
-      const scope = settings.target?.remote ? "remote" : "local";
+      const scope = target?.remote ? "remote" : "local";
       settings[scope] = settings[scope].map((entry) => (entry.id === id ? result : entry));
       if (id === "machines.name" && !settings.target?.remote) {
         if (settings.target) settings.target = { ...settings.target, name: result.value };
         ctx.localMachine = null;
         fetchMachine();
       }
+      if (scope === "local" && id === "themes.selected") resolveTheme();
       settingsView.saved(id);
     }
     return true;
@@ -964,7 +1096,13 @@ function receive(frame) {
 }
 
 function disconnect() {
+  assets.clear();
+  ctx.icons = [];
+  setExtensionIcons([]);
+  ctx.views = [];
+  themeKey = appliedTheme = iconsKey = viewsKey = null;
   extensionWatch = null;
+  ctx.extensionStates = null;
   setupCheck = null;
   if (setupSave) setupFailure();
   setupSave = null;
@@ -1019,6 +1157,7 @@ function disconnect() {
   if (settings.writeKey) {
     settings.writeKey = null;
     settings.writeId = null;
+    settings.writeTarget = null;
     settings.error = lostSetting;
   }
 
@@ -1198,7 +1337,7 @@ function renderSearch(chrome) {
 
 function defaultWorkspace(projectId) {
   const project = projectId ? ctx.projects.get(projectId) : null;
-  const raw = project?.defaultWorkspace ?? ctx.preferences["threads.defaultWorkspace"];
+  const raw = project?.defaultThreadEnvMode ?? ctx.preferences["threads.defaultWorkspace"];
   return raw === "worktree" ? "worktree" : "folder";
 }
 
@@ -1294,7 +1433,7 @@ const botInspectorView = require("./bot-inspector")({
 });
 
 function chooseBot(id) {
-  currentPage = "bots";
+  open("bots");
   bots.selectedId = id;
   bots.pairChat = null;
   bots.pairKey = null;
@@ -1306,7 +1445,7 @@ function chooseBot(id) {
 function newBot() {
   bots.confirmDelete = null;
   bots.menu = false;
-  newBotModal.show(pickModel(null) ?? ctx.preferences["threads.defaultModel"] ?? null, providers);
+  newBotModal.show(ctx.preferences["bots.defaultModel"] ?? pickModel(null), providers);
 }
 
 function selectedBot() {
@@ -1684,6 +1823,11 @@ const settingsView = require("./settings")({
   settings,
   ctx,
   invoke: invokeSetting,
+  kernelStatus() {
+    const id = "pages:" + ++serial;
+    outgoing.push({ id, method: "kernel.status" });
+    return id;
+  },
   subscribe,
   unsubscribe,
   unwrap: (frame) => settingResult(frame),
@@ -1894,22 +2038,34 @@ function render(chrome, select, thread) {
   activeThread = thread ?? null;
   if (!currentPage) return null;
   if (pages.has(currentPage)) return pages.get(currentPage).render(chrome);
-  if (currentPage === "search") return renderSearch(chrome);
   if (currentPage === "inbox") return renderInbox(chrome);
   if (currentPage === "bots") return renderBots(chrome);
-  if (currentPage === "settings") return settingsView.render(chrome);
-  if (currentPage === "handoff") return renderHandoff(chrome, thread);
+  return null;
+}
+
+function dialog(chrome) {
+  if (pages.has(currentDialog)) return pages.get(currentDialog).render(chrome);
+  if (currentDialog === "search") return renderSearch(chrome);
+  if (currentDialog === "settings") return settingsView.render(chrome);
+  if (currentDialog === "handoff") return renderHandoff(chrome, activeThread);
   return null;
 }
 
 function sync(snapshot) {
   const reconnecting = !ctx.connected && snapshot?.live?.connected;
   ctx.connected = !!snapshot?.live?.connected;
-  if (reconnecting) pages.get(currentPage)?.start();
-  if (reconnecting && currentPage === "settings" && settings.group === "spaces") {
+  if (reconnecting) {
+    if (currentPage && !pages.has(currentPage)) {
+      const previousDialog = currentDialog;
+      open(currentPage);
+      currentDialog = previousDialog;
+    } else pages.get(currentPage)?.start();
+    pages.get(currentDialog)?.start();
+  }
+  if (reconnecting && currentDialog === "settings" && settings.group === "spaces") {
     spaceManager.refresh();
     fetchSettings();
-  } else if (reconnecting && currentPage === "settings") {
+  } else if (reconnecting && currentDialog === "settings") {
     fetchSettings();
     if (settings.target?.remote) {
       settings.requested = settings.target;
@@ -1917,11 +2073,20 @@ function sync(snapshot) {
       settings.remoteUiKey = invokeSetting("settings.ui", {});
     }
   }
+  ctx.addProject = snapshot?.live?.addProjectFromSettings;
+  ctx.projectsChanged = snapshot?.live?.projectsChanged;
   ctx.projects = snapshot?.live?.projects ?? snapshot?.projectById ?? new Map();
   ctx.threads = snapshot?.threads ?? new Map();
 }
 
 module.exports = {
+  systemAppearance,
+  projectAdded: (id) => currentDialog === "settings" && settingsView.projectAdded(id),
+  projectAddError(message) {
+    if (currentDialog !== "settings" || settings.group !== "projects") return false;
+    settings.error = message;
+    return true;
+  },
   enabled,
   initialWorkspace,
   spaceManager,
@@ -1937,9 +2102,19 @@ module.exports = {
   select: activateThread,
   open,
   toggle,
-  close,
+  showThread,
   sync,
-  active: () => currentPage,
+  active,
+  dialog,
+  session: () => ({ page: currentPage, bot: currentPage === "bots" ? bots.selectedId : null }),
+  restore(saved) {
+    ctx.persistent = true;
+    if (["inbox", "bots", "extensions", "machines"].includes(saved?.page)) {
+      if (saved.page === "bots" && typeof saved.bot === "string") bots.selectedId = saved.bot;
+      currentPage = saved.page;
+    }
+  },
+  inline: () => !!currentPage,
   inboxUnread: () => inbox.unread,
   chooseBot,
   newBot,

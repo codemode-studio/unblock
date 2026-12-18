@@ -1,12 +1,12 @@
 import { rank } from "@unblock/contracts/caller";
-import { Calls, DataDirectory, Extension, Extensions, Machine } from "@unblock/sdk";
+import { Calls, DataDirectory, Extension, Extensions, Machine, Setting } from "@unblock/sdk";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import * as Commands from "./commands.ts";
 import * as Engine from "./engine.ts";
-import type { AccessMode } from "./model.ts";
+import { type AccessMode, ModelSelection } from "./model.ts";
 
 const runLevel = (mode: AccessMode): AccessMode =>
   rank(mode) >= rank("auto-accept-edits") ? mode : "auto-accept-edits";
@@ -56,6 +56,9 @@ const ThreadWaitResult = Schema.Struct({
 const Project = Schema.Struct({ project: Schema.Struct({ workspaceRoot: Schema.String }) });
 const AddedProject = Schema.Struct({ project: Schema.Struct({ id: Schema.String }) });
 const CreatedAutomation = Schema.Struct({ automation: Schema.Struct({ id: Schema.String }) });
+const RoutineProjects = Schema.Struct({
+  automations: Schema.Array(Schema.Struct({ id: Schema.String, projectId: Schema.String })),
+});
 
 const makeThreads = (calls: Calls.Calls["Service"]): Engine.Threads => {
   const call = <S extends Schema.Top>(
@@ -140,6 +143,28 @@ const makeThreads = (calls: Calls.Calls["Service"]): Engine.Threads => {
           )
           .pipe(Effect.ignore);
         return added.project.id;
+      }),
+    moveMemoryRoutines: (bot, previousProjectId, projectId) =>
+      Effect.gen(function* () {
+        const { automations } = yield* call(
+          bot.accessMode,
+          "automations.list",
+          {},
+          RoutineProjects,
+        );
+        for (const routine of automations) {
+          if (routine.projectId !== previousProjectId || !bot.routines?.includes(routine.id))
+            continue;
+          yield* call(
+            bot.accessMode,
+            "automations.update",
+            {
+              automationId: routine.id,
+              projectId,
+            },
+            CreatedAutomation,
+          );
+        }
       }),
     removeMemoryProject: (bot, projectId) =>
       calls
@@ -347,6 +372,44 @@ const makeThreads = (calls: Calls.Calls["Service"]): Engine.Threads => {
 
 export default Extension.make({
   activate: Effect.gen(function* () {
+    yield* Setting.declarePage({
+      id: "bots",
+      titleKey: "page.bots.title",
+      icon: "agent",
+      navGroupKey: "navGroup.workspace",
+      order: 105,
+      scopes: ["user", "space"],
+    });
+    yield* Setting.declareSection({
+      id: "bots.defaultModel",
+      page: "bots",
+      titleKey: "section.newBots",
+      sectionOrder: 10,
+      order: 10,
+      scopes: ["user", "space"],
+      view: "bots.settings.defaultModel",
+      settings: ["bots.defaultModel"],
+      searchTerms: [
+        { titleKey: "setting.defaultModel.label", keywords: ["model", "default", "bots"] },
+      ],
+    });
+    yield* Setting.declare(
+      Setting.make("bots.defaultModel", {
+        title: "Default model for new bots",
+        description: "New bots use the Providers default unless you choose another model.",
+        schema: Schema.NullOr(ModelSelection),
+        default: null,
+        ui: {
+          page: "bots",
+          sectionKey: "section.newBots",
+          sectionOrder: 10,
+          order: 10,
+          scopes: ["user", "space"],
+          labelKey: "setting.defaultModel.label",
+          hidden: true,
+        },
+      }),
+    );
     const calls = yield* Calls.Calls;
     const machine = yield* Machine.Machine;
     const { path: dataDir } = yield* DataDirectory;

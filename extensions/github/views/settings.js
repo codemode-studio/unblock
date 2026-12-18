@@ -51,7 +51,7 @@ function sanitizeLogins(message, logins) {
   return out;
 }
 
-module.exports = function createGithubSettingsViews(host) {
+module.exports = function createGithubSettingsViews(host, folder) {
   const byHost = new Map();
   let lastScopeKey = null;
 
@@ -106,7 +106,7 @@ module.exports = function createGithubSettingsViews(host) {
     entry.error = null;
     const currentEpoch = entry.epoch;
     entry.readKey = {
-      id: host.invoke("source-control.accounts", { host: entry.host }),
+      id: host.invoke("source-control.accounts", { host: entry.host, folder }),
       epoch: currentEpoch,
     };
   }
@@ -119,7 +119,11 @@ module.exports = function createGithubSettingsViews(host) {
     entry.error = null;
     const currentEpoch = entry.epoch;
     entry.saveKey = {
-      id: host.invoke("source-control.chooseAccount", { host: entry.host, login }),
+      id: host.invoke("source-control.chooseAccount", {
+        host: entry.data?.host ?? entry.host,
+        folder,
+        login,
+      }),
       epoch: currentEpoch,
       state,
     };
@@ -196,7 +200,9 @@ module.exports = function createGithubSettingsViews(host) {
         menuItem({
           key: "github-account-option-active",
           title: "Automatic",
-          detail: "Follow the active account in GitHub CLI.",
+          detail: folder
+            ? "Use the account for this host."
+            : "Follow the active account in GitHub CLI.",
           wrapDetail: true,
           marked: !pinnedLogin,
           onPress: () => chooseAccount(entry, null, state),
@@ -280,13 +286,17 @@ module.exports = function createGithubSettingsViews(host) {
         const entry = entryFor(hostName);
         const hostAccounts = state.byId.get("source-control.accounts")?.value;
         const projectAccounts = state.byId.get("source-control.projectAccounts")?.value;
-        const pinnedLogin =
-          hostAccounts &&
-          typeof hostAccounts === "object" &&
-          typeof hostAccounts[hostName] === "string"
+        const pinnedLogin = folder
+          ? entry.data?.chosen?.by === "project"
+            ? entry.data.chosen.login
+            : undefined
+          : hostAccounts &&
+              typeof hostAccounts === "object" &&
+              typeof hostAccounts[hostName] === "string"
             ? hostAccounts[hostName]
             : undefined;
         const hasRepoOverrides =
+          !folder &&
           projectAccounts &&
           typeof projectAccounts === "object" &&
           Object.keys(projectAccounts).some((key) => key.startsWith(hostName + "/"));
@@ -349,7 +359,7 @@ module.exports = function createGithubSettingsViews(host) {
 
         let pickerTrigger = null;
         let dropdown = null;
-        if (accounts.length > 1 || pinnedLogin) {
+        if (accounts.length > 1 || pinnedLogin || (folder && accounts.length)) {
           const picker = renderAccountChoice(
             entry,
             pinnedLogin,
@@ -367,7 +377,7 @@ module.exports = function createGithubSettingsViews(host) {
             shrink: false,
           });
         } else if (signedOut) {
-          const loginCmd = "gh auth login --hostname " + hostName;
+          const loginCmd = "gh auth login --hostname " + (entry.data?.host ?? hostName);
           pickerTrigger = copyText(
             {
               text: loginCmd,
@@ -410,7 +420,7 @@ module.exports = function createGithubSettingsViews(host) {
                     icon("github", "text-strong", 18),
                   ]),
                   col({ grow: 1, minW: 0, gap: 2 }, [
-                    label("GitHub", "body", {
+                    label(folder ? "GitHub account" : "GitHub", "body", {
                       size: 14,
                       lineHeight: 20,
                       color: "text-strong",
@@ -659,4 +669,9 @@ module.exports = function createGithubSettingsViews(host) {
       },
     },
   };
+};
+
+module.exports.forProject = function forProject(host, project, repository) {
+  if (repository?.canonicalKey?.split("/")[0] !== "github.com") return null;
+  return module.exports(host, project.workspaceRoot)["github.settings.accounts"];
 };

@@ -1361,3 +1361,131 @@ fn sidebar_settled_does_not_jump_when_collapsing_large_active_list() {
         );
     }
 }
+
+#[test]
+fn persistent_draft_uses_the_known_project_before_listing_finishes() {
+    let (mut rt, _) = live_runtime();
+    rt.update(|s, _| {
+        s.shell
+            .script
+            .call(
+                "restore",
+                [Data::from_json(&json!({"selection":"new","project":"p"}))],
+            )
+            .unwrap()
+    });
+    restore_sidebar(&mut rt);
+    assert_eq!(
+        element(&rt, "header-project").text.as_deref(),
+        Some("Project")
+    );
+}
+
+#[test]
+fn persistent_inbox_stays_open_when_the_background_thread_has_disappeared() {
+    let (mut rt, rx) = live_runtime();
+    rt.update(|s, _| {
+        s.shell
+            .script
+            .call(
+                "restore",
+                [Data::from_json(&json!({"selection":"gone","page":"inbox"}))],
+            )
+            .unwrap()
+    });
+    receive(
+        &mut rt,
+        chunk(
+            "1",
+            json!({"kind":"snapshot","rows":[],"projects":[],"olderSettled":[]}),
+        ),
+    );
+    rt.frame(0.3);
+    assert!(rt.find("page-inbox").is_some());
+    let check = rx
+        .try_iter()
+        .find(|f| f["params"]["id"] == "threads.exists")
+        .unwrap();
+    reply(&mut rt, &check, json!({"exists":false}));
+    rt.frame(0.3);
+    assert!(rt.find("page-inbox").is_some());
+}
+
+#[test]
+fn persistent_launch_preserves_a_draft_and_sidebar_toggled_before_restore() {
+    let (mut rt, _) = live_runtime();
+    rt.frame(0.2);
+    rt.click("new-thread");
+    rt.frame(0.2);
+    assert!(rt.find("composer-new").is_some());
+    rt.click("toggle");
+    rt.frame(0.3);
+    rt.update(|s, _| {
+        s.shell
+            .script
+            .call(
+                "restore",
+                [Data::from_json(
+                    &json!({"selection":"t","showSidebar":true}),
+                )],
+            )
+            .unwrap()
+    });
+    receive(
+        &mut rt,
+        chunk(
+            "1",
+            json!({"kind":"snapshot","rows":[],"projects":[],"olderSettled":[]}),
+        ),
+    );
+    rt.frame(0.3);
+    assert!(
+        rt.find("composer-new").is_some(),
+        "restore displaced the new draft"
+    );
+    assert!(
+        rt.find("new-thread").is_none(),
+        "restore reopened the sidebar"
+    );
+}
+
+#[test]
+fn persistent_group_draft_restores_only_in_its_project() {
+    for (project, expected) in [("p", json!("review")), ("elsewhere", Value::Null)] {
+        let (mut rt, _rx) = live_runtime();
+        rt.update(|s, _| {
+            s.shell
+                .script
+                .call(
+                    "restore",
+                    [Data::from_json(&json!({
+                        "selection":"new","project":project,"group":"review","draftDetached":true
+                    }))],
+                )
+                .unwrap()
+        });
+        receive(
+            &mut rt,
+            chunk(
+                "1",
+                json!({
+                    "kind":"snapshot", "rows":[{
+                        "threadId":"t","projectId":"p","title":"Review","section":"active",
+                        "orderKey":"a","updatedAt":"2026-12-15T10:10:00Z",
+                        "group":{"id":"review","name":"Reviews"},
+                        "providerInstanceId":"scripted","modelSelection":{"instanceId":"scripted","model":"scripted-model"}
+                    }],"projects":[{"id":"p","workspaceRoot":"/repo","title":"Project"}],"olderSettled":[]
+                }),
+            ),
+        );
+        rt.frame(0.2);
+        rt.update(|s, _| {
+            let Some(Ok(Data::String(session))) = s.shell.eval("session", &[]) else {
+                panic!("missing session")
+            };
+            let saved: Value = serde_json::from_str(&session).unwrap();
+            assert_eq!(saved["group"], expected);
+            assert_eq!(saved["draftDetached"] == true, project == "p");
+        });
+    }
+}

@@ -1,4 +1,5 @@
 {
+  "icon": "theme",
   "name": "Themes",
   "version": "0.1.0",
   "description": "The default theme, and the list of themes other extensions provide."

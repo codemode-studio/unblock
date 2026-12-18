@@ -232,12 +232,13 @@ const handlersFor = (transport: Caller, limits?: Limits) =>
             }
             const ceiling = yield* ceilingOf(headers);
             const current = yield* capped(devices.linkLevelOf, narrowed(ceiling, caller));
-            const { version } = yield* process.info;
+            const { version, testKernel } = yield* process.info;
             const name = yield* devices.name;
             const starting = yield* start.progress;
             return {
               protocol: PROTOCOL_VERSION,
               version,
+              ...(testKernel ? { testKernel } : {}),
               machine: { id: machine, ...(name === undefined ? {} : { name }) },
               caller: summaryOf(current),
               ...(starting === undefined ? {} : { starting }),

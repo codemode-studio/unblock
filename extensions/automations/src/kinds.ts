@@ -153,6 +153,7 @@ export const Schedule: {
     title: "On a schedule",
     description:
       "Every few minutes, at a time of day on chosen weekdays, by a cron expression, or once.",
+    icon: "clock",
   },
   implementation: { check: schedule, nextAfter },
 };
@@ -162,6 +163,8 @@ export const Manual: typeof Schedule = {
     kind: "manual",
     title: "By hand",
     description: "Runs when automations.run is called, from the app, `un run` or an agent.",
+    icon: "play",
+    fields: [],
   },
   implementation: { check: (trigger) => Effect.succeed({ id: trigger.id, kind: trigger.kind }) },
 };

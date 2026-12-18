@@ -627,6 +627,7 @@ function modelMenu(pick, providers, change, actions, dismiss = close) {
   const choose = ({ provider, model }) => {
     const stay = actions?.keepOpen;
     if (change && pick.provider === provider.id && pick.slug === model.slug) {
+      if (actions?.inherited) change();
       return stay ? undefined : dismiss();
     }
     pick.provider = provider.id;
@@ -1183,6 +1184,7 @@ function settingsModelPicker({
   writer,
   inline,
   value,
+  inherited,
   placeholder,
   labelPrefix,
   providers,
@@ -1328,6 +1330,7 @@ function settingsModelPicker({
     );
   const actions = {
     keepOpen: !writer,
+    inherited,
     catalogPending: providers === null,
     catalogError: error,
     refreshModels: refresh,

@@ -207,9 +207,6 @@ fn terminal_errors_preserve_controller_when_safe_and_drop_when_lost() {
     assert!(rt.find("terminal-prompt").is_some());
     assert!(shows(&rt, "keep draft"));
 
-    rt.click("terminal-menu");
-    rt.frame(0.2);
-    let _list = rx.try_recv().unwrap();
     rt.click("terminal-end");
     rt.frame(0.2);
     rt.click("terminal-end-confirm");
@@ -483,4 +480,74 @@ fn files_virtual_reveal_and_controls_preserve_identity_and_selection() {
         rt.find("entry-file_180.ts").is_some(),
         "Reveal in Files did not scroll virtualized tree to deep entry"
     );
+}
+
+#[test]
+fn terminal_new_tab_restores_each_shell_and_close_requires_focus() {
+    let (mut rt, rx, _, first) = started_terminal();
+    rt.click("terminal-new");
+    rt.frame(0.3);
+    let open = rx.try_recv().unwrap();
+    assert_eq!(open["params"]["id"], "terminal.open");
+    let mut second = first.clone();
+    second["terminalId"] = json!(23);
+    reply(&mut rt, &open, second.clone());
+    assert!(rt.find("panel-tab-terminal-2").is_some());
+    assert!(rt.find("panel-tab-terminal-1").is_some());
+    let activate = |rt: &mut Runtime<Window>, terminal_id| {
+        let list = rx
+            .try_iter()
+            .find(|f| f["params"]["id"] == "terminal.list")
+            .expect("refresh terminal list on tab change");
+        reply(rt, &list, json!({"terminals":[first,second]}));
+        let watcher = rx.try_recv().unwrap();
+        assert_eq!(watcher["params"]["input"]["terminalId"], terminal_id);
+        watcher
+    };
+    activate(&mut rt, 23);
+    rt.click("panel-tab-terminal-1");
+    rt.frame(0.3);
+    let watcher = activate(&mut rt, 17);
+    deliver(
+        &mut rt,
+        watcher["id"].as_str().unwrap(),
+        json!({"type":"snapshot","terminal":first,"attachmentId":"back","role":"controller","screen":""}),
+    );
+    reply(
+        &mut rt,
+        &rx.try_recv().unwrap(),
+        json!({"terminal":first,"text":"shell ready\n"}),
+    );
+    let shortcut = rune::KeyEvent {
+        key: rune::Key::Command('w'),
+        mods: rune::Mods {
+            ctrl: true,
+            ..Default::default()
+        },
+    };
+    rt.click("composer-t");
+    rt.frame(0.2);
+    rt.key(shortcut.clone());
+    rt.key_up(shortcut.clone());
+    rt.frame(0.2);
+    assert!(rt.find("terminal-end-dialog").is_none());
+    rt.click("terminal-focus");
+    rt.frame(0.2);
+    rt.key(shortcut.clone());
+    rt.key_up(shortcut);
+    rt.frame(0.2);
+    assert!(rt.find("terminal-end-dialog").is_some());
+    assert!(rx.try_recv().is_err());
+    rt.click("terminal-end-confirm");
+    rt.frame(0.2);
+    let close = rx.try_recv().unwrap();
+    assert_eq!(
+        close["params"],
+        json!({"id":"terminal.close","input":{"threadId":"t","terminalId":17}})
+    );
+    reply(&mut rt, &close, json!({}));
+    rt.frame(0.3);
+    assert!(rt.find("panel-tab-terminal-1").is_none());
+    assert!(rt.find("panel-tab-terminal-2").is_some());
+    activate(&mut rt, 23);
 }

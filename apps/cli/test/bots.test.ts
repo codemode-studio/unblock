@@ -159,11 +159,11 @@ describe("bots", () => {
     async () => {
       const result = await kernel.run(
         Effect.gen(function* () {
+          yield* invoke("settings.set", { id: "bots.defaultModel", value: scripted });
           const { bot } = yield* invoke<{ bot: BotRecord }>("bots.create", {
             name: "Chief of Staff",
             instructions: "Track releases and coordinate bots.",
             avatar: { color: "blue", glyph: "C" },
-            modelSelection: scripted,
             accessMode: "auto-accept-edits",
           });
           yield* invoke("bots.memoryWrite", {

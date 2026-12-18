@@ -1,3 +1,9 @@
 {
-  "page.general.title": "General"
+  "page.about.title": "About",
+  "page.general.title": "General",
+  "section.developer": "Developer",
+  "setting.updateTrack.label": "Update track",
+  "setting.updateTrack.stable": "Stable",
+  "setting.updateTrack.nightly": "Nightly",
+  "setting.developerTools.label": "Show developer tools"
 }

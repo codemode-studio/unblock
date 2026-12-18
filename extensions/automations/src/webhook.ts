@@ -956,6 +956,15 @@ export const make = Effect.fnUntraced(function* (options: {
       title: "On a webhook",
       description:
         "Runs when an authenticated HTTP POST arrives at this automation's loopback webhook endpoint, with optional HMAC-SHA256 verification and header/body filters.",
+      icon: "link",
+      fields: [
+        {
+          name: "idempotencyHeader",
+          label: "Idempotency header",
+          kind: "text",
+          placeholder: "X-Delivery-Id (optional)",
+        },
+      ],
     },
     implementation,
     endpoint,

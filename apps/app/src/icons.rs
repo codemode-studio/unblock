@@ -25,7 +25,10 @@ static ICONS: &[Icon] = &[
         "grokBuild",
         include_str!("../../../assets/providers/grok-build.svg"),
     ),
-    Icon::svg("gemini", include_str!("../../../assets/providers/gemini.svg")),
+    Icon::svg(
+        "gemini",
+        include_str!("../../../assets/providers/gemini.svg"),
+    ),
     Icon::svg("goose", include_str!("../../../assets/providers/goose.svg")),
     Icon::svg("qwen", include_str!("../../../assets/providers/qwen.svg")),
     Icon::svg("kimi", include_str!("../../../assets/providers/kimi.svg")),
@@ -33,7 +36,10 @@ static ICONS: &[Icon] = &[
         "mistral-vibe",
         include_str!("../../../assets/providers/mistral-vibe.svg"),
     ),
-    Icon::svg("auggie", include_str!("../../../assets/providers/auggie.svg")),
+    Icon::svg(
+        "auggie",
+        include_str!("../../../assets/providers/auggie.svg"),
+    ),
     Icon::svg(
         "copilot",
         include_str!("../../../assets/providers/copilot.svg"),
@@ -42,7 +48,10 @@ static ICONS: &[Icon] = &[
     Icon::svg("fx", include_str!("../../../assets/providers/fx.svg")),
     Icon::svg("pi", include_str!("../../../assets/providers/pi.svg")),
     Icon::svg("muse", include_str!("../../../assets/providers/muse.svg")),
-    Icon::svg("ollama", include_str!("../../../assets/providers/ollama.svg")),
+    Icon::svg(
+        "ollama",
+        include_str!("../../../assets/providers/ollama.svg"),
+    ),
     Icon::svg(
         "openrouter",
         include_str!("../../../assets/providers/openrouter.svg"),
@@ -99,6 +108,7 @@ static ICONS: &[Icon] = &[
     Icon::svg("collapse-all", include_str!("../icons/collapse-all.svg")),
     Icon::svg("left", include_str!("../icons/left.svg")),
     Icon::svg("reload", include_str!("../icons/reload.svg")),
+    Icon::svg("info", include_str!("../icons/info.svg")),
     Icon::svg("book", include_str!("../icons/book.svg")),
     Icon::svg("hammer", include_str!("../icons/hammer.svg")),
     Icon::svg("revert", include_str!("../icons/revert.svg")),
@@ -150,6 +160,10 @@ pub fn node() -> HostNode {
         let glyph = ICONS
             .iter()
             .find(|icon| icon.name == name)
+            .or_else(|| {
+                args.string("fallback")
+                    .and_then(|name| ICONS.iter().find(|icon| icon.name == name))
+            })
             .ok_or_else(|| format!("Unknown icon {name}"))?;
         let size = args.number("size").ok_or("Missing icon size")? as f32;
         if !size.is_finite() || size <= 0. {
@@ -161,5 +175,5 @@ pub fn node() -> HostNode {
             .ok_or("Unknown icon color")?;
         Ok(icon(glyph, size).color(color))
     })
-    .props(|key| matches!(key, "name" | "size" | "color"))
+    .props(|key| matches!(key, "name" | "size" | "color" | "fallback"))
 }

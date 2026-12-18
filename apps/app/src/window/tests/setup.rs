@@ -133,7 +133,8 @@ fn setup_only_advances_after_saves_and_only_offers_optional_extensions() {
         "ready providers with models belong above ACP Registry entries"
     );
     assert!(
-        (rect(&rt, "setup-provider-codex")[2] - rect(&rt, "setup-provider-claudeAgent")[2]).abs() <= 1.,
+        (rect(&rt, "setup-provider-codex")[2] - rect(&rt, "setup-provider-claudeAgent")[2]).abs()
+            <= 1.,
         "provider cards in the two-column grid must keep equal column widths: codex={:?} claude={:?}",
         rect(&rt, "setup-provider-codex"),
         rect(&rt, "setup-provider-claudeAgent")
@@ -266,7 +267,10 @@ fn providers_hide_account_details_again_when_selection_changes_and_use_the_live_
     let list = next_page_rpc(&rx, "settings.list");
     let ui = next_page_rpc(&rx, "settings.ui");
     for (name, value) in [
-        ("machines.status", json!({"machine":"local","name":"Studio"})),
+        (
+            "machines.status",
+            json!({"machine":"local","name":"Studio"}),
+        ),
         ("spaces.current", json!({"space":{"name":"Personal"}})),
         ("machines.links", json!({"links":[]})),
     ] {
@@ -276,14 +280,26 @@ fn providers_hide_account_details_again_when_selection_changes_and_use_the_live_
         &mut rt,
         &list,
         json!([
+          {"id":"threads.defaultModel","extensionId":"threads","title":"Default model","value":null,"layer":"default","ui":{"page":"providers"}},
+          {"id":"threads.fallbackModel","extensionId":"threads","title":"Fallback model","value":null,"layer":"default","ui":{"page":"providers"}},
           {"id":"agent-codex.program","extensionId":"agent-codex","title":"Executable","schema":{"type":"string"},"default":"codex","value":"codex","layer":"default","ui":{"page":"providers","mono":true}},
           {"id":"agent-codex.launchArguments","extensionId":"agent-codex","title":"Launch arguments","schema":{"type":"string"},"default":"","value":"","layer":"default","ui":{"page":"providers","mono":true}},
           {"id":"agent-claude.program","extensionId":"agent-claude","title":"Executable","schema":{"type":"string"},"default":"claude","value":"claude","layer":"default","ui":{"page":"providers","mono":true}},
         ]),
     );
     reply(&mut rt, &ui, standard_settings_ui());
-    assert!(rt.find("settings-nav").is_some(), "providers should open inside Settings");
-    setup_click(&mut rt, "settings-nav-providers");
+    assert!(
+        rt.find("settings-nav").is_some(),
+        "providers should open inside Settings"
+    );
+    rt.click("settings-filter");
+    rt.paste("model");
+    rt.frame(0.2);
+    assert!(
+        rt.find("settings-search-result-threads.fallbackModel")
+            .is_some()
+    );
+    setup_click(&mut rt, "settings-search-result-threads.defaultModel");
     reply(
         &mut rt,
         &next_page_rpc(&rx, "threads.providers"),
@@ -291,18 +307,28 @@ fn providers_hide_account_details_again_when_selection_changes_and_use_the_live_
     );
     assert_eq!(rect(&rt, "page-settings"), [212., 98., 1016., 704.]);
     assert!(rt.find("setting-input-agent-codex.program").is_some());
-    assert!(rt.find("setting-input-agent-codex.launchArguments").is_some());
+    assert!(
+        rt.find("setting-input-agent-codex.launchArguments")
+            .is_some()
+    );
     assert!(
         rt.find("setting-input-agent-claude.program").is_none(),
         "selected provider pane must not leak other providers' settings"
     );
-    assert!(rect(&rt, "provider-panes")[3] >= 304.);
+    assert!(rt.find("setting-row-threads.defaultModel").is_none());
+    assert!(rt.find("setting-row-threads.fallbackModel").is_none());
+    let panes = rect(&rt, "provider-panes");
+    assert!(panes[3] >= 304.);
+    assert!(rect(&rt, "provider-new-threads-heading")[1] - panes[1] - panes[3] >= 16.);
     assert_eq!(rect(&rt, "provider-list")[2], 222.);
     // Switching away and back must keep provider catalog cached without blinking empty
     setup_click(&mut rt, "settings-nav-general");
     setup_click(&mut rt, "settings-nav-providers");
     assert!(rt.find("provider-codex").is_some());
-    assert!(rx.try_recv().is_err(), "revisiting Providers should reuse cached catalog");
+    assert!(
+        rx.try_recv().is_err(),
+        "revisiting Providers should reuse cached catalog"
+    );
     assert!(rt.find("provider-model-toggle-mini").is_some());
     assert_eq!(
         element(&rt, "provider-model-toggle-mini").label.as_deref(),
@@ -370,6 +396,7 @@ fn providers_hide_account_details_again_when_selection_changes_and_use_the_live_
     // Add Provider modal opens with always-visible ACP search and Identity step
     setup_click(&mut rt, "provider-add");
     assert!(rt.find("add-provider-modal").is_some());
+    assert!(rt.find("add-provider-cancel").is_none());
     assert!(rt.find("add-provider-acp-search").is_some());
     setup_click(&mut rt, "add-provider-card-claudeAgent");
     assert!(rt.find("add-identity-label").is_some());
@@ -378,7 +405,10 @@ fn providers_hide_account_details_again_when_selection_changes_and_use_the_live_
     setup_click(&mut rt, "add-identity-color-blue");
     setup_click(&mut rt, "add-identity-save");
     let save_instance = next_page_rpc(&rx, "settings.set");
-    assert_eq!(save_instance["params"]["input"]["id"], "agent-claude.instances");
+    assert_eq!(
+        save_instance["params"]["input"]["id"],
+        "agent-claude.instances"
+    );
     assert_eq!(
         save_instance["params"]["input"]["value"][0]["accentColor"],
         "blue"
@@ -532,7 +562,10 @@ fn provider_oauth_sign_in_and_sign_out_flow_works_in_settings() {
     let list = next_page_rpc(&rx, "settings.list");
     let ui = next_page_rpc(&rx, "settings.ui");
     for (name, value) in [
-        ("machines.status", json!({"machine":"local","name":"Studio"})),
+        (
+            "machines.status",
+            json!({"machine":"local","name":"Studio"}),
+        ),
         ("spaces.current", json!({"space":{"name":"Personal"}})),
         ("machines.links", json!({"links":[]})),
     ] {
@@ -579,11 +612,19 @@ fn provider_oauth_sign_in_and_sign_out_flow_works_in_settings() {
 
     // Select unauthenticated Antigravity -> shows primary Sign in button, no terminal command fallback
     setup_click(&mut rt, "provider-antigravity");
-    assert!(rt.find("provider-sign-in").is_some(), "Sign in button must be visible for Antigravity");
-    assert!(rt.find("provider-copy-command").is_none(), "in-app OAuth provider must not show copy terminal command");
+    assert!(
+        rt.find("provider-sign-in").is_some(),
+        "Sign in button must be visible for Antigravity"
+    );
+    assert!(
+        rt.find("provider-copy-command").is_none(),
+        "in-app OAuth provider must not show copy terminal command"
+    );
 
     setup_click(&mut rt, "provider-sign-in");
-    let sub = rx.try_recv().expect("threads.providerAuth stream subscribe");
+    let sub = rx
+        .try_recv()
+        .expect("threads.providerAuth stream subscribe");
     assert_eq!(sub["method"], "stream.subscribe");
     assert_eq!(sub["params"]["id"], "threads.providerAuth");
     assert_eq!(sub["params"]["input"], json!({"instanceId": "antigravity"}));
@@ -671,7 +712,7 @@ fn provider_oauth_sign_in_and_sign_out_flow_works_in_settings() {
                 "driver": "antigravity",
                 "installed": true,
                 "available": true,
-                "auth": {"status": "authenticated", "label": "Google"},
+                "auth": {"status": "authenticated"},
                 "canAuthenticate": true,
                 "canLogout": true,
                 "models": [{"slug": "gemini-4-neon", "name": "Gemini 4 Neon"}]
@@ -682,7 +723,7 @@ fn provider_oauth_sign_in_and_sign_out_flow_works_in_settings() {
                 "driver": "grok",
                 "installed": true,
                 "available": true,
-                "auth": {"status": "authenticated", "label": "Grok"},
+                "auth": {"status": "authenticated", "label": "Grok API Key"},
                 "canAuthenticate": true,
                 "canLogout": true,
                 "authMethods": [
@@ -693,12 +734,37 @@ fn provider_oauth_sign_in_and_sign_out_flow_works_in_settings() {
             }
         ]),
     );
+    let assert_single_line = |rt: &Runtime<Window>, text: &str| {
+        let status = rt
+            .elements()
+            .into_iter()
+            .find(|e| {
+                !e.exiting
+                    && e.path.contains("provider-details-")
+                    && e.text.as_deref() == Some(text)
+            })
+            .unwrap_or_else(|| panic!("missing single-line account status {text}"));
+        assert!(
+            status.rect[2] > 0. && status.rect[3] <= 18.,
+            "{text} should fit on one line, got {:?}",
+            status.rect
+        );
+    };
+    assert_single_line(&rt, "Signed in");
     assert!(rt.find("provider-change-account").is_some());
     assert!(rt.find("provider-sign-out").is_some());
 
     // Switch to Grok Build -> interrupts previous auth stream; already signed in hides method picker
     setup_click(&mut rt, "provider-grok");
-    let interrupt = rx.try_recv().expect("interrupt previous providerAuth stream");
+    assert_single_line(&rt, "Grok API Key");
+    rt.set_viewport((820., 600.), 1.);
+    rt.frame(0.4);
+    assert_single_line(&rt, "Grok API Key");
+    rt.set_viewport((1440., 900.), 1.);
+    rt.frame(0.4);
+    let interrupt = rx
+        .try_recv()
+        .expect("interrupt previous providerAuth stream");
     assert_eq!(interrupt["method"], "@effect/rpc/Interrupt");
     assert!(
         rt.find("provider-auth-method-grok").is_none(),

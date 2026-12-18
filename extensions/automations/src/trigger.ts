@@ -11,6 +11,35 @@ export interface Trigger {
   readonly [field: string]: Schema.Json;
 }
 
+/** One choice for a select trigger field, static or loaded live via `automations.triggerOptions`. */
+export const FieldOption = Schema.Struct({
+  value: Schema.String,
+  label: Schema.String,
+  description: Schema.optional(Schema.String),
+});
+export type FieldOption = typeof FieldOption.Type;
+
+/** A declarative form field an extension's trigger kind renders in automation/routine editors. */
+export const FieldDescriptor = Schema.Struct({
+  name: Schema.String,
+  label: Schema.String,
+  kind: Schema.Literals(["text", "select", "key-value"]),
+  placeholder: Schema.optional(Schema.String),
+  required: Schema.optional(Schema.Boolean),
+  emptyLabel: Schema.optional(Schema.String),
+  options: Schema.optional(Schema.Array(FieldOption)),
+  dynamicOptions: Schema.optional(Schema.Boolean),
+  allowCustom: Schema.optional(Schema.Boolean),
+  defaultValue: Schema.optional(Schema.String),
+});
+export type FieldDescriptor = typeof FieldDescriptor.Type;
+
+export const OptionsResult = Schema.Struct({
+  options: Schema.Array(FieldOption),
+  note: Schema.optional(Schema.String),
+});
+export type OptionsResult = typeof OptionsResult.Type;
+
 /**
  * A kind of trigger. A kind another extension adds is named after it, such as
  * `github.labeled`; the built-in ones are `schedule`, `thread-finished` and `manual`.
@@ -19,6 +48,8 @@ export const Descriptor = Schema.Struct({
   kind: Schema.String,
   title: Schema.String,
   description: Schema.String,
+  icon: Schema.optional(Schema.String),
+  fields: Schema.optional(Schema.Array(FieldDescriptor)),
 });
 export type Descriptor = typeof Descriptor.Type;
 
@@ -83,6 +114,15 @@ export interface Implementation {
     armed: Stream.Stream<ReadonlyArray<Armed>>,
     fire: (firing: Firing) => Effect.Effect<void>,
   ) => Effect.Effect<void, never, Scope.Scope>;
+  /**
+   * Optional live option resolver for `dynamicOptions` fields on this trigger
+   * kind (for example GitHub repositories, Linear teams, or workspace projects).
+   */
+  readonly options?: (input: {
+    readonly field: string;
+    readonly query?: string | undefined;
+    readonly values?: Readonly<Record<string, Schema.Json>> | undefined;
+  }) => Effect.Effect<OptionsResult, Invalid>;
 }
 
 export const point = ExtensionPoint.make<Descriptor, Implementation>("automations/trigger");

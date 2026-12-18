@@ -45,6 +45,11 @@ export const register = Effect.fnUntraced(function* (folders: Folders.Keeper) {
             Effect.mapError(refused),
           ),
       add: (folder) => workspaces.ensureProject(folder).pipe(Effect.mapError(refused)),
+      usage: (projectId) =>
+        ProjectRecords.usage(projectId).pipe(
+          Effect.mapError(refused),
+          Effect.provideContext(context),
+        ),
       update: (projectId, changes) =>
         projectId === scratchProjectId
           ? Effect.fail(new Store.Refused({ message: `There is no project ${projectId}.` }))

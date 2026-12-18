@@ -182,10 +182,56 @@ await verify(async (socket) => {
       await wait({ text: history });
       const opened = await capture("history");
       assert.ok(opened.some((e) => e.text === threadTitle));
+      assert.equal(
+        opened.find((e) => e.key === "developer")?.label,
+        "Developer tools · Test kernel",
+      );
+      assert.ok(!opened.some((e) => e.text === "Test kernel"));
       once(opened, question);
       once(opened, history);
       const firstDuration = duration(opened, initialRun);
       passed("Opened the saved project and read the CLI conversation in the desktop");
+
+      await tap("spaces");
+      await tap("open-settings");
+      await tap("settings-nav-projects");
+      await tap("project-settings-0");
+      await wait({ key: "project-model", text: "Providers default" });
+      const inherited = {
+        instanceId: "codex",
+        model: "gpt-6-luna",
+        options: [{ id: "reasoningEffort", value: "low" }],
+      };
+      await run("settings.set", { id: "threads.defaultModel", value: inherited });
+      await wait({ key: "project-model-effort", text: "Low" });
+      const overview = await capture("project-overview");
+      assert.ok(!overview.some((e) => e.key === "project-model-reset"));
+      await tap("project-model");
+      await tap("model-gpt-6-luna");
+      await wait({ key: "project-model-reset" });
+      await input({ type: "key", name: "Escape" }, { type: "key-up", name: "Escape" });
+      await run("settings.reset", { id: "threads.defaultModel" });
+      const pinned = await run("projects.get", { projectId: project.id });
+      assert.deepEqual(pinned.project.defaultModelSelection, inherited);
+      await capture("project-pinned");
+      await tap("project-model-reset");
+      await wait({ key: "project-model", text: "Providers default" });
+      await tap("project-settings-tabs-scripts");
+      await tap("project-script-add");
+      await tap("project-script-name");
+      await input({ type: "type", text: "Check changes", every: 0 });
+      await tap("project-script-command");
+      await input({ type: "type", text: "vp check", every: 0 });
+      await tap("project-script-save");
+      await wait({ key: "project-script-edit-0" });
+      const projectDetails = await run("projects.get", { projectId: project.id });
+      assert.ok(!projectDetails.project.defaultModelSelection);
+      assert.equal(projectDetails.project.scripts[0].command, "vp check");
+      await tap("workspace-page-close");
+      await wait({ key: "composer-" + threadId, text: history });
+      passed(
+        "Project settings inherited, pinned and reset a model, saved a script and returned to the thread",
+      );
 
       const message = "Check the queue for conflicts.";
       const agent = await send(threadId, message, agentFolder);
@@ -249,7 +295,7 @@ await verify(async (socket) => {
       await type(threadId, queued);
       await wait({ key: "send" });
       await input({ type: "key", name: "Enter", cmd: true }, { type: "key-up", name: "Enter" });
-      await wait({ key: "interrupt" });
+      await wait({ key: "queue-tray", text: queued });
       const queue = await run("threads.queue", { threadId });
       assert.deepEqual(
         queue.messages.map((m) => m.text),
@@ -552,11 +598,19 @@ await verify(async (socket) => {
         terminals.map((session) => session.terminalId),
         [terminal.terminalId],
       );
-      await tap("terminal-menu");
+      await tap("terminal-new");
+      await wait({ key: "panel-tab-terminal-3" });
+      await wait({ key: "terminal-prompt" });
+      await capture("terminal-tabs");
+      assert.equal((await run("terminal.list", target)).terminals.length, 2);
+      await tap("terminal-end");
+      await wait({ key: "terminal-end-dialog" });
+      await capture("terminal-confirm");
+      await tap("terminal-end-confirm");
+      await wait({ key: "terminal-view", text: "resumed-shell" });
       await tap("terminal-end");
       await tap("terminal-end-confirm");
-      await wait({ key: "terminal-empty" });
-      await wait({ key: "terminal-new" });
+      await wait({ key: "entry-" + relativePath });
       assert.deepEqual((await run("terminal.list", target)).terminals, []);
       passed(
         "Reopening the same worktree shell restored history and keyboard input without a click",

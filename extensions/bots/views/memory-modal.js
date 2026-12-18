@@ -1,4 +1,4 @@
-const { modal } = require("@rune/ui");
+const { modal, windowOverlay } = require("@rune/ui");
 const rpc = require("./rpc");
 const {
   box,
@@ -12,6 +12,7 @@ const {
   iconTextButton,
   label,
   radius,
+  recoveryToasts,
   row,
   textField,
 } = require("./view");
@@ -50,8 +51,7 @@ module.exports = function createMemoryModal({ invoke, onRefreshBot }) {
   let deleteKey = null;
   let confirmingDelete = false;
   let consolidateKey = null;
-  let consolidateStatus = null;
-  let consolidateError = null;
+  let notice = null;
   let copiedPath = null;
   let error = null;
 
@@ -70,8 +70,7 @@ module.exports = function createMemoryModal({ invoke, onRefreshBot }) {
     deleteKey = null;
     confirmingDelete = false;
     consolidateKey = null;
-    consolidateStatus = null;
-    consolidateError = null;
+    notice = null;
     copiedPath = null;
     error = null;
   }
@@ -104,8 +103,7 @@ module.exports = function createMemoryModal({ invoke, onRefreshBot }) {
     creating = false;
     newPathDraft = "";
     confirmingDelete = false;
-    consolidateStatus = null;
-    consolidateError = null;
+    notice = null;
     copiedPath = null;
     error = null;
     const first = notes[0] ?? "index.md";
@@ -183,18 +181,12 @@ module.exports = function createMemoryModal({ invoke, onRefreshBot }) {
     if (key === consolidateKey) {
       consolidateKey = null;
       if (frame.error) {
-        consolidateError = rpc.message(frame.error, "Could not consolidate memory.");
-        consolidateStatus = null;
+        notice = rpc.message(frame.error, "Could not consolidate memory.");
       } else {
-        const r = frame.result;
-        consolidateError = null;
-        consolidateStatus = r?.consolidated
-          ? "Consolidating " +
-            (r.messageCount ?? 0) +
-            " message" +
-            ((r.messageCount ?? 0) === 1 ? "" : "s") +
-            "."
-          : r?.reason || "Nothing new to consolidate.";
+        const { consolidated, messageCount = 0, reason } = frame.result ?? {};
+        notice = consolidated
+          ? `Review started for ${messageCount} message${messageCount === 1 ? "" : "s"}.`
+          : reason || "Nothing new to consolidate.";
         onRefreshBot?.(bot?.id);
       }
       return true;
@@ -320,51 +312,19 @@ module.exports = function createMemoryModal({ invoke, onRefreshBot }) {
           }),
         ),
         box({ w: "full", h: 1, fill: "border-weak", shrink: false }),
-        col(
-          {
-            h: 56,
-            px: 12,
-            justify: "center",
-            gap: 4,
-            shrink: false,
-          },
-          [
-            consolidateError
-              ? label(consolidateError, "meta", { color: "status-danger", wrap: true })
-              : consolidateStatus
-                ? label(consolidateStatus, "meta", { color: "text-weak", wrap: true })
-                : null,
-            row(
-              {
-                key: "bot-memory-consolidate",
-                role: "button",
-                label: "Consolidate memory",
-                focusable: !busy && !consolidateKey,
-                disabled: busy || !!consolidateKey,
-                w: "full",
-                h: 28,
-                px: 10,
-                gap: 6,
-                center: true,
-                radius: radius.lg,
-                fill: "surface-hover",
-                hover: "surface-2",
-                press: "surface-press",
-                shadow: "button",
-                onPress: () => {
-                  if (!connected || consolidateKey) return;
-                  consolidateError = null;
-                  consolidateStatus = null;
-                  consolidateKey = invoke("bots.consolidate", { bot: bot.id, force: true });
-                },
-              },
-              [
-                icon("regenerate", "text-interactive", 14),
-                label("Consolidate memory", "control", { color: "text-strong", weight: 500 }),
-              ],
-            ),
-          ],
-        ),
+        col({ h: 56, px: 12, justify: "center", shrink: false }, [
+          button({
+            key: "bot-memory-consolidate",
+            title: "Consolidate memory",
+            compact: true,
+            disabled: busy || !!consolidateKey,
+            onPress: () => {
+              if (!connected || consolidateKey) return;
+              notice = null;
+              consolidateKey = invoke("bots.consolidate", { bot: bot.id, force: true });
+            },
+          }),
+        ]),
       ],
     );
 
@@ -520,6 +480,18 @@ module.exports = function createMemoryModal({ invoke, onRefreshBot }) {
       ],
     );
 
+    const toast = recoveryToasts(
+      [
+        {
+          key: "bot-memory-toast",
+          message: notice,
+          dismiss: () => {
+            notice = null;
+          },
+        },
+      ],
+      { key: "bot-memory-toasts" },
+    );
     return modal(
       {
         focusReturn: "bot-memory",
@@ -552,6 +524,7 @@ module.exports = function createMemoryModal({ invoke, onRefreshBot }) {
                 deleteConfirmModal,
               ]),
             ]),
+            toast ? windowOverlay({}, [toast]) : null,
           ],
         ),
       ],

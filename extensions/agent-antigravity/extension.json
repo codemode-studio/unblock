@@ -1,4 +1,5 @@
 {
+  "icon": "antigravity",
   "name": "Antigravity",
   "version": "0.1.0",
   "description": "Runs threads with Antigravity over ACP, on its own sign-in and settings."

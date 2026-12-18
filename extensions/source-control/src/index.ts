@@ -87,6 +87,30 @@ const Hosts = Command.make("source-control.hosts", {
   output: Schema.Array(Provider.Descriptor),
 });
 
+const RepositoriesOf = Command.make("source-control.repositories", {
+  title: "List repositories",
+  description:
+    "Repositories accessible through signed-in code host extensions, optionally filtered by host or search query.",
+  access: "read",
+  expose: agents,
+  input: Schema.Struct({
+    host: Schema.optional(TrimmedNonEmptyString),
+    query: Schema.optional(Schema.String),
+  }),
+  output: Schema.Struct({
+    repositories: Schema.Array(
+      Schema.Struct({
+        fullName: Schema.String,
+        host: Schema.String,
+        provider: Schema.String,
+        description: Schema.optional(Schema.String),
+        private: Schema.optional(Schema.Boolean),
+      }),
+    ),
+    note: Schema.optional(Schema.String),
+  }),
+});
+
 const AccountsOf = Command.make("source-control.accounts", {
   title: "List accounts",
   description:
@@ -871,6 +895,66 @@ export default Extension.make({
         Effect.mapError(explain),
       );
 
+    const listRepositories = (input: { readonly host?: string; readonly query?: string }) =>
+      Effect.gen(function* () {
+        const all = yield* ExtensionPoint.contributions(Provider.point).pipe(
+          Effect.provideService(Registry, registry),
+        );
+        const providers = serving(all).accepted;
+        const seen = new Set<string>();
+        const repositories: Array<{
+          readonly fullName: string;
+          readonly host: string;
+          readonly provider: string;
+          readonly description?: string;
+          readonly private?: boolean;
+        }> = [];
+        const notes: Array<string> = [];
+        for (const provider of providers) {
+          if (provider.implementation.repositories === undefined) continue;
+          const hosts =
+            input.host === undefined
+              ? provider.descriptor.hosts
+              : provider.descriptor.hosts.filter((h) => h === input.host);
+          for (const host of hosts) {
+            const chosen = yield* withSettings(Accounts.choose(provider, host, undefined)).pipe(
+              Effect.result,
+            );
+            if (Result.isFailure(chosen)) {
+              notes.push(chosen.failure.reason);
+              continue;
+            }
+            const listed = yield* provider.implementation
+              .repositories(chosen.success, input.query)
+              .pipe(Effect.result);
+            if (Result.isFailure(listed)) {
+              notes.push(listed.failure.reason);
+              continue;
+            }
+            if (listed.success.truncated)
+              notes.push(
+                "Only the most recently updated repositories are shown. Enter a full repository name to use another.",
+              );
+            for (const repo of listed.success.items) {
+              const key = `${host}\0${repo.fullName.toLowerCase()}`;
+              if (seen.has(key)) continue;
+              seen.add(key);
+              repositories.push({
+                fullName: repo.fullName,
+                host,
+                provider: provider.descriptor.kind,
+                ...(repo.description === undefined ? {} : { description: repo.description }),
+                ...(repo.private === undefined ? {} : { private: repo.private }),
+              });
+            }
+          }
+        }
+        return {
+          repositories,
+          ...(notes.length > 0 ? { note: notes[0] } : {}),
+        };
+      });
+
     const accounts = PullRequestReads.makeAccounts();
     yield* Inbox.register({
       remoteAt: (root) =>
@@ -891,6 +975,21 @@ export default Extension.make({
       connectionFor: (provider, account) =>
         connectionFor(provider, account).pipe(Effect.provideService(Registry, registry)),
       accounts,
+      repositories: (query) =>
+        listRepositories(query === undefined ? {} : { query }).pipe(
+          Effect.map(({ repositories, note }) => ({
+            options: repositories.map((repo) => ({
+              value: repo.fullName,
+              label: repo.fullName,
+              ...(repo.description !== undefined
+                ? { description: repo.description }
+                : repo.private !== undefined
+                  ? { description: repo.private ? "Private" : "Public" }
+                  : {}),
+            })),
+            ...(note === undefined ? {} : { note }),
+          })),
+        ),
     });
     const reads = yield* PullRequestReads.make<PullRequests.PullRequest>(accounts);
     const watchReads = yield* PullRequestReads.make<Watched>(accounts);
@@ -1234,6 +1333,13 @@ export default Extension.make({
       ExtensionPoint.contributions(Provider.point).pipe(
         Effect.map((all) => serving(all).accepted.map((each) => each.descriptor)),
       ),
+    );
+
+    yield* Command.handle(RepositoriesOf, ({ host, query }) =>
+      listRepositories({
+        ...(host === undefined ? {} : { host }),
+        ...(query === undefined ? {} : { query }),
+      }),
     );
 
     yield* Command.handle(AccountsOf, ({ host: named, folder }, caller) =>

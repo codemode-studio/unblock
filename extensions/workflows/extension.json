@@ -1,4 +1,5 @@
 {
+  "icon": "queue",
   "name": "Workflows",
   "version": "0.1.0",
   "description": "Runs durable workflows that space extensions define: steps, agents, questions to a person, waits and sleeps that survive a restart.",

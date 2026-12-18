@@ -8,7 +8,7 @@ Every rule here is written so it can be checked against a screenshot. When you a
 
 - **Covered:** the desktop and web app's window, every view an extension draws in it, the Paper screens, and prototypes of them.
 - **Not covered:** the phone app, which has its own screens (the tokens, icons and words below still apply to it); the app icon, which has its own projects and script in `assets/app-icons/`; the Cover and Showcase pages in Paper, which are announcements; documents and reports about the project.
-- **One appearance is designed:** dark. Light is a `light` variant of a theme, with a value for each token it changes. Never design light screen by screen.
+- **Each built-in theme pairs light and dark palettes.** Unblock is the default for both appearances. Choosing a theme in System sets both variants. Light and Dark change only their respective theme. Changing the scheme alone preserves both choices. Resolve colors through tokens across the whole window.
 
 ## Who uses it, and for what
 
@@ -23,7 +23,7 @@ A person who works through coding agents, with several threads running at once a
 | What                                | Where                                                                                           |
 | ----------------------------------- | ----------------------------------------------------------------------------------------------- |
 | Token names, fallbacks and types    | `packages/contracts/src/theme.ts`                                                               |
-| The default dark values             | `extensions/themes/src/dark.ts`, equal to the Paper file's tokens                               |
+| The original Paper dark values      | `extensions/themes/src/dark.ts`, equal to the Paper file's tokens                               |
 | Components and exact measurements   | Paper, Components page: Foundations, Sidebar, Thread, Right panel, Bots, Pages                  |
 | Screens                             | Paper pages Threads, Bots, Inbox, Automations, Machines, Extensions, Spaces                     |
 | Icons                               | Paper, Foundations › Icons; brand files in `assets/brands/`; agent files in `assets/providers/` |
@@ -91,7 +91,7 @@ A view names a token and never a literal color. A token is a string such as `"su
 
 ### Type
 
-Inter for everything. IBM Plex Mono only for a reference, a branch, a path, a command or code, and only for that word, not its sentence.
+Use Geist for interface text and Geist Mono for references, branches, paths, commands and code. Apply the mono face only to the reference itself. Appearance lets users override both families and sizes.
 
 | Role                   | Size / line  | Weight                    | Color                                                             |
 | ---------------------- | ------------ | ------------------------- | ----------------------------------------------------------------- |
@@ -113,17 +113,15 @@ Inter for everything. IBM Plex Mono only for a reference, a branch, a path, a co
 - **Space** is a 4px base: 4, 8, 12, 16, 24, 32.
 - **Radius** tokens: `xs` 2, `sm` 4, `md` 6, `lg` 8, `xl` 10, `panel` 12. A segment is 6, a button and a row 8, a card in the sidebar 10, a panel and a floating card 12.
 - **A shape inside another is concentric:** its inset is the same on every side, and its radius is the outer radius minus that inset. A row's hover shape inside a sidebar card is inset 2 at radius 8.
-- **Elevation** comes from named shadows shared by Paper and the app. Each surface has a top highlight offset by −0.5px and a 0.5px ring. The table gives their white opacity in the dark theme. Shadow dimensions are vertical offset and blur in pixels. Keep clipping on inner content so the outer shadow can paint.
+- **Elevation** uses a 0.5px edge at 10% opacity in light mode and 13% in dark mode. Dark surfaces also have a top highlight offset by −0.5px. Keep clipping on inner content so the outer shadow can paint.
 
-  | Shadow     | Use                             | Highlight | Ring | Black shadow          |
-  | ---------- | ------------------------------- | --------- | ---- | --------------------- |
-  | `button`   | Neutral buttons and selects     | 10%       | 20%  | 1/2 at 40%            |
-  | `primary`  | Primary buttons and Send        | 30%       | 40%  | 1/2 at 40%            |
-  | `input`    | Text fields                     | 6%        | 16%  | Inset 1/2 at 40%      |
-  | `track`    | Tab tracks                      | 6%        | 16%  | None                  |
-  | `raised`   | Active tabs, cards and panels   | 6%        | 16%  | 1/2 and 2/4 at 30%    |
-  | `floating` | Menus, popovers and hover cards | 6%        | 16%  | 4/8 and 8/16 at 30%   |
-  | `overlay`  | Dialogs                         | 6%        | 16%  | 8/16 and 16/32 at 30% |
+  | Shadow                        | Use                                       | Offset / blur | Light | Dark |
+  | ----------------------------- | ----------------------------------------- | ------------- | ----- | ---- |
+  | `button`, `primary`, `raised` | Buttons, tabs, composer, cards and panels | 1 / 2px       | 5.5%  | 16%  |
+  | `input`                       | Text fields                               | Inset 1 / 2px | 4%    | 18%  |
+  | `track`, `ring`               | Tracks and edges                          | None          | —     | —    |
+  | `floating`                    | Menus, popovers and hover cards           | 3 / 10px      | 9%    | 24%  |
+  | `overlay`                     | Dialogs                                   | 8 / 26px      | 13%   | 29%  |
 
 - The ring is a region's edge. Regions are not separated by drawn borders, and the sidebar has no dividers.
 - A surface is earned by being a thing the user opens, moves or selects. Don't box a group that spacing and a section label already separate.
@@ -134,7 +132,7 @@ Inter for everything. IBM Plex Mono only for a reference, a branch, a path, a co
 - **Destructive:** use ghost buttons with `status-danger` icons and labels, including confirmations. Keep the background transparent and omit the ring at rest. On hover use `surface-hover`. Keep the trash button’s target 32px square. Reset stays neutral, with a plain `icon-base` arrow for inline resets.
 - **Neutral:** fill `surface-hover`, label `text-strong`, with the `button` shadow. Everything else that needs to look like a button.
 - **Icon button:** a square neutral button, the icon in `icon-base`. The "⋯" button has no fill.
-- Use 32px buttons for page actions. Use small 28px buttons in dialogs. Fit each action to its content and align the footer actions to the right with 4px gaps. Keep titlebar icons, thread toolbar actions and composer triggers at 28px. The space switcher, usage and update buttons fill the 30px sidebar footer. Leave 4px between adjacent toolbar buttons and 8px between distinct groups. Measure from the edges of the click targets.
+- Use 32px buttons for page actions. Use small 28px buttons in dialogs. Fit each action to its content and align the footer actions to the right with 4px gaps. Keep titlebar icons, thread toolbar actions and composer triggers at 28px. The space switcher, Usage, Update and Developer tools buttons fill the 30px sidebar footer. Leave 4px between adjacent toolbar buttons and 8px between distinct groups. Measure from the edges of the click targets.
 - Keep the workspace and controls in place during reads. Retain the last valid values for the same selection and disable unsafe actions until checks pass. Never show spinners or loading text. Show the consequence of a destructive action as soon as its dialog opens.
 - Keep a refusal in its dialog. If the thread is already gone, show a dismissible toast over the conversation. Name the worktree and offer Open folder when its location is known.
 - Standalone buttons, selects, and tab tracks share a 32px height, 8px corners and the half-pixel ring. Neutral buttons and selects have 12px horizontal padding. Use the `track` shadow on the dark track and the `raised` shadow on the active tab.
@@ -187,7 +185,7 @@ Copy the artboard "Sidebar · one line" on the Components page, then mark the op
 - **Needs you is an icon on the row.** It is never its own section.
 - **A thread group** is a faintly filled card with a header (stack icon, name, most urgent status, count, chevron) above one-line rows. Collapsed, it shows only the header. A thread stays in its group while it works. Keep the hover and selection fills 2 pixels inside the card, including below the last row. Inside an open project, an open group uses `surface-1` with a `border-weak` hairline at the project's row edges. The nested card has radius 8 and its rows use radius 6 and 6 pixels of horizontal padding to keep the project's columns aligned. A closed group inside a project is a plain row.
 - **Hovering a row** opens a floating card: title, repository, machine, branch, worktree, model, then linked pull requests.
-- **Footer.** Overlap the 18-pixel space tiles on the left with the current space in front. Show only the tile even with one space. A space that needs you carries a dot. Usage follows the tiles and Update sits at the far right. Settings lives in the spaces menu.
+- **Footer.** Overlap the 18-pixel space tiles on the left with the current space in front. Show only the tile even with one space. A space that needs you carries a dot. Usage follows the tiles. Update sits at the far right. When enabled, Developer tools sits 4px to its left. On a test kernel the code icon uses `status-warning`. Settings lives in the spaces menu.
 
 ## Menus
 

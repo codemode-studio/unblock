@@ -34,7 +34,7 @@ import {
 export const NOT_RUNNING = 3;
 
 /** How long `serve --detach` waits for the kernel to answer, and `un stop` for it to go: a little past the kernel's own limit. */
-const STARTUP_LIMIT = "60 seconds";
+const STARTUP_MS = 60_000;
 const STOP_LIMIT = `${(STOP_LIMIT_MS + 5_000) / 1000} seconds` as const;
 
 const MAIN = NodeURL.fileURLToPath(new URL("./main.ts", import.meta.url));
@@ -113,11 +113,72 @@ const lastLineAfter = (log: string, offset: number) => {
   return message === undefined ? last : (JSON.parse(`"${message}"`) as string);
 };
 
-export const detach = (options: {
+interface LaunchOptions {
   readonly level: Level;
   readonly version: string;
   readonly space?: string | undefined;
-}) =>
+}
+
+export const ensure = (options: LaunchOptions) =>
+  Effect.gen(function* () {
+    const paths = resolvePaths(options.space);
+    const { home, space } = paths;
+    if (!isSpaceId(space)) return yield* new InvalidSpaceId({ space });
+    const {
+      withExclusiveFileLock,
+      SpaceLocked,
+      spaceExists,
+      SpaceNotFound,
+      spaceLockPath,
+      LOCK_BUSY,
+    } = yield* Effect.promise(() => import("./space-lock.ts"));
+    if (!spaceExists(paths)) return yield* new SpaceNotFound({ home, space });
+    const launch = Effect.gen(function* () {
+      const { socket } = resolvePaths(space);
+      const deadline = Date.now() + STARTUP_MS;
+      const available = withExclusiveFileLock(
+        spaceLockPath(home, space),
+        0,
+        Effect.succeed(true),
+      ).pipe(
+        Effect.catch((reason) =>
+          reason === LOCK_BUSY && Date.now() < deadline
+            ? Effect.succeed(false)
+            : Effect.fail(new SpaceLocked({ space, reason })),
+        ),
+      );
+      while (!(yield* running(space))) {
+        if (yield* available) {
+          if (
+            process.env.UNBLOCK_TEST_KERNEL !== "1" &&
+            NodePath.basename(home) === "home" &&
+            NodeFS.existsSync(NodePath.join(home, "..", "scratch.json"))
+          )
+            return yield* new KernelDidNotStart({
+              reason: "Restore the scratch environment printed by `vp run scratch up` first.",
+              log: paths.log,
+            });
+          const result = yield* Effect.result(detach(options));
+          if (result._tag === "Success") return;
+          if (yield* running(space)) break;
+          if (yield* available) return yield* Effect.fail(result.failure);
+        }
+        yield* Effect.sleep("20 millis");
+      }
+      yield* Console.log(JSON.stringify({ home, space, socket }));
+    });
+    return yield* withExclusiveFileLock(
+      NodePath.join(home, "spaces", ".locks", `launch-${space}.lock.db`),
+      2 * STARTUP_MS,
+      launch,
+    ).pipe(
+      Effect.mapError((reason) =>
+        typeof reason === "string" ? new SpaceLocked({ space, reason }) : reason,
+      ),
+    );
+  });
+
+export const detach = (options: LaunchOptions) =>
   Effect.gen(function* () {
     const paths = resolvePaths(options.space);
     if (!isSpaceId(paths.space)) return yield* new InvalidSpaceId({ space: paths.space });
@@ -163,10 +224,12 @@ export const detach = (options: {
       });
     }).pipe(
       Effect.timeoutOrElse({
-        duration: STARTUP_LIMIT,
+        duration: STARTUP_MS,
         orElse: () =>
           Effect.fail(
-            failed(`it didn't finish starting within ${STARTUP_LIMIT}, so it was stopped.`),
+            failed(
+              `it didn't finish starting within ${STARTUP_MS / 1000} seconds, so it was stopped.`,
+            ),
           ),
       }),
     );

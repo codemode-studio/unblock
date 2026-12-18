@@ -31,6 +31,7 @@ const {
   radius,
   sidebarLayout,
   toolbarLayout,
+  tooltip,
   titlebar: titlebarRow,
 } = require("./view");
 const developer = require("./developer");
@@ -142,15 +143,42 @@ function botStatus(state) {
 const botSize = 22;
 const botStep = 18;
 
-function botAvatar(bot, index) {
+function botAvatar(bot, index, selected, onPress) {
   const stacked = index !== undefined;
-  const position = stacked ? { pin: { left: index * botStep - 2, top: -2 } } : { m: -2 };
-  return motion({ ...position, pad: 2, matched: "bot-avatar-" + bot.id, foldPace: true }, [
-    avatar(bot.name, bot.avatar.color, botSize, {
-      halo: stacked ? 2 : 0,
-      working: bot.state.kind === "working",
-      needsYou: stacked && bot.state.kind === "needsYou",
-    }),
+  const node = motion(
+    { matched: "bot-avatar-" + bot.id, foldPace: true, pad: 2, m: stacked ? 0 : -2 },
+    [
+      avatar(bot.name, bot.avatar.color, botSize, {
+        halo: stacked ? 2 : 0,
+        working: bot.state.kind === "working",
+        needsYou: stacked && bot.state.kind === "needsYou",
+      }),
+      stacked && selected
+        ? box({
+            pin: { left: 1, top: 1, right: 1, bottom: 1 },
+            radius: botSize / 2 + 1,
+            border: "text-strong",
+            borderWidth: 1,
+          })
+        : null,
+    ],
+  );
+  if (!stacked) return node;
+  return tooltip({ text: bot.name }, [
+    row(
+      {
+        key: bot.id,
+        role: "button",
+        label: bot.name,
+        focusable: true,
+        selected,
+        onPress,
+        pin: { left: index * botStep - 2, top: -2 },
+        radius: botSize / 2 + 2,
+        raise: selected,
+      },
+      [node],
+    ),
   ]);
 }
 
@@ -173,10 +201,10 @@ function botRow(bot, selected, onPress, options) {
   );
 }
 
-function botStack(bots) {
+function botStack(bots, drawBot) {
   const width = (bots.length - 1) * botStep + botSize;
   return row({ h: 32, shrink: false, align: "center", ml: sidebarLayout.inner }, [
-    box({ w: width, h: botSize, shrink: false }, bots.map(botAvatar).toReversed()),
+    box({ w: width, h: botSize, shrink: false }, bots.map(drawBot).toReversed()),
   ]);
 }
 
@@ -541,6 +569,17 @@ function projectOptions(project, select, live) {
             else select("new:" + project.id);
           },
         }),
+        live?.listed(project)
+          ? menuItem({
+              key: "project-settings",
+              title: "Project settings",
+              symbol: "settings",
+              onPress: () => {
+                closeMenu();
+                live.pages.open("settings", project.id);
+              },
+            })
+          : null,
         project.workspaceRoot
           ? copyText({ text: project.workspaceRoot }, [
               menuItem({
@@ -612,7 +651,7 @@ function spacesMenu(spaces, layout, setLayout, live) {
         detail: pages
           ? space.current
             ? "Current space"
-            : space.running
+            : space.running || live?.persistent
               ? "Open in new window"
               : "Stopped"
           : undefined,
@@ -623,7 +662,7 @@ function spacesMenu(spaces, layout, setLayout, live) {
           pages && !space.current
             ? () => {
                 closeFooter();
-                if (space.running) pages.spaceManager.launch(space.id);
+                if (space.running || live?.persistent) pages.spaceManager.launch(space.id);
                 else pages.open("spaces");
               }
             : space.id === currentSpace
@@ -662,6 +701,7 @@ function spacesMenu(spaces, layout, setLayout, live) {
 }
 
 function footerPopup(spaces, layout, setLayout, live, devtools) {
+  if (footerMenu === "developer" && !devtools) closeFooter();
   if (!footerMenu) return null;
   const content =
     footerMenu === "spaces"
@@ -745,9 +785,15 @@ function footer({ spaces, current, updateReady }, layout, setLayout, live, devto
     },
     [
       switcher,
-      developer?.trigger(footerMenu === "developer", () => toggleFooter("developer")),
       iconButton({ key: "usage", title: "Usage", symbol: "usage", size: 30 }),
       box({ grow: 1 }),
+      devtools
+        ? developer.trigger(
+            footerMenu === "developer",
+            () => toggleFooter("developer"),
+            live?.testKernel,
+          )
+        : null,
       update,
       footerPopup(spaces, layout, setLayout, live, devtools),
     ],
@@ -767,7 +813,7 @@ function addProjectButton(live) {
 
 const sectionActionInset = (toolbarLayout.size - 22) / 2;
 
-function rowList(model, drawRow, switching, expanding, live) {
+function rowList(model, drawRow, drawBot, switching, expanding, live) {
   const connected = live?.connected;
   const exit = "fade spring:0.15";
   const enter = switching || expanding ? "fade spring:0.1" : "none";
@@ -947,22 +993,13 @@ function rowList(model, drawRow, switching, expanding, live) {
                 w: "full",
                 moveFrame: true,
               },
-              [botsHeading(entry, addBot), open || !bots.length ? null : below(botStack(bots))],
+              [botsHeading(entry, addBot)],
             ),
             ...(open
-              ? bots.map((bot) =>
-                  below(
-                    liveBots
-                      ? botRow(
-                          bot,
-                          live.pages.selectedBot()?.id === bot.id,
-                          () => live.pages.chooseBot(bot.id),
-                          { top: 1, bottom: 0 },
-                        )
-                      : drawRow({ key: bot.id, bot }, { top: 1, bottom: 0 }),
-                  ),
-                )
-              : []),
+              ? bots.map((bot) => below(drawBot(bot)))
+              : bots.length
+                ? [below(botStack(bots, drawBot))]
+                : []),
           ],
         );
       }
@@ -1152,7 +1189,7 @@ function buildList(snapshot, layout, height, liveBots = null) {
     }
     focusOrder.push({ id: entry.liveBots ? "Bots" : entry.key, target: entry.rowKey });
     if (entry.thread) positions.set(entry.key, i);
-    for (const bot of entry.open ? (entry.bots ?? []) : []) {
+    for (const bot of entry.bots ?? []) {
       positions.set(bot.id, i);
       focusOrder.push({ id: bot.id, target: bot.id });
     }
@@ -1429,6 +1466,13 @@ function render(
     model.versions[last] = rowVersion(model, last, selection, live);
   }
   const byProject = layout === "by-project";
+  function drawBot(bot, index) {
+    const selected = (liveBotsEnabled ? live.pages.selectedBot()?.id : selection) === bot.id;
+    const onPress = () => (liveBotsEnabled ? live.pages.chooseBot(bot.id) : select(bot.id));
+    return index === undefined
+      ? botRow(bot, selected, onPress, { top: 1, bottom: 0 })
+      : botAvatar(bot, index, selected, onPress);
+  }
   function drawRow(entry, options) {
     const { key, thread, project, members, needsYou, working, open } = entry;
     if (entry.more) {
@@ -1447,7 +1491,6 @@ function render(
         options,
       );
     }
-    if (entry.bot) return botRow(entry.bot, selection === key, () => select(key), options);
     if (thread) {
       const selected = selection === key;
       const projectInfo = projects.get(thread.projectId) ?? { title: "Project" };
@@ -1685,7 +1728,7 @@ function render(
       minH: 0,
       pt: 12,
     },
-    rowList(model, drawRow, switching, model.entries.length > previousCount, live),
+    rowList(model, drawRow, drawBot, switching, model.entries.length > previousCount, live),
     live
       ? liveNavigation
       : [

@@ -1,4 +1,5 @@
 {
+  "icon": "codex",
   "name": "Codex",
   "version": "0.1.0",
   "description": "Runs threads with Codex, on its own sign-in and settings."

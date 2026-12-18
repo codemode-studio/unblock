@@ -1,9 +1,11 @@
 import {
   type ExtensionEvent,
+  type ExtensionIcon,
   ExtensionId,
   ExtensionManifest,
   type ExtensionSource,
   type ExtensionStatus,
+  type ExtensionViewSource,
 } from "@unblock/contracts/extension";
 import { LocaleCatalog, type LocaleCatalogs, LocaleCode } from "@unblock/contracts/locale";
 import {
@@ -101,6 +103,9 @@ interface Active {
   readonly extension: Extension.Extension;
   readonly manifest: ExtensionManifest;
   readonly locales: LocaleCatalogs;
+  readonly icons: ReadonlyArray<ExtensionIcon>;
+  readonly views: ReadonlyArray<ExtensionViewSource>;
+  readonly icon: string | undefined;
   readonly scope: Scope.Closeable;
 }
 
@@ -133,7 +138,31 @@ const sameStatus = (a: ExtensionStatus, b: ExtensionStatus) =>
   a.version === b.version &&
   a.error === b.error &&
   a.enabled === b.enabled &&
-  a.canDisable === b.canDisable;
+  a.canDisable === b.canDisable &&
+  a.icon === b.icon &&
+  a.hasIcons === b.hasIcons &&
+  (a.views?.length ?? 0) === (b.views?.length ?? 0) &&
+  (a.views ?? []).every((v, i) => v === b.views?.[i]);
+
+const ICON_STEM = /^[a-z0-9][a-z0-9-]*$/;
+const resolveIcon = (
+  id: ExtensionId,
+  manifest: ExtensionManifest,
+  icons: ReadonlyArray<ExtensionIcon>,
+): string | undefined => {
+  const byName = new Set(icons.map((each) => each.name));
+  if (manifest.icon !== undefined && manifest.icon.trim() !== "") {
+    const raw = manifest.icon.trim();
+    const qualified = raw.includes("/") ? raw : `${id}/${raw}`;
+    return byName.has(qualified) ? qualified : raw;
+  }
+  const defaultIcon = `${id}/icon`;
+  return byName.has(defaultIcon) ? defaultIcon : undefined;
+};
+
+const MAX_ICON_BYTES = 64 * 1024;
+const MAX_VIEW_BYTES = 256 * 1024;
+const utf8Bytes = (text: string) => new TextEncoder().encode(text).byteLength;
 
 const isIgnored = (name: string, source: ExtensionSource, topLevel: boolean) =>
   name === "node_modules" ||
@@ -356,6 +385,9 @@ const make = Effect.gen(function* () {
     {
       readonly manifest: ExtensionManifest;
       readonly locales: LocaleCatalogs;
+      readonly icons: ReadonlyArray<ExtensionIcon>;
+      readonly views: ReadonlyArray<ExtensionViewSource>;
+      readonly icon: string | undefined;
       readonly extension: Extension.Extension;
     },
     ExtensionLoadError
@@ -418,12 +450,123 @@ const make = Effect.gen(function* () {
     return catalogs as LocaleCatalogs;
   });
 
-  const loadForManifest = (root: string, manifest: ExtensionManifest) =>
+  const checkedAsset = Effect.fnUntraced(function* (root: string, file: string) {
+    const canonical = yield* Effect.all([fs.realPath(root), fs.realPath(file)]).pipe(
+      Effect.mapError((error) => new ExtensionLoadError({ reason: error.message })),
+    );
+    if (!canonical[1].startsWith(canonical[0] + path.sep))
+      return yield* new ExtensionLoadError({
+        reason: "Extension assets must stay inside the extension folder.",
+      });
+    return canonical[1];
+  });
+
+  const readIcons = Effect.fnUntraced(function* (root: string, id: ExtensionId) {
+    const folder = path.join(root, "icons");
+    if (!(yield* isDirectory(folder))) return [] as ReadonlyArray<ExtensionIcon>;
+    const names = yield* fs
+      .readDirectory(folder)
+      .pipe(
+        Effect.mapError(
+          (error) => new ExtensionLoadError({ reason: `Could not read icons/: ${error.message}` }),
+        ),
+      );
+    const icons: Array<ExtensionIcon> = [];
+    for (const name of names.toSorted()) {
+      if (name.startsWith(".")) continue;
+      if (!name.endsWith(".svg")) {
+        return yield* new ExtensionLoadError({
+          reason: `icons/${name} must be an .svg file.`,
+        });
+      }
+      const stem = name.slice(0, -4);
+      if (!ICON_STEM.test(stem)) {
+        return yield* new ExtensionLoadError({
+          reason: `icons/${name} must use a lowercase kebab-case filename.`,
+        });
+      }
+      const file = yield* checkedAsset(root, path.join(folder, name));
+      const svg = yield* fs
+        .readFileString(file)
+        .pipe(
+          Effect.mapError(
+            (error) =>
+              new ExtensionLoadError({ reason: `Could not read icons/${name}: ${error.message}` }),
+          ),
+        );
+      if (utf8Bytes(svg) > MAX_ICON_BYTES) {
+        return yield* new ExtensionLoadError({
+          reason: `icons/${name} exceeds the ${MAX_ICON_BYTES} byte limit.`,
+        });
+      }
+      if (!svg.includes("<svg")) {
+        return yield* new ExtensionLoadError({
+          reason: `icons/${name} must contain an <svg> element.`,
+        });
+      }
+      icons.push({ name: `${id}/${stem}`, extensionId: id, svg });
+    }
+    return icons as ReadonlyArray<ExtensionIcon>;
+  });
+
+  const readViews = Effect.fnUntraced(function* (
+    root: string,
+    id: ExtensionId,
+    manifest: ExtensionManifest,
+  ) {
+    const declared = manifest.views ?? [];
+    if (declared.length === 0) return [] as ReadonlyArray<ExtensionViewSource>;
+    const views: Array<ExtensionViewSource> = [];
+    const seen = new Set<string>();
+    const resolvedRoot = path.resolve(root);
+    for (const item of declared) {
+      const viewId = item.id.trim();
+      const entry = item.entry.trim();
+      if (!viewId.startsWith(id + ".") || seen.has(viewId)) {
+        return yield* new ExtensionLoadError({
+          reason: `extension.json views entry needs a unique id prefixed with ${id}. Got "${item.id}".`,
+        });
+      }
+      seen.add(viewId);
+      const file = path.resolve(resolvedRoot, entry);
+      if (!file.startsWith(path.join(resolvedRoot, "views") + path.sep) || !file.endsWith(".js")) {
+        return yield* new ExtensionLoadError({
+          reason: `View "${viewId}" entry "${entry}" must be a .js file inside the extension's folder.`,
+        });
+      }
+      const source = yield* fs.readFileString(yield* checkedAsset(root, file)).pipe(
+        Effect.mapError(
+          (error) =>
+            new ExtensionLoadError({
+              reason: `Could not read view "${viewId}" at ${entry}: ${error.message}`,
+            }),
+        ),
+      );
+      if (utf8Bytes(source) > MAX_VIEW_BYTES) {
+        return yield* new ExtensionLoadError({
+          reason: `View "${viewId}" at ${entry} exceeds the ${MAX_VIEW_BYTES} byte limit.`,
+        });
+      }
+      views.push({ id: viewId, extensionId: id, entry, source });
+    }
+    return views as ReadonlyArray<ExtensionViewSource>;
+  });
+
+  const loadForManifest = (root: string, id: ExtensionId, manifest: ExtensionManifest) =>
     Effect.all({
       locales: readLocales(root),
+      icons: readIcons(root, id),
+      views: readViews(root, id, manifest),
       extension: load(root, manifest),
     }).pipe(
-      Effect.map(({ locales, extension }) => ({ manifest, locales, extension })),
+      Effect.map(({ locales, icons, views, extension }) => ({
+        manifest,
+        locales,
+        icons,
+        views,
+        icon: resolveIcon(id, manifest, icons),
+        extension,
+      })),
       Effect.catchDefect((defect) =>
         Effect.fail(
           new ExtensionLoadError({ reason: `Loading crashed: ${Cause.pretty(Cause.die(defect))}` }),
@@ -432,13 +575,24 @@ const make = Effect.gen(function* () {
       Effect.result,
     );
 
-  const loadCandidate = (root: string) =>
+  const loadCandidate = (root: string, id: ExtensionId) =>
     readManifest(root).pipe(
       Effect.flatMap((manifest) =>
         Effect.all({
           locales: readLocales(root),
+          icons: readIcons(root, id),
+          views: readViews(root, id, manifest),
           extension: load(root, manifest),
-        }).pipe(Effect.map(({ locales, extension }) => ({ manifest, locales, extension }))),
+        }).pipe(
+          Effect.map(({ locales, icons, views, extension }) => ({
+            manifest,
+            locales,
+            icons,
+            views,
+            icon: resolveIcon(id, manifest, icons),
+            extension,
+          })),
+        ),
       ),
       Effect.catchDefect((defect) =>
         Effect.fail(
@@ -687,17 +841,20 @@ const make = Effect.gen(function* () {
                   error: reason,
                   enabled: true,
                   canDisable: disableRefusal(id) === undefined,
+                  ...(active.icon === undefined ? {} : { icon: active.icon }),
+                  ...(active.icons.length ? { hasIcons: true } : {}),
+                  ...(active.views.length === 0 ? {} : { views: active.views.map((v) => v.id) }),
                 },
         });
         yield* refreshCanDisable();
       });
 
-    const candidate = preloaded ?? (yield* loadCandidate(location.root));
+    const candidate = preloaded ?? (yield* loadCandidate(location.root, id));
     if (candidate._tag === "Failure") {
       return yield* keepPrevious(candidate.failure.reason, previous);
     }
 
-    const { manifest, locales, extension } = candidate.success;
+    const { manifest, locales, icons, views, icon, extension } = candidate.success;
     const depRefusal = yield* enableRefusal(id, manifest);
     if (depRefusal !== undefined) {
       if (previous === undefined) updateManifestRequires(id, manifest);
@@ -710,7 +867,7 @@ const make = Effect.gen(function* () {
     if ("scope" in activation) {
       updateManifestRequires(id, manifest);
       yield* publish(id, {
-        active: { extension, manifest, locales, scope: activation.scope },
+        active: { extension, manifest, locales, icons, views, icon, scope: activation.scope },
         status: {
           ...place,
           state: "active",
@@ -719,6 +876,9 @@ const make = Effect.gen(function* () {
           version: manifest.version,
           enabled: true,
           canDisable: disableRefusal(id) === undefined,
+          ...(icon === undefined ? {} : { icon }),
+          ...(icons.length ? { hasIcons: true } : {}),
+          ...(views.length === 0 ? {} : { views: views.map((v) => v.id) }),
         },
       });
       yield* refreshCanDisable();
@@ -772,6 +932,7 @@ const make = Effect.gen(function* () {
         source: location.source,
         path: location.root,
         state: "disabled",
+        ...(Option.isSome(manifest) && manifest.value.icon ? { icon: manifest.value.icon } : {}),
         generation: current?.status.generation ?? 0,
         ...(name === undefined ? {} : { name }),
         ...(version === undefined ? {} : { version }),
@@ -850,6 +1011,9 @@ const make = Effect.gen(function* () {
             source: location?.source ?? current!.status.source,
             path: location?.root ?? current!.status.path,
             state: "disabled",
+            ...(Option.isSome(manifest) && manifest.value.icon
+              ? { icon: manifest.value.icon }
+              : {}),
             generation: current?.status.generation ?? 0,
             ...(name === undefined ? {} : { name }),
             ...(version === undefined ? {} : { version }),
@@ -875,11 +1039,11 @@ const make = Effect.gen(function* () {
         if (depRefusal !== undefined) return yield* failToggle(depRefusal);
 
         const files = yield* filesOf(location.root, location.source);
-        const candidate = yield* loadForManifest(location.root, manifest);
+        const candidate = yield* loadForManifest(location.root, id, manifest);
         if (candidate._tag === "Failure") {
           return yield* failToggle(`Could not enable ${id}: ${candidate.failure.reason}`);
         }
-        const { locales, extension } = candidate.success;
+        const { locales, icons, views, icon, extension } = candidate.success;
         const activation = yield* activate(id, manifest, locales, extension);
         if (!("scope" in activation)) {
           return yield* failToggle(`Could not enable ${id}: ${activation.reason}`);
@@ -906,9 +1070,12 @@ const make = Effect.gen(function* () {
           version: manifest.version,
           enabled: true,
           canDisable: disableRefusal(id) === undefined,
+          ...(icon === undefined ? {} : { icon }),
+          ...(icons.length ? { hasIcons: true } : {}),
+          ...(views.length === 0 ? {} : { views: views.map((v) => v.id) }),
         };
         yield* publish(id, {
-          active: { extension, manifest, locales, scope: activation.scope },
+          active: { extension, manifest, locales, icons, views, icon, scope: activation.scope },
           status: nextStatus,
         });
         yield* refreshCanDisable();
@@ -928,6 +1095,14 @@ const make = Effect.gen(function* () {
 
   const statuses = Effect.sync(() => [...loaded.values()].map((entry) => entry.status));
 
+  const allIcons = Effect.sync(() =>
+    [...loaded.values()].flatMap((entry) => entry.active?.icons ?? []),
+  );
+
+  const allViews = Effect.sync(() =>
+    [...loaded.values()].flatMap((entry) => entry.active?.views ?? []),
+  );
+
   const tryActivate = (id: string) =>
     Effect.gen(function* () {
       const notFound = new ExtensionLoadError({ reason: `No extension named ${id}.` });
@@ -936,6 +1111,8 @@ const make = Effect.gen(function* () {
       if (location === undefined) return yield* notFound;
       const manifest = yield* readManifest(location.root);
       const locales = yield* readLocales(location.root);
+      yield* readIcons(location.root, id);
+      yield* readViews(location.root, id, manifest);
       const extension = yield* load(location.root, manifest);
       const trial = KernelRegistry.make();
       const trialSettings = (yield* settings.forTrial(trial))({ id, manifest });
@@ -980,6 +1157,8 @@ const make = Effect.gen(function* () {
 
   const extensions: Extensions.Extensions["Service"] = {
     list: statuses,
+    icons: allIcons,
+    views: allViews,
     sources,
     started: Deferred.await(loadedAtStart),
     tryActivate,
@@ -1113,7 +1292,7 @@ const make = Effect.gen(function* () {
     Effect.flatMap(locate(id), (location) => {
       if (location === undefined || disabled.has(id)) return Effect.succeed(undefined);
       return Effect.flatMap(filesOf(location.root, location.source), (files) =>
-        Effect.map(loadCandidate(location.root), (candidate) => ({
+        Effect.map(loadCandidate(location.root, id), (candidate) => ({
           root: location.root,
           files,
           candidate,

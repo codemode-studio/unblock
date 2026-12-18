@@ -53,6 +53,6 @@ export const dark = Schema.decodeUnknownSync(Theme)({
       scrim: "#00000099",
     },
   },
-  fonts: { sans: "Inter", mono: "IBM Plex Mono" },
+  fonts: { sans: "Geist", mono: "Geist Mono" },
   radius: { xs: 2, sm: 4, md: 6, lg: 8, xl: 10, panel: 12 },
 });

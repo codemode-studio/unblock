@@ -83,6 +83,13 @@ describe("projects", () => {
           yield* invoke("projects.update", { projectId: other.project.id, archived: true });
           const withoutArchived = yield* list();
           const archived = yield* list(true);
+          yield* invoke("threads.settle", { threadId: thread.threadId });
+          const details = yield* invoke<{
+            threadCount: number;
+            checkouts: ReadonlyArray<{ path: string }>;
+          }>("projects.get", {
+            projectId: added.project.id,
+          });
           const keptWhileThreads = yield* why(
             invoke("projects.remove", { projectId: added.project.id }),
           );
@@ -101,6 +108,7 @@ describe("projects", () => {
             withoutArchived,
             archived,
             keptWhileThreads,
+            details,
             removed,
             afterRemoval: yield* list(),
             notAFolder: yield* why(invoke("projects.add", { folder: at("nowhere") })),
@@ -114,6 +122,10 @@ describe("projects", () => {
       });
       expect(result.again.project.id).toBe(result.added.project.id);
       expect(result.projectOfThread).toBe(result.added.project.id);
+      expect(result.details.threadCount).toBe(1);
+      expect(result.details.checkouts.map((entry) => entry.path)).toEqual([
+        NodeFS.realpathSync(result.folder),
+      ]);
       expect(result.pinned.project).toMatchObject({
         pinnedAt: expect.any(String),
         defaultThreadEnvMode: "worktree",
@@ -229,13 +241,30 @@ describe("projects", () => {
           const { project } = yield* invoke<{ project: Project }>("projects.add", {
             folder: root,
           });
+          const folder = at("extra-folder");
+          NodeFS.mkdirSync(folder);
+          yield* invoke("projects.update", {
+            projectId: project.id,
+            addedFolders: [{ name: "Extra", path: folder }],
+          });
+          const duplicate = yield* why(
+            invoke("projects.update", {
+              projectId: project.id,
+              addedFolders: [{ name: "Self", path: root }],
+            }),
+          );
+          expect(duplicate).toContain("already");
           return yield* invoke<{
+            project: { trackedFolders: ReadonlyArray<{ name: string; path: string }> };
             repository: { canonicalKey: string } | null;
             repositories: ReadonlyArray<{ name: string; path: string }>;
             projectFile: unknown;
           }>("projects.get", { projectId: project.id });
         }),
       );
+      expect(result.project.trackedFolders).toEqual([
+        { name: "Extra", path: NodeFS.realpathSync(at("extra-folder")) },
+      ]);
       expect(result.repository?.canonicalKey).toContain("donnes/unblock");
       expect(result.repositories).toEqual([
         { name: "bot-box", path: NodePath.join(NodeFS.realpathSync(root), "bot-box") },
@@ -516,7 +545,9 @@ describe("a project's files", () => {
             "threads.create",
             { folder: own, modelSelection: scripted, accessMode: "auto-accept-edits" },
           );
-          yield* invoke("projects.add", { folder: other });
+          const { project } = yield* invoke<{ project: Project }>("projects.add", {
+            folder: other,
+          });
           const person = { who: "person", level: "auto-accept-edits" } as const;
           const agent = {
             who: "agent",
@@ -528,6 +559,15 @@ describe("a project's files", () => {
           const readme = { relativePath: "README.md" };
           return {
             worktree: thread.worktreePath!,
+            editScripts: yield* why(
+              invokeAs(person, "projects.update", { projectId: project.id, scripts: [] }),
+            ),
+            editFolders: yield* why(
+              invokeAs(person, "projects.update", {
+                projectId: project.id,
+                addedFolders: [{ name: "Extra", path: at("loose") }],
+              }),
+            ),
             personInProject: yield* invokeAs<Read>(person, "projects.readFile", {
               cwd: other,
               ...readme,
@@ -576,6 +616,8 @@ describe("a project's files", () => {
           };
         }),
       );
+      expect(result.editScripts).toContain("full-access");
+      expect(result.editFolders).toContain("full-access");
       expect(result.personInProject.contents).toBe("# repo\n");
       expect(result.personLoose).toContain("not a project folder");
       expect(result.agentOwn.contents).toBe("# repo\n");

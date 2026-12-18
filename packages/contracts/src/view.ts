@@ -3,7 +3,14 @@ import * as Struct from "effect/Struct";
 
 import { ThemeColors } from "./theme.ts";
 
+export const ViewExtensionView = Schema.Struct({
+  source: Schema.String,
+  input: Schema.Struct({ id: Schema.String, title: Schema.String, description: Schema.String }),
+});
+export type ViewExtensionView = typeof ViewExtensionView.Type;
+
 export const ViewIcon = Schema.Struct({
+  fallback: Schema.optionalKey(Schema.NonEmptyString),
   name: Schema.NonEmptyString,
   size: Schema.Finite.check(Schema.isGreaterThan(0)),
   color: Schema.Literals(Struct.keys(ThemeColors.fields)),
@@ -81,6 +88,10 @@ export const ViewMenuRow = Schema.Struct({
   delay: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))),
 });
 export type ViewMenuRow = typeof ViewMenuRow.Type;
+
+/** Positions its child against the window while preserving the enclosing focus scope. */
+export const ViewWindowOverlay = Schema.Struct({});
+export type ViewWindowOverlay = typeof ViewWindowOverlay.Type;
 
 /** Lets the empty parts of its single child move the window, as a titlebar does. */
 export const ViewWindowDrag = Schema.Struct({});

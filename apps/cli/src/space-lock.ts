@@ -38,6 +38,8 @@ const processGateFor = (lockFile: string) => {
   return gate;
 };
 
+export const LOCK_BUSY = "another kernel or operation holds the lock.";
+
 export const spaceLockPath = (home: string, space: string) =>
   NodePath.join(home, "spaces", ".locks", `space-${space}.lock.db`);
 
@@ -106,7 +108,7 @@ export const withExclusiveFileLock = <A, E, R>(
               if (attempt !== "busy") return attempt;
               const remaining = deadline - Date.now();
               if (remaining <= 0) {
-                return yield* Effect.fail("another kernel or operation holds the lock.");
+                return yield* Effect.fail(LOCK_BUSY);
               }
               yield* Effect.sleep(`${Math.min(20, remaining)} millis`);
             }

@@ -16,6 +16,7 @@ import type * as Runtime from "./runtime.ts";
 import * as Workflow from "./workflow.ts";
 
 const MaxRunning = Setting.make("workflows.maxRunning", {
+  ui: { page: "workflows", hidden: true },
   title: "Workflow runs at once",
   description:
     "How many workflow runs may go on or wait at once. A start past it is refused; paused runs do not count.",
@@ -24,6 +25,7 @@ const MaxRunning = Setting.make("workflows.maxRunning", {
 });
 
 const MaxSteps = Setting.make("workflows.maxSteps", {
+  ui: { page: "workflows", hidden: true },
   title: "Steps in a workflow run",
   description:
     "How many steps, agents, questions, waits and sleeps one run may take. A run that reaches it is paused.",

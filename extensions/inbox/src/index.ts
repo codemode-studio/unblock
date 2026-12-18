@@ -272,7 +272,10 @@ export default Extension.make({
     yield* engine.start;
     yield* ExtensionPoint.contribute(
       AutomationsTrigger.point,
-      InboxTrigger.make(engine.subscribeChanges),
+      InboxTrigger.make(engine.subscribeChanges, {
+        sources: ExtensionPoint.contributions(Source.point).pipe(Effect.provideContext(context)),
+        calls,
+      }),
     );
     yield* Effect.gen(function* () {
       const subscription = yield* engine.subscribeChanges;

@@ -22,7 +22,7 @@ function writeControlLoss(message) {
   return null;
 }
 
-module.exports = function session({ threadId, cwd, startIfEmpty }, call, interrupt) {
+module.exports = function session({ threadId, cwd, tab, startIfEmpty }, call, interrupt, open) {
   const invoke = (name, fields = {}) =>
     call("command.invoke", "terminal." + name, { threadId, ...fields });
   let list = invoke("list");
@@ -45,6 +45,7 @@ module.exports = function session({ threadId, cwd, startIfEmpty }, call, interru
     error = null;
     readError = null;
     const { terminalId } = info;
+    if (tab.terminalId !== terminalId) open({ kind: "terminal", id: tab.id, terminalId });
     const claimIfFree = info.status === "running" && (requestInput || info.openedBy === "person");
     let stream = call("stream.subscribe", "terminal.output", {
       threadId,
@@ -55,6 +56,7 @@ module.exports = function session({ threadId, cwd, startIfEmpty }, call, interru
     let role;
     let control;
     let closing;
+    let checking;
     let read;
     let menuRead;
     let dirty = false;
@@ -106,6 +108,12 @@ module.exports = function session({ threadId, cwd, startIfEmpty }, call, interru
           invoke("write", { terminalId, attachmentId, data: value.replace(/\r?\n/g, "\r") + "\r" }),
         );
       },
+      requestEnd(confirm) {
+        if (current === state && info.status === "exited") return open({ close: tab.id });
+        if (!this.writable || current !== state || checking) return;
+        if (confirm) state.confirmEnd = true;
+        else checking = invoke("list");
+      },
       end() {
         if (!this.writable || current !== state) return;
         menuRead = null;
@@ -113,6 +121,15 @@ module.exports = function session({ threadId, cwd, startIfEmpty }, call, interru
       },
       receive(frame) {
         const { id, result } = frame;
+        if (id === checking) {
+          checking = null;
+          const latest = result?.terminals.find((s) => s.terminalId === terminalId);
+          if (this.writable) {
+            if (latest?.busy === false) this.end();
+            else state.confirmEnd = true;
+          }
+          return true;
+        }
         if (id === menuRead?.id) {
           const { title } = menuRead;
           menuRead = null;
@@ -208,7 +225,7 @@ module.exports = function session({ threadId, cwd, startIfEmpty }, call, interru
             error = rpc.reason(frame.error, FALLBACK_ERROR);
           } else {
             detach();
-            list = invoke("list");
+            open({ close: tab.id });
           }
           return true;
         }
@@ -232,6 +249,7 @@ module.exports = function session({ threadId, cwd, startIfEmpty }, call, interru
 
   return {
     threadId,
+    tabId: tab.id,
     cwd,
     detach() {
       detached = true;
@@ -244,15 +262,21 @@ module.exports = function session({ threadId, cwd, startIfEmpty }, call, interru
           sessions = frame.result.terminals;
           if (!current) {
             const running = sessions.filter((s) => s.status === "running");
-            const selected = running.findLast((s) => s.openedBy === "person") ?? running.at(-1);
+            const selected =
+              tab.terminalId != null
+                ? sessions.find((s) => s.terminalId === tab.terminalId)
+                : (running.findLast((s) => s.openedBy === "person") ?? running.at(-1));
             if (selected) watch(selected);
           }
         }
       } else if (frame.id === opening) {
         opening = null;
         if (!frame.error) {
-          sessions.push(frame.result);
-          watch(frame.result);
+          if (current) open({ kind: "terminal", terminalId: frame.result.terminalId });
+          else {
+            sessions.push(frame.result);
+            watch(frame.result);
+          }
         }
       } else return current?.pty.receive(frame);
       if (frame.error) error = rpc.reason(frame.error, "Could not open the terminal.");
@@ -286,10 +310,14 @@ module.exports = function session({ threadId, cwd, startIfEmpty }, call, interru
         current
           ? terminal({
               ...input,
+              open,
               live: current.pty,
               state: current,
               sessions,
-              select: watch,
+              select: (target) =>
+                input.terminalIds?.includes(target.terminalId)
+                  ? open({ kind: "terminal", terminalId: target.terminalId })
+                  : watch(target),
               create: opening ? undefined : create,
             })
           : list || opening

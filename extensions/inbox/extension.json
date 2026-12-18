@@ -1,4 +1,5 @@
 {
+  "icon": "inbox",
   "name": "Inbox",
   "version": "0.1.0",
   "description": "The pull requests and issues on your code hosts that need you, across your projects, each marked seen, snoozed or done here.",

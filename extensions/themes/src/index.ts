@@ -4,6 +4,17 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import { dark } from "./dark.ts";
+import {
+  dawn,
+  forest,
+  graphite,
+  midnight,
+  unblock,
+  opencode,
+  mocha,
+  frappe,
+  macchiato,
+} from "./palettes.ts";
 
 const List = Command.make("themes.list", {
   title: "List themes",
@@ -30,11 +41,25 @@ class ThemeNotFound extends Schema.TaggedError<ThemeNotFound>()("ThemeNotFound",
   }
 }
 
+const family = Schema.optionalKey(
+  Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(128)),
+);
+const fontSize = (base: number) =>
+  Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: base - 2, maximum: base + 2 })));
+
 const Selected = Setting.make("themes.selected", {
   title: "Theme",
-  description: "The theme for each appearance. Pin one by choosing it for both.",
-  schema: Schema.Struct({ light: ThemeId, dark: ThemeId }),
-  default: { light: dark.id, dark: dark.id },
+  description: "Color scheme, light and dark themes, and fonts.",
+  schema: Schema.Struct({
+    sans: family,
+    mono: family,
+    sansSize: fontSize(14),
+    monoSize: fontSize(13),
+    light: ThemeId,
+    dark: ThemeId,
+    scheme: Schema.optionalKey(Schema.Literals(["system", "light", "dark"])),
+  }),
+  default: { light: unblock.id, dark: unblock.id },
   ui: {
     page: "themes",
     sectionKey: "section.appearance",
@@ -48,7 +73,7 @@ const Selected = Setting.make("themes.selected", {
         key: "light",
         labelKey: "setting.selected.field.light",
         type: "string",
-        placeholder: "dark",
+        placeholder: unblock.id,
         mono: true,
         required: true,
       },
@@ -56,7 +81,7 @@ const Selected = Setting.make("themes.selected", {
         key: "dark",
         labelKey: "setting.selected.field.dark",
         type: "string",
-        placeholder: "dark",
+        placeholder: unblock.id,
         mono: true,
         required: true,
       },
@@ -72,20 +97,38 @@ export default Extension.make({
   activate: Effect.gen(function* () {
     yield* Setting.declarePage({
       id: "themes",
+      view: "themes.settings",
       titleKey: "page.themes.title",
       icon: "theme",
       order: 20,
       scopes: ["user", "space"],
     });
     yield* Setting.declare(Selected);
-    yield* Theme.provide(dark);
+    for (const theme of [
+      unblock,
+      graphite,
+      forest,
+      dawn,
+      midnight,
+      opencode,
+      mocha,
+      frappe,
+      macchiato,
+    ]) {
+      yield* Theme.provide(theme);
+    }
     yield* Command.handle(List, () =>
       Effect.map(Theme.all, (themes) => themes.map((theme) => theme.descriptor)),
     );
     yield* Command.handle(Resolve, ({ id, appearance }) =>
       Effect.gen(function* () {
         const themes = yield* Theme.all;
-        const theme = themes.find((contribution) => contribution.descriptor.id === id)?.descriptor;
+        const current = ["themes.harbor", "themes.paper-light", "themes.dark"].includes(id)
+          ? unblock.id
+          : id;
+        const theme = themes.find(
+          (contribution) => contribution.descriptor.id === current,
+        )?.descriptor;
         if (theme === undefined) return yield* new ThemeNotFound({ id });
         return yield* Effect.fromResult(Theme.resolve(theme, appearance, dark));
       }).pipe(Effect.mapError(failure)),

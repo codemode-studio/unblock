@@ -1152,4 +1152,124 @@ describe("automations", () => {
       expect(afterRestart.text).toContain("After restart");
     },
   );
+
+  it(
+    "exposes custom space extension trigger descriptors and live triggerOptions, and removes them cleanly on unload",
+    SLOW,
+    async () => {
+      const extDir = space("linear-mock");
+      NodeFS.mkdirSync(NodePath.join(extDir, "src"), { recursive: true });
+      NodeFS.writeFileSync(
+        NodePath.join(extDir, "src", "index.ts"),
+        `import * as Trigger from "@unblock/extension-automations/trigger";
+import { Extension, ExtensionPoint } from "@unblock/sdk";
+import * as Effect from "effect/Effect";
+
+export default Extension.make({
+  activate: ExtensionPoint.contribute(Trigger.point, {
+    descriptor: {
+      kind: "linear-mock.issue",
+      title: "Linear issue",
+      description: "Runs when a Linear issue matches a team and label.",
+      icon: "linear",
+      fields: [
+        {
+          name: "team",
+          label: "Team",
+          kind: "select",
+          required: true,
+          dynamicOptions: true,
+          placeholder: "Search Linear teams",
+        },
+      ],
+    },
+    implementation: {
+      check: (trigger) =>
+        typeof trigger.team === "string" && trigger.team.trim().length > 0
+          ? Effect.succeed({ id: trigger.id, kind: trigger.kind, team: trigger.team.trim() })
+          : Effect.fail(new Trigger.Invalid({ message: "team is required." })),
+      options: ({ field, query }) =>
+        field === "team"
+          ? Effect.succeed({
+              options: [
+                { value: "ENG", label: "Engineering", description: "Core platform" },
+                { value: "DES", label: "Design", description: "Product design" },
+              ].filter(
+                (o) =>
+                  !query ||
+                  o.label.toLowerCase().includes(query.toLowerCase()) ||
+                  o.value.toLowerCase().includes(query.toLowerCase()),
+              ),
+            })
+          : Effect.succeed({ options: [] }),
+    },
+  }),
+});
+`,
+      );
+      NodeFS.writeFileSync(
+        NodePath.join(extDir, "extension.json"),
+        JSON.stringify({ name: "Linear mock", version: "0.1.0" }),
+      );
+
+      const live = await run(
+        Effect.gen(function* () {
+          yield* until((all) => all.get("linear-mock")?.state === "active");
+          const triggers = yield* invoke<{
+            kinds: ReadonlyArray<{
+              kind: string;
+              title: string;
+              icon?: string;
+              fields?: ReadonlyArray<{ name: string; dynamicOptions?: boolean }>;
+            }>;
+          }>("automations.triggers", {});
+          const allTeams = yield* invoke<{
+            options: ReadonlyArray<{ value: string; label: string; description?: string }>;
+          }>("automations.triggerOptions", {
+            kind: "linear-mock.issue",
+            field: "team",
+          });
+          const filtered = yield* invoke<{
+            options: ReadonlyArray<{ value: string; label: string }>;
+          }>("automations.triggerOptions", {
+            kind: "linear-mock.issue",
+            field: "team",
+            query: "eng",
+          });
+          const threadProjects = yield* invoke<{
+            options: ReadonlyArray<{ value: string; label: string }>;
+          }>("automations.triggerOptions", {
+            kind: "thread-finished",
+            field: "projectId",
+          });
+          return { triggers, allTeams, filtered, threadProjects };
+        }),
+      );
+
+      const linearDesc = live.triggers.kinds.find((k) => k.kind === "linear-mock.issue");
+      expect(linearDesc).toMatchObject({
+        kind: "linear-mock.issue",
+        title: "Linear issue",
+        icon: "linear",
+      });
+      expect(linearDesc?.fields?.[0]).toMatchObject({ name: "team", dynamicOptions: true });
+      expect(live.allTeams.options).toHaveLength(2);
+      expect(live.filtered.options).toEqual([
+        { value: "ENG", label: "Engineering", description: "Core platform" },
+      ]);
+      expect(live.threadProjects.options.map((p) => p.value)).toContain(projectId);
+
+      NodeFS.rmSync(extDir, { recursive: true, force: true });
+      const afterRemove = await run(
+        Effect.gen(function* () {
+          yield* until((all) => !all.has("linear-mock"));
+          return yield* invoke<{ kinds: ReadonlyArray<{ kind: string }> }>(
+            "automations.triggers",
+            {},
+          );
+        }),
+      );
+      expect(afterRemove.kinds.map((k) => k.kind)).not.toContain("linear-mock.issue");
+    },
+  );
 });

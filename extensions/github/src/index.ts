@@ -11,6 +11,7 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
 import * as Gh from "./gh.ts";
+import * as Repositories from "./repositories.ts";
 
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
 
@@ -82,6 +83,7 @@ export default Extension.make({
       props: { host: "github.com" },
     });
     const settings = yield* Setting.Settings;
+    const listRepositories = Repositories.makeRepositoryList();
     const apiUrl = Setting.get(ApiUrl).pipe(
       Effect.orElseSucceed(() => ApiUrl.default),
       Effect.provideService(Setting.Settings, settings),
@@ -147,6 +149,8 @@ export default Extension.make({
             const { connect } = yield* Effect.promise(() => import("./connection.ts"));
             return yield* connect(account, yield* apiUrl);
           }).pipe(Effect.provide(platform)),
+        repositories: (account, query) =>
+          Effect.flatMap(apiUrl, (url) => listRepositories(account, url, query)),
       },
     });
   }),

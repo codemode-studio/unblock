@@ -47,7 +47,15 @@ vp i
 vp run check    # format check, lint, typecheck, tests
 ```
 
-With Rust and a graphical desktop, run `vp run verify:desktop` to try the
+With Rust and a graphical desktop, `vp run desktop` opens the same home as
+`vp run un` (use an absolute `UNBLOCK_HOME` to override it). The window
+starts a missing kernel and leaves it running when closed. Reopening restores
+your last page, thread or new-thread project and sidebar layout in that space.
+Use `vp run un stop` to stop the kernel. Use `vp run desktop --fixture` for
+a self-contained demo. Run `vp run verify:persistent` to test reopening and
+background runs with an isolated scripted agent.
+
+Run `vp run verify:desktop` to try the
 full thread flow against a temporary kernel, Git checkout and scripted agent.
 It opens a real window, tests reconnecting after a restart, and saves
 screenshots and a report in `.scratch/proof/`. No provider account is needed.
@@ -92,6 +100,41 @@ export default Extension.make({
 Save it and `vp run un run hello.greet --input '{"name":"Ana"}'` answers.
 Edit it and the next call uses the new code. Delete the folder and the command
 is gone.
+
+## Back up and recover a space
+
+Close its windows, finish any runs and stop editing the space. From a local
+shell outside a thread, stop the kernel and choose a new backup directory
+outside the spaces folder. Use the same `--space` on every command.
+
+```sh
+un stop --space default
+un backup "$HOME/un-backup" --space default
+```
+
+The private directory contains the space's databases, attachments, bot
+memory, extensions, settings, secrets and desktop state. **It is unencrypted.**
+Keep it private and back up your project repositories and Git worktrees
+separately. User-wide settings and credentials, space display names, machine
+keys, paired devices and links stay with the original home.
+
+To recover without overwriting the original, use a fresh home. Restore
+checks the SHA-256 digest and SQLite integrity before installing the space.
+It refuses an existing space directory and leaves the kernel stopped.
+
+```sh
+export UNBLOCK_HOME="$HOME/un-recovered"
+un restore "$HOME/un-backup" --space default
+```
+
+Restore only backups you trust. A checksum detects damage. Anyone who can
+replace the files can replace the checksum too. Starting the kernel loads
+the saved extensions and can resume automations. Keep the original stopped
+and check that saved project and worktree paths still point where intended.
+When the memory folder moves, bots keep their notes and start fresh chats.
+Use `un serve --space default` in the recovery home, sign in to providers
+as needed and pair devices again. To find earlier bot chats, run
+`un run threads.list --input '{"owner":{"extension":"bots"}}'` in the same home.
 
 ## Layout
 

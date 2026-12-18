@@ -19,6 +19,9 @@ use std::{
 
 pub struct View {
     pub script: Script,
+    colors: crate::theme::Colors,
+    composer_colors: Rc<Cell<ComposerMarkdownTheme>>,
+    sizes: Rc<Cell<(f32, f32)>>,
     pub(crate) motion: Rc<Motion>,
     pub(crate) markdown: Rc<MarkdownState>,
     shortcuts: Shortcuts,
@@ -97,13 +100,14 @@ fn ring_canvas(fraction: f32, track: rune::Color, arc: rune::Color) -> El {
     })
 }
 
-fn progress_ring(track: rune::Color) -> HostNode {
+fn progress_ring() -> HostNode {
     HostNode::new("progressRing", move |args| {
         let fraction = args
             .number("fraction")
             .filter(|v| (0.0..=1.0).contains(v))
             .ok_or("Expected a fraction from 0 to 1")?;
         let arc = args.palette("text-weak").ok_or("Missing ring color")?;
+        let track = args.palette("border-strong").unwrap_or(arc).alpha(0.16);
         Ok(ring_canvas(fraction as f32, track, arc))
     })
     .props(|p| p == "fraction")
@@ -552,16 +556,15 @@ fn virtual_rows(motion: Rc<Motion>) -> HostNode {
                             rune::el().w_full().h(reserve_read.get())
                         }),
                 );
-                footer = Some(
-                    node.drawn_rect_into(&state.footer_rect)
-                        .on_layout_tx(move |_: &mut Window, rect, tx| {
-                            if (rect[3] - footer_h.get()).abs() > 0.5 {
-                                footer_h.set(rect[3]);
-                                tx.invalidate_region(reserve_token.clone());
-                            }
-                            tx.live_only();
-                        }),
-                );
+                footer = Some(node.drawn_rect_into(&state.footer_rect).on_layout_tx(
+                    move |_: &mut Window, rect, tx| {
+                        if (rect[3] - footer_h.get()).abs() > 0.5 {
+                            footer_h.set(rect[3]);
+                            tx.invalidate_region(reserve_token.clone());
+                        }
+                        tx.live_only();
+                    },
+                ));
             }
             let offset = state.offset.clone();
             let away = motion.scroll_away(id);
@@ -649,13 +652,11 @@ fn virtual_rows(motion: Rc<Motion>) -> HostNode {
             if let Some(key) = stage_key {
                 stage = stage.key(&key);
             }
-            Ok(stage
-                .child(viewport.children(children))
-                .child(
-                    footer
-                        .pin(Some(0.), None, Some(0.), Some(0.))
-                        .frame_motion(Anim::INSTANT),
-                ))
+            Ok(stage.child(viewport.children(children)).child(
+                footer
+                    .pin(Some(0.), None, Some(0.), Some(0.))
+                    .frame_motion(Anim::INSTANT),
+            ))
         } else {
             children.push(list);
             Ok(viewport.children(children))
@@ -981,7 +982,12 @@ fn hover_intent() -> HostNode {
                 }
             }))
     })
-    .props(|p| matches!(p, "id" | "openDelay" | "closeDelay" | "pressOnDown" | "onHover"))
+    .props(|p| {
+        matches!(
+            p,
+            "id" | "openDelay" | "closeDelay" | "pressOnDown" | "onHover"
+        )
+    })
 }
 
 fn context_menu() -> HostNode {
@@ -1221,6 +1227,15 @@ fn modal() -> HostNode {
     .props(|p| matches!(p, "key" | "focusReturn" | "onDismiss" | "onPrimarySubmit"))
 }
 
+fn window_overlay() -> HostNode {
+    HostNode::new("windowOverlay", |args| {
+        let [child]: [El; 1] = std::mem::take(&mut args.children)
+            .try_into()
+            .map_err(|_| "Expected one child inside windowOverlay")?;
+        Ok(el().absolute(0., 0.).portal(FLOATING, child))
+    })
+}
+
 fn window_drag() -> HostNode {
     HostNode::new("windowDrag", |args| {
         let [child]: [El; 1] = std::mem::take(&mut args.children)
@@ -1228,6 +1243,57 @@ fn window_drag() -> HostNode {
             .map_err(|_| "Expected one child")?;
         Ok(child.window_drag())
     })
+}
+
+fn extension_view() -> HostNode {
+    let cache = RefCell::new(std::collections::VecDeque::<(String, Script)>::new());
+    HostNode::new("extensionView", move |args| {
+        let fallback = std::mem::take(&mut args.children)
+            .into_iter()
+            .next()
+            .unwrap_or_else(el);
+        let Some(source) = args.string("source") else {
+            return Ok(fallback);
+        };
+        let mut cache = cache.borrow_mut();
+        if let Some(i) = cache.iter().position(|(old, _)| old == source) {
+            let item = cache.remove(i).unwrap();
+            cache.push_front(item);
+        } else {
+            cache.truncate(7);
+            let options = ScriptOptions::new()
+                .time_limit(Duration::from_millis(20))
+                .memory_limit(4 * 1024 * 1024);
+            cache.push_front((
+                source.to_owned(),
+                Script::with_options("extension", Sources::single(source.to_owned()), options),
+            ));
+        }
+        let (_, script) = cache.front().unwrap();
+        let colors: HashMap<_, _> = Theme::fixture()
+            .colors
+            .keys()
+            .filter_map(|key| args.palette(key).map(|v| (key.clone(), v)))
+            .collect();
+        script.set_palette(Rc::new(move |key, _| colors.get(key).copied()));
+        script.set_reduced_motion(args.reduced_motion());
+        let render = script
+            .module()
+            .and_then(|m| script.with_ctx(|ctx| m.get_fn(ctx, "render")).flatten());
+        let Some(render) = render else {
+            return Ok(fallback);
+        };
+        Ok(script
+            .try_render_fn::<Window>(
+                args.dark(),
+                &render,
+                &[args.data("input").unwrap_or_default()],
+            )
+            .ok()
+            .flatten()
+            .unwrap_or(fallback))
+    })
+    .props(|key| matches!(key, "source" | "input"))
 }
 
 fn image() -> HostNode {
@@ -1386,6 +1452,7 @@ impl Binding {
 }
 
 struct Shortcut {
+    within: Option<String>,
     keys: Vec<Binding>,
     region: rune::RetainedRegion,
     built: u64,
@@ -1431,13 +1498,14 @@ fn shortcuts(registry: Shortcuts) -> HostNode {
         let mut registry = registry.borrow_mut();
         registry.retain(|s| s.region.is_mounted() || s.built == built);
         registry.push(Shortcut {
+            within: args.string("within").map(str::to_owned),
             keys,
             region,
             built,
         });
         Ok(host)
     })
-    .props(|p| matches!(p, "keys" | "focus" | "onPress"))
+    .props(|p| matches!(p, "keys" | "focus" | "within" | "onPress"))
 }
 
 fn tooltip() -> HostNode {
@@ -1548,6 +1616,9 @@ struct ComposerMarkdownTheme {
     code: rune::Color,
     inline_code_bg: rune::Color,
     code_block_bg: rune::Color,
+    floating: rune::Color,
+    border: rune::Color,
+    hover: rune::Color,
     link: rune::Color,
     link_underline: rune::Color,
     list_marker: rune::Color,
@@ -1574,6 +1645,9 @@ impl ComposerMarkdownTheme {
             quote: get("markdown-quote", text_weak),
             code: get("markdown-code", text_interactive),
             inline_code_bg: surface_2.alpha(0.85),
+            floating: get("surface-floating", bg_base),
+            border: get("border-weak", text_weak.alpha(0.2)),
+            hover: get("surface-hover", surface_2),
             code_block_bg: if is_dark {
                 bg_weak.alpha(0.55)
             } else {
@@ -1598,6 +1672,7 @@ const MAX_INLINE_DEPTH: usize = 4;
 
 #[derive(Clone, Default)]
 struct MarkdownDecorations {
+    block: Option<CodeBlock>,
     spans: Vec<rune::Span>,
     line_fills: Vec<rune::LineFill>,
 }
@@ -1741,6 +1816,22 @@ fn emit_code_fence(
     theme: &ComposerMarkdownTheme,
     out: &mut MarkdownDecorations,
 ) {
+    if fence.open_line_end == block_end {
+        return;
+    }
+    if fence.block_start == 0
+        && block_end == text.len()
+        && closing_line.is_some()
+        && text.starts_with("```")
+        && fence.len == 3
+        && code_end > fence.body_start
+        && text[fence.marker_end..fence.open_line_end] == *fence.lang.unwrap_or("")
+    {
+        out.block = Some(CodeBlock {
+            body: fence.body_start..code_end - 1,
+            language: fence.lang.unwrap_or("plain").to_owned(),
+        });
+    }
     if fence.block_start < block_end {
         out.line_fills.push(
             rune::LineFill::new(fence.block_start, block_end)
@@ -1820,15 +1911,7 @@ fn parse_markdown_decorations(text: &str, theme: &ComposerMarkdownTheme) -> Mark
         parse_block_line(text, line_start, line_end, theme, &mut out.spans);
     });
     if let Some(fence) = open_fence.as_ref() {
-        emit_code_fence(
-            text,
-            fence,
-            text.len(),
-            text.len(),
-            None,
-            theme,
-            &mut out,
-        );
+        emit_code_fence(text, fence, text.len(), text.len(), None, theme, &mut out);
     }
     out
 }
@@ -1840,14 +1923,12 @@ fn parse_block_line(
     theme: &ComposerMarkdownTheme,
     spans: &mut Vec<rune::Span>,
 ) {
-    let bytes = text[line_start..line_end].as_bytes();
+    let bytes = &text.as_bytes()[line_start..line_end];
     let indent = bytes.iter().take_while(|&&b| b == b' ').count();
 
     if indent <= 3 && bytes.get(indent) == Some(&b'#') {
         let level = bytes[indent..].iter().take_while(|&&b| b == b'#').count();
-        if (1..=6).contains(&level)
-            && matches!(bytes.get(indent + level), Some(b' ' | b'\t'))
-        {
+        if (1..=6).contains(&level) && matches!(bytes.get(indent + level), Some(b' ' | b'\t')) {
             let size = match level {
                 1 => COMPOSER_H1_SIZE,
                 2 => COMPOSER_H2_SIZE,
@@ -2073,8 +2154,7 @@ fn find_closing_emphasis(
                 if compatible {
                     let close = j + run - delim_len;
                     let after = close + delim_len;
-                    let prev_ok = close > from
-                        && !matches!(bytes[close - 1], b' ' | b'\t');
+                    let prev_ok = close > from && !matches!(bytes[close - 1], b' ' | b'\t');
                     let boundary_ok = ch != b'_'
                         || text[after..end]
                             .chars()
@@ -2225,6 +2305,7 @@ struct TextField {
     action: rune::RetainedRegion,
     filled: Rc<Cell<bool>>,
     markdown_cache: Rc<RefCell<MarkdownCache>>,
+    language_menu: Rc<Cell<bool>>,
     follow: Option<String>,
     on_submit: Option<Press>,
     on_change: Option<Press>,
@@ -2235,6 +2316,7 @@ struct TextField {
     keep_text: bool,
     backspace_boundary: bool,
     focus_request: Option<f64>,
+    focus_id: Option<String>,
     value_version: Option<f64>,
     transient: bool,
     built: u64,
@@ -2290,6 +2372,7 @@ fn submit(fields: &TextFields, id: &str, primary: bool, window: &mut Window, tx:
 }
 
 fn changed(fields: &TextFields, id: &str, window: &mut Window, tx: &mut rune::Tx) {
+    window.draft_changed(id);
     let on_change = {
         let fields = fields.borrow();
         let Some(field) = fields.get(id) else {
@@ -2314,10 +2397,203 @@ fn changed(fields: &TextFields, id: &str, window: &mut Window, tx: &mut rune::Tx
     on_change.run(window, tx, vec![("text", Data::String(text))]);
 }
 
+#[derive(Clone)]
+struct CodeBlock {
+    body: std::ops::Range<usize>,
+    language: String,
+}
+
+fn edit_code_block(
+    edit: &mut rune::TextEdit,
+    key: &rune::KeyEvent,
+    block: Option<&CodeBlock>,
+) -> bool {
+    if edit.is_composing() {
+        return false;
+    }
+    if key.key == rune::Key::Backspace
+        && plain(key)
+        && edit.anchor == edit.focus
+        && let Some(block) = block
+        && edit.focus == block.body.start
+    {
+        let Some(body) = edit.text.get(block.body.clone()).map(str::to_owned) else {
+            return false;
+        };
+        edit.set_selection(0, edit.text.len());
+        edit.insert(&body);
+        edit.set_caret(0);
+        return true;
+    }
+    if key.key != rune::Key::Enter {
+        return false;
+    }
+    if plain(key) {
+        let inside = block.map_or_else(
+            || cursor_in_unclosed_fence(&edit.text, edit.focus),
+            |b| (b.body.start..=b.body.end).contains(&edit.focus),
+        );
+        if inside {
+            edit.insert("\n");
+        }
+        return inside;
+    }
+    if !key.mods.shift
+        || key.mods.primary()
+        || key.mods.alt
+        || edit.anchor != edit.focus
+        || edit.focus != edit.text.len()
+    {
+        return false;
+    }
+    let line = edit.text.rsplit('\n').next().unwrap_or_default();
+    let Some(opening) = parse_opening_fence(line) else {
+        return false;
+    };
+    if opening.ch != b'`'
+        || opening.len != 3
+        || cursor_in_unclosed_fence(&edit.text[..edit.focus - line.len()], edit.focus)
+    {
+        return false;
+    }
+    let caret = edit.focus + 1;
+    edit.insert("\n\n```");
+    edit.set_caret(caret);
+    true
+}
+
+const CODE_LANGUAGES: &[(&str, &str)] = &[
+    ("plain", "Plain text"),
+    ("bash", "Bash"),
+    ("css", "CSS"),
+    ("diff", "Diff"),
+    ("go", "Go"),
+    ("html", "HTML"),
+    ("javascript", "JavaScript"),
+    ("json", "JSON"),
+    ("python", "Python"),
+    ("rust", "Rust"),
+    ("sql", "SQL"),
+    ("swift", "Swift"),
+    ("typescript", "TypeScript"),
+    ("tsx", "TSX"),
+    ("yaml", "YAML"),
+];
+
+fn code_editor(
+    input: El,
+    block: &CodeBlock,
+    id: &str,
+    theme: ComposerMarkdownTheme,
+    fields: TextFields,
+    menu: Rc<Cell<bool>>,
+) -> El {
+    use rune_kit::headless::{Select, SelectOption};
+    let lang = block.language.as_str();
+    let label = CODE_LANGUAGES
+        .iter()
+        .find(|(value, _)| *value == lang)
+        .map_or(lang, |(_, name)| *name);
+    let trigger = rune::row()
+        .center_y()
+        .gap(4.)
+        .px(4.)
+        .h(22.)
+        .radius(5.)
+        .hover_fill(theme.hover)
+        .child(icons::render("file", 12., theme.fence_lang).unwrap())
+        .child(
+            rune::text(label)
+                .font(rune::TextStyle::new(12., 400.))
+                .color(theme.fence_lang),
+        )
+        .child(icons::render("down", 10., theme.fence_lang).unwrap());
+    let mut layer = Vec::new();
+    let target = id.to_owned();
+    let toggle = menu.clone();
+    let close = menu.clone();
+    let picker = Select::new(format!("{id}-language"))
+        .label("Code language")
+        .options(
+            CODE_LANGUAGES
+                .iter()
+                .map(|(value, label)| SelectOption::new(*value, *label)),
+        )
+        .current(Some(lang))
+        .step_closed(false)
+        .trigger(trigger)
+        .surface(
+            rune::col()
+                .w(176.)
+                .max_h(220.)
+                .radius(10.)
+                .fill(theme.floating)
+                .border(1., theme.border),
+        )
+        .rows_container(rune::col().w_full().gap(4.).padding(4.))
+        .wrap_rows(rune_kit::popover::fit_scroll)
+        .render_option(move |option| {
+            let row = rune::row()
+                .w_full()
+                .h(28.)
+                .center_y()
+                .px(8.)
+                .radius(6.)
+                .hover_fill(theme.hover)
+                .child(
+                    rune::text(option.label)
+                        .grow(1.)
+                        .font(rune::TextStyle::new(13., 400.))
+                        .color(theme.strong),
+                );
+            if option.selected {
+                row.fill(theme.hover)
+                    .child(icons::render("check", 12., theme.code).unwrap())
+            } else {
+                row
+            }
+        })
+        .open(menu.get())
+        .on_toggle(move |_: &mut Window| toggle.set(!toggle.get()))
+        .on_close(move |_: &mut Window| close.set(false))
+        .on_choose(move |window: &mut Window, value, tx| {
+            menu.set(false);
+            let Some(edit) = window.text_fields.get_mut(&target) else {
+                return;
+            };
+            let Some(end) = edit.text.find('\n') else {
+                return;
+            };
+            let offset = edit.focus.saturating_sub(end);
+            edit.set_selection(3, end);
+            edit.insert(if value == "plain" { "" } else { value });
+            edit.set_caret(edit.focus + offset);
+            tx.focus(target.clone(), false);
+            changed(&fields, &target, window, tx);
+        })
+        .build(&mut layer);
+    let mut editor = rune::col()
+        .w_full()
+        .items_start()
+        .gap(4.)
+        .px(10.)
+        .py(8.)
+        .radius(8.)
+        .fill(theme.code_block_bg)
+        .border(1., theme.border)
+        .child(picker)
+        .child(input);
+    for overlay in layer {
+        editor = editor.child(overlay);
+    }
+    editor
+}
+
 fn text_field(
     fields: TextFields,
     released: Released,
-    md_theme: ComposerMarkdownTheme,
+    md_theme: Rc<Cell<ComposerMarkdownTheme>>,
+    sizes: Rc<Cell<(f32, f32)>>,
 ) -> HostNode {
     HostNode::new("textField", move |args| {
         let id = args
@@ -2337,10 +2613,11 @@ fn text_field(
         let (Some(text), Some(hint)) = (text, hint) else {
             return Err("Missing text colors".into());
         };
+        let (sans, mono) = sizes.get();
         let style = if args.flag("mono") {
-            rune::TextStyle::new(13., 400.).mono().lh(21.)
+            rune::TextStyle::new(mono, 400.).mono().lh(21.)
         } else {
-            rune::TextStyle::new(14., 400.).lh(22.)
+            rune::TextStyle::new(sans, 400.).lh(22.)
         };
         let built = rune::runtime_commit_generation();
         let mut registry = fields.borrow_mut();
@@ -2368,6 +2645,8 @@ fn text_field(
         let request = args.number("focusRequest");
         let refocus = field.region.is_mounted() && field.focus_request != request;
         field.focus_request = request;
+        field.focus_id = args.string("focusId").map(str::to_owned);
+        let focus_id = field.focus_id.clone().unwrap_or_else(|| id.clone());
         let value_version = args.number("valueVersion");
         let next_value = args.string("value").map(str::to_owned);
         let replace_value = field.region.is_mounted()
@@ -2385,10 +2664,13 @@ fn text_field(
         let down = args.string("downTo").map(str::to_owned);
         let region_token = field.region.token();
         let md_cache = field.markdown_cache.clone();
+        let language_menu = field.language_menu.clone();
+        let md_theme = md_theme.get();
         let fields = fields.clone();
         let blank = rune::TextEdit::default();
         let container = rune::col().key(format!("{id}-field")).w_full();
         let mounting = id.clone();
+        let mount_focus = focus_id.clone();
         let mount_token = region_token.clone();
         let container = if focus || initial.is_some() {
             container.on_mount(move |window: &mut Window, tx: &mut rune::Tx| {
@@ -2401,7 +2683,7 @@ fn text_field(
                     tx.invalidate_region(mount_token.clone());
                 }
                 if focus {
-                    tx.focus(mounting.clone(), false);
+                    tx.focus(mount_focus.clone(), false);
                 }
             })
         } else {
@@ -2415,12 +2697,29 @@ fn text_field(
                 let [fields, watched, escapes] = [fields.clone(), fields.clone(), fields.clone()];
                 let down = down.clone();
                 let next_value = next_value.clone();
+                let mut cache = md_cache.borrow_mut();
+                let decorations = markdown.then(|| cache.resolve(&edit.text, &md_theme));
+                let block = decorations.and_then(|d| d.block.as_ref());
+                let current_block = block.cloned();
+                let editor_fields = fields.clone();
+                let style = if block.is_some() {
+                    rune::TextStyle::new(mono, 400.).mono().lh(21.)
+                } else {
+                    style
+                };
                 let mut input = rune::text_input(edit, style)
-                    .key(&id)
+                    .key(&focus_id)
                     .w_full()
                     .color(text)
                     .label(&name)
-                    .placeholder(placeholder.clone(), hint)
+                    .placeholder(
+                        if block.is_some() {
+                            String::new()
+                        } else {
+                            placeholder.clone()
+                        },
+                        hint,
+                    )
                     .on_edit(move |window: &mut Window| {
                         window.text_fields.entry(editing.clone()).or_default()
                     })
@@ -2447,13 +2746,10 @@ fn text_field(
                         }
                         if markdown
                             && max_lines != Some(1)
-                            && key.key == rune::Key::Enter
-                            && plain(key)
+                            && matches!(key.key, rune::Key::Enter | rune::Key::Backspace)
                             && let Some(edit) = window.text_fields.get_mut(&escaping)
-                            && !edit.is_composing()
-                            && cursor_in_unclosed_fence(&edit.text, edit.focus)
+                            && edit_code_block(edit, key, current_block.as_ref())
                         {
-                            edit.insert("\n");
                             if let Some(token) = escapes
                                 .borrow()
                                 .get(&escaping)
@@ -2532,28 +2828,38 @@ fn text_field(
                             None => false,
                         }
                     });
-                if markdown {
-                    let mut cache = md_cache.borrow_mut();
-                    if edit.text.is_empty() {
-                        if !cache.text.is_empty() {
-                            cache.text.clear();
-                            cache.decorations.spans.clear();
-                            cache.decorations.line_fills.clear();
-                        }
-                    } else {
-                        let decorations = cache.resolve(&edit.text, &md_theme);
-                        if !decorations.spans.is_empty() {
-                            input = input.spans(decorations.spans.clone());
-                        }
-                        if !decorations.line_fills.is_empty() {
-                            input = input.line_fills(decorations.line_fills.clone());
-                        }
+                if let Some(decorations) = decorations {
+                    if !decorations.spans.is_empty() {
+                        input = input.spans(decorations.spans.clone());
+                    }
+                    if let Some(block) = block {
+                        // Rune merges adjacent hidden ranges. A display-only zero-width stop keeps
+                        // the caret between the fences when the body is empty.
+                        input = input.replace_ranges([
+                            (0..block.body.start, ""),
+                            (block.body.end..edit.text.len(), "\u{200b}"),
+                        ]);
+                    } else if !decorations.line_fills.is_empty() {
+                        input = input.line_fills(decorations.line_fills.clone());
                     }
                 }
                 let input = match max_lines {
                     Some(1) => input.single_line(),
                     Some(lines) => rune::auto_grow(input, 1, lines),
                     None => input,
+                };
+                let input = if let Some(block) = block {
+                    code_editor(
+                        input,
+                        block,
+                        &id,
+                        md_theme,
+                        editor_fields,
+                        language_menu.clone(),
+                    )
+                } else {
+                    language_menu.set(false);
+                    input
                 };
                 if request.is_none() && !replace_value {
                     return input;
@@ -2609,6 +2915,7 @@ fn text_field(
                 | "onEscape"
                 | "autoFocus"
                 | "focusRequest"
+                | "focusId"
                 | "selectAll"
                 | "maxLines"
                 | "transient"
@@ -2665,7 +2972,8 @@ fn submit_field(fields: TextFields) -> HostNode {
         Ok(
             child.on_press(move |window: &mut Window, tx: &mut rune::Tx| {
                 submit(&fields, &id, tx.mods().primary(), window, tx);
-                tx.focus(id.clone(), false);
+                let focus = fields.borrow().get(&id).and_then(|f| f.focus_id.clone());
+                tx.focus(focus.unwrap_or_else(|| id.clone()), false);
             }),
         )
     })
@@ -2675,15 +2983,10 @@ fn submit_field(fields: TextFields) -> HostNode {
 impl View {
     pub fn load(name: &str, sources: Sources, theme: &Theme, slot: Option<HostNode>) -> Self {
         let colors = theme.palette();
-        let md_colors = colors.clone();
-        let ws_colors = colors.clone();
-        let md_theme = ComposerMarkdownTheme::from_colors(&colors);
-        let highlight = colors["surface-hover"];
-        let edge = colors["border-strong"];
-        let ring = edge.alpha(0.16);
-        let shine = colors["border-base"];
-        let shade = rune::Color::BLACK.alpha(0.3);
-        let contact = rune::Color::BLACK.alpha(0.4);
+        let md_theme = Rc::new(Cell::new(ComposerMarkdownTheme::from_colors(&colors)));
+        let sizes = Rc::new(Cell::new((14., 13.)));
+        let current = Rc::new(RefCell::new(colors.clone()));
+        let shadow_colors = current.clone();
         let animations = Rc::new(Motion::default());
         let markdown_state = Rc::new(MarkdownState::default());
         let state = animations.clone();
@@ -2702,6 +3005,42 @@ impl View {
                     state.prepare(ctx, args.get(0), args.get(1).as_bool().unwrap_or_default())
                 });
                 host.register_module("@unblock/prepareRows", prepare);
+                let fonts = host.ctx().new_local_fn("fontFamilies", |ctx, args| {
+                    let mono = args.get(0).as_bool().unwrap_or_default();
+                    static FAMILIES: std::sync::LazyLock<[Vec<String>; 2]> =
+                        std::sync::LazyLock::new(|| {
+                            let mut names = [Vec::new(), Vec::new()];
+                            for font in rune::text::installed_families() {
+                                if font.coverage(&['A', 'a', '0']) == Some(3) {
+                                    names[usize::from(font.monospace())]
+                                        .push(font.name().to_owned());
+                                }
+                            }
+                            names
+                        });
+                    let names = FAMILIES[usize::from(mono)]
+                        .iter()
+                        .cloned()
+                        .map(Data::String)
+                        .collect();
+                    Ok(Data::List(names).to_val(ctx))
+                });
+                host.register_module("@unblock/fontFamilies", fonts);
+                let app_info = host.ctx().new_local_fn("appInfo", |ctx, _| {
+                    Ok(Data::from_json(&serde_json::json!({
+                        "version": env!("CARGO_PKG_VERSION"),
+                        "os": std::env::consts::OS,
+                        "arch": std::env::consts::ARCH,
+                        "notices": {
+                            "t3": include_str!("../../../packages/orchestration/LICENSE-T3CODE"),
+                            "opencode": include_str!("../../../extensions/themes/LICENSE.opencode"),
+                            "effect": include_str!("../../cli/LICENSE-EFFECT"),
+                            "geist": include_str!("../fonts/Geist-LICENSE.txt"),
+                        }
+                    }))
+                    .to_val(ctx))
+                });
+                host.register_module("@unblock/appInfo", app_info);
                 reader.register(host)?;
                 Ok(())
             })
@@ -2709,6 +3048,9 @@ impl View {
             .memory_limit(16 * 1024 * 1024)
             .palette(Rc::new(move |key, _| colors.get(key).copied()))
             .shadows(Rc::new(move |name, _| {
+                let colors = shadow_colors.borrow();
+                let light = colors["bg-base"].luminance() > colors["text-strong"].luminance();
+                let opacity = |day, night| if light { day } else { night };
                 let shadow = |y, blur, spread, color| Shadow {
                     x: 0.,
                     y,
@@ -2717,38 +3059,31 @@ impl View {
                     color,
                     inset: false,
                 };
-                let (top, rim) = match name {
-                    "ring" => return Some(vec![shadow(0., 0., 0.5, ring)]),
-                    "button" => (shine, edge),
-                    "primary" => (edge.alpha(0.3), edge.alpha(0.4)),
-                    _ => (highlight, ring),
-                };
-                let mut layers = Vec::with_capacity(4);
-                layers.push(shadow(-0.5, 0., 0., top));
-                layers.push(shadow(0., 0., 0.5, rim));
+                let edge = colors["border-strong"];
+                let rim = edge.alpha(opacity(0.10, 0.13));
+                let mut layers = vec![shadow(0., 0., 0.5, rim)];
+                if !light && name != "ring" {
+                    layers.push(shadow(-0.5, 0., 0., colors["surface-hover"]));
+                }
+                let drop = |y, blur, alpha| shadow(y, blur, 0., rune::Color::BLACK.alpha(alpha));
                 match name {
-                    "button" | "primary" => layers.push(shadow(1., 2., 0., contact)),
+                    "track" | "ring" => {}
                     "input" => layers.push(Shadow {
                         inset: true,
-                        ..shadow(1., 2., 0., contact)
+                        ..drop(1., 2., opacity(0.04, 0.18))
                     }),
-                    "track" => {}
-                    "raised" | "floating" | "overlay" => {
-                        let y = match name {
-                            "raised" => 1.,
-                            "floating" => 4.,
-                            _ => 8.,
-                        };
-                        layers.push(shadow(y, y * 2., 0., shade));
-                        layers.push(shadow(y * 2., y * 4., 0., shade));
+                    "button" | "primary" | "raised" => {
+                        layers.push(drop(1., 2., opacity(0.055, 0.16)))
                     }
+                    "floating" => layers.push(drop(3., 10., opacity(0.09, 0.24))),
+                    "overlay" => layers.push(drop(8., 26., opacity(0.13, 0.29))),
                     _ => return None,
                 }
                 Some(layers)
             }))
             .node(motion())
             .node(layer())
-            .node(progress_ring(ring))
+            .node(progress_ring())
             .node(elapsed(animations.clone()))
             .node(redacted())
             .node(backdrop(animations.clone()))
@@ -2762,11 +3097,17 @@ impl View {
             .node(menu_row())
             .node(anchored())
             .node(modal())
+            .node(window_overlay())
             .node(window_drag())
             .node(image())
             .node(scroll_to_bottom(animations.clone()))
             .node(hide_on_hover())
-            .node(text_field(fields.clone(), released.clone(), md_theme))
+            .node(text_field(
+                fields.clone(),
+                released.clone(),
+                md_theme.clone(),
+                sizes.clone(),
+            ))
             .node(field_action(fields.clone()))
             .node(submit_field(fields.clone()))
             .node(shortcuts(keys.clone()))
@@ -2778,11 +3119,13 @@ impl View {
             .node(crate::files::open_folder())
             .node(crate::files::open_url())
             .node(markdown::node(
-                md_colors,
+                current.clone(),
                 animations.clone(),
                 markdown_state.clone(),
+                sizes.clone(),
             ))
-            .node(web_surface::node(ws_colors))
+            .node(web_surface::node(current.clone()))
+            .node(extension_view())
             .node(icons::node());
         if let Some(node) = slot {
             options = options.node(node);
@@ -2807,6 +3150,9 @@ impl View {
             shortcuts: keys,
             released,
             fields,
+            colors: current,
+            composer_colors: md_theme,
+            sizes,
             script: Script::with_options(name, sources, options),
             drawings: RefCell::default(),
             exports: RefCell::default(),
@@ -2825,42 +3171,67 @@ impl View {
         let fields = self.fields.borrow();
         let field = fields.get(id)?;
         let cache = field.markdown_cache.borrow();
-        (!cache.text.is_empty())
-            .then_some((cache.decorations.spans.len(), cache.decorations.line_fills.len()))
+        (!cache.text.is_empty()).then_some((
+            cache.decorations.spans.len(),
+            cache.decorations.line_fills.len(),
+        ))
     }
 
     pub(crate) fn drawn(&self) -> u64 {
         self.drawn.get()
     }
 
-    #[cfg(debug_assertions)]
     pub(crate) fn last_draw_us(&self) -> u64 {
         self.last_draw_us.get()
     }
 
-    #[cfg(debug_assertions)]
     pub(crate) fn max_draw_us(&self) -> u64 {
         self.max_draw_us.get()
     }
 
-    #[cfg(debug_assertions)]
     pub(crate) fn total_draw_us(&self) -> u64 {
         self.total_draw_us.get()
     }
 
-    #[cfg(debug_assertions)]
     pub(crate) fn cached_slots(&self) -> usize {
         self.drawings.borrow().len()
     }
 
-    #[cfg(debug_assertions)]
     pub(crate) fn slot_hits(&self) -> u64 {
         self.slot_hits.get()
     }
 
-    #[cfg(debug_assertions)]
     pub(crate) fn slot_misses(&self) -> u64 {
         self.slot_misses.get()
+    }
+
+    pub(crate) fn apply_typography(
+        &self,
+        fonts: &Data,
+    ) -> Result<bool, rune_psychoscript::ScriptError> {
+        let sizes = (
+            fonts.get("sansSize").as_f64().unwrap_or(14.) as f32,
+            fonts.get("monoSize").as_f64().unwrap_or(13.) as f32,
+        );
+        if self.sizes.get() == sizes {
+            return Ok(false);
+        }
+        self.script.call("setTypography", [fonts.clone()])?;
+        self.sizes.set(sizes);
+        Ok(true)
+    }
+
+    pub(crate) fn apply_colors(&self, colors: &HashMap<String, rune::Color>) {
+        self.colors.replace(colors.clone());
+        self.composer_colors
+            .set(ComposerMarkdownTheme::from_colors(colors));
+        for field in self.fields.borrow().values() {
+            *field.markdown_cache.borrow_mut() = MarkdownCache::default();
+        }
+        let palette = self.colors.clone();
+        self.script
+            .set_palette(Rc::new(move |key, _| palette.borrow().get(key).copied()));
+        self.motion.invalidate();
     }
 
     fn export_fn(&self, entry: &str) -> Option<JsFn> {
@@ -2905,7 +3276,7 @@ impl View {
         refreshed
     }
 
-    pub(crate) fn shortcut(&self, event: &rune::KeyEvent) -> Option<ShortcutAction> {
+    pub(crate) fn shortcut(&self, event: &rune::KeyEvent, tx: &rune::Tx) -> Option<ShortcutAction> {
         if event.mods.alt {
             return None;
         }
@@ -2913,7 +3284,9 @@ impl View {
             .borrow()
             .iter()
             .rev()
-            .filter(|s| s.region.is_mounted())
+            .filter(|s| {
+                s.region.is_mounted() && s.within.as_deref().is_none_or(|key| tx.focus_within(key))
+            })
             .flat_map(|s| &s.keys)
             .find(|b| b.shift == event.mods.shift && event.is_command(b.letter))
             .map(|b| b.action.clone())
@@ -3023,7 +3396,7 @@ mod tests {
         ComposerMarkdownTheme::from_colors(&Theme::fixture().palette())
     }
 
-    fn flat_span_at<'a>(spans: &'a [rune::Span], offset: usize) -> Option<&'a rune::Span> {
+    fn flat_span_at(spans: &[rune::Span], offset: usize) -> Option<&rune::Span> {
         spans
             .iter()
             .find(|s| (s.start as usize) <= offset && offset < (s.end as usize))
@@ -3034,16 +3407,32 @@ mod tests {
             let start = s.start as usize;
             let end = s.end as usize;
             assert!(start < end, "empty or inverted span {start}..{end}");
-            assert!(end <= text.len(), "span {start}..{end} out of bounds for len {}", text.len());
-            assert!(text.is_char_boundary(start), "span start {start} not char boundary");
-            assert!(text.is_char_boundary(end), "span end {end} not char boundary");
+            assert!(
+                end <= text.len(),
+                "span {start}..{end} out of bounds for len {}",
+                text.len()
+            );
+            assert!(
+                text.is_char_boundary(start),
+                "span start {start} not char boundary"
+            );
+            assert!(
+                text.is_char_boundary(end),
+                "span end {end} not char boundary"
+            );
         }
         for f in &decorations.line_fills {
             let r = f.range();
             assert!(r.start < r.end, "empty or inverted line_fill {r:?}");
             assert!(r.end <= text.len(), "line_fill {r:?} out of bounds");
-            assert!(text.is_char_boundary(r.start), "line_fill start not char boundary");
-            assert!(text.is_char_boundary(r.end), "line_fill end not char boundary");
+            assert!(
+                text.is_char_boundary(r.start),
+                "line_fill start not char boundary"
+            );
+            assert!(
+                text.is_char_boundary(r.end),
+                "line_fill end not char boundary"
+            );
         }
     }
 
@@ -3087,13 +3476,19 @@ mod tests {
         let flat = rune::text::flatten_spans(&dec.spans);
 
         let bold_marker = text.find("**bold**").unwrap();
-        assert_eq!(flat_span_at(&flat, bold_marker).unwrap().color, Some(theme.marker));
+        assert_eq!(
+            flat_span_at(&flat, bold_marker).unwrap().color,
+            Some(theme.marker)
+        );
         let bold_text = flat_span_at(&flat, bold_marker + 2).unwrap();
         assert_eq!(bold_text.weight, Some(600.0));
         assert_eq!(bold_text.color, Some(theme.strong));
 
         let italic_marker = text.find("*italic*").unwrap();
-        assert_eq!(flat_span_at(&flat, italic_marker).unwrap().color, Some(theme.marker));
+        assert_eq!(
+            flat_span_at(&flat, italic_marker).unwrap().color,
+            Some(theme.marker)
+        );
         assert!(flat_span_at(&flat, italic_marker + 1).unwrap().italic);
 
         let code_at = text.find("`code()`").unwrap();
@@ -3106,12 +3501,18 @@ mod tests {
         assert_eq!(code_body.bg, Some(theme.inline_code_bg));
 
         let link_at = text.find("[Unblock]").unwrap();
-        assert_eq!(flat_span_at(&flat, link_at).unwrap().color, Some(theme.marker));
+        assert_eq!(
+            flat_span_at(&flat, link_at).unwrap().color,
+            Some(theme.marker)
+        );
         let link_label = flat_span_at(&flat, link_at + 1).unwrap();
         assert_eq!(link_label.color, Some(theme.link));
         assert_eq!(link_label.underline, Some(theme.link_underline));
         let url_at = text.find("https://").unwrap();
-        assert_eq!(flat_span_at(&flat, url_at).unwrap().color, Some(theme.marker));
+        assert_eq!(
+            flat_span_at(&flat, url_at).unwrap().color,
+            Some(theme.marker)
+        );
 
         let snake_at = text.find("case").unwrap();
         assert!(
@@ -3135,11 +3536,15 @@ mod tests {
 
         assert_eq!(flat_span_at(&flat, 0).unwrap().color, Some(theme.marker));
         assert_eq!(
-            flat_span_at(&flat, text.find("quoted").unwrap()).unwrap().color,
+            flat_span_at(&flat, text.find("quoted").unwrap())
+                .unwrap()
+                .color,
             Some(theme.quote)
         );
         assert_eq!(
-            flat_span_at(&flat, text.find("text").unwrap()).unwrap().weight,
+            flat_span_at(&flat, text.find("text").unwrap())
+                .unwrap()
+                .weight,
             Some(600.0)
         );
 
@@ -3157,20 +3562,31 @@ mod tests {
     #[test]
     fn fenced_code_blocks_apply_line_fills_mono_and_syntax_highlighting() {
         let theme = test_theme();
-        let text = "Intro\n```rust\nfn main() {\n    let x = 42;\n}\n```\n```\nplain **not bold**\n```";
+        let text =
+            "Intro\n```rust\nfn main() {\n    let x = 42;\n}\n```\n```\nplain **not bold**\n```";
         let dec = parse_markdown_decorations(text, &theme);
         assert_valid_utf8_ranges(text, &dec);
-        assert_eq!(dec.line_fills.len(), 2, "expected one LineFill per fenced code block");
+        assert_eq!(
+            dec.line_fills.len(),
+            2,
+            "expected one LineFill per fenced code block"
+        );
 
         let rust_start = text.find("```rust").unwrap();
         let rust_close_end = text.find("```\n```").unwrap() + 3;
         assert_eq!(dec.line_fills[0].range(), rust_start..rust_close_end);
 
         let flat = rune::text::flatten_spans(&dec.spans);
-        assert_eq!(flat_span_at(&flat, rust_start).unwrap().color, Some(theme.marker));
+        assert_eq!(
+            flat_span_at(&flat, rust_start).unwrap().color,
+            Some(theme.marker)
+        );
         assert!(flat_span_at(&flat, rust_start).unwrap().mono);
         let lang_at = text.find("rust").unwrap();
-        assert_eq!(flat_span_at(&flat, lang_at).unwrap().color, Some(theme.fence_lang));
+        assert_eq!(
+            flat_span_at(&flat, lang_at).unwrap().color,
+            Some(theme.fence_lang)
+        );
 
         let fn_at = text.find("fn main").unwrap();
         let fn_span = flat_span_at(&flat, fn_at).expect("rust keyword highlighted");
@@ -3183,7 +3599,10 @@ mod tests {
         let plain_bold = text.find("not bold").unwrap();
         let plain_span = flat_span_at(&flat, plain_bold).expect("unlabelled fence mono");
         assert!(plain_span.mono);
-        assert_eq!(plain_span.weight, None, "markdown must not parse inside code fences");
+        assert_eq!(
+            plain_span.weight, None,
+            "markdown must not parse inside code fences"
+        );
     }
 
     #[test]
@@ -3226,7 +3645,10 @@ mod tests {
         let second = cache.resolve(sample, &theme);
         assert_eq!(second.spans.len(), first.spans.len());
         assert_eq!(second.line_fills.len(), first.line_fills.len());
-        assert_eq!(cache.recomputes, 1, "unchanged text must hit cache with zero recompute");
+        assert_eq!(
+            cache.recomputes, 1,
+            "unchanged text must hit cache with zero recompute"
+        );
 
         let edited = format!("{sample}\n> *more*");
         let third = cache.resolve(&edited, &theme);

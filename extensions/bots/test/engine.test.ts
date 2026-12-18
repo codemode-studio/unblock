@@ -87,6 +87,7 @@ const fakeThreads = () => {
         return { threadId: id, projectId: `proj-mem-${id}` };
       }),
     ensureMemoryProject: (bot) => Effect.sync(() => `proj-mem-${bot.id}`),
+    moveMemoryRoutines: () => Effect.void,
     readRecentMessages: (threadId, afterPosition) =>
       Effect.sync(() =>
         (messagesByThread.get(threadId) ?? []).filter((message) =>
@@ -190,6 +191,32 @@ describe("bot memory", () => {
 });
 
 describe("bots engine", () => {
+  it("uses the restored memory directory and starts a thread there when the space moves", async () => {
+    const original = makeTempDir();
+    const restored = makeTempDir();
+    const { threads, sent } = fakeThreads();
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const source = yield* Engine.make({ dataDir: original, threads });
+        yield* source.start;
+        const bot = yield* source.create({
+          name: "Notes",
+          modelSelection: model,
+          accessMode: "approval-required",
+          machine: "machine-local",
+        });
+        const first = yield* source.send({ target: bot.id, text: "Start" });
+        const memory = NodePath.join(restored, bot.id, "memory");
+        yield* Memory.writeNote(memory, "index.md", "Recovered memory");
+        const copy = yield* Engine.make({ dataDir: restored, threads });
+        yield* copy.start;
+        const next = yield* copy.send({ target: bot.id, text: "Resume" });
+        expect(sent.at(-1)?.text).toContain("Recovered memory");
+        expect(next.threadId).not.toBe(first.threadId);
+      }).pipe(Effect.scoped, Effect.provideService(Store.Storage, memoryStorage())),
+    );
+  });
+
   it("creates persistent bots with unique names, injects instructions and live memory index, and recreates deleted threads", async () => {
     const dataDir = makeTempDir();
     const { threads, existing, sent } = fakeThreads();

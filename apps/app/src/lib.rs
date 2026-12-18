@@ -3,6 +3,7 @@ mod icons;
 mod images;
 mod kernel;
 mod markdown;
+mod persistent;
 mod theme;
 mod view;
 mod web_surface;

@@ -56,8 +56,8 @@ impl HandleRing {
     }
 
     fn insert(&mut self, key: String, value: Option<Image>) {
-        if self.map.contains_key(&key) {
-            self.map.insert(key, value);
+        if let Some(slot) = self.map.get_mut(&key) {
+            *slot = value;
             return;
         }
         while self.order.len() >= MAX_CACHED_IMAGES {
@@ -97,7 +97,10 @@ pub fn resolve_image(src: &str, cwd: Option<&str>) -> Option<Image> {
     if trimmed.is_empty() || trimmed.contains('\0') {
         return None;
     }
-    if let Some(bytes) = PROJECT_ICONS.iter().find_map(|(k, v)| (*k == trimmed).then_some(*v)) {
+    if let Some(bytes) = PROJECT_ICONS
+        .iter()
+        .find_map(|(k, v)| (*k == trimmed).then_some(*v))
+    {
         let key = format!("builtin:{trimmed}");
         if let Ok(guard) = HANDLES.lock()
             && let Some(entry) = guard.get(&key)
@@ -189,12 +192,13 @@ fn percent_decode(input: &str) -> String {
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
-            if let (Some(h), Some(l)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2])) {
-                out.push((h << 4) | l);
-                i += 3;
-                continue;
-            }
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let (Some(h), Some(l)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2]))
+        {
+            out.push((h << 4) | l);
+            i += 3;
+            continue;
         }
         out.push(bytes[i]);
         i += 1;

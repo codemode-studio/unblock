@@ -1,4 +1,5 @@
 {
+  "icon": "pull-request",
   "name": "Source control",
   "version": "0.1.0",
   "description": "Pull requests, checks, reviews and issues on your code hosts, with the account you choose for each host and project.",

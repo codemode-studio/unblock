@@ -78,6 +78,17 @@ export interface Read {
   readonly unplaced: ReadonlyArray<Unplaced>;
 }
 
+export interface RepositoryOption {
+  readonly value: string;
+  readonly label: string;
+  readonly description?: string | undefined;
+}
+
+export interface RepositoryOptionsResult {
+  readonly options: ReadonlyArray<RepositoryOption>;
+  readonly note?: string | undefined;
+}
+
 export interface Implementation {
   /**
    * Reads, for each account the source reads `projects` with, every item that needs the user,
@@ -89,6 +100,11 @@ export interface Implementation {
     readonly projects: ReadonlyArray<Project>;
     readonly fresh: boolean;
   }) => Effect.Effect<Read>;
+  /**
+   * Optional live repository/container list for automation triggers and pickers
+   * (e.g. GitHub repositories, Linear teams, Jira projects).
+   */
+  readonly repositories?: (query?: string) => Effect.Effect<RepositoryOptionsResult>;
 }
 
 export const point = ExtensionPoint.make<Descriptor, Implementation>("inbox/source");

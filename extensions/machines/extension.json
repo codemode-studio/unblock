@@ -1,4 +1,5 @@
 {
+  "icon": "machines",
   "name": "Machines",
   "version": "0.1.0",
   "description": "Listen for devices, pair them with codes or approvals, narrow their access and forget them, and link this machine to others.",

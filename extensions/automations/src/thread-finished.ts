@@ -65,6 +65,17 @@ const checked = (trigger: Trigger.Trigger) =>
 const FIRST_RETRY_MS = 1_000;
 const LAST_RETRY_MS = 300_000;
 
+const ProjectList = Schema.Struct({
+  projects: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      title: Schema.String,
+      workspaceRoot: Schema.String,
+    }),
+  ),
+});
+const decodeProjectList = Schema.decodeUnknownOption(ProjectList);
+
 /**
  * `calls` subscribes to `threads.shell`; `shellListed` says, now and at each
  * change, whether that stream is registered, so a follow that lost it waits
@@ -82,9 +93,54 @@ export const make = (
     title: "When a thread finishes",
     description:
       "When a run of a thread in the project ends. A thread an automation's run started fires it once more at most, and one an agent or another extension started never does.",
+    icon: "comment",
+    fields: [
+      {
+        name: "projectId",
+        label: "Project",
+        kind: "select",
+        required: true,
+        emptyLabel: "Choose a project",
+        placeholder: "Search projects",
+        dynamicOptions: true,
+        allowCustom: true,
+      },
+    ],
   },
   implementation: {
     check: checked,
+    options: ({ field, query }) =>
+      field !== "projectId"
+        ? Effect.succeed({ options: [] })
+        : calls.run("projects.list", {}, { who: "automation", level: "read-only" }).pipe(
+            Effect.map((raw) => {
+              const decoded = decodeProjectList(raw);
+              if (Option.isNone(decoded)) return { options: [] };
+              const needle = query?.trim().toLowerCase() ?? "";
+              const options = decoded.value.projects
+                .filter(
+                  (project) =>
+                    needle === "" ||
+                    project.title.toLowerCase().includes(needle) ||
+                    project.workspaceRoot.toLowerCase().includes(needle) ||
+                    project.id.toLowerCase().includes(needle),
+                )
+                .map((project) => ({
+                  value: project.id,
+                  label: project.title,
+                  description: project.workspaceRoot,
+                }));
+              return {
+                options,
+                ...(options.length === 0 && needle === ""
+                  ? { note: "No projects added yet." }
+                  : {}),
+              };
+            }),
+            Effect.catch(() =>
+              Effect.succeed({ options: [], note: "Could not load projects right now." }),
+            ),
+          ),
     follow: (armed, fire) =>
       Effect.gen(function* () {
         const current = yield* Ref.make<ReadonlyArray<Trigger.Armed>>([]);

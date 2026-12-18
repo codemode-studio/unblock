@@ -248,10 +248,11 @@ function metricTile(key, caption, value, tone = "text-strong") {
   );
 }
 
-function trigger(pressed, onPress) {
+function trigger(pressed, onPress, testKernel) {
   return iconButton({
     key: "developer",
-    title: "Developer",
+    title: testKernel ? "Developer tools · Test kernel" : "Developer tools",
+    color: testKernel ? "status-warning" : undefined,
     symbol: "code",
     size: 30,
     pressed,
@@ -976,6 +977,12 @@ module.exports = {
   trigger,
   menu: developerMenu,
   hud,
+  disable() {
+    disconnect();
+    perfHud = false;
+    menuPerfVisible = false;
+    activeTab = "perf";
+  },
   beginRender: () => {
     menuPerfVisible = false;
   },

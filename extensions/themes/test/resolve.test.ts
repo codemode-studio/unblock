@@ -12,9 +12,9 @@ const resolved = (theme: ThemeSchema, appearance: "dark" | "light") =>
 describe("resolving a theme", () => {
   it("gives every token a value in the default theme, so a new token needs a default or a fallback", () => {
     for (const appearance of ["dark", "light"] as const) {
-      expect(Object.keys(resolved(dark, appearance).colors).toSorted()).toEqual(
-        ThemeToken.literals.toSorted(),
-      );
+      const theme = resolved(dark, appearance);
+      expect(theme.fonts).toEqual({ sans: "Geist", mono: "Geist Mono" });
+      expect(Object.keys(theme.colors).toSorted()).toEqual(ThemeToken.literals.toSorted());
     }
   });
 
@@ -23,7 +23,7 @@ describe("resolving a theme", () => {
       id: "space.quiet",
       name: "Quiet",
       light: { colors: { "text-weak": "#123456", "icon-base": "#654321" } },
-      fonts: { sans: "Geist" },
+      fonts: { sans: "Inter" },
     });
 
     const results = (["dark", "light"] as const).map((appearance) => {
@@ -46,7 +46,7 @@ describe("resolving a theme", () => {
         followsFallback: "#123456",
         fromDefault: "#161616",
         fallbackFromDefault: "#FAFAFA",
-        fonts: { sans: "Geist", mono: "IBM Plex Mono" },
+        fonts: { sans: "Inter", mono: "Geist Mono" },
         panel: 12,
       })),
     );

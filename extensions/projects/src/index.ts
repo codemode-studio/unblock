@@ -4,6 +4,8 @@ import * as NodePath from "node:path";
 import {
   ModelSelection,
   OrchestrationProjectShell,
+  PROJECT_TRACKED_FOLDERS_MAX,
+  ProjectAddedFolders,
   ProjectIconOverride,
   ProjectId,
   ProjectScript,
@@ -13,7 +15,7 @@ import {
 } from "@unblock/orchestration-contracts";
 import { type Caller, fenced } from "@unblock/contracts/caller";
 import * as Folders from "@unblock/extension-git/folders";
-import { Command, Extension, ExtensionPoint, KernelHome } from "@unblock/sdk";
+import { Command, Extension, ExtensionPoint, KernelHome, Setting } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -46,6 +48,10 @@ const Get = Command.make("projects.get", {
   input: Schema.Struct({ projectId: ProjectId }),
   output: Schema.Struct({
     project: OrchestrationProjectShell,
+    threadCount: Schema.Int,
+    checkouts: Schema.Array(
+      Schema.Struct({ path: Schema.String, branch: Schema.optional(Schema.String) }),
+    ),
     repository: Schema.NullOr(RepositoryIdentity),
     repositories: Schema.Array(ProjectFile.Repository),
     projectFile: Schema.NullOr(ProjectFile.ProjectFile),
@@ -78,7 +84,7 @@ const Create = Command.make("projects.create", {
 const Update = Command.make("projects.update", {
   title: "Change a project",
   description:
-    "Changes a project's title, icon, default model, where new threads work (local folder or worktree), scripts, pin or archive. What is left out stays as it is.",
+    "Changes a project's title, icon, default model, where new threads work (local folder or worktree), added folders, scripts, pin or archive. What is left out stays as it is.",
   access: "write",
   expose: ["palette", "cli"],
   input: Schema.Struct({
@@ -87,6 +93,7 @@ const Update = Command.make("projects.update", {
     projectIcon: Schema.optionalKey(Schema.NullOr(ProjectIconOverride)),
     defaultModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
     defaultThreadEnvMode: Schema.optionalKey(Schema.NullOr(ThreadEnvMode)),
+    addedFolders: Schema.optionalKey(ProjectAddedFolders),
     scripts: Schema.optionalKey(Schema.Array(ProjectScript)),
     pinned: Schema.optionalKey(Schema.Boolean),
     archived: Schema.optionalKey(Schema.Boolean),
@@ -306,6 +313,15 @@ const realHome = (path: string) => {
 
 export default Extension.make({
   activate: Effect.gen(function* () {
+    yield* Setting.declarePage({
+      id: "projects",
+      view: "projects.settings",
+      titleKey: "page.projects.title",
+      icon: "folder",
+      navGroupKey: "navGroup.code",
+      order: 190,
+      scopes: ["project", "machine"],
+    });
     const indexes = yield* Files.makeIndexes;
     const home = realHome((yield* KernelHome).path);
     type Reached = Effect.Success<ReturnType<typeof rootFor>>;
@@ -342,15 +358,20 @@ export default Extension.make({
       Effect.gen(function* () {
         const project = yield* shellOf(projectId);
         const root = project.workspaceRoot;
-        const [repository, projectFile] = yield* Effect.all(
-          [(yield* store).identity(root), ProjectFile.read(root)],
+        const keeper = yield* store;
+        const [repository, projectFile, usage] = yield* Effect.all(
+          [
+            keeper.identity(root),
+            ProjectFile.read(root),
+            keeper.usage(projectId).pipe(Effect.mapError(explain)),
+          ],
           { concurrency: "unbounded" },
         );
         const repositories = yield* ProjectFile.repositoriesIn(
           root,
           projectFile?.ignoreRepositories ?? [],
         );
-        return { project, repository, repositories, projectFile };
+        return { project, repository, repositories, projectFile, ...usage };
       }),
     );
 
@@ -388,9 +409,34 @@ export default Extension.make({
       }),
     );
 
-    yield* Command.handle(Update, ({ projectId, ...changes }) =>
+    yield* Command.handle(Update, ({ projectId, addedFolders, ...changes }, caller) =>
       Effect.gen(function* () {
-        yield* (yield* store).update(projectId, changes).pipe(Effect.mapError(explain));
+        if ((addedFolders || changes.scripts) && caller.level !== "full-access")
+          return yield* refuse("Changing project folders or scripts requires full-access.");
+        const keeper = yield* store;
+        if (!addedFolders) {
+          yield* keeper.update(projectId, changes).pipe(Effect.mapError(explain));
+        } else {
+          const project = yield* shellOf(projectId);
+          const discovered = project.trackedFolders?.filter((entry) => entry.discovered) ?? [];
+          if (discovered.length + addedFolders.length > PROJECT_TRACKED_FOLDERS_MAX)
+            return yield* refuse(
+              `A project can have up to ${PROJECT_TRACKED_FOLDERS_MAX} tracked folders.`,
+            );
+          const taken = new Set([project.workspaceRoot, ...discovered.map((entry) => entry.path)]);
+          const extra = yield* Effect.forEach(addedFolders, ({ name, path }) =>
+            Effect.gen(function* () {
+              const real = yield* realFolder(path);
+              if (taken.has(real))
+                return yield* refuse("This folder already belongs to the project.");
+              taken.add(real);
+              return { name, path: real };
+            }),
+          );
+          yield* keeper
+            .update(projectId, { ...changes, trackedFolders: [...discovered, ...extra] })
+            .pipe(Effect.mapError(explain));
+        }
         return { project: yield* shellOf(projectId) };
       }),
     );

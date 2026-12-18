@@ -14,6 +14,15 @@ if (process.env.UNBLOCK_HOME === "") {
   process.exit(1);
 }
 
+if (
+  process.argv[2] === "serve" &&
+  process.env.UNBLOCK_TEST_KERNEL === "1" &&
+  !process.env.UNBLOCK_HOME
+) {
+  process.stderr.write("Set UNBLOCK_HOME to an isolated folder for a test kernel.\n");
+  process.exit(1);
+}
+
 if (process.env[SPACE_ENV] !== undefined) {
   if (process.env[SPACE_ENV] === "") {
     process.stderr.write(

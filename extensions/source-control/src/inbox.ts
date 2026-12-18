@@ -56,6 +56,7 @@ export interface Options<P, A extends Account> {
     account: A,
   ) => Effect.Effect<Searches, { readonly reason: string }>;
   readonly accounts: PullRequestReads.Accounts;
+  readonly repositories?: (query?: string) => Effect.Effect<InboxSource.RepositoryOptionsResult>;
 }
 
 interface Placed {
@@ -547,6 +548,7 @@ export const make = <P, A extends Account>(options: Options<P, A>): InboxSource.
         });
         return { accounts, unplaced };
       }),
+    ...(options.repositories === undefined ? {} : { repositories: options.repositories }),
   };
 };
 

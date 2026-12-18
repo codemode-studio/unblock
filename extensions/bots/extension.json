@@ -1,4 +1,5 @@
 {
+  "icon": "agent",
   "name": "Bots",
   "version": "0.1.0",
   "description": "Named agents that persist across runs with standing instructions, editable memory files, routines, bot-to-bot messaging and coding threads.",

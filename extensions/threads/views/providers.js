@@ -846,7 +846,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
     return authState && authState.instanceId === p?.id ? authState : null;
   }
 
-  function authSection(p, { showRefresh = true, showRemove = false } = {}) {
+  function authSection(p, { showRefresh = true, showRemove = false, stacked = false } = {}) {
     const canAuth = p.canAuthenticate === true && p.installed !== false;
     const state = activeAuthFor(p);
     const activeFlow = isAuthActive(state);
@@ -1080,33 +1080,44 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
       );
     }
 
+    const account = stacked ? col : row;
     const blocks = [
-      row({ w: "full", minH: 40, py: 4, align: "center", gap: 10, shrink: false }, [
-        col({ grow: 1, minW: 0, gap: 2, clip: true }, [
-          label("Account", "body", { color: "text-strong", shrink: false }),
-          row({ w: "full", align: "center", gap: 6, minW: 0 }, [
-            isSignedIn && email ? privateValue("account", "account", email, "meta") : null,
-            isSignedIn && email && statusDetail
-              ? label("·", "meta", { color: "text-weaker", shrink: false })
-              : null,
-            statusDetail
-              ? label(statusDetail, "meta", {
-                  color: activeFlow
-                    ? "text-weak"
-                    : p.auth?.status === "unauthenticated" || p.installed === false
-                      ? "status-warning"
-                      : "text-weak",
-                  grow: isSignedIn && email ? 1 : 0,
-                  minW: 0,
-                  truncate: isSignedIn && !!email,
-                  wrap: !(isSignedIn && email),
-                })
-              : null,
+      account(
+        {
+          w: "full",
+          minH: 40,
+          py: 4,
+          align: stacked ? "start" : "center",
+          gap: stacked ? 4 : 10,
+          shrink: false,
+        },
+        [
+          col({ ...(stacked ? { w: "full" } : { grow: 1 }), minW: 0, gap: 2, clip: true }, [
+            label("Account", "body", { color: "text-strong", shrink: false }),
+            row({ w: "full", align: "center", gap: 6, minW: 0 }, [
+              isSignedIn && email ? privateValue("account", "account", email, "meta") : null,
+              isSignedIn && email && statusDetail
+                ? label("·", "meta", { color: "text-weaker", shrink: false })
+                : null,
+              statusDetail
+                ? label(statusDetail, "meta", {
+                    color: activeFlow
+                      ? "text-weak"
+                      : p.auth?.status === "unauthenticated" || p.installed === false
+                        ? "status-warning"
+                        : "text-weak",
+                    grow: 1,
+                    minW: 0,
+                    truncate: isSignedIn && !!email,
+                    wrap: !(isSignedIn && email),
+                  })
+                : null,
+            ]),
           ]),
-        ]),
-        row({ align: "center", gap: 6, shrink: false }, controls),
-        methodDropdown,
-      ]),
+          row({ align: "center", gap: 4, shrink: false }, controls),
+          methodDropdown,
+        ],
+      ),
     ];
 
     if (confirmLogoutFor === p.id) {
@@ -1852,7 +1863,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
     save(hiddenModelsKey, next);
   }
 
-  function details(p) {
+  function details(p, width) {
     const info = runtimeFor(p);
     const isAcp = acp(p);
     const customCfg = instanceConfigFor(p);
@@ -1933,7 +1944,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
       },
       [
         enableControl(p),
-        authSection(p, { showRefresh: true, showRemove: isCustomInstance }),
+        authSection(p, { showRemove: isCustomInstance, stacked: width < 600 }),
         isCustomInstance
           ? col({ w: "full", gap: 4, py: 4, shrink: false }, [
               heading("Identity", 28),
@@ -2125,16 +2136,6 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
                         listMaxH: 220,
                       })
                     : null,
-                  dialogActions([
-                    button({
-                      key: "add-provider-cancel",
-                      title: "Cancel",
-                      compact: true,
-                      onPress: () => {
-                        addModal = null;
-                      },
-                    }),
-                  ]),
                 ]),
           ],
         ),
@@ -2305,7 +2306,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
               ],
             ),
             p
-              ? details(p)
+              ? details(p, width)
               : providers
                 ? row({ grow: 1, center: true }, [label("No providers found", "control")])
                 : null,
@@ -2313,7 +2314,14 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
         ],
       ),
       row(
-        { key: "provider-new-threads-heading", w: "full", h: 35, align: "center", shrink: false },
+        {
+          key: "provider-new-threads-heading",
+          w: "full",
+          mt: 16,
+          h: 35,
+          align: "center",
+          shrink: false,
+        },
         [
           label("New threads", "control", {
             size: 13,
@@ -2329,7 +2337,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
           w: "full",
           h: 43,
           align: "center",
-          gap: 8,
+          gap: 4,
           shrink: false,
         },
         [
@@ -2353,7 +2361,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
           w: "full",
           h: 43,
           align: "center",
-          gap: 8,
+          gap: 4,
           shrink: false,
         },
         [

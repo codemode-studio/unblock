@@ -9,11 +9,11 @@ flowchart LR
   subgraph Folder["extensions/&lt;id&gt;/"]
     MANIFEST["extension.json"]
     KERNEL["src/index.ts<br/>kernel half"]
-    VIEWS["views/*.js<br/>view half (planned)"]
-    LOCALES["locales/*.json<br/>strings (planned)"]
+    VIEWS["views/*.js<br/>Settings views"]
+    LOCALES["locales/*.json<br/>strings"]
   end
   KERNEL -->|"Command / Stream / Setting / Point"| HOST["Kernel host:<br/>dispatch, store, access"]
-  VIEWS -->|"ui.* / slots / settings UI"| WIN["Window host (planned):<br/>Rune views, theme, I18n"]
+  VIEWS -->|"ui.* / slots / settings UI"| WIN["Window host:<br/>Rune views, theme, I18n"]
   VIEWS <-->|"commands & streams"| HOST
   LOCALES --> WIN
   LOCALES --> HOST
@@ -26,11 +26,11 @@ greeting/
   extension.json
   src/
     index.ts
-  locales/          # planned: required on every extension
+  locales/          # optional translations with en.json baseline
     en.json
-  views/            # planned: optional UI views
+  views/            # optional Settings views
     panel.js
-  icons/            # planned: optional SVG icons
+  icons/            # optional SVG icons
     greeting.svg
 ```
 
@@ -190,15 +190,30 @@ export default Extension.make({
 | Files on disk                 | `DataDirectory` + Effect `FileSystem`                                   | Survives both             |
 | Ephemeral in-memory state     | `Ref` / `PubSub` created in `activate`                                  | Reset on reload           |
 
-## 5. Build views and UI slots (Planned)
+## 5. Add icons and Settings views
 
-The desktop and web app runs extension views in `rune-psychoscript`. The home kernel supplies the views, layout, and theme; remote machines supply data.
+Place the extension icon in `icons/icon.svg`, or set `"icon": "logo"` in `extension.json` to select `icons/logo.svg`. Use lowercase kebab-case file names. A built-in icon name also works. Each SVG can be up to 64 KiB.
 
-- **Declarative UI:** Views compose nodes from the view contract, read streams and settings, and invoke commands. Keep files, processes, network calls, and secrets in the kernel half behind commands.
-- **Slots and overrides:** The app provides the `window` slot; the shell fills it and exposes smaller slots (including Settings modal slots). An extension can fill a compatible slot or replace a view by id.
-- **Tokens, never literals:** Use semantic theme tokens (`surface-1`, `text-strong`, `status-warning`, etc.) and named elevations (`raised`, `floating`, `overlay`) defined in [`DESIGN.md`](../DESIGN.md) and [`packages/contracts/src/theme.ts`](../packages/contracts/src/theme.ts). Never hardcode hex colors.
-- **Fast redraws:** Cache renders by version and notify on local state changes only when visible output changes. On a view failure, the host keeps the last good drawing.
-- **Single-source contract:** Once the view contract is defined, TypeScript definitions (`.d.ts`), manifest schema, API reference, and Rust decoders will be generated from one additive contract, checked in CI so nothing drifts.
+For a custom page or section, declare the same view id in the Settings contribution and the manifest. For example, an extension named `demo` can add the following field to `extension.json`.
+
+```json
+{
+  "views": [{ "id": "demo.overview", "entry": "views/overview.js" }]
+}
+```
+
+The desktop loads the local module in an isolated Rune VM. Keep each file under 256 KiB. Its render function receives the contribution's id, title and description. Use the shared theme tokens from [DESIGN.md](../DESIGN.md).
+
+```js
+const ui = require("@rune/ui");
+module.exports = {
+  render: ({ title }) => ui.text(title, { size: 14, color: "text-strong" }),
+};
+```
+
+These modules render content only. Keep editable controls in declarative settings rows. The local CLI exposes active assets through `un run extensions.icons` and `un run extensions.views`.
+
+Automation trigger kinds can provide form fields and a live options resolver through [automations/trigger](../extensions/automations/src/trigger.ts). The editor gets its choices from `automations.triggerOptions`. For example, the Inbox trigger delegates repository lookup to the selected source control provider.
 
 ## 6. Speak the user's language (`locales/`)
 

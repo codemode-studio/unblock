@@ -136,6 +136,12 @@ const invoke = <A>(id: string, input: unknown, output: Schema.Codec<A, unknown>)
   });
 
 const serveCommand = Command.make("serve", {
+  ensure: Flag.Boolean("ensure").pipe(
+    Flag.withDescription(
+      "Reuse the local kernel or start it in the background. Print its home, space and socket as JSON.",
+    ),
+    Flag.withDefault(false),
+  ),
   detach: Flag.Boolean("detach").pipe(
     Flag.withDescription(
       "Run the kernel in the background, logging to the home's logs/kernel.log, and return once it has started, printing its pid, home, space, socket and log as JSON.",
@@ -151,10 +157,21 @@ const serveCommand = Command.make("serve", {
   space: spaceFlag,
 }).pipe(
   Command.withDescription("Start the kernel on this machine."),
-  Command.withHandler(({ detach, level, space }) =>
+  Command.withHandler(({ detach, ensure, level, space }) =>
     Effect.gen(function* () {
       const chosen = yield* chosenLevel(Option.getOrUndefined(level));
       const spaceId = Option.getOrUndefined(space);
+      if (ensure) {
+        if (detach) return yield* usage("Choose either --ensure or --detach.");
+        if (
+          process.env.UNBLOCK_THREAD_CREDENTIAL ||
+          process.env.UNBLOCK_THREAD_SOCKET ||
+          process.env.UNBLOCK_THREAD_HOME ||
+          process.env.UNBLOCK_MACHINE
+        )
+          return yield* usage("Open Unblock outside a thread or remote shell.");
+        return yield* Lifecycle.ensure({ level: chosen, version: VERSION, space: spaceId });
+      }
       if (detach) {
         return yield* Lifecycle.detach({ level: chosen, version: VERSION, space: spaceId });
       }
@@ -172,6 +189,23 @@ const stopCommand = Command.make("stop", {
   ),
   Command.withHandler(({ space }) => reported(Lifecycle.stop(Option.getOrUndefined(space)))),
 );
+
+const backupCommand = (action: "backup" | "restore") =>
+  Command.make(action, { directory: Argument.String("directory"), space: spaceFlag }).pipe(
+    Command.withDescription(
+      action === "backup"
+        ? "Back up a stopped local space, including its secrets, to a new private directory. Home-wide settings and secrets are excluded."
+        : "Restore a trusted backup into an absent space directory. Home-wide settings and secrets stay unchanged.",
+    ),
+    Command.withHandler(({ directory, space }) =>
+      reported(
+        Effect.gen(function* () {
+          const backup = yield* Effect.promise(() => import("./backup.ts"));
+          yield* backup.run(action, directory, Option.getOrUndefined(space));
+        }),
+      ),
+    ),
+  );
 
 const statusCommand = Command.make("status", {
   json: Flag.Boolean("json").pipe(
@@ -1145,6 +1179,8 @@ const cli = Command.make("un").pipe(
   Command.withSubcommands([
     serveCommand,
     stopCommand,
+    backupCommand("backup"),
+    backupCommand("restore"),
     statusCommand,
     logsCommand,
     runCommand,

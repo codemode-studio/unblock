@@ -136,7 +136,7 @@ const DefaultModel = Setting.make("threads.defaultModel", {
   schema: Schema.NullOr(AgentModelSelection),
   default: null,
   ui: {
-    page: "threads",
+    page: "providers",
     sectionKey: "section.newThreads",
     sectionOrder: 10,
     order: 10,
@@ -144,7 +144,6 @@ const DefaultModel = Setting.make("threads.defaultModel", {
     labelKey: "setting.defaultModel.label",
     hintKey: "setting.defaultModel.hint",
     searchTitleKey: "setting.defaultModel.searchTitle",
-    hidden: true,
   },
 });
 const FallbackModel = Setting.make("threads.fallbackModel", {
@@ -161,7 +160,6 @@ const FallbackModel = Setting.make("threads.fallbackModel", {
     labelKey: "setting.fallbackModel.label",
     hintKey: "setting.fallbackModel.hint",
     searchTitleKey: "setting.fallbackModel.searchTitle",
-    hidden: true,
   },
 });
 const HiddenModels = Setting.make("threads.hiddenModels", {
@@ -302,7 +300,7 @@ const Submodules = Setting.make("threads.worktreeSubmodules", {
   description:
     "none leaves them empty; top-level or recursive fetches them from their remotes and writes their URLs into the repository's Git config.",
   schema: WorktreeSubmodules,
-  default: "none" as const,
+  default: "recursive" as const,
   ui: {
     page: "worktrees",
     sectionKey: "section.creation",
@@ -380,7 +378,7 @@ const LinkFolders = Setting.make("threads.linkFolders", {
   ),
   default: [],
   ui: {
-    page: "worktrees",
+    page: "machines",
     sectionKey: "section.linkedMachines",
     sectionOrder: 20,
     order: 10,
@@ -400,7 +398,8 @@ const CloneFolder = Setting.make("threads.cloneFolder", {
   schema: Schema.String,
   default: "",
   ui: {
-    page: "threads",
+    page: "projects",
+    sensitive: true,
     sectionKey: "section.newProjects",
     sectionOrder: 40,
     order: 10,
@@ -629,23 +628,10 @@ export default Extension.make({
     yield* Setting.declarePage({
       id: "worktrees",
       titleKey: "page.worktrees.title",
-      icon: "folder",
+      icon: "branch",
       navGroupKey: "navGroup.code",
       order: 210,
       scopes: ["user", "space", "machine"],
-    });
-    yield* Setting.declareSection({
-      id: "threads.defaultModel",
-      page: "threads",
-      titleKey: "section.newThreads",
-      sectionOrder: 10,
-      order: 10,
-      scopes: ["user", "space", "project"],
-      view: "threads.settings.defaultModel",
-      settings: ["threads.defaultModel"],
-      searchTerms: [
-        { titleKey: "setting.defaultModel.searchTitle", keywords: ["model", "default", "threads"] },
-      ],
     });
     yield* Setting.declareSection({
       id: "threads.writer",
@@ -702,7 +688,9 @@ export default Extension.make({
         autoResumeLimitedThreads: Setting.get(AutoResumeLimitedThreads),
         snoozeLimitedThreads: Setting.get(SnoozeLimitedThreads),
         fallbackModelSelection: Setting.get(FallbackModel),
-        worktreeSubmodules: Setting.get(Submodules),
+        worktreeSubmodules: Setting.get(Submodules).pipe(
+          Effect.orElseSucceed(() => "recursive" as const),
+        ),
         autoSettleAfterDays: Setting.get(AutoSettleAfterDays),
         settleOnMerge: Setting.get(SettleOnMerge),
       }).pipe(
@@ -778,7 +766,7 @@ export default Extension.make({
       linkFolders,
       submodules: Setting.get(Submodules).pipe(
         Effect.provideService(Setting.Settings, settings),
-        Effect.orElseSucceed(() => "none" as const),
+        Effect.orElseSucceed(() => "recursive" as const),
       ),
       folder,
     }).pipe(Effect.provideContext(services));

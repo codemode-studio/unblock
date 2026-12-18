@@ -61,6 +61,11 @@ export interface Threads {
     bot: Bot,
   ) => Effect.Effect<{ readonly threadId: string; readonly projectId: string | null }, Refused>;
   readonly ensureMemoryProject: (bot: Bot) => Effect.Effect<string, Refused>;
+  readonly moveMemoryRoutines: (
+    bot: Bot,
+    previousProjectId: string,
+    projectId: string,
+  ) => Effect.Effect<void, Refused>;
   readonly removeMemoryProject?: (bot: Bot, projectId: string) => Effect.Effect<void, Refused>;
   readonly readRecentMessages: (
     threadId: string,
@@ -318,14 +323,6 @@ export const make = Effect.fnUntraced(function* (options: {
     return gate;
   };
 
-  const load = lock.withPermit(
-    Effect.gen(function* () {
-      for (const bot of yield* Effect.orDie(bots.query())) {
-        cache.set(bot.id, bot);
-      }
-    }),
-  );
-
   const findLocked = (botOrName: string): Bot | undefined => {
     const direct = cache.get(botOrName);
     if (direct !== undefined) return direct;
@@ -366,6 +363,44 @@ export const make = Effect.fnUntraced(function* (options: {
       return bot;
     });
 
+  const memoryFor = (id: BotId) => NodePath.join(options.dataDir, id, "memory");
+  const relocateRoutines = (bot: Bot, previousProjectId: string) =>
+    Effect.gen(function* () {
+      yield* Memory.ensureMemoryDir(bot.memoryPath).pipe(Effect.mapError(memoryRefusal));
+      const memoryProjectId = yield* options.threads.ensureMemoryProject(bot);
+      yield* options.threads.moveMemoryRoutines(bot, previousProjectId, memoryProjectId);
+      return { ...bot, memoryProjectId };
+    });
+  const load = lock.withPermit(
+    Effect.gen(function* () {
+      for (const bot of yield* Effect.orDie(bots.query())) {
+        const memoryPath = memoryFor(bot.id);
+        const changed = bot.memoryPath !== memoryPath;
+        if (!changed && !bot.pendingRoutineProjectId) {
+          cache.set(bot.id, bot);
+          continue;
+        }
+        const { pendingRoutineProjectId, ...current } = bot;
+        const moved = changed
+          ? { ...current, memoryPath, threadId: null, memoryProjectId: null }
+          : current;
+        const previousProjectId = pendingRoutineProjectId ?? bot.memoryProjectId;
+        if (!previousProjectId || !bot.routines?.length) {
+          yield* saveLocked(moved);
+          continue;
+        }
+        const result = yield* relocateRoutines(moved, previousProjectId).pipe(
+          Effect.catch((error) =>
+            Effect.logWarning(
+              `Could not move ${bot.name}'s routines. Will retry on startup. ${error.message}`,
+            ).pipe(Effect.as({ ...moved, pendingRoutineProjectId: previousProjectId })),
+          ),
+        );
+        yield* saveLocked(result);
+      }
+    }),
+  );
+
   return {
     start: load,
     list: Effect.sync(() =>
@@ -387,7 +422,7 @@ export const make = Effect.fnUntraced(function* (options: {
             );
           }
           const id = BotId.make(`bot-${crypto.randomUUID()}`);
-          const memoryPath = NodePath.join(options.dataDir, id, "memory");
+          const memoryPath = memoryFor(id);
           yield* Memory.ensureMemoryDir(memoryPath).pipe(Effect.mapError(memoryRefusal));
           const now = yield* Clock.currentTimeMillis;
           const bot: Bot = {

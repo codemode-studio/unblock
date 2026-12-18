@@ -154,10 +154,17 @@ const ownHomeClosed = (home: string) =>
  * waits on can hold it, and the log's exit handler writes the line out
  * before the process ends.
  */
-const giveUpOnStop = (logLine: (line: string) => void, unloading: () => ReadonlyArray<string>) => {
+const giveUpOnStop = (
+  socket: string,
+  logLine: (line: string) => void,
+  unloading: () => ReadonlyArray<string>,
+) => {
   const began = Date.now();
   const giveUp = () => {
     logLine(gaveUp(Date.now() - began, unloading()));
+    try {
+      NodeFS.unlinkSync(socket);
+    } catch {}
     process.exit(1);
   };
   setTimeout(giveUp, STOP_LIMIT_MS).unref();
@@ -250,7 +257,17 @@ export const serve = (options: {
       Layer.provide(Layer.succeed(Kernel.Rpc.TransportCaller, Kernel.Rpc.localUser)),
       Layer.provide(
         Layer.succeed(Kernel.KernelProcess.KernelProcess, {
-          info: Effect.succeed({ version: options.version, pid: process.pid, startedAt }),
+          info: Effect.sync(() => ({
+            version: options.version,
+            mcp: {
+              listening: httpServer.listening,
+              version: Kernel.McpTools.server.version,
+              protocols: Kernel.McpTools.server.protocols.map((p) => p.protocolVersion),
+            },
+            pid: process.pid,
+            startedAt,
+            ...(process.env.UNBLOCK_TEST_KERNEL === "1" ? { testKernel: true } : {}),
+          })),
           stop: Deferred.succeed(stopping, undefined).pipe(Effect.asVoid),
         }),
       ),
@@ -326,6 +343,7 @@ export const serve = (options: {
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
           giveUpOnStop(
+            paths.socket,
             (line) => Effect.runSyncWith(logging)(Effect.logError(line)),
             () => Effect.runSync(host.unloading),
           );

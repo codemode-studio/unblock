@@ -4,7 +4,7 @@ const toggleInset = 12 + ui.toolbarLayout.size + ui.toolbarLayout.gap;
 const actionsWidth = toggleInset + ui.toolbarLayout.size + ui.toolbarLayout.groupGap;
 const panels = new Map();
 let preferredWidth = 520;
-let showSidebar = true;
+let showSidebar;
 let dragStart;
 let terminalRequest = null;
 
@@ -40,6 +40,7 @@ function state(id) {
 }
 
 function select(panel, tab) {
+  if (tab.kind === "terminal") tab.serial++;
   panel.active = tab;
   panel.visible = true;
 }
@@ -86,8 +87,13 @@ function close(panel, tab) {
   const index = panel.tabs.indexOf(tab);
   if (index < 0) return;
   panel.tabs.splice(index, 1);
-  if (panel.active === tab) panel.active = panel.tabs[index] ?? panel.tabs[index - 1] ?? null;
-  if (!panel.active) toggle(panel);
+  if (panel.active !== tab) return;
+  const next = panel.tabs[index] ?? panel.tabs[index - 1];
+  if (next) select(panel, next);
+  else {
+    panel.active = null;
+    toggle(panel);
+  }
 }
 
 function picker(panel, thread, height, preview, live, terminal) {
@@ -102,7 +108,9 @@ function picker(panel, thread, height, preview, live, terminal) {
     panel.tabs = panel.tabs.filter((tab) => tab.kind !== "picker");
     if (live && kind === "terminal") {
       terminalRequest = threadId;
-      return activate(panel, { kind, id: "terminal-1" });
+      const tab = panel.tabs.find((item) => item.kind === kind);
+      if (tab) return select(panel, tab);
+      return activate(panel, kind);
     }
     activate(panel, kind === "browser" && preview ? { kind, url: preview } : kind);
   }
@@ -262,7 +270,7 @@ function layout(
   terminalRequest = null;
   const visible = !!panel?.visible;
   const full = visible && panel.full;
-  const sidebar = showSidebar && (!visible || (!full && chrome.width >= 1080));
+  const sidebar = showSidebar !== false && (!visible || (!full && chrome.width >= 1080));
   const toggleLeft = chrome.titlebarInset ? chrome.titlebarInset + 8 : 14;
   function toggleSidebar() {
     if (visible && chrome.width < 1080) toggle(panel);
@@ -321,7 +329,16 @@ function layout(
           cwd: thread.worktreePath ?? project?.workspaceRoot,
           branch: thread.branch,
           tab: active,
-          ...(active.kind === "terminal" ? { startIfEmpty, expanded: full, confirmEnd } : {}),
+          ...(active.kind === "terminal"
+            ? {
+                startIfEmpty,
+                expanded: full,
+                confirmEnd,
+                terminalIds: panel.tabs.flatMap((t) =>
+                  t.terminalId == null ? [] : [t.terminalId],
+                ),
+              }
+            : {}),
           ...(active.kind === "browser" ||
           active.kind === "terminal" ||
           active.kind === "pull-request" ||
@@ -479,7 +496,19 @@ function frame(panel, sidebar, children, ...overlays) {
             radius: radius.panel,
             shadow: "raised",
           },
-          [ui.motion({ key: "page-content", w: "full", grow: 1, minH: 0 }, children)],
+          [
+            ui.motion(
+              {
+                key: "page-content",
+                radius: radius.panel,
+                clip: true,
+                w: "full",
+                grow: 1,
+                minH: 0,
+              },
+              children,
+            ),
+          ],
         ),
     panel.divider,
     panel.frame,
@@ -494,11 +523,32 @@ module.exports = {
   layout,
   toggleInset,
   open(id, tab) {
-    activate(state(id), tab);
+    const panel = state(id);
+    if (tab.close)
+      return close(
+        panel,
+        panel.tabs.find((item) => item.id === tab.close),
+      );
+    if (tab.terminalId != null) {
+      const existing = panel.tabs.find((item) => item.terminalId === tab.terminalId);
+      if (existing) return select(panel, existing);
+    }
+    activate(panel, tab);
   },
   title(id, { tabId, title }) {
     const tab = state(id).tabs.find((entry) => entry.id === tabId);
     if (tab) tab.title = title;
+  },
+  session() {
+    return {
+      showSidebar: showSidebar !== false,
+      preferredWidth: Math.round(dragStart ?? preferredWidth),
+    };
+  },
+  restore(saved) {
+    showSidebar ??= saved?.showSidebar !== false;
+    if (Number.isFinite(saved?.preferredWidth) && saved.preferredWidth >= 340)
+      preferredWidth = saved.preferredWidth;
   },
   setSidebar(visible) {
     showSidebar = visible;

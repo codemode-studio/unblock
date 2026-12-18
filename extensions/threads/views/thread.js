@@ -2320,7 +2320,7 @@ function composerFrame(
           tintOpacity: 0.78,
           sigma: 12,
           radius: radius.panel,
-          shadow: "floating",
+          shadow: "raised",
           pt: 14,
           pl: 16,
           pr: 10,
@@ -2642,13 +2642,16 @@ function startThread(project, title, selection, { group = null, worktree = true,
   return threadId;
 }
 
-function draftProject({ project: asked, group, projects, draftVersion }, live = false) {
+function draftProject(
+  { project: asked, group, projects, draftVersion, draftDetached },
+  live = false,
+) {
   const from = live ? draftVersion : asked.id + "/" + (group?.id ?? "");
   if (drafting.from !== from) {
     drafting.from = from;
     drafting.projectId = asked.id;
     if (live) drafting.worktree = undefined;
-    drafting.group = group;
+    drafting.group = draftDetached ? null : group;
     drafting.open = null;
   } else if (drafting.group) drafting.group = group;
   return (
@@ -2832,6 +2835,7 @@ function draft(view, input, providers, actions) {
                 onPress: choose(() => {
                   if (actions && drafting.projectId !== entry.id) drafting.worktree = undefined;
                   drafting.projectId = entry.id;
+                  if (actions) patch("new", { draftProject: entry.id });
                 }),
               }),
             ),
@@ -3123,9 +3127,10 @@ function composer(thread, request, providers, actions, draftControls, failure, i
   if (request) return requestComposer(threadId, request, actions, actions?.answer(request));
   const bot = actions?.bot;
   const state = stateOf(threadId);
-  const baseField = "composer-" + (bot?.id ?? threadId);
-  const field =
+  const baseField = "composer-" + (actions?.draftId ?? bot?.id ?? threadId);
+  const composerId =
     bot && state.composerVersion > 0 ? baseField + "-" + state.composerVersion : baseField;
+  const field = bot ? "bot-" + composerId : composerId;
   const picked = controls(thread, providers, actions);
   const attach = iconButton({
     key: "attach",
@@ -3386,6 +3391,7 @@ function composer(thread, request, providers, actions, draftControls, failure, i
       commentChips(threadId, actions?.attachments, actions?.removeAttachment),
       textField({
         id: field,
+        focusId: bot ? composerId : actions?.draftId ? "composer-new" : undefined,
         markdown: true,
         ...(state.replyFocus ? { focusRequest: state.replyFocus } : {}),
         ...(bot
@@ -3471,25 +3477,24 @@ function composer(thread, request, providers, actions, draftControls, failure, i
     ],
     bot ? { maxW: 640 } : {},
     draftControls?.toolbar,
-    recovery ??
-      limitBanner ??
-      (actions?.commandError
-        ? actions.commandError
-        : failure && actions?.failedRun === failure.runId && state.dismissedFailure !== failure.id
-          ? {
-              key: "run-error",
-              reason: failure.failure?.message ?? failure.title ?? "The run failed.",
-              dismiss: () => {
-                state.dismissedFailure = failure.id;
-              },
-            }
-          : actions?.attachmentError
+    actions?.attachmentError
+      ? {
+          key: "attachment-error",
+          reason: actions.attachmentError,
+          dismiss: actions.dismissAttachmentError,
+        }
+      : (recovery ??
+          limitBanner ??
+          actions?.commandError ??
+          (failure && actions?.failedRun === failure.runId && state.dismissedFailure !== failure.id
             ? {
-                key: "attachment-error",
-                reason: actions.attachmentError,
-                dismiss: actions.dismissAttachmentError,
+                key: "run-error",
+                reason: failure.failure?.message ?? failure.title ?? "The run failed.",
+                dismiss: () => {
+                  state.dismissedFailure = failure.id;
+                },
               }
-            : null),
+            : null)),
     aboveComposer,
     isCentered,
     !isCentered && !draftControls ? "transcript-" + threadId : null,

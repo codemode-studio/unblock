@@ -163,7 +163,9 @@ function resetTransient() {
   cloneError = null;
 }
 
-function open() {
+let focusReturn;
+function open(trigger = "add-project") {
+  focusReturn = trigger;
   session++;
   opened = true;
   browsePath = null;
@@ -856,7 +858,7 @@ function render(chrome, addProject) {
 
   return ui.modal(
     {
-      focusReturn: "add-project",
+      focusReturn,
       onDismiss: close,
       onPrimarySubmit: submitPrimary,
     },

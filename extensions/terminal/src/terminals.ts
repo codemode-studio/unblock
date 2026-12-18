@@ -36,6 +36,7 @@ export const Terminal = Schema.Struct({
   exitCode: Schema.NullOr(Schema.Int),
   title: Schema.String,
   foregroundProcess: Schema.NullOr(Schema.String),
+  busy: Schema.optionalKey(Schema.Boolean),
   cols: Schema.Int,
   rows: Schema.Int,
   openedBy: Schema.Literals(["person", "agent"]),
@@ -283,6 +284,9 @@ export const make = (options: {
       exitCode: process.lifecycle.status === "exited" ? process.lifecycle.exit_code : null,
       title: process.pty?.title ?? "",
       foregroundProcess: process.pty?.foreground_process ?? null,
+      ...(process.pty?.foreground_process
+        ? { busy: process.pty.foreground_process !== shellOf(process) }
+        : {}),
       cols: process.pty?.cols ?? DEFAULT_COLS,
       rows: process.pty?.rows ?? DEFAULT_ROWS,
       openedBy: opened.get(process.id)?.openedBy ?? "person",

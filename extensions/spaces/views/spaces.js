@@ -68,7 +68,8 @@ module.exports = function spaces({ ctx, invoke, open }) {
       ctx.space = entries.find((s) => s.current);
       if (id) {
         const target = entries.find((s) => s.id === id);
-        if (!target?.running || target.current || !ctx.space) openFailed();
+        if (!target || (!target.running && !ctx.persistent) || target.current || !ctx.space)
+          openFailed();
         else return { openSpace: { current: ctx.space.id, path: target.path, id } };
       }
       return true;
@@ -270,7 +271,7 @@ module.exports = function spaces({ ctx, invoke, open }) {
                   label(s.current ? "Current space" : s.running ? "Running" : "Stopped", "meta"),
                 ]),
                 !s.current &&
-                  (s.running
+                  (s.running || ctx.persistent
                     ? button({
                         key: "space-launch-" + i,
                         title: "Open in new window",

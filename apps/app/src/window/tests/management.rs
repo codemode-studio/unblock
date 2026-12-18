@@ -27,7 +27,10 @@ fn management_extensions_protect_required_entries_and_review_only_the_selected_c
         json!({"_tag":"Snapshot","documents":[change]}),
     );
     assert_eq!(rect(&rt, "page-extensions-header")[3], 48.);
-    assert_eq!(rect(&rt, "extensions-refresh")[3], rect(&rt, "extensions-new")[3]);
+    assert_eq!(
+        rect(&rt, "extensions-refresh")[3],
+        rect(&rt, "extensions-new")[3]
+    );
     assert_eq!(rect(&rt, "extension-terminal")[3], 56.);
     assert!((rect(&rt, "extension-terminal")[2] - 319.).abs() < 1.);
     assert_eq!(rect(&rt, "extension-terminal-toggle")[2..], [26., 16.]);
@@ -145,7 +148,10 @@ fn management_machines() -> (Runtime<Window>, Receiver<Value>, String) {
 fn management_machines_mask_both_layouts_and_confirm_before_unlinking() {
     let (mut rt, rx, _) = management_machines();
     assert_eq!(rect(&rt, "page-machines-header")[3], 48.);
-    assert_eq!(rect(&rt, "machines-refresh")[3], rect(&rt, "machines-pair")[3]);
+    assert_eq!(
+        rect(&rt, "machines-refresh")[3],
+        rect(&rt, "machines-pair")[3]
+    );
     assert_eq!(rect(&rt, "machine-local")[2..], [318., 94.]);
     assert_eq!(
         rect(&rt, "machine-link-0")[0] - rect(&rt, "machine-local")[0],
@@ -317,4 +323,62 @@ fn management_navigation_follows_extension_availability_without_a_restart() {
         rx.try_iter()
             .all(|rpc| rpc["params"]["id"] != "machines.status")
     );
+}
+
+#[test]
+fn space_views_unload_and_late_theme_replies_cannot_revert_the_window() {
+    let (mut rt, rx) = live_runtime();
+    connect_thread(&mut rt, &rx);
+    let settings = rx
+        .try_iter()
+        .find(|v| v["params"]["id"] == "settings.changes")
+        .unwrap();
+    let stream = settings["id"].as_str().unwrap();
+    let theme = |name: &str| json!({"id":"themes.selected","value":{"dark":name,"scheme":"dark"}});
+    deliver(
+        &mut rt,
+        stream,
+        json!({"_tag":"Snapshot","settings":[theme("first")],"pages":[{"id":"demo","title":"Demo","icon":"demo/missing","extensionId":"demo","view":"demo.header"}]}),
+    );
+    let watch = rx
+        .try_iter()
+        .find(|rpc| rpc["method"] == "extension.watch")
+        .unwrap();
+    let old = next_page_rpc(&rx, "themes.resolve");
+    deliver(
+        &mut rt,
+        stream,
+        json!({"_tag":"Changed","setting":theme("second")}),
+    );
+    let new = next_page_rpc(&rx, "themes.resolve");
+    reply(&mut rt, &new, json!({"colors":{"bg-base":"#184960"}}));
+    reply(&mut rt, &old, json!({"colors":{"bg-base":"#000001"}}));
+    let event = |rt: &mut Runtime<Window>, status: Value| {
+        receive(
+            rt,
+            Data::from_json(&json!({"id":watch["id"],"chunk":true,"result":[status]})),
+        )
+    };
+    event(
+        &mut rt,
+        json!({"_tag":"Updated","status":{"id":"demo","state":"active","views":["demo.header"]}}),
+    );
+    let views = next_page_rpc(&rx, "extensions.views");
+    reply(
+        &mut rt,
+        &views,
+        json!({"views":[{"id":"demo.header","extensionId":"demo","source":"module.exports={render:()=>require('@rune/ui').text('Custom content',{size:14})}"}]}),
+    );
+    workspace_action(&mut rt, "open-settings");
+    rt.frame(0.3);
+    assert_eq!(
+        element(&rt, "settings-nav").fill,
+        rune::color::hex("#184960").unwrap()
+    );
+    rt.click("settings-nav-demo");
+    rt.frame(0.3);
+    assert!(shows(&rt, "Custom content"));
+    event(&mut rt, json!({"_tag":"Removed","id":"demo"}));
+    rt.frame(0.3);
+    assert!(!shows(&rt, "Custom content"));
 }

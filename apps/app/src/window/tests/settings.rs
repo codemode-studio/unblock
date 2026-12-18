@@ -4,24 +4,25 @@ fn standard_settings_ui() -> Value {
             {"id":"general","extensionId":"settings","title":"General","icon":"settings","order":10},
             {"id":"themes","extensionId":"themes","title":"Themes","icon":"theme","order":20},
             {"id":"threads","extensionId":"threads","title":"Threads","icon":"comment","navGroup":"Workspace","order":100},
+            {"id":"bots","extensionId":"bots","title":"Bots","icon":"agent","navGroup":"Workspace","order":105},
             {"id":"terminal","extensionId":"terminal","title":"Terminal","icon":"terminal","navGroup":"Workspace","order":110},
             {"id":"providers","extensionId":"threads","view":"threads.settings.providers","title":"Providers","icon":"agent","navGroup":"Workspace","order":120},
             {"id":"source-control","extensionId":"source-control","title":"Source control","icon":"branch","navGroup":"Code","order":200},
-            {"id":"worktrees","extensionId":"threads","title":"Worktrees","icon":"folder","navGroup":"Code","order":210},
+            {"id":"worktrees","extensionId":"threads","title":"Worktrees","icon":"branch","navGroup":"Code","order":210},
             {"id":"accounts","extensionId":"source-control","title":"Accounts","icon":"account","navGroup":"Connections","order":300},
             {"id":"machines","extensionId":"machines","title":"Machines","icon":"machines","navGroup":"Connections","order":310}
         ],
         "sections": [
             {
-                "id":"threads.defaultModel",
-                "extensionId":"threads",
-                "page":"threads",
-                "title":"New threads",
+                "id":"bots.defaultModel",
+                "extensionId":"bots",
+                "page":"bots",
+                "title":"New bots",
                 "sectionOrder":10,
                 "order":10,
-                "view":"threads.settings.defaultModel",
-                "settings":["threads.defaultModel"],
-                "searchTerms":[{"title":"Default model","keywords":["model","threads"]}]
+                "view":"bots.settings.defaultModel",
+                "settings":["bots.defaultModel"],
+                "searchTerms":[{"title":"Default model","keywords":["model","bots"]}]
             },
             {
                 "id":"threads.writer",
@@ -340,9 +341,9 @@ fn live_settings_matches_paper_geometry_and_handles_real_settings() {
         "extensionId": "threads",
         "title": "Submodules in a thread's worktree",
         "schema": {"type": "string", "enum": ["none", "top-level", "recursive"]},
-        "default": "none",
+        "default": "recursive",
         "secrets": [],
-        "value": "none",
+        "value": "recursive",
         "layer": "default",
         "ui": {
             "page": "worktrees",
@@ -368,7 +369,7 @@ fn live_settings_matches_paper_geometry_and_handles_real_settings() {
         "value": [],
         "layer": "default",
         "ui": {
-            "page": "worktrees",
+            "page": "machines",
             "section": "Linked machines",
             "sectionOrder": 20,
             "order": 10,
@@ -496,6 +497,9 @@ fn live_settings_matches_paper_geometry_and_handles_real_settings() {
         ]),
     );
 
+    let initial = next_page_rpc(&rx, "themes.resolve");
+    assert_eq!(initial["params"]["input"]["id"], "dark");
+    reply(&mut rt, &initial, json!({"colors":{}}));
     assert!(rt.find("settings-nav-shortcuts").is_none());
     assert!(rt.find("settings-nav-notifications").is_none());
     assert!(rt.find("settings-nav-settings-sync").is_none());
@@ -712,6 +716,11 @@ fn live_settings_matches_paper_geometry_and_handles_real_settings() {
     assert!(shows(&rt, "Whole turn"));
 
     rt.click("settings-nav-worktrees");
+    rt.frame(0.2);
+    assert!(shows(&rt, "Recursive"));
+    assert!(!shows(&rt, "Allowed folders"));
+
+    rt.click("settings-nav-machines");
     rt.frame(0.2);
     assert!(!shows(&rt, "[") && !shows(&rt, "{"));
     rt.click("setting-input-threads.linkFolders");
@@ -931,6 +940,7 @@ fn settings_machine_picker_scopes_reads_and_writes_and_discards_late_replies() {
 #[test]
 fn saved_preferences_apply_before_settings_opens_and_updates_keep_the_draft() {
     let (mut rt, rx) = live_runtime();
+    assert!(rt.find("developer").is_none());
     let _stream = connect_thread(&mut rt, &rx);
     let requests: Vec<_> = rx.try_iter().collect();
     let watch = requests
@@ -949,6 +959,7 @@ fn saved_preferences_apply_before_settings_opens_and_updates_keep_the_draft() {
         &mut rt,
         id,
         json!({"_tag":"Snapshot","settings":[
+            {"id":"settings.developerTools","value":true},
             {"id":"threads.sidebarGrouping","value":"by-project"},
             {"id":"threads.projectOrder","value":"name"},
             {"id":"threads.defaultModel","value":{"instanceId":"agent","model":"demo"}},
@@ -956,6 +967,24 @@ fn saved_preferences_apply_before_settings_opens_and_updates_keep_the_draft() {
             {"id":"threads.defaultWorkspace","value":"worktree"}
         ]}),
     );
+    assert_eq!(
+        element(&rt, "developer").label.as_deref(),
+        Some("Developer tools")
+    );
+    rt.click("developer");
+    rt.frame(0.3);
+    assert!(rt.find("developer-menu").is_some());
+    rt.click("dev-perf-hud");
+    rt.frame(0.1);
+    assert!(rt.find("perf-hud").is_some());
+    deliver(
+        &mut rt,
+        id,
+        json!({"_tag":"Changed","setting":{"id":"settings.developerTools","value":false}}),
+    );
+    for key in ["developer", "developer-menu", "perf-hud"] {
+        assert!(rt.find(key).is_none(), "{key} stayed visible");
+    }
     assert!(rect(&rt, "pin")[1] < rect(&rt, "q")[1] && rect(&rt, "q")[1] < rect(&rt, "p")[1]);
     rt.click("new-thread");
     rt.frame(0.25);
@@ -1009,7 +1038,7 @@ fn saved_preferences_apply_before_settings_opens_and_updates_keep_the_draft() {
 }
 
 #[test]
-fn new_thread_model_saves_effort_and_speed_together() {
+fn new_bot_model_saves_effort_and_speed_and_resets_to_provider_default() {
     let (mut rt, rx) = live_header();
     workspace_action(&mut rt, "open-settings");
     rt.frame(0.2);
@@ -1027,32 +1056,42 @@ fn new_thread_model_saves_effort_and_speed_together() {
     }
     reply(&mut rt, &ui, standard_settings_ui());
     let mut model = json!({
-        "id":"threads.defaultModel",
-        "extensionId":"threads",
-        "title":"Default model for new threads",
+        "id":"bots.defaultModel",
+        "extensionId":"bots",
+        "title":"Default model for new bots",
         "default":null,
         "value":null,
         "layer":"default",
         "schema":{"type":"object"},
         "secrets":[],
-        "ui":{"page":"threads","section":"New threads","sectionOrder":10,"order":10,"label":"Model","hidden":true}
+        "ui":{"page":"bots","section":"New bots","sectionOrder":10,"order":10,"label":"Default model","hidden":true}
     });
-    reply(&mut rt, &list, json!([model]));
-    rt.click("settings-nav-threads");
+    reply(
+        &mut rt,
+        &list,
+        json!([model, {"id":"threads.defaultModel","value":{"instanceId":"agent","model":"base"}}]),
+    );
+    rt.click("settings-nav-bots");
     rt.frame(0.2);
     let catalog = json!([{"id":"agent","name":"Demo","driver":"codex","available":true,
-    "models":[{"slug":"demo","name":"Demo model","capabilities":{"optionDescriptors":[
+    "models":[{"slug":"base","name":"Base model"},{"slug":"demo","name":"Demo model","capabilities":{"optionDescriptors":[
       {"id":"effort","type":"select","label":"Effort","options":[{"id":"low","label":"Low"},{"id":"high","label":"High"}]},
       {"id":"fastMode","type":"boolean","label":"Fast"}
     ]}}]}]);
     let initial_providers = next_page_rpc(&rx, "threads.providers");
     reply(&mut rt, &initial_providers, catalog.clone());
+    assert!(shows(&rt, "Base model"));
     rt.click("setting-model");
     rt.frame(0.2);
-    reply(&mut rt, &next_page_rpc(&rx, "threads.providers"),catalog.clone());
-    assert!(rt.find("effort").is_some() && rt.find("speed").is_some(),"options for first available model");
+    reply(
+        &mut rt,
+        &next_page_rpc(&rx, "threads.providers"),
+        catalog.clone(),
+    );
+
     assert!(rx.try_recv().is_err());
     for (control, choice) in [
+        (None, "model-base"),
         (None, "model-demo"),
         (Some("effort"), "effort-high"),
         (Some("speed"), "speed-menu-fast"),
@@ -1099,6 +1138,18 @@ fn new_thread_model_saves_effort_and_speed_together() {
     let options = value["options"].as_array().unwrap();
     assert!(options.contains(&json!({"id":"effort","value":"high"})));
     assert!(options.contains(&json!({"id":"fastMode","value":true})));
+    press(&mut rt, rune::Key::Escape);
+    rt.click("setting-reset-bots.defaultModel");
+    rt.frame(0.2);
+    let reset = next_page_rpc(&rx, "settings.reset");
+    assert_eq!(
+        reset["params"]["input"],
+        json!({"id":"bots.defaultModel","layer":"user"})
+    );
+    model["value"] = Value::Null;
+    model["layer"] = json!("default");
+    reply(&mut rt, &reset, model);
+    assert!(shows(&rt, "Base model"));
 }
 
 #[test]
@@ -1427,4 +1478,99 @@ fn clicking_one_settings_input_preserves_all_settings_inputs() {
     rt.frame(0.2);
     assert!(shows(&rt, "donnes-pc"), "after click post-switch, machines.name must show donnes-pc");
     assert!(shows(&rt, "tailscale"), "after click post-switch, tailscale.program must show tailscale");
+}
+
+#[test]
+fn about_shows_health_and_persists_the_update_track_without_opening_setup() {
+    let (mut rt, rx) = live_header();
+    workspace_action(&mut rt, "open-settings");
+    rt.frame(0.2);
+    let list = next_page_rpc(&rx, "settings.list");
+    let ui = next_page_rpc(&rx, "settings.ui");
+    for (command, result) in [
+        ("machines.status", json!({"name":"Studio"})),
+        ("spaces.current", json!({"space":{"name":"Personal"}})),
+        (
+            "machines.links",
+            json!({"links":[{"machine":"second","name":"Other"}]}),
+        ),
+    ] {
+        reply(&mut rt, &next_page_rpc(&rx, command), result);
+    }
+    let mut track = json!({
+        "id":"settings.updateTrack","extensionId":"settings","title":"Update track",
+        "value":"stable","default":"stable","layer":"default",
+        "ui":{"page":"about","control":"segmented","options":[
+            {"value":"stable","label":"Stable"},{"value":"nightly","label":"Nightly"}
+        ]}
+    });
+    reply(&mut rt, &list, json!([track]));
+    reply(
+        &mut rt,
+        &ui,
+        json!({
+            "pages":[{
+                "id":"about", "extensionId":"settings", "title":"About",
+                "view":"settings.about", "icon":"info", "keywords":["version","licenses"]
+            }],
+            "sections":[]
+        }),
+    );
+    rt.click("settings-filter");
+    rt.paste("version");
+    rt.frame(0.2);
+    assert!(rt.find("settings-search-result-page-about").is_some());
+    rt.click("settings-search-result-page-about");
+    rt.frame(0.2);
+    assert!(rt.find("settings-machine").is_none());
+    assert!(shows(&rt, env!("CARGO_PKG_VERSION")));
+    assert_eq!(rect(&rt, "about-copy")[3], 28.);
+    assert!(!shows(&rt, "App") && rt.find("about-setup").is_none());
+    let status = rx.try_recv().expect("About reads kernel health");
+    assert_eq!(status["method"], "kernel.status");
+    assert!(status.get("params").is_none());
+    reply(
+        &mut rt,
+        &status,
+        json!({"mcp":{"listening":true,"version":"2.3.1","protocols":["2025-11-25"]}}),
+    );
+    assert!(shows(&rt, "Connected") && shows(&rt, "2.3.1 · Protocol 2025-11-25"));
+    assert!(shows(&rt, "Running"));
+    let nightly = "setting-choice-settings.updateTrack-nightly";
+    let marker = "selection-setting-choice-settings.updateTrack";
+    assert_eq!(
+        rect(&rt, marker)[0],
+        rect(&rt, "setting-choice-settings.updateTrack-stable")[0]
+    );
+    rt.click(nightly);
+    rt.frame(0.2);
+    let save = next_page_rpc(&rx, "settings.set");
+    assert_eq!(
+        save["params"]["input"],
+        json!({"id":"settings.updateTrack","value":"nightly","layer":"user"})
+    );
+    track["value"] = json!("nightly");
+    track["layer"] = json!("user");
+    reply(&mut rt, &save, track);
+    assert_eq!(rect(&rt, marker)[0], rect(&rt, nightly)[0]);
+    rt.click("about-licenses");
+    rt.frame(0.2);
+    assert!(shows(&rt, "MIT License"));
+    rt.click("about-license-geist");
+    rt.frame(0.2);
+    assert!(shows(&rt, "SIL Open Font License"));
+    rt.click("settings-nav-general");
+    rt.frame(0.2);
+    rt.click("settings-nav-about");
+    rt.frame(0.2);
+    assert!(rt.find("about-license-geist").is_none());
+    let refresh = rx.try_recv().expect("About refreshes MCP status on reopen");
+    assert_eq!(refresh["method"], "kernel.status");
+    reply(
+        &mut rt,
+        &refresh,
+        json!({"mcp":{"listening":false,"version":"2.3.1","protocols":["2025-11-25"]}}),
+    );
+    assert!(shows(&rt, "Connected") && shows(&rt, "Down") && !shows(&rt, "Running"));
+    assert_eq!(rect(&rt, marker)[0], rect(&rt, nightly)[0]);
 }

@@ -1277,4 +1277,61 @@ describe("the inbox across restarts and failures", () => {
       });
     },
   );
+
+  it(
+    "lists live GitHub repositories via source-control.repositories and automations.triggerOptions",
+    SLOW,
+    async () => {
+      const k = await startKernel("live-repos");
+      github.repository("donnes", "live-picker-public");
+      github.repository("donnes", "live-picker-private", {
+        members: ["donnes-personal"],
+      });
+      github.repository("donnes-work", "work-only-secret-repo", {
+        members: ["donnes-work"],
+      });
+
+      const result = await k.run(
+        Effect.gen(function* () {
+          const triggers = yield* invoke<{
+            kinds: ReadonlyArray<{
+              kind: string;
+              icon?: string;
+              fields?: ReadonlyArray<{ name: string; dynamicOptions?: boolean }>;
+            }>;
+          }>("automations.triggers", {});
+          const repos = yield* invoke<{
+            repositories: ReadonlyArray<{ fullName: string; provider: string; private?: boolean }>;
+          }>("source-control.repositories", { query: "live-picker" });
+          const triggerOpts = yield* invoke<{
+            options: ReadonlyArray<{ value: string; label: string }>;
+          }>("automations.triggerOptions", {
+            kind: "inbox.item",
+            field: "repository",
+            query: "live-picker",
+          });
+          const hidden = yield* invoke<{
+            options: ReadonlyArray<{ value: string; label: string }>;
+          }>("automations.triggerOptions", {
+            kind: "inbox.item",
+            field: "repository",
+            query: "work-only-secret-repo",
+          });
+          return { triggers, repos, triggerOpts, hidden };
+        }),
+      );
+      await k.stop();
+
+      const inboxDesc = result.triggers.kinds.find((kind) => kind.kind === "inbox.item");
+      expect(inboxDesc?.icon).toBe("inbox");
+      expect(inboxDesc?.fields?.find((f) => f.name === "repository")?.dynamicOptions).toBe(true);
+      expect(result.repos.repositories.map((r) => r.fullName)).toEqual(
+        expect.arrayContaining(["donnes/live-picker-public", "donnes/live-picker-private"]),
+      );
+      expect(result.triggerOpts.options.map((o) => o.value)).toEqual(
+        expect.arrayContaining(["donnes/live-picker-public", "donnes/live-picker-private"]),
+      );
+      expect(result.hidden.options).toEqual([]);
+    },
+  );
 });

@@ -11,6 +11,39 @@ import * as EffectStream from "effect/Stream";
 
 const Id = Schema.Struct({ id: Schema.String });
 
+const DeveloperTools = Setting.make("settings.developerTools", {
+  title: "Show developer tools",
+  description: "Show performance and kernel diagnostics in the sidebar.",
+  schema: Schema.Boolean,
+  default: process.env.UNBLOCK_TEST_KERNEL === "1",
+  ui: {
+    page: "general",
+    sectionKey: "section.developer",
+    sectionOrder: 100,
+    order: 10,
+    scopes: ["user"],
+    labelKey: "setting.developerTools.label",
+    control: "switch",
+  },
+});
+
+const UpdateTrack = Setting.make("settings.updateTrack", {
+  title: "Update track",
+  description: "Choose stable releases or nightly builds for desktop updates.",
+  schema: Schema.Literals(["stable", "nightly"]),
+  default: "stable",
+  ui: {
+    page: "about",
+    scopes: ["user"],
+    labelKey: "setting.updateTrack.label",
+    control: "segmented",
+    options: [
+      { value: "stable", labelKey: "setting.updateTrack.stable" },
+      { value: "nightly", labelKey: "setting.updateTrack.nightly" },
+    ],
+  },
+});
+
 const List = Command.make("settings.list", {
   title: "List settings",
   access: "read",
@@ -77,6 +110,16 @@ export default Extension.make({
       order: 10,
       scopes: ["user", "space", "machine"],
     });
+    yield* Setting.declarePage({
+      id: "about",
+      titleKey: "page.about.title",
+      icon: "info",
+      view: "settings.about",
+      scopes: ["user"],
+      keywords: ["version", "kernel", "mcp", "health", "extensions", "licenses", "legal"],
+    });
+    yield* Setting.declare(DeveloperTools);
+    yield* Setting.declare(UpdateTrack);
     yield* Command.handle(List, () => Effect.mapError(Setting.list, failure));
     yield* Command.handle(Ui, () => Effect.mapError(Setting.ui, failure));
     yield* Command.handle(Get, ({ id }) => Effect.mapError(Setting.inspect(id), failure));

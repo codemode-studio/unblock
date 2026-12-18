@@ -85,7 +85,7 @@ pub fn pick_folder() -> HostNode {
                 let on_pick = on_pick.clone();
                 tx.open_folder(
                     FileDialogOptions {
-                        title: "Add project".into(),
+                        title: "Choose folder".into(),
                         add_to_recent: false,
                         ..Default::default()
                     },

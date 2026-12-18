@@ -1,3 +1,4 @@
+use crate::persistent::Workspace;
 use serde_json::{Value, json};
 use std::{
     io::{self, BufRead, BufReader, Write},
@@ -20,22 +21,31 @@ const PONG_FRAME: &[u8] = b"{\"jsonrpc\":\"2.0\",\"method\":\"@effect/rpc/Pong\"
 #[derive(Clone, Debug, Default)]
 pub struct HelloInfo {
     pub protocol: i64,
+    pub test_kernel: bool,
     pub version: String,
     pub machine_id: String,
     pub machine_name: Option<String>,
 }
 
 pub enum Event {
+    Workspace(Workspace, Box<crate::persistent::Session>),
     Rejected(String),
     Connected(Sender<Value>, HelloInfo),
     Message(Value),
     Offline,
 }
 
+#[derive(Clone)]
+enum Target {
+    Local(Option<String>),
+    Socket(PathBuf),
+    Ready(Workspace),
+}
+
 pub struct Kernel {
     pub dispatch_at: std::cell::Cell<(u64, u64)>,
     pub dispatch_drawn: std::cell::Cell<(u64, u64)>,
-    path: PathBuf,
+    target: Target,
     events: Receiver<Event>,
     start: Option<mpsc::SyncSender<Event>>,
     pub writer: Option<Sender<Value>>,
@@ -46,11 +56,19 @@ pub struct Kernel {
 
 impl Kernel {
     pub fn new(path: PathBuf) -> Self {
+        Self::with_target(Target::Socket(path))
+    }
+
+    pub fn persistent(space: Option<String>) -> Self {
+        Self::with_target(Target::Local(space))
+    }
+
+    fn with_target(target: Target) -> Self {
         let (start, events) = mpsc::sync_channel(64);
         Self {
             dispatch_at: Default::default(),
             dispatch_drawn: Default::default(),
-            path,
+            target,
             events,
             start: Some(start),
             writer: None,
@@ -61,7 +79,15 @@ impl Kernel {
     }
 
     pub fn socket_path(&self) -> &std::path::Path {
-        &self.path
+        match &self.target {
+            Target::Socket(path) => path,
+            Target::Ready(workspace) => &workspace.socket,
+            Target::Local(_) => std::path::Path::new(""),
+        }
+    }
+
+    pub fn ready(&mut self, workspace: Workspace) {
+        self.target = Target::Ready(workspace);
     }
 
     pub fn start(&mut self, wake: rune::Waker) {
@@ -77,7 +103,7 @@ impl Kernel {
         let Some(events) = self.start.take() else {
             return;
         };
-        let path = self.path.clone();
+        let target = self.target.clone();
         let (stop, stopped) = mpsc::channel();
         self.stop = Some(stop);
         thread::spawn(move || {
@@ -86,12 +112,74 @@ impl Kernel {
                 wake();
                 Ok::<_, io::Error>(())
             };
+            let reject_launch = |error: io::Error| {
+                eprintln!("Could not open the local workspace: {error}");
+                let message = if error.kind() == io::ErrorKind::InvalidInput {
+                    error.to_string()
+                } else {
+                    "Couldn’t open this workspace. Check the kernel log and reopen Unblock.".into()
+                };
+                let _ = emit(Event::Rejected(message));
+            };
+            let (path, workspace) = match target {
+                Target::Local(space) => match Workspace::ensure(space.as_deref()) {
+                    Ok(target) => {
+                        if emit(Event::Workspace(target.clone(), Box::new(target.session())))
+                            .is_err()
+                        {
+                            return;
+                        }
+                        (target.socket.clone(), Some(target))
+                    }
+                    Err(error) => {
+                        reject_launch(error);
+                        return;
+                    }
+                },
+                Target::Socket(path) => (path, None),
+                Target::Ready(_) => unreachable!(),
+            };
             let mut offline = false;
+            let mut recoverable = false;
+            let mut last_restart: Option<Instant> = None;
             let mut last_rejected: Option<String> = None;
             let mut delay = initial_delay;
             loop {
+                let mut connection = UnixStream::connect(&path);
+                if let Err(err) = &connection
+                    && let Some(target) = &workspace
+                    && recoverable
+                {
+                    if err.kind() == io::ErrorKind::NotFound {
+                        recoverable = false;
+                    } else if err.kind() == io::ErrorKind::ConnectionRefused
+                        && last_restart.is_none_or(|at| at.elapsed() >= Duration::from_secs(30))
+                        && matches!(stopped.try_recv(), Err(mpsc::TryRecvError::Empty))
+                    {
+                        last_restart = Some(Instant::now());
+                        match Workspace::ensure(Some(&target.space)) {
+                            Ok(restarted) if restarted.socket == path => {
+                                connection = UnixStream::connect(&path)
+                            }
+                            Err(error) if error.kind() == io::ErrorKind::InvalidInput => {
+                                reject_launch(error);
+                                return;
+                            }
+                            Err(error) => eprintln!("Could not restart the local kernel: {error}"),
+                            Ok(_) => {
+                                let _ = emit(Event::Rejected(
+                                    "Couldn’t restart the kernel. Reopen Unblock to retry.".into(),
+                                ));
+                                return;
+                            }
+                        }
+                    }
+                }
                 let forward = |event| {
-                    if matches!(&event, Event::Connected(_, _)) {
+                    if let Event::Connected(_, hello) = &event {
+                        recoverable = hello.test_kernel
+                            == (std::env::var_os("UNBLOCK_TEST_KERNEL").as_deref()
+                                == Some(std::ffi::OsStr::new("1")));
                         offline = false;
                     } else if matches!(&event, Event::Message(frame) if frame["id"].as_str().is_some_and(is_sidebar) && frame["chunk"] == true)
                     {
@@ -99,10 +187,13 @@ impl Kernel {
                     }
                     emit(event)
                 };
-                let reason = UnixStream::connect(&path)
+                let reason = connection
                     .and_then(|socket| session_with_timeout(socket, handshake_timeout, forward))
                     .ok()
                     .flatten();
+                if reason.is_some() {
+                    recoverable = false;
+                }
                 if !offline || last_rejected != reason {
                     let event = reason.clone().map_or(Event::Offline, Event::Rejected);
                     if emit(event).is_err() {
@@ -126,10 +217,16 @@ impl Kernel {
         let socket = self
             .space_socket(current, id, path)
             .ok_or(io::ErrorKind::InvalidInput)?;
-        let mut child = std::process::Command::new(std::env::current_exe()?)
-            .arg("--kernel-socket")
-            .arg(socket)
-            .spawn()?;
+        let mut command = std::process::Command::new(std::env::current_exe()?);
+        if let Target::Ready(workspace) = &self.target {
+            command
+                .env("UNBLOCK_HOME", &workspace.home)
+                .arg("--space")
+                .arg(id);
+        } else {
+            command.arg("--kernel-socket").arg(socket);
+        }
+        let mut child = command.spawn()?;
         thread::spawn(move || child.wait());
         Ok(())
     }
@@ -151,10 +248,10 @@ impl Kernel {
             }
             let mut hash = [0; 8];
             hash.copy_from_slice(&digest.finalize()[..8]);
-            self.path
+            self.socket_path()
                 .with_file_name(format!("{:016x}.sock", u64::from_be_bytes(hash)))
         };
-        (socket(current) == self.path).then(|| socket(id))
+        (socket(current) == self.socket_path()).then(|| socket(id))
     }
 
     pub fn next(&self) -> Option<Event> {
@@ -275,6 +372,7 @@ fn session_with_timeout(
         }
         let result = &reply["result"];
         break HelloInfo {
+            test_kernel: result["testKernel"] == true,
             protocol: result["protocol"].as_i64().unwrap_or(PROTOCOL),
             version: result["version"].as_str().unwrap_or_default().to_owned(),
             machine_id: result["machine"]["id"]
@@ -511,6 +609,7 @@ mod tests {
                 Event::Offline => "offline",
                 Event::Rejected(_) => "rejected",
                 Event::Message(_) => "message",
+                Event::Workspace(..) => "workspace",
             });
         }
         drop(kernel);

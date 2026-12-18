@@ -25,6 +25,8 @@ const lostThreadEdit = "Connection lost. Check the thread before trying again.";
 let data = { rows: [], projects: [], olderSettled: [] };
 let snapshot = sidebar.indexSidebar(data, []);
 let selection;
+let restoring;
+let persistent = false;
 let offPage;
 let existenceCheck;
 let last;
@@ -39,7 +41,14 @@ let projects;
 let listError;
 let projectValidation = null;
 let draftTarget;
+let restoringProject;
+
+function draftProject() {
+  if (restoringProject) return snapshot.projectById.get(restoringProject) ?? null;
+  return draftTarget ?? snapshot.projectById.get(last?.projectId);
+}
 let draftMember;
+let draftDetached = false;
 let draftVersion = 0;
 const deleteErrors = new Map();
 let stream = "1";
@@ -51,6 +60,7 @@ const outgoing = [];
 let serial = 0;
 let connection = 0;
 let projectsList;
+let addingFromSettings = false;
 const projectEdits = new Map();
 const groupEdits = new Map();
 const threadEdits = new Map();
@@ -80,6 +90,16 @@ function listedProjects(frame) {
       defaultModelSelection: project.defaultModelSelection,
     });
   }
+  if (restoringProject) {
+    draftTarget = projects.get(restoringProject) ?? noProject;
+    restoringProject = null;
+  } else if (draftTarget?.id) {
+    draftTarget = projects.get(draftTarget.id) ?? noProject;
+  }
+  if (draftMember && !draftMember.noProject && !projects.has(draftMember.projectId)) {
+    draftMember = null;
+    draftDetached = false;
+  }
   reindex();
 }
 
@@ -98,7 +118,7 @@ function receive(frame) {
   if (frame.id.startsWith("project-picker:")) return picker.receive(frame);
   if (frame.id.startsWith("pages:")) {
     const before = pages.preferences();
-    const result = pages.receive(frame);
+    let result = pages.receive(frame);
     if (before !== pages.preferences()) {
       const next = Object.fromEntries(pages.preferences().map((entry) => [entry.id, entry.value]));
       const grouping = next["threads.sidebarGrouping"];
@@ -106,6 +126,14 @@ function receive(frame) {
       const reflow =
         next["threads.projectOrder"] !== preferences["threads.projectOrder"] ||
         next["threads.separateWorking"] !== preferences["threads.separateWorking"];
+      const developerTools = next["settings.developerTools"];
+      if (
+        typeof developerTools === "boolean" &&
+        preferences["settings.developerTools"] !== developerTools
+      ) {
+        if (!developerTools) developer.disable();
+        result = { ...result, developerTools };
+      }
       preferences = next;
       if (changed && layout !== grouping) setLayout(grouping, false);
       else if (reflow) reindex();
@@ -137,28 +165,33 @@ function receive(frame) {
       if (!edit.key || edit.key !== frame.id) continue;
       const project = edits === projectEdits;
       const thread = edits === threadEdits;
-      if (frame.error) {
-        const message = rpc.interrupted(frame.error)
-          ? project
-            ? lostProjectEdit
-            : thread
-              ? lostThreadEdit
-              : lostGroupEdit
-          : rpc.reason(
-              frame.error,
-              project
-                ? "Unable to change the project."
-                : thread
-                  ? "Unable to update the thread."
-                  : "Unable to change the group.",
-            );
-        edits.set(id, { title: edit.title, error: message });
-      } else if (project && id === null && frame.result.project.archivedAt) {
-        edits.set(id, { title: edit.title, error: "This project is archived." });
+      const archived = project && id === null && frame.result?.project?.archivedAt;
+      if (frame.error || archived) {
+        const message = archived
+          ? "This project is archived."
+          : rpc.interrupted(frame.error)
+            ? project
+              ? lostProjectEdit
+              : thread
+                ? lostThreadEdit
+                : lostGroupEdit
+            : rpc.reason(
+                frame.error,
+                project
+                  ? "Unable to change the project."
+                  : thread
+                    ? "Unable to update the thread."
+                    : "Unable to change the group.",
+              );
+        if (edit.fromSettings && pages.projectAddError(message)) edits.delete(id);
+        else edits.set(id, { title: edit.title, error: message });
       } else {
         edits.delete(id);
         if (project) {
-          if (id === null) revealProject = frame.result.project.id;
+          if (id === null) {
+            if (edit.fromSettings) pages.projectAdded(frame.result.project.id);
+            else revealProject = frame.result.project.id;
+          }
           refreshProjects(true);
         }
       }
@@ -282,12 +315,14 @@ function canAddProject() {
 }
 
 function addProject({ folder, project: created, commitError, error: pickerError }, source) {
-  if (source !== connection || !canAddProject()) return;
+  const fromSettings = addingFromSettings;
+  if (source !== connection || !connected || (!fromSettings && !canAddProject())) return;
   const title = "Add project";
   if (created) {
     projectEdits.delete(null);
     projectValidation = commitError ?? null;
-    revealProject = created.id;
+    if (fromSettings) pages.projectAdded(created.id);
+    else revealProject = created.id;
     refreshProjects(true);
     return;
   }
@@ -300,11 +335,12 @@ function addProject({ folder, project: created, commitError, error: pickerError 
   projectEdits.delete(null);
   for (const project of projects?.values() ?? []) {
     if (project.workspaceRoot === folder) {
-      revealProject = project.id;
+      if (fromSettings) pages.projectAdded(project.id);
+      else revealProject = project.id;
       return;
     }
   }
-  projectEdits.set(null, { title, key: invoke("projects.add", { folder }) });
+  projectEdits.set(null, { title, fromSettings, key: invoke("projects.add", { folder }) });
 }
 
 function pinProject(project, pinned) {
@@ -370,10 +406,16 @@ function disconnect() {
 }
 
 function select(id, project, member) {
-  pages.close();
+  pages.showThread();
+  selectThread(id, project, member);
+}
+
+function selectThread(id, project, member) {
+  restoringProject = null;
   if (id === "new") {
     if (selection !== id || project || member || draftMember) {
       draftMember = member;
+      draftDetached = false;
       draftTarget = member ? snapshot.projectById.get(member.projectId) : project;
       draftVersion++;
     }
@@ -471,6 +513,27 @@ function toasts(draft, chrome, panel) {
 }
 
 module.exports = {
+  setTypography: require("./view").setTypography,
+  systemAppearance: pages.systemAppearance,
+  restore(saved) {
+    persistent = true;
+    restoring = saved ?? {};
+    panels.restore(saved);
+  },
+  session() {
+    if (!connected || (!selection && !pages.inline())) return null;
+    const project =
+      selection === "new" ? (restoringProject ?? draftProject()?.id ?? null) : undefined;
+    const group = selection === "new" ? draftMember?.group?.id : undefined;
+    return JSON.stringify({
+      selection,
+      project,
+      group,
+      draftDetached: (group && draftDetached) || undefined,
+      ...panels.session(),
+      ...pages.session(),
+    });
+  },
   select,
   deleted(id) {
     panels.remove(id);
@@ -479,7 +542,7 @@ module.exports = {
       reindex();
     }
     if (selection !== id) return;
-    select("new", noProject);
+    selectThread("new", noProject);
     return id;
   },
   subscribe,
@@ -502,6 +565,12 @@ module.exports = {
       } else if (patch.deleteError === null && !deleteErrors.get(id)?.active) {
         deleteErrors.delete(id);
       }
+    }
+    if (selection === "new" && patches.new?.draftDetached !== undefined)
+      draftDetached = patches.new.draftDetached;
+    if (selection === "new" && patches.new?.draftProject !== undefined) {
+      restoringProject = null;
+      draftTarget = projects?.get(patches.new.draftProject) ?? noProject;
     }
     const opened = patches[selection]?.opened;
     if (opened && !snapshot.threads.has(selection)) {
@@ -602,6 +671,26 @@ module.exports = {
     const previousProject = snapshot.projectById.get(previous?.projectId);
     if (changedProjects && (layout === "by-project" || selection === "new")) refreshProjects(true);
     reindex();
+    if (restoring && connected) {
+      const saved = selection || pages.inline() ? {} : restoring;
+      restoring = null;
+      if (typeof saved.selection === "string" && saved.selection) {
+        selection = saved.selection;
+        if (selection === "new") {
+          draftVersion++;
+          draftTarget = noProject;
+          if (typeof saved.project === "string") restoringProject = saved.project;
+          draftDetached = saved.draftDetached === true;
+          if (typeof saved.group === "string")
+            draftMember = data.rows.find(
+              (item) =>
+                item.group?.id === saved.group &&
+                (item.noProject ? null : item.projectId) === saved.project,
+            );
+        }
+      }
+      pages.restore(saved);
+    }
     selection ??= snapshot.threads.keys().next().value;
     const current = snapshot.threads.get(selection);
     if (current) {
@@ -633,11 +722,13 @@ module.exports = {
     const draftInput = draft
       ? {
           draftVersion,
+          draftDetached,
+          draftProjectId: restoringProject ?? draftProject()?.id ?? noProject.id,
           defaultModel: preferences["threads.defaultModel"],
           fallbackModel: preferences["threads.fallbackModel"],
           defaultPermissions: preferences["threads.defaultPermissions"],
           defaultWorkspace: preferences["threads.defaultWorkspace"],
-          project: draftTarget ?? snapshot.projectById.get(last?.projectId),
+          project: draftProject(),
           group: draftMember?.group,
           projects: projects ? [...projects.values()] : null,
           projectReady: connected && !projectsList && !listError && !!projects,
@@ -645,7 +736,7 @@ module.exports = {
         }
       : null;
     const source = connection;
-    const inline = ["inbox", "bots", "extensions", "machines"].includes(pages.active());
+    const inline = pages.inline();
     const panel = panels.layout(inline ? null : known, project, chrome, {
       connected,
       terminal: pages.enabled("terminal"),
@@ -658,6 +749,8 @@ module.exports = {
     snapshot.activePanel = panel.active;
     snapshot.spaces = pages.spaceManager.switcher();
     snapshot.live = {
+      persistent,
+      testKernel: chrome.testKernel,
       projects,
       notice: feedback("project-error", projectValidation, {
         title: "Add project",
@@ -666,7 +759,18 @@ module.exports = {
         },
       }),
       pages,
-      addProject: canAddProject() ? () => picker.open() : undefined,
+      addProject: canAddProject()
+        ? () => {
+            addingFromSettings = false;
+            picker.open();
+          }
+        : undefined,
+      addProjectFromSettings: () => {
+        if (!connected || projectEdits.get(null)?.key) return;
+        addingFromSettings = true;
+        picker.open("projects-add");
+      },
+      projectsChanged: () => refreshProjects(true),
       revealProject: target,
       connection,
       error,
@@ -682,8 +786,8 @@ module.exports = {
       canPin,
       pinProject,
     };
-    if (developer) {
-      developer.beginRender?.();
+    if (chrome.devtools) {
+      developer.beginRender();
       const allRows = data.rows ?? [];
       const currentSpaceInfo =
         snapshot.spaces?.spaces?.find((s) => s.current || s.id === snapshot.spaces?.current) ??
@@ -721,7 +825,7 @@ module.exports = {
           space: currentSpaceInfo ? { id: currentSpaceInfo.id, name: currentSpaceInfo.name } : null,
         },
       };
-    }
+    } else snapshot.devtools = null;
     const left = sidebar.render(
       snapshot,
       panel.sidebar,
@@ -797,8 +901,8 @@ module.exports = {
                   connected ? label("No threads", "body") : null,
                 ]),
           ],
-      inline ? null : page,
       pages.overlay(chrome),
+      pages.dialog(chrome),
       picker.render(chrome, (answer) => addProject(answer, source)),
       toasts(draft, chrome, panel),
     );

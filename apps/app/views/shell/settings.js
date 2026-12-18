@@ -440,6 +440,7 @@ function buildPages(items, uiSnapshot, registeredViews) {
       navGroup: page.navGroup ?? null,
       order: page.order ?? 1000,
       view: page.view,
+      extensionId: page.extensionId,
       keywords: page.keywords ?? [],
       entries: [],
       sections: [],
@@ -528,6 +529,7 @@ module.exports = function createView({
   settings,
   ctx,
   invoke,
+  kernelStatus,
   subscribe,
   unsubscribe,
   unwrap,
@@ -538,7 +540,7 @@ module.exports = function createView({
   let filterVersion = 0;
   let structured = null;
   let sessionEpoch = 0;
-  let shownPageId = null;
+  let shownView = null;
   const revealedIds = new Set();
   const inputs = new Map();
   let inputVersion = 0;
@@ -576,24 +578,21 @@ module.exports = function createView({
     if (!keepOpen) openSelect = null;
     settings.error = null;
     settings.writeId = setting.id;
-    pendingWrite = { id: setting.id, value };
-    settings.writeKey = invoke("settings.set", {
-      id: setting.id,
-      value,
-      layer: "user",
-    });
+    const page = settings.localUi.pages.find((p) => p.id === setting.ui?.page);
+    settings.writeTarget = registeredViews.get(page?.view)?.appOnly ? null : settings.target;
+    const reset = value === undefined;
+    pendingWrite = { id: setting.id, value: reset ? setting.default : value };
+    const input = { id: setting.id, layer: "user" };
+    if (!reset) input.value = value;
+    settings.writeKey = invoke(
+      reset ? "settings.reset" : "settings.set",
+      input,
+      settings.writeTarget,
+    );
   }
 
   function resetSetting(setting) {
-    if (!ctx.connected || settings.writeKey || settings.remoteKey) return;
-    openSelect = null;
-    settings.error = null;
-    settings.writeId = setting.id;
-    pendingWrite = { id: setting.id, value: setting.default };
-    settings.writeKey = invoke("settings.reset", {
-      id: setting.id,
-      layer: "user",
-    });
+    writeSetting(setting, undefined);
   }
 
   function renderResetControl(setting, disabled) {
@@ -655,6 +654,13 @@ module.exports = function createView({
   }
 
   const host = {
+    clearPrivacy,
+    addProject: () => {
+      settings.error = null;
+      ctx.addProject?.();
+    },
+    projectsChanged: () => ctx.projectsChanged?.(),
+    kernelStatus,
     open,
     renderSections: renderPageSections,
     settingRow: (setting, options) =>
@@ -683,7 +689,7 @@ module.exports = function createView({
   const registeredViews = createSettingsViews(host);
 
   function notifyHide() {
-    shownPageId = null;
+    shownView = null;
     for (const view of registeredViews.values()) {
       view.onHide?.();
     }
@@ -1130,6 +1136,7 @@ module.exports = function createView({
     settings.error = null;
     clearPrivacy();
     notifyHide();
+    settings.initialProjectId = null;
     settings.group = pageId;
     if (pageId === "spaces") spaceManager?.start();
     if (settings.filter) clearFilter();
@@ -1143,6 +1150,12 @@ module.exports = function createView({
     const matches = [];
     const seen = new Set();
     for (const page of pages) {
+      if (
+        page.view &&
+        [page.title, ...page.keywords].some((term) => term.toLowerCase().includes(needle))
+      ) {
+        matches.push({ key: "page-" + page.id, title: page.title, page });
+      }
       for (const item of page.entries) {
         const hay = [
           item.meta.searchTitle ?? "",
@@ -1251,7 +1264,7 @@ module.exports = function createView({
             {
               key: "settings-search-result-" + key,
               role: "button",
-              label: title + " in " + page.title,
+              label: title === page.title ? title : title + " in " + page.title,
               focusable: true,
               hoverTransition: 0.075,
               w: "full",
@@ -1277,11 +1290,13 @@ module.exports = function createView({
                 truncate: true,
               }),
               row({ align: "center", gap: 6, shrink: false }, [
-                label(page.title, "control", {
-                  size: 13,
-                  lineHeight: 18,
-                  color: "text-weak",
-                }),
+                title === page.title
+                  ? null
+                  : label(page.title, "control", {
+                      size: 13,
+                      lineHeight: 18,
+                      color: "text-weak",
+                    }),
                 icon("right", "icon-base", 12),
               ]),
             ],
@@ -1289,6 +1304,25 @@ module.exports = function createView({
         ),
       ]),
     ];
+  }
+
+  function contributedView(descriptor, fallback) {
+    if (settings.target?.remote || !descriptor?.view) return fallback;
+    const asset = ctx.views?.find(
+      (view) => view.id === descriptor.view && view.extensionId === descriptor.extensionId,
+    );
+    if (!asset) return fallback;
+    return ui.extensionView(
+      {
+        source: asset.source,
+        input: {
+          id: descriptor.id,
+          title: descriptor.title,
+          description: descriptor.description ?? "",
+        },
+      },
+      fallback ? [fallback] : [],
+    );
   }
 
   function renderPageSections(page, viewStateBase) {
@@ -1339,25 +1373,27 @@ module.exports = function createView({
           const node = customView.render({ ...viewStateBase, section: entry.section });
           if (Array.isArray(node)) children.push(...node);
           else if (node) children.push(node);
-        } else if (entry.section.description) {
-          children.push(
-            row(
-              {
-                key: "settings-section-fallback-" + entry.section.id,
-                w: "full",
-                py: 7,
-                shrink: false,
-              },
-              [
-                label(entry.section.description, "meta", {
-                  color: "text-weak",
-                  size: 12,
-                  lineHeight: 17,
-                  wrap: true,
-                }),
-              ],
-            ),
-          );
+        } else {
+          const fallback = entry.section.description
+            ? row(
+                {
+                  key: "settings-section-fallback-" + entry.section.id,
+                  w: "full",
+                  py: 7,
+                  shrink: false,
+                },
+                [
+                  label(entry.section.description, "meta", {
+                    color: "text-weak",
+                    size: 12,
+                    lineHeight: 17,
+                    wrap: true,
+                  }),
+                ],
+              )
+            : null;
+          const node = contributedView(entry.section, fallback);
+          if (node) children.push(node);
         }
       }
       if (children.length === 0) continue;
@@ -1394,7 +1430,16 @@ module.exports = function createView({
     const items = settings.remote ?? settings.local;
     const uiSnapshot = remote ? settings.remoteUi : settings.localUi;
     const byId = new Map(items.map((entry) => [entry.id, entry]));
-    const pages = buildPages(items, uiSnapshot, registeredViews);
+    let pages = buildPages(items, uiSnapshot, registeredViews);
+    if (remote) {
+      const localPages = buildPages(settings.local, settings.localUi, registeredViews).filter(
+        (page) => registeredViews.get(page.view)?.appOnly,
+      );
+      pages = pages
+        .filter((page) => !registeredViews.get(page.view)?.localOnly)
+        .filter((page) => !localPages.some((local) => local.id === page.id))
+        .concat(localPages);
+    }
     if (!remote && spaceManager) {
       pages.unshift({
         id: "spaces",
@@ -1407,7 +1452,6 @@ module.exports = function createView({
       });
     }
     const machines = [...(ctx.localMachine?.name ? [ctx.localMachine] : []), ...settings.links];
-    const overview = !settings.target && settings.links.length > 0;
     const locked = !ctx.connected;
     const pickMachine = (target) => {
       openSelect = null;
@@ -1482,8 +1526,23 @@ module.exports = function createView({
       pages[0];
     const spaces = !searching && activePage?.id === "spaces" && settings.group === "spaces";
 
+    const appOnly = !searching && registeredViews.get(activePage?.view)?.appOnly;
+    const overview = !appOnly && !settings.target && settings.links.length > 0;
     const busy = !!settings.remoteKey;
+    const dialogW = Math.min(1016, Math.max(320, chrome.width - 48));
+    const dialogH = Math.min(704, Math.max(240, chrome.height - 48));
+    const activeView = !searching && !overview && registeredViews.get(activePage?.view);
+    shownView = activeView;
     const viewStateBase = {
+      initialProjectId: settings.initialProjectId,
+      spaceName: ctx.space?.name,
+      machineName: settings.target?.name ?? ctx.localMachine?.name,
+      width: dialogW - 222 - 72,
+      height: dialogH,
+      protocol: chrome.protocol,
+      kernelVersion: chrome.kernelVersion,
+      extensionStates: ctx.extensionStates,
+      appearance: ctx.appearance ?? "dark",
       settings: items,
       byId,
       connected: ctx.connected,
@@ -1495,9 +1554,6 @@ module.exports = function createView({
     };
 
     if (!searching && !spaces && !overview && activePage) {
-      if (shownPageId !== activePage.id) {
-        shownPageId = activePage.id;
-      }
       for (const section of activePage.sections) {
         const customView = registeredViews.get(section.view);
         customView?.onShow?.({ ...viewStateBase, section });
@@ -1508,6 +1564,7 @@ module.exports = function createView({
     }
 
     const navChildren = [];
+    const appNav = [];
     for (const groupName of navGroupOrder(pages)) {
       const groupPages = pages.filter((page) => (page.navGroup ?? null) === groupName);
       if (!groupPages.length) continue;
@@ -1533,7 +1590,8 @@ module.exports = function createView({
         );
       }
       for (const page of groupPages) {
-        navChildren.push(
+        const dest = registeredViews.get(page.view)?.appOnly ? appNav : navChildren;
+        dest.push(
           settingsNavItem({
             key: "settings-nav-" + page.id,
             title: page.title,
@@ -1545,8 +1603,6 @@ module.exports = function createView({
       }
     }
 
-    const dialogW = Math.min(1016, Math.max(320, chrome.width - 48));
-    const dialogH = Math.min(704, Math.max(240, chrome.height - 48));
     const pageTitle = searching ? "Search" : (activePage?.title ?? "Settings");
 
     const navRail = col(
@@ -1583,6 +1639,10 @@ module.exports = function createView({
                   transient: true,
                   onChange: ({ text }) => {
                     openSelect = null;
+                    if (text && !settings.filter) {
+                      clearPrivacy();
+                      notifyHide();
+                    }
                     settings.filter = text;
                   },
                   onEscape: () => {
@@ -1625,6 +1685,7 @@ module.exports = function createView({
           },
           navChildren,
         ),
+        appNav.length ? col({ w: "full", pt: 4, pb: 12, shrink: false }, appNav) : null,
       ],
     );
 
@@ -1638,32 +1699,36 @@ module.exports = function createView({
         shrink: false,
       },
       [
-        label(pageTitle, "title", {
-          key: "page-settings-title",
-          size: 19,
-          lineHeight: 27,
-          weight: 600,
-          color: "text-strong",
-          truncate: true,
-          minW: 0,
-        }),
+        activeView?.title?.(viewStateBase) ??
+          label(pageTitle, "title", {
+            key: "page-settings-title",
+            size: 19,
+            lineHeight: 27,
+            weight: 600,
+            color: "text-strong",
+            truncate: true,
+            minW: 0,
+          }),
         box({ key: "page-settings-spacer", grow: 1, minW: 0 }),
+        activeView?.header?.(viewStateBase),
         spaces
           ? spaceManager.header()
-          : row({ key: "settings-machine-controls", align: "center", gap: 8, shrink: false }, [
-              settingsSelectTrigger({
-                key: "settings-machine",
-                symbol: "machines",
-                title: "Machine",
-                valueText: selectedMachineLabel,
-                open: machineMenu,
-                disabled: locked,
-                onPress: () => {
-                  openSelect = machineMenu ? null : "machine";
-                },
-              }),
-            ]),
-        machineMenu
+          : appOnly
+            ? null
+            : row({ key: "settings-machine-controls", align: "center", gap: 8, shrink: false }, [
+                settingsSelectTrigger({
+                  key: "settings-machine",
+                  symbol: "machines",
+                  title: "Machine",
+                  valueText: selectedMachineLabel,
+                  open: machineMenu,
+                  disabled: locked,
+                  onPress: () => {
+                    openSelect = machineMenu ? null : "machine";
+                  },
+                }),
+              ]),
+        machineMenu && !appOnly
           ? anchored(
               {
                 anchor: "settings-machine",
@@ -1711,12 +1776,13 @@ module.exports = function createView({
     } else if (activePage?.view && registeredViews.has(activePage.view)) {
       const pageNode = registeredViews.get(activePage.view).render({
         ...viewStateBase,
-        width: dialogW - 222 - 72,
         page: activePage,
       });
       contentBody = Array.isArray(pageNode) ? pageNode : pageNode ? [pageNode] : [];
     } else {
       contentBody = renderPageSections(activePage, viewStateBase);
+      const intro = contributedView(activePage, null);
+      if (intro) contentBody.unshift(intro);
     }
 
     const pageKey = searching
@@ -1780,6 +1846,9 @@ module.exports = function createView({
 
   return {
     render: renderSettings,
+    projectAdded(id) {
+      shownView?.projectsChanged?.(id);
+    },
     saved(id) {
       if (pendingWrite?.id === id) pendingWrite = null;
       const input = inputs.get(id);
@@ -1799,7 +1868,7 @@ module.exports = function createView({
       structured = null;
       pendingWrite = null;
       clearPrivacy();
-      shownPageId = null;
+      shownView = null;
       for (const view of registeredViews.values()) {
         view.disconnect?.();
       }
@@ -1810,7 +1879,7 @@ module.exports = function createView({
       structured = null;
       pendingWrite = null;
       clearPrivacy();
-      shownPageId = null;
+      shownView = null;
       for (const view of registeredViews.values()) {
         view.onTargetChange?.();
       }
@@ -1821,7 +1890,7 @@ module.exports = function createView({
       structured = null;
       pendingWrite = null;
       clearPrivacy();
-      shownPageId = null;
+      shownView = null;
       notifyHide();
     },
   };

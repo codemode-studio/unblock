@@ -74,9 +74,11 @@ The generated command returns `"Hello, Ana"`. To customize it, edit `src/index.t
 
 ### Views
 
-The desktop bundles its [shell](apps/app/views/shell/) and [thread views](extensions/threads/views/) in separate `rune-psychoscript` VMs. The shared [kit](apps/app/views/) builds Rune elements. The host places icons and slots such as `sidebar.thread-row` using the [view contract](packages/contracts/src/view.ts). A built-in's top-level `views/` belongs to the desktop bundle. Rebuild the app after changing it. Editing those files leaves the running kernel extension alone.
+The desktop bundles its [shell](apps/app/views/shell/) and [thread views](extensions/threads/views/) in separate `rune-psychoscript` VMs. The shared [kit](apps/app/views/) builds Rune elements. The host places icons and slots such as `sidebar.thread-row` using the [view contract](packages/contracts/src/view.ts). A built-in's top-level `views/` belongs to the desktop bundle. Rebuild the app after changing it. Editing those files leaves the running kernel extension alone. Space extensions can declare local settings views under `views/` and SVG icons under `icons/`. The desktop loads those assets on demand and renders each contributed view in an isolated VM with display metadata only. Declarative settings remain available when the view cannot load.
 
-With `--kernel-socket PATH`, the [desktop client](apps/app/src/kernel.rs) connects to one local kernel. The shell follows `threads.sidebar`. The selected thread follows `threads.thread` and invokes commands on the same connection. Reconnect by requesting fresh snapshots. A lost reply leaves the outcome of a command unknown, so never replay it automatically. Without a socket the app uses [fixtures](apps/app/fixtures/) for visual tests.
+The [desktop client](apps/app/src/kernel.rs) runs `un serve --ensure` on its connection worker. The CLI serializes launches per home and space, reusing the local kernel or starting it detached. Closing the window leaves runs alive. The desktop keeps navigation IDs and panel layout in the space’s private `desktop.json`. Each launch reconciles that selection against fresh data. A refused connection to a stale socket can trigger a restart. Removing the socket during a deliberate stop leaves the open window offline. Explicit `--kernel-socket PATH` only attaches to that socket. Use `--fixture` for [visual tests](apps/app/fixtures/).
+
+The shell follows `threads.sidebar`. The selected thread follows `threads.thread` and invokes commands on the same connection. Reconnect by requesting fresh snapshots. A lost reply leaves the outcome of a command unknown, so never replay it automatically.
 
 The home kernel will supply views, layout and theme for a window. Remote machines supply data. The smaller Expo phone app uses the same protocol and native encrypted channel with its own screens.
 
@@ -123,6 +125,8 @@ Keep the same ownership on refresh. The source groups repositories by account. T
 ### Streams and recovery
 
 [`KernelRpcs`](packages/contracts/src/rpc.ts) uses newline-delimited JSON-RPC 2.0 over a Unix socket or an encrypted WebSocket. Start with `kernel.hello` to check protocol version, identity, caller and startup state. Request Schemas only when needed. Keep wire changes additive.
+
+`scratch up` sets `UNBLOCK_TEST_KERNEL=1` on the kernel. Its `kernel.hello` reply includes `testKernel: true` so clients launched from any shell can identify the test session. This flag only labels the connection and grants no permissions.
 
 A subscriber applies a snapshot, then ordered changes. Resume with `after` set to the last sequence applied. Send a new snapshot whenever continuity is uncertain, including after a restart for an in-memory sequence.
 

@@ -30,28 +30,6 @@ const GRACE_OPTIONS = [
   { minutes: 10080, label: "Always catch up" },
 ];
 
-const INBOX_KINDS = [
-  { value: "", label: "Any" },
-  { value: "pull_request", label: "Pull request" },
-  { value: "issue", label: "Issue" },
-];
-
-const INBOX_REASONS = [
-  { value: "", label: "Any" },
-  { value: "review_requested", label: "Review requested" },
-  { value: "assigned", label: "Assigned" },
-  { value: "mentioned", label: "Mentioned" },
-  { value: "authored", label: "Authored" },
-];
-
-const INBOX_STATES = [
-  { value: "", label: "Any" },
-  { value: "open", label: "Open" },
-  { value: "merged", label: "Merged" },
-  { value: "closed", label: "Closed" },
-  { value: "draft", label: "Draft" },
-];
-
 function defaultTimezone() {
   try {
     return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
@@ -67,15 +45,6 @@ function graceLabel(minutes) {
   if (minutes < 60) return "Run once if under " + minutes + "m";
   if (minutes < 1440) return "Run once if under " + Math.round(minutes / 60) + "h";
   return "Run once if under " + Math.round(minutes / 1440) + "d";
-}
-
-function triggerIcon(kind) {
-  if (kind === "events.topic") return "automations";
-  if (kind === "inbox.item" || kind === "github") return "github";
-  if (kind === "webhook") return "link";
-  if (kind === "thread-finished") return "comment";
-  if (kind === "manual") return "play";
-  return "clock";
 }
 
 function formatMatchObject(match) {
@@ -114,7 +83,7 @@ function parseMatchText(text) {
   return { match: Object.keys(out).length > 0 ? out : undefined };
 }
 
-function summarizeTrigger(t) {
+function summarizeTrigger(t, descriptor) {
   if (!t) return { title: "Trigger", detail: "" };
   if (t.kind === "schedule") {
     if (t.mode === "interval") {
@@ -139,46 +108,27 @@ function summarizeTrigger(t) {
       detail: t.timezone || "",
     };
   }
-  if (t.kind === "events.topic") {
-    const matchSummary =
-      typeof t.matchText === "string" ? t.matchText.trim() : formatMatchObject(t.match);
-    return {
-      title: "Event · " + (t.topic || "ci.failed"),
-      detail: matchSummary || "Any payload",
-    };
-  }
-  if (t.kind === "inbox.item") {
-    const kindText =
-      t.itemKind === "pull_request"
-        ? "Pull request"
-        : t.itemKind === "issue"
-          ? "Issue"
-          : "GitHub / Inbox item";
-    const parts = [t.reason?.replaceAll("_", " "), t.state].filter(Boolean);
-    return {
-      title: kindText + (parts.length ? " · " + parts.join(" · ") : ""),
-      detail: t.repository || "Any repository",
-    };
-  }
-  if (t.kind === "webhook") {
-    return {
-      title: "Webhook",
-      detail: t.idempotencyHeader ? "Header: " + t.idempotencyHeader : "Loopback HTTP trigger",
-    };
-  }
-  if (t.kind === "thread-finished") {
-    return {
-      title: "When a thread finishes",
-      detail: t.projectId ? "Project " + t.projectId : "Any project",
-    };
-  }
   if (t.kind === "manual") {
-    return { title: "By hand", detail: "Runs when started with Run now or un run" };
+    return {
+      title: descriptor?.title || "By hand",
+      detail: "Runs when started with Run now or un run",
+    };
   }
-  return { title: t.kind || "Trigger", detail: "" };
+  const fields = descriptor?.fields ?? [];
+  const parts = [];
+  for (const field of fields) {
+    const val = String(t.fields?.[field.name] ?? "").trim();
+    if (!val) continue;
+    const opt = field.options?.find((o) => o.value === val);
+    parts.push(opt ? opt.label : val);
+  }
+  return {
+    title: descriptor?.title || t.kind || "Trigger",
+    detail: parts.length ? parts.join(" · ") : descriptor?.description || "",
+  };
 }
 
-function fromStoredTrigger(raw, index) {
+function fromStoredTrigger(raw, index, descriptor) {
   const id = raw?.id || "tr-" + (index + 1);
   const kind = raw?.kind || "schedule";
   if (kind === "schedule") {
@@ -233,43 +183,35 @@ function fromStoredTrigger(raw, index) {
       timezone: raw.timezone || defaultTimezone(),
     };
   }
-  if (kind === "events.topic") {
-    return {
-      id,
-      kind: "events.topic",
-      topic: raw.topic || "",
-      matchText: formatMatchObject(raw.match),
-    };
+  const fields = {};
+  const extra = {};
+  const declaredNames = new Set((descriptor?.fields ?? []).map((f) => f.name));
+  for (const field of descriptor?.fields ?? []) {
+    const val = raw?.[field.name];
+    if (field.kind === "key-value") {
+      fields[field.name] = formatMatchObject(val);
+    } else if (val !== undefined && val !== null) {
+      fields[field.name] = String(val);
+    } else {
+      fields[field.name] = "";
+    }
   }
-  if (kind === "inbox.item") {
-    return {
-      id,
-      kind: "inbox.item",
-      itemKind: raw.itemKind || "",
-      reason: raw.reason || "",
-      state: raw.state || "",
-      repository: raw.repository || "",
-      on: raw.on || "arrived",
-    };
+  for (const [k, v] of Object.entries(raw || {})) {
+    if (k === "id" || k === "kind" || declaredNames.has(k)) continue;
+    if (v !== undefined) {
+      if (typeof v === "object" && v !== null && !Array.isArray(v) && k === "match") {
+        fields[k] = formatMatchObject(v);
+      } else if (typeof v === "string" || typeof v === "number" || typeof v === "boolean") {
+        fields[k] = String(v);
+      } else {
+        extra[k] = v;
+      }
+    }
   }
-  if (kind === "webhook") {
-    return {
-      id,
-      kind: "webhook",
-      idempotencyHeader: raw.idempotencyHeader || "",
-    };
-  }
-  if (kind === "thread-finished") {
-    return {
-      id,
-      kind: "thread-finished",
-      projectId: raw.projectId || "",
-    };
-  }
-  return { id, kind };
+  return { id, kind, fields, extra };
 }
 
-function toTriggerPayload(draft) {
+function toTriggerPayload(draft, descriptor) {
   if (draft.kind === "schedule") {
     const tz = (draft.timezone || "").trim() || defaultTimezone();
     if (draft.mode === "interval") {
@@ -324,58 +266,34 @@ function toTriggerPayload(draft) {
       },
     };
   }
-  if (draft.kind === "events.topic") {
-    const topic = (draft.topic || "").trim();
-    if (!topic) {
-      return { error: "Enter an event topic or pattern, such as ci.failed or bot.*." };
-    }
-    const parsed = parseMatchText(draft.matchText);
-    if (parsed.error) return { error: parsed.error };
-    const out = {
-      ...(draft.id ? { id: draft.id } : {}),
-      kind: "events.topic",
-      topic,
-    };
-    if (parsed.match) out.match = parsed.match;
-    return { trigger: out };
-  }
-  if (draft.kind === "inbox.item") {
-    const out = {
-      ...(draft.id ? { id: draft.id } : {}),
-      kind: "inbox.item",
-    };
-    if (draft.itemKind) out.itemKind = draft.itemKind;
-    if (draft.reason) out.reason = draft.reason;
-    if (draft.state) out.state = draft.state;
-    const repo = (draft.repository || "").trim();
-    if (repo) out.repository = repo;
-    if (draft.on) out.on = draft.on;
-    return { trigger: out };
-  }
-  if (draft.kind === "webhook") {
-    const out = {
-      ...(draft.id ? { id: draft.id } : {}),
-      kind: "webhook",
-    };
-    const header = (draft.idempotencyHeader || "").trim();
-    if (header) out.idempotencyHeader = header;
-    return { trigger: out };
-  }
-  if (draft.kind === "thread-finished") {
-    const out = {
-      ...(draft.id ? { id: draft.id } : {}),
-      kind: "thread-finished",
-    };
-    const proj = (draft.projectId || "").trim();
-    if (proj) out.projectId = proj;
-    return { trigger: out };
-  }
-  return {
-    trigger: {
-      ...(draft.id ? { id: draft.id } : {}),
-      kind: draft.kind || "manual",
-    },
+
+  const out = {
+    ...draft.extra,
+    ...(draft.id ? { id: draft.id } : {}),
+    kind: draft.kind || "manual",
   };
+  const declared = descriptor?.fields ?? [];
+  const handled = new Set();
+  for (const field of declared) {
+    handled.add(field.name);
+    const raw = String(draft.fields?.[field.name] ?? "").trim();
+    if (field.kind === "key-value") {
+      const parsed = parseMatchText(raw);
+      if (parsed.error) return { error: parsed.error };
+      if (parsed.match) out[field.name] = parsed.match;
+      else if (field.required) return { error: "Enter a value for " + field.label + "." };
+    } else if (raw) {
+      out[field.name] = raw;
+    } else if (field.required) {
+      return { error: "Enter a value for " + field.label + "." };
+    }
+  }
+  for (const [k, v] of Object.entries(draft.fields || {})) {
+    if (handled.has(k)) continue;
+    const raw = String(v ?? "").trim();
+    if (raw) out[k] = raw;
+  }
+  return { trigger: out };
 }
 
 function pad2(n) {
@@ -414,36 +332,26 @@ function formatRunTime(ms) {
   }
 }
 
-function makeDefaultTrigger(kind, index) {
+function makeDefaultTrigger(kind, index, descriptor) {
   const id = "tr-" + (Date.now() % 100000) + "-" + index;
-  if (kind === "events.topic") {
-    return { id, kind: "events.topic", topic: "", matchText: "" };
-  }
-  if (kind === "inbox.item") {
+  if (kind === "schedule") {
     return {
       id,
-      kind: "inbox.item",
-      itemKind: "pull_request",
-      reason: "review_requested",
-      state: "open",
-      repository: "",
-      on: "arrived",
+      kind: "schedule",
+      mode: "fixed",
+      timeOfDay: "09:00",
+      weekdays: [1, 2, 3, 4, 5],
+      everyMinutes: "60",
+      cron: "0 9 * * 1-5",
+      once: "",
+      timezone: defaultTimezone(),
     };
   }
-  if (kind === "webhook") return { id, kind: "webhook", idempotencyHeader: "" };
-  if (kind === "thread-finished") return { id, kind: "thread-finished", projectId: "" };
-  if (kind === "manual") return { id, kind: "manual" };
-  return {
-    id,
-    kind: "schedule",
-    mode: "fixed",
-    timeOfDay: "09:00",
-    weekdays: [1, 2, 3, 4, 5],
-    everyMinutes: "60",
-    cron: "0 9 * * 1-5",
-    once: "",
-    timezone: defaultTimezone(),
-  };
+  const fields = {};
+  for (const field of descriptor?.fields ?? []) {
+    fields[field.name] = field.defaultValue ?? "";
+  }
+  return { id, kind, fields, extra: {} };
 }
 
 function pillButton(key, title, active, onPress) {
@@ -495,6 +403,12 @@ module.exports = function createRoutineModal({ invoke, onSaved, onDeleted, onOpe
   let graceDraft = 360;
   let addTriggerMenu = false;
   let graceMenu = false;
+  let fieldMenu = null; // { index, kind, field, anchor, query, version }
+
+  let triggerKinds = [];
+  let triggersKey = null;
+  let optionsCache = Object.create(null); // `${kind}\0${field}` -> { options, note, loaded }
+  let optionsReq = null; // { key, cacheKey }
 
   let runs = [];
   let runsKey = null;
@@ -505,6 +419,28 @@ module.exports = function createRoutineModal({ invoke, onSaved, onDeleted, onOpe
   let statusMessage = null;
   let error = null;
 
+  function descriptorFor(kind) {
+    return triggerKinds.find((d) => d.kind === kind);
+  }
+
+  function fetchTriggers() {
+    triggerKinds = [];
+    optionsReq = null;
+    optionsCache = Object.create(null);
+    triggersKey = invoke("automations.triggers", {});
+  }
+
+  function fetchFieldOptions(kind, fieldName, query, values) {
+    const cacheKey = kind + "\0" + fieldName;
+    const reqKey = invoke("automations.triggerOptions", {
+      kind,
+      field: fieldName,
+      ...(query ? { query } : {}),
+      ...(values && Object.keys(values).length ? { values } : {}),
+    });
+    optionsReq = { key: reqKey, cacheKey };
+  }
+
   function showCreate(targetBot) {
     open = true;
     mode = "create";
@@ -513,12 +449,13 @@ module.exports = function createRoutineModal({ invoke, onSaved, onDeleted, onOpe
     tab = "settings";
     nameDraft = "";
     enabledDraft = true;
-    triggersDraft = [makeDefaultTrigger("schedule", 1)];
+    triggersDraft = [makeDefaultTrigger("schedule", 1, descriptorFor("schedule"))];
     expandedTrigger = 0;
     promptDraft = "";
     graceDraft = 360;
     addTriggerMenu = false;
     graceMenu = false;
+    fieldMenu = null;
     runs = [];
     runsKey = null;
     saveKey = null;
@@ -528,6 +465,7 @@ module.exports = function createRoutineModal({ invoke, onSaved, onDeleted, onOpe
     statusMessage = null;
     error = null;
     formVersion++;
+    fetchTriggers();
   }
 
   function showEdit(targetBot, existingAutomation, initialTab = "settings") {
@@ -540,8 +478,8 @@ module.exports = function createRoutineModal({ invoke, onSaved, onDeleted, onOpe
     enabledDraft = existingAutomation?.enabled !== false;
     const rawTriggers = existingAutomation?.triggers ?? [];
     triggersDraft = rawTriggers.length
-      ? rawTriggers.map((t, i) => fromStoredTrigger(t, i))
-      : [makeDefaultTrigger("schedule", 1)];
+      ? rawTriggers.map((t, i) => fromStoredTrigger(t, i, descriptorFor(t?.kind)))
+      : [makeDefaultTrigger("schedule", 1, descriptorFor("schedule"))];
     expandedTrigger = 0;
     const cmdInput = existingAutomation?.action?.input;
     promptDraft =
@@ -556,6 +494,7 @@ module.exports = function createRoutineModal({ invoke, onSaved, onDeleted, onOpe
         : 10;
     addTriggerMenu = false;
     graceMenu = false;
+    fieldMenu = null;
     runs = [];
     runsKey = null;
     saveKey = null;
@@ -565,6 +504,7 @@ module.exports = function createRoutineModal({ invoke, onSaved, onDeleted, onOpe
     statusMessage = null;
     error = null;
     formVersion++;
+    fetchTriggers();
     if (existingAutomation?.id && initialTab === "runs") {
       fetchRuns();
     }
@@ -580,6 +520,7 @@ module.exports = function createRoutineModal({ invoke, onSaved, onDeleted, onOpe
     open = false;
     addTriggerMenu = false;
     graceMenu = false;
+    fieldMenu = null;
     confirmingDelete = false;
     error = null;
     statusMessage = null;
@@ -608,7 +549,7 @@ module.exports = function createRoutineModal({ invoke, onSaved, onDeleted, onOpe
     }
     const builtTriggers = [];
     for (const draft of triggersDraft) {
-      const built = toTriggerPayload(draft);
+      const built = toTriggerPayload(draft, descriptorFor(draft.kind));
       if (built.error) {
         error = built.error;
         return;
@@ -647,6 +588,40 @@ module.exports = function createRoutineModal({ invoke, onSaved, onDeleted, onOpe
   }
 
   function handle(key, frame) {
+    if (key === triggersKey) {
+      triggersKey = null;
+      if (frame.error) error = rpc.message(frame.error, "Couldn’t load triggers.");
+      else if (Array.isArray(frame.result?.kinds)) {
+        triggerKinds = frame.result.kinds;
+        for (const draft of triggersDraft) {
+          for (const field of descriptorFor(draft.kind)?.fields ?? []) {
+            if (field.kind === "key-value" && draft.extra?.[field.name] != null) {
+              draft.fields[field.name] = formatMatchObject(draft.extra[field.name]);
+              delete draft.extra[field.name];
+            }
+          }
+        }
+      }
+      return true;
+    }
+    if (optionsReq && key === optionsReq.key) {
+      const cacheKey = optionsReq.cacheKey;
+      optionsReq = null;
+      if (frame.error) {
+        optionsCache[cacheKey] = {
+          options: [],
+          note: rpc.message(frame.error, "Could not load options."),
+          loaded: true,
+        };
+      } else {
+        optionsCache[cacheKey] = {
+          options: Array.isArray(frame.result?.options) ? frame.result.options : [],
+          note: frame.result?.note || null,
+          loaded: true,
+        };
+      }
+      return true;
+    }
     if (key === runsKey) {
       runsKey = null;
       if (frame.error) {
@@ -971,297 +946,256 @@ module.exports = function createRoutineModal({ invoke, onSaved, onDeleted, onOpe
       );
     }
 
-    if (trigger.kind === "inbox.item") {
-      return col(
-        {
-          key: "routine-trigger-editor-" + index,
-          w: "full",
-          pad: 12,
-          gap: 10,
-          fill: "bg-base",
-        },
-        [
-          row({ w: "full", align: "center", gap: 8 }, [
-            icon("github", "text-strong", 14),
-            label("GitHub / Inbox item", "control", { grow: 1, color: "text-strong", weight: 500 }),
-            removeBtn,
-          ]),
-          row({ w: "full", align: "center", gap: 8 }, [
-            label("Kind", "meta", { w: 56, color: "text-weaker", shrink: false }),
-            row(
-              { gap: 4, align: "center" },
-              INBOX_KINDS.map((o) =>
-                pillButton(
-                  "routine-inbox-kind-" + index + "-" + (o.value || "any"),
-                  o.label,
-                  trigger.itemKind === o.value,
-                  () => {
-                    trigger.itemKind = o.value;
-                  },
-                ),
-              ),
-            ),
-          ]),
-          row({ w: "full", align: "center", gap: 8 }, [
-            label("Reason", "meta", { w: 56, color: "text-weaker", shrink: false }),
-            row(
-              { gap: 4, align: "center" },
-              INBOX_REASONS.map((o) =>
-                pillButton(
-                  "routine-inbox-reason-" + index + "-" + (o.value || "any"),
-                  o.label,
-                  trigger.reason === o.value,
-                  () => {
-                    trigger.reason = o.value;
-                  },
-                ),
-              ),
-            ),
-          ]),
-          row({ w: "full", align: "center", gap: 8 }, [
-            label("State", "meta", { w: 56, color: "text-weaker", shrink: false }),
-            row(
-              { gap: 4, align: "center" },
-              INBOX_STATES.map((o) =>
-                pillButton(
-                  "routine-inbox-state-" + index + "-" + (o.value || "any"),
-                  o.label,
-                  trigger.state === o.value,
-                  () => {
-                    trigger.state = o.value;
-                  },
-                ),
-              ),
-            ),
-            box({ grow: 1 }),
-            row(
-              {
-                w: 170,
-                h: 28,
-                px: 8,
-                align: "center",
-                radius: radius.md,
-                fill: "surface-1",
-                border: "border-weak",
-                borderWidth: 1,
-                shrink: false,
-              },
-              [
-                textField({
-                  id: "routine-inbox-repo-" + index + "-" + formVersion,
-                  initial: trigger.repository,
-                  transient: true,
-                  placeholder: "owner/repo (optional)",
-                  maxLines: 1,
-                  onChange: ({ text }) => {
-                    trigger.repository = text;
-                  },
-                }),
-              ],
-            ),
-          ]),
-        ],
-      );
-    }
+    const descriptor = descriptorFor(trigger.kind);
+    const title = descriptor?.title || trigger.kind || "Trigger";
+    const fields = descriptor?.fields ?? [];
+    const symbol = descriptor?.icon ?? "automations";
 
-    if (trigger.kind === "webhook") {
-      return col(
+    if (!fields.length) {
+      return row(
         {
           key: "routine-trigger-editor-" + index,
           w: "full",
           pad: 12,
           gap: 8,
+          align: "center",
           fill: "bg-base",
         },
         [
-          row({ w: "full", align: "center", gap: 8 }, [
-            icon("link", "text-strong", 14),
-            label("Webhook", "control", { grow: 1, color: "text-strong", weight: 500 }),
-            removeBtn,
-          ]),
-          row({ w: "full", align: "center", gap: 8 }, [
-            label("Idempotency header", "meta", { color: "text-weak", shrink: false }),
+          icon(symbol, "text-strong", 14),
+          label(title, "control", { grow: 1, color: "text-strong", weight: 500 }),
+          descriptor?.description
+            ? label(descriptor.description, "meta", {
+                color: "text-weaker",
+                truncate: true,
+                maxW: 340,
+              })
+            : null,
+          removeBtn,
+        ],
+      );
+    }
+
+    const renderField = (field) => {
+      const val = String(trigger.fields?.[field.name] ?? "");
+      const anchorKey = "routine-field-select-" + index + "-" + field.name;
+
+      if (field.kind === "select" && field.dynamicOptions) {
+        const cacheKey = trigger.kind + "\0" + field.name;
+        const cached = optionsCache[cacheKey];
+        const matched = (cached?.options || []).find((o) => o.value === val);
+        const display = val ? matched?.label || val : field.emptyLabel || "Any";
+        const isOpen =
+          fieldMenu && fieldMenu.index === index && fieldMenu.field.name === field.name;
+        return row(
+          {
+            key: "routine-field-row-" + index + "-" + field.name,
+            w: "full",
+            align: "center",
+            gap: 8,
+          },
+          [
+            label(field.label, "meta", { w: 88, color: "text-weak", shrink: false }),
             row(
               {
+                key: anchorKey,
+                role: "button",
+                label: field.label + ": " + display,
+                focusable: true,
                 grow: 1,
+                minW: 0,
                 h: 28,
                 px: 8,
+                gap: 6,
                 align: "center",
-                radius: radius.md,
-                fill: "surface-1",
-                border: "border-weak",
-                borderWidth: 1,
+                radius: radius.lg,
+                fill: "bg-base",
+                shadow: "input",
+                hover: "surface-hover",
+                onPress: () => {
+                  addTriggerMenu = false;
+                  graceMenu = false;
+                  if (isOpen) {
+                    fieldMenu = null;
+                  } else {
+                    fieldMenu = {
+                      index,
+                      kind: trigger.kind,
+                      field,
+                      anchor: anchorKey,
+                      query: "",
+                      version: formVersion + 1,
+                    };
+                    formVersion++;
+                    fetchFieldOptions(trigger.kind, field.name, "", trigger.fields);
+                  }
+                },
               },
               [
-                textField({
-                  id: "routine-webhook-hdr-" + index + "-" + formVersion,
-                  initial: trigger.idempotencyHeader,
-                  transient: true,
-                  placeholder: "X-Delivery-Id (optional)",
-                  maxLines: 1,
-                  onChange: ({ text }) => {
-                    trigger.idempotencyHeader = text;
-                  },
+                label(display, "control", {
+                  grow: 1,
+                  minW: 0,
+                  truncate: true,
+                  color: val ? "text-strong" : "text-weaker",
                 }),
+                icon("down", "text-weaker", 11),
               ],
             ),
-          ]),
-        ],
-      );
-    }
+          ],
+        );
+      }
 
-    if (trigger.kind === "events.topic") {
-      return col(
-        {
-          key: "routine-trigger-editor-" + index,
-          w: "full",
-          pad: 12,
-          gap: 10,
-          fill: "bg-base",
-        },
-        [
-          row({ w: "full", align: "center", gap: 8 }, [
-            icon("automations", "text-interactive", 14),
-            label("Event topic", "control", {
-              grow: 1,
-              color: "text-strong",
-              weight: 500,
-            }),
-            removeBtn,
-          ]),
-          row({ w: "full", align: "center", gap: 10 }, [
-            row({ grow: 1, minW: 0, align: "center", gap: 8 }, [
-              label("Topic", "meta", { color: "text-weak", shrink: false }),
+      if (field.kind === "select" && Array.isArray(field.options) && field.options.length > 0) {
+        const choices = field.required
+          ? field.options
+          : [{ value: "", label: field.emptyLabel || "Any" }, ...field.options];
+        if (choices.length <= 5) {
+          return row(
+            {
+              key: "routine-field-row-" + index + "-" + field.name,
+              w: "full",
+              align: "center",
+              gap: 8,
+            },
+            [
+              label(field.label, "meta", { w: 88, color: "text-weak", shrink: false }),
               row(
-                {
-                  grow: 1,
-                  minW: 0,
-                  h: 28,
-                  px: 8,
-                  align: "center",
-                  radius: radius.lg,
-                  fill: "bg-base",
-                  shadow: "input",
-                },
-                [
-                  textField({
-                    id: "routine-event-topic-" + index + "-" + formVersion,
-                    initial: trigger.topic,
-                    transient: true,
-                    placeholder: "ci.failed or ci.*",
-                    maxLines: 1,
-                    onChange: ({ text }) => {
-                      trigger.topic = text;
+                { gap: 4, align: "center", wrap: true, grow: 1, minW: 0 },
+                choices.map((opt) =>
+                  pillButton(
+                    "routine-field-" + index + "-" + field.name + "-" + (opt.value || "any"),
+                    opt.label,
+                    val === opt.value,
+                    () => {
+                      trigger.fields[field.name] = opt.value;
                       error = null;
                     },
-                  }),
-                ],
+                  ),
+                ),
               ),
-            ]),
-            row({ grow: 1, minW: 0, align: "center", gap: 8 }, [
-              label("Match", "meta", { color: "text-weak", shrink: false }),
-              row(
-                {
+            ],
+          );
+        }
+        const matched = choices.find((o) => o.value === val);
+        const display = matched?.label || val || field.emptyLabel || "Select";
+        const isOpen =
+          fieldMenu && fieldMenu.index === index && fieldMenu.field.name === field.name;
+        return row(
+          {
+            key: "routine-field-row-" + index + "-" + field.name,
+            w: "full",
+            align: "center",
+            gap: 8,
+          },
+          [
+            label(field.label, "meta", { w: 88, color: "text-weak", shrink: false }),
+            row(
+              {
+                key: anchorKey,
+                role: "button",
+                label: field.label + ": " + display,
+                focusable: true,
+                grow: 1,
+                minW: 0,
+                h: 28,
+                px: 8,
+                gap: 6,
+                align: "center",
+                radius: radius.lg,
+                fill: "bg-base",
+                shadow: "input",
+                hover: "surface-hover",
+                onPress: () => {
+                  addTriggerMenu = false;
+                  graceMenu = false;
+                  fieldMenu = isOpen
+                    ? null
+                    : {
+                        index,
+                        kind: trigger.kind,
+                        field,
+                        anchor: anchorKey,
+                        query: "",
+                        version: formVersion,
+                      };
+                },
+              },
+              [
+                label(display, "control", {
                   grow: 1,
                   minW: 0,
-                  h: 28,
-                  px: 8,
-                  align: "center",
-                  radius: radius.lg,
-                  fill: "bg-base",
-                  shadow: "input",
-                },
-                [
-                  textField({
-                    id: "routine-event-match-" + index + "-" + formVersion,
-                    initial: trigger.matchText,
-                    transient: true,
-                    placeholder: "repo=donnes/monodrive",
-                    maxLines: 1,
-                    onChange: ({ text }) => {
-                      trigger.matchText = text;
-                      error = null;
-                    },
-                  }),
-                ],
-              ),
-            ]),
-          ]),
-        ],
-      );
-    }
+                  truncate: true,
+                  color: val ? "text-strong" : "text-weaker",
+                }),
+                icon("down", "text-weaker", 11),
+              ],
+            ),
+          ],
+        );
+      }
 
-    if (trigger.kind === "thread-finished") {
-      return col(
+      return row(
         {
-          key: "routine-trigger-editor-" + index,
+          key: "routine-field-row-" + index + "-" + field.name,
           w: "full",
-          pad: 12,
+          align: "center",
           gap: 8,
-          fill: "bg-base",
         },
         [
-          row({ w: "full", align: "center", gap: 8 }, [
-            icon("comment", "text-strong", 14),
-            label("When a thread finishes", "control", {
+          label(field.label, "meta", { w: 88, color: "text-weak", shrink: false }),
+          row(
+            {
               grow: 1,
-              color: "text-strong",
-              weight: 500,
-            }),
-            removeBtn,
-          ]),
-          row({ w: "full", align: "center", gap: 8 }, [
-            label("Project ID", "meta", { color: "text-weak", shrink: false }),
-            row(
-              {
-                grow: 1,
-                h: 28,
-                px: 8,
-                align: "center",
-                radius: radius.md,
-                fill: "surface-1",
-                border: "border-weak",
-                borderWidth: 1,
-              },
-              [
-                textField({
-                  id: "routine-tf-proj-" + index + "-" + formVersion,
-                  initial: trigger.projectId,
-                  transient: true,
-                  placeholder: "Any project (leave blank)",
-                  maxLines: 1,
-                  onChange: ({ text }) => {
-                    trigger.projectId = text;
-                  },
-                }),
-              ],
-            ),
-          ]),
+              minW: 0,
+              h: 28,
+              px: 8,
+              align: "center",
+              radius: radius.lg,
+              fill: "bg-base",
+              shadow: "input",
+            },
+            [
+              textField({
+                id: "routine-field-" + index + "-" + field.name + "-" + formVersion,
+                label: field.label,
+                initial: val,
+                transient: true,
+                placeholder: field.placeholder || "",
+                maxLines: 1,
+                onChange: ({ text }) => {
+                  trigger.fields[field.name] = text;
+                  error = null;
+                },
+              }),
+            ],
+          ),
         ],
       );
-    }
+    };
 
-    return row(
+    return col(
       {
         key: "routine-trigger-editor-" + index,
         w: "full",
         pad: 12,
-        gap: 8,
-        align: "center",
+        gap: 10,
         fill: "bg-base",
       },
       [
-        icon("play", "text-strong", 14),
-        label("By hand", "control", { grow: 1, color: "text-strong", weight: 500 }),
-        label("Run via Run now or un run", "meta", { color: "text-weaker" }),
-        removeBtn,
+        row({ w: "full", align: "center", gap: 8 }, [
+          icon(symbol, "text-strong", 14),
+          label(title, "control", { grow: 1, color: "text-strong", weight: 500 }),
+          removeBtn,
+        ]),
+        ...fields.map(renderField),
       ],
     );
   }
 
   function renderTriggerRow(trigger, index) {
     if (index === expandedTrigger) return renderTriggerEditor(trigger, index);
-    const info = summarizeTrigger(trigger);
+    const descriptor = descriptorFor(trigger.kind);
+    const info = summarizeTrigger(trigger, descriptor);
     const canRemove = triggersDraft.length > 1;
     return row(
       {
@@ -1277,11 +1211,12 @@ module.exports = function createRoutineModal({ invoke, onSaved, onDeleted, onOpe
         hover: "surface-hover",
         onPress: () => {
           expandedTrigger = index;
+          fieldMenu = null;
           formVersion++;
         },
       },
       [
-        icon(triggerIcon(trigger.kind), "text-weak", 14),
+        icon(descriptor?.icon ?? "automations", "text-weak", 14),
         col({ grow: 1, minW: 0, gap: 1 }, [
           label(info.title, "control", { color: "text-strong", truncate: true }),
           info.detail ? label(info.detail, "meta", { color: "text-weaker", truncate: true }) : null,
@@ -1587,8 +1522,8 @@ module.exports = function createRoutineModal({ invoke, onSaved, onDeleted, onOpe
                     key: "routine-add-trigger",
                     role: "button",
                     label: "Add trigger",
-                    focusable: !busy,
-                    disabled: busy,
+                    focusable: !busy && triggerKinds.length > 0,
+                    disabled: busy || !triggerKinds.length,
                     w: "full",
                     h: 36,
                     px: 12,
@@ -1604,11 +1539,15 @@ module.exports = function createRoutineModal({ invoke, onSaved, onDeleted, onOpe
                     icon("plus", "text-weaker", 13),
                     label("Add trigger", "control", { color: "text-weak", grow: 1 }),
                     label(
-                      "Schedule · Event topic · GitHub · Webhook · Thread finishes · Manual",
+                      triggerKinds
+                        .slice(0, 5)
+                        .map((k) => k.title)
+                        .join(" · "),
                       "meta",
                       {
                         color: "text-weaker",
-                        shrink: false,
+                        truncate: true,
+                        maxW: 360,
                       },
                     ),
                   ],
@@ -1844,93 +1783,230 @@ module.exports = function createRoutineModal({ invoke, onSaved, onDeleted, onOpe
     );
 
     const addKind = (kind) => {
-      triggersDraft.push(makeDefaultTrigger(kind, triggersDraft.length + 1));
+      triggersDraft.push(makeDefaultTrigger(kind, triggersDraft.length + 1, descriptorFor(kind)));
       expandedTrigger = triggersDraft.length - 1;
       addTriggerMenu = false;
+      fieldMenu = null;
       formVersion++;
     };
 
-    const overlay = addTriggerMenu
-      ? anchored(
-          {
-            anchor: "routine-add-trigger",
-            side: "bottom",
-            align: "start",
-            gap: 6,
-            onDismiss: () => {
-              addTriggerMenu = false;
+    const renderFieldMenuOverlay = () => {
+      if (!fieldMenu) return null;
+      const activeTrigger = triggersDraft[fieldMenu.index];
+      if (!activeTrigger) return null;
+      const field = fieldMenu.field;
+      const currentVal = String(activeTrigger.fields?.[field.name] ?? "");
+      const needle = String(fieldMenu.query || "")
+        .trim()
+        .toLowerCase();
+      const cacheKey = fieldMenu.kind + "\0" + field.name;
+      const cached = field.dynamicOptions ? optionsCache[cacheKey] : null;
+      const sourceOptions = field.dynamicOptions ? (cached?.options ?? []) : (field.options ?? []);
+      const filtered = sourceOptions.filter(
+        (opt) =>
+          !needle ||
+          String(opt.label || "")
+            .toLowerCase()
+            .includes(needle) ||
+          String(opt.value || "")
+            .toLowerCase()
+            .includes(needle) ||
+          String(opt.description || "")
+            .toLowerCase()
+            .includes(needle),
+      );
+      const exactMatch = sourceOptions.some(
+        (opt) => String(opt.value || "").toLowerCase() === needle,
+      );
+      const choose = (nextVal) => {
+        activeTrigger.fields[field.name] = nextVal;
+        fieldMenu = null;
+        error = null;
+      };
+      const items = [];
+      if (!field.required && !needle) {
+        items.push(
+          menuItem({
+            key: "routine-field-opt-any",
+            title: field.emptyLabel || "Any",
+            marked: currentVal === "",
+            onPress: () => choose(""),
+          }),
+        );
+      }
+      for (let i = 0; i < filtered.length; i++) {
+        const opt = filtered[i];
+        items.push(
+          row(
+            {
+              key: "routine-field-opt-" + i,
+              role: "menuitem",
+              label: opt.label,
+              focusable: true,
+              w: "full",
+              px: 8,
+              py: 6,
+              gap: 8,
+              align: "center",
+              radius: radius.md,
+              fill: currentVal === opt.value ? "surface-hover" : undefined,
+              hover: "surface-hover",
+              onPress: () => choose(opt.value),
             },
+            [
+              col({ grow: 1, minW: 0, gap: 1 }, [
+                label(opt.label, "control", { color: "text-strong", truncate: true }),
+                opt.description
+                  ? label(opt.description, "meta", { color: "text-weaker", truncate: true })
+                  : null,
+              ]),
+              currentVal === opt.value ? icon("check", "text-strong", 12) : null,
+            ],
+          ),
+        );
+      }
+      if (field.allowCustom && needle && !exactMatch) {
+        const customValue = fieldMenu.query.trim();
+        items.push(
+          menuItem({
+            key: "routine-field-opt-custom",
+            symbol: "plus",
+            title: "Use “" + customValue + "”",
+            onPress: () => choose(customValue),
+          }),
+        );
+      }
+      const note =
+        cached?.note ||
+        (!items.length && (!field.dynamicOptions || cached?.loaded)
+          ? needle
+            ? "No matching options."
+            : "No options available."
+          : null);
+      return anchored(
+        {
+          anchor: fieldMenu.anchor,
+          side: "bottom",
+          align: "start",
+          gap: 6,
+          onDismiss: () => {
+            fieldMenu = null;
           },
-          [
-            menu({ key: "routine-add-trigger-menu", width: 224, label: "Add trigger" }, [
-              menuItem({
-                key: "routine-add-schedule",
-                symbol: "clock",
-                title: "Schedule",
-                onPress: () => addKind("schedule"),
-              }),
-              menuItem({
-                key: "routine-add-event-topic",
-                symbol: "automations",
-                title: "Event topic",
-                onPress: () => addKind("events.topic"),
-              }),
-              menuItem({
-                key: "routine-add-github",
-                symbol: "github",
-                title: "GitHub / Inbox item",
-                onPress: () => addKind("inbox.item"),
-              }),
-              menuItem({
-                key: "routine-add-webhook",
-                symbol: "link",
-                title: "Webhook",
-                onPress: () => addKind("webhook"),
-              }),
-              menuItem({
-                key: "routine-add-thread-finished",
-                symbol: "comment",
-                title: "A thread finishes",
-                onPress: () => addKind("thread-finished"),
-              }),
-              menuItem({
-                key: "routine-add-manual",
-                symbol: "play",
-                title: "By hand",
-                onPress: () => addKind("manual"),
-              }),
-            ]),
-          ],
-        )
-      : graceMenu
+        },
+        [
+          box(
+            {
+              key: "routine-field-menu",
+              role: "menu",
+              label: field.label,
+              w: 320,
+              radius: radius.panel,
+              fill: "surface-floating",
+              shadow: "floating",
+            },
+            [
+              col({ w: "full", radius: radius.panel, clip: true, pad: 6, gap: 6 }, [
+                row(
+                  {
+                    w: "full",
+                    h: 28,
+                    px: 8,
+                    gap: 6,
+                    align: "center",
+                    radius: radius.lg,
+                    fill: "bg-base",
+                    shadow: "input",
+                  },
+                  [
+                    icon("search", "text-weaker", 12),
+                    textField({
+                      id: "routine-field-search-" + fieldMenu.version,
+                      initial: fieldMenu.query,
+                      transient: true,
+                      autoFocus: true,
+                      placeholder: field.placeholder || "Search " + field.label.toLowerCase(),
+                      maxLines: 1,
+                      onChange: ({ text }) => {
+                        if (!fieldMenu) return;
+                        fieldMenu.query = text;
+                      },
+                      onEscape: () => {
+                        fieldMenu = null;
+                      },
+                    }),
+                  ],
+                ),
+                col({ w: "full", maxH: 220, scrollY: true, gap: 2 }, [
+                  ...items,
+                  note
+                    ? row({ w: "full", px: 8, py: 8 }, [
+                        label(note, "meta", { color: "text-weaker", wrap: true }),
+                      ])
+                    : null,
+                ]),
+              ]),
+            ],
+          ),
+        ],
+      );
+    };
+
+    const overlay = fieldMenu
+      ? renderFieldMenuOverlay()
+      : addTriggerMenu
         ? anchored(
             {
-              anchor: "routine-grace",
-              side: "top",
-              align: "end",
+              anchor: "routine-add-trigger",
+              side: "bottom",
+              align: "start",
               gap: 6,
               onDismiss: () => {
-                graceMenu = false;
+                addTriggerMenu = false;
               },
             },
             [
               menu(
-                { key: "routine-grace-menu", width: 220, label: "Missed while off" },
-                GRACE_OPTIONS.map((opt) =>
+                { key: "routine-add-trigger-menu", width: 244, label: "Add trigger" },
+                triggerKinds.map((desc) =>
                   menuItem({
-                    key: "routine-grace-" + opt.minutes,
-                    title: opt.label,
-                    marked: graceDraft === opt.minutes,
-                    onPress: () => {
-                      graceDraft = opt.minutes;
-                      graceMenu = false;
-                    },
+                    key: "routine-add-" + desc.kind,
+                    symbol: desc.icon ?? "automations",
+                    title: desc.title,
+                    onPress: () => addKind(desc.kind),
                   }),
                 ),
               ),
             ],
           )
-        : null;
+        : graceMenu
+          ? anchored(
+              {
+                anchor: "routine-grace",
+                side: "top",
+                align: "end",
+                gap: 6,
+                onDismiss: () => {
+                  graceMenu = false;
+                },
+              },
+              [
+                menu(
+                  { key: "routine-grace-menu", width: 220, label: "Missed while off" },
+                  GRACE_OPTIONS.map((opt) =>
+                    menuItem({
+                      key: "routine-grace-" + opt.minutes,
+                      title: opt.label,
+                      marked: graceDraft === opt.minutes,
+                      onPress: () => {
+                        graceDraft = opt.minutes;
+                        graceMenu = false;
+                      },
+                    }),
+                  ),
+                ),
+              ],
+            )
+          : null;
 
     return modal(
       {
@@ -1968,6 +2044,11 @@ module.exports = function createRoutineModal({ invoke, onSaved, onDeleted, onOpe
   }
 
   function disconnect() {
+    triggersKey = null;
+    triggerKinds = [];
+    optionsCache = Object.create(null);
+    optionsReq = null;
+    fieldMenu = null;
     runsKey = null;
     saveKey = null;
     runNowKey = null;

@@ -35,13 +35,13 @@ function destructiveButton(elements, key, height) {
 }
 
 function workingBot(elements) {
-  const bots = elements.filter((e) => e.path.includes("/entry-bots/"));
-  const ring = bots.find((e) => e.radius > 12 && e.fill === "#00000000");
+  const chief = elements.filter((e) => e.path.includes("/bot-chief/"));
+  const ring = chief.find((e) => e.radius > 12 && e.fill === "#00000000");
   assert(ring, "Working bot has no ring");
   const parent = ring.path.slice(0, ring.path.lastIndexOf("/"));
-  const letter = bots.find((e) => e.text === "C" && e.path.startsWith(parent));
+  const letter = chief.find((e) => e.text === "C" && e.path.startsWith(parent));
   assert(letter, "Working bot has no initial");
-  const avatar = bots.find((e) => e.path === letter.path.slice(0, letter.path.lastIndexOf("/")));
+  const avatar = chief.find((e) => e.path === letter.path.slice(0, letter.path.lastIndexOf("/")));
   assert(avatar);
   for (const axis of [0, 1]) {
     const center = letter.rect[axis] + letter.rect[axis + 2] / 2;
@@ -54,7 +54,7 @@ const base = resolve(import.meta.dirname, "../../.scratch/app");
 mkdirSync(base, { recursive: true });
 const out = mkdtempSync(base + "/verify-");
 console.log("Evidence in", out);
-await withApp([], out, async (call) => {
+await withApp(["--fixture"], out, async (call) => {
   async function input(...events) {
     await call("input", { events });
     // Rune's Linux CPU renderer advances on presented frames even in virtual clock mode.
@@ -172,6 +172,7 @@ await withApp([], out, async (call) => {
   await tap("code-reveal");
   await tap("entry-public");
   await tap("entry-public/favicon.png");
+  await call("wait", { idle: true });
   const image = await capture("image");
   assert(find(image, "binary-preview"));
   assert(!shows(image, "binary-preview", "No preview for this file"));
@@ -187,7 +188,7 @@ await withApp([], out, async (call) => {
   await tap("details-script");
   await tap("script-dev");
   const session = await capture("terminal");
-  toolbarSpacing(session, "terminal-find", "terminal-new", "terminal-menu");
+  toolbarSpacing(session, "terminal-find", "terminal-new", "terminal-end");
   assert(shows(session, "terminal-view", "$ pnpm dev"));
   const width = terminalWidth(session);
   await tap("panel-expand");
@@ -210,8 +211,9 @@ await withApp([], out, async (call) => {
   await tap("terminal-menu");
   await tap("attach-terminal-2");
   assert(shows(await screen(), "terminal-view", "second"));
-  await tap("terminal-menu");
-  await tap("terminal-end");
+  await press("Escape");
+  await type("exit");
+  await press("Enter");
   assert(find(await screen(), "terminal-restart"));
   await tap("terminal-restart");
   const restarted = await screen();
@@ -227,7 +229,8 @@ await withApp([], out, async (call) => {
     shows(await capture("terminal-url"), "terminal-view", linkOutput),
     "A link must preserve the rest of its line",
   );
-  await tap("panel-close-terminal-2");
+  await tap("terminal-end");
+  assert(!find(await screen(), "panel-tab-terminal-2"));
   const link = (await screen()).find((e) => e.label?.startsWith("Open http://localhost:5173"));
   await tap(link.key);
   const landing = await capture("browser");
@@ -538,8 +541,8 @@ await withApp([], out, async (call) => {
   assert.deepEqual(
     track.map((s) => [s.y, s.spread]),
     [
-      [0, 0.5],
       [-0.5, 0],
+      [0, 0.5],
     ],
   );
   const neutral = find(models, "speed").shadows;
@@ -550,12 +553,13 @@ await withApp([], out, async (call) => {
       layers.map((s) => [s.y, s.blur, s.spread]),
       [
         [1, 2, 0],
-        [0, 0, 0.5],
         [-0.5, 0, 0],
+        [0, 0, 0.5],
       ],
     );
   }
-  assert.notEqual(primary[1].color, neutral[1].color);
+  assert.deepEqual(primary, neutral);
+  assert.deepEqual(neutral.slice(1), track);
   assert(!find(models, "model-menu").clips);
   async function checkOptions(key, choice) {
     await tap(key);
@@ -658,7 +662,8 @@ await withApp([], out, async (call) => {
   assert(buildDraft?.includes("https://github.com/donnes/monodrive/issues/208"));
   assert(!shows(built, "transcript-thread-new-2", buildDraft), "Build opens an unsent message");
   await tap("composer-thread-new-2");
-  await type("Include tests. ");
+  await press("End");
+  await type(" Include tests.");
   const edited = find(await screen(), "composer-thread-new-2").text;
   assert(edited.includes("Include tests."));
   await tap("thread-003");
@@ -674,7 +679,11 @@ await withApp([], out, async (call) => {
   assert(find(returned, "linked-issue-208"), "The new thread retains its own issue across visits");
   assert.equal(find(returned, "composer-thread-new-2").text, edited);
   await tap("send");
-  assert(shows(await screen(), "transcript-thread-new-2", edited));
+  const afterBuild = await screen();
+  const bubble = find(afterBuild, "user-bubble-sent-thread-new-2-1");
+  assert(bubble);
+  const rendered = afterBuild.find((e) => e.path.startsWith(bubble.path + "/") && e.text);
+  assert.equal(rendered.text.replace(/[\u2066-\u2069]/gu, ""), edited.replace("\n", " "));
   await tap("thread-new-3");
   await tap("thread-new-2");
   assert(!find(await screen(), "composer-thread-new-2").text, "Sending clears the Build draft");
