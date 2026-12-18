@@ -10,7 +10,7 @@ import * as Stream from "effect/Stream";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
 import { ghCalls, signInGh } from "./fake-gh.ts";
-import { invoke, type ScriptedKernel, start } from "./scripted-kernel.ts";
+import { invoke, invokeAs, type ScriptedKernel, start, why } from "./scripted-kernel.ts";
 
 const SLOW = { timeout: 60_000 };
 
@@ -573,4 +573,27 @@ export default Extension.make({
       expect(ghCalls(kernel.home).some((line) => line.includes("switch"))).toBe(false);
     },
   );
+
+  it("refuses a thread's agent that changes or resets a setting, and lets an agent outside a thread", async () => {
+    const threadAgent = { who: "agent", level: "full-access", thread: "thread-1" } as const;
+    const outsideThread = { who: "agent", level: "full-access" } as const;
+    const id = "settings.updateTrack";
+
+    const result = await kernel.run(
+      Effect.gen(function* () {
+        const set = yield* why(invokeAs(threadAgent, "settings.set", { id, value: "nightly" }));
+        const afterSet = yield* invoke<SettingState>("settings.get", { id });
+        yield* invokeAs(outsideThread, "settings.set", { id, value: "nightly" });
+        const reset = yield* why(invokeAs(threadAgent, "settings.reset", { id }));
+        const afterReset = yield* invoke<SettingState>("settings.get", { id });
+        yield* invokeAs(outsideThread, "settings.reset", { id });
+        return { set, afterSet, reset, afterReset };
+      }),
+    );
+
+    expect(result.set).toContain("A thread's agent can read settings but not change them");
+    expect(result.afterSet.value).toBe("stable");
+    expect(result.reset).toContain("A thread's agent can read settings but not change them");
+    expect(result.afterReset.value).toBe("nightly");
+  });
 });

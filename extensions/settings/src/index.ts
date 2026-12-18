@@ -1,3 +1,4 @@
+import type { Caller } from "@unblock/contracts/caller";
 import {
   SettingLayer,
   SettingsEvent,
@@ -101,6 +102,16 @@ const Changes = Stream.make("settings.changes", {
 const failure = (error: { readonly message: string }) =>
   new Command.Failure({ reason: error.message });
 
+const exceptThreadAgent = (caller: Caller) =>
+  caller.thread === undefined
+    ? Effect.void
+    : Effect.fail(
+        new Command.Failure({
+          reason:
+            "A thread's agent can read settings but not change them. Ask the person to change it in Settings or with `un run`.",
+        }),
+      );
+
 export default Extension.make({
   activate: Effect.gen(function* () {
     yield* Setting.declarePage({
@@ -123,11 +134,17 @@ export default Extension.make({
     yield* Command.handle(List, () => Effect.mapError(Setting.list, failure));
     yield* Command.handle(Ui, () => Effect.mapError(Setting.ui, failure));
     yield* Command.handle(Get, ({ id }) => Effect.mapError(Setting.inspect(id), failure));
-    yield* Command.handle(SetValue, ({ id, value, layer }) =>
-      Effect.mapError(Setting.set(id, value, layer ?? "user"), failure),
+    yield* Command.handle(SetValue, ({ id, value, layer }, caller) =>
+      Effect.andThen(
+        exceptThreadAgent(caller),
+        Effect.mapError(Setting.set(id, value, layer ?? "user"), failure),
+      ),
     );
-    yield* Command.handle(Reset, ({ id, layer }) =>
-      Effect.mapError(Setting.reset(id, layer ?? "user"), failure),
+    yield* Command.handle(Reset, ({ id, layer }, caller) =>
+      Effect.andThen(
+        exceptThreadAgent(caller),
+        Effect.mapError(Setting.reset(id, layer ?? "user"), failure),
+      ),
     );
     yield* Stream.handle(Changes, (_, { after }) => EffectStream.unwrap(Setting.changes(after)));
   }),

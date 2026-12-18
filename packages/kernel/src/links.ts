@@ -122,11 +122,13 @@ const HELD_AS_AGENTS = new Set<Caller["who"]>(["agent", "automation", "bot"]);
 
 /**
  * What a caller here is, said to the other machine, which holds it to the
- * link's level there: an agent, an automation or a bot is an agent there.
+ * link's level there: an agent, an automation or a bot is an agent there, and
+ * a thread's stays a thread's.
  */
 const sentAs = (caller: Caller): Caller => ({
   level: caller.level,
   ...(HELD_AS_AGENTS.has(caller.who) ? { who: "agent" } : {}),
+  ...(caller.thread === undefined ? {} : { thread: caller.thread }),
 });
 
 const expired = (link: Link, now: number) =>

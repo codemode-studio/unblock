@@ -163,7 +163,7 @@ const call = (command = "threads.list", input: unknown = {}, caller: Caller = ow
   Effect.flatMap(links, (service) => outcome(service.call("bot-box", { command, input, caller })));
 
 describe("calls to a linked machine", () => {
-  it("sends the caller's level, as an agent when an agent, an automation or a bot, and maps each answer to whether it ran", async () => {
+  it("sends the caller's level and thread, as an agent when an agent, an automation or a bot, and maps each answer to whether it ran", async () => {
     const dialer = new FakeDialer();
     const failures = {
       notFound: new CommandNotFound({ id: "threads.nope" }),
@@ -248,7 +248,7 @@ describe("calls to a linked machine", () => {
       },
     });
     expect(dialer.invoked.slice(0, 5).map((each) => each.caller)).toEqual([
-      { who: "agent", level: "auto" },
+      { who: "agent", level: "auto", thread: "t1" },
       { level: "read-only" },
       { who: "agent", level: "full-access" },
       { who: "agent", level: "auto" },

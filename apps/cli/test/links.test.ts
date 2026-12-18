@@ -566,6 +566,35 @@ describe("links between kernels", () => {
   );
 
   it(
+    "holds a thread's agent to a thread's limits on the machine it calls through a full-access link",
+    SLOW,
+    async () => {
+      const id = "settings.updateTrack";
+      const here = await agentOn(a, "full-access");
+      const byAgent = await here.agent.call("machines_call", {
+        machine: "monodrive",
+        command: "settings.set",
+        input: { id, value: "nightly" },
+      });
+      await a.run(complete(here.turn));
+      const afterAgent = await c.run(invoke<{ value: string }>("settings.get", { id }));
+      const byPerson = await a.run(
+        call<{ value: string }>("monodrive", "settings.set", { id, value: "nightly" }),
+      );
+      await c.run(invoke("settings.reset", { id }));
+
+      expect({ byAgent, afterAgent: afterAgent.value, byPerson: byPerson.value }).toEqual({
+        byAgent: {
+          text: "machines.call failed: settings.set failed on monodrive: A thread's agent can read settings but not change them. Ask the person to change it in Settings or with `un run`.",
+          isError: true,
+        },
+        afterAgent: "stable",
+        byPerson: "nightly",
+      });
+    },
+  );
+
+  it(
     "never chains: work through a link and a paired device can't call a machine linked to the one they reach",
     SLOW,
     async () => {

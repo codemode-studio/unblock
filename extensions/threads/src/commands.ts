@@ -620,9 +620,12 @@ export const notOwnAgent = (caller: Caller, threadId: ThreadId, doing: string) =
     ? refuse(`A thread's agent cannot ${doing} its own thread; the person using Unblock does.`)
     : Effect.void;
 
-/** A thread's agent acts only on its own thread; other callers name the thread they mean. */
+/**
+ * A thread's agent acts only on its own thread; other callers name the thread they mean. A
+ * linked machine's agent is held to the threads its link started instead.
+ */
 const ownThread = (caller: Caller, threadId: ThreadId, tasks = false) =>
-  caller.thread === undefined || caller.thread === threadId
+  caller.thread === undefined || caller.sentForAgent === true || caller.thread === threadId
     ? Effect.void
     : refuse(
         `The agent of thread ${caller.thread} can act only on its own thread${tasks ? " and the tasks it delegated" : ""}, not on ${threadId}.`,

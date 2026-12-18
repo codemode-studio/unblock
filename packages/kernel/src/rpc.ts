@@ -60,6 +60,9 @@ const narrowed = (ceiling: Caller, sent: Caller | undefined): Caller => {
     level,
     ...(asAgent ? { who: "agent" } : {}),
     ...(forAgent ? { sentForAgent: true } : {}),
+    ...(forAgent && sent.thread !== undefined
+      ? { thread: `${ceiling.origin.link}/${sent.thread}` }
+      : {}),
   };
 };
 
