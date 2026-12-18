@@ -7,6 +7,7 @@ const {
   menu,
   menuDivider,
   menuItem,
+  openUrl,
   shortcuts,
 } = require("./view");
 
@@ -102,7 +103,25 @@ module.exports = (input, state, issue) => {
     : primary
       ? action("unlink", "link", "Unlink from this thread", input.review.unlink)
       : null;
+  const draftAction =
+    !issue && input.review.canDraft
+      ? action("draft", "pull-request", "Convert to draft", () => input.review.setReady(false))
+      : null;
+  const canAttach = Array.isArray(input.comments);
+  const openExternal = input.review.live
+    ? openUrl({ url: target.url }, [
+        menuItem({
+          key: prefix + "-" + tracker,
+          symbol: "open-file",
+          title: destinations[tracker] ?? "Open in browser",
+          onPress: dismiss,
+        }),
+      ])
+    : action(tracker, "open-file", destinations[tracker] ?? "Open in browser", () =>
+        input.open({ kind: "browser", url: target.url }),
+      );
   const merged = !issue && request.state === "merged";
+  const canRevert = merged && typeof input.review.revert === "function";
   const overlay = anchored(
     {
       anchor,
@@ -121,43 +140,50 @@ module.exports = (input, state, issue) => {
           "Refresh",
           issue ? () => input.review.refreshIssue(issue) : input.review.refresh,
         ),
-        menuDivider(),
-        action(
-          "ask",
-          "comment",
-          "Ask a question",
-          () => attach(target.title),
-          issue ? "Add this issue to the composer." : "Add this pull request to the composer.",
-        ),
-        issue
+        draftAction,
+        canAttach ? menuDivider() : null,
+        canAttach
           ? action(
-              "explain",
-              "book",
-              "Explain this issue",
-              () =>
-                attach("Explain the problem, expected behavior and open questions in this issue."),
-              "Summarize the problem and expected result.",
+              "ask",
+              "comment",
+              "Ask a question",
+              () => attach(target.title),
+              issue ? "Add this issue to the composer." : "Add this pull request to the composer.",
             )
-          : action(
-              "explain",
-              "book",
-              "Explain this PR",
-              () => attach("Explain the changes in this pull request and where to look closely."),
-              "Walk through the diff and what to review.",
-            ),
-        issue
-          ? action("plan", "compose", "Plan in this thread", () =>
-              attach("Plan how to implement and verify this issue."),
-            )
-          : action("fix", "hammer", "Fix findings in this thread", () =>
-              attach(
-                "Fix the outstanding review findings and failing checks on this pull request.",
-              ),
-            ),
+          : null,
+        canAttach
+          ? issue
+            ? action(
+                "explain",
+                "book",
+                "Explain this issue",
+                () =>
+                  attach(
+                    "Explain the problem, expected behavior and open questions in this issue.",
+                  ),
+                "Summarize the problem and expected result.",
+              )
+            : action(
+                "explain",
+                "book",
+                "Explain this PR",
+                () => attach("Explain the changes in this pull request and where to look closely."),
+                "Walk through the diff and what to review.",
+              )
+          : null,
+        canAttach
+          ? issue
+            ? action("plan", "compose", "Plan in this thread", () =>
+                attach("Plan how to implement and verify this issue."),
+              )
+            : action("fix", "hammer", "Fix findings in this thread", () =>
+                attach(
+                  "Fix the outstanding review findings and failing checks on this pull request.",
+                ),
+              )
+          : null,
         menuDivider(),
-        action(tracker, "open-file", destinations[tracker] ?? "Open in browser", () =>
-          input.open({ kind: "browser", url: target.url }),
-        ),
+        openExternal,
         ...commands.map(({ id, title: name, command, copy }) =>
           copyText({ text: copy }, [
             menuItem({
@@ -169,8 +195,8 @@ module.exports = (input, state, issue) => {
             }),
           ]),
         ),
-        merged ? menuDivider() : null,
-        !merged
+        canRevert ? menuDivider() : null,
+        !canRevert
           ? null
           : reverted
             ? action("reverted", "pull-request", "View revert #" + reverted.number, openRevert)

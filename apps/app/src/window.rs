@@ -909,6 +909,22 @@ fn connected_window(kernel: Kernel, checkout: Option<Arc<Path>>) -> Window {
             .with("session.js", extension_view!("terminal/views/session.js"))
             .with("checkout.js", extension_view!("projects/views/checkout.js"))
             .with(
+                "pull-request-live.js",
+                extension_view!("source-control/views/pull-request-live.js"),
+            )
+            .with(
+                "pull-request.js",
+                extension_view!("source-control/views/pull-request.js"),
+            )
+            .with(
+                "review-actions.js",
+                extension_view!("source-control/views/review-actions.js"),
+            )
+            .with(
+                "review-items.js",
+                extension_view!("source-control/views/review-items.js"),
+            )
+            .with(
                 "attachments.js",
                 extension_view!("threads/views/attachments.js"),
             )
@@ -1989,6 +2005,7 @@ mod tests {
     mod pages;
     mod panel;
     mod projects;
+    mod pull_request;
     mod reload;
     mod shell;
 

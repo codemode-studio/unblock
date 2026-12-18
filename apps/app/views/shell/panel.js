@@ -19,7 +19,8 @@ const surfaces = [
   { title: "Side chat", symbol: "comment", key: "S" },
 ];
 const liveSurfaces = surfaces.filter(
-  ({ kind }) => kind === "files" || kind === "diff" || kind === "terminal",
+  ({ kind }) =>
+    kind === "files" || kind === "diff" || kind === "terminal" || kind === "pull-request",
 );
 const choices = surfaces.filter((entry) => entry.kind);
 const kinds = new Map(choices.map((entry) => [entry.kind, entry]));
@@ -115,7 +116,9 @@ function picker(panel, thread, height, preview, live, terminal) {
   const { threadId, noProject } = thread;
   const available = live
     ? liveSurfaces.filter(
-        ({ kind }) => (!noProject || kind !== "diff") && (terminal || kind !== "terminal"),
+        ({ kind }) =>
+          (!noProject || (kind !== "diff" && kind !== "pull-request")) &&
+          (terminal || kind !== "terminal"),
       )
     : surfaces;
   const shortcuts = live ? available : choices;
@@ -338,6 +341,9 @@ function layout(
           cwd: thread.worktreePath ?? project?.workspaceRoot,
           branch: thread.branch,
           tab: active,
+          ...(active.kind === "pull-request" && thread.pullRequest
+            ? { pullRequest: thread.pullRequest }
+            : {}),
           ...(active.kind === "terminal"
             ? {
                 startIfEmpty,

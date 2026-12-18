@@ -21,6 +21,7 @@ const threadPreview = require("./preview");
 const diff = require("./diff");
 const checkout = require("./checkout");
 const session = require("./session");
+const pullRequestSession = require("./pull-request-live");
 const edits = new Map();
 const attachments = require("./attachments");
 const { resolveNewThreadModelSelection } = require("./usage-limits");
@@ -40,6 +41,7 @@ let machine;
 let comparison;
 let reader;
 let terminal;
+let pullRequest;
 let stream;
 let streamRevision = 0;
 let loaded = false;
@@ -504,10 +506,14 @@ function panel(view, input) {
   if (!connected || !folder) {
     comparison = null;
     reader = null;
+    pullRequest?.detach();
+    pullRequest = null;
     return connected ? notice("No checkout for this thread.") : null;
   }
   const open = (openPanel) => timeline.patch(threadId, { openPanel });
   if (input.tab.kind === "terminal") {
+    pullRequest?.detach();
+    pullRequest = null;
     if (
       terminal?.threadId !== threadId ||
       terminal.cwd !== folder ||
@@ -521,6 +527,23 @@ function panel(view, input) {
   if (terminal) {
     terminal.detach();
     terminal = null;
+  }
+  if (input.tab.kind === "pull-request") {
+    comparison = null;
+    reader = null;
+    if (
+      pullRequest?.threadId !== threadId ||
+      pullRequest.cwd !== folder ||
+      pullRequest.id !== input.tab.id
+    ) {
+      pullRequest?.detach();
+      pullRequest = pullRequestSession(input, call, interrupt);
+    }
+    return motion({ w: "full", grow: 1, minH: 0 }, [pullRequest.render(input, open)]);
+  }
+  if (pullRequest) {
+    pullRequest.detach();
+    pullRequest = null;
   }
   if (input.tab.kind !== "diff") {
     comparison = null;
@@ -846,6 +869,7 @@ function receive(frame) {
   }
   if (terminal?.receive(frame)) return;
   if (reader?.receive(frame)) return;
+  if (pullRequest?.receive(frame)) return;
   if (comparison?.key && frame.id === comparison.key) {
     comparison.key = null;
     const sources = frame.result?.sources;
@@ -986,6 +1010,8 @@ function offline() {
   header.closeContext();
   terminal?.detach();
   terminal = null;
+  pullRequest?.detach();
+  pullRequest = null;
   reader = null;
   comparison = null;
   attachments.offline();
@@ -1648,6 +1674,16 @@ module.exports = {
     ) {
       terminal.detach();
       terminal = null;
+    }
+    if (
+      pullRequest &&
+      (!connected ||
+        input.panel !== "pull-request" ||
+        thread?.threadId !== pullRequest.threadId ||
+        input.cwd !== pullRequest.cwd)
+    ) {
+      pullRequest.detach();
+      pullRequest = null;
     }
     if (input.panel !== "diff" || comparison?.threadId !== thread?.threadId) comparison = null;
     if (

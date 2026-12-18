@@ -105,7 +105,7 @@ function fixture(items, { threadId, tab, now }, getGit) {
     revert() {
       return (data.reverted ??= revert(items, request, now));
     },
-    reply(thread, body) {
+    reply(thread, body, done) {
       thread.comments.push({
         id: thread.id + "-reply-" + thread.comments.length,
         author: { login: "donnes", name: "Donald", avatarUrl: null },
@@ -115,6 +115,7 @@ function fixture(items, { threadId, tab, now }, getGit) {
         canEdit: true,
       });
       request.commentCount++;
+      done();
     },
     resolve(thread) {
       thread.isResolved = !thread.isResolved;

@@ -27,14 +27,23 @@ function note(comment, now) {
         : minutes < 1440
           ? Math.floor(minutes / 60) + "h"
           : Math.floor(minutes / 1440) + "d";
+  const verdict =
+    comment.reviewState === "APPROVED"
+      ? label("Approved", "meta", { color: "status-success" })
+      : comment.reviewState === "CHANGES_REQUESTED"
+        ? label("Changes requested", "meta", { color: "status-danger" })
+        : null;
   return row({ key: comment.id, w: "full", gap: 10, shrink: false, align: "start" }, [
     avatar(author, comment.author?.login === "donnes" ? "blue" : "violet", 20),
     col({ grow: 1, minW: 0, gap: 4 }, [
       row({ gap: 8, align: "center", h: 20 }, [
         label(author, "control", { color: "text-strong", weight: 500 }),
+        verdict,
         label(age, "meta"),
       ]),
-      label(comment.body, "body", { w: "full", wrap: true, selectable: true }),
+      comment.body
+        ? label(comment.body, "body", { w: "full", wrap: true, selectable: true })
+        : null,
     ]),
   ]);
 }
