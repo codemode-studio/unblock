@@ -285,9 +285,12 @@ export default Extension.make({
           : Effect.fail(failure(`No recorded change ${id}. extensions.changes lists them.`)),
       );
 
-    const record = Effect.fnUntraced(function* (id: ExtensionId, title: string, caller: Caller) {
-      const commit = yield* repository.record(id, commitMessage(title, id, caller));
-      if (commit === undefined) return undefined;
+    const store = Effect.fnUntraced(function* (
+      commit: string,
+      id: ExtensionId,
+      title: string,
+      caller: Caller,
+    ) {
       const change: Change = {
         id: commit,
         extension: id,
@@ -300,6 +303,30 @@ export default Extension.make({
       yield* changes.put(change);
       return change;
     });
+
+    const record = Effect.fnUntraced(function* (id: ExtensionId, title: string, caller: Caller) {
+      const commit = yield* repository.record(id, commitMessage(title, id, caller));
+      return commit === undefined ? undefined : yield* store(commit, id, title, caller);
+    });
+
+    const undoing = Effect.ignore({ log: "Warn", message: "Could not take a removal back" });
+
+    const prune = Effect.gen(function* () {
+      const kept = (yield* removals.query())
+        .filter((each) => each.folder !== undefined)
+        .toSorted((a, b) => b.at.localeCompare(a.at));
+      yield* Effect.forEach(
+        kept.slice(REMOVED_KEPT),
+        ({ folder: old, ...pruned }) => {
+          const stale = removedFolder(old);
+          return Effect.andThen(
+            stale === undefined ? Effect.void : fs.remove(stale, { recursive: true, force: true }),
+            removals.put(pruned),
+          );
+        },
+        { discard: true },
+      );
+    }).pipe(Effect.ignore({ log: "Warn", message: "Could not prune removed extensions" }));
 
     yield* Command.handle(List, () =>
       Effect.map(extensions.list, (all) => all.toSorted((a, b) => a.id.localeCompare(b.id))),
@@ -401,34 +428,29 @@ export default Extension.make({
             const folder = path.join(removedFolders, name);
             yield* fs.makeDirectory(removedFolders, { recursive: true });
             yield* fs.rename(root, folder);
-            const change = yield* record(id, `Remove ${id}`, caller);
-            if (change === undefined) {
-              yield* fs.rename(folder, root);
-              return yield* failure(`Removing ${id} could not be recorded, so it stays.`);
-            }
-            yield* removals.put({
-              change: change.id,
-              extension: id,
-              folder: name,
-              at: DateTime.formatIso(now),
-              disabled: status?.enabled === false,
-            });
-            const kept = (yield* removals.query())
-              .filter((each) => each.folder !== undefined)
-              .toSorted((a, b) => b.at.localeCompare(a.at));
-            yield* Effect.forEach(
-              kept.slice(REMOVED_KEPT),
-              ({ folder: old, ...pruned }) => {
-                const stale = removedFolder(old);
-                return Effect.andThen(
-                  stale === undefined
-                    ? Effect.void
-                    : fs.remove(stale, { recursive: true, force: true }),
-                  removals.put(pruned),
-                );
-              },
-              { discard: true },
-            );
+            const title = `Remove ${id}`;
+            const change = yield* Effect.gen(function* () {
+              const commit = yield* repository.record(id, commitMessage(title, id, caller));
+              if (commit === undefined) {
+                return yield* failure(`Removing ${id} could not be recorded, so it stays.`);
+              }
+              return yield* Effect.gen(function* () {
+                const stored = yield* store(commit, id, title, caller);
+                yield* removals.put({
+                  change: commit,
+                  extension: id,
+                  folder: name,
+                  at: DateTime.formatIso(now),
+                  disabled: status?.enabled === false,
+                });
+                return stored;
+              }).pipe(
+                Effect.onError(() =>
+                  Effect.andThen(undoing(changes.delete(commit)), undoing(repository.drop(commit))),
+                ),
+              );
+            }).pipe(Effect.onError(() => undoing(fs.rename(folder, root))));
+            yield* prune;
             return change;
           }),
         ),

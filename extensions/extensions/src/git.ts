@@ -95,6 +95,12 @@ export const makeRepository = Effect.fnUntraced(function* (directory: string) {
     return (yield* git(["rev-parse", "HEAD"])).trim();
   });
 
+  /** Takes `commit` back out of history while it is the latest one, leaving the files as they are. */
+  const drop = Effect.fnUntraced(function* (commit: string) {
+    if ((yield* git(["rev-parse", "HEAD"])).trim() !== commit) return;
+    yield* git(["reset", "--quiet", `${commit}^`]);
+  });
+
   const lineCounts = (commit: string) =>
     Effect.map(git(["show", "--numstat", "--format=", "--end-of-options", commit]), (numstat) => {
       let added = 0;
@@ -143,5 +149,5 @@ export const makeRepository = Effect.fnUntraced(function* (directory: string) {
     return yield* git(["diff", "--cached", "--no-color", "HEAD"], scratchIndex);
   });
 
-  return { ensure, record, lineCounts, tracks, isClean, revert, diff };
+  return { ensure, record, drop, lineCounts, tracks, isClean, revert, diff };
 });

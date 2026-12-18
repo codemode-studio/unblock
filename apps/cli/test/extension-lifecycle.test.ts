@@ -18,7 +18,7 @@ import { describe, expect, it } from "vite-plus/test";
 import "./fake-claude.ts";
 import "./fake-codex.ts";
 import "./fake-tailscale.ts";
-import { invoke, invokeAs, why } from "./scripted-kernel.ts";
+import { gitIn, invoke, invokeAs, why } from "./scripted-kernel.ts";
 import { withShortFolder } from "./short-folder.ts";
 import { runOptions } from "./test-signal.ts";
 
@@ -631,6 +631,70 @@ describe("extension lifecycle and per-space setup", () => {
             refused: "extensions.undo failed: twice exists again. Remove it before undoing.",
             stillThere: "second",
             undone: "first",
+          });
+        } finally {
+          await stopSpace(home, env);
+        }
+      });
+    },
+  );
+
+  it(
+    "leaves an extension and its history as they were when its removal cannot be stored",
+    SLOW,
+    async () => {
+      await withShortFolder(async (runtime) => {
+        const home = NodePath.join(runtime, "home");
+        const env = { XDG_RUNTIME_DIR: runtime };
+        const extensions = NodePath.join(home, "spaces", "default", "extensions");
+        const root = writeSpaceExtension(home, "default", "stays", {
+          code: simpleExtension("stays", "pong"),
+        });
+        const original = filesOf(root);
+
+        try {
+          const info = await startSpace(home, env);
+          const result = await onSocket(
+            info.socket,
+            Effect.gen(function* () {
+              const person: Caller = { who: "person", level: "full-access" };
+              yield* active("stays");
+
+              inStore(
+                home,
+                `CREATE TRIGGER refuse_removals BEFORE INSERT ON store_documents
+                  WHEN NEW.collection = 'removals'
+                  BEGIN SELECT RAISE(ABORT, 'refused by the test'); END`,
+              );
+              const refused = yield* why(removeAs(person, "stays"));
+              const afterRefusal = {
+                files: filesOf(root),
+                keptFolders: NodeFS.readdirSync(
+                  NodePath.join(home, "spaces", "default", "data", "extensions", "removed"),
+                ),
+                history: gitIn(extensions, "log", "--format=%s").split("\n"),
+                unrecorded: (yield* invoke<{ diff: string }>("extensions.diff", {})).diff,
+              };
+
+              inStore(home, "DROP TRIGGER refuse_removals");
+              const removal = yield* removeAs(person, "stays");
+              yield* gone("stays");
+              yield* invoke("extensions.undo", { change: removal.id });
+              yield* active("stays");
+
+              return { refused, afterRefusal, later: yield* invoke<string>("stays.ping", {}) };
+            }),
+          );
+
+          expect(result).toEqual({
+            refused: "extensions.remove failed: The store failed: Failed to execute statement",
+            afterRefusal: {
+              files: original,
+              keptFolders: [],
+              history: ["Start recording changes"],
+              unrecorded: "",
+            },
+            later: "pong",
           });
         } finally {
           await stopSpace(home, env);
