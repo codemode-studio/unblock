@@ -120,6 +120,9 @@ vp run stable status   # the pinned commit, how far it is behind origin/main, it
 `vp run stable path` prints:
 `alias un='node ~/.local/share/unblock/stable/apps/cli/src/main.ts'`.
 
+On macOS, `pin` and each update also install `~/Applications/Unblock.app`.
+Open it from the Dock, Launchpad or Spotlight instead of `vp run stable start`.
+
 ### Updates
 
 The stable checkout updates itself from release tags on origin. Settings →

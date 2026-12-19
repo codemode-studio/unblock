@@ -8,10 +8,14 @@ import { format, newest, releases, type Track, versionOf } from "./release-tags.
 
 const REPO = path.join(import.meta.dirname, "..");
 const DATA = process.env.XDG_DATA_HOME || path.join(os.homedir(), ".local", "share");
-const DIR = path.resolve(process.env.UNBLOCK_STABLE_DIR || path.join(DATA, "unblock", "stable"));
+const DEFAULT_DIR = path.join(DATA, "unblock", "stable");
+const DIR = path.resolve(process.env.UNBLOCK_STABLE_DIR || DEFAULT_DIR);
 const HOME = path.resolve(process.env.UNBLOCK_HOME || path.join(os.homedir(), ".un"));
 const MAIN = path.join(DIR, "apps/cli/src/main.ts");
 const BINARY = path.join(DIR, ".scratch/target/app/release/unblock");
+const APP =
+  DIR === DEFAULT_DIR ? path.join(os.homedir(), "Applications", "Unblock.app") : `${DIR}.app`;
+const APP_BINARY = path.join(APP, "Contents/MacOS/unblock");
 const WINDOW_LOG = path.join(DIR, ".scratch/desktop.log");
 const SLOTS = [`${DIR}.a`, `${DIR}.b`] as const;
 const REPORT = `${DIR}.update.json`;
@@ -40,6 +44,8 @@ const USAGE = `Usage: vp run stable <command>
 The ref is origin/main, fetched first, when left out. A commit whose CI failed needs --force.
 The checkout is a detached git worktree of this repository at $UNBLOCK_STABLE_DIR, or unblock/stable under $XDG_DATA_HOME (~/.local/share).
 Releases are prepared in $UNBLOCK_STABLE_DIR.a or .b, and the checkout becomes a link to the one in use.
+On macOS, pin and switch also install Unblock.app, which opens the window from the Dock, Launchpad or Spotlight.
+It goes in ~/Applications for the default checkout and beside the checkout otherwise.
 The home is $UNBLOCK_HOME, or ~/.un: your real Unblock.`;
 
 class StableError extends Error {}
@@ -129,6 +135,9 @@ const launcher = () =>
     "#!/bin/sh",
     `UNBLOCK_STABLE_CHECKOUT=${quoted(DIR)}`,
     "export UNBLOCK_STABLE_CHECKOUT",
+    "if ! command -v node >/dev/null 2>&1; then",
+    `  found=$("\${SHELL:-/bin/sh}" -lc 'printf %s "$PATH"') && PATH="$found:$PATH" && export PATH`,
+    "fi",
     `exec node ${quoted(MAIN)} "$@"`,
     "",
   ].join("\n");
@@ -151,6 +160,95 @@ const buildCheckout = (checkout: string, step: (name: string) => void = () => {}
   const commit = git(checkout, "rev-parse", "HEAD");
   fs.writeFileSync(path.join(checkout, ".scratch/stable.json"), `${JSON.stringify({ commit })}\n`);
   return commit;
+};
+
+const PLIST = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleExecutable</key><string>unblock</string>
+  <key>CFBundleIconFile</key><string>classic</string>
+  <key>CFBundleIconName</key><string>classic</string>
+  <key>CFBundleIdentifier</key><string>studio.codemode.unblock</string>
+  <key>CFBundleName</key><string>Unblock</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSPrincipalClass</key><string>NSApplication</string>
+</dict>
+</plist>
+`;
+
+const LSREGISTER =
+  "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
+
+const SIGNER = "Developer ID Application: DS Technologies LLC (YNNZS92R87)";
+
+const signer = () =>
+  spawnSync("security", ["find-identity", "-v", "-p", "codesigning"], {
+    encoding: "utf8",
+  }).stdout?.includes(SIGNER)
+    ? SIGNER
+    : "-";
+
+const NEXT_APP = `${APP}.next`;
+
+const assembleApp = (checkout: string) => {
+  if (process.platform !== "darwin") return;
+  const next = NEXT_APP;
+  const contents = path.join(next, "Contents");
+  const resources = path.join(contents, "Resources");
+  fs.rmSync(next, { recursive: true, force: true });
+  fs.mkdirSync(path.join(contents, "MacOS"), { recursive: true });
+  fs.mkdirSync(resources);
+  fs.copyFileSync(
+    path.join(checkout, ".scratch/target/app/release/unblock"),
+    path.join(next, "Contents/MacOS/unblock"),
+  );
+  fs.chmodSync(path.join(contents, "MacOS/unblock"), 0o755);
+  fs.writeFileSync(path.join(contents, "MacOS/un"), launcher(), { mode: 0o755 });
+  fs.writeFileSync(path.join(contents, "Info.plist"), PLIST);
+  const icon = path.join(checkout, "assets/app-icons");
+  const compiled = spawnSync(
+    "xcrun",
+    [
+      "actool",
+      path.join(icon, "classic.icon"),
+      "--compile",
+      resources,
+      "--app-icon",
+      "classic",
+      "--output-partial-info-plist",
+      path.join(next, "icon.plist"),
+      "--platform",
+      "macosx",
+      "--minimum-deployment-target",
+      "12.0",
+    ],
+    { stdio: "ignore" },
+  );
+  fs.rmSync(path.join(next, "icon.plist"), { force: true });
+  if (compiled.status !== 0 || !fs.existsSync(path.join(resources, "classic.icns"))) {
+    build(checkout, "sips", [
+      "-s",
+      "format",
+      "icns",
+      path.join(icon, "unblock-1024.png"),
+      "--out",
+      path.join(resources, "classic.icns"),
+    ]);
+  }
+  const identity = signer();
+  for (const signed of [path.join(contents, "MacOS/un"), next]) {
+    build(checkout, "codesign", ["--force", "--timestamp=none", "--sign", identity, signed]);
+  }
+};
+
+const placeApp = () => {
+  if (!fs.existsSync(NEXT_APP)) return;
+  fs.rmSync(APP, { recursive: true, force: true });
+  fs.renameSync(NEXT_APP, APP);
+  spawnSync(LSREGISTER, ["-f", APP], { stdio: "ignore" });
 };
 
 const subjectOf = (commit: string) => git(REPO, "log", "-1", "--format=%s", commit);
@@ -221,12 +319,15 @@ const pin = (ref: string | undefined, force: boolean) => {
     git(REPO, "worktree", "add", "--quiet", "--detach", DIR, commit);
   }
   buildCheckout(DIR);
+  assembleApp(DIR);
+  placeApp();
   console.log(JSON.stringify({ path: DIR, commit, subject, ci }, null, 2));
 };
 
 const openWindow = (space?: string) => {
   const log = fs.openSync(WINDOW_LOG, "a", 0o600);
-  const child = spawn(BINARY, space === undefined ? [] : ["--space", space], {
+  const binary = process.platform === "darwin" && fs.existsSync(APP_BINARY) ? APP_BINARY : BINARY;
+  const child = spawn(binary, space === undefined ? [] : ["--space", space], {
     cwd: os.homedir(),
     env: { ...process.env, UNBLOCK_HOME: HOME },
     detached: true,
@@ -421,6 +522,7 @@ const switchTo = (window: boolean, space: string | undefined) => {
   const list = tagged();
   const version = labelOf(list, commit) ?? commit.slice(0, 8);
   const before = labelOf(list, from) ?? from.slice(0, 8);
+  assembleApp(slot);
   const stopped = un("stop", ...spaceArgs(space));
   if (stopped.status !== 0) throw new StableError(stopped.stderr.trim());
   let previous = inUse();
@@ -435,6 +537,7 @@ const switchTo = (window: boolean, space: string | undefined) => {
   pointAt(slot);
   const started = un("serve", "--detach", ...spaceArgs(space));
   if (started.status === 0) {
+    placeApp();
     report({ updated: { from: before, to: version } });
     console.log(
       JSON.stringify({
@@ -447,6 +550,7 @@ const switchTo = (window: boolean, space: string | undefined) => {
     return;
   }
   const reason = started.stderr.trim();
+  fs.rmSync(NEXT_APP, { recursive: true, force: true });
   pointAt(previous);
   const restarted = un("serve", "--detach", ...spaceArgs(space));
   report({ failed: { version, commit, reason } });
