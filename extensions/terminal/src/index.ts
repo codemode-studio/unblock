@@ -29,9 +29,9 @@ const Shell = Setting.make("terminal.shell", {
   schema: Schema.String,
   default: "",
   ui: {
-    page: "terminal",
-    sectionKey: "section.sessions",
-    sectionOrder: 10,
+    page: "threads",
+    sectionKey: "section.terminal",
+    sectionOrder: 40,
     order: 10,
     scopes: ["user", "machine"],
     labelKey: "setting.shell.label",
@@ -174,14 +174,6 @@ const Output = Stream.make("terminal.output", {
 
 export default Extension.make({
   activate: Effect.gen(function* () {
-    yield* Setting.declarePage({
-      id: "terminal",
-      titleKey: "page.terminal.title",
-      icon: "terminal",
-      navGroupKey: "navGroup.workspace",
-      order: 110,
-      scopes: ["user", "machine"],
-    });
     yield* Setting.declare(Shell);
     yield* Setting.declare(ConfirmEnd);
     const settings = yield* Setting.Settings;

@@ -138,7 +138,6 @@ static ICONS: &[Icon] = &[
     Icon::svg("usage", include_str!("../icons/usage.svg")),
     Icon::svg("gauge", include_str!("../icons/gauge.svg")),
     Icon::svg("working", include_str!("../icons/working.svg")),
-    Icon::svg("worktree", include_str!("../icons/worktree.svg")),
     Icon::svg(
         "claude",
         include_str!("../../../assets/providers/claude.svg"),

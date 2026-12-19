@@ -1,8 +1,6 @@
 {
   "page.sourceControl.title": "Source control",
-  "page.accounts.title": "Accounts",
   "navGroup.code": "Code",
-  "navGroup.connections": "Connections",
   "section.sourceControl": "Source control",
   "setting.accounts.label": "Account on each code host",
   "setting.accounts.empty": "Default",

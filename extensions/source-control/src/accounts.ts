@@ -15,7 +15,7 @@ export const HostAccounts = Setting.make("source-control.accounts", {
   schema: Schema.Record(Schema.String, Schema.String),
   default: {},
   ui: {
-    page: "accounts",
+    page: "source-control",
     sectionKey: "section.sourceControl",
     sectionOrder: 10,
     order: 20,
@@ -37,7 +37,7 @@ export const ProjectAccounts = Setting.make("source-control.projectAccounts", {
   schema: Schema.Record(Schema.String, Schema.String),
   default: {},
   ui: {
-    page: "accounts",
+    page: "source-control",
     sectionKey: "section.sourceControl",
     sectionOrder: 10,
     order: 30,

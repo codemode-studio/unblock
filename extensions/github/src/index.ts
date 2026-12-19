@@ -66,22 +66,6 @@ export default Extension.make({
       ],
       props: { host: "github.com" },
     });
-    yield* Setting.declareSection({
-      id: "github.accountSummary",
-      page: "accounts",
-      titleKey: "section.sourceControl",
-      sectionOrder: 10,
-      order: 10,
-      scopes: ["user", "machine"],
-      view: "github.settings.accountSummary",
-      searchTerms: [
-        {
-          titleKey: "section.accountSummary.searchTitle",
-          keywords: ["github", "account", "source control", "gh"],
-        },
-      ],
-      props: { host: "github.com" },
-    });
     const settings = yield* Setting.Settings;
     const listRepositories = Repositories.makeRepositoryList();
     const apiUrl = Setting.get(ApiUrl).pipe(

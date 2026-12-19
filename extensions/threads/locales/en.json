@@ -1,7 +1,6 @@
 {
   "page.threads.title": "Threads",
   "page.providers.title": "Providers",
-  "page.worktrees.title": "Worktrees",
   "navGroup.workspace": "Workspace",
   "navGroup.code": "Code",
   "section.sidebar": "Sidebar",
@@ -9,7 +8,6 @@
   "section.conversation": "Conversation",
   "section.lifecycle": "Lifecycle",
   "section.newProjects": "New projects",
-  "section.creation": "Creation",
   "section.linkedMachines": "Linked machines",
   "section.textGeneration": "Text generation",
   "setting.sidebarGrouping.label": "Group threads by",
@@ -76,5 +74,7 @@
   "setting.cloneFolder.sensitive": "Hidden path",
   "setting.writer.label": "Model",
   "setting.writer.hint": "Used for commit messages, pull requests and branch names.",
-  "setting.writer.searchTitle": "Text generation model"
+  "setting.writer.searchTitle": "Text generation model",
+  "section.worktrees": "Worktrees",
+  "navGroup.agents": "Agents"
 }

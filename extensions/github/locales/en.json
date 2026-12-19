@@ -3,7 +3,6 @@
   "section.github": "GitHub",
   "section.sourceControl": "Source control",
   "section.accounts.searchTitle": "GitHub account",
-  "section.accountSummary.searchTitle": "GitHub",
   "setting.apiUrl.label": "GitHub API address",
   "setting.apiUrl.hint": "Redirects API requests for github.com. Use only an address you trust.",
   "setting.apiUrl.placeholder": "https://api.github.com"

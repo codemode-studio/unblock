@@ -5,11 +5,8 @@ fn standard_settings_ui() -> Value {
             {"id":"themes","extensionId":"themes","title":"Themes","icon":"theme","order":20},
             {"id":"threads","extensionId":"threads","title":"Threads","icon":"comment","navGroup":"Workspace","order":100},
             {"id":"bots","extensionId":"bots","title":"Bots","icon":"agent","navGroup":"Workspace","order":105},
-            {"id":"terminal","extensionId":"terminal","title":"Terminal","icon":"terminal","navGroup":"Workspace","order":110},
-            {"id":"providers","extensionId":"threads","view":"threads.settings.providers","title":"Providers","icon":"agent","navGroup":"Workspace","order":120},
+            {"id":"providers","extensionId":"threads","view":"threads.settings.providers","title":"Providers","icon":"agent","navGroup":"Agents","order":150},
             {"id":"source-control","extensionId":"source-control","title":"Source control","icon":"branch","navGroup":"Code","order":200},
-            {"id":"worktrees","extensionId":"threads","title":"Worktrees","icon":"branch","navGroup":"Code","order":210},
-            {"id":"accounts","extensionId":"source-control","title":"Accounts","icon":"account","navGroup":"Connections","order":300},
             {"id":"machines","extensionId":"machines","title":"Machines","icon":"machines","navGroup":"Connections","order":310}
         ],
         "sections": [
@@ -27,7 +24,7 @@ fn standard_settings_ui() -> Value {
             {
                 "id":"threads.writer",
                 "extensionId":"threads",
-                "page":"source-control",
+                "page":"providers",
                 "title":"Text generation",
                 "sectionOrder":20,
                 "order":10,
@@ -161,8 +158,8 @@ fn live_settings_matches_paper_geometry_and_handles_real_settings() {
         "value": "",
         "layer": "space",
         "ui": {
-            "page": "terminal",
-            "section": "Sessions",
+            "page": "threads",
+            "section": "Terminal",
             "sectionOrder": 10,
             "order": 10,
             "label": "Default shell",
@@ -298,7 +295,7 @@ fn live_settings_matches_paper_geometry_and_handles_real_settings() {
         "value": {"agent": "claudeAgent"},
         "layer": "default",
         "ui": {
-            "page": "source-control",
+            "page": "providers",
             "section": "Text generation",
             "sectionOrder": 20,
             "order": 10,
@@ -346,8 +343,8 @@ fn live_settings_matches_paper_geometry_and_handles_real_settings() {
         "value": "recursive",
         "layer": "default",
         "ui": {
-            "page": "worktrees",
-            "section": "Creation",
+            "page": "threads",
+            "section": "Worktrees",
             "sectionOrder": 10,
             "order": 10,
             "label": "Set up submodules",
@@ -417,7 +414,7 @@ fn live_settings_matches_paper_geometry_and_handles_real_settings() {
         "value": {},
         "layer": "default",
         "ui": {
-            "page": "accounts",
+            "page": "source-control",
             "section": "Source control",
             "sectionOrder": 10,
             "order": 20,
@@ -513,8 +510,7 @@ fn live_settings_matches_paper_geometry_and_handles_real_settings() {
     assert_eq!(rect(&rt, "settings-nav-group-Workspace")[3], 30.);
     assert!(rt.find("settings-nav-threads").is_some());
     assert!(rt.find("settings-nav-source-control").is_some());
-    assert!(rt.find("settings-nav-worktrees").is_some());
-    assert!(rt.find("settings-nav-accounts").is_some());
+    assert!(rt.find("settings-nav-providers").is_some());
     assert!(rt.find("settings-nav-machines").is_some());
     assert!(rt.find("settings-nav-demo-ext").is_some());
 
@@ -540,14 +536,14 @@ fn live_settings_matches_paper_geometry_and_handles_real_settings() {
         rt.find("setting-row-terminal.shell").is_none(),
         "General exposed a shell executable"
     );
-    rt.click("settings-nav-terminal");
+    rt.click("settings-nav-threads");
     rt.frame(0.2);
     assert!(shows(&rt, "Default shell"));
     assert!(!shows(&rt, "terminal.shell"));
     assert!(!shows(&rt, "inbox.pollInterval"));
     assert!(!shows(&rt, "Saved token"));
 
-    let term_group = rect(&rt, "settings-group-heading-terminal-Sessions");
+    let term_group = rect(&rt, "settings-group-heading-threads-Terminal");
     assert_eq!(
         [term_group[0], term_group[2], term_group[3]],
         [470., 722., 35.]
@@ -727,7 +723,7 @@ fn live_settings_matches_paper_geometry_and_handles_real_settings() {
     reply(&mut rt, &back, response_streaming.clone());
     assert!(rt.find("setting-reset-threads.responseStreaming").is_none());
 
-    rt.click("settings-nav-worktrees");
+    rt.click("settings-nav-threads");
     rt.frame(0.2);
     assert!(shows(&rt, "Recursive"));
     assert!(!shows(&rt, "Allowed folders"));
@@ -755,7 +751,7 @@ fn live_settings_matches_paper_geometry_and_handles_real_settings() {
     assert!(shows(&rt, "2 folders"));
     assert!(!shows(&rt, "["));
 
-    rt.click("settings-nav-accounts");
+    rt.click("settings-nav-source-control");
     rt.frame(0.2);
     assert!(!shows(&rt, "{"));
     rt.click("setting-input-source-control.accounts");
@@ -850,7 +846,7 @@ fn settings_machine_picker_scopes_reads_and_writes_and_discards_late_replies() {
         "default":"",
         "layer":"user",
         "value":"/local",
-        "ui":{"page":"terminal","section":"Sessions","label":"Default shell","sensitive":true,"sensitiveLabel":"Hidden path"}
+        "ui":{"page":"threads","section":"Terminal","label":"Default shell","sensitive":true,"sensitiveLabel":"Hidden path"}
     });
     reply(&mut rt, &ui, standard_settings_ui());
     reply(&mut rt, &status, json!({"machine":"local","name":"Studio"}));
@@ -896,7 +892,7 @@ fn settings_machine_picker_scopes_reads_and_writes_and_discards_late_replies() {
         &read_ui,
         json!({"machine":"remote","output":{"pages":[],"sections":[]}}),
     );
-    rt.click("settings-nav-terminal");
+    rt.click("settings-nav-threads");
     rt.frame(0.2);
     assert!(shows(&rt, "Studio"));
     assert_no_sensitive_leak(&rt, "/local", "local sensitive setting hidden by default");
@@ -1300,8 +1296,7 @@ fn github_settings_account_picker_redacts_logins_chooses_resets_and_handles_sign
         json!({
             "pages": [
                 {"id":"general","extensionId":"settings","title":"General","icon":"settings","order":10},
-                {"id":"source-control","extensionId":"source-control","title":"Source control","icon":"branch","navGroup":"Code","order":200},
-                {"id":"accounts","extensionId":"source-control","title":"Accounts","icon":"account","navGroup":"Connections","order":300}
+                {"id":"source-control","extensionId":"source-control","title":"Source control","icon":"branch","navGroup":"Code","order":200}
             ],
             "sections": [
                 {
@@ -1312,16 +1307,6 @@ fn github_settings_account_picker_redacts_logins_chooses_resets_and_handles_sign
                     "sectionOrder":30,
                     "order":10,
                     "view":"github.settings.accounts",
-                    "props":{"host":"github.com"}
-                },
-                {
-                    "id":"github.accountSummary",
-                    "extensionId":"github",
-                    "page":"accounts",
-                    "title":"Source control",
-                    "sectionOrder":10,
-                    "order":10,
-                    "view":"github.settings.accountSummary",
                     "props":{"host":"github.com"}
                 }
             ]
@@ -1337,7 +1322,7 @@ fn github_settings_account_picker_redacts_logins_chooses_resets_and_handles_sign
         "value": {},
         "layer": "default",
         "ui": {
-            "page": "accounts",
+            "page": "source-control",
             "section": "Source control",
             "sectionOrder": 10,
             "order": 20,
@@ -1357,7 +1342,7 @@ fn github_settings_account_picker_redacts_logins_chooses_resets_and_handles_sign
         "value": {"github.com/donnes/monodrive": "fake-repo-user"},
         "layer": "user",
         "ui": {
-            "page": "accounts",
+            "page": "source-control",
             "section": "Source control",
             "sectionOrder": 10,
             "order": 30,
@@ -1455,15 +1440,9 @@ fn github_settings_account_picker_redacts_logins_chooses_resets_and_handles_sign
     rt.frame(0.2);
     assert!(shows(&rt, "@beta-saved"));
 
-    rt.click("settings-nav-accounts");
+    rt.click("settings-nav-general");
     rt.frame(0.2);
-    assert_no_sensitive_leak(
-        &rt,
-        "beta-saved",
-        "navigating pages re-hides GitHub account",
-    );
-    assert!(rt.find("github-accounts-manage").is_some());
-    rt.click("github-accounts-manage");
+    rt.click("settings-nav-source-control");
     rt.frame(0.2);
     assert!(rt.find("github-account-row").is_some());
     assert_no_sensitive_leak(

@@ -484,14 +484,6 @@ export default Extension.make({
       order: 200,
       scopes: ["user", "space", "machine"],
     });
-    yield* Setting.declarePage({
-      id: "accounts",
-      titleKey: "page.accounts.title",
-      icon: "account",
-      navGroupKey: "navGroup.connections",
-      order: 300,
-      scopes: ["user", "space", "machine"],
-    });
     yield* Setting.declare(Accounts.HostAccounts);
     yield* Setting.declare(Accounts.ProjectAccounts);
     yield* Setting.declare(Accounts.SavedToken);

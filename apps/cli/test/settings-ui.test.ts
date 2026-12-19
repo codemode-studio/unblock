@@ -162,16 +162,15 @@ describe("extension-owned Settings UI and locales", () => {
         "themes",
         "threads",
         "bots",
-        "terminal",
         "providers",
         "projects",
         "source-control",
-        "worktrees",
-        "accounts",
         "machines",
       ]) {
         expect(pageIds.has(expectedPage)).toBe(true);
       }
+      for (const merged of ["terminal", "worktrees", "accounts"])
+        expect(pageIds.has(merged)).toBe(false);
       expect(pageIds.has("automations")).toBe(false);
       for (const id of [
         "automations.maxRunning",
@@ -191,8 +190,16 @@ describe("extension-owned Settings UI and locales", () => {
       }
       expect(byId.get("bots.defaultModel")?.ui?.page).toBe("bots");
       expect(sectionIds.has("threads.writer")).toBe(true);
+      expect(result.ui.sections.find((section) => section.id === "threads.writer")?.page).toBe(
+        "providers",
+      );
+      expect(byId.get("threads.worktreeSubmodules")?.ui).toMatchObject({
+        page: "threads",
+        section: "Worktrees",
+      });
+      expect(result.ui.pages.find((page) => page.id === "providers")?.navGroup).toBe("Agents");
       expect(sectionIds.has("github.accounts")).toBe(true);
-      expect(sectionIds.has("github.accountSummary")).toBe(true);
+      expect(sectionIds.has("github.accountSummary")).toBe(false);
 
       expect(byId.get("threads.sidebarGrouping")?.ui).toMatchObject({
         page: "general",
@@ -207,8 +214,8 @@ describe("extension-owned Settings UI and locales", () => {
         control: "switch",
       });
       expect(byId.get("terminal.shell")?.ui).toMatchObject({
-        page: "terminal",
-        section: "Sessions",
+        page: "threads",
+        section: "Terminal",
         label: "Default shell",
       });
       expect(byId.get("terminal.shell")?.ui?.sensitive).toBeFalsy();
@@ -219,7 +226,7 @@ describe("extension-owned Settings UI and locales", () => {
         mono: true,
       });
       expect(byId.get("source-control.accounts")?.ui).toMatchObject({
-        page: "accounts",
+        page: "source-control",
         section: "Source control",
         control: "string-record",
         countOne: "{{count}} host",

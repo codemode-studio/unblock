@@ -303,9 +303,9 @@ const Submodules = Setting.make("threads.worktreeSubmodules", {
   schema: WorktreeSubmodules,
   default: "recursive" as const,
   ui: {
-    page: "worktrees",
-    sectionKey: "section.creation",
-    sectionOrder: 10,
+    page: "threads",
+    sectionKey: "section.worktrees",
+    sectionOrder: 50,
     order: 10,
     scopes: ["user", "space"],
     labelKey: "setting.worktreeSubmodules.label",
@@ -632,16 +632,8 @@ export default Extension.make({
       view: "threads.settings.providers",
       titleKey: "page.providers.title",
       icon: "agent",
-      navGroupKey: "navGroup.workspace",
-      order: 120,
-      scopes: ["user", "space", "machine"],
-    });
-    yield* Setting.declarePage({
-      id: "worktrees",
-      titleKey: "page.worktrees.title",
-      icon: "worktree",
-      navGroupKey: "navGroup.code",
-      order: 210,
+      navGroupKey: "navGroup.agents",
+      order: 150,
       scopes: ["user", "space", "machine"],
     });
     yield* Setting.declareSection({
