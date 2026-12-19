@@ -540,8 +540,7 @@ module.exports = function createView({
     settings.writeId = setting.id;
     const page = settings.localUi.pages.find((p) => p.id === setting.ui?.page);
     settings.writeTarget = registeredViews.get(page?.view)?.appOnly ? null : settings.target;
-    const reset =
-      value === undefined || JSON.stringify(value) === JSON.stringify(setting.default);
+    const reset = value === undefined || JSON.stringify(value) === JSON.stringify(setting.default);
     pendingWrite = { id: setting.id, value: reset ? setting.default : value };
     const input = { id: setting.id, layer: "user" };
     if (!reset) input.value = value;

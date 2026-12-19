@@ -437,10 +437,7 @@ await verify(async (socket) => {
       const breadcrumb = draftControls.find((e) => e.key === "header-project");
       assert.equal(breadcrumb?.text, empty.title);
       assert.ok(!draftControls.some((e) => e.key === "thread-options"));
-      assert.equal(
-        draftControls.find((e) => e.key === "draft-workspace")?.label,
-        "New worktree",
-      );
+      assert.equal(draftControls.find((e) => e.key === "draft-workspace")?.label, "New worktree");
       await tap("draft-workspace");
       await tap("draft-worktree");
       await tap("access");
