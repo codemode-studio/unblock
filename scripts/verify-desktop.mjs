@@ -439,7 +439,7 @@ await verify(async (socket) => {
       assert.ok(!draftControls.some((e) => e.key === "thread-options"));
       assert.equal(
         draftControls.find((e) => e.key === "draft-workspace")?.label,
-        "Current checkout",
+        "New worktree",
       );
       await tap("draft-workspace");
       await tap("draft-worktree");
