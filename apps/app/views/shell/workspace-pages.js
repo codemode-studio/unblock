@@ -1260,10 +1260,7 @@ const renderInbox = require("./inbox")({
   accessOptions,
   reasonLabels,
   activateThread,
-  openSettings: (group) => {
-    open("settings");
-    if (group) settings.group = group;
-  },
+  openExtensions: () => open("extensions"),
   close,
 });
 

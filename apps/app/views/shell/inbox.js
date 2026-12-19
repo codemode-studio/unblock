@@ -187,7 +187,7 @@ module.exports = function createView({
   accessOptions,
   reasonLabels,
   activateThread,
-  openSettings,
+  openExtensions,
 }) {
   let openMenu = null;
   let menuItemId = null;
@@ -300,7 +300,7 @@ module.exports = function createView({
           );
           return selected ? layer(-1, node) : node;
         }),
-        openSettings
+        openExtensions
           ? iconButton({
               key: "inbox-add-source",
               title: "Add inbox source",
@@ -311,7 +311,7 @@ module.exports = function createView({
               corner: radius.md,
               onPress: () => {
                 openMenu = null;
-                openSettings("source-control");
+                openExtensions();
               },
             })
           : null,

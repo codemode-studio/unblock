@@ -379,3 +379,16 @@ fn inbox_starts_with_the_provider_default_before_the_open_threads_model() {
         model
     );
 }
+
+#[test]
+fn adding_an_inbox_source_opens_extensions() {
+    let (mut rt, rx) = live_header();
+    rt.click("Inbox");
+    rt.frame(0.2);
+    let list = next_page_rpc(&rx, "inbox.list");
+    reply(&mut rt, &list, json!({"items": [], "unread": 0}));
+    rt.click("inbox-add-source");
+    rt.frame(0.3);
+    assert!(rt.find("page-extensions-header").is_some());
+    assert!(rt.find("page-settings").is_none());
+}
