@@ -773,6 +773,7 @@ fn fold(motion: Rc<Motion>) -> HostNode {
             None
         };
         let fade_contents = args.flag("fadeContents");
+        let reduced = args.reduced_motion();
         let contents = children.split_off(1);
         let toggle = args.on_press(children.remove(0), "onPress");
         let toggle = if let Some(key) = args.string("keepOnScreen").map(str::to_owned) {
@@ -818,7 +819,14 @@ fn fold(motion: Rc<Motion>) -> HostNode {
                             FOLD_SPRING
                         },
                     )
-                    .children(contents.into_iter().map(El::instant_changes)),
+                    .children(contents.into_iter().map(|row| {
+                        let row = row.instant_changes();
+                        if reduced {
+                            row
+                        } else {
+                            row.fold_glide(FOLD_SPRING).fold_feather(0.)
+                        }
+                    })),
             )
         };
         let row = match edge {
@@ -3214,11 +3222,13 @@ fn submit_field(fields: TextFields) -> HostNode {
             .to_owned();
         let fields = fields.clone();
         Ok(
-            child.on_press(move |window: &mut Window, tx: &mut rune::Tx| {
-                submit(&fields, &id, tx.mods().primary(), window, tx);
-                let focus = fields.borrow().get(&id).and_then(|f| f.focus_id.clone());
-                tx.focus(focus.unwrap_or_else(|| id.clone()), false);
-            }),
+            child
+                .disabled(false)
+                .on_press(move |window: &mut Window, tx: &mut rune::Tx| {
+                    submit(&fields, &id, tx.mods().primary(), window, tx);
+                    let focus = fields.borrow().get(&id).and_then(|f| f.focus_id.clone());
+                    tx.focus(focus.unwrap_or_else(|| id.clone()), false);
+                }),
         )
     })
     .props(|p| p == "field")

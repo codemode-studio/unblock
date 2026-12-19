@@ -24,7 +24,7 @@ fn init() -> Window {
 fn spec() -> rune::AppSpec<Window> {
     let mut spec = window::spec();
     spec.init = init;
-    spec.title = "Unblock Components";
+    spec.title = "Unblock Components".into();
     spec.min_size = Some((1050., 640.));
     spec.size = (1200., 820.);
     spec

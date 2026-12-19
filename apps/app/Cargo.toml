@@ -10,27 +10,32 @@ name = "unblock"
 path = "src/main.rs"
 
 [dependencies]
-rune = { git = "https://github.com/anomalyco/rune", rev = "6a7cb4fadafb212e16aca94369f8abea8066b036", default-features = false, features = [
+rune = { git = "https://github.com/anomalyco/rune", rev = "2fc234b29179c090b566f073af57c3a159b096d2", default-features = false, features = [
   "accessibility",
   "audio-decode",
+  "cpu-boot",
   "dbus",
   "embedded-fonts",
+  "layer-effects",
   "metal-backend",
   "native-file-dialog",
   "ogg-audio",
+  "partial-damage",
   "png",
+  "retained-paint",
   "svg",
   "tooling",
+  "uber-shaders",
   "wayland-csd-frame",
   "x11",
 ] }
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "6a7cb4fadafb212e16aca94369f8abea8066b036", features = [
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "2fc234b29179c090b566f073af57c3a159b096d2", features = [
   "markdown",
   "syntax",
   "mermaid",
   "math",
 ] }
-rune-psychoscript = { git = "https://github.com/anomalyco/rune", rev = "6a7cb4fadafb212e16aca94369f8abea8066b036", features = [
+rune-psychoscript = { git = "https://github.com/anomalyco/rune", rev = "2fc234b29179c090b566f073af57c3a159b096d2", features = [
   "serde",
 ] }
 png = "0.18"
@@ -43,17 +48,6 @@ libc = "0.2"
 
 [dev-dependencies]
 tear-pbt = { git = "https://github.com/anomalyco/tear", rev = "0ec1fd441f5b0ab795ccaf195c20804da3d31a1a" }
-
-[patch.crates-io]
-wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "6a7cb4fadafb212e16aca94369f8abea8066b036" }
-winit = { git = "https://github.com/anomalyco/rune", rev = "6a7cb4fadafb212e16aca94369f8abea8066b036" }
-sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "6a7cb4fadafb212e16aca94369f8abea8066b036" }
-accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "6a7cb4fadafb212e16aca94369f8abea8066b036" }
-accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "6a7cb4fadafb212e16aca94369f8abea8066b036" }
-parley_engine = { git = "https://github.com/anomalyco/rune", rev = "6a7cb4fadafb212e16aca94369f8abea8066b036" }
-naga = { git = "https://github.com/anomalyco/rune", rev = "6a7cb4fadafb212e16aca94369f8abea8066b036" }
-accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "6a7cb4fadafb212e16aca94369f8abea8066b036" }
-accesskit_unix = { git = "https://github.com/anomalyco/rune", rev = "6a7cb4fadafb212e16aca94369f8abea8066b036" }
 
 [profile.dev]
 opt-level = 2

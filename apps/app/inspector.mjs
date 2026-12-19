@@ -17,10 +17,11 @@ export async function withApp(args, out, drive, env = process.env, profile = "de
   const path = resolve(dir, "i");
   const watcher = watch(dir);
   const ready = once(watcher, "change", { signal: AbortSignal.timeout(15000) });
+  const root = resolve(cwd, "../..");
   const app = spawn(
-    `../../.scratch/target/app/${profile === "dev" ? "debug" : profile}/unblock`,
-    [...args, "--inspect-socket", relative(cwd, path)],
-    { cwd, env, stdio: "inherit" },
+    `.scratch/target/app/${profile === "dev" ? "debug" : profile}/unblock`,
+    [...args, "--inspect-socket", relative(root, path)],
+    { cwd: root, env, stdio: "inherit" },
   );
   const exited = once(app, "exit");
   let socket;
