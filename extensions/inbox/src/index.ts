@@ -17,8 +17,9 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as EffectStream from "effect/Stream";
 
+import * as Choices from "./choices.ts";
 import * as Engine from "./engine.ts";
-import { Item, Items, listed, ListedItem, SourceStatus } from "./model.ts";
+import { Item, Items, listed, ListedItem, SourceStatus, Status } from "./model.ts";
 import * as Source from "./source.ts";
 import * as InboxTrigger from "./trigger.ts";
 
@@ -64,13 +65,31 @@ const Marked = Schema.Struct({
   missing: Schema.Array(Schema.String),
 });
 
+const Scope = {
+  source: Schema.optional(
+    Schema.String.annotate({ description: "A source's extension id, such as source-control." }),
+  ),
+  account: Schema.optional(
+    Schema.String.annotate({
+      description: "An account such as github.com/donnes, or a host such as github.com.",
+    }),
+  ),
+};
+
 const List = Command.make("inbox.list", {
   title: "List the inbox",
   description:
-    "Pull requests and issues on your code hosts that need you, newest change first, with when each source was last read and its error. Titles are written by other people.",
+    "Pull requests and issues on your code hosts that need you, newest change first unless sorted, with when each source was last read and its error. inbox.filters lists the sorts and filters. Titles are written by other people.",
   access: "read",
   expose: everyone,
   input: Schema.Struct({
+    ...Scope,
+    sort: Schema.optional(Schema.String.annotate({ description: "A sort id from inbox.filters." })),
+    filters: Schema.optional(
+      Schema.Record(Schema.String, Schema.String).annotate({
+        description: "Filter ids from inbox.filters, each with one of its values.",
+      }),
+    ),
     kind: Schema.optional(Source.Kind),
     reason: Schema.optional(Source.Reason),
     state: Schema.optional(Source.State),
@@ -94,6 +113,16 @@ const List = Command.make("inbox.list", {
     next: Schema.NullOr(Schema.String),
     sources: Schema.Array(SourceStatus),
   }),
+});
+
+const Filters = Command.make("inbox.filters", {
+  title: "List the inbox's sorts and filters",
+  description:
+    "The sorts and filters inbox.list takes for a source, or for every source when none is given, with each filter's values.",
+  access: "read",
+  expose: everyone,
+  input: Schema.Struct(Scope),
+  output: Choices.Choices,
 });
 
 const StartThread = Command.make("inbox.startThread", {
@@ -198,6 +227,7 @@ const ONLY_LISTS =
 const NOT_FOLLOWED =
   "The inbox stream includes every project. Use inbox_list to read this thread's project.";
 const OTHER_PROJECT = "A thread's agent can list inbox items only for its own project.";
+const isStatus = Schema.is(Status);
 
 const threadAgent = (caller: Caller) => caller.thread !== undefined;
 
@@ -310,6 +340,26 @@ export default Extension.make({
       );
     }).pipe(Effect.forkScoped);
 
+    const contributions = ExtensionPoint.contributions(Source.point).pipe(
+      Effect.provideContext(context),
+    );
+
+    const projectTitles = calls
+      .run("projects.list", {}, { who: "automation", level: "read-only" })
+      .pipe(
+        Effect.flatMap(
+          Schema.decodeUnknownEffect(
+            Schema.Struct({
+              projects: Schema.Array(Schema.Struct({ id: Schema.String, title: Schema.String })),
+            }),
+          ),
+        ),
+        Effect.map(
+          ({ projects }) => new Map(projects.map((project) => [project.id, project.title])),
+        ),
+        Effect.orElseSucceed(() => new Map<string, string>()),
+      );
+
     const workspaces = Effect.map(
       ExtensionPoint.contributions(Workspaces.point),
       ([offer]) => offer?.implementation,
@@ -322,9 +372,34 @@ export default Extension.make({
         if (own !== undefined && input.project !== undefined && input.project !== own) {
           return yield* refuse(OTHER_PROJECT);
         }
+        const { status, ...facets } = input.filters ?? {};
+        if (own !== undefined && facets.project !== undefined && facets.project !== own) {
+          return yield* refuse(OTHER_PROJECT);
+        }
+        const sources = yield* contributions;
+        const unknown = Object.keys(input.filters ?? {}).find(
+          (id) => !Choices.knownFilter(sources, id),
+        );
+        if (unknown !== undefined) {
+          return yield* refuse(`The inbox has no filter ${unknown}. inbox.filters lists them.`);
+        }
+        if (status !== undefined && !isStatus(status)) {
+          return yield* refuse("The status filter takes active, snoozed or done.");
+        }
+        const order = Choices.orderOf(sources, input.sort);
+        if (order === null) {
+          return yield* refuse(`The inbox has no sort ${input.sort}. inbox.filters lists them.`);
+        }
         const project = own ?? input.project;
         const page = yield* engine
-          .list({ ...input, project, limit: input.limit ?? 50 })
+          .list({
+            ...input,
+            project,
+            facets,
+            order,
+            status,
+            limit: input.limit ?? 50,
+          })
           .pipe(Effect.mapError(storeFailure));
         return {
           items: yield* listedItems(page.items, offer, project),
@@ -333,6 +408,25 @@ export default Extension.make({
           next: page.next,
           sources: own === undefined ? page.sources : [],
         };
+      }),
+    );
+
+    yield* Command.handle(Filters, (input, caller) =>
+      Effect.gen(function* () {
+        const offer = yield* workspaces;
+        const own = yield* projectOf(caller, offer);
+        const all = yield* contributions;
+        const sources =
+          input.source === undefined
+            ? all
+            : all.filter((source) => source.extensionId === input.source);
+        const { items, projectsOf } = yield* engine
+          .scoped({ ...input, project: own })
+          .pipe(Effect.mapError(storeFailure));
+        const titles = own === undefined ? yield* projectTitles : new Map<string, string>();
+        return Choices.available(sources, items, projectsOf, (id) => titles.get(id) ?? id, {
+          projects: own === undefined,
+        });
       }),
     );
 

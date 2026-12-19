@@ -684,6 +684,66 @@ describe("inbox engine", () => {
       }),
     ));
 
+  createVitestPropTest(it)(
+    "pages through a sort once each, ranked items first in its order, then by newest change",
+    { maxRuns: 80 },
+    property(
+      gen.array(gen.tuple(gen.constantFrom(null, 0, 1, 2), gen.int(0, 3)), {
+        minLength: 1,
+        maxLength: 12,
+      }),
+      gen.constantFrom<Engine.Order | undefined>(
+        undefined,
+        { rank: "readiness", descending: true },
+        { rank: "readiness", descending: false },
+        { rank: "updated", descending: false },
+      ),
+      gen.int(1, 4),
+      (rows, order, limit) =>
+        run(
+          Effect.gen(function* () {
+            const source = fakeSource("source-control");
+            source.lists(
+              rows.map(([rank, hour], index) =>
+                found(
+                  index + 1,
+                  `2026-01-01T0${hour}:00:00Z`,
+                  rank === null ? {} : { ranks: { readiness: rank } },
+                ),
+              ),
+            );
+            const { engine } = yield* setup({ sources: [source.contribution], background: 0 });
+            yield* engine.read(false);
+            const paged: Array<number> = [];
+            let cursor: string | undefined;
+            do {
+              const page = yield* engine.list({ order, limit, cursor });
+              paged.push(...page.items.map((item) => item.number));
+              cursor = page.next ?? undefined;
+            } while (cursor !== undefined);
+            const keyOf = (number: number) => {
+              const [rank, hour] = rows[number - 1]!;
+              const ranked = order?.rank === "updated" ? hour : ((order && rank) ?? null);
+              return { ranked, hour, id: `${number}` };
+            };
+            const expected = rows
+              .map((_, index) => index + 1)
+              .toSorted((a, b) => {
+                const x = keyOf(a);
+                const y = keyOf(b);
+                if (x.ranked !== y.ranked) {
+                  if (x.ranked === null) return 1;
+                  if (y.ranked === null) return -1;
+                  return order?.descending === false ? x.ranked - y.ranked : y.ranked - x.ranked;
+                }
+                return y.hour - x.hour || x.id.localeCompare(y.id);
+              });
+            expect(paged).toEqual(expected);
+          }),
+        ),
+    ),
+  );
+
   it("keeps same-named repositories on different hosts apart when listing a project", () =>
     run(
       Effect.gen(function* () {

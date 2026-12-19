@@ -59,7 +59,7 @@ const CEILINGS = {
   "threads.history page": { bytes: 145_200 },
   "big tool output in the lists": { bytes: 0 },
   "big tool output on the thread": { items: 24, bytes: 31_150 },
-  "agent's MCP tools": { bytes: 103_800, tools: 182 },
+  "agent's MCP tools": { bytes: 104_600, tools: 183 },
   "agent's short MCP tools": { bytes: 9_400, tools: 8 },
   "agent's listing of the user's MCP tools": { bytes: 24_500 },
   "agent's tool search page": { bytes: 8_060, tools: 8 },

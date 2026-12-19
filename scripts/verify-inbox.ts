@@ -102,6 +102,40 @@ const checkInbox = async () => {
   const missing = itemAt("/issues/" + removed.number);
   passed("Fresh kernel read the two issues and pull request from loopback GitHub");
 
+  const onGitHub = { source: "source-control", account: "github.com" };
+  const choices = S.decodeUnknownSync(
+    S.Struct({
+      sorts: S.Array(S.Struct({ id: S.String })),
+      filters: S.Array(S.Struct({ id: S.String })),
+    }),
+  )(await run("inbox.filters", onGitHub));
+  assert.ok(choices.sorts.some((sort) => sort.id === "readiness"));
+  assert.ok(choices.filters.some((filter) => filter.id === "author"));
+  const narrowed = { ...onGitHub, sort: "readiness", filters: { author: login, kind: "issue" } };
+  const issues = S.decodeUnknownSync(S.Struct({ items: S.Array(S.Struct({ id: S.String })) }));
+  assert.deepEqual(
+    issues(await run("inbox.list", narrowed))
+      .items.map((item) => item.id)
+      .toSorted(),
+    [bug.id, missing.id].toSorted(),
+  );
+  const mcpListed = await overMcp(
+    home,
+    async (request) => {
+      const params = { name: "inbox_list", arguments: narrowed };
+      const result = await request("tools/call", params);
+      steps.push({ action: "un mcp --level auto " + JSON.stringify(params), result });
+      const reply = S.decodeUnknownSync(
+        S.Struct({ content: S.Array(S.Struct({ text: S.String })) }),
+      )(result);
+      return issues(JSON.parse(reply.content[0]?.text ?? "{}"));
+    },
+    "auto",
+    env,
+  );
+  assert.equal(mcpListed.items.length, 2);
+  passed("CLI and MCP sorted and filtered by the code host's own sorts and filters");
+
   const input = {
     modelSelection: { instanceId: "scripted", model: "scripted-model" },
     accessMode: "auto",

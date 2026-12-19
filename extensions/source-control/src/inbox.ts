@@ -98,6 +98,62 @@ const whyRefused = (error: Refused) => error.detail ?? error.reason;
 const accountWide = (error: Refused) =>
   error.reason === "rate-limited" || error.reason === "unauthenticated";
 
+export const filters: ReadonlyArray<InboxSource.Filter> = [
+  { id: "author", title: "Author", icon: "account" },
+  { id: "labels", title: "Labels", icon: "hash" },
+  {
+    id: "review",
+    title: "Review",
+    icon: "eye",
+    values: [
+      { value: "approved", title: "Approved" },
+      { value: "changes-requested", title: "Changes requested" },
+      { value: "review-required", title: "Review required" },
+    ],
+  },
+  {
+    id: "checks",
+    title: "Checks",
+    icon: "passed",
+    values: [
+      { value: "passing", title: "Passing" },
+      { value: "failing", title: "Failing" },
+      { value: "pending", title: "Pending" },
+    ],
+  },
+];
+
+export const sorts: ReadonlyArray<InboxSource.Sort> = [
+  { id: "readiness", title: "Merge readiness", icon: "merge", rank: "readiness", descending: true },
+  { id: "blocked", title: "Blocked on me", icon: "attention", rank: "blocked", descending: true },
+];
+
+const facetsOf = (entries: Record<string, ReadonlyArray<string | null | undefined>>) =>
+  Object.fromEntries(
+    Object.entries(entries).flatMap(([id, values]) => {
+      const present = values.filter((value): value is string => typeof value === "string");
+      return present.length === 0 ? [] : [[id, present]];
+    }),
+  );
+
+const readinessOf = (item: {
+  readonly isDraft: boolean;
+  readonly reviewDecision?: string | null | undefined;
+  readonly checksState?: string | null | undefined;
+  readonly mergeability?: string | undefined;
+}) => {
+  if (
+    item.isDraft ||
+    item.reviewDecision === "changes-requested" ||
+    item.checksState === "failing" ||
+    item.mergeability === "conflicting"
+  ) {
+    return 0;
+  }
+  if (item.reviewDecision !== "approved") return 1;
+  return item.checksState === "pending" ? 2 : 3;
+};
+
 const pullRequestRow = (
   item: {
     readonly number: number;
@@ -106,19 +162,41 @@ const pullRequestRow = (
     readonly state: "open" | "closed" | "merged";
     readonly isDraft: boolean;
     readonly updatedAt: string;
+    readonly author?: { readonly login: string } | null | undefined;
+    readonly labels?: ReadonlyArray<{ readonly name: string }> | undefined;
+    readonly reviewDecision?: string | null | undefined;
+    readonly checksState?: string | null | undefined;
+    readonly mergeability?: string | undefined;
   },
   repository: string,
   involvement: "reviewing" | "authored",
-): Involved => ({
-  kind: "pull_request",
-  repository,
-  number: item.number,
-  title: item.title,
-  url: item.url,
-  state: item.isDraft && item.state === "open" ? "draft" : item.state,
-  reason: involvement === "reviewing" ? "review_requested" : "authored",
-  updatedAt: item.updatedAt,
-});
+): Involved => {
+  const readiness = readinessOf(item);
+  const awaitsAuthor =
+    item.reviewDecision === "changes-requested" ||
+    item.checksState === "failing" ||
+    item.mergeability === "conflicting";
+  return {
+    kind: "pull_request",
+    repository,
+    number: item.number,
+    title: item.title,
+    url: item.url,
+    state: item.isDraft && item.state === "open" ? "draft" : item.state,
+    reason: involvement === "reviewing" ? "review_requested" : "authored",
+    updatedAt: item.updatedAt,
+    facets: facetsOf({
+      author: [item.author?.login],
+      labels: (item.labels ?? []).map((label) => label.name),
+      review: [item.reviewDecision],
+      checks: [item.checksState],
+    }),
+    ranks: {
+      readiness,
+      blocked: involvement === "reviewing" || awaitsAuthor ? 2 : 0,
+    },
+  };
+};
 
 const pullRequests = (
   connection: Searches,
@@ -168,6 +246,8 @@ const issueRow = (
     readonly url: string;
     readonly state: { readonly category: string };
     readonly updatedAt: string;
+    readonly author?: { readonly login: string } | null | undefined;
+    readonly labels?: ReadonlyArray<{ readonly name: string }> | undefined;
   },
   repository: string,
   involvement: "assigned" | "authored" | "mentioned",
@@ -180,6 +260,11 @@ const issueRow = (
   state: item.state.category === "closed" ? "closed" : "open",
   reason: involvement,
   updatedAt: item.updatedAt,
+  facets: facetsOf({
+    author: [item.author?.login],
+    labels: (item.labels ?? []).map((label) => label.name),
+  }),
+  ranks: { blocked: involvement === "assigned" ? 1 : 0 },
 });
 
 const issues = (
@@ -554,6 +639,6 @@ export const make = <P, A extends Account>(options: Options<P, A>): InboxSource.
 
 export const register = <P, A extends Account>(options: Options<P, A>) =>
   ExtensionPoint.contribute(InboxSource.point, {
-    descriptor: { title: "Code hosts" },
+    descriptor: { title: "Code hosts", filters, sorts },
     implementation: make(options),
   });

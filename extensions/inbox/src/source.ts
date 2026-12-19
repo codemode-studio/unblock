@@ -2,8 +2,35 @@ import { ExtensionPoint } from "@unblock/sdk";
 import type * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-/** What reads items for the inbox, such as the code hosts. */
-export const Descriptor = Schema.Struct({ title: Schema.String });
+export const Value = Schema.Struct({ value: Schema.String, title: Schema.String });
+export type Value = typeof Value.Type;
+
+/** A way to narrow the inbox by the values items carry under its id in `Found.facets`. */
+export const Filter = Schema.Struct({
+  id: Schema.String,
+  title: Schema.String,
+  icon: Schema.optional(Schema.String),
+  /** Every value it takes; without them, the values stored items carry are offered. */
+  values: Schema.optional(Schema.Array(Value)),
+});
+export type Filter = typeof Filter.Type;
+
+/** An order by the number items carry under `rank` in `Found.ranks`; items without one come last. */
+export const Sort = Schema.Struct({
+  id: Schema.String,
+  title: Schema.String,
+  icon: Schema.optional(Schema.String),
+  rank: Schema.String,
+  descending: Schema.Boolean,
+});
+export type Sort = typeof Sort.Type;
+
+/** What reads items for the inbox, such as the code hosts, and how its items can be narrowed and ordered. */
+export const Descriptor = Schema.Struct({
+  title: Schema.String,
+  filters: Schema.optional(Schema.Array(Filter)),
+  sorts: Schema.optional(Schema.Array(Sort)),
+});
 export type Descriptor = typeof Descriptor.Type;
 
 export const Kind = Schema.Literals(["pull_request", "issue"]);
@@ -30,6 +57,10 @@ export interface Found {
   readonly updatedAt: string;
   /** The project whose repository it belongs to. */
   readonly project?: string;
+  /** Its values for each of the source's filters, by filter id. */
+  readonly facets?: Readonly<Record<string, ReadonlyArray<string>>>;
+  /** Its number for each of the source's sorts, by rank. */
+  readonly ranks?: Readonly<Record<string, number>>;
 }
 
 /** A project the inbox reads, and its folder on this machine. */

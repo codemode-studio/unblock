@@ -5,6 +5,9 @@ import { Kind, Reason, State } from "./source.ts";
 
 const Time = Schema.NullOr(Schema.String);
 
+export const Status = Schema.Literals(["active", "snoozed", "done"]);
+export type Status = typeof Status.Type;
+
 export const Item = Schema.Struct({
   id: Schema.String,
   source: Schema.String,
@@ -22,6 +25,8 @@ export const Item = Schema.Struct({
   snoozedUntil: Time,
   doneAt: Time,
   goneAt: Time,
+  facets: Schema.optional(Schema.Record(Schema.String, Schema.Array(Schema.String))),
+  ranks: Schema.optional(Schema.Record(Schema.String, Schema.Number)),
 });
 export type Item = typeof Item.Type;
 

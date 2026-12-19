@@ -65,6 +65,21 @@ interface Listed {
   }>;
 }
 
+interface Choices {
+  readonly sorts: ReadonlyArray<{ readonly id: string }>;
+  readonly filters: ReadonlyArray<{
+    readonly id: string;
+    readonly values: ReadonlyArray<{ readonly value: string; readonly title: string }>;
+  }>;
+}
+
+const offered = (choices: Choices) => ({
+  sorts: choices.sorts.map((sort) => sort.id),
+  filters: choices.filters.map((filter) => filter.id),
+});
+
+const titles = (page: Listed) => page.items.map((item) => item.title);
+
 const children: Array<NodeChildProcess.ChildProcess> = [];
 const homes: Array<string> = [];
 let github: Awaited<ReturnType<typeof makeFakeGitHub>>;
@@ -387,6 +402,77 @@ describe("the inbox", () => {
       );
       expect(all.items.map((item) => item.title)).not.toContain("Nobody asked");
       expect(all.items.map((item) => item.title)).not.toContain("Not for you");
+    },
+  );
+
+  it(
+    "sorts and filters by what each source offers, and only by what every source offers across them",
+    SLOW,
+    async () => {
+      const onGitHub = { source: "source-control", account: "github.com" };
+      const before = await kernel.run(
+        Effect.gen(function* () {
+          yield* invoke("inbox.refresh", {});
+          return {
+            all: yield* invoke<Choices>("inbox.filters", {}),
+            hosts: yield* invoke<Choices>("inbox.filters", onGitHub),
+            byAuthor: yield* listed({ ...onGitHub, filters: { author: "donnes-work" } }),
+            blocked: yield* listed({ sort: "blocked", filters: { status: "active" } }),
+            unknown: yield* refusal("inbox.list", { filters: { size: "large" } }),
+          };
+        }),
+      );
+      const inbox = ["status", "kind", "state", "reason", "project"];
+      const hosts = ["author", "review", "checks"];
+      expect(offered(before.hosts)).toEqual({
+        sorts: ["updated", "oldest", "readiness", "blocked"],
+        filters: [...inbox, ...hosts],
+      });
+      expect(offered(before.all)).toEqual(offered(before.hosts));
+      expect(before.hosts.filters.find((filter) => filter.id === "author")?.values).toEqual([
+        { value: "donnes-personal", title: "donnes-personal" },
+        { value: "donnes-work", title: "donnes-work" },
+      ]);
+      expect(titles(before.byAuthor).toSorted()).toEqual([
+        "Hidden folders are slow",
+        "Sync folders in parallel",
+        "Tile cache grows",
+      ]);
+      expect(new Set(titles(before.blocked).slice(0, 2))).toEqual(
+        new Set(["Sync folders in parallel", "Cache the colour profiles"]),
+      );
+      expect(before.unknown).toBe(
+        "inbox.list failed: The inbox has no filter size. inbox.filters lists them.",
+      );
+
+      install(kernel.home, "inbox-fixture");
+      const fixture = NodePath.join(
+        kernel.home,
+        "spaces",
+        "default",
+        "extensions",
+        "inbox-fixture",
+      );
+      const across = await kernel.run(
+        Effect.gen(function* () {
+          yield* until((all) => all.get("inbox-fixture")?.state === "active");
+          return {
+            all: yield* invoke<Choices>("inbox.filters", {}),
+            hosts: yield* invoke<Choices>("inbox.filters", onGitHub),
+          };
+        }),
+      );
+      expect(offered(across.all)).toEqual({ sorts: ["updated", "oldest"], filters: inbox });
+      expect(offered(across.hosts)).toEqual(offered(before.hosts));
+
+      NodeFS.rmSync(fixture, { recursive: true, force: true });
+      const after = await kernel.run(
+        Effect.gen(function* () {
+          yield* until((all) => all.size > 0 && !all.has("inbox-fixture"));
+          return yield* invoke<Choices>("inbox.filters", {});
+        }),
+      );
+      expect(offered(after)).toEqual(offered(before.all));
     },
   );
 

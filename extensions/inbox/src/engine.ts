@@ -13,7 +13,7 @@ import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
-import { type Item, Items, MAX_ITEMS, type SourceStatus, Sources } from "./model.ts";
+import { type Item, Items, MAX_ITEMS, type SourceStatus, Sources, type Status } from "./model.ts";
 import type * as Source from "./source.ts";
 
 export const FOLLOWED_MS = 2 * 60 * 1_000;
@@ -31,14 +31,27 @@ export interface Options {
   readonly started: Effect.Effect<void>;
 }
 
-export interface Filter {
+export interface Order {
+  readonly rank: string | undefined;
+  readonly descending: boolean;
+}
+
+export interface ItemScope {
+  readonly source?: string | undefined;
+  readonly account?: string | undefined;
+  readonly project?: string | undefined;
+}
+
+export interface Filter extends ItemScope {
   readonly kind?: Source.Kind | undefined;
   readonly reason?: Source.Reason | undefined;
   readonly state?: Source.State | undefined;
   readonly repository?: string | undefined;
-  readonly project?: string | undefined;
   readonly done?: boolean | undefined;
   readonly snoozed?: boolean | undefined;
+  readonly status?: Status | undefined;
+  readonly facets?: Readonly<Record<string, string>> | undefined;
+  readonly order?: Order | undefined;
   readonly limit: number;
   readonly cursor?: string | undefined;
 }
@@ -96,7 +109,37 @@ export const merged = (
     snoozedUntil: previous?.snoozedUntil ?? null,
     doneAt: reopened ? null : (previous?.doneAt ?? null),
     goneAt: null,
+    ...(found.facets === undefined ? {} : { facets: found.facets }),
+    ...(found.ranks === undefined ? {} : { ranks: found.ranks }),
   };
+};
+
+export const statusOf = (item: Item): Status =>
+  item.doneAt !== null ? "done" : item.snoozedUntil !== null ? "snoozed" : "active";
+
+export const inScope = (item: Item, scope: ItemScope) =>
+  (scope.source === undefined || item.source === scope.source) &&
+  (scope.account === undefined ||
+    item.account === scope.account ||
+    item.account.startsWith(`${scope.account}/`));
+
+export const valuesOf = (
+  item: Item,
+  id: string,
+  projectsOf: (item: Item) => ReadonlyArray<string>,
+): ReadonlyArray<string> => {
+  switch (id) {
+    case "kind":
+      return [item.kind];
+    case "state":
+      return [item.state];
+    case "reason":
+      return [item.reason];
+    case "project":
+      return projectsOf(item);
+    default:
+      return item.facets?.[id] ?? [];
+  }
 };
 
 const matchesBase = (
@@ -104,12 +147,16 @@ const matchesBase = (
   filter: Filter,
   projectsOf: (item: Item) => ReadonlyArray<string>,
 ) =>
+  inScope(item, filter) &&
   (filter.kind === undefined || item.kind === filter.kind) &&
   (filter.reason === undefined || item.reason === filter.reason) &&
   (filter.state === undefined || item.state === filter.state) &&
   (filter.repository === undefined ||
     item.repository.toLowerCase() === filter.repository.toLowerCase()) &&
-  (filter.project === undefined || projectsOf(item).includes(filter.project));
+  (filter.project === undefined || projectsOf(item).includes(filter.project)) &&
+  Object.entries(filter.facets ?? {}).every(([id, value]) =>
+    valuesOf(item, id, projectsOf).includes(value),
+  );
 
 const isUnread = (item: Item) =>
   item.seenAt === null &&
@@ -120,15 +167,51 @@ const isUnread = (item: Item) =>
 const newestFirst = (a: Item, b: Item) =>
   b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id);
 
-const cursorOf = (item: Item) => `${item.updatedAt}|${item.id}`;
+interface Position {
+  readonly rank: number | undefined;
+  readonly updatedAt: string;
+  readonly id: string;
+}
 
-const afterCursor = (cursor: string | undefined) => {
+const positionOf = (item: Item, order: Order | undefined): Position => ({
+  rank:
+    order?.rank === undefined
+      ? undefined
+      : order.rank === "updated"
+        ? Date.parse(item.updatedAt)
+        : item.ranks?.[order.rank],
+  updatedAt: item.updatedAt,
+  id: item.id,
+});
+
+const compareBy =
+  (order: Order | undefined) =>
+  (a: Position, b: Position): number => {
+    if (a.rank !== b.rank) {
+      if (a.rank === undefined) return 1;
+      if (b.rank === undefined) return -1;
+      return order?.descending === false ? a.rank - b.rank : b.rank - a.rank;
+    }
+    return b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id);
+  };
+
+const cursorOf = (position: Position, order: Order | undefined) =>
+  `${order?.rank === undefined ? "" : `${position.rank ?? ""}|`}${position.updatedAt}|${position.id}`;
+
+const afterCursor = (cursor: string | undefined, order: Order | undefined) => {
   if (cursor === undefined) return () => true;
-  const split = cursor.indexOf("|");
-  const updatedAt = cursor.slice(0, split);
-  const id = cursor.slice(split + 1);
-  return (item: Item) =>
-    item.updatedAt < updatedAt || (item.updatedAt === updatedAt && item.id > id);
+  let rest = cursor;
+  let rank: number | undefined;
+  if (order?.rank !== undefined) {
+    const split = rest.indexOf("|");
+    const raw = rest.slice(0, split);
+    rank = raw === "" ? undefined : Number(raw);
+    rest = rest.slice(split + 1);
+  }
+  const split = rest.indexOf("|");
+  const pivot = { rank, updatedAt: rest.slice(0, split), id: rest.slice(split + 1) };
+  const compare = compareBy(order);
+  return (item: Item) => compare(positionOf(item, order), pivot) > 0;
 };
 
 const marked = (item: Item, mark: Mark, now: string): Item => {
@@ -467,16 +550,24 @@ export const make = Effect.fnUntraced(function* (options: Options) {
       return { read: true, sources: yield* read(fresh) };
     });
 
+  const projectsLookup = (needed: boolean) =>
+    Effect.map(
+      needed ? knownProjects : Effect.succeed(undefined),
+      (projects) => (item: Item) =>
+        projects?.[projectsKey(item.source, item.account, item.repository)] ?? [],
+    );
+
   const list = (filter: Filter) =>
     Effect.gen(function* () {
-      const projects = filter.project === undefined ? undefined : yield* knownProjects;
-      const projectsOf = (item: Item) =>
-        projects?.[projectsKey(item.source, item.account, item.repository)] ?? [];
+      const projectsOf = yield* projectsLookup(
+        filter.project !== undefined || filter.facets?.project !== undefined,
+      );
       const base = (yield* items.query()).filter((item) => matchesBase(item, filter, projectsOf));
-      const visible = base.filter(
-        (item) =>
-          (filter.done === true || item.doneAt === null) &&
-          (filter.snoozed === true || item.snoozedUntil === null),
+      const visible = base.filter((item) =>
+        filter.status !== undefined
+          ? statusOf(item) === filter.status
+          : (filter.done === true || item.doneAt === null) &&
+            (filter.snoozed === true || item.snoozedUntil === null),
       );
       let active = 0;
       let snoozed = 0;
@@ -486,15 +577,34 @@ export const make = Effect.fnUntraced(function* (options: Options) {
         else if (item.snoozedUntil !== null) snoozed++;
         else active++;
       }
-      const matching = visible.filter(afterCursor(filter.cursor)).toSorted(newestFirst);
+      const compare = compareBy(filter.order);
+      const matching = visible
+        .filter(afterCursor(filter.cursor, filter.order))
+        .map((item) => ({ item, position: positionOf(item, filter.order) }))
+        .toSorted((a, b) => compare(a.position, b.position));
       const page = matching.slice(0, filter.limit);
+      const last = page.at(-1);
       return {
-        items: page,
+        items: page.map(({ item }) => item),
         unread: visible.filter(isUnread).length,
         counts: { active, snoozed, done },
-        next: matching.length > filter.limit && page.length > 0 ? cursorOf(page.at(-1)!) : null,
+        next:
+          matching.length > filter.limit && last !== undefined
+            ? cursorOf(last.position, filter.order)
+            : null,
         sources: yield* status,
       };
+    });
+
+  const scoped = (wanted: ItemScope) =>
+    Effect.gen(function* () {
+      const projectsOf = yield* projectsLookup(true);
+      const stored = (yield* items.query()).filter(
+        (item) =>
+          inScope(item, wanted) &&
+          (wanted.project === undefined || projectsOf(item).includes(wanted.project)),
+      );
+      return { items: stored, projectsOf };
     });
 
   const unreadCount = Stream.suspend(() => {
@@ -652,6 +762,7 @@ export const make = Effect.fnUntraced(function* (options: Options) {
   return {
     start,
     list,
+    scoped,
     unreadCount,
     read,
     refresh,
