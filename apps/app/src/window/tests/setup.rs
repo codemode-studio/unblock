@@ -158,8 +158,10 @@ fn setup_only_advances_after_saves_and_only_offers_optional_extensions() {
     assert!(rt.find("setup-provider-scripted").is_none());
     setup_click(&mut rt, "setup-continue");
     assert!(
-        rt.find("model-mini").is_some(),
-        "Setup should preselect Codex"
+        element(&rt, "setting-model")
+            .label
+            .is_some_and(|l| l.contains("Codex, Mini")),
+        "Setup should preselect Codex's first model"
     );
     setup_click(&mut rt, "setup-back");
     reply(
@@ -167,10 +169,10 @@ fn setup_only_advances_after_saves_and_only_offers_optional_extensions() {
         &next_page_rpc(&rx, "threads.providers"),
         setup_catalog(),
     );
-    setup_click(&mut rt, "setup-provider-claudeAgent");
+    setup_click(&mut rt, "setup-connect-claudeAgent");
     setup_click(&mut rt, "provider-copy-command");
     assert_eq!(clipboard.content().unwrap().text(), "claude auth login");
-    setup_click(&mut rt, "setup-continue");
+    setup_click(&mut rt, "setup-connect-claudeAgent");
     let refresh = next_page_rpc(&rx, "agent-claude.refresh");
     reply(&mut rt, &refresh, setup_catalog()[3].clone());
     reply(
@@ -178,45 +180,30 @@ fn setup_only_advances_after_saves_and_only_offers_optional_extensions() {
         &next_page_rpc(&rx, "threads.providers"),
         setup_catalog(),
     );
-    setup_click(&mut rt, "setup-provider-codex");
+    assert!(shows(&rt, "Sign-in incomplete. Finish in the terminal."));
     setup_click(&mut rt, "setup-continue");
-    rt.click("setup-model-search");
-    rt.paste("lar");
-    rt.frame(0.2);
-    assert!(rt.find("model-mini").is_none());
-    for key in [
-        "model-large",
-        "effort",
-        "effort-high",
-        "speed",
-        "speed-menu-fast",
-        "setup-continue",
-    ] {
-        setup_click(&mut rt, key);
-    }
-    let selected = element(&rt, "model-large");
-    let right = selected.rect[0] + selected.rect[2];
-    assert!(
-        rt.elements().iter().any(|e| e.role == "icon"
-            && e.path.starts_with(&selected.path)
-            && e.rect[0] > right - 24.),
-        "the selected model check belongs at the right edge"
+    setup_click(&mut rt, "setting-model");
+    reply(
+        &mut rt,
+        &next_page_rpc(&rx, "threads.providers"),
+        setup_catalog(),
     );
+    setup_click(&mut rt, "model-large");
     let save = next_page_rpc(&rx, "settings.set");
     let value = &save["params"]["input"]["value"];
     assert_eq!(save["params"]["input"]["id"], "threads.defaultModel");
     assert_eq!(value["instanceId"], "codex");
     assert_eq!(value["model"], "large");
-    let options = value["options"].as_array().unwrap();
-    assert!(options.contains(&json!({"id":"effort","value":"high"})));
-    assert!(options.contains(&json!({"id":"fastMode","value":true})));
-    assert!(rt.find("setup-model").is_some());
     assert!(!element(&rt, "setup-continue").focusable);
     reply(
         &mut rt,
         &save,
         json!({"id":"threads.defaultModel","value":value}),
     );
+    press(&mut rt, rune::Key::Escape);
+    rt.frame(0.2);
+    assert!(rt.find("page-setup").is_some());
+    setup_click(&mut rt, "setup-continue");
     reply(
         &mut rt,
         &next_page_rpc(&rx, "extensions.list"),
@@ -256,6 +243,198 @@ fn setup_only_advances_after_saves_and_only_offers_optional_extensions() {
         rx.try_recv().is_err(),
         "cancel must not mark setup complete"
     );
+}
+
+fn open_setup_providers(catalog: Value) -> (Runtime<Window>, Receiver<Value>) {
+    let (mut rt, rx) = live_header();
+    workspace_action(&mut rt, "open-setup");
+    rt.frame(0.2);
+    let space = next_page_rpc(&rx, "spaces.current");
+    let machine = next_page_rpc(&rx, "machines.status");
+    reply(
+        &mut rt,
+        &space,
+        json!({"space":{"id":"default","name":"Lab"}}),
+    );
+    reply(&mut rt, &machine, json!({"name":"Studio"}));
+    setup_click(&mut rt, "setup-continue");
+    reply(
+        &mut rt,
+        &next_page_rpc(&rx, "import.sources"),
+        json!({"sources":[]}),
+    );
+    setup_click(&mut rt, "setup-continue");
+    reply(&mut rt, &next_page_rpc(&rx, "threads.providers"), catalog);
+    (rt, rx)
+}
+
+fn signed_in(id: &str, name: &str, driver: &str, slug: &str) -> Value {
+    json!({"id":id,"name":name,"driver":driver,"available":true,"installed":true,
+           "auth":{"status":"authenticated"},"textGeneration":true,"textFromCode":driver == "claudeAgent",
+           "models":[{"slug":slug,"name":slug}]})
+}
+
+#[test]
+fn setup_connects_several_providers_and_selects_none() {
+    let antigravity_signed_out = json!({"id":"antigravity","name":"Antigravity","driver":"antigravity",
+        "installed":true,"available":false,"auth":{"status":"unauthenticated"},"canAuthenticate":true,
+        "authMethods":[{"id":"oauth-personal","name":"Google account","type":"agent"}],"models":[]});
+    let claude_signed_out = setup_catalog()[3].clone();
+    let codex_missing = json!({"id":"codex","name":"Codex","driver":"codex","installed":false,
+        "available":false,"models":[]});
+    let (mut rt, rx) = open_setup_providers(json!([
+        antigravity_signed_out,
+        claude_signed_out,
+        codex_missing
+    ]));
+    assert!(shows(&rt, "Connect your providers"));
+    assert!(
+        rt.find("setup-manage-providers").is_none(),
+        "the settings gear beside the provider list is gone"
+    );
+    assert!(shows(&rt, "Not installed"));
+    assert_eq!(
+        element(&rt, "setup-connect-codex").label.as_deref(),
+        Some("Refresh")
+    );
+    assert!(
+        !element(&rt, "setup-continue").focusable,
+        "Continue waits for a usable provider"
+    );
+
+    setup_click(&mut rt, "setup-connect-antigravity");
+    let sub = rx.try_recv().expect("threads.providerAuth subscribe");
+    assert_eq!(sub["params"]["id"], "threads.providerAuth");
+    let start = next_page_rpc(&rx, "threads.providerAuthStart");
+    assert_eq!(start["params"]["input"]["instanceId"], "antigravity");
+    reply(
+        &mut rt,
+        &start,
+        json!({"instanceId":"antigravity","phase":"succeeded","message":"Signed in.","interaction":null}),
+    );
+    let antigravity = signed_in("antigravity", "Antigravity", "antigravity", "gemini");
+    reply(
+        &mut rt,
+        &next_page_rpc(&rx, "threads.providers"),
+        json!([antigravity, setup_catalog()[3], codex_missing]),
+    );
+    assert!(rt.find("setup-connect-antigravity").is_none());
+    assert!(element(&rt, "setup-continue").focusable);
+
+    setup_click(&mut rt, "setup-connect-claudeAgent");
+    assert_eq!(
+        rx.try_recv().expect("end the Antigravity sign-in stream")["method"],
+        "@effect/rpc/Interrupt"
+    );
+    assert!(rt.find("provider-copy-command").is_some());
+    assert_eq!(
+        element(&rt, "setup-connect-claudeAgent").label.as_deref(),
+        Some("Check sign-in")
+    );
+    setup_click(&mut rt, "setup-connect-claudeAgent");
+    let probe = next_page_rpc(&rx, "agent-claude.refresh");
+    reply(&mut rt, &probe, json!({}));
+    let claude = signed_in("claudeAgent", "Claude Code", "claudeAgent", "sonnet");
+    reply(
+        &mut rt,
+        &next_page_rpc(&rx, "threads.providers"),
+        json!([antigravity, claude, codex_missing]),
+    );
+    assert!(rt.find("setup-connect-claudeAgent").is_none());
+    assert!(rt.find("provider-copy-command").is_none());
+    for id in ["antigravity", "claudeAgent", "codex"] {
+        let card = element(&rt, &format!("setup-provider-{id}"));
+        assert!(
+            card.border_color.is_none()
+                && !rt.elements().iter().any(|e| !e.exiting
+                    && e.path.starts_with(&card.path)
+                    && (e.role == "radio"
+                        || e.item_selected
+                        || (e.role == "icon" && e.rect[0] > card.rect[0] + card.rect[2] - 40.))),
+            "{id} must not look selected"
+        );
+    }
+}
+
+#[test]
+fn setup_model_step_saves_the_default_fallback_and_text_generation_models() {
+    let codex = setup_catalog()[2].clone();
+    let claude = signed_in("claudeAgent", "Claude Code", "claudeAgent", "sonnet");
+    let catalog = json!([codex, claude]);
+    let (mut rt, rx) = open_setup_providers(catalog.clone());
+    setup_click(&mut rt, "setup-continue");
+    let rows = [
+        ("provider-default-model-row", "setting-model"),
+        ("provider-fallback-model-row", "setting-fallback-model"),
+        ("provider-writer-row", "setting-writer"),
+    ];
+    for (row, trigger) in rows {
+        let line = rect(&rt, row);
+        let face = rect(&rt, trigger);
+        assert_eq!(line[3], 43., "{row} keeps the Providers page row height");
+        assert!(
+            (face[0] + face[2] - line[0] - line[2]).abs() <= 1.,
+            "{trigger} sits at the right of {row}"
+        );
+    }
+    assert!(
+        rect(&rt, "provider-new-threads-heading")[1] < rect(&rt, "provider-default-model-row")[1]
+    );
+    assert!(
+        rect(&rt, "provider-text-generation-heading")[1]
+            > rect(&rt, "provider-fallback-model-row")[1]
+    );
+    assert!(rt.find("setup-model-search").is_none());
+
+    for (trigger, pick, id, value) in [
+        (
+            "setting-fallback-model",
+            "model-mini",
+            "threads.fallbackModel",
+            json!({"instanceId":"codex","model":"mini"}),
+        ),
+        (
+            "setting-writer",
+            "model-sonnet",
+            "threads.writer",
+            json!({"agent":"claudeAgent","model":"sonnet"}),
+        ),
+        (
+            "setting-model",
+            "model-large",
+            "threads.defaultModel",
+            json!({"instanceId":"codex","model":"large"}),
+        ),
+    ] {
+        setup_click(&mut rt, trigger);
+        reply(
+            &mut rt,
+            &next_page_rpc(&rx, "threads.providers"),
+            catalog.clone(),
+        );
+        if trigger == "setting-writer" {
+            assert!(
+                rt.find("rail-codex").is_none(),
+                "the writer offers only agents that write without running commands"
+            );
+        }
+        setup_click(&mut rt, pick);
+        let save = next_page_rpc(&rx, "settings.set");
+        assert_eq!(save["params"]["input"]["id"], id);
+        assert_eq!(save["params"]["input"]["layer"], "user");
+        let saved = &save["params"]["input"]["value"];
+        for (field, expected) in value.as_object().unwrap() {
+            assert_eq!(&saved[field], expected, "{id}.{field}");
+        }
+        reply(&mut rt, &save, json!({"id":id,"value":saved}));
+        if rt.find("model-menu").is_some() {
+            press(&mut rt, rune::Key::Escape);
+            rt.frame(0.2);
+        }
+        assert!(rt.find("page-setup").is_some());
+    }
+    setup_click(&mut rt, "setup-continue");
+    next_page_rpc(&rx, "extensions.list");
 }
 
 #[test]

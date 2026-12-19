@@ -1,7 +1,6 @@
 const ui = require("@rune/ui");
 const rpc = require("./rpc");
 const createProviders = require("./providers");
-const { settingsModelPicker } = require("./pickers");
 const {
   agentIcon,
   box,
@@ -22,8 +21,8 @@ const {
 const STEP_META = {
   space: { label: "Space", title: "Welcome to Unblock" },
   import: { label: "Import", title: "Import from another tool" },
-  provider: { label: "Provider", title: "Choose a provider" },
-  model: { label: "Model", title: "Model for new threads" },
+  provider: { label: "Providers", title: "Connect your providers" },
+  model: { label: "Models", title: "Choose your models" },
   extensions: { label: "Extensions", title: "Choose extensions" },
 };
 
@@ -112,8 +111,6 @@ module.exports = function createSetup({
   let listKey;
   let toggleKey;
   let copied;
-  let model;
-  let inline;
   let error;
 
   function stepList() {
@@ -152,7 +149,6 @@ module.exports = function createSetup({
     importRunKey = null;
     importError = null;
     extensions = null;
-    model = null;
     copied = false;
     error = null;
     if (ctx.connected) fetchSpace();
@@ -165,18 +161,7 @@ module.exports = function createSetup({
     if (stepId === "import" && !importSources && !importSourcesKey && ctx.connected) {
       importSourcesKey = invoke("import.sources", {});
     }
-    if (stepId === "provider") providers.start(model?.instanceId);
-    if (stepId === "model") {
-      const p = providers.selected();
-      const current = providers.modelValue();
-      if (model?.instanceId !== p.id || !p.models.some((m) => m.slug === model.model)) {
-        model =
-          current?.instanceId === p.id && p.models.some((m) => m.slug === current.model)
-            ? current
-            : { instanceId: p.id, model: p.models[0].slug };
-      }
-      inline = { query: "" };
-    }
+    if (stepId === "provider") providers.start();
     if (stepId === "extensions" && !extensions && !listKey) {
       listKey = invoke("extensions.list", {});
     }
@@ -297,10 +282,10 @@ module.exports = function createSetup({
       go("provider");
     } else if (stepId === "provider") {
       if (providers.canContinue()) go("model");
-      else if (providers.noOptions()) open("providers");
-      else providers.check();
     } else if (stepId === "model") {
-      providers.saveDefault(model, () => go("extensions"));
+      const suggested = providers.suggestedModel();
+      if (!suggested || suggested === providers.modelValue()) go("extensions");
+      else providers.saveDefault(suggested, () => go("extensions"));
     } else close({ completed: true });
   }
 
@@ -711,9 +696,7 @@ module.exports = function createSetup({
   function actionTitle() {
     if (stepId === "extensions") return "Open space";
     if (stepId === "space" && !space && error) return "Retry";
-    if (stepId !== "provider" || providers.canContinue()) return "Continue";
-    if (providers.noOptions()) return "Manage providers";
-    return providers.selected()?.auth?.status === "unauthenticated" ? "Check sign-in" : "Refresh";
+    return "Continue";
   }
 
   function render(chrome) {
@@ -725,19 +708,10 @@ module.exports = function createSetup({
       error || (stepId === "provider" || stepId === "model" ? providers.error() : null);
     let content;
     if (stepId === "model") {
-      inline.width = contentWidth;
-      const picker = settingsModelPicker({
-        inline,
-        value: model,
-        providers: [providers.selected()],
-        onChange: (value) => {
-          if (!busy()) model = value;
-        },
-      });
-      content = col({ key: "setup-body-model", w: "full", px: 6, shrink: false }, [
-        picker.content,
-        picker.options,
-      ]);
+      content = col(
+        { key: "setup-body-model", w: "full", px: 6, shrink: false },
+        providers.modelRows({ defaultValue: providers.suggestedModel(), writer: true, mt: 0 }),
+      );
     } else if (stepId === "provider") {
       content = col({ key: "setup-body-provider", w: "full", px: 6, shrink: false }, [
         providers.choices(contentWidth < 410),
@@ -805,7 +779,7 @@ module.exports = function createSetup({
                   title: actionTitle(),
                   compact: true,
                   primary: true,
-                  disabled: busy() || !!(stepId === "space" && space && !validName()),
+                  disabled: busy() || !!(stepId === "space" && space && !validName()) || check,
                   onPress: advance,
                 }),
               ]),

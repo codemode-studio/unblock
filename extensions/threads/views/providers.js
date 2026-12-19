@@ -41,6 +41,7 @@ const {
 
 const defaultModel = "threads.defaultModel";
 const fallbackModel = "threads.fallbackModel";
+const writerKey = "threads.writer";
 const hiddenModelsKey = "threads.hiddenModels";
 const modelPresetsKey = "threads.modelPresets";
 const modelOrderKey = "threads.modelOrder";
@@ -192,6 +193,12 @@ function heading(title, height = 35) {
   ]);
 }
 
+function modelHeading(key, title, mt) {
+  return row({ key, w: "full", mt, h: 32, align: "center", shrink: false }, [
+    label(title, "control", { size: 13, lineHeight: 18, weight: 500, color: "text-weak" }),
+  ]);
+}
+
 function sectionDivider(title) {
   return row({ w: "full", h: 24, align: "center", gap: 10, shrink: false }, [
     box({ grow: 1, h: 1, fill: "border-weak" }),
@@ -252,7 +259,7 @@ function isAuthActive(state) {
   );
 }
 
-module.exports = function createProviders({ invoke, subscribe, unsubscribe, open, ctx, host }) {
+module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx, host }) {
   let providers;
   let selectedId;
   let request;
@@ -279,6 +286,9 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
   let saved;
   let fallbackPicker;
   let savedFallback;
+  let writerPicker;
+  let savedWriter;
+  let connectingId = null;
   let pendingEnabled;
   let pendingHidden;
   let pendingInstances = {};
@@ -507,6 +517,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
     copied = false;
     picker = false;
     fallbackPicker = false;
+    writerPicker = false;
     modelDrag = null;
   }
 
@@ -514,6 +525,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
     revealed = null;
     picker = false;
     fallbackPicker = false;
+    writerPicker = false;
     copied = false;
     addModal = null;
     authMethodOpen = false;
@@ -543,6 +555,8 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
     error = null;
     saved = undefined;
     savedFallback = undefined;
+    savedWriter = undefined;
+    connectingId = null;
     setupSearch = "";
     setupSearchVersion++;
     addModal = null;
@@ -557,6 +571,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
     error = null;
     if (id !== defaultModel || value === undefined) picker = false;
     if (id !== fallbackModel || value === undefined) fallbackPicker = false;
+    if (id !== writerKey) writerPicker = false;
     const input = { id, layer: layerName };
     const key =
       value === undefined
@@ -658,6 +673,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
     else {
       if (id === defaultModel) saved = frame.result.value;
       if (id === fallbackModel) savedFallback = frame.result.value;
+      if (id === writerKey) savedWriter = frame.result.value;
       revealed = null;
       done?.();
     }
@@ -1652,13 +1668,12 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
     ]);
   }
 
-  function cards(items, narrow, { keyPrefix = "setup-provider-", onPick, badgeOf } = {}) {
+  function cards(items, narrow, { keyPrefix = "setup-provider-", onPick, badgeOf, actionOf } = {}) {
     if (!items.length) return [];
     return [
       row(
         { w: "full", cols: narrow ? 1 : 2, gap: 8, shrink: false },
         items.map((item) => {
-          const chosen = !badgeOf && item.id === selectedId;
           const badgeText = badgeOf?.(item);
           const itemReady = hasModels(item);
           const needsAuth = item.auth?.status === "unauthenticated";
@@ -1675,22 +1690,25 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
           return row(
             {
               key: keyPrefix + item.id,
-              role: badgeOf ? "button" : "radio",
               label: item.name,
-              selected: chosen,
-              focusable: !busy(),
-              onPress: busy() ? undefined : () => (onPick ? onPick(item) : select(item.id)),
+              ...(onPick
+                ? {
+                    role: "button",
+                    focusable: !busy(),
+                    onPress: busy() ? undefined : () => onPick(item),
+                    hover: "surface-2",
+                  }
+                : {}),
               w: "full",
               minW: 0,
               h: 54,
-              px: 13,
+              pl: 13,
+              pr: actionOf ? 12 : 13,
               align: "center",
               gap: 10,
               fill: "surface-1",
-              hover: "surface-2",
               radius: radius.lg,
               shadow: "raised",
-              ...(chosen ? { border: "border-focus", borderWidth: 1.5 } : {}),
             },
             [
               agentIcon(item.driver, 18, item.id, item.accentColor),
@@ -1703,11 +1721,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
               ]),
               badgeText
                 ? label(badgeText, "meta", { color: "text-weaker", shrink: false })
-                : chosen
-                  ? row({ w: 18, h: 18, radius: 9, fill: "accent", center: true, shrink: false }, [
-                      icon("check", "text-on-accent", 12),
-                    ])
-                  : null,
+                : (actionOf?.(item) ?? null),
             ],
           );
         }),
@@ -1769,16 +1783,14 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
             { key: searchId + "-list", w: "full", maxH: listMaxH, scrollY: true },
             filtered.length
               ? filtered.map((item, index) => {
-                  const chosen = rowKeyPrefix === "setup-provider-" && item.id === selectedId;
-                  const actionTitle = actionTitleOf(item, chosen);
+                  const actionTitle = actionTitleOf(item);
                   return col({ key: rowKeyPrefix + "wrap-" + item.id, w: "full", shrink: false }, [
                     index > 0 ? box({ w: "full", h: 1, fill: "border-weak", shrink: false }) : null,
                     row(
                       {
                         key: rowKeyPrefix + item.id,
-                        role: rowKeyPrefix === "setup-provider-" ? "radio" : "button",
+                        role: "button",
                         label: item.name,
-                        selected: chosen,
                         focusable: !busy(),
                         onPress: busy() ? undefined : () => onSelectRow(item),
                         w: "full",
@@ -1787,7 +1799,6 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
                         py: 8,
                         gap: 10,
                         align: "center",
-                        fill: chosen ? "surface-2" : undefined,
                         hover: "surface-hover",
                       },
                       [
@@ -1808,21 +1819,9 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
                             truncate: true,
                           }),
                         ]),
-                        chosen
-                          ? row(
-                              {
-                                w: 18,
-                                h: 18,
-                                radius: 9,
-                                fill: "accent",
-                                center: true,
-                                shrink: false,
-                              },
-                              [icon("check", "text-on-accent", 12)],
-                            )
-                          : actionTitle
-                            ? buttonFace({ title: actionTitle, compact: true, disabled: busy() })
-                            : null,
+                        actionTitle
+                          ? buttonFace({ title: actionTitle, compact: true, disabled: busy() })
+                          : null,
                       ],
                     ),
                   ]);
@@ -1838,28 +1837,67 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
     );
   }
 
+  function signInOpen(p) {
+    if (!p || connectingId !== p.id || hasModels(p) || p.auth?.status !== "unauthenticated")
+      return false;
+    if (p.canAuthenticate !== true) return true;
+    const state = activeAuthFor(p);
+    return (
+      authMethodsFor(p).length > 1 ||
+      !!authCall ||
+      !!authError ||
+      isAuthActive(state) ||
+      state?.phase === "failed"
+    );
+  }
+
+  function connect(p) {
+    select(p.id);
+    connectingId = p.id;
+    if (p.canAuthenticate === true && authMethodsFor(p).length <= 1) startSignIn(p);
+  }
+
+  function recheck(p) {
+    select(p.id);
+    refresh(true);
+  }
+
+  function connectAction(p) {
+    if (hasModels(p) || (signInOpen(p) && p.canAuthenticate === true)) return null;
+    const signedOut = p.installed !== false && p.auth?.status === "unauthenticated";
+    const checking = signedOut && connectingId === p.id;
+    return button({
+      key: "setup-connect-" + p.id,
+      title: !signedOut ? "Refresh" : checking ? "Check sign-in" : "Sign in",
+      compact: true,
+      disabled: busy() || !!authCall,
+      onPress: () => (signedOut && !checking ? connect(p) : recheck(p)),
+    });
+  }
+
   function choices(narrow) {
-    const p = active();
-    const allOptions = (providers ?? []).filter(setupOption);
-    const featured = allOptions.filter((item) => !acp(item) || hasModels(item));
-    const acpList = allOptions.filter((item) => acp(item) && !hasModels(item));
-    const hasReady = featured.some(hasModels);
-    const title = hasReady ? "Ready on this machine" : "Providers on this machine";
+    const configured = new Set(configuredProviders().map((item) => item.id));
+    const allOptions = (providers ?? []).filter(
+      (item) => item.installed === false || setupOption(item),
+    );
+    const featured = allOptions.filter((item) => !acp(item) || configured.has(item.id));
+    const acpList = allOptions.filter((item) => acp(item) && !configured.has(item.id));
+    const title = featured.some(hasModels) ? "Ready on this machine" : "Providers on this machine";
     const enabled = enabledAcpIds();
-    const needsAction = p && setupOption(p) && !hasModels(p);
+    const connecting = featured.find((item) => item.id === connectingId);
     return col({ key: "setup-provider-list", w: "full", gap: 10, shrink: false }, [
-      row({ w: "full", align: "center", gap: 8, shrink: false }, [
+      row({ w: "full", h: 20, align: "center", gap: 8, shrink: false }, [
         icon("machines", "icon-base", 15),
         label(title, "card", { grow: 1, truncate: true }),
-        iconButton({
-          key: "setup-manage-providers",
-          symbol: "settings",
-          title: "Manage providers",
-          size: 20,
-          onPress: () => open("providers"),
-        }),
       ]),
-      ...cards(featured, narrow),
+      ...cards(featured, narrow, { actionOf: connectAction }),
+      signInOpen(connecting)
+        ? col({ key: "setup-sign-in", w: "full", gap: 6, shrink: false }, [
+            connecting.canAuthenticate === true
+              ? authSection(connecting, { showRefresh: false, showRemove: false })
+              : signIn(connecting),
+          ])
+        : null,
       acpList.length ? sectionDivider("ACP Registry") : null,
       acpList.length
         ? acpRegistryBox({
@@ -1875,26 +1913,17 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
               setupSearch = "";
               setupSearchVersion++;
             },
-            onSelectRow: (item) => select(item.id),
-            actionTitleOf: (item) => (enabled.includes(item.id) ? "Enabled" : "Add"),
+            onSelectRow: (item) =>
+              save(acpEnabled, [...enabled, item.id], () => {
+                select(item.id);
+                refresh(true, "agent-acp");
+              }),
+            actionTitleOf: () => "Add",
             listMaxH: 212,
           })
         : null,
       !featured.length && !acpList.length && providers
         ? label("No models available.", "control")
-        : null,
-      needsAction
-        ? col({ w: "full", gap: 6, shrink: false }, [
-            p.auth?.status === "unauthenticated"
-              ? p.canAuthenticate
-                ? authSection(p, { showRefresh: false, showRemove: false })
-                : signIn(p)
-              : (enableControl(p) ??
-                label("Check that the provider is installed and signed in.", "control", {
-                  wrap: true,
-                  shrink: false,
-                })),
-          ])
         : null,
     ]);
   }
@@ -2382,53 +2411,127 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
     return savedFallback === undefined ? ctx.preferences?.[fallbackModel] : savedFallback;
   }
 
-  function render(state) {
-    const { width, page } = state;
-    const p = active();
-    const orderMap = modelOrderMap();
-    const readyProviders = orderProviders(providers?.filter(ready) ?? null, orderMap);
-    const presetList = presetDrag ? presetDrag.current : savedPresets();
-    const model = settingsModelPicker({
-      providers: providers ? readyProviders : null,
-      modelOrder: orderMap,
-      value: modelValue(),
-      presets: presetList,
-      open: picker,
+  function readyCatalog() {
+    return orderProviders(providers?.filter(ready) ?? null, modelOrderMap());
+  }
+
+  function suggestedModel() {
+    const readyProviders = readyCatalog();
+    const current = modelValue();
+    const valid = readyProviders.some(
+      (p) => p.id === current?.instanceId && p.models?.some((m) => m.slug === current.model),
+    );
+    if (valid) return current;
+    const candidate = defaultPresetCandidate(readyProviders);
+    return candidate ? { instanceId: candidate.provider, model: candidate.slug } : null;
+  }
+
+  function openPicker(which) {
+    picker = which === defaultModel;
+    fallbackPicker = which === fallbackModel;
+    writerPicker = which === writerKey;
+    if (which) presetSub = null;
+  }
+
+  function modelSettingRow(key, title, chosen, reset) {
+    return row({ key, w: "full", h: 43, align: "center", gap: 4, shrink: false }, [
+      label(title, "body", { color: "text-strong", grow: 1 }),
+      reset
+        ? iconButton({
+            ...reset,
+            symbol: "revert",
+            onPress: offline() ? undefined : reset.onPress,
+          })
+        : null,
+      chosen.trigger,
+      chosen.overlay,
+      chosen.options,
+    ]);
+  }
+
+  function modelRows({ defaultValue = modelValue(), writer = false, mt = 12 } = {}) {
+    const shared = {
+      providers: providers ? readyCatalog() : null,
+      modelOrder: modelOrderMap(),
+      presets: presetDrag ? presetDrag.current : savedPresets(),
       error,
       disabled: offline(),
-      onOpen: () => {
-        fallbackPicker = false;
-        presetSub = null;
-        picker = true;
-      },
+      refresh,
+    };
+    const model = settingsModelPicker({
+      ...shared,
+      value: defaultValue,
+      open: picker,
+      onOpen: () => openPicker(defaultModel),
       onDismiss: () => {
         picker = false;
       },
-      refresh,
       onChange: (value) => save(defaultModel, value),
     });
     const fallback = settingsModelPicker({
+      ...shared,
       key: "setting-fallback-model",
       placeholder: "None",
       labelPrefix: "Fallback model: ",
-      providers: providers ? readyProviders : null,
-      modelOrder: orderMap,
       value: fallbackModelValue(),
-      presets: presetList,
       open: fallbackPicker,
-      error,
-      disabled: offline(),
-      onOpen: () => {
-        picker = false;
-        presetSub = null;
-        fallbackPicker = true;
-      },
+      onOpen: () => openPicker(fallbackModel),
       onDismiss: () => {
         fallbackPicker = false;
       },
-      refresh,
       onChange: (value) => save(fallbackModel, value),
     });
+    const rows = [
+      modelHeading("provider-new-threads-heading", "New threads", mt),
+      modelSettingRow(
+        "provider-default-model-row",
+        "Default model",
+        model,
+        modelValue()
+          ? {
+              key: "provider-reset-model",
+              title: "Reset to default",
+              onPress: () => save(defaultModel),
+            }
+          : null,
+      ),
+      modelSettingRow(
+        "provider-fallback-model-row",
+        "Fallback model",
+        fallback,
+        fallbackModelValue()
+          ? {
+              key: "provider-reset-fallback-model",
+              title: "Clear fallback model",
+              onPress: () => save(fallbackModel),
+            }
+          : null,
+      ),
+    ];
+    if (!writer) return rows;
+    const text = settingsModelPicker({
+      ...shared,
+      writer: true,
+      value: (savedWriter === undefined ? ctx.preferences?.[writerKey] : savedWriter) ?? {},
+      open: writerPicker,
+      onOpen: () => openPicker(writerKey),
+      onDismiss: () => {
+        writerPicker = false;
+      },
+      onChange: (value) => save(writerKey, value),
+    });
+    return [
+      ...rows,
+      modelHeading("provider-text-generation-heading", "Text generation", 12),
+      modelSettingRow("provider-writer-row", "Model", text, null),
+    ];
+  }
+
+  function render(state) {
+    const { width, page } = state;
+    const p = active();
+    const readyProviders = readyCatalog();
+    const presetList = presetDrag ? presetDrag.current : savedPresets();
     const presetCandidate = defaultPresetCandidate(readyProviders);
     const presetsChanged = ctx.byId?.get(modelPresetsKey)?.layer === "user";
     let presetFloating = null;
@@ -2612,13 +2715,11 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
                     keyPrefix: "provider-preset-",
                     activeSub: presetSub,
                     onToggleSub: (key) => {
-                      picker = false;
-                      fallbackPicker = false;
+                      openPicker(null);
                       presetSub = presetSub === key ? null : key;
                     },
                     onOpenSub: (key) => {
-                      picker = false;
-                      fallbackPicker = false;
+                      openPicker(null);
                       presetSub = key;
                     },
                     onCloseSub: () => {
@@ -2640,72 +2741,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
               ]),
         ],
       ),
-      row(
-        {
-          key: "provider-new-threads-heading",
-          w: "full",
-          mt: 12,
-          h: 32,
-          align: "center",
-          shrink: false,
-        },
-        [
-          label("New threads", "control", {
-            size: 13,
-            lineHeight: 18,
-            weight: 500,
-            color: "text-weak",
-          }),
-        ],
-      ),
-      row(
-        {
-          key: "provider-default-model-row",
-          w: "full",
-          h: 43,
-          align: "center",
-          gap: 4,
-          shrink: false,
-        },
-        [
-          label("Default model", "body", { color: "text-strong", grow: 1 }),
-          modelValue()
-            ? iconButton({
-                key: "provider-reset-model",
-                title: "Reset to default",
-                symbol: "revert",
-                onPress: offline() ? undefined : () => save(defaultModel),
-              })
-            : null,
-          model.trigger,
-          model.overlay,
-          model.options,
-        ],
-      ),
-      row(
-        {
-          key: "provider-fallback-model-row",
-          w: "full",
-          h: 43,
-          align: "center",
-          gap: 4,
-          shrink: false,
-        },
-        [
-          label("Fallback model", "body", { color: "text-strong", grow: 1 }),
-          fallbackModelValue()
-            ? iconButton({
-                key: "provider-reset-fallback-model",
-                title: "Clear fallback model",
-                symbol: "revert",
-                onPress: offline() ? undefined : () => save(fallbackModel),
-              })
-            : null,
-          fallback.trigger,
-          fallback.overlay,
-          fallback.options,
-        ],
-      ),
+      ...modelRows(),
       ...(remaining.length ? host.renderSections({ ...page, entries: remaining }, state) : []),
       presetFloating,
       renderAddModal(),
@@ -2738,10 +2774,9 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
     choices,
     busy,
     modelValue,
-    selected: active,
-    canContinue: () => hasModels(active()),
-    noOptions: () => !!providers && !providers.some(setupOption),
-    check: () => refresh(true),
+    modelRows,
+    suggestedModel,
+    canContinue: () => !!providers?.some(hasModels),
     error: () => error,
     saveDefault: (value, done) => save(defaultModel, value, done),
   };
