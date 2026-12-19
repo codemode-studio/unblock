@@ -374,6 +374,31 @@ const runSingle = async (
         await sleep(120);
       });
 
+      await measure("work-rows", async () => {
+        const sent = (await invoke("threads.send", {
+          threadId,
+          text: "Run a batch of checks.",
+        })) as { runId: string };
+        const turn = await nextTurn(threadId);
+        await inSequence(indexes(30), async (i) => {
+          await invoke("scripted.items", {
+            turn: turn.turn,
+            items: [
+              {
+                kind: "command",
+                itemId: `work-${turn.turn}-${i}`,
+                title: "Run check",
+                command: `vp test run packages/kernel/test/case-${i}.test.ts`,
+                output: ` Test Files  1 passed (1)\n      Tests  ${i + 3} passed (${i + 3})`,
+              },
+            ],
+          });
+        });
+        await invoke("scripted.complete", { turn: turn.turn });
+        await waitForRun(threadId, sent.runId);
+        await sleep(120);
+      });
+
       if (want.has("long-reply")) {
         const shown = (await call("tree")) as { tree: { elements: ReadonlyArray<TreeElement> } };
         if (shown.tree.elements.some((e) => e.key === "scroll-to-bottom")) {
