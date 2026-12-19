@@ -24,6 +24,20 @@ pub struct LightboxImage {
 pub struct MarkdownState {
     wrapped: RefCell<HashSet<String>>,
     copied: RefCell<HashMap<String, f64>>,
+    blocks: RefCell<HashMap<String, BlockStarts>>,
+}
+
+struct BlockStarts {
+    len: usize,
+    digest: u64,
+    starts: Rc<[usize]>,
+}
+
+fn digest(text: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    text.hash(&mut hasher);
+    hasher.finish()
 }
 
 impl MarkdownState {
@@ -35,6 +49,44 @@ impl MarkdownState {
             tx.wake_at(next);
         }
         copied.len() != before
+    }
+
+    /// Where each top-level block of `src` starts. A source that only grew since `id` last asked
+    /// is parsed from its last two blocks on: text added to the last line can join it to the block
+    /// before, as a table's next row does, and moves no block before those.
+    fn block_starts(&self, id: &str, src: &str) -> Rc<[usize]> {
+        let mut blocks = self.blocks.borrow_mut();
+        let grown = blocks.get(id).filter(|known| {
+            src.len() >= known.len
+                && src.is_char_boundary(known.len)
+                && digest(&src[..known.len]) == known.digest
+        });
+        let starts: Rc<[usize]> = match grown {
+            Some(known) if known.len == src.len() => return known.starts.clone(),
+            Some(known) => {
+                let settled = &known.starts[..known.starts.len().saturating_sub(2)];
+                let from = known.starts.get(settled.len()).copied().unwrap_or(0);
+                let tail = top_level_block_starts(&src[from..]);
+                settled
+                    .iter()
+                    .copied()
+                    .chain(tail.into_iter().map(|start| start + from))
+                    .collect()
+            }
+            None => top_level_block_starts(src).into(),
+        };
+        if blocks.len() >= 1024 {
+            blocks.clear();
+        }
+        blocks.insert(
+            id.to_owned(),
+            BlockStarts {
+                len: src.len(),
+                digest: digest(src),
+                starts: starts.clone(),
+            },
+        );
+        starts
     }
 
     fn is_wrapped(&self, key: &str) -> bool {
@@ -513,35 +565,25 @@ pub fn node(
             .map(str::to_owned);
 
         let style = markdown_style(&palette, max_width, sizes.get());
-        let mut md = Markdown::new(src.clone())
-            .streaming(streaming)
-            .selectable(selectable)
-            .scroll_wide(true)
-            .wrap_anywhere(true)
-            .missing_image(MissingImage::Glyph);
-
-        let block_starts = top_level_block_starts(&src);
-        let mut active_block_start = None;
-
+        let block_starts = state.block_starts(&doc_id, &src);
+        let mut highlights = Vec::new();
+        let mut active_block = None;
         if let Some(query) = &highlight_query {
             let matches = Markdown::find(&src, query, Case::Insensitive);
-            let active = highlight_occurrence.and_then(|occ| {
-                if occ < matches.len() {
-                    Some(occ)
-                } else {
-                    matches.first().map(|_| 0)
-                }
-            });
-            if let Some(active_idx) = active
-                && let Some(first_range) = matches[active_idx].first()
+            let active = highlight_occurrence
+                .filter(|occ| *occ < matches.len())
+                .or((!matches.is_empty()).then_some(0));
+            if let Some(key) = highlight_key
+                && let Some(range) = active.and_then(|idx| matches[idx].first())
             {
-                active_block_start = block_starts
+                active_block = block_starts
                     .iter()
                     .copied()
-                    .rfind(|&start| start <= first_range.start)
-                    .or_else(|| block_starts.first().copied());
+                    .rfind(|&start| start <= range.start)
+                    .or_else(|| block_starts.first().copied())
+                    .map(|start| (start, key));
             }
-            let items: Vec<(Vec<std::ops::Range<usize>>, Highlight)> = matches
+            highlights = matches
                 .into_iter()
                 .enumerate()
                 .map(|(idx, ranges)| {
@@ -553,27 +595,22 @@ pub fn node(
                     (ranges, hl)
                 })
                 .collect();
-            if !items.is_empty() {
-                md = md.highlights(items);
+        }
+        let mut md = Markdown::new(src)
+            .streaming(streaming)
+            .selectable(selectable)
+            .scroll_wide(true)
+            .wrap_anywhere(true)
+            .missing_image(MissingImage::Glyph);
+        if !highlights.is_empty() {
+            md = md.highlights(highlights);
+        }
+        md = md.block_keys(block_starts.iter().enumerate().map(|(idx, &start)| {
+            match &active_block {
+                Some((active, key)) if *active == start => (start, key.clone()),
+                _ => (start, format!("{doc_id}-{idx}")),
             }
-        }
-
-        if !block_starts.is_empty() {
-            let keys: Vec<(usize, String)> = block_starts
-                .iter()
-                .enumerate()
-                .map(|(idx, &start)| {
-                    if active_block_start == Some(start)
-                        && let Some(key) = &highlight_key
-                    {
-                        (start, key.clone())
-                    } else {
-                        (start, format!("{doc_id}-{idx}"))
-                    }
-                })
-                .collect();
-            md = md.block_keys(keys);
-        }
+        }));
 
         // Style t3-context:// links as subtle inline pills with tooltips
         md = md
@@ -1062,4 +1099,33 @@ pub fn render_lightbox(
     el().key("image-lightbox-layer")
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .children([backdrop, container])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn growing_source_keeps_the_block_starts_of_a_full_parse() {
+        let source = concat!(
+            "# Title\n\nA paragraph that\nwraps.\n\n- one\n- two\n\n  still two\n\n",
+            "1. first\n\n   ```rust\n   let x = 1;\n   ```\n\ntext\n\n2. second\n\n",
+            "> quote\nlazy line\n\n> [!NOTE]\n> alert\n\n```ts\nconst a = 1;\n\nconst b = 2;\n```\n\n",
+            "| a | b |\n| - | - |\n| 1 | 2 |\n\nSetext\n======\n\n<div>\nhtml\n</div>\n\n",
+            "[ref]: https://example.com\n\n---\n\n    indented code\n\nLast with [ref] and é.\n",
+        );
+        let state = MarkdownState::default();
+        for end in (0..=source.len()).filter(|end| source.is_char_boundary(*end)) {
+            let grown = &source[..end];
+            assert_eq!(
+                *state.block_starts("doc", grown),
+                *top_level_block_starts(grown),
+                "after {grown:?}"
+            );
+        }
+        assert_eq!(
+            *state.block_starts("doc", "Another answer"),
+            *top_level_block_starts("Another answer")
+        );
+    }
 }
