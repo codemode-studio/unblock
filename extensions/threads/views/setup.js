@@ -64,6 +64,7 @@ function summarizeImported(result) {
 function sourceIcon(sourceId) {
   if (sourceId === "claude-code") return agentIcon("claudeAgent", 18, "claudeAgent");
   if (sourceId === "codex") return agentIcon("codex", 18, "codex");
+  if (sourceId === "t3code") return icon("t3code", "icon-strong", 18);
   return row({ w: 20, h: 20, radius: radius.md, fill: "bg-weak", center: true, shrink: false }, [
     icon("inbox", "icon-strong", 13),
   ]);
