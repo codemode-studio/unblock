@@ -1766,6 +1766,7 @@ function render(
       w: "full",
       grow: 1,
       minH: 0,
+      px: 1,
       pt: 12,
     },
     rowList(model, drawRow, drawBot, switching, model.entries.length > previousCount, live),
@@ -1834,7 +1835,7 @@ function render(
     },
     [
       titlebar,
-      body,
+      col({ grow: 1, minH: 0, mx: -1 }, [body]),
       live?.notice,
       footer(snapshot.spaces, layout, setLayout, live, snapshot.devtools),
       projectMenu && layout === "by-project" && snapshot.projectById.has(projectMenu)

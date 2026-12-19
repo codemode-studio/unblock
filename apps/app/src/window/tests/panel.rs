@@ -907,6 +907,31 @@ fn the_panel_clip_leaves_room_for_its_edge() {
         rect(&rt, "panel-clip"),
         [x - 1., y - 1., w + 2., h + 2.]
     );
+    let [x, y, w, h] = rect(&rt, "selection-panel-tabs");
+    assert_eq!(
+        rect(&rt, "panel-scroll"),
+        [x - 1., y - 1., w + 2., h + 2.]
+    );
+}
+
+#[test]
+fn the_sidebar_clip_leaves_room_for_the_selected_row_edge() {
+    let mut rt = desktop_runtime();
+    rt.click("thread-003");
+    rt.frame(0.5);
+    let face = rt
+        .elements()
+        .into_iter()
+        .find(|e| {
+            !e.exiting
+                && e.path.contains("/sidebar-rows")
+                && e.key.as_deref().is_some_and(|k| k.starts_with("selection-"))
+        })
+        .expect("the selected row draws its face")
+        .rect;
+    assert_eq!([face[0], face[2]], [10., 260.]);
+    let [x, _, w, _] = rect(&rt, "sidebar-rows-viewport");
+    assert_eq!([x, w], [face[0] - 1., face[2] + 2.]);
 }
 
 #[test]

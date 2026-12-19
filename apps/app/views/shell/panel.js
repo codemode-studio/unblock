@@ -266,7 +266,16 @@ function tabs(panel, width, onClose) {
   return row({ ...ui.track, key: "panel-tabs", align: "center", gap: 2, h: ui.control.h }, [
     ui.scrollStrip({ active: "tab-" + panel.active.id, revision: panel.active.title }, [
       row(
-        { key: "panel-scroll", maxW: available, minW: 0, h: ui.tabSize, align: "center", gap: 2 },
+        {
+          key: "panel-scroll",
+          maxW: available + 2,
+          minW: 0,
+          h: ui.tabSize + 2,
+          m: -1,
+          pad: 1,
+          align: "center",
+          gap: 2,
+        },
         panel.tabs.map((tab) => tabButton(panel, tab, maxW, onClose)),
       ),
     ]),
