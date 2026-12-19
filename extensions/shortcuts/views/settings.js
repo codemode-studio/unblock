@@ -8,32 +8,12 @@ const {
   keymap,
   label,
   radius,
+  keycap,
   recordShortcut,
   row,
 } = require("./view");
 
 const empty = { bindings: [], commands: [], groups: [], issues: [] };
-
-function keycap(text, height = 25) {
-  return row(
-    {
-      h: height,
-      px: height === 25 ? 7 : 6,
-      radius: 5,
-      fill: "surface-2",
-      shadow: "button",
-      center: true,
-    },
-    [
-      label(text, "control", {
-        size: 12,
-        lineHeight: height === 25 ? 17 : 16,
-        weight: 500,
-        color: "text-strong",
-      }),
-    ],
-  );
-}
 
 function heading(key, title) {
   return row({ key, h: 35, w: "full", align: "center", gap: 10, shrink: false }, [

@@ -170,6 +170,27 @@ const keyNames = {
   pagedown: "Page Down",
 };
 
+function keycap(text, height = 25) {
+  return ui.row(
+    {
+      h: height,
+      px: height === 25 ? 7 : 6,
+      radius: 5,
+      fill: "surface-2",
+      shadow: "button",
+      center: true,
+    },
+    [
+      label(text, "control", {
+        size: 12,
+        lineHeight: height === 25 ? 17 : 16,
+        weight: 500,
+        color: "text-strong",
+      }),
+    ],
+  );
+}
+
 function keycaps(shortcut) {
   const held = platform.mac
     ? [
@@ -1387,6 +1408,7 @@ function virtualRows(props, source, before = [], footer) {
 }
 
 module.exports = {
+  keycap,
   setExtensionIcons,
   iconTextButton,
   privateText,

@@ -91,6 +91,10 @@ fn search_button_opens_palette_runs_threads_search_drops_stale_replies_and_selec
     assert!(rt.find("page-search").is_none());
     assert!(rt.find("palette-query").is_some());
     assert_eq!(focused(&rt).as_deref(), Some("palette-query"));
+    let footer = rect(&rt, "palette-footer");
+    let dialog = rect(&rt, "page-palette");
+    assert_eq!(footer[1] + footer[3], dialog[1] + dialog[3]);
+    assert!(shows(&rt, "Navigate") && shows(&rt, "Select") && shows(&rt, "Close"));
     let listing = rx.try_recv().expect("list kernel commands on palette open");
     assert_eq!(listing["method"], "command.list");
     reply(&mut rt, &listing, json!([]));

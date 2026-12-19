@@ -7,6 +7,7 @@ const {
   col,
   feedback,
   icon,
+  keycap,
   keymap,
   label,
   menuItem,
@@ -72,6 +73,30 @@ function trailing(item) {
     item.age ? label(item.age, "meta", { tabular: true }) : null,
     item.shortcut ? label(item.shortcut, "reference") : null,
   ];
+}
+
+function hint(keys, action) {
+  return row({ align: "center", gap: 6, shrink: false }, [
+    ...keys.map((text) => keycap(text, 20)),
+    label(action, "control", { color: "text-weak" }),
+  ]);
+}
+
+const footerHeight = 41;
+
+function footer() {
+  return row(
+    {
+      key: "palette-footer",
+      w: "full",
+      h: footerHeight - 1,
+      px: 16,
+      gap: 16,
+      align: "center",
+      shrink: false,
+    },
+    [hint(["↑", "↓"], "Navigate"), hint(["Enter"], "Select"), hint(["Esc"], "Close")],
+  );
 }
 
 module.exports = function createPalette({
@@ -342,7 +367,7 @@ module.exports = function createPalette({
       {
         key: "palette-results",
         w: "full",
-        maxH: Math.min(460, chrome.height - 48) - 49,
+        maxH: Math.min(460, chrome.height - 48) - 49 - footerHeight,
         pad: 8,
         gap: 2,
         scrollY: true,
@@ -460,6 +485,8 @@ module.exports = function createPalette({
                   ])
                 : null,
               active ? reveal({ target: active.key }, [results]) : results,
+              box({ w: "full", h: 1, shrink: false, fill: "border-weak" }),
+              footer(),
             ]),
           ]),
         ],

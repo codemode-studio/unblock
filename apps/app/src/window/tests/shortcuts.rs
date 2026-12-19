@@ -123,11 +123,12 @@ fn the_palette_lists_what_can_run_now_filters_and_runs_it() {
     rt.frame(0.2);
     let search = next_page_rpc(&rx, "threads.search");
     assert!(rt.find("palette-sidebar.toggle").is_some() && rt.find("palette-chat.new").is_none());
-    let [_, top, _, height] = rect(&rt, "page-palette");
+    let height = rect(&rt, "page-palette")[3];
     let [_, row_top, _, row_height] = rect(&rt, "palette-sidebar.toggle");
+    let footer_top = rect(&rt, "palette-footer")[1];
     assert!(
-        height < unfiltered && top + height - (row_top + row_height) <= 8.,
-        "the list ends where its results do"
+        height < unfiltered && footer_top - 1. - (row_top + row_height) <= 8.,
+        "the list ends where its results do, above the footer"
     );
     assert!(shows(&rt, if cfg!(target_os = "macos") { "⌘B" } else { "Ctrl B" }));
     press(&mut rt, rune::Key::Enter);
