@@ -2861,7 +2861,10 @@ mod tests {
         let create = rx.try_recv().unwrap();
         assert_eq!(create["params"]["id"], "threads.create");
         assert_eq!(create["params"]["input"]["folder"], "/empty");
-        assert_eq!(create["params"]["input"]["workspace"]["type"], "worktree");
+        assert!(
+            create["params"]["input"].get("workspace").is_none(),
+            "a draft left on its default worktree lets the kernel fall back to the folder outside Git"
+        );
         assert_eq!(create["params"]["input"]["modelSelection"]["model"], "demo");
         assert!(rx.try_recv().is_err());
     }

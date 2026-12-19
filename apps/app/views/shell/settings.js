@@ -1587,7 +1587,8 @@ module.exports = function createView({
               gap: 7,
               align: "center",
               radius: radius.lg,
-              fill: "bg-weak",
+              fill: "bg-base",
+              shadow: "input",
             },
             [
               icon("find", "icon-weak", 14),

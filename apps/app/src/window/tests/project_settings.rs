@@ -218,16 +218,11 @@ fn project_settings_do_not_offer_github_logins_for_gitlab() {
 }
 
 #[test]
-fn project_settings_redact_paths_and_scope_account_changes_to_the_repository() {
+fn project_settings_show_paths_and_scope_account_changes_to_the_repository() {
     let (mut rt, rx, _) = project_settings_for_remote(1, Value::Null, "github.com");
     setup_click(&mut rt, "project-settings-tabs-folders");
     assert!(shows(&rt, "main"));
-    assert!(!shows(&rt, "/repo"));
-    setup_click(&mut rt, "project-folder-0-path");
     assert!(shows(&rt, "/repo"));
-    setup_click(&mut rt, "project-settings-tabs-overview");
-    setup_click(&mut rt, "project-settings-tabs-folders");
-    assert!(!shows(&rt, "/repo"));
     setup_click(&mut rt, "project-overrides");
     let accounts = next_page_rpc(&rx, "source-control.accounts");
     assert_eq!(accounts["params"]["input"]["folder"], "/repo");

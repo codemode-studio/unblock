@@ -207,7 +207,7 @@ const DefaultWorkspace = Setting.make("threads.defaultWorkspace", {
   title: "Workspace for new threads",
   description: "Checkout for new desktop drafts unless the project specifies its own.",
   schema: ThreadEnvMode,
-  default: "local",
+  default: "worktree",
   ui: {
     page: "threads",
     sectionKey: "section.newThreads",
@@ -639,7 +639,7 @@ export default Extension.make({
     yield* Setting.declarePage({
       id: "worktrees",
       titleKey: "page.worktrees.title",
-      icon: "branch",
+      icon: "worktree",
       navGroupKey: "navGroup.code",
       order: 210,
       scopes: ["user", "space", "machine"],

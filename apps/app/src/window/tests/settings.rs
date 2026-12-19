@@ -1034,7 +1034,7 @@ fn saved_preferences_apply_before_settings_opens_and_updates_keep_the_draft() {
     let input = &create["params"]["input"];
     assert_eq!(input["accessMode"], "auto-accept-edits");
     assert_eq!(input["modelSelection"]["model"], "demo");
-    assert_eq!(input["workspace"]["type"], "worktree");
+    assert!(input.get("workspace").is_none());
 }
 
 #[test]

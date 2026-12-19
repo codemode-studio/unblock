@@ -60,7 +60,7 @@ const drafting = {
   from: null,
   projectId: null,
   group: null,
-  worktree: true,
+  worktree: undefined,
   open: null,
   started: 0,
 };
@@ -2765,8 +2765,8 @@ function draftProject(
 function draft(view, input, providers, actions) {
   const { group, projects, template } = input;
   const project = input.project && draftProject(input, !!actions);
-  const worktree =
-    drafting.worktree ?? (project?.defaultThreadEnvMode ?? input.defaultWorkspace) === "worktree";
+  const preferred = (project?.defaultThreadEnvMode ?? input.defaultWorkspace) === "worktree";
+  const worktree = drafting.worktree ?? preferred;
   const thread = actions
     ? project
       ? actions.template(project)
@@ -2779,7 +2779,10 @@ function draft(view, input, providers, actions) {
   const field = "composer-" + thread.threadId;
   const submit = (message, selection) => {
     if (!message.trim() && !actions?.attachments.length) return;
-    if (actions) return actions.create(project, worktree, message, selection, drafting.group?.id);
+    if (actions) {
+      const workspace = drafting.worktree ?? (preferred ? undefined : false);
+      return actions.create(project, workspace, message, selection, drafting.group?.id);
+    }
     const threadId = startThread(project, firstLine(message.trim()), selection, drafting);
     send({ threadId }, message, selection);
   };

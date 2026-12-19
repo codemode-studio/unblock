@@ -78,6 +78,16 @@ function formRow(title, ...controls) {
   return setting(title, controls, null, 42);
 }
 
+function pathText(key, path) {
+  return label(path, "reference", {
+    key,
+    color: "text-weak",
+    minW: 0,
+    truncate: true,
+    selectable: true,
+  });
+}
+
 module.exports = function createProjectSettingsViews(host) {
   const { settingsTabs, settingsSelectTrigger } = host.shared;
   let projects = null;
@@ -221,13 +231,14 @@ module.exports = function createProjectSettingsViews(host) {
           align: "center",
           focusable: !!onPress && !writeKey,
           onPress: writeKey ? undefined : onPress,
-          hover: onPress ? "surface-hover" : undefined,
-          radius: radius.md,
+          hoverGroup: !!onPress,
+          hoverTransition: 0.1,
         },
         [
           label(text, "card", {
             truncate: true,
-            color: key === "projects-back" ? "text-weak" : "text-strong",
+            color: onPress ? "text-weak" : "text-strong",
+            hoverGroupColor: onPress ? "text-strong" : undefined,
           }),
         ],
       );
@@ -650,9 +661,12 @@ module.exports = function createProjectSettingsViews(host) {
         );
     function folderRow(name, path, index) {
       const key = "project-folder-" + index;
-      return row({ ...line, h: 48, key }, [
+      return row({ ...line, h: 56, key }, [
         icon(index === 0 ? "machines" : "folder"),
-        label(name, "body", { ...body, grow: 1 }),
+        col({ minW: 0, grow: 1, gap: 3 }, [
+          label(name, "body", body),
+          pathText(key + "-path", path),
+        ]),
         index
           ? iconButton({
               key: key + "-remove",
@@ -665,7 +679,6 @@ module.exports = function createProjectSettingsViews(host) {
                 : () => update({ addedFolders: added.filter((f) => f.path !== path) }),
             })
           : null,
-        row(field, [hidden(key + "-path", "folder path", path)]),
         folderButton(key + "-open", path),
       ]);
     }
@@ -674,7 +687,7 @@ module.exports = function createProjectSettingsViews(host) {
         icon("branch"),
         col({ minW: 0, grow: 1, gap: 3 }, [
           label(name, "body", body),
-          hidden(key + "-path", "folder path", path),
+          pathText(key + "-path", path),
         ]),
         trailing,
       ]);

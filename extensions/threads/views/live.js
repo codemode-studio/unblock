@@ -1421,6 +1421,10 @@ function draftComposer(view, input) {
       draftChoice.modelSelection = selection;
     },
     create(selected, worktree, text, { modelSelection, runtimeMode }, groupId) {
+      const workspace =
+        selected.noProject || worktree === undefined
+          ? undefined
+          : { type: worktree ? "worktree" : "folder" };
       if (pending || !projectReady || !base.projects.includes(selected)) return;
       created = {
         threadId: "new",
@@ -1432,7 +1436,7 @@ function draftComposer(view, input) {
           ...(groupId && { groupId }),
           modelSelection,
           accessMode: runtimeMode,
-          ...(!selected.noProject && { workspace: { type: worktree ? "worktree" : "folder" } }),
+          ...(workspace && { workspace }),
         },
       };
       submit("new", text, false);

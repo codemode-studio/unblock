@@ -19,7 +19,7 @@ fn rebound(command: &str, key: char) -> Value {
 
 fn sidebar_width(rt: &mut Runtime<Window>) -> f32 {
     rt.frame(0.5);
-    rect(rt, "sidebar-clip")[2]
+    rect(rt, "sidebar-clip")[2].round()
 }
 
 fn finding(rt: &Runtime<Window>) -> bool {
