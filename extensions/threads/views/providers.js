@@ -1984,15 +1984,6 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
       .map(toKernelPreset);
   }
 
-  function resetPresets() {
-    if (offline()) return;
-    error = null;
-    presetSub = null;
-    const key = invoke("threads.resetPresets", {});
-    presetCalls.set(key, "reset");
-    pendingPresets = [];
-  }
-
   function reorderPreset(id, { phase, steps, keyboard }) {
     if (offline() || (keyboard && presetDrag)) return;
     const source = savedPresets();
@@ -2533,7 +2524,6 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
     const readyProviders = readyCatalog();
     const presetList = presetDrag ? presetDrag.current : savedPresets();
     const presetCandidate = defaultPresetCandidate(readyProviders);
-    const presetsChanged = ctx.byId?.get(modelPresetsKey)?.layer === "user";
     let presetFloating = null;
     const remaining = page.entries.filter(
       ({ setting }) =>
@@ -2679,14 +2669,6 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
             color: "text-weak",
             grow: 1,
           }),
-          presetsChanged
-            ? iconButton({
-                key: "provider-presets-reset",
-                title: "Reset presets to default",
-                symbol: "revert",
-                onPress: offline() ? undefined : resetPresets,
-              })
-            : null,
           button({
             key: "provider-presets-add",
             compact: true,
