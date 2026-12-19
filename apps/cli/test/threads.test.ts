@@ -269,13 +269,13 @@ const runSettled = (runId: string) =>
       updated.id === runId &&
       ["completed", "failed", "interrupted", "cancelled"].includes(updated.status ?? ""),
   );
-const listedClaude = Effect.map(
-  invoke<ReadonlyArray<{ id: string; available: boolean; reason?: string }>>(
-    "threads.providers",
-    {},
-  ),
-  (all) => all.find((agent) => agent.id === "claudeAgent"),
-);
+interface Listed {
+  readonly id: string;
+  readonly available: boolean;
+  readonly reason?: string;
+}
+const claudeIn = (all: ReadonlyArray<Listed>) => all.find((agent) => agent.id === "claudeAgent");
+const listedClaude = Effect.map(invoke<ReadonlyArray<Listed>>("threads.providers", {}), claudeIn);
 const threadStatus = (threadId: string, status: string) => (item: Item) =>
   item.kind === "thread.updated" && item.thread?.id === threadId && item.thread.status === status;
 
@@ -2183,14 +2183,35 @@ describe("the threads extension", () => {
             all.get("agent-claude")?.state === "active",
         );
         const checking = yield* listedClaude;
+        const client = yield* KernelClient.KernelClient;
+        const offers = yield* Queue.unbounded<Listed | undefined>();
+        yield* client["stream.subscribe"]({ id: "threads.providerChanges", input: {} }).pipe(
+          Stream.runForEach(({ item }) =>
+            // `threads.providerChanges` declares its item as threads.providers' list.
+            Queue.offer(offers, claudeIn(item as ReadonlyArray<Listed>)),
+          ),
+          Effect.forkScoped,
+        );
+        const firstOffer = yield* Queue.take(offers);
         release();
-        yield* invoke("agent-claude.refresh", {});
+        let offered = firstOffer;
+        while (offered?.available !== true) offered = yield* Queue.take(offers);
         const checked = yield* listedClaude;
-        return { checking: checking?.reason, checked: checked?.available };
+        return {
+          checking: checking?.reason,
+          firstOffer: firstOffer?.reason,
+          offered: offered.available,
+          checked: checked?.available,
+        };
       }),
     );
 
-    expect(result).toEqual({ checking: "Checking whether Claude Code can run.", checked: true });
+    expect(result).toEqual({
+      checking: "Checking whether Claude Code can run.",
+      firstOffer: "Checking whether Claude Code can run.",
+      offered: true,
+      checked: true,
+    });
   });
 
   it(

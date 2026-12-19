@@ -10,6 +10,7 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as Provider from "./provider.ts";
 
@@ -81,6 +82,7 @@ interface Owner {
 /** The agents as they are: what is offered to threads, and why anything else is not. */
 export const make = Effect.gen(function* () {
   const lock = yield* Semaphore.make(1);
+  const shownRef = yield* SubscriptionRef.make<ReadonlyArray<Provider.Descriptor>>([]);
   let listed: ReadonlyArray<Provider.Descriptor> = [];
   let usage = new Map<string, NonNullable<Provider.Implementation["usageLimits"]>>();
   let authControllers = new Map<string, NonNullable<Provider.Implementation["auth"]>>();
@@ -98,6 +100,13 @@ export const make = Effect.gen(function* () {
     list: Effect.suspend(() => catchUp).pipe(
       Effect.andThen(Effect.suspend(() => Effect.forEach(listed, withUsage))),
     ),
+    /** The agents now, then again each time one is offered, changes or is withdrawn. */
+    changes: Stream.unwrap(
+      Effect.as(
+        Effect.suspend(() => catchUp),
+        SubscriptionRef.changes(shownRef),
+      ),
+    ).pipe(Stream.mapEffect((shown) => Effect.forEach(shown, withUsage))),
     authFor: (id: string) =>
       Effect.suspend(() => catchUp).pipe(
         Effect.andThen(Effect.sync(() => authControllers.get(id))),
@@ -236,6 +245,7 @@ export const make = Effect.gen(function* () {
               return controller === undefined ? [] : [[id, controller] as const];
             }),
           );
+          yield* SubscriptionRef.set(shownRef, shown);
         });
 
       const registry = yield* Registry;

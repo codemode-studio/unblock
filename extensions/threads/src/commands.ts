@@ -58,7 +58,7 @@ import { buildBoundedThreadStreamSnapshot } from "@unblock/orchestration/orchest
 import { rejectionText } from "@unblock/orchestration/orchestration/runOutput";
 import { userFacingDispatchErrorMessage } from "@unblock/orchestration/orchestration/UserFacingErrors";
 import * as GitVcsDriver from "@unblock/orchestration/vcs/GitVcsDriver";
-import { Command } from "@unblock/sdk";
+import { Command, Stream as SdkStream } from "@unblock/sdk";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -565,6 +565,16 @@ const Providers = Command.make("threads.providers", {
   output: Schema.Array(Provider.Descriptor),
 });
 
+const ProviderChanges = SdkStream.make("threads.providerChanges", {
+  title: "Agents as they change",
+  description:
+    "The agents threads.providers lists, as one list now and again whenever an agent is offered, finishes checking whether it can run, signs in or out, or is withdrawn.",
+  input: Schema.Struct({}),
+  item: Schema.Array(Provider.Descriptor),
+  access: "read",
+  acceptsLinks: true,
+});
+
 /** A person, or a linked machine over a full-access link, sees which account an agent is signed in with. */
 const accountShownTo = (caller: Caller) =>
   linkConnection(caller)
@@ -712,6 +722,7 @@ const stamp = (caller: Caller) =>
 
 interface Agents {
   readonly list: Effect.Effect<ReadonlyArray<Provider.Descriptor>>;
+  readonly changes: Stream.Stream<ReadonlyArray<Provider.Descriptor>>;
   readonly reasonFor: (id: string) => string | undefined;
 }
 
@@ -1622,6 +1633,14 @@ export const register = Effect.fnUntraced(function* (
 
   yield* Command.handle(Providers, (_, caller) =>
     accountShownTo(caller) ? agents.list : Effect.map(agents.list, (all) => all.map(withoutEmail)),
+  );
+
+  yield* SdkStream.handle(ProviderChanges, (_, { caller }) =>
+    agents.changes.pipe(
+      Stream.map((all) => (accountShownTo(caller) ? all : all.map(withoutEmail))),
+      Stream.zipWithIndex,
+      Stream.map(([item, index]) => ({ sequence: index + 1, item })),
+    ),
   );
 
   yield* Command.handle(Diff, ({ threadId: named, turn }, caller) =>

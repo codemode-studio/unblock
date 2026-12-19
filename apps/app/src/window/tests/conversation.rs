@@ -613,6 +613,48 @@ fn provider_model_slug_collisions_stay_distinct_including_presets() {
 }
 
 #[test]
+fn composer_model_shows_effort_and_speed_once_its_agent_finishes_checking() {
+    let (mut rt, rx) = live_runtime();
+    let (stream, agents) = follow_thread(&mut rt, &rx);
+    answer_projects(&mut rt, &rx);
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","projection":{"runs":[],"visibleTurnItems":[]}}),
+    );
+    assert!(
+        rt.find("model-effort").is_none(),
+        "the agent is still being checked, so its model's effort is unknown"
+    );
+    let checked = json!([{
+        "id":"scripted","name":"Scripted","driver":"scripted","available":true,
+        "models":[{"slug":"scripted-model","name":"Scripted model","capabilities":{"optionDescriptors":[
+          {"id":"reasoningEffort","type":"select","label":"Reasoning","currentValue":"medium","options":[
+            {"id":"low","label":"Low"},{"id":"medium","label":"Medium","isDefault":true}
+          ]},
+          {"id":"serviceTier","type":"select","label":"Service Tier","currentValue":"default","options":[
+            {"id":"default","label":"Standard","isDefault":true},{"id":"priority","label":"Fast"}
+          ]}
+        ]}}]
+    }]);
+    receive(
+        &mut rt,
+        Data::from_json(&json!({"id":agents,"chunk":true,"result":[{"sequence":2,"item":checked}]})),
+    );
+    assert_eq!(
+        element(&rt, "model").label.as_deref(),
+        Some("Model: Scripted model, Medium · Standard"),
+        "the chip shows the default effort and speed as soon as the agent is checked"
+    );
+    assert_eq!(element(&rt, "model-effort").text.as_deref(), Some("Medium"));
+    assert!(rt.find("model-mode-standard").is_some());
+    assert!(
+        rx.try_iter().all(|call| call["params"]["id"] != "threads.providers"),
+        "the chip does not wait for the picker to read the agents again"
+    );
+}
+
+#[test]
 fn live_presets_follow_settings_and_save_pick_reorder_and_remove_through_commands() {
     let (mut rt, rx) = live_runtime();
     let stream = connect_thread(&mut rt, &rx);

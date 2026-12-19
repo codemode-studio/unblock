@@ -83,6 +83,7 @@ let draftId = "new";
 let catalog;
 let catalogPending = false;
 let catalogError;
+let agentChanges = null;
 let providers = [];
 const presetCalls = new Map();
 let pendingPresets = null;
@@ -1059,6 +1060,16 @@ function receive(frame) {
     }
     return;
   }
+  if (agentChanges && frame.id === agentChanges) {
+    if (!frame.chunk) {
+      if (!rpc.interrupted(frame.error)) refreshModels();
+      return;
+    }
+    catalogPending = false;
+    catalogError = null;
+    listAgents(frame.result.at(-1)?.item);
+    return;
+  }
   if (catalog && frame.id === catalog) {
     catalogPending = false;
     if (frame.error) {
@@ -1066,12 +1077,7 @@ function receive(frame) {
         catalogError = rpc.reason(frame.error, "Unable to load models.");
       return;
     }
-    providers = frame.result ?? [];
-    for (const provider of providers) {
-      provider.name ??= provider.id;
-      provider.models ??= [];
-    }
-    return { providersUpdated: true };
+    listAgents(frame.result);
   } else if (stream && frame.id === stream) {
     if (!frame.chunk) {
       loadError = rpc.interrupted(frame.error)
@@ -1249,6 +1255,7 @@ function offline() {
   if (!submission?.messageId) submission = null;
   else submission.reconnected = true;
   catalog = null;
+  agentChanges = null;
   catalogPending = false;
   catalogError = null;
   presetCalls.clear();
@@ -1261,6 +1268,19 @@ function offline() {
 
 function notice(message) {
   return row({ w: "full", px: 24, py: 12, center: true }, [label(message, "body", { wrap: true })]);
+}
+
+function listAgents(list) {
+  providers = list ?? [];
+  for (const provider of providers) {
+    provider.name ??= provider.id;
+    provider.models ??= [];
+  }
+}
+
+function followAgents() {
+  catalogPending = true;
+  agentChanges = call("stream.subscribe", "threads.providerChanges", {});
 }
 
 function refreshModels() {
@@ -2067,7 +2087,8 @@ module.exports = {
       pendingFind = null;
       openFind();
     }
-    if (connected && (!catalog || (draft && activeDraft !== input.draftVersion))) refreshModels();
+    if (connected && !agentChanges) followAgents();
+    else if (connected && draft && activeDraft !== input.draftVersion) refreshModels();
     if (activeDraft !== input.draftVersion) {
       draftChoice = null;
       if (draft) draftGroup = input.draftDetached ? undefined : input.group?.id;

@@ -2184,20 +2184,29 @@ mod tests {
     }
 
     fn connect_thread(rt: &mut Runtime<Window>, rx: &Receiver<Value>) -> String {
+        follow_thread(rt, rx).0
+    }
+
+    /// Selects thread `t` and answers the agents the composer follows, returning the thread's
+    /// stream and the agents' stream.
+    fn follow_thread(rt: &mut Runtime<Window>, rx: &Receiver<Value>) -> (String, String) {
         restore_sidebar(rt);
         let subscribe = rx.try_recv().unwrap();
         assert_eq!(subscribe["params"]["input"]["threadId"], "t");
-        let catalog = rx.try_recv().expect("load real provider labels");
-        assert_eq!(catalog["params"]["id"], "threads.providers");
-        receive(
+        let agents = rx.try_recv().expect("follow the agents for real provider labels");
+        assert_eq!(agents["method"], "stream.subscribe");
+        assert_eq!(agents["params"]["id"], "threads.providerChanges");
+        let agents = agents["id"].as_str().unwrap().to_owned();
+        deliver(
             rt,
-            Data::from_json(&json!({"id":catalog["id"],"result":[{
+            &agents,
+            json!([{
                 "id":"agent","name":"Demo","driver":"codex","available":true,
                 "models":[{"slug":"demo","name":"Demo model","capabilities":{"optionDescriptors":[
                   {"id":"effort","type":"select","label":"Effort","options":[{"id":"low","label":"Low"},{"id":"high","label":"High"}]},
                   {"id":"fastMode","type":"boolean","label":"Fast"}
                 ]}}]
-            },{"id":"scripted","driver":"scripted","capabilities":{"turns":{"supportsActiveSteering":false}}}]})),
+            },{"id":"scripted","driver":"scripted","capabilities":{"turns":{"supportsActiveSteering":false}}}]),
         );
         let machine = rx.try_recv().expect("prefetch machine on selection");
         assert_eq!(
@@ -2207,7 +2216,7 @@ mod tests {
         let git = checkout_read(rx, "/repo");
         reply(rt, &machine, json!({"name":"Studio"}));
         reply(rt, &git, json!({"isRepo":false}));
-        subscribe["id"].as_str().unwrap().to_owned()
+        (subscribe["id"].as_str().unwrap().to_owned(), agents)
     }
 
     fn answer_projects(rt: &mut Runtime<Window>, rx: &Receiver<Value>) {
@@ -2896,9 +2905,9 @@ mod tests {
                     json!({"_tag":"Snapshot","settings":[]}),
                 ),
                 "projects.list" => reply(&mut rt, &call, json!({"projects":[]})),
-                "threads.providers" => reply(
+                "threads.providerChanges" => deliver(
                     &mut rt,
-                    &call,
+                    call["id"].as_str().unwrap(),
                     json!([{"id":"agent","driver":"codex","models":[{"slug":"demo","name":"Demo model"}]}]),
                 ),
                 "spaces.list" => reply(&mut rt, &call, json!({"current":"default","spaces":[]})),
