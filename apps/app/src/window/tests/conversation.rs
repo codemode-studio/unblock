@@ -1102,6 +1102,59 @@ fn streamed_text_redraws_the_thread_without_its_header() {
 }
 
 #[test]
+fn a_work_row_update_keeps_the_header_and_the_composer_until_a_request_arrives() {
+    let (mut rt, rx) = live_runtime();
+    let stream = connect(&mut rt, &rx);
+    let tool = |status: &str| {
+        json!({"id":"c","runId":"r","type":"command_execution","status":status,"title":"Run check","input":"vp run check"})
+    };
+    let update = |payload: Value| json!({"kind":"event","event":{"type":"turn-item.updated","payload":payload}});
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","projection":{
+            "runs":[{"id":"r","ordinal":1,"status":"running","startedAt":"2026-01-01T00:00:00.000Z"}],
+            "visibleTurnItems":[
+                {"item":{"id":"u","runId":"r","type":"user_message","text":"Check the upload"}},
+                {"item":tool("running")}
+            ]
+        }}),
+    );
+    let drawn = rt.state.rows.drawn();
+    deliver(&mut rt, &stream, update(tool("completed")));
+    deliver(
+        &mut rt,
+        &stream,
+        update(json!({"id":"a","runId":"r","type":"assistant_message","status":"completed","text":"The upload works."})),
+    );
+    assert!(shows(&rt, "The upload works."));
+    assert_eq!(
+        rt.state.rows.drawn() - drawn,
+        2,
+        "each work row redraws the thread alone"
+    );
+    rt.click("composer-t");
+    press(&mut rt, rune::Key::Text("x".into()));
+    assert_eq!(element(&rt, "send").label.as_deref(), Some("Send"));
+    assert_eq!(
+        rt.state.rows.drawn() - drawn,
+        2,
+        "typing redraws neither the thread nor its header"
+    );
+
+    deliver(
+        &mut rt,
+        &stream,
+        update(json!({
+            "id":"ask","runId":"r","type":"approval_request","status":"waiting",
+            "requestId":"req","requestKind":"command","prompt":"Run `git status`?"
+        })),
+    );
+    assert_eq!(rt.state.rows.drawn() - drawn, 4);
+    assert!(rt.find("decide-accept").is_some());
+}
+
+#[test]
 fn a_tool_update_redraws_its_row_and_no_settled_answer() {
     let redrawn = |answers: usize| {
         let (mut rt, rx) = live_runtime();

@@ -349,6 +349,25 @@ function apply(item) {
   return item.done ? true : { delta: id };
 }
 
+const WORK = new Set([
+  "reasoning",
+  "command_execution",
+  "dynamic_tool",
+  "file_change",
+  "assistant_message",
+]);
+
+function isWork(record) {
+  return WORK.has(record.type) && !record.requestId && record.status !== "waiting";
+}
+
+function updatesWork(item) {
+  if (item.kind !== "event" || item.event.type !== "turn-item.updated") return false;
+  const next = item.event.payload;
+  const known = items.get(next.id) ?? older?.items.get(next.id);
+  return isWork(next) && (!known || isWork(known));
+}
+
 function recover(reason, interrupted) {
   const preview = interrupted && submission.clientId ? submission : null;
   const { threadId, clientId, text, attachments: files } = submission;
@@ -1074,9 +1093,19 @@ function receive(frame) {
         return { deletedThread: active };
       const usage = meter?.usage;
       const thread = selectedThread;
+      const checkpointed = checkpointStore.version;
+      const work = updatesWork(item);
       const change = apply(item);
-      if (change === true) full = true;
-      else if (change) (deltas ??= new Set()).add(change.delta);
+      if (change === true) {
+        full = true;
+        if (
+          !work ||
+          meter?.usage !== usage ||
+          selectedThread !== thread ||
+          checkpointStore.version !== checkpointed
+        )
+          sameStructure = false;
+      } else if (change) (deltas ??= new Set()).add(change.delta);
       else if (
         item.kind !== "text-delta" &&
         (item.kind !== "event" ||
@@ -1093,7 +1122,20 @@ function receive(frame) {
       return restore;
     }
     if (!loaded) return;
-    if (full) return refresh();
+    if (full) {
+      const sending = submission;
+      const awaited = awaitingRun;
+      const result = refresh();
+      if (
+        result ||
+        !sameStructure ||
+        frame.id !== stream ||
+        submission !== sending ||
+        awaitingRun !== awaited
+      )
+        return result;
+      return { sameStructure };
+    }
     if (deltas && !timeline.appendText(active, deltas)) return refresh();
     if (sameStructure && frame.id === stream) return { sameStructure };
   } else if (pending && frame.id === pending.key) {
