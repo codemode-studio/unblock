@@ -540,6 +540,8 @@ fn backdrop(motion: Rc<Motion>) -> HostNode {
     .props(|p| matches!(p, "tint" | "tintOpacity" | "sigma"))
 }
 
+const LARGEST_ROW_ESTIMATE: f32 = 0.5;
+
 fn virtual_rows(motion: Rc<Motion>) -> HostNode {
     HostNode::new("virtualRows", move |args| {
         let mut children = std::mem::take(&mut args.children);
@@ -633,9 +635,10 @@ fn virtual_rows(motion: Rc<Motion>) -> HostNode {
                     .virtual_row_heights_version(version);
             }
             if let Some(Data::List(estimates)) = args.data("rowEstimates") {
+                let cap = motion.height.get() * LARGEST_ROW_ESTIMATE;
                 let estimates: Rc<[f32]> = estimates
                     .iter()
-                    .map(|h| h.as_f64().unwrap_or_default() as f32)
+                    .map(|h| (h.as_f64().unwrap_or_default() as f32).min(cap))
                     .collect();
                 let version: Vec<u32> = estimates.iter().map(|h| h.to_bits()).collect();
                 list = list

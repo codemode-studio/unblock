@@ -1347,6 +1347,48 @@ fn a_streamed_long_answer_keeps_its_last_block_on_screen() {
 }
 
 #[test]
+fn a_long_answer_arriving_in_a_run_mounts_no_turn_above_the_ones_on_screen() {
+    let (mut rt, rx) = live_runtime();
+    let stream = connect(&mut rt, &rx);
+    let mut items: Vec<Value> = (0..40)
+        .flat_map(|i| {
+            [
+                json!({"item":{"id":format!("q{i}"),"runId":format!("r{i}"),"type":"user_message","text":format!("Turn {i}")}}),
+                json!({"item":{"id":format!("m{i}"),"runId":format!("r{i}"),"type":"assistant_message","text":long_answer(1..=3)}}),
+            ]
+        })
+        .collect();
+    items.push(
+        json!({"item":{"id":"u","runId":"r","type":"user_message","text":"Answer at length"}}),
+    );
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","projection":{
+            "runs":[{"id":"r","ordinal":1,"status":"running","startedAt":"2026-01-01T00:00:00.000Z"}],
+            "visibleTurnItems":items
+        }}),
+    );
+    rt.frame(0.5);
+    let turns = |rt: &Runtime<Window>| {
+        rt.elements()
+            .into_iter()
+            .filter_map(|e| e.key)
+            .filter(|key| key.starts_with("row-user-q"))
+            .collect::<Vec<_>>()
+    };
+    let on_screen = turns(&rt);
+    assert!(!on_screen.is_empty() && on_screen.len() < 20);
+    let answer = json!({"kind":"event","event":{"type":"turn-item.updated","payload":{
+        "id":"a","runId":"r","type":"assistant_message","text":long_answer(1..=140)
+    }}});
+    rt.update(|s, _| s.thread_frame(chunk(&stream, answer)).unwrap());
+    rt.frame(1. / 60.);
+    assert!(shows(&rt, "Paragraph 140 of a long answer."));
+    assert!(turns(&rt).iter().all(|turn| on_screen.contains(turn)));
+}
+
+#[test]
 fn lost_receipt_keeps_a_newer_attachment() {
     let (mut rt, rx) = live_runtime();
     let (wake, ready) = channel();
