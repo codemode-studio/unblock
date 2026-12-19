@@ -311,7 +311,30 @@ function unsubscribe(requestId) {
   outgoing.push({ id: key, method: "@effect/rpc/Interrupt", params: { requestId } });
 }
 
-const updates = { key: null, state: null, quit: false };
+const updates = { key: null, state: null, quit: false, pending: null };
+
+function updateStep() {
+  const { phase, available } = updates.state ?? {};
+  if (updates.pending || !phase) return null;
+  if (phase === "ready") return { command: "updater.restart", title: "Restart to update" };
+  if (phase === "idle" && available?.version)
+    return { command: "updater.prepare", title: "Download version " + available.version };
+  if (phase === "idle") return { command: "updater.check", title: "Check for updates" };
+  return null;
+}
+
+function updateTitle() {
+  const { phase, available } = updates.state ?? {};
+  if (phase === "checking") return "Checking for updates…";
+  if (phase === "preparing") return "Downloading version " + available?.version + "…";
+  if (phase === "restarting") return "Restarting…";
+  return updateStep()?.title ?? "Updates";
+}
+
+function openAbout() {
+  open("settings");
+  settings.group = "about";
+}
 
 function followUpdates() {
   const loaded = extensionStates.get("updater") === "active";
@@ -669,6 +692,13 @@ function receive(frame) {
     return true;
   }
   if (updates.key && frame.id === updates.key) return updatesFrame(frame);
+  if (updates.pending && frame.id === updates.pending.key) {
+    const { command } = updates.pending;
+    updates.pending = null;
+    if (frame.error) openAbout();
+    else if (command === "updater.restart") updates.quit = true;
+    return true;
+  }
   if (paletteView.receive(frame)) return true;
   if (frame.id === setupCheck) {
     setupCheck = null;
@@ -1996,9 +2026,17 @@ module.exports = {
   inline: () => !!currentPage,
   inboxUnread: () => inbox.unread,
   updateReady: () => updates.state?.phase === "ready",
-  openUpdates() {
-    open("settings");
-    settings.group = "about";
+  updateTitle,
+  update() {
+    const step = updateStep();
+    if (!step) {
+      if (updates.state?.phase === "unsupported" || !updates.state) openAbout();
+      return;
+    }
+    updates.pending = {
+      command: step.command,
+      key: invoke(step.command, step.command === "updater.restart" ? { window: true } : {}),
+    };
   },
   takeQuit() {
     const quit = updates.quit;

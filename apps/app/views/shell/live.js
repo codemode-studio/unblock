@@ -807,7 +807,8 @@ module.exports = {
     snapshot.spaces = {
       ...pages.spaceManager.switcher(),
       updateReady: pages.updateReady(),
-      openUpdates: pages.openUpdates,
+      updateTitle: pages.updateTitle(),
+      update: pages.update,
     };
     snapshot.live = {
       persistent,

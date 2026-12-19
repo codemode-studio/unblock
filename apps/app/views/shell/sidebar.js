@@ -718,7 +718,13 @@ function footerPopup(spaces, layout, setLayout, live, devtools) {
   );
 }
 
-function footer({ spaces, current, updateReady, openUpdates }, layout, setLayout, live, devtools) {
+function footer(
+  { spaces, current, updateReady, updateTitle, update: runUpdate },
+  layout,
+  setLayout,
+  live,
+  devtools,
+) {
   const step = 16;
   if (live) currentSpace = current;
   else currentSpace ??= current;
@@ -760,10 +766,10 @@ function footer({ spaces, current, updateReady, openUpdates }, layout, setLayout
   const update = box({ w: 30, h: 30, shrink: false }, [
     iconButton({
       key: "update",
-      title: "Update",
+      title: updateTitle ?? "Updates",
       symbol: "update",
       size: 30,
-      onPress: openUpdates,
+      onPress: runUpdate,
     }),
     updateReady
       ? box({
