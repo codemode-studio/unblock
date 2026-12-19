@@ -705,6 +705,17 @@ impl Window {
         session: serde_json::Value,
         providers: Data,
     ) -> Self {
+        for project in sidebar["projects"].as_array().into_iter().flatten() {
+            if let (Some(root), Some(favicon)) = (
+                project["workspaceRoot"].as_str(),
+                project["faviconPath"].as_str(),
+            ) {
+                crate::images::serve_fixture_file(
+                    std::path::Path::new(root).join("public/favicon.png"),
+                    favicon.to_owned(),
+                );
+            }
+        }
         let theme = Theme::fixture();
         let checkout = sources.checkout();
         let rows = Rc::new(View::load(

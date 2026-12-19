@@ -39,6 +39,7 @@ struct Loaded {
 }
 
 thread_local! {
+    static FIXTURE_FILES: RefCell<HashMap<PathBuf, String>> = RefCell::default();
     static LOADED: Loaded = {
         let revision = Arc::new(AtomicU64::new(0));
         let waker: Arc<Mutex<Option<rune::Waker>>> = Arc::default();
@@ -108,10 +109,19 @@ pub fn get(src: &str) -> Option<&'static Pixels> {
     IMAGES.get(src)
 }
 
+pub fn serve_fixture_file(path: impl Into<PathBuf>, src: String) {
+    FIXTURE_FILES.with(|files| files.borrow_mut().insert(path.into(), src));
+}
+
 pub fn resolve_image(src: &str, cwd: Option<&str>) -> Option<Image> {
     let trimmed = src.trim();
     if trimmed.is_empty() || trimmed.contains('\0') {
         return None;
+    }
+    let fixture = resolve_local_path(trimmed, cwd)
+        .and_then(|path| FIXTURE_FILES.with(|files| files.borrow().get(&path).cloned()));
+    if let Some(fixture) = fixture {
+        return resolve_image(&fixture, None);
     }
     LOADED.with(|loaded| {
         let cache = &loaded.cache;
