@@ -1764,6 +1764,32 @@ function renderBotArtifacts(artifacts, threadId) {
   );
 }
 
+function changesHeight(entry) {
+  return !!entry.working || !!entry.message?.streaming || entry.message?.status === "running";
+}
+
+const leastHeights = new Map();
+
+function leastHeight(entry) {
+  const text = entry.message?.text;
+  if (!text || changesHeight(entry)) return 0;
+  const known = leastHeights.get(entry.key);
+  if (known?.length === text.length) return known.height;
+  let lines = 0;
+  let fenced = false;
+  for (let at = 0; at < text.length;) {
+    let end = text.indexOf("\n", at);
+    if (end < 0) end = text.length;
+    if (text.startsWith("```", at)) fenced = !fenced;
+    if (end > at) lines += fenced ? 1 : Math.ceil((end - at) / 200);
+    at = end + 1;
+  }
+  const height = lines * 19;
+  if (leastHeights.size > 4096) leastHeights.clear();
+  leastHeights.set(entry.key, { length: text.length, height });
+  return height;
+}
+
 function drawRow(entry, first, last, threadId, links) {
   const frame = { w: "full", pt: first ? 32 - itemGap : 0, pb: last ? 16 : itemGap };
   const bumpRow = () => bumpRowKey(threadId, entry.key);
@@ -3779,6 +3805,10 @@ module.exports = {
             scrollY: false,
             count: rows.length,
             estimatedRowHeight: 60,
+            rowHeights: {
+              ids: rows.map((entry) => (changesHeight(entry) ? "" : entry.key)),
+              estimates: rows.map(leastHeight),
+            },
             version: [
               threadId,
               derived.list,

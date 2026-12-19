@@ -1352,17 +1352,38 @@ function lead(child) {
 }
 
 function virtualRows(props, source, before = [], footer) {
-  const list = { ...source };
+  const { rowHeights, ...list } = source;
   const gap = prepareRows(list, props.switching || props.instantHeight);
+  let heights = rowHeights;
   if (gap) {
     const { rowKey, renderRow } = list;
     const index = (i) => (i < gap[0] ? i : i + gap[1]);
     list.rowKey = (i) => rowKey(index(i));
     list.renderRow = (i) => renderRow(index(i));
+    if (heights) {
+      const shown = (_, i) => i < gap[0] || i >= gap[0] + gap[1];
+      heights = { ids: heights.ids.filter(shown), estimates: heights.estimates.filter(shown) };
+    }
+  }
+  if (heights) {
+    const { renderRow } = list;
+    const { ids } = heights;
+    list.renderRow = (i) => {
+      const child = renderRow(i);
+      return child && ids[i] ? ui.measuredRow({ list: list.key, row: ids[i] }, [child]) : child;
+    };
   }
   const children = [...before, ui.virtualList(list)];
   if (footer) children.push(footer);
-  return ui.virtualRows({ ...props, list: list.key, stickyFooter: !!footer }, children);
+  return ui.virtualRows(
+    {
+      ...props,
+      list: list.key,
+      stickyFooter: !!footer,
+      ...(heights ? { rowIds: heights.ids, rowEstimates: heights.estimates } : {}),
+    },
+    children,
+  );
 }
 
 module.exports = {

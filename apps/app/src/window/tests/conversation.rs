@@ -1137,6 +1137,37 @@ fn a_tool_update_redraws_its_row_and_no_settled_answer() {
 }
 
 #[test]
+fn a_long_answer_arrives_without_mounting_the_rows_far_above_it() {
+    let (mut rt, rx) = live_runtime();
+    let stream = connect(&mut rt, &rx);
+    let answer = (0..120)
+        .map(|i| format!("Paragraph {i} of a long answer."))
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    let mut items: Vec<Value> = (0..30)
+        .map(|i| {
+            json!({"item":{
+                "id":format!("m{i}"),"runId":"r","type":"user_message","text":format!("Turn {i}")
+            }})
+        })
+        .collect();
+    items.push(json!({"item":{"id":"a","runId":"r","type":"assistant_message","text":answer}}));
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","projection":{
+            "runs":[{"id":"r","ordinal":1,"status":"completed","startedAt":"2026-01-01T00:00:00.000Z"}],
+            "visibleTurnItems":items
+        }}),
+    );
+    assert!(shows(&rt, "Paragraph 119 of a long answer."));
+    assert!(
+        !shows(&rt, "Turn 15"),
+        "the answer alone covers the viewport, so the turns far above it stay unmounted"
+    );
+}
+
+#[test]
 fn lost_receipt_keeps_a_newer_attachment() {
     let (mut rt, rx) = live_runtime();
     let (wake, ready) = channel();

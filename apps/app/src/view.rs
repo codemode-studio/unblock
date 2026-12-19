@@ -66,6 +66,7 @@ struct Entrance {
 pub(crate) struct Motion {
     lists: RefCell<HashMap<String, ListState>>,
     offsets: RefCell<HashMap<String, f32>>,
+    row_heights: RefCell<HashMap<String, Rc<RowHeights>>>,
     scroll_away: RefCell<HashMap<String, rune::Live<f32>>>,
     height: Cell<f32>,
     now: Cell<f64>,
@@ -214,7 +215,15 @@ fn elapsed(motion: Rc<Motion>) -> HostNode {
     .props(|p| p == "since")
 }
 
+#[derive(Default)]
+struct RowHeights {
+    width: Cell<f32>,
+    rows: RefCell<HashMap<String, f32>>,
+}
+
 struct ListState {
+    heights: Rc<RowHeights>,
+    known: Rc<HashMap<String, f32>>,
     offset: Rc<Cell<f32>>,
     footer_rect: rune::Live<[f32; 4]>,
     footer_h: Rc<Cell<f32>>,
@@ -327,6 +336,11 @@ impl Motion {
                 self.offsets
                     .borrow_mut()
                     .insert(id.clone(), state.offset.get());
+                let mut remembered = self.row_heights.borrow_mut();
+                if remembered.len() >= 32 {
+                    remembered.clear();
+                }
+                remembered.insert(id.clone(), state.heights.clone());
                 return false;
             }
             if let Some(Reveal { due, .. }) = state.reveal {
@@ -367,6 +381,14 @@ impl Motion {
             .as_ref()
             .map(|s| s.offset.clone())
             .unwrap_or_default();
+        let (heights, known) = match &previous {
+            Some(s) => (s.heights.clone(), s.known.clone()),
+            None => {
+                let heights = self.row_heights.borrow_mut().remove(&id).unwrap_or_default();
+                let known = Rc::new(heights.rows.borrow().clone());
+                (heights, known)
+            }
+        };
         let footer_rect = previous
             .as_ref()
             .map(|s| s.footer_rect.clone())
@@ -400,6 +422,8 @@ impl Motion {
         self.lists.borrow_mut().insert(
             id,
             ListState {
+                heights,
+                known,
                 offset,
                 footer_rect,
                 footer_h,
@@ -597,6 +621,27 @@ fn virtual_rows(motion: Rc<Motion>) -> HostNode {
             let mounted = Arc::new(());
             state.mounted = Arc::downgrade(&mounted);
             list = list.data(mounted);
+            if let Some(Data::List(ids)) = args.data("rowIds") {
+                let known: Rc<[Option<f32>]> = ids
+                    .iter()
+                    .map(|id| id.as_str().and_then(|id| state.known.get(id).copied()))
+                    .collect();
+                let version: Vec<Option<u32>> =
+                    known.iter().map(|h| h.map(f32::to_bits)).collect();
+                list = list
+                    .virtual_row_heights(move |_: &Window, i| known.get(i).copied().flatten())
+                    .virtual_row_heights_version(version);
+            }
+            if let Some(Data::List(estimates)) = args.data("rowEstimates") {
+                let estimates: Rc<[f32]> = estimates
+                    .iter()
+                    .map(|h| h.as_f64().unwrap_or_default() as f32)
+                    .collect();
+                let version: Vec<u32> = estimates.iter().map(|h| h.to_bits()).collect();
+                list = list
+                    .virtual_row_estimates(move |_: &Window, i| estimates.get(i).copied())
+                    .virtual_row_estimates_version(version);
+            }
             if let Some(reveal) = state.reveal {
                 overscan = 1.15;
                 list = list.on_layout_tx(move |_: &mut Window, _, tx| {
@@ -677,8 +722,32 @@ fn virtual_rows(motion: Rc<Motion>) -> HostNode {
                 | "instantHeight"
                 | "onNearStart"
                 | "stickyFooter"
+                | "rowIds"
+                | "rowEstimates"
         )
     })
+}
+
+fn measured_row(motion: Rc<Motion>) -> HostNode {
+    HostNode::new("measuredRow", move |args| {
+        let row = args.children.pop().ok_or("Expected a row")?;
+        let heights = args
+            .string("list")
+            .and_then(|list| Some(motion.lists.borrow().get(list)?.heights.clone()));
+        let (Some(heights), Some(id)) = (heights, args.string("row").map(str::to_owned)) else {
+            return Ok(row);
+        };
+        Ok(
+            row.chain_on_layout_tx(move |_: &mut Window, [_, _, width, height], tx| {
+                if (heights.width.replace(width) - width).abs() > 0.5 {
+                    heights.rows.borrow_mut().clear();
+                }
+                heights.rows.borrow_mut().insert(id.clone(), height);
+                tx.live_only();
+            }),
+        )
+    })
+    .props(|p| matches!(p, "list" | "row"))
 }
 
 fn fold(motion: Rc<Motion>) -> HostNode {
@@ -3269,6 +3338,7 @@ impl View {
             .node(redacted())
             .node(backdrop(animations.clone()))
             .node(virtual_rows(animations.clone()))
+            .node(measured_row(animations.clone()))
             .node(fold(animations.clone()))
             .node(scroll_origin())
             .node(scroll_strip())
