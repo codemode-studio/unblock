@@ -1220,6 +1220,132 @@ fn a_long_answer_arrives_without_mounting_the_rows_far_above_it() {
     );
 }
 
+fn long_answer(paragraphs: std::ops::RangeInclusive<usize>) -> String {
+    paragraphs
+        .map(|i| format!("Paragraph {i} of a long answer."))
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
+fn deliver_answer(rt: &mut Runtime<Window>, stream: &str, text: String) {
+    deliver(
+        rt,
+        stream,
+        json!({"kind":"snapshot","projection":{
+            "runs":[{"id":"r","ordinal":1,"status":"completed","startedAt":"2026-01-01T00:00:00.000Z"}],
+            "visibleTurnItems":[
+                {"item":{"id":"u","runId":"r","type":"user_message","text":"Answer at length"}},
+                {"item":{"id":"a","messageId":"msg-a","runId":"r","type":"assistant_message","text":text}}
+            ]
+        }}),
+    );
+}
+
+#[test]
+fn a_long_answer_builds_only_the_blocks_near_the_viewport() {
+    let (mut rt, rx) = live_runtime();
+    let stream = connect(&mut rt, &rx);
+    deliver_answer(&mut rt, &stream, long_answer(1..=140));
+    assert!(shows(&rt, "Paragraph 140 of a long answer."));
+    assert!(!shows(&rt, "Paragraph 1 of a long answer."));
+    rt.update(|_, tx| tx.scroll_to_instant("transcript-t-viewport", 0., 0.));
+    rt.frame(0.2);
+    assert!(shows(&rt, "Paragraph 1 of a long answer."));
+    assert!(!shows(&rt, "Paragraph 140 of a long answer."));
+}
+
+#[test]
+fn find_reveals_a_match_in_a_block_of_a_long_answer_that_is_not_built() {
+    let (mut rt, rx) = live_runtime();
+    let stream = connect(&mut rt, &rx);
+    let text = format!(
+        "{}\n\nThe needle hides here.\n\n{}",
+        long_answer(1..=20),
+        long_answer(21..=140)
+    );
+    deliver_answer(&mut rt, &stream, text);
+    assert!(!shows(&rt, "The needle hides here."));
+    let _ = rx.try_iter().count();
+    find_shortcut(&mut rt);
+    rt.paste("needle");
+    rt.frame(0.1);
+    let search = rx.try_recv().expect("threads.find");
+    reply(
+        &mut rt,
+        &search,
+        json!({"totalMatches":1,"activeIndex":0,"match":{"entryId":"msg-a","runId":"r","occurrence":0}}),
+    );
+    rt.frame(0.5);
+    let view = rect(&rt, "transcript-t-viewport");
+    let matched = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.text.as_deref() == Some("The needle hides here."))
+        .expect("the block with the match is built")
+        .rect;
+    assert!(matched[1] >= view[1] && matched[1] + matched[3] <= view[1] + view[3]);
+    assert!(rt.find("thread-match").is_some());
+}
+
+#[test]
+fn selecting_a_whole_long_answer_copies_the_blocks_that_are_not_built() {
+    let (mut rt, rx) = live_runtime();
+    let stream = connect(&mut rt, &rx);
+    deliver_answer(&mut rt, &stream, long_answer(1..=140));
+    assert!(!shows(&rt, "Paragraph 1 of a long answer."));
+    rt.update(|_, tx| tx.select_all_text("md-root-a"));
+    rt.frame(0.1);
+    assert_eq!(rt.selected_text().unwrap_or_default(), long_answer(1..=140));
+}
+
+#[test]
+fn a_numbered_list_in_a_long_answer_keeps_its_numbers_past_the_built_blocks() {
+    let (mut rt, rx) = live_runtime();
+    let stream = connect(&mut rt, &rx);
+    let text = (1..=80)
+        .map(|i| format!("{i}. Step {i}\n\n```\nrun {i}\n```"))
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    deliver_answer(&mut rt, &stream, text);
+    assert!(shows(&rt, "Step 80") && !shows(&rt, "Step 1"));
+    assert!(shows(&rt, "80."));
+}
+
+#[test]
+fn a_streamed_long_answer_keeps_its_last_block_on_screen() {
+    let (mut rt, rx) = live_runtime();
+    let stream = connect(&mut rt, &rx);
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","projection":{
+            "runs":[{"id":"r","ordinal":1,"status":"running","startedAt":"2026-01-01T00:00:00.000Z"}],
+            "visibleTurnItems":[
+                {"item":{"id":"u","runId":"r","type":"user_message","text":"Stream a long answer"}},
+                {"item":{"id":"a","runId":"r","type":"assistant_message","streaming":true,"status":"running","text":""}}
+            ]
+        }}),
+    );
+    let mut offset = 0;
+    for i in 1..=140 {
+        let chunk = format!("Paragraph {i} of a long answer.\n\n");
+        deliver(
+            &mut rt,
+            &stream,
+            json!({"kind":"text-delta","live":true,"target":"turn-item","id":"a","offset":offset,"chunk":chunk}),
+        );
+        offset += chunk.len();
+    }
+    assert!(shows(&rt, "Paragraph 140 of a long answer."));
+    assert!(!shows(&rt, "Paragraph 1 of a long answer."));
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"text-delta","live":true,"target":"turn-item","id":"a","offset":offset,"chunk":"Done.","done":true}),
+    );
+    assert!(shows(&rt, "Done."));
+}
+
 #[test]
 fn lost_receipt_keeps_a_newer_attachment() {
     let (mut rt, rx) = live_runtime();

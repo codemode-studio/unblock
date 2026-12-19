@@ -601,6 +601,7 @@ pub fn node(
             .selectable(selectable)
             .scroll_wide(true)
             .wrap_anywhere(true)
+            .windowed(true)
             .missing_image(MissingImage::Glyph);
         if !highlights.is_empty() {
             md = md.highlights(highlights);
