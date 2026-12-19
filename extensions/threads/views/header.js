@@ -625,7 +625,13 @@ function heading(id, project, compact, children) {
       gap: 8,
     },
     [
-      project ? tile(project, 16) : null,
+      !project
+        ? null
+        : compact
+          ? row({ key: "header-project-tile", label: project.title, shrink: false }, [
+              tile(project, 16),
+            ])
+          : tile(project, 16),
       !project || compact
         ? null
         : label(project.title, "body", {
