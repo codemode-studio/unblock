@@ -1377,6 +1377,7 @@ function render(
   reducedMotion,
   setLayout,
   edit,
+  width = 280,
 ) {
   snapshot.sidebarVisible = visible;
   snapshot.live?.pages?.sync?.(snapshot);
@@ -1826,7 +1827,7 @@ function render(
       key: "sidebar",
       fill: "bg-weak",
       directionalFocus: true,
-      w: 280,
+      w: width,
       h: "full",
       px: sidebarLayout.edge,
       pb: footerPad,

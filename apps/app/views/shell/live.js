@@ -555,7 +555,7 @@ function toasts(draft, chrome, panel) {
       },
     });
   }
-  const pageWidth = chrome.width - (panel.sidebar ? 280 : 8) - 8;
+  const pageWidth = chrome.width - panel.sidebarSize - 8;
   return recoveryToasts(items, { height: chrome.height, maxWidth: pageWidth - 24 });
 }
 
@@ -897,6 +897,8 @@ module.exports = {
       chrome.height - 16,
       view.reducedMotion,
       setLayout,
+      undefined,
+      panel.sidebarWidth,
     );
     const page = pages.render({ ...chrome, headerInset: panel.headerInset }, select, known);
     return panels.frame(
@@ -928,7 +930,7 @@ module.exports = {
                           panel: panel.active,
                           project,
                           ...draftInput,
-                          compact: panel.compact || chrome.width - (panel.sidebar ? 296 : 24) < 520,
+                          compact: panel.compact || chrome.width - panel.sidebarSize - 16 < 520,
                           connected,
                         },
                       })

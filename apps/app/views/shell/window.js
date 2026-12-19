@@ -153,6 +153,7 @@ module.exports = {
         layout = next;
       },
       (patches) => module.exports.patch(patches),
+      panel.sidebarWidth,
     );
     const header = ui.row(
       {

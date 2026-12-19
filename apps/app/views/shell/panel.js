@@ -4,6 +4,9 @@ const toggleInset = 12 + ui.toolbarLayout.size + ui.toolbarLayout.gap;
 const actionsWidth = toggleInset + ui.toolbarLayout.size + ui.toolbarLayout.groupGap;
 const panels = new Map();
 let preferredWidth = 520;
+const sidebarRange = { min: 220, max: 400 };
+let sidebarWidth = 280;
+let sidebarDrag;
 let showSidebar;
 let dragStart;
 let terminalRequest = null;
@@ -295,7 +298,8 @@ function layout(
     if (visible && chrome.width < 1080) toggle(panel);
     showSidebar = !sidebar;
   }
-  const max = chrome.width - (sidebar ? 280 : 8) - 16 - 400;
+  const sidebarSize = sidebar ? sidebarWidth : 8;
+  const max = chrome.width - sidebarSize - 16 - 400;
   const width = Math.min(max, preferredWidth);
   const resizing = dragStart !== undefined;
   const motion = { moveFrame: true, slide: true, resizing };
@@ -485,7 +489,37 @@ function layout(
             }),
           ]),
         ]),
-    compact: visible && chrome.width - (sidebar ? 280 : 8) - 16 - width < 520,
+    compact: visible && chrome.width - sidebarSize - 16 - width < 520,
+    sidebarWidth,
+    sidebarSize,
+    sidebarResizing: sidebarDrag !== undefined,
+    sidebarResize: sidebar
+      ? ui.dragHandle(
+          {
+            horizontal: true,
+            pitch: 1,
+            onMove({ phase, steps, keyboard }) {
+              sidebarDrag ??= sidebarWidth;
+              sidebarWidth = Math.min(
+                sidebarRange.max,
+                Math.max(sidebarRange.min, sidebarDrag + steps * (keyboard ? 16 : 1)),
+              );
+              if (phase !== "move") sidebarDrag = undefined;
+            },
+          },
+          [
+            box({
+              key: "sidebar-resize",
+              label: "Resize sidebar",
+              focusable: true,
+              w: 8,
+              ml: -8,
+              h: "full",
+              shrink: false,
+            }),
+          ],
+        )
+      : null,
     motion,
     divider,
     toggleButton,
@@ -497,9 +531,10 @@ function layout(
 
 function frame(panel, sidebar, children, ...overlays) {
   return ui.row({ w: "full", h: "full", fill: "bg-weak", py: 8, pr: 8 }, [
-    ui.slideWidth({ id: "sidebar", width: panel.sidebar ? 280 : 8 }, [
+    ui.slideWidth({ id: "sidebar", width: panel.sidebarSize, instant: panel.sidebarResizing }, [
       col({ key: "sidebar-clip", h: "full", shrink: false, clip: true }, [sidebar]),
     ]),
+    panel.sidebarResize,
     panel.full
       ? null
       : ui.motion(
@@ -569,12 +604,19 @@ module.exports = {
     return {
       showSidebar: showSidebar !== false,
       preferredWidth: Math.round(dragStart ?? preferredWidth),
+      sidebarWidth: Math.round(sidebarDrag ?? sidebarWidth),
     };
   },
   restore(saved) {
     showSidebar ??= saved?.showSidebar !== false;
     if (Number.isFinite(saved?.preferredWidth) && saved.preferredWidth >= 340)
       preferredWidth = saved.preferredWidth;
+    if (
+      Number.isFinite(saved?.sidebarWidth) &&
+      saved.sidebarWidth >= sidebarRange.min &&
+      saved.sidebarWidth <= sidebarRange.max
+    )
+      sidebarWidth = saved.sidebarWidth;
   },
   setSidebar(visible) {
     showSidebar = visible;

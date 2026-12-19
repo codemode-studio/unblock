@@ -908,3 +908,50 @@ fn the_panel_clip_leaves_room_for_its_edge() {
         [x - 1., y - 1., w + 2., h + 2.]
     );
 }
+
+#[test]
+fn the_sidebar_resizes_between_its_limits_and_keeps_its_width() {
+    let mut rt = desktop_runtime();
+    rt.click("thread-003");
+    rt.frame(0.5);
+    assert_eq!(rect(&rt, "sidebar")[2], 280.);
+    let (x, y) = rt.find("sidebar-resize").unwrap();
+    rt.pointer_move(x, y);
+    rt.frame(0.1);
+    assert_eq!(rt.cursor(), rune::Cursor::ResizeColumn);
+    let drag = |rt: &mut Runtime<Window>, from: f32, by: f32| {
+        rt.pointer_down(from, y);
+        for i in 1..=10 {
+            rt.pointer_move(from + by * i as f32 / 10., y);
+            rt.frame(0.016);
+        }
+        rt.pointer_up(from + by, y);
+        rt.frame(0.3);
+    };
+    drag(&mut rt, x, -40.);
+    assert_eq!(rect(&rt, "sidebar")[2], 240.);
+    assert_eq!(rect(&rt, "sidebar-clip")[2], 240.);
+    let (x, _) = rt.find("sidebar-resize").unwrap();
+    drag(&mut rt, x, -200.);
+    assert_eq!(rect(&rt, "sidebar")[2], 220., "the sidebar stops at its minimum");
+    let (x, _) = rt.find("sidebar-resize").unwrap();
+    drag(&mut rt, x, 400.);
+    assert_eq!(rect(&rt, "sidebar")[2], 400., "and at its maximum");
+}
+
+#[test]
+fn a_restored_session_brings_back_the_sidebar_width() {
+    let (mut rt, _) = live_runtime();
+    rt.frame(0.2);
+    rt.update(|s, _| {
+        s.shell
+            .script
+            .call(
+                "restore",
+                [Data::from_json(&json!({"selection":"t","sidebarWidth":320}))],
+            )
+            .unwrap()
+    });
+    rt.frame(1.);
+    assert_eq!(rect(&rt, "sidebar")[2], 320.);
+}
