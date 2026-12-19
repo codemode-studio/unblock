@@ -108,6 +108,7 @@ interface TreeElement {
   readonly key?: string;
   readonly text?: string;
   readonly rect?: readonly [number, number, number, number];
+  readonly opacity?: number;
 }
 
 const turnMarkdown = (index: number) =>
@@ -323,20 +324,6 @@ const runSingle = async (
         await sleep(2_000);
       });
 
-      await measure("scroll", async () => {
-        await input([{ type: "move", key: viewportKey }]);
-        await inSequence(indexes(40), async () => {
-          await input([{ type: "wheel", key: viewportKey, dy: 160, precise: true }]);
-        });
-        await input([{ type: "fling", key: viewportKey, v: 3200 }]);
-        await sleep(350);
-        await inSequence(indexes(40), async () => {
-          await input([{ type: "wheel", key: viewportKey, dy: -160, precise: true }]);
-        });
-        await input([{ type: "fling", key: viewportKey, v: -3200 }]);
-        await sleep(350);
-      });
-
       await measure("stream-burst", async () => {
         const sent = (await invoke("threads.send", {
           threadId,
@@ -401,7 +388,7 @@ const runSingle = async (
 
       if (want.has("long-reply")) {
         const shown = (await call("tree")) as { tree: { elements: ReadonlyArray<TreeElement> } };
-        if (shown.tree.elements.some((e) => e.key === "scroll-to-bottom")) {
+        if (shown.tree.elements.some((e) => e.key === "scroll-to-bottom" && (e.opacity ?? 1) > 0)) {
           await tap("scroll-to-bottom");
         }
       }
@@ -421,6 +408,20 @@ const runSingle = async (
         await waitForRun(threadId, sent.runId);
         await wait({ text: "Closing 140." });
         await sleep(120);
+      });
+
+      await measure("scroll", async () => {
+        await input([{ type: "move", key: viewportKey }]);
+        await inSequence(indexes(40), async () => {
+          await input([{ type: "wheel", key: viewportKey, dy: 160, precise: true }]);
+        });
+        await input([{ type: "fling", key: viewportKey, v: 3200 }]);
+        await sleep(350);
+        await inSequence(indexes(40), async () => {
+          await input([{ type: "wheel", key: viewportKey, dy: -160, precise: true }]);
+        });
+        await input([{ type: "fling", key: viewportKey, v: -3200 }]);
+        await sleep(350);
       });
 
       await measure("panels", async () => {
