@@ -13,9 +13,11 @@ const {
   label,
   menu,
   menuItem,
+  menuLayout,
   radius,
   row,
   settingsSwitch,
+  tabRadius,
   textField,
 } = require("./view");
 
@@ -364,7 +366,7 @@ function pillButton(key, title, active, onPress) {
       h: 24,
       px: 8,
       center: true,
-      radius: radius.sm,
+      radius: tabRadius,
       fill: active ? "surface-2" : undefined,
       hover: active ? undefined : "surface-hover",
       onPress,
@@ -704,7 +706,7 @@ module.exports = function createRoutineModal({ invoke, onSaved, onDeleted, onOpe
               {
                 pad: 2,
                 gap: 2,
-                radius: radius.md,
+                radius: radius.lg,
                 fill: "bg-weak",
                 border: "border-weak",
                 borderWidth: 1,
@@ -749,7 +751,7 @@ module.exports = function createRoutineModal({ invoke, onSaved, onDeleted, onOpe
                     h: 28,
                     px: 8,
                     align: "center",
-                    radius: radius.md,
+                    radius: radius.lg,
                     fill: "surface-1",
                     border: "border-base",
                     borderWidth: 1,
@@ -782,7 +784,7 @@ module.exports = function createRoutineModal({ invoke, onSaved, onDeleted, onOpe
                         w: 32,
                         h: 26,
                         center: true,
-                        radius: radius.md,
+                        radius: radius.lg,
                         fill: selected ? "accent" : "surface-hover",
                         hover: selected ? undefined : "surface-press",
                         onPress: () => {
@@ -811,7 +813,7 @@ module.exports = function createRoutineModal({ invoke, onSaved, onDeleted, onOpe
                     h: 28,
                     px: 8,
                     align: "center",
-                    radius: radius.md,
+                    radius: radius.lg,
                     fill: "surface-1",
                     border: "border-weak",
                     borderWidth: 1,
@@ -840,7 +842,7 @@ module.exports = function createRoutineModal({ invoke, onSaved, onDeleted, onOpe
                       h: 28,
                       px: 8,
                       align: "center",
-                      radius: radius.md,
+                      radius: radius.lg,
                       fill: "surface-1",
                       border: "border-base",
                       borderWidth: 1,
@@ -869,7 +871,7 @@ module.exports = function createRoutineModal({ invoke, onSaved, onDeleted, onOpe
                         h: 28,
                         px: 8,
                         align: "center",
-                        radius: radius.md,
+                        radius: radius.lg,
                         fill: "surface-1",
                         border: "border-base",
                         borderWidth: 1,
@@ -894,7 +896,7 @@ module.exports = function createRoutineModal({ invoke, onSaved, onDeleted, onOpe
                         h: 28,
                         px: 8,
                         align: "center",
-                        radius: radius.md,
+                        radius: radius.lg,
                         fill: "surface-1",
                         border: "border-weak",
                         borderWidth: 1,
@@ -922,7 +924,7 @@ module.exports = function createRoutineModal({ invoke, onSaved, onDeleted, onOpe
                         h: 28,
                         px: 8,
                         align: "center",
-                        radius: radius.md,
+                        radius: radius.lg,
                         fill: "surface-1",
                         border: "border-base",
                         borderWidth: 1,
@@ -1283,7 +1285,7 @@ module.exports = function createRoutineModal({ invoke, onSaved, onDeleted, onOpe
                 align: "center",
                 px: 6,
                 h: 24,
-                radius: radius.sm,
+                radius: radius.lg,
                 hover: "surface-hover",
                 onPress: () => {
                   open = false;
@@ -1370,7 +1372,7 @@ module.exports = function createRoutineModal({ invoke, onSaved, onDeleted, onOpe
                       h: 24,
                       px: 10,
                       center: true,
-                      radius: radius.md,
+                      radius: tabRadius,
                       fill: tab === "settings" ? "surface-2" : undefined,
                       shadow: tab === "settings" ? "raised" : undefined,
                       hover: tab === "settings" ? undefined : "surface-hover",
@@ -1396,7 +1398,7 @@ module.exports = function createRoutineModal({ invoke, onSaved, onDeleted, onOpe
                       px: 10,
                       gap: 5,
                       center: true,
-                      radius: radius.md,
+                      radius: tabRadius,
                       fill: tab === "runs" ? "surface-2" : undefined,
                       shadow: tab === "runs" ? "raised" : undefined,
                       hover: tab === "runs" ? undefined : "surface-hover",
@@ -1501,13 +1503,13 @@ module.exports = function createRoutineModal({ invoke, onSaved, onDeleted, onOpe
           box(
             {
               w: "full",
-              radius: radius.xl,
+              radius: radius.panel,
               fill: "surface-1",
               shadow: "raised",
               shrink: false,
             },
             [
-              col({ w: "full", radius: radius.xl, clip: true }, [
+              col({ w: "full", radius: radius.panel, clip: true }, [
                 ...triggersDraft.flatMap((t, i) =>
                   i > 0
                     ? [
@@ -1568,7 +1570,7 @@ module.exports = function createRoutineModal({ invoke, onSaved, onDeleted, onOpe
                   pad: 12,
                   gap: 8,
                   align: "center",
-                  radius: radius.xl,
+                  radius: radius.panel,
                   fill: "surface-1",
                   shadow: "raised",
                 },
@@ -1586,7 +1588,7 @@ module.exports = function createRoutineModal({ invoke, onSaved, onDeleted, onOpe
                   w: "full",
                   minH: 88,
                   pad: 12,
-                  radius: radius.xl,
+                  radius: radius.lg,
                   fill: "bg-base",
                   shadow: "input",
                 },
@@ -1620,7 +1622,7 @@ module.exports = function createRoutineModal({ invoke, onSaved, onDeleted, onOpe
               px: 12,
               gap: 10,
               align: "center",
-              radius: radius.xl,
+              radius: radius.panel,
               fill: "surface-1",
               shadow: "raised",
               hover: "surface-2",
@@ -1668,14 +1670,14 @@ module.exports = function createRoutineModal({ invoke, onSaved, onDeleted, onOpe
             ? box(
                 {
                   w: "full",
-                  radius: radius.xl,
+                  radius: radius.panel,
                   fill: "surface-1",
                   shadow: "raised",
                   shrink: false,
                 },
                 [
                   col(
-                    { w: "full", radius: radius.xl, clip: true },
+                    { w: "full", radius: radius.panel, clip: true },
                     runs.flatMap((r, i) =>
                       i > 0
                         ? [
@@ -1691,7 +1693,7 @@ module.exports = function createRoutineModal({ invoke, onSaved, onDeleted, onOpe
                 {
                   w: "full",
                   pad: 16,
-                  radius: radius.xl,
+                  radius: radius.panel,
                   fill: "surface-1",
                   shadow: "raised",
                 },
@@ -1848,7 +1850,7 @@ module.exports = function createRoutineModal({ invoke, onSaved, onDeleted, onOpe
               py: 6,
               gap: 8,
               align: "center",
-              radius: radius.md,
+              radius: menuLayout.rowRadius,
               fill: currentVal === opt.value ? "surface-hover" : undefined,
               hover: "surface-hover",
               onPress: () => choose(opt.value),
@@ -1905,7 +1907,7 @@ module.exports = function createRoutineModal({ invoke, onSaved, onDeleted, onOpe
               shadow: "floating",
             },
             [
-              col({ w: "full", radius: radius.panel, clip: true, pad: 6, gap: 6 }, [
+              col({ w: "full", radius: radius.panel, clip: true, pad: menuLayout.pad, gap: 6 }, [
                 row(
                   {
                     w: "full",

@@ -148,7 +148,7 @@ function picker(panel, thread, height, preview, live, terminal, browser) {
           px: 10,
           gap: 6,
           align: "center",
-          radius: radius.md,
+          radius: ui.tabRadius,
           ...(kind
             ? {
                 role: "button",
@@ -170,7 +170,7 @@ function picker(panel, thread, height, preview, live, terminal, browser) {
               })
             : null,
           row(
-            { w: 20, h: 20, radius: radius.md, center: true, fill: "surface-1", shadow: "ring" },
+            { w: 20, h: 20, radius: radius.sm, center: true, fill: "surface-1", shadow: "ring" },
             [label(key, "meta", { color })],
           ),
         ],
@@ -205,6 +205,8 @@ function picker(panel, thread, height, preview, live, terminal, browser) {
   );
 }
 
+const closeInset = 4;
+
 function tabButton(panel, tab, maxW, onClose) {
   const active = panel.active === tab;
   const { id, title, symbol } = tab;
@@ -215,8 +217,8 @@ function tabButton(panel, tab, maxW, onClose) {
       maxW,
       shrink: false,
       align: "center",
-      radius: radius.md,
-      pr: 4,
+      radius: ui.tabRadius,
+      pr: closeInset,
 
       hover: "surface-hover",
     },
@@ -252,7 +254,8 @@ function tabButton(panel, tab, maxW, onClose) {
         key: "panel-close-" + id,
         title: "Close " + title,
         symbol: "close",
-        size: 20,
+        size: ui.tabSize - 2 * closeInset,
+        corner: ui.tabRadius - closeInset,
         onPress: () => close(panel, tab, onClose),
       }),
     ],
@@ -283,6 +286,7 @@ function tabs(panel, width, onClose) {
       key: "panel-new",
       title: "Open a surface",
       symbol: "plus",
+      corner: ui.tabRadius,
       onPress: () => activate(panel, "picker"),
     }),
   ]);
@@ -451,7 +455,7 @@ function layout(
           key: "panel-toggle",
           pin: { right: 16, top: 14 },
           pad: 4,
-          radius: radius.lg,
+          radius: radius.panel,
           fill: "bg-base",
         },
         [

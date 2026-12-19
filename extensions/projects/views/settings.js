@@ -430,7 +430,7 @@ module.exports = function createProjectSettingsViews(host) {
           w: 32,
           center: true,
           hover: "surface-hover",
-          radius: radius.md,
+          radius: radius.lg,
           focusable: true,
           onPress: () => choose(value),
         },

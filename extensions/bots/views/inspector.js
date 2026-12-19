@@ -285,7 +285,7 @@ module.exports = function createBotInspector({
           minH: 96,
           px: 12,
           py: 10,
-          radius: radius.xl,
+          radius: radius.lg,
           fill: "bg-base",
           shadow: "input",
           ...(instructionsDirty ? { border: "border-focus", borderWidth: 1 } : {}),
@@ -430,19 +430,19 @@ module.exports = function createBotInspector({
         ? box(
             {
               w: "full",
-              radius: radius.xl,
+              radius: radius.panel,
               fill: "surface-1",
               shadow: "raised",
               shrink: false,
             },
-            [col({ w: "full", radius: radius.xl, clip: true }, routineRows)],
+            [col({ w: "full", radius: radius.panel, clip: true }, routineRows)],
           )
         : row(
             {
               w: "full",
               px: 12,
               py: 10,
-              radius: radius.xl,
+              radius: radius.panel,
               fill: "surface-1",
               shadow: "raised",
             },
@@ -455,17 +455,17 @@ module.exports = function createBotInspector({
       box(
         {
           w: "full",
-          radius: radius.xl,
+          radius: radius.panel,
           fill: "surface-1",
           shadow: "raised",
           shrink: false,
         },
         [
-          col({ w: "full", radius: radius.xl, clip: true }, [
+          col({ w: "full", radius: radius.panel, clip: true }, [
             row({ w: "full", px: 12, py: 10, gap: 10, align: "center" }, [
               icon("machines", "icon-base", 15),
               label(machineLabel, "control", { color: "text-strong", truncate: true }),
-              box({ w: 5, h: 5, radius: 3, fill: "status-success", shrink: false }),
+              box({ w: 5, h: 5, radius: 2.5, fill: "status-success", shrink: false }),
             ]),
             box({ w: "full", h: 1, fill: "border-weak", shrink: false }),
             row(
@@ -514,7 +514,7 @@ module.exports = function createBotInspector({
         px: 12,
         gap: 8,
         align: "center",
-        radius: radius.xl,
+        radius: radius.panel,
         fill: "surface-1",
         hover: "surface-2",
         shadow: "raised",
@@ -558,7 +558,7 @@ module.exports = function createBotInspector({
                 w: 284,
                 pad: 14,
                 gap: 12,
-                radius: radius.xl,
+                radius: radius.panel,
                 fill: "surface-floating",
                 shadow: "floating",
               },

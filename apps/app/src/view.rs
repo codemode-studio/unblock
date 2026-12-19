@@ -1,7 +1,7 @@
 use crate::{
     icons, images,
     markdown::{self, LightboxImage, MarkdownState},
-    theme::Theme,
+    theme::{Theme, radius},
     views::app_view,
     web_surface,
     window::Window,
@@ -2118,7 +2118,7 @@ fn emit_code_fence(
         out.line_fills.push(
             rune::LineFill::new(fence.block_start, block_end)
                 .bg(theme.code_block_bg)
-                .radius(6.0),
+                .radius(radius::LG),
         );
         out.spans.push(
             rune::Span::new(fence.block_start, block_end)
@@ -2781,7 +2781,7 @@ fn code_editor(
         .gap(4.)
         .px(4.)
         .h(22.)
-        .radius(5.)
+        .radius(radius::LG)
         .hover_fill(theme.hover)
         .child(icons::render("file", 12., theme.fence_lang).unwrap())
         .child(
@@ -2790,6 +2790,7 @@ fn code_editor(
                 .color(theme.fence_lang),
         )
         .child(icons::render("down", 10., theme.fence_lang).unwrap());
+    let menu_pad = 4.;
     let mut layer = Vec::new();
     let target = id.to_owned();
     let toggle = menu.clone();
@@ -2808,11 +2809,11 @@ fn code_editor(
             rune::col()
                 .w(176.)
                 .max_h(220.)
-                .radius(10.)
+                .radius(radius::PANEL)
                 .fill(theme.floating)
                 .border(1., theme.border),
         )
-        .rows_container(rune::col().w_full().gap(4.).padding(4.))
+        .rows_container(rune::col().w_full().gap(4.).padding(menu_pad))
         .wrap_rows(rune_kit::popover::fit_scroll)
         .render_option(move |option| {
             let row = rune::row()
@@ -2820,7 +2821,7 @@ fn code_editor(
                 .h(28.)
                 .center_y()
                 .px(8.)
-                .radius(6.)
+                .radius(radius::PANEL - menu_pad)
                 .hover_fill(theme.hover)
                 .child(
                     rune::text(option.label)
@@ -2860,7 +2861,7 @@ fn code_editor(
         .gap(4.)
         .px(10.)
         .py(8.)
-        .radius(8.)
+        .radius(radius::LG)
         .fill(theme.code_block_bg)
         .border(1., theme.border)
         .child(picker)

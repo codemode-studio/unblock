@@ -1,4 +1,4 @@
-use crate::{icons, images, view::Motion, window::Window};
+use crate::{icons, images, theme::radius, view::Motion, window::Window};
 use rune::{Color, Cursor, El, Image, TextStyle, col, el, row, text};
 use rune_kit::{
     Markdown, MarkdownStyle,
@@ -361,7 +361,7 @@ fn header_button(
         .px(7.0)
         .gap(5.0)
         .center_y()
-        .radius(6.0)
+        .radius(radius::LG)
         .cursor(Cursor::Pointer)
         .hover_fill(hover_fill);
     if let Some(w) = min_w {
@@ -400,9 +400,9 @@ fn frame_card(key: String, title: &str, p: Palette, actions: Vec<El>, body: El) 
         .key(key)
         .w_full()
         .fill(p.surface_1)
-        .radius(10.0)
+        .radius(radius::PANEL)
         .border(0.5, p.border_base)
-        .clip_rounded(10.0)
+        .clip_rounded(radius::PANEL)
         .child(header)
         .child(el().w_full().h(1.0).fill(p.border_weak))
         .child(body)
@@ -702,7 +702,7 @@ pub fn node(
                 let alt_owned = frame.alt.to_owned();
                 let img_owned = frame.image.clone();
                 img_el
-                    .radius(8.0)
+                    .radius(radius::LG)
                     .border(0.5, palette.border_base)
                     .on_press(move |window: &mut Window, tx: &mut rune::Tx| {
                         window.open_lightbox(
@@ -1063,7 +1063,7 @@ pub fn render_lightbox(
         .w(26.0)
         .h(26.0)
         .center()
-        .radius(6.0)
+        .radius(radius::LG)
         .cursor(Cursor::Pointer)
         .hover_fill(p.surface_hover)
         .on_press(|window: &mut Window, tx: &mut rune::Tx| {
@@ -1078,14 +1078,14 @@ pub fn render_lightbox(
     let picture = el()
         .size(disp_w, disp_h)
         .pixels(lightbox.image.pixels())
-        .radius(6.0);
+        .radius(radius::LG);
 
     let dialog = col()
         .key("image-lightbox")
         .fill(p.bg_base)
-        .radius(12.0)
+        .radius(radius::PANEL)
         .border(0.5, p.border_base)
-        .clip_rounded(12.0)
+        .clip_rounded(radius::PANEL)
         .child(header)
         .child(el().w_full().h(1.0).fill(p.border_weak))
         .child(col().px(16.0).py(16.0).center().child(picture))

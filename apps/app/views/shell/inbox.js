@@ -18,6 +18,7 @@ const {
   radius,
   row,
   selection,
+  tabRadius,
   tile,
   toolbarActions,
   toolbarLayout,
@@ -197,7 +198,7 @@ function chip(text, color = "text-weak") {
     {
       h: 18,
       px: 6,
-      radius: 5,
+      radius: radius.sm,
       fill: "surface-hover",
       shadow: "ring",
       align: "center",
@@ -347,7 +348,7 @@ function createView({
               gap: 5,
               center: true,
               shrink: false,
-              radius: radius.md,
+              radius: tabRadius,
               hover: selected ? undefined : "surface-hover",
               press: "surface-press",
               hoverTransition: 0.075,
@@ -386,7 +387,7 @@ function createView({
               size: toolbarTabH,
               iconSize: 12,
               color: "text-weaker",
-              corner: radius.md,
+              corner: tabRadius,
               onPress: () => {
                 openMenu = null;
                 openExtensions();
@@ -1092,7 +1093,7 @@ function createView({
           row({ w: "full", align: "center", gap: 8 }, [
             row({ align: "center", gap: 5, shrink: false }, [
               state.dot
-                ? box({ w: 7, h: 7, radius: 4, fill: state.color, shrink: false })
+                ? box({ w: 7, h: 7, radius: 3.5, fill: state.color, shrink: false })
                 : icon(state.symbol, state.color, 13),
               label(state.text, "meta", { color: state.color, weight: 500 }),
             ]),
@@ -1144,7 +1145,7 @@ function createView({
                     px: 6,
                     gap: 5,
                     align: "center",
-                    radius: radius.md,
+                    radius: radius.lg,
                     hover: "surface-hover",
                     press: "surface-press",
                     onPress: () => activateThread(selected.threadId),
@@ -1190,7 +1191,7 @@ function createView({
                   w: "full",
                   pad: 12,
                   gap: 8,
-                  radius: radius.xl,
+                  radius: radius.panel,
                   fill: "surface-1",
                   shadow: "raised",
                 },

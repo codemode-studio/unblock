@@ -88,7 +88,7 @@ function checkRow(input, state, check, index) {
           h: 32,
           gap: 8,
           align: "center",
-          radius: radius.md,
+          radius: radius.lg,
           hover: "surface-hover",
           onPress: () => {
             state.check = expanded ? null : index;
@@ -222,7 +222,7 @@ function discussion(input, state, thread, index) {
         gap: 8,
         align: "center",
         h: 28,
-        radius: radius.md,
+        radius: radius.lg,
         hover: "surface-hover",
         onPress: () =>
           input.open({ kind: "code", path, line, side: thread.side === "left" ? "old" : "new" }),

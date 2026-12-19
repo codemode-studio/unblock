@@ -13,6 +13,7 @@ const {
   radius,
   track,
   tabSize,
+  tabRadius,
 } = require("./view");
 const { note, empty, divider } = require("./review-items");
 const reviewActions = require("./review-actions");
@@ -390,7 +391,7 @@ function liveSession({ threadId, cwd: initialCwd }, call, open) {
           h: tabSize,
           px: 10,
           align: "center",
-          radius: radius.md,
+          radius: tabRadius,
           fill: active ? "surface-2" : undefined,
           shadow: active ? "raised" : undefined,
           hover: active ? undefined : "surface-hover",

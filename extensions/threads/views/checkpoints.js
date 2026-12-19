@@ -105,7 +105,7 @@ function turnChanges({ runId, checkpoint, onOpenDiff }) {
       ml: -6,
       gap: 6,
       align: "center",
-      radius: radius.md,
+      radius: radius.lg,
       hover: onOpenDiff ? "surface-hover" : undefined,
       onPress: onOpenDiff ? () => onOpenDiff(checkpoint.turn) : undefined,
     },

@@ -421,7 +421,6 @@ function threadQuickActions(thread, live, edit, held) {
         symbol: "clock",
         size: 22,
         iconSize: 13,
-        corner: radius.md,
         pressed: held,
         focusable: false,
         hover: canSnooze ? "surface-hover" : undefined,
@@ -474,7 +473,7 @@ function threadQuickActions(thread, live, edit, held) {
           canSettle
             ? box({
                 pin: { left: -4, right: -4, top: 0, bottom: 0 },
-                radius: radius.md,
+                radius: radius.lg,
                 fill: "surface-hover",
                 revealOnHover: true,
                 hoverTransition: 0.075,

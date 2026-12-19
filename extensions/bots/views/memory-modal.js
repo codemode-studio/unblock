@@ -292,7 +292,7 @@ module.exports = function createMemoryModal({ invoke, onRefreshBot }) {
                 px: 10,
                 gap: 8,
                 align: "center",
-                radius: radius.md,
+                radius: radius.lg,
                 fill: active ? "surface-2" : undefined,
                 hover: active ? undefined : "surface-hover",
                 onPress: () => loadNote(path),

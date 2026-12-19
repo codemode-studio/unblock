@@ -53,7 +53,15 @@ function count(n, noun) {
 
 function tile(symbol) {
   return row(
-    { w: 26, h: 26, center: true, shrink: false, radius: 7, fill: "bg-weak", shadow: "track" },
+    {
+      w: 26,
+      h: 26,
+      center: true,
+      shrink: false,
+      radius: radius.md,
+      fill: "bg-weak",
+      shadow: "track",
+    },
     [icon(symbol, "icon-strong", 14)],
   );
 }
@@ -699,7 +707,7 @@ module.exports = function createPage({ invoke, subscribe, ctx }) {
                 h: 20,
                 shrink: false,
                 px: 7,
-                radius: radius.md,
+                radius: radius.sm,
                 fill: "surface-hover",
                 shadow: "ring",
                 align: "center",
@@ -804,7 +812,7 @@ module.exports = function createPage({ invoke, subscribe, ctx }) {
         w: width,
         h: 56,
         px: 12,
-        radius: radius.xl,
+        radius: radius.panel,
         gap: 10,
         align: "center",
         role: "button",

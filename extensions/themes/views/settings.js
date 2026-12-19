@@ -264,7 +264,7 @@ module.exports = function createThemesSettings(host) {
             center: true,
             w: 28,
             h: 28,
-            radius: radius.md,
+            radius: radius.lg,
             disabled,
             focusable: !disabled,
             hover: disabled ? undefined : "surface-hover",

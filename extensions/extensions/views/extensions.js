@@ -42,7 +42,15 @@ const DIFF_LINES = 300;
 
 function tile(child) {
   return row(
-    { w: 26, h: 26, shrink: false, center: true, radius: 7, fill: "bg-weak", shadow: "track" },
+    {
+      w: 26,
+      h: 26,
+      shrink: false,
+      center: true,
+      radius: radius.md,
+      fill: "bg-weak",
+      shadow: "track",
+    },
     [child],
   );
 }

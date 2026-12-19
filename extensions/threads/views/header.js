@@ -743,7 +743,6 @@ module.exports = function header(
         title: "Thread details",
         symbol: "details",
         pressed: open === "details",
-        corner: radius.md,
         onPress: busy
           ? undefined
           : () => {

@@ -13,7 +13,6 @@ const {
   menuDivider,
   menuItem,
   privateText,
-  radius,
   row,
 } = require("./view");
 
@@ -351,7 +350,6 @@ module.exports = function createGithubSettingsViews(host, folder) {
               symbol: "revert",
               size: 28,
               iconSize: 14,
-              corner: radius.md,
               color: "icon-base",
               onPress: busy ? undefined : () => chooseAccount(entry, null, state),
             })

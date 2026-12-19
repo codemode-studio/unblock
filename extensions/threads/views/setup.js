@@ -64,7 +64,7 @@ function summarizeImported(result) {
 function sourceIcon(sourceId) {
   if (sourceId === "claude-code") return agentIcon("claudeAgent", 18, "claudeAgent");
   if (sourceId === "codex") return agentIcon("codex", 18, "codex");
-  return row({ w: 20, h: 20, radius: radius.sm, fill: "bg-weak", center: true, shrink: false }, [
+  return row({ w: 20, h: 20, radius: radius.md, fill: "bg-weak", center: true, shrink: false }, [
     icon("inbox", "icon-strong", 13),
   ]);
 }
@@ -571,7 +571,7 @@ module.exports = function createSetup({
                                     h: 28,
                                     px: 10,
                                     align: "center",
-                                    radius: radius.md,
+                                    radius: radius.lg,
                                     fill: "bg-base",
                                     shadow: "input",
                                   },

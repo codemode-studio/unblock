@@ -20,6 +20,7 @@ const {
   selection,
   selectTrigger: settingsSelectTrigger,
   settingsSwitch,
+  tabRadius,
   tabSize,
   textField,
   track,
@@ -319,7 +320,7 @@ function settingsTabs({ key, options, value, disabled = false, onChange }) {
           px: 10,
           center: true,
           shrink: false,
-          radius: radius.md,
+          radius: tabRadius,
 
           hover: selected || disabled ? undefined : "surface-hover",
           press: "surface-press",
@@ -563,7 +564,6 @@ module.exports = function createView({
           symbol: "revert",
           size: 24,
           iconSize: 14,
-          corner: radius.md,
           color: "icon-base",
           onPress: disabled ? undefined : () => resetSetting(setting),
         })
@@ -1456,7 +1456,7 @@ module.exports = function createView({
           gap: 8,
           align: "center",
           shrink: false,
-          radius: radius.md,
+          radius: radius.lg,
           hover: disabled ? undefined : "surface-hover",
           press: "surface-press",
           ...(detail ? { py: 6 } : { h: 34 }),

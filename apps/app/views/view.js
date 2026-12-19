@@ -18,8 +18,10 @@ const inner = 10;
 const control = { h: 32, radius: radius.lg, shadow: "button", px: 12, gap: 6, align: "center" };
 const track = { pad: 2, fill: "bg-weak", radius: control.radius, shadow: "track" };
 const tabSize = control.h - 2 * track.pad;
+const tabRadius = track.radius - track.pad;
 const toolbarLayout = { size: 28, gap: 4, groupGap: 8 };
-const menuLayout = { pad: 4, rowPad: 6, rowRadius: 7 };
+const menuPad = 4;
+const menuLayout = { pad: menuPad, rowPad: 6, rowRadius: radius.panel - menuPad };
 const sidebarLayout = {
   edge: 10,
   inner,
@@ -175,7 +177,7 @@ function keycap(text, height = 25) {
     {
       h: height,
       px: height === 25 ? 7 : 6,
-      radius: 5,
+      radius: radius.sm,
       fill: "surface-2",
       shadow: "button",
       center: true,
@@ -388,6 +390,8 @@ function action(onPress) {
 }
 
 function settingsSwitch({ key, title, checked, disabled, onPress, compact }) {
+  const h = compact ? 16 : 19;
+  const knob = compact ? 12 : 15;
   return ui.row(
     {
       key,
@@ -396,19 +400,19 @@ function settingsSwitch({ key, title, checked, disabled, onPress, compact }) {
       selected: checked,
       ...(disabled ? { disabled: true } : { onPress, focusable: true, hoverTransition: 0.1 }),
       w: compact ? 26 : 34,
-      h: compact ? 16 : 19,
+      h,
       pad: 2,
       align: "center",
       justify: checked ? "end" : "start",
-      radius: 10,
+      radius: h / 2,
       fill: checked ? "accent" : "surface-3",
       shrink: false,
     },
     [
       ui.box({
-        w: compact ? 12 : 15,
-        h: compact ? 12 : 15,
-        radius: 8,
+        w: knob,
+        h: knob,
+        radius: knob / 2,
         fill: disabled ? "text-weak" : "text-on-accent",
         shrink: false,
       }),
@@ -538,7 +542,7 @@ function iconButton({
   size = toolbarLayout.size,
   iconSize = size < 28 ? 14 : 16,
   rotate,
-  corner = size < 28 ? radius.md : radius.lg,
+  corner = radius.lg,
   fill,
   hover = "surface-hover",
   border,
@@ -983,7 +987,7 @@ const accessLevels = {
   "full-access": { title: "Full access", symbol: "full-access", warning: true },
 };
 
-function selection(group, selected, corner = radius.md, raised = true) {
+function selection(group, selected, corner = tabRadius, raised = true) {
   if (!selected) {
     return ui.box({
       pin: { left: 0, top: 0, right: 0, bottom: 0 },
@@ -1038,7 +1042,7 @@ function segments(options, value, onChange, group) {
           gap: symbol ? 6 : count ? 5 : 0,
           center: true,
           focusable: true,
-          radius: radius.md,
+          radius: tabRadius,
           press: "surface-press",
           hoverGroup: true,
           hoverTransition: 0.075,
@@ -1048,7 +1052,7 @@ function segments(options, value, onChange, group) {
         },
         [
           selection(group || options[0].key, selected),
-          ...face(id, pin, radius.md, false),
+          ...face(id, pin, tabRadius, false),
           symbol ? icon(symbol, iconTone, 14) : null,
           label(title, "control", {
             color: tone,
@@ -1106,7 +1110,7 @@ function selectTrigger({
 }
 
 function badge(value) {
-  return ui.row({ minW: 18, h: 18, px: 5, center: true, fill: "accent", radius: radius.xl }, [
+  return ui.row({ minW: 18, h: 18, px: 5, center: true, fill: "accent", radius: 9 }, [
     label(String(value), "meta", { color: "text-on-accent", weight: 600, tabular: true }),
   ]);
 }
@@ -1168,13 +1172,20 @@ function agentIcon(driver, size = 16, fallback = driver, accentColor = null) {
           ? null
           : tile({ title: fallback, projectIcon: null }, size);
   if (!base) return null;
-  const dot = providerAccentDot(accentColor, Math.max(6, Math.round(size * 0.38)));
+  const dotSize = Math.max(6, Math.round(size * 0.38));
+  const dot = providerAccentDot(accentColor, dotSize);
   if (!dot) return base;
   return ui.box({ w: size, h: size, shrink: false, center: true }, [
     base,
-    ui.box({ pin: { right: -1, bottom: -1 }, radius: 99, border: "surface-1", borderWidth: 1 }, [
-      dot,
-    ]),
+    ui.box(
+      {
+        pin: { right: -1, bottom: -1 },
+        radius: dotSize / 2 + 1,
+        border: "surface-1",
+        borderWidth: 1,
+      },
+      [dot],
+    ),
   ]);
 }
 
@@ -1437,6 +1448,7 @@ module.exports = {
   control,
   track,
   tabSize,
+  tabRadius,
   selection,
   layer,
   accessLevels,

@@ -247,7 +247,7 @@ function stepBar(questions, state) {
           px: 8,
           gap: 4,
           align: "center",
-          radius: radius.md,
+          radius: radius.lg,
           fill: current ? "surface-2" : undefined,
           hover: "surface-hover",
         },
@@ -425,7 +425,7 @@ function question(item, respond, store, runtime) {
                       : null,
                     selected && option.preview
                       ? col(
-                          { w: "full", fill: "bg-weak", radius: radius.md, py: 6, px: 8, mt: 4 },
+                          { w: "full", fill: "bg-weak", radius: radius.lg, py: 6, px: 8, mt: 4 },
                           [label(option.preview, "reference", { color: "text-weak", wrap: true })],
                         )
                       : null,

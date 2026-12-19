@@ -1,4 +1,4 @@
-use crate::{icons, images, window::Window};
+use crate::{icons, images, theme::radius, window::Window};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use rune::{
     Color, Cursor, Drag, El, Key, KeyEvent, Phase, Pixels, TextStyle, WheelEvent, col, el, row,
@@ -480,7 +480,7 @@ pub fn render_surface_card(
         .h(18.0)
         .px(6.0)
         .center()
-        .radius(4.0)
+        .radius(radius::SM)
         .fill(surface_2)
         .child(
             text(spec.kind.badge())
@@ -706,9 +706,9 @@ pub fn render_surface_card(
         .key(card)
         .w(w)
         .fill(bg_weak)
-        .radius(10.0)
+        .radius(radius::PANEL)
         .border(0.5, border_base)
-        .clip_rounded(10.0)
+        .clip_rounded(radius::PANEL)
         .child(header)
         .child(el().w_full().h(1.0).fill(border_weak))
         .child(body)
@@ -730,7 +730,7 @@ fn small_action(
         .px(7.0)
         .gap(5.0)
         .center_y()
-        .radius(6.0)
+        .radius(radius::LG)
         .cursor(Cursor::Pointer)
         .hover_fill(hover_fill);
     if let Some(glyph) = icons::render(icon_name, 12.0, color) {

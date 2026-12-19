@@ -283,7 +283,7 @@ function kernelStatusBadge(live) {
       px: 8,
       gap: 6,
       align: "center",
-      radius: radius.md,
+      radius: radius.sm,
       fill: live.connected ? "status-success-bg" : live.error ? "status-danger-bg" : "surface-1",
       shrink: false,
     },
@@ -485,7 +485,7 @@ function kernelTab(live, devtools) {
                   gap: 8,
                   align: "center",
                   fill: "surface-1",
-                  radius: radius.md,
+                  radius: radius.lg,
                   shrink: false,
                 },
                 [
@@ -517,7 +517,7 @@ function kernelTab(live, devtools) {
                   py: 5,
                   gap: 2,
                   fill: "surface-1",
-                  radius: radius.md,
+                  radius: radius.lg,
                   shrink: false,
                 },
                 [
@@ -636,7 +636,7 @@ function mcpTab(live, devtools) {
                   py: 6,
                   gap: 2,
                   fill: "surface-1",
-                  radius: radius.md,
+                  radius: radius.lg,
                   shrink: false,
                 },
                 [
@@ -700,7 +700,7 @@ function mcpTab(live, devtools) {
                   py: 6,
                   gap: 2,
                   fill: "surface-1",
-                  radius: radius.md,
+                  radius: radius.lg,
                   shrink: false,
                 },
                 [
