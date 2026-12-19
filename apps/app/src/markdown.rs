@@ -2,12 +2,12 @@ use crate::{icons, images, view::Motion, window::Window};
 use rune::{Color, Cursor, El, Image, TextStyle, col, el, row, text};
 use rune_kit::{
     Markdown, MarkdownStyle,
-    markdown::{Case, Highlight, MissingImage, TableShrink},
+    markdown::{Case, Highlight, MissingImage, StreamSourceKey, TableShrink},
     syntax::{Syntax, SyntaxTheme},
 };
 use rune_psychoscript::{Data, HostNode};
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
     path::Path,
     rc::Rc,
@@ -25,12 +25,14 @@ pub struct MarkdownState {
     wrapped: RefCell<HashSet<String>>,
     copied: RefCell<HashMap<String, f64>>,
     blocks: RefCell<HashMap<String, BlockStarts>>,
+    epochs: Cell<u64>,
 }
 
 struct BlockStarts {
     len: usize,
     digest: u64,
     starts: Rc<[usize]>,
+    epoch: u64,
 }
 
 fn digest(text: &str) -> u64 {
@@ -54,15 +56,20 @@ impl MarkdownState {
     /// Where each top-level block of `src` starts. A source that only grew since `id` last asked
     /// is parsed from its last two blocks on: text added to the last line can join it to the block
     /// before, as a table's next row does, and moves no block before those.
-    fn block_starts(&self, id: &str, src: &str) -> Rc<[usize]> {
+    fn block_starts(&self, id: &str, src: &str) -> (Rc<[usize]>, StreamSourceKey) {
+        let key = |epoch| StreamSourceKey::new(digest(id), epoch, src.len());
         let mut blocks = self.blocks.borrow_mut();
         let grown = blocks.get(id).filter(|known| {
             src.len() >= known.len
                 && src.is_char_boundary(known.len)
                 && digest(&src[..known.len]) == known.digest
         });
+        let epoch = grown.map(|known| known.epoch).unwrap_or_else(|| {
+            self.epochs.set(self.epochs.get() + 1);
+            self.epochs.get()
+        });
         let starts: Rc<[usize]> = match grown {
-            Some(known) if known.len == src.len() => return known.starts.clone(),
+            Some(known) if known.len == src.len() => return (known.starts.clone(), key(epoch)),
             Some(known) => {
                 let settled = &known.starts[..known.starts.len().saturating_sub(2)];
                 let from = known.starts.get(settled.len()).copied().unwrap_or(0);
@@ -84,9 +91,10 @@ impl MarkdownState {
                 len: src.len(),
                 digest: digest(src),
                 starts: starts.clone(),
+                epoch,
             },
         );
-        starts
+        (starts, key(epoch))
     }
 
     fn is_wrapped(&self, key: &str) -> bool {
@@ -565,7 +573,7 @@ pub fn node(
             .map(str::to_owned);
 
         let style = markdown_style(&palette, max_width, sizes.get());
-        let block_starts = state.block_starts(&doc_id, &src);
+        let (block_starts, stream) = state.block_starts(&doc_id, &src);
         let mut highlights = Vec::new();
         let mut active_block = None;
         if let Some(query) = &highlight_query {
@@ -596,7 +604,7 @@ pub fn node(
                 })
                 .collect();
         }
-        let mut md = Markdown::new(src)
+        let mut md = Markdown::for_stream(stream)
             .streaming(streaming)
             .selectable(selectable)
             .scroll_wide(true)
@@ -965,7 +973,7 @@ pub fn node(
         Ok(col()
             .key(format!("md-root-{doc_id}"))
             .w_full()
-            .child(md.render(&style)))
+            .child(md.render_str(&style, &src)))
     })
     .props(|p| {
         matches!(
@@ -1116,17 +1124,16 @@ mod tests {
             "[ref]: https://example.com\n\n---\n\n    indented code\n\nLast with [ref] and é.\n",
         );
         let state = MarkdownState::default();
+        let streamed = state.block_starts("doc", "").1;
         for end in (0..=source.len()).filter(|end| source.is_char_boundary(*end)) {
             let grown = &source[..end];
-            assert_eq!(
-                *state.block_starts("doc", grown),
-                *top_level_block_starts(grown),
-                "after {grown:?}"
-            );
+            let (starts, stream) = state.block_starts("doc", grown);
+            assert_eq!(*starts, *top_level_block_starts(grown), "after {grown:?}");
+            assert_eq!(stream, streamed.with_len(end));
         }
-        assert_eq!(
-            *state.block_starts("doc", "Another answer"),
-            *top_level_block_starts("Another answer")
-        );
+        let (starts, rewritten) = state.block_starts("doc", "Another answer");
+        assert_eq!(*starts, *top_level_block_starts("Another answer"));
+        assert_ne!(rewritten.epoch, streamed.epoch);
+        assert_ne!(state.block_starts("other", "").1.source_id, streamed.source_id);
     }
 }
