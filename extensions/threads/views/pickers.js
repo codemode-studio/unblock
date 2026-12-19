@@ -669,13 +669,41 @@ function modelOptions(current, pick, change, inline) {
   );
 }
 
+function editPresetsRow() {
+  return row(
+    {
+      key: "presets-edit",
+      enter: "none",
+      exit: "none",
+      role: "menuitem",
+      label: "Edit presets",
+      focusable: true,
+      onPress() {
+        open = "presets";
+        sub = null;
+      },
+      w: "full",
+      h: 30,
+      shrink: false,
+      px: menuLayout.rowPad,
+      gap: 8,
+      align: "center",
+      radius: radius.md,
+      hover: "surface-hover",
+    },
+    [icon("rename", "text-weak", 14), label("Edit presets", "control")],
+  );
+}
+
 function modelMenu(pick, providers, change, actions, dismiss = close, presetStore = null) {
   const ready = providers.length > 0;
   if (!ready && !actions?.catalogPending && !actions?.catalogError)
     return menu({ key: "empty-models", width: 220, label: "Model" }, [
       row({ pad: 8 }, [label("No models available", "control")]),
     ]);
-  const showPresets = !actions?.hidePresets;
+  const availablePresets = actions?.hidePresets ? [] : (presetStore?.list ?? presets);
+  const editable = !actions?.hidePresets && presetStore?.editable !== false;
+  const showPresets = editable || availablePresets.length > 0;
   if (ready && (!showPresets || tab !== "presets") && !providers.some((p) => p.id === tab))
     tab = providers.find((p) => p.id === pick.provider)?.id ?? providers[0]?.id;
   const entries = entriesOf(providers);
@@ -715,7 +743,6 @@ function modelMenu(pick, providers, change, actions, dismiss = close, presetStor
     change?.();
     if (!stay) dismiss();
   };
-  const availablePresets = showPresets ? (presetStore?.list ?? presets) : [];
   const inline = actions?.inline;
   const needle = (inline?.query ?? query).trim().toLowerCase();
   const matches = ({ provider, model }) =>
@@ -782,12 +809,14 @@ function modelMenu(pick, providers, change, actions, dismiss = close, presetStor
       .filter(({ node }) => node !== null);
     const currentModel = entryOf(presetProviders, pick.provider, pick.slug)?.model;
     const canSaveCurrent =
+      editable &&
       !!presetStore?.live &&
       !!currentModel &&
       availablePresets.length < maxPresets &&
       !availablePresets.some((chosen) => same(pick, chosen, currentModel));
     first =
-      visiblePresets[0]?.chosen.id ?? (canSaveCurrent ? "presets-save-current" : "presets-edit");
+      visiblePresets[0]?.chosen.id ??
+      (canSaveCurrent ? "presets-save-current" : editable ? "presets-edit" : undefined);
     list = [
       ...visiblePresets.map(({ node }) => node),
       canSaveCurrent
@@ -818,30 +847,8 @@ function modelMenu(pick, providers, change, actions, dismiss = close, presetStor
             [icon("preset", "text-weak", 14), label("Save current as preset", "control")],
           )
         : null,
-      visiblePresets.length || canSaveCurrent ? menuDivider() : null,
-      row(
-        {
-          key: "presets-edit",
-          enter: "none",
-          exit: "none",
-          role: "menuitem",
-          label: "Edit presets",
-          focusable: true,
-          onPress() {
-            open = "presets";
-            sub = null;
-          },
-          w: "full",
-          h: 30,
-          shrink: false,
-          px: menuLayout.rowPad,
-          gap: 8,
-          align: "center",
-          radius: radius.md,
-          hover: "surface-hover",
-        },
-        [icon("rename", "text-weak", 14), label("Edit presets", "control")],
-      ),
+      editable && (visiblePresets.length || canSaveCurrent) ? menuDivider() : null,
+      editable ? editPresetsRow() : null,
     ];
   } else {
     const shown = entries.filter((entry) => entry.provider.id === tab);
@@ -852,7 +859,9 @@ function modelMenu(pick, providers, change, actions, dismiss = close, presetStor
   }
   const tallest = Math.max(
     resultsHeight,
-    showPresets ? availablePresets.length * rowPitch + (presetStore?.live ? 72 : 40) : 0,
+    showPresets
+      ? availablePresets.length * rowPitch + (!editable ? 0 : presetStore?.live ? 72 : 40)
+      : 0,
     ...providers.map((provider) => provider.models.length * rowPitch),
   );
   return col(
@@ -1360,6 +1369,10 @@ function popover(anchor, align, field, child) {
   ]);
 }
 
+function presetJumps(list) {
+  return list.slice(0, limit).map((_, index) => "modelPicker.jump." + (index + 1));
+}
+
 let owner;
 function controls(thread, providers, actions) {
   if (thread.threadId !== owner) {
@@ -1439,7 +1452,7 @@ function controls(thread, providers, actions) {
     model: shortcuts(
       {
         commands: [
-          ...presetStore.list.slice(0, limit).map((_, index) => "modelPicker.jump." + (index + 1)),
+          ...(picking ? presetJumps(presetStore.list) : []),
           ...(canPick ? ["modelPicker.toggle"] : []),
         ],
         context: picking ? { modelPickerOpen: true } : {},
@@ -1528,6 +1541,7 @@ function settingsModelPicker({
   labelPrefix,
   providers,
   modelOrder,
+  presets: saved,
   disabled,
   onChange,
   refresh,
@@ -1537,6 +1551,7 @@ function settingsModelPicker({
   error,
 }) {
   const ordered = orderProviders(providers, modelOrder);
+  const offered = (ordered ?? []).filter((p) => p.available !== false && p.models?.length);
   const key = customKey ?? (writer ? "setting-writer" : "setting-model");
   const agentId = writer ? value.agent : value?.instanceId;
   const provider = ordered?.find((p) => p.id === agentId);
@@ -1567,6 +1582,16 @@ function settingsModelPicker({
   const pick = writer
     ? { provider: agentId, slug: resolvedSlug, options: {} }
     : pickOf({ modelSelection: value }, ordered, true);
+  const presetList =
+    writer || !Array.isArray(saved) ? [] : saved.map(fromKernelPreset).filter(Boolean);
+  const usablePresets = presetList.filter((chosen) =>
+    entryOf(offered, chosen.provider, chosen.slug),
+  );
+  const choosePreset = (chosen) => {
+    apply(pick, chosen, offered);
+    onChange(selectionOf(pick).modelSelection);
+    onDismiss();
+  };
   if (inline) {
     floating = null;
     const content = modelMenu(
@@ -1598,7 +1623,7 @@ function settingsModelPicker({
         : () => {
             if (isOpen) return onDismiss();
             close();
-            tab = agentId;
+            tab = usablePresets.length ? "presets" : agentId;
             onOpen();
             refresh();
           },
@@ -1662,7 +1687,7 @@ function settingsModelPicker({
             .map((m) => ({ slug: m.slug, name: m.name })),
         }))
         .filter((p) => p.models.length > 0)
-    : (ordered ?? []).filter((p) => p.available !== false && p.models?.length);
+    : offered;
   const change = () =>
     onChange(
       writer
@@ -1671,16 +1696,36 @@ function settingsModelPicker({
     );
   const actions = {
     keepOpen: !writer,
-    hidePresets: true,
+    hidePresets: writer,
     inherited,
     catalogPending: providers === null,
     catalogError: error,
     refreshModels: refresh,
   };
   floating = null;
+  const pickerMenu = modelMenu(pick, available, change, actions, onDismiss, {
+    editable: false,
+    providers: available,
+    list: presetList,
+  });
   const overlay = anchored(
     { anchor: key, side: "bottom", align: "end", gap: 4, onDismiss, focusReturn: key },
-    [modelMenu(pick, available, change, actions, onDismiss)],
+    [
+      usablePresets.length
+        ? shortcuts(
+            {
+              key: key + "-presets",
+              commands: presetJumps(presetList),
+              context: { modelPickerOpen: true },
+              onPress: ({ index }) => {
+                const chosen = presetList[index];
+                if (chosen && entryOf(offered, chosen.provider, chosen.slug)) choosePreset(chosen);
+              },
+            },
+            [pickerMenu],
+          )
+        : pickerMenu,
+    ],
   );
   return { trigger, overlay, options: floating };
 }

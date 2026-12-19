@@ -487,6 +487,7 @@ module.exports = function createProjectSettingsViews(host) {
       placeholder: "Providers default",
       inherited: !project.defaultModelSelection,
       value: project.defaultModelSelection ?? state.byId.get("threads.defaultModel")?.value,
+      presets: state.byId.get("threads.modelPresets")?.value,
       providers,
       error: providerError,
       disabled,

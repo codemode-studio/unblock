@@ -2387,10 +2387,12 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
     const p = active();
     const orderMap = modelOrderMap();
     const readyProviders = orderProviders(providers?.filter(ready) ?? null, orderMap);
+    const presetList = presetDrag ? presetDrag.current : savedPresets();
     const model = settingsModelPicker({
       providers: providers ? readyProviders : null,
       modelOrder: orderMap,
       value: modelValue(),
+      presets: presetList,
       open: picker,
       error,
       disabled: offline(),
@@ -2412,6 +2414,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
       providers: providers ? readyProviders : null,
       modelOrder: orderMap,
       value: fallbackModelValue(),
+      presets: presetList,
       open: fallbackPicker,
       error,
       disabled: offline(),
@@ -2426,7 +2429,6 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
       refresh,
       onChange: (value) => save(fallbackModel, value),
     });
-    const presetList = presetDrag ? presetDrag.current : savedPresets();
     const presetCandidate = defaultPresetCandidate(readyProviders);
     let presetFloating = null;
     const remaining = page.entries.filter(
@@ -2557,75 +2559,9 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
       ),
       row(
         {
-          key: "provider-new-threads-heading",
-          w: "full",
-          mt: 16,
-          h: 32,
-          align: "center",
-          shrink: false,
-        },
-        [
-          label("New threads", "control", {
-            size: 13,
-            lineHeight: 18,
-            weight: 500,
-            color: "text-weak",
-          }),
-        ],
-      ),
-      row(
-        {
-          key: "provider-default-model-row",
-          w: "full",
-          h: 43,
-          align: "center",
-          gap: 4,
-          shrink: false,
-        },
-        [
-          label("Default model", "body", { color: "text-strong", grow: 1 }),
-          modelValue()
-            ? iconButton({
-                key: "provider-reset-model",
-                title: "Reset to default",
-                symbol: "revert",
-                onPress: offline() ? undefined : () => save(defaultModel),
-              })
-            : null,
-          model.trigger,
-          model.overlay,
-          model.options,
-        ],
-      ),
-      row(
-        {
-          key: "provider-fallback-model-row",
-          w: "full",
-          h: 43,
-          align: "center",
-          gap: 4,
-          shrink: false,
-        },
-        [
-          label("Fallback model", "body", { color: "text-strong", grow: 1 }),
-          fallbackModelValue()
-            ? iconButton({
-                key: "provider-reset-fallback-model",
-                title: "Clear fallback model",
-                symbol: "revert",
-                onPress: offline() ? undefined : () => save(fallbackModel),
-              })
-            : null,
-          fallback.trigger,
-          fallback.overlay,
-          fallback.options,
-        ],
-      ),
-      row(
-        {
           key: "provider-presets-heading",
           w: "full",
-          mt: 12,
+          mt: 16,
           h: 32,
           gap: 6,
           align: "center",
@@ -2700,6 +2636,72 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
             : row({ key: "provider-presets-empty", w: "full", h: 36, px: 4, align: "center" }, [
                 label("No presets saved", "meta", { color: "text-weaker" }),
               ]),
+        ],
+      ),
+      row(
+        {
+          key: "provider-new-threads-heading",
+          w: "full",
+          mt: 12,
+          h: 32,
+          align: "center",
+          shrink: false,
+        },
+        [
+          label("New threads", "control", {
+            size: 13,
+            lineHeight: 18,
+            weight: 500,
+            color: "text-weak",
+          }),
+        ],
+      ),
+      row(
+        {
+          key: "provider-default-model-row",
+          w: "full",
+          h: 43,
+          align: "center",
+          gap: 4,
+          shrink: false,
+        },
+        [
+          label("Default model", "body", { color: "text-strong", grow: 1 }),
+          modelValue()
+            ? iconButton({
+                key: "provider-reset-model",
+                title: "Reset to default",
+                symbol: "revert",
+                onPress: offline() ? undefined : () => save(defaultModel),
+              })
+            : null,
+          model.trigger,
+          model.overlay,
+          model.options,
+        ],
+      ),
+      row(
+        {
+          key: "provider-fallback-model-row",
+          w: "full",
+          h: 43,
+          align: "center",
+          gap: 4,
+          shrink: false,
+        },
+        [
+          label("Fallback model", "body", { color: "text-strong", grow: 1 }),
+          fallbackModelValue()
+            ? iconButton({
+                key: "provider-reset-fallback-model",
+                title: "Clear fallback model",
+                symbol: "revert",
+                onPress: offline() ? undefined : () => save(fallbackModel),
+              })
+            : null,
+          fallback.trigger,
+          fallback.overlay,
+          fallback.options,
         ],
       ),
       ...(remaining.length ? host.renderSections({ ...page, entries: remaining }, state) : []),

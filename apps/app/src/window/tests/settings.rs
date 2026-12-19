@@ -1153,6 +1153,107 @@ fn new_bot_model_saves_effort_and_speed_and_resets_to_provider_default() {
 }
 
 #[test]
+fn settings_model_picker_picks_the_composer_presets() {
+    let (mut rt, rx) = live_header();
+    workspace_action(&mut rt, "open-settings");
+    rt.frame(0.2);
+    let list = next_page_rpc(&rx, "settings.list");
+    let ui = next_page_rpc(&rx, "settings.ui");
+    for (name, value) in [
+        (
+            "machines.status",
+            json!({"machine":"local","name":"Studio"}),
+        ),
+        ("spaces.current", json!({"space":{"name":"Personal"}})),
+        ("machines.links", json!({"links":[]})),
+    ] {
+        reply(&mut rt, &next_page_rpc(&rx, name), value);
+    }
+    reply(&mut rt, &ui, standard_settings_ui());
+    let mut model = json!({
+        "id":"bots.defaultModel",
+        "extensionId":"bots",
+        "title":"Default model for new bots",
+        "default":null,
+        "value":null,
+        "layer":"default",
+        "schema":{"type":"object"},
+        "secrets":[],
+        "ui":{"page":"bots","section":"New bots","sectionOrder":10,"order":10,"label":"Default model","hidden":true}
+    });
+    let quick = json!({"id":"quick","instanceId":"agent","model":"demo","options":[{"id":"effort","value":"low"},{"id":"fastMode","value":true}]});
+    let deep = json!({"id":"deep","name":"Deep","instanceId":"agent","model":"demo","options":[{"id":"effort","value":"high"}]});
+    reply(
+        &mut rt,
+        &list,
+        json!([
+            model,
+            {"id":"threads.defaultModel","value":{"instanceId":"agent","model":"base"}},
+            {"id":"threads.modelPresets","value":[quick, deep]}
+        ]),
+    );
+    rt.click("settings-nav-bots");
+    rt.frame(0.2);
+    let catalog = json!([{"id":"agent","name":"Demo","driver":"codex","available":true,
+    "models":[{"slug":"base","name":"Base model"},{"slug":"demo","name":"Demo model","capabilities":{"optionDescriptors":[
+      {"id":"effort","type":"select","label":"Effort","options":[{"id":"low","label":"Low"},{"id":"high","label":"High"}]},
+      {"id":"fastMode","type":"boolean","label":"Fast"}
+    ]}}]}]);
+    reply(&mut rt, &next_page_rpc(&rx, "threads.providers"), catalog.clone());
+    let open = |rt: &mut Runtime<Window>| {
+        rt.click("setting-model");
+        rt.frame(0.2);
+        reply(rt, &next_page_rpc(&rx, "threads.providers"), catalog.clone());
+    };
+
+    let icons = |rt: &Runtime<Window>, key: &str| {
+        let row = element(rt, key).path + "/";
+        rt.elements()
+            .iter()
+            .filter(|e| !e.exiting && e.role == "icon" && e.path.starts_with(&row))
+            .count()
+    };
+    open(&mut rt);
+    assert!(
+        rt.find("rail-presets").is_some() && shows(&rt, "Deep"),
+        "the picker opens on the presets, as the composer's does"
+    );
+    assert!(
+        rt.find("presets-save-current").is_none() && rt.find("presets-edit").is_none(),
+        "presets are made and edited in the composer and under Providers"
+    );
+    rt.click("deep");
+    rt.frame(0.2);
+    let save = next_page_rpc(&rx, "settings.set");
+    assert_eq!(
+        save["params"]["input"]["value"],
+        json!({"instanceId":"agent","model":"demo","options":[{"id":"effort","value":"high"}]})
+    );
+    assert!(rt.find("model-menu").is_none(), "picking a preset closes the picker");
+    model["value"] = save["params"]["input"]["value"].clone();
+    model["layer"] = json!("user");
+    reply(&mut rt, &save, model.clone());
+    assert_eq!(
+        element(&rt, "setting-model-effort").text.as_deref(),
+        Some("High")
+    );
+
+    open(&mut rt);
+    assert_eq!(
+        icons(&rt, "deep"),
+        icons(&rt, "quick") + 1,
+        "the saved choice is checked as the Deep preset"
+    );
+    chord(&mut rt, '1', rune::Mods::default());
+    let save = next_page_rpc(&rx, "settings.set");
+    assert_eq!(
+        save["params"]["input"]["value"],
+        json!({"instanceId":"agent","model":"demo","options":[{"id":"effort","value":"low"},{"id":"fastMode","value":true}]}),
+        "the first preset's shortcut picks it"
+    );
+}
+
+#[test]
 fn github_settings_account_picker_redacts_logins_chooses_resets_and_handles_signed_out() {
     let (mut rt, rx) = live_header();
     workspace_action(&mut rt, "open-settings");

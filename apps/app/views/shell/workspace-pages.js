@@ -1973,7 +1973,7 @@ module.exports = {
   overlay: (chrome) =>
     botRoutineModal.render(ctx.connected) ??
     botMemoryModal.render(ctx.connected) ??
-    newBotModal.render(chrome, ctx.connected),
+    newBotModal.render(chrome, ctx.connected, ctx.preferences["threads.modelPresets"]),
   receive,
   disconnect,
   drain: () => outgoing.splice(0),

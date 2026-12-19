@@ -382,6 +382,9 @@ fn providers_hide_account_details_again_when_selection_changes_and_use_the_live_
     setup_click(&mut rt, "provider-claudeAgent");
     setup_click(&mut rt, "provider-codex");
     assert!(!shows(&rt, email));
+    let [x, y, _, _] = rect(&rt, "page-settings");
+    rt.wheel(x + 500., y + 300., -6000.);
+    rt.frame(0.2);
     setup_click(&mut rt, "setting-model");
     reply(
         &mut rt,
