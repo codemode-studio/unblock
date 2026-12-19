@@ -13,9 +13,15 @@ const DIR = path.resolve(process.env.UNBLOCK_STABLE_DIR || DEFAULT_DIR);
 const HOME = path.resolve(process.env.UNBLOCK_HOME || path.join(os.homedir(), ".un"));
 const MAIN = path.join(DIR, "apps/cli/src/main.ts");
 const BINARY = path.join(DIR, ".scratch/target/app/release/unblock");
+const APP_PATH = path.join(os.homedir(), "Applications", "Unblock.app");
 const APP =
-  DIR === DEFAULT_DIR ? path.join(os.homedir(), "Applications", "Unblock.app") : `${DIR}.app`;
-const APP_BINARY = path.join(APP, "Contents/MacOS/unblock");
+  process.platform === "darwin" && DIR === DEFAULT_DIR
+    ? {
+        path: APP_PATH,
+        next: `${APP_PATH}.next`,
+        binary: path.join(APP_PATH, "Contents/MacOS/unblock"),
+      }
+    : undefined;
 const WINDOW_LOG = path.join(DIR, ".scratch/desktop.log");
 const SLOTS = [`${DIR}.a`, `${DIR}.b`] as const;
 const REPORT = `${DIR}.update.json`;
@@ -44,8 +50,8 @@ const USAGE = `Usage: vp run stable <command>
 The ref is origin/main, fetched first, when left out. A commit whose CI failed needs --force.
 The checkout is a detached git worktree of this repository at $UNBLOCK_STABLE_DIR, or unblock/stable under $XDG_DATA_HOME (~/.local/share).
 Releases are prepared in $UNBLOCK_STABLE_DIR.a or .b, and the checkout becomes a link to the one in use.
-On macOS, pin and switch also install Unblock.app, which opens the window from the Dock, Launchpad or Spotlight.
-It goes in ~/Applications for the default checkout and beside the checkout otherwise.
+On macOS, pin and switch of the default checkout also install ~/Applications/Unblock.app, which opens the window
+from the Dock, Launchpad or Spotlight. Other checkouts get no app.
 The home is $UNBLOCK_HOME, or ~/.un: your real Unblock.`;
 
 class StableError extends Error {}
@@ -191,11 +197,9 @@ const signer = () =>
     ? SIGNER
     : "-";
 
-const NEXT_APP = `${APP}.next`;
-
 const assembleApp = (checkout: string) => {
-  if (process.platform !== "darwin") return;
-  const next = NEXT_APP;
+  if (APP === undefined) return;
+  const { next } = APP;
   const contents = path.join(next, "Contents");
   const resources = path.join(contents, "Resources");
   fs.rmSync(next, { recursive: true, force: true });
@@ -245,10 +249,10 @@ const assembleApp = (checkout: string) => {
 };
 
 const placeApp = () => {
-  if (!fs.existsSync(NEXT_APP)) return;
-  fs.rmSync(APP, { recursive: true, force: true });
-  fs.renameSync(NEXT_APP, APP);
-  spawnSync(LSREGISTER, ["-f", APP], { stdio: "ignore" });
+  if (APP === undefined || !fs.existsSync(APP.next)) return;
+  fs.rmSync(APP.path, { recursive: true, force: true });
+  fs.renameSync(APP.next, APP.path);
+  spawnSync(LSREGISTER, ["-f", APP.path], { stdio: "ignore" });
 };
 
 const subjectOf = (commit: string) => git(REPO, "log", "-1", "--format=%s", commit);
@@ -326,7 +330,7 @@ const pin = (ref: string | undefined, force: boolean) => {
 
 const openWindow = (space?: string) => {
   const log = fs.openSync(WINDOW_LOG, "a", 0o600);
-  const binary = process.platform === "darwin" && fs.existsSync(APP_BINARY) ? APP_BINARY : BINARY;
+  const binary = APP !== undefined && fs.existsSync(APP.binary) ? APP.binary : BINARY;
   const child = spawn(binary, space === undefined ? [] : ["--space", space], {
     cwd: os.homedir(),
     env: { ...process.env, UNBLOCK_HOME: HOME },
@@ -550,7 +554,7 @@ const switchTo = (window: boolean, space: string | undefined) => {
     return;
   }
   const reason = started.stderr.trim();
-  fs.rmSync(NEXT_APP, { recursive: true, force: true });
+  if (APP !== undefined) fs.rmSync(APP.next, { recursive: true, force: true });
   pointAt(previous);
   const restarted = un("serve", "--detach", ...spaceArgs(space));
   report({ failed: { version, commit, reason } });
