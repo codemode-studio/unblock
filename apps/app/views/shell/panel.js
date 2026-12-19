@@ -489,38 +489,21 @@ function layout(
     motion,
     divider,
     toggleButton,
-    frame: ui.motion(
-      {
-        ...motion,
-        key: "panel-clip",
-        w: visible ? panelWidth : 0,
-        h: "full",
-        clip: true,
-        shrink: false,
-      },
-      [content],
-    ),
+    frame: ui.slideWidth({ id: "panel", width: visible ? panelWidth + 2 : 2, instant: resizing }, [
+      col({ key: "panel-clip", m: -1, pad: 1, clip: true, shrink: false }, [content]),
+    ]),
   };
 }
 
 function frame(panel, sidebar, children, ...overlays) {
   return ui.row({ w: "full", h: "full", fill: "bg-weak", py: 8, pr: 8 }, [
-    ui.motion(
-      {
-        key: "sidebar-clip",
-        w: panel.sidebar ? 280 : 8,
-        h: "full",
-        shrink: false,
-        moveFrame: true,
-        clip: true,
-      },
-      [sidebar],
-    ),
+    ui.slideWidth({ id: "sidebar", width: panel.sidebar ? 280 : 8 }, [
+      col({ key: "sidebar-clip", h: "full", shrink: false, clip: true }, [sidebar]),
+    ]),
     panel.full
       ? null
       : ui.motion(
           {
-            ...panel.motion,
             instantEntrances: true,
             key: "page",
             grow: 1,

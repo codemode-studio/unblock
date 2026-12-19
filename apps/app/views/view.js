@@ -1475,6 +1475,7 @@ module.exports = {
   anchored: ui.anchored,
   windowDrag: ui.windowDrag,
   scrollToBottom: ui.scrollToBottom,
+  slideWidth: ui.slideWidth,
   tooltip: ui.tooltip,
   hideOnHover: ui.hideOnHover,
 };

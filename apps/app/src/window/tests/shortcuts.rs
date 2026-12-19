@@ -17,7 +17,8 @@ fn rebound(command: &str, key: char) -> Value {
     })
 }
 
-fn sidebar_width(rt: &Runtime<Window>) -> f32 {
+fn sidebar_width(rt: &mut Runtime<Window>) -> f32 {
+    rt.frame(0.5);
     rect(rt, "sidebar-clip")[2]
 }
 
@@ -31,16 +32,16 @@ fn finding(rt: &Runtime<Window>) -> bool {
 fn a_rebound_key_runs_its_command_and_the_old_key_stops() {
     let mut rt = desktop_runtime();
     chord(&mut rt, 'b', rune::Mods::default());
-    assert_eq!(sidebar_width(&rt), 8., "the default key hides the sidebar");
+    assert_eq!(sidebar_width(&mut rt), 8., "the default key hides the sidebar");
     chord(&mut rt, 'b', rune::Mods::default());
-    assert_eq!(sidebar_width(&rt), 280.);
+    assert_eq!(sidebar_width(&mut rt), 280.);
 
     rt.update(|window, _| window.set_shortcuts(&rebound("sidebar.toggle", 'e')));
     rt.frame(0.016);
     chord(&mut rt, 'b', rune::Mods::default());
-    assert_eq!(sidebar_width(&rt), 280., "the old key no longer runs it");
+    assert_eq!(sidebar_width(&mut rt), 280., "the old key no longer runs it");
     chord(&mut rt, 'e', rune::Mods::default());
-    assert_eq!(sidebar_width(&rt), 8., "the new key does");
+    assert_eq!(sidebar_width(&mut rt), 8., "the new key does");
 }
 
 #[test]
@@ -135,7 +136,7 @@ fn the_palette_lists_what_can_run_now_filters_and_runs_it() {
     reply(&mut rt, &search, json!({"matches": []}));
     rt.frame(0.5);
     assert!(rt.find("page-palette").is_none());
-    assert_eq!(sidebar_width(&rt), 8., "Enter ran the first match");
+    assert_eq!(sidebar_width(&mut rt), 8., "Enter ran the first match");
 
     chord(&mut rt, 'b', rune::Mods::default());
     chord(&mut rt, 'k', rune::Mods::default());
@@ -275,7 +276,7 @@ fn settings_record_clear_and_reset_a_shortcut_and_warn_about_a_shared_key() {
         json!({"command":"sidebar.toggle","key":"mod+b","only":true}),
         "a key pressed while recording is recorded, not run"
     );
-    assert_eq!(sidebar_width(&rt), 280.);
+    assert_eq!(sidebar_width(&mut rt), 280.);
     assert!(!shows(&rt, "Record key"));
     fail_page_rpc(&mut rt, &set, "Only 256 shortcut rules can be saved.");
     assert!(shows(&rt, "Only 256 shortcut rules can be saved."));
@@ -339,7 +340,7 @@ fn settings_record_clear_and_reset_a_shortcut_and_warn_about_a_shared_key() {
     rt.click("workspace-page-close");
     rt.frame(0.3);
     chord(&mut rt, 'b', rune::Mods::default());
-    assert_eq!(sidebar_width(&rt), 280., "and its old key does nothing");
+    assert_eq!(sidebar_width(&mut rt), 280., "and its old key does nothing");
 }
 
 fn open_thread(rt: &Runtime<Window>) -> Option<String> {
@@ -409,18 +410,18 @@ fn an_open_modal_keeps_keys_from_the_views_behind_it() {
         "the new thread key does not reach the sidebar behind Settings"
     );
     chord(&mut rt, 'b', rune::Mods::default());
-    assert_eq!(sidebar_width(&rt), 280., "nor does the sidebar key");
+    assert_eq!(sidebar_width(&mut rt), 280., "nor does the sidebar key");
     press(&mut rt, rune::Key::Escape);
     rt.frame(0.5);
     assert!(rt.find("page-settings").is_none(), "Escape still closes it");
     chord(&mut rt, 'b', rune::Mods::default());
-    assert_eq!(sidebar_width(&rt), 8., "and the key works again");
+    assert_eq!(sidebar_width(&mut rt), 8., "and the key works again");
     chord(&mut rt, 'b', rune::Mods::default());
 
     chord(&mut rt, 'k', rune::Mods::default());
     assert!(rt.find("page-palette").is_some());
     chord(&mut rt, 'b', rune::Mods::default());
-    assert_eq!(sidebar_width(&rt), 280.);
+    assert_eq!(sidebar_width(&mut rt), 280.);
     chord(&mut rt, 'k', rune::Mods::default());
     rt.frame(0.5);
     assert!(
@@ -512,7 +513,7 @@ fn keys_stay_behind(rt: &mut Runtime<Window>, preview: &str) {
     assert!(rt.find(preview).is_some());
     chord(rt, 'b', rune::Mods::default());
     assert_eq!(
-        element(rt, "sidebar-clip").target[2],
+        sidebar_width(rt),
         280.,
         "the sidebar key does not reach the shell behind it"
     );
@@ -521,7 +522,7 @@ fn keys_stay_behind(rt: &mut Runtime<Window>, preview: &str) {
     assert!(rt.find(preview).is_none(), "Escape closes it");
     chord(rt, 'b', rune::Mods::default());
     assert_eq!(
-        element(rt, "sidebar-clip").target[2],
+        sidebar_width(rt),
         8.,
         "and the key works again"
     );

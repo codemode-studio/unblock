@@ -68,6 +68,7 @@ pub(crate) struct Motion {
     offsets: RefCell<HashMap<String, f32>>,
     row_heights: RefCell<HashMap<String, Rc<RowHeights>>>,
     scroll_away: RefCell<HashMap<String, rune::Live<f32>>>,
+    widths: RefCell<HashMap<String, rune::Live<f32>>>,
     height: Cell<f32>,
     now: Cell<f64>,
     epoch: std::cell::OnceCell<f64>,
@@ -276,6 +277,14 @@ impl Motion {
             .borrow_mut()
             .entry(id.to_owned())
             .or_insert_with(|| rune::Live::new(0.0))
+            .clone()
+    }
+
+    fn width(&self, id: &str, width: f32) -> rune::Live<f32> {
+        self.widths
+            .borrow_mut()
+            .entry(id.to_owned())
+            .or_insert_with(|| rune::Live::new(width))
             .clone()
     }
 
@@ -1482,6 +1491,24 @@ fn scroll_to_bottom(motion: Rc<Motion>) -> HostNode {
         }))
     })
     .props(|p| p == "list")
+}
+
+fn slide_width(motion: Rc<Motion>) -> HostNode {
+    HostNode::new("slideWidth", move |args| {
+        let [child]: [El; 1] = std::mem::take(&mut args.children)
+            .try_into()
+            .map_err(|_| "Expected one child")?;
+        let id = args.string("id").ok_or("Missing slide id")?;
+        let width = args.number("width").ok_or("Missing slide width")? as f32;
+        let live = motion.width(id, width);
+        if args.reduced_motion() || args.flag("instant") {
+            live.snap(width);
+            return Ok(child.live_width(&live));
+        }
+        live.set(width);
+        Ok(child.live_width(live.smooth(Spring::new(0.3, 0.)).rest_within(0.01)))
+    })
+    .props(|p| matches!(p, "id" | "width" | "instant"))
 }
 
 fn hide_on_hover() -> HostNode {
@@ -3263,6 +3290,7 @@ impl View {
                 state.lists.borrow_mut().clear();
                 state.offsets.borrow_mut().clear();
                 state.scroll_away.borrow_mut().clear();
+                state.widths.borrow_mut().clear();
                 let state = state.clone();
                 let prepare = host.ctx().new_local_fn("prepareRows", move |ctx, args| {
                     state.prepare(ctx, args.get(0), args.get(1).as_bool().unwrap_or_default())
@@ -3366,6 +3394,7 @@ impl View {
             .node(window_drag())
             .node(image())
             .node(scroll_to_bottom(animations.clone()))
+            .node(slide_width(animations.clone()))
             .node(hide_on_hover())
             .node(text_field(
                 fields.clone(),

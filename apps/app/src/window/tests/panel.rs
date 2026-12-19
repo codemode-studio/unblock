@@ -862,3 +862,49 @@ fn a_thread_at_rest_raises_nothing_so_paint_reuses_the_last_frame() {
         .collect();
     assert!(raised.is_empty(), "raised at rest: {raised:?}");
 }
+
+#[test]
+fn toggling_the_sidebar_keeps_the_header_actions_on_the_window_edge() {
+    let mut rt = desktop_runtime();
+    rt.click("thread-003");
+    rt.frame(0.5);
+    let right = |rt: &Runtime<Window>| {
+        let [x, _, w, _] = rect(rt, "thread-details");
+        x + w
+    };
+    let rest = right(&rt);
+    let page = rect(&rt, "page")[2];
+    for hidden in [true, false] {
+        rt.click("toggle");
+        let mut widths = Vec::new();
+        for _ in 0..30 {
+            rt.frame(1. / 60.);
+            let edge = right(&rt);
+            assert!(
+                (edge - rest).abs() < 0.5,
+                "the details button left the window edge: {edge} instead of {rest}"
+            );
+            widths.push(rect(&rt, "page")[2]);
+        }
+        rt.frame(0.5);
+        let settled = rect(&rt, "page")[2];
+        assert_eq!(settled > page, hidden);
+        assert!(
+            widths.iter().any(|w| (w - page).abs() > 4. && (w - settled).abs() > 4.),
+            "the page snapped instead of following the sidebar: {widths:?}"
+        );
+    }
+}
+
+#[test]
+fn the_panel_clip_leaves_room_for_its_edge() {
+    let mut rt = desktop_runtime();
+    rt.click("thread-003");
+    rt.click("right-panel");
+    rt.frame(1.);
+    let [x, y, w, h] = rect(&rt, "panel");
+    assert_eq!(
+        rect(&rt, "panel-clip"),
+        [x - 1., y - 1., w + 2., h + 2.]
+    );
+}
