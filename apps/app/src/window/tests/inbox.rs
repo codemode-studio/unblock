@@ -20,6 +20,51 @@ fn inbox_pull_request() -> Value {
     })
 }
 
+fn inbox_choices(sorts: &[(&str, &str)], filters: Value) -> Value {
+    let mut all = vec![json!({"id": "status", "title": "Status", "icon": "inbox", "default": "active", "values": [
+        {"value": "active", "title": "Active"},
+        {"value": "snoozed", "title": "Snoozed"},
+        {"value": "done", "title": "Done"}
+    ]})];
+    all.push(json!({"id": "kind", "title": "Type", "icon": "pull-request", "values": [
+        {"value": "pull_request", "title": "Pull request"},
+        {"value": "issue", "title": "Issue"}
+    ]}));
+    all.extend(filters.as_array().cloned().unwrap_or_default());
+    let mut listed = vec![
+        json!({"id": "updated", "title": "Recently updated", "icon": "clock"}),
+        json!({"id": "oldest", "title": "Least recently updated", "icon": "clock"}),
+    ];
+    listed.extend(
+        sorts
+            .iter()
+            .map(|(id, title)| json!({"id": id, "title": title})),
+    );
+    json!({"sorts": listed, "filters": all})
+}
+
+fn inbox_session(rt: &mut Runtime<Window>) -> Value {
+    let mut saved = Value::Null;
+    rt.update(|s, _| {
+        let Some(Ok(Data::String(session))) = s.shell.eval("session", &[]) else {
+            panic!("missing session")
+        };
+        saved = serde_json::from_str(&session).unwrap();
+    });
+    saved
+}
+
+fn open_inbox(rt: &mut Runtime<Window>, rx: &Receiver<Value>, items: Value) -> Value {
+    rt.click("Inbox");
+    rt.frame(0.2);
+    let filters = next_page_rpc(rx, "inbox.filters");
+    assert_eq!(filters["params"]["input"], json!({}));
+    let list = next_page_rpc(rx, "inbox.list");
+    reply(rt, &filters, inbox_choices(&[], json!([])));
+    reply(rt, &list, json!({"items": items, "unread": 0, "sources": []}));
+    list
+}
+
 #[test]
 fn live_inbox_lists_marks_refreshes_and_starts_linked_threads() {
     let (mut rt, rx) = live_header();
@@ -27,9 +72,12 @@ fn live_inbox_lists_marks_refreshes_and_starts_linked_threads() {
     rt.click("Inbox");
     rt.frame(0.2);
     assert!(rt.find("page-inbox").is_some());
+    let choices = next_page_rpc(&rx, "inbox.filters");
+    assert_eq!(choices["params"]["input"], json!({}));
     let list = next_page_rpc(&rx, "inbox.list");
     assert_eq!(list["params"]["input"], json!({"limit": 50}));
     no_loading_text(&rt, "inbox initial read");
+    reply(&mut rt, &choices, inbox_choices(&[], json!([])));
 
     let pr_item = inbox_pull_request();
     let linked_item = json!({
@@ -83,12 +131,15 @@ fn live_inbox_lists_marks_refreshes_and_starts_linked_threads() {
     let title = rect(&rt, "inbox-header-title");
     let filter = rect(&rt, "inbox-filter");
     let active_tab = rect(&rt, "inbox-source-all");
-    let status_filter = rect(&rt, "inbox-status-filter");
+    let sort = rect(&rt, "inbox-sort");
+    let filters = rect(&rt, "inbox-filters");
     let mark_all = rect(&rt, "inbox-mark-all-read");
     assert_eq!(rect(&rt, "inbox-refresh")[3], mark_all[3]);
     assert_eq!(filter[3], 28.);
     assert_eq!(active_tab[3], 24.);
-    assert_eq!(status_filter[3], 28.);
+    assert_eq!(sort[3], 28.);
+    assert_eq!(filters[3], 28.);
+    assert!((filters[0] - (sort[0] + sort[2]) - 6.).abs() < 1.);
     assert!(rt.find("inbox-source-github").is_some());
     assert!(rt.find("inbox-add-source").is_some());
     assert!(
@@ -99,13 +150,15 @@ fn live_inbox_lists_marks_refreshes_and_starts_linked_threads() {
     assert!((mark_all[0] + mark_all[2] - (header[0] + header[2] - 12.)).abs() < 1.5);
 
     let list_pane = rect(&rt, "inbox-list");
+    let handle = rect(&rt, "inbox-split-resize");
     let divider = rect(&rt, "inbox-split-divider");
     let detail_pane = rect(&rt, "inbox-detail");
     assert_eq!(list_pane[2], 440.);
-    assert_eq!(divider[0], list_pane[0] + 440.);
+    assert_eq!(handle[0], list_pane[0] + 440.);
+    assert_eq!(divider[0], handle[0] + 4.);
     assert_eq!(divider[2], 1.);
-    assert_eq!(detail_pane[0], divider[0] + 1.);
-    assert_eq!(detail_pane[2], 1152. - 441.);
+    assert_eq!(detail_pane[0], handle[0] + handle[2]);
+    assert_eq!(detail_pane[2], 1152. - 440. - handle[2]);
 
     let row0 = rect(&rt, "inbox-item-0");
     let unread0 = rect(&rt, "inbox-item-unread-0");
@@ -160,6 +213,8 @@ fn live_inbox_lists_marks_refreshes_and_starts_linked_threads() {
     let refresh = next_page_rpc(&rx, "inbox.refresh");
     assert_eq!(refresh["params"]["input"], json!({}));
     reply(&mut rt, &refresh, json!({"read": true, "sources": []}));
+    let rechoose = next_page_rpc(&rx, "inbox.filters");
+    reply(&mut rt, &rechoose, inbox_choices(&[], json!([])));
     let relist = next_page_rpc(&rx, "inbox.list");
     reply(
         &mut rt,
@@ -193,15 +248,20 @@ fn live_inbox_lists_marks_refreshes_and_starts_linked_threads() {
     rt.frame(0.2);
     assert!(rt.find("inbox-snooze-menu").is_none());
 
-    rt.click("inbox-status-filter");
+    rt.click("inbox-filters");
     rt.frame(0.1);
-    rt.click("inbox-filter-done");
+    rt.click("inbox-filter-status");
+    rt.frame(0.2);
+    assert!(rt.find("inbox-filter-status-menu").is_some());
+    assert!(rt.find("inbox-filter-status-all").is_none());
+    rt.click("inbox-filter-status-done");
     rt.frame(0.2);
     let done_list = next_page_rpc(&rx, "inbox.list");
     assert_eq!(
         done_list["params"]["input"],
-        json!({"limit": 50, "done": true})
+        json!({"limit": 50, "filters": {"status": "done"}})
     );
+    assert!(rt.find("inbox-filters-menu").is_none());
     let mut done_item = pr_item.clone();
     done_item["doneAt"] = json!("2026-12-15T10:20:00Z");
     reply(
@@ -211,6 +271,10 @@ fn live_inbox_lists_marks_refreshes_and_starts_linked_threads() {
     );
     assert!(rt.find("inbox-reopen").is_some());
     assert!(rt.find("inbox-mark-done").is_none());
+    assert_eq!(
+        element(&rt, "inbox-filters-count").text.as_deref(),
+        Some("1")
+    );
     rt.click("inbox-reopen");
     rt.frame(0.2);
     let reopen = next_page_rpc(&rx, "inbox.reopen");
@@ -224,11 +288,15 @@ fn live_inbox_lists_marks_refreshes_and_starts_linked_threads() {
         json!({"items": [seen_item], "missing": []}),
     );
 
-    rt.click("inbox-status-filter");
+    rt.click("inbox-filters");
     rt.frame(0.1);
-    rt.click("inbox-filter-active");
+    rt.click("inbox-filter-status");
+    rt.frame(0.2);
+    rt.click("inbox-filter-status-active");
     rt.frame(0.2);
     let active_again = next_page_rpc(&rx, "inbox.list");
+    assert_eq!(active_again["params"]["input"], json!({"limit": 50}));
+    assert!(rt.find("inbox-filters-count").is_none());
     reply(
         &mut rt,
         &active_again,
@@ -308,14 +376,7 @@ fn live_inbox_lists_marks_refreshes_and_starts_linked_threads() {
     rt.frame(0.2);
     rx.try_iter().for_each(drop);
 
-    rt.click("Inbox");
-    rt.frame(0.2);
-    let list = next_page_rpc(&rx, "inbox.list");
-    reply(
-        &mut rt,
-        &list,
-        json!({"items":[pr_item],"unread":1,"sources":[]}),
-    );
+    open_inbox(&mut rt, &rx, json!([pr_item]));
     rt.click("inbox-mark-all-read");
     rt.frame(0.2);
     let batch_seen = next_page_rpc(&rx, "inbox.markSeen");
@@ -383,12 +444,181 @@ fn inbox_starts_with_the_provider_default_before_the_open_threads_model() {
 #[test]
 fn adding_an_inbox_source_opens_extensions() {
     let (mut rt, rx) = live_header();
-    rt.click("Inbox");
-    rt.frame(0.2);
-    let list = next_page_rpc(&rx, "inbox.list");
-    reply(&mut rt, &list, json!({"items": [], "unread": 0}));
+    open_inbox(&mut rt, &rx, json!([]));
     rt.click("inbox-add-source");
     rt.frame(0.3);
     assert!(rt.find("page-extensions-header").is_some());
     assert!(rt.find("page-settings").is_none());
+}
+
+#[test]
+fn inbox_offers_each_sources_sorts_and_filters_and_keeps_them_per_source() {
+    let (mut rt, rx) = live_header();
+    open_inbox(&mut rt, &rx, json!([inbox_pull_request()]));
+
+    rt.click("inbox-sort");
+    rt.frame(0.2);
+    assert!(rt.find("inbox-sort-updated").is_some());
+    assert!(rt.find("inbox-sort-readiness").is_none());
+    press(&mut rt, rune::Key::Escape);
+    rt.frame(0.2);
+
+    rt.click("inbox-source-github");
+    rt.frame(0.2);
+    let github = json!({"source": "source-control", "account": "github.com"});
+    let choices = next_page_rpc(&rx, "inbox.filters");
+    assert_eq!(choices["params"]["input"], github);
+    let list = next_page_rpc(&rx, "inbox.list");
+    assert_eq!(
+        list["params"]["input"],
+        json!({"limit": 50, "source": "source-control", "account": "github.com"})
+    );
+    reply(
+        &mut rt,
+        &choices,
+        inbox_choices(
+            &[("readiness", "Merge readiness"), ("blocked", "Blocked on me")],
+            json!([{"id": "author", "title": "Author", "icon": "account", "values": [
+                {"value": "donnes", "title": "donnes"},
+                {"value": "donnes-work", "title": "donnes-work"}
+            ]}]),
+        ),
+    );
+    reply(
+        &mut rt,
+        &list,
+        json!({"items": [inbox_pull_request()], "unread": 1, "sources": []}),
+    );
+
+    rt.click("inbox-sort");
+    rt.frame(0.2);
+    rt.click("inbox-sort-readiness");
+    rt.frame(0.2);
+    let sorted = next_page_rpc(&rx, "inbox.list");
+    assert_eq!(
+        sorted["params"]["input"],
+        json!({"limit": 50, "source": "source-control", "account": "github.com", "sort": "readiness"})
+    );
+
+    rt.click("inbox-filters");
+    rt.frame(0.2);
+    assert!(shows(&rt, "Author"));
+    rt.click("inbox-filter-author");
+    rt.frame(0.2);
+    assert!(rt.find("inbox-filter-author-menu").is_some());
+    rt.click("inbox-filter-author-donnes-work");
+    rt.frame(0.2);
+    let filtered = next_page_rpc(&rx, "inbox.list");
+    assert_eq!(
+        filtered["params"]["input"],
+        json!({
+            "limit": 50, "source": "source-control", "account": "github.com",
+            "sort": "readiness", "filters": {"author": "donnes-work"}
+        })
+    );
+
+    rt.click("inbox-source-all");
+    rt.frame(0.2);
+    let all_choices = next_page_rpc(&rx, "inbox.filters");
+    assert_eq!(all_choices["params"]["input"], json!({}));
+    let all = next_page_rpc(&rx, "inbox.list");
+    reply(&mut rt, &all_choices, inbox_choices(&[], json!([])));
+    assert_eq!(all["params"]["input"], json!({"limit": 50}));
+    assert!(rx.try_recv().is_err(), "the All tab keeps its own choices");
+
+    let session = inbox_session(&mut rt);
+    assert_eq!(session["inbox"]["source"], "all");
+    assert_eq!(
+        session["inbox"]["views"]["github"],
+        json!({"sort": "readiness", "filters": {"author": "donnes-work"}})
+    );
+
+    let (mut rt, rx) = live_runtime();
+    rt.update(|s, _| {
+        s.shell
+            .script
+            .call(
+                "restore",
+                [Data::from_json(&json!({
+                    "inbox": {"source": "github", "views": session["inbox"]["views"]}
+                }))],
+            )
+            .unwrap()
+    });
+    receive(
+        &mut rt,
+        chunk(
+            "1",
+            json!({"kind":"snapshot","rows":[],"projects":[],"olderSettled":[]}),
+        ),
+    );
+    rt.frame(0.3);
+    rx.try_iter().for_each(drop);
+    rt.click("Inbox");
+    rt.frame(0.2);
+    let restored = next_page_rpc(&rx, "inbox.filters");
+    assert_eq!(restored["params"]["input"], github);
+    let first = next_page_rpc(&rx, "inbox.list");
+    reply(
+        &mut rt,
+        &restored,
+        inbox_choices(
+            &[("readiness", "Merge readiness")],
+            json!([{"id": "author", "title": "Author", "values": [{"value": "donnes-work", "title": "donnes-work"}]}]),
+        ),
+    );
+    reply(
+        &mut rt,
+        &first,
+        json!({"items": [inbox_pull_request()], "unread": 1, "sources": []}),
+    );
+    let relisted = rx
+        .try_iter()
+        .find(|rpc| rpc["params"]["id"] == "inbox.list")
+        .expect("the restored choices list again");
+    assert_eq!(
+        relisted["params"]["input"],
+        json!({
+            "limit": 50, "source": "source-control", "account": "github.com",
+            "sort": "readiness", "filters": {"author": "donnes-work"}
+        })
+    );
+}
+
+#[test]
+fn dragging_the_inbox_split_resizes_the_list_down_to_its_minimum() {
+    let (mut rt, rx) = live_header();
+    open_inbox(&mut rt, &rx, json!([inbox_pull_request()]));
+    let width = |rt: &Runtime<Window>| rect(rt, "inbox-list")[2];
+    let drag = |rt: &mut Runtime<Window>, dx: f32| {
+        let [x, y, w, h] = rect(rt, "inbox-split-resize");
+        let (x, y) = (x + w / 2., y + h / 2.);
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.pointer_move(x + dx / 2., y);
+        rt.pointer_move(x + dx, y);
+        rt.pointer_up(x + dx, y);
+        rt.frame(0.2);
+    };
+    assert_eq!(width(&rt), 440.);
+    drag(&mut rt, 60.);
+    assert_eq!(width(&rt), 500.);
+    drag(&mut rt, -400.);
+    assert_eq!(width(&rt), 320.);
+    assert!(rect(&rt, "inbox-detail")[2] >= 400.);
+    rt.click("inbox-split-resize");
+    rt.frame(0.1);
+    let resize = rune::KeyEvent {
+        key: rune::Key::Right,
+        mods: rune::Mods {
+            alt: true,
+            ..Default::default()
+        },
+    };
+    rt.key(resize.clone());
+    rt.key_up(resize);
+    rt.frame(0.2);
+    assert_eq!(width(&rt), 336.);
+    let session = inbox_session(&mut rt);
+    assert_eq!(session["inbox"]["listWidth"], 336);
 }

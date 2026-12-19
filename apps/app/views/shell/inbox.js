@@ -5,6 +5,7 @@ const {
   col,
   control,
   copyText,
+  dragHandle,
   feedback,
   icon,
   iconButton,
@@ -13,6 +14,7 @@ const {
   menu,
   menuDivider,
   menuItem,
+  menuItems,
   radius,
   row,
   selection,
@@ -37,6 +39,50 @@ const accessDisplay = {
   auto: { title: "Approve for me", symbol: "access" },
   "full-access": { title: "Full access", symbol: "full-access", warning: true },
 };
+
+const LIST_WIDTH = 440;
+const MIN_LIST_WIDTH = 320;
+const MIN_DETAIL_WIDTH = 400;
+const SPLIT_HANDLE_WIDTH = 9;
+
+function scopeOf(key) {
+  if (key === "all") return {};
+  if (key === "github") return { source: "source-control", account: "github.com" };
+  if (key === "gitlab") return { source: "source-control", account: "gitlab.com" };
+  return { source: key };
+}
+
+function viewOf(inbox) {
+  return inbox.views[inbox.source] ?? {};
+}
+
+function chosenFilters(inbox) {
+  const chosen = {};
+  for (const filter of inbox.choices?.filters ?? []) {
+    const value = viewOf(inbox).filters?.[filter.id];
+    if (value !== undefined && value !== filter.default) chosen[filter.id] = value;
+  }
+  return chosen;
+}
+
+function chosenSort(inbox) {
+  const sorts = inbox.choices?.sorts ?? [];
+  const sort = viewOf(inbox).sort;
+  return sorts.some((each) => each.id === sort) ? sort : sorts[0]?.id;
+}
+
+function inboxStatus(inbox) {
+  return chosenFilters(inbox).status ?? "active";
+}
+
+function listInput(inbox) {
+  const input = { limit: 50, ...scopeOf(inbox.source) };
+  const sort = chosenSort(inbox);
+  if (sort && sort !== inbox.choices.sorts[0].id) input.sort = sort;
+  const filters = chosenFilters(inbox);
+  if (Object.keys(filters).length) input.filters = filters;
+  return input;
+}
 
 const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
@@ -176,11 +222,17 @@ function propertyRow(key, symbol, name, children) {
   ]);
 }
 
-module.exports = function createView({
+function filterValueTitle(filter, value) {
+  if (value === undefined) return "All";
+  return filter.values.find((each) => each.value === value)?.title ?? value;
+}
+
+function createView({
   inbox,
   ctx,
   invoke,
   fetchInbox,
+  listInbox,
   pickModel,
   defaultWorkspace,
   defaultAccessMode,
@@ -190,8 +242,18 @@ module.exports = function createView({
   openExtensions,
 }) {
   let openMenu = null;
+  let filterSub = null;
   let menuItemId = null;
-  let selectedSource = "all";
+  let dragStart;
+
+  function choose(change) {
+    const view = viewOf(inbox);
+    inbox.views = { ...inbox.views, [inbox.source]: change(view) };
+    inbox.pendingLink = null;
+    openMenu = null;
+    filterSub = null;
+    listInbox();
+  }
 
   function workspaceFor(item) {
     return inbox.workspace ?? defaultWorkspace?.(item?.project) ?? "folder";
@@ -233,18 +295,12 @@ module.exports = function createView({
     return [...seen.values()];
   }
 
-  function sourceTabs(sources, totalCount) {
-    if (selectedSource !== "all" && !sources.some((s) => s.key === selectedSource)) {
-      selectedSource = "all";
+  function sourceTabs(sources) {
+    if (inbox.source !== "all" && inbox.loaded && !sources.some((s) => s.key === inbox.source)) {
+      inbox.source = "all";
+      fetchInbox();
     }
-    const tabs = [
-      {
-        key: "all",
-        title: "All",
-        count: inbox.loaded ? totalCount : null,
-      },
-      ...sources,
-    ];
+    const tabs = [{ key: "all", title: "All" }, ...sources];
     return row(
       {
         ...track,
@@ -258,7 +314,8 @@ module.exports = function createView({
       },
       [
         ...tabs.map((tab) => {
-          const selected = selectedSource === tab.key;
+          const selected = inbox.source === tab.key;
+          const count = tab.key === "all" ? inbox.allCount : null;
           const node = row(
             {
               key: "inbox-source-" + tab.key,
@@ -276,9 +333,11 @@ module.exports = function createView({
               press: "surface-press",
               hoverTransition: 0.075,
               onPress: () => {
-                if (selectedSource === tab.key) return;
+                if (inbox.source === tab.key) return;
                 openMenu = null;
-                selectedSource = tab.key;
+                inbox.source = tab.key;
+                inbox.pendingLink = null;
+                fetchInbox();
               },
             },
             [
@@ -288,8 +347,8 @@ module.exports = function createView({
                 color: selected ? "text-strong" : "text-weak",
                 weight: 500,
               }),
-              tab.count !== null && tab.count !== undefined
-                ? label(String(tab.count), "meta", {
+              count !== null
+                ? label(String(count), "meta", {
                     size: 11,
                     lineHeight: 14,
                     color: "text-weaker",
@@ -319,76 +378,163 @@ module.exports = function createView({
     );
   }
 
-  function statusFilterButton() {
-    const meta =
-      inbox.filter === "snoozed"
-        ? { title: "Snoozed", symbol: "snoozed" }
-        : inbox.filter === "done"
-          ? { title: "Done", symbol: "done" }
-          : { title: "Active", symbol: "inbox" };
+  function headerButton({ key, title, symbol, menu: name, count }) {
     return row(
       {
-        key: "inbox-status-filter",
+        key,
         role: "button",
-        label: "Filter: " + meta.title,
+        label: title,
         focusable: true,
         onPress: () => {
-          openMenu = openMenu === "status" ? null : "status";
+          filterSub = null;
+          openMenu = openMenu === name ? null : name;
         },
         ...control,
         h: toolbarH,
         px: 10,
         gap: 6,
         shrink: false,
-        fill: openMenu === "status" ? "surface-press" : "surface-hover",
+        fill: openMenu === name ? "surface-press" : "surface-hover",
         hover: "surface-2",
         press: "surface-press",
       },
       [
-        icon(meta.symbol, "icon-base", 13),
-        label(meta.title, "control", { color: "text-strong", weight: 500 }),
-        icon("down", "icon-base", 12),
+        icon(symbol, "icon-base", 13),
+        label(title, "control", { color: "text-strong", weight: 500 }),
+        count
+          ? label(String(count), "meta", {
+              key: key + "-count",
+              size: 11,
+              lineHeight: 14,
+              color: "text-weaker",
+              tabular: true,
+            })
+          : null,
       ],
     );
   }
 
-  function statusFilterMenu() {
-    if (openMenu !== "status") return null;
-    const options = [
-      { key: "active", title: "Active", symbol: "inbox", count: inbox.counts?.active },
-      { key: "snoozed", title: "Snoozed", symbol: "snoozed", count: inbox.counts?.snoozed },
-      { key: "done", title: "Done", symbol: "done", count: inbox.counts?.done },
-    ];
+  function sortMenu() {
+    if (openMenu !== "sort") return null;
+    const current = chosenSort(inbox);
     return anchored(
       {
-        anchor: "inbox-status-filter",
+        anchor: "inbox-sort",
         side: "bottom",
         align: "end",
         gap: 4,
         onDismiss: () => {
           openMenu = null;
         },
-        focusReturn: "inbox-status-filter",
+        focusReturn: "inbox-sort",
       },
       [
         menu(
-          { key: "inbox-status-menu", width: 176, label: "Inbox status" },
-          options.map((opt) =>
+          { key: "inbox-sort-menu", width: 220, label: "Sort" },
+          (inbox.choices?.sorts ?? []).map((sort, index) =>
             menuItem({
-              key: "inbox-filter-" + opt.key,
-              symbol: opt.symbol,
-              title: opt.title,
-              marked: inbox.filter === opt.key,
+              key: "inbox-sort-" + sort.id,
+              symbol: sort.icon ?? "sort",
+              title: sort.title,
+              marked: sort.id === current,
+              autoFocus: index === 0,
+              onPress: () => {
+                if (sort.id === current) {
+                  openMenu = null;
+                  return;
+                }
+                choose((view) => ({ ...view, sort: sort.id }));
+              },
+            }),
+          ),
+        ),
+      ],
+    );
+  }
+
+  function filtersMenu() {
+    if (openMenu !== "filters") return null;
+    const filters = inbox.choices?.filters ?? [];
+    const chosen = chosenFilters(inbox);
+    const option = menuItems(filterSub, (next) => (filterSub = next));
+    const rows = [];
+    filters.forEach((filter, index) => {
+      if (index > 0 && filter.default === undefined && filters[index - 1].default !== undefined) {
+        rows.push(menuDivider());
+      }
+      rows.push(
+        option({
+          key: "inbox-filter-" + filter.id,
+          symbol: filter.icon ?? "filter",
+          title: filter.title,
+          submenu: filter.id,
+          trailing: [
+            label(filterValueTitle(filter, chosen[filter.id] ?? filter.default), "meta", {
+              shrink: false,
+            }),
+          ],
+        }),
+      );
+    });
+    return anchored(
+      {
+        anchor: "inbox-filters",
+        side: "bottom",
+        align: "end",
+        gap: 4,
+        onDismiss: () => {
+          openMenu = null;
+          filterSub = null;
+        },
+        focusReturn: "inbox-filters",
+      },
+      [menu({ key: "inbox-filters-menu", width: 240, label: "Filters" }, rows)],
+    );
+  }
+
+  function filterSubmenu() {
+    if (openMenu !== "filters" || !filterSub) return null;
+    const filter = inbox.choices?.filters.find((each) => each.id === filterSub);
+    if (!filter) return null;
+    const current = chosenFilters(inbox)[filter.id] ?? filter.default;
+    const counts = filter.id === "status" && inbox.loaded ? inbox.counts : null;
+    const values = [
+      ...(filter.default === undefined ? [{ value: undefined, title: "All" }] : []),
+      ...filter.values,
+    ];
+    return anchored(
+      {
+        anchor: "inbox-filter-" + filter.id,
+        side: "right",
+        align: "start",
+        gap: 4,
+        onClose: () => (filterSub = null),
+      },
+      [
+        menu(
+          { key: "inbox-filter-" + filter.id + "-menu", width: 220, label: filter.title },
+          values.map((entry, index) =>
+            menuItem({
+              key: "inbox-filter-" + filter.id + "-" + (entry.value ?? "all"),
+              title: entry.title,
+              marked: entry.value === current,
+              autoFocus: index === 0,
               trailing:
-                inbox.loaded && typeof opt.count === "number"
-                  ? [label(String(opt.count), "meta", { color: "text-weaker", shrink: false })]
+                typeof counts?.[entry.value] === "number"
+                  ? [label(String(counts[entry.value]), "meta", { color: "text-weaker" })]
                   : [],
               onPress: () => {
-                openMenu = null;
-                if (inbox.filter === opt.key) return;
-                inbox.filter = opt.key;
-                inbox.pendingLink = null;
-                fetchInbox();
+                if (entry.value === current) {
+                  openMenu = null;
+                  filterSub = null;
+                  return;
+                }
+                choose((view) => {
+                  const next = { ...view.filters };
+                  if (entry.value === undefined) delete next[filter.id];
+                  else next[filter.id] = entry.value;
+                  return { ...view, filters: next };
+                });
               },
             }),
           ),
@@ -1077,14 +1223,11 @@ module.exports = function createView({
 
   function renderInbox(chrome) {
     const sources = sourceChoices();
-    const visibleItems =
-      selectedSource === "all"
-        ? inbox.items
-        : inbox.items.filter((entry) => sourceKey(entry) === selectedSource);
+    const visibleItems = inbox.items;
     const selected =
       visibleItems.find((entry) => entry.id === inbox.selectedId) ?? visibleItems[0] ?? null;
     if (!selected || selected.id !== menuItemId) {
-      if (openMenu !== "status") openMenu = null;
+      if (openMenu !== "sort" && openMenu !== "filters") openMenu = null;
       menuItemId = selected?.id ?? null;
     }
     const model = selected ? pickModel(selected.project) : null;
@@ -1093,17 +1236,17 @@ module.exports = function createView({
     const unreadIds = visibleItems
       .filter((entry) => !entry.seenAt && !entry.doneAt)
       .map((entry) => entry.id);
-    const totalCount =
-      inbox.filter === "snoozed"
-        ? (inbox.counts?.snoozed ?? inbox.items.length)
-        : inbox.filter === "done"
-          ? (inbox.counts?.done ?? inbox.items.length)
-          : (inbox.counts?.active ?? inbox.items.length);
+    const filterCount = Object.keys(chosenFilters(inbox)).length;
 
     const sidebarHidden = (chrome?.headerInset ?? 20) > 20;
     const paneWidth = Math.max(400, (chrome?.width || 1440) - (sidebarHidden ? 16 : 288));
-    const listWidth = Math.min(440, Math.max(240, Math.floor(paneWidth * 0.44)));
-    const compactDetail = paneWidth - listWidth - 1 < 460;
+    const maxListWidth = Math.max(
+      MIN_LIST_WIDTH,
+      paneWidth - SPLIT_HANDLE_WIDTH - MIN_DETAIL_WIDTH,
+    );
+    const clampList = (width) => Math.min(maxListWidth, Math.max(MIN_LIST_WIDTH, width));
+    const listWidth = clampList(inbox.listWidth ?? LIST_WIDTH);
+    const compactDetail = paneWidth - listWidth - SPLIT_HANDLE_WIDTH < 460;
 
     const header = windowDrag([
       row(
@@ -1122,10 +1265,17 @@ module.exports = function createView({
             icon("inbox", "icon-base", 16),
             label("Inbox", "card", { shrink: false }),
           ]),
-          sourceTabs(sources, totalCount),
+          sourceTabs(sources),
           box({ grow: 1, minW: 8 }),
           row({ align: "center", gap: 6, shrink: false }, [
-            statusFilterButton(),
+            headerButton({ key: "inbox-sort", title: "Sort", symbol: "sort", menu: "sort" }),
+            headerButton({
+              key: "inbox-filters",
+              title: "Filters",
+              symbol: "filter",
+              menu: "filters",
+              count: filterCount,
+            }),
             iconButton({
               key: "inbox-refresh",
               title: "Refresh",
@@ -1203,7 +1353,31 @@ module.exports = function createView({
               ? [label("All clear.", "meta", { pad: 8 })]
               : [],
         ),
-        box({ key: "inbox-split-divider", w: 1, h: "full", fill: "border-weak", shrink: false }),
+        dragHandle(
+          {
+            horizontal: true,
+            pitch: 1,
+            onMove({ phase, steps, keyboard }) {
+              dragStart ??= listWidth;
+              inbox.listWidth = clampList(dragStart + steps * (keyboard ? 16 : 1));
+              if (phase !== "move") dragStart = undefined;
+            },
+          },
+          [
+            row(
+              {
+                key: "inbox-split-resize",
+                label: "Resize inbox list",
+                focusable: true,
+                w: SPLIT_HANDLE_WIDTH,
+                h: "full",
+                justify: "center",
+                shrink: false,
+              },
+              [box({ key: "inbox-split-divider", w: 1, h: "full", fill: "border-weak" })],
+            ),
+          ],
+        ),
         renderDetail(selected, model, busy, compactDetail),
       ]),
     ]);
@@ -1230,11 +1404,15 @@ module.exports = function createView({
           fill: "border-weak",
         }),
         body,
-        statusFilterMenu(),
+        sortMenu(),
+        filtersMenu(),
+        filterSubmenu(),
         renderMenus(selected, model, busy),
       ],
     );
   }
 
   return renderInbox;
-};
+}
+
+module.exports = Object.assign(createView, { scopeOf, listInput, inboxStatus });

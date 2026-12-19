@@ -1,4 +1,5 @@
 const rpc = require("./rpc");
+const inboxView = require("./inbox");
 const {
   anchored,
   menuLayout,
@@ -68,7 +69,15 @@ let providers = null;
 let providersKey = null;
 
 const inbox = {
-  filter: "active",
+  source: "all",
+  views: {},
+  choices: null,
+  choicesKey: null,
+  listWidth: null,
+  global: true,
+  listedSource: null,
+  listedInput: null,
+  allCount: null,
   items: [],
   unread: 0,
   counts: { active: 0, snoozed: 0, done: 0 },
@@ -251,6 +260,7 @@ function extensionChanges(events) {
     if (settings.target || settings.requested) selectMachine(null);
   }
   pages.get("extensions")?.updateStatuses(events);
+  if (currentPage === "inbox" && events.some((event) => event._tag !== "Snapshot")) fetchInbox();
   if (!enabled(currentDialog)) currentDialog = null;
   if (!enabled(currentPage)) {
     currentPage = null;
@@ -437,10 +447,17 @@ function waitsOnYou(thread) {
 
 function fetchInbox() {
   if (!ctx.connected) return;
+  inbox.choicesKey = invoke("inbox.filters", inboxView.scopeOf(inbox.source));
+  listInbox();
+}
+
+function listInbox() {
+  if (!ctx.connected) return;
   inbox.error = null;
-  const input = { limit: 50 };
-  if (inbox.filter === "done") input.done = true;
-  if (inbox.filter === "snoozed") input.snoozed = true;
+  const input = inboxView.listInput(inbox);
+  inbox.global = Object.keys(input).length === 1;
+  inbox.listedSource = inbox.source;
+  inbox.listedInput = JSON.stringify(input);
   inbox.listKey = invoke("inbox.list", input);
 }
 
@@ -726,6 +743,13 @@ function receive(frame) {
     return true;
   }
 
+  if (frame.id === inbox.choicesKey) {
+    inbox.choicesKey = null;
+    inbox.choices = frame.error ? null : (frame.result ?? null);
+    if (JSON.stringify(inboxView.listInput(inbox)) !== inbox.listedInput) listInbox();
+    return true;
+  }
+
   if (frame.id === inbox.listKey) {
     inbox.listKey = null;
     if (frame.error) {
@@ -734,7 +758,9 @@ function receive(frame) {
       inbox.error = null;
       inbox.loaded = true;
       inbox.items = frame.result?.items ?? [];
-      if (typeof frame.result?.unread === "number") inbox.unread = frame.result.unread;
+      if (inbox.global && typeof frame.result?.unread === "number") {
+        inbox.unread = frame.result.unread;
+      }
       if (frame.result?.counts) {
         inbox.counts = {
           active: frame.result.counts.active ?? 0,
@@ -744,8 +770,11 @@ function receive(frame) {
       } else {
         inbox.counts = {
           ...inbox.counts,
-          [inbox.filter]: inbox.items.length,
+          [inboxView.inboxStatus(inbox)]: inbox.items.length,
         };
+      }
+      if (inbox.listedSource === "all") {
+        inbox.allCount = inbox.counts[inboxView.inboxStatus(inbox)] ?? inbox.items.length;
       }
       inbox.sources = frame.result?.sources ?? [];
       if (!inbox.items.some((entry) => entry.id === inbox.selectedId)) {
@@ -777,19 +806,20 @@ function receive(frame) {
       inbox.error = null;
       const updated = new Map((frame.result?.items ?? []).map((entry) => [entry.id, entry]));
       const next = [];
+      const status = inboxView.inboxStatus(inbox);
       for (const entry of inbox.items) {
         const replaced = updated.get(entry.id) ?? entry;
         const hiddenByFilter =
-          (inbox.filter === "active" && (replaced.doneAt || replaced.snoozedUntil)) ||
-          (inbox.filter === "done" && !replaced.doneAt) ||
-          (inbox.filter === "snoozed" && !replaced.snoozedUntil);
+          (status === "active" && (replaced.doneAt || replaced.snoozedUntil)) ||
+          (status === "done" && !replaced.doneAt) ||
+          (status === "snoozed" && (!replaced.snoozedUntil || replaced.doneAt));
         if (!hiddenByFilter) next.push(replaced);
       }
       inbox.items = next;
       if (!inbox.items.some((entry) => entry.id === inbox.selectedId)) {
         inbox.selectedId = inbox.items[0]?.id ?? null;
       }
-      if (inbox.filter === "active") {
+      if (inbox.global) {
         inbox.unread = inbox.items.filter((entry) => !entry.seenAt && !entry.doneAt).length;
       }
     }
@@ -1178,6 +1208,7 @@ function disconnect() {
   paletteView.disconnect();
 
   inbox.listKey = null;
+  inbox.choicesKey = null;
   inbox.refreshKey = null;
   if (inbox.actionKey || inbox.startKey || inbox.linkRetryKey) {
     inbox.actionKey = null;
@@ -1249,11 +1280,12 @@ function defaultAccessMode(projectId) {
   );
 }
 
-const renderInbox = require("./inbox")({
+const renderInbox = inboxView({
   inbox,
   ctx,
   invoke,
   fetchInbox,
+  listInbox,
   pickModel,
   defaultWorkspace,
   defaultAccessMode,
@@ -2012,9 +2044,17 @@ module.exports = {
   sync,
   active,
   dialog,
-  session: () => ({ page: currentPage, bot: currentPage === "bots" ? bots.selectedId : null }),
+  session: () => ({
+    page: currentPage,
+    bot: currentPage === "bots" ? bots.selectedId : null,
+    inbox: { source: inbox.source, views: inbox.views, listWidth: inbox.listWidth },
+  }),
   restore(saved) {
     ctx.persistent = true;
+    const kept = saved?.inbox;
+    if (typeof kept?.source === "string") inbox.source = kept.source;
+    if (kept?.views && typeof kept.views === "object") inbox.views = kept.views;
+    if (Number.isFinite(kept?.listWidth)) inbox.listWidth = kept.listWidth;
     if (["inbox", "bots", "extensions", "machines"].includes(saved?.page)) {
       if (saved.page === "bots" && typeof saved.bot === "string") bots.selectedId = saved.bot;
       currentPage = saved.page;

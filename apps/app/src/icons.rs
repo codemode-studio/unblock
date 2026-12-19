@@ -4,6 +4,8 @@ use rune_psychoscript::HostNode;
 static ICONS: &[Icon] = &[
     Icon::svg("steer", include_str!("../icons/steer.svg")),
     Icon::svg("queue", include_str!("../icons/queue.svg")),
+    Icon::svg("sort", include_str!("../icons/sort.svg")),
+    Icon::svg("filter", include_str!("../icons/filter.svg")),
     Icon::svg("accept-edits", include_str!("../icons/accept-edits.svg")),
     Icon::svg("ask", include_str!("../icons/ask.svg")),
     Icon::svg("check", include_str!("../icons/check.svg")),
