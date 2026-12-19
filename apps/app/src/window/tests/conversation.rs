@@ -655,6 +655,79 @@ fn composer_model_shows_effort_and_speed_once_its_agent_finishes_checking() {
 }
 
 #[test]
+fn save_current_as_preset_shows_only_when_no_preset_has_the_same_effort_and_speed() {
+    let (mut rt, rx) = live_runtime();
+    let (stream, agents) = follow_thread(&mut rt, &rx);
+    let mut prefs = None;
+    for call in rx.try_iter().collect::<Vec<_>>() {
+        match call["params"]["id"].as_str() {
+            Some("bots.list") => reply(&mut rt, &call, json!({"bots":[]})),
+            Some("projects.list") => reply(
+                &mut rt,
+                &call,
+                json!({"projects":[{"id":"p","title":"Project","workspaceRoot":"/repo"}]}),
+            ),
+            Some("settings.changes") => prefs = call["id"].as_str().map(str::to_owned),
+            _ => {}
+        }
+    }
+    let defaults = json!({"id":"defaults","instanceId":"scripted","model":"scripted-model","options":[
+        {"id":"reasoningEffort","value":"medium"},{"id":"serviceTier","value":"default"},{"id":"fastMode","value":false}
+    ]});
+    deliver(
+        &mut rt,
+        &prefs.expect("settings.changes subscription"),
+        json!({"_tag":"Snapshot","settings":[{"id":"threads.modelPresets","value":[defaults]}]}),
+    );
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","projection":{"runs":[],"visibleTurnItems":[]}}),
+    );
+    let catalog = json!([{
+        "id":"scripted","name":"Scripted","driver":"scripted","available":true,
+        "models":[{"slug":"scripted-model","name":"Scripted model","capabilities":{"optionDescriptors":[
+          {"id":"reasoningEffort","type":"select","label":"Reasoning","currentValue":"medium","options":[
+            {"id":"low","label":"Low"},{"id":"medium","label":"Medium","isDefault":true}
+          ]},
+          {"id":"serviceTier","type":"select","label":"Service Tier","currentValue":"default","options":[
+            {"id":"default","label":"Standard","isDefault":true},{"id":"priority","label":"Fast"}
+          ]},
+          {"id":"fastMode","type":"boolean","label":"Fast"}
+        ]}}]
+    }]);
+    deliver(&mut rt, &agents, catalog.clone());
+    rt.click("model");
+    rt.frame(0.2);
+    let refresh = rx
+        .try_iter()
+        .find(|f| f["params"]["id"] == "threads.providers")
+        .expect("refresh providers");
+    reply(&mut rt, &refresh, catalog);
+    let icons = |rt: &Runtime<Window>| {
+        let row = element(rt, "defaults").path + "/";
+        rt.elements()
+            .iter()
+            .filter(|e| !e.exiting && e.role == "icon" && e.path.starts_with(&row))
+            .count()
+    };
+    let checked = icons(&rt);
+    assert!(
+        rt.find("presets-save-current").is_none(),
+        "a thread left on the model's defaults is the preset that spells them out"
+    );
+    rt.click("effort");
+    rt.frame(0.2);
+    rt.click("effort-low");
+    rt.frame(0.2);
+    assert!(
+        rt.find("presets-save-current").is_some(),
+        "a different effort can be saved"
+    );
+    assert_eq!(icons(&rt), checked - 1, "the preset is no longer checked");
+}
+
+#[test]
 fn live_presets_follow_settings_and_save_pick_reorder_and_remove_through_commands() {
     let (mut rt, rx) = live_runtime();
     let stream = connect_thread(&mut rt, &rx);

@@ -280,13 +280,24 @@ function fit(model, options, previous) {
   return fitted;
 }
 
-function same(a, b) {
-  const keys = new Set([...Object.keys(a.options), ...Object.keys(b.options)]);
+function chosenValue(descriptor, options) {
+  const value = options[descriptor.id];
+  if (descriptor.type === "boolean") return value === true;
+  if (descriptor.options?.some((option) => option.id === value)) return value;
   return (
-    a.provider === b.provider &&
-    a.slug === b.slug &&
-    [...keys].every((key) => a.options[key] === b.options[key])
+    descriptor.currentValue ??
+    descriptor.options?.find((option) => option.isDefault)?.id ??
+    descriptor.options?.[0]?.id
   );
+}
+
+function same(a, b, model) {
+  if (a.provider !== b.provider || a.slug !== b.slug) return false;
+  const descriptors = descriptorsOf(model);
+  if (descriptors.length)
+    return descriptors.every((d) => chosenValue(d, a.options) === chosenValue(d, b.options));
+  const keys = new Set([...Object.keys(a.options), ...Object.keys(b.options)]);
+  return [...keys].every((key) => a.options[key] === b.options[key]);
 }
 
 function selectionOf(pick) {
@@ -422,7 +433,7 @@ function presetRow(chosen, index, pick, providers, change, dismiss = close) {
   const { summary: traits } = traitsOf(entry.model, chosen.options);
   const title = chosen.name ?? modelName;
   const meta = chosen.name ? [modelName, traits].filter(Boolean).join(" · ") : traits;
-  const selected = same(pick, chosen);
+  const selected = same(pick, chosen, entry.model);
   return choiceRow({
     key: chosen.id,
     title: meta ? title + ", " + meta : title,
@@ -769,13 +780,12 @@ function modelMenu(pick, providers, change, actions, dismiss = close, presetStor
         node: presetRow(chosen, index, pick, presetProviders, change, dismiss),
       }))
       .filter(({ node }) => node !== null);
+    const currentModel = entryOf(presetProviders, pick.provider, pick.slug)?.model;
     const canSaveCurrent =
       !!presetStore?.live &&
-      !!pick.provider &&
-      !!pick.slug &&
-      !!entryOf(presetProviders, pick.provider, pick.slug) &&
+      !!currentModel &&
       availablePresets.length < maxPresets &&
-      !availablePresets.some((chosen) => same(pick, chosen));
+      !availablePresets.some((chosen) => same(pick, chosen, currentModel));
     first =
       visiblePresets[0]?.chosen.id ?? (canSaveCurrent ? "presets-save-current" : "presets-edit");
     list = [
