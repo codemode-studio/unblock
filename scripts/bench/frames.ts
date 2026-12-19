@@ -8,7 +8,7 @@ import { parseArgs, promisify } from "node:util";
 
 import * as S from "effect/Schema";
 
-import { type InspectorCall, withApp } from "../../apps/app/inspector.mjs";
+import { headlessDisplay, type InspectorCall, withApp } from "../../apps/app/inspector.mjs";
 import { GIT_ENV, SCRATCH } from "../git-isolation.ts";
 import {
   BUDGET_MS,
@@ -134,6 +134,15 @@ const turnMarkdown = (index: number) =>
     `> [!NOTE]`,
     `> Turn ${index} summary: keep layout, text shaping, and paint passes bounded while scrolling or streaming.`,
   ].join("\n");
+
+const longReply = () =>
+  Array.from(
+    { length: 140 },
+    (_, i) =>
+      `Long reply paragraph ${i + 1}. ` +
+      "The window lays out and shapes only what the reader can see, with `inline code`, **strong** and *emphasis* in every paragraph. " +
+      `Closing ${i + 1}.`,
+  ).join("\n\n");
 
 const sampleSource = (version: number) =>
   Array.from(
@@ -294,6 +303,7 @@ const runSingle = async (
       };
       const measure = async (scenario: FrameScenarioName, action: () => Promise<void>) => {
         if (!want.has(scenario)) return;
+        console.error(`  ${scenario}`);
         await settle();
         const startEpochMs = Date.now();
         await action();
@@ -364,6 +374,30 @@ const runSingle = async (
         await sleep(120);
       });
 
+      if (want.has("long-reply")) {
+        const shown = (await call("tree")) as { tree: { elements: ReadonlyArray<TreeElement> } };
+        if (shown.tree.elements.some((e) => e.key === "scroll-to-bottom")) {
+          await tap("scroll-to-bottom");
+        }
+      }
+      await measure("long-reply", async () => {
+        const sent = (await invoke("threads.send", {
+          threadId,
+          text: "Answer at length in one piece.",
+        })) as { runId: string };
+        const turn = await nextTurn(threadId);
+        await invoke("scripted.items", {
+          turn: turn.turn,
+          items: [
+            { kind: "assistant", itemId: `long-${turn.turn}`, text: longReply(), completed: true },
+          ],
+        });
+        await invoke("scripted.complete", { turn: turn.turn });
+        await waitForRun(threadId, sent.runId);
+        await wait({ text: "Closing 140." });
+        await sleep(120);
+      });
+
       await measure("panels", async () => {
         await tap("right-panel");
         await tap("surface-diff");
@@ -418,7 +452,8 @@ const runSingle = async (
       await sleep(150);
     };
 
-    await withApp(["--kernel-socket", launched.socket], folder, drive, appEnv, profile);
+    await using display = await headlessDisplay(appEnv);
+    await withApp(["--kernel-socket", launched.socket], folder, drive, display.env, profile);
 
     const machine = watcher.stop();
     const rawContent = fs.existsSync(frameLogPath) ? fs.readFileSync(frameLogPath, "utf8") : "";

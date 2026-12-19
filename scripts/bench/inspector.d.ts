@@ -4,6 +4,10 @@ declare module "*inspector.mjs" {
     params?: Record<string, unknown>,
   ) => Promise<Record<string, unknown>>;
 
+  export function headlessDisplay(
+    env?: NodeJS.ProcessEnv,
+  ): Promise<{ readonly env: NodeJS.ProcessEnv } & AsyncDisposable>;
+
   export function withApp(
     args: ReadonlyArray<string>,
     out: string,

@@ -8,6 +8,7 @@ export const FRAME_SCENARIOS = [
   "scroll",
   "stream-burst",
   "stream-paced",
+  "long-reply",
   "panels",
   "typing",
 ] as const;
