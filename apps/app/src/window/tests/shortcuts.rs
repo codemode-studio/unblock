@@ -114,6 +114,26 @@ fn the_palette_lists_what_can_run_now_filters_and_runs_it() {
     );
     assert!(rt.find("palette-commandPalette.toggle").is_none());
     assert!(rt.find("palette-projectSearch.toggle").is_none());
+    let rows = rt
+        .elements()
+        .into_iter()
+        .filter(|e| !e.exiting && e.role == "menuitem")
+        .filter_map(|e| e.key.filter(|key| key.starts_with("palette-")))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        rows.first().map(String::as_str),
+        Some("palette-chat.new"),
+        "the most useful action leads: {rows:?}"
+    );
+    assert!(
+        !rows.iter().any(|key| key.contains(".jump.")),
+        "numbered jumps stay on their keys: {rows:?}"
+    );
+    assert_eq!(
+        rows.last().map(String::as_str),
+        Some("palette-inbox.refresh"),
+        "the kernel's commands follow the desktop's: {rows:?}"
+    );
     assert!(
         rt.find("palette-preview.refresh").is_none(),
         "an action no view on screen handles is not offered"

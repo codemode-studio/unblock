@@ -202,6 +202,7 @@ function loadAssets(kind) {
   if (kind === "icons") setExtensionIcons(ctx.icons);
   return needed ? invoke("extensions." + kind, {}) : null;
 }
+const extensionIcons = new Map();
 const extensionStates = new Map();
 function enabled(id) {
   const state = extensionStates.get(id);
@@ -214,6 +215,7 @@ function running(id) {
 }
 
 function trackAvailability(status) {
+  extensionIcons.set(status.id, status.icon);
   extensionStates.set(
     status.id,
     status.error && status.state === "active" ? "warning" : status.state,
@@ -417,7 +419,44 @@ const paletteView = require("./palette")({
   },
   selectThread: activateThread,
   openProject,
+  pageActions,
+  extensionIcon: (id) => extensionIcons.get(id),
 });
+
+function pageAction(id, title, symbol, extension = id) {
+  return (
+    enabled(extension) && {
+      id,
+      title,
+      symbol,
+      run() {
+        close();
+        open(id);
+      },
+    }
+  );
+}
+
+function pageActions() {
+  return [
+    ctx.addSidebarProject && {
+      id: "add-project",
+      title: "Add project",
+      symbol: "folder",
+      run() {
+        close();
+        ctx.addSidebarProject();
+      },
+    },
+    pageAction("inbox", "Open inbox", "inbox"),
+    pageAction("settings", "Open settings", "settings"),
+    pageAction("extensions", "Open extensions", "extensions"),
+    pageAction("machines", "Open machines", "machines"),
+    pageAction("new-space", "New space", "plus", "spaces"),
+    pageAction("spaces", "Manage spaces", "group"),
+    pageAction("setup", "Open setup", "book"),
+  ].filter(Boolean);
+}
 
 function pickModel(projectId) {
   const projectModel = projectId ? ctx.projects.get(projectId)?.defaultModelSelection : null;
@@ -2008,6 +2047,7 @@ function sync(snapshot) {
     }
   }
   ctx.addProject = snapshot?.live?.addProjectFromSettings;
+  ctx.addSidebarProject = snapshot?.live?.addProject;
   ctx.openAddProject = snapshot?.live?.addProjectFromPage;
   ctx.projectsChanged = snapshot?.live?.projectsChanged;
   ctx.projects = snapshot?.live?.projects ?? snapshot?.projectById ?? new Map();

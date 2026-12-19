@@ -24,6 +24,51 @@ const RECENT_THREAD_LIMIT = 12;
 const THREAD_LIMIT = 20;
 const SECONDARY_LIMIT = 3;
 const OPENERS = new Set(["commandPalette.toggle", "projectSearch.toggle"]);
+const NUMBERED = /^(thread|modelPicker)\.jump\./;
+const SUGGESTED = 6;
+const ACTION_ORDER = [
+  "chat.new",
+  "add-project",
+  "inbox",
+  "modelPicker.toggle",
+  "terminal.toggle",
+  "settings",
+  "diff.toggle",
+  "rightPanel.toggle",
+  "sidebar.toggle",
+  "chat.find",
+  "thread.copyReference",
+  "pullRequest.copyNumber",
+  "thread.previous",
+  "thread.next",
+  "preview.refresh",
+  "preview.focusUrl",
+  "extensions",
+  "machines",
+  "new-space",
+  "spaces",
+  "setup",
+];
+function place(item) {
+  const at = ACTION_ORDER.indexOf(item.id);
+  return at < 0 ? ACTION_ORDER.length : at;
+}
+
+const ACTION_ICONS = {
+  "chat.new": "compose",
+  "modelPicker.toggle": "preset",
+  "terminal.toggle": "terminal",
+  "diff.toggle": "diff",
+  "rightPanel.toggle": "panel",
+  "sidebar.toggle": "sidebar",
+  "chat.find": "find",
+  "thread.copyReference": "link",
+  "pullRequest.copyNumber": "hash",
+  "thread.previous": "up",
+  "thread.next": "down",
+  "preview.refresh": "reload",
+  "preview.focusUrl": "globe",
+};
 const MATCH_LABELS = {
   branch: "Branch",
   project: "Project",
@@ -106,6 +151,8 @@ module.exports = function createPalette({
   close,
   selectThread,
   openProject,
+  pageActions,
+  extensionIcon,
 }) {
   const state = {
     query: "",
@@ -202,20 +249,33 @@ module.exports = function createPalette({
   function actions() {
     const local = keymap
       .snapshot()
-      .commands.filter(({ id }) => state.available.has(id) && !OPENERS.has(id))
-      .map(({ id, title }) => ({ key: "palette-" + id, id, title, run: () => keymap.run(id) }));
-    const kernel = state.kernel.map(({ id, title }) => ({
+      .commands.filter(
+        ({ id }) => state.available.has(id) && !OPENERS.has(id) && !NUMBERED.test(id),
+      )
+      .map(({ id, title }) => ({
+        key: "palette-" + id,
+        id,
+        title,
+        symbol: ACTION_ICONS[id],
+        run: () => keymap.run(id),
+      }));
+    const pages = pageActions().map((page) =>
+      Object.assign(page, { key: "palette-page-" + page.id }),
+    );
+    const kernel = state.kernel.map(({ id, title, extensionId }) => ({
       key: "palette-" + id,
       id,
       title,
+      symbol: extensionIcon(extensionId) ?? "extensions",
       run() {
         state.error = null;
         state.runKey = invoke(id, {});
       },
     }));
-    return [...local, ...kernel].map((item) =>
-      Object.assign(item, { shortcut: keymap.label(item.id) }),
-    );
+    return [
+      ...[...local, ...pages].toSorted((left, right) => place(left) - place(right)),
+      ...kernel,
+    ].map((item) => Object.assign(item, { shortcut: keymap.label(item.id) }));
   }
 
   function threadItem(threadId, { title, projectId, detail, at, prefix = "palette-thread-" }) {
@@ -290,9 +350,12 @@ module.exports = function createPalette({
     const actionsOnly = state.query.startsWith(">");
     const query = fold((actionsOnly ? state.query.slice(1) : state.query).trim());
     if (!query) {
+      const all = actions();
+      if (actionsOnly) return [{ id: "actions", label: "Actions", items: all }];
       return [
-        { id: "actions", label: "Actions", items: actions() },
-        { id: "recent", label: "Recent threads", items: actionsOnly ? [] : recentThreads() },
+        { id: "actions", label: "Actions", items: all.slice(0, SUGGESTED) },
+        { id: "recent", label: "Recent threads", items: recentThreads() },
+        { id: "more", label: "More actions", items: all.slice(SUGGESTED) },
       ];
     }
     const found = [
@@ -391,7 +454,13 @@ module.exports = function createPalette({
               group.items.map((item) =>
                 menuItem({
                   key: item.key,
-                  leading: item.project ? tile(item.project, 18) : undefined,
+                  leading: item.project
+                    ? tile(item.project, 18)
+                    : item.symbol
+                      ? row({ w: 18, h: 18, center: true, shrink: false }, [
+                          icon(item.symbol, "text-weak", 15, "extensions"),
+                        ])
+                      : undefined,
                   title: item.title,
                   detail: item.detail,
                   trailing: trailing(item),
