@@ -527,25 +527,22 @@ function rowSnoozePopover(thread, now, live, edit) {
 }
 
 function hoverActions(status, actions, held) {
-  return row(
-    { minW: 22, h: 22, shrink: false, align: "center", justify: "end" },
+  return row({ minW: 22, h: 22, shrink: false, align: "center", justify: "end" }, [
     held
-      ? actions(true)
-      : [
-          hideOnHover([row({ align: "center", gap: 6 }, status)]),
-          row(
-            {
-              pin: { left: 0, right: 0, top: 0, bottom: 0 },
-              align: "center",
-              justify: "end",
-              gap: 4,
-              hoverTransition: 0.075,
-              revealOnHover: true,
-            },
-            actions(false),
-          ),
-        ],
-  );
+      ? row({ align: "center", gap: 6, opacity: 0 }, status)
+      : hideOnHover([row({ align: "center", gap: 6 }, status)]),
+    row(
+      {
+        pin: { left: 0, right: 0, top: 0, bottom: 0 },
+        align: "center",
+        justify: "end",
+        gap: 4,
+        hoverTransition: 0.075,
+        revealOnHover: !held,
+      },
+      actions(held),
+    ),
+  ]);
 }
 
 function projectOptions(project, select, live) {
