@@ -216,7 +216,7 @@ module.exports = function createNewBotModal({ invoke, onCreated }) {
     const accessInfo = accessLevels[accessMode] ?? accessLevels["auto-accept-edits"];
     const accessOpen = openMenu === "access";
     const accessDisabled = !connected || !!createKey;
-    return col({ key: "new-bot-body-general", w: "full", gap: 20, pt: 4, shrink: false }, [
+    return col({ key: "new-bot-body-general", w: "full", gap: 20, shrink: false }, [
       col({ w: "full", align: "center", gap: 12, shrink: false }, [
         avatar(name.trim() || "Bot", color, 64),
         row(
@@ -393,7 +393,7 @@ module.exports = function createNewBotModal({ invoke, onCreated }) {
   }
 
   function renderInstructions() {
-    return col({ key: "new-bot-body-instructions", w: "full", gap: 10, pt: 4, shrink: false }, [
+    return col({ key: "new-bot-body-instructions", w: "full", gap: 10, shrink: false }, [
       label("Standing instructions sent with every message to this bot.", "control", {
         color: "text-weak",
         wrap: true,
@@ -435,7 +435,7 @@ module.exports = function createNewBotModal({ invoke, onCreated }) {
   function renderMemory(connected) {
     const canDaily = accessMode !== "approval-required";
     const enabled = dailyMemory && canDaily;
-    return col({ key: "new-bot-body-memory", w: "full", gap: 12, pt: 4, shrink: false }, [
+    return col({ key: "new-bot-body-memory", w: "full", gap: 12, shrink: false }, [
       label(
         "Each bot keeps an editable folder of plain-text notes it can read and update as it works.",
         "control",
@@ -639,9 +639,12 @@ module.exports = function createNewBotModal({ invoke, onCreated }) {
               col(
                 {
                   key: "new-bot-scroll",
-                  w: "full",
                   grow: 1,
                   minH: 0,
+                  mx: -24,
+                  px: 24,
+                  pt: 4,
+                  pb: 24,
                   scrollY: true,
                   enter: "none",
                   exit: "none",

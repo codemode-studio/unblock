@@ -755,6 +755,29 @@ fn sidebar_plus_buttons_align_and_match_size() {
 }
 
 #[test]
+fn new_bot_cards_keep_their_edges_inside_the_scroll_clip() {
+    let (mut rt, rx) = live_header();
+    rt.click("bot-new");
+    rt.frame(0.2);
+    let providers = next_page_rpc(&rx, "threads.providers");
+    reply(&mut rt, &providers, setup_catalog());
+    for tab in ["general", "instructions", "memory"] {
+        rt.click(&format!("new-bot-nav-{tab}"));
+        rt.frame(0.3);
+        let [x, y, w, h] = rect(&rt, "new-bot-scroll");
+        rt.wheel(x + w / 2., y + h / 2., -6000.);
+        rt.frame(0.5);
+        let [bx, by, bw, bh] = rect(&rt, &format!("new-bot-body-{tab}"));
+        assert!(
+            bx >= x + 1. && bx + bw <= x + w - 1. && by + bh <= y + h - 1.,
+            "{tab}: the scroll clip {:?} cuts the cards' edges in {:?}",
+            [x, y, w, h],
+            [bx, by, bw, bh]
+        );
+    }
+}
+
+#[test]
 fn new_bot_modal_creates_bot_without_leaving_the_current_view() {
     let (mut rt, rx) = live_header();
     rt.click("bot-new");
