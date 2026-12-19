@@ -106,6 +106,9 @@ module.exports = function createSetup({
   let importPaths = {};
   let importPreviewKey;
   let importRunKey;
+  let importSyncs;
+  let importSyncsKey;
+  let importSyncKey;
   let importError;
   let extensions;
   let listKey;
@@ -147,6 +150,9 @@ module.exports = function createSetup({
     importPaths = {};
     importPreviewKey = null;
     importRunKey = null;
+    importSyncs = null;
+    importSyncsKey = null;
+    importSyncKey = null;
     importError = null;
     extensions = null;
     copied = false;
@@ -160,6 +166,9 @@ module.exports = function createSetup({
     stepId = next;
     if (stepId === "import" && !importSources && !importSourcesKey && ctx.connected) {
       importSourcesKey = invoke("import.sources", {});
+    }
+    if (stepId === "import" && !importSyncs && !importSyncsKey && ctx.connected) {
+      importSyncsKey = invoke("import.syncs", {});
     }
     if (stepId === "provider") providers.start();
     if (stepId === "extensions" && !extensions && !listKey) {
@@ -185,6 +194,20 @@ module.exports = function createSetup({
       key: invoke("import.run", {
         source: sourceId,
         includeSchedules: true,
+        ...(from ? { from } : {}),
+      }),
+      sourceId,
+    };
+  }
+
+  function toggleSync(sourceId) {
+    if (!ctx.connected || importPreviewKey || importRunKey || importSyncKey) return;
+    importError = null;
+    const from = (importPaths[sourceId] ?? importSyncs?.[sourceId]?.from ?? "").trim();
+    importSyncKey = {
+      key: invoke("import.keepSyncing", {
+        source: sourceId,
+        enabled: !importSyncs?.[sourceId],
         ...(from ? { from } : {}),
       }),
       sourceId,
@@ -232,6 +255,24 @@ module.exports = function createSetup({
       } else {
         importResults = { ...importResults, [sourceId]: frame.result };
       }
+    } else if (frame.id === importSyncsKey) {
+      importSyncsKey = null;
+      importSyncs = Object.fromEntries(
+        (frame.error ? [] : (frame.result?.syncs ?? [])).map((sync) => [sync.source, sync]),
+      );
+    } else if (importSyncKey && frame.id === importSyncKey.key) {
+      const { sourceId } = importSyncKey;
+      importSyncKey = null;
+      if (frame.error) {
+        importError = friendlyImportError(frame.error, "Couldn’t change syncing for this source.");
+      } else {
+        const { [sourceId]: _stopped, ...others } = importSyncs ?? {};
+        importSyncs = frame.result.syncing
+          ? { ...others, [sourceId]: { source: sourceId } }
+          : others;
+        if (frame.result.result)
+          importResults = { ...importResults, [sourceId]: frame.result.result };
+      }
     } else if (frame.id === listKey) {
       listKey = null;
       if (frame.error) error = "Couldn’t read installed extensions.";
@@ -246,7 +287,7 @@ module.exports = function createSetup({
 
   function disconnect() {
     spaceKey = machineKey = renameKey = listKey = toggleKey = null;
-    importSourcesKey = importPreviewKey = importRunKey = null;
+    importSourcesKey = importPreviewKey = importRunKey = importSyncsKey = importSyncKey = null;
     providers.disconnect();
     error = "Connection lost. Reopen Setup to check your changes.";
   }
@@ -260,6 +301,7 @@ module.exports = function createSetup({
       importSourcesKey ||
       importPreviewKey ||
       importRunKey ||
+      importSyncKey ||
       listKey ||
       toggleKey ||
       (providerStep && providers.busy())
@@ -489,8 +531,10 @@ module.exports = function createSetup({
                     : 0;
                   const previewing = importPreviewKey?.sourceId === source.id;
                   const importing = importRunKey?.sourceId === source.id;
+                  const sync = importSyncs?.[source.id];
+                  const changingSync = importSyncKey?.sourceId === source.id;
                   const showPathInput =
-                    !result && (!!entry?.error || (preview && previewCount === 0));
+                    !result && !sync && (!!entry?.error || (preview && previewCount === 0));
                   return col(
                     { key: "setup-import-source-" + source.id, w: "full", shrink: false },
                     [
@@ -516,26 +560,37 @@ module.exports = function createSetup({
                                     truncate: true,
                                   }),
                                 ])
-                              : entry?.error
-                                ? label(entry.error, "meta", {
-                                    color: "text-weak",
-                                    wrap: true,
-                                  })
-                                : preview
-                                  ? label(summarizePreview(preview), "meta", {
-                                      color: previewCount ? "text-weak" : "text-weaker",
-                                      truncate: true,
+                              : sync?.lastError
+                                ? label(sync.lastError, "meta", { color: "text-weak", wrap: true })
+                                : entry?.error
+                                  ? label(entry.error, "meta", {
+                                      color: "text-weak",
+                                      wrap: true,
                                     })
-                                  : label(source.description, "meta", {
-                                      color: "text-weaker",
-                                      truncate: true,
-                                    }),
+                                  : preview
+                                    ? label(summarizePreview(preview), "meta", {
+                                        color: previewCount ? "text-weak" : "text-weaker",
+                                        truncate: true,
+                                      })
+                                    : label(source.description, "meta", {
+                                        color: "text-weaker",
+                                        truncate: true,
+                                      }),
                           ]),
-                          result
-                            ? row(
-                                { w: 18, h: 18, radius: 9, fill: "status-success", center: true },
-                                [icon("check", "text-on-accent", 12)],
-                              )
+                          result || sync
+                            ? button({
+                                key: "setup-import-sync-" + source.id,
+                                title: changingSync
+                                  ? sync
+                                    ? "Stopping…"
+                                    : "Syncing…"
+                                  : sync
+                                    ? "Stop Syncing"
+                                    : "Keep Syncing",
+                                compact: true,
+                                disabled: busy(),
+                                onPress: () => toggleSync(source.id),
+                              })
                             : preview && previewCount > 0
                               ? button({
                                   key: "setup-import-run-" + source.id,

@@ -12,6 +12,8 @@ import {
 import * as ThreadFolders from "@unblock/orchestration/host/thread-folders";
 import * as ThreadLinks from "@unblock/orchestration/host/thread-links";
 import * as OrchestrationEventStore from "@unblock/orchestration/persistence/OrchestrationEventStore";
+import * as EventSink from "@unblock/orchestration/orchestration/EventSink";
+import * as ImportedHistory from "@unblock/orchestration/orchestration/importedHistory";
 import * as ProjectStore from "@unblock/orchestration/orchestration/ProjectStore";
 import * as ProjectionStore from "@unblock/orchestration/orchestration/ProjectionStore";
 import * as ThreadImportService from "@unblock/orchestration/orchestration/ThreadImportService";
@@ -72,6 +74,42 @@ export const register = (
     const events = yield* OrchestrationEventStore.OrchestrationEventStore;
     const importer = yield* ThreadImportService.ThreadImportService;
     const threads = yield* ThreadManagementService.ThreadManagementService;
+    const sink = yield* EventSink.EventSinkV2;
+    const appendHistory = Effect.fn(function* (
+      threadId: ThreadId,
+      messages: ReadonlyArray<ImportedHistory.ImportedHistoryMessage>,
+    ) {
+      const records = yield* threads
+        .getThreadRecords(threadId, ["runs", "turnItems"])
+        .pipe(Effect.mapError((error) => error.message));
+      if (records.runs.length > 0) return 0;
+      const ownPrefix = `${ThreadImportService.IMPORT_EVENT_PREFIX}:turn-item:${threadId}:`;
+      const imported = records.turnItems.filter((item) => item.id.startsWith(ownPrefix));
+      if (messages.length <= imported.length) return 0;
+      const last = imported.reduce<(typeof imported)[number] | undefined>(
+        (latest, item) => (latest === undefined || item.ordinal > latest.ordinal ? item : latest),
+        undefined,
+      );
+      const lastText = last !== undefined && "text" in last ? last.text : undefined;
+      if (last !== undefined && lastText !== messages[imported.length - 1]?.text) {
+        return yield* Effect.fail(
+          "Its history changed in the source after it was imported, so newer messages were not added.",
+        );
+      }
+      yield* sink
+        .write({
+          events: messages.slice(imported.length).flatMap((message, offset) =>
+            ImportedHistory.importedMessageEvents({
+              prefix: ThreadImportService.IMPORT_EVENT_PREFIX,
+              threadId,
+              index: imported.length + offset,
+              message,
+            }),
+          ),
+        })
+        .pipe(Effect.mapError((error) => error.message));
+      return messages.length - imported.length;
+    });
     const exists = (threadId: string) =>
       ThreadFolders.ofThread(threadId).pipe(
         Effect.map((folders) => folders.length > 0),
@@ -164,7 +202,8 @@ export const register = (
                 .pipe(Effect.ignore);
             }
           }
-          return { threadId: result.threadId, created: result.created };
+          const appended = result.created ? 0 : yield* appendHistory(result.threadId, messages);
+          return { threadId: result.threadId, created: result.created, appended };
         }),
       removed: (known) =>
         Stream.unwrap(

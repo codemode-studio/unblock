@@ -544,7 +544,7 @@
       "upstream": "apps/server/src/orchestration-v2/ThreadImportService.ts",
       "local": "src/orchestration/ThreadImportService.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169",
-      "patch": "A moved thread carries its messages' attachments: its continuation gives them to the agent here, since the imported history reaches an agent as text only."
+      "patch": "A moved thread carries its messages' attachments: its continuation gives them to the agent here, since the imported history reaches an agent as text only. Exports the import event prefix so the threads extension appends later source messages under the same ids, where a repeated append collides instead of duplicating."
     },
     {
       "upstream": "apps/server/src/orchestration-v2/ThreadLiveEventCoalescer.ts",

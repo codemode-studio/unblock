@@ -58,6 +58,7 @@ export interface LocalImportInput {
 export interface LocalImportResult {
   readonly threadId: string;
   readonly created: boolean;
+  readonly appended: number;
 }
 
 export interface Implementation {
@@ -70,7 +71,10 @@ export interface Implementation {
     items: ReadonlyArray<ThreadLinks.Item>,
     projectId?: string,
   ) => Effect.Effect<ReadonlyMap<string, string>>;
-  /** Imports a run-less conversation by stable source id so the first message starts a fresh session seeded with history. */
+  /**
+   * Imports a run-less conversation by stable source id so the first message starts a fresh session
+   * seeded with history. Importing it again appends the source's newer messages until it first runs here.
+   */
   readonly importThread?: (input: LocalImportInput) => Effect.Effect<LocalImportResult, string>;
   /**
    * Of the threads given, those that no longer exist, then each thread deleted from now on, whose

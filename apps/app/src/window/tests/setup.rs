@@ -69,6 +69,11 @@ fn setup_only_advances_after_saves_and_only_offers_optional_extensions() {
             {"id":"claude-code","title":"Claude Code","description":"Reads Claude Code sessions."}
         ]}),
     );
+    reply(
+        &mut rt,
+        &next_page_rpc(&rx, "import.syncs"),
+        json!({"syncs":[]}),
+    );
     assert!(rt.find("setup-import-preview-t3code").is_some());
     setup_click(&mut rt, "setup-import-preview-claude-code");
     let missing_preview = next_page_rpc(&rx, "import.preview");
@@ -121,6 +126,24 @@ fn setup_only_advances_after_saves_and_only_offers_optional_extensions() {
     );
     assert!(rt.find("setup-import-run-t3code").is_some());
     assert!(shows(&rt, "1 project"));
+    setup_click(&mut rt, "setup-import-run-t3code");
+    reply(
+        &mut rt,
+        &next_page_rpc(&rx, "import.run"),
+        json!({"source":"t3code","from":"/tmp/t3code/statev2.sqlite",
+               "projects":{"imported":1,"existing":0,"skipped":0},
+               "threads":{"imported":0,"existing":0,"skipped":0},
+               "schedules":{"imported":0,"existing":0,"skipped":0},
+               "messagesAppended":0,"threadIds":[],"automationIds":[],"warnings":[]}),
+    );
+    setup_click(&mut rt, "setup-import-sync-t3code");
+    let sync_req = next_page_rpc(&rx, "import.keepSyncing");
+    assert_eq!(
+        sync_req["params"]["input"],
+        json!({"source":"t3code","enabled":true})
+    );
+    reply(&mut rt, &sync_req, json!({"syncing":true}));
+    assert!(shows(&rt, "Stop Syncing"));
     setup_click(&mut rt, "setup-continue");
     no_loading_text(&rt, "setup provider read");
     reply(
@@ -262,6 +285,11 @@ fn open_setup_providers(catalog: Value) -> (Runtime<Window>, Receiver<Value>) {
         &mut rt,
         &next_page_rpc(&rx, "import.sources"),
         json!({"sources":[]}),
+    );
+    reply(
+        &mut rt,
+        &next_page_rpc(&rx, "import.syncs"),
+        json!({"syncs":[]}),
     );
     setup_click(&mut rt, "setup-continue");
     reply(&mut rt, &next_page_rpc(&rx, "threads.providers"), catalog);

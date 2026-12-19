@@ -8,6 +8,15 @@
    CommandId,
    EventId,
    threadMoveMessageId,
+@@ -31,7 +32,7 @@ import * as EventSink from "./EventSink.ts";
+ import * as ImportedHistory from "./importedHistory.ts";
+ import * as ThreadManagement from "./ThreadManagementService.ts";
+ 
+-const IMPORT_EVENT_PREFIX = "thread-import:v1";
++export const IMPORT_EVENT_PREFIX = "thread-import:v1";
+ 
+ /** The imported thread's events could not be written. */
+ export class ThreadImportWriteError extends Schema.TaggedError<ThreadImportWriteError>()(
 @@ -88,6 +89,8 @@ export class ThreadImportService extends Context.Service<
          readonly runtimeMode: RuntimeMode;
          readonly interactionMode: ProviderInteractionMode;

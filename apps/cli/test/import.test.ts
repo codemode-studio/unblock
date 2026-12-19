@@ -578,4 +578,189 @@ describe("importing from other apps", () => {
       expect(agentImports.x2.threadIds).toEqual(agentImports.x1.threadIds);
     },
   );
+
+  it(
+    "keeps syncing a T3 Code source: new threads and finished messages arrive until a thread runs here",
+    SLOW,
+    async () => {
+      const sourceDir = NodePath.join(kernel.home, "synced-source");
+      NodeFS.mkdirSync(sourceDir, { recursive: true });
+      const syncPath = buildSourceDb(
+        sourceDir,
+        repository(NodePath.join(kernel.home, "synced-project")),
+      );
+      const source = new DatabaseSync(syncPath);
+      for (const table of [
+        "orchestration_v2_projection_threads",
+        "orchestration_v2_projection_turn_items",
+      ]) {
+        source.exec(`UPDATE ${table} SET thread_id = 'sync-' || thread_id`);
+      }
+      source.exec("UPDATE scheduled_tasks SET task_id = 'sync-' || task_id");
+      const item = source.prepare(
+        "INSERT INTO orchestration_v2_projection_turn_items VALUES (?, ?, ?, ?, ?, ?, ?)",
+      );
+      const finish = source.prepare(
+        "UPDATE orchestration_v2_projection_turn_items SET status = 'completed', payload_json = ? WHERE turn_item_id = ?",
+      );
+
+      interface Synced {
+        readonly threads: { readonly imported: number; readonly existing: number };
+        readonly messagesAppended: number;
+        readonly threadIds: ReadonlyArray<string>;
+      }
+      interface Thread {
+        readonly projection: {
+          readonly thread: { readonly settledAt: string | null };
+          readonly messages: ReadonlyArray<{ readonly text: string }>;
+        };
+      }
+      const texts = (detail: Thread) => detail.projection.messages.map((m) => m.text);
+      const sync = { source: "t3code", from: syncPath };
+
+      const result = await kernel.run(
+        Effect.gen(function* () {
+          const refused = yield* why(
+            invokeAs({ who: "agent", level: "full-access" }, "import.keepSyncing", {
+              ...sync,
+              enabled: true,
+            }),
+          );
+          const started = yield* invoke<{ syncing: boolean; result: Synced }>(
+            "import.keepSyncing",
+            { ...sync, enabled: true },
+          );
+          const [archivedId, activeId] = started.result.threadIds;
+          const listed = yield* invoke<{
+            syncs: ReadonlyArray<{ source: string; from?: string }>;
+          }>("import.syncs", {});
+
+          item.run(
+            "s3",
+            "sync-thr-1",
+            3,
+            "user_message",
+            "completed",
+            "2026-12-10T10:03:00Z",
+            JSON.stringify({ text: "Next step?" }),
+          );
+          item.run(
+            "s4",
+            "sync-thr-1",
+            4,
+            "assistant_message",
+            "running",
+            "2026-12-10T10:04:00Z",
+            JSON.stringify({ text: "Half a rep" }),
+          );
+          item.run(
+            "s5",
+            "sync-thr-archived",
+            1,
+            "user_message",
+            "completed",
+            "2026-12-10T10:05:00Z",
+            JSON.stringify({ text: "Late note on an archived thread." }),
+          );
+          source
+            .prepare(
+              "INSERT INTO orchestration_v2_projection_threads VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            )
+            .run(
+              "sync-thr-new",
+              "proj-1",
+              "Started later",
+              "scripted",
+              "auto",
+              "default",
+              null,
+              "2026-12-11T10:00:00Z",
+              "2026-12-11T10:00:00Z",
+              null,
+              null,
+              JSON.stringify({ modelSelection: scripted }),
+            );
+          const appended = yield* invoke<Synced>("import.run", sync);
+          const whileStreaming = yield* invoke<Thread>("threads.get", { threadId: activeId });
+          const archived = yield* invoke<Thread>("threads.get", { threadId: archivedId });
+
+          finish.run(JSON.stringify({ text: "Here is the whole reply." }), "s4");
+          const finished = yield* invoke<Synced>("import.run", sync);
+          const afterFinish = yield* invoke<Thread>("threads.get", { threadId: activeId });
+
+          yield* invoke("threads.send", { threadId: activeId, text: "Taking it from here." });
+          const turn = yield* invoke<{ turn: number; text: string }>("scripted.next-turn", {
+            threadId: activeId,
+          });
+          yield* invoke("scripted.complete", { turn: turn.turn });
+          yield* invoke("threads.wait", { threadId: activeId, timeoutSeconds: 30 });
+          item.run(
+            "s6",
+            "sync-thr-1",
+            5,
+            "user_message",
+            "completed",
+            "2026-12-10T10:06:00Z",
+            JSON.stringify({ text: "Said in T3 Code after the handover." }),
+          );
+          const diverged = yield* invoke<Synced>("import.run", sync);
+          const afterRun = yield* invoke<Thread>("threads.get", { threadId: activeId });
+
+          const stopped = yield* invoke<{ syncing: boolean }>("import.keepSyncing", {
+            source: "t3code",
+            enabled: false,
+          });
+          const listedAfterStop = yield* invoke<{ syncs: ReadonlyArray<unknown> }>(
+            "import.syncs",
+            {},
+          );
+          return {
+            refused,
+            started,
+            listed: listed.syncs,
+            appended,
+            whileStreaming: texts(whileStreaming),
+            archived,
+            finished,
+            afterFinish: texts(afterFinish),
+            diverged,
+            afterRun: texts(afterRun),
+            firstRunPrompt: turn.text,
+            stopped,
+            listedAfterStop: listedAfterStop.syncs,
+          };
+        }),
+      );
+      source.close();
+
+      expect(result.refused).toContain("import.keepSyncing");
+      expect(result.started.syncing).toBe(true);
+      expect(result.started.result.threads).toMatchObject({ imported: 2 });
+      expect(result.listed).toEqual([
+        {
+          source: "t3code",
+          from: syncPath,
+          startedAt: expect.any(Number),
+          lastSyncedAt: expect.any(Number),
+        },
+      ]);
+      expect(result.appended.threads).toMatchObject({ imported: 1, existing: 2 });
+      expect(result.appended.messagesAppended).toBe(2);
+      expect(result.whileStreaming).toEqual([
+        "Remember our design constraint: read-only source.",
+        "Noted: source database stays untouched.",
+        "Next step?",
+      ]);
+      expect(texts(result.archived)).toEqual(["Late note on an archived thread."]);
+      expect(result.archived.projection.thread.settledAt).not.toBeNull();
+      expect(result.finished.messagesAppended).toBe(1);
+      expect(result.afterFinish.at(-1)).toBe("Here is the whole reply.");
+      expect(result.diverged.messagesAppended).toBe(0);
+      expect(result.afterRun).not.toContain("Said in T3 Code after the handover.");
+      expect(result.afterRun).toContain("Taking it from here.");
+      expect(result.firstRunPrompt).toContain("Here is the whole reply.");
+      expect(result.stopped.syncing).toBe(false);
+      expect(result.listedAfterStop).toEqual([]);
+    },
+  );
 });

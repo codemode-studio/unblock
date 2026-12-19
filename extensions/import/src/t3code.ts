@@ -13,6 +13,7 @@ const str = (value: unknown): string => (typeof value === "string" ? value : "")
 const optStr = (value: unknown): string | null => (typeof value === "string" ? value : null);
 
 const LEGACY_PREVIEW_PREFIX = "migration:v1:turn-item:";
+const FINISHED = new Set(["completed", "failed", "cancelled", "interrupted"]);
 
 const resolveDbInDir = (dir: string): string => {
   const v2 = NodePath.join(dir, "statev2.sqlite");
@@ -225,9 +226,10 @@ const readDatabase = (options: {
             "SELECT payload_json FROM orchestration_v2_projection_messages WHERE thread_id = ? AND message_id = ?",
           )
         : undefined;
+      const itemStatus = columnsOf(db, "orchestration_v2_projection_turn_items").has("status");
       const itemsStmt = hasPositions
         ? db.prepare(`
-            SELECT i.turn_item_id, i.type, i.updated_at, i.payload_json
+            SELECT i.turn_item_id, i.type, i.updated_at, i.payload_json${itemStatus ? ", i.status" : ""}
             FROM orchestration_v2_projection_turn_items AS i
             LEFT JOIN orchestration_v2_turn_item_positions AS p
               ON p.thread_id = i.thread_id AND p.turn_item_id = i.turn_item_id
@@ -235,7 +237,7 @@ const readDatabase = (options: {
             ORDER BY COALESCE(p.ordinal, i.ordinal) ASC, i.turn_item_id ASC
           `)
         : db.prepare(`
-            SELECT turn_item_id, type, updated_at, payload_json
+            SELECT turn_item_id, type, updated_at, payload_json${itemStatus ? ", status" : ""}
             FROM orchestration_v2_projection_turn_items
             WHERE thread_id = ? AND type IN ('user_message', 'assistant_message')
             ORDER BY ordinal ASC, turn_item_id ASC
@@ -283,6 +285,7 @@ const readDatabase = (options: {
           }
         }
         for (const item of itemRows) {
+          if (itemStatus && !FINISHED.has(str(item.status))) break;
           if (isUnhydrated && str(item.turn_item_id).startsWith(LEGACY_PREVIEW_PREFIX)) continue;
           const itemPayload = parseJson(item.payload_json);
           const text = typeof itemPayload?.text === "string" ? itemPayload.text : "";
