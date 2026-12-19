@@ -1201,7 +1201,7 @@ fn settings_model_picker_picks_the_composer_presets() {
         json!([
             model,
             {"id":"threads.defaultModel","value":{"instanceId":"agent","model":"base"}},
-            {"id":"threads.modelPresets","value":[quick, deep]}
+            {"id":"threads.modelPresets","value":[quick, deep],"layer":"user"}
         ]),
     );
     rt.click("settings-nav-bots");
@@ -1262,6 +1262,13 @@ fn settings_model_picker_picks_the_composer_presets() {
         save["params"]["input"]["value"],
         json!({"instanceId":"agent","model":"demo","options":[{"id":"effort","value":"low"},{"id":"fastMode","value":true}]}),
         "the first preset's shortcut picks it"
+    );
+    rt.click("settings-nav-providers");
+    rt.frame(0.2);
+    assert_eq!(
+        element(&rt, "provider-presets-reset").label.as_deref(),
+        Some("Reset presets to default"),
+        "changed presets reset with the same revert button as other settings"
     );
 }
 

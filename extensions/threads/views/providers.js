@@ -2430,6 +2430,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
       onChange: (value) => save(fallbackModel, value),
     });
     const presetCandidate = defaultPresetCandidate(readyProviders);
+    const presetsChanged = ctx.byId?.get(modelPresetsKey)?.layer === "user";
     let presetFloating = null;
     const remaining = page.entries.filter(
       ({ setting }) =>
@@ -2575,14 +2576,14 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
             color: "text-weak",
             grow: 1,
           }),
-          button({
-            key: "provider-presets-reset",
-            compact: true,
-            quiet: true,
-            title: "Reset to defaults",
-            disabled: offline() || presetList.length === 0,
-            onPress: offline() || presetList.length === 0 ? undefined : resetPresets,
-          }),
+          presetsChanged
+            ? iconButton({
+                key: "provider-presets-reset",
+                title: "Reset presets to default",
+                symbol: "revert",
+                onPress: offline() ? undefined : resetPresets,
+              })
+            : null,
           button({
             key: "provider-presets-add",
             compact: true,
@@ -2630,6 +2631,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, open
                     onUpdate: savePreset,
                     onDelete: removePreset,
                     disabled: offline(),
+                    inset: 0,
                   }),
                 ),
               )

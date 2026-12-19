@@ -1059,6 +1059,7 @@ function editPresetRow({
   onUpdate,
   onDelete,
   disabled = false,
+  inset = 4,
 }) {
   const entry = entryOf(providers, chosen.provider, chosen.slug);
   const name = entry ? short(entry.model.name) : displayName(null, chosen.slug);
@@ -1161,7 +1162,7 @@ function editPresetRow({
       w: "full",
       h: editPitch,
       py: 1,
-      pl: 4,
+      pl: inset,
       pr: 2,
       gap: 6,
       align: "center",
@@ -1225,6 +1226,9 @@ function editPresetRow({
             "Mode: " + (mode.words.join(", ") || "Standard"),
             { w: 132 },
             [
+              ...(mode.symbols.length ? mode.symbols : ["mode"]).map((symbol) =>
+                icon(symbol, "icon-base", 13),
+              ),
               label(mode.words.join(" · ") || "Standard", "control", {
                 color: "text-strong",
                 grow: 1,
