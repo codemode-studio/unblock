@@ -111,8 +111,13 @@ Use Geist for interface text and Geist Mono for references, branches, paths, com
 ### Space, shape and elevation
 
 - **Space** is a 4px base: 4, 8, 12, 16, 24, 32.
-- **Radius** tokens: `xs` 2, `sm` 4, `md` 6, `lg` 8, `xl` 10, `panel` 12. A segment is 6, a button and a row 8, a card in the sidebar 10, a panel and a floating card 12.
-- **A shape inside another is concentric:** its inset is the same on every side, and its radius is the outer radius minus that inset. A row's hover shape inside a sidebar card is inset 2 at radius 8.
+- **Radius** tokens: `xs` 2, `sm` 4, `md` 6, `lg` 8, `xl` 10, `panel` 12. Every corner is a token or, for a circle or pill, half its height; no other value.
+  - `panel` 12: a panel, a card (tool, plan, code block, page card), the composer, a message bubble, and every floating surface (menu, popover, dialog, toast).
+  - `xl` 10: a card in the sidebar, and nothing else.
+  - `lg` 8: a button or icon button at any size, a select, an input, a tab track, a row, a menu row.
+  - `md` 6: a segment or tab inside a track, a row inside a sidebar group card, a tile above 16.
+  - `sm` 4: a tile at 16 and smaller, a keycap, a badge or chip.
+- **A shape inside another is concentric:** its inset is the same on every side, and its radius is the outer radius minus that inset. A row's hover shape inside a sidebar card is inset 2 at radius 8, a menu row inside a menu's 4 of padding is 8, and a tab inside a track's 2 is 6.
 - **Elevation** uses a 0.5px edge at 10% opacity in light mode and 13% in dark mode. Dark surfaces also have a top highlight offset by −0.5px. Keep clipping on inner content so the outer shadow can paint.
 
   | Shadow                        | Use                                       | Offset / blur | Light | Dark |
