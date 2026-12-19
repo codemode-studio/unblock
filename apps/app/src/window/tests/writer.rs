@@ -20,13 +20,13 @@ fn open_writer() -> (Runtime<Window>, Receiver<Value>) {
         json!({
             "pages": [
                 {"id":"general","extensionId":"settings","title":"General","icon":"settings","order":10},
-                {"id":"source-control","extensionId":"source-control","title":"Source control","icon":"branch","navGroup":"Code","order":200}
+                {"id":"providers","extensionId":"threads","title":"Providers","icon":"agent","navGroup":"Workspace","order":120}
             ],
             "sections": [
                 {
                     "id":"threads.writer",
                     "extensionId":"threads",
-                    "page":"source-control",
+                    "page":"providers",
                     "title":"Text generation",
                     "sectionOrder":20,
                     "order":10,
@@ -49,7 +49,7 @@ fn open_writer() -> (Runtime<Window>, Receiver<Value>) {
             "layer":"user",
             "value":{"agent":"local-claude","model":"sonnet"},
             "ui":{
-                "page":"source-control",
+                "page":"providers",
                 "section":"Text generation",
                 "sectionOrder":20,
                 "order":10,
@@ -60,7 +60,7 @@ fn open_writer() -> (Runtime<Window>, Receiver<Value>) {
             }
         }]),
     );
-    rt.click("settings-nav-source-control");
+    rt.click("settings-nav-providers");
     rt.frame(0.2);
     let catalog = next_page_rpc(&rx, "threads.providers");
     rt.click("setting-writer");
@@ -97,7 +97,7 @@ fn open_writer() -> (Runtime<Window>, Receiver<Value>) {
 #[test]
 fn settings_writer_searches_only_code_writers_and_saves_the_selected_model() {
     let (mut rt, rx) = open_writer();
-    let heading = rect(&rt, "settings-group-heading-source-control-Text generation");
+    let heading = rect(&rt, "settings-group-heading-providers-Text generation");
     let model = rt
         .elements()
         .into_iter()

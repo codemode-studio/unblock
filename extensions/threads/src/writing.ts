@@ -29,7 +29,7 @@ export const WriterSetting = Setting.make("threads.writer", {
   }),
   default: { agent: ProviderInstanceId.make("claudeAgent") },
   ui: {
-    page: "source-control",
+    page: "providers",
     sectionKey: "section.textGeneration",
     sectionOrder: 20,
     order: 10,

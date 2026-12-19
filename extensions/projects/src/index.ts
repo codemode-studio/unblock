@@ -318,8 +318,8 @@ export default Extension.make({
       view: "projects.settings",
       titleKey: "page.projects.title",
       icon: "folder",
-      navGroupKey: "navGroup.code",
-      order: 190,
+      navGroupKey: "navGroup.workspace",
+      order: 50,
       scopes: ["project", "machine"],
     });
     const indexes = yield* Files.makeIndexes;

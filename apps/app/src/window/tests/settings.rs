@@ -714,6 +714,18 @@ fn live_settings_matches_paper_geometry_and_handles_real_settings() {
     updated_stream["layer"] = json!("user");
     reply(&mut rt, &set_stream, updated_stream);
     assert!(shows(&rt, "Whole turn"));
+    rt.click("setting-select-threads.responseStreaming");
+    rt.frame(0.2);
+    rt.click("setting-select-threads.responseStreaming-option-paragraph");
+    rt.frame(0.2);
+    let back = next_page_rpc(&rx, "settings.reset");
+    assert_eq!(
+        back["params"]["input"],
+        json!({"id": "threads.responseStreaming", "layer": "user"}),
+        "choosing the default again clears the override, so Reset goes away"
+    );
+    reply(&mut rt, &back, response_streaming.clone());
+    assert!(rt.find("setting-reset-threads.responseStreaming").is_none());
 
     rt.click("settings-nav-worktrees");
     rt.frame(0.2);
@@ -1677,7 +1689,7 @@ fn about_shows_health_and_persists_the_update_track_without_opening_setup() {
 }
 
 #[test]
-fn about_takes_an_update_from_available_to_restart() {
+fn the_update_button_downloads_and_restarts_in_place() {
     let (mut rt, rx) = live_runtime();
     connect_thread(&mut rt, &rx);
     let preferences = rx
@@ -1714,16 +1726,24 @@ fn about_takes_an_update_from_available_to_restart() {
         "available":{"version":"0.2.0-nightly.1","tag":"v0.2.0-nightly.1","commit":"a24f01efa215"}
     });
     deliver(&mut rt, &updates, state.clone());
-    rt.click("update");
+    workspace_action(&mut rt, "open-settings");
+    rt.frame(0.2);
+    rt.click("settings-nav-about");
     rt.frame(0.2);
     assert!(shows(&rt, "0.1.0") && shows(&rt, "Version 0.2.0-nightly.1 is available."));
     assert!(!shows(&rt, env!("CARGO_PKG_VERSION")));
-    rt.click("about-update");
+    press(&mut rt, rune::Key::Escape);
+    rt.frame(0.3);
+    let updater_call = |rx: &Receiver<Value>| {
+        rx.try_iter()
+            .find(|v| v["params"]["id"].as_str().is_some_and(|id| id.starts_with("updater.")))
+            .unwrap()
+    };
+    assert_eq!(element(&rt, "update").label.as_deref(), Some("Download version 0.2.0-nightly.1"));
+    rt.click("update");
     rt.frame(0.2);
-    let prepare = rx
-        .try_iter()
-        .find(|v| v["params"]["id"].as_str().is_some_and(|id| id.starts_with("updater.")))
-        .unwrap();
+    assert!(rt.find("page-settings").is_none(), "the update button acts in place");
+    let prepare = updater_call(&rx);
     assert_eq!(
         prepare["params"],
         json!({"id":"updater.prepare","input":{}})
@@ -1732,19 +1752,18 @@ fn about_takes_an_update_from_available_to_restart() {
     state["step"] = json!("build");
     reply(&mut rt, &prepare, state.clone());
     deliver(&mut rt, &updates, state.clone());
-    assert!(shows(&rt, "Building the desktop…") && shows(&rt, "Downloading…"));
+    assert_eq!(element(&rt, "update").label.as_deref(), Some("Downloading version 0.2.0-nightly.1…"));
+    rt.click("update");
+    rt.frame(0.2);
+    assert!(rx.try_iter().all(|v| v["params"]["id"].as_str().is_none_or(|id| !id.starts_with("updater."))));
     state["phase"] = json!("ready");
     state.as_object_mut().unwrap().remove("step");
     deliver(&mut rt, &updates, state.clone());
-    assert!(shows(&rt, "Version 0.2.0-nightly.1 is ready."));
-    assert!(shows(&rt, "Restart to update"));
+    assert_eq!(element(&rt, "update").label.as_deref(), Some("Restart to update"));
     assert_eq!(rt.take_shell_request(), None);
-    rt.click("about-update");
+    rt.click("update");
     rt.frame(0.2);
-    let restart = rx
-        .try_iter()
-        .find(|v| v["params"]["id"].as_str().is_some_and(|id| id.starts_with("updater.")))
-        .unwrap();
+    let restart = updater_call(&rx);
     assert_eq!(
         restart["params"],
         json!({"id":"updater.restart","input":{"window":true}})

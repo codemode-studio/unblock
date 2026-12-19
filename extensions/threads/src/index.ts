@@ -178,7 +178,7 @@ const DefaultPermissions = Setting.make("threads.defaultPermissions", {
   title: "Permissions for new threads",
   description: "Access mode for new desktop drafts.",
   schema: RuntimeMode,
-  default: "approval-required",
+  default: "full-access",
   ui: {
     page: "threads",
     sectionKey: "section.newThreads",
@@ -646,7 +646,7 @@ export default Extension.make({
     });
     yield* Setting.declareSection({
       id: "threads.writer",
-      page: "source-control",
+      page: "providers",
       titleKey: "section.textGeneration",
       sectionOrder: 20,
       order: 10,
