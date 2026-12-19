@@ -133,8 +133,7 @@ fn live_inbox_lists_marks_refreshes_and_starts_linked_threads() {
     let active_tab = rect(&rt, "inbox-source-all");
     let sort = rect(&rt, "inbox-sort");
     let filters = rect(&rt, "inbox-filters");
-    let mark_all = rect(&rt, "inbox-mark-all-read");
-    assert_eq!(rect(&rt, "inbox-refresh")[3], mark_all[3]);
+    let refresh = rect(&rt, "inbox-refresh");
     assert_eq!(filter[3], 28.);
     assert_eq!(active_tab[3], 24.);
     assert_eq!(sort[3], 28.);
@@ -146,8 +145,9 @@ fn live_inbox_lists_marks_refreshes_and_starts_linked_threads() {
         filter[0] >= title[0] + title[2] + 7. && filter[2] < 400.,
         "segmented source filter must sit beside title with natural width: {filter:?}"
     );
-    assert_eq!(mark_all[3], 28.);
-    assert!((mark_all[0] + mark_all[2] - (header[0] + header[2] - 12.)).abs() < 1.5);
+    assert_eq!(refresh[3], 28.);
+    assert!((refresh[0] + refresh[2] - (header[0] + header[2] - 12.)).abs() < 1.5);
+    assert!(rt.find("inbox-mark-all-read").is_none());
 
     let list_pane = rect(&rt, "inbox-list");
     let handle = rect(&rt, "inbox-split-resize");
@@ -235,10 +235,6 @@ fn live_inbox_lists_marks_refreshes_and_starts_linked_threads() {
     let mut seen_item = pr_item.clone();
     seen_item["seenAt"] = json!("2026-12-15T10:15:00Z");
     reply(&mut rt, &seen, json!({"items": [seen_item], "missing": []}));
-    assert!(
-        !element(&rt, "inbox-mark-all-read").focusable,
-        "Mark all as read must disable once no unseen items remain"
-    );
 
     rt.click("inbox-snooze");
     rt.frame(0.2);
@@ -377,18 +373,6 @@ fn live_inbox_lists_marks_refreshes_and_starts_linked_threads() {
     rx.try_iter().for_each(drop);
 
     open_inbox(&mut rt, &rx, json!([pr_item]));
-    rt.click("inbox-mark-all-read");
-    rt.frame(0.2);
-    let batch_seen = next_page_rpc(&rx, "inbox.markSeen");
-    assert_eq!(
-        batch_seen["params"]["input"],
-        json!({"ids": ["gh:donnes/unblock:pr:48"]})
-    );
-    reply(
-        &mut rt,
-        &batch_seen,
-        json!({"items": [seen_item], "missing": []}),
-    );
 
     rt.click("inbox-start-thread");
     rt.frame(0.2);
@@ -502,7 +486,6 @@ fn an_inbox_without_sources_offers_extensions_instead_of_empty_controls() {
         "inbox-sort",
         "inbox-filters",
         "inbox-refresh",
-        "inbox-mark-all-read",
         "inbox-add-source",
         "inbox-list",
     ] {

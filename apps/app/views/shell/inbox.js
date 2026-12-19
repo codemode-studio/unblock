@@ -1252,9 +1252,6 @@ function createView({
     const model = selected ? pickModel(selected.project) : null;
     const sourceErrors = inbox.sources.filter((s) => s.error);
     const busy = !!inbox.actionKey || !!inbox.startKey || !!inbox.linkRetryKey;
-    const unreadIds = visibleItems
-      .filter((entry) => !entry.seenAt && !entry.doneAt)
-      .map((entry) => entry.id);
     const filterCount = Object.keys(chosenFilters(inbox)).length;
     const registered = inbox.choices?.sources;
     const empty =
@@ -1321,17 +1318,6 @@ function createView({
                           inbox.error = null;
                           inbox.refreshKey = invoke("inbox.refresh", {});
                         },
-                }),
-                iconTextButton({
-                  key: "inbox-mark-all-read",
-                  title: "Mark all as read",
-                  symbol: "check",
-                  disabled: !ctx.connected || busy || unreadIds.length === 0,
-                  onPress: () => {
-                    openMenu = null;
-                    inbox.error = null;
-                    inbox.actionKey = invoke("inbox.markSeen", { ids: unreadIds.slice(0, 100) });
-                  },
                 }),
               ]),
         ],
