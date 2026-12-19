@@ -1821,3 +1821,32 @@ fn about_says_why_an_update_cannot_be_installed() {
     ));
     assert!(shows(&rt, "Restart to update"));
 }
+
+#[test]
+fn a_settings_page_keeps_its_inset_on_every_side_when_scrolled_to_the_end() {
+    let (mut rt, rx) = live_header();
+    workspace_action(&mut rt, "open-settings");
+    rt.frame(0.2);
+    let list = next_page_rpc(&rx, "settings.list");
+    let ui = next_page_rpc(&rx, "settings.ui");
+    reply(&mut rt, &list, json!([]));
+    reply(
+        &mut rt,
+        &ui,
+        json!({"pages":[{"id":"about","extensionId":"settings","title":"About","view":"settings.about","icon":"info"}],"sections":[]}),
+    );
+    rt.click("settings-nav-about");
+    rt.frame(0.2);
+    rt.click("about-licenses");
+    rt.frame(0.2);
+    let clip = rect(&rt, "settings-list");
+    let page = rect(&rt, "settings-page-about");
+    assert!(page[1] >= clip[1] + 1., "the clip cuts the top edge of the page");
+    rt.wheel(clip[0] + 300., clip[1] + 300., -6000.);
+    rt.frame(0.5);
+    let page = rect(&rt, "settings-page-about");
+    let [x, y, w, h] = rect(&rt, "settings-main");
+    let side = page[0] - x;
+    assert_eq!(x + w - (page[0] + page[2]), side);
+    assert_eq!(y + h - (page[1] + page[3]), side);
+}

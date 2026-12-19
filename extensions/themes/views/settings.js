@@ -421,7 +421,6 @@ module.exports = function createThemesSettings(host) {
       box({ h: 8, shrink: false }),
       fontRow("mono", "Monospace font", 13, "Geist Mono"),
       monoPreview,
-      box({ h: 16, shrink: false }),
     ];
   }
 

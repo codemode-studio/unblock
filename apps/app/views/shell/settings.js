@@ -1775,18 +1775,31 @@ module.exports = function createView({
               }),
             ])
           : null,
-        col({ key: "settings-list", px: 6, w: "full", grow: 1, minH: 0, pb: 24, scrollY: true }, [
-          col(
-            {
-              key: "settings-page-" + pageKey,
-              w: "full",
-              shrink: false,
-              enter: "none",
-              exit: "none",
-            },
-            contentBody,
-          ),
-        ]),
+        col(
+          {
+            key: "settings-list",
+            w: "full",
+            grow: 1,
+            minH: 0,
+            mt: -6,
+            px: 6,
+            pt: 6,
+            pb: 36,
+            scrollY: true,
+          },
+          [
+            col(
+              {
+                key: "settings-page-" + pageKey,
+                w: "full",
+                shrink: false,
+                enter: "none",
+                exit: "none",
+              },
+              contentBody,
+            ),
+          ],
+        ),
       ],
     );
 
