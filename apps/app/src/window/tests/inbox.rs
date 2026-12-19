@@ -444,11 +444,96 @@ fn inbox_starts_with_the_provider_default_before_the_open_threads_model() {
 #[test]
 fn adding_an_inbox_source_opens_extensions() {
     let (mut rt, rx) = live_header();
-    open_inbox(&mut rt, &rx, json!([]));
+    open_inbox(&mut rt, &rx, json!([inbox_pull_request()]));
     rt.click("inbox-add-source");
     rt.frame(0.3);
     assert!(rt.find("page-extensions-header").is_some());
     assert!(rt.find("page-settings").is_none());
+}
+
+fn empty_workspace() -> (Runtime<Window>, Receiver<Value>) {
+    let (mut rt, rx) = live_runtime();
+    sidebar_change(
+        &mut rt,
+        json!({"kind":"snapshot","rows":[],"projects":[],"olderSettled":[]}),
+    );
+    rt.frame(0.3);
+    for call in rx.try_iter() {
+        if call["method"] == "extension.watch" {
+            receive(
+                &mut rt,
+                Data::from_json(
+                    &json!({"id":call["id"],"chunk":true,"result":[{"_tag":"Snapshot","extensions":[]}]}),
+                ),
+            );
+            continue;
+        }
+        match call["params"]["id"].as_str() {
+            Some("bots.list") => reply(&mut rt, &call, json!({"bots":[]})),
+            Some("projects.list") => reply(&mut rt, &call, json!({"projects":[]})),
+            Some("settings.changes") => deliver(
+                &mut rt,
+                call["id"].as_str().unwrap(),
+                json!({"_tag":"Snapshot","settings":[]}),
+            ),
+            _ => {}
+        }
+    }
+    (rt, rx)
+}
+
+fn open_empty_inbox(rt: &mut Runtime<Window>, rx: &Receiver<Value>, sources: Value) {
+    rt.click("Inbox");
+    rt.frame(0.2);
+    let filters = next_page_rpc(rx, "inbox.filters");
+    let list = next_page_rpc(rx, "inbox.list");
+    let mut choices = inbox_choices(&[], json!([]));
+    choices["sources"] = sources;
+    reply(rt, &filters, choices);
+    reply(rt, &list, json!({"items": [], "unread": 0, "sources": []}));
+}
+
+#[test]
+fn an_inbox_without_sources_offers_extensions_instead_of_empty_controls() {
+    let (mut rt, rx) = live_header();
+    open_empty_inbox(&mut rt, &rx, json!([]));
+    assert!(rt.find("inbox-empty").is_some());
+    for key in [
+        "inbox-sort",
+        "inbox-filters",
+        "inbox-refresh",
+        "inbox-mark-all-read",
+        "inbox-add-source",
+        "inbox-list",
+    ] {
+        assert!(rt.find(key).is_none(), "{key} shows with no inbox source");
+    }
+    rt.click("inbox-browse-extensions");
+    rt.frame(0.3);
+    assert!(rt.find("page-extensions-header").is_some());
+}
+
+#[test]
+fn an_inbox_with_sources_but_no_projects_offers_to_add_one() {
+    let (mut rt, rx) = empty_workspace();
+    open_empty_inbox(&mut rt, &rx, json!([{"id": "source-control", "title": "Source control"}]));
+    assert!(rt.find("inbox-browse-extensions").is_none());
+    assert!(shows(&rt, "No projects yet"));
+    assert!(rt.find("inbox-sort").is_none());
+}
+
+#[test]
+fn an_older_kernel_still_says_when_there_are_no_projects() {
+    let (mut rt, rx) = empty_workspace();
+    open_inbox(&mut rt, &rx, json!([]));
+    assert!(shows(&rt, "No projects yet"));
+    assert!(rt.find("inbox-sort").is_none());
+    rt.click("inbox-add-project");
+    rt.frame(0.2);
+    assert!(
+        rt.find("add-project-dialog").is_some(),
+        "Add project works while the sidebar groups by status"
+    );
 }
 
 #[test]

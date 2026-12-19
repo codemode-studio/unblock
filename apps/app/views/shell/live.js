@@ -63,7 +63,7 @@ let connection = 0;
 let projectsList;
 let browserWatch = null;
 const browserRevealSeq = new Map();
-let addingFromSettings = false;
+let addingFrom = null;
 const projectEdits = new Map();
 const groupEdits = new Map();
 const threadEdits = new Map();
@@ -228,14 +228,14 @@ function receive(frame) {
                     ? "Unable to update the thread."
                     : "Unable to change the group.",
               );
-        if (edit.fromSettings && pages.projectAddError(message)) edits.delete(id);
+        if (edit.from === "settings" && pages.projectAddError(message)) edits.delete(id);
         else edits.set(id, { title: edit.title, error: message });
       } else {
         edits.delete(id);
         if (project) {
           if (id === null) {
-            if (edit.fromSettings) pages.projectAdded(frame.result.project.id);
-            else revealProject = frame.result.project.id;
+            if (edit.from === "settings") pages.projectAdded(frame.result.project.id);
+            else if (edit.from === "sidebar") revealProject = frame.result.project.id;
           }
           refreshProjects(true);
         }
@@ -360,14 +360,14 @@ function canAddProject() {
 }
 
 function addProject({ folder, project: created, commitError, error: pickerError }, source) {
-  const fromSettings = addingFromSettings;
-  if (source !== connection || !connected || (!fromSettings && !canAddProject())) return;
+  const from = addingFrom;
+  if (source !== connection || !connected || (from === "sidebar" && !canAddProject())) return;
   const title = "Add project";
   if (created) {
     projectEdits.delete(null);
     projectValidation = commitError ?? null;
-    if (fromSettings) pages.projectAdded(created.id);
-    else revealProject = created.id;
+    if (from === "settings") pages.projectAdded(created.id);
+    else if (from === "sidebar") revealProject = created.id;
     refreshProjects(true);
     return;
   }
@@ -380,12 +380,12 @@ function addProject({ folder, project: created, commitError, error: pickerError 
   projectEdits.delete(null);
   for (const project of projects?.values() ?? []) {
     if (project.workspaceRoot === folder) {
-      if (fromSettings) pages.projectAdded(project.id);
-      else revealProject = project.id;
+      if (from === "settings") pages.projectAdded(project.id);
+      else if (from === "sidebar") revealProject = project.id;
       return;
     }
   }
-  projectEdits.set(null, { title, fromSettings, key: invoke("projects.add", { folder }) });
+  projectEdits.set(null, { title, from, key: invoke("projects.add", { folder }) });
 }
 
 function pinProject(project, pinned) {
@@ -823,14 +823,19 @@ module.exports = {
       pages,
       addProject: canAddProject()
         ? () => {
-            addingFromSettings = false;
+            addingFrom = "sidebar";
             picker.open();
           }
         : undefined,
       addProjectFromSettings: () => {
         if (!connected || projectEdits.get(null)?.key) return;
-        addingFromSettings = true;
+        addingFrom = "settings";
         picker.open("projects-add");
+      },
+      addProjectFromPage: (trigger) => {
+        if (!connected || projectEdits.get(null)?.key) return;
+        addingFrom = "page";
+        picker.open(trigger);
       },
       projectsChanged: () => refreshProjects(true),
       revealProject: target,

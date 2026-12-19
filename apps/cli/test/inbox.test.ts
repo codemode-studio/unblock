@@ -71,6 +71,7 @@ interface Choices {
     readonly id: string;
     readonly values: ReadonlyArray<{ readonly value: string; readonly title: string }>;
   }>;
+  readonly sources: ReadonlyArray<{ readonly id: string; readonly title: string }>;
 }
 
 const offered = (choices: Choices) => ({
@@ -463,6 +464,11 @@ describe("the inbox", () => {
         }),
       );
       expect(offered(across.all)).toEqual({ sorts: ["updated", "oldest"], filters: inbox });
+      expect(across.all.sources.map((source) => source.id).toSorted()).toEqual([
+        "inbox-fixture",
+        "source-control",
+      ]);
+      expect(across.hosts.sources.map((source) => source.id)).toEqual(["source-control"]);
       expect(offered(across.hosts)).toEqual(offered(before.hosts));
 
       NodeFS.rmSync(fixture, { recursive: true, force: true });

@@ -2008,6 +2008,7 @@ function sync(snapshot) {
     }
   }
   ctx.addProject = snapshot?.live?.addProjectFromSettings;
+  ctx.openAddProject = snapshot?.live?.addProjectFromPage;
   ctx.projectsChanged = snapshot?.live?.projectsChanged;
   ctx.projects = snapshot?.live?.projects ?? snapshot?.projectById ?? new Map();
   ctx.projectById = snapshot?.projectById ?? new Map();

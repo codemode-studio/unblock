@@ -40,6 +40,25 @@ const accessDisplay = {
   "full-access": { title: "Full access", symbol: "full-access", warning: true },
 };
 
+const emptyStates = {
+  sources: {
+    symbol: "inbox",
+    title: "No inbox sources",
+    detail: "Add an extension that brings in pull requests or issues.",
+    key: "inbox-browse-extensions",
+    button: "Browse extensions",
+    action: (_ctx, openExtensions) => openExtensions,
+  },
+  projects: {
+    symbol: "folder",
+    title: "No projects yet",
+    detail: "The inbox follows the repositories of your projects.",
+    key: "inbox-add-project",
+    button: "Add project",
+    action: (ctx) => ctx.openAddProject && (() => ctx.openAddProject("inbox-add-project")),
+  },
+};
+
 const LIST_WIDTH = 440;
 const MIN_LIST_WIDTH = 320;
 const MIN_DETAIL_WIDTH = 400;
@@ -1237,6 +1256,16 @@ function createView({
       .filter((entry) => !entry.seenAt && !entry.doneAt)
       .map((entry) => entry.id);
     const filterCount = Object.keys(chosenFilters(inbox)).length;
+    const registered = inbox.choices?.sources;
+    const empty =
+      !inbox.loaded || visibleItems.length
+        ? null
+        : registered?.length === 0
+          ? emptyStates.sources
+          : ctx.projects.size === 0
+            ? emptyStates.projects
+            : null;
+    const emptyAction = empty?.action(ctx, openExtensions);
 
     const sidebarHidden = (chrome?.headerInset ?? 20) > 20;
     const paneWidth = Math.max(400, (chrome?.width || 1440) - (sidebarHidden ? 16 : 288));
@@ -1265,44 +1294,46 @@ function createView({
             icon("inbox", "icon-base", 16),
             label("Inbox", "card", { shrink: false }),
           ]),
-          sourceTabs(sources),
+          empty ? null : sourceTabs(sources),
           box({ grow: 1, minW: 8 }),
-          row({ align: "center", gap: 6, shrink: false }, [
-            headerButton({ key: "inbox-sort", title: "Sort", symbol: "sort", menu: "sort" }),
-            headerButton({
-              key: "inbox-filters",
-              title: "Filters",
-              symbol: "filter",
-              menu: "filters",
-              count: filterCount,
-            }),
-            iconButton({
-              key: "inbox-refresh",
-              title: "Refresh",
-              symbol: "reload",
-              size: toolbarH,
-              iconSize: 14,
-              color: !ctx.connected || !!inbox.refreshKey ? "icon-weaker" : undefined,
-              onPress:
-                !ctx.connected || !!inbox.refreshKey
-                  ? undefined
-                  : () => {
-                      inbox.error = null;
-                      inbox.refreshKey = invoke("inbox.refresh", {});
-                    },
-            }),
-            iconTextButton({
-              key: "inbox-mark-all-read",
-              title: "Mark all as read",
-              symbol: "check",
-              disabled: !ctx.connected || busy || unreadIds.length === 0,
-              onPress: () => {
-                openMenu = null;
-                inbox.error = null;
-                inbox.actionKey = invoke("inbox.markSeen", { ids: unreadIds.slice(0, 100) });
-              },
-            }),
-          ]),
+          empty
+            ? null
+            : row({ align: "center", gap: 6, shrink: false }, [
+                headerButton({ key: "inbox-sort", title: "Sort", symbol: "sort", menu: "sort" }),
+                headerButton({
+                  key: "inbox-filters",
+                  title: "Filters",
+                  symbol: "filter",
+                  menu: "filters",
+                  count: filterCount,
+                }),
+                iconButton({
+                  key: "inbox-refresh",
+                  title: "Refresh",
+                  symbol: "reload",
+                  size: toolbarH,
+                  iconSize: 14,
+                  color: !ctx.connected || !!inbox.refreshKey ? "icon-weaker" : undefined,
+                  onPress:
+                    !ctx.connected || !!inbox.refreshKey
+                      ? undefined
+                      : () => {
+                          inbox.error = null;
+                          inbox.refreshKey = invoke("inbox.refresh", {});
+                        },
+                }),
+                iconTextButton({
+                  key: "inbox-mark-all-read",
+                  title: "Mark all as read",
+                  symbol: "check",
+                  disabled: !ctx.connected || busy || unreadIds.length === 0,
+                  onPress: () => {
+                    openMenu = null;
+                    inbox.error = null;
+                    inbox.actionKey = invoke("inbox.markSeen", { ids: unreadIds.slice(0, 100) });
+                  },
+                }),
+              ]),
         ],
       ),
     ]);
@@ -1336,50 +1367,63 @@ function createView({
             ),
           )
         : null,
-      row({ key: "inbox-split", w: "full", grow: 1, minH: 0 }, [
-        col(
-          {
-            key: "inbox-list",
-            w: listWidth,
-            h: "full",
-            pad: 10,
-            gap: 2,
-            scrollY: true,
-            shrink: false,
-          },
-          visibleItems.length
-            ? visibleItems.map((entry, index) => inboxRow(entry, index, entry.id === selected?.id))
-            : inbox.loaded
-              ? [label("All clear.", "meta", { pad: 8 })]
-              : [],
-        ),
-        dragHandle(
-          {
-            horizontal: true,
-            pitch: 1,
-            onMove({ phase, steps, keyboard }) {
-              dragStart ??= listWidth;
-              inbox.listWidth = clampList(dragStart + steps * (keyboard ? 16 : 1));
-              if (phase !== "move") dragStart = undefined;
-            },
-          },
-          [
-            row(
+      empty
+        ? col({ key: "inbox-empty", w: "full", grow: 1, minH: 0, center: true, gap: 12 }, [
+            icon(empty.symbol, "icon-weak", 24),
+            col({ center: true, gap: 4 }, [
+              label(empty.title, "card"),
+              label(empty.detail, "meta", { color: "text-weak" }),
+            ]),
+            emptyAction
+              ? button({ key: empty.key, title: empty.button, compact: true, onPress: emptyAction })
+              : null,
+          ])
+        : row({ key: "inbox-split", w: "full", grow: 1, minH: 0 }, [
+            col(
               {
-                key: "inbox-split-resize",
-                label: "Resize inbox list",
-                focusable: true,
-                w: SPLIT_HANDLE_WIDTH,
+                key: "inbox-list",
+                w: listWidth,
                 h: "full",
-                justify: "center",
+                pad: 10,
+                gap: 2,
+                scrollY: true,
                 shrink: false,
               },
-              [box({ key: "inbox-split-divider", w: 1, h: "full", fill: "border-weak" })],
+              visibleItems.length
+                ? visibleItems.map((entry, index) =>
+                    inboxRow(entry, index, entry.id === selected?.id),
+                  )
+                : inbox.loaded
+                  ? [label("All clear.", "meta", { pad: 8 })]
+                  : [],
             ),
-          ],
-        ),
-        renderDetail(selected, model, busy, compactDetail),
-      ]),
+            dragHandle(
+              {
+                horizontal: true,
+                pitch: 1,
+                onMove({ phase, steps, keyboard }) {
+                  dragStart ??= listWidth;
+                  inbox.listWidth = clampList(dragStart + steps * (keyboard ? 16 : 1));
+                  if (phase !== "move") dragStart = undefined;
+                },
+              },
+              [
+                row(
+                  {
+                    key: "inbox-split-resize",
+                    label: "Resize inbox list",
+                    focusable: true,
+                    w: SPLIT_HANDLE_WIDTH,
+                    h: "full",
+                    justify: "center",
+                    shrink: false,
+                  },
+                  [box({ key: "inbox-split-divider", w: 1, h: "full", fill: "border-weak" })],
+                ),
+              ],
+            ),
+            renderDetail(selected, model, busy, compactDetail),
+          ]),
     ]);
 
     return col(

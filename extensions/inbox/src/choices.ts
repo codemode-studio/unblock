@@ -23,6 +23,11 @@ export type FilterChoice = typeof FilterChoice.Type;
 export const Choices = Schema.Struct({
   sorts: Schema.Array(Choice),
   filters: Schema.Array(FilterChoice),
+  sources: Schema.Array(
+    Schema.Struct({ id: Schema.String, title: Schema.String }).annotate({
+      description: "An extension that reads items into the inbox.",
+    }),
+  ),
 });
 export type Choices = typeof Choices.Type;
 
@@ -110,6 +115,7 @@ export const available = (
     ...declared(sources, (descriptor) => descriptor.filters),
   ];
   return {
+    sources: sources.map((source) => ({ id: source.extensionId, title: source.descriptor.title })),
     sorts: [...INBOX_SORTS, ...declared(sources, (descriptor) => descriptor.sorts)].map(choice),
     filters: [
       STATUS,
