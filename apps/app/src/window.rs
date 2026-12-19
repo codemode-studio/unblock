@@ -9953,7 +9953,7 @@ diff --git a/unresolved "b/\377"
         press(&mut rt, rune::Key::Escape);
         rt.pointer_up(x, y - 120.);
         rt.frame(0.3);
-        rt.click("presets-done");
+        rt.click("presets-back");
         rt.frame(0.3);
         chord(&mut rt, '2');
         assert_eq!(
@@ -9995,7 +9995,7 @@ diff --git a/unresolved "b/\377"
         assert!(rt.find("preset-2-model").is_none());
         rt.click("presets-reset");
         rt.frame(0.3);
-        rt.click("presets-done");
+        rt.click("presets-back");
         rt.frame(0.3);
         chord(&mut rt, '1');
         assert_eq!(

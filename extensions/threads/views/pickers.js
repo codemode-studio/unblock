@@ -12,6 +12,7 @@ const {
   dragHandle,
   feedback,
   icon,
+  iconButton,
   keymap,
   label,
   layer,
@@ -1271,18 +1272,17 @@ function presetsEditor(pick, providers, presetStore) {
       shadow: "floating",
     },
     [
-      row({ w: "full", h: 48, pl: 16, pr: 8, gap: 8, align: "center", shrink: false }, [
-        label("Edit presets", "card", { grow: 1 }),
-        button({
-          key: "presets-done",
-          compact: true,
-          title: "Done",
-          primary: true,
+      row({ w: "full", h: 48, pl: 8, pr: 16, gap: 4, align: "center", shrink: false }, [
+        iconButton({
+          key: "presets-back",
+          symbol: "left",
+          title: "Back to models",
           onPress() {
             open = "model";
             sub = null;
           },
         }),
+        label("Edit presets", "card", { grow: 1 }),
       ]),
       box({ w: "full", h: 1, fill: "border-weak", shrink: false }),
       col({ w: "full", px: 6, py: 5, maxH: 340, minH: 0, shrink: true, scrollY: true }, [

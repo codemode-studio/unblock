@@ -605,7 +605,7 @@ fn provider_model_slug_collisions_stay_distinct_including_presets() {
     assert!(preset_keys.contains(&"preset-1-model-codex:shared-model".to_string()));
     demo.click("preset-1-model-codex:shared-model");
     demo.frame(0.2);
-    demo.click("presets-done");
+    demo.click("presets-back");
     demo.frame(0.2);
     demo.click("preset-1");
     demo.frame(0.2);

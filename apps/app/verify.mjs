@@ -576,17 +576,16 @@ await withApp(["--fixture"], out, async (call) => {
   assert(!find(presets, "presets-editor").clips);
   destructiveButton(presets, "preset-1-delete", 32);
   assert.equal(find(presets, "presets-reset").fill, "#00000000");
-  for (const key of ["presets-add", "presets-done", "presets-reset"]) {
+  for (const key of ["presets-add", "presets-reset"]) {
     assert.equal(find(presets, key).rect[3], 28, key);
   }
   assert.deepEqual(find(presets, "presets-add").shadows, neutral);
-  assert.deepEqual(find(presets, "presets-done").shadows, primary);
   for (const key of ["preset-1-model", "preset-1-effort", "preset-1-mode"]) {
     const control = find(presets, key);
     assert.equal(control.rect[3], 32, key);
     assert.deepEqual(control.shadows, neutral, key);
   }
-  await tap("presets-done");
+  await tap("presets-back");
   await tap("rail-codex");
   await tap("model-gpt-6.3-astra");
   const draft = await capture("draft");
