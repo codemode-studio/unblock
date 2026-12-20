@@ -19,6 +19,7 @@ import * as SocketServer from "effect/socket/SocketServer";
 import * as Stream from "effect/Stream";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vite-plus/test";
 
+import { parse as releaseVersion } from "../../../scripts/release-tags.ts";
 import * as Identity from "../src/identity.ts";
 import * as KnownMachines from "../src/known-machines.ts";
 import * as LocalSocketServer from "../src/local-socket-server.ts";
@@ -211,6 +212,22 @@ describe("a kernel in the background", () => {
     const first = await status();
     expect(first.running).toBe(true);
     expect(started[0].pid).toBe(first.pid);
+    const gitDir = NodePath.join(REPO, ".git");
+    if (NodeFS.existsSync(gitDir)) {
+      const git = (...args: ReadonlyArray<string>) =>
+        NodeChildProcess.execFileSync("git", [`--git-dir=${gitDir}`, ...args], {
+          encoding: "utf8",
+        }).trim();
+      const commit = git("rev-parse", "HEAD");
+      const tags = git("tag", "--points-at", commit).split("\n").filter(releaseVersion);
+      if (tags.length) expect(tags).toContain(`v${first.version}`);
+      else expect(first.version).toBe(`dev+${commit.slice(0, 8)}`);
+    } else expect(first.version).toBe("unknown");
+    expect(started[0].version).toBe(first.version);
+    const tag = `v${first.version}`;
+    expect((await un(home, "--version")).stdout.trim()).toBe(
+      `un ${releaseVersion(tag) ? tag : first.version}`,
+    );
     expect((await ensure()).code).toBe(0);
     expect((await status()).pid).toBe(first.pid);
     expect((await un(home, "stop")).code).toBe(0);

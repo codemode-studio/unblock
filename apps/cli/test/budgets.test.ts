@@ -63,7 +63,7 @@ const CEILINGS = {
   "agent's short MCP tools": { bytes: 9_400, tools: 8 },
   "agent's listing of the user's MCP tools": { bytes: 24_500 },
   "agent's tool search page": { bytes: 8_060, tools: 8 },
-  "kernel.hello": { bytes: 184 },
+  "kernel.hello": { bytes: 200 },
   "command.list": { bytes: 74_450 },
   "command.list with input schemas": { bytes: 162_000 },
   "threads.search of a common word": { bytes: 8_750 },

@@ -2,7 +2,6 @@ import { isSpaceId } from "./home-pure.ts";
 import { printable } from "./printable.ts";
 
 const LEVELS = new Set(["debug", "info", "warn", "error"]);
-const VERSION = "0.0.0";
 
 type Level = "debug" | "info" | "warn" | "error";
 
@@ -64,17 +63,27 @@ export const tryFastServe = async (args: ReadonlyArray<string>): Promise<boolean
     return false;
   }
 
-  const [NodeRuntime, NodeServices, Cause, Console, Effect, Logger, Runtime, { serve }] =
-    await Promise.all([
-      import("@effect/platform-node/NodeRuntime"),
-      import("@effect/platform-node/NodeServices"),
-      import("effect/Cause"),
-      import("effect/Console"),
-      import("effect/Effect"),
-      import("effect/Logger"),
-      import("effect/Runtime"),
-      import("./serve.ts"),
-    ]);
+  const [
+    NodeRuntime,
+    NodeServices,
+    Cause,
+    Console,
+    Effect,
+    Logger,
+    Runtime,
+    { serve },
+    { VERSION },
+  ] = await Promise.all([
+    import("@effect/platform-node/NodeRuntime"),
+    import("@effect/platform-node/NodeServices"),
+    import("effect/Cause"),
+    import("effect/Console"),
+    import("effect/Effect"),
+    import("effect/Logger"),
+    import("effect/Runtime"),
+    import("./serve.ts"),
+    import("./version.ts"),
+  ]);
 
   serve({ level: chosen, version: VERSION, space: parsed.space }).pipe(
     Effect.catch((error) =>

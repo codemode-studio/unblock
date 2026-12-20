@@ -31,7 +31,7 @@ import * as Option from "effect/Option";
 import * as Runtime from "effect/Runtime";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { Argument, Command, Flag } from "effect/cli";
+import { Argument, CliOutput, Command, Flag } from "effect/cli";
 
 import { DEFAULT_SPACE, InvalidSpaceId, isSpaceId } from "./home.ts";
 import * as Identity from "./identity.ts";
@@ -43,8 +43,7 @@ import { givenCode, typedCode } from "./pairing-code.ts";
 import { resolvePaths } from "./paths.ts";
 import { oneLine, printable } from "./printable.ts";
 import type { Declined } from "./remote.ts";
-
-const VERSION = "0.0.0";
+import { VERSION } from "./version.ts";
 
 /** How long a pipe on stdin gets to give a code once the machine proved a key this home paired with. */
 const KNOWN_CODE_WAIT = "1 second";
@@ -1200,6 +1199,10 @@ const cli = Command.make("un").pipe(
 );
 
 Command.run(cli, { version: VERSION }).pipe(
+  Effect.provideService(CliOutput.Formatter, {
+    ...CliOutput.defaultFormatter(),
+    formatVersion: (name, version) => `${name} ${/^\d/.test(version) ? "v" : ""}${version}`,
+  }),
   Effect.scoped,
   Effect.provide(NodeServices.layer),
   Effect.tapCause((cause) =>
