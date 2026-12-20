@@ -277,18 +277,26 @@ describe("attachments on threads.send", () => {
       Effect.gen(function* () {
         const { threadId } = yield* createThread("fsearch");
         const uploaded: Array<string> = [];
+        let capReason = "";
         for (;;) {
           const bytes = Buffer.from(`${uploaded.length}\n`);
           const next = yield* Effect.result(upload(`${uploaded.length}.txt`, "text/plain", bytes));
-          if (next._tag === "Failure") break;
+          if (next._tag === "Failure") {
+            capReason = next.failure.message;
+            break;
+          }
           uploaded.push(next.success.attachment.id);
         }
         const message = { threadId, text: "x", attachments: uploaded, messageId: "caps" };
         const sent = yield* invoke<{ messageId: string }>("threads.send", message);
         const resent = yield* invoke<{ messageId: string }>("threads.send", message);
         const next = yield* upload("next.txt", "text/plain", Buffer.from("next\n"));
-        return { sent, resent, next };
+        return { uploaded: uploaded.length, capReason, sent, resent, next };
       }),
+    );
+    expect(result.uploaded).toBeGreaterThan(0);
+    expect(result.capReason).toBe(
+      "threads.attachmentBegin failed: 100 uploads of yours are waiting to be sent. Send them, or wait a day for them to expire.",
     );
     expect(result.next.attachment.name).toBe("next.txt");
     expect(result.resent.messageId).toBe(result.sent.messageId);

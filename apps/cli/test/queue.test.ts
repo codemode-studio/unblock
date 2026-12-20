@@ -8,6 +8,7 @@ import * as KernelClient from "@unblock/client";
 import type { ExtensionStatus } from "@unblock/contracts/extension";
 import type { StreamItem } from "@unblock/contracts/stream";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
@@ -96,13 +97,18 @@ const watchThread = (threadId: string) =>
   Effect.gen(function* () {
     const client = yield* KernelClient.KernelClient;
     const items = yield* Queue.unbounded<StreamItem>();
+    const ready = yield* Deferred.make<void>();
     yield* client["stream.subscribe"]({
       id: "threads.thread",
       input: { threadId, acceptBoundedSnapshot: true, acceptTextDeltas: true },
     }).pipe(
-      Stream.runForEach((item) => Queue.offer(items, item)),
+      Stream.runForEach((item) =>
+        Effect.andThen(Queue.offer(items, item), Deferred.succeed(ready, undefined)),
+      ),
+      Effect.ensuring(Deferred.succeed(ready, undefined)),
       Effect.forkScoped,
     );
+    yield* Deferred.await(ready);
     const seen: Array<Event> = [];
     const waitFor = (predicate: (event: Event) => boolean) =>
       Effect.gen(function* () {

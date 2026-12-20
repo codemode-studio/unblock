@@ -67,6 +67,7 @@ interface Upload {
 class There {
   readonly script = new Map<Method, Array<Outcome>>();
   readonly calls: Array<Method> = [];
+  readonly completed: Array<Method> = [];
   readonly uploads = new Map<string, Upload>();
   readonly imports = new Map<string, ThreadId>();
   readonly cancelled = new Set<string>();
@@ -111,7 +112,7 @@ class There {
 
   notice() {
     for (const each of this.counted) {
-      if (this.calls.filter((call) => call === each.method).length >= each.count) {
+      if (this.completed.filter((call) => call === each.method).length >= each.count) {
         Deferred.doneUnsafe(each.done, Effect.void);
       }
     }
@@ -120,7 +121,6 @@ class There {
   call<A>(method: Method, run: () => A): Effect.Effect<A, ThreadMoves.CallError> {
     return Effect.gen({ self: this }, function* () {
       this.calls.push(method);
-      this.notice();
       const outcome = this.script.get(method)?.shift() ?? "ok";
       if (outcome === "notSent") {
         return yield* new ThreadMoves.NotSent({ reason: "unpaired", transient: false });
@@ -129,8 +129,9 @@ class There {
         return yield* new ThreadMoves.NotSent({ reason: "unreachable", transient: true });
       }
       if (outcome === "slow") {
+        const timer = yield* Effect.forkChild(Effect.sleep("1 minute"), { startImmediately: true });
         Deferred.doneUnsafe(this.hung(method), Effect.void);
-        yield* Effect.sleep("1 minute");
+        yield* Fiber.join(timer);
         return yield* new ThreadMoves.NotSent({ reason: "unreachable", transient: true });
       }
       if (outcome === "busy") {
@@ -156,7 +157,14 @@ class There {
         return yield* new ThreadMoves.Refused({ reason: "It failed there while it answered." });
       }
       return answer;
-    });
+    }).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          this.completed.push(method);
+          this.notice();
+        }),
+      ),
+    );
   }
 
   stateOf(uploadId: string) {
@@ -1117,7 +1125,9 @@ it.effect("a second cancel waits for the first and answers from what the move be
         Effect.result(moves.cancel({ threadId, force: true })),
       );
       yield* Deferred.await(botBox.hung("importCancel"));
-      const plain = yield* Effect.forkChild(Effect.result(moves.cancel({ threadId })));
+      const plain = yield* Effect.forkChild(Effect.result(moves.cancel({ threadId })), {
+        startImmediately: true,
+      });
       yield* TestClock.adjust("1 minute");
       const answers = [yield* Fiber.join(forced), yield* Fiber.join(plain)].map((ended) =>
         ended._tag === "Success" ? ended.success : ended.failure.reason,

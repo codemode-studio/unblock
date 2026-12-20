@@ -186,12 +186,14 @@ const startKernel = async (name: string, again?: string) => {
         active(all, "agent-variables") &&
         active(all, "agent-claude") &&
         active(all, "source-control") &&
-        active(all, "github"),
+        active(all, "github") &&
+        active(all, "inbox"),
     ),
   );
   await run(
     Effect.all([
       invoke("settings.set", { id: "git.fetchInterval", value: 0 }),
+      invoke("settings.set", { id: "inbox.pollInterval", value: 0 }),
       invoke("settings.set", { id: "github.apiUrl", value: github.url }),
     ]),
   );
@@ -268,6 +270,7 @@ describe("source control", () => {
   beforeAll(async () => {
     kernel = await startKernel("main");
   });
+  afterAll(() => stopKernel(kernel.home));
 
   it("reads a pull request's state, checks, reviews and review threads", async () => {
     const repository = github.repository("donnes-personal", "monodrive");
@@ -507,8 +510,9 @@ describe("source control", () => {
   it("says when gh cannot check its accounts, and still acts as the one it has active", async () => {
     const work = await checkout(kernel, "donnes-personal", "fsearch");
     signInGh(kernel.home, SIGNED_IN, { unreachable: true });
-    const accounts = await kernel.run(invoke("source-control.accounts", { folder: work }));
-    signInGh(kernel.home, SIGNED_IN);
+    const accounts = await kernel
+      .run(invoke("source-control.accounts", { folder: work }))
+      .finally(() => signInGh(kernel.home, SIGNED_IN));
     expect(accounts).toMatchObject({
       accounts: [],
       unavailable: expect.stringContaining("github.com may be unreachable"),
@@ -530,6 +534,10 @@ describe("source control", () => {
             Effect.exit,
             Effect.map((exit) => exit._tag),
           ),
+      ).pipe(
+        Effect.ensuring(
+          Effect.ignore(invoke("settings.set", { id: "github.apiUrl", value: github.url })),
+        ),
       ),
     );
     expect(outcomes).toEqual(["Failure", "Failure", "Success", "Success"]);
@@ -586,28 +594,30 @@ describe("source control", () => {
     expect(await readAs()).toEqual([PERSONAL]);
     expect(await chosen()).toEqual({ login: "donnes-personal", source: "command", by: "command" });
 
-    await kernel.run(
-      invoke("source-control.chooseAccount", { host: "github.com", login: "donnes-work" }),
-    );
-    expect(await readAs()).toEqual([WORK]);
-    expect(await chosen()).toMatchObject({ login: "donnes-work", by: "host" });
+    try {
+      await kernel.run(
+        invoke("source-control.chooseAccount", { host: "github.com", login: "donnes-work" }),
+      );
+      expect(await readAs()).toEqual([WORK]);
+      expect(await chosen()).toMatchObject({ login: "donnes-work", by: "host" });
 
-    await kernel.run(
-      invoke("source-control.chooseAccount", {
-        host: "github.com",
-        login: "donnes-personal",
-        folder: work,
-      }),
-    );
-    expect(await readAs()).toEqual([PERSONAL]);
-    expect(await chosen()).toMatchObject({ login: "donnes-personal", by: "project" });
-
-    await kernel.run(
-      Effect.all([
-        invoke("source-control.chooseAccount", { host: "github.com", login: null, folder: work }),
-        invoke("source-control.chooseAccount", { host: "github.com", login: null }),
-      ]),
-    );
+      await kernel.run(
+        invoke("source-control.chooseAccount", {
+          host: "github.com",
+          login: "donnes-personal",
+          folder: work,
+        }),
+      );
+      expect(await readAs()).toEqual([PERSONAL]);
+      expect(await chosen()).toMatchObject({ login: "donnes-personal", by: "project" });
+    } finally {
+      await kernel.run(
+        Effect.all([
+          invoke("source-control.chooseAccount", { host: "github.com", login: null, folder: work }),
+          invoke("source-control.chooseAccount", { host: "github.com", login: null }),
+        ]),
+      );
+    }
     expect(ghCalls(kernel.home).filter((call) => call.startsWith("auth token"))).not.toContain(
       "auth token --hostname github.com",
     );
@@ -720,40 +730,50 @@ describe("source control", () => {
         }),
       );
 
-    await kernel.run(
-      invoke("source-control.chooseAccount", { host: "github.com", login: "donnes-saved" }),
-    );
-    await save(SAVED);
-    const chosen = async () =>
-      (
-        (await kernel.run(invoke("source-control.accounts", { folder: work }))) as {
-          chosen: unknown;
-        }
-      ).chosen;
-    expect(await chosen()).toEqual({ login: "donnes-saved", source: "saved", by: "host" });
-    expect(await readAs()).toEqual([SAVED]);
-    await save(ROTATED);
-    expect(await readAs()).toEqual([ROTATED]);
-    await kernel.run(invoke("source-control.chooseAccount", { host: "github.com", login: null }));
-    expect(await chosen()).toEqual({
-      login: "donnes-personal",
-      source: "command",
-      by: "command",
-    });
-    signInGh(kernel.home, []);
-    const alone = await chosen();
-    signInGh(kernel.home, SIGNED_IN);
-    expect(alone).toEqual({ login: "donnes-saved", source: "saved", by: "saved" });
-    await kernel.run(
-      invoke("source-control.chooseAccount", { host: "github.com", login: "donnes-saved" }),
-    );
-    await kernel.run(invoke("settings.reset", { id: "source-control.token" }));
-    const missing = await kernel.run(
-      refusal("source-control.read", { folder: work, number: pull.number }),
-    );
-    expect(missing).toContain("No GitHub credential for donnes-saved");
-    expect(missing).toContain("choose another with `source-control.chooseAccount`");
-    await kernel.run(invoke("source-control.chooseAccount", { host: "github.com", login: null }));
+    try {
+      await kernel.run(
+        invoke("source-control.chooseAccount", { host: "github.com", login: "donnes-saved" }),
+      );
+      await save(SAVED);
+      const chosen = async () =>
+        (
+          (await kernel.run(invoke("source-control.accounts", { folder: work }))) as {
+            chosen: unknown;
+          }
+        ).chosen;
+      expect(await chosen()).toEqual({ login: "donnes-saved", source: "saved", by: "host" });
+      expect(await readAs()).toEqual([SAVED]);
+      await save(ROTATED);
+      expect(await readAs()).toEqual([ROTATED]);
+      await kernel.run(invoke("source-control.chooseAccount", { host: "github.com", login: null }));
+      expect(await chosen()).toEqual({
+        login: "donnes-personal",
+        source: "command",
+        by: "command",
+      });
+      signInGh(kernel.home, []);
+      const alone = await chosen().finally(() => signInGh(kernel.home, SIGNED_IN));
+      expect(alone).toEqual({ login: "donnes-saved", source: "saved", by: "saved" });
+      await kernel.run(
+        invoke("source-control.chooseAccount", { host: "github.com", login: "donnes-saved" }),
+      );
+      await kernel.run(invoke("settings.reset", { id: "source-control.token" }));
+      const missing = await kernel.run(
+        refusal("source-control.read", { folder: work, number: pull.number }),
+      );
+      expect(missing).toContain("No GitHub credential for donnes-saved");
+      expect(missing).toContain("choose another with `source-control.chooseAccount`");
+    } finally {
+      signInGh(kernel.home, SIGNED_IN);
+      await kernel.run(
+        Effect.all([
+          Effect.ignore(invoke("settings.reset", { id: "source-control.token" })),
+          Effect.ignore(
+            invoke("source-control.chooseAccount", { host: "github.com", login: null }),
+          ),
+        ]),
+      );
+    }
   });
 
   it("reads a private repository only as an account that can see it", async () => {
@@ -769,25 +789,31 @@ describe("source control", () => {
     const target = { folder: work, number: pull.number };
 
     const refused = await kernel.run(refusal("source-control.read", target));
-    await kernel.run(
-      invoke("source-control.chooseAccount", {
-        host: "github.com",
-        login: "donnes-work",
-        folder: work,
-      }),
-    );
-    const from = github.requests.length;
-    const read = await kernel.run(invoke("source-control.read", target));
-    const edited = await kernel.run(
-      invoke("source-control.update", { ...target, title: "Quiet hours at night" }),
-    );
-    await kernel.run(
-      invoke("source-control.review", { ...target, verdict: "comment", body: "Noted." }),
-    );
-    const tokens = [...tokensSeen(from)];
-    await kernel.run(
-      invoke("source-control.chooseAccount", { host: "github.com", login: null, folder: work }),
-    );
+    let read: unknown;
+    let edited: unknown;
+    let tokens: Array<string | null>;
+    try {
+      await kernel.run(
+        invoke("source-control.chooseAccount", {
+          host: "github.com",
+          login: "donnes-work",
+          folder: work,
+        }),
+      );
+      const from = github.requests.length;
+      read = await kernel.run(invoke("source-control.read", target));
+      edited = await kernel.run(
+        invoke("source-control.update", { ...target, title: "Quiet hours at night" }),
+      );
+      await kernel.run(
+        invoke("source-control.review", { ...target, verdict: "comment", body: "Noted." }),
+      );
+      tokens = [...tokensSeen(from)];
+    } finally {
+      await kernel.run(
+        invoke("source-control.chooseAccount", { host: "github.com", login: null, folder: work }),
+      );
+    }
 
     expect(refused).toContain("the credential cannot see it");
     expect(refused).toContain("choose it with `source-control.chooseAccount`");
@@ -819,47 +845,50 @@ describe("source control", () => {
     ).toContain("only in its own thread's folder");
     expect(repository.pulls).toEqual([]);
 
-    await kernel.run(
-      invoke("settings.set", {
-        id: "git-folders.running",
-        value: [{ folder: work, thread: "thread-7", title: "Walk faster" }],
-      }),
-    );
-    expect(
+    try {
       await kernel.run(
-        refusal("source-control.create", { ...open, head: "main" }, { ...thread, level: "auto" }),
-      ),
-    ).toContain("only from its own thread's branch");
+        invoke("settings.set", {
+          id: "git-folders.running",
+          value: [{ folder: work, thread: "thread-7", title: "Walk faster" }],
+        }),
+      );
+      expect(
+        await kernel.run(
+          refusal("source-control.create", { ...open, head: "main" }, { ...thread, level: "auto" }),
+        ),
+      ).toContain("only from its own thread's branch");
 
-    const created = await kernel.run(
-      invoke("source-control.create", open, { ...thread, level: "auto" }),
-    );
-    expect(created).toMatchObject({
-      created: true,
-      pullRequest: {
-        title: "Walk folders faster",
-        headBranch: "walk-faster",
-        baseBranch: "main",
-        isDraft: true,
-      },
-    });
-    expect(repository.pulls).toMatchObject([
-      {
-        title: "Walk folders faster",
-        body: "Skips ignored folders.",
-        head: "walk-faster",
-        base: "main",
-        isDraft: true,
-      },
-    ]);
-    expect(await kernel.run(invoke("source-control.create", open))).toEqual({
-      ...(created as object),
-      created: false,
-    });
-    expect(await kernel.run(invoke("source-control.find", { folder: work }))).toEqual({
-      pullRequest: (created as { pullRequest: unknown }).pullRequest,
-    });
-    await kernel.run(invoke("settings.set", { id: "git-folders.running", value: [] }));
+      const created = await kernel.run(
+        invoke("source-control.create", open, { ...thread, level: "auto" }),
+      );
+      expect(created).toMatchObject({
+        created: true,
+        pullRequest: {
+          title: "Walk folders faster",
+          headBranch: "walk-faster",
+          baseBranch: "main",
+          isDraft: true,
+        },
+      });
+      expect(repository.pulls).toMatchObject([
+        {
+          title: "Walk folders faster",
+          body: "Skips ignored folders.",
+          head: "walk-faster",
+          base: "main",
+          isDraft: true,
+        },
+      ]);
+      expect(await kernel.run(invoke("source-control.create", open))).toEqual({
+        ...(created as object),
+        created: false,
+      });
+      expect(await kernel.run(invoke("source-control.find", { folder: work }))).toEqual({
+        pullRequest: (created as { pullRequest: unknown }).pullRequest,
+      });
+    } finally {
+      await kernel.run(invoke("settings.set", { id: "git-folders.running", value: [] }));
+    }
   });
 
   it("opens a pull request only in the repository its commands read", async () => {
@@ -952,14 +981,20 @@ export default Extension.make({
       NodePath.join(copy, "extension.json"),
       JSON.stringify({ name: "GitHub copy", version: "0.1.0" }),
     );
-    await kernel.run(until((all) => active(all, "github-copy")));
-    const from = github.requests.length;
-    const refused = await kernel.run(
-      refusal("source-control.read", { folder: work, number: pull.number }),
-    );
-    const hosts = await kernel.run(invoke("source-control.hosts", {}));
-    NodeFS.rmSync(copy, { recursive: true, force: true });
-    await kernel.run(until((all) => all.has("github") && !all.has("github-copy")));
+    let from = 0;
+    let refused = "";
+    let hosts: unknown;
+    try {
+      await kernel.run(until((all) => active(all, "github-copy")));
+      from = github.requests.length;
+      refused = await kernel.run(
+        refusal("source-control.read", { folder: work, number: pull.number }),
+      );
+      hosts = await kernel.run(invoke("source-control.hosts", {}));
+    } finally {
+      NodeFS.rmSync(copy, { recursive: true, force: true });
+      await kernel.run(until((all) => all.has("github") && !all.has("github-copy")));
+    }
 
     expect(refused).toContain("each claim github.com");
     expect(hosts).toEqual([]);
@@ -981,40 +1016,58 @@ export default Extension.make({
     const target = { folder: work, number: pull.number };
     const off = NodePath.join(kernel.home, "spaces", "default", "extensions", "github");
 
-    const result = await kernel.run(
-      Effect.gen(function* () {
-        const client = yield* KernelClient.KernelClient;
-        const items = yield* Queue.unbounded<{ _tag: string; reason?: string }>();
-        yield* client["stream.subscribe"]({ id: "source-control.pullRequest", input: target }).pipe(
-          Stream.runForEach(({ item }) => Queue.offer(items, item as { _tag: string })),
-          Effect.forkScoped,
-        );
-        const first = yield* Queue.take(items);
-        NodeFS.mkdirSync(NodePath.join(off, "src"), { recursive: true });
-        NodeFS.writeFileSync(
-          NodePath.join(off, "src", "index.ts"),
-          'import { Extension } from "@unblock/sdk";\nimport * as Effect from "effect/Effect";\n\nexport default Extension.make({ activate: Effect.void });\n',
-        );
-        NodeFS.writeFileSync(
-          NodePath.join(off, "extension.json"),
-          JSON.stringify({ name: "GitHub, turned off", version: "0.1.0" }),
-        );
-        yield* until((all) => all.get("github")?.name === "GitHub, turned off");
-        const last = yield* Queue.take(items);
-        const requests = github.requests.length;
-        const calls = ghCalls(kernel.home).length;
-        const refused = yield* refusal("source-control.refresh", target);
-        return {
-          first: first._tag,
-          last,
-          refused,
-          requests: github.requests.length - requests,
-          calls: ghCalls(kernel.home).length - calls,
-        };
-      }),
-    );
-    NodeFS.rmSync(off, { recursive: true, force: true });
-    await kernel.run(until((all) => all.get("github")?.name === "GitHub" && active(all, "github")));
+    let result: {
+      first: string;
+      last: { _tag: string; reason?: string };
+      refused: string;
+      requests: number;
+      calls: number;
+    };
+    try {
+      result = await kernel.run(
+        Effect.gen(function* () {
+          const client = yield* KernelClient.KernelClient;
+          const items = yield* Queue.unbounded<{ _tag: string; reason?: string }>();
+          yield* client["stream.subscribe"]({
+            id: "source-control.pullRequest",
+            input: target,
+          }).pipe(
+            Stream.runForEach(({ item }) => Queue.offer(items, item as { _tag: string })),
+            Effect.forkScoped,
+          );
+          const first = yield* Queue.take(items);
+          NodeFS.mkdirSync(NodePath.join(off, "src"), { recursive: true });
+          NodeFS.writeFileSync(
+            NodePath.join(off, "src", "index.ts"),
+            'import { Extension } from "@unblock/sdk";\nimport * as Effect from "effect/Effect";\n\nexport default Extension.make({ activate: Effect.void });\n',
+          );
+          NodeFS.writeFileSync(
+            NodePath.join(off, "extension.json"),
+            JSON.stringify({ name: "GitHub, turned off", version: "0.1.0" }),
+          );
+          yield* until((all) => all.get("github")?.name === "GitHub, turned off");
+          let last = yield* Queue.take(items);
+          while (last._tag !== "unavailable") {
+            last = yield* Queue.take(items);
+          }
+          const requests = github.requests.length;
+          const calls = ghCalls(kernel.home).length;
+          const refused = yield* refusal("source-control.refresh", target);
+          return {
+            first: first._tag,
+            last,
+            refused,
+            requests: github.requests.length - requests,
+            calls: ghCalls(kernel.home).length - calls,
+          };
+        }),
+      );
+    } finally {
+      NodeFS.rmSync(off, { recursive: true, force: true });
+      await kernel.run(
+        until((all) => all.get("github")?.name === "GitHub" && active(all, "github")),
+      );
+    }
 
     expect(result).toMatchObject({
       first: "pullRequest",
@@ -1032,50 +1085,54 @@ export default Extension.make({
     const work = await checkout(kernel, "donnes-work", "vorea-agents");
     const personal = await checkout(kernel, "donnes-personal", "fsearch-agents");
     const gone = await checkout(kernel, "donnes-personal", "configs-agents");
-    await kernel.run(
-      Effect.all([
-        invoke("source-control.chooseAccount", {
-          host: "github.com",
-          login: "donnes-work",
-          folder: work,
-        }),
-        invoke("source-control.chooseAccount", {
-          host: "github.com",
-          login: "donnes-signed-out",
-          folder: gone,
-        }),
-      ]),
-    );
     const activeBefore = NodeFS.readFileSync(
       NodePath.join(kernel.home, "fake-gh", "users", "github.com"),
       "utf8",
     );
-    const environments = await kernel.run(
-      Effect.gen(function* () {
-        const seen = new Map<string, Record<string, string>>();
-        for (const folder of [work, personal, gone]) {
-          const { threadId } = (yield* invoke("threads.create", {
-            folder,
-            modelSelection: { instanceId: "scripted", model: "scripted-model" },
-            accessMode: "full-access",
-          })) as { threadId: string };
-          yield* invoke("threads.send", { threadId, text: "Push your branch." });
-          const turn = (yield* invoke("scripted.next-turn", { threadId })) as {
-            turn: number;
-            environment: Record<string, string>;
-          };
-          yield* invoke("scripted.complete", { turn: turn.turn });
-          seen.set(folder, turn.environment);
-        }
-        return seen;
-      }),
-    );
-    await kernel.run(
-      Effect.all([
-        invoke("source-control.chooseAccount", { host: "github.com", login: null, folder: work }),
-        invoke("source-control.chooseAccount", { host: "github.com", login: null, folder: gone }),
-      ]),
-    );
+    let environments: Map<string, Record<string, string>>;
+    try {
+      await kernel.run(
+        Effect.all([
+          invoke("source-control.chooseAccount", {
+            host: "github.com",
+            login: "donnes-work",
+            folder: work,
+          }),
+          invoke("source-control.chooseAccount", {
+            host: "github.com",
+            login: "donnes-signed-out",
+            folder: gone,
+          }),
+        ]),
+      );
+      environments = await kernel.run(
+        Effect.gen(function* () {
+          const seen = new Map<string, Record<string, string>>();
+          for (const folder of [work, personal, gone]) {
+            const { threadId } = (yield* invoke("threads.create", {
+              folder,
+              modelSelection: { instanceId: "scripted", model: "scripted-model" },
+              accessMode: "full-access",
+            })) as { threadId: string };
+            yield* invoke("threads.send", { threadId, text: "Push your branch." });
+            const turn = (yield* invoke("scripted.next-turn", { threadId })) as {
+              turn: number;
+              environment: Record<string, string>;
+            };
+            yield* invoke("scripted.complete", { turn: turn.turn });
+            seen.set(folder, turn.environment);
+          }
+          return seen;
+        }),
+      );
+    } finally {
+      await kernel.run(
+        Effect.all([
+          invoke("source-control.chooseAccount", { host: "github.com", login: null, folder: work }),
+          invoke("source-control.chooseAccount", { host: "github.com", login: null, folder: gone }),
+        ]),
+      );
+    }
 
     expect(environments.get(work)).toMatchObject({ GH_TOKEN: WORK, GITHUB_TOKEN: WORK });
     expect(environments.get(personal)).toMatchObject({
@@ -1461,34 +1518,41 @@ export default Extension.make({
     const unseen = await kernel.run(
       refusal("source-control.merge", { ...target, expectedHeadSha: pull.headSha }),
     );
-    await kernel.run(
-      invoke("source-control.chooseAccount", {
-        host: "github.com",
-        login: "donnes-work",
-        folder: work,
-      }),
-    );
-    const belowAuto = await kernel.run(
-      refusal(
-        "source-control.merge",
-        { ...target, expectedHeadSha: pull.headSha },
-        { ...agent, level: "auto-accept-edits" },
-      ),
-    );
-    const moved = await kernel.run(
-      refusal("source-control.merge", { ...target, expectedHeadSha: "2".repeat(40) }),
-    );
-    const mergesBefore = github.merges.length;
-    const merged = await kernel.run(
-      invoke("source-control.merge", {
-        ...target,
-        expectedHeadSha: pull.headSha,
-        method: "squash",
-      }),
-    );
-    await kernel.run(
-      invoke("source-control.chooseAccount", { host: "github.com", login: null, folder: work }),
-    );
+    let belowAuto = "";
+    let moved = "";
+    let mergesBefore = 0;
+    let merged: unknown;
+    try {
+      await kernel.run(
+        invoke("source-control.chooseAccount", {
+          host: "github.com",
+          login: "donnes-work",
+          folder: work,
+        }),
+      );
+      belowAuto = await kernel.run(
+        refusal(
+          "source-control.merge",
+          { ...target, expectedHeadSha: pull.headSha },
+          { ...agent, level: "auto-accept-edits" },
+        ),
+      );
+      moved = await kernel.run(
+        refusal("source-control.merge", { ...target, expectedHeadSha: "2".repeat(40) }),
+      );
+      mergesBefore = github.merges.length;
+      merged = await kernel.run(
+        invoke("source-control.merge", {
+          ...target,
+          expectedHeadSha: pull.headSha,
+          method: "squash",
+        }),
+      );
+    } finally {
+      await kernel.run(
+        invoke("source-control.chooseAccount", { host: "github.com", login: null, folder: work }),
+      );
+    }
 
     expect(unseen).toContain("the credential cannot see it");
     expect(belowAuto).toContain("needs the auto level");
@@ -1924,26 +1988,38 @@ export default Extension.make({
 
     const refused = await kernel.run(refusal("source-control.issue", target));
     const unlisted = await kernel.run(refusal("source-control.issues", { folder: work }));
-    await kernel.run(
-      invoke("source-control.chooseAccount", {
-        host: "github.com",
-        login: "donnes-work",
-        folder: work,
-      }),
-    );
-    const from = github.requests.length;
-    const read = await kernel.run(invoke("source-control.issue", target));
-    const listed = await kernel.run(invoke("source-control.issues", { folder: work }));
-    const tokens = [...tokensSeen(from)];
-    await kernel.run(
-      invoke("source-control.chooseAccount", { host: "github.com", login: null, folder: work }),
-    );
-    signInGh(
-      kernel.home,
-      SIGNED_IN.map(({ login, token }) => ({ login, token })),
-    );
-    const signedOut = await kernel.run(refusal("source-control.issue", target));
-    signInGh(kernel.home, SIGNED_IN);
+    let read: unknown;
+    let listed: unknown;
+    let tokens: Array<string | null>;
+    let signedOut = "";
+    try {
+      await kernel.run(
+        invoke("source-control.chooseAccount", {
+          host: "github.com",
+          login: "donnes-work",
+          folder: work,
+        }),
+      );
+      const from = github.requests.length;
+      read = await kernel.run(invoke("source-control.issue", target));
+      listed = await kernel.run(invoke("source-control.issues", { folder: work }));
+      tokens = [...tokensSeen(from)];
+      await kernel.run(
+        invoke("source-control.chooseAccount", { host: "github.com", login: null, folder: work }),
+      );
+      signInGh(
+        kernel.home,
+        SIGNED_IN.map(({ login, token }) => ({ login, token })),
+      );
+      signedOut = await kernel.run(refusal("source-control.issue", target));
+    } finally {
+      signInGh(kernel.home, SIGNED_IN);
+      await kernel.run(
+        Effect.ignore(
+          invoke("source-control.chooseAccount", { host: "github.com", login: null, folder: work }),
+        ),
+      );
+    }
 
     expect(refused).toContain("GitHub could not find the requested issue.");
     expect(unlisted).toContain("GitHub");
@@ -1985,50 +2061,57 @@ export default Extension.make({
           login: "donnes-work",
           folder: work,
         });
-        const worktreeOf = (threadId: string) =>
-          Effect.map(
-            invoke("threads.read", { threadId }),
-            (read) => (read as { thread: { worktreePath: string } }).thread.worktreePath,
+        return yield* Effect.gen(function* () {
+          const worktreeOf = (threadId: string) =>
+            Effect.map(
+              invoke("threads.read", { threadId }),
+              (read) => (read as { thread: { worktreePath: string } }).thread.worktreePath,
+            );
+          const create = Effect.map(
+            invoke("threads.create", {
+              folder: work,
+              modelSelection: { instanceId: "scripted", model: "scripted-model" },
+              accessMode: "auto",
+            }),
+            (created) => (created as { threadId: string }).threadId,
           );
-        const create = Effect.map(
-          invoke("threads.create", {
-            folder: work,
-            modelSelection: { instanceId: "scripted", model: "scripted-model" },
-            accessMode: "auto",
-          }),
-          (created) => (created as { threadId: string }).threadId,
+          const own = yield* create;
+          const neighbour = yield* create;
+          yield* invoke("threads.send", { threadId: own, text: "Look at the tile cache issue." });
+          const turn = (yield* invoke("scripted.next-turn", { threadId: own })) as {
+            turn: number;
+            mcp: { url: string; authorization: string };
+          };
+          const agent = { who: "agent", thread: own, level: "auto" } as const;
+          const refusedIn = (folder: string) =>
+            Effect.forEach(actions(folder), ([id, input]) => refusal(id, input, agent));
+          const neighbours = yield* refusedIn(yield* worktreeOf(neighbour));
+          const project = yield* refusedIn(other);
+          const ownFolder = yield* worktreeOf(own);
+          const from = github.requests.length;
+          const reached = yield* Effect.forEach(actions(ownFolder), ([id, input]) =>
+            invoke(id, input, agent),
+          );
+          const mcp = yield* Effect.promise(() => connect(turn.mcp.url, turn.mcp.authorization));
+          const overMcp = JSON.parse(
+            (yield* Effect.promise(() =>
+              mcp.call("source-control_issue", { folder: ownFolder, issue: String(issue.number) }),
+            )).text,
+          ) as IssueRead;
+          const tokens = [...tokensSeen(from)];
+          yield* invoke("scripted.complete", { turn: turn.turn });
+          return { neighbours, project, reached, overMcp, tokens };
+        }).pipe(
+          Effect.ensuring(
+            Effect.ignore(
+              invoke("source-control.chooseAccount", {
+                host: "github.com",
+                login: null,
+                folder: work,
+              }),
+            ),
+          ),
         );
-        const own = yield* create;
-        const neighbour = yield* create;
-        yield* invoke("threads.send", { threadId: own, text: "Look at the tile cache issue." });
-        const turn = (yield* invoke("scripted.next-turn", { threadId: own })) as {
-          turn: number;
-          mcp: { url: string; authorization: string };
-        };
-        const agent = { who: "agent", thread: own, level: "auto" } as const;
-        const refusedIn = (folder: string) =>
-          Effect.forEach(actions(folder), ([id, input]) => refusal(id, input, agent));
-        const neighbours = yield* refusedIn(yield* worktreeOf(neighbour));
-        const project = yield* refusedIn(other);
-        const ownFolder = yield* worktreeOf(own);
-        const from = github.requests.length;
-        const reached = yield* Effect.forEach(actions(ownFolder), ([id, input]) =>
-          invoke(id, input, agent),
-        );
-        const mcp = yield* Effect.promise(() => connect(turn.mcp.url, turn.mcp.authorization));
-        const overMcp = JSON.parse(
-          (yield* Effect.promise(() =>
-            mcp.call("source-control_issue", { folder: ownFolder, issue: String(issue.number) }),
-          )).text,
-        ) as IssueRead;
-        const tokens = [...tokensSeen(from)];
-        yield* invoke("scripted.complete", { turn: turn.turn });
-        yield* invoke("source-control.chooseAccount", {
-          host: "github.com",
-          login: null,
-          folder: work,
-        });
-        return { neighbours, project, reached, overMcp, tokens };
       }),
     );
 
@@ -2262,6 +2345,34 @@ export default Extension.make({
   });
 
   it("never writes a token to the home or the debug log", async () => {
+    const repository = github.repository("donnes-personal", "monodrive-secrets");
+    const pull = github.pull(repository, {
+      title: "Keep tokens quiet",
+      head: "quiet-tokens",
+      author: "donnes-work",
+    });
+    const issue = github.issue(repository, {
+      title: "Check debug logs",
+      author: "donnes-personal",
+    });
+    const work = await checkout(kernel, "donnes-personal", "monodrive-secrets", "quiet-tokens");
+    await kernel.run(
+      Effect.gen(function* () {
+        yield* invoke("source-control.read", { folder: work, number: pull.number });
+        yield* invoke("source-control.commentIssue", {
+          folder: work,
+          issue: String(issue.number),
+          body: "Checked.",
+        });
+        yield* invoke("source-control.review", {
+          folder: work,
+          number: pull.number,
+          verdict: "comment",
+          body: "Looks clean.",
+        });
+        yield* agentEnvironment(work);
+      }),
+    );
     const leaks = filesHolding(
       kernel.home,
       [PERSONAL, WORK],
@@ -2954,17 +3065,16 @@ describe("pull requests on threads", () => {
     const result = await kernel.run(
       Effect.gen(function* () {
         const automation = { who: "automation", level: "auto" } as const;
-        const refreshed: Array<string> = [];
-        for (let each = 0; each <= 20; each++) {
-          refreshed.push(
-            yield* invoke("source-control.refresh", target, automation).pipe(
-              Effect.as("refreshed"),
-              Effect.catch((error) => Effect.succeed(error.message)),
-            ),
-          );
-        }
+        const attempt = invoke("source-control.refresh", target, automation).pipe(
+          Effect.as("refreshed"),
+          Effect.catch((error) => Effect.succeed(error.message)),
+        );
+        const spent = yield* Effect.forEach(Array.from({ length: 20 }), () => attempt, {
+          concurrency: 10,
+        });
+        const over = yield* attempt;
         return {
-          refreshed,
+          refreshed: [...spent, over],
           byPerson: yield* invoke("source-control.refresh", target),
         };
       }),
@@ -3113,6 +3223,14 @@ describe("pull requests on threads", () => {
           Stream.runForEach(({ item }) => Queue.offer(items, item as FollowedItem)),
           Effect.forkScoped,
         );
+        const waitFor = (matches: (item: FollowedItem) => boolean) =>
+          Effect.gen(function* () {
+            let item = yield* Queue.take(items);
+            while (!matches(item)) {
+              item = yield* Queue.take(items);
+            }
+            return item;
+          });
         const initial = yield* Queue.take(items);
         yield* invoke("source-control.respond", {
           ...target,
@@ -3120,9 +3238,14 @@ describe("pull requests on threads", () => {
           body: "Handled it.",
           resolved: true,
         });
-        const afterRespond = yield* Queue.take(items);
+        const afterRespond = yield* waitFor(
+          (item) =>
+            item._tag === "pullRequest" && item.pullRequest.reviewThreads[0]?.isResolved === true,
+        );
         yield* invoke("source-control.update", { ...target, ready: true });
-        const afterReady = yield* Queue.take(items);
+        const afterReady = yield* waitFor(
+          (item) => item._tag === "pullRequest" && item.pullRequest.isDraft === false,
+        );
         pull.comments.push({
           id: "IC_external",
           author: "donnes-work",
@@ -3138,7 +3261,9 @@ describe("pull requests on threads", () => {
         yield* Effect.promise(() =>
           unRun(kernel.home, "source-control.refresh", { ...target, force: true }),
         );
-        const afterForceRefresh = yield* Queue.take(items);
+        const afterForceRefresh = yield* waitFor(
+          (item) => item._tag === "pullRequest" && item.pullRequest.comments.length === 2,
+        );
         return { mcpRead, initial, afterRespond, afterReady, refusedForced, afterForceRefresh };
       }),
     );

@@ -72,11 +72,12 @@ it(
           threadId,
           text: "Open the docs in my browser.",
         });
-        yield* invoke("threads.wait", {
+        const waited = yield* invoke<{ status: string; timedOut: boolean }>("threads.wait", {
           threadId,
           afterSequence: sent.sequence,
           timeoutSeconds: 30,
         });
+        expect(waited.timedOut).toBe(false);
       }),
     );
 

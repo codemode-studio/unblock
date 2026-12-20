@@ -1,6 +1,7 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
+import * as NodeReadline from "node:readline";
 import { Duplex } from "node:stream";
 import * as NodeURL from "node:url";
 
@@ -11,6 +12,7 @@ import { invokeFailureMessage } from "@unblock/contracts/wire";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -153,6 +155,30 @@ const un = (home: string, args: ReadonlyArray<string>, input?: string) => {
   return finished(child);
 };
 
+const waitLogLine = async (home: string, ...parts: ReadonlyArray<string>) => {
+  const follow = NodeChildProcess.spawn(
+    process.execPath,
+    [MAIN, "logs", "--follow", "--lines", "10000"],
+    {
+      env: { ...process.env, UNBLOCK_HOME: home, UNBLOCK_MACHINE: "", UNBLOCK_LOG_LEVEL: "" },
+      stdio: ["ignore", "pipe", "pipe"],
+    },
+  );
+  const exited = new Promise((resolve) => follow.once("close", resolve));
+  const lines = NodeReadline.createInterface({ input: follow.stdout! });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      lines.on("line", (line) => {
+        if (parts.every((part) => line.includes(part))) resolve();
+      });
+      follow.once("close", () => reject(new Error("Log follower closed before line appeared.")));
+    });
+  } finally {
+    follow.kill("SIGINT");
+    await exited;
+  }
+};
+
 /** Installs the extension whose activation holds the start until `release` runs, manifest last. */
 const holdStart = (home: string) => {
   const root = NodePath.join(home, "spaces", "default", "extensions", "held-start");
@@ -222,8 +248,17 @@ describe("a starting kernel", () => {
       Effect.gen(function* () {
         const kernel = yield* KernelClient.KernelClient;
         let released = false;
+        let sentCount = 0;
+        const allSent = yield* Deferred.make<void>();
         const whenDone = <A, E extends { readonly _tag: string }>(call: Effect.Effect<A, E>) =>
-          Effect.map(Effect.exit(call), (exit) => ({ ...outcomeOf(exit), afterRelease: released }));
+          Effect.suspend(() => {
+            sentCount += 1;
+            if (sentCount === 4) Deferred.doneUnsafe(allSent, Effect.void);
+            return Effect.map(Effect.exit(call), (exit) => ({
+              ...outcomeOf(exit),
+              afterRelease: released,
+            }));
+          });
         const waiting = yield* Effect.forkScoped(
           Effect.all(
             {
@@ -241,6 +276,8 @@ describe("a starting kernel", () => {
             { concurrency: "unbounded" },
           ),
         );
+        yield* Deferred.await(allSent);
+        yield* Effect.yieldNow;
         const hello = yield* KernelClient.hello();
         const snapshot = yield* kernel["extension.watch"]().pipe(Stream.runHead);
         const status = yield* Effect.promise(() => un(home, ["status", "--json"]));
@@ -348,7 +385,8 @@ describe("a starting kernel", () => {
     expect((await un(a, ["stop"])).code).toBe(0);
 
     const { holding, release } = holdStart(a);
-    const detached = un(a, ["serve", "--detach"]);
+    NodeFS.rmSync(NodePath.join(a, "logs", "kernel.log"), { force: true });
+    const detached = un(a, ["serve", "--detach", "--log-level", "debug"]);
     await holding;
     let callEnded = false;
     const call = un(b, [
@@ -362,6 +400,7 @@ describe("a starting kernel", () => {
       callEnded = true;
       return ran;
     });
+    await waitLogLine(a, 'message="Remote connection admitted"');
     const listed = await un(b, ["ext", "list", "--machine", "a"]);
     const callEndedWhileHeld = callEnded;
     release();

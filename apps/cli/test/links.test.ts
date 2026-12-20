@@ -260,6 +260,15 @@ const link = async (from: Kernel, to: Kernel, level: string, name = to.name) => 
   return linked;
 };
 
+const ensureLink = async (from: Kernel, to: Kernel, level: string, name = to.name) => {
+  const { links } = await unRun<{
+    links: ReadonlyArray<{ name: string; level: string; ended?: unknown }>;
+  }>(from.home, "machines.links");
+  const current = links.find((each) => each.name === name);
+  if (current !== undefined && current.level === level && current.ended === undefined) return;
+  await link(from, to, level, name);
+};
+
 const gitIn = (cwd: string, ...args: Array<string>) =>
   NodeChildProcess.execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
 
@@ -365,6 +374,7 @@ describe("links between kernels", () => {
       startKernel("bot-box"),
       startKernel("monodrive"),
     ]);
+    await allowRepos(b);
   }, 120_000);
 
   it(
@@ -421,7 +431,7 @@ describe("links between kernels", () => {
         noLevel: [noLevel.code, noLevel.stderr],
         atAuto: [atAuto.code, atAuto.stdout, atAuto.stderr],
         pairing: pairing.stdout.split("\n").slice(1),
-        onCommandLine: onCommandLine.code === 0,
+        onCommandLine: [onCommandLine.code, onCommandLine.stderr],
         linked: linked.stdout,
         there: there.devices.map(({ id, name, kind }) => ({ id, name, kind })),
         listed: listed.links.map(({ name, machine, label, level }) => ({
@@ -451,7 +461,7 @@ describe("links between kernels", () => {
           "Below full access, a person here approves each shell command those agents run.",
           "",
         ],
-        onCommandLine: false,
+        onCommandLine: [1, `\nERROR\n  Unexpected positional argument: "${code}"\n`],
         linked:
           "Linked to bot-box at auto-accept-edits.\nEvery agent on this machine can now run commands on bot-box, up to the lower of its own level and auto-accept-edits.\n",
         there: [{ id: a.machine, name: "fsearch", kind: "link" }],
@@ -471,6 +481,7 @@ describe("links between kernels", () => {
     "shows a paired device and a linked machine only each link's name, label, level and whether it ended",
     SLOW,
     async () => {
+      await ensureLink(a, b, "auto-accept-edits");
       const byDevice = await linksSeenBy(a, "client");
       const byLink = await linksSeenBy(a, "link");
       const summary = {
@@ -494,6 +505,7 @@ describe("links between kernels", () => {
     "lets a thread's agent start a thread on a linked machine over MCP and wait for it",
     SLOW,
     async () => {
+      await ensureLink(a, b, "auto-accept-edits");
       const repo = repository(b, "delegated");
       const here = await agentOn(a, "auto-accept-edits");
       const tool = async <A>(command: string, input: object) => {
@@ -596,6 +608,7 @@ describe("links between kernels", () => {
     "shows a waiting request's phrase and address to the machine's own person, not to a full-access link",
     SLOW,
     async () => {
+      await ensureLink(a, c, "full-access");
       const asking = NodeChildProcess.spawn(
         process.execPath,
         [MAIN, "connect", c.url, "--request", "--name", "vorea"],
@@ -635,6 +648,7 @@ describe("links between kernels", () => {
     "holds a thread's agent to a thread's limits on the machine it calls through a full-access link",
     SLOW,
     async () => {
+      await ensureLink(a, c, "full-access");
       const id = "settings.updateTrack";
       const here = await agentOn(a, "full-access");
       const agentUi = await here.agent.call("machines_call", {
@@ -649,10 +663,14 @@ describe("links between kernels", () => {
       });
       await a.run(complete(here.turn));
       const afterAgent = await c.run(invoke<{ value: string }>("settings.get", { id }));
-      const byPerson = await a.run(
-        call<{ value: string }>("monodrive", "settings.set", { id, value: "nightly" }),
-      );
-      await c.run(invoke("settings.reset", { id }));
+      let byPerson: { value: string };
+      try {
+        byPerson = await a.run(
+          call<{ value: string }>("monodrive", "settings.set", { id, value: "nightly" }),
+        );
+      } finally {
+        await c.run(invoke("settings.reset", { id }));
+      }
 
       expect(agentUi).toMatchObject({
         isError: true,
@@ -675,6 +693,8 @@ describe("links between kernels", () => {
     "never chains: work through a link and a paired device can't call a machine linked to the one they reach",
     SLOW,
     async () => {
+      await ensureLink(a, b, "auto-accept-edits");
+      await ensureLink(a, c, "full-access");
       const repo = repository(b, "chained");
       const linked = c.logged('message="Remote connection admitted"');
       await link(b, c, "auto-accept-edits");
@@ -740,6 +760,8 @@ describe("links between kernels", () => {
     "keeps codes to their kind, and lets no agent make a link code, link or unlink",
     SLOW,
     async () => {
+      await ensureLink(a, b, "auto-accept-edits");
+      await ensureLink(a, c, "full-access");
       const toConnect = (await linkCode(b, "read-only")).code;
       const intoConnect = await un(
         newHome("connecting"),
@@ -1155,6 +1177,7 @@ describe("a link's life", () => {
   );
 
   it("unlinks on both machines", SLOW, async () => {
+    await ensureLink(a, b, "auto-accept-edits");
     const unlinked = await un(a.home, ["unlink", "bot-box"]);
     const none = await un(a.home, ["links"]);
 

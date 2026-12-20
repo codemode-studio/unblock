@@ -360,6 +360,10 @@ describe("git", () => {
 
   it("reads a branch's commits, a diff and a file on both sides of it", async () => {
     const { work } = repositories(kernel.home);
+    git(work, "switch", "-c", "faster");
+    NodeFS.writeFileSync(NodePath.join(work, "src", "walk.ts"), "export const walk = 2;\n");
+    git(work, "add", "src/walk.ts");
+    git(work, "commit", "-m", "Speed up fsearch");
     NodeFS.writeFileSync(NodePath.join(work, "README.md"), "fsearch\nnow faster\n");
     const result = await kernel.run(
       Effect.gen(function* () {
@@ -380,7 +384,10 @@ describe("git", () => {
       }),
     );
 
-    expect(result.commits).toMatchObject({ truncated: false });
+    expect(result.commits).toMatchObject({
+      commits: [{ subject: "Speed up fsearch" }],
+      truncated: false,
+    });
     const workingTree = result.diff.sources.find((source) => source.kind === "working-tree");
     expect(workingTree?.diff).toContain("+now faster");
     expect(result.contents).toEqual({
@@ -417,19 +424,26 @@ describe("git", () => {
           id: "git-folders.running",
           value: [{ folder: work, thread: "thread-2", title: "Index the home folder" }],
         });
-        const busy = yield* refusal("git.switch", { folder: work, name: "main" }, AUTO_AGENT);
-        const busyCreate = yield* refusal(
-          "git.createBranch",
-          { folder: work, name: "ranking", switch: true },
-          AUTO_AGENT,
+        const { busy, busyCreate, busyPull, ownThread } = yield* Effect.gen(function* () {
+          return {
+            busy: yield* refusal("git.switch", { folder: work, name: "main" }, AUTO_AGENT),
+            busyCreate: yield* refusal(
+              "git.createBranch",
+              { folder: work, name: "ranking", switch: true },
+              AUTO_AGENT,
+            ),
+            busyPull: yield* refusal("git.pull", { folder: work }),
+            ownThread: yield* invoke(
+              "git.switch",
+              { folder: work, name: "main" },
+              { ...AUTO_AGENT, thread: "thread-2" },
+            ),
+          };
+        }).pipe(
+          Effect.ensuring(
+            Effect.ignore(invoke("settings.set", { id: "git-folders.running", value: [] })),
+          ),
         );
-        const busyPull = yield* refusal("git.pull", { folder: work });
-        const ownThread = yield* invoke(
-          "git.switch",
-          { folder: work, name: "main" },
-          { ...AUTO_AGENT, thread: "thread-2" },
-        );
-        yield* invoke("settings.set", { id: "git-folders.running", value: [] });
         const noRemote = yield* refusal("git.push", { folder: local });
         const relative = yield* refusal("git.refresh", { folder: "fsearch" });
         return {

@@ -119,12 +119,12 @@ const hold = Command.make("echo.hold", {
   expose: ["cli"],
 });
 
-/** The `echo.hold` calls running now: they wait for `release`, and `full` completes at 32. */
-const holding = {
+const freshHolding = () => ({
   running: 0,
   full: Deferred.makeUnsafe<void>(),
   release: Deferred.makeUnsafe<void>(),
-};
+});
+let holding = freshHolding();
 
 const ticks = SdkStream.make("echo.ticks", {
   title: "Ticks",
@@ -151,6 +151,7 @@ const danger = SdkStream.make("echo.danger", {
 
 /** Registers echo's commands and streams for the rest of the test. */
 const registerEcho = Effect.gen(function* () {
+  holding = freshHolding();
   const registry = yield* SdkRegistry;
   yield* Effect.gen(function* () {
     yield* Command.handle(callerOf, (_, caller) => Effect.succeed(JSON.stringify(caller)));

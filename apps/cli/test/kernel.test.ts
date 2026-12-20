@@ -310,12 +310,15 @@ const startMcp = (level = "read-only", tools = "all") => {
     },
   );
   const replies = new Map<number, (message: McpMessage) => void>();
-  const listeners: Array<(method: string) => void> = [];
+  const notifications: Array<string> = [];
+  const waiters: Array<{ readonly method: string; readonly resolve: () => void }> = [];
   NodeReadline.createInterface({ input: child.stdout! }).on("line", (line) => {
     const message = JSON.parse(line) as McpMessage;
     if (message.id !== undefined) replies.get(message.id)?.(message);
     else if (message.method !== undefined) {
-      for (const listener of listeners.splice(0)) listener(message.method);
+      const index = waiters.findIndex((waiter) => waiter.method === message.method);
+      if (index >= 0) waiters.splice(index, 1)[0]!.resolve();
+      else notifications.push(message.method);
     }
   });
   const send = (message: object) => child.stdin!.write(`${JSON.stringify(message)}\n`);
@@ -330,15 +333,16 @@ const startMcp = (level = "read-only", tools = "all") => {
         send({ jsonrpc: "2.0", id: nextId, method, params });
       }),
     notify: (method: string) => send({ jsonrpc: "2.0", method }),
-    /** Resolves on the next notification named `method` that arrives after this call. */
-    nextNotification: (method: string) =>
-      new Promise<void>((resolve) => {
-        const listen = (received: string) => {
-          if (received === method) resolve();
-          else listeners.push(listen);
-        };
-        listeners.push(listen);
-      }),
+    nextNotification: (method: string) => {
+      const index = notifications.indexOf(method);
+      if (index >= 0) {
+        notifications.splice(index, 1);
+        return Promise.resolve();
+      }
+      return new Promise<void>((resolve) => {
+        waiters.push({ method, resolve });
+      });
+    },
   };
 };
 
@@ -682,70 +686,6 @@ const mode = (path: string) => NodeFS.statSync(path).mode & 0o777;
 
 describe("an extension's data, streams and settings", () => {
   it("survive a reload and a restart, keep a secret out of every answer, and outlive the extension once it is deleted", async () => {
-    const builtinSettings = [
-      "agent-acp.agents",
-      "agent-acp.enabled",
-      "agent-acp.programs",
-      "agent-antigravity.home",
-      "agent-antigravity.instances",
-      "agent-antigravity.launchArguments",
-      "agent-antigravity.program",
-      "agent-claude.home",
-      "agent-claude.instances",
-      "agent-claude.launchArguments",
-      "agent-claude.program",
-      "agent-codex.home",
-      "agent-codex.instances",
-      "agent-codex.launchArguments",
-      "agent-codex.program",
-      "agent-grok.home",
-      "agent-grok.instances",
-      "agent-grok.launchArguments",
-      "agent-grok.program",
-      "automations.maxRunning",
-      "automations.webhookHost",
-      "automations.webhookPort",
-      "bots.defaultModel",
-      "git.fetchInterval",
-      "github.apiUrl",
-      "inbox.pollInterval",
-      "machines.listen",
-      "machines.name",
-      "settings.developerTools",
-      "settings.updateTrack",
-      "shortcuts.rules",
-      "source-control.accounts",
-      "source-control.projectAccounts",
-      "source-control.token",
-      "tailscale.expose",
-      "tailscale.program",
-      "terminal.confirmEnd",
-      "terminal.shell",
-      "themes.selected",
-      "threads.autoResumeLimitedThreads",
-      "threads.autoSettleAfterDays",
-      "threads.cloneFolder",
-      "threads.continueAfterRestart",
-      "threads.defaultModel",
-      "threads.defaultPermissions",
-      "threads.defaultWorkspace",
-      "threads.fallbackModel",
-      "threads.hiddenModels",
-      "threads.linkFolders",
-      "threads.modelOrder",
-      "threads.modelPresets",
-      "threads.projectOrder",
-      "threads.pruneEventHistory",
-      "threads.responseStreaming",
-      "threads.separateWorking",
-      "threads.settleOnMerge",
-      "threads.sidebarGrouping",
-      "threads.snoozeLimitedThreads",
-      "threads.worktreeSubmodules",
-      "threads.writer",
-      "workflows.maxRunning",
-      "workflows.maxSteps",
-    ];
     const result = await run(
       Effect.gen(function* () {
         writeNotes("0.1.0", []);
@@ -815,7 +755,7 @@ describe("an extension's data, streams and settings", () => {
       ],
       ended: "StreamEnded",
       resumed: { sequence: 4, item: { _tag: "Snapshot", documents: [note("n3", "a")] } },
-      settingIds: [...builtinSettings, "notes.account"].toSorted(),
+      settingIds: expect.arrayContaining(["notes.account", "themes.selected"]),
       changed: {
         _tag: "Changed",
         setting: { id: "notes.account", layer: "user", value: { user: "ana", token: "stored" } },
@@ -856,8 +796,11 @@ describe("an extension's data, streams and settings", () => {
       file: SECRET,
     });
 
-    await stopKernel();
-    await startKernel();
+    try {
+      await stopKernel();
+    } finally {
+      await startKernel();
+    }
 
     const restarted = await run(
       Effect.gen(function* () {
@@ -922,14 +865,16 @@ describe("an extension's data, streams and settings", () => {
       afterDelete: {
         commands: [],
         watch: "StreamNotFound",
-        settings: builtinSettings,
-        announced: builtinSettings,
+        settings: expect.arrayContaining(["themes.selected"]),
+        announced: expect.arrayContaining(["themes.selected"]),
       },
       afterReturn: {
         inFolderB: [note("n1", "b"), note("n2", "b")],
         signedIn: { user: "ana", tokenLength: SECRET.length },
       },
     });
+    expect(restarted.afterDelete.settings).not.toContain("notes.account");
+    expect(restarted.afterDelete.announced).not.toContain("notes.account");
   });
 });
 

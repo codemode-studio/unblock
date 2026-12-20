@@ -117,6 +117,32 @@ const runsOf = (automationId: string) =>
     (listed) => (listed as { runs: ReadonlyArray<{ depth: number }> }).runs,
   );
 
+const waitAutomations = (ids: ReadonlyArray<string>) =>
+  Effect.gen(function* () {
+    const client = yield* KernelClient.KernelClient;
+    yield* client["stream.subscribe"]({ id: "automations.all", input: {} }).pipe(
+      Stream.scan(
+        (): ReadonlySet<string> => new Set(),
+        (seen, { item }) => {
+          const doc = item as {
+            _tag?: string;
+            documents?: ReadonlyArray<{ id: string }>;
+            document?: { id: string };
+          };
+          const next = new Set(seen);
+          if (doc._tag === "Snapshot") {
+            for (const entry of doc.documents ?? []) next.add(entry.id);
+          } else if (doc._tag === "Put" && doc.document !== undefined) {
+            next.add(doc.document.id);
+          }
+          return next;
+        },
+      ),
+      Stream.filter((seen) => ids.every((id) => seen.has(id))),
+      Stream.runHead,
+    );
+  });
+
 const waitActive = Effect.gen(function* () {
   const client = yield* KernelClient.KernelClient;
   yield* client["extension.watch"]().pipe(
@@ -179,26 +205,43 @@ describe("events bus, topic triggers, @mentions and bot-to-bot chats", () => {
           const { project } = (yield* invoke("projects.add", { folder })) as {
             project: { id: string };
           };
-          const { threadId } = (yield* invoke("threads.create", {
-            folder,
-            modelSelection: MODEL,
-            accessMode: "auto-accept-edits",
-          })) as { threadId: string };
-          const agent: Caller = { who: "agent", level: "auto-accept-edits", thread: threadId };
+          const agent: Caller = { who: "agent", level: "auto-accept-edits", thread: "spoof-t1" };
           const high = yield* publisherOn(project.id, "High", "auto", "spoof.ping", "spoof.high");
-          yield* publisherOn(project.id, "Low", "auto-accept-edits", "spoof.ping", "spoof.low");
+          const low = yield* publisherOn(
+            project.id,
+            "Low",
+            "auto-accept-edits",
+            "spoof.ping",
+            "spoof.low",
+          );
+          const marker = yield* publisherOn(
+            project.id,
+            "Marker",
+            "auto-accept-edits",
+            "spoof.marker",
+            "spoof.marked",
+          );
+          yield* waitAutomations([high, low, marker]);
           const next = yield* following("spoof.*");
 
           const spoofed = (yield* invokeAs(agent, "events.publish", {
             topic: "spoof.ping",
             source: "inbox",
           })) as Published;
-          const afterAgent = [yield* next, yield* next].map((event) => event.topic);
+          yield* invoke("events.publish", { topic: "spoof.marker" });
+          const seenAfterAgent: Array<string> = [];
+          while (
+            !seenAfterAgent.includes("spoof.low") ||
+            !seenAfterAgent.includes("spoof.marked")
+          ) {
+            seenAfterAgent.push((yield* next).topic);
+          }
           const highRunsAfterAgent = (yield* runsOf(high)).length;
 
           yield* invoke("events.publish", { topic: "spoof.ping" });
           let fromHigh = yield* next;
           while (fromHigh.topic !== "spoof.high") fromHigh = yield* next;
+          const highRunsAfterPerson = (yield* runsOf(high)).length;
 
           const personSub = (yield* invoke("events.subscribe", { pattern: "spoof.*" })) as {
             subscription: { id: string };
@@ -221,8 +264,11 @@ describe("events bus, topic triggers, @mentions and bot-to-bot chats", () => {
 
           return {
             spoofedSource: spoofed.event.source,
-            afterAgent,
+            afterAgent: seenAfterAgent.filter(
+              (topic) => topic !== "spoof.marker" && topic !== "spoof.marked",
+            ),
             highRunsAfterAgent,
+            highRunsAfterPerson,
             automationSource: fromHigh.source,
             foreign,
             own: own.removed,
@@ -232,6 +278,7 @@ describe("events bus, topic triggers, @mentions and bot-to-bot chats", () => {
       );
 
       expect(result.highRunsAfterAgent).toBe(0);
+      expect(result.highRunsAfterPerson).toBe(1);
       expect(result.afterAgent).toEqual(["spoof.ping", "spoof.low"]);
       expect(result.spoofedSource).toBe("agent:inbox");
       expect(result.automationSource).toBe("automations");
@@ -255,7 +302,8 @@ describe("events bus, topic triggers, @mentions and bot-to-bot chats", () => {
         const first = yield* on("First", undefined, "chain.second");
         const second = yield* on("Second", "chain.second", "chain.third");
         const third = yield* on("Third", "chain.third", "chain.fourth");
-        yield* on("Marker", "chain.end", "chain.ended");
+        const marker = yield* on("Marker", "chain.end", "chain.ended");
+        yield* waitAutomations([first, second, third, marker]);
         const next = yield* following("chain.*");
 
         yield* invoke("automations.run", { automationId: first });
@@ -323,164 +371,171 @@ describe("events bus, topic triggers, @mentions and bot-to-bot chats", () => {
     },
   );
 
-  it(
-    "publishes, lists, subscribes via CLI & RPC, streams live, and fires an events.topic bot routine",
-    SLOW,
-    async () => {
-      const cliPublished = JSON.parse(
-        runCli([
-          "run",
-          "events.publish",
-          "--input",
-          JSON.stringify({
-            topic: "deploy.started",
-            payload: { env: "staging", repo: "donnes/monodrive" },
-            idempotencyKey: "cli-deploy-1",
-          }),
-        ]),
-      ) as { event: { id: string; seq: number; topic: string }; duplicate: boolean };
-      expect(cliPublished.duplicate).toBe(false);
-      expect(cliPublished.event.topic).toBe("deploy.started");
-
-      const cliListed = JSON.parse(
-        runCli(["run", "events.list", "--input", JSON.stringify({ pattern: "deploy.*" })]),
-      ) as { events: ReadonlyArray<{ id: string }> };
-      expect(cliListed.events.some((e) => e.id === cliPublished.event.id)).toBe(true);
-
-      const result = await run(
-        Effect.gen(function* () {
-          const client = yield* KernelClient.KernelClient;
-          // Subscribe to events.stream for ci.* matching donnes/monodrive
-          const received = yield* Queue.unbounded<StreamItem>();
-          yield* client["stream.subscribe"]({
-            id: "events.stream",
-            input: { pattern: "ci.*", match: { repo: "donnes/monodrive" } },
-          }).pipe(
-            Stream.runForEach((item) => Queue.offer(received, item)),
-            Effect.forkScoped,
-          );
-          const snapshot = yield* Queue.take(received);
-
-          const sub = (yield* invoke("events.subscribe", {
-            pattern: "ci.*",
-            match: { repo: "donnes/monodrive" },
-            subscriber: "chief",
-          })) as { subscription: { id: string }; created: boolean };
-          const subs = (yield* invoke("events.subscriptions", { subscriber: "chief" })) as {
-            subscriptions: ReadonlyArray<{ id: string }>;
-          };
-
-          const { bot } = (yield* invoke("bots.create", {
-            name: "Chief of Staff",
-            instructions: "Triage CI failures concisely.",
-            modelSelection: MODEL,
-            accessMode: "auto-accept-edits",
-          })) as { bot: { id: string } };
-
-          const routine = (yield* invoke("bots.addRoutine", {
-            bot: bot.id,
-            name: "Triage CI failures",
-            triggers: [
-              { kind: "events.topic", topic: "ci.failed", match: { repo: "donnes/monodrive" } },
-            ],
-            prompt: "Inspect the failing CI event.",
-          })) as { automationId: string };
-
-          // Observe the automation in automations.all so the trigger follower has armed it.
-          yield* client["stream.subscribe"]({ id: "automations.all", input: {} }).pipe(
-            Stream.filter(({ item }) => JSON.stringify(item).includes(routine.automationId)),
-            Stream.runHead,
-          );
-
-          // Non-matching repo should not trigger the routine or matching stream
-          yield* invoke("events.publish", {
-            topic: "ci.failed",
-            payload: { repo: "donnes/other" },
-          });
-
-          // Matching event should arrive on events.stream AND trigger the bot routine!
-          const published = (yield* invoke("events.publish", {
-            topic: "ci.failed",
-            payload: { repo: "donnes/monodrive", runId: 901 },
-          })) as { event: { id: string; seq: number } };
-
-          const streamed = yield* Queue.take(received);
-
-          // Observe the bot receiving its threadId on bots.all, then drive its scripted turn.
-          const botThreadId = yield* client["stream.subscribe"]({ id: "bots.all", input: {} }).pipe(
-            Stream.map(({ item }) => {
-              const doc = item as {
-                _tag?: string;
-                documents?: ReadonlyArray<{ id: string; threadId: string | null }>;
-                document?: { id: string; threadId: string | null };
-              };
-              if (doc._tag === "Snapshot") {
-                return doc.documents?.find((d) => d.id === bot.id)?.threadId ?? null;
-              }
-              if (doc._tag === "Put" && doc.document?.id === bot.id) {
-                return doc.document.threadId;
-              }
-              return null;
-            }),
-            Stream.filter((id): id is string => id !== null),
-            Stream.runHead,
-            Effect.map((opt) => (opt._tag === "Some" ? opt.value : "")),
-          );
-
-          const next = (yield* invoke("scripted.next-turn", { threadId: botThreadId })) as {
-            turn: number;
-            text: string;
-          };
-          yield* invoke("scripted.text", {
-            turn: next.turn,
-            itemId: `triage-${next.turn}`,
-            text: "Triaged CI run 901.",
-            completed: true,
-          });
-          yield* invoke("scripted.complete", { turn: next.turn });
-
-          const unsub = (yield* invoke("events.unsubscribe", { id: sub.subscription.id })) as {
-            removed: boolean;
-          };
-
-          return { snapshot, sub, subs, routine, published, streamed, next, unsub };
+  it("publishes and lists events via CLI", SLOW, async () => {
+    const cliPublished = JSON.parse(
+      runCli([
+        "run",
+        "events.publish",
+        "--input",
+        JSON.stringify({
+          topic: "deploy.started",
+          payload: { env: "staging", repo: "donnes/monodrive" },
+          idempotencyKey: "cli-deploy-1",
         }),
-      );
+      ]),
+    ) as { event: { id: string; seq: number; topic: string }; duplicate: boolean };
+    expect(cliPublished.duplicate).toBe(false);
+    expect(cliPublished.event.topic).toBe("deploy.started");
 
-      expect((result.snapshot.item as { kind: string }).kind).toBe("snapshot");
-      expect(result.sub.created).toBe(true);
-      expect(result.subs.subscriptions).toHaveLength(1);
-      expect(result.unsub.removed).toBe(true);
-      expect(result.streamed.item).toMatchObject({
-        kind: "event",
-        event: { id: result.published.event.id, topic: "ci.failed" },
-      });
-      expect(result.next.text).toContain("Inspect the failing CI event.");
-      expect(result.next.text).toContain("donnes/monodrive");
-      expect(result.next.text).toContain("901");
-    },
-  );
+    const cliListed = JSON.parse(
+      runCli(["run", "events.list", "--input", JSON.stringify({ pattern: "deploy.*" })]),
+    ) as { events: ReadonlyArray<{ id: string }> };
+    expect(cliListed.events.some((e) => e.id === cliPublished.event.id)).toBe(true);
+  });
+
+  it("subscribes via RPC, streams live, and fires an events.topic bot routine", SLOW, async () => {
+    const result = await run(
+      Effect.gen(function* () {
+        const client = yield* KernelClient.KernelClient;
+        const received = yield* Queue.unbounded<StreamItem>();
+        yield* client["stream.subscribe"]({
+          id: "events.stream",
+          input: { pattern: "ci.*", match: { repo: "donnes/monodrive" } },
+        }).pipe(
+          Stream.runForEach((item) => Queue.offer(received, item)),
+          Effect.forkScoped,
+        );
+        const snapshot = yield* Queue.take(received);
+
+        const sub = (yield* invoke("events.subscribe", {
+          pattern: "ci.*",
+          match: { repo: "donnes/monodrive" },
+          subscriber: "chief",
+        })) as { subscription: { id: string }; created: boolean };
+        const subs = (yield* invoke("events.subscriptions", { subscriber: "chief" })) as {
+          subscriptions: ReadonlyArray<{ id: string }>;
+        };
+
+        const { bot } = (yield* invoke("bots.create", {
+          name: "Chief of Staff",
+          instructions: "Triage CI failures concisely.",
+          modelSelection: MODEL,
+          accessMode: "auto-accept-edits",
+        })) as { bot: { id: string } };
+
+        const routine = (yield* invoke("bots.addRoutine", {
+          bot: bot.id,
+          name: "Triage CI failures",
+          triggers: [
+            { kind: "events.topic", topic: "ci.failed", match: { repo: "donnes/monodrive" } },
+          ],
+          prompt: "Inspect the failing CI event.",
+        })) as { automationId: string };
+
+        yield* waitAutomations([routine.automationId]);
+
+        yield* invoke("events.publish", {
+          topic: "ci.failed",
+          payload: { repo: "donnes/other" },
+        });
+
+        const published = (yield* invoke("events.publish", {
+          topic: "ci.failed",
+          payload: { repo: "donnes/monodrive", runId: 901 },
+        })) as { event: { id: string; seq: number } };
+
+        const streamed = yield* Queue.take(received);
+
+        const botThreadId = yield* client["stream.subscribe"]({ id: "bots.all", input: {} }).pipe(
+          Stream.map(({ item }) => {
+            const doc = item as {
+              _tag?: string;
+              documents?: ReadonlyArray<{ id: string; threadId: string | null }>;
+              document?: { id: string; threadId: string | null };
+            };
+            if (doc._tag === "Snapshot") {
+              return doc.documents?.find((d) => d.id === bot.id)?.threadId ?? null;
+            }
+            if (doc._tag === "Put" && doc.document?.id === bot.id) {
+              return doc.document.threadId;
+            }
+            return null;
+          }),
+          Stream.filter((id): id is string => id !== null),
+          Stream.runHead,
+          Effect.map((opt) => (opt._tag === "Some" ? opt.value : "")),
+        );
+
+        const next = (yield* invoke("scripted.next-turn", { threadId: botThreadId })) as {
+          turn: number;
+          text: string;
+        };
+        yield* invoke("scripted.text", {
+          turn: next.turn,
+          itemId: `triage-${next.turn}`,
+          text: "Triaged CI run 901.",
+          completed: true,
+        });
+        yield* invoke("scripted.complete", { turn: next.turn });
+
+        const unsub = (yield* invoke("events.unsubscribe", { id: sub.subscription.id })) as {
+          removed: boolean;
+        };
+
+        return { snapshot, sub, subs, routine, published, streamed, next, unsub };
+      }),
+    );
+
+    expect((result.snapshot.item as { kind: string }).kind).toBe("snapshot");
+    expect(result.sub.created).toBe(true);
+    expect(result.subs.subscriptions).toHaveLength(1);
+    expect(result.unsub.removed).toBe(true);
+    expect(result.streamed.item).toMatchObject({
+      kind: "event",
+      event: { id: result.published.event.id, topic: "ci.failed" },
+    });
+    expect(result.next.text).toContain("Inspect the failing CI event.");
+    expect(result.next.text).toContain("donnes/monodrive");
+    expect(result.next.text).toContain("901");
+  });
 
   it(
-    "handles @thread and @bot mentions, records pair chat + activity, emits events, and enforces caller access",
+    "enforces caller access over MCP for events_publish and bots_send mentions",
     SLOW,
     async () => {
-      const repoDir = NodePath.join(home, "mention-repo");
+      const repoDir = NodePath.join(home, "mcp-access-repo");
       NodeFS.mkdirSync(repoDir, { recursive: true });
 
       const result = await run(
         Effect.gen(function* () {
-          const { threadId: codingThreadId } = (yield* invoke("threads.create", {
-            folder: repoDir,
-            modelSelection: MODEL,
-            accessMode: "auto-accept-edits",
-            title: "Fix checkout crash on resume",
-          })) as { threadId: string };
+          const [{ threadId: codingThreadId }, { bot: peerBot }, { bot: rootBot }] =
+            yield* Effect.all(
+              [
+                invoke("threads.create", {
+                  folder: repoDir,
+                  modelSelection: MODEL,
+                  accessMode: "auto-accept-edits",
+                  title: "Check MCP access",
+                }) as Effect.Effect<{ threadId: string }, unknown, KernelClient.KernelClient>,
+                invoke("bots.create", {
+                  name: "PeerOps",
+                  instructions: "Peer ops.",
+                  modelSelection: MODEL,
+                  accessMode: "auto-accept-edits",
+                }) as Effect.Effect<{ bot: { id: string } }, unknown, KernelClient.KernelClient>,
+                invoke("bots.create", {
+                  name: "RootOps",
+                  instructions: "High-privilege ops.",
+                  modelSelection: MODEL,
+                  accessMode: "full-access",
+                }) as Effect.Effect<{ bot: { id: string } }, unknown, KernelClient.KernelClient>,
+              ],
+              { concurrency: "unbounded" },
+            );
 
-          // Give the coding thread one turn so readThreadSummary has real context
           yield* invoke("threads.send", {
             threadId: codingThreadId,
-            text: "Checkout crashes with EXC_BAD_ACCESS after resume.",
+            text: "Check access.",
           });
           const codingTurn = (yield* invoke("scripted.next-turn", {
             threadId: codingThreadId,
@@ -488,36 +543,6 @@ describe("events bus, topic triggers, @mentions and bot-to-bot chats", () => {
             turn: number;
             mcp?: { url: string; authorization: string };
           };
-          yield* invoke("scripted.text", {
-            turn: codingTurn.turn,
-            itemId: `coding-${codingTurn.turn}`,
-            text: "Found a dangling delegate in CheckoutSheet.",
-            completed: true,
-          });
-
-          // Create bots for this test (independent of previous test)
-          const { bot: coordinator } = (yield* invoke("bots.create", {
-            name: "Coordinator",
-            instructions: "Coordinate fixes.",
-            modelSelection: MODEL,
-            accessMode: "auto-accept-edits",
-          })) as { bot: { id: string } };
-          const { bot: shipwright } = (yield* invoke("bots.create", {
-            name: "Shipwright",
-            instructions: "Open focused fix PRs.",
-            modelSelection: MODEL,
-            accessMode: "auto-accept-edits",
-          })) as { bot: { id: string } };
-          const { bot: rootBot } = (yield* invoke("bots.create", {
-            name: "RootOps",
-            instructions: "High-privilege ops.",
-            modelSelection: MODEL,
-            accessMode: "full-access",
-          })) as { bot: { id: string } };
-
-          // Verify via MCP inside codingThreadId (which has auto-accept-edits):
-          // 1. events_publish & events_list work via MCP
-          // 2. bots_send mentioning a full-access bot (RootOps) is REFUSED!
           if (!codingTurn.mcp) throw new Error("Expected MCP session on scripted turn");
           const mcpClient = yield* Effect.promise(() =>
             connect(codingTurn.mcp!.url, codingTurn.mcp!.authorization),
@@ -530,14 +555,72 @@ describe("events bus, topic triggers, @mentions and bot-to-bot chats", () => {
           );
           const mcpRefused = yield* Effect.promise(() =>
             mcpClient.call("bots_send", {
-              bot: shipwright.id,
+              bot: peerBot.id,
               text: "Trying to escalate",
               mentions: [{ kind: "bot", id: rootBot.id }],
             }),
           );
           yield* invoke("scripted.complete", { turn: codingTurn.turn });
+          yield* invoke("threads.wait", { threadId: codingThreadId, timeoutSeconds: 10 });
+          return { mcpPub, mcpRefused };
+        }),
+      );
 
-          // Send a message to Coordinator mentioning both the coding thread AND @Shipwright
+      expect(result.mcpPub.isError).toBe(false);
+      expect(result.mcpRefused.isError).toBe(true);
+    },
+  );
+
+  it(
+    "handles @thread and @bot mentions, records pair chat + activity, and emits events",
+    SLOW,
+    async () => {
+      const repoDir = NodePath.join(home, "mention-repo");
+      NodeFS.mkdirSync(repoDir, { recursive: true });
+
+      const result = await run(
+        Effect.gen(function* () {
+          const [{ threadId: codingThreadId }, { bot: coordinator }, { bot: shipwright }] =
+            yield* Effect.all(
+              [
+                invoke("threads.create", {
+                  folder: repoDir,
+                  modelSelection: MODEL,
+                  accessMode: "auto-accept-edits",
+                  title: "Fix checkout crash on resume",
+                }) as Effect.Effect<{ threadId: string }, unknown, KernelClient.KernelClient>,
+                invoke("bots.create", {
+                  name: "Coordinator",
+                  instructions: "Coordinate fixes.",
+                  modelSelection: MODEL,
+                  accessMode: "auto-accept-edits",
+                }) as Effect.Effect<{ bot: { id: string } }, unknown, KernelClient.KernelClient>,
+                invoke("bots.create", {
+                  name: "Shipwright",
+                  instructions: "Open focused fix PRs.",
+                  modelSelection: MODEL,
+                  accessMode: "auto-accept-edits",
+                }) as Effect.Effect<{ bot: { id: string } }, unknown, KernelClient.KernelClient>,
+              ],
+              { concurrency: "unbounded" },
+            );
+
+          yield* invoke("threads.send", {
+            threadId: codingThreadId,
+            text: "Checkout crashes with EXC_BAD_ACCESS after resume.",
+          });
+          const codingTurn = (yield* invoke("scripted.next-turn", {
+            threadId: codingThreadId,
+          })) as { turn: number };
+          yield* invoke("scripted.text", {
+            turn: codingTurn.turn,
+            itemId: `coding-${codingTurn.turn}`,
+            text: "Found a dangling delegate in CheckoutSheet.",
+            completed: true,
+          });
+          yield* invoke("scripted.complete", { turn: codingTurn.turn });
+          yield* invoke("threads.wait", { threadId: codingThreadId, timeoutSeconds: 10 });
+
           const sent = (yield* invoke("bots.send", {
             bot: coordinator.id,
             text: "Loop in Shipwright and check this checkout crash.",
@@ -551,39 +634,64 @@ describe("events bus, topic triggers, @mentions and bot-to-bot chats", () => {
             deliveredTo?: ReadonlyArray<{ botId: string; threadId: string }>;
           };
 
-          const chiefTurn = (yield* invoke("scripted.next-turn", { threadId: sent.threadId })) as {
-            turn: number;
-            text: string;
-          };
-          yield* invoke("scripted.complete", { turn: chiefTurn.turn });
-
           const peerThreadId = sent.deliveredTo?.[0]?.threadId;
           if (!peerThreadId) throw new Error("Expected auto-delivery to Shipwright");
-          const shipTurn = (yield* invoke("scripted.next-turn", { threadId: peerThreadId })) as {
-            turn: number;
-            text: string;
-          };
-          yield* invoke("scripted.complete", { turn: shipTurn.turn });
 
-          const chiefActivity = (yield* invoke("bots.activity", { bot: coordinator.id })) as {
-            activities: ReadonlyArray<{ kind: string; peerBotName?: string }>;
-          };
-          const shipActivity = (yield* invoke("bots.activity", { bot: shipwright.id })) as {
-            activities: ReadonlyArray<{ kind: string; peerBotName?: string }>;
-          };
-          const pair = (yield* invoke("bots.pairMessages", {
-            botA: coordinator.id,
-            botB: shipwright.id,
-          })) as {
-            messages: ReadonlyArray<{ fromBotName: string; toBotName: string; text: string }>;
-          };
-          const busEvents = (yield* invoke("events.list", { pattern: "bot.*" })) as {
-            events: ReadonlyArray<{ topic: string }>;
-          };
+          const [chiefTurn, shipTurn] = yield* Effect.all(
+            [
+              invoke("scripted.next-turn", { threadId: sent.threadId }) as Effect.Effect<
+                { turn: number; text: string },
+                unknown,
+                KernelClient.KernelClient
+              >,
+              invoke("scripted.next-turn", { threadId: peerThreadId }) as Effect.Effect<
+                { turn: number; text: string },
+                unknown,
+                KernelClient.KernelClient
+              >,
+            ],
+            { concurrency: "unbounded" },
+          );
+          yield* Effect.all(
+            [
+              invoke("scripted.complete", { turn: chiefTurn.turn }),
+              invoke("scripted.complete", { turn: shipTurn.turn }),
+            ],
+            { concurrency: "unbounded" },
+          );
+
+          const [chiefActivity, shipActivity, pair, busEvents] = yield* Effect.all(
+            [
+              invoke("bots.activity", { bot: coordinator.id }) as Effect.Effect<
+                { activities: ReadonlyArray<{ kind: string; peerBotName?: string }> },
+                unknown,
+                KernelClient.KernelClient
+              >,
+              invoke("bots.activity", { bot: shipwright.id }) as Effect.Effect<
+                { activities: ReadonlyArray<{ kind: string; peerBotName?: string }> },
+                unknown,
+                KernelClient.KernelClient
+              >,
+              invoke("bots.pairMessages", {
+                botA: coordinator.id,
+                botB: shipwright.id,
+              }) as Effect.Effect<
+                {
+                  messages: ReadonlyArray<{ fromBotName: string; toBotName: string; text: string }>;
+                },
+                unknown,
+                KernelClient.KernelClient
+              >,
+              invoke("events.list", { pattern: "bot.*" }) as Effect.Effect<
+                { events: ReadonlyArray<{ topic: string }> },
+                unknown,
+                KernelClient.KernelClient
+              >,
+            ],
+            { concurrency: "unbounded" },
+          );
 
           return {
-            mcpPub,
-            mcpRefused,
             sent,
             chiefTurn,
             shipTurn,
@@ -595,8 +703,6 @@ describe("events bus, topic triggers, @mentions and bot-to-bot chats", () => {
         }),
       );
 
-      expect(result.mcpPub.isError).toBe(false);
-      expect(result.mcpRefused.isError).toBe(true);
       expect(result.sent.deliveredTo).toHaveLength(1);
       expect(result.chiefTurn.text).toContain("Fix checkout crash on resume");
       expect(result.chiefTurn.text).toContain("Found a dangling delegate in CheckoutSheet.");

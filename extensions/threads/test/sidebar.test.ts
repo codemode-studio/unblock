@@ -541,11 +541,12 @@ describe("the sidebar's changes", () => {
       );
 
       yield* sidebar.offer(updated(2, { ...first, pinnedAt: at(NOW), title: "Pinned" }));
-      const moved = yield* sidebar.take;
-      assert.strictEqual(moved.kind, "row.updated");
-      assert.strictEqual(moved.kind === "row.updated" ? moved.row.section : null, "pinned");
-      yield* Effect.yieldNow;
-      assert.isTrue(yield* sidebar.idle);
+      const moved = yield* sidebar.takeSequenced;
+      assert.strictEqual(moved.item.kind, "row.updated");
+      assert.strictEqual(
+        moved.item.kind === "row.updated" ? moved.item.row.section : null,
+        "pinned",
+      );
 
       yield* sidebar.offer({
         kind: "thread.removed",
@@ -553,7 +554,9 @@ describe("the sidebar's changes", () => {
         sequence: 3,
         threadId: ThreadId.make("first"),
       });
-      assert.deepStrictEqual(yield* sidebar.take, {
+      const removed = yield* sidebar.takeSequenced;
+      assert.strictEqual(removed.sequence, moved.sequence + 1);
+      assert.deepStrictEqual(removed.item, {
         kind: "row.removed",
         threadId: ThreadId.make("first"),
       });

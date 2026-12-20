@@ -5,7 +5,7 @@ import * as KernelClient from "@unblock/client";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";
-import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vite-plus/test";
 
 import { invoke, invokeAs, type ScriptedKernel, start, why } from "./scripted-kernel.ts";
 
@@ -82,6 +82,13 @@ afterAll(async () => {
 });
 
 describe("keyboard shortcuts", () => {
+  afterEach(async () => {
+    await kernel.run(
+      Effect.ignore(invoke("shortcuts.reset", { layer: "space" })).pipe(
+        Effect.andThen(Effect.ignore(invoke("shortcuts.reset", { layer: "user" }))),
+      ),
+    );
+  });
   it("starts from T3 Code's defaults for the commands the desktop has", SLOW, async () => {
     const listed = await kernel.run(invoke<Snapshot>("shortcuts.list", {}));
 

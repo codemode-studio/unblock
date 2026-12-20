@@ -21,6 +21,7 @@ import { connect } from "./http-mcp.ts";
 import { invoke, invokeAs, repository, scripted, start, why } from "./scripted-kernel.ts";
 import { overMcp } from "./stdio-mcp.ts";
 import { SYSTEM_SHELL } from "./system-shell.ts";
+import { runOptions } from "./test-signal.ts";
 
 const MAIN = NodeURL.fileURLToPath(new URL("../src/main.ts", import.meta.url));
 const SLOW = { timeout: 120_000 };
@@ -92,10 +93,24 @@ const until = (predicate: (all: ReadonlyMap<string, ExtensionStatus>) => boolean
   });
 
 const un = (env: Readonly<Record<string, string>>, args: ReadonlyArray<string>) =>
-  NodeChildProcess.spawnSync(process.execPath, [MAIN, ...args], {
-    env: { ...process.env, UNBLOCK_MACHINE: "", UNBLOCK_LOG_LEVEL: "", ...env },
-    encoding: "utf8",
-  });
+  new Promise<{ readonly status: number | null; readonly stdout: string; readonly stderr: string }>(
+    (resolve) => {
+      const signal = runOptions()?.signal;
+      NodeChildProcess.execFile(
+        process.execPath,
+        [MAIN, ...args],
+        {
+          env: { ...process.env, UNBLOCK_MACHINE: "", UNBLOCK_LOG_LEVEL: "", ...env },
+          encoding: "utf8",
+          ...(signal === undefined ? {} : { signal }),
+        },
+        (error, stdout, stderr) => {
+          const status = error === null ? 0 : typeof error.code === "number" ? error.code : null;
+          resolve({ status, stdout, stderr });
+        },
+      );
+    },
+  );
 
 const watch = (input: object) =>
   Effect.gen(function* () {
@@ -432,136 +447,148 @@ describe("terminal.runScript", () => {
             workspace: { type: "folder" },
           });
 
-          const client = yield* KernelClient.KernelClient;
-          const commands = yield* client["command.list"]();
-          const descriptor = commands.find((entry) => entry.id === "terminal.runScript");
-
-          const ownAgent: Caller = { who: "agent", thread: mine.threadId, level: "auto" };
-          const ownAgentLow: Caller = {
-            who: "agent",
-            thread: mine.threadId,
-            level: "auto-accept-edits",
-          };
-          const otherAgent: Caller = {
-            who: "agent",
-            thread: other.threadId,
-            level: "full-access",
-          };
-
-          const persons = yield* invoke<Terminal>("terminal.open", { threadId: mine.threadId });
-          const byOwnAgent = yield* invokeAs<RanScript>(ownAgent, "terminal.runScript", {
-            threadId: mine.threadId,
-            scriptId: "cred",
-          });
-          const againOwnAgent = yield* invokeAs<RanScript>(ownAgent, "terminal.runScript", {
-            threadId: mine.threadId,
-            scriptId: "cred",
-          });
-          const byOwnAgentLow = yield* why(
-            invokeAs(ownAgentLow, "terminal.runScript", {
-              threadId: mine.threadId,
-              scriptId: "cred",
-            }),
-          );
-          const byOtherAgent = yield* why(
-            invokeAs(otherAgent, "terminal.runScript", {
-              threadId: mine.threadId,
-              scriptId: "cred",
-            }),
-          );
-          const byPersonLow = yield* why(
-            invokeAs({ who: "person", level: "auto-accept-edits" }, "terminal.runScript", {
-              threadId: mine.threadId,
-              scriptId: "cred",
-            }),
-          );
-          const byBotLow = yield* why(
-            invokeAs({ who: "bot", level: "auto-accept-edits" }, "terminal.runScript", {
-              threadId: other.threadId,
-              scriptId: "cred",
-            }),
-          );
-          const byBotOtherThread = yield* why(
-            invokeAs(
-              { who: "bot", thread: other.threadId, level: "full-access" },
-              "terminal.runScript",
-              { threadId: mine.threadId, scriptId: "cred" },
-            ),
-          );
-          const byBotFull = yield* invokeAs<RanScript>(
-            { who: "bot", level: "full-access" },
-            "terminal.runScript",
-            { threadId: other.threadId, scriptId: "cred" },
-          );
-
-          const fencedLink = yield* linkAs("fenced-link", "auto-accept-edits");
-          const fencedCommands = yield* fencedLink.list();
-          const byFencedLink = yield* why(
-            fencedLink.invoke("terminal.runScript", {
-              threadId: other.threadId,
-              scriptId: "cred",
-            }),
-          );
-          const fullLink = yield* linkAs("full-link", "full-access");
-          const byFullLink = yield* fullLink.invoke<RanScript>("terminal.runScript", {
-            threadId: other.threadId,
-            scriptId: "cred",
+          const closeAll = Effect.gen(function* () {
+            for (const threadId of [mine.threadId, other.threadId]) {
+              const listed = yield* invoke<{ terminals: ReadonlyArray<Terminal> }>(
+                "terminal.list",
+                { threadId },
+              ).pipe(Effect.orElseSucceed(() => ({ terminals: [] as ReadonlyArray<Terminal> })));
+              for (const terminal of listed.terminals) {
+                yield* invoke("terminal.close", {
+                  threadId: terminal.threadId,
+                  terminalId: terminal.terminalId,
+                }).pipe(Effect.ignore);
+              }
+            }
+            yield* invoke("settings.reset", { id: "machines.listen" }).pipe(Effect.ignore);
           });
 
-          const key = { threadId: mine.threadId, terminalId: persons.terminalId };
-          const watcher = yield* watch(key);
-          const attachmentId = yield* watcher.attachment;
-          const running = yield* invokeAs<RanScript>(ownAgent, "terminal.runScript", {
-            ...key,
-            scriptId: "slow",
-            timeoutSeconds: 120,
-          }).pipe(Effect.forkScoped);
-          yield* watcher.shows("script-started");
-          yield* invoke("terminal.control", { ...key, attachmentId, cols: 80, rows: 24 });
-          const taken = yield* Fiber.join(running);
-          yield* invoke("terminal.write", { ...key, data: "\u0003", attachmentId });
+          return yield* Effect.gen(function* () {
+            const client = yield* KernelClient.KernelClient;
+            const commands = yield* client["command.list"]();
+            const descriptor = commands.find((entry) => entry.id === "terminal.runScript");
 
-          const listedMine = yield* invoke<{ terminals: ReadonlyArray<Terminal> }>(
-            "terminal.list",
-            {
+            const ownAgent: Caller = { who: "agent", thread: mine.threadId, level: "auto" };
+            const ownAgentLow: Caller = {
+              who: "agent",
+              thread: mine.threadId,
+              level: "auto-accept-edits",
+            };
+            const otherAgent: Caller = {
+              who: "agent",
+              thread: other.threadId,
+              level: "full-access",
+            };
+
+            const persons = yield* invoke<Terminal>("terminal.open", { threadId: mine.threadId });
+            const byOwnAgent = yield* invokeAs<RanScript>(ownAgent, "terminal.runScript", {
               threadId: mine.threadId,
-            },
-          );
-          const listedOther = yield* invoke<{ terminals: ReadonlyArray<Terminal> }>(
-            "terminal.list",
-            { threadId: other.threadId },
-          );
-          for (const terminal of [...listedMine.terminals, ...listedOther.terminals]) {
-            yield* invoke("terminal.close", {
-              threadId: terminal.threadId,
-              terminalId: terminal.terminalId,
+              scriptId: "cred",
             });
-          }
+            const againOwnAgent = yield* invokeAs<RanScript>(ownAgent, "terminal.runScript", {
+              threadId: mine.threadId,
+              scriptId: "cred",
+            });
+            const byOwnAgentLow = yield* why(
+              invokeAs(ownAgentLow, "terminal.runScript", {
+                threadId: mine.threadId,
+                scriptId: "cred",
+              }),
+            );
+            const byOtherAgent = yield* why(
+              invokeAs(otherAgent, "terminal.runScript", {
+                threadId: mine.threadId,
+                scriptId: "cred",
+              }),
+            );
+            const byPersonLow = yield* why(
+              invokeAs({ who: "person", level: "auto-accept-edits" }, "terminal.runScript", {
+                threadId: mine.threadId,
+                scriptId: "cred",
+              }),
+            );
+            const byBotLow = yield* why(
+              invokeAs({ who: "bot", level: "auto-accept-edits" }, "terminal.runScript", {
+                threadId: other.threadId,
+                scriptId: "cred",
+              }),
+            );
+            const byBotOtherThread = yield* why(
+              invokeAs(
+                { who: "bot", thread: other.threadId, level: "full-access" },
+                "terminal.runScript",
+                { threadId: mine.threadId, scriptId: "cred" },
+              ),
+            );
+            const byBotFull = yield* invokeAs<RanScript>(
+              { who: "bot", level: "full-access" },
+              "terminal.runScript",
+              { threadId: other.threadId, scriptId: "cred" },
+            );
 
-          return {
-            descriptor: descriptor as CommandEntry | undefined,
-            persons: persons.terminalId,
-            byOwnAgent,
-            againOwnAgent: againOwnAgent.terminalId,
-            byOwnAgentLow,
-            byOtherAgent,
-            byPersonLow,
-            byBotLow,
-            byBotOtherThread,
-            byBotFull,
-            fencedListed: fencedCommands.some((entry) => entry.id === "terminal.runScript"),
-            byFencedLink,
-            byFullLink,
-            taken,
-            listedMine: listedMine.terminals.map(({ terminalId, openedBy }) => ({
-              terminalId,
-              openedBy,
-            })),
-            listedOther: listedOther.terminals.map(({ terminalId, openedBy }) => ({
-              terminalId,
-              openedBy,
-            })),
-          };
+            const fencedLink = yield* linkAs("fenced-link", "auto-accept-edits");
+            const fencedCommands = yield* fencedLink.list();
+            const byFencedLink = yield* why(
+              fencedLink.invoke("terminal.runScript", {
+                threadId: other.threadId,
+                scriptId: "cred",
+              }),
+            );
+            const fullLink = yield* linkAs("full-link", "full-access");
+            const byFullLink = yield* fullLink.invoke<RanScript>("terminal.runScript", {
+              threadId: other.threadId,
+              scriptId: "cred",
+            });
+
+            const key = { threadId: mine.threadId, terminalId: persons.terminalId };
+            const watcher = yield* watch(key);
+            const attachmentId = yield* watcher.attachment;
+            const running = yield* invokeAs<RanScript>(ownAgent, "terminal.runScript", {
+              ...key,
+              scriptId: "slow",
+              timeoutSeconds: 120,
+            }).pipe(Effect.forkScoped);
+            yield* watcher.shows("script-started");
+            yield* invoke("terminal.control", { ...key, attachmentId, cols: 80, rows: 24 });
+            const taken = yield* Fiber.join(running);
+            yield* invoke("terminal.write", { ...key, data: "\u0003", attachmentId });
+
+            const listedMine = yield* invoke<{ terminals: ReadonlyArray<Terminal> }>(
+              "terminal.list",
+              {
+                threadId: mine.threadId,
+              },
+            );
+            const listedOther = yield* invoke<{ terminals: ReadonlyArray<Terminal> }>(
+              "terminal.list",
+              { threadId: other.threadId },
+            );
+
+            return {
+              descriptor: descriptor as CommandEntry | undefined,
+              persons: persons.terminalId,
+              byOwnAgent,
+              againOwnAgent: againOwnAgent.terminalId,
+              byOwnAgentLow,
+              byOtherAgent,
+              byPersonLow,
+              byBotLow,
+              byBotOtherThread,
+              byBotFull,
+              fencedListed: fencedCommands.some((entry) => entry.id === "terminal.runScript"),
+              byFencedLink,
+              byFullLink,
+              taken,
+              listedMine: listedMine.terminals.map(({ terminalId, openedBy }) => ({
+                terminalId,
+                openedBy,
+              })),
+              listedOther: listedOther.terminals.map(({ terminalId, openedBy }) => ({
+                terminalId,
+                openedBy,
+              })),
+            };
+          }).pipe(Effect.ensuring(closeAll));
         }),
       );
 
@@ -660,96 +687,115 @@ describe("terminal.runScript", () => {
         }),
       );
 
-      const cliOk = un({ UNBLOCK_HOME: kernel.home }, [
-        "run",
-        "terminal.runScript",
-        "--input",
-        JSON.stringify({ threadId: setup.lowThreadId, scriptId: "probe" }),
-      ]);
-      const cliMissing = un({ UNBLOCK_HOME: kernel.home }, [
-        "run",
-        "terminal.runScript",
-        "--input",
-        JSON.stringify({ threadId: setup.lowThreadId, scriptId: "missing" }),
-      ]);
-      const cliAutoAgent = un({ UNBLOCK_HOME: kernel.home, ...setup.autoTurn.environment }, [
-        "run",
-        "terminal.runScript",
-        "--input",
-        JSON.stringify({ threadId: setup.autoThreadId, scriptId: "probe" }),
-      ]);
-      const cliAutoAgentCross = un({ UNBLOCK_HOME: kernel.home, ...setup.autoTurn.environment }, [
-        "run",
-        "terminal.runScript",
-        "--input",
-        JSON.stringify({ threadId: setup.lowThreadId, scriptId: "probe" }),
-      ]);
-      const cliLowAgent = un({ UNBLOCK_HOME: kernel.home, ...setup.lowTurn.environment }, [
-        "run",
-        "terminal.runScript",
-        "--input",
-        JSON.stringify({ threadId: setup.lowThreadId, scriptId: "probe" }),
-      ]);
+      let cliOk: Awaited<ReturnType<typeof un>>;
+      let cliMissing: Awaited<ReturnType<typeof un>>;
+      let cliAutoAgent: Awaited<ReturnType<typeof un>>;
+      let cliAutoAgentCross: Awaited<ReturnType<typeof un>>;
+      let cliLowAgent: Awaited<ReturnType<typeof un>>;
+      let stdioAuto: {
+        hasTool: boolean;
+        called: { content: ReadonlyArray<{ text: string }>; isError?: boolean };
+      };
+      let stdioLow: { content?: ReadonlyArray<{ text: string }>; isError?: boolean } | undefined;
+      let autoTools: ReadonlyArray<string>;
+      let autoOwn: { text: string; isError?: boolean | undefined };
+      let autoCross: { text: string; isError?: boolean | undefined };
+      let lowOwn: { text: string; isError?: boolean | undefined };
 
-      const stdioAuto = await overMcp(
-        kernel.home,
-        async (request) => {
-          const listed = (await request("tools/list")) as {
-            tools: ReadonlyArray<{ name: string }>;
-          };
-          const called = (await request("tools/call", {
-            name: "terminal_runScript",
-            arguments: { threadId: setup.lowThreadId, scriptId: "probe" },
-          })) as { content: ReadonlyArray<{ text: string }>; isError?: boolean };
-          return {
-            hasTool: listed.tools.some((tool) => tool.name === "terminal_runScript"),
-            called,
-          };
-        },
-        "auto",
-      );
-      const stdioLow = await overMcp(
-        kernel.home,
-        async (request) =>
-          (await request("tools/call", {
-            name: "terminal_runScript",
-            arguments: { threadId: setup.lowThreadId, scriptId: "probe" },
-          })) as { content?: ReadonlyArray<{ text: string }>; isError?: boolean } | undefined,
-        "auto-accept-edits",
-      );
+      try {
+        cliOk = await un({ UNBLOCK_HOME: kernel.home }, [
+          "run",
+          "terminal.runScript",
+          "--input",
+          JSON.stringify({ threadId: setup.lowThreadId, scriptId: "probe" }),
+        ]);
+        cliMissing = await un({ UNBLOCK_HOME: kernel.home }, [
+          "run",
+          "terminal.runScript",
+          "--input",
+          JSON.stringify({ threadId: setup.lowThreadId, scriptId: "missing" }),
+        ]);
+        cliAutoAgent = await un({ UNBLOCK_HOME: kernel.home, ...setup.autoTurn.environment }, [
+          "run",
+          "terminal.runScript",
+          "--input",
+          JSON.stringify({ threadId: setup.autoThreadId, scriptId: "probe" }),
+        ]);
+        cliAutoAgentCross = await un({ UNBLOCK_HOME: kernel.home, ...setup.autoTurn.environment }, [
+          "run",
+          "terminal.runScript",
+          "--input",
+          JSON.stringify({ threadId: setup.lowThreadId, scriptId: "probe" }),
+        ]);
+        cliLowAgent = await un({ UNBLOCK_HOME: kernel.home, ...setup.lowTurn.environment }, [
+          "run",
+          "terminal.runScript",
+          "--input",
+          JSON.stringify({ threadId: setup.lowThreadId, scriptId: "probe" }),
+        ]);
 
-      const autoMcp = await connect(setup.autoTurn.mcp!.url, setup.autoTurn.mcp!.authorization);
-      const autoTools = await autoMcp.tools();
-      const autoOwn = await autoMcp.call("terminal_runScript", {
-        threadId: setup.autoThreadId,
-        scriptId: "probe",
-      });
-      const autoCross = await autoMcp.call("terminal_runScript", {
-        threadId: setup.lowThreadId,
-        scriptId: "probe",
-      });
+        stdioAuto = await overMcp(
+          kernel.home,
+          async (request) => {
+            const listed = (await request("tools/list")) as {
+              tools: ReadonlyArray<{ name: string }>;
+            };
+            const called = (await request("tools/call", {
+              name: "terminal_runScript",
+              arguments: { threadId: setup.lowThreadId, scriptId: "probe" },
+            })) as { content: ReadonlyArray<{ text: string }>; isError?: boolean };
+            return {
+              hasTool: listed.tools.some((tool) => tool.name === "terminal_runScript"),
+              called,
+            };
+          },
+          "auto",
+        );
+        stdioLow = await overMcp(
+          kernel.home,
+          async (request) =>
+            (await request("tools/call", {
+              name: "terminal_runScript",
+              arguments: { threadId: setup.lowThreadId, scriptId: "probe" },
+            })) as { content?: ReadonlyArray<{ text: string }>; isError?: boolean } | undefined,
+          "auto-accept-edits",
+        );
 
-      const lowMcp = await connect(setup.lowTurn.mcp!.url, setup.lowTurn.mcp!.authorization);
-      const lowOwn = await lowMcp.call("terminal_runScript", {
-        threadId: setup.lowThreadId,
-        scriptId: "probe",
-      });
+        const autoMcp = await connect(setup.autoTurn.mcp!.url, setup.autoTurn.mcp!.authorization);
+        autoTools = await autoMcp.tools();
+        autoOwn = await autoMcp.call("terminal_runScript", {
+          threadId: setup.autoThreadId,
+          scriptId: "probe",
+        });
+        autoCross = await autoMcp.call("terminal_runScript", {
+          threadId: setup.lowThreadId,
+          scriptId: "probe",
+        });
 
-      await kernel.run(
-        Effect.gen(function* () {
-          yield* invoke("scripted.complete", { turn: setup.autoTurn.turn });
-          yield* invoke("scripted.complete", { turn: setup.lowTurn.turn });
-          for (const threadId of [setup.autoThreadId, setup.lowThreadId]) {
-            const { terminals } = yield* invoke<{ terminals: ReadonlyArray<Terminal> }>(
-              "terminal.list",
-              { threadId },
-            );
-            for (const terminal of terminals) {
-              yield* invoke("terminal.close", { threadId, terminalId: terminal.terminalId });
+        const lowMcp = await connect(setup.lowTurn.mcp!.url, setup.lowTurn.mcp!.authorization);
+        lowOwn = await lowMcp.call("terminal_runScript", {
+          threadId: setup.lowThreadId,
+          scriptId: "probe",
+        });
+      } finally {
+        await kernel.run(
+          Effect.gen(function* () {
+            yield* invoke("scripted.complete", { turn: setup.autoTurn.turn }).pipe(Effect.ignore);
+            yield* invoke("scripted.complete", { turn: setup.lowTurn.turn }).pipe(Effect.ignore);
+            for (const threadId of [setup.autoThreadId, setup.lowThreadId]) {
+              const { terminals } = yield* invoke<{ terminals: ReadonlyArray<Terminal> }>(
+                "terminal.list",
+                { threadId },
+              ).pipe(Effect.orElseSucceed(() => ({ terminals: [] as ReadonlyArray<Terminal> })));
+              for (const terminal of terminals) {
+                yield* invoke("terminal.close", { threadId, terminalId: terminal.terminalId }).pipe(
+                  Effect.ignore,
+                );
+              }
             }
-          }
-        }),
-      );
+          }),
+        );
+      }
 
       expect(cliOk.status, cliOk.stderr).toBe(0);
       expect(JSON.parse(cliOk.stdout)).toMatchObject({

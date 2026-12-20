@@ -180,11 +180,13 @@ describe("calls to a linked machine", () => {
       lost: new RemoteDialer.DialLost({ url: "ws://127.0.0.1:7300/ws" }),
       tooLarge: new RemoteDialer.DialAnswerTooLarge({ url: "ws://127.0.0.1:7300/ws" }),
     };
+    const hung = Deferred.makeUnsafe<void>();
     dialer.answer = (urls) =>
       Effect.succeed(
         dialer.reached(urls[0]!, (id) => {
           const failure = failures[id.split(".")[1] as keyof typeof failures];
-          if (id === "threads.hang") return Effect.never;
+          if (id === "threads.hang")
+            return Effect.andThen(Deferred.succeed(hung, undefined), Effect.never);
           return failure === undefined ? Effect.succeed({ threads: [] }) : Effect.fail(failure);
         }),
       );
@@ -202,6 +204,7 @@ describe("calls to a linked machine", () => {
         const each: Record<string, unknown> = {};
         for (const name of Object.keys(failures)) each[name] = yield* call(`x.${name}`);
         const hanging = yield* Effect.forkChild(call("threads.hang"));
+        yield* Deferred.await(hung);
         yield* TestClock.adjust("330 seconds");
         return { answered, asPerson, each, deadline: yield* Fiber.join(hanging) };
       }),
@@ -354,10 +357,11 @@ describe("calls to a linked machine", () => {
     const dialer = new FakeDialer();
     const direct = "ws://127.0.0.1:7300/ws";
     const fallback = "ws://127.0.0.1:7301/ws";
+    const sleeping = Deferred.makeUnsafe<void>();
     dialer.answer = (urls) =>
-      Effect.as(
-        Effect.sleep("4 seconds"),
-        dialer.reached(urls[1]!, () => Effect.die("unexpected command")),
+      Deferred.succeed(sleeping, undefined).pipe(
+        Effect.andThen(Effect.sleep("4 seconds")),
+        Effect.as(dialer.reached(urls[1]!, () => Effect.die("unexpected command"))),
       );
     const saved = linkTo(BOT_BOX, {
       addresses: [
@@ -369,6 +373,7 @@ describe("calls to a linked machine", () => {
       Effect.gen(function* () {
         const service = yield* links;
         const refreshing = yield* Effect.forkChild(service.refresh!(owner));
+        yield* Deferred.await(sleeping);
         yield* TestClock.adjust("4 seconds");
         return yield* Fiber.join(refreshing);
       }),

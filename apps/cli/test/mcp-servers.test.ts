@@ -1051,7 +1051,11 @@ describe("mcp servers", () => {
         const agent = yield* agentIn(at("vorea"));
         yield* agent.call("mcp-servers_call", { server: "tidy", tool: "echo", arguments: {} });
         yield* finish(agent.turn);
-        yield* invoke("threads.wait", { threadId: agent.threadId, timeoutSeconds: 60 });
+        const waited = yield* invoke<{ timedOut: boolean }>("threads.wait", {
+          threadId: agent.threadId,
+          timeoutSeconds: 60,
+        });
+        expect(waited.timedOut).toBe(false);
         const [started] = notes.started();
         yield* invoke("threads.delete", { threadId: agent.threadId });
         return { pid: started ?? -1, threadId: agent.threadId };
@@ -1080,24 +1084,28 @@ describe("mcp servers", () => {
       }),
     );
     const target = NodePath.join(kernel.home, "spaces", "default", "extensions", "mcp-servers");
-    NodeFS.mkdirSync(NodePath.join(target, "src"), { recursive: true });
-    NodeFS.writeFileSync(
-      NodePath.join(target, "src", "index.ts"),
-      'import { Extension } from "@unblock/sdk";\nimport * as Effect from "effect/Effect";\n\nexport default Extension.make({ activate: Effect.void });\n',
-    );
-    NodeFS.writeFileSync(
-      NodePath.join(target, "extension.json"),
-      JSON.stringify({
-        name: "MCP servers, turned off",
-        version: "0.1.0",
-        description: "Nothing.",
-      }),
-    );
-    await kernel.run(until((all) => all.get("mcp-servers")?.name === "MCP servers, turned off"));
-    const exited = notes.exited().includes(pid);
-    NodeFS.rmSync(target, { recursive: true, force: true });
-    await kernel.run(until((all) => all.get("mcp-servers")?.source === "builtin"));
-    await kernel.run(invoke("mcp-servers.remove", { name: "unloaded" }));
+    let exited = false;
+    try {
+      NodeFS.mkdirSync(NodePath.join(target, "src"), { recursive: true });
+      NodeFS.writeFileSync(
+        NodePath.join(target, "src", "index.ts"),
+        'import { Extension } from "@unblock/sdk";\nimport * as Effect from "effect/Effect";\n\nexport default Extension.make({ activate: Effect.void });\n',
+      );
+      NodeFS.writeFileSync(
+        NodePath.join(target, "extension.json"),
+        JSON.stringify({
+          name: "MCP servers, turned off",
+          version: "0.1.0",
+          description: "Nothing.",
+        }),
+      );
+      await kernel.run(until((all) => all.get("mcp-servers")?.name === "MCP servers, turned off"));
+      exited = notes.exited().includes(pid);
+    } finally {
+      NodeFS.rmSync(target, { recursive: true, force: true });
+      await kernel.run(until((all) => all.get("mcp-servers")?.source === "builtin"));
+      await kernel.run(Effect.ignore(invoke("mcp-servers.remove", { name: "unloaded" })));
+    }
 
     expect(exited).toBe(true);
   });
@@ -1531,7 +1539,11 @@ describe("mcp servers", () => {
           arguments: {},
         });
         yield* finish(agent.turn);
-        yield* invoke("threads.wait", { threadId: agent.threadId, timeoutSeconds: 60 });
+        const waited = yield* invoke<{ timedOut: boolean }>("threads.wait", {
+          threadId: agent.threadId,
+          timeoutSeconds: 60,
+        });
+        expect(waited.timedOut).toBe(false);
         yield* invoke("threads.delete", { threadId: agent.threadId });
         return agent.threadId;
       }),
@@ -1562,24 +1574,28 @@ describe("mcp servers", () => {
       }),
     );
     const target = NodePath.join(kernel.home, "spaces", "default", "extensions", "mcp-servers");
-    NodeFS.mkdirSync(NodePath.join(target, "src"), { recursive: true });
-    NodeFS.writeFileSync(
-      NodePath.join(target, "src", "index.ts"),
-      'import { Extension } from "@unblock/sdk";\nimport * as Effect from "effect/Effect";\n\nexport default Extension.make({ activate: Effect.void });\n',
-    );
-    NodeFS.writeFileSync(
-      NodePath.join(target, "extension.json"),
-      JSON.stringify({
-        name: "MCP servers, turned off",
-        version: "0.1.0",
-        description: "Nothing.",
-      }),
-    );
-    await kernel.run(until((all) => all.get("mcp-servers")?.name === "MCP servers, turned off"));
-    const ended = remote.log().includes("end session-1");
-    NodeFS.rmSync(target, { recursive: true, force: true });
-    await kernel.run(until((all) => all.get("mcp-servers")?.source === "builtin"));
-    await kernel.run(invoke("mcp-servers.remove", { name: "unloaded-remote" }));
+    let ended = false;
+    try {
+      NodeFS.mkdirSync(NodePath.join(target, "src"), { recursive: true });
+      NodeFS.writeFileSync(
+        NodePath.join(target, "src", "index.ts"),
+        'import { Extension } from "@unblock/sdk";\nimport * as Effect from "effect/Effect";\n\nexport default Extension.make({ activate: Effect.void });\n',
+      );
+      NodeFS.writeFileSync(
+        NodePath.join(target, "extension.json"),
+        JSON.stringify({
+          name: "MCP servers, turned off",
+          version: "0.1.0",
+          description: "Nothing.",
+        }),
+      );
+      await kernel.run(until((all) => all.get("mcp-servers")?.name === "MCP servers, turned off"));
+      ended = remote.log().includes("end session-1");
+    } finally {
+      NodeFS.rmSync(target, { recursive: true, force: true });
+      await kernel.run(until((all) => all.get("mcp-servers")?.source === "builtin"));
+      await kernel.run(Effect.ignore(invoke("mcp-servers.remove", { name: "unloaded-remote" })));
+    }
 
     expect(ended).toBe(true);
   });
@@ -1602,10 +1618,14 @@ describe("mcp servers", () => {
         }),
       );
       remote.mode("hang-close");
-      await kernel.restart();
-      const ended = remote.log().includes("end session-1");
-      remote.mode(undefined);
-      await kernel.run(invoke("mcp-servers.remove", { name: "stopping-remote" }));
+      let ended = false;
+      try {
+        await kernel.restart();
+        ended = remote.log().includes("end session-1");
+      } finally {
+        remote.mode(undefined);
+        await kernel.run(Effect.ignore(invoke("mcp-servers.remove", { name: "stopping-remote" })));
+      }
 
       expect(ended).toBe(true);
     },

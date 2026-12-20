@@ -230,15 +230,19 @@ describe("the servers' runtime", () => {
           Effect.gen(function* () {
             const runtime = yield* Runtime.make(() => 0);
             const busy = states.slice(0, Runtime.RUNNING_MOST);
-            const calls = [];
-            for (const [index, state] of busy.entries()) {
-              NodeFS.writeFileSync(NodePath.join(state, "mode"), "hang");
-              const call = yield* Effect.forkChild(
-                runtime.call(specOf(`notes-${index}`, state), "echo", {}),
-              );
-              calls.push(call);
-              yield* Effect.raceFirst(logged(state, "call"), Fiber.join(call));
-            }
+            const calls = yield* Effect.forEach(
+              busy,
+              (state, index) =>
+                Effect.gen(function* () {
+                  NodeFS.writeFileSync(NodePath.join(state, "mode"), "hang");
+                  const call = yield* Effect.forkScoped(
+                    runtime.call(specOf(`notes-${index}`, state), "echo", {}),
+                  );
+                  yield* Effect.raceFirst(logged(state, "call"), Fiber.join(call));
+                  return call;
+                }),
+              { concurrency: "unbounded" },
+            );
             const last = states[Runtime.RUNNING_MOST]!;
             const seventeenth = runtime.call(specOf("notes-last", last), "echo", { text: "hi" });
             const refused = yield* Effect.flip(seventeenth);

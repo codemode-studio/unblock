@@ -214,7 +214,7 @@ export default Extension.make({
       const killed = await first.exited;
       expect(killed.signal).toBe("SIGKILL");
 
-      const second = await spawnKernel(home, "2.4");
+      const second = await spawnKernel(home, "0");
       const badDisabled = await waitExtension(home, "bad", (s) => s.state === "disabled");
       expect(badDisabled.enabled).toBe(false);
       expect(badDisabled.error).toMatch(
@@ -235,7 +235,7 @@ export default Extension.make({
 
       await stopKernel(home, second.exited);
 
-      const third = await spawnKernel(home, "2.4");
+      const third = await spawnKernel(home, "0");
       const badAfterRestart = await waitExtension(home, "bad", (s) => s.state === "active");
       expect(badAfterRestart.enabled).toBe(true);
       expect(badAfterRestart.error).toBeUndefined();
@@ -279,7 +279,7 @@ export default Extension.make({
       expect(killed.signal).toBe("SIGKILL");
       expect(await hanging).toBe("lost");
 
-      const second = await spawnKernel(home, "2.4");
+      const second = await spawnKernel(home, "0");
       const badDisabled = await waitExtension(home, "bad", (s) => s.state === "disabled");
       expect(badDisabled.enabled).toBe(false);
       expect(badDisabled.error).toBe(
@@ -347,7 +347,7 @@ export default Extension.make({
       expect((await first.exited).signal).toBe("SIGKILL");
       expect(await hanging).toBe("lost");
 
-      const second = await spawnKernel(home, "2.4");
+      const second = await spawnKernel(home, "0");
       const bad = await waitExtension(home, "bad", (s) => s.state !== "failed");
       const slow = await waitExtension(home, "slow", (s) => s.state !== "failed");
       expect({ bad: bad.error, slow: slow.state }).toEqual({
@@ -452,14 +452,14 @@ export default Extension.make({
         if (childPid > 0) extraPids.push(childPid);
       }
 
-      const second = await spawnKernel(home, "1.8");
+      const second = await spawnKernel(home, "0");
       const mysteryStatus = await waitExtension(home, "mystery", (s) => s.state === "active");
       expect(mysteryStatus.enabled).toBe(true);
       expect(mysteryStatus.error).toBeUndefined();
       expect(await invoke(home, "good.ping")).toBe("ok");
+      await stopKernel(home, second.exited);
       const logText = NodeFS.readFileSync(second.log, "utf8");
       expect(logText).toContain("stopped after blocking for 1.8 seconds (an unknown source)");
-      await stopKernel(home, second.exited);
     });
   }, 30_000);
 });

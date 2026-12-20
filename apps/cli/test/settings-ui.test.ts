@@ -412,18 +412,15 @@ export default Extension.make({
             (all) => all.get(id)?.state === "active" && all.get(id)?.version === "0.2.0",
           );
 
-          let snapshot: Extract<SettingsEvent, { readonly _tag: "Snapshot" }> | undefined;
-          for (let i = 0; i < 6; i++) {
+          for (;;) {
             const event = yield* Queue.take(queue);
             if (
               event._tag === "Snapshot" &&
               event.pages?.some((p) => p.id === id && p.title === "Custom prefs v2")
             ) {
-              snapshot = event;
-              break;
+              return event;
             }
           }
-          return snapshot;
         }),
       );
 
@@ -558,9 +555,18 @@ export default Extension.make({
           const pinned = yield* invoke("source-control.accounts", { host: "github.com" });
           yield* invoke("source-control.chooseAccount", { host: "github.com", login: null });
           const reset = yield* invoke("source-control.accounts", { host: "github.com" });
-          yield* invoke("settings.reset", { id: "source-control.token" });
           return { initial, pinned, reset };
-        }),
+        }).pipe(
+          Effect.ensuring(
+            Effect.ignore(
+              invoke("source-control.chooseAccount", { host: "github.com", login: null }),
+            ).pipe(
+              Effect.andThen(
+                Effect.ignore(invoke("settings.reset", { id: "source-control.token" })),
+              ),
+            ),
+          ),
+        ),
       );
 
       const serialized = JSON.stringify(result);
@@ -592,10 +598,14 @@ export default Extension.make({
         yield* invoke("settings.set", { id, layer: "space", value: 14 });
         const shared = yield* invoke("settings.list", { layer: "user" });
         const effective = yield* invoke("settings.list", {});
-        yield* invoke("settings.reset", { id, layer: "space" });
-        yield* invoke("settings.reset", { id, layer: "user" });
         return [shared, effective];
-      }),
+      }).pipe(
+        Effect.ensuring(
+          Effect.ignore(invoke("settings.reset", { id, layer: "space" })).pipe(
+            Effect.andThen(Effect.ignore(invoke("settings.reset", { id, layer: "user" }))),
+          ),
+        ),
+      ),
     );
     expect(defaults).toContainEqual(expect.objectContaining({ id, value: 7, layer: "user" }));
     expect(resolved).toContainEqual(expect.objectContaining({ id, value: 14, layer: "space" }));
@@ -608,14 +618,14 @@ export default Extension.make({
 
     const result = await kernel.run(
       Effect.gen(function* () {
+        yield* invokeAs(outsideThread, "settings.reset", { id });
         const set = yield* why(invokeAs(threadAgent, "settings.set", { id, value: "nightly" }));
         const afterSet = yield* invoke<SettingState>("settings.get", { id });
         yield* invokeAs(outsideThread, "settings.set", { id, value: "nightly" });
         const reset = yield* why(invokeAs(threadAgent, "settings.reset", { id }));
         const afterReset = yield* invoke<SettingState>("settings.get", { id });
-        yield* invokeAs(outsideThread, "settings.reset", { id });
         return { set, afterSet, reset, afterReset };
-      }),
+      }).pipe(Effect.ensuring(Effect.ignore(invokeAs(outsideThread, "settings.reset", { id })))),
     );
 
     expect(result.set).toContain("A thread's agent can read settings but not change them");

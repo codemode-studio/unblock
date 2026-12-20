@@ -454,30 +454,28 @@ describe("the inbox", () => {
         "extensions",
         "inbox-fixture",
       );
-      const across = await kernel.run(
-        Effect.gen(function* () {
-          yield* until((all) => all.get("inbox-fixture")?.state === "active");
-          return {
-            all: yield* invoke<Choices>("inbox.filters", {}),
-            hosts: yield* invoke<Choices>("inbox.filters", onGitHub),
-          };
-        }),
-      );
-      expect(offered(across.all)).toEqual({ sorts: ["updated", "oldest"], filters: inbox });
-      expect(across.all.sources.map((source) => source.id).toSorted()).toEqual([
-        "inbox-fixture",
-        "source-control",
-      ]);
-      expect(across.hosts.sources.map((source) => source.id)).toEqual(["source-control"]);
-      expect(offered(across.hosts)).toEqual(offered(before.hosts));
-
-      NodeFS.rmSync(fixture, { recursive: true, force: true });
-      const after = await kernel.run(
-        Effect.gen(function* () {
-          yield* until((all) => all.size > 0 && !all.has("inbox-fixture"));
-          return yield* invoke<Choices>("inbox.filters", {});
-        }),
-      );
+      try {
+        const across = await kernel.run(
+          Effect.gen(function* () {
+            yield* until((all) => all.get("inbox-fixture")?.state === "active");
+            return {
+              all: yield* invoke<Choices>("inbox.filters", {}),
+              hosts: yield* invoke<Choices>("inbox.filters", onGitHub),
+            };
+          }),
+        );
+        expect(offered(across.all)).toEqual({ sorts: ["updated", "oldest"], filters: inbox });
+        expect(across.all.sources.map((source) => source.id).toSorted()).toEqual([
+          "inbox-fixture",
+          "source-control",
+        ]);
+        expect(across.hosts.sources.map((source) => source.id)).toEqual(["source-control"]);
+        expect(offered(across.hosts)).toEqual(offered(before.hosts));
+      } finally {
+        NodeFS.rmSync(fixture, { recursive: true, force: true });
+        await kernel.run(until((all) => all.size > 0 && !all.has("inbox-fixture")));
+      }
+      const after = await kernel.run(invoke<Choices>("inbox.filters", {}));
       expect(offered(after)).toEqual(offered(before.all));
     },
   );

@@ -105,6 +105,41 @@ describe("threads usage-limits and fallback model resolution", () => {
       },
     };
     expect(exhaustedUsageWindow(provider, NOW, "claude-opus-5-5")).toBeNull();
+    const exhausted = {
+      ...provider,
+      usageLimits: {
+        checkedAt: "2026-12-17T19:59:00.000Z",
+        windows: [
+          {
+            id: "five_hour",
+            kind: "session",
+            label: "Session",
+            usedPercent: 100,
+            resetsAt: FUTURE,
+          },
+        ],
+      },
+    };
+    const codex = {
+      id: "codex",
+      name: "Codex",
+      driver: "codex",
+      available: true,
+      installed: true,
+      auth: { status: "authenticated" },
+      models: [{ slug: "gpt-6.3-astra", name: "GPT-6.3 Astra" }],
+    };
+    const explicit = resolveNewThreadModelSelection({
+      defaultSelection: { instanceId: "claudeAgent", model: "claude-opus-5-5" },
+      explicitSelection: { instanceId: "claudeAgent", model: "claude-opus-5-5" },
+      fallbackSelection: { instanceId: "codex", model: "gpt-6.3-astra" },
+      providers: [exhausted, codex],
+      now: NOW,
+    });
+    expect(explicit).toEqual({
+      selection: { instanceId: "claudeAgent", model: "claude-opus-5-5" },
+      fallback: null,
+    });
   });
 
   it("respects Antigravity separate gemini vs 3p buckets", () => {

@@ -72,10 +72,8 @@ const invoke = <A>(id: string, input: object) =>
     return (yield* client["command.invoke"]({ id, input })) as A;
   });
 
-const why = <A, E extends { readonly _tag: string }, R>(effect: Effect.Effect<A, E, R>) =>
-  Effect.map(Effect.flip(effect), (error) =>
-    "reason" in error && typeof error.reason === "string" ? error.reason : error._tag,
-  );
+const why = <A, E extends { readonly message: string }, R>(effect: Effect.Effect<A, E, R>) =>
+  Effect.map(Effect.flip(effect), (error) => error.message);
 
 const scripted = { instanceId: "scripted", model: "scripted-model" };
 
@@ -269,7 +267,7 @@ describe("searching threads", () => {
       ]);
       expect(result.capped).toBe(5);
       expect(result.byDefault).toBe(20);
-      expect(result.refused).toEqual(expect.any(String));
+      expect(result.refused).toContain("between 1 and 50");
     },
   );
 

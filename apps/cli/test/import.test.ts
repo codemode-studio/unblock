@@ -432,7 +432,7 @@ describe("importing from other apps", () => {
         accessMode: "auto-accept-edits",
       });
       expect(result.continuedTurnText).toContain("Continue from the imported history.");
-      expect(result.unknownSource).toContain("No import source named nope".toLowerCase().slice(3));
+      expect(result.unknownSource).toContain("There is no import source named nope.");
 
       // MCP access: import_sources is listed, while import_preview and import_run are withheld from agents.
       const mcpTools = (await overMcp(

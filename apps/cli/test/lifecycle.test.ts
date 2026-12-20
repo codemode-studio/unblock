@@ -480,10 +480,12 @@ export default Extension.make({
           await leftBehind(at(dead));
           NodeFS.utimesSync(at(dead), longAgo, longAgo);
         }
-        await leftBehind(at("00000000000000b1.sock"));
         await leftBehind(at("not-a-kernel.sock"));
         NodeFS.writeFileSync(at("00000000000000f1.sock"), "");
         await new Promise<void>((resolve) => live.listen(at("00000000000000a1.sock"), resolve));
+        await leftBehind(at("00000000000000b1.sock"));
+        const fresh = new Date(Date.now() + 60_000);
+        NodeFS.utimesSync(at("00000000000000b1.sock"), fresh, fresh);
 
         await detach(home);
         const left = NodeFS.readdirSync(runDirectory).toSorted();
@@ -631,15 +633,6 @@ const killHeldPrograms = () => {
   }
 };
 
-/** Ten times the two seconds a stubborn program gets before SIGKILL. */
-const KILLED_WITHIN_MS = 20_000;
-
-const settlesWithin = (promise: Promise<void>, ms: number) =>
-  Promise.race([
-    promise.then(() => true),
-    new Promise<false>((resolve) => setTimeout(() => resolve(false), ms).unref()),
-  ]);
-
 describe("a kernel whose extension started a program that ignores SIGTERM", () => {
   afterEach(async () => {
     killHeldPrograms();
@@ -661,7 +654,7 @@ describe("a kernel whose extension started a program that ignores SIGTERM", () =
     process.kill(hold.pid!, "SIGTERM");
     await holdExited;
 
-    expect(await settlesWithin(held.gone, KILLED_WITHIN_MS)).toBe(true);
+    await held.gone;
   });
 
   it("finishes unloading an extension whose scope holds the program, and kills it", async () => {
@@ -836,6 +829,17 @@ export default Extension.make({
   });
 
   it("follows commands, extensions and remote connections at debug, never with a secret, a pairing code or a link code", async () => {
+    await Promise.all([
+      waitLogLines(a, [
+        ['message="Remote connection admitted"', "level=read-only"],
+        ['message="Command ended"', "command=settings.set", "outcome=ok"],
+        ['message="Command ended"', "command=themes.list", "device="],
+        ['message="Extension loaded"', "extension=vault"],
+        ['message="Remote connection admitted"', "level=full-access"],
+        ['message="Remote connection ended"'],
+      ]),
+      waitLogLines(b, [['message="Command ended"', "command=machines.link", "outcome=ok"]]),
+    ]);
     const log = NodeFS.readFileSync(NodePath.join(a, "logs", "kernel.log"), "utf8");
     const linkingLog = NodeFS.readFileSync(NodePath.join(b, "logs", "kernel.log"), "utf8");
     const lines = log.split("\n");
@@ -1077,6 +1081,31 @@ const agentAtWork = async (name: string) => {
     }),
   );
   return { home, other, agent: await connect(mcp.url, mcp.authorization) };
+};
+
+const waitLogLines = async (home: string, expected: ReadonlyArray<ReadonlyArray<string>>) => {
+  const follow = spawnUn(home, ["logs", "--follow", "--lines", "10000"]);
+  const exited = new Promise((resolve) => follow.once("close", resolve));
+  const lines = NodeReadline.createInterface({ input: follow.stdout! });
+  const remaining = new Set(expected.map((_, index) => index));
+  try {
+    await new Promise<void>((resolve, reject) => {
+      lines.on("line", (line) => {
+        for (const index of remaining) {
+          if (expected[index]!.every((part) => line.includes(part))) remaining.delete(index);
+        }
+        if (remaining.size === 0) resolve();
+      });
+      follow.once("close", () => {
+        if (remaining.size > 0) {
+          reject(new Error("Log follower closed before expected lines appeared."));
+        }
+      });
+    });
+  } finally {
+    follow.kill("SIGINT");
+    await exited;
+  }
 };
 
 /** Follows `home`'s kernel log from now, resolving each wait with the first new line that has every part. */

@@ -13,7 +13,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vite-plus/test";
 
 import { socketPaths } from "../src/paths.ts";
 import "./fake-claude.ts";
@@ -109,16 +109,26 @@ const startKernel = async (name: string, again?: string) => {
       runOptions(),
     );
   await run(until((all) => BUILT_IN.every((id) => all.get(id)?.state === "active")));
-  const stop = () =>
-    new Promise<void>((resolve, reject) =>
-      NodeChildProcess.execFile(
-        process.execPath,
-        [MAIN, "stop"],
-        { env: { ...process.env, UNBLOCK_HOME: home } },
-        (error) => (error === null ? resolve() : reject(error)),
-      ),
-    );
-  return { home, run, stop };
+  const stop = async () => {
+    const closed = new Promise<void>((resolve) => kernel.once("close", () => resolve()));
+    try {
+      await new Promise<void>((resolve, reject) =>
+        NodeChildProcess.execFile(
+          process.execPath,
+          [MAIN, "stop"],
+          { env: { ...process.env, UNBLOCK_HOME: home } },
+          (error) => (error === null ? resolve() : reject(error)),
+        ),
+      );
+    } catch (error) {
+      kernel.kill("SIGKILL");
+      throw error;
+    } finally {
+      await closed;
+    }
+  };
+  const alive = () => kernel.exitCode === null && kernel.signalCode === null;
+  return { home, run, stop, alive };
 };
 type Kernel = Awaited<ReturnType<typeof startKernel>>;
 
@@ -126,7 +136,11 @@ const completeNextTurn = (threadId: string) =>
   Effect.gen(function* () {
     const turn = yield* invoke<{ turn: number; text: string }>("scripted.next-turn", { threadId });
     yield* invoke("scripted.complete", { turn: turn.turn });
-    yield* invoke("threads.wait", { threadId, timeoutSeconds: 30 });
+    const waited = yield* invoke<{ status: string; timedOut: boolean }>("threads.wait", {
+      threadId,
+      timeoutSeconds: 30,
+    });
+    expect(waited.timedOut).toBe(false);
     return turn;
   });
 
@@ -168,6 +182,15 @@ describe("bots", () => {
     const added = await kernel.run(invoke<{ project: { id: string } }>("projects.add", { folder }));
     projectId = added.project.id;
   }, 60_000);
+
+  afterEach(async () => {
+    const override = NodePath.join(kernel.home, "spaces", "default", "extensions", "bots");
+    NodeFS.rmSync(override, { recursive: true, force: true });
+    if (!kernel.alive()) {
+      kernel = await startKernel("main", kernel.home);
+      throw new Error("The kernel was not running when this test ended.");
+    }
+  });
 
   it(
     "creates a bot with editable memory, keeps its chat off the regular sidebar and projects list, and runs routines via automations",
@@ -493,28 +516,30 @@ describe("bots", () => {
       )) as { isError?: boolean; content?: ReadonlyArray<{ text: string }> } | undefined;
       expect(mcpRefused?.isError).toBe(true);
 
-      // Disable bots via space override -> commands disappear; restore -> bots persist with same threadId.
       const override = NodePath.join(kernel.home, "spaces", "default", "extensions", "bots");
-      NodeFS.mkdirSync(NodePath.join(override, "src"), { recursive: true });
-      NodeFS.writeFileSync(
-        NodePath.join(override, "src", "index.ts"),
-        'import { Extension } from "@unblock/sdk";\nimport * as Effect from "effect/Effect";\n\nexport default Extension.make({ activate: Effect.void });\n',
-      );
-      NodeFS.writeFileSync(
-        NodePath.join(override, "extension.json"),
-        JSON.stringify({ name: "Bots, turned off", version: "0.1.0" }),
-      );
-      const offCommands = await kernel.run(
-        Effect.gen(function* () {
-          yield* until((all) => all.get("bots")?.name === "Bots, turned off");
-          const client = yield* KernelClient.KernelClient;
-          return (yield* client["command.list"]()).filter(({ id }) => id.startsWith("bots."));
-        }),
-      );
+      let offCommands: ReadonlyArray<unknown> = [];
+      try {
+        NodeFS.mkdirSync(NodePath.join(override, "src"), { recursive: true });
+        NodeFS.writeFileSync(
+          NodePath.join(override, "src", "index.ts"),
+          'import { Extension } from "@unblock/sdk";\nimport * as Effect from "effect/Effect";\n\nexport default Extension.make({ activate: Effect.void });\n',
+        );
+        NodeFS.writeFileSync(
+          NodePath.join(override, "extension.json"),
+          JSON.stringify({ name: "Bots, turned off", version: "0.1.0" }),
+        );
+        offCommands = await kernel.run(
+          Effect.gen(function* () {
+            yield* until((all) => all.get("bots")?.name === "Bots, turned off");
+            const client = yield* KernelClient.KernelClient;
+            return (yield* client["command.list"]()).filter(({ id }) => id.startsWith("bots."));
+          }),
+        );
+      } finally {
+        NodeFS.rmSync(override, { recursive: true, force: true });
+        await kernel.run(until((all) => all.get("bots")?.name === "Bots"));
+      }
       expect(offCommands).toEqual([]);
-
-      NodeFS.rmSync(override, { recursive: true });
-      await kernel.run(until((all) => all.get("bots")?.name === "Bots"));
 
       // Restart kernel -> bots and their thread links persist on disk.
       await kernel.stop();
@@ -542,7 +567,11 @@ describe("bots", () => {
           threadId: first.threadId,
         });
         yield* invoke("scripted.complete", { turn: before.turn });
-        yield* invoke("threads.wait", { threadId: first.threadId, timeoutSeconds: 30 });
+        const waited = yield* invoke<{ status: string; timedOut: boolean }>("threads.wait", {
+          threadId: first.threadId,
+          timeoutSeconds: 30,
+        });
+        expect(waited.timedOut).toBe(false);
 
         yield* invoke("bots.update", { bot: bot.id, accessMode: "approval-required" });
         yield* invoke("bots.send", { bot: bot.id, text: "After the change" });

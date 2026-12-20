@@ -88,9 +88,14 @@ describe("tests' Git", () => {
     fs.writeFileSync(`${config}.stale`, stale);
     fs.renameSync(`${config}.stale`, config);
     const reader = fs.openSync(config, "r");
-    writeGitConfig();
-    const read = fs.readFileSync(reader, "utf8");
-    fs.closeSync(reader);
+    let read: string;
+    try {
+      writeGitConfig();
+      read = fs.readFileSync(reader, "utf8");
+    } finally {
+      fs.closeSync(reader);
+      writeGitConfig();
+    }
 
     expect({ unchangedAt, read, written: fs.readFileSync(config, "utf8") }).toEqual({
       unchangedAt: past,

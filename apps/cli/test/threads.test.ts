@@ -12,6 +12,7 @@ import type { ExtensionStatus } from "@unblock/contracts/extension";
 import type { StreamItem } from "@unblock/contracts/stream";
 import { SERVER_FAILURE_INTERRUPT_NOTE } from "@unblock/orchestration/orchestration/RestartBackgroundNote";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -224,14 +225,19 @@ const follow = (id: string, input: object, after?: number) =>
   Effect.gen(function* () {
     const client = yield* KernelClient.KernelClient;
     const items = yield* Queue.unbounded<StreamItem>();
+    const ready = yield* Deferred.make<void>();
     yield* client["stream.subscribe"]({
       id,
       input,
       ...(after === undefined ? {} : { after }),
     }).pipe(
-      Stream.runForEach((item) => Queue.offer(items, item)),
+      Stream.runForEach((item) =>
+        Effect.andThen(Queue.offer(items, item), Deferred.succeed(ready, undefined)),
+      ),
+      Effect.ensuring(Deferred.succeed(ready, undefined)),
       Effect.forkScoped,
     );
+    if (after === undefined) yield* Deferred.await(ready);
     const seen: Array<Seen> = [];
     const next = Effect.map(Queue.take(items), ({ sequence, item }) => {
       // `threads.thread` and `threads.shell` declare these items' Schemas.
@@ -738,7 +744,7 @@ describe("the threads extension", () => {
           const fromCursor = fromSnapshot.nextCursor
             ? yield* history(fromSnapshot.nextCursor)
             : null;
-          while (pages.at(-1)?.nextCursor != null) {
+          while (pages.at(-1)?.nextCursor != null && pages.length < 10) {
             pages.push(yield* history(pages.at(-1)?.nextCursor ?? undefined));
           }
           const older = pages.toReversed().flatMap((page) => page.items.map(({ item }) => item));
@@ -1138,42 +1144,59 @@ describe("the threads extension", () => {
     SLOW,
     async () => {
       const paragraphs = ["Paragraph 1.\n\n", "Paragraph 2.\n\n", "Paragraph 3.\n\n"];
-      const threadId = await run(
-        Effect.gen(function* () {
-          yield* invoke("settings.set", { id: "threads.continueAfterRestart", value: false });
-          const created = yield* createThread;
-          const live = yield* follow("threads.thread", {
-            threadId: created,
-            acceptBoundedSnapshot: true,
-            acceptTextDeltas: true,
-            acceptLiveText: true,
-          });
-          yield* live.waitFor((item) => item.kind === "snapshot");
-          yield* send(created, "Answer at length");
-          const { turn } = yield* nextTurn(created);
-          let text = "";
-          for (const paragraph of paragraphs) {
-            text += paragraph;
-            yield* invoke("scripted.text", { turn, itemId: "long", text, completed: false });
-            const sent = text;
-            yield* live.waitFor(() => shownAnswer(live.seen) === sent);
-          }
-          return created;
-        }),
-      );
-      const exited = new Promise((resolve) => kernel.once("exit", resolve));
-      const stopped = await unWith({}, ["stop"]);
-      await exited;
-      await startKernel();
-      const read = await run(
-        Effect.gen(function* () {
-          yield* bothActive;
-          return yield* invoke<{ items: ReadonlyArray<{ type: string; text: string | null }> }>(
-            "threads.read",
-            { threadId, maxCharsPerItem: 20_000 },
-          );
-        }),
-      );
+      let threadId: string;
+      let stopped: {
+        readonly code: number | null;
+        readonly stdout: string;
+        readonly stderr: string;
+      };
+      let read: { items: ReadonlyArray<{ type: string; text: string | null }> };
+      try {
+        threadId = await run(
+          Effect.gen(function* () {
+            yield* invoke("settings.set", { id: "threads.continueAfterRestart", value: false });
+            const created = yield* createThread;
+            const live = yield* follow("threads.thread", {
+              threadId: created,
+              acceptBoundedSnapshot: true,
+              acceptTextDeltas: true,
+              acceptLiveText: true,
+            });
+            yield* live.waitFor((item) => item.kind === "snapshot");
+            yield* send(created, "Answer at length");
+            const { turn } = yield* nextTurn(created);
+            let text = "";
+            for (const paragraph of paragraphs) {
+              text += paragraph;
+              yield* invoke("scripted.text", { turn, itemId: "long", text, completed: false });
+              const sent = text;
+              yield* live.waitFor(() => shownAnswer(live.seen) === sent);
+            }
+            return created;
+          }),
+        );
+        const exited = new Promise((resolve) => kernel.once("exit", resolve));
+        stopped = await unWith({}, ["stop"]);
+        await exited;
+        await startKernel();
+        read = await run(
+          Effect.gen(function* () {
+            yield* bothActive;
+            return yield* invoke<{ items: ReadonlyArray<{ type: string; text: string | null }> }>(
+              "threads.read",
+              { threadId, maxCharsPerItem: 20_000 },
+            );
+          }),
+        );
+      } finally {
+        if (kernel.exitCode !== null || kernel.signalCode !== null) await startKernel();
+        await run(
+          Effect.andThen(
+            bothActive,
+            Effect.ignore(invoke("settings.reset", { id: "threads.continueAfterRestart" })),
+          ),
+        );
+      }
 
       expect(stopped.code).toBe(0);
       expect(
@@ -1225,7 +1248,11 @@ describe("the threads extension", () => {
               threadId: started.threadId,
             });
             return { started, detail };
-          }),
+          }).pipe(
+            Effect.ensuring(
+              Effect.ignore(invoke("settings.reset", { id: "threads.continueAfterRestart" })),
+            ),
+          ),
         );
       };
       const on = await cutShort(true);
@@ -1439,10 +1466,10 @@ describe("the threads extension", () => {
         const byLowerLevel = await approver.call("threads_respond", answer);
         const response = await run(
           Effect.gen(function* () {
+            const thread = yield* watchThread(threadId);
             yield* invoke("threads.respond", answer);
             const answered = yield* invoke("scripted.next-response", {});
             yield* complete(turn);
-            const thread = yield* watchThread(threadId);
             yield* thread.waitFor(runEnded(runId, "completed"));
             return answered;
           }),
@@ -1724,16 +1751,14 @@ describe("the threads extension", () => {
           return yield* nextTurn(own.threadId);
         }),
       );
-      const interrupted = JSON.parse((await agent.call("threads_interrupt", {})).text) as {
-        runId: string;
-        status: string;
-      };
-      await run(
+      const interrupted = await run(
         Effect.gen(function* () {
           const thread = yield* watchThread(own.threadId);
+          const response = yield* Effect.promise(() => agent.call("threads_interrupt", {}));
           yield* thread.waitFor(runEnded(next.runId, "interrupted"));
           yield* complete(other.turn);
           yield* complete(reading.turn);
+          return JSON.parse(response.text) as { runId: string; status: string };
         }),
       );
 
@@ -1958,36 +1983,49 @@ describe("the threads extension", () => {
     "fails a run whose agent's extension is removed, says why, refuses new messages to it, and runs it again once it is back",
     SLOW,
     async () => {
-      const result = await run(
-        Effect.gen(function* () {
-          const threadId = yield* createThread;
-          const thread = yield* watchThread(threadId);
-          yield* send(threadId, "List the files");
-          const { runId } = yield* nextTurn(threadId);
+      let result: {
+        failure: string | undefined;
+        refused: string;
+        listsScripted: boolean;
+        again: string;
+      };
+      try {
+        result = await run(
+          Effect.gen(function* () {
+            const threadId = yield* createThread;
+            const thread = yield* watchThread(threadId);
+            yield* send(threadId, "List the files");
+            const { runId } = yield* nextTurn(threadId);
 
-          NodeFS.rmSync(NodePath.join(extensions(), "scripted"), { recursive: true });
-          yield* until((all) => !all.has("scripted"));
-          const failure = yield* thread.waitFor(
-            event("turn-item.updated", (item) => item.type === "error"),
-          );
-          yield* thread.waitFor(runEnded(runId, "failed"));
-          const refused = yield* Effect.flip(send(threadId, "Are you there?"));
-          const providers = yield* invoke<ReadonlyArray<{ id: string }>>("threads.providers", {});
+            NodeFS.rmSync(NodePath.join(extensions(), "scripted"), { recursive: true });
+            yield* until((all) => !all.has("scripted"));
+            const failure = yield* thread.waitFor(
+              event("turn-item.updated", (item) => item.type === "error"),
+            );
+            yield* thread.waitFor(runEnded(runId, "failed"));
+            const refused = yield* Effect.flip(send(threadId, "Are you there?"));
+            const providers = yield* invoke<ReadonlyArray<{ id: string }>>("threads.providers", {});
 
+            copyScripted();
+            yield* bothActive;
+            yield* send(threadId, "Back again?");
+            const again = yield* nextTurn(threadId);
+            yield* complete(again.turn);
+            yield* thread.waitFor(runEnded(again.runId, "completed"));
+            return {
+              failure: failure.item.event?.payload.failure?.message,
+              refused: refused._tag === "CommandFailed" ? refused.reason : refused._tag,
+              listsScripted: providers.some((provider) => provider.id === "scripted"),
+              again: again.text,
+            };
+          }),
+        );
+      } finally {
+        if (!NodeFS.existsSync(NodePath.join(extensions(), "scripted", "extension.json"))) {
           copyScripted();
-          yield* bothActive;
-          yield* send(threadId, "Back again?");
-          const again = yield* nextTurn(threadId);
-          yield* complete(again.turn);
-          yield* thread.waitFor(runEnded(again.runId, "completed"));
-          return {
-            failure: failure.item.event?.payload.failure?.message,
-            refused: refused._tag === "CommandFailed" ? refused.reason : refused._tag,
-            listsScripted: providers.some((provider) => provider.id === "scripted"),
-            again: again.text,
-          };
-        }),
-      );
+          await run(bothActive);
+        }
+      }
 
       expect(result).toEqual({
         failure:
@@ -2031,11 +2069,12 @@ describe("the threads extension", () => {
           const { turn, runId } = yield* nextTurn(running);
 
           yield* invoke("scripted.offer-again", { unavailable: "It is being rebuilt." });
-          const refused = yield* Effect.flip(send(idle, "Hello"));
-          yield* complete(turn);
-          const first = yield* thread.waitFor(runSettled(runId));
-
-          yield* invoke("scripted.offer-again", {});
+          const { refused, first } = yield* Effect.gen(function* () {
+            const rejected = yield* Effect.flip(send(idle, "Hello"));
+            yield* complete(turn);
+            const settled = yield* thread.waitFor(runSettled(runId));
+            return { refused: rejected, first: settled };
+          }).pipe(Effect.ensuring(Effect.ignore(invoke("scripted.offer-again", {}))));
           yield* send(idle, "Hello again");
           const again = yield* nextTurn(idle);
           yield* complete(again.turn);

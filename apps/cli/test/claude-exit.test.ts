@@ -49,11 +49,12 @@ const exited = (text: string) =>
         accessMode: "full-access",
       });
       const sent = yield* invoke<{ sequence: number }>("threads.send", { threadId, text });
-      yield* invoke("threads.wait", {
+      const waited = yield* invoke<{ status: string; timedOut: boolean }>("threads.wait", {
         threadId,
         afterSequence: sent.sequence,
         timeoutSeconds: 30,
       });
+      expect(waited.timedOut).toBe(false);
       return { threadId, read: JSON.stringify(yield* invoke("threads.read", { threadId })) };
     }),
   );

@@ -627,10 +627,13 @@ it.effect("with event history pruning on, events a day old go and every conversa
 
 /** Each DELETE takes `wait` of the clock before it runs. */
 const slowDeletes =
-  (wait: Duration.Duration): Statement.Transformer =>
+  (wait: Duration.Duration, onDelete?: Deferred.Deferred<void>): Statement.Transformer =>
   (statement) =>
     statement.compile()[0].trimStart().startsWith("DELETE FROM")
-      ? Effect.as(Effect.sleep(wait), statement)
+      ? (onDelete === undefined ? Effect.void : Deferred.succeed(onDelete, undefined)).pipe(
+          Effect.andThen(Effect.sleep(wait)),
+          Effect.as(statement),
+        )
       : Effect.succeed(statement);
 
 const failingPurgeOf =
@@ -759,12 +762,17 @@ it.effect(
         pruneEventHistory: false,
       });
       assert.deepEqual([none.purgedThreads, none.reclaimedBytes, none.finished], [0, 0, false]);
+      const deleting = yield* Deferred.make<void>();
       const running = yield* storage
         .clean({ limits: { ...NO_LIMIT, time: Duration.seconds(30) }, pruneEventHistory: false })
         .pipe(
-          Effect.provideService(Statement.CurrentTransformer, slowDeletes(Duration.seconds(5))),
+          Effect.provideService(
+            Statement.CurrentTransformer,
+            slowDeletes(Duration.seconds(5), deleting),
+          ),
           Effect.forkChild,
         );
+      yield* Deferred.await(deleting);
       yield* TestClock.adjust("30 seconds");
       const cut = yield* Fiber.join(running);
       assert.isFalse(cut.finished);
@@ -786,12 +794,17 @@ it.effect("with event history pruning on, a pass still ends when its time is up"
     const limits = { ...ONE_BATCH, time: Duration.seconds(30) };
     yield* storage.clean({ limits, pruneEventHistory: true });
     yield* TestClock.adjust("2 days");
+    const deleting = yield* Deferred.make<void>();
     const running = yield* storage
       .clean({ limits, pruneEventHistory: true })
       .pipe(
-        Effect.provideService(Statement.CurrentTransformer, slowDeletes(Duration.seconds(20))),
+        Effect.provideService(
+          Statement.CurrentTransformer,
+          slowDeletes(Duration.seconds(20), deleting),
+        ),
         Effect.forkChild,
       );
+    yield* Deferred.await(deleting);
     yield* TestClock.adjust("30 seconds");
     const cut = yield* Fiber.join(running);
     assert.isFalse(cut.finished);

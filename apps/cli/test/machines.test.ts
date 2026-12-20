@@ -1562,6 +1562,7 @@ describe("a relay in the middle", () => {
 
       expect(listed.requests).toEqual([expect.objectContaining({ device: middle.id })]);
       expect(shown).toMatch(new RegExp(`^${PHRASE}$`));
+      expect(listed.requests[0]?.phrase).toMatch(new RegExp(`^${PHRASE}$`));
       expect(listed.requests[0]?.phrase).not.toBe(shown);
     } finally {
       await relay.close();

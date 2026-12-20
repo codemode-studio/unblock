@@ -9,6 +9,7 @@ import type { ExtensionStatus } from "@unblock/contracts/extension";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
@@ -114,10 +115,61 @@ const refreshed = (id: string) =>
 
 interface Waited {
   readonly status: string;
+  readonly timedOut: boolean;
   readonly pendingRequestIds: ReadonlyArray<string>;
 }
 
-const wait = (threadId: string) => invoke<Waited>("threads.wait", { threadId, timeoutSeconds: 60 });
+const wait = (threadId: string) =>
+  Effect.tap(invoke<Waited>("threads.wait", { threadId, timeoutSeconds: 60 }), (waited) =>
+    Effect.sync(() => {
+      expect(waited.timedOut).toBe(false);
+    }),
+  );
+
+const ACTIVE_RUN = new Set(["queued", "preparing", "starting", "running"]);
+
+const threadEnded = (threadId: string) =>
+  Effect.flatMap(KernelClient.KernelClient, (client) => {
+    const runs = new Map<string, { readonly ordinal: number; readonly status: string }>();
+    return client["stream.subscribe"]({ id: "threads.thread", input: { threadId } }).pipe(
+      Stream.map(({ item }) => {
+        const each = item as
+          | {
+              kind: "snapshot";
+              projection: {
+                runs: ReadonlyArray<{ id: string; ordinal: number; status: string }>;
+              };
+            }
+          | {
+              kind: "event";
+              event: {
+                type: string;
+                payload: { id?: string; ordinal?: number; status?: string };
+              };
+            }
+          | { kind: "other" };
+        if (each.kind === "snapshot") {
+          for (const one of each.projection.runs) runs.set(one.id, one);
+        } else if (
+          each.kind === "event" &&
+          each.event.type === "run.updated" &&
+          each.event.payload.id !== undefined &&
+          each.event.payload.ordinal !== undefined &&
+          each.event.payload.status !== undefined
+        ) {
+          runs.set(each.event.payload.id, {
+            ordinal: each.event.payload.ordinal,
+            status: each.event.payload.status,
+          });
+        }
+        const latest = [...runs.values()].toSorted((a, b) => a.ordinal - b.ordinal).at(-1);
+        return latest !== undefined && !ACTIVE_RUN.has(latest.status) ? latest.status : undefined;
+      }),
+      Stream.filter((status): status is string => status !== undefined),
+      Stream.runHead,
+      Effect.map(Option.getOrThrow),
+    );
+  });
 
 const answers = (threadId: string) =>
   Effect.map(
@@ -171,6 +223,9 @@ const shellOf = (id: string) =>
     return (yield* answers(threadId))[0];
   });
 
+const setGrokInstances = (value: ReadonlyArray<{ id: string; name: string; home?: string }>) =>
+  invoke("settings.set", { id: "agent-grok.instances", value });
+
 const ours = (all: ReadonlyArray<Agent>) =>
   all.filter((agent) => ["acpRegistry", "kiro", "fx"].includes(agent.driver)).length;
 
@@ -210,18 +265,14 @@ afterAll(async () => {
   NodeFS.rmSync(home, { recursive: true, force: true });
 });
 
-/** Sends a message that hangs, stops it once `reached`, lets a held agent go, and says how it ended. */
 const stopWhen = (threadId: string, reached: Promise<void>, held?: string) =>
   Effect.gen(function* () {
     yield* send(threadId, "hang until stopped");
     yield* Effect.promise(() => reached);
     const stopped = yield* invoke<{ status: string }>("threads.interrupt", { threadId });
     if (held !== undefined) holdAcp(held, false);
-    const after = yield* invoke<Waited & { timedOut: boolean }>("threads.wait", {
-      threadId,
-      timeoutSeconds: 30,
-    });
-    return `${stopped.status} ${after.timedOut ? "timed out" : "ended"}`;
+    const after = yield* threadEnded(threadId);
+    return `${stopped.status} ${after}`;
   });
 
 describe("ACP agents", () => {
@@ -296,7 +347,16 @@ describe("ACP agents", () => {
             mended,
             started: acpCalls().find((line) => line.startsWith("gemini ")),
           };
-        }),
+        }).pipe(
+          Effect.ensuring(
+            Effect.gen(function* () {
+              signOutAcp(false);
+              breakAcp(false);
+              yield* Effect.ignore(invoke("settings.set", { id: "agent-acp.programs", value: {} }));
+              yield* Effect.ignore(invoke("settings.set", { id: "agent-acp.agents", value: [] }));
+            }),
+          ),
+        ),
       );
 
       expect(result).toEqual({
@@ -315,7 +375,7 @@ describe("ACP agents", () => {
         gone: "Gone (`/nowhere/agent`) was not found. Install it, or set its program in agent-acp.agents.",
         signedOut:
           "Gemini CLI is not signed in. Sign in with `gemini` in a terminal, then agent-acp.refresh.",
-        broken: expect.any(String),
+        broken: "The ACP agent could not create a test session.",
         mended: "available",
         started: "gemini --acp",
       });
@@ -466,9 +526,9 @@ describe("ACP agents", () => {
       );
 
       expect(result).toEqual({
-        starting: "interrupt_requested ended",
-        unread: "interrupt_requested ended",
-        prompting: "interrupt_requested ended",
+        starting: "interrupt_requested interrupted",
+        unread: "interrupt_requested interrupted",
+        prompting: "interrupt_requested interrupted",
       });
     },
   );
@@ -513,43 +573,42 @@ describe("ACP agents", () => {
       Effect.gen(function* () {
         const client = yield* KernelClient.KernelClient;
         const input = { instanceId: "grok" };
-        const setInstances = (value: ReadonlyArray<{ id: string; name: string; home?: string }>) =>
-          invoke("settings.set", { id: "agent-grok.instances", value });
-        yield* setInstances([
+        yield* setGrokInstances([
           { id: "peer", name: "Peer" },
           { id: "other", name: "Other", home: NodePath.join(home, "other") },
         ]);
-        yield* invoke("agent-grok.refresh", {});
-        const model = (yield* listed("grok"))?.models?.[0]?.slug ?? "default";
-        const running = yield* thread("peer", model);
-        yield* send(running, "hang until stopped");
-        yield* shows(running, "Working on it");
-        const { flowId } = yield* invoke<{ flowId: string }>("threads.providerAuthStart", {
-          ...input,
-          methodId: "device",
-        });
-        try {
-          yield* client["stream.subscribe"]({ id: "threads.providerAuth", input }).pipe(
-            Stream.filter(({ item }) => JSON.stringify(item).includes("ABCDE-FGHIJ")),
-            Stream.runHead,
-          );
-          for (const id of ["grok", "peer"]) {
-            const blocked = yield* helloOn(id, model);
-            expect(blocked.answers, id).toEqual([]);
-            expect(blocked.status, id).toBe("failed");
+        yield* Effect.gen(function* () {
+          yield* invoke("agent-grok.refresh", {});
+          const model = (yield* listed("grok"))?.models?.[0]?.slug ?? "default";
+          const running = yield* thread("peer", model);
+          yield* send(running, "hang until stopped");
+          yield* shows(running, "Working on it");
+          const { flowId } = yield* invoke<{ flowId: string }>("threads.providerAuthStart", {
+            ...input,
+            methodId: "device",
+          });
+          try {
+            yield* client["stream.subscribe"]({ id: "threads.providerAuth", input }).pipe(
+              Stream.filter(({ item }) => JSON.stringify(item).includes("ABCDE-FGHIJ")),
+              Stream.runHead,
+            );
+            for (const id of ["grok", "peer"]) {
+              const blocked = yield* helloOn(id, model);
+              expect(blocked.answers, id).toEqual([]);
+              expect(blocked.status, id).toBe("failed");
+            }
+            expect((yield* wait(running)).status).toBe("interrupted");
+            expect((yield* helloOn("other", model)).status).toBe("completed");
+          } finally {
+            yield* invoke("threads.providerAuthCancel", { ...input, flowId });
           }
-          expect((yield* wait(running)).status).toBe("interrupted");
-          expect((yield* helloOn("other", model)).status).toBe("completed");
-        } finally {
-          yield* invoke("threads.providerAuthCancel", { ...input, flowId });
-        }
-        const resumed = yield* thread("peer", model);
-        yield* send(resumed, "hang until stopped");
-        yield* shows(resumed, "Working on it");
-        const signedOut = yield* invoke<{ phase: string }>("threads.providerAuthLogout", input);
-        expect(signedOut.phase).toBe("idle");
-        expect((yield* wait(resumed)).status).toBe("interrupted");
-        yield* setInstances([]);
+          const resumed = yield* thread("peer", model);
+          yield* send(resumed, "hang until stopped");
+          yield* shows(resumed, "Working on it");
+          const signedOut = yield* invoke<{ phase: string }>("threads.providerAuthLogout", input);
+          expect(signedOut.phase).toBe("idle");
+          expect((yield* wait(resumed)).status).toBe("interrupted");
+        }).pipe(Effect.ensuring(Effect.ignore(setGrokInstances([]))));
       }),
     );
   });
@@ -603,6 +662,17 @@ describe("ACP agents", () => {
                 child.once("close", (code) => resolve({ code, stdout, stderr }));
               }),
           );
+          const readRecovery = invoke<{
+            projection: {
+              thread: { limitRecovery?: unknown; snoozedUntil?: string | null };
+            };
+          }>("threads.get", { threadId: recoveryThread }).pipe(
+            Effect.map(({ projection: { thread: stored } }) => ({
+              limitRecovery: stored.limitRecovery,
+              snoozedUntil: stored.snoozedUntil,
+            })),
+          );
+          const afterCli = yield* readRecovery;
           const mcpRes = yield* Effect.promise(() =>
             overMcp(home, async (request) => {
               const called = (await request("tools/call", {
@@ -617,11 +687,12 @@ describe("ACP agents", () => {
               return { isError: Boolean(called.isError), text: called.content[0]?.text ?? "" };
             }),
           );
+          const afterMcp = yield* readRecovery;
           const mcpRefused = yield* Effect.promise(() =>
             overMcp(
               home,
-              (request) =>
-                request("tools/call", {
+              async (request) => {
+                const called = (await request("tools/call", {
                   name: "threads_setLimitRecovery",
                   arguments: {
                     threadId: recoveryThread,
@@ -629,22 +700,37 @@ describe("ACP agents", () => {
                     resetAt,
                     snooze: true,
                   },
-                }) as Promise<{ isError?: boolean } | undefined>,
+                })) as { isError?: boolean; content?: ReadonlyArray<{ text?: string }> };
+                return {
+                  isError: called.isError,
+                  text: called.content?.[0]?.text ?? "",
+                };
+              },
               "read-only",
             ),
           );
 
           const agyOff = NodePath.join(extensions(), "agent-antigravity");
           NodeFS.symlinkSync(OFF, agyOff, "dir");
-          yield* until((all) => all.get("agent-antigravity")?.source === "space");
-          const agyWhileOff = yield* listed("antigravity");
-          const refusedAgyRefresh = (yield* Effect.flip(invoke("agent-antigravity.refresh", {})))
-            ._tag;
-          NodeFS.rmSync(agyOff);
-          yield* until(
-            (all) =>
-              all.get("agent-antigravity")?.source === "builtin" &&
-              all.get("agent-antigravity")?.state === "active",
+          const { agyWhileOff, refusedAgyRefresh } = yield* Effect.gen(function* () {
+            yield* until((all) => all.get("agent-antigravity")?.source === "space");
+            return {
+              agyWhileOff: yield* listed("antigravity"),
+              refusedAgyRefresh: (yield* Effect.flip(invoke("agent-antigravity.refresh", {})))._tag,
+            };
+          }).pipe(
+            Effect.ensuring(
+              Effect.gen(function* () {
+                NodeFS.rmSync(agyOff, { force: true });
+                yield* Effect.ignore(
+                  until(
+                    (all) =>
+                      all.get("agent-antigravity")?.source === "builtin" &&
+                      all.get("agent-antigravity")?.state === "active",
+                  ),
+                );
+              }),
+            ),
           );
 
           return {
@@ -659,8 +745,11 @@ describe("ACP agents", () => {
             agyTurn,
             grokTurn,
             cliCode: cliRes.code,
+            afterCli,
             mcpError: mcpRes.isError,
-            mcpReadOnlyRefused: mcpRefused === undefined || Boolean(mcpRefused.isError),
+            afterMcp,
+            mcpRefused,
+            limitedRunId,
             agyWhileOff: agyWhileOff === undefined,
             refusedAgyRefresh,
           };
@@ -677,8 +766,30 @@ describe("ACP agents", () => {
         agyTurn: { status: "completed", answers: ["Fake ACP agy answered."] },
         grokTurn: { status: "completed", answers: ["Fake ACP grok answered."] },
         cliCode: 0,
+        afterCli: {
+          limitRecovery: expect.objectContaining({
+            runId: result.limitedRunId,
+            resetAt: "2099-12-18T01:00:00.000Z",
+            autoResume: true,
+            snooze: false,
+          }),
+          snoozedUntil: null,
+        },
         mcpError: false,
-        mcpReadOnlyRefused: true,
+        afterMcp: {
+          limitRecovery: expect.objectContaining({
+            runId: result.limitedRunId,
+            resetAt: "2099-12-18T01:00:00.000Z",
+            autoResume: true,
+            snooze: true,
+          }),
+          snoozedUntil: "2099-12-18T01:00:00.000Z",
+        },
+        mcpRefused: {
+          isError: true,
+          text: "threads.setLimitRecovery needs the auto-accept-edits level; this caller has read-only.",
+        },
+        limitedRunId: result.limitedRunId,
         agyWhileOff: true,
         refusedAgyRefresh: "CommandNotFound",
       });
@@ -692,13 +803,25 @@ describe("ACP agents", () => {
         yield* refresh;
         const before = ours(yield* providers);
         NodeFS.symlinkSync(OFF, override, "dir");
-        yield* until((all) => all.get("agent-acp")?.source === "space");
-        const off = ours(yield* providers);
-        const refusedRefresh = (yield* Effect.flip(refresh))._tag;
-        NodeFS.rmSync(override);
-        yield* until(
-          (all) =>
-            all.get("agent-acp")?.source === "builtin" && all.get("agent-acp")?.state === "active",
+        const { off, refusedRefresh } = yield* Effect.gen(function* () {
+          yield* until((all) => all.get("agent-acp")?.source === "space");
+          return {
+            off: ours(yield* providers),
+            refusedRefresh: (yield* Effect.flip(refresh))._tag,
+          };
+        }).pipe(
+          Effect.ensuring(
+            Effect.gen(function* () {
+              NodeFS.rmSync(override, { force: true });
+              yield* Effect.ignore(
+                until(
+                  (all) =>
+                    all.get("agent-acp")?.source === "builtin" &&
+                    all.get("agent-acp")?.state === "active",
+                ),
+              );
+            }),
+          ),
         );
         return { before, off, refusedRefresh, on: (yield* refresh).length };
       }),

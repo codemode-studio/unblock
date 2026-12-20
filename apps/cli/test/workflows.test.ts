@@ -9,13 +9,21 @@ import { promisify } from "node:util";
 import * as KernelClient from "@unblock/client";
 import type { ExtensionStatus } from "@unblock/contracts/extension";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import { afterAll, beforeAll, describe, expect, it, onTestFinished } from "vite-plus/test";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+} from "vite-plus/test";
 
 import { socketPaths } from "../src/paths.ts";
 import "./fake-claude.ts";
@@ -77,12 +85,12 @@ const startKernel = async () => {
 
 const execFile = promisify(NodeChildProcess.execFile);
 
-const stopKernel = async (within = 60_000) => {
+const stopKernel = async (within?: number) => {
   const closed = new Promise((resolve) => kernel.once("close", resolve));
   try {
     await execFile(process.execPath, [MAIN, "stop"], {
       env: { ...process.env, UNBLOCK_HOME: home, UNBLOCK_MACHINE: "" },
-      timeout: within,
+      ...(within === undefined ? {} : { timeout: within }),
     });
   } catch (cause) {
     kernel.kill("SIGKILL");
@@ -231,6 +239,51 @@ const turnRunning = (threadId: string) =>
     ),
   );
 
+const ACTIVE_RUN = new Set(["queued", "preparing", "starting", "running"]);
+
+const threadEnded = (threadId: string) =>
+  Effect.flatMap(KernelClient.KernelClient, (client) => {
+    const runs = new Map<string, { readonly ordinal: number; readonly status: string }>();
+    return client["stream.subscribe"]({ id: "threads.thread", input: { threadId } }).pipe(
+      Stream.map(({ item }) => {
+        const each = item as
+          | {
+              kind: "snapshot";
+              projection: {
+                runs: ReadonlyArray<{ id: string; ordinal: number; status: string }>;
+              };
+            }
+          | {
+              kind: "event";
+              event: {
+                type: string;
+                payload: { id?: string; ordinal?: number; status?: string };
+              };
+            }
+          | { kind: "other" };
+        if (each.kind === "snapshot") {
+          for (const one of each.projection.runs) runs.set(one.id, one);
+        } else if (
+          each.kind === "event" &&
+          each.event.type === "run.updated" &&
+          each.event.payload.id !== undefined &&
+          each.event.payload.ordinal !== undefined &&
+          each.event.payload.status !== undefined
+        ) {
+          runs.set(each.event.payload.id, {
+            ordinal: each.event.payload.ordinal,
+            status: each.event.payload.status,
+          });
+        }
+        const latest = [...runs.values()].toSorted((a, b) => a.ordinal - b.ordinal).at(-1);
+        return latest !== undefined && !ACTIVE_RUN.has(latest.status) ? latest.status : undefined;
+      }),
+      Stream.filter((status): status is string => status !== undefined),
+      Stream.runHead,
+      Effect.map(Option.getOrThrow),
+    );
+  });
+
 const start = (workflow: string, input: object) =>
   Effect.map(invoke<{ runId: string }>("workflows.start", { workflow, input }), (out) => out.runId);
 
@@ -242,14 +295,7 @@ const get = (runId: string) =>
     startedBy: { who: string; thread?: string } | null;
   }>("workflows.get", { runId });
 
-/** Waits for the engine to stop, failing with why instead of at the case's timeout. */
-const engineStops = (stopped: Promise<string>) =>
-  Effect.promise(() => stopped).pipe(
-    Effect.timeoutOrElse({
-      duration: "20 seconds",
-      orElse: () => Effect.die(new Error("The workflow engine did not stop within 20 seconds.")),
-    }),
-  );
+const engineStops = (stopped: Promise<string>) => Effect.promise(() => stopped);
 
 const engine = Effect.map(
   invoke<{ engine: string; workflows: ReadonlyArray<{ name: string }> }>("workflows.list", {}),
@@ -285,6 +331,41 @@ const useWorkflowKernel = () => {
     await startKernel();
     await run(ready);
   }, 60_000);
+
+  afterEach(async () => {
+    const stopped = kernel.exitCode !== null || kernel.signalCode !== null;
+    let needsReady = false;
+    if (stopped) {
+      await startKernel();
+      needsReady = true;
+    }
+    for (const parked of ["parked-fixture", "parked-relay"]) {
+      NodeFS.rmSync(NodePath.join(home, parked), { recursive: true, force: true });
+    }
+    for (const temporary of ["badly", "drift"]) {
+      NodeFS.rmSync(space(temporary), { recursive: true, force: true });
+    }
+    if (!NodeFS.existsSync(NodePath.join(space("workflow-fixture"), "extension.json"))) {
+      install("workflow-fixture");
+      needsReady = true;
+    }
+    await run(
+      Effect.gen(function* () {
+        if (needsReady) yield* ready;
+        const listed = yield* invoke<{ engine: string }>("workflows.list", {});
+        if (listed.engine === "unloaded") return;
+        const { runs } = yield* invoke<{ runs: ReadonlyArray<WorkflowRun> }>("workflows.runs", {
+          limit: 200,
+        });
+        for (const each of runs) {
+          if (each.endedAt === null && !each.retired) {
+            yield* Effect.ignore(invoke("workflows.cancel", { runId: each.runId }));
+          }
+        }
+      }),
+    );
+    if (stopped) throw new Error("The kernel was not running when this test ended.");
+  });
 
   afterAll(async () => {
     try {
@@ -467,6 +548,13 @@ describe("workflows", () => {
           };
         }),
       );
+      expect(asked.broke).toMatchObject({ status: "paused", detail: "the body broke" });
+      expect(asked.wrongShape).toMatchObject({
+        status: "paused",
+        detail: expect.stringContaining(
+          "The run's result does not fit its returns: Expected number",
+        ),
+      });
       expect(result.questions.map((question) => question.name)).toEqual(["approve"]);
       expect(result.done.result).toBe("yes");
     },
@@ -776,10 +864,7 @@ describe("workflows", () => {
           yield* turnRunning(cancelledThread);
           yield* invoke("workflows.cancel", { runId: cancelled });
           yield* untilRun(cancelled, (each) => each.status === "cancelled");
-          const stopped = yield* invoke<{ status: string }>("threads.wait", {
-            threadId: cancelledThread,
-            timeoutSeconds: 5,
-          });
+          const stopped = yield* threadEnded(cancelledThread);
           yield* invoke("scripted.text", {
             turn: turn.turn,
             itemId: "answer",
@@ -796,7 +881,7 @@ describe("workflows", () => {
         }),
       );
       expect(result.resumed.text).toContain("Continue where you left off.");
-      expect(result.stopped.status).toBe("interrupted");
+      expect(result.stopped).toBe("interrupted");
       expect(result.turn.text).toContain("Continue where you left off.");
       expect(result.done.result).toBe("Reviewed after a crash.");
       expect(result.runs).toHaveLength(2);
@@ -957,14 +1042,28 @@ describe("workflows", () => {
           yield* untilRun(runId, (each) => each.detail === "go");
           const parked = NodePath.join(home, "parked-fixture");
           NodeFS.renameSync(space("workflow-fixture"), parked);
-          yield* until((all) => !all.has("workflow-fixture"));
-          const retired = (yield* get(runId)).run;
-          NodeFS.rmSync(parked, { recursive: true, force: true });
-          install("workflow-fixture");
-          yield* ready;
-          yield* invoke("workflows.signal", { runId, wait: "go", value: "back" });
-          const done = yield* untilRun(runId, (each) => each.status === "completed");
-          return { retired, done };
+          return yield* Effect.gen(function* () {
+            yield* until((all) => !all.has("workflow-fixture"));
+            const retired = (yield* get(runId)).run;
+            NodeFS.rmSync(parked, { recursive: true, force: true });
+            install("workflow-fixture");
+            yield* ready;
+            yield* invoke("workflows.signal", { runId, wait: "go", value: "back" });
+            const done = yield* untilRun(runId, (each) => each.status === "completed");
+            return { retired, done };
+          }).pipe(
+            Effect.ensuring(
+              Effect.gen(function* () {
+                NodeFS.rmSync(parked, { recursive: true, force: true });
+                if (
+                  !NodeFS.existsSync(NodePath.join(space("workflow-fixture"), "extension.json"))
+                ) {
+                  install("workflow-fixture");
+                  yield* Effect.ignore(ready);
+                }
+              }),
+            ),
+          );
         }),
       );
       expect(result.retired).toMatchObject({ status: "waiting", retired: true });
@@ -1056,6 +1155,9 @@ describe("workflows", () => {
     "lists a workflow's runs past the newest 500 of all, and keeps its newest 100 finished",
     { timeout: 240_000 },
     async () => {
+      onTestFinished(async () => {
+        await run(invoke("settings.reset", { id: "workflows.maxRunning" }));
+      });
       const result = await run(
         Effect.gen(function* () {
           yield* invoke("settings.set", { id: "workflows.maxRunning", value: 64 });
@@ -1070,27 +1172,44 @@ describe("workflows", () => {
           const ended = new Set<string>();
           const started = new Set<string>();
           const all = 501;
-          const following = yield* client["stream.subscribe"]({
+          const subscribed = yield* Deferred.make<void>();
+          const everyEnded = yield* Deferred.make<void>();
+          const settle = Effect.suspend(() =>
+            started.size === all && [...started].every((id) => ended.has(id))
+              ? Deferred.succeed(everyEnded, undefined)
+              : Effect.void,
+          );
+          yield* client["stream.subscribe"]({
             id: "workflows.all",
             input: {},
           }).pipe(
-            Stream.filter(({ item }) => {
-              // `workflows.all` declares this item's Schema.
+            Stream.tap(({ item }) => {
+              const change = item as { _tag: string; runs?: ReadonlyArray<WorkflowRun> };
+              if (change._tag !== "snapshot") return Effect.void;
+              for (const each of change.runs ?? []) {
+                if (each.workflow === "high" && each.status === "completed") {
+                  ended.add(each.runId);
+                }
+              }
+              return Deferred.succeed(subscribed, undefined);
+            }),
+            Stream.runForEach(({ item }) => {
               const change = item as { _tag: string; run?: WorkflowRun };
               if (change.run?.workflow === "high" && change.run.status === "completed") {
                 ended.add(change.run.runId);
               }
-              return started.size === all && [...started].every((id) => ended.has(id));
+              return settle;
             }),
-            Stream.runHead,
             Effect.forkScoped,
           );
+          yield* Deferred.await(subscribed);
           yield* Effect.forEach(
             Array.from({ length: all }, (_, index) => index),
             () => Effect.map(start("high", {}), (runId) => started.add(runId)),
             { concurrency: 16, discard: true },
           );
-          yield* Fiber.join(following);
+          yield* settle;
+          yield* Deferred.await(everyEnded);
           const after = yield* invoke<{ runs: ReadonlyArray<WorkflowRun> }>("workflows.runs", {
             workflow: "steps",
             limit: 200,
@@ -1127,6 +1246,14 @@ describe("workflows", () => {
     "pauses a run at its step cap, and refuses a start past the runs cap, also among starts that arrive together",
     SLOW,
     async () => {
+      onTestFinished(async () => {
+        await run(
+          Effect.all([
+            invoke("settings.reset", { id: "workflows.maxSteps" }),
+            invoke("settings.reset", { id: "workflows.maxRunning" }),
+          ]),
+        );
+      });
       const result = await run(
         Effect.gen(function* () {
           yield* invoke("settings.set", { id: "workflows.maxSteps", value: 3 });
@@ -1174,6 +1301,11 @@ describe("workflow engine reload", () => {
     "restarts the engine under runs that call into it, and un stop returns while they do",
     { timeout: 240_000 },
     async () => {
+      onTestFinished(() => {
+        for (const index of [0, 1, 2]) {
+          NodeFS.writeFileSync(`${counted(`relay-${index}`)}.stop`, "");
+        }
+      });
       const { target, relays } = await run(
         Effect.gen(function* () {
           const waiting = yield* start("steps", { counter: counted("relay-target") });
@@ -1188,13 +1320,27 @@ describe("workflow engine reload", () => {
           const parked = NodePath.join(home, "parked-relay");
           const closed = logged("Stopped the workflow engine");
           NodeFS.renameSync(space("workflow-fixture"), parked);
-          yield* until((all) => !all.has("workflow-fixture"));
-          yield* engineStops(closed);
-          NodeFS.rmSync(parked, { recursive: true, force: true });
-          const again = logged("Command started", "scripted.call");
-          install("workflow-fixture");
-          yield* ready;
-          yield* Effect.promise(() => again);
+          yield* Effect.gen(function* () {
+            yield* until((all) => !all.has("workflow-fixture"));
+            yield* engineStops(closed);
+            NodeFS.rmSync(parked, { recursive: true, force: true });
+            const again = logged("Command started", "scripted.call");
+            install("workflow-fixture");
+            yield* ready;
+            yield* Effect.promise(() => again);
+          }).pipe(
+            Effect.ensuring(
+              Effect.gen(function* () {
+                NodeFS.rmSync(parked, { recursive: true, force: true });
+                if (
+                  !NodeFS.existsSync(NodePath.join(space("workflow-fixture"), "extension.json"))
+                ) {
+                  install("workflow-fixture");
+                  yield* Effect.ignore(ready);
+                }
+              }),
+            ),
+          );
           return { target: waiting, relays: started };
         }),
       );

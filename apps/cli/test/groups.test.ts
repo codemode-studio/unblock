@@ -400,7 +400,7 @@ describe("thread groups and tags", () => {
         intoSnoozed: expect.stringContaining("A person can put this thread there"),
         ownGroup: null,
         personJoins: true,
-        readOnly: expect.any(String),
+        readOnly: "threads.tag needs the auto-accept-edits level; this caller has read-only.",
         below: expect.stringContaining("runs at full-access"),
         atLevel: ["x"],
         renameBelow: expect.stringContaining("runs at full-access"),
@@ -542,8 +542,8 @@ describe("thread groups and tags", () => {
     );
     expect(result).toEqual({
       ninth: expect.stringContaining("has 8 tags, the most"),
-      longTag: expect.any(String),
-      longName: expect.any(String),
+      longTag: expect.stringContaining("at most 64"),
+      longName: expect.stringContaining("at most 80"),
       bidiName: expect.stringContaining("cannot hold bidirectional control characters"),
       blankName: expect.stringContaining("needs a visible character"),
       bidiTag: expect.stringContaining("cannot hold bidirectional control characters"),

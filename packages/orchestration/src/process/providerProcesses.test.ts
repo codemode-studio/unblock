@@ -110,6 +110,7 @@ it("stops a provider that a killed kernel recorded when the next kernel starts",
   await gone;
 
   expect(leftRunning).toBe(true);
+  expect(isRunning(provider)).toBe(false);
 });
 
 it("never signals a recorded PID whose process started at another time", async () => {

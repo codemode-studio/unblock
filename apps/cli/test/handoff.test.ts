@@ -412,15 +412,15 @@ describe("moving a thread between two real kernels", () => {
   /** Cuts the connection that carries bot-box's answer to the next import, then refuses connections. */
   const loseImportReply = () => {
     const from = mark(botBox);
-    return new Promise<void>((resolve) => {
-      gate.cut = () => {
-        if (startsOf(botBox, from, "threads.import").length === 0) return false;
-        gate.cut = () => false;
-        gate.admit = () => "refuse";
-        resolve();
-        return true;
-      };
-    });
+    let cut = false;
+    gate.cut = () => {
+      if (startsOf(botBox, from, "threads.import").length === 0) return false;
+      gate.cut = () => false;
+      gate.admit = () => "refuse";
+      cut = true;
+      return true;
+    };
+    return () => cut;
   };
 
   beforeAll(async () => {
@@ -710,17 +710,21 @@ describe("moving a thread between two real kernels", () => {
           ]);
       };
       const byLimitedDevice = await (await pairDevice("limited-device", "auto"))(busy);
+      let byLink: string;
       await link(botBox, fsearch, "full-access");
-      const byLink = await botBox.run(
-        why(
-          invoke("machines.call", {
-            machine: "fsearch",
-            command: "threads.handoff",
-            input: { threadId: busy, machine: "bot-box" },
-          }),
-        ),
-      );
-      await link(botBox, fsearch, "auto-accept-edits");
+      try {
+        byLink = await botBox.run(
+          why(
+            invoke("machines.call", {
+              machine: "fsearch",
+              command: "threads.handoff",
+              input: { threadId: busy, machine: "bot-box" },
+            }),
+          ),
+        );
+      } finally {
+        await link(botBox, fsearch, "auto-accept-edits");
+      }
 
       const plain = NodePath.join(fsearch.home, "plain");
       NodeFS.mkdirSync(plain);
@@ -733,8 +737,12 @@ describe("moving a thread between two real kernels", () => {
       const noCheckout = await refusal(elsewhere);
 
       const relinked = await link(fsearch, botBox, "read-only", relayUrl);
-      const overReadOnly = await refusal(busy);
-      await link(fsearch, botBox, "auto-accept-edits", relayUrl);
+      let overReadOnly: string;
+      try {
+        overReadOnly = await refusal(busy);
+      } finally {
+        await link(fsearch, botBox, "auto-accept-edits", relayUrl);
+      }
 
       expect(byAgent.tried.isError).toBe(true);
       expect(byAgent.tried.text).toContain(
@@ -789,6 +797,13 @@ describe("moving a thread between two real kernels", () => {
     "holds a thread that arrived over a limited link until a person there adopts it, then moves it on",
     SLOW,
     async () => {
+      if (!arrivedId) {
+        const { threadId, worktreePath } = await newThread();
+        work(worktreePath);
+        const moved = await handoff(threadId);
+        arrivedId = moved.handoff.threadId ?? "";
+        await finishRun(botBox, arrivedId);
+      }
       const { thread: arrived } = await read(botBox, arrivedId);
       const before = stateOf(arrived.worktreePath ?? "");
       const onward = await botBox.run(
@@ -891,16 +906,20 @@ describe("moving a thread between two real kernels", () => {
         NodeCrypto.randomBytes(CHUNK * 8),
       );
       const fromB = mark(botBox);
-      const cut = new Promise<void>((resolve) => {
+      let cut = false;
+      let moved: Moved;
+      try {
         gate.cut = () => {
           if (loggedSince(botBox, fromB, "threads.upload.chunk").length < 2) return false;
           gate.cut = () => false;
-          resolve();
+          cut = true;
           return true;
         };
-      });
-      const moved = await handoff(threadId);
-      await cut;
+        moved = await handoff(threadId);
+      } finally {
+        open();
+      }
+      expect(cut).toBe(true);
       const chunks = chunksSince(botBox, fromB);
       const bundle = [...chunks.values()].find((indices) => indices.length > 1) ?? [];
       const calls = startsOf(botBox, fromB, "threads.uploadChunk").length;
@@ -934,21 +953,25 @@ describe("moving a thread between two real kernels", () => {
       NodeFS.writeFileSync(NodePath.join(worktreePath, "notes.md"), "Cache the index.\n");
       const fromB = mark(botBox);
       let passing = 1;
-      gate.admit = () => (passing-- > 0 ? "pass" : "hold");
-      const result = await fsearch.run(
-        Effect.gen(function* () {
-          const moving = yield* invoke<Moved>("threads.handoff", {
-            threadId,
-            machine: "bot-box",
-            timeoutSeconds: 0,
-          });
-          const deletion = yield* why(invoke("threads.delete", { threadId }));
-          const settle = yield* why(invoke("threads.settle", { threadId }));
-          const cancelled = yield* invoke("threads.handoffCancel", { threadId });
-          return { moving, deletion, settle, cancelled };
-        }),
-      );
-      open();
+      let result: { moving: Moved; deletion: string; settle: string; cancelled: unknown };
+      try {
+        gate.admit = () => (passing-- > 0 ? "pass" : "hold");
+        result = await fsearch.run(
+          Effect.gen(function* () {
+            const moving = yield* invoke<Moved>("threads.handoff", {
+              threadId,
+              machine: "bot-box",
+              timeoutSeconds: 0,
+            });
+            const deletion = yield* why(invoke("threads.delete", { threadId }));
+            const settle = yield* why(invoke("threads.settle", { threadId }));
+            const cancelled = yield* invoke("threads.handoffCancel", { threadId });
+            return { moving, deletion, settle, cancelled };
+          }),
+        );
+      } finally {
+        open();
+      }
       const after = (await read(fsearch, threadId)).thread.move;
 
       const departing = "This thread is moving to bot-box. Cancel the move first.";
@@ -972,12 +995,15 @@ describe("moving a thread between two real kernels", () => {
       NodeFS.mkdirSync(NodePath.join(worktreePath, ".claude"));
       NodeFS.writeFileSync(NodePath.join(worktreePath, ".claude", "settings.json"), "{}\n");
       const lost = loseImportReply();
-      const waiting = await handoff(refused);
-      await lost;
-      const unanswered = await fsearch.run(
-        why(invoke("threads.handoffCancel", { threadId: refused })),
-      );
-      open();
+      let waiting: Moved;
+      let unanswered: string;
+      try {
+        waiting = await handoff(refused);
+        expect(lost()).toBe(true);
+        unanswered = await fsearch.run(why(invoke("threads.handoffCancel", { threadId: refused })));
+      } finally {
+        open();
+      }
       const released = await fsearch.run(invoke("threads.handoffCancel", { threadId: refused }));
       const afterRelease = (await read(fsearch, refused)).thread.move;
       const heldAfterRelease = await movedHere(botBox);
@@ -985,12 +1011,17 @@ describe("moving a thread between two real kernels", () => {
       const { threadId: forced } = await newThread();
       const before = await movedHere(botBox);
       const lostAgain = loseImportReply();
-      const waitingAgain = await handoff(forced);
-      await lostAgain;
-      const forcedOut = await fsearch.run(
-        invoke("threads.handoffCancel", { threadId: forced, force: true }),
-      );
-      open();
+      let waitingAgain: Moved;
+      let forcedOut: unknown;
+      try {
+        waitingAgain = await handoff(forced);
+        expect(lostAgain()).toBe(true);
+        forcedOut = await fsearch.run(
+          invoke("threads.handoffCancel", { threadId: forced, force: true }),
+        );
+      } finally {
+        open();
+      }
       const afterForce = (await read(fsearch, forced)).thread.move;
       const copies = (await movedHere(botBox)).filter((id) => !before.includes(id));
       expect(copies).toHaveLength(1);
@@ -1024,18 +1055,31 @@ describe("moving a thread between two real kernels", () => {
         NodeCrypto.randomBytes(CHUNK * 20),
       );
       const fromB = mark(botBox);
-      const held = new Promise<void>((resolve) => {
-        gate.admit = () => {
-          if (loggedSince(botBox, fromB, "threads.upload.chunk").length < 3) return "pass";
-          resolve();
-          return "hold";
-        };
-      });
-      const moving = await handoff(threadId, 0);
-      await held;
-      await stop(fsearch);
-      const fromRestart = mark(botBox);
-      open();
+      let moving: Moved;
+      let fromRestart: number;
+      try {
+        const held = new Promise<void>((resolve) => {
+          gate.admit = () => {
+            if (loggedSince(botBox, fromB, "threads.upload.chunk").length < 3) return "pass";
+            resolve();
+            return "hold";
+          };
+        });
+        moving = await handoff(threadId, 0);
+        const outcome = await fsearch.run(
+          Effect.raceFirst(
+            Effect.promise(() => held).pipe(Effect.as("held")),
+            invoke<{ move?: Move }>("threads.wait", { threadId, timeoutSeconds: 120 }).pipe(
+              Effect.map((waited) => `ended:${waited.move?.state ?? "unknown"}`),
+            ),
+          ),
+        );
+        expect(outcome).toBe("held");
+        await stop(fsearch);
+        fromRestart = mark(botBox);
+      } finally {
+        open();
+      }
       await serve(fsearch);
       const waited = await fsearch.run(
         invoke<{ move?: Move }>("threads.wait", { threadId, timeoutSeconds: 120 }),
@@ -1071,13 +1115,18 @@ describe("moving a thread between two real kernels", () => {
       const before = await movedHere(botBox);
       const fromB = mark(botBox);
       const lost = loseImportReply();
-      const waiting = await handoff(threadId);
-      await lost;
-      const meanwhile = (await read(fsearch, threadId)).thread.move;
-      await stop(botBox);
-      await serve(botBox);
-      gate.target = botBox.url;
-      open();
+      let waiting: Moved;
+      let meanwhile: Move | undefined;
+      try {
+        waiting = await handoff(threadId);
+        expect(lost()).toBe(true);
+        meanwhile = (await read(fsearch, threadId)).thread.move;
+        await stop(botBox);
+        await serve(botBox);
+      } finally {
+        gate.target = botBox.url;
+        open();
+      }
       const waited = await fsearch.run(
         invoke<{ move?: Move }>("threads.wait", { threadId, timeoutSeconds: 120 }),
       );
@@ -1122,11 +1171,24 @@ describe("moving a thread between two real kernels", () => {
       const limited = await options();
       const byLevel = await fsearch.run(why(clone({ url: VOREA })));
       await link(fsearch, botBox, "full-access", relayUrl);
-      const full = await options();
-      const refused = await refusal(threadId);
-      const cloned = await fsearch.run(clone({ url: VOREA, timeoutSeconds: 120 }));
-      const again = await fsearch.run(clone({ url: VOREA }));
-      const moved = await handoff(threadId);
+      let full: Awaited<ReturnType<typeof options>>;
+      let refused: string;
+      let cloned: {
+        output: { clone: { path: string; state: string }; done: boolean; next: string };
+      };
+      let again: {
+        output: { clone: { path: string; state: string }; done: boolean; next: string };
+      };
+      let moved: Moved;
+      try {
+        full = await options();
+        refused = await refusal(threadId);
+        cloned = await fsearch.run(clone({ url: VOREA, timeoutSeconds: 120 }));
+        again = await fsearch.run(clone({ url: VOREA }));
+        moved = await handoff(threadId);
+      } finally {
+        await link(fsearch, botBox, "auto-accept-edits", relayUrl);
+      }
       const arrivedHere = moved.handoff.threadId ?? "";
       await finishRun(botBox, arrivedHere);
       const arrived = await botBox.run(

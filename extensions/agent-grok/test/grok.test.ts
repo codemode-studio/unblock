@@ -131,20 +131,27 @@ describe("agent-grok", () => {
     const folder = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "unblock-grok-auth-"));
     const scriptPath = NodePath.join(folder, "fake-grok");
     const markerPath = NodePath.join(folder, "logged-out.txt");
+    const releasePath = NodePath.join(folder, "oauth.done");
     NodeFS.writeFileSync(
       scriptPath,
-      [
-        "#!/bin/sh",
-        'if [ "$1" = "logout" ]; then',
-        `  echo ok > '${markerPath}'`,
-        "  exit 0",
-        "fi",
-        'if [ -n "$BROWSER" ]; then',
-        '  "$BROWSER" "https://accounts.x.ai/oauth?state=grok-1"',
-        "fi",
-        "sleep 0.1",
-        "exit 0",
-      ].join("\n"),
+      `#!/usr/bin/env node
+import * as cp from "node:child_process";
+import * as fs from "node:fs";
+import * as path from "node:path";
+if (process.argv[2] === "logout") {
+  fs.writeFileSync(${JSON.stringify(markerPath)}, "ok\\n");
+  process.exit(0);
+}
+if (process.env.BROWSER) {
+  cp.spawnSync(process.env.BROWSER, ["https://accounts.x.ai/oauth?state=grok-1"]);
+}
+const gate = ${JSON.stringify(releasePath)};
+const leave = () => {
+  if (fs.existsSync(gate)) process.exit(0);
+};
+fs.watch(path.dirname(gate), leave);
+leave();
+`,
       { mode: 0o755 },
     );
     let refreshed = 0;
@@ -169,6 +176,7 @@ describe("agent-grok", () => {
                 "https://accounts.x.ai/oauth?state=grok-1",
               );
             }
+            NodeFS.writeFileSync(releasePath, "ok");
             const done = yield* Stream.runHead(
               controller.subscribe("local").pipe(Stream.filter((s) => s.phase === "succeeded")),
             );
@@ -177,7 +185,9 @@ describe("agent-grok", () => {
             expect(loggedOut.phase).toBe("idle");
           }),
         ).pipe(
-          Effect.provideService(HostProcess.Environment, { PATH: process.env.PATH ?? "" }),
+          Effect.provideService(HostProcess.Environment, {
+            PATH: `${NodePath.dirname(process.execPath)}:${process.env.PATH ?? ""}`,
+          }),
           Effect.provideService(HostProcess.HomeDirectory, folder),
           Effect.provideService(HostProcess.Platform, process.platform),
           Effect.provide(NodeServices.layer),
@@ -370,6 +380,8 @@ rl.on("line", (line) => {
     const folder = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "unblock-grok-login-"));
     const scriptPath = NodePath.join(folder, "fake-grok");
     const logPath = NodePath.join(folder, "auth.jsonl");
+    const oauthDonePath = NodePath.join(folder, "oauth.done");
+    const deviceDonePath = NodePath.join(folder, "device.done");
     const authorizeUrl =
       "https://auth.x.ai/authorize?response_type=code&client_id=grok&state=real-state";
     NodeFS.writeFileSync(
@@ -377,6 +389,7 @@ rl.on("line", (line) => {
       `#!/usr/bin/env node
 import * as fs from "node:fs";
 import * as cp from "node:child_process";
+import * as path from "node:path";
 const args = process.argv.slice(2);
 fs.appendFileSync(${JSON.stringify(logPath)}, JSON.stringify({
   args,
@@ -385,18 +398,25 @@ fs.appendFileSync(${JSON.stringify(logPath)}, JSON.stringify({
   grokAuthPath: process.env.GROK_AUTH_PATH ?? null,
   grokConfigPath: process.env.GROK_CONFIG_PATH ?? null,
 }) + "\\n");
+const waitFor = (gate) => {
+  const leave = () => {
+    if (fs.existsSync(gate)) process.exit(0);
+  };
+  fs.watch(path.dirname(gate), leave);
+  leave();
+};
 if (args[0] === "logout") {
   process.exit(0);
 }
 if (args[0] === "login" && args.includes("--oauth")) {
   process.stderr.write("\\nSigning in with https://auth.x.ai...\\n\\nOpen this URL to sign in:\\n  ${authorizeUrl}\\n");
-  setTimeout(() => process.exit(0), 100);
+  waitFor(${JSON.stringify(oauthDonePath)});
 }
 if (args[0] === "login" && args.includes("--device-auth")) {
   const opener = process.platform === "darwin" ? "open" : "xdg-open";
   cp.spawnSync(opener, ["https://accounts.x.ai/activate?user_code=ABCDE-FGHIJ"]);
   process.stderr.write("\\nConfirm this code in your browser:\\n\\n  ABCDE-FGHIJ\\n");
-  setTimeout(() => process.exit(0), 100);
+  waitFor(${JSON.stringify(deviceDonePath)});
 }
 `,
       { mode: 0o755 },
@@ -439,6 +459,7 @@ if (args[0] === "login" && args.includes("--device-auth")) {
             if (waitingOauth._tag === "Some") {
               expect(waitingOauth.value.authorizationUrl).toBe(authorizeUrl);
             }
+            NodeFS.writeFileSync(oauthDonePath, "ok");
             yield* Stream.runHead(
               workA.subscribe("local").pipe(Stream.filter((s) => s.phase === "succeeded")),
             );
@@ -455,6 +476,7 @@ if (args[0] === "login" && args.includes("--device-auth")) {
                 userCode: "ABCDE-FGHIJ",
               });
             }
+            NodeFS.writeFileSync(deviceDonePath, "ok");
             yield* Stream.runHead(
               workA.subscribe("local").pipe(Stream.filter((s) => s.phase === "succeeded")),
             );

@@ -1,3 +1,4 @@
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";
@@ -99,10 +100,14 @@ describe("browser sessions", () => {
       Effect.scoped(
         Effect.gen(function* () {
           const sessions = yield* Sessions.make;
-          const streamFiber = yield* sessions
-            .subscribe("t1", undefined)
-            .pipe(Stream.take(3), Stream.runCollect, Effect.forkScoped);
-          yield* Effect.yieldNow;
+          const subscribed = yield* Deferred.make<void>();
+          const streamFiber = yield* sessions.subscribe("t1", undefined).pipe(
+            Stream.tap(() => Deferred.succeed(subscribed, undefined)),
+            Stream.take(3),
+            Stream.runCollect,
+            Effect.forkScoped,
+          );
+          yield* Deferred.await(subscribed);
 
           const first = yield* sessions.open({
             threadId: "t1",

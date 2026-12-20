@@ -886,8 +886,8 @@ it.live(
             threadId: held.request.source.threadId,
             handoffId: held.move,
           }),
+          { startImmediately: true },
         );
-        yield* Effect.yieldNow;
         const waited = cancelling.pollUnsafe() === undefined;
         yield* Deferred.succeed(gate, undefined);
         const imported = yield* Fiber.join(importing);

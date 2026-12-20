@@ -82,12 +82,12 @@ const write = (
 };
 
 /** Dates each file of `id` an hour back, as files the host first reads long after they were written. */
-const backdate = (directory: string, id: string) => {
-  const anHourAgo = new Date(Date.now() - 3_600_000);
+const backdate = (directory: string, id: string, ageMs = 3_600_000) => {
+  const then = new Date(Date.now() - ageMs);
   const root = NodePath.join(directory, id);
   for (const entry of NodeFS.readdirSync(root, { recursive: true, withFileTypes: true })) {
     if (entry.isFile()) {
-      NodeFS.utimesSync(NodePath.join(entry.parentPath, entry.name), anHourAgo, anHourAgo);
+      NodeFS.utimesSync(NodePath.join(entry.parentPath, entry.name), then, then);
     }
   }
 };
@@ -378,9 +378,14 @@ const whileSnapshotting = <A, E, R>(subscription: Effect.Effect<A, E, R>) =>
     reading = read;
     const fiber = yield* Effect.forkChild(subscription);
     yield* Deferred.await(read);
-    reading = undefined;
     return fiber;
-  });
+  }).pipe(
+    Effect.ensuring(
+      Effect.sync(() => {
+        reading = undefined;
+      }),
+    ),
+  );
 /**
  * The modification time `stat` reports for a path instead of its own. Folder
  * entries come without their type, as on a file system that does not say.
@@ -628,7 +633,7 @@ const Extensions = { none: (): Extensions => new Map() };
 const until = (predicate: (extensions: Extensions) => boolean) =>
   Effect.gen(function* () {
     const host = yield* ExtensionHost.ExtensionHost;
-    yield* host.watch.pipe(
+    return yield* host.watch.pipe(
       Stream.scan(Extensions.none, (extensions, event) => {
         if (event._tag === "Snapshot") {
           return new Map(event.extensions.map((status) => [status.id, status]));
@@ -638,10 +643,10 @@ const until = (predicate: (extensions: Extensions) => boolean) =>
         else next.set(event.status.id, event.status);
         return next;
       }),
-      // `scan` emits its empty seed before the snapshot arrives.
       Stream.drop(1),
       Stream.filter(predicate),
       Stream.runHead,
+      Effect.map(Option.getOrElse(Extensions.none)),
     );
   });
 
@@ -657,7 +662,10 @@ const setup = () => {
   NodeFS.mkdirSync(builtin());
   breakWatchers = Deferred.makeUnsafe<void>();
   replayed = new Map();
+  reporters.clear();
   mtimes = new Map();
+  secrets.clear();
+  reading = undefined;
   stoppedAt = undefined;
   seenHost = undefined;
   holding = undefined;
@@ -1149,6 +1157,7 @@ describe("ExtensionHost", () => {
   it.each(stalls)("startup continues after $stage timeout", async ({ behavior, stage }) => {
     setup();
     write(space(), "slow", behavior);
+    backdate(space(), "slow");
 
     const result = await Effect.runPromise(
       withExtensionLimits((expire) =>
@@ -1159,14 +1168,15 @@ describe("ExtensionHost", () => {
             Layer.buildWithScope(kernel(), yield* Effect.scope),
           );
           yield* Deferred.await(begun);
+          holding = undefined;
           yield* expire;
           const started = yield* Fiber.join(starting);
           return yield* Effect.gen(function* () {
             const host = yield* ExtensionHost.ExtensionHost;
-            const [slow] = yield* host.list;
             write(space(), "notes", "loaded");
             changed(space(), "notes");
             yield* until((extensions) => extensions.get("notes")?.state === "active");
+            const slow = (yield* host.list).find((status) => status.id === "slow");
             return { state: slow?.state, error: slow?.error, later: yield* say("notes") };
           }).pipe(Effect.provide(started));
         }),
@@ -1184,20 +1194,23 @@ describe("ExtensionHost", () => {
     setup();
     write(space(), "slow", "slow");
     write(space(), "other", "v1");
+    backdate(space(), "slow");
+    backdate(space(), "other");
+    givenWatcher = (directory, options) => extraEvents(directory, () => options.onReady?.());
 
     const result = await Effect.runPromise(
       withExtensionLimits((expire) =>
         Effect.gen(function* () {
-          const host = yield* ExtensionHost.ExtensionHost;
           const begun = yield* Deferred.make<void>();
           holding = begun;
           write(space(), "slow", behavior);
+          backdate(space(), "slow", 1_800_000);
           changed(space(), "slow");
           yield* Deferred.await(begun);
           holding = undefined;
           yield* expire;
-          yield* until((extensions) => extensions.get("slow")?.error !== undefined);
-          const slow = (yield* host.list).find((status) => status.id === "slow");
+          const seen = yield* until((extensions) => extensions.get("slow")?.error !== undefined);
+          const slow = seen.get("slow");
           write(space(), "other", "v2");
           changed(space(), "other");
           yield* until((extensions) => extensions.get("other")?.generation === 2);
@@ -1552,6 +1565,7 @@ describe("ExtensionHost", () => {
     expect(first.bad).toMatchObject({ state: "disabled", enabled: false, error: reason });
 
     loadedIds = [];
+    seenHost = undefined;
     const second = await Effect.runPromise(
       Effect.gen(function* () {
         const host = yield* ExtensionHost.ExtensionHost;

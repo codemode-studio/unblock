@@ -14,6 +14,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
@@ -148,27 +149,49 @@ interface ThreadEvent {
   readonly payload: { readonly id?: string; appRunOrdinal?: number; status?: string };
 }
 
-const threadEvent = (threadId: string, matches: (event: ThreadEvent) => boolean) =>
+interface ThreadProjection {
+  readonly checkpoints?: ReadonlyArray<{
+    readonly appRunOrdinal?: number | null;
+    readonly status?: string;
+  }>;
+  readonly runs?: ReadonlyArray<{ readonly id: string; readonly status: string }>;
+}
+
+const threadState = (
+  threadId: string,
+  matches: {
+    readonly snapshot: (projection: ThreadProjection) => boolean;
+    readonly event: (event: ThreadEvent) => boolean;
+  },
+) =>
   Effect.gen(function* () {
     const client = yield* KernelClient.KernelClient;
     yield* client["stream.subscribe"]({ id: "threads.thread", input: { threadId } }).pipe(
       Stream.filter(({ item }) => {
-        // `threads.thread` declares this item's Schema.
-        const { event } = item as { event?: ThreadEvent };
-        return event !== undefined && matches(event);
+        const { kind, projection, event } = item as {
+          kind: string;
+          projection?: ThreadProjection;
+          event?: ThreadEvent;
+        };
+        return kind === "snapshot"
+          ? projection !== undefined && matches.snapshot(projection)
+          : event !== undefined && matches.event(event);
       }),
       Stream.runHead,
     );
   });
 
 const checkpointAfter = (threadId: string, ordinal: number) =>
-  threadEvent(
-    threadId,
-    (event) =>
+  threadState(threadId, {
+    snapshot: (projection) =>
+      (projection.checkpoints ?? []).some(
+        (checkpoint) => checkpoint.appRunOrdinal === ordinal && checkpoint.status === "ready",
+      ),
+    event: (event) =>
       event.type === "checkpoint.captured" &&
       event.payload.appRunOrdinal === ordinal &&
       event.payload.status === "ready",
-  );
+  });
 
 const readThread = (answer: { readonly text: string }) =>
   (JSON.parse(answer.text) as { thread: { threadId: string } }).thread.threadId;
@@ -959,13 +982,16 @@ describe("work from a link", () => {
           );
           yield* a.call("threads.unsettle", { threadId: own });
           const rolledBack = yield* Effect.forkScoped(
-            threadEvent(
-              own,
-              (event) =>
+            threadState(own, {
+              snapshot: (projection) =>
+                (projection.runs ?? []).some(
+                  (entry) => entry.id === sent.runId && entry.status === "rolled_back",
+                ),
+              event: (event) =>
                 event.type === "run.updated" &&
                 event.payload.id === sent.runId &&
                 event.payload.status === "rolled_back",
-            ),
+            }),
           );
           const ownRollback = yield* why(a.call("threads.rollback", { threadId: own, turn: 0 }));
           yield* invoke("threads.rollback", { threadId: own, turn: 0 });
@@ -1134,22 +1160,30 @@ describe("work from a link", () => {
           const otherActive = yield* createPerson(otherFolder);
 
           const subscribed = yield* Deferred.make<void>();
-          let sentinel = "";
-          const watching = yield* Effect.forkScoped(
+          const sidebarItems = yield* Queue.unbounded<SidebarItem>();
+          yield* Effect.forkScoped(
             link.subscribe("threads.sidebar", {}).pipe(
               Stream.map(({ item }) => item as SidebarItem),
-              Stream.tap(() => Deferred.succeed(subscribed, undefined)),
-              Stream.takeUntil(
-                (item) => item.kind === "row.updated" && item.row?.threadId === sentinel,
+              Stream.runForEach((item) =>
+                Effect.andThen(
+                  Queue.offer(sidebarItems, item),
+                  Deferred.succeed(subscribed, undefined),
+                ),
               ),
-              Stream.runCollect,
+              Effect.ensuring(Deferred.succeed(subscribed, undefined)),
             ),
           );
           yield* Deferred.await(subscribed);
           const later = yield* createPerson(laterFolder);
           yield* invoke("threads.rename", { threadId: otherActive, title: "Not theirs" });
-          sentinel = yield* createBy;
-          const [snapshot, ...live] = (yield* Fiber.join(watching)) as ReadonlyArray<SidebarItem>;
+          const sentinel = yield* createBy;
+          const seen: Array<SidebarItem> = [];
+          while (true) {
+            const item = yield* Queue.take(sidebarItems);
+            seen.push(item);
+            if (item.kind === "row.updated" && item.row?.threadId === sentinel) break;
+          }
+          const [snapshot, ...live] = seen;
           const readerSidebar = Option.getOrThrow(yield* reader.firstOf("threads.sidebar", {}))
             .item as SidebarItem;
           const { projection } = yield* invoke<{ projection: { thread: { projectId: string } } }>(
@@ -1386,8 +1420,7 @@ describe("work from a link", () => {
           const unlisted = yield* call("threads_delegate", {
             task: "Try it elsewhere",
             isolation: "worktree",
-          });
-          yield* allowRepos;
+          }).pipe(Effect.ensuring(Effect.ignore(allowRepos)));
           yield* complete(turn.turn);
           return {
             link: link.id,

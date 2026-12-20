@@ -565,8 +565,9 @@ describe("receiving a moved thread", () => {
             yield* invoke("threads.read", { threadId: imported.threadId, afterPosition: -1 }),
           );
           yield* linkFolders([]);
-          const repeated = yield* link.call<Imported>("threads.import", sent.input);
-          yield* linkFolders([repos()]);
+          const repeated = yield* link
+            .call<Imported>("threads.import", sent.input)
+            .pipe(Effect.ensuring(Effect.ignore(linkFolders([repos()]))));
           const settled = yield* link.call("threads.importCancel", {
             threadId: "thread:on-fsearch",
             handoffId: work.handoffId,

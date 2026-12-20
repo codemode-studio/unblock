@@ -311,8 +311,8 @@ it.live("a clone Git finished is done, even when a cancel comes then or recordin
 
     yield* clones.clone({ url: MONODRIVE, folder: kept, base: "" });
     yield* Deferred.await(recording);
-    const cancelling = yield* Effect.forkChild(clones.cancel(kept));
-    yield* Effect.yieldNow;
+    const cancelling = yield* Effect.forkChild(clones.cancel(kept), { startImmediately: true });
+    const waiting = cancelling.pollUnsafe() === undefined;
     yield* Deferred.succeed(release, undefined);
     const cancelled = yield* Fiber.join(cancelling);
     const afterCancel = yield* clones.wait(kept, "1 minute");
@@ -324,6 +324,7 @@ it.live("a clone Git finished is done, even when a cancel comes then or recordin
       repository: "github.com/donnes/monodrive",
       state: "done" as const,
     };
+    assert.isTrue(waiting);
     assert.isFalse(cancelled);
     assert.deepStrictEqual(afterCancel, { ...done, path: kept });
     assert.deepStrictEqual(afterRecording, {

@@ -14,7 +14,15 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+} from "vite-plus/test";
 
 import { socketPaths } from "../src/paths.ts";
 import "./fake-claude.ts";
@@ -323,8 +331,19 @@ describe("automations", () => {
     );
   }, 60_000);
 
+  afterEach(async () => {
+    NodeFS.rmSync(space("automations"), { recursive: true, force: true });
+    NodeFS.rmSync(space("raised"), { recursive: true, force: true });
+    NodeFS.rmSync(space("linear-mock"), { recursive: true, force: true });
+    if (kernel.exitCode !== null || kernel.signalCode !== null) {
+      await startKernel();
+      await run(ready);
+      throw new Error("The kernel was not running when this test ended.");
+    }
+  });
+
   afterAll(async () => {
-    await stopKernel();
+    if (kernel.exitCode === null && kernel.signalCode === null) await stopKernel();
     NodeFS.rmSync(home, { recursive: true, force: true });
   });
 
@@ -382,6 +401,9 @@ describe("automations", () => {
       const result = await run(
         Effect.gen(function* () {
           const following = logged("Following threads for automations");
+          const { automations: before } = yield* invoke<{
+            automations: ReadonlyArray<{ triggers: ReadonlyArray<{ kind: string }> }>;
+          }>("automations.list", {});
           const { automation: watcher } = yield* automation({
             name: "After each thread",
             triggers: [{ kind: "thread-finished", projectId }],
@@ -391,64 +413,73 @@ describe("automations", () => {
             name: "Elsewhere",
             triggers: [{ kind: "thread-finished", projectId: otherProjectId }],
           });
-          const seen = new Set<string>();
-          /** Completes the next turn, an automation run's, and waits until that run succeeded. */
-          const nextRunSucceeds = Effect.gen(function* () {
-            yield* complete((yield* turnOfRun(watcher.id, (each) => !seen.has(each.id))).turn);
+          return yield* Effect.gen(function* () {
+            const seen = new Set<string>();
+            const nextRunSucceeds = Effect.gen(function* () {
+              yield* complete((yield* turnOfRun(watcher.id, (each) => !seen.has(each.id))).turn);
+              const done = yield* untilAutomation(
+                watcher.id,
+                (each) =>
+                  each.lastRun !== null &&
+                  !seen.has(each.lastRun.id) &&
+                  each.lastRun.status === "succeeded",
+              );
+              if (done?.lastRun) seen.add(done.lastRun.id);
+            });
+            if (!before.some((each) => each.triggers.some((t) => t.kind === "thread-finished"))) {
+              yield* Effect.promise(() => following);
+            }
+            const first = yield* personThread(projectId, "Fix the login bug.");
+            const fired = yield* turnOfRun(watcher.id, () => true);
+            yield* complete(fired.turn);
             const done = yield* untilAutomation(
               watcher.id,
-              (each) =>
-                each.lastRun !== null &&
-                !seen.has(each.lastRun.id) &&
-                each.lastRun.status === "succeeded",
+              (each) => each.lastRun?.status === "succeeded",
             );
             if (done?.lastRun) seen.add(done.lastRun.id);
-          });
-          yield* Effect.promise(() => following);
-          const first = yield* personThread(projectId, "Fix the login bug.");
-          const fired = yield* turnOfRun(watcher.id, () => true);
-          yield* complete(fired.turn);
-          const done = yield* untilAutomation(
-            watcher.id,
-            (each) => each.lastRun?.status === "succeeded",
+            yield* nextRunSucceeds;
+            const { project: shell } = yield* invoke<{ project: { workspaceRoot: string } }>(
+              "projects.get",
+              { projectId },
+            );
+            const agent = {
+              who: "agent",
+              level: "auto-accept-edits",
+              thread: "thread-parent",
+            } as const;
+            const { threadId: byAgent } = yield* invokeAs<{ threadId: string }>(
+              agent,
+              "threads.create",
+              {
+                folder: shell.workspaceRoot,
+                modelSelection: scripted,
+                accessMode: "auto-accept-edits",
+                workspace: { type: "folder" },
+              },
+            );
+            yield* invoke("threads.send", { threadId: byAgent, text: "A side task." });
+            yield* complete((yield* nextTurnOf(byAgent)).turn);
+            const second = yield* personThread(projectId, "Now the logout bug.");
+            yield* nextRunSucceeds;
+            yield* nextRunSucceeds;
+            const runs = yield* runsOf(watcher.id);
+            return {
+              fired: fired.text,
+              first,
+              second,
+              byAgent,
+              runs: runs.map((each) => ({ about: each.data?.threadId, depth: each.depth })),
+              own: runs.map((each) => each.threadId),
+              elsewhere: (yield* runsOf(elsewhere.id)).length,
+            };
+          }).pipe(
+            Effect.ensuring(
+              Effect.all([
+                Effect.ignore(invoke("automations.remove", { automationId: watcher.id })),
+                Effect.ignore(invoke("automations.remove", { automationId: elsewhere.id })),
+              ]),
+            ),
           );
-          if (done?.lastRun) seen.add(done.lastRun.id);
-          yield* nextRunSucceeds;
-          const { project: shell } = yield* invoke<{ project: { workspaceRoot: string } }>(
-            "projects.get",
-            { projectId },
-          );
-          const agent = {
-            who: "agent",
-            level: "auto-accept-edits",
-            thread: "thread-parent",
-          } as const;
-          const { threadId: byAgent } = yield* invokeAs<{ threadId: string }>(
-            agent,
-            "threads.create",
-            {
-              folder: shell.workspaceRoot,
-              modelSelection: scripted,
-              accessMode: "auto-accept-edits",
-              workspace: { type: "folder" },
-            },
-          );
-          yield* invoke("threads.send", { threadId: byAgent, text: "A side task." });
-          yield* complete((yield* nextTurnOf(byAgent)).turn);
-          const second = yield* personThread(projectId, "Now the logout bug.");
-          yield* nextRunSucceeds;
-          yield* nextRunSucceeds;
-          const runs = yield* runsOf(watcher.id);
-          yield* invoke("automations.remove", { automationId: watcher.id });
-          return {
-            fired: fired.text,
-            first,
-            second,
-            byAgent,
-            runs: runs.map((each) => ({ about: each.data?.threadId, depth: each.depth })),
-            own: runs.map((each) => each.threadId),
-            elsewhere: (yield* runsOf(elsewhere.id)).length,
-          };
         }),
       );
 
@@ -520,7 +551,11 @@ describe("automations", () => {
           });
           yield* invoke("threads.send", { threadId: byBot, text: "A bot's errand." });
           yield* complete((yield* nextTurnOf(byBot)).turn);
-          yield* invoke("threads.wait", { threadId: byBot, timeoutSeconds: 60 });
+          const botWaited = yield* invoke<{ timedOut: boolean }>("threads.wait", {
+            threadId: byBot,
+            timeoutSeconds: 60,
+          });
+          expect(botWaited.timedOut).toBe(false);
           const second = yield* personThread(projectId, "Tidy the changelog.");
           yield* untilAutomation(
             afterThreads.id,
@@ -671,11 +706,18 @@ describe("automations", () => {
           yield* invoke("automations.run", { automationId: ping.id });
           const done = yield* untilAutomation(ping.id, (each) => each.lastRun?.status === "failed");
           return done?.lastRun?.error;
-        }),
+        }).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              NodeFS.rmSync(space("raised"), { recursive: true, force: true });
+            }),
+          ),
+        ),
       );
 
-      expect(result).toContain("raised.ping");
-      expect(result).toContain("auto");
+      expect(result).toBe(
+        "raised.ping needs the auto level, and this automation works at approval-required.",
+      );
     },
   );
 
@@ -944,28 +986,32 @@ describe("automations", () => {
           return { automationId: created.id, turn: taken.turn };
         }),
       );
-      NodeFS.mkdirSync(NodePath.join(space("automations"), "src"), { recursive: true });
-      NodeFS.writeFileSync(
-        NodePath.join(space("automations"), "src", "index.ts"),
-        'import { Extension } from "@unblock/sdk";\nimport * as Effect from "effect/Effect";\n\nexport default Extension.make({ activate: Effect.void });\n',
-      );
-      NodeFS.writeFileSync(
-        NodePath.join(space("automations"), "extension.json"),
-        JSON.stringify({ name: "Automations, turned off", version: "0.1.0" }),
-      );
-      const off = await run(
-        Effect.gen(function* () {
-          yield* until((all) => all.get("automations")?.name === "Automations, turned off");
-          const client = yield* KernelClient.KernelClient;
-          return (yield* client["command.list"]()).filter(({ id }) =>
-            id.startsWith("automations."),
-          );
-        }),
-      );
-      NodeFS.rmSync(space("automations"), { recursive: true });
+      let off: ReadonlyArray<unknown> = [];
+      try {
+        NodeFS.mkdirSync(NodePath.join(space("automations"), "src"), { recursive: true });
+        NodeFS.writeFileSync(
+          NodePath.join(space("automations"), "src", "index.ts"),
+          'import { Extension } from "@unblock/sdk";\nimport * as Effect from "effect/Effect";\n\nexport default Extension.make({ activate: Effect.void });\n',
+        );
+        NodeFS.writeFileSync(
+          NodePath.join(space("automations"), "extension.json"),
+          JSON.stringify({ name: "Automations, turned off", version: "0.1.0" }),
+        );
+        off = await run(
+          Effect.gen(function* () {
+            yield* until((all) => all.get("automations")?.name === "Automations, turned off");
+            const client = yield* KernelClient.KernelClient;
+            return (yield* client["command.list"]()).filter(({ id }) =>
+              id.startsWith("automations."),
+            );
+          }),
+        );
+      } finally {
+        NodeFS.rmSync(space("automations"), { recursive: true, force: true });
+        await run(until((all) => all.get("automations")?.name === "Automations"));
+      }
       const back = await run(
         Effect.gen(function* () {
-          yield* until((all) => all.get("automations")?.name === "Automations");
           const listed = (yield* invoke<{ automations: ReadonlyArray<Automation> }>(
             "automations.list",
             {},
@@ -993,6 +1039,11 @@ describe("automations", () => {
   );
 
   it("closes a run the kernel stopped during with how its thread's run ended", SLOW, async () => {
+    onTestFinished(async () => {
+      if (kernel.exitCode === null && kernel.signalCode === null) {
+        await run(invoke("settings.reset", { id: "threads.continueAfterRestart" }));
+      }
+    });
     const automationId = await run(
       Effect.gen(function* () {
         yield* continueAfterRestart(false);
@@ -1244,13 +1295,54 @@ describe("automations", () => {
             (each) => each.lastRun?.status === "succeeded" && each.lastRun.threadId !== null,
           );
 
-          // Removing the automation cleans up and closes the listener.
           yield* invoke("automations.remove", { automationId: beforeRestart.automationId });
-          return { text: turn.text, url };
+          const webhookAfterRemove = yield* why(
+            invoke("automations.webhook", {
+              automationId: beforeRestart.automationId,
+              triggerId: "gh",
+            }),
+          );
+          const secretsDir = NodePath.join(home, "spaces", "default", "secrets", "automations");
+          const lingeringSecrets = NodeFS.existsSync(secretsDir)
+            ? NodeFS.readdirSync(secretsDir).filter((name) => {
+                const value = NodeFS.readFileSync(NodePath.join(secretsDir, name), "utf8");
+                return value.includes(beforeRestart.token) || value.includes("kernel-webhook-hmac");
+              })
+            : [];
+          const afterRemoveBody = JSON.stringify({
+            action: "opened",
+            pull_request: { number: 9, title: "After removal" },
+          });
+          const postAfterRemove = yield* Effect.promise(() =>
+            fetch(url, {
+              method: "POST",
+              headers: {
+                authorization: `Bearer ${beforeRestart.token}`,
+                "content-type": "application/json",
+                "x-github-event": "pull_request",
+                "x-github-delivery": "gh-delivery-3",
+                "x-hub-signature-256": signWebhook("kernel-webhook-hmac", afterRemoveBody),
+              },
+              body: afterRemoveBody,
+            }).then(
+              (response) => response.status,
+              () => 0,
+            ),
+          );
+          return {
+            text: turn.text,
+            url,
+            webhookAfterRemove,
+            lingeringSecrets,
+            postAfterRemove,
+          };
         }),
       );
 
       expect(afterRestart.text).toContain("After restart");
+      expect(afterRestart.webhookAfterRemove).toContain("There is no automation");
+      expect(afterRestart.lingeringSecrets).toEqual([]);
+      expect([0, 401, 404]).toContain(afterRestart.postAfterRemove);
     },
   );
 

@@ -165,18 +165,23 @@ const scripted = { instanceId: "scripted", model: "scripted-model" };
 const gone = (folder: string) =>
   new Promise<void>((resolve, reject) => {
     const left = () => NodeFS.readdirSync(folder).some((name) => !name.startsWith("pending-"));
+    const signal = runOptions()?.signal;
+    const onAbort = () => {
+      watcher.close();
+      reject(new Error(`Attachments stayed in ${folder}.`));
+    };
     const done = () => {
       watcher.close();
-      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
       resolve();
     };
     const watcher = NodeFS.watch(folder, () => {
       if (!left()) done();
     });
-    const timer = setTimeout(() => {
-      watcher.close();
-      reject(new Error(`Attachments stayed in ${folder}.`));
-    }, 60_000);
+    if (signal !== undefined) {
+      if (signal.aborted) return onAbort();
+      signal.addEventListener("abort", onAbort, { once: true });
+    }
     if (!left()) done();
   });
 

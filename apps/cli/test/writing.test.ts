@@ -327,14 +327,14 @@ describe("writing text with an agent", () => {
         yield* setWriter({ agent: CLAUDE });
         yield* writeCommitMessage(work, { files: ["search.ts"] });
         const named = lastPrompt();
-        const ignored = yield* Effect.exit(writeCommitMessage(work, { files: ["secret.env"] }));
-        return { named, ignored: ignored._tag, after: lastPrompt() };
+        const ignored = yield* why(writeCommitMessage(work, { files: ["secret.env"] }));
+        return { named, ignored, after: lastPrompt() };
       }),
     );
 
     expect(result.named).toContain("searchNamed");
     expect(result.named).not.toContain("otherUnnamed");
-    expect(result.ignored).toBe("Failure");
+    expect(result.ignored).toBe("Git command exited with a non-zero status.");
     expect(result.after).toBe(result.named);
   });
 

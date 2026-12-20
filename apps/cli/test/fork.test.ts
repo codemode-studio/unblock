@@ -421,9 +421,7 @@ describe("forks", () => {
             { threadId: parent.threadId },
           ).pipe(
             Effect.ensuring(
-              invoke("settings.set", { id: "threads.worktreeSubmodules", value: "none" }).pipe(
-                Effect.orDie,
-              ),
+              invoke("settings.reset", { id: "threads.worktreeSubmodules" }).pipe(Effect.orDie),
             ),
           );
           return {
@@ -679,8 +677,15 @@ describe("forks", () => {
           const full = yield* linkAs(listen.url ?? "", "bot-box", "full-access");
           const fullRefused = yield* why(full.call("threads.fork", { threadId: local.threadId }));
           yield* invoke("settings.set", { id: "threads.linkFolders", value: [] });
-          const unlisted = yield* why(link.call("threads.fork", { threadId: linked.threadId }));
-          yield* invoke("settings.set", { id: "threads.linkFolders", value: [repos()] });
+          const unlisted = yield* why(
+            link.call("threads.fork", { threadId: linked.threadId }),
+          ).pipe(
+            Effect.ensuring(
+              Effect.ignore(
+                invoke("settings.set", { id: "threads.linkFolders", value: [repos()] }),
+              ),
+            ),
+          );
           return {
             refused,
             fullRefused,
@@ -712,11 +717,15 @@ describe("switching agents", () => {
       const result = await kernel.run(
         Effect.gen(function* () {
           yield* invoke("scripted.offer-other", { unavailable: "Turn on the other agent first." });
-          const thread = yield* threadWith(repo, [["Remember bot-box-42", "Stored bot-box-42."]]);
-          const off = yield* why(
-            invoke("threads.setModel", { threadId: thread.threadId, modelSelection: other }),
-          );
-          yield* invoke("scripted.offer-other", {});
+          const { thread, off } = yield* Effect.gen(function* () {
+            const started = yield* threadWith(repo, [
+              ["Remember bot-box-42", "Stored bot-box-42."],
+            ]);
+            const unavailable = yield* why(
+              invoke("threads.setModel", { threadId: started.threadId, modelSelection: other }),
+            );
+            return { thread: started, off: unavailable };
+          }).pipe(Effect.ensuring(Effect.ignore(invoke("scripted.offer-other", {}))));
           yield* invoke("threads.setModel", { threadId: thread.threadId, modelSelection: other });
           const switched = (yield* read(thread.threadId)).thread.providerInstanceId;
           yield* send(thread.threadId, "What did you store?");

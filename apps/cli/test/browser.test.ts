@@ -13,6 +13,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
 import { invoke, invokeAs, scripted, start, why } from "./scripted-kernel.ts";
 import { overMcp } from "./stdio-mcp.ts";
+import { runOptions } from "./test-signal.ts";
 
 const MAIN = NodeURL.fileURLToPath(new URL("../src/main.ts", import.meta.url));
 const SLOW = { timeout: 120_000 };
@@ -67,18 +68,26 @@ const untilBrowser = Effect.gen(function* () {
   );
 });
 
-const unRun = (home: string, command: string, input: object) => {
-  const out = NodeChildProcess.execFileSync(
-    process.execPath,
-    [MAIN, "run", command, "--input", JSON.stringify(input)],
-    {
-      env: { ...process.env, UNBLOCK_HOME: home, UNBLOCK_MACHINE: "" },
-      encoding: "utf8",
-      timeout: 30_000,
-    },
+const unRun = (home: string, command: string, input: object) =>
+  Effect.promise(() =>
+    new Promise<string>((resolve, reject) => {
+      const signal = runOptions()?.signal;
+      NodeChildProcess.execFile(
+        process.execPath,
+        [MAIN, "run", command, "--input", JSON.stringify(input)],
+        {
+          env: { ...process.env, UNBLOCK_HOME: home, UNBLOCK_MACHINE: "" },
+          encoding: "utf8",
+          timeout: 30_000,
+          ...(signal === undefined ? {} : { signal }),
+        },
+        (error, stdout, stderr) => {
+          if (error !== null) reject(new Error(`${error.message}\n${stderr}`));
+          else resolve(stdout);
+        },
+      );
+    }).then((stdout) => JSON.parse(stdout) as unknown),
   );
-  return JSON.parse(out) as unknown;
-};
 
 let kernel: Awaited<ReturnType<typeof start>>;
 
@@ -121,12 +130,12 @@ describe("browser extension", () => {
 
             const snap = yield* Queue.take(queue);
             const opened = Schema.decodeUnknownSync(Schema.Struct({ tab: BrowserTab }))(
-              unRun(kernel.home, "browser.open", { threadId, url: "127.0.0.1:4123/home" }),
+              yield* unRun(kernel.home, "browser.open", { threadId, url: "127.0.0.1:4123/home" }),
             );
             const afterOpen = yield* Queue.take(queue);
 
             const navigated = Schema.decodeUnknownSync(Schema.Struct({ tab: BrowserTab }))(
-              unRun(kernel.home, "browser.navigate", {
+              yield* unRun(kernel.home, "browser.navigate", {
                 threadId,
                 tabId: opened.tab.tabId,
                 url: "http://127.0.0.1:4123/docs",
@@ -137,7 +146,7 @@ describe("browser extension", () => {
             const reported = Schema.decodeUnknownSync(
               Schema.Struct({ tab: Schema.NullOr(BrowserTab) }),
             )(
-              unRun(kernel.home, "browser.reportStatus", {
+              yield* unRun(kernel.home, "browser.reportStatus", {
                 threadId,
                 tabId: opened.tab.tabId,
                 revision: navigated.tab.revision,
@@ -149,25 +158,25 @@ describe("browser extension", () => {
 
             const back = Schema.decodeUnknownSync(
               Schema.Struct({ tab: BrowserTab, navigated: Schema.Boolean }),
-            )(unRun(kernel.home, "browser.back", { threadId, tabId: opened.tab.tabId }));
+            )(yield* unRun(kernel.home, "browser.back", { threadId, tabId: opened.tab.tabId }));
             yield* Queue.take(queue);
 
             const forward = Schema.decodeUnknownSync(
               Schema.Struct({ tab: BrowserTab, navigated: Schema.Boolean }),
-            )(unRun(kernel.home, "browser.forward", { threadId, tabId: opened.tab.tabId }));
+            )(yield* unRun(kernel.home, "browser.forward", { threadId, tabId: opened.tab.tabId }));
             yield* Queue.take(queue);
 
             const reloaded = Schema.decodeUnknownSync(
               Schema.Struct({ tab: BrowserTab, reloaded: Schema.Boolean }),
-            )(unRun(kernel.home, "browser.reload", { threadId, tabId: opened.tab.tabId }));
+            )(yield* unRun(kernel.home, "browser.reload", { threadId, tabId: opened.tab.tabId }));
             yield* Queue.take(queue);
 
             const listed = Schema.decodeUnknownSync(
               Schema.Struct({ tabs: Schema.Array(BrowserTab) }),
-            )(unRun(kernel.home, "browser.list", { threadId }));
+            )(yield* unRun(kernel.home, "browser.list", { threadId }));
 
             const closed = Schema.decodeUnknownSync(Schema.Struct({ closed: Schema.Boolean }))(
-              unRun(kernel.home, "browser.close", { threadId, tabId: opened.tab.tabId }),
+              yield* unRun(kernel.home, "browser.close", { threadId, tabId: opened.tab.tabId }),
             );
             const afterClose = yield* Queue.take(queue);
 

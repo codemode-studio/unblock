@@ -71,105 +71,112 @@ describe("model presets and ordering", () => {
     "saves, updates, lists, reorders, removes and resets presets and survives restart",
     SLOW,
     async () => {
-      const initial = await kernel.run(invoke<PresetsSnapshot>("threads.listPresets", {}));
-      expect(initial).toEqual({ presets: [], modelOrder: {} });
+      try {
+        const initial = await kernel.run(invoke<PresetsSnapshot>("threads.listPresets", {}));
+        expect(initial).toEqual({ presets: [], modelOrder: {} });
 
-      const first = await kernel.run(
-        invoke<{ readonly preset: Preset; readonly presets: ReadonlyArray<Preset> }>(
-          "threads.savePreset",
-          {
-            name: "Deep Opus",
-            instanceId: "claudeAgent",
-            model: "claude-opus-5-5",
-            options: [
-              { id: "effort", value: "high" },
-              { id: "fastMode", value: true },
-            ],
-          },
-        ),
-      );
-      expect(first.preset.id).toMatch(/^preset-/);
-      expect(first.preset.name).toBe("Deep Opus");
-      expect(first.presets).toEqual([first.preset]);
+        const first = await kernel.run(
+          invoke<{ readonly preset: Preset; readonly presets: ReadonlyArray<Preset> }>(
+            "threads.savePreset",
+            {
+              name: "Deep Opus",
+              instanceId: "claudeAgent",
+              model: "claude-opus-5-5",
+              options: [
+                { id: "effort", value: "high" },
+                { id: "fastMode", value: true },
+              ],
+            },
+          ),
+        );
+        expect(first.preset.id).toMatch(/^preset-/);
+        expect(first.preset.name).toBe("Deep Opus");
+        expect(first.presets).toEqual([first.preset]);
 
-      const second = await kernel.run(
-        invoke<{ readonly preset: Preset; readonly presets: ReadonlyArray<Preset> }>(
-          "threads.savePreset",
-          {
-            id: "fast-codex",
-            instanceId: "codex",
-            model: "gpt-6.3-astra",
-            options: [
-              { id: "effort", value: "medium" },
-              { id: "serviceTier", value: "priority" },
-            ],
-          },
-        ),
-      );
-      expect(second.preset.id).toBe("fast-codex");
-      expect(second.presets.map((preset) => preset.id)).toEqual([first.preset.id, "fast-codex"]);
+        const second = await kernel.run(
+          invoke<{ readonly preset: Preset; readonly presets: ReadonlyArray<Preset> }>(
+            "threads.savePreset",
+            {
+              id: "fast-codex",
+              instanceId: "codex",
+              model: "gpt-6.3-astra",
+              options: [
+                { id: "effort", value: "medium" },
+                { id: "serviceTier", value: "priority" },
+              ],
+            },
+          ),
+        );
+        expect(second.preset.id).toBe("fast-codex");
+        expect(second.presets.map((preset) => preset.id)).toEqual([first.preset.id, "fast-codex"]);
 
-      const updated = await kernel.run(
-        invoke<{ readonly preset: Preset; readonly presets: ReadonlyArray<Preset> }>(
-          "threads.savePreset",
-          {
-            id: first.preset.id,
-            instanceId: "claudeAgent",
-            model: "claude-opus-5-5",
-            options: [{ id: "effort", value: "max" }],
-          },
-        ),
-      );
-      expect(updated.preset).toEqual({
-        id: first.preset.id,
-        name: "Deep Opus",
-        instanceId: "claudeAgent",
-        model: "claude-opus-5-5",
-        options: [{ id: "effort", value: "max" }],
-      });
-      expect(updated.presets.map((preset) => preset.id)).toEqual([first.preset.id, "fast-codex"]);
+        const updated = await kernel.run(
+          invoke<{ readonly preset: Preset; readonly presets: ReadonlyArray<Preset> }>(
+            "threads.savePreset",
+            {
+              id: first.preset.id,
+              instanceId: "claudeAgent",
+              model: "claude-opus-5-5",
+              options: [{ id: "effort", value: "max" }],
+            },
+          ),
+        );
+        expect(updated.preset).toEqual({
+          id: first.preset.id,
+          name: "Deep Opus",
+          instanceId: "claudeAgent",
+          model: "claude-opus-5-5",
+          options: [{ id: "effort", value: "max" }],
+        });
+        expect(updated.presets.map((preset) => preset.id)).toEqual([first.preset.id, "fast-codex"]);
 
-      const reordered = await kernel.run(
-        invoke<{ readonly presets: ReadonlyArray<Preset> }>("threads.reorderPresets", {
-          ids: ["fast-codex", first.preset.id],
-        }),
-      );
-      expect(reordered.presets.map((preset) => preset.id)).toEqual(["fast-codex", first.preset.id]);
+        const reordered = await kernel.run(
+          invoke<{ readonly presets: ReadonlyArray<Preset> }>("threads.reorderPresets", {
+            ids: ["fast-codex", first.preset.id],
+          }),
+        );
+        expect(reordered.presets.map((preset) => preset.id)).toEqual([
+          "fast-codex",
+          first.preset.id,
+        ]);
 
-      const orderedModels = await kernel.run(
-        invoke<{ readonly instanceId: string; readonly modelOrder: ReadonlyArray<string> }>(
-          "threads.reorderModels",
-          {
-            instanceId: "codex",
-            modelOrder: ["large", "mini", "large"],
-          },
-        ),
-      );
-      expect(orderedModels).toEqual({ instanceId: "codex", modelOrder: ["large", "mini"] });
+        const orderedModels = await kernel.run(
+          invoke<{ readonly instanceId: string; readonly modelOrder: ReadonlyArray<string> }>(
+            "threads.reorderModels",
+            {
+              instanceId: "codex",
+              modelOrder: ["large", "mini", "large"],
+            },
+          ),
+        );
+        expect(orderedModels).toEqual({ instanceId: "codex", modelOrder: ["large", "mini"] });
 
-      kernel = await kernel.restart();
+        kernel = await kernel.restart();
 
-      const afterRestart = await kernel.run(invoke<PresetsSnapshot>("threads.listPresets", {}));
-      expect(afterRestart.presets.map((preset) => preset.id)).toEqual([
-        "fast-codex",
-        first.preset.id,
-      ]);
-      expect(afterRestart.presets[1]?.options).toEqual([{ id: "effort", value: "max" }]);
-      expect(afterRestart.modelOrder).toEqual({ codex: ["large", "mini"] });
+        const afterRestart = await kernel.run(invoke<PresetsSnapshot>("threads.listPresets", {}));
+        expect(afterRestart.presets.map((preset) => preset.id)).toEqual([
+          "fast-codex",
+          first.preset.id,
+        ]);
+        expect(afterRestart.presets[1]?.options).toEqual([{ id: "effort", value: "max" }]);
+        expect(afterRestart.modelOrder).toEqual({ codex: ["large", "mini"] });
 
-      const removed = await kernel.run(
-        invoke<{ readonly removed: boolean; readonly presets: ReadonlyArray<Preset> }>(
-          "threads.removePreset",
-          { id: "fast-codex" },
-        ),
-      );
-      expect(removed.removed).toBe(true);
-      expect(removed.presets.map((preset) => preset.id)).toEqual([first.preset.id]);
+        const removed = await kernel.run(
+          invoke<{ readonly removed: boolean; readonly presets: ReadonlyArray<Preset> }>(
+            "threads.removePreset",
+            { id: "fast-codex" },
+          ),
+        );
+        expect(removed.removed).toBe(true);
+        expect(removed.presets.map((preset) => preset.id)).toEqual([first.preset.id]);
 
-      const reset = await kernel.run(
-        invoke<{ readonly presets: ReadonlyArray<Preset> }>("threads.resetPresets", {}),
-      );
-      expect(reset.presets).toEqual([]);
+        const reset = await kernel.run(
+          invoke<{ readonly presets: ReadonlyArray<Preset> }>("threads.resetPresets", {}),
+        );
+        expect(reset.presets).toEqual([]);
+      } finally {
+        await kernel.run(Effect.ignore(invoke("threads.resetPresets", {})));
+      }
     },
   );
 
@@ -177,116 +184,120 @@ describe("model presets and ordering", () => {
     "works through `un run` CLI and MCP, and refuses thread agents and read-only callers",
     SLOW,
     async () => {
-      const cliSave = await unRun(kernel.home, "threads.savePreset", {
-        id: "cli-preset",
-        name: "CLI Preset",
-        instanceId: "scripted",
-        model: "scripted-model",
-        options: [{ id: "effort", value: "high" }],
-      });
-      expect(cliSave.status, cliSave.stderr).toBe(0);
-      expect(JSON.parse(cliSave.stdout).preset.id).toBe("cli-preset");
+      try {
+        const cliSave = await unRun(kernel.home, "threads.savePreset", {
+          id: "cli-preset",
+          name: "CLI Preset",
+          instanceId: "scripted",
+          model: "scripted-model",
+          options: [{ id: "effort", value: "high" }],
+        });
+        expect(cliSave.status, cliSave.stderr).toBe(0);
+        expect(JSON.parse(cliSave.stdout).preset.id).toBe("cli-preset");
 
-      const cliList = await unRun(kernel.home, "threads.listPresets");
-      expect(cliList.status, cliList.stderr).toBe(0);
-      expect(JSON.parse(cliList.stdout).presets.map((preset: Preset) => preset.id)).toEqual([
-        "cli-preset",
-      ]);
+        const cliList = await unRun(kernel.home, "threads.listPresets");
+        expect(cliList.status, cliList.stderr).toBe(0);
+        expect(JSON.parse(cliList.stdout).presets.map((preset: Preset) => preset.id)).toEqual([
+          "cli-preset",
+        ]);
 
-      const mcpResult = await overMcp(kernel.home, async (request) => {
-        const saved = (await request("tools/call", {
-          name: "threads_savePreset",
-          arguments: {
-            id: "mcp-preset",
-            instanceId: "scripted",
-            model: "scripted-model",
-          },
-        })) as { content: ReadonlyArray<{ text: string }>; isError?: boolean };
-        const reordered = (await request("tools/call", {
-          name: "threads_reorderPresets",
-          arguments: { ids: ["mcp-preset", "cli-preset"] },
-        })) as { content: ReadonlyArray<{ text: string }>; isError?: boolean };
-        const listed = (await request("tools/call", {
-          name: "threads_listPresets",
-          arguments: {},
-        })) as { content: ReadonlyArray<{ text: string }>; isError?: boolean };
-        return { saved, reordered, listed };
-      });
+        const mcpResult = await overMcp(kernel.home, async (request) => {
+          const saved = (await request("tools/call", {
+            name: "threads_savePreset",
+            arguments: {
+              id: "mcp-preset",
+              instanceId: "scripted",
+              model: "scripted-model",
+            },
+          })) as { content: ReadonlyArray<{ text: string }>; isError?: boolean };
+          const reordered = (await request("tools/call", {
+            name: "threads_reorderPresets",
+            arguments: { ids: ["mcp-preset", "cli-preset"] },
+          })) as { content: ReadonlyArray<{ text: string }>; isError?: boolean };
+          const listed = (await request("tools/call", {
+            name: "threads_listPresets",
+            arguments: {},
+          })) as { content: ReadonlyArray<{ text: string }>; isError?: boolean };
+          return { saved, reordered, listed };
+        });
 
-      expect(mcpResult.saved.isError).not.toBe(true);
-      expect(mcpResult.reordered.isError).not.toBe(true);
-      expect(mcpResult.listed.isError).not.toBe(true);
-      expect(
-        JSON.parse(mcpResult.listed.content[0]!.text).presets.map((preset: Preset) => preset.id),
-      ).toEqual(["mcp-preset", "cli-preset"]);
+        expect(mcpResult.saved.isError).not.toBe(true);
+        expect(mcpResult.reordered.isError).not.toBe(true);
+        expect(mcpResult.listed.isError).not.toBe(true);
+        expect(
+          JSON.parse(mcpResult.listed.content[0]!.text).presets.map((preset: Preset) => preset.id),
+        ).toEqual(["mcp-preset", "cli-preset"]);
 
-      const refused = await kernel.run(
-        Effect.gen(function* () {
-          const threadAgent = { who: "agent", thread: "thread-1", level: "full-access" } as const;
-          const readOnlyPerson = { who: "person", level: "read-only" } as const;
-          return {
-            agentList: yield* invokeAs<PresetsSnapshot>(threadAgent, "threads.listPresets", {}),
-            agentSave: yield* why(
-              invokeAs(threadAgent, "threads.savePreset", {
-                id: "bad",
-                instanceId: "scripted",
-                model: "scripted-model",
-              }),
-            ),
-            agentReorder: yield* why(
-              invokeAs(threadAgent, "threads.reorderPresets", {
-                ids: ["cli-preset", "mcp-preset"],
-              }),
-            ),
-            agentRemove: yield* why(
-              invokeAs(threadAgent, "threads.removePreset", { id: "cli-preset" }),
-            ),
-            agentModelOrder: yield* why(
-              invokeAs(threadAgent, "threads.reorderModels", {
-                instanceId: "scripted",
-                modelOrder: ["scripted-model"],
-              }),
-            ),
-            readOnlySave: yield* why(
-              invokeAs(readOnlyPerson, "threads.savePreset", {
-                id: "bad",
-                instanceId: "scripted",
-                model: "scripted-model",
-              }),
-            ),
-            unknownReorder: yield* why(
-              invoke("threads.reorderPresets", { ids: ["mcp-preset", "nope"] }),
-            ),
-            partialReorder: yield* why(invoke("threads.reorderPresets", { ids: ["mcp-preset"] })),
-            duplicateReorder: yield* why(
-              invoke("threads.reorderPresets", { ids: ["mcp-preset", "mcp-preset"] }),
-            ),
-            missingRemove: yield* why(invoke("threads.removePreset", { id: "nope" })),
-          };
-        }),
-      );
+        const refused = await kernel.run(
+          Effect.gen(function* () {
+            const threadAgent = { who: "agent", thread: "thread-1", level: "full-access" } as const;
+            const readOnlyPerson = { who: "person", level: "read-only" } as const;
+            return {
+              agentList: yield* invokeAs<PresetsSnapshot>(threadAgent, "threads.listPresets", {}),
+              agentSave: yield* why(
+                invokeAs(threadAgent, "threads.savePreset", {
+                  id: "bad",
+                  instanceId: "scripted",
+                  model: "scripted-model",
+                }),
+              ),
+              agentReorder: yield* why(
+                invokeAs(threadAgent, "threads.reorderPresets", {
+                  ids: ["cli-preset", "mcp-preset"],
+                }),
+              ),
+              agentRemove: yield* why(
+                invokeAs(threadAgent, "threads.removePreset", { id: "cli-preset" }),
+              ),
+              agentModelOrder: yield* why(
+                invokeAs(threadAgent, "threads.reorderModels", {
+                  instanceId: "scripted",
+                  modelOrder: ["scripted-model"],
+                }),
+              ),
+              readOnlySave: yield* why(
+                invokeAs(readOnlyPerson, "threads.savePreset", {
+                  id: "bad",
+                  instanceId: "scripted",
+                  model: "scripted-model",
+                }),
+              ),
+              unknownReorder: yield* why(
+                invoke("threads.reorderPresets", { ids: ["mcp-preset", "nope"] }),
+              ),
+              partialReorder: yield* why(invoke("threads.reorderPresets", { ids: ["mcp-preset"] })),
+              duplicateReorder: yield* why(
+                invoke("threads.reorderPresets", { ids: ["mcp-preset", "mcp-preset"] }),
+              ),
+              missingRemove: yield* why(invoke("threads.removePreset", { id: "nope" })),
+            };
+          }),
+        );
 
-      expect(refused.agentList.presets.map((preset) => preset.id)).toEqual([
-        "mcp-preset",
-        "cli-preset",
-      ]);
-      expect(refused.agentSave).toContain("A thread's agent can read model presets");
-      expect(refused.agentReorder).toContain("A thread's agent can read model presets");
-      expect(refused.agentRemove).toContain("A thread's agent can read model presets");
-      expect(refused.agentModelOrder).toContain("A thread's agent can read model presets");
-      expect(refused.readOnlySave).toContain("threads.savePreset");
-      expect(refused.unknownReorder).toContain('No model preset with id "nope"');
-      expect(refused.partialReorder).toContain("Missing: cli-preset");
-      expect(refused.duplicateReorder).toContain('Duplicate preset id "mcp-preset"');
-      expect(refused.missingRemove).toContain('No model preset with id "nope"');
+        expect(refused.agentList.presets.map((preset) => preset.id)).toEqual([
+          "mcp-preset",
+          "cli-preset",
+        ]);
+        expect(refused.agentSave).toContain("A thread's agent can read model presets");
+        expect(refused.agentReorder).toContain("A thread's agent can read model presets");
+        expect(refused.agentRemove).toContain("A thread's agent can read model presets");
+        expect(refused.agentModelOrder).toContain("A thread's agent can read model presets");
+        expect(refused.readOnlySave).toBe(
+          "threads.savePreset needs the auto-accept-edits level; this caller has read-only.",
+        );
+        expect(refused.unknownReorder).toContain('No model preset with id "nope"');
+        expect(refused.partialReorder).toContain("Missing: cli-preset");
+        expect(refused.duplicateReorder).toContain('Duplicate preset id "mcp-preset"');
+        expect(refused.missingRemove).toContain('No model preset with id "nope"');
 
-      const cliRemove = await unRun(kernel.home, "threads.removePreset", { id: "mcp-preset" });
-      expect(cliRemove.status, cliRemove.stderr).toBe(0);
-      expect(JSON.parse(cliRemove.stdout).presets.map((preset: Preset) => preset.id)).toEqual([
-        "cli-preset",
-      ]);
-
-      await kernel.run(invoke("threads.resetPresets", {}));
+        const cliRemove = await unRun(kernel.home, "threads.removePreset", { id: "mcp-preset" });
+        expect(cliRemove.status, cliRemove.stderr).toBe(0);
+        expect(JSON.parse(cliRemove.stdout).presets.map((preset: Preset) => preset.id)).toEqual([
+          "cli-preset",
+        ]);
+      } finally {
+        await kernel.run(Effect.ignore(invoke("threads.resetPresets", {})));
+      }
     },
   );
 

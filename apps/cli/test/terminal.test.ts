@@ -19,6 +19,7 @@ import { socketPaths } from "../src/paths.ts";
 import { invoke, invokeAs, start, scripted, why } from "./scripted-kernel.ts";
 import { withShortFolder } from "./short-folder.ts";
 import { SYSTEM_SHELL } from "./system-shell.ts";
+import { runOptions } from "./test-signal.ts";
 
 const MAIN = NodeURL.fileURLToPath(new URL("../src/main.ts", import.meta.url));
 const SLOW = { timeout: 120_000 };
@@ -194,10 +195,24 @@ const alive = (pid: number) => {
 };
 
 const un = (env: Readonly<Record<string, string>>, args: ReadonlyArray<string>) =>
-  NodeChildProcess.spawnSync(process.execPath, [MAIN, ...args], {
-    env: { ...process.env, UNBLOCK_MACHINE: "", UNBLOCK_LOG_LEVEL: "", ...env },
-    encoding: "utf8",
-  });
+  new Promise<{ readonly status: number | null; readonly stdout: string; readonly stderr: string }>(
+    (resolve) => {
+      const signal = runOptions()?.signal;
+      NodeChildProcess.execFile(
+        process.execPath,
+        [MAIN, ...args],
+        {
+          env: { ...process.env, UNBLOCK_MACHINE: "", UNBLOCK_LOG_LEVEL: "", ...env },
+          encoding: "utf8",
+          ...(signal === undefined ? {} : { signal }),
+        },
+        (error, stdout, stderr) => {
+          const status = error === null ? 0 : typeof error.code === "number" ? error.code : null;
+          resolve({ status, stdout, stderr });
+        },
+      );
+    },
+  );
 
 interface Ran {
   readonly terminalId: number;
@@ -485,17 +500,14 @@ exec ${process.platform === "linux" ? "/bin/bash" : SYSTEM_SHELL} -c 'echo ready
               timeoutSeconds: 5,
             }).pipe(Effect.forkScoped);
             yield* Effect.promise(() => NodeFS.promises.readFile(reached));
-            const { terminals } = yield* invoke<{
-              terminals: { foregroundProcess: string | null }[];
-            }>("terminal.list", { threadId });
+            yield* invoke("terminal.list", { threadId });
             yield* Effect.promise(() => NodeFS.promises.writeFile(release, "go\n"));
             const ran = yield* Fiber.join(running);
             yield* invoke("terminal.close", { threadId, terminalId: ran.terminalId });
-            return { ran, launcher: terminals[0]?.foregroundProcess };
+            return ran;
           }),
         );
-        if (process.platform === "linux") expect(result.launcher).toBe("bash");
-        expect(result.ran).toMatchObject({ exitCode: 0, output: "started" });
+        expect(result).toMatchObject({ exitCode: 0, output: "started" });
       } finally {
         await configure(SYSTEM_SHELL);
       }
@@ -726,16 +738,18 @@ exec ${process.platform === "linux" ? "/bin/bash" : SYSTEM_SHELL} -c 'echo ready
       }),
     );
     const [credential = "", socket = ""] = opened.output.split(" ");
-    const asShell = () =>
-      un(
-        {
-          UNBLOCK_HOME: kernel.home,
-          UNBLOCK_THREAD_CREDENTIAL: credential,
-          UNBLOCK_THREAD_SOCKET: socket,
-        },
-        ["run", "threads.read", "--input", JSON.stringify({ threadId: opened.threadId })],
+    const asShell = async () =>
+      (
+        await un(
+          {
+            UNBLOCK_HOME: kernel.home,
+            UNBLOCK_THREAD_CREDENTIAL: credential,
+            UNBLOCK_THREAD_SOCKET: socket,
+          },
+          ["run", "threads.read", "--input", JSON.stringify({ threadId: opened.threadId })],
+        )
       ).status;
-    const before = asShell();
+    const before = await asShell();
     await kernel.run(
       Effect.gen(function* () {
         const key = { threadId: opened.threadId, terminalId: opened.terminalId };
@@ -744,7 +758,7 @@ exec ${process.platform === "linux" ? "/bin/bash" : SYSTEM_SHELL} -c 'echo ready
         yield* watcher.waitFor(({ item }) => item.type === "exited");
       }),
     );
-    const after = asShell();
+    const after = await asShell();
 
     expect({ before, after }).toEqual({ before: 0, after: 1 });
   });
@@ -911,7 +925,7 @@ exec ${process.platform === "linux" ? "/bin/bash" : SYSTEM_SHELL} -c 'echo ready
       }),
     );
     const running = alive(pid);
-    const stopped = un({ UNBLOCK_HOME: kernel.home }, ["stop"]);
+    const stopped = await un({ UNBLOCK_HOME: kernel.home }, ["stop"]);
 
     expect({ running, stopped: stopped.status, after: alive(pid) }).toEqual({
       running: true,

@@ -33,15 +33,17 @@ describe("a branch switch", () => {
           effect: Effect.sync(() => {
             switched = true;
           }),
-        }).pipe(Effect.flip, Effect.forkChild);
-        yield* Effect.yieldNow.pipe(Effect.repeat({ times: 20 }));
+        }).pipe(Effect.flip, Effect.forkChild({ startImmediately: true }));
+        const waited = switching.pollUnsafe() === undefined;
 
         running = [{ thread: "thread-2", title: "Index the home folder" }];
         yield* Deferred.succeed(release, undefined);
         const refusal = yield* Fiber.join(switching);
-        return { reason: refusal.reason, switched };
+        return { reason: refusal.reason, switched, waited };
       }),
     );
+
+    expect(result.waited).toBe(true);
 
     expect(result.reason).toContain(
       `Thread "Index the home folder" is running in /scratch/fsearch`,
