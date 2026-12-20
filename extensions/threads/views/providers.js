@@ -41,6 +41,7 @@ const {
   settingsSwitch,
   selection,
   textField,
+  toolbarActions,
 } = require("./view");
 
 const defaultModel = "threads.defaultModel";
@@ -1212,7 +1213,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
     return instanceId ? (authErrors.get(instanceId) ?? null) : null;
   }
 
-  function authSection(p, { showRefresh = true, showRemove = false } = {}) {
+  function authSection(p, { showRefresh = true, showRemove = false, compact = false } = {}) {
     const canAuth = p.canAuthenticate === true && p.installed !== false;
     const state = activeAuthFor(p);
     const activeFlow = isAuthActive(state);
@@ -1309,6 +1310,17 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
     const pendingCall = activeAuthCall(p.id);
     if (ctx.machineDefaults) return remove;
     const controls = [];
+    const credentialFields = interaction?.type === "credentials" ? interaction.fields : null;
+    const cancel =
+      activeFlow && canAuth
+        ? button({
+            key: "provider-auth-cancel",
+            title: "Cancel",
+            compact: true,
+            disabled: offline() || !!pendingCall || !state?.flowId,
+            onPress: () => cancelSignIn(p),
+          })
+        : null;
     if (canAuth) {
       if (activeFlow) {
         if (url) {
@@ -1344,15 +1356,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
             ),
           );
         }
-        controls.push(
-          button({
-            key: "provider-auth-cancel",
-            title: "Cancel",
-            compact: true,
-            disabled: offline() || !!pendingCall || !state?.flowId,
-            onPress: () => cancelSignIn(p),
-          }),
-        );
+        if (!credentialFields?.length) controls.push(cancel);
       } else {
         if (showMethodPicker) {
           const methodDisabled = offline() || !!pendingCall;
@@ -1570,7 +1574,19 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
       );
     }
 
-    if (interaction?.type === "credentials") {
+    if (credentialFields?.length) {
+      const credentialRow = compact ? col : row;
+      const submit = toolbarActions([
+        button({
+          key: "provider-auth-connect",
+          title: "Connect",
+          compact: true,
+          primary: true,
+          disabled: offline() || !!pendingCall,
+          onPress: () => respondCredentials(p, interaction),
+        }),
+        cancel,
+      ]);
       blocks.push(
         col(
           {
@@ -1580,38 +1596,36 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
             pt: 2,
             shrink: false,
           },
-          (interaction.fields ?? []).map((field, index) =>
-            row({ key: "provider-auth-cred-" + field.name, w: "full", gap: 8, align: "center" }, [
-              textInput({
-                id: "provider-auth-cred-input-" + p.id + "-" + field.name,
-                name: field.label,
-                placeholder: field.label,
-                value: authCredentialValues[field.name] ?? "",
-                valueVersion: authCredentialVersion,
-                mono: true,
-                keepText: true,
-                transient: true,
-                autoFocus: index === 0,
-                w: undefined,
-                grow: 1,
-                minW: 0,
-                onChange: ({ text }) => {
-                  authCredentialValues = { ...authCredentialValues, [field.name]: text };
-                  authErrors.delete(p.id);
-                },
-                onSubmit: () => respondCredentials(p, interaction),
-              }),
-              index === (interaction.fields?.length ?? 1) - 1
-                ? button({
-                    key: "provider-auth-connect",
-                    title: "Connect",
-                    compact: true,
-                    primary: true,
-                    disabled: offline() || !!pendingCall,
-                    onPress: () => respondCredentials(p, interaction),
-                  })
-                : null,
-            ]),
+          credentialFields.map((field, index) =>
+            credentialRow(
+              {
+                key: "provider-auth-cred-" + field.name,
+                w: "full",
+                gap: 8,
+                align: compact ? "end" : "center",
+              },
+              [
+                textInput({
+                  id: "provider-auth-cred-input-" + p.id + "-" + field.name,
+                  name: field.label,
+                  placeholder: field.label,
+                  value: authCredentialValues[field.name] ?? "",
+                  valueVersion: authCredentialVersion,
+                  mono: true,
+                  keepText: true,
+                  transient: true,
+                  autoFocus: index === 0,
+                  grow: compact ? undefined : 1,
+                  minW: 0,
+                  onChange: ({ text }) => {
+                    authCredentialValues = { ...authCredentialValues, [field.name]: text };
+                    authErrors.delete(p.id);
+                  },
+                  onSubmit: () => respondCredentials(p, interaction),
+                }),
+                index === credentialFields.length - 1 ? submit : null,
+              ],
+            ),
           ),
         ),
       );
@@ -2406,7 +2420,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
       },
       [
         enableControl(p),
-        authSection(p, { showRemove: isCustomInstance }),
+        authSection(p, { showRemove: isCustomInstance, compact }),
         isCustomInstance
           ? col({ w: "full", gap: 4, py: 4, shrink: false }, [
               heading("Identity", 28),
