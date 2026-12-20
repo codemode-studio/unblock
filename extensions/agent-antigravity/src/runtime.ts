@@ -1,12 +1,6 @@
-import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import {
-  THREAD_CREDENTIAL_ENV,
-  THREAD_HOME_ENV,
-  THREAD_SOCKET_ENV,
-} from "@unblock/contracts/kernel";
 import {
   ANTIGRAVITY_DEFAULT_MODEL,
   type ServerProviderAuth,
@@ -38,6 +32,7 @@ import {
 } from "@unblock/provider-core/server/snapshotProbe";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
 import * as Layer from "effect/Layer";
@@ -58,51 +53,15 @@ import {
   type Probed,
   splitLaunchArguments,
 } from "./antigravity.ts";
+import { hostEnvironment, resolveHome } from "./environment.ts";
 
 const PROBE_TIMEOUT = "10 seconds";
-const USAGE_TIMEOUT = "10 seconds";
-const LINUX_CA_BUNDLES = [
-  "/etc/ssl/certs/ca-certificates.crt",
-  "/etc/pki/tls/certs/ca-bundle.crt",
-  "/etc/ssl/ca-bundle.pem",
-  "/etc/ssl/cert.pem",
-] as const;
-
 const firstLine = (text: string) => text.trim().split("\n")[0]?.trim() ?? "";
-
-const resolveLinuxCaBundle = (env: NodeJS.ProcessEnv): string | undefined => {
-  if (env.SSL_CERT_FILE?.trim()) return env.SSL_CERT_FILE;
-  if (process.platform !== "linux") return undefined;
-  return LINUX_CA_BUNDLES.find((candidate) => NodeFS.existsSync(candidate));
-};
-
-const resolveHome = (rawHome: string, userHome: string): string => {
-  const trimmed = rawHome.trim();
-  return trimmed ? expandHomePath(trimmed, userHome) : "";
-};
 
 const resolveProgram = (rawProgram: string, userHome: string): string => {
   const trimmed = rawProgram.trim() || "agy";
   return expandHomePath(trimmed, userHome);
 };
-
-const hostEnvironment = (chosen: Chosen) =>
-  Effect.gen(function* () {
-    const {
-      [THREAD_CREDENTIAL_ENV]: _credential,
-      [THREAD_HOME_ENV]: _home,
-      [THREAD_SOCKET_ENV]: _socket,
-      ...base
-    } = yield* HostProcess.Environment;
-    const caBundle = resolveLinuxCaBundle(base);
-    const home = resolveHome(chosen.home, yield* HostProcess.HomeDirectory);
-    return {
-      ...base,
-      AGY_CLI_DISABLE_AUTO_UPDATE: "true",
-      ...(home ? { GEMINI_HOME: home } : {}),
-      ...(caBundle ? { SSL_CERT_FILE: caBundle } : {}),
-    } satisfies NodeJS.ProcessEnv;
-  });
 
 const acpArgsFor = (chosen: Chosen): ReadonlyArray<string> => [
   "acp",
@@ -168,11 +127,11 @@ export const probe = Effect.fn("agent-antigravity.probe")(function* (
   const customHome = resolveHome(chosen.home, userHome);
   const env = providerProbeEnvironment(yield* hostEnvironment(chosen));
 
-  const run = (args: ReadonlyArray<string>, timeout: "10 seconds" = PROBE_TIMEOUT) =>
-    spawnAndCollect(program, ChildProcess.make(program, args, { env, extendEnv: false })).pipe(
-      Effect.timeoutOption(timeout),
-      Effect.result,
-    );
+  const run = (args: ReadonlyArray<string>, processEnv = env) =>
+    spawnAndCollect(
+      program,
+      ChildProcess.make(program, args, { env: processEnv, extendEnv: false }),
+    ).pipe(Effect.timeoutOption(PROBE_TIMEOUT), Effect.result);
 
   const versionRes = yield* run(["--version"]);
   if (Result.isFailure(versionRes)) {
@@ -221,13 +180,15 @@ export const probe = Effect.fn("agent-antigravity.probe")(function* (
 
   if (Result.isFailure(acpProbe)) {
     if (isAuthError(acpProbe.failure)) {
-      const login = customHome ? `GEMINI_HOME=${customHome} ${program} login` : `${program} login`;
+      const reason = customHome
+        ? `Sign in to Antigravity in Settings → Providers for GEMINI_HOME=${customHome}.`
+        : `Antigravity is not signed in. Run \`${program} login\` in a terminal, then agent-antigravity.refresh.`;
       return {
         version,
         models,
         installed: true,
         auth: { status: "unauthenticated" },
-        reason: `Antigravity is not signed in. Run \`${login}\` in a terminal, then agent-antigravity.refresh.`,
+        reason,
       } satisfies Probed;
     }
     const detail = firstLine(acpProbe.failure.message);
@@ -261,8 +222,25 @@ export const probe = Effect.fn("agent-antigravity.probe")(function* (
     }).models;
   }
 
-  const usageRes = yield* run(["usage", "--json"], USAGE_TIMEOUT);
+  const usageRes = yield* Effect.scoped(
+    Effect.gen(function* () {
+      const args = ["usage", "--json"];
+      if (!customHome) return yield* run(args);
+      // agy usage ignores GEMINI_HOME and looks under the CLI directory instead of the ACP directory.
+      const fs = yield* FileSystem.FileSystem;
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "unblock-agy-usage-" });
+      const token = "antigravity-oauth-token";
+      const source = NodePath.join(customHome, "antigravity-acp", token);
+      if (yield* fs.exists(source)) {
+        const cli = NodePath.join(home, ".gemini", "antigravity-cli");
+        yield* fs.makeDirectory(cli, { recursive: true, mode: 0o700 });
+        yield* fs.copyFile(source, NodePath.join(cli, token));
+      }
+      return yield* run(args, { ...env, HOME: home, USERPROFILE: home });
+    }),
+  ).pipe(Effect.orElseSucceed(() => undefined));
   const usageLimits =
+    usageRes &&
     Result.isSuccess(usageRes) &&
     Option.isSome(usageRes.success) &&
     usageRes.success.value.code === 0

@@ -142,7 +142,10 @@ describe("agent-antigravity", () => {
     NodeFS.writeFileSync(
       scriptPath,
       `#!/bin/sh
-if [ "$1" = "login" ] && [ "$2" = "--no-browser" ]; then
+if [ "$1" = "acp" ] && [ "$2" = "--login" ]; then
+  printf '%s' "$GEMINI_HOME|$AGY_ACP_FORCE_FILE_STORAGE|$SSH_CONNECTION" > '${folder}/login-env'
+fi
+if [ "$2" = "--no-browser" ] || [ "$2" = "--login" ]; then
   echo '${codeUrl}'
   read line
   printf '%s' "$line" > '${receivedPath}'
@@ -158,13 +161,14 @@ exit 1
       { mode: 0o755 },
     );
     let refreshed = 0;
+    let profile = "";
     try {
       await Effect.runPromise(
         Effect.scoped(
           Effect.gen(function* () {
             const controller = yield* makeAntigravityAuth({
               instanceId: INSTANCE,
-              getChosen: () => ({ program: scriptPath, launchArguments: "", home: "" }),
+              getChosen: () => ({ program: scriptPath, launchArguments: "", home: profile }),
               onChanged: Effect.sync(() => {
                 refreshed++;
               }),
@@ -196,7 +200,7 @@ exit 1
               expect(loopDone._tag).toBe("Some");
             }
 
-            // 2. Manual/remote fallback (`agy login --no-browser`): accepts pasted code/URL.
+            profile = "~/work";
             const started = yield* controller.start(
               "local",
               Effect.void,
@@ -233,13 +237,18 @@ exit 1
         ),
       );
       expect(NodeFS.readFileSync(receivedPath, "utf8")).toBe("hello-code");
+      expect(NodeFS.readFileSync(NodePath.join(folder, "login-env"), "utf8").split("|")).toEqual([
+        NodePath.join(folder, "work"),
+        "1",
+        expect.stringMatching(/.+/u),
+      ]);
       expect(refreshed).toBeGreaterThanOrEqual(2);
     } finally {
       NodeFS.rmSync(folder, { recursive: true, force: true });
     }
   });
 
-  it("expands tilde in program and home and includes GEMINI_HOME in sign-in hints", async () => {
+  it("uses the selected profile for Antigravity sessions, sign-in hints and quota", async () => {
     const home = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "unblock-agy-tilde-"));
     const bin = NodePath.join(home, "bin");
     const logPath = NodePath.join(home, "probe.log");
@@ -251,6 +260,11 @@ exit 1
 import * as fs from "node:fs";
 import * as readline from "node:readline";
 fs.appendFileSync(${JSON.stringify(logPath)}, \`\${process.env.GEMINI_HOME ?? ""}|\${process.argv.slice(2).join(" ")}\\n\`);
+if (process.argv[2] === "usage") {
+  const token = fs.readFileSync(process.env.HOME + "/.gemini/antigravity-cli/antigravity-oauth-token", "utf8");
+  fs.writeFileSync(${JSON.stringify(logPath)} + ".quota", token);
+  process.exit(0);
+}
 if (process.argv[2] === "--version") {
   console.log("1.4.2");
   process.exit(0);
@@ -261,7 +275,13 @@ rl.on("line", (line) => {
   const msg = JSON.parse(line);
   if (msg.method === "initialize") {
     console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentCapabilities: {}, agentInfo: { name: "agy", version: "1.4.2" } } }));
+  } else if (fs.existsSync(process.env.GEMINI_HOME + "/antigravity-acp/antigravity-oauth-token")) {
+    const models = { currentModelId: "test", availableModels: [{modelId:"test", name:"Test"}, {modelId:"fast", name:"Fast"}] };
+    console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "test", models } }));
+    const update = { sessionUpdate: "available_commands_update", availableCommands: [] };
+    console.log(JSON.stringify({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "test", update } }));
   } else if (msg.id !== undefined) {
+    fs.writeFileSync(${JSON.stringify(logPath)} + ".storage", JSON.stringify([process.env.AGY_ACP_FORCE_FILE_STORAGE, !!process.env.SSH_CONNECTION, !!process.env.GEMINI_API_KEY]));
     console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, error: { code: -32000, message: "Authentication required" } }));
     process.exit(0);
   }
@@ -270,20 +290,35 @@ rl.on("line", (line) => {
       { mode: 0o755 },
     );
     try {
-      const result = await runProbe(
-        { program: "~/bin/my-agy", launchArguments: "--flag alpha", home: "~/.gemini-work" },
-        home,
-        { PATH: NodePath.dirname(process.execPath) },
-      );
+      const check = () =>
+        runProbe(
+          { program: "~/bin/my-agy", launchArguments: "--flag alpha", home: "~/.gemini-work" },
+          home,
+          { PATH: NodePath.dirname(process.execPath), HOME: home, GEMINI_API_KEY: "wrong-account" },
+        );
+      const result = await check();
       const expectedHome = NodePath.join(home, ".gemini-work");
       expect(result.installed).toBe(true);
       expect(result.version).toBe("1.4.2");
       expect(result.auth).toEqual({ status: "unauthenticated" });
       expect(result.reason).toContain(`GEMINI_HOME=${expectedHome}`);
-      expect(result.reason).toContain(`${scriptPath} login`);
       const lines = NodeFS.readFileSync(logPath, "utf8").trim().split("\n");
       expect(lines[0]).toBe(`${expectedHome}|--version`);
       expect(lines.some((line) => line === `${expectedHome}|acp --flag alpha`)).toBe(true);
+      for (const [folder, value] of [
+        [NodePath.join(home, ".gemini", "antigravity-cli"), "personal"],
+        [NodePath.join(expectedHome, "antigravity-acp"), "work"],
+      ] as const) {
+        NodeFS.mkdirSync(folder, { recursive: true });
+        NodeFS.writeFileSync(NodePath.join(folder, "antigravity-oauth-token"), value);
+      }
+      expect((await check()).auth?.status).toBe("authenticated");
+      expect(NodeFS.readFileSync(logPath + ".quota", "utf8")).toBe("work");
+      expect(JSON.parse(NodeFS.readFileSync(logPath + ".storage", "utf8"))).toEqual([
+        "1",
+        true,
+        false,
+      ]);
     } finally {
       NodeFS.rmSync(home, { recursive: true, force: true });
     }

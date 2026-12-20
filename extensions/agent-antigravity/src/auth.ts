@@ -1,11 +1,4 @@
-import * as NodeFS from "node:fs";
-
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import {
-  THREAD_CREDENTIAL_ENV,
-  THREAD_HOME_ENV,
-  THREAD_SOCKET_ENV,
-} from "@unblock/contracts/kernel";
 import {
   type ProviderAuthMethod,
   type ProviderInstanceId,
@@ -31,6 +24,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { type Chosen, splitLaunchArguments } from "./antigravity.ts";
+import { hostEnvironment } from "./environment.ts";
 
 export const ANTIGRAVITY_AUTH_METHODS: ReadonlyArray<ProviderAuthMethod> = [
   {
@@ -43,20 +37,7 @@ export const ANTIGRAVITY_AUTH_METHODS: ReadonlyArray<ProviderAuthMethod> = [
 
 const MAX_URL_LENGTH = 16_384;
 const MAX_CODE_LENGTH = 8_192;
-const LINUX_CA_BUNDLES = [
-  "/etc/ssl/certs/ca-certificates.crt",
-  "/etc/pki/tls/certs/ca-bundle.crt",
-  "/etc/ssl/ca-bundle.pem",
-  "/etc/ssl/cert.pem",
-] as const;
-
 const quoteShellArgument = (value: string): string => `'${value.replaceAll("'", `'"'"'`)}'`;
-
-const resolveLinuxCaBundle = (env: NodeJS.ProcessEnv): string | undefined => {
-  if (env.SSL_CERT_FILE?.trim()) return env.SSL_CERT_FILE;
-  if (process.platform !== "linux") return undefined;
-  return LINUX_CA_BUNDLES.find((candidate) => NodeFS.existsSync(candidate));
-};
 
 export function antigravitySignInUrl(value: string): string | undefined {
   const text = value.trim();
@@ -96,29 +77,12 @@ const extractUrlFromLine = (line: string): string | undefined => {
 
 const buildEnvironment = (chosen: Chosen, manual: boolean) =>
   Effect.gen(function* () {
-    const {
-      [THREAD_CREDENTIAL_ENV]: _credential,
-      [THREAD_HOME_ENV]: _home,
-      [THREAD_SOCKET_ENV]: _socket,
-      ...base
-    } = yield* HostProcess.Environment;
-    const caBundle = resolveLinuxCaBundle(base);
-    const trimmedHome = chosen.home.trim();
-    const customHome = trimmedHome
-      ? expandHomePath(trimmedHome, yield* HostProcess.HomeDirectory)
-      : "";
-    const env: NodeJS.ProcessEnv = {
-      ...base,
-      AGY_CLI_DISABLE_AUTO_UPDATE: "true",
-      AGY_ACP_FORCE_FILE_STORAGE: "1",
-      NO_COLOR: "1",
-      ...(customHome ? { GEMINI_HOME: customHome } : {}),
-      ...(caBundle ? { SSL_CERT_FILE: caBundle } : {}),
-    };
+    const env: NodeJS.ProcessEnv = yield* hostEnvironment(chosen);
+    env.NO_COLOR = "1";
     if (manual) {
       delete env.DISPLAY;
       delete env.WAYLAND_DISPLAY;
-    } else {
+    } else if (!chosen.home.trim()) {
       delete env.SSH_CLIENT;
       delete env.SSH_CONNECTION;
       delete env.SSH_TTY;
@@ -221,7 +185,11 @@ export const makeAntigravityAuth = Effect.fn("AntigravityAuth.make")(function* (
       reportChange.pipe(Effect.forkIn(controllerScope), Effect.asVoid),
     );
 
-    const args = manual ? ["login", "--no-browser"] : ["login"];
+    const args = chosen.home.trim()
+      ? ["acp", ...splitLaunchArguments(chosen.launchArguments), "--login"]
+      : manual
+        ? ["login", "--no-browser"]
+        : ["login"];
     const resolved = yield* resolveSpawnCommand(program, args, { env }).pipe(
       Effect.mapError((cause) =>
         failure(
