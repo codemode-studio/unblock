@@ -1,3 +1,4 @@
+import type { SettingLayer } from "@unblock/contracts/setting";
 import { Command, type ExtensionPoint, Setting } from "@unblock/sdk";
 import * as Cache from "effect/Cache";
 import * as Duration from "effect/Duration";
@@ -11,7 +12,7 @@ import * as Provider from "./provider.ts";
 export const HostAccounts = Setting.make("source-control.accounts", {
   title: "Account on each code host",
   description:
-    'The login Unblock acts as on each host, such as {"github.com": "donnes-personal"}. A host left out uses the account its command has active.',
+    'The login Unblock acts as on each host, such as {"github.com": "donnes-personal"}. Spaces inherit omitted hosts. An empty login uses the active account.',
   schema: Schema.Record(Schema.String, Schema.String),
   default: {},
   ui: {
@@ -33,7 +34,7 @@ export const HostAccounts = Setting.make("source-control.accounts", {
 export const ProjectAccounts = Setting.make("source-control.projectAccounts", {
   title: "Account for a repository",
   description:
-    'The login Unblock acts as for one repository, keyed by its identity, such as {"github.com/donnes/monodrive": "donnes-work"}. It outranks the host\'s account.',
+    'The login Unblock acts as for one repository, keyed by its identity, such as {"github.com/donnes/monodrive": "donnes-work"}. An empty login follows the host.',
   schema: Schema.Record(Schema.String, Schema.String),
   default: {},
   ui: {
@@ -81,15 +82,38 @@ const unavailable = (error: Provider.Unavailable) => new Command.Failure({ reaso
 const readSetting = <A>(setting: Setting.Setting<A>) =>
   Setting.get(setting).pipe(Effect.orElseSucceed(() => setting.default));
 
-const savedFor = (host: string, login: string | undefined) =>
-  readSetting(SavedToken).pipe(
+export const readLayer = <A>(setting: Setting.Setting<A>, layer: SettingLayer) =>
+  Setting.inspect(setting.id, layer).pipe(
+    Effect.flatMap((state) =>
+      Schema.decodeUnknownEffect(Schema.toCodecJson(setting.schema))(state.value),
+    ),
+  );
+
+export const inspectLayer = <A>(setting: Setting.Setting<A>, layer: SettingLayer) =>
+  readLayer(setting, layer).pipe(Effect.orElseSucceed(() => setting.default));
+
+export const automatic = "";
+
+const choices = (setting: typeof ProjectAccounts, layer?: SettingLayer) =>
+  Effect.gen(function* () {
+    const defaults = yield* inspectLayer(setting, "user");
+    const overrides = layer === "user" ? {} : yield* inspectLayer(setting, "space");
+    const merged = { ...defaults, ...overrides };
+    return Object.fromEntries(Object.entries(merged).filter(([, login]) => login !== automatic));
+  });
+
+const savedFor = (host: string, login: string | undefined, layer?: SettingLayer) =>
+  (layer === undefined ? readSetting(SavedToken) : inspectLayer(SavedToken, layer)).pipe(
     Effect.map((saved) =>
       saved.token !== undefined &&
       saved.token.trim() !== "" &&
       saved.host === host &&
       saved.login !== "" &&
       (login === undefined || saved.login === login)
-        ? { login: saved.login, token: Redacted.make(saved.token.trim()) }
+        ? {
+            login: saved.login,
+            token: layer === undefined ? Redacted.make(saved.token.trim()) : undefined,
+          }
         : undefined,
     ),
   );
@@ -99,7 +123,7 @@ const savedFor = (host: string, login: string | undefined) =>
  * repository there has one of its own, read without asking the host.
  */
 export const chosenOn = (host: string) =>
-  Effect.all({ projects: readSetting(ProjectAccounts), hosts: readSetting(HostAccounts) }).pipe(
+  Effect.all({ projects: choices(ProjectAccounts), hosts: choices(HostAccounts) }).pipe(
     Effect.map(({ projects, hosts }) => ({
       host: hosts[host],
       repositories: Object.keys(projects).some((key) => key.startsWith(`${host}/`)),
@@ -108,7 +132,7 @@ export const chosenOn = (host: string) =>
 
 /** The login the settings choose for the repository keyed `key` on `host`, if any. */
 export const chooseFor = (host: string, key: string) =>
-  Effect.all({ projects: readSetting(ProjectAccounts), hosts: readSetting(HostAccounts) }).pipe(
+  Effect.all({ projects: choices(ProjectAccounts), hosts: choices(HostAccounts) }).pipe(
     Effect.map(({ projects, hosts }) => projects[key] ?? hosts[host]),
   );
 
@@ -116,7 +140,7 @@ export const chooseFor = (host: string, key: string) =>
 const savedToken = (host: string, login: string) =>
   savedFor(host, login).pipe(
     Effect.flatMap((saved) =>
-      saved === undefined
+      saved?.token === undefined
         ? Effect.fail(
             new Provider.Unavailable({
               reason: `No token is saved for ${login} on ${host} any more. Save one in source-control.token, or choose another account with source-control.chooseAccount.`,
@@ -177,10 +201,11 @@ export const choose = Effect.fnUntraced(function* (
   host: string,
   key: string | undefined,
   active: Active["on"] = (asked, on) => asked.implementation.active(on),
+  layer?: SettingLayer,
 ) {
   const settings = yield* Setting.Settings;
-  const projects = yield* readSetting(ProjectAccounts);
-  const hosts = yield* readSetting(HostAccounts);
+  const projects = yield* choices(ProjectAccounts, layer);
+  const hosts = yield* choices(HostAccounts, layer);
   const byProject = key === undefined ? undefined : projects[key];
   const wanted = byProject ?? hosts[host];
   const savedAccount = (login: string, by: typeof Chooser.Type): Chosen => ({
@@ -188,7 +213,14 @@ export const choose = Effect.fnUntraced(function* (
     login,
     source: "saved",
     by,
-    token: savedToken(host, login).pipe(Effect.provideService(Setting.Settings, settings)),
+    token:
+      layer === undefined
+        ? savedToken(host, login).pipe(Effect.provideService(Setting.Settings, settings))
+        : Effect.fail(
+            new Provider.Unavailable({
+              reason: `Cannot read a saved token from the ${layer} layer directly.`,
+            }),
+          ),
   });
   const commandAccount = (login: string, by: typeof Chooser.Type): Chosen => ({
     host,
@@ -199,12 +231,12 @@ export const choose = Effect.fnUntraced(function* (
   });
   if (wanted !== undefined) {
     const by = byProject !== undefined ? "project" : "host";
-    const saved = yield* savedFor(host, wanted);
+    const saved = yield* savedFor(host, wanted, layer);
     return saved === undefined ? commandAccount(wanted, by) : savedAccount(saved.login, by);
   }
   const login = yield* active(provider, host).pipe(Effect.mapError(unavailable));
   if (login !== null) return commandAccount(login, "command");
-  const saved = yield* savedFor(host, undefined);
+  const saved = yield* savedFor(host, undefined, layer);
   if (saved !== undefined) return savedAccount(saved.login, "saved");
   const command = provider.descriptor.command;
   return yield* new Command.Failure({

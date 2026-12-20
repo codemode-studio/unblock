@@ -56,7 +56,7 @@ export default Extension.make({
       titleKey: "section.accounts",
       sectionOrder: 30,
       order: 10,
-      scopes: ["user", "machine"],
+      scopes: ["user", "space", "machine"],
       view: "github.settings.accounts",
       searchTerms: [
         {

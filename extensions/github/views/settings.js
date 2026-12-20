@@ -50,6 +50,12 @@ function sanitizeLogins(message, logins) {
   return out;
 }
 
+function writeLayer(state) {
+  if (state?.spaceLayer === "space") return "space";
+  if (state?.machineDefaults) return "user";
+  return undefined;
+}
+
 module.exports = function createGithubSettingsViews(host, folder) {
   const byHost = new Map();
   let lastScopeKey = null;
@@ -100,28 +106,40 @@ module.exports = function createGithubSettingsViews(host, folder) {
     }
   }
 
+  function accountsInput(hostName, state) {
+    return {
+      host: hostName,
+      ...(folder ? { folder } : {}),
+      ...(state?.machineDefaults ? { layer: "user" } : {}),
+    };
+  }
+
   function refreshHost(entry, state) {
-    if (!state?.connected || entry.readKey) return;
+    if (!state?.connected || entry.readKey || entry.saveKey) return;
     entry.error = null;
     const currentEpoch = entry.epoch;
     entry.readKey = {
-      id: host.invoke("source-control.accounts", { host: entry.host, folder }),
+      id: host.invoke("source-control.accounts", accountsInput(entry.host, state)),
       epoch: currentEpoch,
     };
   }
 
-  function chooseAccount(entry, login, state) {
+  function chooseAccount(entry, login, state, { inherit = false } = {}) {
     if (!state?.connected || entry.saveKey || state.busy) return;
     host.closeSelect();
     entry.visibleOption = null;
     entry.revealed = false;
     entry.error = null;
+    entry.readKey = null;
     const currentEpoch = entry.epoch;
+    const layer = writeLayer(state);
     entry.saveKey = {
       id: host.invoke("source-control.chooseAccount", {
         host: entry.data?.host ?? entry.host,
-        folder,
+        ...(folder ? { folder } : {}),
         login,
+        ...(layer ? { layer } : {}),
+        ...(inherit ? { inherit: true } : {}),
       }),
       epoch: currentEpoch,
       state,
@@ -284,17 +302,28 @@ module.exports = function createGithubSettingsViews(host, folder) {
         syncScope(state);
         const hostName = state.section?.props?.host || "github.com";
         const entry = entryFor(hostName);
-        const hostAccounts = state.byId.get("source-control.accounts")?.value;
-        const projectAccounts = state.byId.get("source-control.projectAccounts")?.value;
-        const pinnedLogin = folder
-          ? entry.data?.chosen?.by === "project"
-            ? entry.data.chosen.login
-            : undefined
-          : hostAccounts &&
-              typeof hostAccounts === "object" &&
-              typeof hostAccounts[hostName] === "string"
+        const hostSetting = state.byId.get("source-control.accounts");
+        const projectSetting = state.byId.get("source-control.projectAccounts");
+        const hostAccounts = hostSetting?.value;
+        const projectAccounts = projectSetting?.value;
+        const isSpaceScope = state.spaceLayer === "space";
+        const activeSetting = folder ? projectSetting : hostSetting;
+        const hasSpaceOverride =
+          isSpaceScope &&
+          (typeof entry.data?.overridden === "boolean"
+            ? entry.data.overridden
+            : activeSetting?.layer === "space");
+        const chosen = entry.data?.chosen ?? null;
+        const scope = folder ? "project" : "host";
+        const savedLogin =
+          !folder && typeof hostAccounts?.[hostName] === "string"
             ? hostAccounts[hostName]
             : undefined;
+        const pinnedLogin = entry.loaded
+          ? chosen?.by === scope
+            ? chosen.login
+            : undefined
+          : savedLogin;
         const hasRepoOverrides =
           !folder &&
           projectAccounts &&
@@ -303,7 +332,6 @@ module.exports = function createGithubSettingsViews(host, folder) {
 
         const accounts = dedupeAccounts(entry.data?.accounts ?? []);
         const logins = knownLogins(entry, pinnedLogin);
-        const chosen = entry.data?.chosen ?? null;
         const unavailable = entry.data?.unavailable
           ? entry.revealed
             ? entry.data.unavailable
@@ -344,21 +372,24 @@ module.exports = function createGithubSettingsViews(host, folder) {
               : () => refreshHost(entry, state),
         });
 
-        const resetBtn = pinnedLogin
+        const showReset = isSpaceScope ? hasSpaceOverride : !!pinnedLogin;
+        const resetBtn = showReset
           ? iconButton({
               key: "github-account-reset",
-              title: "Use automatic GitHub account",
+              title: isSpaceScope ? "Inherit from All spaces" : "Use automatic GitHub account",
               symbol: "revert",
               size: 28,
               iconSize: 14,
               color: "icon-base",
-              onPress: busy ? undefined : () => chooseAccount(entry, null, state),
+              onPress: busy
+                ? undefined
+                : () => chooseAccount(entry, null, state, { inherit: isSpaceScope }),
             })
           : null;
 
         let pickerTrigger = null;
         let dropdown = null;
-        if (accounts.length > 1 || pinnedLogin || (folder && accounts.length)) {
+        if (accounts.length > 1 || pinnedLogin || hasSpaceOverride || (folder && accounts.length)) {
           const picker = renderAccountChoice(
             entry,
             pinnedLogin,

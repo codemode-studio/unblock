@@ -613,6 +613,92 @@ describe("source control", () => {
     );
   });
 
+  it("inherits GitHub accounts per host and repository without copying another layer", async () => {
+    const a = await checkout(kernel, "donnes-work", "unblock-scope");
+    const b = await checkout(kernel, "donnes-work", "monodrive-scope");
+    const host = "github.com";
+    const personal = "donnes-personal";
+    const work = "donnes-work";
+    const choose = (
+      layer: "user" | "space",
+      login: string | null,
+      folder?: string,
+      inherit?: boolean,
+    ) =>
+      invoke("source-control.chooseAccount", {
+        host,
+        login,
+        layer,
+        ...(folder ? { folder } : {}),
+        ...(inherit ? { inherit } : {}),
+      });
+    const accounts = (folder?: string, layer?: "user") =>
+      invoke("source-control.accounts", {
+        host,
+        ...(folder ? { folder } : {}),
+        ...(layer ? { layer } : {}),
+      });
+    const check = (login: string, by: string, overridden: boolean) => ({
+      host,
+      chosen: { login, by },
+      overridden,
+    });
+
+    await kernel.run(
+      Effect.gen(function* () {
+        yield* choose("user", personal);
+        yield* choose("space", work);
+        expect(yield* accounts()).toMatchObject(check(work, "host", true));
+        expect(yield* accounts(undefined, "user")).toMatchObject({ chosen: { login: personal } });
+        yield* choose("user", work);
+        yield* choose("space", null);
+        expect(yield* accounts()).toMatchObject(check(personal, "command", true));
+        yield* choose("space", null, undefined, true);
+        expect(yield* accounts()).toMatchObject(check(work, "host", false));
+
+        yield* choose("user", personal, a);
+        yield* choose("space", work, a);
+        yield* choose("space", personal, b);
+        expect(yield* accounts(a)).toMatchObject(check(work, "project", true));
+        expect(yield* accounts(a, "user")).toMatchObject({
+          chosen: { login: personal, by: "project" },
+        });
+        yield* choose("space", null, a);
+        expect(yield* accounts(a)).toMatchObject(check(work, "host", true));
+        yield* choose("space", null, a, true);
+        expect(yield* accounts(a)).toMatchObject(check(personal, "project", false));
+        yield* choose("user", work, a);
+        expect(yield* accounts(a)).toMatchObject(check(work, "project", false));
+        expect(yield* accounts(b)).toMatchObject(check(personal, "project", true));
+        expect(yield* accounts(b, "user")).toMatchObject({ chosen: { login: work, by: "host" } });
+
+        expect(
+          yield* refusal(
+            "source-control.chooseAccount",
+            { host, login: work, layer: "space" },
+            { who: "person", level: "auto" },
+          ),
+        ).toContain("full-access");
+        expect(
+          yield* refusal("source-control.chooseAccount", {
+            host,
+            login: work,
+            layer: "space",
+            inherit: true,
+          }),
+        ).toContain("login: null");
+      }).pipe(
+        Effect.ensuring(
+          Effect.orDie(
+            Effect.forEach(["source-control.accounts", "source-control.projectAccounts"], (id) =>
+              Effect.all(["user", "space"].map((layer) => invoke("settings.reset", { id, layer }))),
+            ),
+          ),
+        ),
+      ),
+    );
+  });
+
   it("uses a saved token only for its login or when gh has none, as it is now, and none once cleared", async () => {
     const repository = github.repository("donnes-saved", "monodrive");
     const pull = github.pull(repository, {

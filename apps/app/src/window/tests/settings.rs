@@ -1974,3 +1974,354 @@ fn a_settings_page_keeps_its_inset_on_every_side_when_scrolled_to_the_end() {
     assert_eq!(x + w - (page[0] + page[2]), side);
     assert_eq!(y + h - (page[1] + page[3]), side);
 }
+
+#[test]
+fn github_settings_account_picker_honors_space_all_spaces_other_space_and_project_scope() {
+    let (mut rt, rx) = live_header();
+    let local = json!({"current":true,"id":"personal","name":"Personal","running":true});
+    let other = json!({"id":"lab","name":"Lab","running":true,"path":"/home/spaces/lab"});
+    let sc_ui = json!({
+        "pages": [
+            {"id":"general","extensionId":"settings","title":"General","icon":"settings","order":10},
+            {"id":"projects","extensionId":"projects","title":"Projects","view":"projects.settings","order":105},
+            {"id":"source-control","extensionId":"source-control","title":"Source control","icon":"branch","navGroup":"Code","order":200}
+        ],
+        "sections": [
+            {
+                "id":"github.accounts",
+                "extensionId":"github",
+                "page":"source-control",
+                "title":"Accounts",
+                "sectionOrder":30,
+                "order":10,
+                "scopes":["user","space","machine"],
+                "view":"github.settings.accounts",
+                "props":{"host":"github.com"}
+            }
+        ]
+    });
+    let host_user = json!({
+        "id": "source-control.accounts",
+        "extensionId": "source-control",
+        "title": "Account on each code host",
+        "schema": {"type": "object", "additionalProperties": {"type": "string"}},
+        "default": {},
+        "secrets": [],
+        "value": {"github.com": "alpha-shared"},
+        "layer": "user",
+        "ui": {"page": "source-control", "scopes": ["user", "space"], "hidden": true}
+    });
+    let project_user = json!({
+        "id": "source-control.projectAccounts",
+        "extensionId": "source-control",
+        "title": "Account for a repository",
+        "schema": {"type": "object", "additionalProperties": {"type": "string"}},
+        "default": {},
+        "secrets": [],
+        "value": {},
+        "layer": "default",
+        "ui": {"page": "source-control", "scopes": ["user", "space", "project"], "hidden": true}
+    });
+
+    workspace_action(&mut rt, "open-settings");
+    rt.frame(0.2);
+    let list = next_page_rpc(&rx, "settings.list");
+    let ui = next_page_rpc(&rx, "settings.ui");
+    reply(
+        &mut rt,
+        &next_page_rpc(&rx, "machines.status"),
+        json!({"machine":"local","name":"Studio"}),
+    );
+    reply(
+        &mut rt,
+        &next_page_rpc(&rx, "spaces.current"),
+        json!({"space": local}),
+    );
+    reply(
+        &mut rt,
+        &next_page_rpc(&rx, "machines.links"),
+        json!({"links":[]}),
+    );
+    reply(&mut rt, &ui, sc_ui.clone());
+    reply(&mut rt, &list, json!([host_user.clone(), project_user.clone()]));
+
+    let accounts_payload = |chosen: Value, overridden: Option<bool>| {
+        let mut obj = json!({
+            "host": "github.com",
+            "accounts": [
+                {"login": "alpha-shared", "source": "command", "active": true},
+                {"login": "beta-work", "source": "saved", "active": false}
+            ],
+            "chosen": chosen
+        });
+        if let Some(flag) = overridden {
+            obj["overridden"] = json!(flag);
+        }
+        obj
+    };
+
+    setup_click(&mut rt, "settings-nav-source-control");
+    let read_personal = next_page_rpc(&rx, "source-control.accounts");
+    assert_eq!(read_personal["params"]["input"], json!({"host": "github.com"}));
+    reply(
+        &mut rt,
+        &read_personal,
+        accounts_payload(
+            json!({"login": "alpha-shared", "source": "command", "by": "host"}),
+            Some(false),
+        ),
+    );
+    assert!(
+        rt.find("github-account-reset").is_none(),
+        "inherited account in space should not show reset until overridden"
+    );
+
+    setup_click(&mut rt, "github-account-select");
+    setup_click(&mut rt, "github-account-option-1");
+    let choose_personal = next_page_rpc(&rx, "source-control.chooseAccount");
+    assert_eq!(
+        choose_personal["params"]["input"],
+        json!({"host": "github.com", "login": "beta-work", "layer": "space"})
+    );
+    reply(&mut rt, &choose_personal, json!({}));
+    reply(
+        &mut rt,
+        &next_page_rpc(&rx, "source-control.accounts"),
+        accounts_payload(
+            json!({"login": "beta-work", "source": "saved", "by": "host"}),
+            Some(true),
+        ),
+    );
+    assert_eq!(
+        element(&rt, "github-account-reset").label.as_deref(),
+        Some("Inherit from All spaces")
+    );
+
+    setup_click(&mut rt, "github-account-select");
+    setup_click(&mut rt, "github-account-option-active");
+    let mask_personal = next_page_rpc(&rx, "source-control.chooseAccount");
+    assert_eq!(
+        mask_personal["params"]["input"],
+        json!({"host": "github.com", "login": null, "layer": "space"})
+    );
+    reply(&mut rt, &mask_personal, json!({}));
+    reply(
+        &mut rt,
+        &next_page_rpc(&rx, "source-control.accounts"),
+        accounts_payload(
+            json!({"login": "alpha-shared", "source": "command", "by": "command"}),
+            Some(true),
+        ),
+    );
+    assert_eq!(
+        element(&rt, "github-account-reset").label.as_deref(),
+        Some("Inherit from All spaces")
+    );
+
+    setup_click(&mut rt, "github-account-reset");
+    let inherit_personal = next_page_rpc(&rx, "source-control.chooseAccount");
+    assert_eq!(
+        inherit_personal["params"]["input"],
+        json!({"host": "github.com", "login": null, "layer": "space", "inherit": true})
+    );
+    reply(&mut rt, &inherit_personal, json!({}));
+    reply(
+        &mut rt,
+        &next_page_rpc(&rx, "source-control.accounts"),
+        accounts_payload(
+            json!({"login": "alpha-shared", "source": "command", "by": "host"}),
+            Some(false),
+        ),
+    );
+    assert!(rt.find("github-account-reset").is_none());
+
+    setup_click(&mut rt, "settings-space");
+    let spaces_list = next_page_rpc(&rx, "spaces.list");
+    reply(
+        &mut rt,
+        &spaces_list,
+        json!({"current": "personal", "spaces": [local.clone(), other.clone()]}),
+    );
+    setup_click(&mut rt, "settings-space-lab");
+    let watch = rx.try_recv().unwrap();
+    assert_eq!(watch["method"], "stream.subscribe");
+    assert_eq!(watch["space"]["id"], "lab");
+    let mut lab_snapshot = sc_ui.clone();
+    lab_snapshot["_tag"] = json!("Snapshot");
+    let mut lab_host = host_user.clone();
+    lab_host["layer"] = json!("space");
+    lab_host["value"] = json!({"github.com": "beta-work"});
+    lab_snapshot["settings"] = json!([lab_host, project_user.clone()]);
+    deliver(&mut rt, watch["id"].as_str().unwrap(), lab_snapshot);
+    let read_lab = next_page_rpc(&rx, "source-control.accounts");
+    assert_eq!(read_lab["space"], watch["id"]);
+    assert_eq!(read_lab["params"]["input"], json!({"host": "github.com"}));
+    reply(
+        &mut rt,
+        &read_lab,
+        accounts_payload(
+            json!({"login": "beta-work", "source": "saved", "by": "host"}),
+            Some(true),
+        ),
+    );
+    setup_click(&mut rt, "github-account-select");
+    setup_click(&mut rt, "github-account-option-0");
+    let choose_lab = next_page_rpc(&rx, "source-control.chooseAccount");
+    assert_eq!(choose_lab["space"], watch["id"]);
+    assert_eq!(
+        choose_lab["params"]["input"],
+        json!({"host": "github.com", "login": "alpha-shared", "layer": "space"})
+    );
+    reply(&mut rt, &choose_lab, json!({}));
+    let refresh_lab = next_page_rpc(&rx, "source-control.accounts");
+    assert_eq!(refresh_lab["space"], watch["id"]);
+    reply(
+        &mut rt,
+        &refresh_lab,
+        accounts_payload(
+            json!({"login": "alpha-shared", "source": "command", "by": "host"}),
+            Some(true),
+        ),
+    );
+
+    setup_click(&mut rt, "settings-space");
+    let spaces_list2 = next_page_rpc(&rx, "spaces.list");
+    reply(
+        &mut rt,
+        &spaces_list2,
+        json!({"current": "personal", "spaces": [local.clone(), other.clone()]}),
+    );
+    setup_click(&mut rt, "settings-machine-defaults");
+    let stop = rx.try_recv().unwrap();
+    assert_eq!(stop["params"]["requestId"], watch["id"]);
+    assert_eq!(stop["space"], watch["id"]);
+    let read_all_settings = next_page_rpc(&rx, "settings.list");
+    assert_eq!(read_all_settings["params"]["input"], json!({"layer": "user"}));
+    reply(
+        &mut rt,
+        &read_all_settings,
+        json!([host_user.clone(), project_user.clone()]),
+    );
+    let read_all_accounts = next_page_rpc(&rx, "source-control.accounts");
+    assert!(read_all_accounts.get("space").is_none());
+    assert_eq!(
+        read_all_accounts["params"]["input"],
+        json!({"host": "github.com", "layer": "user"})
+    );
+    reply(
+        &mut rt,
+        &read_all_accounts,
+        accounts_payload(
+            json!({"login": "alpha-shared", "source": "command", "by": "host"}),
+            None,
+        ),
+    );
+    assert_eq!(
+        element(&rt, "github-account-reset").label.as_deref(),
+        Some("Use automatic GitHub account")
+    );
+    setup_click(&mut rt, "github-account-reset");
+    let clear_all = next_page_rpc(&rx, "source-control.chooseAccount");
+    assert!(clear_all.get("space").is_none());
+    assert_eq!(
+        clear_all["params"]["input"],
+        json!({"host": "github.com", "login": null, "layer": "user"})
+    );
+    reply(&mut rt, &clear_all, json!({}));
+    let refresh_all = next_page_rpc(&rx, "source-control.accounts");
+    assert_eq!(
+        refresh_all["params"]["input"],
+        json!({"host": "github.com", "layer": "user"})
+    );
+    reply(
+        &mut rt,
+        &refresh_all,
+        accounts_payload(
+            json!({"login": "alpha-shared", "source": "command", "by": "command"}),
+            None,
+        ),
+    );
+    assert!(rt.find("github-account-reset").is_none());
+
+    setup_click(&mut rt, "settings-space");
+    let spaces_list3 = next_page_rpc(&rx, "spaces.list");
+    reply(
+        &mut rt,
+        &spaces_list3,
+        json!({"current": "personal", "spaces": [local.clone(), other.clone()]}),
+    );
+    setup_click(&mut rt, "settings-space-personal");
+    let _ = next_page_rpc(&rx, "source-control.accounts");
+    setup_click(&mut rt, "settings-nav-projects");
+    let project = json!({"id":"p","title":"unblock","workspaceRoot":"/repo","scripts":[]});
+    let active_projects = next_page_rpc(&rx, "projects.list");
+    let archived_projects = next_page_rpc(&rx, "projects.list");
+    reply(&mut rt, &archived_projects, json!({"projects":[]}));
+    reply(&mut rt, &active_projects, json!({"projects":[project.clone()]}));
+    setup_click(&mut rt, "project-settings-0");
+    let detail = next_page_rpc(&rx, "projects.get");
+    reply(
+        &mut rt,
+        &detail,
+        json!({
+            "project": project,
+            "threadCount": 0,
+            "repository": {"name": "unblock", "canonicalKey": "github.com/donnes/unblock"},
+            "repositories": [],
+            "checkouts": [{"path": "/repo", "branch": "main"}]
+        }),
+    );
+    reply(&mut rt, &next_page_rpc(&rx, "threads.providers"), json!([]));
+    setup_click(&mut rt, "project-overrides");
+    let read_project = next_page_rpc(&rx, "source-control.accounts");
+    assert_eq!(
+        read_project["params"]["input"],
+        json!({"host": "github.com", "folder": "/repo"})
+    );
+    reply(
+        &mut rt,
+        &read_project,
+        json!({
+            "host": "github.com",
+            "repository": "github.com/donnes/unblock",
+            "accounts": [
+                {"login": "alpha-shared", "source": "command", "active": true},
+                {"login": "beta-work", "source": "saved", "active": false}
+            ],
+            "chosen": {"login": "alpha-shared", "source": "command", "by": "host"},
+            "overridden": false
+        }),
+    );
+    setup_click(&mut rt, "github-account-select");
+    setup_click(&mut rt, "github-account-option-1");
+    let choose_project = next_page_rpc(&rx, "source-control.chooseAccount");
+    assert_eq!(
+        choose_project["params"]["input"],
+        json!({"host": "github.com", "folder": "/repo", "login": "beta-work", "layer": "space"})
+    );
+    reply(&mut rt, &choose_project, json!({"repository": "github.com/donnes/unblock"}));
+    reply(
+        &mut rt,
+        &next_page_rpc(&rx, "source-control.accounts"),
+        json!({
+            "host": "github.com",
+            "repository": "github.com/donnes/unblock",
+            "accounts": [
+                {"login": "alpha-shared", "source": "command", "active": true},
+                {"login": "beta-work", "source": "saved", "active": false}
+            ],
+            "chosen": {"login": "beta-work", "source": "saved", "by": "project"},
+            "overridden": true
+        }),
+    );
+    assert_eq!(
+        element(&rt, "github-account-reset").label.as_deref(),
+        Some("Inherit from All spaces")
+    );
+    setup_click(&mut rt, "github-account-reset");
+    let inherit_project = next_page_rpc(&rx, "source-control.chooseAccount");
+    assert_eq!(
+        inherit_project["params"]["input"],
+        json!({"host": "github.com", "folder": "/repo", "login": null, "layer": "space", "inherit": true})
+    );
+}

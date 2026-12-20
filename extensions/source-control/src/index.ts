@@ -3,6 +3,7 @@ import * as NodeFS from "node:fs/promises";
 import * as NodePath from "node:path";
 
 import { approvesShell, type Caller, localPerson } from "@unblock/contracts/caller";
+import { SettingLayer } from "@unblock/contracts/setting";
 import {
   type PullRequestComment,
   PullRequestListState,
@@ -116,12 +117,13 @@ const RepositoriesOf = Command.make("source-control.repositories", {
 const AccountsOf = Command.make("source-control.accounts", {
   title: "List accounts",
   description:
-    "A host's accounts, from its command and a saved token, and which Unblock acts as, for folder's repository when given.",
+    "A host's accounts and active choice, optionally for folder's repository or user layer.",
   access: "read",
   expose: human,
   input: Schema.Struct({
     host: Schema.optional(TrimmedNonEmptyString),
     folder: Schema.optional(Folder),
+    layer: Schema.optionalKey(Schema.Literal("user")),
   }),
   output: Schema.Struct({
     host: Schema.String,
@@ -141,19 +143,21 @@ const AccountsOf = Command.make("source-control.accounts", {
         by: Accounts.Chooser,
       }),
     ),
+    overridden: Schema.optional(Schema.Boolean),
   }),
 });
 
 const ChooseAccount = Command.make("source-control.chooseAccount", {
   title: "Choose an account",
-  description:
-    "Sets the login Unblock acts as on host, or only for folder's repository. Null clears it.",
+  description: "Set a host or repository login. Null picks automatically. Inherit resets.",
   access: "admin",
   expose: human,
   input: Schema.Struct({
     host: TrimmedNonEmptyString,
     login: Schema.NullOr(TrimmedNonEmptyString),
     folder: Schema.optional(Folder),
+    layer: Schema.optionalKey(SettingLayer),
+    inherit: Schema.optionalKey(Schema.Boolean),
   }),
   output: Schema.Struct({ repository: Schema.optional(Schema.String) }),
 });
@@ -1442,18 +1446,31 @@ export default Extension.make({
       }),
     );
 
-    yield* Command.handle(AccountsOf, ({ host: named, folder }, caller) =>
+    const choosingAccount = yield* Semaphore.make(1);
+
+    yield* Command.handle(AccountsOf, ({ host: named, folder, layer }, caller) =>
       Effect.gen(function* () {
         const found = folder === undefined ? undefined : yield* identityOf(folder, caller);
         const host = found?.host ?? named ?? "github.com";
         const provider = yield* providerFor(found?.info?.kind, host);
         const signedIn = yield* provider.implementation.signedIn(host).pipe(Effect.result);
-        const saved = yield* withSettings(Setting.get(Accounts.SavedToken)).pipe(
-          Effect.orElseSucceed(() => Accounts.SavedToken.default),
-        );
+        const saved =
+          layer === undefined
+            ? yield* withSettings(Setting.get(Accounts.SavedToken)).pipe(
+                Effect.orElseSucceed(() => Accounts.SavedToken.default),
+              )
+            : yield* withSettings(Accounts.inspectLayer(Accounts.SavedToken, layer));
         const chosen = yield* withSettings(
-          Accounts.choose(provider, host, found?.identity.canonicalKey),
+          Accounts.choose(provider, host, found?.identity.canonicalKey, undefined, layer),
         ).pipe(Effect.option);
+        let overridden: boolean | undefined;
+        if (layer === undefined) {
+          const targetSetting =
+            found === undefined ? Accounts.HostAccounts : Accounts.ProjectAccounts;
+          const targetKey = found === undefined ? host : found.identity.canonicalKey;
+          const overrides = yield* withSettings(Accounts.inspectLayer(targetSetting, "space"));
+          overridden = Object.hasOwn(overrides, targetKey);
+        }
         return {
           host,
           ...(found === undefined ? {} : { repository: found.identity.canonicalKey }),
@@ -1463,7 +1480,10 @@ export default Extension.make({
               source: "command" as const,
               active: account.active,
             })),
-            ...(saved.host === host && saved.login !== "" && saved.token !== undefined
+            ...(saved.host === host &&
+            saved.login !== "" &&
+            saved.token !== undefined &&
+            saved.token.trim() !== ""
               ? [{ login: saved.login, source: "saved" as const, active: false }]
               : []),
           ],
@@ -1472,39 +1492,38 @@ export default Extension.make({
             onNone: () => null,
             onSome: ({ login, source, by }) => ({ login, source, by }),
           }),
+          ...(overridden === undefined ? {} : { overridden }),
         };
       }),
     );
 
-    yield* Command.handle(ChooseAccount, ({ host, login, folder }, caller) =>
+    yield* Command.handle(ChooseAccount, ({ host, login, folder, layer, inherit }, caller) =>
       Effect.gen(function* () {
-        if (folder === undefined) {
-          const current = yield* withSettings(Setting.get(Accounts.HostAccounts)).pipe(
-            Effect.mapError(failure),
-          );
-          const { [host]: _previous, ...others } = current;
-          yield* withSettings(
-            Setting.set(
-              Accounts.HostAccounts.id,
-              login === null ? others : { ...others, [host]: login },
-              "user",
-            ),
-          ).pipe(Effect.mapError(failure));
-          return {};
+        if (inherit && (login !== null || layer !== "space")) {
+          return yield* new Command.Failure({
+            reason: "Use login: null and layer: space to inherit an account.",
+          });
         }
-        const { identity } = yield* identityOf(folder, caller);
-        const current = yield* withSettings(Setting.get(Accounts.ProjectAccounts)).pipe(
-          Effect.mapError(failure),
+        const found = folder === undefined ? undefined : yield* identityOf(folder, caller);
+        const targetSetting =
+          found === undefined ? Accounts.HostAccounts : Accounts.ProjectAccounts;
+        const targetKey = found === undefined ? host : found.identity.canonicalKey;
+        const targetLayer = layer ?? "user";
+        yield* choosingAccount.withPermit(
+          Effect.gen(function* () {
+            const current = yield* Accounts.readLayer(targetSetting, targetLayer);
+            const { [targetKey]: _previous, ...others } = current;
+            const choice =
+              login ?? (targetLayer === "space" && !inherit ? Accounts.automatic : undefined);
+            const next = choice === undefined ? others : { ...others, [targetKey]: choice };
+            if (Object.keys(next).length === 0) {
+              yield* Setting.reset(targetSetting.id, targetLayer);
+            } else {
+              yield* Setting.set(targetSetting.id, next, targetLayer);
+            }
+          }).pipe(withSettings, Effect.mapError(failure)),
         );
-        const { [identity.canonicalKey]: _previous, ...others } = current;
-        yield* withSettings(
-          Setting.set(
-            Accounts.ProjectAccounts.id,
-            login === null ? others : { ...others, [identity.canonicalKey]: login },
-            "user",
-          ),
-        ).pipe(Effect.mapError(failure));
-        return { repository: identity.canonicalKey };
+        return found === undefined ? {} : { repository: found.identity.canonicalKey };
       }),
     );
 
