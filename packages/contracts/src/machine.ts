@@ -357,12 +357,13 @@ export class NotNarrower extends Schema.TaggedError<NotNarrower>()("NotNarrower"
 }
 
 export class LinkNeedsPerson extends Schema.TaggedError<LinkNeedsPerson>()("LinkNeedsPerson", {
-  action: Schema.Literals(["code", "link", "unlink", "narrow", "forget"]),
+  action: Schema.Literals(["code", "link", "unlink", "narrow", "forget", "refresh"]),
 }) {
   override get message() {
     const [what, run] = {
       code: ["Making a link code", "`un pair --link --level <level>`"],
       link: ["Linking", "`un link <address>`"],
+      refresh: ["Checking linked machines", "`un run machines.links --input '{\"refresh\":true}'`"],
       unlink: ["Unlinking", "`un unlink <name>`"],
       narrow: ["Narrowing a linked machine", "`un run machines.narrow`"],
       forget: ["Forgetting a linked machine", "`un run machines.forget`"],

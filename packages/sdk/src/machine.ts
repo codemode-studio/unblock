@@ -193,6 +193,13 @@ export class Links extends Context.Service<
   Links,
   {
     readonly list: Effect.Effect<ReadonlyArray<LinkState>, MachineNotAllowed | LinksUnavailable>;
+    /** Checks saved links with an authenticated handshake, without sending a command. */
+    readonly refresh?: (
+      by: Caller,
+    ) => Effect.Effect<
+      ReadonlyArray<LinkState>,
+      MachineNotAllowed | LinksUnavailable | LinkNeedsPerson
+    >;
     /** Redeems a link code at the first of `candidates` that answers, in their order. */
     readonly link: (options: {
       readonly candidates: ReadonlyArray<{ readonly url: string; readonly route: string }>;

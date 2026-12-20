@@ -310,6 +310,75 @@ describe("calls to a linked machine", () => {
     expect(dialer.dials).toEqual([]);
   });
 
+  it("checks only live, saved links for a local owner without invoking remote commands", async () => {
+    const dialer = new FakeDialer();
+    dialer.answer = ([url]) =>
+      Effect.succeed(
+        dialer.reached(url!, () => Effect.die("unexpected command"), { level: "read-only" }),
+      );
+    const files = fileOf(
+      linkTo(BOT_BOX),
+      linkTo(MONODRIVE, { name: "monodrive", ended: { at: 0, reason: "unpaired" } }),
+    );
+    const checked = await run(
+      Effect.gen(function* () {
+        const service = yield* links;
+        const refresh = service.refresh!;
+        yield* Effect.flip(refresh({ ...owner, device: Schema.decodeSync(DeviceId)(SELF) }));
+        yield* Effect.flip(refresh({ ...owner, who: "agent" }));
+        yield* Effect.flip(refresh({ ...owner, level: "read-only" }));
+        return yield* refresh(owner);
+      }),
+      dialer,
+      files,
+    );
+    expect(dialer.invoked).toEqual([]);
+    expect(dialer.dials).toEqual([
+      {
+        pin: { _tag: "Key", id: BOT_BOX },
+        urls: ["ws://127.0.0.1:7300/ws"],
+        open: { _tag: "Connect" },
+      },
+    ]);
+    expect(checked.map((row) => row.status)).toEqual(["reachable", "expired"]);
+    const saved = await run(
+      Effect.flatMap(links, (service) => service.list),
+      dialer,
+      files,
+    );
+    expect(saved[0]?.level).toBe("read-only");
+    expect(saved[0]?.status).toBeUndefined();
+  });
+
+  it("allows a saved fallback to answer after the first address stalls during refresh", async () => {
+    const dialer = new FakeDialer();
+    const direct = "ws://127.0.0.1:7300/ws";
+    const fallback = "ws://127.0.0.1:7301/ws";
+    dialer.answer = (urls) =>
+      Effect.as(
+        Effect.sleep("4 seconds"),
+        dialer.reached(urls[1]!, () => Effect.die("unexpected command")),
+      );
+    const saved = linkTo(BOT_BOX, {
+      addresses: [
+        { url: direct, route: "direct", order: 0 },
+        { url: fallback, route: "direct", order: 1 },
+      ],
+    });
+    const checked = await run(
+      Effect.gen(function* () {
+        const service = yield* links;
+        const refreshing = yield* Effect.forkChild(service.refresh!(owner));
+        yield* TestClock.adjust("4 seconds");
+        return yield* Fiber.join(refreshing);
+      }),
+      dialer,
+      fileOf(saved),
+    );
+    expect(dialer.dials[0]?.urls).toEqual([direct, fallback]);
+    expect(checked[0]?.status).toBe("reachable");
+  });
+
   it("dials no link that ended, went unused for thirty days or is given too much input, and records one the other side unpaired", async () => {
     const dialer = new FakeDialer();
     const files = fileOf(

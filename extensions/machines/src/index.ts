@@ -210,10 +210,10 @@ const Forget = Command.make("machines.forget", {
 const Links = Command.make("machines.links", {
   title: "List linked machines",
   description:
-    "The machines this one links to, which machines.call can run commands on. A paired device or a linked machine sees only each link's name, label, level and whether it ended.",
+    "Lists saved links. With refresh, a local person can check each connection without running a command. A paired device or a linked machine sees only each link's name, label, level and whether it ended.",
   access: "read",
   expose: ["palette", "cli", "agent"],
-  input: Schema.Struct({}),
+  input: Schema.Struct({ refresh: Schema.optional(Schema.Boolean) }),
   output: Schema.Struct({ links: Schema.Array(Schema.Union([LinkState, LinkSummary])) }),
 });
 
@@ -533,8 +533,8 @@ export default Extension.make({
     yield* Command.handle(Forget, ({ device }, by) =>
       machine.forget(device, by).pipe(Effect.as({}), Effect.mapError(failure)),
     );
-    yield* Command.handle(Links, (_, caller) =>
-      Effect.map(links.list, (all) => ({
+    yield* Command.handle(Links, ({ refresh }, caller) =>
+      Effect.map(refresh && links.refresh ? links.refresh(caller) : links.list, (all) => ({
         links:
           caller.device === undefined && caller.origin === undefined
             ? all

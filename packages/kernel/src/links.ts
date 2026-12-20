@@ -1,4 +1,4 @@
-import { type Caller, localPerson } from "@unblock/contracts/caller";
+import { type Caller, localPerson, rank } from "@unblock/contracts/caller";
 import type { ExtensionId, ExtensionManifest } from "@unblock/contracts/extension";
 import {
   AnswerTooLarge,
@@ -240,9 +240,9 @@ const make = Effect.gen(function* () {
         }),
     );
 
-  const notDialed = (link: Pick<Link, "name" | "machine">, failure: DialFailed) => {
+  const notDialed = (name: string, failure: DialFailed, link?: Link) => {
     const notSent = (reason: NotSentReason, detail: string) =>
-      new CallNotSent({ machine: link.name, reason, detail });
+      new CallNotSent({ machine: name, reason, detail });
     return Effect.gen(function* () {
       switch (failure.reason) {
         case "wrong-machine":
@@ -250,11 +250,13 @@ const make = Effect.gen(function* () {
         case "refused": {
           const refusal = failure.refusal;
           if (refusal === "expired" || refusal === "unpaired") {
+            if (!link) return yield* notSent(refusal, failure.detail);
             const at = yield* Clock.currentTimeMillis;
-            yield* update(link.machine, (current) => ({
-              ...current,
-              ended: { reason: refusal, at },
-            }));
+            yield* update(link.machine, (current) =>
+              current.linkedAt === link.linkedAt
+                ? { ...current, ended: { reason: refusal, at } }
+                : current,
+            );
             return yield* notSent(refusal, failure.detail);
           }
           return yield* notSent("refused", failure.detail);
@@ -265,11 +267,34 @@ const make = Effect.gen(function* () {
     });
   };
 
-  const reached = (link: Link) =>
+  const reached = (link: Link, level: Link["level"]) =>
     Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis;
-      if (now - link.lastReachedAt < HOUR) return;
-      yield* update(link.machine, (current) => ({ ...current, lastReachedAt: now }));
+      if (level === link.level && now - link.lastReachedAt < HOUR) return;
+      yield* update(link.machine, (current) =>
+        current.linkedAt !== link.linkedAt || current.ended
+          ? current
+          : {
+              ...current,
+              level: rank(level) < rank(current.level) ? level : current.level,
+              lastReachedAt: Math.max(now, current.lastReachedAt),
+            },
+      );
+    });
+
+  const connect = (current: Link) =>
+    Effect.gen(function* () {
+      const dialed = yield* dialer
+        .dial({
+          urls: current.addresses.map((address) => address.url),
+          pin: { _tag: "Key", id: current.machine },
+          open: { _tag: "Connect" },
+        })
+        .pipe(Effect.catch((failure) => notDialed(current.name, failure, current)));
+      if (dialed.accepted.kind !== "link")
+        return yield* new CallNotSent({ machine: current.name, reason: "old-kernel", detail: "" });
+      yield* reached(current, dialed.accepted.level);
+      return dialed;
     });
 
   const call: Machine.Links["Service"]["call"] = (name, { command, input, caller }) =>
@@ -287,15 +312,7 @@ const make = Effect.gen(function* () {
       return yield* Effect.gen(function* () {
         const { link: current, removed } = yield* register(name, link.machine);
         return yield* Effect.gen(function* () {
-          const dialed = yield* dialer
-            .dial({
-              urls: current.addresses.map((address) => address.url),
-              pin: { _tag: "Key", id: current.machine },
-              open: { _tag: "Connect" },
-            })
-            .pipe(Effect.catch((failure) => notDialed(current, failure)));
-          if (dialed.accepted.kind !== "link") return yield* notSent("old-kernel");
-          yield* reached(current);
+          const dialed = yield* connect(current);
           return yield* dialed.invoke(command, input, sentAs(caller)).pipe(
             Effect.timeoutOrElse({
               duration: CALL_DEADLINE,
@@ -412,7 +429,7 @@ const make = Effect.gen(function* () {
             Effect.catch((failure): Effect.Effect<never, CallNotSent | LinkOutcomeUnknown> =>
               failure.reason === "lost" || failure.reason === "no-answer"
                 ? Effect.fail(new LinkOutcomeUnknown({ machine: target }))
-                : notDialed({ name: target, machine: self }, failure),
+                : notDialed(target, failure),
             ),
           );
         if (dialed.machine === self) {
@@ -506,7 +523,39 @@ const make = Effect.gen(function* () {
     Effect.map((now) => records.map((each) => stateOf(each, now))),
   );
 
-  const service: Machine.Links["Service"] = { list, link, call, unlink };
+  const refresh = (by: Caller) =>
+    Effect.gen(function* () {
+      if (!localPerson(by) || by.thread !== undefined)
+        return yield* new LinkNeedsPerson({ action: "refresh" });
+      const checked = new Map<MachineId, { linkedAt: number; reachable: boolean }>();
+      yield* Effect.forEach(
+        yield* list,
+        (saved) =>
+          Effect.gen(function* () {
+            if (saved.status === "expired") return;
+            const { link: current, removed } = yield* register(saved.name, saved.machine);
+            const reachable = yield* connect(current).pipe(
+              Effect.as(true),
+              Effect.catch(() => Effect.succeed(false)),
+              Effect.raceFirst(Effect.as(Deferred.await(removed), false)),
+            );
+            checked.set(current.machine, { linkedAt: current.linkedAt, reachable });
+          }).pipe(Effect.scoped, Effect.ignore),
+        { concurrency: 4, discard: true },
+      );
+      const results: LinkState[] = [];
+      for (const saved of yield* list) {
+        const result = checked.get(saved.machine);
+        results.push(
+          saved.status === "expired" || result?.linkedAt !== saved.linkedAt
+            ? saved
+            : { ...saved, status: result.reachable ? "reachable" : "unreachable" },
+        );
+      }
+      return results;
+    });
+
+  const service: Machine.Links["Service"] = { list, refresh, link, call, unlink };
 
   return Links.of({
     forExtension: (extension) => (allows(extension) ? service : forbidden(extension)),

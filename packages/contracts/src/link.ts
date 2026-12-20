@@ -41,7 +41,7 @@ export type LinksFile = typeof LinksFile.Type;
 export const LinkStatus = Schema.Literals(["reachable", "unreachable", "expired"]);
 export type LinkStatus = typeof LinkStatus.Type;
 
-/** A link as listed. `status` is only ever `expired` for now. */
+/** A saved link. Reachability is reported only when explicitly checked. */
 export const LinkState = Schema.Struct({
   ...Link.fields,
   status: Schema.optional(LinkStatus),

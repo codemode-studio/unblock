@@ -251,7 +251,10 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
     if (frame.id === linksKey) {
       linksKey = null;
       if (frame.error) error = { message: "Couldn’t list linked machines.", retry: true };
-      else links = frame.result.links;
+      else {
+        links = frame.result.links;
+        if (panel?.item?.type === "link") dismiss();
+      }
       return true;
     }
     if (frame.id === accessKey) {
@@ -305,6 +308,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
       refresh();
     } else {
       if (action === "unlink") {
+        linksKey = null;
         links = links.filter((l) => l.name !== input.name);
         if (frame.result.there === "unreachable")
           error = {
@@ -340,11 +344,11 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
     });
   }
 
-  function accessFact(current, link = false) {
+  function accessFact(current, linkable = false) {
     const all = Object.keys(accessLevels);
     const choices = all
       .slice(0, current ? all.indexOf(current) : all.length)
-      .filter((level) => !link || level !== "auto")
+      .filter((level) => !linkable || level !== "auto")
       .map((key) => {
         const { title, symbol, warning } = accessLevels[key];
         return { key, title, symbol, warning };
@@ -716,10 +720,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
                 ]),
               ]
             : [
-                accessFact(),
-                form.level === "auto"
-                  ? label("Approve for me works with direct clients only.", "meta", { wrap: true })
-                  : null,
+                accessFact(undefined, true),
                 width < 510
                   ? col({ w: "full", gap: 10, align: "center" }, [routes, qr])
                   : row({ w: "full", gap: 16, align: "center", shrink: false }, [routes, qr]),
@@ -1384,6 +1385,20 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
                 },
               ),
               box({ grow: 1 }),
+              links.length
+                ? iconButton({
+                    key: "machines-refresh",
+                    title: "Check linked machines",
+                    symbol: "reload",
+                    size: 28,
+                    disabled: !!linksKey || !!pending || !ctx.connected,
+                    onPress: () => {
+                      dismiss();
+                      error = null;
+                      linksKey = invoke("machines.links", { refresh: true });
+                    },
+                  })
+                : null,
               iconTextButton({
                 key: "machines-pair",
                 title: "Share",

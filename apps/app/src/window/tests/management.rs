@@ -357,6 +357,15 @@ fn management_machines_mask_both_layouts_and_confirm_before_unlinking() {
     let linked = rect(&rt, "machine-link-0");
     assert_eq!(linked[0] - local[0], local[2] + 12.);
     assert!(linked[0] + linked[2] <= 820.);
+    rt.click("machines-refresh");
+    let check = next_page_rpc(&rx, "machines.links");
+    assert_eq!(check["params"]["input"], json!({"refresh": true}));
+    reply(
+        &mut rt,
+        &check,
+        json!({"links":[{"machine":"private-sample-remote","name":"private-sample-link","level":"read-only","status":"reachable"}]}),
+    );
+    assert!(shows(&rt, "Reachable"));
 }
 
 #[test]
@@ -365,11 +374,11 @@ fn management_sharing_starts_read_only_and_approval_requires_a_revealed_phrase()
     rt.click("machines-pair");
     rt.frame(0.2);
     assert!(rt.find("pair-kind").is_none());
+    assert!(rt.find("machines-level-auto").is_none());
     for level in [
         "read-only",
         "approval-required",
         "auto-accept-edits",
-        "auto",
         "full-access",
     ] {
         let key = format!("machines-level-{level}");

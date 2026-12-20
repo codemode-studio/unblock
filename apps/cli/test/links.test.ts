@@ -731,6 +731,8 @@ describe("links between kernels", () => {
         kind: "link",
         level: "read-only",
       });
+      const checked = await here.agent.call("machines_links", { refresh: true });
+      expect(checked.isError).toBe(true);
       const agentClientCode = await here.agent.call("machines_pair", { level: "full-access" });
       await a.run(complete(here.turn));
       const asAgent = newHome("as-agent");
@@ -1050,6 +1052,11 @@ describe("a link's life", () => {
     async () => {
       const repo = repository(b, "narrowed");
       await link(a, b, "auto-accept-edits");
+      const checked = await unRun<{ links: ReadonlyArray<{ status?: string }> }>(
+        a.home,
+        "machines.links",
+        { refresh: true },
+      );
       await b.run(invoke("machines.narrow", { device: a.machine, level: "read-only" }));
       const narrowed = await a.run(
         why(
@@ -1063,6 +1070,10 @@ describe("a link's life", () => {
       const listed = await a.run(
         call<{ threads: ReadonlyArray<unknown> }>("bot-box", "threads.list"),
       );
+      const refreshed = await unRun<{ links: ReadonlyArray<{ level: string }> }>(
+        a.home,
+        "machines.links",
+      );
       await b.run(invoke("machines.forget", { device: a.machine }));
       const forgotten = await a.run(why(call("bot-box", "threads.list")));
       const ended = await unRun<{
@@ -1072,6 +1083,8 @@ describe("a link's life", () => {
 
       expect({
         narrowed,
+        level: refreshed.links[0]?.level,
+        status: checked.links[0]?.status,
         listed: Array.isArray(listed.threads),
         forgotten,
         ended: ended.links.map((each) => [each.status, each.ended?.reason]),
@@ -1079,11 +1092,13 @@ describe("a link's life", () => {
       }).toEqual({
         narrowed:
           "machines.call failed: bot-box refused threads.create: threads.create needs the auto-accept-edits level; this caller has read-only.",
+        level: "read-only",
+        status: "reachable",
         listed: true,
         forgotten:
           "machines.call failed: Nothing was sent to bot-box: it no longer has this link. Link again with a code from `un pair --link` there.",
         ended: [["expired", "unpaired"]],
-        again: "Linked again to bot-box, at auto-accept-edits.",
+        again: "Linked again to bot-box, now at auto-accept-edits (was read-only).",
       });
     },
   );
@@ -1138,7 +1153,13 @@ describe("a link's life", () => {
           return { inFlight, next, tooLarge };
         }),
       );
+      const checked = await unRun<{ links: ReadonlyArray<{ status?: string }> }>(
+        a.home,
+        "machines.links",
+        { refresh: true },
+      );
       const unlinked = await un(a.home, ["unlink", "bot-box"]);
+      expect(checked.links[0]?.status).toBe("unreachable");
 
       expect({ ...result, unlinked: unlinked.stdout, here: await linkedNames() }).toEqual({
         inFlight:
