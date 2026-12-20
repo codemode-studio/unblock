@@ -6,7 +6,9 @@ name: Flake
 # `gh workflow run flake.yml -f repeats=20 -f only=apps/cli/test/threads.test.ts`.
 # It runs for no push and no pull request. A job ends green when its loop
 # finished, whatever the tests did: the result is the table in the job's
-# summary and the log of each iteration in its artifact.
+# summary and the log of each iteration in its artifact. `vp run` starts no
+# further package once one has failed, as in CI, so each row counts the
+# iterations its package's tests finished in.
 on:
   workflow_dispatch:
     inputs:
@@ -85,9 +87,9 @@ jobs:
       - name: Summary
         if: always()
         env:
-          RUNNER_NAME: ${{ matrix.runner }}
+          RUNNER_LABEL: ${{ matrix.runner }}
         run: |
-          awk -v runner="$RUNNER_NAME" -v commit="${GITHUB_SHA:0:8}" '
+          awk -v runner="$RUNNER_LABEL" -v commit="${GITHUB_SHA:0:8}" '
             function cell(text,    out, at) {
               out = ""
               while ((at = index(text, "|")) > 0) {
@@ -109,8 +111,10 @@ jobs:
             !match($0, /^\[[^]]*#test\] ?/) { next }
             { label = substr($0, 1, RLENGTH); line = substr($0, RLENGTH + 1) }
             match(line, /^~\/[^$]*\$ /) { folder[label] = substr(line, 3, RLENGTH - 4) "/"; next }
+            line ~ /^ +Test Files / && !((FILENAME, label) in ended) { ended[FILENAME, label] = 1; ran[label]++ }
             match(line, /^ *FAIL +/) {
               test = folder[label] substr(line, RLENGTH + 1)
+              package[test] = label
               named[FILENAME] = listed = 1
               if (!((FILENAME, test) in seen)) { seen[FILENAME, test] = 1; count[test]++ }
               if (!(test in error)) { error[test] = ""; waiting[label] = waiting[label] SUBSEP test }
@@ -126,13 +130,13 @@ jobs:
               if (finished < runs) print "The last iteration did not finish.\n"
               if (unnamed != "") printf "Failed without naming a test: iteration%s\n\n", unnamed
               if (!listed) exit
-              print "| File | Test | Failed in | First error |"
+              print "| File | Test | Failed | First error |"
               print "| --- | --- | --- | --- |"
               for (test in count) {
                 at = index(test, " > ")
                 file = at ? substr(test, 1, at - 1) : test
                 title = at ? substr(test, at + 3) : ""
-                printf "| %s | %s | %d of %d | %s |\n", cell(file), cell(title), count[test], runs, cell(error[test]) | "sort"
+                printf "| %s | %s | %d of %d runs | %s |\n", cell(file), cell(title), count[test], ran[package[test]], cell(error[test]) | "sort"
               }
             }
           ' "$RUNNER_TEMP"/flake/*.log | tee -a "$GITHUB_STEP_SUMMARY"
