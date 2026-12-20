@@ -1,3 +1,4 @@
+const { modal } = require("@rune/ui");
 const {
   anchored,
   avatar,
@@ -14,10 +15,7 @@ const {
   menuItem,
   radius,
   row,
-  tabRadius,
-  tabSize,
   textField,
-  track,
 } = require("./view");
 const { empty, divider, folderFor, itemTab } = require("./review-items");
 const issueView = require("./issue");
@@ -238,18 +236,20 @@ function groups(issues, pulls, state, context) {
     (entry) => String(entry.number),
     (entry) => entry.repository,
   );
-  const header = (title, first, sortable) =>
-    row({ w: "full", h: 32, pl: 10, pr: 2, align: "center", shrink: false, mt: first ? 0 : 8 }, [
+  const header = (title, sortable) =>
+    row({ w: "full", h: 28, pl: 10, pr: 2, align: "center", shrink: false }, [
       label(title, "section", { grow: 1 }),
       sortable ? sortControl(state) : null,
     ]);
   return col(
     { key: "linked-list", w: "full", grow: 1, minH: 0, scrollY: true, px: 6, py: 6, gap: 2 },
     [
-      sortedIssues.length ? header("Issues", true, !sortedPulls.length) : null,
+      sortedIssues.length ? header("Issues", !sortedPulls.length) : null,
       ...sortedIssues.map((entry, index) => entryRow(entry, issueKeys[index], context)),
-      sortedIssues.length && sortedPulls.length ? divider() : null,
-      sortedPulls.length ? header("Pull requests", !sortedIssues.length, true) : null,
+      sortedIssues.length && sortedPulls.length
+        ? box({ w: "full", pt: 6, pb: 2, px: 4, shrink: false }, [divider()])
+        : null,
+      sortedPulls.length ? header("Pull requests", true) : null,
       ...sortedPulls.map((entry, index) => entryRow(entry, pullKeys[index], context)),
     ],
   );
@@ -335,10 +335,10 @@ function fixtureView(input) {
   ]);
 }
 
-function detectLinkKind(value, currentKind) {
-  if (/\/(?:pull|merge_requests)\/\d+/i.test(value)) return "pr";
-  if (/\/issues?\/[\w-]+/i.test(value)) return "issue";
-  return currentKind;
+function linkPlan(value) {
+  if (/\/(?:pull|pulls|merge_requests)\/\d+/i.test(value)) return ["pr"];
+  if (/^#?\d+$/.test(value)) return ["issue", "pr"];
+  return ["issue"];
 }
 
 function liveSession({ threadId, cwd: initialCwd }, call, open) {
@@ -349,9 +349,9 @@ function liveSession({ threadId, cwd: initialCwd }, call, open) {
   const unlinks = new Set();
   const state = { sort: "updated", sortOpen: false };
   let linking = false;
-  let linkKind = "issue";
   let linkDraft = "";
   let linkKey = null;
+  let linkError = null;
   let actionError = null;
   let formRevision = 0;
   let syncedAt = null;
@@ -509,17 +509,17 @@ function liveSession({ threadId, cwd: initialCwd }, call, open) {
     for (const entry of pulls) readPull(entry, entry.folder, true);
   }
 
-  function startLink(kind) {
+  function startLink() {
     linking = true;
-    linkKind = kind;
-    actionError = null;
+    linkError = null;
     formRevision++;
   }
 
   function cancelLink() {
+    if (linkKey) return;
     linking = false;
     linkDraft = "";
-    actionError = null;
+    linkError = null;
   }
 
   function submitLink(raw) {
@@ -527,26 +527,36 @@ function liveSession({ threadId, cwd: initialCwd }, call, open) {
     const value = (raw ?? linkDraft).trim();
     if (!value) return;
     linkDraft = value;
-    actionError = null;
-    linkKind = detectLinkKind(value, linkKind);
-    const id = invoke(
-      linkKind === "pr" ? "threads.linkPullRequest" : "threads.linkIssue",
-      linkKind === "pr" ? { threadId, pullRequest: value } : { threadId, issue: value },
-      (_, error) => {
-        if (linkKey !== id) return;
-        linkKey = null;
-        if (error) {
-          actionError = rpc.reason(
-            error,
+    linkError = null;
+    const steps = linkPlan(value);
+    const attempt = (index, firstError) => {
+      const kind = steps[index];
+      const id = invoke(
+        kind === "pr" ? "threads.linkPullRequest" : "threads.linkIssue",
+        kind === "pr" ? { threadId, pullRequest: value } : { threadId, issue: value },
+        (_, error) => {
+          if (linkKey !== id) return;
+          if (!error) {
+            linkKey = null;
+            linking = false;
+            linkDraft = "";
+            linkError = null;
+            return;
+          }
+          if (index + 1 < steps.length) {
+            attempt(index + 1, firstError ?? error);
+            return;
+          }
+          linkKey = null;
+          linkError = rpc.reason(
+            firstError ?? error,
             "Could not link item. Check the reference and try again.",
           );
-        } else {
-          linking = false;
-          linkDraft = "";
-        }
-      },
-    );
-    linkKey = id;
+        },
+      );
+      linkKey = id;
+    };
+    attempt(0, null);
   }
 
   function unlink(entry) {
@@ -567,102 +577,150 @@ function liveSession({ threadId, cwd: initialCwd }, call, open) {
     );
   }
 
-  function linkForm() {
-    const segment = (kind, title) => {
-      const active = linkKind === kind;
-      return row(
-        {
-          key: "linked-kind-" + kind,
-          role: "button",
-          label: title,
-          selected: active,
-          focusable: true,
-          h: tabSize,
-          px: 10,
-          align: "center",
-          radius: tabRadius,
-          fill: active ? "surface-2" : undefined,
-          shadow: active ? "raised" : undefined,
-          hover: active ? undefined : "surface-hover",
-          onPress: () => {
-            linkKind = kind;
-            formRevision++;
-          },
-        },
-        [label(title, "control", { color: active ? "text-strong" : "text-weak" })],
-      );
-    };
-    return col(
+  function linkModal() {
+    return modal(
       {
-        key: "linked-form-" + formRevision,
-        w: "full",
-        shrink: false,
-        px: 12,
-        py: 10,
-        gap: 8,
-        fill: "surface-1",
+        key: "linked-modal",
+        focusReturn: "linked-add",
+        onDismiss: linkKey ? undefined : cancelLink,
       },
       [
-        row({ ...track, align: "center", gap: 2, h: 32 }, [
-          segment("issue", "Issue"),
-          segment("pr", "Pull request"),
-        ]),
-        row(
+        box(
           {
-            w: "full",
-            h: 32,
-            px: 10,
-            align: "center",
-            fill: "bg-base",
-            shadow: "input",
-            radius: radius.lg,
+            key: "linked-form-" + formRevision,
+            role: "dialog",
+            label: "Link item",
+            w: 440,
+            fill: "surface-floating",
+            radius: radius.panel,
+            shadow: "overlay",
           },
           [
-            textField({
-              id: "linked-input",
-              name: linkKind === "pr" ? "Pull request number or URL" : "Issue number or URL",
-              mono: true,
-              placeholder: linkKind === "pr" ? "#12 or pull request URL" : "#12 or issue URL",
-              autoFocus: true,
-              initial: linkDraft,
-              onChange: ({ text }) => {
-                linkDraft = text;
-              },
-              onSubmit: ({ text }) => submitLink(text),
-              onEscape: cancelLink,
-            }),
+            col({ w: "full", radius: radius.panel, clip: true }, [
+              col({ w: "full", px: 20, pt: 18, pb: 20, gap: 14 }, [
+                row({ w: "full", align: "start", gap: 12 }, [
+                  col({ grow: 1, minW: 0, gap: 4 }, [
+                    label("Link item", "title", { size: 17, lineHeight: 22 }),
+                    label("Paste a URL or reference from any connected tracker.", "control", {
+                      color: "text-weak",
+                    }),
+                  ]),
+                  iconButton({
+                    key: "linked-close",
+                    title: "Close",
+                    symbol: "close",
+                    size: 26,
+                    color: "icon-weak",
+                    onPress: linkKey ? undefined : cancelLink,
+                  }),
+                ]),
+                col({ w: "full", gap: 6 }, [
+                  row(
+                    {
+                      w: "full",
+                      h: 36,
+                      px: 10,
+                      gap: 8,
+                      align: "center",
+                      fill: "bg-base",
+                      shadow: "input",
+                      border: linkError ? "status-danger" : "border-base",
+                      borderWidth: 1,
+                      radius: radius.lg,
+                      clip: true,
+                    },
+                    [
+                      icon("link", linkError ? "status-danger" : "icon-weak", 14),
+                      col({ grow: 1, minW: 0 }, [
+                        textField({
+                          id: "linked-input",
+                          name: "Item URL or reference",
+                          mono: true,
+                          placeholder: "URL, #42, or MON-42",
+                          autoFocus: true,
+                          transient: true,
+                          keepText: true,
+                          maxLines: 1,
+                          initial: linkDraft,
+                          onChange: ({ text }) => {
+                            linkDraft = text;
+                            linkError = null;
+                          },
+                          onSubmit: ({ text }) => submitLink(text),
+                          onEscape: linkKey ? undefined : cancelLink,
+                        }),
+                      ]),
+                    ],
+                  ),
+                  linkError
+                    ? row(
+                        {
+                          key: "linked-error",
+                          role: "alert",
+                          label: linkError,
+                          w: "full",
+                          align: "center",
+                          gap: 6,
+                          pt: 2,
+                        },
+                        [
+                          icon("failed", "status-danger", 13),
+                          label(linkError, "meta", {
+                            color: "status-danger",
+                            grow: 1,
+                            minW: 0,
+                            wrap: true,
+                          }),
+                        ],
+                      )
+                    : null,
+                ]),
+              ]),
+              divider(),
+              row(
+                {
+                  w: "full",
+                  px: 20,
+                  py: 12,
+                  fill: "bg-base",
+                  align: "center",
+                  justify: "end",
+                  gap: 8,
+                },
+                [
+                  button({
+                    key: "linked-cancel",
+                    title: "Cancel",
+                    compact: true,
+                    disabled: !!linkKey,
+                    onPress: cancelLink,
+                  }),
+                  button({
+                    key: "linked-submit",
+                    title: "Link",
+                    compact: true,
+                    primary: true,
+                    disabled: !!linkKey || !linkDraft.trim(),
+                    onPress: () => submitLink(linkDraft),
+                  }),
+                ],
+              ),
+            ]),
           ],
         ),
-        row({ w: "full", align: "center", gap: 6 }, [
-          box({ grow: 1 }),
-          button({
-            key: "linked-cancel",
-            title: "Cancel",
-            compact: true,
-            disabled: !!linkKey,
-            onPress: cancelLink,
-          }),
-          button({
-            key: "linked-submit",
-            title: "Link",
-            compact: true,
-            primary: true,
-            disabled: !!linkKey || !linkDraft.trim(),
-            onPress: () => submitLink(linkDraft),
-          }),
-        ]),
       ],
     );
   }
 
   function errorRow() {
     return actionError
-      ? feedback("linked-error", actionError, {
-          inline: true,
-          dismiss: () => {
-            actionError = null;
-          },
-        })
+      ? box({ w: "full", px: 12, py: 8, shrink: false }, [
+          feedback("linked-error", actionError, {
+            dismiss: () => {
+              actionError = null;
+            },
+          }),
+        ])
       : null;
   }
 
@@ -688,28 +746,16 @@ function liveSession({ threadId, cwd: initialCwd }, call, open) {
           empty(
             "link",
             "No linked items",
-            linking
-              ? null
-              : row({ gap: 8, center: true }, [
-                  button({
-                    key: "linked-empty-issue",
-                    title: "Link issue",
-                    symbol: "plus",
-                    showTitle: true,
-                    compact: true,
-                    onPress: () => startLink("issue"),
-                  }),
-                  button({
-                    key: "linked-empty-pr",
-                    title: "Link pull request",
-                    symbol: "pull-request",
-                    showTitle: true,
-                    compact: true,
-                    onPress: () => startLink("pr"),
-                  }),
-                ]),
+            button({
+              key: "linked-empty-add",
+              title: "Link item",
+              symbol: "plus",
+              showTitle: true,
+              compact: true,
+              onPress: () => startLink(),
+            }),
           ),
-          linking ? col({ w: "full", shrink: false }, [divider(), linkForm()]) : null,
+          linking ? linkModal() : null,
         ]);
       }
 
@@ -742,58 +788,58 @@ function liveSession({ threadId, cwd: initialCwd }, call, open) {
       return col({ key: "linked-view", w: "full", grow: 1, minH: 0 }, [
         errorRow(),
         problem && !actionError
-          ? feedback("linked-read-error", problem, {
-              inline: true,
-              action: button({
-                key: "linked-read-retry",
-                title: "Retry",
-                compact: true,
-                onPress: () =>
-                  failedIssue
-                    ? readIssue(failedIssue.link, failedIssue.folder, true)
-                    : readPull(failedPull, failedPull.folder, true),
+          ? box({ w: "full", px: 12, py: 8, shrink: false }, [
+              feedback("linked-read-error", problem, {
+                action: button({
+                  key: "linked-read-retry",
+                  title: "Retry",
+                  compact: true,
+                  onPress: () =>
+                    failedIssue
+                      ? readIssue(failedIssue.link, failedIssue.folder, true)
+                      : readPull(failedPull, failedPull.folder, true),
+                }),
               }),
-            })
+            ])
           : null,
         groups(issues, pulls, state, context),
         divider(),
-        linking
-          ? linkForm()
-          : row(
-              {
-                key: "linked-footer",
-                w: "full",
-                h: 40,
-                pl: 12,
-                pr: 8,
-                align: "center",
-                gap: 4,
-                shrink: false,
-              },
-              [
-                label(summary(issues, pulls, latest, now), "meta", {
-                  grow: 1,
-                  minW: 0,
-                  truncate: true,
-                }),
-                iconButton({
-                  key: "linked-refresh",
-                  symbol: "reload",
-                  title: "Refresh linked items",
-                  size: 28,
-                  onPress: () => refresh(issues, pulls),
-                }),
-                button({
-                  key: "linked-add",
-                  title: "Link item",
-                  symbol: "plus",
-                  showTitle: true,
-                  compact: true,
-                  quiet: true,
-                  onPress: () => startLink("issue"),
-                }),
-              ],
-            ),
+        row(
+          {
+            key: "linked-footer",
+            w: "full",
+            h: 40,
+            pl: 12,
+            pr: 8,
+            align: "center",
+            gap: 4,
+            shrink: false,
+          },
+          [
+            label(summary(issues, pulls, latest, now), "meta", {
+              grow: 1,
+              minW: 0,
+              truncate: true,
+            }),
+            iconButton({
+              key: "linked-refresh",
+              symbol: "reload",
+              title: "Refresh linked items",
+              size: 28,
+              onPress: () => refresh(issues, pulls),
+            }),
+            button({
+              key: "linked-add",
+              title: "Link item",
+              symbol: "plus",
+              showTitle: true,
+              compact: true,
+              quiet: true,
+              onPress: () => startLink(),
+            }),
+          ],
+        ),
+        linking ? linkModal() : null,
       ]);
     },
   };

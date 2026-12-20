@@ -786,14 +786,12 @@ fn live_linked_items_follow_the_thread_and_link_and_unlink_through_commands() {
 
     rt.click("linked-add");
     rt.frame(0.2);
-    rt.click("linked-kind-pr");
-    rt.frame(0.1);
-    rt.paste("31");
+    rt.paste("https://github.com/donnes/monodrive/pull/31");
     press(&mut rt, rune::Key::Enter);
     let link = next_call(&rx, "threads.linkPullRequest");
     assert_eq!(
         link["params"]["input"],
-        json!({"threadId":"t","pullRequest":"31"})
+        json!({"threadId":"t","pullRequest":"https://github.com/donnes/monodrive/pull/31"})
     );
     receive(
         &mut rt,
@@ -1245,4 +1243,263 @@ fn a_restored_session_brings_back_the_sidebar_width() {
     });
     rt.frame(1.);
     assert_eq!(rect(&rt, "sidebar")[2], 320.);
+}
+
+#[test]
+fn panel_toolbars_align_with_tabs_keep_compact_buttons_and_single_line_url() {
+    let mut rt = desktop_runtime();
+    rt.click("thread-003");
+    rt.click("right-panel");
+    rt.frame(0.45);
+    rt.click("surface-globe");
+    rt.frame(0.3);
+    let tabs_x = rect(&rt, "panel-tabs")[0];
+    assert_eq!(
+        rect(&rt, "browser-back")[0],
+        tabs_x,
+        "browser back button must align with panel tabs"
+    );
+    assert_eq!(rect(&rt, "browser-address")[3], 28.);
+    rt.click("browser-address");
+    rt.frame(0.2);
+    rt.paste("localhost:3000/produtos/legging-flare-move-extra-long-path-segment");
+    rt.frame(0.2);
+    assert_eq!(
+        rect(&rt, "browser-edit")[3],
+        28.,
+        "browser URL wrapper must stay compact"
+    );
+    assert!(
+        rect(&rt, "browser-url")[3] <= 24.,
+        "browser URL text input must stay single-line without wrapping"
+    );
+
+    rt.click("panel-new");
+    rt.frame(0.3);
+    rt.click("surface-link");
+    rt.frame(0.3);
+    rt.click("linked-issue-208");
+    rt.frame(0.3);
+    assert_eq!(
+        rect(&rt, "issue-back")[0],
+        rect(&rt, "panel-tabs")[0],
+        "issue back button must align with panel tabs"
+    );
+    assert_eq!(rect(&rt, "issue-state")[3], 28.);
+    assert_eq!(rect(&rt, "issue-build-208")[3], 28.);
+    assert_eq!(rect(&rt, "issue-actions")[3], 28.);
+    assert!(shows(&rt, "Start thread"));
+    assert!(!shows(&rt, "Build"));
+}
+
+#[test]
+fn linked_items_modal_keeps_refusals_in_dialog_and_read_errors_compact() {
+    let (mut rt, rx) = live_runtime();
+    let stream = connect(&mut rt, &rx);
+    let issue = json!({
+        "tracker":"github","host":"github.com","scope":"donnes/monodrive","key":"12",
+        "url":LINKED_ISSUE,"displayKey":"#12",
+        "title":"Handle a full disk","source":"manual","linkedAt":"2026-12-18T10:00:00.000Z"
+    });
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","projection":{"thread":linked_thread(json!([issue]), json!([])),"runs":[],"visibleTurnItems":[]}}),
+    );
+    reply(&mut rt, &menu_check(&rx, "t"), json!({"allowed":true}));
+    open_surface(&mut rt, "surface-link");
+    let read = next_call(&rx, "source-control.issue");
+    receive(
+        &mut rt,
+        Data::from_json(
+            &json!({"id":read["id"],"error":{"message":"GitHub could not find the requested issue."}}),
+        ),
+    );
+    assert!(
+        rect(&rt, "linked-read-error")[3] < 80.,
+        "linked read error must stay a compact banner, not stretch across the panel"
+    );
+
+    rt.click("linked-add");
+    rt.frame(0.2);
+    assert_eq!(element(&rt, "linked-form-1").role, "dialog");
+    rt.paste("999");
+    press(&mut rt, rune::Key::Enter);
+    let link_issue = next_call(&rx, "threads.linkIssue");
+    press(&mut rt, rune::Key::Escape);
+    rt.frame(0.1);
+    assert!(
+        rt.find("linked-input").is_some(),
+        "Escape must not dismiss the modal while a link request is in flight"
+    );
+    receive(
+        &mut rt,
+        Data::from_json(
+            &json!({"id":link_issue["id"],"error":{"message":"GitHub could not find the requested issue."}}),
+        ),
+    );
+    let link_pr = next_call(&rx, "threads.linkPullRequest");
+    receive(
+        &mut rt,
+        Data::from_json(
+            &json!({"id":link_pr["id"],"error":{"message":"GitHub could not find the requested pull request."}}),
+        ),
+    );
+    let dialog = rect(&rt, "linked-form-1");
+    let err = rect(&rt, "linked-error");
+    assert!(
+        err[1] >= dialog[1] && err[1] + err[3] <= dialog[1] + dialog[3],
+        "link refusal must render inside the modal dialog"
+    );
+    assert!(
+        shows(&rt, "999"),
+        "Enter refusal must preserve the typed reference in the input"
+    );
+    rt.click("linked-cancel");
+    rt.frame(0.1);
+    rt.click("linked-add");
+    rt.frame(0.2);
+    assert!(
+        !shows(&rt, "999"),
+        "reopening the link modal after cancel must start with an empty input"
+    );
+}
+
+#[test]
+fn code_html_and_3d_previews_fill_panel_and_resolve_inside_worktree() {
+    let _browser = web_surface::fake::install();
+    let base = crate::scratch_path("code-preview");
+    let repo = base.join("repo");
+    let worktree = base.join("worktree");
+    std::fs::create_dir_all(&repo).unwrap();
+    std::fs::create_dir_all(&worktree).unwrap();
+    std::fs::write(worktree.join("shape.stl"), b"solid s\nendsolid s\n").unwrap();
+    let repo_str = repo.to_string_lossy().into_owned();
+    let wt_str = worktree.to_string_lossy().into_owned();
+
+    let (mut rt, rx) = live_runtime();
+    let _stream = connect(&mut rt, &rx);
+    sidebar_change(
+        &mut rt,
+        json!({"kind":"project.updated","project":{"id":"p","title":"monodrive","workspaceRoot":repo_str}}),
+    );
+    sidebar_change(
+        &mut rt,
+        json!({"kind":"row.updated","row":{
+            "threadId":"t","projectId":"p","title":"Live","section":"active","orderKey":"a",
+            "updatedAt":"2026-12-15T10:10:00Z","worktreePath":wt_str,"branch":"un/test"
+        }}),
+    );
+    rt.update(|s, _| {
+        s.shell
+            .script
+            .call(
+                "patch",
+                [Data::from_json(
+                    &json!({"t":{"openPanel":{"kind":"code","path":"report.html"}}}),
+                )],
+            )
+            .unwrap();
+    });
+    rt.frame(0.4);
+    let read_html = next_call(&rx, "projects.readFile");
+    reply(
+        &mut rt,
+        &read_html,
+        json!({"relativePath":"report.html","binary":false,"contents":"<h1>Report</h1>","byteLength":15,"truncated":false}),
+    );
+    let panel_rect = rect(&rt, "panel");
+    let html_surface = rect(&rt, "ws-surface-code-html-source-t-report.html-new");
+    assert_eq!(
+        html_surface[2], panel_rect[2],
+        "HTML file preview must fill the full panel width without a card wrapper"
+    );
+    assert!(
+        rt.find("ws-card-code-html-source-t-report.html-new-false")
+            .is_none()
+    );
+    rt.click("code-preview");
+    rt.frame(0.2);
+    assert!(shows(&rt, "<h1>Report</h1>"));
+    rt.click("code-preview");
+    rt.frame(0.2);
+    rt.click("code-reload");
+    rt.frame(0.2);
+    let reload_html = next_call(&rx, "projects.readFile");
+    reply(
+        &mut rt,
+        &reload_html,
+        json!({"relativePath":"report.html","binary":false,"contents":"<h1>Updated</h1>","byteLength":16,"truncated":false}),
+    );
+    rt.click("code-preview");
+    rt.frame(0.2);
+    assert!(
+        shows(&rt, "<h1>Updated</h1>") && !shows(&rt, "<h1>Report</h1>"),
+        "HTML preview reload must re-read the file from disk and clear cached source highlights"
+    );
+
+    rt.update(|s, _| {
+        s.shell
+            .script
+            .call(
+                "patch",
+                [Data::from_json(
+                    &json!({"t":{"openPanel":{"kind":"code","path":"shape.stl"}}}),
+                )],
+            )
+            .unwrap();
+    });
+    rt.frame(0.4);
+    let read_stl = next_call(&rx, "projects.readFile");
+    reply(
+        &mut rt,
+        &read_stl,
+        json!({"relativePath":"shape.stl","binary":true,"byteLength":19,"truncated":false}),
+    );
+    let stl_surface = rect(&rt, "ws-surface-code-3d-source-t-shape.stl-new");
+    assert_eq!(
+        stl_surface[2], panel_rect[2],
+        "3D file preview must fill the full panel width without a card wrapper"
+    );
+    assert!(
+        !shows(&rt, "Preview unavailable"),
+        "3D file in worktree must resolve against worktree cwd, not project root"
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn branch_only_pull_request_enables_pull_request_but_keeps_linked_items_disabled() {
+    let (mut rt, rx) = live_runtime();
+    let stream = connect(&mut rt, &rx);
+    let mut thread = linked_thread(json!([]), json!([]));
+    thread["branchPullRequest"] = json!({
+        "repository":"donnes/monodrive","number":42,
+        "url":"https://github.com/donnes/monodrive/pull/42"
+    });
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","projection":{"thread":thread,"runs":[],"visibleTurnItems":[]}}),
+    );
+    reply(&mut rt, &menu_check(&rx, "t"), json!({"allowed":true}));
+    sidebar_change(
+        &mut rt,
+        json!({"kind":"row.updated","row":{
+            "threadId":"t","projectId":"p","title":"Live","section":"active","orderKey":"a",
+            "updatedAt":"2026-12-15T10:11:00Z","branch":"un/test",
+            "pullRequest":{"host":"github.com","repository":"donnes/monodrive","number":42,
+                "url":"https://github.com/donnes/monodrive/pull/42","state":null,"title":null,"isDraft":false}
+        }}),
+    );
+    rt.click("right-panel");
+    rt.frame(0.45);
+    assert!(
+        element(&rt, "surface-pull-request").focusable,
+        "branch-only PR must enable Pull request surface"
+    );
+    assert!(
+        !element(&rt, "surface-link").focusable,
+        "branch-only PR without explicit links or issues must keep Linked items disabled"
+    );
 }

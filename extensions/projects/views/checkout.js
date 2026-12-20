@@ -81,7 +81,7 @@ module.exports = function checkout({ threadId, cwd, tab }, call) {
       if (file.error)
         return col({ w: "full", pad: 16, gap: 10 }, [
           label(file.error, "body", { key: "file-error", wrap: true, color: "status-danger" }),
-          button({ key: "file-retry", title: "Try again", onPress: file.retry }),
+          button({ key: "file-retry", title: "Try again", compact: true, onPress: file.retry }),
         ]);
       return code(context);
     },

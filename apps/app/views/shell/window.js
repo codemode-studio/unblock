@@ -23,8 +23,8 @@ module.exports = {
   get selection() {
     return selection;
   },
-  initialize(data, agents, bots, spaces, now, previews) {
-    source = { data, agents, bots, spaces, now, previews };
+  initialize(data, agents, bots, spaces, now, previews, reviews) {
+    source = { data, agents, bots, spaces, now, previews, reviews };
     snapshot = sidebarView.indexSidebar(data, agents, bots, spaces, now);
   },
   patch(patches) {
@@ -96,9 +96,15 @@ module.exports = {
       bot ? ui.avatar(bot.name, bot.avatar.color, size) : icon(selection.toLowerCase());
     const title = bot ? bot.name : selection;
     const project = current && snapshot.projectById.get(current.projectId);
+    const review = current ? source?.reviews?.[current.threadId] : null;
+    const hasPullRequest = current?.hasPullRequest ?? Boolean(review?.hasPullRequest);
+    const hasLinkedItems =
+      current?.hasLinkedItems ?? Boolean(hasPullRequest || review?.hasLinkedItems);
     const panel = panels.layout(current, project, chrome, {
       preview: source?.previews?.[project?.id],
       projects: snapshot.projects,
+      hasPullRequest,
+      hasLinkedItems,
     });
     if (developer) {
       developer.beginRender?.();

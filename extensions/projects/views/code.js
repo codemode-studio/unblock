@@ -1,5 +1,5 @@
 const ui = require("./view");
-const { col, row, label, rich, iconButton, radius } = ui;
+const { box, col, row, label, rich, iconButton, radius } = ui;
 const documents = new Map();
 const keywords = new Set(
   "as async await break const continue default else enum export false fn for from function if impl import in let match mod mut new null of pub return self struct true type undefined use yield".split(
@@ -29,7 +29,7 @@ function highlight(text) {
 }
 
 function markdown(input, doc) {
-  const cwd = input.project?.workspaceRoot;
+  const cwd = input.cwd ?? input.project?.workspaceRoot;
   const width = Math.max(240, (input.width ?? 520) - 44);
   return col(
     {
@@ -74,7 +74,7 @@ function codeRows(doc, key, line) {
       scrollY: false,
       count: lines.length,
       estimatedRowHeight: 21,
-      version: [key, line ?? 0],
+      version: [key, line ?? 0, doc.revision ?? 0],
       ...(line ? { scrollToIndex: line - 1 } : {}),
       rowKey: (i) => "line-" + key + "-" + (i + 1),
       renderRow(i) {
@@ -130,35 +130,41 @@ function codeRows(doc, key, line) {
   );
 }
 
-function content(input, doc, file, line) {
+function content(input, doc, file, line, find) {
   if (!file) return label("File unavailable", "body", { pad: 16 });
+  const root = input.cwd ?? input.project?.workspaceRoot;
+  const rel = file.relativePath ?? input.tab.path ?? "";
+  const isBlend = /\.blend$/i.test(rel);
+  const is3d = /\.(glb|gltf|stl|obj)$/i.test(rel);
+  const panelW = Math.max(240, Math.round(input.width ?? 480));
+  const chromeH = 44 + (find ? 44 : 0) + (file.truncated ? 24 : 0);
+  const panelH = Math.max(120, Math.round((input.height ?? 520) - chromeH));
+  if ((isBlend || is3d) && (file.binary || !doc.source)) {
+    return box({ key: "binary-preview", w: "full", grow: 1, minH: 0, clip: true }, [
+      ui.webSurface({
+        id: "code-3d-" + doc.key,
+        kind: isBlend ? "blender" : "3d",
+        title: rel.split("/").pop() || rel,
+        src: rel,
+        cwd: root,
+        width: panelW,
+        height: panelH,
+        open: true,
+        chromeless: true,
+        revision: doc.revision ?? 0,
+      }),
+    ]);
+  }
   if (file.binary) {
-    const rel = file.relativePath ?? "";
     const isImage = /\.(png|jpe?g|gif|webp|svg|bmp|ico|avif)$/i.test(rel);
-    const isBlend = /\.blend$/i.test(rel);
-    const is3d = /\.(glb|gltf|stl|obj)$/i.test(rel);
-    const maxW = Math.max(240, (input.width ?? 480) - 32);
-    const maxH = Math.max(220, (input.height ?? 520) - 108);
-    const src = input.project?.workspaceRoot ? input.project.workspaceRoot + "/" + rel : rel;
-    if (isBlend || is3d) {
-      return col({ key: "binary-preview", w: "full", grow: 1, minH: 0, pad: 12, center: true }, [
-        ui.webSurface({
-          id: "code-3d-" + doc.key,
-          kind: isBlend ? "blender" : "3d",
-          title: rel.split("/").pop() || rel,
-          src,
-          cwd: input.project?.workspaceRoot,
-          width: maxW,
-          height: maxH,
-        }),
-      ]);
-    }
+    const maxW = Math.max(240, panelW - 32);
+    const maxH = Math.max(220, panelH - 64);
     return col({ key: "binary-preview", w: "full", grow: 1, minH: 0, center: true, gap: 16 }, [
       isImage
         ? ui.image(
             {
-              src,
-              cwd: input.project?.workspaceRoot,
+              src: rel,
+              cwd: root,
               maxW,
               maxH,
               radius: radius.lg,
@@ -173,17 +179,18 @@ function content(input, doc, file, line) {
   }
   if (doc.markdown && !doc.source) return markdown(input, doc);
   if (doc.html && !doc.source) {
-    const maxW = Math.max(240, (input.width ?? 480) - 32);
-    const maxH = Math.max(220, (input.height ?? 520) - 108);
-    return col({ key: "html-preview", w: "full", grow: 1, minH: 0, pad: 12, center: true }, [
+    return box({ key: "html-preview", w: "full", grow: 1, minH: 0, clip: true }, [
       ui.webSurface({
         id: "code-html-" + doc.key,
         kind: "html",
         title: input.tab.path.split("/").pop() || input.tab.path,
         html: doc.body ?? doc.lines.join("\n"),
-        cwd: input.project?.workspaceRoot,
-        width: maxW,
-        height: maxH,
+        cwd: root,
+        width: panelW,
+        height: panelH,
+        open: true,
+        chromeless: true,
+        revision: doc.revision ?? 0,
       }),
     ]);
   }
@@ -196,19 +203,27 @@ module.exports = (input) => {
   const file = workspace.readFile(path);
   const key = "source-" + threadId + "-" + path + "-" + (tab.side ?? "new");
   const cache = workspace.documents ?? documents;
-  if (!cache.has(key)) {
-    const body = tab.side === "old" ? workspace.fileContents(path)?.oldContents : file?.contents;
+  const body = tab.side === "old" ? workspace.fileContents(path)?.oldContents : file?.contents;
+  let doc = cache.get(key);
+  if (!file?.loading && (!doc || doc.body !== body)) {
     const lines = (body ?? "").replace(/\r?\n$/, "").split(/\r?\n/);
-    if (!file?.loading)
-      cache.set(key, {
+    if (doc) {
+      doc.lines = lines;
+      doc.body = body;
+      doc.highlighted = [];
+      doc.find = null;
+    } else {
+      doc = {
         key,
         lines,
         body,
         markdown: /\.md$/i.test(path),
         html: /\.html?$/i.test(path),
-      });
+      };
+      cache.set(key, doc);
+    }
   }
-  const doc = cache.get(key) ?? { lines: [] };
+  doc ??= { lines: [] };
   if (doc.serial !== tab.serial) {
     doc.serial = tab.serial;
     if (tab.line) {
@@ -218,7 +233,10 @@ module.exports = (input) => {
     }
   }
   const find = doc.find;
-  const preview = (doc.markdown || doc.html) && !doc.source;
+  const isModel = /\.(blend|glb|gltf|stl|obj)$/i.test(file?.relativePath ?? path);
+  const canTogglePreview = doc.markdown || doc.html || (isModel && !file?.binary);
+  const preview = canTogglePreview && !doc.source;
+  const webPreview = (doc.html && !doc.source) || (isModel && (file?.binary || !doc.source));
   const line = find?.query ? find.matches[find.index] : doc.line;
   return col({ key: "code-view", exit: "none", w: "full", grow: 1, minH: 0 }, [
     ui.toolbar([
@@ -239,10 +257,27 @@ module.exports = (input) => {
       file?.loading
         ? null
         : ui.toolbarActions([
-            doc.markdown || doc.html
+            webPreview
+              ? iconButton({
+                  key: "code-reload",
+                  title: "Reload preview",
+                  symbol: "reload",
+                  onPress: () => {
+                    doc.revision = (doc.revision ?? 0) + 1;
+                    if (doc.html) file?.retry?.();
+                  },
+                })
+              : null,
+            canTogglePreview
               ? iconButton({
                   key: "code-preview",
-                  title: preview ? "View source" : doc.html ? "Preview HTML" : "Preview Markdown",
+                  title: preview
+                    ? "View source"
+                    : doc.html
+                      ? "Preview HTML"
+                      : isModel
+                        ? "Preview 3D"
+                        : "Preview Markdown",
                   symbol: preview ? "code" : "eye",
                   onPress: () => {
                     doc.source = !doc.source;
@@ -272,6 +307,6 @@ module.exports = (input) => {
         })
       : null,
     file?.truncated ? label("Showing the first 1 MiB", "meta", { px: 14, pb: 8 }) : null,
-    file?.loading ? null : content(input, doc, file, line),
+    file?.loading ? null : content(input, doc, file, line, find),
   ]);
 };

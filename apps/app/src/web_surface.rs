@@ -133,6 +133,7 @@ pub struct SurfaceSpec {
     pub width: u32,
     pub height: u32,
     pub open: bool,
+    pub chromeless: bool,
     pub revision: u64,
 }
 
@@ -147,6 +148,10 @@ impl SurfaceSpec {
         self.html.hash(&mut h);
         self.src.hash(&mut h);
         self.cwd.hash(&mut h);
+        if self.chromeless {
+            self.revision.hash(&mut h);
+            return h.finish();
+        }
         self.width.hash(&mut h);
         self.height.hash(&mut h);
         h.finish()
@@ -342,7 +347,9 @@ impl Store {
             shown.loaded = Some(hash);
             shown.size = (spec.width, spec.height);
             self.load(spec, shown);
-        } else if spec.kind == SurfaceKind::Browser && shown.size != (spec.width, spec.height) {
+        } else if (spec.kind == SurfaceKind::Browser || spec.chromeless)
+            && shown.size != (spec.width, spec.height)
+        {
             shown.size = (spec.width, spec.height);
             self.send(WorkerCmd::Resize {
                 id: spec.id.clone(),
@@ -764,7 +771,7 @@ fn key_to_cdp(event: &KeyEvent) -> Option<(String, String, Option<String>, i32)>
     }
 }
 
-fn render_browser_surface(
+fn render_full_surface(
     spec: SurfaceSpec,
     palette: &HashMap<String, Color>,
     on_state: Option<Press>,
@@ -781,7 +788,12 @@ fn render_browser_surface(
     let icon_weak = get("icon-base", "#AEAEAE");
     let status_danger = get("status-danger", "#F17471");
 
-    let card = format!("ws-browser-{}", spec.id);
+    let is_browser = spec.kind == SurfaceKind::Browser;
+    let card = if is_browser {
+        format!("ws-browser-{}", spec.id)
+    } else {
+        format!("ws-surface-{}", spec.id)
+    };
     let mounted = STORE.with(|store| store.mount(&spec, &card, on_state));
     let w = spec.width as f32;
     let h = spec.height as f32;
@@ -804,22 +816,30 @@ fn render_browser_surface(
                         .center()
                         .gap(10.0)
                         .fill(bg_base);
-                    if let Some(glyph) = icons::render("globe", 24.0, icon_weak) {
+                    if let Some(glyph) = icons::render(spec.kind.icon(), 24.0, icon_weak) {
                         error_col = error_col.child(glyph);
                     }
                     error_col = error_col
                         .child(
-                            text("This site can\u{2019}t be reached")
-                                .font(TextStyle::new(14.0, 500.0).lh(18.0))
-                                .color(text_strong),
+                            text(if is_browser {
+                                "This site can\u{2019}t be reached"
+                            } else {
+                                "Preview unavailable"
+                            })
+                            .font(TextStyle::new(14.0, 500.0).lh(18.0))
+                            .color(if is_browser {
+                                text_strong
+                            } else {
+                                status_danger
+                            }),
                         )
                         .child(
                             text(err)
                                 .font(TextStyle::new(12.0, 400.0).lh(16.0))
-                                .color(status_danger)
+                                .color(if is_browser { status_danger } else { text_weak })
                                 .wrap(),
                         );
-                    if let Some(url) = &spec.src {
+                    if is_browser && let Some(url) = &spec.src {
                         error_col = error_col.child(
                             text(url.clone())
                                 .font(TextStyle::new(12.0, 400.0).mono().lh(16.0))
@@ -839,11 +859,17 @@ fn render_browser_surface(
                     let focus_key = canvas_key.clone();
                     let (drag_id, wheel_id, key_id) =
                         (spec.id.clone(), spec.id.clone(), spec.id.clone());
+                    let cursor = if matches!(spec.kind, SurfaceKind::Model3d | SurfaceKind::Blender)
+                    {
+                        Cursor::Grab
+                    } else {
+                        Cursor::Default
+                    };
                     el().key(canvas_key)
                         .size(w, h)
                         .focusable(true)
                         .pixels(&pixels)
-                        .cursor(Cursor::Default)
+                        .cursor(cursor)
                         .on_drag(move |_: &mut Window, drag: &mut Drag, tx: &mut rune::Tx| {
                             if drag.phase == Phase::Down {
                                 tx.focus(focus_key.clone(), false);
@@ -921,6 +947,8 @@ pub fn node(palette_map: crate::theme::Colors) -> HostNode {
             .ok_or("Missing webSurface id")?
             .to_owned();
         let kind = SurfaceKind::parse(args.string("kind").unwrap_or("html"));
+        let chromeless = args.flag("chromeless");
+        let full_panel = kind == SurfaceKind::Browser || chromeless;
         let title = args
             .string("title")
             .filter(|s| !s.is_empty())
@@ -929,16 +957,8 @@ pub fn node(palette_map: crate::theme::Colors) -> HostNode {
         let html = args.string("html").map(str::to_owned);
         let src = args.string("src").map(str::to_owned);
         let cwd = args.string("cwd").map(str::to_owned);
-        let max_w = if kind == SurfaceKind::Browser {
-            2560.0
-        } else {
-            1400.0
-        };
-        let max_h = if kind == SurfaceKind::Browser {
-            1800.0
-        } else {
-            1200.0
-        };
+        let max_w = if full_panel { 2560.0 } else { 1400.0 };
+        let max_h = if full_panel { 1800.0 } else { 1200.0 };
         let width = args
             .number("width")
             .map(|n| n.clamp(240.0, max_w) as u32)
@@ -966,15 +986,12 @@ pub fn node(palette_map: crate::theme::Colors) -> HostNode {
             cwd,
             width,
             height,
-            open: args.flag("open") || kind == SurfaceKind::Browser,
+            open: args.flag("open") || full_panel,
+            chromeless,
             revision,
         };
-        if kind == SurfaceKind::Browser {
-            Ok(render_browser_surface(
-                spec,
-                &palette_map.borrow(),
-                on_state,
-            ))
+        if full_panel {
+            Ok(render_full_surface(spec, &palette_map.borrow(), on_state))
         } else {
             Ok(render_surface_card(spec, &palette_map.borrow(), false))
         }
@@ -990,6 +1007,7 @@ pub fn node(palette_map: crate::theme::Colors) -> HostNode {
                 | "width"
                 | "height"
                 | "open"
+                | "chromeless"
                 | "revision"
                 | "onState"
         )
@@ -2569,6 +2587,7 @@ mod tests {
             width: 320,
             height: 240,
             open: true,
+            chromeless: false,
             revision: 0,
         }
     }
@@ -2584,6 +2603,7 @@ mod tests {
             width: 480,
             height: 360,
             open: true,
+            chromeless: false,
             revision,
         }
     }

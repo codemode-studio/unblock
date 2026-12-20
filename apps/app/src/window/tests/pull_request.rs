@@ -60,7 +60,37 @@ fn invoked(rx: &Receiver<Value>, command: &str) -> Value {
 #[test]
 fn live_pull_request_creates_one_from_the_thread_and_follows_it() {
     let (mut rt, rx) = live_header();
-    open_pull_request(&mut rt);
+    rt.click("right-panel");
+    rt.frame(0.45);
+    assert!(
+        !element(&rt, "surface-pull-request").focusable,
+        "Pull request must be disabled when no PR is linked"
+    );
+    assert!(
+        !element(&rt, "surface-link").focusable,
+        "Linked items must be disabled when no item is linked"
+    );
+    rt.click("surface-pull-request");
+    rt.click("surface-link");
+    press(&mut rt, rune::Key::Text("p".into()));
+    press(&mut rt, rune::Key::Text("l".into()));
+    rt.frame(0.1);
+    assert!(
+        shows(&rt, "Open a surface"),
+        "disabled PR and linked surfaces must not open"
+    );
+    rt.update(|s, _| {
+        s.shell
+            .script
+            .call(
+                "patch",
+                [Data::from_json(
+                    &json!({"t": {"openPanel": "pull-request"}}),
+                )],
+            )
+            .unwrap();
+    });
+    rt.frame(0.4);
     assert!(shows(&rt, "No pull request for this branch"));
     assert!(
         rx.try_recv().is_err(),

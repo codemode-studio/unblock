@@ -141,44 +141,57 @@ function checksSummary(checks) {
 
 function crumbs(input, { url, number, repository, status, trigger, checkout }) {
   const back = input.threadId ? (input.tab?.url ? () => input.open("linked") : null) : input.back;
-  return row({ key: "request-crumbs", w: "full", h: 28, align: "center", gap: 6, shrink: false }, [
-    back
-      ? iconButton({
-          key: "request-back",
-          title: input.threadId ? "Linked items" : "Back",
-          symbol: "left",
-          size: 24,
-          onPress: back,
-        })
-      : null,
-    repository ? label(repository, "meta", { truncate: true, minW: 0, shrink: true }) : null,
-    url
-      ? external(input, "request-external", url, "Open #" + number + " in browser", [
-          label("#" + number, "meta", { color: "text-interactive" }),
-          icon("open-file", "text-interactive", 11),
-        ])
-      : label("#" + number, "meta"),
-    box({ grow: 1 }),
-    status
-      ? row(
-          {
-            key: "request-status",
-            h: 24,
-            px: 8,
-            gap: 5,
-            align: "center",
-            shrink: false,
-            radius: radius.lg,
-            shadow: "ring",
-          },
-          [
-            icon(status[2], status[1], 13),
-            label(status[0], "meta", { color: status[1], weight: 500 }),
-          ],
-        )
-      : null,
-    ui.toolbarActions([checkout, trigger]),
-  ]);
+  const headerLeft = back || !input.standalone ? 8 : input.pad;
+  const headerRight = !input.standalone ? 12 : input.pad;
+  return row(
+    {
+      key: "request-crumbs",
+      w: "full",
+      h: 44,
+      pl: headerLeft,
+      pr: headerRight,
+      align: "center",
+      gap: 6,
+      shrink: false,
+    },
+    [
+      back
+        ? iconButton({
+            key: "request-back",
+            title: input.threadId ? "Linked items" : "Back",
+            symbol: "left",
+            onPress: back,
+          })
+        : null,
+      repository ? label(repository, "meta", { truncate: true, minW: 0, shrink: true }) : null,
+      url
+        ? external(input, "request-external", url, "Open #" + number + " in browser", [
+            label("#" + number, "meta", { color: "text-interactive" }),
+            icon("open-file", "text-interactive", 11),
+          ])
+        : label("#" + number, "meta"),
+      box({ grow: 1 }),
+      status
+        ? row(
+            {
+              key: "request-status",
+              h: 28,
+              px: 8,
+              gap: 5,
+              align: "center",
+              shrink: false,
+              radius: radius.lg,
+              shadow: "ring",
+            },
+            [
+              icon(status[2], status[1], 13),
+              label(status[0], "meta", { color: status[1], weight: 500 }),
+            ],
+          )
+        : null,
+      ui.toolbarActions([checkout, trigger]),
+    ],
+  );
 }
 
 function header(input, state, request, trigger, wide) {
@@ -203,7 +216,7 @@ function header(input, state, request, trigger, wide) {
   const github = hostOf(request.url) === "github.com";
   const command = "gh pr checkout " + request.number;
   const changed = request.changedFiles;
-  return col({ key: "request-heading", w: "full", shrink: false, gap: 8 }, [
+  return col({ key: "request-heading", w: "full", shrink: false, pb: 12 }, [
     crumbs(input, {
       url: request.url,
       number: request.number,
@@ -212,61 +225,71 @@ function header(input, state, request, trigger, wide) {
       trigger,
       checkout,
     }),
-    label(request.title, "title", { wrap: true, selectable: true, size: 16, lineHeight: 22 }),
-    row({ w: "full", align: "center", gap: 6, minW: 0 }, [
-      ui.avatar(author, "violet", 16),
-      label(author, "control", { color: "text-strong", truncate: true, shrink: true }),
-      updated
-        ? label("· updated " + updated.toLowerCase(), "meta", { truncate: true, shrink: true })
-        : null,
-      box({ grow: 1 }),
-      github && input.width >= 420 && !input.review.readOnly
-        ? ui.copyText({ text: command }, [
-            row(
-              {
-                key: "pr-copy-checkout",
-                role: "button",
-                label: "Copy " + command,
-                focusable: true,
-                px: 4,
-                h: 22,
-                align: "center",
-                radius: radius.sm,
-                hover: "surface-hover",
-                onPress: () => {},
-              },
-              [label(command, "reference", { truncate: true })],
-            ),
-          ])
-        : null,
-    ]),
-    row({ w: "full", align: "center", gap: 8, minW: 0 }, [
-      label(request.baseBranch, "reference", { truncate: true, shrink: true, color: "text-weak" }),
-      label("←", "control"),
-      label(request.headBranch, "reference", { truncate: true, shrink: true, color: "text-weak" }),
-      box({ grow: 1 }),
-      row(
-        {
-          key: "request-files",
-          role: "button",
-          label: "Show changes",
-          focusable: true,
-          align: "center",
-          gap: 6,
-          h: 24,
-          px: 4,
-          shrink: false,
-          radius: radius.sm,
-          hover: "surface-hover",
-          onPress: () => selectTab(input, state, "code"),
-        },
-        [
-          changed != null ? icon("file", "icon-weak", 13) : null,
-          changed != null ? label(changed + (changed === 1 ? " file" : " files"), "meta") : null,
-          label("+" + request.additions, "reference", { color: "status-success" }),
-          label("−" + request.deletions, "reference", { color: "status-danger" }),
-        ],
-      ),
+    col({ w: "full", px: input.pad, gap: 8, shrink: false }, [
+      label(request.title, "title", { wrap: true, selectable: true, size: 16, lineHeight: 22 }),
+      row({ w: "full", align: "center", gap: 6, minW: 0 }, [
+        ui.avatar(author, "violet", 16),
+        label(author, "control", { color: "text-strong", truncate: true, shrink: true }),
+        updated
+          ? label("· updated " + updated.toLowerCase(), "meta", { truncate: true, shrink: true })
+          : null,
+        box({ grow: 1 }),
+        github && input.width >= 420 && !input.review.readOnly
+          ? ui.copyText({ text: command }, [
+              row(
+                {
+                  key: "pr-copy-checkout",
+                  role: "button",
+                  label: "Copy " + command,
+                  focusable: true,
+                  px: 4,
+                  h: 22,
+                  align: "center",
+                  radius: radius.sm,
+                  hover: "surface-hover",
+                  onPress: () => {},
+                },
+                [label(command, "reference", { truncate: true })],
+              ),
+            ])
+          : null,
+      ]),
+      row({ w: "full", align: "center", gap: 8, minW: 0 }, [
+        label(request.baseBranch, "reference", {
+          truncate: true,
+          shrink: true,
+          color: "text-weak",
+        }),
+        label("←", "control"),
+        label(request.headBranch, "reference", {
+          truncate: true,
+          shrink: true,
+          color: "text-weak",
+        }),
+        box({ grow: 1 }),
+        row(
+          {
+            key: "request-files",
+            role: "button",
+            label: "Show changes",
+            focusable: true,
+            align: "center",
+            gap: 6,
+            h: 24,
+            px: 4,
+            shrink: false,
+            radius: radius.sm,
+            hover: "surface-hover",
+            onPress: () => selectTab(input, state, "code"),
+          },
+          [
+            changed != null ? icon("file", "icon-weak", 13) : null,
+            changed != null ? label(changed + (changed === 1 ? " file" : " files"), "meta") : null,
+            label("+" + request.additions, "reference", { color: "status-success" }),
+            label("−" + request.deletions, "reference", { color: "status-danger" }),
+          ],
+        ),
+      ]),
     ]),
   ]);
 }
@@ -1485,6 +1508,7 @@ function readyFooter(input) {
       button({
         key: "pr-ready",
         title: "Ready for review",
+        compact: true,
         primary: canReady,
         disabled: !canReady || busy,
         onPress: () => input.review.setReady(true),
@@ -1522,7 +1546,7 @@ function merge(input, state) {
             })
           : null,
         button({
-          compact: confirm,
+          compact: true,
           key: confirm ? "merge-confirm" : "merge",
           title: confirm ? "Confirm merge" : "Merge",
           primary: !blocked,
@@ -1571,15 +1595,15 @@ function placeholder(input) {
       minH: 0,
     },
     [
-      col({ w: "full", px: input.pad, pt: 10, gap: 10, shrink: false }, [
-        crumbs(input, {
-          url: review.mismatch ?? tab.url,
-          number: review.mismatch ? (/\/(\d+)\/?$/.exec(review.mismatch)?.[1] ?? number) : number,
-          repository: link.repository ?? repositoryOf(tab.url),
-          status: null,
-          trigger: null,
-          checkout: null,
-        }),
+      crumbs(input, {
+        url: review.mismatch ?? tab.url,
+        number: review.mismatch ? (/\/(\d+)\/?$/.exec(review.mismatch)?.[1] ?? number) : number,
+        repository: link.repository ?? repositoryOf(tab.url),
+        status: null,
+        trigger: null,
+        checkout: null,
+      }),
+      col({ w: "full", px: input.pad, gap: 10, shrink: false }, [
         link.title ? label(link.title, "title", { wrap: true, selectable: true }) : null,
         review.error
           ? ui.feedback("pr-error", review.error, {
@@ -1617,12 +1641,14 @@ function view(input) {
           ? button({
               key: "pr-relink",
               title: "Link #" + detached.number + " to this thread",
+              compact: true,
               onPress: input.review.relink,
             })
           : create
             ? button({
                 key: "pr-create-open",
                 title: "Create pull request",
+                compact: true,
                 primary: true,
                 onPress: create.start,
               })
@@ -1630,6 +1656,7 @@ function view(input) {
               ? button({
                   key: "request-linked",
                   title: "View linked items",
+                  compact: true,
                   onPress: () => input.open("linked"),
                 })
               : null,
@@ -1652,9 +1679,7 @@ function view(input) {
           ? artifacts(input, request)
           : summary(input, state, request);
   return col({ key: "request-view", w: "full", grow: 1, minH: 0 }, [
-    col({ w: "full", px: pad, pt: 10, pb: 12, shrink: false }, [
-      header(input, state, request, trigger, wide),
-    ]),
+    header(input, state, request, trigger, wide),
     divider(),
     tabBar(input, state, request),
     divider(),

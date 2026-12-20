@@ -446,6 +446,7 @@ function button({
   key,
   title,
   symbol,
+  trailingSymbol,
   primary = false,
   quiet = false,
   compact = false,
@@ -494,6 +495,7 @@ function button({
       !symbol || showTitle
         ? label(title, "control", { weight: quiet ? 400 : 500, color: ink })
         : null,
+      trailingSymbol ? icon(trailingSymbol, ink, 12) : null,
     ],
   );
 }
@@ -792,24 +794,40 @@ function toolbarActions(children) {
 
 function toolbar(children, key = "surface-toolbar") {
   return ui.row(
-    { key, w: "full", h: 44, px: 10, align: "center", gap: toolbarLayout.groupGap, shrink: false },
+    {
+      key,
+      w: "full",
+      h: 44,
+      pl: 8,
+      pr: 12,
+      align: "center",
+      gap: toolbarLayout.groupGap,
+      shrink: false,
+    },
     children,
   );
 }
 
-function searchField(field, clear, inline = false) {
+function searchField(field, clear, inline = false, compact = false) {
   return ui.row(
     {
       ...(inline
         ? { gap: 8, align: "center" }
-        : { ...control, fill: "bg-base", shadow: "track", px: 9 }),
+        : {
+            ...control,
+            ...(compact ? { h: toolbarLayout.size } : {}),
+            fill: "bg-base",
+            shadow: "track",
+            px: 9,
+            clip: true,
+          }),
       key: field.id + "-search",
       grow: 1,
       minW: 0,
     },
     [
       icon("find", "icon-weak", 14),
-      ui.col({ grow: 1, minW: 0 }, [ui.textField({ transient: true, ...field })]),
+      ui.col({ grow: 1, minW: 0 }, [ui.textField({ transient: true, maxLines: 1, ...field })]),
       clear
         ? iconButton({
             key: field.id + "-clear",
@@ -1082,6 +1100,7 @@ function selectTrigger({
   valueText,
   valueNode,
   open,
+  compact = false,
   disabled,
   onPress,
 }) {
@@ -1092,8 +1111,8 @@ function selectTrigger({
       label: title + ": " + valueText,
       selected: open,
       ...(disabled ? { disabled: true } : { onPress, focusable: true, hoverTransition: 0.1 }),
-      h: control.h,
-      px: 12,
+      h: compact ? 28 : control.h,
+      px: compact ? 10 : 12,
       gap: 6,
       align: "center",
       shrink: false,
@@ -1104,7 +1123,9 @@ function selectTrigger({
       press: "surface-press",
     },
     [
-      symbol ? icon(symbol, disabled ? "icon-weaker" : (symbolColor ?? "icon-base"), 15) : null,
+      symbol
+        ? icon(symbol, disabled ? "icon-weaker" : (symbolColor ?? "icon-base"), compact ? 14 : 15)
+        : null,
       valueNode ??
         label(valueText, "control", {
           color: disabled ? "text-weaker" : (valueColor ?? "text-strong"),

@@ -52,6 +52,7 @@ let draftMember;
 let draftDetached = false;
 let draftVersion = 0;
 const deleteErrors = new Map();
+const linkedSurfaces = new Map();
 let stream = "1";
 let settledLimit = 0;
 let paging;
@@ -432,6 +433,7 @@ function disconnect() {
   projectsReady = false;
   browserWatch = null;
   browserRevealSeq.clear();
+  linkedSurfaces.clear();
   for (const edits of [projectEdits, groupEdits, threadEdits]) {
     const message =
       edits === projectEdits
@@ -612,6 +614,7 @@ module.exports = {
       if (patch.selectThread) select(id);
       if (patch.closeThreadMenu !== undefined) sidebar.closeThreadMenu(patch.closeThreadMenu);
       if (patch.renameThread) sidebar.startRenameThread(id);
+      if (patch.linkedSurfaces) linkedSurfaces.set(id, patch.linkedSurfaces);
       if (patch.deleteError) {
         deleteErrors.set(id, { ...patch.deleteError, active: !snapshot.threads.has(id) });
       } else if (patch.deleteError === null && !deleteErrors.get(id)?.active) {
@@ -691,12 +694,14 @@ module.exports = {
           break;
         }
         case "row.updated": {
+          if (selection !== item.row.threadId) linkedSurfaces.delete(item.row.threadId);
           update(data.rows, "threadId", item.row.threadId, item.row);
           const failure = deleteErrors.get(item.row.threadId);
           if (failure && !failure.active && !failure.folder) deleteErrors.delete(item.row.threadId);
           break;
         }
         case "row.removed":
+          linkedSurfaces.delete(item.threadId);
           update(data.rows, "threadId", item.threadId);
           if (selection !== item.threadId) panels.remove(item.threadId);
           if (deleteErrors.has(item.threadId)) deleteErrors.get(item.threadId).active = true;
@@ -790,12 +795,17 @@ module.exports = {
       : null;
     const source = connection;
     const inline = pages.inline();
+    const linked = known ? linkedSurfaces.get(known.threadId) : null;
+    const hasPullRequest = linked ? linked.hasPullRequest : Boolean(known?.pullRequest);
+    const hasLinkedItems = linked ? linked.hasLinkedItems : Boolean(known?.issues?.length);
     const panel = panels.layout(inline ? null : known, project, chrome, {
       connected,
       terminal: pages.enabled("terminal"),
       browser: pages.enabled("browser"),
       confirmEnd: preferences["terminal.confirmEnd"] !== false,
       projects: projects ? [...projects.values()] : [],
+      hasPullRequest,
+      hasLinkedItems,
       onCloseTab(threadId, closed) {
         if (connected && closed?.kind === "browser" && closed.browserTabId) {
           invoke("browser.close", { threadId, tabId: closed.browserTabId });

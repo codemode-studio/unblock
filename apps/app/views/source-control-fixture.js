@@ -47,8 +47,16 @@ function revert(items, request, now) {
   return pullRequest;
 }
 
-function fixture(items, { threadId, tab, now }, getGit) {
+function fixture(items, { threadId, tab, now }, getGit, notify) {
   const current = items[threadId];
+  const syncLinked = () => {
+    if (!notify) return;
+    const hasPullRequest = Boolean(current?.pullRequest && !current?.unlinked);
+    const activeIssues = (current?.issues ?? []).filter(
+      (issue) => !current?.unlinkedIssues?.has(issue.url),
+    );
+    notify({ hasPullRequest, hasLinkedItems: hasPullRequest || activeIssues.length > 0 });
+  };
   const issues = (current?.issues ?? []).filter((issue) => !current.unlinkedIssues?.has(issue.url));
   const related = new Map();
   for (const issue of issues) {
@@ -78,6 +86,7 @@ function fixture(items, { threadId, tab, now }, getGit) {
       const unlinked = (current.unlinkedIssues ??= new Set());
       if (linked) unlinked.delete(issue.url);
       else unlinked.add(issue.url);
+      syncLinked();
     },
     related: Array.from(related.values()),
     primary: current === data && !current?.unlinked,
@@ -86,10 +95,12 @@ function fixture(items, { threadId, tab, now }, getGit) {
     unlink() {
       current.unlinked = git.pullRequest;
       git.pullRequest = null;
+      syncLinked();
     },
     relink() {
       git.pullRequest = current.unlinked;
       current.unlinked = null;
+      syncLinked();
     },
     refresh() {
       data.refreshed = now;

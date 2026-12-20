@@ -108,8 +108,13 @@ function prompt(state, id, live, prefix) {
     if (!live.access) return null;
     return row({ key: "terminal-observer", pt: 10, enter: "none", exit: "none" }, [
       live.access === "occupied"
-        ? button({ key: "terminal-control", title: "Take control", onPress: live.take })
-        : button({ key: "terminal-use", title: "Use terminal", onPress: live.use }),
+        ? button({
+            key: "terminal-control",
+            title: "Take control",
+            compact: true,
+            onPress: live.take,
+          })
+        : button({ key: "terminal-use", title: "Use terminal", compact: true, onPress: live.use }),
     ]);
   }
   function edit(value) {
@@ -154,6 +159,7 @@ function prompt(state, id, live, prefix) {
       button({
         key: "terminal-restart",
         title: "Restart",
+        compact: true,
         onPress: () => {
           state.pty.restart();
           state.cursor = state.history.length;
@@ -409,107 +415,105 @@ module.exports = (input) => {
   for (let i = 0; i < displayCount; i++) {
     displayLines.push(consoleLine(input, cache.parsed[i], i, matchIndex === i));
   }
-  const corners = [0, 0, ui.radius.panel, ui.radius.panel];
-  return col({ key: "terminal-view", w: "full", minH: 0, grow: 1, fill: "bg-weak", corners }, [
-    col({ w: "full", shrink: false, corners, fill: "bg-base" }, [
-      ui.toolbar(
-        state.renaming
-          ? [
-              col({ grow: 1, minW: 0, px: 8 }, [
-                ui.textField({
-                  id: "terminal-name",
-                  name: "Session name",
-                  initial: session.label,
-                  selectAll: true,
-                  transient: true,
-                  autoFocus: true,
-                  onEscape: cancelRename,
-                  onSubmitBlank: cancelRename,
-                  onSubmit: ({ text }) => {
-                    session.label = text.trim().slice(0, 128);
-                    input.title(session.label);
-                    cancelRename();
-                  },
-                }),
-              ]),
-              ui.toolbarActions([
-                iconButton({
-                  key: "terminal-rename-cancel",
-                  title: "Cancel",
-                  symbol: "close",
-                  onPress: cancelRename,
-                }),
-                ui.submitField({ field: "terminal-name" }, [
-                  button({
-                    key: "terminal-rename-save",
-                    title: "Rename",
-                    primary: true,
-                    compact: true,
-                  }),
-                ]),
-              ]),
-            ]
-          : [
-              row(
-                {
-                  key: "terminal-menu",
-                  role: "button",
-                  label: "Terminal sessions",
-                  focusable: true,
-                  px: 8,
-                  gap: 6,
-                  h: ui.toolbarLayout.size,
-                  align: "center",
-                  radius: ui.radius.lg,
-                  hover: "surface-hover",
-                  fill: state.menu ? "surface-press" : undefined,
-                  onPress: () => {
-                    state.menu = !state.menu;
-                    if (state.menu) live?.refreshSessions();
-                  },
+  return col({ key: "terminal-view", w: "full", minH: 0, grow: 1, fill: "bg-weak" }, [
+    ui.toolbar(
+      state.renaming
+        ? [
+            col({ grow: 1, minW: 0, px: 8 }, [
+              ui.textField({
+                id: "terminal-name",
+                name: "Session name",
+                initial: session.label,
+                selectAll: true,
+                transient: true,
+                autoFocus: true,
+                maxLines: 1,
+                onEscape: cancelRename,
+                onSubmitBlank: cancelRename,
+                onSubmit: ({ text }) => {
+                  session.label = text.trim().slice(0, 128);
+                  input.title(session.label);
+                  cancelRename();
                 },
-                [
-                  icon("folder", "icon-base", 14),
-                  label(project?.title ?? session.cwd, "control", {
-                    color: "text-strong",
-                    truncate: true,
-                    maxW: 100,
-                  }),
-                  icon("down", "icon-base", 12),
-                ],
-              ),
-              branch && width >= 400
-                ? row({ key: "terminal-branch", gap: 6, align: "center", minW: 0, grow: 1 }, [
-                    icon("branch", "icon-weak", 14),
-                    label(branch, "reference", { truncate: true, minW: 0 }),
-                  ])
-                : box({ key: "terminal-spacer", grow: 1 }),
-              ui.toolbarActions([
-                ui.findButton("terminal-find", "Find in terminal", find, setFind, {
-                  terminalFocus: "terminal-prompt",
+              }),
+            ]),
+            ui.toolbarActions([
+              iconButton({
+                key: "terminal-rename-cancel",
+                title: "Cancel",
+                symbol: "close",
+                onPress: cancelRename,
+              }),
+              ui.submitField({ field: "terminal-name" }, [
+                button({
+                  key: "terminal-rename-save",
+                  title: "Rename",
+                  primary: true,
+                  compact: true,
                 }),
-                iconButton({
-                  key: "terminal-new",
-                  title: "New terminal",
-                  symbol: "plus",
-                  onPress: live ? input.create : () => input.open("terminal"),
-                }),
-                !live || live.writable || session.status === "exited"
-                  ? ui.shortcuts({ keys: ["mod+w"], within: "terminal-view", onPress: close }, [
-                      iconButton({
-                        key: "terminal-end",
-                        title: "Close terminal",
-                        symbol: "delete",
-                        onPress: close,
-                      }),
-                    ])
-                  : null,
               ]),
-              state.menu ? sessionMenu(state, terminals, input) : null,
-            ],
-        state.renaming ? "rename-toolbar" : "surface-toolbar",
-      ),
-    ]),
+            ]),
+          ]
+        : [
+            row(
+              {
+                key: "terminal-menu",
+                role: "button",
+                label: "Terminal sessions",
+                focusable: true,
+                px: 8,
+                gap: 6,
+                h: ui.toolbarLayout.size,
+                align: "center",
+                radius: ui.radius.lg,
+                hover: "surface-hover",
+                fill: state.menu ? "surface-press" : undefined,
+                onPress: () => {
+                  state.menu = !state.menu;
+                  if (state.menu) live?.refreshSessions();
+                },
+              },
+              [
+                icon("folder", "icon-base", 14),
+                label(project?.title ?? session.cwd, "control", {
+                  color: "text-strong",
+                  truncate: true,
+                  maxW: 100,
+                }),
+                icon("down", "icon-base", 12),
+              ],
+            ),
+            branch && width >= 400
+              ? row({ key: "terminal-branch", gap: 6, align: "center", minW: 0, grow: 1 }, [
+                  icon("branch", "icon-weak", 14),
+                  label(branch, "reference", { truncate: true, minW: 0 }),
+                ])
+              : box({ key: "terminal-spacer", grow: 1 }),
+            ui.toolbarActions([
+              ui.findButton("terminal-find", "Find in terminal", find, setFind, {
+                terminalFocus: "terminal-prompt",
+              }),
+              iconButton({
+                key: "terminal-new",
+                title: "New terminal",
+                symbol: "plus",
+                onPress: live ? input.create : () => input.open("terminal"),
+              }),
+              !live || live.writable || session.status === "exited"
+                ? ui.shortcuts({ keys: ["mod+w"], within: "terminal-view", onPress: close }, [
+                    iconButton({
+                      key: "terminal-end",
+                      title: "Close terminal",
+                      symbol: "delete",
+                      onPress: close,
+                    }),
+                  ])
+                : null,
+            ]),
+            state.menu ? sessionMenu(state, terminals, input) : null,
+          ],
+      state.renaming ? "rename-toolbar" : "surface-toolbar",
+    ),
     state.confirmEnd && live?.writable && session.status === "running" ? endDialog(state) : null,
     find ? ui.findBar(id, find, cache.plain, () => setFind(null)) : null,
     col(

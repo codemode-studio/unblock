@@ -18,15 +18,7 @@ const {
   toolbarActions,
   feedback,
 } = ui;
-const {
-  markdown,
-  age,
-  folderFor,
-  sameRepository,
-  itemTab,
-  note,
-  divider,
-} = require("./review-items");
+const { markdown, age, folderFor, sameRepository, itemTab, note } = require("./review-items");
 const reviewActions = require("./review-actions");
 const buildIssue = require("./build-issue");
 const rpc = require("./rpc");
@@ -281,16 +273,24 @@ function relatedRow(issue, pull, index, open) {
   );
 }
 
-function stateControl(model) {
+function stateControl(model, narrow) {
   const { issue, ui: view } = model;
   const current = issue.state;
   const color = issueColor(current);
   if (!current) return null;
-  if (!model.setState || (issue.states?.length ?? 0) < 2)
+  if (!model.setState || (issue.states?.length ?? 0) < 2) {
+    if (narrow) {
+      return ui.tooltip({ text: current.name ?? "" }, [
+        row({ key: "issue-state", h: 28, px: 4, align: "center", shrink: false }, [
+          icon(issueSymbol(current), color, 14, "info"),
+        ]),
+      ]);
+    }
     return row({ key: "issue-state", h: 28, px: 8, gap: 6, align: "center", shrink: false }, [
       icon(issueSymbol(current), color, 14, "info"),
       label(current?.name ?? "", "control", { color: "text-strong" }),
     ]);
+  }
   const trigger = selectTrigger({
     key: "issue-state",
     title: "State",
@@ -298,6 +298,7 @@ function stateControl(model) {
     symbol: issueSymbol(current),
     symbolColor: color,
     open: view.states,
+    compact: true,
     disabled: !!model.busy,
     onPress: () => {
       view.states = true;
@@ -429,8 +430,20 @@ function render(input, model) {
   const assignees = (issue.assignees ?? []).map(nameOf).filter(Boolean);
   const count = issue.commentCount ?? comments.length;
 
+  const pad = narrow ? 14 : 18;
+  const headerLeft = model.back || !input.standalone ? 8 : pad;
+  const headerRight = !input.standalone ? 12 : pad;
   const header = row(
-    { key: "issue-header", w: "full", h: 32, gap: 4, align: "center", shrink: false },
+    {
+      key: "issue-header",
+      w: "full",
+      h: 44,
+      pl: headerLeft,
+      pr: headerRight,
+      gap: 4,
+      align: "center",
+      shrink: false,
+    },
     [
       model.back
         ? iconButton({
@@ -463,7 +476,7 @@ function render(input, model) {
         ],
       ),
       box({ grow: 1 }),
-      stateControl(model),
+      stateControl(model, narrow),
       !narrow && count > 0
         ? row({ key: "issue-count", h: 28, px: 6, gap: 4, align: "center", shrink: false }, [
             icon("comment", "icon-weak", 13),
@@ -495,6 +508,7 @@ function render(input, model) {
   );
 
   return col({ key: "issue-" + issue.url, w: "full", grow: 1, minH: 0 }, [
+    header,
     col(
       {
         key: "issue-scroll",
@@ -502,13 +516,12 @@ function render(input, model) {
         grow: 1,
         minH: 0,
         scrollY: true,
-        px: narrow ? 14 : 18,
-        pt: 8,
+        px: pad,
+        pt: 4,
         pb: 16,
         gap: 14,
       },
       [
-        header,
         col({ key: "issue-intro", w: "full", gap: 6, shrink: false }, [
           label(issue.title, "title", { wrap: true, selectable: true, size: 16, lineHeight: 22 }),
           row({ w: "full", gap: 6, align: "center", minW: 0 }, [
@@ -598,7 +611,6 @@ function render(input, model) {
           : null,
       ],
     ),
-    model.composer ? divider() : null,
     model.composer ? composer(model) : null,
     actions?.overlay,
   ]);

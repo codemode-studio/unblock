@@ -124,7 +124,17 @@ function close(panel, tab, onClose) {
   }
 }
 
-function picker(panel, thread, height, preview, live, terminal, browser) {
+function picker(
+  panel,
+  thread,
+  height,
+  preview,
+  live,
+  terminal,
+  browser,
+  hasPullRequest,
+  hasLinkedItems,
+) {
   const { threadId, noProject } = thread;
   const available = live
     ? liveSurfaces.filter(
@@ -134,7 +144,11 @@ function picker(panel, thread, height, preview, live, terminal, browser) {
           (browser || kind !== "browser"),
       )
     : surfaces;
-  const shortcuts = live ? available : choices;
+  const isEnabled = (kind) =>
+    Boolean(kind) &&
+    (kind !== "pull-request" || hasPullRequest) &&
+    (kind !== "linked" || hasLinkedItems);
+  const shortcuts = available.filter(({ kind }) => isEnabled(kind));
   function choose(kind) {
     panel.tabs = panel.tabs.filter((tab) => tab.kind !== "picker");
     openSurface(panel, threadId, kind, live, preview);
@@ -142,7 +156,8 @@ function picker(panel, thread, height, preview, live, terminal, browser) {
   const list = col(
     { ...ui.track, key: "surface-list", w: "full", maxW: 320, gap: 2 },
     available.map(({ kind, title, symbol, key }) => {
-      const color = kind ? "text-weak" : "text-weaker";
+      const enabled = isEnabled(kind);
+      const color = enabled ? "text-weak" : "text-weaker";
       return row(
         {
           key: "surface-" + symbol,
@@ -152,7 +167,7 @@ function picker(panel, thread, height, preview, live, terminal, browser) {
           gap: 6,
           align: "center",
           radius: ui.tabRadius,
-          ...(kind
+          ...(enabled
             ? {
                 role: "button",
                 label: title,
@@ -160,12 +175,16 @@ function picker(panel, thread, height, preview, live, terminal, browser) {
                 hover: "surface-hover",
                 onPress: () => choose(kind),
               }
-            : {}),
+            : {
+                role: "button",
+                label: title,
+                disabled: true,
+              }),
         },
         [
-          icon(symbol, kind ? "icon-base" : "icon-weaker", 14),
+          icon(symbol, enabled ? "icon-base" : "icon-weaker", 14),
           label(title, "control", { color, grow: 1 }),
-          !live && (kind === "diff" || kind === "pull-request")
+          !live && enabled && (kind === "diff" || kind === "pull-request")
             ? ui.slot({
                 name: "git.summary",
                 id: "summary-" + kind + "-" + threadId,
@@ -316,7 +335,17 @@ function layout(
   thread,
   project,
   chrome,
-  { preview, projects, connected, confirmEnd, terminal = true, browser = true, onCloseTab },
+  {
+    preview,
+    projects,
+    connected,
+    confirmEnd,
+    terminal = true,
+    browser = true,
+    hasPullRequest,
+    hasLinkedItems,
+    onCloseTab,
+  },
 ) {
   const live = connected !== undefined;
   const threadId = thread?.threadId;
@@ -369,6 +398,11 @@ function layout(
   const active = visible ? panel.active : null;
   const sourceItem =
     active?.kind === "linked" || active?.kind === "issue" || active?.kind === "pull-request";
+  const codeNeedsSize =
+    active?.kind === "code" &&
+    /\.(md|html?|glb|gltf|stl|obj|blend|png|jpe?g|gif|webp|svg|bmp|ico|avif)$/i.test(
+      active.path ?? "",
+    );
   const slotInput =
     active && active.kind !== "picker"
       ? {
@@ -403,17 +437,21 @@ function layout(
           ...(active.kind === "browser" ||
           active.kind === "terminal" ||
           sourceItem ||
+          codeNeedsSize ||
           (active.kind === "code" && panelWidth < 128)
             ? { width: panelWidth }
             : {}),
           ...(active.kind === "browser" ||
           active.kind === "terminal" ||
           sourceItem ||
+          codeNeedsSize ||
           (active.kind === "code" && panelHeight < 196)
             ? { height: panelHeight }
             : {}),
         }
       : null;
+  const pullRequestLinked = hasPullRequest ?? Boolean(thread?.pullRequest);
+  const linkedItemsPresent = hasLinkedItems ?? Boolean(pullRequestLinked || thread?.issues?.length);
   const content = visible
     ? ui.motion(
         {
@@ -460,7 +498,17 @@ function layout(
             box({ w: "full", h: 1, shrink: false, fill: "border-weak" }),
             ui.motion({ key: "panel-body", w: "full", grow: 1, minH: 0 }, [
               active.kind === "picker"
-                ? picker(panel, thread, chrome.height, preview, live, terminal, browser)
+                ? picker(
+                    panel,
+                    thread,
+                    chrome.height,
+                    preview,
+                    live,
+                    terminal,
+                    browser,
+                    pullRequestLinked,
+                    linkedItemsPresent,
+                  )
                 : ui.slot({
                     name: "panel.right",
                     id: "surface-" + threadId + "-" + active.id,

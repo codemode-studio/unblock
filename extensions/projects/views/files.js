@@ -165,7 +165,7 @@ function tailRow(item) {
         wrap: true,
       }),
       item.retry
-        ? ui.button({ key: "files-retry", title: "Try again", onPress: item.retry })
+        ? ui.button({ key: "files-retry", title: "Try again", compact: true, onPress: item.retry })
         : null,
     ]);
   return label(item.text, "control", { pad: 12, shrink: false });
@@ -267,6 +267,8 @@ function files({ threadId, tab, workspace, open }) {
           onEscape: clear,
         },
         state.query ? clear : null,
+        false,
+        true,
       ),
       ui.toolbarActions([
         iconButton({

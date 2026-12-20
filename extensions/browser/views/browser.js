@@ -12,13 +12,14 @@ function addressBar(state, url, go, normalizeLocally) {
   const size = {
     grow: 1,
     minW: 0,
-    h: 32,
+    h: ui.toolbarLayout.size,
     px: 10,
     align: "center",
     gap: 8,
     fill: "bg-base",
     shadow: "input",
     radius: radius.lg,
+    clip: true,
   };
   if (state.editing)
     return row({ ...size, key: "browser-edit" }, [
@@ -31,6 +32,7 @@ function addressBar(state, url, go, normalizeLocally) {
           autoFocus: true,
           selectAll: true,
           transient: true,
+          maxLines: 1,
           initial: url ?? "",
           onSubmit: ({ text }) => {
             const value = text.trim();
@@ -143,10 +145,11 @@ function renderLive(input) {
       }),
     ]),
     browser.error
-      ? ui.feedback("browser-error", browser.error, {
-          inline: true,
-          dismiss: browser.clearError,
-        })
+      ? box({ w: "full", px: 12, py: 8, shrink: false }, [
+          ui.feedback("browser-error", browser.error, {
+            dismiss: browser.clearError,
+          }),
+        ])
       : null,
     box(
       {
@@ -175,6 +178,7 @@ function renderLive(input) {
               ui.button({
                 key: "browser-open",
                 title: "Enter URL",
+                compact: true,
                 onPress: () => {
                   state.editing = true;
                 },
@@ -268,6 +272,7 @@ module.exports = (input) => {
             ui.button({
               key: "browser-open",
               title: url ? "Change URL" : "Enter URL",
+              compact: true,
               onPress: () => {
                 state.editing = true;
               },

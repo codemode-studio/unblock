@@ -223,6 +223,23 @@ function markOccupied(threadId) {
   emptyThreads.delete(threadId);
 }
 
+function syncLinkedSurfaces(thread) {
+  if (!thread?.id) return;
+  const hasLinkedFields =
+    Array.isArray(thread.issues) ||
+    Array.isArray(thread.pullRequests) ||
+    thread.linkedPullRequest !== undefined ||
+    thread.branchPullRequest !== undefined;
+  if (!hasLinkedFields) return;
+  const hasExplicitPullRequest = Boolean(
+    thread.linkedPullRequest ||
+    thread.pullRequests?.some((entry) => entry.source !== "stack-dismissed"),
+  );
+  const hasPullRequest = hasExplicitPullRequest || Boolean(thread.branchPullRequest);
+  const hasLinkedItems = hasExplicitPullRequest || Boolean(thread.issues?.length);
+  timeline.patch(thread.id, { linkedSurfaces: { hasPullRequest, hasLinkedItems } });
+}
+
 function apply(item) {
   if (item.kind === "snapshot") {
     loadError = null;
@@ -250,6 +267,7 @@ function apply(item) {
     run = resolveRun();
     meter = context(item.projection, runs);
     selectedThread = item.projection.thread;
+    syncLinkedSurfaces(selectedThread);
     if (selectedThread?.title) {
       const {
         title,
@@ -307,6 +325,7 @@ function apply(item) {
       const linkedChanged = type === "thread.issue-synced" || type === "thread.pull-request-synced";
       const settledChanged = selectedThread?.settledOverride !== payload.settledOverride;
       selectedThread = payload;
+      if (linkedChanged) syncLinkedSurfaces(selectedThread);
       return settledChanged || linkedChanged;
     }
     if (runChanged) {

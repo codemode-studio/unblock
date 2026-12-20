@@ -47,7 +47,9 @@ module.exports = {
     if (tab.kind === "terminal" || tab.kind === "files" || tab.kind === "code")
       context.workspace = workspace(snapshots, diffs, input);
     if (tab.kind === "pull-request" || tab.kind === "linked" || tab.kind === "issue")
-      context.review = sourceControl(snapshots.reviews, context, threadView.git);
+      context.review = sourceControl(snapshots.reviews, context, threadView.git, (status) =>
+        threadView.patch(threadId, status),
+      );
     const git = threadView.git(threadId);
     return surfaces[tab.kind]({
       ...context,
@@ -60,7 +62,7 @@ module.exports = {
         const draft = "Build " + title + "\n" + issue.url;
         const id = threadView.startThread(project, title, input.selection, { draft });
         snapshots.reviews[id] = { issues: [issue] };
-        threadView.patch(id, { openPanel: "linked" });
+        threadView.patch(id, { openPanel: "linked", hasPullRequest: false, hasLinkedItems: true });
       },
       open: (openPanel) => threadView.patch(threadId, { openPanel }),
       title: (title) => threadView.patch(threadId, { panelTitle: { tabId: tab.id, title } }),

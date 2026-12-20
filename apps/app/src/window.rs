@@ -800,6 +800,24 @@ impl Window {
         ]
         .map(|json| Data::from_json(&serde_json::from_str(json).expect("fixture snapshot")));
         let sidebar = Data::from_json(&sidebar);
+        let review_links: serde_json::Map<String, serde_json::Value> =
+            serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(include_str!(
+                "../fixtures/source-control.json"
+            ))
+            .expect("reviews")
+            .into_iter()
+            .map(|(id, entry)| {
+                let pr = entry.get("pullRequest").is_some_and(|v| !v.is_null());
+                let issues = entry
+                    .get("issues")
+                    .and_then(|v| v.as_array())
+                    .is_some_and(|list| !list.is_empty());
+                (
+                    id,
+                    serde_json::json!({ "hasPullRequest": pr, "hasLinkedItems": pr || issues }),
+                )
+            })
+            .collect();
         let data = vec![
             sidebar,
             providers.clone(),
@@ -807,6 +825,7 @@ impl Window {
             spaces,
             Data::from_json(&session["now"]),
             Data::from_json(&session["previews"]),
+            Data::from_json(&serde_json::Value::Object(review_links)),
         ];
         let slot = slot_node(rows.clone(), move |name, key, args, renderer| {
             let input = args[0].clone();

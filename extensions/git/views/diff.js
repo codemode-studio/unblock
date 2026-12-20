@@ -129,7 +129,7 @@ function pendingComparison() {
       exit: "none",
     },
     [
-      row({ w: "full", h: 52, align: "center" }, [bar(112)]),
+      row({ w: "full", h: 44, align: "center" }, [bar(112)]),
       box(
         {
           w: "full",
@@ -153,10 +153,12 @@ function toolbar(state, refresh) {
   const dismiss = () => {
     state.menu = false;
   };
-  return row({ w: "full", px: 12, h: 52, gap: 10, align: "center", shrink: false }, [
+  return row({ w: "full", pl: 8, pr: 12, h: 44, gap: 10, align: "center", shrink: false }, [
     row(
       {
         ...ui.control,
+        h: ui.toolbarLayout.size,
+        px: 10,
         key: "diff-scope",
         role: "button",
         label: source.title,
@@ -550,7 +552,7 @@ module.exports = {
       : null;
     if (state.error) {
       return col({ key: "diff-view", grow: 1, w: "full" }, [
-        row({ w: "full", px: 12, h: 52, align: "center", justify: "end" }, [refresh]),
+        row({ w: "full", pl: 8, pr: 12, h: 44, align: "center", justify: "end" }, [refresh]),
         label(state.error, "body", {
           key: "diff-error",
           color: "status-danger",
