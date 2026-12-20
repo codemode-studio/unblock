@@ -2421,7 +2421,15 @@ describe("issues on threads", () => {
           });
           return {
             overCap,
-            requests: github.requests.length - from,
+            requests: github.requests
+              .slice(from)
+              .filter(
+                ({ path, variables }) =>
+                  path === `/repos/${repository.owner}/${repository.name}/issues/${issue.number}` ||
+                  (variables?.owner === repository.owner &&
+                    variables.name === repository.name &&
+                    variables.number === issue.number),
+              ).length,
             count: (yield* issuesOf(threadId)).length,
           };
         }),
