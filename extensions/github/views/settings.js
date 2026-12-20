@@ -89,6 +89,7 @@ module.exports = function createGithubSettingsViews(host, folder) {
   function resetAll() {
     for (const entry of byHost.values()) {
       entry.epoch++;
+      entry.settings = null;
       entry.data = null;
       entry.loaded = false;
       entry.readKey = null;
@@ -280,6 +281,14 @@ module.exports = function createGithubSettingsViews(host, folder) {
         syncScope(state);
         const hostName = state.section?.props?.host || "github.com";
         const entry = entryFor(hostName);
+        if (entry.settings !== state.settings) {
+          entry.settings = state.settings;
+          entry.readKey = null;
+          entry.data = null;
+          entry.loaded = false;
+          entry.revealed = false;
+          entry.copied = false;
+        }
         if (
           !entry.loaded &&
           !entry.readKey &&

@@ -582,7 +582,8 @@ fn provider_accounts_require_a_specific_space() {
         &mut rt,
         &read,
         json!([
-            {"id":"agent-codex.program","extensionId":"agent-codex","title":"Executable","schema":{"type":"string"},"default":"codex","value":"codex","layer":"user","ui":{"page":"providers","mono":true}}
+            {"id":"agent-codex.program","extensionId":"agent-codex","title":"Executable","schema":{"type":"string"},"default":"codex","value":"codex","layer":"user","ui":{"page":"providers","mono":true}},
+            {"id":"agent-codex.instances","extensionId":"agent-codex","title":"Instances","default":[],"value":[{"id":"codex-work","name":"Office","home":"/existing"}],"layer":"user"}
         ]),
     );
     let mut catalog = setup_catalog();
@@ -597,6 +598,12 @@ fn provider_accounts_require_a_specific_space() {
     setup_click(&mut rt, "provider-add");
     assert!(rt.find("add-provider-card-codex").is_some());
     assert!(!shows(&rt, "Signed in") && !shows(&rt, "Sign in required"));
+    setup_click(&mut rt, "add-provider-card-codex");
+    setup_click(&mut rt, "add-identity-save");
+    let save = next_page_rpc(&rx, "settings.set");
+    let list = &save["params"]["input"]["value"];
+    assert_eq!(list[0]["home"], "/existing");
+    assert_eq!(list[1]["id"], "codex-work-2");
 }
 
 #[test]

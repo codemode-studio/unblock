@@ -781,9 +781,17 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
     return !ctx.connected || !!ctx.defaultsPending;
   }
 
+  function identityIds() {
+    const ids = new Set((providers ?? []).map((item) => item.id));
+    for (const { extension } of Object.values(runtimes)) {
+      for (const item of instancesFor(extension)) ids.add(item.id);
+    }
+    for (const item of customAcpAgents()) ids.add(item.id);
+    return ids;
+  }
+
   function makeIdentityDraft(provider, mode) {
     const info = runtimeFor(provider);
-    const existingIds = new Set((providers ?? []).map((item) => item.id));
     const current = instanceConfigFor(provider);
     const adding = mode === "add";
     const defaultLabel = adding
@@ -794,7 +802,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
           info
             ? (provider.driver === "claudeAgent" ? "claude" : provider.driver) + "-work"
             : provider.id,
-          existingIds,
+          identityIds(),
         )
       : provider.id;
     const pathValue = info
@@ -841,8 +849,14 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
         "Instance ID must start with a letter and use letters, digits, '-' or '_'.";
       return;
     }
-    const existingIds = new Set((providers ?? []).map((item) => item.id));
-    if (draft.mode === "add" && draft.kind === "runtime" && existingIds.has(trimmedId)) {
+    const isDefaultKnown =
+      draft.kind === "acp" &&
+      draft.mode === "add" &&
+      trimmedId === draft.provider.id &&
+      trimmedName === draft.provider.name &&
+      !draft.accentColor &&
+      (!trimmedPath || trimmedPath === draft.provider.id);
+    if (draft.mode === "add" && !isDefaultKnown && identityIds().has(trimmedId)) {
       draft.validationError = "An instance with ID '" + trimmedId + "' already exists.";
       return;
     }
@@ -883,12 +897,6 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
       });
       return;
     }
-    const isDefaultKnown =
-      draft.mode === "add" &&
-      trimmedId === draft.provider.id &&
-      trimmedName === draft.provider.name &&
-      !draft.accentColor &&
-      (!trimmedPath || trimmedPath === draft.provider.id);
     if (isDefaultKnown) {
       const enabled = enabledAcpIds();
       const next = enabled.includes(trimmedId) ? enabled : [...enabled, trimmedId];
@@ -1622,7 +1630,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
                   draft.label = text;
                   draft.validationError = null;
                   if (!draft.idTouched && !idReadOnly) {
-                    draft.id = slugifyId(text, draft.id);
+                    draft.id = nextUniqueId(slugifyId(text, draft.id), identityIds());
                     draft.idVersion = ++fieldVersion;
                   }
                 },

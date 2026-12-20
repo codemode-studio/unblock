@@ -2164,6 +2164,22 @@ fn github_settings_account_picker_honors_space_all_spaces_other_space_and_projec
             Some(true),
         ),
     );
+    deliver(
+        &mut rt,
+        watch["id"].as_str().unwrap(),
+        json!({"_tag":"Changed","setting":host_user.clone()}),
+    );
+    let changed = next_page_rpc(&rx, "source-control.accounts");
+    assert_eq!(changed["space"], watch["id"]);
+    reply(
+        &mut rt,
+        &changed,
+        accounts_payload(
+            json!({"login": "alpha-shared", "source": "command", "by": "host"}),
+            Some(false),
+        ),
+    );
+    assert!(rt.find("github-account-reset").is_none());
     setup_click(&mut rt, "github-account-select");
     setup_click(&mut rt, "github-account-option-0");
     let choose_lab = next_page_rpc(&rx, "source-control.chooseAccount");
