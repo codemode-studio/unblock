@@ -3051,8 +3051,7 @@ fn assistant_message_footer_copy_fork_navigation_and_streaming_visibility() {
     );
 }
 
-#[test]
-fn assistant_reply_quote_bar_prepends_excerpt_and_supports_dismiss() {
+fn reply_thread() -> (Runtime<Window>, Receiver<Value>) {
     let (mut rt, rx, stream) = active_thread();
     deliver(
         &mut rt,
@@ -3061,8 +3060,12 @@ fn assistant_reply_quote_bar_prepends_excerpt_and_supports_dismiss() {
             "kind": "snapshot",
             "projection": {
                 "thread": { "id": "t" },
-                "runs": [{ "id": "r1", "status": "completed", "completedAt": "2026-12-17T15:43:00.000Z" }],
+                "runs": [
+                    { "id": "r0", "status": "completed", "completedAt": "2026-12-17T15:42:00.000Z" },
+                    { "id": "r1", "status": "completed", "completedAt": "2026-12-17T15:43:00.000Z" }
+                ],
                 "visibleTurnItems": [
+                    { "item": { "id": "a0", "messageId": "m-a0", "type": "assistant_message", "phase": "final_answer", "runId": "r0", "text": "Start with the command.", "status": "completed" } },
                     { "item": { "id": "u1", "messageId": "m-u1", "type": "user_message", "runId": "r1", "text": "How should we wire services?" } },
                     { "item": { "id": "a1", "messageId": "m-a1", "type": "assistant_message", "phase": "final_answer", "runId": "r1", "text": "Use Effect 4 layers for service wiring.\nKeep platform adapters at the boundary.", "status": "completed", "streaming": false, "completedAt": "2026-12-17T15:43:00.000Z" } }
                 ]
@@ -3071,6 +3074,12 @@ fn assistant_reply_quote_bar_prepends_excerpt_and_supports_dismiss() {
     );
     rt.frame(0.3);
     let _ = rx.try_iter().collect::<Vec<_>>();
+    (rt, rx)
+}
+
+#[test]
+fn assistant_reply_quote_bar_prepends_excerpt_and_supports_dismiss() {
+    let (mut rt, rx) = reply_thread();
 
     // Click Reply to attach quote bar above the composer
     rt.click("reply-msg-a1");
@@ -3097,26 +3106,124 @@ fn assistant_reply_quote_bar_prepends_excerpt_and_supports_dismiss() {
         "dismiss button must clear the reply quote bar"
     );
 
-    // Re-attach Reply, type a follow-up, and send -> prepends blockquote and clears reply bar
+    let send_req = send_reply(&mut rt, &rx);
+    assert!(
+        rt.find("composer-reply-bar").is_none(),
+        "sending a reply must clear the reply target"
+    );
+    assert_eq!(
+        send_req["params"]["input"]["text"],
+        "> Use Effect 4 layers for service wiring.\n> Keep platform adapters at the boundary.\n\nCan you show an example?"
+    );
+}
+
+fn send_reply(rt: &mut Runtime<Window>, rx: &Receiver<Value>) -> Value {
     rt.click("reply-msg-a1");
     rt.frame(0.1);
     assert!(rt.find("composer-reply-bar").is_some());
     rt.click("composer-t");
     rt.paste("Can you show an example?");
-    rt.frame(0.05);
+    rt.frame(0.1);
     rt.click("send");
     rt.frame(0.1);
+    let send = rx.recv_timeout(std::time::Duration::from_secs(3)).unwrap();
+    assert_eq!(send["params"]["id"], "threads.send");
+    send
+}
 
-    assert!(
-        rt.find("composer-reply-bar").is_none(),
-        "sending a reply must clear the reply target"
-    );
-    let send_req = rx.try_recv().expect("expected threads.send RPC");
-    assert_eq!(send_req["params"]["id"], "threads.send");
+#[test]
+fn a_refused_reply_restores_its_draft_and_reply_bar_without_overwriting_newer_input() {
+    let (mut rt, rx) = reply_thread();
+    let refuse = |rt: &mut Runtime<Window>, send: &Value| {
+        receive(
+            rt,
+            Data::from_json(&json!({"id": send["id"], "error": {"message": "Agent unavailable"}})),
+        );
+        rt.frame(0.1);
+    };
+
+    let first = send_reply(&mut rt, &rx);
+    refuse(&mut rt, &first);
+    assert!(shows(&rt, "Agent unavailable"));
     assert_eq!(
-        send_req["params"]["input"]["text"],
-        "> Use Effect 4 layers for service wiring.\n> Keep platform adapters at the boundary.\n\nCan you show an example?"
+        rt.state.text_fields["composer-t"].text,
+        "Can you show an example?"
     );
+    assert!(rt.find("composer-reply-bar").is_some());
+
+    rt.click("send");
+    rt.frame(0.1);
+    let retry = rx.try_recv().expect("retried threads.send");
+    assert_eq!(retry["params"]["id"], "threads.send");
+    assert_eq!(
+        retry["params"]["input"]["text"],
+        first["params"]["input"]["text"]
+    );
+
+    rt.click("composer-t");
+    rt.paste("A newer thought");
+    rt.frame(0.1);
+    refuse(&mut rt, &retry);
+    assert_eq!(rt.state.text_fields["composer-t"].text, "A newer thought");
+    assert!(rt.find("composer-reply-bar").is_none());
+    assert!(rt.find("copy-unsent").is_some());
+
+    let (mut rt, rx) = reply_thread();
+    let pending = send_reply(&mut rt, &rx);
+    rt.click("reply-msg-a0");
+    rt.frame(0.1);
+    refuse(&mut rt, &pending);
+    assert!(rt.state.text_fields["composer-t"].text.is_empty());
+    assert_eq!(
+        element(&rt, "composer-reply-preview").text.as_deref(),
+        Some("Start with the command.")
+    );
+    assert!(rt.find("copy-unsent").is_some());
+}
+
+#[test]
+fn a_reply_interrupted_by_reopening_keeps_its_quote_separate_from_the_draft() {
+    let workspace = crate::persistent::Workspace {
+        home: crate::scratch_path("interrupted-reply"),
+        space: "test".into(),
+        socket: "unused".into(),
+    };
+    std::fs::create_dir_all(workspace.home.join("spaces/test")).unwrap();
+    let (mut rt, rx) = reply_thread();
+    rt.update(|s, _| s.restore_session(workspace.session()).unwrap());
+    let send = send_reply(&mut rt, &rx);
+    drop(rt);
+
+    let (mut rt, rx) = live_runtime();
+    rt.update(|s, _| s.restore_session(workspace.session()).unwrap());
+    let stream = connect_thread(&mut rt, &rx);
+    let check = rx.try_recv().unwrap();
+    assert_eq!(check["params"]["id"], "threads.checkSend");
+    answer_projects(&mut rt, &rx);
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","projection":{"runs":[],"visibleTurnItems":[]}}),
+    );
+    reply(
+        &mut rt,
+        &check,
+        json!({"recorded":false,"messageId":"sent:missing"}),
+    );
+    assert_eq!(
+        rt.state.text_fields["composer-t"].text,
+        "Can you show an example?"
+    );
+    assert!(rt.find("composer-reply-bar").is_some());
+    rt.click("send");
+    rt.frame(0.1);
+    let retry = rx.recv_timeout(std::time::Duration::from_secs(3)).unwrap();
+    assert_eq!(
+        retry["params"]["input"]["text"],
+        send["params"]["input"]["text"]
+    );
+    drop(rt);
+    std::fs::remove_dir_all(workspace.home).unwrap();
 }
 
 #[test]

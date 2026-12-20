@@ -371,7 +371,7 @@ function updatesWork(item) {
 
 function recover(reason, interrupted) {
   const preview = interrupted && submission.clientId ? submission : null;
-  const { threadId, clientId, text, attachments: files } = submission;
+  const { threadId, clientId, text, reply, attachments: files } = submission;
   const key = submission.draftId ?? threadId;
   submission = null;
   const send = {
@@ -381,6 +381,7 @@ function recover(reason, interrupted) {
     clientId: interrupted ? clientId : null,
     preview,
     reattach: interrupted ? files?.map((file) => file.name) : undefined,
+    reply,
   };
   recoveries.set(key, send);
   if (preview) return;
@@ -396,14 +397,33 @@ function recover(reason, interrupted) {
     send.restoredFiles = true;
   }
   refresh();
-  return { restoreDraft: key, text };
+  return restoreDraft(key, send);
+}
+
+function restoreDraft(key, send) {
+  if (timeline.replyTarget(key)) return keepDraft(key);
+  if (!send.reply) return { restoreDraft: key, text: send.text };
+  timeline.restoreReply(key, send.reply.target);
+  return { restoreDraft: key, text: send.reply.text };
+}
+
+function keepDraft(threadId) {
+  const send = recoveries.get(threadId);
+  if (!send) return;
+  send.edited = true;
+  if (send.reply) timeline.dropReply(threadId, send.reply.target);
+  if (send.reattach?.length) attachments.dismissMissing(threadId);
+  if (send.restoredFiles) send.reattach = attachments.take(threadId)?.map((file) => file.name);
 }
 
 function confirmed(threadId) {
   const send = recoveries.get(threadId);
   recoveries.delete(threadId);
   if (send.reattach?.length && !send.preview) attachments.dismissMissing(threadId);
-  if (!send.preview && !send.edited && send.text) return { clearDraft: threadId };
+  if (!send.preview && !send.edited && send.text) {
+    if (send.reply) timeline.dropReply(threadId, send.reply.target);
+    return { clearDraft: threadId };
+  }
 }
 
 function recoveryFor(threadId) {
@@ -506,7 +526,7 @@ function sendSubmitted(queued) {
   );
 }
 
-function submit(threadId, text, primary) {
+function submit(threadId, text, primary, reply) {
   if (pending) return;
   const key = threadId === "new" ? draftId : threadId;
   if (!recoveries.get(key)?.edited) recoveries.delete(key);
@@ -514,7 +534,7 @@ function submit(threadId, text, primary) {
   find = null;
   const before = new Set();
   for (const item of items.values()) if (item.type === "user_message") before.add(item.id);
-  submission = { threadId, text, before, attachments: attachments.take(key) };
+  submission = { threadId, text, reply, before, attachments: attachments.take(key) };
   if (threadId === "new") {
     submission.draftVersion = activeDraft;
     submission.draftId = key;
@@ -973,7 +993,7 @@ function receive(frame) {
       send.preview = null;
       if (send.reattach?.length) attachments.requireFiles(threadId, send.reattach);
       if (threadId === active) refresh();
-      return { restoreDraft: threadId, text: send.text };
+      return restoreDraft(threadId, send);
     }
   }
   if (deletion?.key && frame.id === deletion.key) return checkedDeletion(frame);
@@ -1676,7 +1696,7 @@ function content(view, input, drawing) {
             },
             text,
           )
-      : (text, primary) => submit(threadId, text, primary),
+      : (text, primary, _mentions, reply) => submit(threadId, text, primary, reply),
     stop: pending ? undefined : () => command("threads.interrupt", { threadId, runId: running.id }),
     fork: bot
       ? null
@@ -1809,12 +1829,24 @@ module.exports = {
     for (const [key, send] of recoveries) {
       if (send.recorded) continue;
       const { text, clientId, edited, reattach, groupId } = send;
-      sends.push({ key, text, clientId, edited, reattach, groupId, preview: !!send.preview });
+      const reply =
+        send.preview || timeline.replyTarget(key) === send.reply?.target ? send.reply : undefined;
+      sends.push({
+        key,
+        text,
+        clientId,
+        edited,
+        reattach,
+        groupId,
+        reply,
+        preview: !!send.preview,
+      });
     }
     if (submission && !submission.messageId) {
       sends.push({
         key: submission.draftId ?? submission.threadId,
         text: submission.text,
+        reply: submission.reply,
         clientId: submission.clientId,
         groupId: submission.draftId ? created?.input.groupId : undefined,
         preview: true,
@@ -1831,6 +1863,12 @@ module.exports = {
     for (const send of state.sends) {
       if (typeof send?.key !== "string" || !send.key || typeof send.text !== "string") continue;
       const { key, text } = send;
+      const reply =
+        typeof send.reply?.text === "string" &&
+        typeof send.reply.target?.quote === "string" &&
+        typeof send.reply.target.preview === "string"
+          ? send.reply
+          : undefined;
       const clientId = typeof send.clientId === "string" ? send.clientId : null;
       const reattach = Array.isArray(send.reattach)
         ? send.reattach.filter((name) => typeof name === "string").slice(0, 100)
@@ -1839,10 +1877,11 @@ module.exports = {
           : [];
       if (send.preview && !clientId) {
         if (reattach.length) attachments.requireFiles(key, reattach);
-        restore.push({ restoreDraft: key, text });
-      }
+        restore.push(restoreDraft(key, { text, reply }));
+      } else if (!send.preview && reply) timeline.restoreReply(key, reply.target);
       recoveries.set(key, {
         text,
+        reply,
         clientId,
         groupId: typeof send.groupId === "string" ? send.groupId : undefined,
         preview: send.preview && clientId ? { text, threadId: key, clientId } : null,
@@ -1854,13 +1893,7 @@ module.exports = {
     }
     return restore;
   },
-  keepDraft(threadId) {
-    const send = recoveries.get(threadId);
-    if (!send) return;
-    send.edited = true;
-    if (send.reattach?.length) attachments.dismissMissing(threadId);
-    if (send.restoredFiles) send.reattach = attachments.take(threadId)?.map((file) => file.name);
-  },
+  keepDraft,
   drain() {
     return outgoing.splice(0);
   },

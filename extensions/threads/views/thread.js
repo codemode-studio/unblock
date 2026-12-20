@@ -3422,7 +3422,8 @@ function composer(thread, request, providers, actions, draftControls, failure, i
       state.composerText = "";
     }
     if (draftControls) draftControls.submit(outgoing, picked.selection());
-    else if (actions) actions.send(outgoing, primary, mentions);
+    else if (actions)
+      actions.send(outgoing, primary, mentions, reply && { target: reply, text: message });
     else send(thread, outgoing, picked.selection());
   };
 
@@ -3658,6 +3659,15 @@ module.exports = {
     now = timestamp;
   },
   patch,
+  replyTarget: (threadId) => local.get(threadId)?.replyTo,
+  restoreReply(threadId, target) {
+    const state = stateOf(threadId);
+    state.replyTo ??= target;
+  },
+  dropReply(threadId, target) {
+    const state = stateOf(threadId);
+    if (state.replyTo === target) state.replyTo = null;
+  },
   startThread,
   draft,
   draftProject,
