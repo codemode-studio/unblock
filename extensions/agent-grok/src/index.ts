@@ -130,15 +130,12 @@ export default Extension.make({
       }
     >();
 
-    const entries = Effect.map(
-      Effect.all({
-        program: Setting.get(Program),
-        launchArguments: Setting.get(LaunchArguments),
-        home: Setting.get(Home),
-        instances: Setting.get(Instances),
-      }),
-      (input) => Provider.resolveInstances(DEFAULT_IDENTITY, Program.default, input),
-    );
+    const entries = Provider.readInstances(DEFAULT_IDENTITY, {
+      program: Program,
+      launchArguments: LaunchArguments,
+      home: Home,
+      instances: Instances,
+    });
 
     let triggerRefresh: Effect.Effect<void> = Effect.void;
     const offer = (

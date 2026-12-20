@@ -545,8 +545,8 @@ fn open_provider_settings() -> (Runtime<Window>, Receiver<Value>) {
           {"id":"threads.modelPresets","extensionId":"threads","value":[{"id":"local","instanceId":"scripted","model":"scripted-model"}],"layer":"space","ui":{"page":"providers","scopes":["user","space"],"hidden":true}},
           {"id":"agent-codex.program","extensionId":"agent-codex","title":"Executable","schema":{"type":"string"},"default":"codex","value":"codex","layer":"default","ui":{"page":"providers","mono":true}},
           {"id":"agent-codex.launchArguments","extensionId":"agent-codex","title":"Launch arguments","schema":{"type":"string"},"default":"","value":"","layer":"default","ui":{"page":"providers","mono":true}},
-          {"id":"agent-claude.program","extensionId":"agent-claude","title":"Executable","schema":{"type":"string"},"default":"claude","value":"claude","layer":"default","ui":{"page":"providers","mono":true}},
-          {"id":"agent-claude.instances","extensionId":"agent-claude","value":[{"id":"claudeAgent","name":"Claude Code","home":"~/Work profile","program":"~/bin/claude-dev"}],"layer":"space","ui":{"page":"providers","hidden":true}},
+          {"id":"agent-claude.program","extensionId":"agent-claude","title":"Executable","schema":{"type":"string"},"default":"claude","value":"claude","layer":"default","ui":{"page":"providers","scopes":["user","space"],"mono":true}},
+          {"id":"agent-claude.instances","extensionId":"agent-claude","value":[{"id":"claudeAgent","name":"Claude Code","home":"~/Work profile","program":"~/bin/claude-dev"}],"layer":"space","ui":{"page":"providers","scopes":["user","space"],"hidden":true}},
         ]),
     );
     reply(&mut rt, &ui, standard_settings_ui());
@@ -630,7 +630,7 @@ fn provider_launch_changes_hide_the_previous_account_until_rechecked() {
 
 #[test]
 fn provider_login_uses_the_selected_spaces_executable_and_account_folder() {
-    let (mut rt, _rx) = open_provider_settings();
+    let (mut rt, rx) = open_provider_settings();
     let clipboard = rune::clipboard::memory();
     rt.use_clipboard(&clipboard);
     setup_click(&mut rt, "provider-claudeAgent");
@@ -639,6 +639,98 @@ fn provider_login_uses_the_selected_spaces_executable_and_account_folder() {
         clipboard.content().unwrap().text(),
         r#"CLAUDE_CONFIG_DIR="$HOME"/'Work profile' "$HOME"/bin/claude-dev auth login"#
     );
+    rt.click("setting-input-agent-claude.program");
+    press(&mut rt, rune::Key::End);
+    rt.paste("-new");
+    press(&mut rt, rune::Key::Enter);
+    rt.frame(0.2);
+    let write = next_page_rpc(&rx, "settings.set");
+    assert_eq!(write["params"]["input"], json!({
+        "id":"agent-claude.instances","layer":"space",
+        "value":[{"id":"claudeAgent","name":"Claude Code","home":"~/Work profile","program":"~/bin/claude-dev-new"}]
+    }));
+}
+
+#[test]
+fn provider_login_prefers_space_home_and_program_over_inherited_user_instance() {
+    let (mut rt, rx) = live_header();
+    workspace_action(&mut rt, "open-settings");
+    rt.frame(0.2);
+    let list = next_page_rpc(&rx, "settings.list");
+    let ui = next_page_rpc(&rx, "settings.ui");
+    for (name, value) in [
+        (
+            "machines.status",
+            json!({"machine":"local","name":"Studio"}),
+        ),
+        (
+            "spaces.current",
+            json!({"space":{"id":"work","name":"Work"}}),
+        ),
+        ("machines.links", json!({"links":[]})),
+    ] {
+        reply(&mut rt, &next_page_rpc(&rx, name), value);
+    }
+    reply(
+        &mut rt,
+        &list,
+        json!([
+          {"id":"agent-claude.program","extensionId":"agent-claude","title":"Executable","schema":{"type":"string"},"default":"claude","value":"~/bin/claude-space","layer":"space","ui":{"page":"providers","scopes":["user","space","machine"],"mono":true}},
+          {"id":"agent-claude.home","extensionId":"agent-claude","title":"Config folder","schema":{"type":"string"},"default":"","value":"~/User profile-space","layer":"user","ui":{"page":"providers","scopes":["user","space","machine"],"mono":true}},
+          {"id":"agent-claude.instances","extensionId":"agent-claude","value":[{"id":"claudeAgent","name":"Claude Code","home":"~/User profile","program":"~/bin/claude-user"}],"layer":"user","ui":{"page":"providers","scopes":["user","space","machine"],"hidden":true}},
+        ]),
+    );
+    reply(&mut rt, &ui, standard_settings_ui());
+    setup_click(&mut rt, "settings-nav-providers");
+    reply(
+        &mut rt,
+        &next_page_rpc(&rx, "threads.providers"),
+        setup_catalog(),
+    );
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    setup_click(&mut rt, "provider-claudeAgent");
+    setup_click(&mut rt, "provider-copy-command");
+    assert_eq!(
+        clipboard.content().unwrap().text(),
+        r#"CLAUDE_CONFIG_DIR="$HOME"/'User profile' "$HOME"/bin/claude-space auth login"#
+    );
+    rt.click("setting-input-agent-claude.home");
+    press(&mut rt, rune::Key::End);
+    rt.paste("-space");
+    press(&mut rt, rune::Key::Enter);
+    rt.frame(0.2);
+    let write = next_page_rpc(&rx, "settings.set");
+    assert_eq!(
+        write["params"]["input"],
+        json!({"id":"agent-claude.home","layer":"space","value":"~/User profile-space"})
+    );
+    reply(
+        &mut rt,
+        &write,
+        json!({
+            "id":"agent-claude.home","extensionId":"agent-claude","title":"Config folder","schema":{"type":"string"},"default":"","value":"~/User profile-space","layer":"space","ui":{"page":"providers","mono":true}
+        }),
+    );
+    reply(&mut rt, &next_page_rpc(&rx, "agent-claude.refresh"), json!({}));
+    reply(
+        &mut rt,
+        &next_page_rpc(&rx, "threads.providers"),
+        setup_catalog(),
+    );
+    setup_click(&mut rt, "provider-claudeAgent");
+    setup_click(&mut rt, "provider-copy-command");
+    assert_eq!(
+        clipboard.content().unwrap().text(),
+        r#"CLAUDE_CONFIG_DIR="$HOME"/'User profile-space' "$HOME"/bin/claude-space auth login"#
+    );
+    setup_click(&mut rt, "provider-add");
+    setup_click(&mut rt, "add-provider-card-claudeAgent");
+    setup_click(&mut rt, "add-identity-save");
+    let add = next_page_rpc(&rx, "settings.set");
+    let value = &add["params"]["input"]["value"];
+    assert_eq!(value[0], json!({"id":"claudeAgent","name":"Claude Code"}));
+    assert_eq!(value[1]["id"], "claude-work");
 }
 
 #[test]

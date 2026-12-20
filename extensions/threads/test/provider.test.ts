@@ -52,6 +52,25 @@ it("inherits program and launchArguments across default and custom instances whi
   ]);
 });
 
+it("applies space fields only to the inherited primary identity, including an empty home", () => {
+  const base = { id: ProviderInstanceId.make("claudeAgent"), name: "Claude Code" };
+  const shared = { program: "/shared/claude", home: "~/user", launchArguments: "--shared" };
+  const space = { program: "/space/claude", home: "", launchArguments: "--space" };
+  const instances = [
+    { ...base, ...shared },
+    { id: "alternate", name: "Alt", ...shared },
+  ];
+  const resolve = (layer: "space" | "user", list: "space" | "user") =>
+    resolveInstances(base, "claude", {
+      ...space,
+      instances,
+      layers: { program: layer, home: layer, launchArguments: layer, instances: list },
+    }).map(({ chosen }) => chosen);
+  expect(resolve("space", "user")).toEqual([space, shared]);
+  expect(resolve("space", "space")).toEqual([shared, shared]);
+  expect(resolve("user", "space")).toEqual([shared, shared]);
+});
+
 it("an auth refresh can replace its own account and release the provider lock", async () => {
   await Effect.runPromise(
     Effect.scoped(

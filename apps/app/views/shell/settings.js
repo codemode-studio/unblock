@@ -549,6 +549,7 @@ module.exports = function createView({
 
   function writeSetting(setting, value, keepOpen = false) {
     if (!ctx.connected || settings.writeKey || settings.remoteKey) return;
+    if (typeof setting.onWrite === "function") return setting.onWrite(value);
     if (!keepOpen) openSelect = null;
     settings.error = null;
     settings.writeId = setting.id;

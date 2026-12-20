@@ -125,16 +125,13 @@ export default Extension.make({
     >();
 
     const entries = Effect.map(
-      Effect.all({
-        program: Setting.get(Program),
-        launchArguments: Setting.get(LaunchArguments),
-        home: Setting.get(Home),
-        instances: Setting.get(Instances),
+      Provider.readInstances(DEFAULT_IDENTITY, {
+        program: Program,
+        launchArguments: LaunchArguments,
+        home: Home,
+        instances: Instances,
       }),
-      (input) =>
-        Provider.resolveInstances(DEFAULT_IDENTITY, Program.default, input).map(
-          ({ identity, chosen }) => ({ identity, settings: settingsFor(chosen) }),
-        ),
+      (list) => list.map(({ identity, chosen }) => ({ identity, settings: settingsFor(chosen) })),
     );
 
     let triggerRefresh: Effect.Effect<void> = Effect.void;

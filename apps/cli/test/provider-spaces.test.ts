@@ -711,6 +711,98 @@ describe("per-space provider configuration", () => {
             ),
           ).toBe(true);
 
+          const userInstanceHome = NodePath.join(runtime, "homes", "claude-user-inst");
+          const workInstanceHome = NodePath.join(runtime, "homes", "claude-work-inst");
+          await onSocket(
+            defaultInfo.socket,
+            Effect.andThen(
+              setProviderSettings("user", {
+                "agent-claude.instances": [
+                  {
+                    id: "claudeAgent",
+                    name: "Claude User",
+                    program: userClaude,
+                    home: userInstanceHome,
+                  },
+                  {
+                    id: "claude-alt",
+                    name: "Claude Alt",
+                    program: userClaude,
+                    home: altClaudeHome,
+                  },
+                ],
+              }),
+              invoke("agent-claude.refresh", {}),
+            ),
+          );
+          await onSocket(
+            workInfo.socket,
+            Effect.andThen(
+              setProviderSettings("space", {
+                "agent-claude.program": workClaude,
+                "agent-claude.home": workClaudeHome,
+              }),
+              invoke("agent-claude.refresh", {}),
+            ),
+          );
+          clearLog(logFile);
+          await onSocket(workInfo.socket, invoke("agent-claude.refresh", {}));
+          const spaceScalarCalls = readLog(logFile);
+          expect(
+            spaceScalarCalls.some(
+              (call) => call.label === "work-claude" && call.claudeHome === workClaudeHome,
+            ),
+          ).toBe(true);
+          expect(spaceScalarCalls.some((call) => call.claudeHome === userInstanceHome)).toBe(false);
+          expect(
+            spaceScalarCalls.some(
+              (call) => call.label === "user-claude" && call.claudeHome === altClaudeHome,
+            ),
+          ).toBe(true);
+
+          await onSocket(
+            workInfo.socket,
+            Effect.andThen(
+              setProviderSettings("space", {
+                "agent-claude.instances": [
+                  {
+                    id: "claudeAgent",
+                    name: "Claude Work Inst",
+                    program: workClaude,
+                    home: workInstanceHome,
+                  },
+                ],
+              }),
+              invoke("agent-claude.refresh", {}),
+            ),
+          );
+          clearLog(logFile);
+          await onSocket(workInfo.socket, invoke("agent-claude.refresh", {}));
+          expect(
+            readLog(logFile).some(
+              (call) => call.label === "work-claude" && call.claudeHome === workInstanceHome,
+            ),
+          ).toBe(true);
+
+          await onSocket(
+            workInfo.socket,
+            Effect.andThen(
+              Effect.forEach(
+                ["agent-claude.home", "agent-claude.program", "agent-claude.instances"],
+                (id) => invoke("settings.reset", { id, layer: "space" }),
+                { discard: true },
+              ),
+              invoke("agent-claude.refresh", {}),
+            ),
+          );
+          clearLog(logFile);
+          await onSocket(workInfo.socket, invoke("agent-claude.refresh", {}));
+          expect(
+            readLog(logFile).some(
+              (call) => call.label === "user-claude" && call.claudeHome === userInstanceHome,
+            ),
+          ).toBe(true);
+
           await onSocket(workInfo.socket, followSignInAcrossAccounts(userCodexHome));
           const fenced = await onSocket(
             workInfo.socket,

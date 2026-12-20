@@ -1,3 +1,4 @@
+import { SettingInvalid, type SettingState } from "@unblock/contracts/setting";
 import {
   OrchestrationV2ProviderCapabilities,
   ProviderAuthMethod,
@@ -14,7 +15,7 @@ import type { ProviderAuthController } from "@unblock/provider-core/server/auth"
 import type * as ProviderAdapter from "@unblock/provider-core/server/ProviderAdapter";
 import type { ProviderUsageLimitsReport } from "@unblock/provider-core/server/snapshot";
 import { applyUsageLimitsUpdate, makeUsageLimits } from "@unblock/provider-core/server/usageLimits";
-import { ExtensionPoint } from "@unblock/sdk";
+import { ExtensionPoint, Setting } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
@@ -31,6 +32,10 @@ export const InstanceEntry = Schema.Struct({
   home: Schema.optional(Schema.String),
 });
 
+type InstanceLayers = Readonly<
+  Record<"program" | "launchArguments" | "home" | "instances", SettingState["layer"]>
+>;
+
 export const resolveInstances = (
   base: { readonly id: ProviderInstanceId; readonly name: string },
   defaultProgram: string,
@@ -39,10 +44,16 @@ export const resolveInstances = (
     readonly launchArguments: string;
     readonly home: string;
     readonly instances: ReadonlyArray<typeof InstanceEntry.Type>;
+    readonly layers?: InstanceLayers;
   },
 ) => {
   const program = input.program.trim() || defaultProgram;
-  const primary = input.instances.find((item) => item.id === base.id) ?? base;
+  const primary = { ...base, ...input.instances.find((item) => item.id === base.id) };
+  if (input.layers?.instances === "user") {
+    for (const field of ["program", "launchArguments", "home"] as const) {
+      if (input.layers[field] === "space") delete primary[field];
+    }
+  }
   const entries = new Map<string, typeof InstanceEntry.Type>([[base.id, primary]]);
   for (const item of input.instances) {
     if (!entries.has(item.id)) entries.set(item.id, item);
@@ -60,6 +71,45 @@ export const resolveInstances = (
     },
   }));
 };
+
+const readSettingWithLayer = <A>(setting: Setting.Setting<A>) =>
+  Effect.flatMap(Setting.inspect(setting.id), (state) =>
+    Schema.decodeUnknownEffect(Schema.toCodecJson(setting.schema))(state.value).pipe(
+      Effect.mapError((error) => new SettingInvalid({ id: setting.id, issue: error.message })),
+      Effect.map((value) => ({ value, layer: state.layer })),
+    ),
+  );
+
+export const readInstances = (
+  base: { readonly id: ProviderInstanceId; readonly name: string },
+  settings: {
+    readonly program: Setting.Setting<string>;
+    readonly launchArguments: Setting.Setting<string>;
+    readonly home: Setting.Setting<string>;
+    readonly instances: Setting.Setting<ReadonlyArray<typeof InstanceEntry.Type>>;
+  },
+) =>
+  Effect.map(
+    Effect.all({
+      program: readSettingWithLayer(settings.program),
+      launchArguments: readSettingWithLayer(settings.launchArguments),
+      home: readSettingWithLayer(settings.home),
+      instances: readSettingWithLayer(settings.instances),
+    }),
+    ({ program, launchArguments, home, instances }) =>
+      resolveInstances(base, settings.program.default, {
+        program: program.value,
+        launchArguments: launchArguments.value,
+        home: home.value,
+        instances: instances.value,
+        layers: {
+          program: program.layer,
+          launchArguments: launchArguments.layer,
+          home: home.layer,
+          instances: instances.layer,
+        },
+      }),
+  );
 
 /** An agent a thread can run, as a client lists it. */
 export const Descriptor = Schema.Struct({

@@ -367,8 +367,21 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
   }
 
   function instancesFor(extension) {
-    const raw = pendingInstances[extension] ?? ctx.preferences?.[extension + ".instances"];
-    return Array.isArray(raw) ? raw : [];
+    const key = extension + ".instances";
+    const pending = pendingInstances[extension];
+    if (pending) return pending;
+    const raw = ctx.preferences?.[key];
+    if (!Array.isArray(raw)) return [];
+    if (settingFor(key)?.layer !== "user") return raw;
+    const primary = Object.keys(runtimes).find((id) => runtimes[id].extension === extension);
+    return raw.map((entry) => {
+      if (entry.id !== primary) return entry;
+      const effective = Object.assign({}, entry);
+      for (const field of ["home", "program", "launchArguments"]) {
+        if (settingFor(extension + "." + field)?.layer === "space") delete effective[field];
+      }
+      return effective;
+    });
   }
 
   function customAcpAgents() {
@@ -916,7 +929,9 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
         !info.defaultInstance ||
         nextEntry.accentColor ||
         nextEntry.name !== info.defaultName ||
-        nextEntry.home;
+        nextEntry.home !== undefined ||
+        nextEntry.program !== undefined ||
+        nextEntry.launchArguments !== undefined;
       save(info.extension + ".instances", keepDefault ? [...list, nextEntry] : list, () =>
         refresh(false, info.extension),
       );
@@ -1990,10 +2005,27 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
     ]);
   }
 
-  function runtimeRow(extension, field, title) {
+  function runtimeRow(extension, field, title, provider) {
     const setting = ctx.byId?.get(extension + "." + field);
     if (!setting) return null;
-    return host.settingRow(setting, { title, inputWidth: 220 });
+    const options = { title, inputWidth: 220 };
+    const primary = provider && instanceConfigFor(provider);
+    const instances = settingFor(extension + ".instances");
+    if (!instances || primary?.[field] === undefined) return host.settingRow(setting, options);
+    const effective = { ...setting, value: primary[field], layer: instances.layer };
+    if (instances.layer === host.settingLayer(setting)) {
+      effective.onWrite = (value) => {
+        const next = instances.value.map((entry) => {
+          if (entry.id !== provider.id) return entry;
+          const updated = { ...entry };
+          if (value === undefined) delete updated[field];
+          else updated[field] = value;
+          return updated;
+        });
+        host.writeSetting(instances, next);
+      };
+    }
+    return host.settingRow(effective, options);
   }
 
   function hiddenMap() {
@@ -2179,9 +2211,9 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
     const runtimeRows =
       info && info.defaultInstance
         ? [
-            runtimeRow(info.extension, "program", "Executable"),
-            runtimeRow(info.extension, "launchArguments", "Launch arguments"),
-            runtimeRow(info.extension, "home", "Config folder"),
+            runtimeRow(info.extension, "program", "Executable", p),
+            runtimeRow(info.extension, "launchArguments", "Launch arguments", p),
+            runtimeRow(info.extension, "home", "Config folder", p),
           ].filter(Boolean)
         : isAcp && !customCfg
           ? [
@@ -2438,7 +2470,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
   }
 
   function settingFor(id) {
-    return ctx.byId ? ctx.byId.get(id) : ctx.localSetting(id);
+    return ctx.byId ? ctx.byId.get(id) : ctx.localSetting?.(id);
   }
 
   function modelSetting(id) {
@@ -2858,10 +2890,14 @@ module.exports.settings = function providerSettings(host) {
       ctx.byId = state.byId;
       ctx.preferences = Object.fromEntries(state.settings.map(({ id, value }) => [id, value]));
       if (page && ctx.connected && !ctx.machineDefaults) {
-        const changed = state.settings.filter(({ extensionId, id, value }) => {
+        const changed = state.settings.filter(({ extensionId, id, layer: scope, value }) => {
           if (!managedExtensions.has(extensionId)) return false;
-          const before = previous.get(id)?.value;
-          return before !== value && JSON.stringify(before) !== JSON.stringify(value);
+          const before = previous.get(id);
+          return (
+            !before ||
+            before.layer !== scope ||
+            (before.value !== value && JSON.stringify(before.value) !== JSON.stringify(value))
+          );
         });
         if (changed.length) page.runtimeChanged(changed.map((setting) => setting.extensionId));
       }
