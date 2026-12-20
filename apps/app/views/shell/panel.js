@@ -495,7 +495,7 @@ function layout(
                 }),
               ],
             ),
-            box({ w: "full", h: 1, shrink: false, fill: "border-weak" }),
+            ui.divider(),
             ui.motion({ key: "panel-body", w: "full", grow: 1, minH: 0 }, [
               active.kind === "picker"
                 ? picker(

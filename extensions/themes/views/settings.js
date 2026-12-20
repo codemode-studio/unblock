@@ -2,6 +2,7 @@ const {
   anchored,
   box,
   col,
+  divider: sharedDivider,
   iconButton,
   label,
   menu,
@@ -10,8 +11,8 @@ const {
   radius,
   rich,
   row,
-  settingsControlGap,
   searchField,
+  settingRow,
 } = require("./view");
 const rpc = require("./rpc");
 const fontFamilies = require("@unblock/fontFamilies");
@@ -240,14 +241,6 @@ module.exports = function createThemesSettings(host) {
       });
     }
 
-    function settingRow(title, controls) {
-      return row({ w: "full", h: 48, gap: settingsControlGap, align: "center", shrink: false }, [
-        label(title, "body", { color: "text-strong" }),
-        box({ grow: 1 }),
-        ...controls,
-      ]);
-    }
-
     function fontRow(slot, title, base, defaultFont) {
       const key = "theme-" + slot;
       const sizeKey = slot + "Size";
@@ -281,7 +274,7 @@ module.exports = function createThemesSettings(host) {
           ],
         );
       }
-      return settingRow(title, [
+      return settingRow({ title }, [
         revert(key + "-reset", title.toLowerCase(), { [slot]: undefined, [sizeKey]: undefined }),
         ...selector(key, title, font, (props) => {
           const names = new Set([defaultFont, ...fontFamilies(slot === "mono")]);
@@ -368,7 +361,7 @@ module.exports = function createThemesSettings(host) {
     const modes = system ? ["light", "dark"] : [scheme];
     const assignments = (get) => Object.fromEntries(modes.map((mode) => [mode, get(mode)]));
     return [
-      settingRow("Color scheme", [
+      settingRow({ title: "Color scheme" }, [
         host.shared.settingsTabs({
           key: "theme-scheme",
           options: [
@@ -381,7 +374,7 @@ module.exports = function createThemesSettings(host) {
           onChange: (key) => write({ scheme: key }),
         }),
       ]),
-      settingRow("Theme", [
+      settingRow({ title: "Theme" }, [
         revert(
           "theme-reset",
           "theme",
@@ -413,7 +406,7 @@ module.exports = function createThemesSettings(host) {
         sample("light", "Light", light),
         sample("dark", "Dark", dark),
       ]),
-      box({ w: "full", h: 1, fill: "border-weak", shrink: false }),
+      sharedDivider(),
       row({ h: 46, align: "end", pb: 8, shrink: false }, [
         label("Typography", "control", { weight: 500 }),
       ]),

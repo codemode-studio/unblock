@@ -7,18 +7,21 @@ const {
   button,
   col,
   confirmDialog,
+  divider,
   dragHandle,
   feedback,
   icon,
   iconButton,
+  input,
   label,
   menu,
   menuItem,
+  popover,
   radius,
   row,
   dialogActions,
   settingsSwitch,
-  textField,
+  textarea,
 } = require("./view");
 
 const AVATAR_COLORS = ["orange", "yellow", "cyan", "green", "red", "pink", "blue", "purple"];
@@ -292,31 +295,19 @@ module.exports = function createBotInspector({
 
     const instructionsSection = col({ w: "full", gap: 8, shrink: false }, [
       label("Instructions", "meta", { color: "text-weaker", weight: 500 }),
-      col(
-        {
-          w: "full",
-          minH: 96,
-          px: 12,
-          py: 10,
-          radius: radius.lg,
-          fill: "bg-base",
-          shadow: "input",
-          ...(instructionsDirty ? { border: "border-focus", borderWidth: 1 } : {}),
+      textarea({
+        id: "bot-inspector-instructions",
+        value: instructionsDraft,
+        valueVersion: instructionsVersion,
+        transient: true,
+        placeholder: "Add standing instructions for this bot.",
+        minH: 96,
+        maxLines: 8,
+        highlighted: instructionsDirty,
+        onChange: ({ text }) => {
+          instructionsDraft = text;
         },
-        [
-          textField({
-            id: "bot-inspector-instructions",
-            value: instructionsDraft,
-            valueVersion: instructionsVersion,
-            transient: true,
-            placeholder: "Add standing instructions for this bot.",
-            maxLines: 8,
-            onChange: ({ text }) => {
-              instructionsDraft = text;
-            },
-          }),
-        ],
-      ),
+      }),
       instructionsDirty
         ? dialogActions([
             button({
@@ -350,7 +341,7 @@ module.exports = function createBotInspector({
 
     const routineRows = [];
     botRoutines.forEach((item, idx) => {
-      if (idx > 0) routineRows.push(box({ w: "full", h: 1, fill: "border-weak", shrink: false }));
+      if (idx > 0) routineRows.push(divider());
       const lastFailed = item.lastRun?.status === "failed";
       const subtitle = lastFailed
         ? item.lastRun.error || "Last run failed"
@@ -485,7 +476,7 @@ module.exports = function createBotInspector({
                   ])
                 : null,
             ]),
-            box({ w: "full", h: 1, fill: "border-weak", shrink: false }),
+            divider(),
             row(
               {
                 key: "bot-inspector-permissions",
@@ -559,119 +550,94 @@ module.exports = function createBotInspector({
       : null;
 
     const overlay = identityOpen
-      ? anchored(
+      ? popover(
           {
+            key: "bot-identity-popover",
             anchor: "bot-inspector-identity",
             side: "bottom",
             align: "end",
-            gap: 6,
+            width: 284,
+            label: "Edit identity",
             onDismiss: () => {
               identityOpen = false;
             },
           },
           [
-            col(
-              {
-                key: "bot-identity-popover",
-                w: 284,
-                pad: 14,
-                gap: 12,
-                radius: radius.panel,
-                fill: "surface-floating",
-                shadow: "floating",
-              },
-              [
-                label("Edit identity", "meta", { color: "text-weak", weight: 500 }),
-                row(
-                  { w: "full", justify: "center", align: "center", gap: 6 },
-                  AVATAR_COLORS.map((color) => {
-                    const selected = identityColor === color;
-                    return row(
-                      {
-                        key: "bot-identity-color-" + color,
-                        role: "button",
-                        label: color,
-                        focusable: true,
-                        w: 22,
-                        h: 22,
-                        center: true,
-                        radius: 11,
-                        border: selected ? "border-focus" : undefined,
-                        borderWidth: selected ? 1.5 : 0,
-                        onPress: () => {
-                          identityColor = color;
-                        },
-                      },
-                      [box({ w: 14, h: 14, radius: 7, fill: "avatar-" + color })],
-                    );
-                  }),
-                ),
-                row(
+            label("Edit identity", "meta", { color: "text-weak", weight: 500 }),
+            row(
+              { w: "full", justify: "center", align: "center", gap: 6 },
+              AVATAR_COLORS.map((color) => {
+                const selected = identityColor === color;
+                return row(
                   {
-                    w: "full",
-                    h: 32,
-                    px: 10,
-                    align: "center",
-                    radius: radius.lg,
-                    fill: "bg-base",
-                    shadow: "input",
+                    key: "bot-identity-color-" + color,
+                    role: "button",
+                    label: color,
+                    focusable: true,
+                    w: 22,
+                    h: 22,
+                    center: true,
+                    radius: 11,
+                    border: selected ? "border-focus" : undefined,
+                    borderWidth: selected ? 1.5 : 0,
+                    onPress: () => {
+                      identityColor = color;
+                    },
                   },
-                  [
-                    textField({
-                      id: "bot-identity-name-" + identityVersion,
-                      initial: identityName,
-                      transient: true,
-                      autoFocus: true,
-                      placeholder: "Bot name",
-                      maxLines: 1,
-                      onChange: ({ text }) => {
-                        identityName = text;
-                      },
-                      onSubmit: () => {
-                        const trimmed = identityName.trim();
-                        if (!trimmed || !connected || identityKey) return;
-                        identityKey = invoke("bots.update", {
-                          bot: bot.id,
-                          name: trimmed,
-                          avatar: { color: identityColor },
-                        });
-                      },
-                      onEscape: () => {
-                        identityOpen = false;
-                      },
-                    }),
-                  ],
-                ),
-                dialogActions([
-                  button({
-                    key: "bot-identity-cancel",
-                    title: "Cancel",
-                    compact: true,
-                    disabled: !!identityKey,
-                    onPress: () => {
-                      identityOpen = false;
-                    },
-                  }),
-                  button({
-                    key: "bot-identity-save",
-                    title: "Save",
-                    primary: true,
-                    compact: true,
-                    disabled: !connected || !!identityKey || !identityName.trim(),
-                    onPress: () => {
-                      const trimmed = identityName.trim();
-                      if (!trimmed || !connected || identityKey) return;
-                      error = null;
-                      identityKey = invoke("bots.update", {
-                        bot: bot.id,
-                        name: trimmed,
-                        avatar: { color: identityColor },
-                      });
-                    },
-                  }),
-                ]),
-              ],
+                  [box({ w: 14, h: 14, radius: 7, fill: "avatar-" + color })],
+                );
+              }),
             ),
+            input({
+              id: "bot-identity-name-" + identityVersion,
+              initial: identityName,
+              transient: true,
+              autoFocus: true,
+              placeholder: "Bot name",
+              onChange: ({ text }) => {
+                identityName = text;
+              },
+              onSubmit: () => {
+                const trimmed = identityName.trim();
+                if (!trimmed || !connected || identityKey) return;
+                identityKey = invoke("bots.update", {
+                  bot: bot.id,
+                  name: trimmed,
+                  avatar: { color: identityColor },
+                });
+              },
+              onEscape: () => {
+                identityOpen = false;
+              },
+            }),
+            dialogActions([
+              button({
+                key: "bot-identity-cancel",
+                title: "Cancel",
+                compact: true,
+                disabled: !!identityKey,
+                onPress: () => {
+                  identityOpen = false;
+                },
+              }),
+              button({
+                key: "bot-identity-save",
+                title: "Save",
+                primary: true,
+                compact: true,
+                disabled: !connected || !!identityKey || !identityName.trim(),
+                onPress: () => {
+                  const trimmed = identityName.trim();
+                  if (!trimmed || !connected || identityKey) return;
+                  error = null;
+                  identityKey = invoke("bots.update", {
+                    bot: bot.id,
+                    name: trimmed,
+                    avatar: { color: identityColor },
+                  });
+                },
+              }),
+            ]),
           ],
         )
       : permissionsOpen

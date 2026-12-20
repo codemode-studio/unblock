@@ -1,26 +1,25 @@
-const ui = require("@rune/ui");
 const rpc = require("./rpc");
 const { settingsModelPicker } = require("./pickers");
 const {
   accessLevels,
-  anchored,
   avatar,
   box,
   button,
+  card,
   col,
-  control,
+  dialog,
+  divider,
   feedback,
   icon,
-  iconButton,
+  input: textInput,
   label,
   layer,
-  menu,
-  menuItem,
   radius,
   row,
+  select,
   selection,
   settingsSwitch,
-  textField,
+  textarea,
 } = require("./view");
 
 const BOT_COLORS = ["orange", "yellow", "cyan", "green", "red", "pink", "blue", "purple"];
@@ -248,146 +247,81 @@ module.exports = function createNewBotModal({ invoke, onCreated }) {
             );
           }),
         ),
-        row(
-          {
-            w: 240,
-            h: 32,
-            px: 12,
-            align: "center",
-            radius: radius.lg,
-            fill: "bg-base",
-            shadow: "input",
-            shrink: false,
+        textInput({
+          id: "bot-create-name",
+          name: "Bot name",
+          placeholder: "Bot name",
+          value: name,
+          valueVersion: fieldVersion,
+          autoFocus: true,
+          keepText: true,
+          transient: true,
+          w: 240,
+          onChange: ({ text }) => {
+            name = text;
+            error = null;
+            if (!colorPicked) color = colorForName(text);
           },
-          [
-            col({ grow: 1, minW: 0, clip: true }, [
-              textField({
-                id: "bot-create-name",
-                name: "Bot name",
-                placeholder: "Bot name",
-                value: name,
-                valueVersion: fieldVersion,
-                maxLines: 1,
-                autoFocus: true,
-                keepText: true,
-                transient: true,
-                onChange: ({ text }) => {
-                  name = text;
-                  error = null;
-                  if (!colorPicked) color = colorForName(text);
-                },
-                onSubmit: () => submit(connected),
-              }),
-            ]),
-          ],
-        ),
+          onSubmit: () => submit(connected),
+        }),
       ]),
       col({ w: "full", gap: 8, shrink: false }, [
         label("Model", "control", { weight: 500, color: "text-weak" }),
-        box(
-          {
-            w: "full",
-            radius: radius.panel,
-            fill: "surface-1",
-            shadow: "raised",
-            shrink: false,
-          },
-          [
-            col({ w: "full", radius: radius.panel, clip: true }, [
-              row({ w: "full", px: 14, py: 12, gap: 12, align: "center", shrink: false }, [
-                col({ grow: 1, minW: 0, gap: 2 }, [
-                  label("Model", "card"),
-                  label("What it thinks and replies with.", "meta", { color: "text-weaker" }),
-                ]),
-                model.trigger,
-                model.overlay,
-                model.options,
+        card({}, [
+          col({ w: "full", radius: radius.panel, clip: true }, [
+            row({ w: "full", px: 14, py: 12, gap: 12, align: "center", shrink: false }, [
+              col({ grow: 1, minW: 0, gap: 2 }, [
+                label("Model", "card"),
+                label("What it thinks and replies with.", "meta", { color: "text-weaker" }),
               ]),
-              box({ w: "full", h: 1, fill: "border-weak", shrink: false }),
-              row({ w: "full", px: 14, py: 12, gap: 12, align: "center", shrink: false }, [
-                col({ grow: 1, minW: 0, gap: 2 }, [
-                  label("Permissions", "card"),
-                  label("What it may do without asking.", "meta", { color: "text-weaker" }),
-                ]),
-                row(
-                  {
-                    key: "bot-create-access",
-                    ...control,
-                    role: "button",
-                    label: "Permissions: " + accessInfo.title,
-                    selected: accessOpen,
-                    disabled: accessDisabled,
-                    focusable: !accessDisabled,
-                    hoverTransition: 0.1,
-                    fill: accessOpen ? "surface-press" : "surface-hover",
-                    hover: accessDisabled ? undefined : "surface-2",
-                    press: "surface-press",
-                    onPress: accessDisabled
-                      ? undefined
-                      : () => {
-                          openMenu = accessOpen ? null : "access";
-                        },
-                  },
-                  [
-                    icon(
-                      accessInfo.symbol,
-                      accessDisabled
-                        ? "icon-weaker"
-                        : accessInfo.warning
-                          ? "status-warning"
-                          : "icon-base",
-                      14,
-                    ),
-                    label(accessInfo.title, "control", {
-                      color: accessDisabled
-                        ? "text-weaker"
-                        : accessInfo.warning
-                          ? "status-warning"
-                          : "text-strong",
-                      shrink: false,
-                    }),
-                    icon("down", accessDisabled ? "icon-weaker" : "icon-base", 12),
-                  ],
-                ),
-                accessOpen
-                  ? anchored(
-                      {
-                        anchor: "bot-create-access",
-                        side: "bottom",
-                        align: "end",
-                        gap: 4,
-                        onDismiss: () => {
-                          if (openMenu === "access") openMenu = null;
-                        },
-                        focusReturn: "bot-create-access",
-                      },
-                      [
-                        menu(
-                          { key: "bot-create-access-menu", width: 204, label: "Permissions" },
-                          BOT_ACCESS_ORDER.map((id) => {
-                            const entry = accessLevels[id];
-                            return menuItem({
-                              key: "bot-create-access-" + id,
-                              title: entry.title,
-                              symbol: entry.symbol,
-                              warning: !!entry.warning,
-                              marked: accessMode === id,
-                              onPress: () => {
-                                accessMode = id;
-                                if (id === "approval-required") dailyMemory = false;
-                                openMenu = null;
-                                error = null;
-                              },
-                            });
-                          }),
-                        ),
-                      ],
-                    )
-                  : null,
-              ]),
+              model.trigger,
+              model.overlay,
+              model.options,
             ]),
-          ],
-        ),
+            divider(),
+            row({ w: "full", px: 14, py: 12, gap: 12, align: "center", shrink: false }, [
+              col({ grow: 1, minW: 0, gap: 2 }, [
+                label("Permissions", "card"),
+                label("What it may do without asking.", "meta", { color: "text-weaker" }),
+              ]),
+              select({
+                key: "bot-create-access",
+                menuKey: "bot-create-access-menu",
+                title: "Permissions",
+                symbol: accessInfo.symbol,
+                symbolColor: accessInfo.warning ? "status-warning" : "icon-base",
+                valueText: accessInfo.title,
+                valueColor: accessInfo.warning ? "status-warning" : "text-strong",
+                open: accessOpen,
+                disabled: accessDisabled,
+                width: 204,
+                value: accessMode,
+                options: BOT_ACCESS_ORDER.map((id) => {
+                  const entry = accessLevels[id];
+                  return {
+                    id,
+                    key: "bot-create-access-" + id,
+                    title: entry.title,
+                    symbol: entry.symbol,
+                    warning: !!entry.warning,
+                  };
+                }),
+                onOpen: () => {
+                  openMenu = "access";
+                },
+                onDismiss: () => {
+                  if (openMenu === "access") openMenu = null;
+                },
+                onSelect: (id) => {
+                  accessMode = id;
+                  if (id === "approval-required") dailyMemory = false;
+                  openMenu = null;
+                  error = null;
+                },
+              }),
+            ]),
+          ]),
+        ]),
       ]),
     ]);
   }
@@ -398,37 +332,22 @@ module.exports = function createNewBotModal({ invoke, onCreated }) {
         color: "text-weak",
         wrap: true,
       }),
-      row(
-        {
-          w: "full",
-          minH: 220,
-          px: 12,
-          py: 10,
-          radius: radius.lg,
-          fill: "bg-base",
-          shadow: "input",
-          shrink: false,
+      textarea({
+        id: "bot-create-instructions",
+        name: "Instructions",
+        placeholder:
+          "Describe what this bot watches, how it should reply, and what to leave for you.",
+        value: instructions,
+        valueVersion: fieldVersion,
+        minH: 220,
+        maxLines: 12,
+        keepText: true,
+        transient: true,
+        onChange: ({ text }) => {
+          instructions = text;
+          error = null;
         },
-        [
-          col({ grow: 1, minW: 0 }, [
-            textField({
-              id: "bot-create-instructions",
-              name: "Instructions",
-              placeholder:
-                "Describe what this bot watches, how it should reply, and what to leave for you.",
-              value: instructions,
-              valueVersion: fieldVersion,
-              maxLines: 12,
-              keepText: true,
-              transient: true,
-              onChange: ({ text }) => {
-                instructions = text;
-                error = null;
-              },
-            }),
-          ]),
-        ],
-      ),
+      }),
     ]);
   }
 
@@ -441,92 +360,67 @@ module.exports = function createNewBotModal({ invoke, onCreated }) {
         "control",
         { color: "text-weak", wrap: true },
       ),
-      box(
-        {
-          w: "full",
-          radius: radius.panel,
-          fill: "surface-1",
-          shadow: "raised",
-          shrink: false,
-        },
-        [
-          col({ w: "full", radius: radius.panel, clip: true }, [
-            row({ w: "full", px: 14, py: 12, gap: 12, align: "center", shrink: false }, [
-              col({ grow: 1, minW: 0, gap: 2 }, [
-                label("Daily memory", "card"),
-                label(
-                  canDaily
-                    ? "Consolidate recent conversations into durable notes each day."
-                    : "Requires Accept edits or higher permissions.",
-                  "meta",
-                  { color: canDaily ? "text-weaker" : "status-warning", wrap: true },
-                ),
-              ]),
-              settingsSwitch({
-                key: "bot-create-daily-memory",
-                title: "Enable daily memory",
-                checked: enabled,
-                disabled: !connected || !!createKey || !canDaily,
-                onPress: () => {
-                  dailyMemory = !dailyMemory;
-                  error = null;
-                },
-              }),
+      card({}, [
+        col({ w: "full", radius: radius.panel, clip: true }, [
+          row({ w: "full", px: 14, py: 12, gap: 12, align: "center", shrink: false }, [
+            col({ grow: 1, minW: 0, gap: 2 }, [
+              label("Daily memory", "card"),
+              label(
+                canDaily
+                  ? "Consolidate recent conversations into durable notes each day."
+                  : "Requires Accept edits or higher permissions.",
+                "meta",
+                { color: canDaily ? "text-weaker" : "status-warning", wrap: true },
+              ),
             ]),
-            enabled ? box({ w: "full", h: 1, fill: "border-weak", shrink: false }) : null,
-            enabled
-              ? row(
-                  {
-                    key: "bot-create-memory-time-row",
-                    w: "full",
-                    px: 14,
-                    py: 12,
-                    gap: 12,
-                    align: "center",
-                    shrink: false,
-                  },
-                  [
-                    col({ grow: 1, minW: 0, gap: 2 }, [
-                      label("Consolidation time", "card"),
-                      label("24-hour local time (HH:MM).", "meta", { color: "text-weaker" }),
-                    ]),
-                    row(
-                      {
-                        w: 96,
-                        h: 32,
-                        px: 10,
-                        align: "center",
-                        radius: radius.lg,
-                        fill: "bg-base",
-                        shadow: "input",
-                        shrink: false,
-                      },
-                      [
-                        col({ grow: 1, minW: 0, clip: true }, [
-                          textField({
-                            id: "bot-create-memory-time",
-                            name: "Consolidation time",
-                            placeholder: "03:00",
-                            value: dailyMemoryTime,
-                            valueVersion: fieldVersion,
-                            mono: true,
-                            maxLines: 1,
-                            keepText: true,
-                            transient: true,
-                            onChange: ({ text }) => {
-                              dailyMemoryTime = text;
-                              error = null;
-                            },
-                          }),
-                        ]),
-                      ],
-                    ),
-                  ],
-                )
-              : null,
+            settingsSwitch({
+              key: "bot-create-daily-memory",
+              title: "Enable daily memory",
+              checked: enabled,
+              disabled: !connected || !!createKey || !canDaily,
+              onPress: () => {
+                dailyMemory = !dailyMemory;
+                error = null;
+              },
+            }),
           ]),
-        ],
-      ),
+          enabled ? divider() : null,
+          enabled
+            ? row(
+                {
+                  key: "bot-create-memory-time-row",
+                  w: "full",
+                  px: 14,
+                  py: 12,
+                  gap: 12,
+                  align: "center",
+                  shrink: false,
+                },
+                [
+                  col({ grow: 1, minW: 0, gap: 2 }, [
+                    label("Consolidation time", "card"),
+                    label("24-hour local time (HH:MM).", "meta", { color: "text-weaker" }),
+                  ]),
+                  textInput({
+                    id: "bot-create-memory-time",
+                    name: "Consolidation time",
+                    placeholder: "03:00",
+                    value: dailyMemoryTime,
+                    valueVersion: fieldVersion,
+                    mono: true,
+                    keepText: true,
+                    transient: true,
+                    w: 96,
+                    onChange: ({ text }) => {
+                      dailyMemoryTime = text;
+                      error = null;
+                    },
+                  }),
+                ],
+              )
+            : null,
+        ]),
+      ]),
     ]);
   }
 
@@ -599,79 +493,62 @@ module.exports = function createNewBotModal({ invoke, onCreated }) {
           ? renderMemory(connected)
           : renderGeneral(connected, presets);
 
-    return ui.modal({ focusReturn: "bot-new", onDismiss: close }, [
-      box(
-        {
-          key: "modal-new-bot",
-          role: "dialog",
-          label: "New bot",
-          w: width,
-          h: height,
-          fill: "surface-floating",
-          radius: radius.panel,
-          shadow: "overlay",
-        },
-        [
-          row({ w: "full", h: "full", radius: radius.panel, clip: true }, [
-            rail,
-            col({ grow: 1, minW: 0, h: "full", px: 24 }, [
-              row({ w: "full", h: 56, align: "center", gap: 8, shrink: false }, [
-                label(activeItem.title, "card", { grow: 1, truncate: true }),
-                iconButton({
-                  key: "bot-create-close",
-                  title: "Close",
-                  symbol: "close",
-                  size: 28,
-                  iconSize: 14,
-                  corner: radius.lg,
-                  onPress: close,
-                }),
-              ]),
-              error
-                ? box({ key: "bot-create-error-wrap", w: "full", pb: 8, shrink: false }, [
-                    feedback("bot-create-error", error, {
-                      dismiss: () => {
-                        error = null;
-                      },
-                    }),
-                  ])
-                : null,
-              col(
-                {
-                  key: "new-bot-scroll",
-                  grow: 1,
-                  minH: 0,
-                  mx: -24,
-                  px: 24,
-                  pt: 4,
-                  pb: 24,
-                  scrollY: true,
-                  enter: "none",
-                  exit: "none",
-                },
-                [body],
-              ),
-              row({ w: "full", h: 64, align: "center", justify: "end", gap: 4, shrink: false }, [
-                button({
-                  key: "bot-create-cancel",
-                  title: "Cancel",
-                  compact: true,
-                  onPress: close,
-                }),
-                button({
-                  key: "bot-create-submit",
-                  title: "Create bot",
-                  compact: true,
-                  primary: true,
-                  disabled: !canSubmit,
-                  onPress: () => submit(connected),
-                }),
-              ]),
-            ]),
-          ]),
+    return dialog(
+      {
+        key: "modal-new-bot",
+        label: "New bot",
+        title: activeItem.title,
+        width,
+        height,
+        focusReturn: "bot-new",
+        onDismiss: close,
+        closeKey: "bot-create-close",
+        rail,
+        railDivider: false,
+        flush: true,
+        footer: [
+          button({
+            key: "bot-create-cancel",
+            title: "Cancel",
+            compact: true,
+            onPress: close,
+          }),
+          button({
+            key: "bot-create-submit",
+            title: "Create bot",
+            compact: true,
+            primary: true,
+            disabled: !canSubmit,
+            onPress: () => submit(connected),
+          }),
         ],
-      ),
-    ]);
+      },
+      [
+        error
+          ? box({ key: "bot-create-error-wrap", w: "full", px: 24, pb: 8, shrink: false }, [
+              feedback("bot-create-error", error, {
+                dismiss: () => {
+                  error = null;
+                },
+              }),
+            ])
+          : null,
+        col(
+          {
+            key: "new-bot-scroll",
+            grow: 1,
+            minH: 0,
+            px: 24,
+            pt: 4,
+            pb: 24,
+            scrollY: true,
+            enter: "none",
+            exit: "none",
+          },
+          [body],
+        ),
+      ],
+    );
   }
 
   return { show, close, isOpen: () => open, receive, disconnect, render };

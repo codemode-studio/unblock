@@ -1,11 +1,12 @@
-const { modal, windowOverlay } = require("@rune/ui");
+const { windowOverlay } = require("@rune/ui");
 const rpc = require("./rpc");
 const {
-  box,
   button,
   col,
   confirmDialog,
   copyText,
+  dialog,
+  divider,
   feedback,
   icon,
   iconButton,
@@ -15,6 +16,7 @@ const {
   recoveryToasts,
   row,
   textField,
+  textarea,
 } = require("./view");
 
 function tailPath(fullPath, maxChars = 52) {
@@ -311,7 +313,7 @@ module.exports = function createMemoryModal({ invoke, onRefreshBot }) {
             );
           }),
         ),
-        box({ w: "full", h: 1, fill: "border-weak", shrink: false }),
+        divider(),
         col({ h: 56, px: 12, justify: "center", shrink: false }, [
           button({
             key: "bot-memory-consolidate",
@@ -380,28 +382,23 @@ module.exports = function createMemoryModal({ invoke, onRefreshBot }) {
           error = null;
         },
       }),
-      box(
-        {
-          grow: 1,
-          minH: 0,
-          w: "full",
+      textarea({
+        id: "bot-memory-editor-" + editorVersion,
+        initial: editorDraft,
+        transient: true,
+        autoFocus: !creating,
+        placeholder: "Write durable notes, decisions, or preferences for this bot...",
+        maxLines: 22,
+        grow: 1,
+        minH: 0,
+        shrink: true,
+        plain: true,
+        onChange: ({ text }) => {
+          editorDraft = text;
+          error = null;
         },
-        [
-          textField({
-            id: "bot-memory-editor-" + editorVersion,
-            initial: editorDraft,
-            transient: true,
-            autoFocus: !creating,
-            placeholder: "Write durable notes, decisions, or preferences for this bot...",
-            maxLines: 22,
-            onChange: ({ text }) => {
-              editorDraft = text;
-              error = null;
-            },
-            onEscape: hide,
-          }),
-        ],
-      ),
+        onEscape: hide,
+      }),
     ]);
 
     const deleteControl = !canDelete
@@ -437,48 +434,38 @@ module.exports = function createMemoryModal({ invoke, onRefreshBot }) {
           })
         : null;
 
-    const editorFooter = row(
-      {
-        h: 56,
-        px: 24,
-        gap: 4,
-        align: "center",
-        shrink: false,
-      },
-      [
-        row({ grow: 1, minW: 0, align: "center" }, [deleteControl]),
-        !creating
-          ? button({
-              key: "bot-memory-revert",
-              title: "Revert",
-              compact: true,
-              disabled: busy || !dirty,
-              onPress: () => {
-                editorDraft = loadedContent;
-                editorVersion++;
-                error = null;
-              },
-            })
-          : button({
-              key: "bot-memory-cancel",
-              title: "Cancel",
-              compact: true,
-              disabled: busy,
-              onPress: () => {
-                creating = false;
-                loadNote(notes[0] ?? "index.md");
-              },
-            }),
-        button({
-          key: "bot-memory-save",
-          title: "Save",
-          primary: true,
-          compact: true,
-          disabled: !canSave,
-          onPress: saveCurrent,
-        }),
-      ],
-    );
+    const footerButtons = [
+      !creating
+        ? button({
+            key: "bot-memory-revert",
+            title: "Revert",
+            compact: true,
+            disabled: busy || !dirty,
+            onPress: () => {
+              editorDraft = loadedContent;
+              editorVersion++;
+              error = null;
+            },
+          })
+        : button({
+            key: "bot-memory-cancel",
+            title: "Cancel",
+            compact: true,
+            disabled: busy,
+            onPress: () => {
+              creating = false;
+              loadNote(notes[0] ?? "index.md");
+            },
+          }),
+      button({
+        key: "bot-memory-save",
+        title: "Save",
+        primary: true,
+        compact: true,
+        disabled: !canSave,
+        onPress: saveCurrent,
+      }),
+    ];
 
     const toast = recoveryToasts(
       [
@@ -492,42 +479,24 @@ module.exports = function createMemoryModal({ invoke, onRefreshBot }) {
       ],
       { key: "bot-memory-toasts" },
     );
-    return modal(
+    return dialog(
       {
+        key: "modal-bot-memory",
+        label: "Bot memory",
+        width: 820,
+        height: 580,
+        maxW: 820,
+        maxH: 580,
         focusReturn: "bot-memory",
         onDismiss: hide,
+        rail,
+        header: editorHeader,
+        flush: true,
+        footerLeft: deleteControl,
+        footer: footerButtons,
+        overlay: [deleteConfirmModal, toast ? windowOverlay({}, [toast]) : null],
       },
-      [
-        box(
-          {
-            key: "modal-bot-memory",
-            role: "dialog",
-            label: "Bot memory",
-            w: 820,
-            h: 580,
-            maxW: 820,
-            maxH: 580,
-            fill: "surface-floating",
-            radius: radius.panel,
-            shadow: "overlay",
-          },
-          [
-            row({ w: "full", h: "full", radius: radius.panel, clip: true }, [
-              rail,
-              box({ w: 1, h: "full", fill: "border-weak", shrink: false }),
-              col({ grow: 1, minW: 0, h: "full" }, [
-                editorHeader,
-                box({ w: "full", h: 1, fill: "border-weak", shrink: false }),
-                editorBody,
-                box({ w: "full", h: 1, fill: "border-weak", shrink: false }),
-                editorFooter,
-                deleteConfirmModal,
-              ]),
-            ]),
-            toast ? windowOverlay({}, [toast]) : null,
-          ],
-        ),
-      ],
+      [editorBody],
     );
   }
 

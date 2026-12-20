@@ -1,4 +1,4 @@
-const { box, button, col, copyText, label, row } = require("./view");
+const { box, button, col, copyText, label, row, sectionHeading } = require("./view");
 const rpc = require("./rpc");
 const appInfo = require("@unblock/appInfo");
 
@@ -10,9 +10,7 @@ const notices = [
 ];
 
 function heading(title) {
-  return row({ w: "full", h: 35, align: "center", shrink: false }, [
-    label(title, "control", { size: 13, lineHeight: 18, weight: 500, color: "text-weak" }),
-  ]);
+  return sectionHeading({ title, variant: "settings" });
 }
 
 function item(title, detail, action, version, detailColor) {

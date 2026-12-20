@@ -1,24 +1,29 @@
-const { modal } = require("@rune/ui");
 const {
   accessLevels,
   image,
-  textField,
   privateText,
   anchored,
   box,
   button,
+  card,
+  chip,
   col,
   confirmDialog,
   copyText,
+  dialog,
   dialogActions,
+  divider,
   feedback,
+  fieldError,
   icon,
   iconButton,
   iconTextButton,
+  input: textInput,
   label,
   menu,
   menuDivider,
   menuItem,
+  popover: sharedPopover,
   radius,
   row,
   toolbarActions,
@@ -31,7 +36,6 @@ const { ago } = require("./time");
 const levels = Object.fromEntries(
   Object.entries(accessLevels).map(([level, option]) => [level, option.title]),
 );
-const card = { radius: radius.panel, fill: "surface-1", shadow: "raised", shrink: false };
 const errors = {
   pair: "Couldn’t generate a pairing code.",
   approve: "Couldn’t approve the request.",
@@ -67,7 +71,7 @@ function tile(symbol) {
 }
 
 function rule() {
-  return box({ w: "full", h: 1, shrink: false, fill: "border-weak" });
+  return divider();
 }
 
 function fact(name, value, minH = 32) {
@@ -632,109 +636,82 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
           : icon("lock", "icon-weak", 22),
       ],
     );
-    return modal({ key: "machines-share", focusReturn: form.anchor, onDismiss: close }, [
-      col(
-        {
-          key: "machine-popover",
-          role: "dialog",
-          label: title,
-          w: adding ? Math.min(width, 460) : width,
-          maxH: chrome.height - 40,
-          scrollY: true,
-          fill: "surface-floating",
-          radius: radius.panel,
-          shadow: "overlay",
-          gap: 12,
-          pad: 16,
-        },
-        [
-          row({ w: "full", align: "center", gap: 10, shrink: false }, [
-            label(title, "card", { truncate: true, minW: 0 }),
-            valid
-              ? label(
-                  "Expires at " +
-                    until.getHours() +
-                    ":" +
-                    String(until.getMinutes()).padStart(2, "0"),
-                  "meta",
-                  { shrink: false },
-                )
-              : null,
-            box({ grow: 1 }),
-            valid && invitation.invitationId
-              ? button({
-                  key: "machines-revoke",
-                  title: "Revoke",
-                  compact: true,
-                  danger: true,
-                  disabled: busy,
-                  onPress: () => {
-                    form.replace = false;
-                    run("revokeInvitation", { invitationId: invitation.invitationId });
-                  },
-                })
-              : null,
-            iconButton({
-              key: "machine-close",
-              symbol: "close",
-              title: "Close",
-              size: 22,
-              onPress: close,
-            }),
-          ]),
-          adding
-            ? [
-                row(
-                  {
-                    w: "full",
-                    h: 36,
-                    px: 10,
-                    align: "center",
-                    fill: "bg-base",
-                    radius: radius.md,
-                    clip: true,
-                  },
-                  [
-                    col({ grow: 1, minW: 0 }, [
-                      textField({
-                        id: "machine-invite",
-                        name: "Pairing link",
-                        placeholder: "Paste a pairing link",
-                        transient: true,
-                        value: form.text ?? "",
-                        autoFocus: true,
-                        maxLines: 1,
-                        keepText: true,
-                        onChange: ({ text }) => {
-                          form.text = text;
-                          form.error = null;
-                        },
-                        onSubmit: connect,
-                        onEscape: close,
-                      }),
-                    ]),
-                  ],
-                ),
-                dialogActions([
-                  button({
-                    key: "machines-connect",
-                    title: "Connect",
-                    primary: true,
-                    disabled: busy || !form.text,
-                    onPress: connect,
-                  }),
-                ]),
-              ]
-            : [
-                accessFact(undefined, true),
-                width < 510
-                  ? col({ w: "full", gap: 10, align: "center" }, [routes, qr])
-                  : row({ w: "full", gap: 16, align: "center", shrink: false }, [routes, qr]),
-              ],
-          form.error ? label(form.error, "meta", { color: "status-danger", wrap: true }) : null,
+    return dialog(
+      {
+        modalKey: "machines-share",
+        key: "machine-popover",
+        title,
+        width: adding ? Math.min(width, 460) : width,
+        maxH: chrome.height - 40,
+        focusReturn: form.anchor,
+        closeKey: "machine-close",
+        onDismiss: close,
+        trailingHeader: [
+          valid
+            ? label(
+                "Expires at " +
+                  until.getHours() +
+                  ":" +
+                  String(until.getMinutes()).padStart(2, "0"),
+                "meta",
+                { shrink: false },
+              )
+            : null,
+          valid && invitation.invitationId
+            ? button({
+                key: "machines-revoke",
+                title: "Revoke",
+                compact: true,
+                danger: true,
+                disabled: busy,
+                onPress: () => {
+                  form.replace = false;
+                  run("revokeInvitation", { invitationId: invitation.invitationId });
+                },
+              })
+            : null,
         ],
-      ),
-    ]);
+        scrollY: true,
+        footer: adding
+          ? [
+              button({
+                key: "machines-connect",
+                title: "Connect",
+                primary: true,
+                compact: true,
+                disabled: busy || !form.text,
+                onPress: connect,
+              }),
+            ]
+          : undefined,
+      },
+      adding
+        ? [
+            textInput({
+              id: "machine-invite",
+              name: "Pairing link",
+              placeholder: "Paste a pairing link",
+              transient: true,
+              value: form.text ?? "",
+              autoFocus: true,
+              keepText: true,
+              error: form.error,
+              onChange: ({ text }) => {
+                form.text = text;
+                form.error = null;
+              },
+              onSubmit: connect,
+              onEscape: close,
+            }),
+          ]
+        : [
+            accessFact(undefined, true),
+            width < 510
+              ? col({ w: "full", gap: 10, align: "center" }, [routes, qr])
+              : row({ w: "full", gap: 16, align: "center", shrink: false }, [routes, qr]),
+            fieldError("machines-share-error", form.error),
+          ],
+    );
   }
 
   function requestContent(request) {
@@ -865,62 +842,40 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
         : item.type === "link"
           ? "Machine link"
           : "This computer";
-    return anchored(
+    return sharedPopover(
       {
+        key: "machine-popover",
         anchor,
         side: tab === "machines-map" && item ? "right" : "bottom",
         align: "end",
-        gap: 6,
+        width: 372,
+        maxH: height - 96,
+        scrollY: true,
+        label: title,
         focusReturn: anchor,
         onDismiss: dismiss,
       },
       [
+        request
+          ? null
+          : row({ key: "machine-title", w: "full", align: "center" }, [
+              label(title, "card", { grow: 1 }),
+              iconButton({
+                key: "machine-close",
+                symbol: "close",
+                title: "Close",
+                onPress: dismiss,
+                size: 22,
+              }),
+            ]),
         col(
           {
-            key: "machine-popover",
-            role: "dialog",
-            label: title,
-            w: 372,
-            maxH: height - 96,
-            radius: radius.panel,
-            fill: "surface-floating",
-            shadow: "overlay",
+            key: panel.pairing ? "pairing" : anchor,
+            gap: 10,
+            w: "full",
+            shrink: false,
           },
-          [
-            col(
-              {
-                w: "full",
-                maxH: height - 96,
-                pad: 14,
-                gap: 10,
-                scrollY: true,
-                radius: radius.panel,
-              },
-              [
-                request
-                  ? null
-                  : row({ key: "machine-title", w: "full", align: "center" }, [
-                      label(title, "card", { grow: 1 }),
-                      iconButton({
-                        key: "machine-close",
-                        symbol: "close",
-                        title: "Close",
-                        onPress: dismiss,
-                        size: 22,
-                      }),
-                    ]),
-                col(
-                  {
-                    key: panel.pairing ? "pairing" : anchor,
-                    gap: 10,
-                    w: "full",
-                    shrink: false,
-                  },
-                  request ? requestContent(item.data) : details(item),
-                ),
-              ],
-            ),
-          ],
+          request ? requestContent(item.data) : details(item),
         ),
       ],
     );
@@ -928,43 +883,47 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
 
   function requestRow(data, index) {
     const key = "machine-request-" + index;
-    return row({ ...card, key, w: "full", align: "center", pl: 14, pr: 10, py: 10, gap: 10 }, [
-      tile("machines"),
-      col({ grow: 1, minW: 0, gap: 2 }, [
-        label(data.name + " wants to connect", "card", {
-          key: key + "-name",
-          color: "text-strong",
-          truncate: true,
-        }),
-        label(
-          [
-            routeName(data.route),
-            data.expiresAt
-              ? "expires in " + Math.max(1, Math.ceil((data.expiresAt - Date.now()) / 60000)) + "m"
-              : null,
-          ]
-            .filter(Boolean)
-            .join(" · "),
-          "meta",
-          { truncate: true },
-        ),
+    return card({ key }, [
+      row({ w: "full", align: "center", pl: 14, pr: 10, py: 10, gap: 10 }, [
+        tile("machines"),
+        col({ grow: 1, minW: 0, gap: 2 }, [
+          label(data.name + " wants to connect", "card", {
+            key: key + "-name",
+            color: "text-strong",
+            truncate: true,
+          }),
+          label(
+            [
+              routeName(data.route),
+              data.expiresAt
+                ? "expires in " +
+                  Math.max(1, Math.ceil((data.expiresAt - Date.now()) / 60000)) +
+                  "m"
+                : null,
+            ]
+              .filter(Boolean)
+              .join(" · "),
+            "meta",
+            { truncate: true },
+          ),
+        ]),
+        data.phrase
+          ? toolbarActions([
+              button({
+                key: key + "-decline",
+                title: "Decline",
+                disabled: !!pending || !ctx.connected,
+                onPress: () => run("deny", { request: data.id }),
+              }),
+              button({
+                key: key + "-review",
+                title: "Review",
+                primary: true,
+                onPress: () => select(key + "-review", { type: "request", data }),
+              }),
+            ])
+          : null,
       ]),
-      data.phrase
-        ? toolbarActions([
-            button({
-              key: key + "-decline",
-              title: "Decline",
-              disabled: !!pending || !ctx.connected,
-              onPress: () => run("deny", { request: data.id }),
-            }),
-            button({
-              key: key + "-review",
-              title: "Review",
-              primary: true,
-              onPress: () => select(key + "-review", { type: "request", data }),
-            }),
-          ])
-        : null,
     ]);
   }
 
@@ -1029,35 +988,24 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
   }
 
   function machineCard(item, width) {
-    return col({ ...card, key: item.key, w: width, pt: 12, px: 14, gap: 10 }, [
-      row({ w: "full", align: "center", gap: 8 }, [
-        tile(item.icon),
-        identity(item),
-        item.route && width >= 280
-          ? row(
-              {
-                h: 20,
-                shrink: false,
-                px: 7,
-                radius: radius.sm,
-                fill: "surface-hover",
-                shadow: "ring",
-                align: "center",
-              },
-              [label(item.route, "meta", { size: 11, lineHeight: 14, color: "text-weak" })],
-            )
-          : null,
-        optionsButton(item),
-        optionsMenu(item),
-      ]),
-      col({ w: "full" }, [
-        rule(),
-        row({ w: "full", h: 35, gap: 10, align: "center" }, [
-          label(item.activity, "meta", {
-            color: item.expired ? "status-warning" : "text-strong",
-            truncate: true,
-          }),
-          item.last ? label(item.last, "meta", { truncate: true }) : null,
+    return card({ key: item.key, w: width }, [
+      col({ w: "full", pt: 12, px: 14, gap: 10 }, [
+        row({ w: "full", align: "center", gap: 8 }, [
+          tile(item.icon),
+          identity(item),
+          item.route && width >= 280 ? chip({ text: item.route, tone: "subtle" }) : null,
+          optionsButton(item),
+          optionsMenu(item),
+        ]),
+        col({ w: "full" }, [
+          rule(),
+          row({ w: "full", h: 35, gap: 10, align: "center" }, [
+            label(item.activity, "meta", {
+              color: item.expired ? "status-warning" : "text-strong",
+              truncate: true,
+            }),
+            item.last ? label(item.last, "meta", { truncate: true }) : null,
+          ]),
         ]),
       ]),
     ]);
@@ -1137,23 +1085,19 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
 
   function mapNode(item, width) {
     const key = item.key + "-node";
-    return row(
+    return card(
       {
-        ...card,
         key,
         w: width,
-        h: 56,
-        px: 12,
-        radius: radius.panel,
-        gap: 10,
-        align: "center",
-        role: "button",
         label: "Connection details",
-        focusable: true,
-        hover: "surface-2",
         onPress: () => select(key, item),
       },
-      [icon(item.icon), identity(item, true)],
+      [
+        row({ w: "full", h: 56, px: 12, gap: 10, align: "center" }, [
+          icon(item.icon),
+          identity(item, true),
+        ]),
+      ],
     );
   }
 
@@ -1164,10 +1108,12 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
     const root = [
       row(
         {
-          ...card,
           w: 150,
           h: 48,
           radius: 24,
+          fill: "surface-1",
+          shadow: "raised",
+          shrink: false,
           px: 16,
           gap: 10,
           align: "center",

@@ -362,10 +362,7 @@ function property(title, symbol, children) {
 }
 
 function chip(key, text) {
-  return row(
-    { key, h: 22, px: 6, align: "center", radius: radius.sm, fill: "surface-1", shrink: false },
-    [label(text, "meta", { color: "text-weak" })],
-  );
+  return ui.chip({ key, text, tone: "subtle" });
 }
 
 function properties(request) {
@@ -556,21 +553,20 @@ function replyEditor(input, state, thread) {
     );
   }
   return col({ key: "reply-editor", w: "full", gap: 10, shrink: false }, [
-    col({ w: "full", fill: "bg-base", radius: radius.lg, shadow: "input", pad: 10 }, [
-      ui.textField({
-        id: field,
-        placeholder: "Write a reply",
-        autoFocus: true,
-        transient: true,
-        maxLines: 6,
-        initial: draft.text,
-        onChange: ({ text }) => {
-          draft.text = text;
-        },
-        onEscape: cancel,
-        onSubmit: ({ text }) => submit(text),
-      }),
-    ]),
+    ui.textarea({
+      id: field,
+      placeholder: "Write a reply",
+      autoFocus: true,
+      transient: true,
+      minH: 56,
+      maxLines: 6,
+      initial: draft.text,
+      onChange: ({ text }) => {
+        draft.text = text;
+      },
+      onEscape: cancel,
+      onSubmit: ({ text }) => submit(text),
+    }),
     ui.feedback("reply-error", draft.error, {
       dismiss: () => {
         draft.error = null;
@@ -1249,117 +1245,103 @@ function composer(input, state, request, modes) {
     else input.review.comment(body.trim(), done, draft);
   }
   const width = Math.max(260, Math.min(560, input.width - 2 * input.pad));
-  return ui.anchored(
+  return ui.popover(
     {
+      key: "pr-composer",
       anchor: "pr-compose",
       side: "top",
       align: "end",
-      gap: 8,
+      width,
+      label: reviewing ? "Review" : "Comment",
       focusReturn: "pr-compose",
       onDismiss: close,
     },
     [
-      col(
-        {
-          key: "pr-composer",
-          role: "dialog",
-          label: reviewing ? "Review" : "Comment",
-          w: width,
-          pad: 12,
-          gap: 10,
-          fill: "surface-floating",
-          radius: radius.panel,
-          shadow: "floating",
-        },
-        [
-          row({ w: "full", align: "center", gap: 8 }, [
-            modes.length > 1
-              ? ui.segments(
-                  [
-                    { key: "pr-comment-open", title: "Comment" },
-                    { key: "pr-review-open", title: "Review" },
-                  ],
-                  reviewing ? "pr-review-open" : "pr-comment-open",
-                  (next) => {
-                    state.composer.mode = next === "pr-review-open" ? "review" : "comment";
-                  },
-                )
-              : label(reviewing ? "Review" : "Comment", "card"),
-            box({ grow: 1 }),
-            iconButton({
-              key: "pr-composer-close",
-              title: "Close",
-              symbol: "close",
-              size: 24,
-              onPress: close,
-            }),
-          ]),
-          reviewing && verdicts.length > 1
-            ? col({ key: "pr-review-form", w: "full" }, [
-                ui.segments(
-                  verdicts.map((id) => ({ key: id, title: VERDICT_LABELS[id] ?? id })),
-                  verdict,
-                  (next) => {
-                    draft.verdict = next;
-                  },
-                  "pr-verdict",
-                ),
-              ])
-            : reviewing
-              ? box({ key: "pr-review-form" })
-              : null,
-          col({ w: "full", fill: "bg-base", radius: radius.lg, shadow: "input", pad: 10 }, [
-            ui.textField({
-              id: field,
-              placeholder: reviewing
-                ? verdict === "approve"
-                  ? "Add an optional approval note"
-                  : verdict === "request-changes"
-                    ? "Describe the changes needed"
-                    : "Summarize your review"
-                : "Leave a comment",
-              autoFocus: true,
-              transient: true,
-              maxLines: 8,
-              initial: draft.text,
-              onChange: ({ text }) => {
-                draft.text = text;
+      row({ w: "full", align: "center", gap: 8 }, [
+        modes.length > 1
+          ? ui.segments(
+              [
+                { key: "pr-comment-open", title: "Comment" },
+                { key: "pr-review-open", title: "Review" },
+              ],
+              reviewing ? "pr-review-open" : "pr-comment-open",
+              (next) => {
+                state.composer.mode = next === "pr-review-open" ? "review" : "comment";
               },
-              onEscape: close,
-              onSubmit: ({ text }) => submit(text),
+            )
+          : label(reviewing ? "Review" : "Comment", "card"),
+        box({ grow: 1 }),
+        iconButton({
+          key: "pr-composer-close",
+          title: "Close",
+          symbol: "close",
+          size: 24,
+          onPress: close,
+        }),
+      ]),
+      reviewing && verdicts.length > 1
+        ? col({ key: "pr-review-form", w: "full" }, [
+            ui.segments(
+              verdicts.map((id) => ({ key: id, title: VERDICT_LABELS[id] ?? id })),
+              verdict,
+              (next) => {
+                draft.verdict = next;
+              },
+              "pr-verdict",
+            ),
+          ])
+        : reviewing
+          ? box({ key: "pr-review-form" })
+          : null,
+      ui.textarea({
+        id: field,
+        placeholder: reviewing
+          ? verdict === "approve"
+            ? "Add an optional approval note"
+            : verdict === "request-changes"
+              ? "Describe the changes needed"
+              : "Summarize your review"
+          : "Leave a comment",
+        autoFocus: true,
+        transient: true,
+        minH: 64,
+        maxLines: 8,
+        initial: draft.text,
+        onChange: ({ text }) => {
+          draft.text = text;
+        },
+        onEscape: close,
+        onSubmit: ({ text }) => submit(text),
+      }),
+      ui.feedback("pr-composer-error", draft.error, {
+        dismiss: () => {
+          draft.error = null;
+        },
+      }),
+      ui.dialogActions([
+        reviewing
+          ? button({
+              key: "pr-review-submit",
+              compact: true,
+              primary: true,
+              title:
+                verdicts.length > 1
+                  ? (VERDICT_LABELS[verdict] ?? "Submit review")
+                  : "Submit review",
+              disabled: busy || needsSha || (needsBody && !draft.text?.trim()),
+              onPress: () => submit(),
+            })
+          : button({
+              key: "pr-comment-submit",
+              compact: true,
+              primary: true,
+              title: "Comment",
+              symbol: "send",
+              showTitle: true,
+              disabled: busy || !draft.text?.trim(),
+              onPress: () => submit(),
             }),
-          ]),
-          ui.feedback("pr-composer-error", draft.error, {
-            dismiss: () => {
-              draft.error = null;
-            },
-          }),
-          ui.dialogActions([
-            reviewing
-              ? button({
-                  key: "pr-review-submit",
-                  compact: true,
-                  primary: true,
-                  title:
-                    verdicts.length > 1
-                      ? (VERDICT_LABELS[verdict] ?? "Submit review")
-                      : "Submit review",
-                  disabled: busy || needsSha || (needsBody && !draft.text?.trim()),
-                  onPress: () => submit(),
-                })
-              : button({
-                  key: "pr-comment-submit",
-                  compact: true,
-                  primary: true,
-                  title: "Comment",
-                  symbol: "send",
-                  showTitle: true,
-                  disabled: busy || !draft.text?.trim(),
-                  onPress: () => submit(),
-                }),
-          ]),
-        ],
-      ),
+      ]),
     ],
   );
 }
@@ -1385,11 +1367,25 @@ function composeButton(state, modes) {
 }
 
 function formField(id, title, props) {
+  const multiline = props.maxLines && props.maxLines > 1;
   return col({ w: "full", gap: 6, shrink: false }, [
     label(title, "section"),
-    col({ w: "full", fill: "bg-base", radius: radius.lg, shadow: "input", pad: 10 }, [
-      ui.textField({ id, name: title, transient: true, keepText: true, ...props }),
-    ]),
+    multiline
+      ? ui.textarea({
+          id,
+          name: title,
+          transient: true,
+          keepText: true,
+          minH: 88,
+          ...props,
+        })
+      : ui.input({
+          id,
+          name: title,
+          transient: true,
+          keepText: true,
+          ...props,
+        }),
   ]);
 }
 

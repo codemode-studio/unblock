@@ -83,4 +83,46 @@ mod tests {
         rt.frame(0.5);
         assert!(rt.find("selection-select-thread-003").is_some());
     }
+
+    #[test]
+    fn dialogs_and_forms_pages_open_and_textarea_focuses_anywhere() {
+        let mut rt = catalog();
+        rt.click("docs-dialogs-popovers");
+        rt.frame(0.3);
+        rt.click("open-form-dialog");
+        rt.frame(0.3);
+        assert!(rt.find("example-form-dialog").is_some());
+        rt.click("example-dialog-cancel");
+        rt.frame(0.3);
+        assert!(rt.find("example-form-dialog").is_none());
+
+        rt.click("docs-forms-cards-chips");
+        rt.frame(0.3);
+        rt.click("example-select");
+        rt.frame(0.3);
+        assert!(rt.find("example-select-menu").is_some());
+        rt.click("example-select-auto");
+        rt.frame(0.3);
+        assert!(rt.find("example-select-menu").is_none());
+
+        rt.click("docs-text-fields");
+        rt.frame(0.3);
+        let box_rect = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("example-message-box"))
+            .expect("textarea box")
+            .rect;
+        let x = box_rect[0] + 24.;
+        let y = box_rect[1] + box_rect[3] - 12.;
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.2);
+        rt.paste("Focus works anywhere");
+        rt.frame(0.2);
+        assert!(rt.elements().into_iter().any(|e| {
+            e.key.as_deref() == Some("example-message")
+                && e.text.as_deref() == Some("Focus works anywhere")
+        }));
+    }
 }

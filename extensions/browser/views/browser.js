@@ -22,35 +22,35 @@ function addressBar(state, url, go, normalizeLocally) {
     clip: true,
   };
   if (state.editing)
-    return row({ ...size, key: "browser-edit" }, [
-      col({ grow: 1, minW: 0 }, [
-        ui.textField({
-          id: "browser-url",
-          name: "Address",
-          mono: true,
-          placeholder: "Enter URL",
-          autoFocus: true,
-          selectAll: true,
-          transient: true,
-          maxLines: 1,
-          initial: url ?? "",
-          onSubmit: ({ text }) => {
-            const value = text.trim();
-            state.editing = false;
-            go(normalizeLocally && !/^[a-z]+:\/\//i.test(value) ? "http://" + value : value);
-          },
-          onSubmitBlank: cancel,
-          onEscape: cancel,
-        }),
-      ]),
-      iconButton({
+    return ui.input({
+      key: "browser-edit",
+      id: "browser-url",
+      name: "Address",
+      mono: true,
+      placeholder: "Enter URL",
+      autoFocus: true,
+      selectAll: true,
+      transient: true,
+      initial: url ?? "",
+      w: undefined,
+      grow: 1,
+      minW: 0,
+      compact: true,
+      trailing: iconButton({
         key: "browser-cancel",
         title: "Cancel",
         symbol: "close",
         size: 20,
         onPress: cancel,
       }),
-    ]);
+      onSubmit: ({ text }) => {
+        const value = text.trim();
+        state.editing = false;
+        go(normalizeLocally && !/^[a-z]+:\/\//i.test(value) ? "http://" + value : value);
+      },
+      onSubmitBlank: cancel,
+      onEscape: cancel,
+    });
   return row(
     {
       ...size,

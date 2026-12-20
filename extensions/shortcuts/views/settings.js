@@ -12,14 +12,13 @@ const {
   recordShortcut,
   row,
   settingsControlGap,
+  sectionHeading,
 } = require("./view");
 
 const empty = { bindings: [], commands: [], groups: [], issues: [] };
 
 function heading(key, title) {
-  return row({ key, h: 35, w: "full", align: "center", gap: 10, shrink: false }, [
-    label(title, "control", { size: 13, lineHeight: 18, weight: 500, color: "text-weak" }),
-  ]);
+  return sectionHeading({ key, title, variant: "settings" });
 }
 
 function setting(key, title, issue, controls) {

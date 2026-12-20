@@ -10,6 +10,7 @@ const {
   button,
   col,
   confirmDialog,
+  divider,
   slot,
   windowDrag,
   menu,
@@ -21,6 +22,7 @@ const {
   label,
   menuItem,
   openUrl,
+  popover,
   radius,
   row,
 } = require("./view");
@@ -1836,7 +1838,7 @@ function renderPairChat(chrome, pair) {
         ],
       ),
     ]),
-    box({ w: "full", h: 1, fill: "border-weak", shrink: false }),
+    divider(),
     col({ w: "full", grow: 1, minH: 0, scrollY: true, align: "center", px: 24, py: 24 }, [
       col({ w: "full", maxW: 640, gap: 18 }, [
         error
@@ -1965,7 +1967,7 @@ function renderBots(chrome) {
         ],
       ),
     ]),
-    box({ w: "full", h: 1, fill: "border-weak", shrink: false }),
+    divider(),
     bots.error
       ? feedback("bot-error", bots.error, {
           dismiss: () => {
@@ -2198,32 +2200,19 @@ function renderHandoff(chrome, thread) {
         }),
   ]);
 
-  return anchored(
+  return popover(
     {
-      key: "popover-handoff",
+      anchorKey: "popover-handoff",
+      key: "page-handoff",
       anchor: "options-anchor",
       focusReturn: "thread-options",
       side: "bottom",
       align: "start",
-      gap: 6,
+      width: 320,
+      label: "Continue on another machine",
       onDismiss: close,
     },
-    [
-      col(
-        {
-          key: "page-handoff",
-          role: "dialog",
-          label: "Continue on another machine",
-          w: 320,
-          pad: menuLayout.pad,
-          gap: 8,
-          fill: "surface-floating",
-          radius: radius.panel,
-          shadow: "overlay",
-        },
-        [body, footer],
-      ),
-    ],
+    [body, footer],
   );
 }
 

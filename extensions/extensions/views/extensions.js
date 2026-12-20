@@ -1,35 +1,36 @@
-const { modal } = require("@rune/ui");
 const {
   agentIcon,
   anchored,
   box,
   button,
+  card,
   col,
   confirmDialog,
-  control,
   copyText,
+  dialog,
   dialogActions,
+  divider,
   feedback,
   icon,
   iconButton,
   iconTextButton,
+  input: textInput,
   label,
   menu,
   menuDivider,
   menuItem,
   menuLayout,
   pickFolder,
+  popover,
   radius,
   row,
   segments,
   settingsControls,
   settingsSwitch,
-  textField,
 } = require("./view");
 const rpc = require("./rpc");
 const { ago } = require("./time");
 
-const card = { radius: radius.panel, fill: "surface-1", shadow: "raised", shrink: false };
 const errors = {
   list: "Couldn’t list extensions.",
   import: "Couldn’t add the extension.",
@@ -85,7 +86,7 @@ function tile(child) {
 
 function fact(name, values) {
   return col({ w: "full", shrink: false }, [
-    box({ w: "full", h: 1, shrink: false, fill: "border-weak" }),
+    divider(),
     row({ w: "full", py: 7, gap: 12 }, [
       row({ w: 64, shrink: false }, [label(name, "meta")]),
       col({ grow: 1, minW: 0, gap: 4 }, values),
@@ -291,108 +292,83 @@ module.exports = function createPage({ invoke, subscribe, ctx, close }) {
       symbol: "folder",
       disabled: busy,
     });
-    return modal(
+    return dialog(
       {
-        key: "extension-source",
+        modalKey: "extension-source",
+        key: "extension-source-dialog",
+        title: source.title,
+        width: 460,
         focusReturn: "extensions-add",
+        closeDisabled: !!pending,
         onDismiss: pending ? undefined : cancel,
         onPrimarySubmit: submit,
+        footer: [
+          button({
+            key: "extension-source-cancel",
+            title: "Cancel",
+            compact: true,
+            disabled: !!pending,
+            onPress: cancel,
+          }),
+          button({
+            key: "extension-source-submit",
+            title: pending?.action === "import" ? "Adding…" : "Add extension",
+            primary: true,
+            compact: true,
+            disabled: !form.text.trim() || busy,
+            onPress: submit,
+          }),
+        ],
       },
       [
-        col(
-          {
-            key: "extension-source-dialog",
-            role: "dialog",
-            label: source.title,
-            w: 460,
-            pad: 20,
-            gap: 12,
-            fill: "surface-floating",
-            radius: radius.panel,
-            shadow: "overlay",
-          },
-          [
-            label(source.title, "card"),
-            row({ w: "full", gap: 8, align: "center" }, [
-              row(
-                {
-                  ...control,
-                  grow: 1,
-                  minW: 0,
-                  px: 10,
-                  fill: "bg-base",
-                  shadow: "input",
-                  clip: true,
-                },
-                [
-                  icon(source.symbol, "icon-weak", 14),
-                  col({ grow: 1, minW: 0 }, [
-                    textField({
-                      id: "extension-source",
-                      name: source.title,
-                      placeholder: source.placeholder,
-                      value: form.text,
-                      valueVersion: form.version,
-                      mono: true,
-                      transient: true,
-                      autoFocus: true,
-                      maxLines: 1,
-                      keepText: true,
-                      onChange: ({ text }) => {
-                        form.text = text;
+        row({ w: "full", gap: 8, align: "center" }, [
+          textInput({
+            id: "extension-source",
+            name: source.title,
+            symbol: source.symbol,
+            placeholder: source.placeholder,
+            value: form.text,
+            valueVersion: form.version,
+            mono: true,
+            transient: true,
+            autoFocus: true,
+            keepText: true,
+            grow: 1,
+            minW: 0,
+            w: undefined,
+            onChange: ({ text }) => {
+              form.text = text;
+              form.error = null;
+            },
+            onSubmit: submit,
+            onEscape: cancel,
+          }),
+          source.kind !== "folder"
+            ? null
+            : busy
+              ? browse
+              : pickFolder(
+                  {
+                    onPick({ folder, error: issue }) {
+                      if (draft !== form || pending) return;
+                      if (issue) form.error = issue;
+                      else if (folder) {
                         form.error = null;
-                      },
-                      onSubmit: submit,
-                      onEscape: cancel,
-                    }),
-                  ]),
-                ],
-              ),
-              source.kind !== "folder"
-                ? null
-                : busy
-                  ? browse
-                  : pickFolder(
-                      {
-                        onPick({ folder, error: issue }) {
-                          if (draft !== form || pending) return;
-                          if (issue) form.error = issue;
-                          else if (folder) {
-                            form.error = null;
-                            form.text = folder;
-                            form.version++;
-                          }
-                        },
-                      },
-                      [browse],
-                    ),
-            ]),
-            form.error
-              ? feedback("extension-source-error", form.error)
-              : label(
-                  "Added extensions start disabled. Enabling one runs its code on this machine.",
-                  "meta",
-                  { wrap: true },
+                        form.text = folder;
+                        form.version++;
+                      }
+                    },
+                  },
+                  [browse],
                 ),
-            dialogActions([
-              button({
-                key: "extension-source-cancel",
-                title: "Cancel",
-                compact: true,
-                disabled: !!pending,
-                onPress: cancel,
-              }),
-              button({
-                key: "extension-source-submit",
-                title: pending?.action === "import" ? "Adding…" : "Add extension",
-                primary: true,
-                compact: true,
-                disabled: !form.text.trim() || busy,
-                onPress: submit,
-              }),
-            ]),
-          ],
-        ),
+        ]),
+        form.error
+          ? feedback("extension-source-error", form.error)
+          : label(
+              "Added extensions start disabled. Enabling one runs its code on this machine.",
+              "meta",
+              { wrap: true },
+            ),
       ],
     );
   }
@@ -413,102 +389,87 @@ module.exports = function createPage({ invoke, subscribe, ctx, close }) {
     const failed = entry.state === "failed" || !!entry.error;
     const inFolder = (file) =>
       file.startsWith(entry.path + "/") ? file.slice(entry.path.length + 1) : file;
-    return anchored(
-      { anchor, side: "bottom", align: "start", gap: 6, onDismiss: dismiss, focusReturn: anchor },
+    return popover(
+      {
+        key: "extension-details",
+        anchor,
+        side: "bottom",
+        align: "start",
+        width: 320,
+        maxH: height - 96,
+        scrollY: true,
+        label: "Extension details",
+        focusReturn: anchor,
+        onDismiss: dismiss,
+      },
       [
-        col(
-          {
-            key: "extension-details",
-            role: "dialog",
-            label: "Extension details",
-            w: 320,
-            maxH: height - 96,
-            fill: "surface-floating",
-            radius: radius.panel,
-            shadow: "overlay",
-          },
-          [
-            col(
-              {
-                w: "full",
-                maxH: height - 96,
-                scrollY: true,
-                pad: 14,
-                gap: 10,
-                radius: radius.panel,
-              },
-              [
-                row({ w: "full", gap: 8, align: "center", shrink: false }, [
-                  label(entry.name ?? entry.id, "card", {
-                    key: "extension-details-name",
-                    grow: 1,
-                    wrap: true,
-                  }),
-                  failed ? icon("failed", "status-danger", 14) : null,
-                ]),
-                col({ w: "full", shrink: false }, [
-                  entry.version
-                    ? fact("Version", [label(entry.version, "meta", { color: "text-strong" })])
-                    : null,
-                  fact("Source", [
-                    label(local ? "Added by you" : "Built in", "meta", { color: "text-strong" }),
-                  ]),
-                  fact("Folder", [
-                    label(entry.path, "reference", {
-                      key: "extension-details-path",
-                      wrap: true,
-                      color: "text-weak",
-                    }),
-                  ]),
-                  entry.error
-                    ? fact("Last error", [
-                        label(entry.error, "meta", {
-                          wrap: true,
-                          color: "status-danger",
-                          exit: "none",
-                        }),
-                      ])
-                    : null,
-                  problems
-                    ? fact(
-                        "Check",
-                        problems.length
-                          ? problems.map((p) =>
-                              label(
-                                inFolder(p.file) + (p.line ? ":" + p.line : "") + " · " + p.message,
-                                "reference",
-                                { wrap: true, color: "text-weak", exit: "none" },
-                              ),
-                            )
-                          : [label("Passed", "meta", { color: "text-strong" })],
-                      )
-                    : null,
-                ]),
-                local
-                  ? dialogActions(
-                      [
-                        button({
-                          key: "extension-details-record",
-                          title: "Record change",
-                          compact: true,
-                          disabled: busy,
-                          onPress: () => run("commit", { id: entry.id }, recorded),
-                        }),
-                        button({
-                          key: "extension-details-check",
-                          title: "Check extension",
-                          compact: true,
-                          disabled: busy,
-                          onPress: () => check(entry),
-                        }),
-                      ],
-                      { key: "extension-details-actions" },
+        row({ w: "full", gap: 8, align: "center", shrink: false }, [
+          label(entry.name ?? entry.id, "card", {
+            key: "extension-details-name",
+            grow: 1,
+            wrap: true,
+          }),
+          failed ? icon("failed", "status-danger", 14) : null,
+        ]),
+        col({ w: "full", shrink: false }, [
+          entry.version
+            ? fact("Version", [label(entry.version, "meta", { color: "text-strong" })])
+            : null,
+          fact("Source", [
+            label(local ? "Added by you" : "Built in", "meta", { color: "text-strong" }),
+          ]),
+          fact("Folder", [
+            label(entry.path, "reference", {
+              key: "extension-details-path",
+              wrap: true,
+              color: "text-weak",
+            }),
+          ]),
+          entry.error
+            ? fact("Last error", [
+                label(entry.error, "meta", {
+                  wrap: true,
+                  color: "status-danger",
+                  exit: "none",
+                }),
+              ])
+            : null,
+          problems
+            ? fact(
+                "Check",
+                problems.length
+                  ? problems.map((p) =>
+                      label(
+                        inFolder(p.file) + (p.line ? ":" + p.line : "") + " · " + p.message,
+                        "reference",
+                        { wrap: true, color: "text-weak", exit: "none" },
+                      ),
                     )
-                  : null,
+                  : [label("Passed", "meta", { color: "text-strong" })],
+              )
+            : null,
+        ]),
+        local
+          ? dialogActions(
+              [
+                button({
+                  key: "extension-details-record",
+                  title: "Record change",
+                  compact: true,
+                  disabled: busy,
+                  onPress: () => run("commit", { id: entry.id }, recorded),
+                }),
+                button({
+                  key: "extension-details-check",
+                  title: "Check extension",
+                  compact: true,
+                  disabled: busy,
+                  onPress: () => check(entry),
+                }),
               ],
-            ),
-          ],
-        ),
+              { key: "extension-details-actions" },
+            )
+          : null,
       ],
     );
   }
@@ -610,68 +571,70 @@ module.exports = function createPage({ invoke, subscribe, ctx, close }) {
     const subtitle = failed
       ? "Check failed"
       : entry.description || (entry.version ? "v" + entry.version : entry.state);
-    return row({ ...card, key, w: cardWidth, minW: 0, h: 56, px: 12, gap: 10, align: "center" }, [
-      tile(
-        !local && entry.id === "agent-antigravity"
-          ? agentIcon("antigravity", 15, "antigravity")
-          : extensionIcon(entry),
-      ),
-      col(
-        {
-          key: key + "-details",
-          role: "button",
-          label: "Extension details",
-          focusable: true,
-          onPress: show,
-          grow: 1,
-          minW: 0,
-          gap: 2,
-        },
-        [
-          label(entry.name ?? entry.id, "card", {
-            key: local ? key + "-name" : undefined,
-            truncate: true,
-            exit: "none",
-          }),
-          label(subtitle, "meta", {
-            exit: "none",
-            truncate: true,
-            color: failed ? "status-danger" : "text-weaker",
-          }),
-        ],
-      ),
-      settingsControls([
-        entry.canDisable
-          ? settingsSwitch({
-              key: key + "-toggle",
-              compact: true,
-              title: (entry.enabled ? "Disable " : "Enable ") + (entry.name ?? entry.id),
-              checked: entry.enabled,
-              disabled: !ctx.connected,
-              onPress: () =>
-                run("setEnabled", { id: entry.id, enabled: !entry.enabled }, (status) => {
-                  installed = installed.map((current) =>
-                    current.id === status.id ? status : current,
-                  );
-                }),
-            })
-          : null,
-        local
-          ? iconButton({
-              key: key + "-options",
-              title: "Extension options",
-              size: 22,
-              symbol: "more",
-              pressed: open,
-              onPress: () => {
-                detail = null;
-                options = open ? null : entry.id;
-              },
-            })
-          : null,
+    return card({ key, w: cardWidth, minW: 0 }, [
+      row({ w: "full", h: 56, px: 12, gap: 10, align: "center" }, [
+        tile(
+          !local && entry.id === "agent-antigravity"
+            ? agentIcon("antigravity", 15, "antigravity")
+            : extensionIcon(entry),
+        ),
+        col(
+          {
+            key: key + "-details",
+            role: "button",
+            label: "Extension details",
+            focusable: true,
+            onPress: show,
+            grow: 1,
+            minW: 0,
+            gap: 2,
+          },
+          [
+            label(entry.name ?? entry.id, "card", {
+              key: local ? key + "-name" : undefined,
+              truncate: true,
+              exit: "none",
+            }),
+            label(subtitle, "meta", {
+              exit: "none",
+              truncate: true,
+              color: failed ? "status-danger" : "text-weaker",
+            }),
+          ],
+        ),
+        settingsControls([
+          entry.canDisable
+            ? settingsSwitch({
+                key: key + "-toggle",
+                compact: true,
+                title: (entry.enabled ? "Disable " : "Enable ") + (entry.name ?? entry.id),
+                checked: entry.enabled,
+                disabled: !ctx.connected,
+                onPress: () =>
+                  run("setEnabled", { id: entry.id, enabled: !entry.enabled }, (status) => {
+                    installed = installed.map((current) =>
+                      current.id === status.id ? status : current,
+                    );
+                  }),
+              })
+            : null,
+          local
+            ? iconButton({
+                key: key + "-options",
+                title: "Extension options",
+                size: 22,
+                symbol: "more",
+                pressed: open,
+                onPress: () => {
+                  detail = null;
+                  options = open ? null : entry.id;
+                },
+              })
+            : null,
+        ]),
+        selected ? details(entry, key + "-details", height) : null,
+        open ? optionsMenu(entry, key + "-options") : null,
       ]),
-      selected ? details(entry, key + "-details", height) : null,
-      open ? optionsMenu(entry, key + "-options") : null,
     ]);
   }
 
@@ -709,7 +672,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, close }) {
         target.diff = diff;
       });
     };
-    return col({ ...card, key, w: "full", pad: 12, gap: 12 }, [
+    return card({ key, padded: true }, [
       row({ w: "full", align: "center", gap: 10 }, [
         tile(icon("diff", "icon-strong", 14)),
         col({ grow: 1, minW: 0, gap: 2 }, [
@@ -825,140 +788,119 @@ module.exports = function createPage({ invoke, subscribe, ctx, close }) {
         count: Array.from(changes.values()).filter((change) => !change.reviewed).length,
       },
     ];
-    return modal({ key: "extensions", focusReturn: "spaces", onDismiss: close }, [
-      col(
-        {
-          key: "page-extensions",
-          role: "dialog",
-          label: "Extensions",
-          w: dialogW,
-          h: dialogH,
-          fill: "surface-floating",
-          radius: radius.panel,
-          shadow: "overlay",
-        },
-        [
-          col({ w: "full", h: "full", radius: radius.panel, clip: true }, [
-            row(
-              {
-                key: "page-extensions-header",
-                w: "full",
-                h: 48,
-                shrink: false,
-                pl: pad,
-                pr: 12,
-                gap: 8,
-                align: "center",
+    return dialog(
+      {
+        modalKey: "extensions",
+        key: "page-extensions",
+        label: "Extensions",
+        width: dialogW,
+        height: dialogH,
+        focusReturn: "spaces",
+        onDismiss: close,
+        header: row(
+          {
+            key: "page-extensions-header",
+            w: "full",
+            h: 48,
+            shrink: false,
+            pl: pad,
+            pr: 12,
+            gap: 8,
+            align: "center",
+          },
+          [
+            icon("extensions"),
+            !compact ? label("Extensions", "card") : null,
+            segments(tabs, tab, (next) => {
+              dismiss();
+              tab = next;
+            }),
+            box({ grow: 1 }),
+            iconTextButton({
+              key: "extensions-add",
+              title: compact ? "Add" : "Add extension",
+              symbol: "plus",
+              primary: true,
+              compact: true,
+              disabled: !ctx.connected || !!pending,
+              onPress: () => {
+                const open = !adding;
+                dismiss();
+                adding = open;
               },
-              [
-                icon("extensions"),
-                !compact ? label("Extensions", "card") : null,
-                segments(tabs, tab, (next) => {
-                  dismiss();
-                  tab = next;
-                }),
-                box({ grow: 1 }),
-                iconTextButton({
-                  key: "extensions-add",
-                  title: compact ? "Add" : "Add extension",
-                  symbol: "plus",
-                  primary: true,
-                  compact: true,
-                  disabled: !ctx.connected || !!pending,
-                  onPress: () => {
-                    const open = !adding;
-                    dismiss();
-                    adding = open;
-                  },
-                }),
-                iconButton({
-                  key: "extensions-close",
-                  title: "Close",
-                  symbol: "close",
-                  size: 28,
-                  iconSize: 14,
-                  corner: radius.lg,
-                  onPress: close,
-                }),
-              ],
-            ),
-            box({ w: "full", h: 1, shrink: false, fill: "border-weak" }),
-            col(
-              {
-                key: "extensions-body",
-                grow: 1,
-                minH: 0,
-                w: "full",
-                scrollY: true,
-                pt: 20,
-                pb: 24,
-                px: pad,
-              },
-              [
-                col({ w: "full", gap: 24, shrink: false }, [
-                  error
-                    ? feedback("extensions-error", error.message, {
-                        action:
-                          error.retry && ctx.connected
-                            ? button({
-                                key: "extensions-retry",
-                                title: "Retry",
-                                compact: true,
-                                onPress: refresh,
-                              })
-                            : null,
-                        dismiss: () => {
-                          error = null;
-                        },
+            }),
+            iconButton({
+              key: "extensions-close",
+              title: "Close",
+              symbol: "close",
+              size: 28,
+              iconSize: 14,
+              corner: radius.lg,
+              onPress: close,
+            }),
+          ],
+        ),
+        scrollY: true,
+        overlay: [adding ? addMenu() : null, draft ? sourceDialog(draft) : null, removal()],
+      },
+      [
+        col({ w: "full", gap: 24, shrink: false }, [
+          error
+            ? feedback("extensions-error", error.message, {
+                action:
+                  error.retry && ctx.connected
+                    ? button({
+                        key: "extensions-retry",
+                        title: "Retry",
+                        compact: true,
+                        onPress: refresh,
                       })
                     : null,
-                  col(
-                    {
-                      key: "extensions-tab-" + tab,
-                      w: "full",
-                      gap: 24,
-                      shrink: false,
-                      enter: "none",
-                      exit: "none",
-                    },
-                    tab === "extensions-installed"
-                      ? [
-                          group(
-                            "Always on",
-                            "lock",
-                            installed.filter((e) => e.source === "builtin" && !e.canDisable),
-                            grid,
-                          ),
-                          group(
-                            "Built in",
-                            "grid",
-                            installed.filter((e) => e.source === "builtin" && e.canDisable),
-                            grid,
-                          ),
-                          group(
-                            "Added by you",
-                            "extensions",
-                            installed.filter((e) => e.source === "space"),
-                            grid,
-                          ),
-                        ]
-                      : [
-                          changeCard(null, 0),
-                          ...Array.from(changes.values())
-                            .toSorted((a, b) => b.at.localeCompare(a.at))
-                            .map((change, index) => changeCard(change, index + 1)),
-                        ],
+                dismiss: () => {
+                  error = null;
+                },
+              })
+            : null,
+          col(
+            {
+              key: "extensions-tab-" + tab,
+              w: "full",
+              gap: 24,
+              shrink: false,
+              enter: "none",
+              exit: "none",
+            },
+            tab === "extensions-installed"
+              ? [
+                  group(
+                    "Always on",
+                    "lock",
+                    installed.filter((e) => e.source === "builtin" && !e.canDisable),
+                    grid,
                   ),
-                ]),
-              ],
-            ),
-          ]),
-          adding ? addMenu() : null,
-          draft ? sourceDialog(draft) : null,
-          removal(),
-        ],
-      ),
-    ]);
+                  group(
+                    "Built in",
+                    "grid",
+                    installed.filter((e) => e.source === "builtin" && e.canDisable),
+                    grid,
+                  ),
+                  group(
+                    "Added by you",
+                    "extensions",
+                    installed.filter((e) => e.source === "space"),
+                    grid,
+                  ),
+                ]
+              : [
+                  changeCard(null, 0),
+                  ...Array.from(changes.values())
+                    .toSorted((a, b) => b.at.localeCompare(a.at))
+                    .map((change, index) => changeCard(change, index + 1)),
+                ],
+          ),
+        ]),
+      ],
+    );
   }
 
   function updateStatuses(events) {

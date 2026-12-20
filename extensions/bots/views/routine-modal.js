@@ -1,4 +1,3 @@
-const { modal } = require("@rune/ui");
 const rpc = require("./rpc");
 const {
   anchored,
@@ -6,19 +5,23 @@ const {
   button,
   col,
   confirmDialog,
+  dialog,
+  divider,
   feedback,
   icon,
   iconButton,
   iconTextButton,
+  input,
   label,
   menu,
   menuItem,
   menuLayout,
+  popover,
   radius,
   row,
   settingsSwitch,
   tabRadius,
-  textField,
+  textarea,
 } = require("./view");
 
 const DAY_LABELS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -745,32 +748,18 @@ module.exports = function createRoutineModal({ invoke, onSaved, onDeleted, onOpe
           ]),
           trigger.mode === "fixed"
             ? row({ w: "full", align: "center", gap: 8 }, [
-                row(
-                  {
-                    w: 68,
-                    h: 28,
-                    px: 8,
-                    align: "center",
-                    radius: radius.lg,
-                    fill: "surface-1",
-                    border: "border-base",
-                    borderWidth: 1,
-                    shrink: false,
+                input({
+                  id: "routine-time-" + index + "-" + formVersion,
+                  initial: trigger.timeOfDay,
+                  transient: true,
+                  placeholder: "08:00",
+                  mono: true,
+                  compact: true,
+                  w: 68,
+                  onChange: ({ text }) => {
+                    trigger.timeOfDay = text;
                   },
-                  [
-                    textField({
-                      id: "routine-time-" + index + "-" + formVersion,
-                      initial: trigger.timeOfDay,
-                      transient: true,
-                      placeholder: "08:00",
-                      maxLines: 1,
-                      mono: true,
-                      onChange: ({ text }) => {
-                        trigger.timeOfDay = text;
-                      },
-                    }),
-                  ],
-                ),
+                }),
                 row(
                   { gap: 4, align: "center", shrink: false },
                   DAY_LABELS.map((dayName, dayIndex) => {
@@ -807,142 +796,79 @@ module.exports = function createRoutineModal({ invoke, onSaved, onDeleted, onOpe
                   }),
                 ),
                 box({ grow: 1 }),
-                row(
-                  {
-                    w: 156,
-                    h: 28,
-                    px: 8,
-                    align: "center",
-                    radius: radius.lg,
-                    fill: "surface-1",
-                    border: "border-weak",
-                    borderWidth: 1,
-                    shrink: false,
+                input({
+                  id: "routine-tz-" + index + "-" + formVersion,
+                  initial: trigger.timezone,
+                  transient: true,
+                  placeholder: "UTC",
+                  compact: true,
+                  w: 156,
+                  onChange: ({ text }) => {
+                    trigger.timezone = text;
                   },
-                  [
-                    textField({
-                      id: "routine-tz-" + index + "-" + formVersion,
-                      initial: trigger.timezone,
-                      transient: true,
-                      placeholder: "UTC",
-                      maxLines: 1,
-                      onChange: ({ text }) => {
-                        trigger.timezone = text;
-                      },
-                    }),
-                  ],
-                ),
+                }),
               ])
             : trigger.mode === "interval"
               ? row({ w: "full", align: "center", gap: 8 }, [
                   label("Every", "meta", { color: "text-weak" }),
-                  row(
-                    {
-                      w: 76,
-                      h: 28,
-                      px: 8,
-                      align: "center",
-                      radius: radius.lg,
-                      fill: "surface-1",
-                      border: "border-base",
-                      borderWidth: 1,
+                  input({
+                    id: "routine-every-" + index + "-" + formVersion,
+                    initial: trigger.everyMinutes,
+                    transient: true,
+                    placeholder: "60",
+                    mono: true,
+                    compact: true,
+                    w: 76,
+                    onChange: ({ text }) => {
+                      trigger.everyMinutes = text;
                     },
-                    [
-                      textField({
-                        id: "routine-every-" + index + "-" + formVersion,
-                        initial: trigger.everyMinutes,
-                        transient: true,
-                        placeholder: "60",
-                        maxLines: 1,
-                        mono: true,
-                        onChange: ({ text }) => {
-                          trigger.everyMinutes = text;
-                        },
-                      }),
-                    ],
-                  ),
+                  }),
                   label("minutes", "meta", { color: "text-weak" }),
                 ])
               : trigger.mode === "cron"
                 ? row({ w: "full", align: "center", gap: 8 }, [
-                    row(
-                      {
-                        grow: 1,
-                        h: 28,
-                        px: 8,
-                        align: "center",
-                        radius: radius.lg,
-                        fill: "surface-1",
-                        border: "border-base",
-                        borderWidth: 1,
+                    input({
+                      id: "routine-cron-" + index + "-" + formVersion,
+                      initial: trigger.cron,
+                      transient: true,
+                      placeholder: "0 9 * * 1-5",
+                      mono: true,
+                      compact: true,
+                      w: undefined,
+                      grow: 1,
+                      minW: 0,
+                      onChange: ({ text }) => {
+                        trigger.cron = text;
                       },
-                      [
-                        textField({
-                          id: "routine-cron-" + index + "-" + formVersion,
-                          initial: trigger.cron,
-                          transient: true,
-                          placeholder: "0 9 * * 1-5",
-                          maxLines: 1,
-                          mono: true,
-                          onChange: ({ text }) => {
-                            trigger.cron = text;
-                          },
-                        }),
-                      ],
-                    ),
-                    row(
-                      {
-                        w: 164,
-                        h: 28,
-                        px: 8,
-                        align: "center",
-                        radius: radius.lg,
-                        fill: "surface-1",
-                        border: "border-weak",
-                        borderWidth: 1,
-                        shrink: false,
+                    }),
+                    input({
+                      id: "routine-cron-tz-" + index + "-" + formVersion,
+                      initial: trigger.timezone,
+                      transient: true,
+                      placeholder: "UTC",
+                      compact: true,
+                      w: 164,
+                      onChange: ({ text }) => {
+                        trigger.timezone = text;
                       },
-                      [
-                        textField({
-                          id: "routine-cron-tz-" + index + "-" + formVersion,
-                          initial: trigger.timezone,
-                          transient: true,
-                          placeholder: "UTC",
-                          maxLines: 1,
-                          onChange: ({ text }) => {
-                            trigger.timezone = text;
-                          },
-                        }),
-                      ],
-                    ),
+                    }),
                   ])
                 : row({ w: "full", align: "center", gap: 8 }, [
                     label("Run at (ISO)", "meta", { color: "text-weak", shrink: false }),
-                    row(
-                      {
-                        grow: 1,
-                        h: 28,
-                        px: 8,
-                        align: "center",
-                        radius: radius.lg,
-                        fill: "surface-1",
-                        border: "border-base",
-                        borderWidth: 1,
+                    input({
+                      id: "routine-once-" + index + "-" + formVersion,
+                      initial: trigger.once,
+                      transient: true,
+                      placeholder: "2026-12-24T09:00:00Z",
+                      mono: true,
+                      compact: true,
+                      w: undefined,
+                      grow: 1,
+                      minW: 0,
+                      onChange: ({ text }) => {
+                        trigger.once = text;
                       },
-                      [
-                        textField({
-                          id: "routine-once-" + index + "-" + formVersion,
-                          initial: trigger.once,
-                          transient: true,
-                          placeholder: "2026-12-24T09:00:00Z",
-                          maxLines: 1,
-                          mono: true,
-                          onChange: ({ text }) => {
-                            trigger.once = text;
-                          },
-                        }),
-                      ],
-                    ),
+                    }),
                   ]),
         ],
       );
@@ -1145,32 +1071,21 @@ module.exports = function createRoutineModal({ invoke, onSaved, onDeleted, onOpe
         },
         [
           label(field.label, "meta", { w: 88, color: "text-weak", shrink: false }),
-          row(
-            {
-              grow: 1,
-              minW: 0,
-              h: 28,
-              px: 8,
-              align: "center",
-              radius: radius.lg,
-              fill: "bg-base",
-              shadow: "input",
+          input({
+            id: "routine-field-" + index + "-" + field.name + "-" + formVersion,
+            label: field.label,
+            initial: val,
+            transient: true,
+            placeholder: field.placeholder || "",
+            compact: true,
+            w: undefined,
+            grow: 1,
+            minW: 0,
+            onChange: ({ text }) => {
+              trigger.fields[field.name] = text;
+              error = null;
             },
-            [
-              textField({
-                id: "routine-field-" + index + "-" + field.name + "-" + formVersion,
-                label: field.label,
-                initial: val,
-                transient: true,
-                placeholder: field.placeholder || "",
-                maxLines: 1,
-                onChange: ({ text }) => {
-                  trigger.fields[field.name] = text;
-                  error = null;
-                },
-              }),
-            ],
-          ),
+          }),
         ],
       );
     };
@@ -1323,32 +1238,20 @@ module.exports = function createRoutineModal({ invoke, onSaved, onDeleted, onOpe
       },
       [
         row({ grow: 1, minW: 0, gap: 12, align: "center" }, [
-          row(
-            {
-              w: editing ? 220 : 280,
-              h: 28,
-              px: 8,
-              align: "center",
-              radius: radius.lg,
-              fill: "bg-base",
-              shadow: "input",
+          input({
+            id: "routine-name-" + formVersion,
+            initial: nameDraft,
+            transient: true,
+            autoFocus: !editing,
+            placeholder: "Routine name",
+            w: editing ? 220 : 280,
+            compact: true,
+            onChange: ({ text }) => {
+              nameDraft = text;
+              error = null;
             },
-            [
-              textField({
-                id: "routine-name-" + formVersion,
-                initial: nameDraft,
-                transient: true,
-                autoFocus: !editing,
-                placeholder: "Routine name",
-                maxLines: 1,
-                onChange: ({ text }) => {
-                  nameDraft = text;
-                  error = null;
-                },
-                onEscape: hide,
-              }),
-            ],
-          ),
+            onEscape: hide,
+          }),
           editing
             ? row(
                 {
@@ -1511,14 +1414,9 @@ module.exports = function createRoutineModal({ invoke, onSaved, onDeleted, onOpe
             [
               col({ w: "full", radius: radius.panel, clip: true }, [
                 ...triggersDraft.flatMap((t, i) =>
-                  i > 0
-                    ? [
-                        box({ w: "full", h: 1, fill: "border-weak", shrink: false }),
-                        renderTriggerRow(t, i),
-                      ]
-                    : [renderTriggerRow(t, i)],
+                  i > 0 ? [divider(), renderTriggerRow(t, i)] : [renderTriggerRow(t, i)],
                 ),
-                box({ w: "full", h: 1, fill: "border-weak", shrink: false }),
+                divider(),
                 row(
                   {
                     key: "routine-add-trigger",
@@ -1583,30 +1481,19 @@ module.exports = function createRoutineModal({ invoke, onSaved, onDeleted, onOpe
                   }),
                 ],
               )
-            : box(
-                {
-                  w: "full",
-                  minH: 88,
-                  pad: 12,
-                  radius: radius.lg,
-                  fill: "bg-base",
-                  shadow: "input",
+            : textarea({
+                id: "routine-prompt-" + formVersion,
+                initial: promptDraft,
+                transient: true,
+                placeholder: "What should " + bot.name + " do when this routine runs?",
+                minH: 88,
+                maxLines: 6,
+                onChange: ({ text }) => {
+                  promptDraft = text;
+                  error = null;
                 },
-                [
-                  textField({
-                    id: "routine-prompt-" + formVersion,
-                    initial: promptDraft,
-                    transient: true,
-                    placeholder: "What should " + bot.name + " do when this routine runs?",
-                    maxLines: 6,
-                    onChange: ({ text }) => {
-                      promptDraft = text;
-                      error = null;
-                    },
-                    onEscape: hide,
-                  }),
-                ],
-              ),
+                onEscape: hide,
+              }),
         ]),
         col({ w: "full", gap: 8, shrink: false }, [
           label("Each run", "meta", { color: "text-weaker", weight: 500 }),
@@ -1679,12 +1566,7 @@ module.exports = function createRoutineModal({ invoke, onSaved, onDeleted, onOpe
                   col(
                     { w: "full", radius: radius.panel, clip: true },
                     runs.flatMap((r, i) =>
-                      i > 0
-                        ? [
-                            box({ w: "full", h: 1, fill: "border-weak", shrink: false }),
-                            renderRunRow(r, i),
-                          ]
-                        : [renderRunRow(r, i)],
+                      i > 0 ? [divider(), renderRunRow(r, i)] : [renderRunRow(r, i)],
                     ),
                   ),
                 ],
@@ -1747,24 +1629,19 @@ module.exports = function createRoutineModal({ invoke, onSaved, onDeleted, onOpe
           })
         : null;
 
-    const footer = row(
-      {
-        h: 64,
-        px: 24,
-        gap: 10,
-        align: "center",
-        shrink: false,
-      },
-      [
-        row({ key: "routine-footer-left", grow: 1, minW: 0, align: "center" }, [deleteControl]),
-        tab === "runs"
-          ? button({
+    const footerLeft = row({ key: "routine-footer-left", align: "center" }, [deleteControl]);
+    const footerActions =
+      tab === "runs"
+        ? [
+            button({
               key: "routine-done",
               title: "Done",
               compact: true,
               onPress: hide,
-            })
-          : row({ key: "routine-footer-actions", gap: 4, align: "center" }, [
+            }),
+          ]
+        : [
+            row({ key: "routine-footer-actions", gap: 4, align: "center" }, [
               button({
                 key: "routine-cancel",
                 title: "Cancel",
@@ -1781,8 +1658,7 @@ module.exports = function createRoutineModal({ invoke, onSaved, onDeleted, onOpe
                 onPress: submit,
               }),
             ]),
-      ],
-    );
+          ];
 
     const addKind = (kind) => {
       triggersDraft.push(makeDefaultTrigger(kind, triggersDraft.length + 1, descriptorFor(kind)));
@@ -1885,70 +1761,44 @@ module.exports = function createRoutineModal({ invoke, onSaved, onDeleted, onOpe
             ? "No matching options."
             : "No options available."
           : null);
-      return anchored(
+      return popover(
         {
+          key: "routine-field-menu",
           anchor: fieldMenu.anchor,
           side: "bottom",
           align: "start",
-          gap: 6,
+          width: 320,
+          role: "menu",
+          label: field.label,
           onDismiss: () => {
             fieldMenu = null;
           },
         },
         [
-          box(
-            {
-              key: "routine-field-menu",
-              role: "menu",
-              label: field.label,
-              w: 320,
-              radius: radius.panel,
-              fill: "surface-floating",
-              shadow: "floating",
+          input({
+            id: "routine-field-search-" + fieldMenu.version,
+            symbol: "search",
+            compact: true,
+            initial: fieldMenu.query,
+            transient: true,
+            autoFocus: true,
+            placeholder: field.placeholder || "Search " + field.label.toLowerCase(),
+            onChange: ({ text }) => {
+              if (!fieldMenu) return;
+              fieldMenu.query = text;
             },
-            [
-              col({ w: "full", radius: radius.panel, clip: true, pad: menuLayout.pad, gap: 6 }, [
-                row(
-                  {
-                    w: "full",
-                    h: 28,
-                    px: 8,
-                    gap: 6,
-                    align: "center",
-                    radius: radius.lg,
-                    fill: "bg-base",
-                    shadow: "input",
-                  },
-                  [
-                    icon("search", "text-weaker", 12),
-                    textField({
-                      id: "routine-field-search-" + fieldMenu.version,
-                      initial: fieldMenu.query,
-                      transient: true,
-                      autoFocus: true,
-                      placeholder: field.placeholder || "Search " + field.label.toLowerCase(),
-                      maxLines: 1,
-                      onChange: ({ text }) => {
-                        if (!fieldMenu) return;
-                        fieldMenu.query = text;
-                      },
-                      onEscape: () => {
-                        fieldMenu = null;
-                      },
-                    }),
-                  ],
-                ),
-                col({ w: "full", maxH: 220, scrollY: true, gap: 2 }, [
-                  ...items,
-                  note
-                    ? row({ w: "full", px: 8, py: 8 }, [
-                        label(note, "meta", { color: "text-weaker", wrap: true }),
-                      ])
-                    : null,
-                ]),
-              ]),
-            ],
-          ),
+            onEscape: () => {
+              fieldMenu = null;
+            },
+          }),
+          col({ w: "full", maxH: 220, scrollY: true, gap: 2 }, [
+            ...items,
+            note
+              ? row({ w: "full", px: 8, py: 8 }, [
+                  label(note, "meta", { color: "text-weaker", wrap: true }),
+                ])
+              : null,
+          ]),
         ],
       );
     };
@@ -2010,38 +1860,23 @@ module.exports = function createRoutineModal({ invoke, onSaved, onDeleted, onOpe
             )
           : null;
 
-    return modal(
+    return dialog(
       {
+        key: "modal-bot-routine",
+        label: editing ? "Routine settings" : "New routine",
+        width: 740,
+        height: 640,
+        maxW: 740,
+        maxH: 640,
         focusReturn: "bot-routine-add",
         onDismiss: hide,
+        header,
+        flush: true,
+        footerLeft,
+        footer: footerActions,
+        overlay: [overlay, deleteConfirmModal],
       },
-      [
-        box(
-          {
-            key: "modal-bot-routine",
-            role: "dialog",
-            label: editing ? "Routine settings" : "New routine",
-            w: 740,
-            h: 640,
-            maxW: 740,
-            maxH: 640,
-            fill: "surface-floating",
-            radius: radius.panel,
-            shadow: "overlay",
-          },
-          [
-            col({ w: "full", h: "full", radius: radius.panel, clip: true }, [
-              header,
-              box({ w: "full", h: 1, fill: "border-weak", shrink: false }),
-              tab === "runs" ? runsBody : settingsBody,
-              box({ w: "full", h: 1, fill: "border-weak", shrink: false }),
-              footer,
-              overlay,
-              deleteConfirmModal,
-            ]),
-          ],
-        ),
-      ],
+      [tab === "runs" ? runsBody : settingsBody],
     );
   }
 

@@ -1,10 +1,12 @@
-const { modal, shortcuts } = require("@rune/ui");
+const { shortcuts } = require("@rune/ui");
 const rpc = require("./rpc");
 const { ageOf } = require("./sidebar");
 const {
   box,
   button,
   col,
+  dialog,
+  divider,
   feedback,
   icon,
   keycap,
@@ -485,82 +487,74 @@ module.exports = function createPalette({
     );
 
     const message = state.error ?? state.searchError;
-    return modal({ focusReturn: "search", onDismiss: close }, [
-      box(
-        {
-          key: "page-palette",
-          role: "dialog",
-          label: "Command palette",
-          w: Math.min(600, chrome.width - 48),
-          fill: "surface-floating",
-          radius: radius.panel,
-          shadow: "overlay",
-        },
-        [
-          shortcuts({ key: "palette-keys", commands: [...OPENERS], onPress: close, w: "full" }, [
-            col({ w: "full", radius: radius.panel, clip: true }, [
-              row(
-                { key: "palette-header", w: "full", h: 48, px: 16, align: "center", shrink: false },
-                [
-                  searchField(
-                    {
-                      id: "palette-query",
-                      focusRequest: state.revision,
-                      placeholder: "Search commands, projects, and threads",
-                      autoFocus: true,
-                      value: state.query,
-                      valueVersion: state.revision,
-                      keepText: true,
-                      onChange: ({ text }) => setQuery(text),
-                      onHistory: ({ step }) => move(step),
-                      onSubmit: submit,
-                      onSubmitBlank: submit,
-                      onEscape: close,
+    return dialog(
+      {
+        key: "page-palette",
+        label: "Command palette",
+        width: Math.min(600, chrome.width - 48),
+        focusReturn: "search",
+        onDismiss: close,
+        header: null,
+        flush: true,
+      },
+      [
+        shortcuts({ key: "palette-keys", commands: [...OPENERS], onPress: close, w: "full" }, [
+          col({ w: "full", radius: radius.panel, clip: true }, [
+            row(
+              { key: "palette-header", w: "full", h: 48, px: 16, align: "center", shrink: false },
+              [
+                searchField(
+                  {
+                    id: "palette-query",
+                    focusRequest: state.revision,
+                    placeholder: "Search commands, projects, and threads",
+                    autoFocus: true,
+                    value: state.query,
+                    valueVersion: state.revision,
+                    keepText: true,
+                    onChange: ({ text }) => setQuery(text),
+                    onHistory: ({ step }) => move(step),
+                    onSubmit: submit,
+                    onSubmitBlank: submit,
+                    onEscape: close,
+                  },
+                  state.query
+                    ? () => {
+                        setQuery("");
+                        state.revision++;
+                      }
+                    : null,
+                  true,
+                ),
+              ],
+            ),
+            divider({ key: "palette-header-rule" }),
+            message
+              ? box({ w: "full", px: 16, pt: 8, shrink: false }, [
+                  feedback("palette-error", message, {
+                    action: state.error
+                      ? undefined
+                      : button({
+                          key: "palette-retry",
+                          title: "Retry",
+                          compact: true,
+                          disabled: !ctx.connected || !!state.searchKey,
+                          onPress: () => search(state.query),
+                        }),
+                    dismiss: () => {
+                      state.error = null;
+                      state.searchError = null;
                     },
-                    state.query
-                      ? () => {
-                          setQuery("");
-                          state.revision++;
-                        }
-                      : null,
-                    true,
-                  ),
-                ],
-              ),
-              box({
-                key: "palette-header-rule",
-                w: "full",
-                h: 1,
-                shrink: false,
-                fill: "border-weak",
-              }),
-              message
-                ? box({ w: "full", px: 16, pt: 8, shrink: false }, [
-                    feedback("palette-error", message, {
-                      action: state.error
-                        ? undefined
-                        : button({
-                            key: "palette-retry",
-                            title: "Retry",
-                            compact: true,
-                            disabled: !ctx.connected || !!state.searchKey,
-                            onPress: () => search(state.query),
-                          }),
-                      dismiss: () => {
-                        state.error = null;
-                        state.searchError = null;
-                      },
-                    }),
-                  ])
-                : null,
-              active ? reveal({ target: active.key }, [results]) : results,
-              box({ w: "full", h: 1, shrink: false, fill: "border-weak" }),
-              footer(),
-            ]),
+                  }),
+                ])
+              : null,
+            active ? reveal({ target: active.key }, [results]) : results,
+            divider(),
+            footer(),
           ]),
-        ],
-      ),
-    ]);
+        ]),
+      ],
+    );
   }
 
   return { open, closed, receive, disconnect, render };

@@ -6,9 +6,11 @@ const {
   button,
   col,
   control,
+  dialog,
   feedback,
   icon,
   iconButton,
+  input: textInput,
   label,
   layer,
   menu,
@@ -24,7 +26,6 @@ const {
   spaceTile,
   tabRadius,
   tabSize,
-  textField,
   track,
 } = require("./view");
 const createSettingsViews = require("./settings-views");
@@ -804,42 +805,20 @@ module.exports = function createView({
       input.submitted = input.text;
       writeSetting(setting, parsed.value);
     }
-    return row(
-      {
-        key: "setting-edit-" + id,
-        w: meta.inputWidth ?? (isIntegerSetting(setting, meta) ? 136 : 220),
-        h: control.h,
-        pl: 12,
-        pr: 4,
-        gap: 2,
-        align: "center",
-        radius: radius.lg,
-        fill: "bg-base",
-        shadow: "input",
-        shrink: false,
-      },
-      [
-        col({ grow: 1, minW: 0, clip: true }, [
-          textField({
-            id: "setting-input-" + id,
-            name: meta.title,
-            placeholder: meta.placeholder ?? meta.title,
-            value: input.text,
-            valueVersion: input.version,
-            focusRequest: 0,
-            autoFocus: editing,
-            mono: !!meta.mono || isIntegerSetting(setting, meta),
-            transient: true,
-            maxLines: 1,
-            keepText: true,
-            onChange: ({ text }) => {
-              input.text = text;
-            },
-            onSubmit: save,
-            onSubmitBlank: save,
-            onEscape: dirty || editing ? cancel : undefined,
-          }),
-        ]),
+    return textInput({
+      key: "setting-edit-" + id,
+      id: "setting-input-" + id,
+      name: meta.title,
+      placeholder: meta.placeholder ?? meta.title,
+      value: input.text,
+      valueVersion: input.version,
+      focusRequest: 0,
+      autoFocus: editing,
+      mono: !!meta.mono || isIntegerSetting(setting, meta),
+      transient: true,
+      keepText: true,
+      w: meta.inputWidth ?? (isIntegerSetting(setting, meta) ? 136 : 220),
+      trailing: [
         dirty || editing
           ? iconButton({
               key: "setting-cancel-" + id,
@@ -860,7 +839,13 @@ module.exports = function createView({
             })
           : null,
       ],
-    );
+      onChange: ({ text }) => {
+        input.text = text;
+      },
+      onSubmit: save,
+      onSubmitBlank: save,
+      onEscape: dirty || editing ? cancel : undefined,
+    });
   }
 
   function renderStructuredEditor(setting, meta, busy) {
@@ -869,35 +854,22 @@ module.exports = function createView({
     for (const field of editableFields) {
       fieldNodes.push(label(field.label, "meta", { color: "text-weak", shrink: false }));
       fieldNodes.push(
-        row(
-          {
-            grow: 1,
-            minW: 0,
-            h: control.h,
-            px: 11,
-            align: "center",
-            radius: radius.lg,
-            fill: "bg-base",
-            shadow: "input",
-            border: "border-base",
-            borderWidth: 0.5,
+        textInput({
+          id: "setting-input-" + setting.id + "-" + field.key,
+          placeholder: field.placeholder ?? field.label,
+          initial: String(structured?.[field.key] ?? ""),
+          mono: field.mono ?? field.type === "integer",
+          transient: true,
+          keepText: true,
+          w: undefined,
+          grow: 1,
+          minW: 0,
+          onChange: ({ text }) => {
+            if (structured) structured[field.key] = text;
           },
-          [
-            textField({
-              id: "setting-input-" + setting.id + "-" + field.key,
-              placeholder: field.placeholder ?? field.label,
-              initial: String(structured?.[field.key] ?? ""),
-              mono: field.mono ?? field.type === "integer",
-              transient: true,
-              onChange: ({ text }) => {
-                if (structured) structured[field.key] = text;
-              },
-              keepText: true,
-              onSubmit: () => saveFields(setting, meta),
-              onEscape: cancelEdit,
-            }),
-          ],
-        ),
+          onSubmit: () => saveFields(setting, meta),
+          onEscape: cancelEdit,
+        }),
       );
     }
 
@@ -1638,63 +1610,47 @@ module.exports = function createView({
       },
       [
         row({ w: "full", h: 62, align: "center", shrink: false }, [
-          row(
-            {
-              key: "settings-filter-search",
-              w: "full",
-              h: 32,
-              px: 10,
-              gap: 7,
-              align: "center",
-              radius: radius.lg,
-              fill: "bg-base",
-              shadow: "input",
+          textInput({
+            key: "settings-filter-search",
+            id: "settings-filter",
+            symbol: "find",
+            placeholder: "Search settings",
+            value: settings.filter,
+            valueVersion: filterVersion,
+            keepText: true,
+            transient: true,
+            trailing: settings.filter
+              ? iconButton({
+                  key: "settings-filter-clear",
+                  title: "Clear search",
+                  symbol: "close",
+                  size: 20,
+                  iconSize: 12,
+                  color: "icon-weak",
+                  onPress: clearFilter,
+                })
+              : row({ w: 20, h: 20, center: true, shrink: false }, [
+                  label("/", "meta", {
+                    key: "settings-filter-hint",
+                    size: 12,
+                    lineHeight: 17,
+                    color: "text-weak",
+                    shrink: false,
+                  }),
+                ]),
+            onChange: ({ text }) => {
+              openSelect = null;
+              if (text && !settings.filter) {
+                clearPrivacy();
+                notifyHide();
+              }
+              settings.filter = text;
             },
-            [
-              icon("find", "icon-weak", 14),
-              col({ grow: 1, minW: 0 }, [
-                textField({
-                  id: "settings-filter",
-                  placeholder: "Search settings",
-                  value: settings.filter,
-                  valueVersion: filterVersion,
-                  keepText: true,
-                  transient: true,
-                  onChange: ({ text }) => {
-                    openSelect = null;
-                    if (text && !settings.filter) {
-                      clearPrivacy();
-                      notifyHide();
-                    }
-                    settings.filter = text;
-                  },
-                  onEscape: () => {
-                    if (settings.filter) clearFilter();
-                    else dismiss();
-                  },
-                }),
-              ]),
-              settings.filter
-                ? iconButton({
-                    key: "settings-filter-clear",
-                    title: "Clear search",
-                    symbol: "close",
-                    size: 20,
-                    iconSize: 12,
-                    color: "icon-weak",
-                    onPress: clearFilter,
-                  })
-                : row({ w: 20, h: 20, center: true, shrink: false }, [
-                    label("/", "meta", {
-                      key: "settings-filter-hint",
-                      size: 12,
-                      lineHeight: 17,
-                      color: "text-weak",
-                      shrink: false,
-                    }),
-                  ]),
-            ],
-          ),
+            onEscape: () => {
+              if (settings.filter) clearFilter();
+              else dismiss();
+            },
+          }),
         ]),
         col(
           {
@@ -1933,21 +1889,21 @@ module.exports = function createView({
       ],
     );
 
-    return ui.modal({ focusReturn: "spaces", onDismiss: dismiss }, [
-      box(
-        {
-          key: "page-settings",
-          role: "dialog",
-          label: "Settings",
-          w: dialogW,
-          h: dialogH,
-          fill: "surface-floating",
-          radius: radius.panel,
-          shadow: "overlay",
-        },
-        [row({ w: "full", h: "full", radius: radius.panel, clip: true }, [navRail, mainPane])],
-      ),
-    ]);
+    return dialog(
+      {
+        key: "page-settings",
+        label: "Settings",
+        width: dialogW,
+        height: dialogH,
+        focusReturn: "spaces",
+        onDismiss: dismiss,
+        rail: navRail,
+        railDivider: false,
+        header: null,
+        flush: true,
+      },
+      [mainPane],
+    );
   }
 
   return {

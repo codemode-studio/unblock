@@ -1,4 +1,3 @@
-const ui = require("@rune/ui");
 const rpc = require("./rpc");
 const createProviders = require("./providers");
 const {
@@ -7,7 +6,10 @@ const {
   button,
   col,
   copyText,
+  dialog,
+  divider,
   icon,
+  input,
   label,
   layer,
   radius,
@@ -15,7 +17,6 @@ const {
   selection,
   settingsSwitch,
   spaceTile,
-  textField,
 } = require("./view");
 
 const STEP_META = {
@@ -425,38 +426,20 @@ module.exports = function createSetup({
           label("Space name", "control", { weight: 500 }),
         ]),
         space
-          ? row(
-              {
-                w: "full",
-                h: 32,
-                px: 12,
-                align: "center",
-                gap: 6,
-                radius: radius.lg,
-                shadow: "input",
-                fill: "bg-base",
-                border: "border-focus",
-                borderWidth: 1,
+          ? input({
+              id: "setup-space-name",
+              name: "Space name",
+              initial: name,
+              autoFocus: true,
+              transient: true,
+              highlighted: true,
+              leading: spaceTile({ ...space, name: name.trim() || space.name }, 18),
+              onChange: ({ text }) => {
+                name = text;
+                error = null;
               },
-              [
-                spaceTile({ ...space, name: name.trim() || space.name }, 18),
-                col({ grow: 1, minW: 0 }, [
-                  textField({
-                    id: "setup-space-name",
-                    name: "Space name",
-                    initial: name,
-                    maxLines: 1,
-                    autoFocus: true,
-                    transient: true,
-                    onChange: ({ text }) => {
-                      name = text;
-                      error = null;
-                    },
-                    onSubmit: advance,
-                  }),
-                ]),
-              ],
-            )
+              onSubmit: advance,
+            })
           : row({ w: "full", h: 32, shrink: false }, []),
       ]),
       label(
@@ -539,9 +522,7 @@ module.exports = function createSetup({
                   return col(
                     { key: "setup-import-source-" + source.id, w: "full", shrink: false },
                     [
-                      index > 0
-                        ? box({ w: "full", h: 1, fill: "border-weak", shrink: false })
-                        : null,
+                      index > 0 ? divider() : null,
                       col({ w: "full", px: 12, py: 10, gap: 8, shrink: false }, [
                         row({ w: "full", gap: 10, align: "center", shrink: false }, [
                           sourceIcon(source.id),
@@ -620,36 +601,23 @@ module.exports = function createSetup({
                                 shrink: false,
                               },
                               [
-                                row(
-                                  {
-                                    grow: 1,
-                                    minW: 0,
-                                    h: 28,
-                                    px: 10,
-                                    align: "center",
-                                    radius: radius.lg,
-                                    fill: "bg-base",
-                                    shadow: "input",
+                                input({
+                                  id: "setup-import-from-" + source.id,
+                                  name: source.title + " path",
+                                  placeholder: importPathPlaceholder(source.id),
+                                  value: importPaths[source.id] ?? "",
+                                  mono: true,
+                                  keepText: true,
+                                  transient: true,
+                                  w: undefined,
+                                  grow: 1,
+                                  minW: 0,
+                                  compact: true,
+                                  onChange: ({ text }) => {
+                                    importPaths = { ...importPaths, [source.id]: text };
                                   },
-                                  [
-                                    col({ grow: 1, minW: 0, clip: true }, [
-                                      textField({
-                                        id: "setup-import-from-" + source.id,
-                                        name: source.title + " path",
-                                        placeholder: importPathPlaceholder(source.id),
-                                        value: importPaths[source.id] ?? "",
-                                        mono: true,
-                                        maxLines: 1,
-                                        keepText: true,
-                                        transient: true,
-                                        onChange: ({ text }) => {
-                                          importPaths = { ...importPaths, [source.id]: text };
-                                        },
-                                        onSubmit: () => previewSource(source.id),
-                                      }),
-                                    ]),
-                                  ],
-                                ),
+                                  onSubmit: () => previewSource(source.id),
+                                }),
                               ],
                             )
                           : null,
@@ -781,69 +749,63 @@ module.exports = function createSetup({
     }
     const minH = Math.min(384, chrome.height - 32);
     const maxH = Math.min(640, chrome.height - 48);
-    return ui.modal({ focusReturn: "spaces", onDismiss: () => close() }, [
-      box(
-        {
-          key: "page-setup",
-          role: "dialog",
-          label: "Setup",
-          w: width,
-          minH,
-          maxH,
-          fill: "surface-floating",
-          radius: radius.panel,
-          shadow: "overlay",
-        },
-        [
-          row({ w: "full", minH, maxH, radius: radius.panel, clip: true }, [
-            rail(compact),
-            col({ grow: 1, minW: 0, px: 18 }, [
-              row({ h: 64, mx: 6, align: "center", shrink: false }, [
-                label(STEP_META[stepId].title, "title", { truncate: true }),
-              ]),
-              failure
-                ? label(failure, "control", {
-                    key: "setup-error",
-                    mx: 6,
-                    wrap: true,
-                    color: "status-danger",
-                  })
-                : null,
-              content,
-              box({ grow: 1, minH: 0 }),
-              row({ h: 64, mx: 6, align: "center", justify: "end", gap: 4, shrink: false }, [
-                check
-                  ? button({
-                      key: "setup-skip",
-                      title: "Skip for now",
-                      quiet: true,
-                      compact: true,
-                      disabled: busy(),
-                      onPress: () => go("extensions"),
-                    })
-                  : null,
-                box({ grow: 1 }),
-                button({
-                  key: "setup-back",
-                  title: stepId === "space" ? "Cancel" : "Back",
-                  compact: true,
-                  disabled: stepId !== "space" && busy(),
-                  onPress: back,
-                }),
-                button({
-                  key: "setup-continue",
-                  title: actionTitle(),
-                  compact: true,
-                  primary: true,
-                  disabled: busy() || !!(stepId === "space" && space && !validName()) || check,
-                  onPress: advance,
-                }),
-              ]),
-            ]),
-          ]),
+    return dialog(
+      {
+        key: "page-setup",
+        label: "Setup",
+        width,
+        minH,
+        maxH,
+        focusReturn: "spaces",
+        onDismiss: () => close(),
+        rail: rail(compact),
+        railDivider: false,
+        title: STEP_META[stepId].title,
+        hideClose: true,
+        flush: true,
+        footerLeft: check
+          ? button({
+              key: "setup-skip",
+              title: "Skip for now",
+              quiet: true,
+              compact: true,
+              disabled: busy(),
+              onPress: () => go("extensions"),
+            })
+          : null,
+        footer: [
+          button({
+            key: "setup-back",
+            title: stepId === "space" ? "Cancel" : "Back",
+            compact: true,
+            disabled: stepId !== "space" && busy(),
+            onPress: back,
+          }),
+          button({
+            key: "setup-continue",
+            title: actionTitle(),
+            compact: true,
+            primary: true,
+            disabled: busy() || !!(stepId === "space" && space && !validName()) || check,
+            onPress: advance,
+          }),
         ],
-      ),
-    ]);
+      },
+      [
+        col({ grow: 1, minW: 0, px: 18 }, [
+          failure
+            ? label(failure, "control", {
+                key: "setup-error",
+                mx: 6,
+                wrap: true,
+                color: "status-danger",
+              })
+            : null,
+          content,
+          box({ grow: 1, minH: 0 }),
+        ]),
+      ],
+    );
   }
 
   return { start, receive, disconnect, render };

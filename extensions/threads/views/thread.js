@@ -14,7 +14,9 @@ const {
   openFolder,
   openUrl,
   pickFiles,
+  popover,
   dialogActions,
+  divider,
   fold,
   icon,
   iconButton,
@@ -1006,7 +1008,7 @@ function noticeRow(items, links, onToggle) {
 function toolCard(items, links, onToggle) {
   const rows = [];
   items.forEach((item, i) => {
-    if (i > 0) rows.push(box({ w: "full", h: 1, shrink: false, fill: "border-weak" }));
+    if (i > 0) rows.push(divider());
     rows.push(toolRow(item, links, onToggle));
   });
   return col(
@@ -1083,7 +1085,7 @@ function planCard(item, links, onToggle) {
           ]),
         ],
       ),
-      collapsed ? null : box({ w: "full", h: 1, shrink: false, fill: "border-weak" }),
+      collapsed ? null : divider(),
       collapsed
         ? null
         : col({ w: "full", px: 16, py: 14 }, [
@@ -3459,94 +3461,73 @@ function composer(thread, request, providers, actions, draftControls, failure, i
 
   const mentionPopover =
     bot && state.mentionOpen
-      ? anchored(
+      ? popover(
           {
+            key: "bot-mention-popover",
             anchor: "composer",
             side: "top",
             align: "start",
-            gap: 8,
+            width: 400,
+            maxH: 264,
+            scrollY: true,
+            flush: true,
+            role: undefined,
             onDismiss: () => {
               state.mentionOpen = false;
               state.mentionQuery = "";
             },
           },
-          [
-            col(
-              {
-                key: "bot-mention-popover",
-                w: 400,
-                maxH: 264,
-                radius: radius.panel,
-                fill: "surface-floating",
-                shadow: "overlay",
-              },
-              [
-                col(
+          mentionCandidates.length
+            ? mentionCandidates.map((item, idx) =>
+                row(
                   {
+                    key: "mention-opt-" + mentionKey(item.mention),
+                    role: "menuitem",
+                    label: item.title + " " + item.tag,
+                    focusable: true,
                     w: "full",
-                    maxH: 264,
-                    scrollY: true,
-                    pad: menuLayout.pad,
-                    gap: 2,
-                    radius: radius.panel,
+                    h: 34,
+                    px: 11,
+                    gap: 9,
+                    align: "center",
+                    radius: menuLayout.rowRadius,
+                    fill: idx === 0 ? "surface-2" : undefined,
+                    hover: "surface-2",
+                    onPress: () => selectMention(item),
                   },
-                  mentionCandidates.length
-                    ? mentionCandidates.map((item, idx) =>
-                        row(
-                          {
-                            key: "mention-opt-" + mentionKey(item.mention),
-                            role: "menuitem",
-                            label: item.title + " " + item.tag,
-                            focusable: true,
-                            w: "full",
-                            h: 34,
-                            px: 11,
-                            gap: 9,
-                            align: "center",
-                            radius: menuLayout.rowRadius,
-                            fill: idx === 0 ? "surface-2" : undefined,
-                            hover: "surface-2",
-                            onPress: () => selectMention(item),
-                          },
-                          [
-                            item.mention.kind === "bot"
-                              ? avatar(item.title, item.color || "blue", 18)
-                              : icon(
-                                  item.symbol || "comment",
-                                  item.mention.kind === "routine"
-                                    ? "text-interactive"
-                                    : "text-weak",
-                                  15,
-                                ),
-                            label(item.title, "control", {
-                              grow: 1,
-                              minW: 0,
-                              truncate: true,
-                              color: "text-strong",
-                              weight: idx === 0 ? 500 : 400,
-                            }),
-                            item.detail
-                              ? label(item.detail, "meta", {
-                                  color: "text-weaker",
-                                  truncate: true,
-                                  maxW: 110,
-                                })
-                              : null,
-                            label(item.tag, "meta", { color: "text-weaker", shrink: false }),
-                          ],
+                  [
+                    item.mention.kind === "bot"
+                      ? avatar(item.title, item.color || "blue", 18)
+                      : icon(
+                          item.symbol || "comment",
+                          item.mention.kind === "routine" ? "text-interactive" : "text-weak",
+                          15,
                         ),
-                      )
-                    : [
-                        row({ w: "full", h: 34, px: 10, align: "center" }, [
-                          label("No matching bots, routines, or threads", "meta", {
-                            color: "text-weaker",
-                          }),
-                        ]),
-                      ],
+                    label(item.title, "control", {
+                      grow: 1,
+                      minW: 0,
+                      truncate: true,
+                      color: "text-strong",
+                      weight: idx === 0 ? 500 : 400,
+                    }),
+                    item.detail
+                      ? label(item.detail, "meta", {
+                          color: "text-weaker",
+                          truncate: true,
+                          maxW: 110,
+                        })
+                      : null,
+                    label(item.tag, "meta", { color: "text-weaker", shrink: false }),
+                  ],
                 ),
+              )
+            : [
+                row({ w: "full", h: 34, px: 10, align: "center" }, [
+                  label("No matching bots, routines, or threads", "meta", {
+                    color: "text-weaker",
+                  }),
+                ]),
               ],
-            ),
-          ],
         )
       : null;
 

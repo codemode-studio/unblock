@@ -1,4 +1,4 @@
-const { agentIcon, box, col, icon, label, radius, row, tile } = require("./view");
+const { agentIcon, box, col, icon, label, popover, row, tile } = require("./view");
 
 function detail(symbol, value, mono = false) {
   return row({ w: "full", gap: 10, align: "center" }, [
@@ -30,17 +30,11 @@ module.exports = function preview(view, { thread, project, driver }, machine, pr
   const provider = providers.find((candidate) => candidate.id === instanceId);
   const model = provider?.models?.find((candidate) => candidate.slug === slug);
   const worktree = thread.worktreePath?.split("/").slice(-2).join("/");
-  return col(
+  return popover(
     {
       key: "preview-" + thread.threadId,
-      w: 320,
-      px: 14,
-      pt: 14,
-      pb: 12,
-      gap: 12,
-      fill: "surface-floating",
-      radius: radius.panel,
-      shadow: "floating",
+      width: 320,
+      role: undefined,
     },
     [
       label(thread.title, "card", { w: "full", truncate: true }),

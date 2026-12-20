@@ -1,8 +1,8 @@
 const {
-  box,
   button,
   col,
-  icon,
+  divider,
+  emptyState,
   label,
   radius,
   avatar,
@@ -142,15 +142,7 @@ function note(comment, now, width, open) {
 }
 
 function empty(symbol, title, action) {
-  return col({ w: "full", grow: 1, minH: 0, gap: 12, center: true }, [
-    icon(symbol, "icon-weak", 22),
-    label(title, "body"),
-    action,
-  ]);
-}
-
-function divider() {
-  return box({ w: "full", h: 1, shrink: false, fill: "border-weak" });
+  return emptyState({ symbol, title, action });
 }
 
 module.exports = {

@@ -1,22 +1,21 @@
-const { modal } = require("@rune/ui");
 const {
   anchored,
   avatar,
   box,
   button,
   col,
+  dialog,
   feedback,
   hideOnHover,
   icon,
   iconButton,
+  input: textInput,
   item,
   label,
   menu,
   menuItem,
-  radius,
   row,
   toolbarLayout,
-  textField,
 } = require("./view");
 const { empty, divider, folderFor, itemTab } = require("./review-items");
 const issueView = require("./issue");
@@ -582,136 +581,55 @@ function liveSession({ threadId, cwd: initialCwd }, call, open) {
   }
 
   function linkModal() {
-    return modal(
+    return dialog(
       {
-        key: "linked-modal",
+        modalKey: "linked-modal",
+        key: "linked-form-" + formRevision,
+        title: "Link item",
+        subtitle: "Paste a URL or reference from any connected tracker.",
+        width: 440,
         focusReturn: "linked-add",
+        closeKey: "linked-close",
+        closeDisabled: !!linkKey,
         onDismiss: linkKey ? undefined : cancelLink,
+        footer: [
+          button({
+            key: "linked-cancel",
+            title: "Cancel",
+            compact: true,
+            disabled: !!linkKey,
+            onPress: cancelLink,
+          }),
+          button({
+            key: "linked-submit",
+            title: "Link",
+            compact: true,
+            primary: true,
+            disabled: !!linkKey || !linkDraft.trim(),
+            onPress: () => submitLink(linkDraft),
+          }),
+        ],
       },
       [
-        box(
-          {
-            key: "linked-form-" + formRevision,
-            role: "dialog",
-            label: "Link item",
-            w: 440,
-            fill: "surface-floating",
-            radius: radius.panel,
-            shadow: "overlay",
+        textInput({
+          id: "linked-input",
+          name: "Item URL or reference",
+          symbol: "link",
+          mono: true,
+          placeholder: "URL, #42, or MON-42",
+          autoFocus: true,
+          transient: true,
+          keepText: true,
+          initial: linkDraft,
+          error: linkError,
+          errorKey: "linked-error",
+          onChange: ({ text }) => {
+            linkDraft = text;
+            linkError = null;
           },
-          [
-            col({ w: "full", radius: radius.panel, clip: true }, [
-              col({ w: "full", px: 20, pt: 18, pb: 20, gap: 14 }, [
-                row({ w: "full", align: "start", gap: 12 }, [
-                  col({ grow: 1, minW: 0, gap: 4 }, [
-                    label("Link item", "title", { size: 17, lineHeight: 22 }),
-                    label("Paste a URL or reference from any connected tracker.", "control", {
-                      color: "text-weak",
-                    }),
-                  ]),
-                  iconButton({
-                    key: "linked-close",
-                    title: "Close",
-                    symbol: "close",
-                    size: 26,
-                    color: "icon-weak",
-                    onPress: linkKey ? undefined : cancelLink,
-                  }),
-                ]),
-                col({ w: "full", gap: 6 }, [
-                  row(
-                    {
-                      w: "full",
-                      h: 36,
-                      px: 10,
-                      gap: 8,
-                      align: "center",
-                      fill: "bg-base",
-                      shadow: "input",
-                      border: linkError ? "status-danger" : "border-base",
-                      borderWidth: 1,
-                      radius: radius.lg,
-                      clip: true,
-                    },
-                    [
-                      icon("link", linkError ? "status-danger" : "icon-weak", 14),
-                      col({ grow: 1, minW: 0 }, [
-                        textField({
-                          id: "linked-input",
-                          name: "Item URL or reference",
-                          mono: true,
-                          placeholder: "URL, #42, or MON-42",
-                          autoFocus: true,
-                          transient: true,
-                          keepText: true,
-                          maxLines: 1,
-                          initial: linkDraft,
-                          onChange: ({ text }) => {
-                            linkDraft = text;
-                            linkError = null;
-                          },
-                          onSubmit: ({ text }) => submitLink(text),
-                          onEscape: linkKey ? undefined : cancelLink,
-                        }),
-                      ]),
-                    ],
-                  ),
-                  linkError
-                    ? row(
-                        {
-                          key: "linked-error",
-                          role: "alert",
-                          label: linkError,
-                          w: "full",
-                          align: "center",
-                          gap: 6,
-                          pt: 2,
-                        },
-                        [
-                          icon("failed", "status-danger", 13),
-                          label(linkError, "meta", {
-                            color: "status-danger",
-                            grow: 1,
-                            minW: 0,
-                            wrap: true,
-                          }),
-                        ],
-                      )
-                    : null,
-                ]),
-              ]),
-              divider(),
-              row(
-                {
-                  w: "full",
-                  px: 20,
-                  py: 12,
-                  fill: "bg-base",
-                  align: "center",
-                  justify: "end",
-                  gap: 8,
-                },
-                [
-                  button({
-                    key: "linked-cancel",
-                    title: "Cancel",
-                    compact: true,
-                    disabled: !!linkKey,
-                    onPress: cancelLink,
-                  }),
-                  button({
-                    key: "linked-submit",
-                    title: "Link",
-                    compact: true,
-                    primary: true,
-                    disabled: !!linkKey || !linkDraft.trim(),
-                    onPress: () => submitLink(linkDraft),
-                  }),
-                ],
-              ),
-            ]),
-          ],
-        ),
+          onSubmit: ({ text }) => submitLink(text),
+          onEscape: linkKey ? undefined : cancelLink,
+        }),
       ],
     );
   }

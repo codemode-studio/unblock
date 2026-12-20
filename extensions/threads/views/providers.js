@@ -1,4 +1,3 @@
-const ui = require("@rune/ui");
 const rpc = require("./rpc");
 const {
   editPresetRow,
@@ -20,11 +19,13 @@ const {
   col,
   confirmDialog,
   copyText,
-  dialogActions,
+  dialog,
+  divider,
   dragHandle,
   feedback,
   icon,
   iconButton,
+  input: textInput,
   label,
   layer,
   menu,
@@ -36,6 +37,7 @@ const {
   row,
   settingsControlGap,
   settingsControls,
+  sectionHeading,
   settingsSwitch,
   selection,
   textField,
@@ -230,16 +232,12 @@ function usageWindow(window, keyPrefix) {
   ]);
 }
 
-function heading(title, height = 35) {
-  return row({ w: "full", h: height, align: "center", shrink: false }, [
-    label(title, "control", { size: 13, lineHeight: 18, weight: 500, color: "text-weak" }),
-  ]);
+function heading(title) {
+  return sectionHeading({ title, variant: "settings" });
 }
 
-function modelHeading(key, title, mt) {
-  return row({ key, w: "full", mt, h: 32, align: "center", shrink: false }, [
-    label(title, "control", { size: 13, lineHeight: 18, weight: 500, color: "text-weak", grow: 1 }),
-  ]);
+function modelHeading(key, title) {
+  return sectionHeading({ key, title, variant: "settings" });
 }
 
 function sectionDivider(title) {
@@ -1332,39 +1330,25 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
             shrink: false,
           },
           [
-            row(
-              {
-                grow: 1,
-                minW: 0,
-                h: 32,
-                px: 10,
-                align: "center",
-                radius: radius.lg,
-                fill: "bg-base",
-                shadow: "input",
+            textInput({
+              id: "provider-auth-callback-" + p.id,
+              name: "Sign-in code",
+              placeholder,
+              value: authCallbackText,
+              valueVersion: authCallbackVersion,
+              mono: true,
+              keepText: true,
+              transient: true,
+              autoFocus: true,
+              w: undefined,
+              grow: 1,
+              minW: 0,
+              onChange: ({ text }) => {
+                authCallbackText = text;
+                authError = null;
               },
-              [
-                col({ grow: 1, minW: 0, clip: true }, [
-                  textField({
-                    id: "provider-auth-callback-" + p.id,
-                    name: "Sign-in code",
-                    placeholder,
-                    value: authCallbackText,
-                    valueVersion: authCallbackVersion,
-                    mono: true,
-                    maxLines: 1,
-                    keepText: true,
-                    transient: true,
-                    autoFocus: true,
-                    onChange: ({ text }) => {
-                      authCallbackText = text;
-                      authError = null;
-                    },
-                    onSubmit: () => completeSignIn(p),
-                  }),
-                ]),
-              ],
-            ),
+              onSubmit: () => completeSignIn(p),
+            }),
             button({
               key: "provider-auth-continue",
               title: "Continue",
@@ -1390,39 +1374,25 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
           },
           (interaction.fields ?? []).map((field, index) =>
             row({ key: "provider-auth-cred-" + field.name, w: "full", gap: 8, align: "center" }, [
-              row(
-                {
-                  grow: 1,
-                  minW: 0,
-                  h: 32,
-                  px: 10,
-                  align: "center",
-                  radius: radius.lg,
-                  fill: "bg-base",
-                  shadow: "input",
+              textInput({
+                id: "provider-auth-cred-input-" + p.id + "-" + field.name,
+                name: field.label,
+                placeholder: field.label,
+                value: authCredentialValues[field.name] ?? "",
+                valueVersion: authCredentialVersion,
+                mono: true,
+                keepText: true,
+                transient: true,
+                autoFocus: index === 0,
+                w: undefined,
+                grow: 1,
+                minW: 0,
+                onChange: ({ text }) => {
+                  authCredentialValues = { ...authCredentialValues, [field.name]: text };
+                  authError = null;
                 },
-                [
-                  col({ grow: 1, minW: 0, clip: true }, [
-                    textField({
-                      id: "provider-auth-cred-input-" + p.id + "-" + field.name,
-                      name: field.label,
-                      placeholder: field.label,
-                      value: authCredentialValues[field.name] ?? "",
-                      valueVersion: authCredentialVersion,
-                      mono: true,
-                      maxLines: 1,
-                      keepText: true,
-                      transient: true,
-                      autoFocus: index === 0,
-                      onChange: ({ text }) => {
-                        authCredentialValues = { ...authCredentialValues, [field.name]: text };
-                        authError = null;
-                      },
-                      onSubmit: () => respondCredentials(p, interaction),
-                    }),
-                  ]),
-                ],
-              ),
+                onSubmit: () => respondCredentials(p, interaction),
+              }),
               index === (interaction.fields?.length ?? 1) - 1
                 ? button({
                     key: "provider-auth-connect",
@@ -1466,10 +1436,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
         enter: "none",
         exit: "none",
       },
-      [
-        ...blocks,
-        showRefresh ? box({ w: "full", h: 1, mt: 4, fill: "border-weak", shrink: false }) : null,
-      ],
+      [...blocks, showRefresh ? box({ w: "full", pt: 4, shrink: false }, [divider()]) : null],
     );
   }
 
@@ -1560,7 +1527,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
     ]);
   }
 
-  function identityEditor(draft, { prefix, backLabel, submitLabel, onBack, onDone }) {
+  function identityEditor(draft, { prefix }) {
     const info = runtimeFor(draft.provider);
     const idReadOnly = draft.mode === "edit" && !!info?.defaultInstance;
     const pathTitle = info ? "Config folder" : "Program";
@@ -1582,46 +1549,30 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
           ),
         ]),
       ]),
-      box({ w: "full", h: 1, fill: "border-weak" }),
+      divider(),
       row({ w: "full", align: "center", gap: 12 }, [
         col({ grow: 1, minW: 0, gap: 2 }, [
           label("Label", "control", { color: "text-strong", weight: 500 }),
           label("Shown in the provider list.", "meta"),
         ]),
-        row(
-          {
-            w: 220,
-            h: 32,
-            px: 10,
-            align: "center",
-            radius: radius.lg,
-            fill: "bg-base",
-            shadow: "input",
-            shrink: false,
+        textInput({
+          id: prefix + "-label",
+          name: "Label",
+          placeholder: draft.provider.name,
+          value: draft.label,
+          valueVersion: draft.version,
+          keepText: true,
+          transient: true,
+          w: 220,
+          onChange: ({ text }) => {
+            draft.label = text;
+            draft.validationError = null;
+            if (!draft.idTouched && !idReadOnly) {
+              draft.id = nextUniqueId(slugifyId(text, draft.id), identityIds());
+              draft.idVersion = ++fieldVersion;
+            }
           },
-          [
-            col({ grow: 1, minW: 0, clip: true }, [
-              textField({
-                id: prefix + "-label",
-                name: "Label",
-                placeholder: draft.provider.name,
-                value: draft.label,
-                valueVersion: draft.version,
-                maxLines: 1,
-                keepText: true,
-                transient: true,
-                onChange: ({ text }) => {
-                  draft.label = text;
-                  draft.validationError = null;
-                  if (!draft.idTouched && !idReadOnly) {
-                    draft.id = nextUniqueId(slugifyId(text, draft.id), identityIds());
-                    draft.idVersion = ++fieldVersion;
-                  }
-                },
-              }),
-            ]),
-          ],
-        ),
+        }),
       ]),
       row({ w: "full", align: "center", gap: 12 }, [
         col({ grow: 1, minW: 0, gap: 2 }, [
@@ -1630,38 +1581,22 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
         ]),
         idReadOnly
           ? label(draft.id, "reference", { color: "text-weak" })
-          : row(
-              {
-                w: 220,
-                h: 32,
-                px: 10,
-                align: "center",
-                radius: radius.lg,
-                fill: "bg-base",
-                shadow: "input",
-                shrink: false,
+          : textInput({
+              id: prefix + "-id",
+              name: "Instance ID",
+              placeholder: "claude-work",
+              value: draft.id,
+              valueVersion: draft.idVersion,
+              mono: true,
+              keepText: true,
+              transient: true,
+              w: 220,
+              onChange: ({ text }) => {
+                draft.id = text;
+                draft.idTouched = true;
+                draft.validationError = null;
               },
-              [
-                col({ grow: 1, minW: 0, clip: true }, [
-                  textField({
-                    id: prefix + "-id",
-                    name: "Instance ID",
-                    placeholder: "claude-work",
-                    value: draft.id,
-                    valueVersion: draft.idVersion,
-                    mono: true,
-                    maxLines: 1,
-                    keepText: true,
-                    transient: true,
-                    onChange: ({ text }) => {
-                      draft.id = text;
-                      draft.idTouched = true;
-                      draft.validationError = null;
-                    },
-                  }),
-                ]),
-              ],
-            ),
+            }),
       ]),
       row({ w: "full", align: "center", gap: 12 }, [
         col({ grow: 1, minW: 0, gap: 2 }, [
@@ -1682,56 +1617,24 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
           label(pathTitle, "control", { color: "text-strong", weight: 500 }),
           label(pathHint, "meta"),
         ]),
-        row(
-          {
-            w: 220,
-            h: 32,
-            px: 10,
-            align: "center",
-            radius: radius.lg,
-            fill: "bg-base",
-            shadow: "input",
-            shrink: false,
+        textInput({
+          id: prefix + "-path",
+          name: pathTitle,
+          placeholder: pathPlaceholder,
+          value: draft.path,
+          valueVersion: draft.version,
+          mono: true,
+          keepText: true,
+          transient: true,
+          w: 220,
+          onChange: ({ text }) => {
+            draft.path = text;
           },
-          [
-            col({ grow: 1, minW: 0, clip: true }, [
-              textField({
-                id: prefix + "-path",
-                name: pathTitle,
-                placeholder: pathPlaceholder,
-                value: draft.path,
-                valueVersion: draft.version,
-                mono: true,
-                maxLines: 1,
-                keepText: true,
-                transient: true,
-                onChange: ({ text }) => {
-                  draft.path = text;
-                },
-              }),
-            ]),
-          ],
-        ),
+        }),
       ]),
       draft.validationError
         ? label(draft.validationError, "meta", { color: "status-danger", wrap: true })
         : null,
-      dialogActions([
-        button({
-          key: prefix + "-cancel",
-          title: backLabel,
-          compact: true,
-          onPress: onBack,
-        }),
-        button({
-          key: prefix + "-save",
-          title: submitLabel,
-          compact: true,
-          primary: true,
-          disabled: offline() || !!saving,
-          onPress: () => saveIdentityDraft(draft, onDone),
-        }),
-      ]),
     ]);
   }
 
@@ -1847,14 +1750,14 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
                 })
               : null,
           ]),
-          box({ w: "full", h: 1, fill: "border-weak", shrink: false }),
+          divider(),
           col(
             { key: searchId + "-list", w: "full", maxH: listMaxH, scrollY: true },
             filtered.length
               ? filtered.map((item, index) => {
                   const actionTitle = actionTitleOf(item);
                   return col({ key: rowKeyPrefix + "wrap-" + item.id, w: "full", shrink: false }, [
-                    index > 0 ? box({ w: "full", h: 1, fill: "border-weak", shrink: false }) : null,
+                    index > 0 ? divider() : null,
                     row(
                       {
                         key: rowKeyPrefix + item.id,
@@ -2378,92 +2281,82 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
     const acpAgents = all.filter(acp);
     const enabled = enabledAcpIds();
     const customIds = new Set(customAcpAgents().map((a) => a.id));
-    return ui.modal(
+    return dialog(
       {
+        key: "add-provider-modal",
+        label: "Add provider",
+        title: addModal.step === "identity" ? "Provider identity" : "Add provider",
+        width: 560,
+        maxH: 600,
         focusReturn: "provider-add",
+        closeKey: "add-provider-close",
         onDismiss: () => {
           addModal = null;
         },
-      },
-      [
-        col(
-          {
-            key: "add-provider-modal",
-            role: "dialog",
-            label: "Add provider",
-            w: 560,
-            maxH: 600,
-            pad: 20,
-            gap: 14,
-            fill: "surface-floating",
-            radius: radius.panel,
-            shadow: "overlay",
-          },
-          [
-            row({ w: "full", align: "center", gap: 8, shrink: false }, [
-              label(addModal.step === "identity" ? "Provider identity" : "Add provider", "title", {
-                grow: 1,
-              }),
-              iconButton({
-                key: "add-provider-close",
-                title: "Close",
-                symbol: "close",
-                size: 28,
-                iconSize: 14,
-                onPress: () => {
-                  addModal = null;
-                },
-              }),
-            ]),
-            addModal.step === "identity"
-              ? identityEditor(addModal.draft, {
-                  prefix: "add-identity",
-                  backLabel: "Back",
-                  submitLabel: "Add provider",
-                  onBack: () => {
+        scrollY: true,
+        footer:
+          addModal.step === "identity"
+            ? [
+                button({
+                  key: "add-identity-cancel",
+                  title: "Back",
+                  compact: true,
+                  onPress: () => {
                     addModal = { step: "pick" };
                   },
-                  onDone: () => {
-                    addModal = null;
-                  },
-                })
-              : col({ key: "add-provider-step-pick", w: "full", gap: 12, shrink: false }, [
-                  ...cards(featured, false, {
-                    keyPrefix: "add-provider-card-",
-                    onPick: (item) => {
-                      addModal = { step: "identity", draft: makeIdentityDraft(item, "add") };
+                }),
+                button({
+                  key: "add-identity-save",
+                  title: "Add provider",
+                  compact: true,
+                  primary: true,
+                  disabled: offline() || !!saving,
+                  onPress: () =>
+                    saveIdentityDraft(addModal.draft, () => {
+                      addModal = null;
+                    }),
+                }),
+              ]
+            : undefined,
+      },
+      [
+        addModal.step === "identity"
+          ? identityEditor(addModal.draft, { prefix: "add-identity" })
+          : col({ key: "add-provider-step-pick", w: "full", gap: 12, shrink: false }, [
+              ...cards(featured, false, {
+                keyPrefix: "add-provider-card-",
+                onPick: (item) => {
+                  addModal = { step: "identity", draft: makeIdentityDraft(item, "add") };
+                },
+                badgeOf: (item) => (ready(item) ? "Added" : null),
+              }),
+              acpAgents.length ? sectionDivider("ACP Registry") : null,
+              acpAgents.length
+                ? acpRegistryBox({
+                    items: acpAgents,
+                    query: addSearch,
+                    version: addSearchVersion,
+                    searchId: "add-provider-acp-search",
+                    rowKeyPrefix: "add-provider-acp-",
+                    onQuery: (text) => {
+                      addSearch = text;
                     },
-                    badgeOf: (item) => (ready(item) ? "Added" : null),
-                  }),
-                  acpAgents.length ? sectionDivider("ACP Registry") : null,
-                  acpAgents.length
-                    ? acpRegistryBox({
-                        items: acpAgents,
-                        query: addSearch,
-                        version: addSearchVersion,
-                        searchId: "add-provider-acp-search",
-                        rowKeyPrefix: "add-provider-acp-",
-                        onQuery: (text) => {
-                          addSearch = text;
-                        },
-                        onClear: () => {
-                          addSearch = "";
-                          addSearchVersion++;
-                        },
-                        onSelectRow: (item) => {
-                          addModal = {
-                            step: "identity",
-                            draft: makeIdentityDraft(item, "add"),
-                          };
-                        },
-                        actionTitleOf: (item) =>
-                          enabled.includes(item.id) || customIds.has(item.id) ? "Added" : "Add",
-                        listMaxH: 220,
-                      })
-                    : null,
-                ]),
-          ],
-        ),
+                    onClear: () => {
+                      addSearch = "";
+                      addSearchVersion++;
+                    },
+                    onSelectRow: (item) => {
+                      addModal = {
+                        step: "identity",
+                        draft: makeIdentityDraft(item, "add"),
+                      };
+                    },
+                    actionTitleOf: (item) =>
+                      enabled.includes(item.id) || customIds.has(item.id) ? "Added" : "Add",
+                    listMaxH: 220,
+                  })
+                : null,
+            ]),
       ],
     );
   }

@@ -1,4 +1,3 @@
-const ui = require("@rune/ui");
 const platform = require("./platform");
 const rpc = require("./rpc");
 const {
@@ -10,15 +9,13 @@ const {
   button,
   iconButton,
   feedback,
-  dialogActions,
+  dialog,
+  input: textInput,
   menuItem,
-  textField,
   pickFolder,
   openFolder,
   reveal,
   progressRing,
-  radius,
-  control,
   menuLayout,
 } = require("./view");
 
@@ -555,45 +552,30 @@ function receive(frame) {
 
 function renderInput(placeholder, options = {}) {
   const { mono = false, backspace = false, backspaceBoundary = false, leading = "find" } = options;
-  return row(
-    {
-      ...control,
-      key: "add-project-input-box",
-      w: "full",
-      fill: "bg-base",
-      shadow: "input",
-      px: 10,
-      shrink: false,
-    },
-    [
-      leading ? icon(leading, "icon-weak", 14) : null,
-      col({ grow: 1, minW: 0 }, [
-        textField({
-          id: "add-project-input",
-          maxLines: 1,
-          name: placeholder,
-          placeholder,
-          mono,
-          transient: true,
-          keepText: true,
-          autoFocus: true,
-          value: inputText,
-          valueVersion: inputVersion,
-          focusRequest: focusVersion,
-          backspaceBoundary,
-          onChange: ({ text }) => handleInputChange(text),
-          onHistory:
-            step === "sources" || step === "local"
-              ? ({ step: delta }) => moveHighlight(delta)
-              : undefined,
-          onBackspace: backspace ? ({ text }) => handleBackspace(text) : undefined,
-          onSubmit: ({ primary }) => handleEnter(Boolean(primary)),
-          onSubmitBlank: ({ primary }) => handleEnter(Boolean(primary)),
-          onEscape: close,
-        }),
-      ]),
-    ],
-  );
+  return textInput({
+    key: "add-project-input-box",
+    id: "add-project-input",
+    symbol: leading || undefined,
+    name: placeholder,
+    placeholder,
+    mono,
+    transient: true,
+    keepText: true,
+    autoFocus: true,
+    value: inputText,
+    valueVersion: inputVersion,
+    focusRequest: focusVersion,
+    backspaceBoundary,
+    onChange: ({ text }) => handleInputChange(text),
+    onHistory:
+      step === "sources" || step === "local"
+        ? ({ step: delta }) => moveHighlight(delta)
+        : undefined,
+    onBackspace: backspace ? ({ text }) => handleBackspace(text) : undefined,
+    onSubmit: ({ primary }) => handleEnter(Boolean(primary)),
+    onSubmitBlank: ({ primary }) => handleEnter(Boolean(primary)),
+    onEscape: close,
+  });
 }
 
 function renderSourcesBody() {
@@ -784,9 +766,11 @@ function localHeader(openedSession, canSubmit) {
 
 function renderFooter(canSubmit) {
   if (step === "sources") {
-    return dialogActions([
-      button({ key: "add-project-cancel", title: "Cancel", compact: true, onPress: close }),
-    ]);
+    return {
+      footer: [
+        button({ key: "add-project-cancel", title: "Cancel", compact: true, onPress: close }),
+      ],
+    };
   }
   if (step === "local") {
     const current = browsePath?.startsWith("/") && !browseError && !browseRequest;
@@ -797,46 +781,53 @@ function renderFooter(canSubmit) {
       compact: true,
       disabled: !current,
     });
-    return row({ w: "full", align: "center", gap: 8 }, [
-      label("↑ ↓  Navigate", "meta"),
-      label("Enter  Select", "meta"),
-      label("Backspace  Back", "meta"),
-      label("Esc  Close", "meta"),
-      box({ grow: 1 }),
-      current ? openFolder({ folder: browsePath }, [openFiles]) : openFiles,
-    ]);
+    return {
+      footerLeft: [
+        row({ align: "center", gap: 8 }, [
+          label("↑ ↓  Navigate", "meta"),
+          label("Enter  Select", "meta"),
+          label("Backspace  Back", "meta"),
+          label("Esc  Close", "meta"),
+        ]),
+      ],
+      footer: [current ? openFolder({ folder: browsePath }, [openFiles]) : openFiles],
+    };
   }
   if (step === "new") {
-    return dialogActions([
-      button({ key: "add-project-cancel", title: "Cancel", compact: true, onPress: close }),
+    return {
+      footer: [
+        button({ key: "add-project-cancel", title: "Cancel", compact: true, onPress: close }),
+        button({
+          key: "add-project-submit",
+          title: "Create",
+          primary: true,
+          compact: true,
+          disabled: !canSubmit || Boolean(createRequest) || !resolvedNewFolder(),
+          onPress: submitNew,
+        }),
+      ],
+    };
+  }
+  return {
+    footer: [
+      button({
+        key: "add-project-cancel",
+        title: "Cancel",
+        compact: true,
+        disabled: Boolean(cloneCancelRequest),
+        onPress: cancelAction,
+      }),
       button({
         key: "add-project-submit",
-        title: "Create",
+        title: "Clone",
         primary: true,
         compact: true,
-        disabled: !canSubmit || Boolean(createRequest) || !resolvedNewFolder(),
-        onPress: submitNew,
+        disabled:
+          !canSubmit || Boolean(cloneRequest) || Boolean(cloneCancelRequest) || !inputText.trim(),
+        onPress: submitClone,
       }),
-    ]);
-  }
-  return dialogActions([
-    button({
-      key: "add-project-cancel",
-      title: "Cancel",
-      compact: true,
-      disabled: Boolean(cloneCancelRequest),
-      onPress: cancelAction,
-    }),
-    button({
-      key: "add-project-submit",
-      title: "Clone",
-      primary: true,
-      compact: true,
-      disabled:
-        !canSubmit || Boolean(cloneRequest) || Boolean(cloneCancelRequest) || !inputText.trim(),
-      onPress: submitClone,
-    }),
-  ]);
+    ],
+  };
 }
 
 function render(chrome, addProject) {
@@ -856,87 +847,32 @@ function render(chrome, addProject) {
           ? renderGitUrlBody()
           : renderSourcesBody();
 
-  return ui.modal(
+  return dialog(
     {
+      key: "add-project-dialog",
+      label: "Add project",
+      title,
+      width,
+      maxH: maxHeight,
+      ...(step === "local" ? { height: Math.min(420, maxHeight) } : {}),
       focusReturn,
       onDismiss: close,
       onPrimarySubmit: submitPrimary,
+      closeKey: "add-project-close",
+      header: step === "local" ? localHeader(openedSession, canSubmit) : undefined,
+      headerDivider: true,
+      leadingHeader:
+        step !== "sources"
+          ? iconButton({
+              key: "add-project-back",
+              title: "Back",
+              symbol: "left",
+              onPress: createRequest || cloneRequest || cloneCancelRequest ? undefined : goSources,
+            })
+          : null,
+      ...renderFooter(canSubmit),
     },
-    [
-      col(
-        {
-          key: "add-project-dialog",
-          role: "dialog",
-          label: "Add project",
-          w: width,
-          maxH: maxHeight,
-          ...(step === "local" ? { h: Math.min(420, maxHeight) } : {}),
-          fill: "surface-floating",
-          radius: radius.panel,
-          shadow: "overlay",
-        },
-        [
-          step === "local"
-            ? localHeader(openedSession, canSubmit)
-            : row(
-                {
-                  key: "add-project-header",
-                  w: "full",
-                  h: 48,
-                  pl: step === "sources" ? 16 : 10,
-                  pr: 10,
-                  gap: 6,
-                  align: "center",
-                  shrink: false,
-                },
-                [
-                  step !== "sources"
-                    ? iconButton({
-                        key: "add-project-back",
-                        title: "Back",
-                        symbol: "left",
-                        onPress:
-                          createRequest || cloneRequest || cloneCancelRequest
-                            ? undefined
-                            : goSources,
-                      })
-                    : null,
-                  label(title, "card", { grow: 1, truncate: true }),
-                  iconButton({
-                    key: "add-project-close",
-                    title: "Close",
-                    symbol: "close",
-                    onPress: close,
-                  }),
-                ],
-              ),
-          box({ w: "full", h: 1, fill: "border-weak", shrink: false }),
-          col(
-            {
-              key: "add-project-body",
-              w: "full",
-              grow: 1,
-              minH: 0,
-              shrink: true,
-              pad: 12,
-            },
-            [body],
-          ),
-          box({ w: "full", h: 1, fill: "border-weak", shrink: false }),
-          row(
-            {
-              key: "add-project-footer",
-              w: "full",
-              h: 48,
-              px: 12,
-              align: "center",
-              shrink: false,
-            },
-            [renderFooter(canSubmit)],
-          ),
-        ],
-      ),
-    ],
+    [body],
   );
 }
 

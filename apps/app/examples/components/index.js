@@ -14,7 +14,27 @@ const pages = [
     examples.buttons,
   ],
   ["Controls", "Tabs", "panel", "segments effort selected radio", examples.tabs],
-  ["Controls", "Text fields", "rename", "search input multiline submit", examples.fields],
+  [
+    "Controls",
+    "Text fields",
+    "rename",
+    "search input textarea multiline error submit",
+    examples.fields,
+  ],
+  [
+    "Controls",
+    "Dialogs & popovers",
+    "details",
+    "modal dialog confirm popover sheet footer header",
+    examples.dialogs,
+  ],
+  [
+    "Controls",
+    "Forms, cards & chips",
+    "grid",
+    "select dropdown switch card divider chip tag badge empty state setting row",
+    examples.formsAndCards,
+  ],
   [
     "Controls",
     "Menus",

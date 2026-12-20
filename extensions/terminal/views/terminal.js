@@ -1,4 +1,3 @@
-const { modal } = require("@rune/ui");
 const ui = require("./view");
 const { col, row, box, label, icon, iconButton, button } = ui;
 const sessions = new Map();
@@ -236,40 +235,18 @@ function endDialog(state) {
   const cancel = () => {
     state.confirmEnd = false;
   };
-  return modal({ focusReturn: "terminal-end", onDismiss: cancel }, [
-    col(
-      {
-        key: "terminal-end-dialog",
-        role: "dialog",
-        label: "Close terminal?",
-        w: 300,
-        pad: 14,
-        gap: 12,
-        fill: "surface-floating",
-        radius: ui.radius.panel,
-        shadow: "overlay",
-      },
-      [
-        col({ w: "full", gap: 6 }, [
-          label("Close terminal?", "control", { color: "text-strong", weight: 500 }),
-          label("This stops the shell and any commands running in it.", "meta", {
-            wrap: true,
-            color: "text-weak",
-          }),
-        ]),
-        ui.dialogActions([
-          button({ key: "terminal-end-cancel", title: "Cancel", compact: true, onPress: cancel }),
-          button({
-            key: "terminal-end-confirm",
-            title: "Close terminal",
-            compact: true,
-            danger: true,
-            onPress: () => endSession(state),
-          }),
-        ]),
-      ],
-    ),
-  ]);
+  return ui.confirmDialog({
+    key: "terminal-end-dialog",
+    title: "Close terminal?",
+    message: "This stops the shell and any commands running in it.",
+    cancelKey: "terminal-end-cancel",
+    confirmKey: "terminal-end-confirm",
+    confirmTitle: "Close terminal",
+    confirmSymbol: null,
+    focusReturn: "terminal-end",
+    onCancel: cancel,
+    onConfirm: () => endSession(state),
+  });
 }
 
 function sessionMenu(state, terminals, input) {

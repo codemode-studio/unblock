@@ -1938,3 +1938,31 @@ fn usage_reads_fresh_limits_on_open_and_never_shows_stale_amounts() {
     assert!(rt.find("usage-codex").is_some() && rt.find("usage-scripted").is_none());
     assert!(rt.find("usage-error").is_none());
 }
+
+#[test]
+fn clicking_empty_area_of_textarea_focuses_the_field() {
+    let (mut rt, rx) = live_header();
+    rt.click("bot-new");
+    rt.frame(0.2);
+    let providers = next_page_rpc(&rx, "threads.providers");
+    reply(&mut rt, &providers, setup_catalog());
+    rt.click("new-bot-nav-instructions");
+    rt.frame(0.2);
+
+    let [fx, fy, fw, _] = rect(&rt, "bot-create-instructions");
+    let x = fx + (fw * 0.5).min(40.);
+    let y = fy + 150.;
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.1);
+    rt.paste("Clicked lower area.");
+    rt.frame(0.1);
+    assert_eq!(
+        rt.state
+            .text_fields
+            .get("bot-create-instructions")
+            .map(|e| e.text.as_str()),
+        Some("Clicked lower area."),
+        "clicking empty area below line 1 must focus the textarea"
+    );
+}

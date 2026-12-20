@@ -2,13 +2,16 @@ const {
   anchored,
   box,
   button,
+  chip: sharedChip,
   col,
   control,
   copyText,
+  divider,
   dragHandle,
   feedback,
   icon,
   iconButton,
+  iconTextButton,
   label,
   layer,
   menu,
@@ -196,46 +199,12 @@ function stateInfo(item) {
   return { dot: true, text: "Open", color: "status-success" };
 }
 
-function chip(text, color = "text-weak") {
-  return row(
-    {
-      h: 18,
-      px: 6,
-      radius: radius.sm,
-      fill: "surface-hover",
-      shadow: "ring",
-      align: "center",
-      shrink: false,
-    },
-    [label(text, "meta", { size: 11, lineHeight: 14, color })],
-  );
+function chip(text) {
+  return sharedChip({ text, tone: "subtle" });
 }
 
 const toolbarH = toolbarLayout.size;
 const toolbarTabH = toolbarH - 2 * track.pad;
-
-function iconTextButton({ key, title, symbol, primary = false, disabled = false, onPress }) {
-  const ink = disabled ? "text-weaker" : primary ? "text-on-inverse" : "text-strong";
-  const interactive = !disabled && onPress;
-  return row(
-    {
-      key,
-      role: "button",
-      label: title,
-      ...(interactive ? { onPress, focusable: true, hoverTransition: 0.1 } : { disabled: true }),
-      ...control,
-      h: toolbarH,
-      px: 10,
-      center: true,
-      shrink: false,
-      shadow: primary ? "primary" : control.shadow,
-      fill: primary ? "surface-inverse" : "surface-hover",
-      hover: interactive ? (primary ? "surface-inverse-hover" : "surface-2") : undefined,
-      press: interactive ? (primary ? "surface-inverse-hover" : "surface-press") : undefined,
-    },
-    [symbol ? icon(symbol, ink, 13) : null, label(title, "control", { weight: 500, color: ink })],
-  );
-}
 
 function propertyRow(key, symbol, name, children) {
   return row({ key, w: "full", h: 26, align: "center", gap: 8, shrink: false }, [
@@ -1256,6 +1225,7 @@ function createView({
               key: "inbox-open-thread",
               title: "Open thread",
               symbol: "comment",
+              compact: true,
               primary: true,
               onPress: () => activateThread(selected.threadId),
             })
@@ -1427,7 +1397,7 @@ function createView({
           detailToolbar,
           contextStrip,
           linkRecovery,
-          box({ w: "full", h: 1, shrink: false, fill: "border-weak" }),
+          divider(),
           col({ key: "inbox-detail-live-" + current.tab.id, w: "full", grow: 1, minH: 0 }, [
             liveNode,
           ]),
@@ -1443,7 +1413,7 @@ function createView({
         detailToolbar,
         contextStrip,
         linkRecovery,
-        box({ w: "full", h: 1, shrink: false, fill: "border-weak" }),
+        divider(),
         col({ key: "inbox-detail-offline", w: "full", grow: 1, center: true, gap: 10, px: 24 }, [
           icon(current.tab.kind === "issue" ? "issue" : "pull-request", "icon-weak", 22),
           label(current.tab.link?.title ?? current.tab.title, "body", {
@@ -1769,7 +1739,7 @@ function createView({
                     justify: "center",
                     shrink: false,
                   },
-                  [box({ key: "inbox-split-divider", w: 1, h: "full", fill: "border-weak" })],
+                  [divider({ key: "inbox-split-divider", vertical: true })],
                 ),
               ],
             ),

@@ -1,6 +1,5 @@
 const ui = require("./view");
 const {
-  anchored,
   avatar,
   box,
   button,
@@ -8,11 +7,9 @@ const {
   icon,
   iconButton,
   label,
-  menu,
-  menuItem,
   radius,
   row,
-  selectTrigger,
+  select,
   submitField,
   textField,
   toolbarActions,
@@ -154,10 +151,7 @@ function property(name, value) {
 }
 
 function chip(text) {
-  return row(
-    { h: 20, px: 6, align: "center", radius: radius.sm, shadow: "button", shrink: false },
-    [label(text, "meta", { color: "text-weak" })],
-  );
+  return ui.chip({ text, tone: "subtle" });
 }
 
 function eventText(event) {
@@ -291,43 +285,35 @@ function stateControl(model, narrow) {
       label(current?.name ?? "", "control", { color: "text-strong" }),
     ]);
   }
-  const trigger = selectTrigger({
+  return select({
     key: "issue-state",
+    menuKey: "issue-states",
     title: "State",
+    value: current?.name,
     valueText: current?.name ?? "",
     symbol: issueSymbol(current),
     symbolColor: color,
     open: view.states,
     compact: true,
     disabled: !!model.busy,
-    onPress: () => {
+    width: 220,
+    options: issue.states.map((each) => ({
+      key: "issue-state-" + each.name.toLowerCase().replace(/\W+/g, "-"),
+      value: each.name,
+      title: each.name,
+      leading: icon(issueSymbol(each), issueColor(each), 14, "info"),
+      marked: each.name === current?.name,
+    })),
+    onOpen: () => {
       view.states = true;
     },
+    onDismiss: () => {
+      view.states = false;
+    },
+    onSelect: (next) => {
+      if (next !== current?.name) model.setState(next);
+    },
   });
-  if (!view.states) return trigger;
-  const dismiss = () => {
-    view.states = false;
-  };
-  return row({ shrink: false }, [
-    trigger,
-    anchored({ anchor: "issue-state", side: "bottom", align: "end", gap: 4, onDismiss: dismiss }, [
-      menu(
-        { key: "issue-states", label: "Move issue to", width: 220 },
-        issue.states.map((each) =>
-          menuItem({
-            key: "issue-state-" + each.name.toLowerCase().replace(/\W+/g, "-"),
-            title: each.name,
-            leading: icon(issueSymbol(each), issueColor(each), 14, "info"),
-            marked: each.name === current?.name,
-            onPress: () => {
-              dismiss();
-              if (each.name !== current?.name) model.setState(each.name);
-            },
-          }),
-        ),
-      ),
-    ]),
-  ]);
 }
 
 function composer(model) {
@@ -345,6 +331,7 @@ function composer(model) {
         : null,
       col(
         {
+          role: "textbox",
           w: "full",
           fill: "surface-1",
           radius: radius.xl,

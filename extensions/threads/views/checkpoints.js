@@ -1,5 +1,4 @@
-const { modal } = require("@rune/ui");
-const { button, col, dialogActions, icon, label, radius, row } = require("./view");
+const { button, dialog: modalDialog, fieldError, icon, label, radius, row } = require("./view");
 
 const gone = new Set(["rolled_back", "cancelled", "queued"]);
 
@@ -137,65 +136,47 @@ function dialogMessage(dialog) {
   );
 }
 
-function confirmRewind({ dialog, onCancel, onConfirm }) {
-  if (!dialog) return null;
-  const busy = !!dialog.pending;
-  return modal(
+function confirmRewind({ dialog: state, onCancel, onConfirm }) {
+  if (!state) return null;
+  const busy = !!state.pending;
+  return modalDialog(
     {
-      key: "rollback-confirm-modal",
-      focusReturn: dialog.focusReturn,
+      modalKey: "rollback-confirm-modal",
+      key: "rollback-confirm",
+      title: "Edit from here?",
+      subtitle: dialogMessage(state),
+      width: 420,
+      hideClose: true,
+      focusReturn: state.focusReturn,
       onDismiss: busy ? undefined : onCancel,
+      footer: [
+        button({
+          key: "rollback-cancel",
+          title: "Cancel",
+          compact: true,
+          disabled: busy,
+          onPress: onCancel,
+        }),
+        button({
+          key: "rollback-files",
+          title: "Revert files too",
+          compact: true,
+          danger: true,
+          disabled: busy || !state.canRestoreFiles,
+          onPress: () => onConfirm(true),
+        }),
+        button({
+          key: "rollback-keep-files",
+          title: "Revert and keep changes",
+          compact: true,
+          disabled: busy,
+          onPress: () => onConfirm(false),
+        }),
+      ],
     },
-    [
-      col(
-        {
-          key: "rollback-confirm",
-          role: "dialog",
-          label: "Edit from here?",
-          w: 420,
-          pad: 20,
-          gap: 12,
-          fill: "surface-floating",
-          radius: radius.panel,
-          shadow: "overlay",
-        },
-        [
-          label("Edit from here?", "card", { wrap: true }),
-          label(dialogMessage(dialog), "control", { wrap: true, color: "text-weak" }),
-          dialog.error
-            ? label(dialog.error, "meta", {
-                key: "rollback-error",
-                wrap: true,
-                color: "status-danger",
-              })
-            : null,
-          dialogActions([
-            button({
-              key: "rollback-cancel",
-              title: "Cancel",
-              compact: true,
-              disabled: busy,
-              onPress: onCancel,
-            }),
-            button({
-              key: "rollback-files",
-              title: "Revert files too",
-              compact: true,
-              danger: true,
-              disabled: busy || !dialog.canRestoreFiles,
-              onPress: () => onConfirm(true),
-            }),
-            button({
-              key: "rollback-keep-files",
-              title: "Revert and keep changes",
-              compact: true,
-              disabled: busy,
-              onPress: () => onConfirm(false),
-            }),
-          ]),
-        ],
-      ),
-    ],
+    state.error
+      ? [fieldError("rollback-error-row", state.error, { textKey: "rollback-error" })]
+      : [],
   );
 }
 

@@ -8,8 +8,10 @@ const {
   icon,
   iconButton,
   label,
+  popover,
   radius,
   row,
+  sectionHeading,
   segments,
   settingsSwitch,
 } = require("./view");
@@ -211,10 +213,7 @@ function dot(color) {
 }
 
 function section(title, trailing) {
-  return row({ w: "full", align: "center", gap: 8, shrink: false }, [
-    label(title, "section", { grow: 1, truncate: true }),
-    trailing ?? null,
-  ]);
+  return sectionHeading({ title, action: trailing });
 }
 
 function kvRow(name, value, options = {}) {
@@ -855,17 +854,12 @@ function developerMenu(live, devtools) {
           ? stateTab(live, devtools)
           : perfTab(devtools);
 
-  return col(
+  return popover(
     {
       key: "developer-menu",
       role: "dialog",
       label: "Developer",
-      w: 420,
-      pad: 12,
-      gap: 10,
-      fill: "surface-floating",
-      radius: radius.panel,
-      shadow: "floating",
+      width: 420,
     },
     [
       row({ w: "full", align: "center", gap: 8, shrink: false }, [

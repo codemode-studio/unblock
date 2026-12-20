@@ -15,8 +15,8 @@ const {
   menuItem,
   menuItems,
   dialogActions,
+  popover: sharedPopover,
   progressRing,
-  radius,
   row,
   shortcuts,
   textField,
@@ -429,17 +429,12 @@ function confirmDelete(thread, invoke, deletion, busy, dismiss, ctrl) {
     thread.move?.state === "departed"
       ? "Delete the local copy of “" + thread.title + "”?"
       : "Delete “" + thread.title + "”?";
-  return col(
+  return sharedPopover(
     {
       key: "delete-confirm",
       role: "alertdialog",
       label: title,
-      w: 300,
-      pad: 14,
-      gap: 12,
-      fill: "surface-floating",
-      radius: radius.panel,
-      shadow: "overlay",
+      width: 300,
     },
     [
       col({ w: "full", gap: 6 }, [
@@ -494,17 +489,12 @@ function handoff(thread, project, machines, ctrl) {
   const chosen =
     machines.find((link) => link.usable && link.name === target) ??
     machines.find((link) => link.usable);
-  return col(
+  return sharedPopover(
     {
       key: "handoff",
       role: "dialog",
       label: "Continue on another machine",
-      w: 320,
-      pad: menuLayout.pad,
-      gap: 8,
-      fill: "surface-floating",
-      radius: radius.panel,
-      shadow: "overlay",
+      width: 320,
     },
     [
       col({ w: "full", px: menuLayout.rowPad, pt: 6 }, [

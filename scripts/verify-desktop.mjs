@@ -811,8 +811,8 @@ await verify(async (socket) => {
       passed(
         "Add extension listed each source and opened GitHub repository in front of Extensions",
       );
-      await input({ type: "move", key: "extensions-body" });
-      await input({ type: "wheel", key: "extensions-body", dy: -4000, precise: true });
+      await input({ type: "move", key: "page-extensions" });
+      await input({ type: "wheel", key: "page-extensions", dy: -4000, precise: true });
       await wait({ text: "Cost on rows" });
       const installed = await capture("extensions-added");
       once(installed, "What each thread has spent");

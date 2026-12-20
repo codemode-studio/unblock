@@ -1,4 +1,3 @@
-const ui = require("@rune/ui");
 const rpc = require("./rpc");
 const githubSettings = require("./github-settings");
 const { settingsModelPicker } = require("./pickers");
@@ -8,12 +7,14 @@ const {
   button,
   col,
   confirmDialog,
-  control,
-  dialogActions,
+  dialog,
+  divider,
   feedback,
+  formRow: sharedFormRow,
   icon,
   iconButton,
   iconTextButton,
+  input: textInput,
   label,
   menu,
   copyText,
@@ -22,11 +23,13 @@ const {
   privateText,
   radius,
   row,
-  settingsControls,
   searchField,
+  sectionHeading,
+  settingRow,
+  settingsControls,
   settingsSwitch,
   spaceTile,
-  textField,
+  textarea,
   tile,
 } = require("./view");
 
@@ -45,23 +48,13 @@ const scriptIcons = {
 };
 const line = { w: "full", gap: 10, align: "center", shrink: false };
 const body = { lineHeight: 20, color: "text-strong", truncate: true, minW: 0 };
-const field = { ...control, w: 254, fill: "bg-base", shadow: "input", shrink: false };
 
-function heading(title, action, h = 44) {
-  return row({ ...line, h }, [
-    label(title, "control", { grow: 1, weight: 500, lineHeight: 18, truncate: true }),
-    action,
-  ]);
+function heading(title, action) {
+  return sectionHeading({ title, action, variant: "settings" });
 }
 
-function setting(title, children, hint, h = 48) {
-  return row({ ...line, ...(hint ? { minH: 56, py: 7 } : { h }) }, [
-    col({ grow: 1, minW: 0, gap: 3 }, [
-      label(title, "body", body),
-      hint ? label(hint, "meta", { color: "text-weak", wrap: true }) : null,
-    ]),
-    ...children,
-  ]);
+function setting(title, children, hint) {
+  return settingRow({ title, hint }, children);
 }
 
 function popup(key, title, width, children, onDismiss) {
@@ -76,7 +69,7 @@ function folderButton(key, folder) {
 }
 
 function formRow(title, ...controls) {
-  return setting(title, [settingsControls(controls)], null, 42);
+  return sharedFormRow({ title }, controls);
 }
 
 function pathText(key, path) {
@@ -372,44 +365,42 @@ module.exports = function createProjectSettingsViews(host) {
       draftName = null;
       revision++;
     }
-    return row({ ...field, pr: 4, gap: 2 }, [
-      col({ grow: 1, minW: 0, clip: true }, [
-        textField({
-          id: "project-name",
-          name: "Name",
-          placeholder: "Project name",
-          value: draftName ?? project.title,
-          valueVersion: revision,
-          transient: true,
-          keepText: true,
-          maxLines: 1,
-          onChange: ({ text }) => {
-            draftName = text;
-          },
-          onSubmit: save,
-          onEscape: dirty ? discard : undefined,
-        }),
-      ]),
-      dirty
-        ? iconButton({
-            key: "project-name-discard",
-            title: "Discard changes",
-            symbol: "close",
-            size: 24,
-            onPress: discard,
-          })
-        : null,
-      dirty
-        ? iconButton({
-            key: "project-name-save",
-            title: "Save name",
-            symbol: "check",
-            size: 24,
-            color: !draftName.trim() ? "icon-weaker" : "text-interactive",
-            onPress: disabled || !draftName.trim() ? undefined : save,
-          })
-        : null,
-    ]);
+    return textInput({
+      id: "project-name",
+      name: "Name",
+      placeholder: "Project name",
+      value: draftName ?? project.title,
+      valueVersion: revision,
+      transient: true,
+      keepText: true,
+      w: 254,
+      trailing: [
+        dirty
+          ? iconButton({
+              key: "project-name-discard",
+              title: "Discard changes",
+              symbol: "close",
+              size: 24,
+              onPress: discard,
+            })
+          : null,
+        dirty
+          ? iconButton({
+              key: "project-name-save",
+              title: "Save name",
+              symbol: "check",
+              size: 24,
+              color: !draftName.trim() ? "icon-weaker" : "text-interactive",
+              onPress: disabled || !draftName.trim() ? undefined : save,
+            })
+          : null,
+      ],
+      onChange: ({ text }) => {
+        draftName = text;
+      },
+      onSubmit: save,
+      onEscape: dirty ? discard : undefined,
+    });
   }
 
   function iconChooser(disabled) {
@@ -561,7 +552,7 @@ module.exports = function createProjectSettingsViews(host) {
           onChange: (defaultThreadEnvMode) => update({ defaultThreadEnvMode }),
         }),
       ]),
-      box({ w: "full", h: 1, mt: 24, mb: 16, fill: "border-weak" }),
+      box({ w: "full", pt: 24, pb: 16, shrink: false }, [divider()]),
       setting(
         archive ? "Hide from project pickers" : "Show in project pickers",
         [
@@ -754,15 +745,14 @@ module.exports = function createProjectSettingsViews(host) {
         scripts: editing ? scripts.map((s) => (s.id === next.id ? next : s)) : [...scripts, next],
       });
     }
-    function input(id, key, name, placeholder = name) {
-      return textField({
+    function fieldProps(id, key, name, placeholder = name) {
+      return {
         id,
         name,
         placeholder,
         value: draft[key] ?? "",
         valueVersion: revision,
         mono: key !== "name",
-        maxLines: key === "command" ? 4 : 1,
         keepText: true,
         transient: true,
         autoFocus: key === "name",
@@ -770,152 +760,109 @@ module.exports = function createProjectSettingsViews(host) {
         onChange: ({ text }) => {
           draft[key] = text;
         },
-      });
+      };
     }
     const iconKey = "project-script-icon";
-    const dialog = col(
+    return dialog(
       {
         key: "project-script-dialog",
-        role: "dialog",
-        label: dialogTitle,
-        w: 536,
+        title: dialogTitle,
+        width: 536,
         maxH: state.height,
-        radius: radius.panel,
-        shadow: "overlay",
-        fill: "bg-base",
-      },
-      [
-        col(
-          {
-            w: "full",
-            px: 24,
-            pb: 16,
-            minH: 0,
-            shrink: true,
-            scrollY: true,
-            radius: radius.panel,
-            shadow: "raised",
-            fill: "surface-1",
-          },
-          [
-            row({ ...line, h: 56 }, [
-              label(dialogTitle, "card", { grow: 1 }),
-              iconButton({
-                key: "project-script-close",
-                title: "Close",
-                symbol: "close",
-                onPress: disabled ? undefined : closeDialog,
-              }),
-            ]),
-            error ? feedback("project-script-error", error) : null,
-            formRow(
-              "Name",
-              button({
-                key: iconKey,
-                title: "Choose script icon",
-                symbol: scriptIcons[draft.icon],
-                disabled,
-                onPress: () => host.openSelect(iconKey),
-              }),
-              row(field, [
-                col({ grow: 1, minW: 0 }, [input("project-script-name", "name", "Name")]),
-              ]),
-              host.isOpenSelect(iconKey)
-                ? popup(
-                    iconKey,
-                    "Script icon",
-                    200,
-                    [
-                      row(
-                        { align: "center" },
-                        Object.entries(scriptIcons).map(([name, symbol]) =>
-                          iconButton({
-                            key: iconKey + "-" + name,
-                            title: name,
-                            symbol,
-                            size: 32,
-                            pressed: name === draft.icon,
-                            onPress: () => {
-                              draft.icon = name;
-                              host.closeSelect();
-                            },
-                          }),
-                        ),
-                      ),
-                    ],
-                    host.closeSelect,
-                  )
-                : null,
-            ),
-            col({ w: "full", my: 10, gap: 9, shrink: false }, [
-              label("Command", "body", body),
-              col(
-                {
-                  w: "full",
-                  h: 76,
-                  px: 12,
-                  py: 8,
-                  fill: "bg-base",
-                  radius: radius.lg,
-                  shadow: "input",
-                },
-                [input("project-script-command", "command", "Command", "Shell command")],
-              ),
-            ]),
-            formRow(
-              "Preview URL",
-              row(field, [
-                col({ grow: 1, minW: 0 }, [
-                  input("project-script-preview", "previewUrl", "Preview URL", "Optional"),
-                ]),
-              ]),
-            ),
-          ],
-        ),
-        dialogActions(
-          [
-            editing
-              ? iconTextButton({
-                  key: "project-script-delete",
-                  title: "Delete script",
-                  symbol: "delete",
-                  compact: true,
-                  danger: true,
-                  disabled,
-                  onPress: () =>
-                    update({ scripts: project.scripts.filter((s) => s.id !== draft.id) }),
-                })
-              : null,
-            box({ grow: 1 }),
-            button({
-              key: "project-script-cancel",
-              title: "Cancel",
-              compact: true,
-              disabled,
-              onPress: closeDialog,
-            }),
-            button({
-              key: "project-script-save",
-              title: editing ? "Save changes" : "Add script",
-              compact: true,
-              primary: true,
-              disabled: !valid || disabled,
-              onPress: save,
-            }),
-          ],
-          { px: 24, h: 64, shrink: false },
-        ),
-      ],
-    );
-    return ui.modal(
-      {
         focusReturn: editing
           ? "project-script-edit-" + project.scripts.findIndex((s) => s.id === draft.id)
           : "project-script-add",
+        closeKey: "project-script-close",
+        closeDisabled: disabled,
         onDismiss: disabled ? undefined : closeDialog,
         onPrimarySubmit: save,
+        scrollY: true,
+        footerLeft: editing
+          ? iconTextButton({
+              key: "project-script-delete",
+              title: "Delete script",
+              symbol: "delete",
+              compact: true,
+              danger: true,
+              disabled,
+              onPress: () => update({ scripts: project.scripts.filter((s) => s.id !== draft.id) }),
+            })
+          : null,
+        footer: [
+          button({
+            key: "project-script-cancel",
+            title: "Cancel",
+            compact: true,
+            disabled,
+            onPress: closeDialog,
+          }),
+          button({
+            key: "project-script-save",
+            title: editing ? "Save changes" : "Add script",
+            compact: true,
+            primary: true,
+            disabled: !valid || disabled,
+            onPress: save,
+          }),
+        ],
       },
-      [dialog],
+      [
+        error ? feedback("project-script-error", error) : null,
+        formRow(
+          "Name",
+          button({
+            key: iconKey,
+            title: "Choose script icon",
+            symbol: scriptIcons[draft.icon],
+            disabled,
+            onPress: () => host.openSelect(iconKey),
+          }),
+          textInput({
+            ...fieldProps("project-script-name", "name", "Name"),
+            w: 254,
+          }),
+          host.isOpenSelect(iconKey)
+            ? popup(
+                iconKey,
+                "Script icon",
+                200,
+                [
+                  row(
+                    { align: "center" },
+                    Object.entries(scriptIcons).map(([name, symbol]) =>
+                      iconButton({
+                        key: iconKey + "-" + name,
+                        title: name,
+                        symbol,
+                        size: 32,
+                        pressed: name === draft.icon,
+                        onPress: () => {
+                          draft.icon = name;
+                          host.closeSelect();
+                        },
+                      }),
+                    ),
+                  ),
+                ],
+                host.closeSelect,
+              )
+            : null,
+        ),
+        sharedFormRow({ title: "Command", vertical: true }, [
+          textarea({
+            ...fieldProps("project-script-command", "command", "Command", "Shell command"),
+            h: 76,
+            maxLines: 4,
+          }),
+        ]),
+        formRow(
+          "Preview URL",
+          textInput({
+            ...fieldProps("project-script-preview", "previewUrl", "Preview URL", "Optional"),
+            w: 254,
+          }),
+        ),
+      ],
     );
   }
 

@@ -19,23 +19,12 @@ function strip(children, gap = 12) {
 }
 
 function panel(children) {
-  return col(
-    {
-      w: "full",
-      shrink: false,
-      pad: 18,
-      gap: 16,
-      radius: radius.panel,
-      shadow: "raised",
-      fill: "surface-1",
-    },
-    children,
-  );
+  return ui.card({ padded: true }, children);
 }
 
 function section(name, children) {
   return col({ w: "full", gap: 10, shrink: false }, [
-    label(name, "control", { weight: 500, lineHeight: 18 }),
+    ui.sectionHeading({ title: name, variant: "settings" }),
     ...children,
   ]);
 }
@@ -226,56 +215,41 @@ function tabs() {
   ];
 }
 
-function field(props, leading) {
-  return row(
-    {
-      w: "full",
-      minH: 34,
-      px: 10,
-      py: 6,
-      align: "center",
-      gap: 8,
-      radius: radius.lg,
-      fill: "bg-base",
-      shadow: "input",
-    },
-    [leading, col({ grow: 1, minW: 0 }, [ui.textField(props)])],
-  );
-}
 let submitted = "";
 let filter = "";
+let invalidRef = "999";
 function fields({ projects }) {
   return [
     intro(
       "Text fields",
-      "Search filters immediately. Return submits a message and Shift+Return inserts a line break.",
+      "ui.input and ui.textarea set role='textbox' so clicking anywhere inside focuses the field.",
     ),
-    section("Search", [
+    section("Single-line input", [
       panel([
-        field(
-          {
-            id: "filter-projects",
-            placeholder: "Filter projects",
-            onChange: ({ text }) => (filter = text),
-            initial: filter,
-            transient: true,
-          },
-          icon("search", "text-weaker", 14),
-        ),
+        ui.input({
+          id: "filter-projects",
+          symbol: "search",
+          placeholder: "Filter projects",
+          onChange: ({ text }) => (filter = text),
+          initial: filter,
+          transient: true,
+        }),
         ...projects
           .filter((p) => p.title.toLowerCase().includes(filter.trim().toLowerCase()))
           .map((p) => strip([ui.tile(p), label(p.title)])),
         projects.some((p) => p.title.toLowerCase().includes(filter.trim().toLowerCase()))
           ? null
-          : label("No projects found", "control"),
+          : ui.emptyState({ title: "No projects found", compact: true, grow: 0 }),
       ]),
     ]),
-    section("Multiline", [
+    section("Multiline textarea", [
       panel([
-        field({
+        ui.textarea({
           id: "example-message",
-          maxLines: 4,
-          placeholder: "Write a message",
+          name: "Message",
+          minH: 110,
+          maxLines: 6,
+          placeholder: "Click anywhere in this area to type",
           onSubmit: ({ text }) => (submitted = text),
         }),
         strip([
@@ -286,7 +260,249 @@ function fields({ projects }) {
         ]),
       ]),
     ]),
-    code('ui.textField({ id: "message", placeholder: "Write a message", maxLines: 4, onSubmit })'),
+    section("Validation error", [
+      panel([
+        ui.input({
+          id: "example-error-input",
+          name: "Issue reference",
+          symbol: "link",
+          mono: true,
+          initial: invalidRef,
+          transient: true,
+          error: invalidRef.trim() ? "GitHub could not find the requested issue." : null,
+          onChange: ({ text }) => (invalidRef = text),
+        }),
+      ]),
+    ]),
+    code(
+      'ui.textarea({ id: "instructions", minH: 110, maxLines: 6, placeholder: "Write instructions" })',
+    ),
+  ];
+}
+
+let dialogKind = null;
+let dialogDraft = "";
+let dialogPopoverOpen = false;
+let selectOpen = false;
+let selectValue = "auto-accept-edits";
+let formEnabled = true;
+
+function dialogs() {
+  const close = () => {
+    dialogKind = null;
+  };
+  return [
+    intro(
+      "Dialogs & popovers",
+      "Every modal uses ui.dialog (or ui.confirmDialog) on surface-floating with consistent headers, dividers, and dialogActions footers.",
+    ),
+    panel([
+      variant("Form dialog", "Structured header, hairline dividers, and right-aligned actions.", [
+        ui.button({
+          key: "open-form-dialog",
+          title: "Open dialog",
+          primary: true,
+          onPress: () => {
+            dialogKind = "form";
+          },
+        }),
+      ]),
+      ui.divider(),
+      variant("Confirmation dialog", "Uses the exact same dialog header, divider, and footer.", [
+        ui.button({
+          key: "open-confirm-dialog",
+          title: "Delete item",
+          danger: true,
+          onPress: () => {
+            dialogKind = "confirm";
+          },
+        }),
+      ]),
+      ui.divider(),
+      variant("Anchored popover", "Floating panel anchored to a trigger control.", [
+        ui.button({
+          key: "open-popover-example",
+          title: "Open popover",
+          onPress: () => {
+            dialogPopoverOpen = !dialogPopoverOpen;
+          },
+        }),
+        dialogPopoverOpen
+          ? ui.popover(
+              {
+                key: "example-popover",
+                anchor: "open-popover-example",
+                width: 260,
+                label: "Details popover",
+                onDismiss: () => {
+                  dialogPopoverOpen = false;
+                },
+              },
+              [
+                label("Floating popover", "card"),
+                label(
+                  "Anchored cleanly to its trigger with consistent floating elevation.",
+                  "meta",
+                  {
+                    wrap: true,
+                  },
+                ),
+              ],
+            )
+          : null,
+      ]),
+    ]),
+    code(
+      'ui.dialog({ key: "link-item", title: "Link item", onDismiss, footer: [cancel, submit] }, [body])',
+    ),
+    dialogKind === "form"
+      ? ui.dialog(
+          {
+            key: "example-form-dialog",
+            title: "Link item",
+            subtitle: "Paste a URL or reference from any connected tracker.",
+            width: 440,
+            focusReturn: "open-form-dialog",
+            onDismiss: close,
+            footer: [
+              ui.button({
+                key: "example-dialog-cancel",
+                title: "Cancel",
+                compact: true,
+                onPress: close,
+              }),
+              ui.button({
+                key: "example-dialog-submit",
+                title: "Link",
+                compact: true,
+                primary: true,
+                disabled: !dialogDraft.trim(),
+                onPress: close,
+              }),
+            ],
+          },
+          [
+            ui.input({
+              id: "example-dialog-input",
+              symbol: "link",
+              mono: true,
+              autoFocus: true,
+              transient: true,
+              initial: dialogDraft,
+              placeholder: "URL, #42, or MON-42",
+              onChange: ({ text }) => {
+                dialogDraft = text;
+              },
+              onEscape: close,
+            }),
+          ],
+        )
+      : null,
+    dialogKind === "confirm"
+      ? ui.confirmDialog({
+          key: "example-confirm-dialog",
+          title: "Delete thread?",
+          message: "This removes the conversation and its local worktree.",
+          focusReturn: "open-confirm-dialog",
+          onCancel: close,
+          onConfirm: close,
+        })
+      : null,
+  ];
+}
+
+function formsAndCards() {
+  const accessOptions = [
+    { value: "approval-required", title: "Ask for approval", symbol: "ask" },
+    { value: "auto-accept-edits", title: "Accept edits", symbol: "accept-edits" },
+    { value: "auto", title: "Approve for me", symbol: "access" },
+    { value: "full-access", title: "Full access", symbol: "full-access", warning: true },
+  ];
+  return [
+    intro(
+      "Forms, cards & chips",
+      "Shared layout primitives for settings rows, selects, cards, dividers, chips, and empty states.",
+    ),
+    section("Form & setting rows", [
+      panel([
+        ui.settingRow(
+          {
+            title: "Permissions",
+            detail: "Default access level for new runs.",
+          },
+          [
+            ui.select({
+              key: "example-select",
+              title: "Permissions",
+              open: selectOpen,
+              value: selectValue,
+              options: accessOptions,
+              onOpen: () => {
+                selectOpen = true;
+              },
+              onDismiss: () => {
+                selectOpen = false;
+              },
+              onSelect: (next) => {
+                selectValue = next;
+              },
+            }),
+          ],
+        ),
+        ui.divider(),
+        ui.settingRow(
+          {
+            title: "Daily memory",
+            detail: "Consolidate conversations into durable notes.",
+          },
+          [
+            ui.settingsSwitch({
+              key: "example-form-switch",
+              title: "Daily memory",
+              checked: formEnabled,
+              onPress: () => {
+                formEnabled = !formEnabled;
+              },
+            }),
+          ],
+        ),
+      ]),
+    ]),
+    section("Chips", [
+      panel([
+        strip(
+          [
+            ["neutral", "Default"],
+            ["subtle", "Subtle"],
+            ["accent", "In a thread"],
+            ["success", "Passed"],
+            ["warning", "Needs you"],
+            ["danger", "Failed"],
+            ["info", "Info"],
+          ].map(([tone, text]) => ui.chip({ text, tone })),
+          8,
+        ),
+      ]),
+    ]),
+    section("Empty state", [
+      panel([
+        ui.emptyState({
+          symbol: "link",
+          title: "No linked items",
+          detail: "Link an issue or pull request to track it alongside this thread.",
+          action: ui.button({
+            key: "example-empty-action",
+            title: "Link item",
+            compact: true,
+            onPress() {},
+          }),
+          grow: 0,
+        }),
+      ]),
+    ]),
+    code(
+      'ui.select({ key: "access", title: "Permissions", open, value, options, onOpen, onDismiss, onSelect })',
+    ),
   ];
 }
 
@@ -813,16 +1029,14 @@ function icons() {
     intro("Icons", "Click an icon to copy its view code."),
     strip([
       col({ grow: 1 }, [
-        field(
-          {
-            id: "filter-icons",
-            placeholder: "Find an icon",
-            initial: glyphQuery,
-            transient: true,
-            onChange: ({ text }) => (glyphQuery = text),
-          },
-          icon("search"),
-        ),
+        ui.input({
+          id: "filter-icons",
+          symbol: "search",
+          placeholder: "Find an icon",
+          initial: glyphQuery,
+          transient: true,
+          onChange: ({ text }) => (glyphQuery = text),
+        }),
       ]),
       choices("size", ["14", "16", "20", "24"], glyphSize, (value) => (glyphSize = value)),
     ]),
@@ -861,6 +1075,8 @@ module.exports = {
   buttons,
   tabs,
   fields,
+  dialogs,
+  formsAndCards,
   menus,
   projects: projectTiles,
   identities,

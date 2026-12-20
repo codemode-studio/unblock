@@ -9201,7 +9201,7 @@ diff --git a/unresolved "b/\377"
             x - cancel - cancel_width
         );
         assert!(
-            (left + width - x - w - 14.).abs() < 0.1,
+            (left + width - x - w - 12.).abs() < 0.1,
             "action not right aligned"
         );
     }

@@ -45,7 +45,7 @@ fn project_settings_for_remote(
     assert_eq!(archived["params"]["input"], json!({"archived":true}));
     reply(&mut rt, &archived, json!({"projects":[]}));
     reply(&mut rt, &active, json!({"projects":[project]}));
-    assert_eq!(rect(&rt, "project-settings-0"), [470., 242., 722., 46.]);
+    assert_eq!(rect(&rt, "project-settings-0"), [470., 230., 722., 46.]);
     setup_click(&mut rt, "project-settings-0");
     assert!(!element(&rt, "project-remove").focusable);
     let detail = next_page_rpc(&rx, "projects.get");

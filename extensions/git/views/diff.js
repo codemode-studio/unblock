@@ -219,7 +219,15 @@ function editor(state, comments, anchor) {
   };
   const id = "comment-" + anchor.id;
   return col(
-    { key: "editing-" + anchor.id, w: "full", gap: 10, pad: 12, fill: "surface-1", shrink: false },
+    {
+      key: "editing-" + anchor.id,
+      role: "textbox",
+      w: "full",
+      gap: 10,
+      pad: 12,
+      fill: "surface-1",
+      shrink: false,
+    },
     [
       ui.textField({
         id,
@@ -431,9 +439,7 @@ function renderDiffRow(state, entry, input) {
       folded ? "single" : "top",
       isLastFile,
       "bg-base",
-      folded
-        ? [headerRow]
-        : [headerRow, box({ w: "full", h: 1, shrink: false, fill: "border-weak" })],
+      folded ? [headerRow] : [headerRow, ui.divider()],
     );
   }
   if (entry.kind === "no-text") {

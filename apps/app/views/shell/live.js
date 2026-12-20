@@ -1,6 +1,6 @@
 const rpc = require("./rpc");
 const {
-  box,
+  divider,
   row,
   label,
   button,
@@ -968,7 +968,7 @@ module.exports = {
                 ],
               ),
             ]),
-            box({ w: "full", h: 1, shrink: false, fill: "border-weak" }),
+            divider(),
             thread || draft
               ? motion({ key: "thread-body", w: "full", grow: 1, minH: 0 }, [
                   slot({

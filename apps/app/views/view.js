@@ -13,7 +13,7 @@ const type = {
   meta: { size: 12, lineHeight: 16, weight: 400, color: "text-weaker" },
 };
 
-const card = { pad: 2, radius: radius.xl };
+const sidebarCard = { pad: 2, radius: radius.xl };
 const inner = 10;
 const control = { h: 32, radius: radius.lg, shadow: "button", px: 12, gap: 6, align: "center" };
 const track = { pad: 2, fill: "bg-weak", radius: control.radius, shadow: "track" };
@@ -27,8 +27,8 @@ const sidebarLayout = {
   edge: 10,
   inner,
   rowPad: 1,
-  card,
-  groupCard: { radius: card.radius - card.pad, pad: inner - card.pad },
+  card: sidebarCard,
+  groupCard: { radius: sidebarCard.radius - sidebarCard.pad, pad: inner - sidebarCard.pad },
   gap: { status: 2, projects: 4 },
 };
 
@@ -712,10 +712,685 @@ function recoveryToasts(
   );
 }
 
-function dialogActions(children, props = {}) {
-  return ui.row(
-    { w: "full", align: "center", justify: "end", gap: toolbarLayout.gap, ...props },
+function divider({ key, vertical = false } = {}) {
+  return ui.box({
+    ...(key ? { key } : {}),
+    ...(vertical ? { w: 1, h: "full" } : { w: "full", h: 1 }),
+    fill: "border-weak",
+    shrink: false,
+  });
+}
+
+function card(
+  { key, padded = false, clip = false, grow, minW, w = "full", onPress, label: ariaLabel } = {},
+  children,
+) {
+  return ui.col(
+    {
+      ...(key ? { key } : {}),
+      ...(onPress
+        ? {
+            role: "button",
+            label: ariaLabel,
+            focusable: true,
+            hover: "surface-2",
+            onPress,
+          }
+        : {}),
+      w,
+      ...(grow != null ? { grow } : {}),
+      ...(minW != null ? { minW } : {}),
+      ...(padded ? { pad: 16, gap: 12 } : {}),
+      ...(clip ? { clip: true } : {}),
+      fill: "surface-1",
+      radius: radius.panel,
+      shadow: "raised",
+      shrink: false,
+    },
     children,
+  );
+}
+
+const chipTones = {
+  neutral: { fill: "surface-2", color: "text-weak" },
+  subtle: { fill: "surface-hover", color: "text-weak" },
+  accent: { fill: "surface-2", color: "text-interactive" },
+  success: { fill: "status-success-bg", color: "status-success" },
+  warning: { fill: "status-warning-bg", color: "status-warning" },
+  danger: { fill: "status-danger-bg", color: "status-danger" },
+  info: { fill: "status-info-bg", color: "status-info" },
+};
+
+function chip({ key, text, symbol, tone = "neutral", mono = false }) {
+  const palette = chipTones[tone] ?? chipTones.neutral;
+  const ink = palette.color;
+  return ui.row(
+    {
+      ...(key ? { key } : {}),
+      h: 20,
+      px: 6,
+      gap: 4,
+      align: "center",
+      shrink: false,
+      radius: radius.sm,
+      fill: palette.fill,
+    },
+    [
+      symbol ? icon(symbol, ink, 12) : null,
+      text != null
+        ? label(String(text), mono ? "reference" : "meta", { color: ink, shrink: false })
+        : null,
+    ],
+  );
+}
+
+function emptyState({
+  key,
+  symbol,
+  title,
+  detail,
+  action: controlNode,
+  compact = false,
+  grow = 1,
+}) {
+  return ui.col(
+    {
+      ...(key ? { key } : {}),
+      w: "full",
+      ...(grow ? { grow, minH: 0 } : {}),
+      pad: compact ? 12 : 24,
+      center: true,
+      gap: 8,
+    },
+    [
+      symbol ? icon(symbol, "icon-weak", 20) : null,
+      title ? label(title, detail ? "body" : "control", { color: "text-weak", wrap: true }) : null,
+      detail ? label(detail, "meta", { color: "text-weaker", wrap: true }) : null,
+      ...(Array.isArray(controlNode) ? controlNode : controlNode ? [controlNode] : []),
+    ],
+  );
+}
+
+function sectionHeading({ key, title, detail, action: trailing, variant = "default" }) {
+  const settings = variant === "settings";
+  return ui.row(
+    {
+      ...(key ? { key } : {}),
+      w: "full",
+      h: settings ? 32 : 28,
+      align: "center",
+      gap: 8,
+      shrink: false,
+    },
+    [
+      label(title, settings ? "control" : "section", {
+        grow: 1,
+        minW: 0,
+        truncate: true,
+        ...(settings ? { weight: 500, lineHeight: 18, color: "text-weak" } : {}),
+      }),
+      detail ? label(detail, "meta", { shrink: false }) : null,
+      ...(Array.isArray(trailing) ? trailing : trailing ? [trailing] : []),
+    ],
+  );
+}
+
+function fieldError(key, message, { textKey } = {}) {
+  if (!message) return null;
+  return ui.row(
+    {
+      key,
+      role: "alert",
+      label: message,
+      w: "full",
+      align: "center",
+      gap: 6,
+      pt: 2,
+      shrink: false,
+    },
+    [
+      icon("failed", "status-danger", 13),
+      label(message, "meta", {
+        ...(textKey ? { key: textKey } : {}),
+        color: "status-danger",
+        grow: 1,
+        minW: 0,
+        wrap: true,
+      }),
+    ],
+  );
+}
+
+function input({
+  key,
+  symbol,
+  leading,
+  trailing,
+  error,
+  errorKey,
+  invalid = false,
+  highlighted = false,
+  compact = false,
+  w = "full",
+  grow,
+  minW,
+  shrink = false,
+  ...fieldProps
+}) {
+  const hasError = !!error || invalid;
+  const trailingNodes = Array.isArray(trailing)
+    ? trailing.filter(Boolean)
+    : trailing
+      ? [trailing]
+      : [];
+  const leadNode =
+    leading ?? (symbol ? icon(symbol, hasError ? "status-danger" : "icon-weak", 14) : null);
+  const boxKey = key ?? (fieldProps.id ? fieldProps.id + "-box" : undefined);
+  const boxNode = ui.row(
+    {
+      key: boxKey,
+      role: "textbox",
+      w,
+      ...(grow != null ? { grow } : {}),
+      ...(minW != null ? { minW } : {}),
+      shrink,
+      h: compact ? toolbarLayout.size : control.h,
+      pl: 10,
+      pr: trailingNodes.length ? 6 : 10,
+      gap: 8,
+      align: "center",
+      fill: "bg-base",
+      shadow: "input",
+      radius: radius.lg,
+      clip: true,
+      ...(hasError
+        ? { border: "status-danger", borderWidth: 1 }
+        : highlighted
+          ? { border: "border-focus", borderWidth: 1 }
+          : {}),
+    },
+    [
+      leadNode,
+      ui.col({ grow: 1, minW: 0 }, [ui.textField({ maxLines: 1, ...fieldProps })]),
+      ...trailingNodes,
+    ],
+  );
+  if (error !== undefined) {
+    return ui.col(
+      { w, ...(grow != null ? { grow } : {}), ...(minW != null ? { minW } : {}), gap: 6 },
+      [
+        boxNode,
+        typeof error === "string" && error
+          ? fieldError(errorKey ?? (key ?? fieldProps.id) + "-error", error)
+          : null,
+      ],
+    );
+  }
+  return boxNode;
+}
+
+function textarea({
+  key,
+  minH = 96,
+  h,
+  maxLines = 12,
+  error,
+  errorKey,
+  invalid = false,
+  highlighted = false,
+  plain = false,
+  w = "full",
+  grow,
+  minW,
+  shrink = false,
+  ...fieldProps
+}) {
+  const hasError = !!error || invalid;
+  const boxKey = key ?? (fieldProps.id ? fieldProps.id + "-box" : undefined);
+  const boxNode = ui.col(
+    {
+      key: boxKey,
+      role: "textbox",
+      w,
+      ...(h != null ? { h } : { minH }),
+      ...(grow != null ? { grow } : {}),
+      ...(minW != null ? { minW } : {}),
+      shrink,
+      ...(plain
+        ? {}
+        : {
+            px: 12,
+            py: 10,
+            fill: "bg-base",
+            shadow: "input",
+            radius: radius.lg,
+            ...(hasError
+              ? { border: "status-danger", borderWidth: 1 }
+              : highlighted
+                ? { border: "border-focus", borderWidth: 1 }
+                : {}),
+          }),
+    },
+    [ui.textField({ maxLines, ...fieldProps })],
+  );
+  if (error !== undefined) {
+    return ui.col(
+      { w, ...(grow != null ? { grow } : {}), ...(minW != null ? { minW } : {}), gap: 6 },
+      [
+        boxNode,
+        typeof error === "string" && error
+          ? fieldError(errorKey ?? (key ?? fieldProps.id) + "-error", error)
+          : null,
+      ],
+    );
+  }
+  return boxNode;
+}
+
+function popover(
+  {
+    key,
+    anchorKey,
+    anchor,
+    side = "bottom",
+    align = "end",
+    width,
+    maxH,
+    scrollY = false,
+    flush = false,
+    role = "dialog",
+    label: name,
+    focusReturn,
+    onDismiss,
+  },
+  children,
+) {
+  const surface = scrollY
+    ? ui.col(
+        {
+          ...(key ? { key } : {}),
+          ...(role ? { role } : {}),
+          ...(name ? { label: name } : {}),
+          ...(width != null ? { w: width } : {}),
+          ...(maxH != null ? { maxH } : {}),
+          fill: "surface-floating",
+          radius: radius.panel,
+          shadow: "floating",
+        },
+        [
+          ui.col(
+            {
+              w: "full",
+              ...(maxH != null ? { maxH } : {}),
+              scrollY: true,
+              pad: flush ? menuLayout.pad : 12,
+              gap: flush ? 2 : 8,
+              radius: radius.panel,
+            },
+            children,
+          ),
+        ],
+      )
+    : ui.col(
+        {
+          ...(key ? { key } : {}),
+          ...(role ? { role } : {}),
+          ...(name ? { label: name } : {}),
+          ...(width != null ? { w: width } : {}),
+          ...(maxH != null ? { maxH } : {}),
+          ...(flush ? {} : { pad: 12, gap: 8 }),
+          fill: "surface-floating",
+          radius: radius.panel,
+          shadow: "floating",
+        },
+        children,
+      );
+  if (!anchor) return surface;
+  return ui.anchored(
+    {
+      ...(anchorKey ? { key: anchorKey } : {}),
+      anchor,
+      side,
+      align,
+      gap: 6,
+      focusReturn,
+      onDismiss,
+    },
+    [surface],
+  );
+}
+
+function select({
+  key,
+  menuKey,
+  title,
+  symbol,
+  symbolColor,
+  valueText,
+  valueNode,
+  valueColor,
+  open = false,
+  compact = false,
+  disabled = false,
+  width = 220,
+  height,
+  side = "bottom",
+  align = "end",
+  gap = 4,
+  options = [],
+  value,
+  onOpen,
+  onDismiss,
+  onSelect,
+  header,
+  emptyText = "No options",
+}) {
+  const activeOption = options.find((opt) => opt.value === value || opt.id === value);
+  const trigger = selectTrigger({
+    key,
+    title,
+    symbol,
+    symbolColor,
+    valueText: valueText ?? activeOption?.title ?? activeOption?.label ?? "",
+    valueNode,
+    valueColor,
+    open,
+    compact,
+    disabled,
+    onPress: disabled ? undefined : () => (open ? onDismiss?.() : onOpen?.()),
+  });
+  if (!open) return trigger;
+  const dismiss = () => onDismiss?.();
+  const rows = options.length
+    ? options.map((opt, index) => {
+        const optValue = "value" in opt ? opt.value : opt.id;
+        return menuItem({
+          key: opt.key ?? key + "-" + String(optValue ?? index),
+          symbol: opt.symbol,
+          leading: opt.leading,
+          title: opt.title ?? opt.label ?? String(optValue),
+          detail: opt.detail,
+          trailing: opt.trailing,
+          warning: opt.warning,
+          danger: opt.danger,
+          disabled: opt.disabled,
+          marked: opt.marked ?? optValue === value,
+          onPress: opt.disabled
+            ? undefined
+            : () => {
+                dismiss();
+                onSelect?.(optValue, opt);
+              },
+        });
+      })
+    : [label(emptyText, "meta", { px: 8, py: 6 })];
+  return ui.row({ shrink: false }, [
+    trigger,
+    ui.anchored({ anchor: key, side, align, gap, focusReturn: key, onDismiss: dismiss }, [
+      menu({ key: menuKey ?? key + "-menu", label: title, width, height, header }, rows),
+    ]),
+  ]);
+}
+
+function settingsControls(children) {
+  const controls = children.filter(Boolean);
+  return controls.length > 1
+    ? ui.row({ align: "center", gap: settingsControlGap, shrink: false }, controls)
+    : (controls[0] ?? null);
+}
+
+function formRow({ key, title, detail, hint, vertical = false }, children) {
+  const list = Array.isArray(children) ? children : children ? [children] : [];
+  if (vertical) {
+    return ui.col(
+      {
+        ...(key ? { key } : {}),
+        w: "full",
+        gap: 6,
+        shrink: false,
+      },
+      [
+        title ? label(title, "control", { weight: 500, color: "text-strong" }) : null,
+        detail ? label(detail, "meta", { color: "text-weak", wrap: true }) : null,
+        ...list,
+        hint ? label(hint, "meta", { color: "text-weaker", wrap: true }) : null,
+      ],
+    );
+  }
+  return ui.row(
+    {
+      ...(key ? { key } : {}),
+      w: "full",
+      minH: 40,
+      align: "center",
+      gap: 12,
+      shrink: false,
+    },
+    [
+      ui.col({ grow: 1, minW: 0, gap: 2 }, [
+        title ? label(title, "body", { color: "text-strong", truncate: true }) : null,
+        detail ? label(detail, "meta", { color: "text-weak", wrap: true }) : null,
+        hint ? label(hint, "meta", { color: "text-weaker", wrap: true }) : null,
+      ]),
+      settingsControls(list),
+    ],
+  );
+}
+
+function settingRow({ key, title, detail, hint, leading }, children) {
+  const list = Array.isArray(children) ? children : [children];
+  return ui.row(
+    {
+      ...(key ? { key } : {}),
+      w: "full",
+      minH: 48,
+      ...(detail || hint ? { py: 8 } : {}),
+      align: "center",
+      gap: 12,
+      shrink: false,
+    },
+    [
+      leading ?? null,
+      ui.col({ grow: 1, minW: 0, gap: 2 }, [
+        title ? label(title, "body", { color: "text-strong", truncate: true }) : null,
+        detail ? label(detail, "meta", { color: "text-weak", wrap: true }) : null,
+        hint ? label(hint, "meta", { color: "text-weaker", wrap: true }) : null,
+      ]),
+      settingsControls(list),
+    ],
+  );
+}
+
+function dialogActions(children, { key } = {}) {
+  return ui.row(
+    { ...(key ? { key } : {}), w: "full", align: "center", justify: "end", gap: toolbarLayout.gap },
+    children,
+  );
+}
+
+function dialog(
+  {
+    key,
+    modalKey,
+    title,
+    subtitle,
+    label: ariaLabel,
+    width = 460,
+    height,
+    minH,
+    maxW,
+    maxH,
+    focusReturn,
+    onDismiss,
+    onPrimarySubmit,
+    closeKey,
+    closeDisabled = false,
+    hideClose = false,
+    leadingHeader,
+    trailingHeader,
+    header,
+    headerDivider = false,
+    scrollY = false,
+    flush = false,
+    footer,
+    footerLeft,
+    rail,
+    railDivider = true,
+    overlay,
+  },
+  children = [],
+) {
+  const items = Array.isArray(children) ? children : children ? [children] : [];
+  const footerItems = Array.isArray(footer) ? footer : footer ? [footer] : [];
+  const hasFooter = footerItems.length > 0 || !!footerLeft;
+  const overlays = Array.isArray(overlay) ? overlay : overlay ? [overlay] : [];
+
+  const closeControl =
+    !hideClose && onDismiss
+      ? iconButton({
+          key: closeKey ?? (key ? key + "-close" : "dialog-close"),
+          title: "Close",
+          symbol: "close",
+          color: "icon-weak",
+          onPress: closeDisabled ? undefined : onDismiss,
+        })
+      : null;
+
+  const hasCustomHeader = header !== undefined;
+  const headerNode = hasCustomHeader
+    ? header
+    : title || subtitle || leadingHeader || trailingHeader || closeControl
+      ? ui.row(
+          {
+            w: "full",
+            ...(headerDivider
+              ? { h: 52, px: 20, align: "center" }
+              : {
+                  px: 20,
+                  pt: 18,
+                  pb: items.length ? 12 : 18,
+                  align: subtitle ? "start" : "center",
+                }),
+            gap: 10,
+            shrink: false,
+          },
+          [
+            ...(Array.isArray(leadingHeader)
+              ? leadingHeader
+              : leadingHeader
+                ? [leadingHeader]
+                : []),
+            title || subtitle
+              ? ui.col({ grow: 1, minW: 0, gap: subtitle ? 4 : 0 }, [
+                  title ? label(title, "card", { truncate: !subtitle, wrap: !!subtitle }) : null,
+                  subtitle ? label(subtitle, "control", { color: "text-weak", wrap: true }) : null,
+                ])
+              : ui.box({ grow: 1 }),
+            ...(Array.isArray(trailingHeader)
+              ? trailingHeader
+              : trailingHeader
+                ? [trailingHeader]
+                : []),
+            closeControl,
+          ],
+        )
+      : null;
+
+  const footerNode = hasFooter
+    ? ui.row(
+        {
+          w: "full",
+          h: 52,
+          px: 20,
+          align: "center",
+          justify: "end",
+          gap: toolbarLayout.gap,
+          shrink: false,
+        },
+        [
+          ...(footerLeft
+            ? [...(Array.isArray(footerLeft) ? footerLeft : [footerLeft]), ui.box({ grow: 1 })]
+            : []),
+          ...footerItems,
+        ],
+      )
+    : null;
+
+  const shellProps = {
+    key,
+    role: "dialog",
+    label: ariaLabel ?? title,
+    ...(width != null ? { w: width } : {}),
+    ...(height != null ? { h: height } : {}),
+    ...(minH != null ? { minH } : {}),
+    ...(maxW != null ? { maxW } : {}),
+    ...(maxH != null ? { maxH } : {}),
+    fill: "surface-floating",
+    radius: radius.panel,
+    shadow: "overlay",
+  };
+
+  const showHeaderDivider = (headerDivider || hasCustomHeader) && !!headerNode;
+  const bodyNodes = flush
+    ? items
+    : items.length
+      ? [
+          ui.col(
+            {
+              w: "full",
+              ...(height ? { grow: 1 } : {}),
+              minH: 0,
+              shrink: true,
+              ...(scrollY ? { scrollY: true } : {}),
+              px: 20,
+              pt: showHeaderDivider || !headerNode ? 16 : 0,
+              pb: 18,
+              gap: 12,
+            },
+            items,
+          ),
+        ]
+      : [];
+
+  const mainPane = ui.col(
+    {
+      ...(rail ? { grow: 1, minW: 0 } : { w: "full" }),
+      ...(height ? { h: "full" } : {}),
+      ...(minH && !rail ? { minH } : {}),
+      ...(maxH && !rail ? { maxH } : {}),
+      ...(!rail ? { radius: radius.panel, clip: true } : {}),
+    },
+    [
+      headerNode,
+      showHeaderDivider ? divider() : null,
+      ...bodyNodes,
+      footerNode ? divider() : null,
+      footerNode,
+    ],
+  );
+  const body = rail
+    ? ui.row(
+        {
+          w: "full",
+          ...(height ? { h: "full" } : {}),
+          ...(minH ? { minH } : {}),
+          ...(maxH ? { maxH } : {}),
+          radius: radius.panel,
+          clip: true,
+        },
+        [rail, railDivider ? divider({ vertical: true }) : null, mainPane],
+      )
+    : mainPane;
+  const content = ui.box(shellProps, [body, ...overlays]);
+
+  return ui.modal(
+    {
+      ...(modalKey ? { key: modalKey } : {}),
+      focusReturn,
+      onDismiss,
+      onPrimarySubmit,
+    },
+    [content],
   );
 }
 
@@ -734,66 +1409,46 @@ function confirmDialog({
   onCancel,
   onConfirm,
 }) {
-  return ui.modal(
+  return dialog(
     {
-      key: "confirm-" + key,
+      key,
+      modalKey: "confirm-" + key,
+      title,
+      subtitle: message,
+      width: 400,
+      hideClose: true,
       focusReturn,
       onDismiss: disabled ? undefined : onCancel,
-    },
-    [
-      ui.col(
-        {
-          key,
-          role: "dialog",
-          label: title,
-          w: 380,
-          pad: 20,
-          gap: 12,
-          fill: "surface-floating",
-          radius: radius.panel,
-          shadow: "overlay",
-        },
-        [
-          label(title, "card", { wrap: true }),
-          message ? label(message, "control", { wrap: true, color: "text-weak" }) : null,
-          dialogActions([
-            button({
-              key: cancelKey ?? key + "-cancel",
-              title: cancelTitle,
+      footer: [
+        button({
+          key: cancelKey ?? key + "-cancel",
+          title: cancelTitle,
+          compact: true,
+          disabled,
+          onPress: onCancel,
+        }),
+        confirmSymbol
+          ? iconTextButton({
+              key: confirmKey ?? key + "-confirm",
+              title: confirmTitle,
+              symbol: confirmSymbol,
+              danger,
               compact: true,
               disabled,
-              onPress: onCancel,
+              onPress: onConfirm,
+            })
+          : button({
+              key: confirmKey ?? key + "-confirm",
+              title: confirmTitle,
+              danger,
+              compact: true,
+              disabled,
+              onPress: onConfirm,
             }),
-            confirmSymbol
-              ? iconTextButton({
-                  key: confirmKey ?? key + "-confirm",
-                  title: confirmTitle,
-                  symbol: confirmSymbol,
-                  danger,
-                  compact: true,
-                  disabled,
-                  onPress: onConfirm,
-                })
-              : button({
-                  key: confirmKey ?? key + "-confirm",
-                  title: confirmTitle,
-                  danger,
-                  compact: true,
-                  disabled,
-                  onPress: onConfirm,
-                }),
-          ]),
-        ],
-      ),
-    ],
+      ],
+    },
+    [],
   );
-}
-
-function settingsControls(children) {
-  const controls = children.filter(Boolean);
-  return controls.length > 1
-    ? ui.row({ align: "center", gap: settingsControlGap, shrink: false }, controls)
-    : (controls[0] ?? null);
 }
 
 function toolbarActions(children) {
@@ -1516,9 +2171,22 @@ module.exports = {
   textField: ui.textField,
   toolbar,
   toolbarLayout,
+  toolbarActions,
+  divider,
+  card,
+  chip,
+  emptyState,
+  sectionHeading,
+  fieldError,
+  input,
+  textarea,
+  popover,
+  select,
+  formRow,
+  settingRow,
   settingsControlGap,
   settingsControls,
-  toolbarActions,
+  dialog,
   dialogActions,
   confirmDialog,
   searchField,

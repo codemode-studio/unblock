@@ -9,6 +9,7 @@ const {
   box,
   button,
   col,
+  divider,
   dragHandle,
   feedback,
   icon,
@@ -22,6 +23,7 @@ const {
   menuItem,
   menuRow,
   motion,
+  popover: sharedPopover,
   radius,
   reveal,
   row,
@@ -604,6 +606,7 @@ function modelSearch(first, inline) {
   return row(
     {
       key: "model-query",
+      role: "textbox",
       ...(inline ? { fill: "bg-base", shadow: "input", radius: radius.lg } : {}),
       w: "full",
       h: 34,
@@ -867,15 +870,13 @@ function modelMenu(pick, providers, change, actions, dismiss = close, presetStor
       : 0,
     ...providers.map((provider) => provider.models.length * rowPitch),
   );
-  return col(
+  return sharedPopover(
     {
       key: "model-menu",
       role: "dialog",
       label: "Model",
-      w: pickerWidth,
-      fill: "surface-floating",
-      radius: radius.panel,
-      shadow: "floating",
+      width: pickerWidth,
+      flush: true,
     },
     [
       row({ key: "model-catalog", w: "full", minH: 0, shrink: true }, [
@@ -901,7 +902,7 @@ function modelMenu(pick, providers, change, actions, dismiss = close, presetStor
               ]),
             ])
           : null,
-        ready ? box({ w: 1, fill: "border-weak", shrink: false }) : null,
+        ready ? divider({ vertical: true }) : null,
         col(
           {
             key: "model-column",
@@ -932,7 +933,7 @@ function modelMenu(pick, providers, change, actions, dismiss = close, presetStor
                   }),
                 })
               : null,
-            ready ? box({ w: "full", h: 1, fill: "border-weak", shrink: false }) : null,
+            ready ? divider() : null,
             ready
               ? col(
                   {
@@ -951,9 +952,7 @@ function modelMenu(pick, providers, change, actions, dismiss = close, presetStor
           ],
         ),
       ]),
-      footer
-        ? box({ key: "model-divider", w: "full", h: 1, fill: "border-weak", shrink: false })
-        : null,
+      footer ? divider({ key: "model-divider" }) : null,
       footer,
     ],
   );
@@ -1271,15 +1270,13 @@ function presetsEditor(pick, providers, presetStore) {
   const defaultEntry =
     entryOf(providers, pick.provider, pick.slug) ?? entriesOf(providers)[0] ?? null;
   const canAdd = presetStore.canAdd && !!defaultEntry;
-  return col(
+  return sharedPopover(
     {
       key: "presets-editor",
       role: "dialog",
       label: "Edit presets",
-      w: 560,
-      fill: "surface-floating",
-      radius: radius.panel,
-      shadow: "floating",
+      width: 560,
+      flush: true,
     },
     [
       row({ w: "full", h: 48, pl: 8, pr: 16, gap: 4, align: "center", shrink: false }, [
@@ -1294,7 +1291,7 @@ function presetsEditor(pick, providers, presetStore) {
         }),
         label("Edit presets", "card", { grow: 1 }),
       ]),
-      box({ w: "full", h: 1, fill: "border-weak", shrink: false }),
+      divider(),
       col({ w: "full", px: 6, py: 5, maxH: 340, minH: 0, shrink: true, scrollY: true }, [
         presetStore.list.length
           ? motion(
@@ -1323,7 +1320,7 @@ function presetsEditor(pick, providers, presetStore) {
               label("No presets saved", "meta", { color: "text-weaker" }),
             ]),
       ]),
-      box({ w: "full", h: 1, fill: "border-weak", shrink: false }),
+      divider(),
       row({ w: "full", pad: 8, gap: 4, align: "center", shrink: false }, [
         button({
           key: "presets-add",

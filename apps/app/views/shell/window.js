@@ -197,7 +197,7 @@ module.exports = {
       sidebar,
       [
         header,
-        ui.box({ w: "full", h: 1, shrink: false, fill: "border-weak" }),
+        ui.divider(),
         current
           ? ui.slot({
               name: "thread.content",

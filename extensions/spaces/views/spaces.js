@@ -1,19 +1,19 @@
 const {
-  box,
   button,
   col,
   confirmDialog,
   copyText,
+  dialogActions,
   feedback,
   icon,
   iconButton,
   iconTextButton,
+  input,
   label,
   radius,
   row,
   settingsControlGap,
   spaceTile,
-  textField,
   tile,
 } = require("./view");
 const rpc = require("./rpc");
@@ -173,36 +173,21 @@ module.exports = function spaces({ ctx, invoke, open }) {
     return col({ key: "space-editor", w: "full", gap: 10, py: 8, shrink: false }, [
       col({ w: "full", gap: 6 }, [
         label("Name", "control", { weight: 500 }),
-        row(
-          {
-            w: "full",
-            h: 32,
-            px: 10,
-            align: "center",
-            fill: "bg-base",
-            radius: radius.lg,
-            shadow: "input",
+        input({
+          id: "space-name",
+          name: "Name",
+          value: target.name,
+          valueVersion: version,
+          keepText: true,
+          transient: true,
+          autoFocus: true,
+          onChange: ({ text }) => {
+            target.name = text;
           },
-          [
-            textField({
-              id: "space-name",
-              name: "Name",
-              value: target.name,
-              valueVersion: version,
-              maxLines: 1,
-              keepText: true,
-              transient: true,
-              autoFocus: true,
-              onChange: ({ text }) => {
-                target.name = text;
-              },
-              onSubmit: save,
-            }),
-          ],
-        ),
+          onSubmit: save,
+        }),
       ]),
-      row({ w: "full", align: "center", gap: 4 }, [
-        box({ grow: 1 }),
+      dialogActions([
         button({
           key: "space-cancel",
           title: "Cancel",
