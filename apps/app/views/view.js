@@ -1257,6 +1257,7 @@ function dialog(
       : null;
 
   const hasCustomHeader = header !== undefined;
+  const scrollTopInset = scrollY && !headerDivider && !hasCustomHeader && items.length > 0 ? 2 : 0;
   const headerNode = hasCustomHeader
     ? header
     : title || subtitle || leadingHeader || trailingHeader || closeControl
@@ -1268,7 +1269,7 @@ function dialog(
               : {
                   px: 20,
                   pt: 18,
-                  pb: items.length ? 12 : 18,
+                  pb: items.length ? 12 - scrollTopInset : 18,
                   align: subtitle ? "start" : "center",
                 }),
             gap: 10,
@@ -1343,7 +1344,7 @@ function dialog(
               shrink: true,
               ...(scrollY ? { scrollY: true } : {}),
               px: 20,
-              pt: showHeaderDivider || !headerNode ? 16 : 0,
+              pt: showHeaderDivider || !headerNode ? 16 : scrollTopInset,
               pb: 18,
               gap: 12,
             },

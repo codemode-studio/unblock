@@ -5,7 +5,7 @@ fn standard_settings_ui() -> Value {
             {"id":"themes","extensionId":"themes","title":"Themes","icon":"theme","order":20},
             {"id":"threads","extensionId":"threads","title":"Threads","icon":"comment","navGroup":"Workspace","order":100},
             {"id":"bots","extensionId":"bots","title":"Bots","icon":"agent","navGroup":"Workspace","order":105},
-            {"id":"providers","extensionId":"threads","view":"threads.settings.providers","title":"Providers","icon":"agent","navGroup":"Agents","order":150},
+            {"id":"providers","extensionId":"threads","view":"threads.settings.providers","title":"Providers","icon":"agent","navGroup":"Workspace","order":25},
             {"id":"source-control","extensionId":"source-control","title":"Source control","icon":"branch","navGroup":"Code","order":200},
             {"id":"machines","extensionId":"machines","title":"Machines","icon":"machines","navGroup":"Connections","order":310}
         ],
@@ -521,9 +521,15 @@ fn live_settings_matches_paper_geometry_and_handles_real_settings() {
         [224., 198., 32.]
     );
     assert_eq!(rect(&rt, "settings-nav-group-Workspace")[3], 30.);
+    assert!(rt.find("settings-nav-group-Agents").is_none());
     assert!(rt.find("settings-nav-threads").is_some());
     assert!(rt.find("settings-nav-source-control").is_some());
     assert!(rt.find("settings-nav-providers").is_some());
+    assert!(
+        rect(&rt, "settings-nav-spaces")[1] < rect(&rt, "settings-nav-providers")[1]
+            && rect(&rt, "settings-nav-providers")[1] < rect(&rt, "settings-nav-threads")[1],
+        "Providers must sit directly below Spaces in Workspace"
+    );
     assert!(rt.find("settings-nav-machines").is_some());
     assert!(rt.find("settings-nav-demo-ext").is_some());
 

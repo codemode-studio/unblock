@@ -906,6 +906,25 @@ fn providers_hide_account_details_again_when_selection_changes_and_use_the_live_
     assert!(rt.find("add-provider-modal").is_some());
     assert!(rt.find("add-provider-cancel").is_none());
     assert!(rt.find("add-provider-acp-search").is_some());
+    let card_rect = rect(&rt, "add-provider-card-claudeAgent");
+    let scroll_body = rt
+        .elements()
+        .into_iter()
+        .find(|el| {
+            el.clips
+                && el.rect[0] <= card_rect[0]
+                && el.rect[1] <= card_rect[1]
+                && el.rect[0] + el.rect[2] >= card_rect[0] + card_rect[2]
+                && el.rect[1] + el.rect[3] >= card_rect[1] + card_rect[3]
+                && el.key.as_deref() != Some("add-provider-modal")
+                && el.rect[3] < rect(&rt, "add-provider-modal")[3]
+        })
+        .expect("scrollable Add Provider body");
+    assert!(
+        card_rect[1] - scroll_body.rect[1] >= 2.0,
+        "Add Provider top card shadow must not clip against the scroll viewport: card={card_rect:?} body={:?}",
+        scroll_body.rect
+    );
     setup_click(&mut rt, "add-provider-card-claudeAgent");
     assert!(rt.find("add-identity-label").is_some());
     assert!(rt.find("add-identity-id").is_some());
@@ -927,11 +946,54 @@ fn providers_hide_account_details_again_when_selection_changes_and_use_the_live_
         &save_instance,
         json!({"id":"agent-claude.instances","value":save_instance["params"]["input"]["value"]}),
     );
+    assert!(
+        rt.find("provider-codex").is_some() && rt.find("provider-details-codex").is_some(),
+        "Providers panes must stay populated while probing after adding an instance"
+    );
     let refresh_claude = next_page_rpc(&rx, "agent-claude.refresh");
     reply(&mut rt, &refresh_claude, json!({}));
+    assert!(
+        rt.find("provider-codex").is_some() && rt.find("provider-details-codex").is_some(),
+        "Providers panes must stay populated while reloading catalog after adding an instance"
+    );
     let refresh_catalog = next_page_rpc(&rx, "threads.providers");
-    reply(&mut rt, &refresh_catalog, setup_catalog());
+    let mut added_catalog = setup_catalog();
+    added_catalog.as_array_mut().unwrap().push(json!({
+        "id": "claude-work",
+        "driver": "claudeAgent",
+        "name": "Claude Code (Work)",
+        "accentColor": "blue",
+        "available": true,
+        "installed": true,
+        "auth": {"status": "authenticated"},
+        "models": [{"slug": "sonnet", "name": "Sonnet", "isDefault": true}]
+    }));
+    reply(&mut rt, &refresh_catalog, added_catalog);
     assert!(rt.find("add-provider-modal").is_none());
+    assert!(rt.find("provider-details-claude-work").is_some());
+    let [sx, sy, _, _] = rect(&rt, "page-settings");
+    rt.wheel(sx + 500., sy + 300., 6000.);
+    rt.frame(0.2);
+    setup_click(&mut rt, "provider-remove-identity");
+    let remove_instance = next_page_rpc(&rx, "settings.set");
+    reply(
+        &mut rt,
+        &remove_instance,
+        json!({"id":"agent-claude.instances","value":remove_instance["params"]["input"]["value"]}),
+    );
+    assert!(
+        rt.find("provider-codex").is_some()
+            && rt.find("provider-claudeAgent").is_some()
+            && rt.find("provider-details-claudeAgent").is_some(),
+        "Providers panes must stay populated while probing after removing an instance"
+    );
+    let refresh_after_remove = next_page_rpc(&rx, "agent-claude.refresh");
+    reply(&mut rt, &refresh_after_remove, json!({}));
+    let catalog_after_remove = next_page_rpc(&rx, "threads.providers");
+    reply(&mut rt, &catalog_after_remove, setup_catalog());
+    setup_click(&mut rt, "provider-codex");
+    rt.wheel(sx + 500., sy + 300., -6000.);
+    rt.frame(0.2);
     // Fallback model picker saves and clears threads.fallbackModel
     assert!(rt.find("setting-fallback-model").is_some());
     setup_click(&mut rt, "setting-fallback-model");

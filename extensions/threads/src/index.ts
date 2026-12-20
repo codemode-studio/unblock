@@ -632,8 +632,8 @@ export default Extension.make({
       view: "threads.settings.providers",
       titleKey: "page.providers.title",
       icon: "agent",
-      navGroupKey: "navGroup.agents",
-      order: 150,
+      navGroupKey: "navGroup.workspace",
+      order: 25,
       scopes: ["user", "space", "machine"],
     });
     yield* Setting.declareSection({

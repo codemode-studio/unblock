@@ -75,6 +75,5 @@
   "setting.writer.label": "Model",
   "setting.writer.hint": "Used for commit messages, pull requests and branch names.",
   "setting.writer.searchTitle": "Text generation model",
-  "section.worktrees": "Worktrees",
-  "navGroup.agents": "Agents"
+  "section.worktrees": "Worktrees"
 }

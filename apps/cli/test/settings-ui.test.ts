@@ -197,7 +197,10 @@ describe("extension-owned Settings UI and locales", () => {
         page: "threads",
         section: "Worktrees",
       });
-      expect(result.ui.pages.find((page) => page.id === "providers")?.navGroup).toBe("Agents");
+      const providersPage = result.ui.pages.find((page) => page.id === "providers");
+      const projectsPage = result.ui.pages.find((page) => page.id === "projects");
+      expect(providersPage?.navGroup).toBe("Workspace");
+      expect(providersPage?.order).toBeLessThan(projectsPage?.order ?? 0);
       expect(sectionIds.has("github.accounts")).toBe(true);
       expect(sectionIds.has("github.accountSummary")).toBe(false);
 

@@ -268,9 +268,9 @@ function accentSwatches({ prefix, selected, disabled, onPick }) {
           radius: 10,
           center: true,
           border: chosen ? "border-focus" : undefined,
-          borderWidth: chosen ? 1.5 : 0,
+          borderWidth: chosen ? 2 : 0,
         },
-        [box({ w: 12, h: 12, radius: 6, fill: "avatar-" + color })],
+        [box({ w: 14, h: 14, radius: 7, fill: "avatar-" + color })],
       );
     }),
     selected
@@ -307,6 +307,7 @@ function isAuthActive(state) {
 module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx, host }) {
   let providers;
   let selectedId;
+  let pendingSelectId = null;
   let request;
   let catalogEpoch = 0;
   let pendingRefresh = false;
@@ -702,6 +703,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
   }
 
   function select(id) {
+    pendingSelectId = null;
     if (selectedId !== id) {
       stopAuthSub();
       clearAuthInputs();
@@ -715,6 +717,15 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
     writerPicker = false;
     modelDrag = null;
     resumeAuth();
+  }
+
+  function selectWhenReady(id) {
+    const visible = configuredProviders();
+    if (visible.some((p) => p.id === id)) {
+      select(id);
+    } else {
+      pendingSelectId = id;
+    }
   }
 
   function hideTransient() {
@@ -752,19 +763,60 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
     for (const extension of extensions) pendingProbes.add(extension);
     catalogEpoch++;
     pendingRefresh = false;
+    const changedIds = new Set();
+    const removedIds = new Set();
     for (const [driver, { extension }] of Object.entries(runtimes)) {
       if (!extensions.includes(extension)) continue;
       const next = accountRuntimes(driver, ctx.byId);
       for (const [id, before] of accountRuntimes(driver, previous)) {
         if (next.get(id) === before) continue;
+        if (!next.has(id)) removedIds.add(id);
+        else changedIds.add(id);
         if (authSub?.instanceId === id) stopAuthSub();
         if (selectedId === id) clearAuthInputs();
         dropProviderAuth(id);
       }
     }
+    if (extensions.includes("agent-acp") && previous) {
+      const prevCustom = Array.isArray(previous.get(acpAgentsKey)?.value)
+        ? previous.get(acpAgentsKey).value
+        : [];
+      const nextCustom = new Set(customAcpAgents().map((a) => a.id));
+      for (const entry of prevCustom) {
+        if (!nextCustom.has(entry.id)) {
+          removedIds.add(entry.id);
+          if (authSub?.instanceId === entry.id) stopAuthSub();
+          if (selectedId === entry.id) clearAuthInputs();
+          dropProviderAuth(entry.id);
+        }
+      }
+    }
     revealed = null;
     checkedAccount = false;
-    providers = null;
+    if (Array.isArray(providers) && (changedIds.size || removedIds.size)) {
+      const retained = [];
+      for (const entry of providers) {
+        if (removedIds.has(entry.id)) continue;
+        if (!changedIds.has(entry.id)) {
+          retained.push(entry);
+          continue;
+        }
+        const next = Object.assign({}, entry);
+        delete next.auth;
+        delete next.usageLimits;
+        retained.push(next);
+      }
+      providers = retained;
+      const visible = configuredProviders();
+      if (selectedId && !visible.some((p) => p.id === selectedId)) {
+        select((visible.find(setupOption) ?? visible[0] ?? providers[0])?.id);
+      }
+    }
+    if (request?.check && extensions.every((ext) => ext === request.check)) {
+      pendingProbes.delete(request.check);
+      request = { ...request, epoch: catalogEpoch };
+      return;
+    }
     request = null;
     refresh();
   }
@@ -789,6 +841,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
 
   function start(initialProvider) {
     providers = null;
+    pendingSelectId = null;
     request = null;
     catalogEpoch++;
     pendingRefresh = false;
@@ -895,9 +948,14 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
       } else {
         providers = frame.result.toSorted((a, b) => Number(hasModels(b)) - Number(hasModels(a)));
         const visible = configuredProviders();
-        const current = visible.find((p) => p.id === selectedId);
-        if (!current) {
-          select((visible.find(setupOption) ?? visible[0] ?? providers[0])?.id);
+        if (pendingSelectId && visible.some((p) => p.id === pendingSelectId)) {
+          select(pendingSelectId);
+        } else {
+          pendingSelectId = null;
+          const current = visible.find((p) => p.id === selectedId);
+          if (!current) {
+            select((visible.find(setupOption) ?? visible[0] ?? providers[0])?.id);
+          }
         }
         if (pendingProbes.size || pendingRefresh) refresh();
       }
@@ -954,6 +1012,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
 
   function disconnect() {
     if (saving) error = "Connection lost. Check the setting before trying again.";
+    pendingSelectId = null;
     request = null;
     catalogEpoch++;
     pendingRefresh = false;
@@ -1096,7 +1155,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
         ...(trimmedPath ? { home: trimmedPath } : {}),
       };
       save(draft.extension + ".instances", [...list, entry], () => {
-        select(trimmedId);
+        selectWhenReady(trimmedId);
         onDone?.();
         refresh(true, draft.extension);
       });
@@ -1106,7 +1165,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
       const enabled = enabledAcpIds();
       const next = enabled.includes(trimmedId) ? enabled : [...enabled, trimmedId];
       save(acpEnabled, next, () => {
-        select(trimmedId);
+        selectWhenReady(trimmedId);
         onDone?.();
         refresh(true, "agent-acp");
       });
@@ -1122,7 +1181,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
       ...(draft.accentColor ? { accentColor: draft.accentColor } : {}),
     };
     save(acpAgentsKey, [...list, entry], () => {
-      select(trimmedId);
+      selectWhenReady(trimmedId);
       onDone?.();
       refresh(true, "agent-acp");
     });
@@ -1172,6 +1231,9 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
       const next = instancesFor(info.extension).filter((entry) => entry.id !== p.id);
       save(info.extension + ".instances", next, () => {
         dropProviderAuth(p.id);
+        if (Array.isArray(providers)) {
+          providers = providers.filter((entry) => entry.id !== p.id);
+        }
         select(p.driver);
         refresh(true, info.extension);
       });
@@ -1185,6 +1247,13 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
           list.filter((entry) => entry.id !== p.id),
           () => {
             dropProviderAuth(p.id);
+            if (Array.isArray(providers)) {
+              providers = providers.filter((entry) => entry.id !== p.id);
+            }
+            const visible = configuredProviders();
+            if (selectedId === p.id) {
+              select((visible.find(setupOption) ?? visible[0] ?? providers?.[0])?.id);
+            }
             refresh(true, "agent-acp");
           },
         );
@@ -1308,6 +1377,8 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
       : null;
 
     const pendingCall = activeAuthCall(p.id);
+    const ext = runtimeFor(p)?.extension ?? (acp(p) ? "agent-acp" : null);
+    const probing = !!ext && (pendingProbes.has(ext) || request?.check === ext);
     if (ctx.machineDefaults) return remove;
     const controls = [];
     const credentialFields = interaction?.type === "credentials" ? interaction.fields : null;
@@ -1359,7 +1430,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
         if (!credentialFields?.length) controls.push(cancel);
       } else {
         if (showMethodPicker) {
-          const methodDisabled = offline() || !!pendingCall;
+          const methodDisabled = offline() || !!pendingCall || probing;
           controls.push(
             row(
               {
@@ -1400,7 +1471,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
               key: "provider-change-account",
               title: "Change account",
               compact: true,
-              disabled: offline() || !!pendingCall,
+              disabled: offline() || !!pendingCall || probing,
               onPress: () => startSignIn(p),
             }),
           );
@@ -1410,7 +1481,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
                 key: "provider-sign-out",
                 title: "Sign out",
                 compact: true,
-                disabled: offline() || !!pendingCall,
+                disabled: offline() || !!pendingCall || probing,
                 onPress: () => {
                   confirmLogoutFor = p.id;
                 },
@@ -1425,7 +1496,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
               title: retry ? "Retry sign-in" : "Sign in",
               compact: true,
               primary: true,
-              disabled: offline() || !!pendingCall,
+              disabled: offline() || !!pendingCall || probing,
               onPress: () => startSignIn(p),
             }),
           );
