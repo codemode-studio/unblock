@@ -108,14 +108,15 @@ it("runs this checkout's kernel on the home with --kernel, and refuses while ano
   expect(un(homes, homes.real, "serve", "--detach").status).toBe(0);
   const other = kernel(homes, homes.real);
 
-  const refused = dev(homes, "--kernel");
+  const fromWork = { ...homes, env: { ...homes.env, UNBLOCK_SPACE: "work" } };
+  const refused = dev(fromWork, "--kernel", "--space", "default");
   expect(refused.status).toBe(1);
-  expect(refused.stderr).toContain("already runs");
+  expect(refused.stderr).toContain("un stop --space default");
   expect(kernel(homes, homes.real).pid).toBe(other.pid);
 
   expect(un(homes, homes.real, "stop").status).toBe(0);
-  const started = dev(homes, "--kernel");
-  expect(started.stderr).toContain("one way");
+  const started = dev(fromWork, "--kernel", "--space", "default");
+  expect(started.stderr).toContain("un backup --space default");
   expect(JSON.parse(started.stdout)).toMatchObject({
     home: homes.real,
     started: true,

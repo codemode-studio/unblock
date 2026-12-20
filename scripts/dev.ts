@@ -4,6 +4,8 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { parseArgs } from "node:util";
 
+import { selectedSpace } from "../apps/cli/src/home-pure.ts";
+
 const REPO = path.join(import.meta.dirname, "..");
 const MAIN = path.join(REPO, "apps/cli/src/main.ts");
 const DATA = process.env.XDG_DATA_HOME || path.join(os.homedir(), ".local", "share");
@@ -67,11 +69,11 @@ const withOwnKernel = (space: string) => {
   const kernel = kernelOn(REAL_HOME, space);
   if (kernel.running) {
     throw new DevError(
-      `A kernel (pid ${kernel.pid}) already runs on ${REAL_HOME}. Stop it with \`vp run stable stop\`, then run this again.`,
+      `A kernel (pid ${kernel.pid}) already runs on ${REAL_HOME}. Stop it with \`un stop --space ${space}\`, then run this again.`,
     );
   }
   console.error(
-    `This checkout's kernel migrates the storage of ${REAL_HOME} one way. Take \`un backup\` of it first.`,
+    `This checkout's kernel migrates the storage of ${REAL_HOME} one way. Back up the space first with \`un backup --space ${space} <directory>\`.`,
   );
   return { home: REAL_HOME, ...start(MAIN, REAL_HOME, space), started: true };
 };
@@ -107,7 +109,7 @@ const main = () => {
     options: {
       kernel: { type: "boolean", default: false },
       "no-window": { type: "boolean", default: false },
-      space: { type: "string", default: process.env.UNBLOCK_SPACE ?? "default" },
+      space: { type: "string" },
       help: { type: "boolean", default: false },
     },
   });
@@ -116,7 +118,7 @@ const main = () => {
   if (THREAD_VARIABLES.some((key) => process.env[key])) {
     throw new DevError("Run `vp run dev` outside a thread or remote shell.");
   }
-  const { space } = values;
+  const space = selectedSpace(values.space);
   const kernel = values.kernel ? withOwnKernel(space) : asClient(space);
   const session = path.join(kernel.home, "spaces", space, "desktop-dev.json");
   console.log(JSON.stringify({ space, ...kernel, session }, null, 2));
