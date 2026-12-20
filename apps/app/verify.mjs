@@ -5,6 +5,8 @@ import { withApp } from "./inspector.mjs";
 import theme from "./fixtures/themes.resolve.json" with { type: "json" };
 
 const find = (elements, key) => elements.find((element) => element.key === key);
+const headerProject = (elements) =>
+  find(elements, "header-project")?.text ?? find(elements, "header-project-tile")?.label;
 const bottom = (element) => element.rect[1] + element.rect[3];
 const terminalWidth = (elements) =>
   Math.round(elements.find((e) => e.key?.startsWith("terminal-screen-")).rect[2]);
@@ -654,7 +656,7 @@ await withApp(["--fixture"], out, async (call) => {
   await tap("issue-build-208");
   await tap("build-in-project-monodrive");
   const built = await capture("build-github");
-  assert.equal(find(built, "header-project-tile")?.label, "monodrive");
+  assert.equal(headerProject(built), "monodrive");
   assert(find(built, "linked-issue-208"));
   assert(!find(built, "linked-issue-MON-42"));
   const buildDraft = find(built, "composer-thread-new-2").text;
@@ -670,7 +672,7 @@ await withApp(["--fixture"], out, async (call) => {
   await tap("issue-build-MON-42");
   await tap("build-in-project-vorea");
   const custom = await capture("build-linear");
-  assert.equal(find(custom, "header-project-tile")?.label, "vorea");
+  assert.equal(headerProject(custom), "vorea");
   assert(find(custom, "linked-issue-MON-42"));
   assert(!find(custom, "linked-issue-208"));
   await tap("thread-new-2");

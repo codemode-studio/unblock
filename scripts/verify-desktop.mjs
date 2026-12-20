@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { headlessDisplay, withApp } from "../apps/app/inspector.mjs";
+import { headlessDisplay, settledFrame, withApp } from "../apps/app/inspector.mjs";
 import { SCRATCH } from "./git-isolation.ts";
 import { verification } from "./verification.ts";
 
@@ -67,7 +67,8 @@ const checkHistory = async (threadId, projectId, messages, runs, resolution) => 
   return projection.thread;
 };
 
-const movingContent = (e) => e.moving && (e.text || e.key?.startsWith("thread:"));
+const movingContent = (e) =>
+  e.moving && (e.text || e.key === "sidebar-clip" || e.key?.startsWith("thread:"));
 
 function duration(elements, runId) {
   const matches = elements.filter((e) => e.key === "worked-" + runId);
@@ -111,13 +112,8 @@ function inspector(call) {
     assert.equal(agent.accessMode, access);
     return agent;
   };
-  const settledFrame = async (remaining) => {
-    await call("clock", { mode: "virtual", advance: 1 / 30 });
-    const { tree } = await call("tree");
-    return remaining && tree.elements.some(movingContent) ? settledFrame(remaining - 1) : tree;
-  };
   const capture = async (label) => {
-    const tree = await settledFrame(60);
+    const tree = await settledFrame(call, movingContent);
     const file = join(out, label);
     writeFileSync(file + ".json", JSON.stringify(tree));
     const image = await call("snap", { path: file + ".png" });
@@ -127,7 +123,6 @@ function inspector(call) {
       action: "Capture " + label,
       result: { tree: file + ".json", image: file + ".png" },
     });
-    assert.ok(!tree.elements.some(movingContent), "The window did not settle for " + label);
     const visible = tree.elements.filter((e) => !e.exiting);
     const error = visible.find((e) => e.role === "alert");
     if (error) {
@@ -660,6 +655,11 @@ await verify(async (socket) => {
           { type: "key", name: letter, cmd: true },
           { type: "key-up", name: letter, cmd: true },
         );
+      const waitForSidebar = async () => {
+        await wait({ key: created.threadId, text: resumed });
+        await settledFrame(call, movingContent);
+        await call("clock", { mode: "wall" });
+      };
       await chord("k");
       await wait({ key: "page-palette" });
       await input({ type: "type", text: "sidebar", every: 0 });
@@ -670,7 +670,7 @@ await verify(async (socket) => {
       const ranFromPalette = await capture("command-palette-ran");
       assert.ok(!ranFromPalette.some((e) => e.key === "sidebar" || e.key === "page-palette"));
       await chord("b");
-      await wait({ key: created.threadId, text: resumed });
+      await waitForSidebar();
 
       await tap("spaces");
       await tap("open-settings");
@@ -698,7 +698,7 @@ await verify(async (socket) => {
       await chord("e");
       assert.ok(!(await capture("new-shortcut")).some((e) => e.key === "sidebar"));
       await chord("e");
-      await wait({ key: created.threadId, text: resumed });
+      await waitForSidebar();
       await tap("spaces");
       await tap("open-settings");
       await tap("settings-nav-shortcuts");
@@ -708,7 +708,7 @@ await verify(async (socket) => {
       await chord("b");
       assert.ok(!(await capture("reset-shortcut")).some((e) => e.key === "sidebar"));
       await chord("b");
-      await wait({ key: created.threadId, text: resumed });
+      await waitForSidebar();
       passed(
         "The palette ran a filtered action, and a key recorded in Settings replaced the default until it was reset",
       );

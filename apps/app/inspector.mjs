@@ -7,6 +7,15 @@ import { join, resolve, relative } from "node:path";
 import { connect } from "node:net";
 import { createInterface } from "node:readline";
 
+export async function settledFrame(call, moving, remaining = 60) {
+  await call("clock", { mode: "virtual", advance: 1 / 30 });
+  const { tree } = await call("tree");
+  const active = tree.elements.find(moving);
+  if (!active) return tree;
+  assert.ok(remaining, "Did not settle: " + active.path);
+  return settledFrame(call, moving, remaining - 1);
+}
+
 export async function withApp(args, out, drive, env = process.env, profile = "dev") {
   const cwd = import.meta.dirname;
   execFileSync("cargo", ["build", "--locked", "--profile", profile, "--bin", "unblock"], {

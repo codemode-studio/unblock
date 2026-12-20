@@ -690,3 +690,33 @@ fn dragging_the_inbox_split_resizes_the_list_down_to_its_minimum() {
     let session = inbox_session(&mut rt);
     assert_eq!(session["inbox"]["listWidth"], 336);
 }
+
+#[test]
+fn a_window_restored_on_the_inbox_lists_it_once_on_the_first_connection() {
+    let (mut rt, rx) = live_runtime();
+    rt.update(|s, _| {
+        s.shell
+            .script
+            .call("restore", [Data::from_json(&json!({"page": "inbox"}))])
+            .unwrap()
+    });
+    receive(
+        &mut rt,
+        chunk(
+            "1",
+            json!({"kind":"snapshot","rows":[],"projects":[],"olderSettled":[]}),
+        ),
+    );
+    rt.frame(0.3);
+    let lists: Vec<Value> = rx
+        .try_iter()
+        .filter(|call| call["params"]["id"] == "inbox.list")
+        .collect();
+    assert_eq!(lists.len(), 1, "the restored inbox lists once");
+    reply(
+        &mut rt,
+        &lists[0],
+        json!({"items": [inbox_pull_request()], "unread": 1, "sources": []}),
+    );
+    assert!(shows(&rt, "Tighten sidebar spacing"));
+}

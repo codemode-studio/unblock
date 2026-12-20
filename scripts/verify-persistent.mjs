@@ -4,7 +4,7 @@ import { linkSync, mkdirSync, readFileSync, statSync, unlinkSync } from "node:fs
 import { createServer } from "node:net";
 import { join } from "node:path";
 
-import { withApp } from "../apps/app/inspector.mjs";
+import { settledFrame, withApp } from "../apps/app/inspector.mjs";
 import { SCRATCH } from "./git-isolation.ts";
 import { verification } from "./verification.ts";
 
@@ -31,6 +31,7 @@ const tap = async (call, key) => {
   await wait(call, key);
   await call("input", { events: [{ type: "tap", key }] });
 };
+const sidebarMoving = (e) => e.key === "sidebar-clip" && e.moving;
 
 await verify(async (socket) => {
   mkdirSync(out, { mode: 0o700 });
@@ -83,13 +84,13 @@ await verify(async (socket) => {
   );
   await open(async (call) => {
     await wait(call, "composer-" + selected, draft);
-    await call("clock", { mode: "virtual", advance: 0.5 });
-    const { tree } = await call("tree");
+    const tree = await settledFrame(call, sidebarMoving);
     assert.equal(tree.elements.find((e) => e.key === "sidebar-clip").rect[2], 8);
     assert(!tree.elements.some((e) => e.key === other && !e.exiting));
     await call("snap", { path: join(out, "restored.png") });
-    await call("clock", { mode: "wall" });
     await tap(call, "toggle");
+    await settledFrame(call, sidebarMoving);
+    await call("clock", { mode: "wall" });
     await tap(call, other);
     await wait(call, "composer-" + other, "Uploads resume offline.");
     await tap(call, "developer");
