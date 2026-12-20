@@ -6275,6 +6275,7 @@ mod tests {
             json!({"kind":"row.updated","row":{
                 "threadId":"other","projectId":"other-project","title":"Fix retries","section":"active","orderKey":"b",
                 "branch":"retry","worktreePath":"/vorea/worktrees/retry","updatedAt":"2026-12-15T10:10:00Z",
+                "pullRequest":{"repository":"donnes/vorea","number":48,"title":"Back off failed uploads","state":"open","others":2},
                 "providerInstanceId":"agent","modelSelection":{"instanceId":"agent","model":"demo"}
             }}),
         );
@@ -6291,7 +6292,15 @@ mod tests {
             rt.find("preview-other").is_some(),
             "the live row never opened its preview"
         );
-        for text in ["vorea", "Demo model", "retry", "worktrees/retry"] {
+        for text in [
+            "donnes/vorea",
+            "Demo model",
+            "retry",
+            "worktrees/retry",
+            "#48",
+            "Back off failed uploads",
+            "+2",
+        ] {
             assert!(shows(&rt, text), "missing {text}");
         }
         assert_eq!(rt.find("other"), Some(pos));
