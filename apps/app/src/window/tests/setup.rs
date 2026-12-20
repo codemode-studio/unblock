@@ -1392,3 +1392,867 @@ fn provider_oauth_sign_in_and_sign_out_flow_works_in_settings() {
         "unenabled ACP provider should not appear in configured Providers sidebar"
     );
 }
+
+fn grok_program(value: &str, layer: &str) -> Value {
+    json!({
+        "id":"agent-grok.program","extensionId":"agent-grok","title":"Executable",
+        "schema":{"type":"string"},"default":"grok","value":value,"layer":layer,
+        "ui":{"page":"providers","scopes":["user","space"],"mono":true}
+    })
+}
+
+fn open_account_settings() -> (Runtime<Window>, Receiver<Value>) {
+    let (mut rt, rx) = live_header();
+    workspace_action(&mut rt, "open-settings");
+    rt.frame(0.2);
+    let list = next_page_rpc(&rx, "settings.list");
+    let ui = next_page_rpc(&rx, "settings.ui");
+    for (name, value) in [
+        (
+            "machines.status",
+            json!({"machine":"local","name":"Studio"}),
+        ),
+        (
+            "spaces.current",
+            json!({"space":{"id":"personal","name":"Personal"}}),
+        ),
+        ("machines.links", json!({"links":[]})),
+    ] {
+        reply(&mut rt, &next_page_rpc(&rx, name), value);
+    }
+    reply(&mut rt, &list, json!([grok_program("grok", "default")]));
+    reply(&mut rt, &ui, standard_settings_ui());
+    setup_click(&mut rt, "settings-nav-providers");
+    (rt, rx)
+}
+
+#[test]
+fn provider_change_account_and_logout_ignore_stale_auth_callbacks_and_clear_stale_quota() {
+    let (mut rt, rx) = open_account_settings();
+    let future = "2099-12-18T01:00:00.000Z";
+    let account = |email: &str, used: u8| {
+        json!({
+            "id": "codex",
+            "name": "Codex",
+            "driver": "codex",
+            "installed": true,
+            "available": true,
+            "version": "1.2.3",
+            "auth": {"status": "authenticated", "email": email},
+            "canAuthenticate": true,
+            "canLogout": true,
+            "authMethods": [
+                {"id": "chatgpt", "name": "ChatGPT account", "description": null, "type": "agent"}
+            ],
+            "usageLimits": {
+                "checkedAt": "2026-12-17T20:00:00.000Z",
+                "windows": [{"id": "primary", "kind": "session", "label": "Session", "usedPercent": used, "resetsAt": future}]
+            },
+            "models": [{"slug": "mini", "name": "Mini"}]
+        })
+    };
+    reply(
+        &mut rt,
+        &next_page_rpc(&rx, "threads.providers"),
+        json!([account("alice@example.test", 95)]),
+    );
+    assert!(rt.find("provider-usage").is_some());
+    assert!(shows(&rt, "95%"));
+    setup_click(&mut rt, "provider-reveal-account");
+    assert!(shows(&rt, "alice@example.test"));
+
+    setup_click(&mut rt, "provider-change-account");
+    let sub = rx.try_recv().expect("threads.providerAuth subscribe");
+    assert_eq!(sub["params"]["id"], "threads.providerAuth");
+    let start = next_page_rpc(&rx, "threads.providerAuthStart");
+    deliver(
+        &mut rt,
+        sub["id"].as_str().unwrap(),
+        json!({
+            "instanceId": "codex",
+            "phase": "succeeded",
+            "flowId": "flow-old",
+            "authorizationUrl": null,
+            "expiresAt": null,
+            "message": "Sign-in complete.",
+            "interaction": null
+        }),
+    );
+    assert!(
+        rx.try_recv().is_err(),
+        "stale pre-start succeeded snapshot must not trigger a premature threads.providers refresh"
+    );
+
+    reply(
+        &mut rt,
+        &start,
+        json!({
+            "instanceId": "codex",
+            "phase": "starting",
+            "flowId": "flow-new",
+            "authorizationUrl": null,
+            "expiresAt": null,
+            "message": "Starting sign-in.",
+            "interaction": null
+        }),
+    );
+    deliver(
+        &mut rt,
+        sub["id"].as_str().unwrap(),
+        json!({
+            "instanceId": "codex",
+            "phase": "waiting",
+            "flowId": "flow-new",
+            "authorizationUrl": "https://auth.example.test/login",
+            "expiresAt": null,
+            "message": "Complete sign-in to continue.",
+            "interaction": {
+                "type": "browser",
+                "id": "flow-new",
+                "url": "https://auth.example.test/login",
+                "requiresConsent": false,
+                "acceptsCallback": true
+            }
+        }),
+    );
+    assert!(rt.find("provider-auth-callback-codex").is_some());
+
+    deliver(
+        &mut rt,
+        sub["id"].as_str().unwrap(),
+        json!({
+            "instanceId": "codex",
+            "phase": "failed",
+            "flowId": "flow-old",
+            "authorizationUrl": null,
+            "expiresAt": null,
+            "message": "Old sign-in expired.",
+            "interaction": null
+        }),
+    );
+    assert!(
+        rt.find("provider-auth-callback-codex").is_some() && !shows(&rt, "Old sign-in expired."),
+        "stale terminal event from an older flow must not overwrite the active flow"
+    );
+
+    rt.click("provider-auth-callback-codex");
+    rt.paste("sample-code");
+    rt.frame(0.1);
+    setup_click(&mut rt, "provider-auth-continue");
+    let complete = next_page_rpc(&rx, "threads.providerAuthComplete");
+    reply(
+        &mut rt,
+        &complete,
+        json!({
+            "instanceId": "codex",
+            "phase": "verifying",
+            "flowId": "flow-new",
+            "authorizationUrl": null,
+            "expiresAt": null,
+            "message": "Checking provider sign-in.",
+            "interaction": null
+        }),
+    );
+    assert!(rt.find("provider-auth-callback-codex").is_none());
+
+    deliver(
+        &mut rt,
+        sub["id"].as_str().unwrap(),
+        json!({
+            "instanceId": "codex",
+            "phase": "waiting",
+            "flowId": "flow-new",
+            "authorizationUrl": "https://auth.example.test/login",
+            "expiresAt": null,
+            "message": "Complete sign-in to continue.",
+            "interaction": {
+                "type": "browser",
+                "id": "flow-new",
+                "url": "https://auth.example.test/login",
+                "requiresConsent": false,
+                "acceptsCallback": true
+            }
+        }),
+    );
+    assert!(
+        rt.find("provider-auth-callback-codex").is_none(),
+        "stale waiting chunk must not regress verifying state"
+    );
+
+    deliver(
+        &mut rt,
+        sub["id"].as_str().unwrap(),
+        json!({
+            "instanceId": "codex",
+            "phase": "succeeded",
+            "flowId": "flow-new",
+            "authorizationUrl": null,
+            "expiresAt": null,
+            "message": "Sign-in complete.",
+            "interaction": null
+        }),
+    );
+    assert!(
+        !shows(&rt, "95%") && !shows(&rt, "alice@example.test"),
+        "account change completion must clear old quota and email before refreshed catalog arrives"
+    );
+    let after_change = next_page_rpc(&rx, "threads.providers");
+    let codex_bob = account("bob@example.test", 10);
+    reply(&mut rt, &after_change, json!([codex_bob]));
+    assert!(shows(&rt, "10%") && !shows(&rt, "95%"));
+
+    setup_click(&mut rt, "provider-refresh");
+    let probe = next_page_rpc(&rx, "agent-codex.refresh");
+    reply(&mut rt, &probe, json!({}));
+    let stale_catalog = next_page_rpc(&rx, "threads.providers");
+
+    setup_click(&mut rt, "provider-sign-out");
+    setup_click(&mut rt, "provider-logout-confirm");
+    let logout = next_page_rpc(&rx, "threads.providerAuthLogout");
+    reply(
+        &mut rt,
+        &logout,
+        json!({"instanceId": "codex", "phase": "idle", "message": "Signed out."}),
+    );
+    assert!(
+        rt.find("provider-usage").is_none() && rt.find("provider-sign-in").is_some(),
+        "logout must immediately clear usage bars and show Sign in even before catalog returns"
+    );
+
+    reply(&mut rt, &stale_catalog, json!([codex_bob]));
+    assert!(
+        rt.find("provider-usage").is_none() && rt.find("provider-sign-in").is_some(),
+        "stale pre-logout catalog response must not restore signed-in state or quota"
+    );
+    let fresh_after_logout = next_page_rpc(&rx, "threads.providers");
+    let mut signed_out = codex_bob.clone();
+    signed_out["available"] = json!(false);
+    signed_out["auth"] = json!({"status":"unauthenticated"});
+    reply(&mut rt, &fresh_after_logout, json!([signed_out]));
+    assert!(
+        rt.find("provider-usage").is_none(),
+        "unauthenticated provider must never render stale usage bars"
+    );
+
+    setup_click(&mut rt, "provider-refresh");
+    let reload_probe = next_page_rpc(&rx, "agent-codex.refresh");
+    reply(&mut rt, &reload_probe, json!({}));
+    let reload_catalog = next_page_rpc(&rx, "threads.providers");
+    let mut other = signed_in("antigravity", "Antigravity", "antigravity", "gemini-4-neon");
+    other["canLogout"] = json!(true);
+    other["canAuthenticate"] = json!(true);
+    reply(&mut rt, &reload_catalog, json!([codex_bob, other]));
+    setup_click(&mut rt, "provider-sign-out");
+    setup_click(&mut rt, "provider-logout-confirm");
+    let bg_logout = next_page_rpc(&rx, "threads.providerAuthLogout");
+    setup_click(&mut rt, "provider-antigravity");
+    let _interrupt = rx
+        .try_recv()
+        .expect("switching away interrupts codex providerAuth stream");
+    reply(
+        &mut rt,
+        &bg_logout,
+        json!({"instanceId": "codex", "phase": "idle", "message": "Signed out."}),
+    );
+    let bg_refresh = next_page_rpc(&rx, "threads.providers");
+    reply(&mut rt, &bg_refresh, json!([signed_out, other]));
+    assert!(
+        rt.find("provider-details-antigravity").is_some() && rt.find("provider-sign-out").is_some(),
+        "background logout for Codex must keep Antigravity selected and signed in"
+    );
+    setup_click(&mut rt, "provider-codex");
+    assert!(
+        rt.find("provider-sign-in").is_some(),
+        "Codex must reflect signed-out state after background logout refreshed the catalog"
+    );
+}
+
+#[test]
+fn provider_sign_in_resumes_after_tab_switch_isolates_space_switches_and_setup_cancel() {
+    let (mut rt, rx) = open_account_settings();
+    let future = "2099-12-18T01:00:00.000Z";
+    let agy_signed_out = json!({
+        "id": "antigravity",
+        "name": "Antigravity",
+        "driver": "antigravity",
+        "installed": true,
+        "available": false,
+        "auth": {"status": "unauthenticated"},
+        "canAuthenticate": true,
+        "canLogout": true,
+        "authMethods": [{"id": "oauth-personal", "name": "Google account", "description": null, "type": "agent"}],
+        "models": []
+    });
+    reply(
+        &mut rt,
+        &next_page_rpc(&rx, "threads.providers"),
+        json!([agy_signed_out.clone()]),
+    );
+
+    setup_click(&mut rt, "provider-sign-in");
+    let sub1 = rx.try_recv().expect("initial providerAuth subscribe");
+    assert_eq!(sub1["params"]["id"], "threads.providerAuth");
+    let start1 = next_page_rpc(&rx, "threads.providerAuthStart");
+    reply(
+        &mut rt,
+        &start1,
+        json!({
+            "instanceId": "antigravity",
+            "phase": "waiting",
+            "flowId": "flow-tab-1",
+            "authorizationUrl": "https://accounts.google.com/o/oauth2/auth?state=tab",
+            "expiresAt": null,
+            "message": "Complete sign-in to continue.",
+            "interaction": {
+                "type": "browser",
+                "id": "flow-tab-1",
+                "url": "https://accounts.google.com/o/oauth2/auth?state=tab",
+                "requiresConsent": false,
+                "acceptsCallback": false
+            }
+        }),
+    );
+    setup_click(&mut rt, "settings-nav-general");
+    let interrupt = rx.try_recv().expect("interrupt providerAuth on hide");
+    assert_eq!(interrupt["method"], "@effect/rpc/Interrupt");
+
+    setup_click(&mut rt, "settings-nav-providers");
+    let sub2 = rx
+        .try_recv()
+        .expect("revisiting Providers with active sign-in must resubscribe threads.providerAuth");
+    assert_eq!(sub2["method"], "stream.subscribe");
+    assert_eq!(sub2["params"]["id"], "threads.providerAuth");
+
+    deliver(
+        &mut rt,
+        sub2["id"].as_str().unwrap(),
+        json!({
+            "instanceId": "antigravity",
+            "phase": "succeeded",
+            "flowId": "flow-tab-1",
+            "authorizationUrl": null,
+            "expiresAt": null,
+            "message": "Sign-in complete.",
+            "interaction": null
+        }),
+    );
+    let agy_personal = json!({
+        "id": "antigravity",
+        "name": "Antigravity",
+        "driver": "antigravity",
+        "installed": true,
+        "available": true,
+        "auth": {"status": "authenticated", "email": "personal@example.test"},
+        "canAuthenticate": true,
+        "canLogout": true,
+        "authMethods": [{"id": "oauth-personal", "name": "Google account", "description": null, "type": "agent"}],
+        "usageLimits": {
+            "checkedAt": "2026-12-17T20:00:00.000Z",
+            "windows": [{"id": "gemini-5h", "kind": "session", "label": "Gemini · 5-hour", "usedPercent": 88, "resetsAt": future}]
+        },
+        "models": [{"slug": "gemini-4-neon", "name": "Gemini 4 Neon"}]
+    });
+    reply(
+        &mut rt,
+        &next_page_rpc(&rx, "threads.providers"),
+        json!([agy_personal]),
+    );
+    assert!(shows(&rt, "88%"));
+
+    setup_click(&mut rt, "provider-change-account");
+    let fast_start = next_page_rpc(&rx, "threads.providerAuthStart");
+    let fast_flow = json!({"instanceId":"antigravity","flowId":"fast","phase":"succeeded"});
+    deliver(&mut rt, sub2["id"].as_str().unwrap(), fast_flow);
+    reply(
+        &mut rt,
+        &fast_start,
+        json!({"instanceId":"antigravity","flowId":"fast","phase":"starting"}),
+    );
+    let fast_refresh = rx
+        .try_recv()
+        .expect("completion before start reply must refresh the account");
+    assert_eq!(fast_refresh["params"]["id"], "threads.providers");
+    reply(&mut rt, &fast_refresh, json!([agy_personal]));
+    assert!(shows(&rt, "88%"));
+
+    setup_click(&mut rt, "provider-change-account");
+    let start_personal = next_page_rpc(&rx, "threads.providerAuthStart");
+    reply(
+        &mut rt,
+        &start_personal,
+        json!({
+            "instanceId": "antigravity",
+            "phase": "waiting",
+            "flowId": "flow-personal",
+            "authorizationUrl": "https://accounts.google.com/o/oauth2/auth?state=personal",
+            "expiresAt": null,
+            "message": "Complete sign-in to continue.",
+            "interaction": {
+                "type": "browser",
+                "id": "flow-personal",
+                "url": "https://accounts.google.com/o/oauth2/auth?state=personal",
+                "requiresConsent": false,
+                "acceptsCallback": false
+            }
+        }),
+    );
+    setup_click(&mut rt, "settings-space");
+    let spaces_list = next_page_rpc(&rx, "spaces.list");
+    reply(
+        &mut rt,
+        &spaces_list,
+        json!({
+            "current": "personal",
+            "spaces": [
+                {"id": "personal", "name": "Personal", "path": "/tmp/personal", "current": true, "running": true},
+                {"id": "work", "name": "Work", "path": "/tmp/work", "current": false, "running": true}
+            ]
+        }),
+    );
+    setup_click(&mut rt, "settings-space-work");
+    let mut interrupted_auth = false;
+    let mut work_watch = None;
+    for msg in rx.try_iter() {
+        if msg["method"] == "@effect/rpc/Interrupt" && msg["params"]["requestId"] == sub2["id"] {
+            interrupted_auth = true;
+        }
+        if msg["method"] == "stream.subscribe" && msg["params"]["id"] == "settings.changes" {
+            work_watch = Some(msg);
+        }
+    }
+    assert!(
+        interrupted_auth,
+        "switching spaces must interrupt the previous space's providerAuth stream"
+    );
+    let work_watch = work_watch.expect("work space settings.changes subscribe");
+    let mut work_snapshot = standard_settings_ui();
+    work_snapshot["_tag"] = json!("Snapshot");
+    work_snapshot["settings"] = json!([]);
+    deliver(&mut rt, work_watch["id"].as_str().unwrap(), work_snapshot);
+    let work_providers = next_page_rpc(&rx, "threads.providers");
+    assert_eq!(work_providers["space"], work_watch["id"]);
+    let mut work = agy_personal;
+    work["auth"]["email"] = json!("work@example.test");
+    work["usageLimits"]["windows"][0]["usedPercent"] = json!(15);
+    reply(&mut rt, &work_providers, json!([work]));
+    assert!(
+        shows(&rt, "15%") && !shows(&rt, "88%") && rt.find("provider-auth-cancel").is_none(),
+        "Work space must show its own quota and no leaked sign-in flow from Personal"
+    );
+
+    let (mut setup_rt, setup_rx) = open_setup_providers(json!([agy_signed_out]));
+    setup_click(&mut setup_rt, "setup-connect-antigravity");
+    let _setup_sub = setup_rx.try_recv().expect("setup providerAuth subscribe");
+    let setup_start = next_page_rpc(&setup_rx, "threads.providerAuthStart");
+    reply(
+        &mut setup_rt,
+        &setup_start,
+        json!({
+            "instanceId": "antigravity",
+            "phase": "waiting",
+            "flowId": "flow-setup-1",
+            "authorizationUrl": "https://accounts.google.com/o/oauth2/auth?state=setup",
+            "expiresAt": null,
+            "message": "Complete sign-in to continue.",
+            "interaction": {
+                "type": "browser",
+                "id": "flow-setup-1",
+                "url": "https://accounts.google.com/o/oauth2/auth?state=setup",
+                "requiresConsent": false,
+                "acceptsCallback": false
+            }
+        }),
+    );
+    setup_click(&mut setup_rt, "provider-auth-cancel");
+    let setup_cancel = next_page_rpc(&setup_rx, "threads.providerAuthCancel");
+    reply(
+        &mut setup_rt,
+        &setup_cancel,
+        json!({
+            "instanceId": "antigravity",
+            "phase": "cancelled",
+            "flowId": "flow-setup-1",
+            "authorizationUrl": null,
+            "expiresAt": null,
+            "message": "Sign-in cancelled.",
+            "interaction": null
+        }),
+    );
+    assert_eq!(
+        element(&setup_rt, "setup-connect-antigravity")
+            .label
+            .as_deref(),
+        Some("Sign in"),
+        "cancelling OAuth sign-in in Setup must return the card button to Sign in, not Check sign-in"
+    );
+    setup_click(&mut setup_rt, "setup-connect-antigravity");
+    let restart = next_page_rpc(&setup_rx, "threads.providerAuthStart");
+    assert_eq!(restart["params"]["input"]["instanceId"], "antigravity");
+}
+
+fn sign_in_catalog(antigravity: bool, grok: bool) -> Value {
+    let provider = |id: &str, name: &str, signed_in_now: bool| {
+        json!({
+            "id": id,
+            "name": name,
+            "driver": id,
+            "installed": true,
+            "available": signed_in_now,
+            "auth": {"status": if signed_in_now { "authenticated" } else { "unauthenticated" }},
+            "canAuthenticate": true,
+            "canLogout": true,
+            "authMethods": [{"id": "default", "name": "Account", "type": "agent"}],
+            "models": if signed_in_now { json!([{"slug": "m1", "name": "M1"}]) } else { json!([]) }
+        })
+    };
+    json!([
+        provider("antigravity", "Antigravity", antigravity),
+        provider("grok", "Grok Build", grok)
+    ])
+}
+
+#[test]
+fn provider_sign_in_ignores_late_callback_and_credential_replies() {
+    let (mut rt, rx) = open_account_settings();
+    reply(
+        &mut rt,
+        &next_page_rpc(&rx, "threads.providers"),
+        sign_in_catalog(false, false),
+    );
+
+    setup_click(&mut rt, "provider-sign-in");
+    let agy_sub = rx.try_recv().expect("antigravity providerAuth subscribe");
+    let agy_start = next_page_rpc(&rx, "threads.providerAuthStart");
+    reply(
+        &mut rt,
+        &agy_start,
+        json!({
+            "instanceId": "antigravity",
+            "phase": "waiting",
+            "flowId": "flow-agy-ret",
+            "authorizationUrl": "https://accounts.google.com/o/oauth2/auth?state=ret",
+            "interaction": {
+                "type": "browser",
+                "id": "flow-agy-ret",
+                "url": "https://accounts.google.com/o/oauth2/auth?state=ret",
+                "requiresConsent": false,
+                "acceptsCallback": true
+            }
+        }),
+    );
+    rt.click("provider-auth-callback-antigravity");
+    rt.paste("ret-code");
+    rt.frame(0.1);
+    setup_click(&mut rt, "provider-auth-continue");
+    let complete = next_page_rpc(&rx, "threads.providerAuthComplete");
+
+    deliver(
+        &mut rt,
+        agy_sub["id"].as_str().unwrap(),
+        json!({"instanceId": "antigravity", "phase": "succeeded", "flowId": "flow-agy-ret", "interaction": null}),
+    );
+    reply(
+        &mut rt,
+        &next_page_rpc(&rx, "threads.providers"),
+        sign_in_catalog(true, false),
+    );
+    receive(
+        &mut rt,
+        Data::from_json(&json!({"id": agy_sub["id"], "done": true})),
+    );
+
+    reply(
+        &mut rt,
+        &complete,
+        json!({"instanceId": "antigravity", "phase": "verifying", "flowId": "flow-agy-ret", "interaction": null}),
+    );
+    assert!(
+        rt.find("provider-auth-cancel").is_none() && rt.find("provider-sign-out").is_some(),
+        "delayed providerAuthComplete verifying reply must not overwrite completed state"
+    );
+    assert_eq!(
+        rx.try_recv().ok(),
+        None,
+        "delayed providerAuthComplete for retired flow must not rewatch providerAuth"
+    );
+
+    setup_click(&mut rt, "provider-grok");
+    setup_click(&mut rt, "provider-sign-in");
+    let grok_sub = rx.try_recv().expect("grok providerAuth subscribe");
+    let grok_start = next_page_rpc(&rx, "threads.providerAuthStart");
+    let cred_interaction = json!({
+        "type": "credentials",
+        "id": "cred-ret-1",
+        "fields": [{"name": "apiKey", "label": "API key"}]
+    });
+    reply(
+        &mut rt,
+        &grok_start,
+        json!({
+            "instanceId": "grok",
+            "phase": "waiting",
+            "flowId": "flow-grok-ret",
+            "interaction": cred_interaction
+        }),
+    );
+    rt.click("provider-auth-cred-input-grok-apiKey");
+    rt.paste("secret-key");
+    rt.frame(0.1);
+    setup_click(&mut rt, "provider-auth-connect");
+    let respond = next_page_rpc(&rx, "threads.providerAuthRespond");
+
+    deliver(
+        &mut rt,
+        grok_sub["id"].as_str().unwrap(),
+        json!({"instanceId": "grok", "phase": "succeeded", "flowId": "flow-grok-ret", "interaction": null}),
+    );
+    reply(
+        &mut rt,
+        &next_page_rpc(&rx, "threads.providers"),
+        sign_in_catalog(true, true),
+    );
+    receive(
+        &mut rt,
+        Data::from_json(&json!({"id": grok_sub["id"], "done": true})),
+    );
+
+    reply(
+        &mut rt,
+        &respond,
+        json!({
+            "instanceId": "grok",
+            "phase": "waiting",
+            "flowId": "flow-grok-ret",
+            "interaction": cred_interaction
+        }),
+    );
+    assert!(
+        rt.find("provider-auth-cred-input-grok-apiKey").is_none()
+            && rt.find("provider-auth-cancel").is_none()
+            && rt.find("provider-sign-out").is_some(),
+        "delayed providerAuthRespond waiting reply must not overwrite completed state"
+    );
+    assert_eq!(
+        rx.try_recv().ok(),
+        None,
+        "delayed providerAuthRespond for retired flow must not rewatch providerAuth"
+    );
+}
+
+#[test]
+fn provider_sign_in_resumes_per_provider_and_clears_on_space_switch() {
+    let (mut rt, rx) = open_account_settings();
+    let catalog = sign_in_catalog(false, false);
+    reply(
+        &mut rt,
+        &next_page_rpc(&rx, "threads.providers"),
+        catalog.clone(),
+    );
+
+    setup_click(&mut rt, "provider-sign-in");
+    let sub1 = rx
+        .try_recv()
+        .expect("initial antigravity providerAuth subscribe");
+    let start1 = next_page_rpc(&rx, "threads.providerAuthStart");
+    reply(
+        &mut rt,
+        &start1,
+        json!({
+            "instanceId": "antigravity",
+            "phase": "waiting",
+            "flowId": "flow-agy-1",
+            "authorizationUrl": "https://accounts.google.com/o/oauth2/auth?state=1",
+            "interaction": {
+                "type": "browser",
+                "id": "flow-agy-1",
+                "url": "https://accounts.google.com/o/oauth2/auth?state=1",
+                "requiresConsent": false,
+                "acceptsCallback": true
+            }
+        }),
+    );
+    setup_click(&mut rt, "provider-grok");
+    let interrupt1 = rx.try_recv().expect("interrupt antigravity stream");
+    assert_eq!(interrupt1["method"], "@effect/rpc/Interrupt");
+    assert_eq!(interrupt1["params"]["requestId"], sub1["id"]);
+    assert!(rt.find("provider-auth-cancel").is_none());
+
+    setup_click(&mut rt, "setting-input-agent-grok.program");
+    press(&mut rt, rune::Key::End);
+    rt.paste("-dev");
+    press(&mut rt, rune::Key::Enter);
+    rt.frame(0.2);
+    let write = next_page_rpc(&rx, "settings.set");
+    reply(&mut rt, &write, grok_program("grok-dev", "space"));
+    reply(
+        &mut rt,
+        &next_page_rpc(&rx, "agent-grok.refresh"),
+        json!({}),
+    );
+    reply(
+        &mut rt,
+        &next_page_rpc(&rx, "threads.providers"),
+        catalog.clone(),
+    );
+
+    setup_click(&mut rt, "provider-antigravity");
+    let sub2 = rx
+        .try_recv()
+        .expect("returning to antigravity must resubscribe providerAuth");
+    assert_eq!(sub2["method"], "stream.subscribe");
+    assert_eq!(sub2["params"]["id"], "threads.providerAuth");
+    assert_eq!(
+        sub2["params"]["input"],
+        json!({"instanceId": "antigravity"})
+    );
+    assert!(
+        rt.find("provider-auth-cancel").is_some()
+            && rt.find("provider-auth-callback-antigravity").is_some()
+    );
+
+    setup_click(&mut rt, "provider-auth-cancel");
+    let cancel = next_page_rpc(&rx, "threads.providerAuthCancel");
+    assert_eq!(
+        cancel["params"]["input"],
+        json!({"instanceId": "antigravity", "flowId": "flow-agy-1"})
+    );
+    let cancelled = json!({"instanceId": "antigravity", "phase": "cancelled", "flowId": "flow-agy-1", "interaction": null});
+    deliver(&mut rt, sub2["id"].as_str().unwrap(), cancelled.clone());
+    setup_click(&mut rt, "provider-sign-in");
+    assert!(
+        rx.try_recv().is_err(),
+        "retry must wait for cancellation cleanup"
+    );
+    reply(&mut rt, &cancel, cancelled);
+    assert!(rt.find("provider-sign-in").is_some());
+
+    setup_click(&mut rt, "provider-sign-in");
+    let late_start = next_page_rpc(&rx, "threads.providerAuthStart");
+    setup_click(&mut rt, "provider-grok");
+    assert_eq!(
+        rx.try_recv()
+            .expect("interrupt antigravity stream before late start")["method"],
+        "@effect/rpc/Interrupt"
+    );
+
+    setup_click(&mut rt, "provider-sign-in");
+    let grok_sub = rx.try_recv().expect("grok providerAuth subscribe");
+    let grok_start = next_page_rpc(&rx, "threads.providerAuthStart");
+    reply(
+        &mut rt,
+        &grok_start,
+        json!({
+            "instanceId": "grok",
+            "phase": "waiting",
+            "flowId": "flow-grok-1",
+            "interaction": {
+                "type": "credentials",
+                "id": "cred-grok-1",
+                "fields": [{"name": "apiKey", "label": "API key"}]
+            }
+        }),
+    );
+    rt.click("provider-auth-cred-input-grok-apiKey");
+    rt.paste("grok-only-secret");
+    rt.frame(0.1);
+
+    reply(
+        &mut rt,
+        &late_start,
+        json!({
+            "instanceId": "antigravity",
+            "phase": "waiting",
+            "flowId": "flow-agy-late",
+            "interaction": {
+                "type": "credentials",
+                "id": "cred-agy-late",
+                "fields": [{"name": "apiKey", "label": "API key"}]
+            }
+        }),
+    );
+    assert_eq!(
+        element(&rt, "provider-auth-cred-input-grok-apiKey")
+            .text
+            .as_deref(),
+        Some("grok-only-secret"),
+        "late start response for another provider must not clear active provider credentials"
+    );
+    assert!(
+        rx.try_recv().is_err(),
+        "late start response for background provider must not subscribe while another provider is selected"
+    );
+
+    setup_click(&mut rt, "provider-antigravity");
+    let mut interrupted_grok = false;
+    let mut resub_agy = None;
+    for msg in rx.try_iter() {
+        if msg["method"] == "@effect/rpc/Interrupt" && msg["params"]["requestId"] == grok_sub["id"]
+        {
+            interrupted_grok = true;
+        }
+        if msg["method"] == "stream.subscribe" && msg["params"]["id"] == "threads.providerAuth" {
+            resub_agy = Some(msg);
+        }
+    }
+    assert!(
+        interrupted_grok,
+        "switching back to antigravity must interrupt grok stream"
+    );
+    let resub_agy = resub_agy.expect("returning to antigravity after late start must resubscribe");
+    assert_eq!(
+        resub_agy["params"]["input"],
+        json!({"instanceId": "antigravity"})
+    );
+    assert!(rt.find("provider-auth-cancel").is_some());
+    assert_eq!(
+        element(&rt, "provider-auth-cred-input-antigravity-apiKey")
+            .text
+            .as_deref(),
+        Some(""),
+        "credentials typed on another provider must never leak into antigravity"
+    );
+
+    setup_click(&mut rt, "settings-space");
+    reply(
+        &mut rt,
+        &next_page_rpc(&rx, "spaces.list"),
+        json!({
+            "current": "personal",
+            "spaces": [
+                {"id": "personal", "name": "Personal", "path": "/tmp/personal", "current": true, "running": true},
+                {"id": "work", "name": "Work", "path": "/tmp/work", "current": false, "running": true}
+            ]
+        }),
+    );
+    setup_click(&mut rt, "settings-space-work");
+    let mut interrupted_agy = false;
+    let mut work_watch = None;
+    for msg in rx.try_iter() {
+        if msg["method"] == "@effect/rpc/Interrupt" && msg["params"]["requestId"] == resub_agy["id"]
+        {
+            interrupted_agy = true;
+        }
+        if msg["method"] == "stream.subscribe" && msg["params"]["id"] == "settings.changes" {
+            work_watch = Some(msg);
+        }
+    }
+    assert!(
+        interrupted_agy,
+        "switching spaces must interrupt active providerAuth stream"
+    );
+    let mut work_snapshot = standard_settings_ui();
+    work_snapshot["_tag"] = json!("Snapshot");
+    work_snapshot["settings"] = json!([]);
+    deliver(
+        &mut rt,
+        work_watch.unwrap()["id"].as_str().unwrap(),
+        work_snapshot,
+    );
+    reply(&mut rt, &next_page_rpc(&rx, "threads.providers"), catalog);
+    assert!(rt.find("provider-auth-cancel").is_none());
+    setup_click(&mut rt, "provider-grok");
+    assert!(
+        rt.find("provider-auth-cancel").is_none() && rx.try_recv().is_err(),
+        "background active flow from Personal space must never leak into Work space"
+    );
+}

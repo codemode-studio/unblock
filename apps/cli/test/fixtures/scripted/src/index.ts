@@ -178,6 +178,7 @@ export default Extension.make({
           implementation: {
             adapter: provider.adapter,
             usageLimits: usage.usageLimits,
+            usageChanges: usage.usageChanges,
             textGeneration: Effect.succeed(
               TextWriter.withDefaultModel(writer, { instanceId: id, model: "scripted-model" }),
             ),

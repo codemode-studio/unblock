@@ -262,7 +262,7 @@ describe("per-space provider configuration", () => {
         NodeFS.mkdirSync(fakeUserHome, { recursive: true });
         NodeFS.mkdirSync(projectDir, { recursive: true });
 
-        const env = { XDG_RUNTIME_DIR: runtime, HOME: fakeUserHome };
+        const env = { XDG_RUNTIME_DIR: runtime, HOME: fakeUserHome, FAKE_ACP_STATE: fakeUserHome };
 
         const wrapper = (
           label: string,
@@ -368,7 +368,12 @@ describe("per-space provider configuration", () => {
                 "threads.providers",
                 {},
               );
-              return { claude, codex, agy, grok, providers };
+              const agentRefresh = yield* invokeAs<ProviderDescriptor>(
+                { who: "agent", level: "full-access" },
+                "agent-claude.refresh",
+                {},
+              );
+              return { claude, codex, agy, grok, providers, agentRefresh };
             }),
           );
 
@@ -380,6 +385,8 @@ describe("per-space provider configuration", () => {
             configPaths: [".claude/", ".mcp.json"],
             environment: ["CLAUDE_", "ANTHROPIC_", "MCP_CONNECTION_NONBLOCKING"],
           });
+          expect(inheritedWork.agentRefresh.auth?.status).toBe("authenticated");
+          expect(inheritedWork.agentRefresh.auth?.email).toBeUndefined();
           const inheritedById = new Map(inheritedWork.providers.map((item) => [item.id, item]));
           expect(inheritedById.get("antigravity")?.usageLimits?.windows?.length).toBe(1);
           expect(inheritedById.get("grok")?.usageLimits?.windows?.length).toBe(1);
@@ -401,6 +408,8 @@ describe("per-space provider configuration", () => {
               (call) =>
                 call.label === "user-agy" &&
                 call.geminiHome === NodePath.join(fakeUserHome, ".gemini-user") &&
+                call.args[1] === "--gemini-dir" &&
+                call.args[2] === call.geminiHome &&
                 call.args.includes("--user-arg=agy"),
             ),
           ).toBe(true);
@@ -413,6 +422,82 @@ describe("per-space provider configuration", () => {
             ),
           ).toBe(true);
           expect(inheritedCalls.some((call) => call.label === "user-gemini")).toBe(true);
+
+          const refreshUsage = () =>
+            onSocket(
+              workInfo.socket,
+              Effect.gen(function* () {
+                yield* invoke("agent-grok.refresh", {});
+                yield* invoke("agent-antigravity.refresh", {});
+                const all = yield* invoke<ReadonlyArray<ProviderDescriptor>>(
+                  "threads.providers",
+                  {},
+                );
+                return all.filter((agent) => agent.id === "grok" || agent.id === "antigravity");
+              }),
+            );
+          const signedOut = NodePath.join(fakeUserHome, "signed-out");
+          await onSocket(
+            workInfo.socket,
+            Effect.gen(function* () {
+              const client = yield* KernelClient.KernelClient;
+              const noUsage = NodePath.join(fakeUserHome, "no-usage");
+              const cleared = new Set<string>();
+              const decode = Schema.decodeUnknownSync(
+                Schema.Array(
+                  Schema.Struct({
+                    id: Schema.String,
+                    auth: Schema.optional(Schema.Struct({ status: Schema.String })),
+                    usageLimits: Schema.optional(Schema.Unknown),
+                  }),
+                ),
+              );
+              yield* client["stream.subscribe"]({ id: "threads.providerChanges", input: {} }).pipe(
+                Stream.map(({ item }) =>
+                  decode(item).filter(({ id }) => id === "grok" || id === "antigravity"),
+                ),
+                Stream.zipWithIndex,
+                Stream.tap(([agents, index]) =>
+                  Effect.gen(function* () {
+                    if (index === 0) {
+                      expect(agents.map((agent) => Boolean(agent.usageLimits))).toEqual([
+                        true,
+                        true,
+                      ]);
+                      NodeFS.writeFileSync(noUsage, "");
+                      yield* invoke("agent-grok.refresh", {});
+                      yield* invoke("agent-antigravity.refresh", {});
+                      NodeFS.unlinkSync(noUsage);
+                      NodeFS.writeFileSync(signedOut, "");
+                      yield* invoke("agent-grok.refresh", {});
+                    } else if (
+                      agents.length === 2 &&
+                      agents.every((agent) => agent.auth?.status === "authenticated")
+                    ) {
+                      for (const agent of agents) if (!agent.usageLimits) cleared.add(agent.id);
+                    }
+                  }),
+                ),
+                Stream.filter(([agents]) =>
+                  agents.some((agent) => agent.auth?.status === "unauthenticated"),
+                ),
+                Stream.runHead,
+              );
+              expect(cleared).toEqual(new Set(["grok", "antigravity"]));
+            }),
+          );
+          const loggedOut = await refreshUsage();
+          expect(loggedOut).toHaveLength(2);
+          for (const agent of loggedOut) {
+            expect(agent.auth?.status, agent.id).toBe("unauthenticated");
+            expect(agent.usageLimits, agent.id).toBeUndefined();
+          }
+          NodeFS.unlinkSync(signedOut);
+          const signedIn = await refreshUsage();
+          expect(signedIn).toHaveLength(2);
+          for (const agent of signedIn) {
+            expect(agent.usageLimits?.windows, agent.id).toHaveLength(1);
+          }
 
           const replaced = await onSocket(
             workInfo.socket,
@@ -543,6 +628,8 @@ describe("per-space provider configuration", () => {
               (call) =>
                 call.label === "work-agy" &&
                 call.geminiHome === NodePath.join(fakeUserHome, ".gemini-work") &&
+                call.args[1] === "--gemini-dir" &&
+                call.args[2] === call.geminiHome &&
                 call.args.includes("--space-arg=agy"),
             ),
           ).toBe(true);

@@ -51,9 +51,8 @@ import {
   type Identity,
   parseAntigravityUsageOutput,
   type Probed,
-  splitLaunchArguments,
 } from "./antigravity.ts";
-import { hostEnvironment, resolveHome } from "./environment.ts";
+import { hostEnvironment, resolveProfile } from "./environment.ts";
 
 const PROBE_TIMEOUT = "10 seconds";
 const firstLine = (text: string) => text.trim().split("\n")[0]?.trim() ?? "";
@@ -63,16 +62,11 @@ const resolveProgram = (rawProgram: string, userHome: string): string => {
   return expandHomePath(trimmed, userHome);
 };
 
-const acpArgsFor = (chosen: Chosen): ReadonlyArray<string> => [
-  "acp",
-  ...splitLaunchArguments(chosen.launchArguments),
-];
-
-const acpSettingsFor = (chosen: Chosen, program: string): AcpRegistrySettings =>
+const acpSettingsFor = (program: string, commandArgs: ReadonlyArray<string>): AcpRegistrySettings =>
   Schema.decodeSync(AcpRegistrySettings)({
     source: "local",
     commandPath: program,
-    commandArgs: acpArgsFor(chosen),
+    commandArgs,
   });
 
 const noRegistry = HttpClient.make((request) =>
@@ -124,8 +118,9 @@ export const probe = Effect.fn("agent-antigravity.probe")(function* (
 ) {
   const userHome = yield* HostProcess.HomeDirectory;
   const program = resolveProgram(chosen.program, userHome);
-  const customHome = resolveHome(chosen.home, userHome);
-  const env = providerProbeEnvironment(yield* hostEnvironment(chosen));
+  const profile = resolveProfile(chosen, userHome);
+  const customHome = profile.explicitHome;
+  const env = providerProbeEnvironment(yield* hostEnvironment(customHome));
 
   const run = (args: ReadonlyArray<string>, processEnv = env) =>
     spawnAndCollect(
@@ -167,7 +162,7 @@ export const probe = Effect.fn("agent-antigravity.probe")(function* (
   }
   const version = parseCliVersionResult(ranVersion);
 
-  const settings = acpSettingsFor(chosen, program);
+  const settings = acpSettingsFor(program, profile.acpArgs);
   const acpProbe = yield* probeAcpRegistryConfiguration({
     instanceId: identity.id,
     settings,
@@ -216,7 +211,7 @@ export const probe = Effect.fn("agent-antigravity.probe")(function* (
         distribution: "local",
         agentId: "antigravity",
         version,
-        launchIdentity: `${program} ${acpArgsFor(chosen).join(" ")}`,
+        launchIdentity: `${program} ${profile.acpArgs.join(" ")}`,
       },
       probe: acpProbe.success,
     }).models;
@@ -226,17 +221,30 @@ export const probe = Effect.fn("agent-antigravity.probe")(function* (
     Effect.gen(function* () {
       const args = ["usage", "--json"];
       if (!customHome) return yield* run(args);
-      // agy usage ignores GEMINI_HOME and looks under the CLI directory instead of the ACP directory.
       const fs = yield* FileSystem.FileSystem;
       const home = yield* fs.makeTempDirectoryScoped({ prefix: "unblock-agy-usage-" });
       const token = "antigravity-oauth-token";
-      const source = NodePath.join(customHome, "antigravity-acp", token);
-      if (yield* fs.exists(source)) {
-        const cli = NodePath.join(home, ".gemini", "antigravity-cli");
-        yield* fs.makeDirectory(cli, { recursive: true, mode: 0o700 });
-        yield* fs.copyFile(source, NodePath.join(cli, token));
+      const candidates = [
+        NodePath.join(customHome, "antigravity-cli", token),
+        NodePath.join(customHome, "antigravity-acp", token),
+      ];
+      for (const source of candidates) {
+        if (yield* fs.exists(source)) {
+          const cli = NodePath.join(home, ".gemini", "antigravity-cli");
+          yield* fs.makeDirectory(cli, { recursive: true, mode: 0o700 });
+          yield* fs.copyFile(source, NodePath.join(cli, token));
+          break;
+        }
       }
-      return yield* run(args, { ...env, HOME: home, USERPROFILE: home });
+      return yield* run(args, {
+        ...env,
+        HOME: home,
+        USERPROFILE: home,
+        XDG_CONFIG_HOME: NodePath.join(home, ".config"),
+        XDG_DATA_HOME: NodePath.join(home, ".local", "share"),
+        XDG_CACHE_HOME: NodePath.join(home, ".cache"),
+        XDG_STATE_HOME: NodePath.join(home, ".local", "state"),
+      });
     }),
   ).pipe(Effect.orElseSucceed(() => undefined));
   const usageLimits =
@@ -258,9 +266,10 @@ export const probe = Effect.fn("agent-antigravity.probe")(function* (
 
 export const adapterFor = (chosen: Chosen, identity: Identity = DEFAULT_IDENTITY) =>
   Effect.gen(function* () {
-    const program = resolveProgram(chosen.program, yield* HostProcess.HomeDirectory);
-    const args = acpArgsFor(chosen);
-    const baseEnv = yield* hostEnvironment(chosen);
+    const userHome = yield* HostProcess.HomeDirectory;
+    const program = resolveProgram(chosen.program, userHome);
+    const { acpArgs: args, explicitHome } = resolveProfile(chosen, userHome);
+    const baseEnv = yield* hostEnvironment(explicitHome);
     const loggers = yield* ProviderEventLoggers.ProviderEventLoggers;
     const makeNativeLogger = yield* makeAcpNativeLoggerFactory();
     const selfInvocation = yield* resolveSelfInvocation();

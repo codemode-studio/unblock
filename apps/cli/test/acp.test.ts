@@ -508,6 +508,52 @@ describe("ACP agents", () => {
     expect(result).toEqual({ opencode: both, kiro: both, fx: both });
   });
 
+  it("stops and fences sessions sharing a sign-in until it is cancelled", SLOW, async () => {
+    await run(
+      Effect.gen(function* () {
+        const client = yield* KernelClient.KernelClient;
+        const input = { instanceId: "grok" };
+        const setInstances = (value: ReadonlyArray<{ id: string; name: string; home?: string }>) =>
+          invoke("settings.set", { id: "agent-grok.instances", value });
+        yield* setInstances([
+          { id: "peer", name: "Peer" },
+          { id: "other", name: "Other", home: NodePath.join(home, "other") },
+        ]);
+        yield* invoke("agent-grok.refresh", {});
+        const model = (yield* listed("grok"))?.models?.[0]?.slug ?? "default";
+        const running = yield* thread("peer", model);
+        yield* send(running, "hang until stopped");
+        yield* shows(running, "Working on it");
+        const { flowId } = yield* invoke<{ flowId: string }>("threads.providerAuthStart", {
+          ...input,
+          methodId: "device",
+        });
+        try {
+          yield* client["stream.subscribe"]({ id: "threads.providerAuth", input }).pipe(
+            Stream.filter(({ item }) => JSON.stringify(item).includes("ABCDE-FGHIJ")),
+            Stream.runHead,
+          );
+          for (const id of ["grok", "peer"]) {
+            const blocked = yield* helloOn(id, model);
+            expect(blocked.answers, id).toEqual([]);
+            expect(blocked.status, id).toBe("failed");
+          }
+          expect((yield* wait(running)).status).toBe("interrupted");
+          expect((yield* helloOn("other", model)).status).toBe("completed");
+        } finally {
+          yield* invoke("threads.providerAuthCancel", { ...input, flowId });
+        }
+        const resumed = yield* thread("peer", model);
+        yield* send(resumed, "hang until stopped");
+        yield* shows(resumed, "Working on it");
+        const signedOut = yield* invoke<{ phase: string }>("threads.providerAuthLogout", input);
+        expect(signedOut.phase).toBe("idle");
+        expect((yield* wait(resumed)).status).toBe("interrupted");
+        yield* setInstances([]);
+      }),
+    );
+  });
+
   it(
     "runs Antigravity and Grok Build as first-class providers with usage limits and clean unload",
     SLOW,

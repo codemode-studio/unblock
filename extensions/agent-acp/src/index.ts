@@ -161,8 +161,11 @@ export default Extension.make({
 
     const { started } = yield* Extensions.Extensions;
     yield* Effect.andThen(started, refresh).pipe(Effect.ignore, Effect.forkScoped);
-    yield* Command.handle(Refresh, () =>
-      refresh.pipe(Effect.mapError((cause) => new Command.Failure({ reason: cause.message }))),
+    yield* Command.handle(Refresh, (_, caller) =>
+      refresh.pipe(
+        Effect.map(Provider.listFor(caller)),
+        Effect.mapError((cause) => new Command.Failure({ reason: cause.message })),
+      ),
     );
     yield* Stream.unwrap(Setting.changes()).pipe(
       Stream.filter(

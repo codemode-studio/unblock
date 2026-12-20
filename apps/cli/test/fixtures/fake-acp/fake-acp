@@ -30,6 +30,7 @@ const ACP_STARTS = new Set([
   "kiro-cli acp --agent-engine=v3 --auth-method=cli",
   "fx acp",
   "agy acp",
+  ...(process.env.GEMINI_HOME ? [`agy acp --gemini-dir ${process.env.GEMINI_HOME}`] : []),
   "grok agent stdio",
 ]);
 
@@ -48,6 +49,11 @@ const answer = (code, value) =>
   );
 
 const CLI = {
+  "grok logout": () => answer(0, "Signed out"),
+  "grok login --device-auth": () => {
+    process.stderr.write("https://example.invalid/activate\nABCDE-FGHIJ\n");
+    fs.watch(state, () => {});
+  },
   "kiro-cli --version": () => answer(0, "kiro-cli 1.2.3"),
   "kiro-cli whoami --format json": () =>
     flag("signed-out")
@@ -110,7 +116,8 @@ if (flag("broken")) {
 }
 
 const cli = CLI[invocation];
-if (cli !== undefined) cli();
+if (args[0] === "usage" && flag("no-usage")) answer(1, "No usage available");
+else if (cli !== undefined) cli();
 
 const send = (message) => process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
 const update = (sessionId, body) =>

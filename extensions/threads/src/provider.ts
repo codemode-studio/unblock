@@ -1,3 +1,4 @@
+import { type Caller, linkConnection } from "@unblock/contracts/caller";
 import { SettingInvalid, type SettingState } from "@unblock/contracts/setting";
 import {
   OrchestrationV2ProviderCapabilities,
@@ -22,6 +23,7 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 
 export const InstanceEntry = Schema.Struct({
   id: Schema.String.check(Schema.isPattern(/^[a-zA-Z][a-zA-Z0-9_-]{0,47}$/)),
@@ -156,6 +158,23 @@ export const Descriptor = Schema.Struct({
 });
 export type Descriptor = typeof Descriptor.Type;
 
+const accountShownTo = (caller: Caller) =>
+  (caller.device === undefined || caller.level === "full-access") &&
+  (linkConnection(caller) ||
+    ((caller.who ?? "person") === "person" && caller.thread === undefined));
+
+const withoutEmail = (descriptor: Descriptor): Descriptor => {
+  if (descriptor.auth?.email === undefined) return descriptor;
+  const { email: _email, ...auth } = descriptor.auth;
+  return { ...descriptor, auth };
+};
+
+export const descriptorFor = (caller: Caller) =>
+  accountShownTo(caller) ? (descriptor: Descriptor) => descriptor : withoutEmail;
+
+export const listFor = (caller: Caller) => (descriptors: ReadonlyArray<Descriptor>) =>
+  accountShownTo(caller) ? descriptors : descriptors.map(withoutEmail);
+
 export interface Implementation {
   /**
    * Builds the adapter with the runtime's services, once while the agent is
@@ -178,6 +197,8 @@ export interface Implementation {
    */
   /** The subscription limits the agent last reported, when it reports them. */
   readonly usageLimits?: Effect.Effect<ServerProviderUsageLimits | undefined>;
+  /** Emits the current reading immediately and again when it changes or clears. */
+  readonly usageChanges?: Stream.Stream<ServerProviderUsageLimits | undefined>;
   /** Interactive sign-in and sign-out controller, when supported by the provider. */
   readonly auth?: ProviderAuthController;
   readonly textGeneration?: Effect.Effect<
@@ -191,28 +212,26 @@ export const point = ExtensionPoint.make<Descriptor, Implementation>("threads/pr
 
 /**
  * Keeps what an agent reports about its subscription limits during its turns: pass
- * `onUsageLimits` to the adapter and `usageLimits` as the implementation's.
+ * `onUsageLimits` to the adapter and expose `usageLimits` and `usageChanges` on the implementation.
  */
-export const reportedUsageLimits = () => {
-  let current: ServerProviderUsageLimits | undefined;
+export const reportedUsageLimits = (initial?: ServerProviderUsageLimits) => {
+  const limits = Effect.runSync(SubscriptionRef.make(initial));
   return {
     onUsageLimits: (report: ProviderUsageLimitsReport) =>
-      Effect.sync(() => {
-        current =
-          report.complete === true || current === undefined
-            ? makeUsageLimits({ checkedAt: report.checkedAt, windows: report.windows })
-            : applyUsageLimitsUpdate({
-                previous: current,
-                update: report,
-                checkedAt: report.checkedAt,
-              });
-      }),
+      SubscriptionRef.update(limits, (current) =>
+        report.complete === true || current === undefined
+          ? makeUsageLimits({ checkedAt: report.checkedAt, windows: report.windows })
+          : applyUsageLimitsUpdate({
+              previous: current,
+              update: report,
+              checkedAt: report.checkedAt,
+            }),
+      ),
     /** Replaces them with a full reading, such as a status probe's. */
-    replace: (limits: ServerProviderUsageLimits) =>
-      Effect.sync(() => {
-        current = limits;
-      }),
-    usageLimits: Effect.sync(() => current),
+    replace: (reading: ServerProviderUsageLimits | undefined) =>
+      SubscriptionRef.set(limits, reading),
+    usageLimits: SubscriptionRef.get(limits),
+    usageChanges: SubscriptionRef.changes(limits).pipe(Stream.changes),
   };
 };
 
@@ -223,7 +242,7 @@ export const refreshOnAuthChange = (refresh: Effect.Effect<void>, outer: Scope.S
   );
 
 /**
- * Defers building a provider's auth controller until the first sign-in, sign-out or
+ * Defers building a provider's auth controller until the first session, sign-in, sign-out or
  * subscription, keeping auth runtime modules off extension startup.
  */
 export const lazyAuthController = (
@@ -242,6 +261,8 @@ export const lazyAuthController = (
             Effect.tap((controller) =>
               Effect.sync(() => {
                 loaded = controller;
+                if (controller.credentialBinding)
+                  Object.assign(lazy, { credentialBinding: controller.credentialBinding });
               }),
             ),
             Effect.mapError((cause) =>
@@ -257,7 +278,13 @@ export const lazyAuthController = (
           ),
     ),
   );
-  return {
+  const lazy: ProviderAuthController = {
+    isChangingCredentials: Effect.suspend(
+      () => loaded?.isChangingCredentials ?? Effect.succeed(false),
+    ),
+    invalidate: Effect.suspend(() => loaded?.invalidate ?? Effect.void),
+    withAccess: (task) =>
+      Effect.flatMap(ensure, (controller) => controller.withAccess?.(task) ?? task),
     start: (ownerSessionId, stopSessions, methodId, returnUrl, callbackMode) =>
       Effect.flatMap(ensure, (c) =>
         c.start(ownerSessionId, stopSessions, methodId, returnUrl, callbackMode),
@@ -299,4 +326,5 @@ export const lazyAuthController = (
         ),
       ),
   };
+  return lazy;
 };

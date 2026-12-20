@@ -12,12 +12,13 @@ function parseIsoMs(iso) {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
-function currentUsageWindow(window, now) {
-  const reset = parseIsoMs(window.resetsAt);
+function currentUsageWindow(window, now = Date.now()) {
+  const reset = parseIsoMs(window?.resetsAt);
   return reset === null || reset > now;
 }
 
 function exhaustedUsageWindow(provider, now = Date.now(), model) {
+  if (!readyProvider(provider)) return null;
   const windows = provider?.usageLimits?.windows ?? [];
   const exhausted = windows.filter((window) => {
     if ((window.usedPercent ?? 0) < 100) return false;
@@ -57,7 +58,9 @@ function exhaustedUsageWindow(provider, now = Date.now(), model) {
       );
     }
     case "codex": {
-      const hasPlan = windows.some((w) => w.id === "primary" || w.id === "secondary");
+      const hasPlan = windows.some(
+        (w) => currentUsageWindow(w, now) && (w.id === "primary" || w.id === "secondary"),
+      );
       return exhausted.find((w) => w.id !== "individual" || !hasPlan) ?? null;
     }
     case "claudeAgent": {
@@ -83,7 +86,9 @@ function exhaustedUsageWindow(provider, now = Date.now(), model) {
 function resolveModelLabel(providers, selection) {
   if (!selection) return "";
   const provider = providers?.find((p) => p.id === selection.instanceId);
-  const model = provider?.models?.find((m) => m.slug === selection.model);
+  const model = provider?.models?.find(
+    (m) => m.slug === selection.model || m.aliases?.includes(selection.model),
+  );
   return model?.name ?? selection.model ?? "";
 }
 
@@ -146,6 +151,7 @@ function formatResetTime(iso, nowMs = Date.now()) {
 }
 
 module.exports = {
+  readyProvider,
   currentUsageWindow,
   exhaustedUsageWindow,
   resolveNewThreadModelSelection,

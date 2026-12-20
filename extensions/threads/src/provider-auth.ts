@@ -92,6 +92,10 @@ const toCommandFailure = (error: ProviderSetupError) =>
 
 export interface ProviderAuthLookup {
   readonly authFor: (id: string) => Effect.Effect<ProviderAuthController | undefined>;
+  readonly stopPeerSessions: (
+    instanceId: ProviderInstanceId,
+    controller: ProviderAuthController,
+  ) => Effect.Effect<void, ProviderSetupError>;
   readonly authChanges: (id: string) => EffectStream.Stream<ProviderAuthController | undefined>;
 }
 
@@ -116,7 +120,7 @@ export const register = (lookup: ProviderAuthLookup) =>
           controller
             .start(
               ownerFor(caller),
-              Effect.void,
+              lookup.stopPeerSessions(input.instanceId, controller),
               input.methodId,
               input.returnUrl,
               input.callbackMode ?? "server",
@@ -161,7 +165,9 @@ export const register = (lookup: ProviderAuthLookup) =>
     yield* Command.handle(Logout, (input) =>
       requireController(lookup, input.instanceId).pipe(
         Effect.flatMap((controller) =>
-          controller.logout(Effect.void).pipe(Effect.mapError(toCommandFailure)),
+          controller
+            .logout(lookup.stopPeerSessions(input.instanceId, controller))
+            .pipe(Effect.mapError(toCommandFailure)),
         ),
       ),
     );

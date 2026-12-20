@@ -154,13 +154,14 @@ export default Extension.make({
           current && JSON.stringify(current.settings) === JSON.stringify(settings)
             ? current
             : undefined;
-        const usage = reusable?.usage ?? Provider.reportedUsageLimits();
-        const names =
-          scopedLimitNames ?? reusable?.scopedLimitNames ?? (yield* makeClaudeScopedLimitNames);
-        if (initialUsageLimits !== undefined) {
-          yield* usage.replace(initialUsageLimits);
+        if (current?.key === key) {
+          if (scopedLimitNames)
+            yield* Ref.set(current.scopedLimitNames, yield* Ref.get(scopedLimitNames));
+          yield* current.usage.replace(initialUsageLimits);
+          return descriptor;
         }
-        if (current?.key === key) return descriptor;
+        const usage = Provider.reportedUsageLimits(initialUsageLimits);
+        const names = scopedLimitNames ?? (yield* makeClaudeScopedLimitNames);
         if (current !== undefined) yield* Scope.close(current.scope, Exit.void);
         if (current && !reusable) yield* Scope.close(current.authScope, Exit.void);
         const scope = yield* Scope.fork(outer);
@@ -196,6 +197,7 @@ export default Extension.make({
             adapter: adapterFor(settings, usage.onUsageLimits, identity, names),
             textGeneration: textGenerationFor(settings, identity),
             usageLimits: usage.usageLimits,
+            usageChanges: usage.usageChanges,
             auth,
           },
         }).pipe(Scope.provide(scope));
@@ -219,11 +221,7 @@ export default Extension.make({
         configured,
         ({ identity, settings }) =>
           Effect.gen(function* () {
-            const current = offered.get(identity.id);
-            const names =
-              current !== undefined && JSON.stringify(current.settings) === JSON.stringify(settings)
-                ? current.scopedLimitNames
-                : yield* makeClaudeScopedLimitNames;
+            const names = yield* makeClaudeScopedLimitNames;
             const probed = yield* probe(settings, names);
             return yield* offer(
               descriptorFor(probed, identity),
@@ -252,8 +250,11 @@ export default Extension.make({
     }
     const { started } = yield* Extensions.Extensions;
     yield* Effect.andThen(started, refresh).pipe(Effect.ignore, Effect.forkScoped);
-    yield* Command.handle(Refresh, () =>
-      refresh.pipe(Effect.mapError((cause) => new Command.Failure({ reason: cause.message }))),
+    yield* Command.handle(Refresh, (_, caller) =>
+      refresh.pipe(
+        Effect.map(Provider.descriptorFor(caller)),
+        Effect.mapError((cause) => new Command.Failure({ reason: cause.message })),
+      ),
     );
     yield* Stream.unwrap(Setting.changes()).pipe(
       Stream.filter(

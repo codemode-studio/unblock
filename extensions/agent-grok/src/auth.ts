@@ -1,10 +1,5 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import {
-  THREAD_CREDENTIAL_ENV,
-  THREAD_HOME_ENV,
-  THREAD_SOCKET_ENV,
-} from "@unblock/contracts/kernel";
-import {
   type ProviderAuthMethod,
   type ProviderInstanceId,
   ProviderSetupError,
@@ -27,6 +22,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import type { Chosen } from "./grok.ts";
+import { effectiveHome, hostEnvironment } from "./environment.ts";
 
 export const GROK_AUTH_METHODS: ReadonlyArray<ProviderAuthMethod> = [
   {
@@ -50,23 +46,10 @@ const ANSI_ESCAPE = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*[a-zA-Z]`, "
 const stripAnsi = (value: string): string => value.replaceAll(ANSI_ESCAPE, "");
 
 const buildEnvironment = (chosen: Chosen) =>
-  Effect.gen(function* () {
-    const {
-      [THREAD_CREDENTIAL_ENV]: _credential,
-      [THREAD_HOME_ENV]: _home,
-      [THREAD_SOCKET_ENV]: _socket,
-      ...base
-    } = yield* HostProcess.Environment;
-    const trimmedHome = chosen.home.trim();
-    const customHome = trimmedHome
-      ? expandHomePath(trimmedHome, yield* HostProcess.HomeDirectory)
-      : "";
-    return {
-      ...base,
-      GROK_DISABLE_AUTOUPDATER: "1",
-      ...(customHome ? { GROK_HOME: customHome } : {}),
-    } satisfies NodeJS.ProcessEnv;
-  });
+  Effect.map(hostEnvironment(chosen), (env): NodeJS.ProcessEnv => ({
+    ...env,
+    NO_COLOR: "1",
+  }));
 
 const quoteShellArgument = (value: string): string => `'${value.replaceAll("'", `'"'"'`)}'`;
 
@@ -83,6 +66,7 @@ export function grokSignInUrl(value: string): string | undefined {
 
 const extractUrlFromLine = (line: string): string | undefined => {
   const clean = stripAnsi(line);
+  if (/^\s*signing in with\b/iu.test(clean)) return undefined;
   const match = /https?:\/\/[^\s"'<>]+/u.exec(clean);
   return match ? grokSignInUrl(match[0]) : undefined;
 };
@@ -91,7 +75,7 @@ const extractDeviceCodeFromLine = (line: string): string | undefined => {
   const clean = stripAnsi(line);
   const labeled = /(?:code|enter)\s*(?::|is)?\s*([A-Z0-9]{4,8}-[A-Z0-9]{4,8})\b/iu.exec(clean);
   if (labeled?.[1]) return labeled[1].toUpperCase();
-  const standalone = /^\s*([A-Z0-9]{4}-[A-Z0-9]{4})\s*$/u.exec(clean);
+  const standalone = /^\s*([A-Z0-9]{4,8}-[A-Z0-9]{4,8})\s*$/u.exec(clean);
   return standalone?.[1];
 };
 
@@ -138,20 +122,28 @@ export const makeGrokAuth = Effect.fn("GrokAuth.make")(function* (options: {
     const openedUrl = yield* Deferred.make<string>();
 
     if (platform !== "win32") {
-      const helper = path.join(directory, "browser");
-      const partial = path.join(directory, "url.partial");
+      const binDir = path.join(directory, "bin");
       yield* fileSystem
-        .writeFileString(
-          helper,
-          `#!/bin/sh\nprintf '%s\\n' "$1" > ${quoteShellArgument(partial)} && mv ${quoteShellArgument(partial)} ${quoteShellArgument(capturedPath)}\n`,
-          { mode: 0o700 },
-        )
+        .makeDirectory(binDir, { recursive: true })
         .pipe(
           Effect.mapError((cause) =>
             failure("start", "Could not prepare Grok Build sign-in.", cause),
           ),
         );
+      const partial = path.join(directory, "url.partial");
+      const helperBody = `#!/bin/sh\nprintf '%s\\n' "$1" > ${quoteShellArgument(partial)} && mv ${quoteShellArgument(partial)} ${quoteShellArgument(capturedPath)}\n`;
+      const helper = path.join(binDir, "browser");
+      const openShim = path.join(binDir, platform === "darwin" ? "open" : "xdg-open");
+      yield* Effect.all([
+        fileSystem.writeFileString(helper, helperBody, { mode: 0o700 }),
+        fileSystem.writeFileString(openShim, helperBody, { mode: 0o700 }),
+      ]).pipe(
+        Effect.mapError((cause) =>
+          failure("start", "Could not prepare Grok Build sign-in.", cause),
+        ),
+      );
       env.BROWSER = helper;
+      env.PATH = env.PATH ? `${binDir}:${env.PATH}` : binDir;
       const readCaptured = fileSystem.readFileString(capturedPath).pipe(
         Effect.map((text) => grokSignInUrl(text)),
         Effect.orElseSucceed(() => undefined),
@@ -325,11 +317,12 @@ export const makeGrokAuth = Effect.fn("GrokAuth.make")(function* (options: {
     ),
   );
 
+  const hostEnv = yield* HostProcess.Environment;
   const controller: ProviderAuthController = yield* ProviderAuthFlow.make({
     instanceId: options.instanceId,
     credentialBinding: {
       owner: "provider",
-      key: `grok:${options.getChosen().home.trim() || "default"}`,
+      key: `grok:${effectiveHome(options.getChosen(), homeDir, hostEnv)}`,
     },
     methods: Effect.succeed(GROK_AUTH_METHODS),
     defaultMethodId: "oauth",

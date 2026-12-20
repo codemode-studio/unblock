@@ -1,6 +1,7 @@
 const rpc = require("./rpc");
 const inboxView = require("./inbox");
 const { usageRows } = require("./providers");
+const { readyProvider } = require("./usage-limits");
 const {
   agentIcon,
   anchored,
@@ -545,9 +546,7 @@ function providerUsage(provider) {
 
 function usageMenu(closeMenu) {
   const error = ctx.connected ? usage.error : "Connection lost";
-  const ready = (usage.providers ?? providers ?? []).filter(
-    (provider) => provider.available !== false && provider.installed !== false,
-  );
+  const ready = (usage.providers ?? providers ?? []).filter(readyProvider);
   const body = error
     ? [
         row({ key: "usage-error", w: "full", px: 6, py: 6, shrink: false }, [

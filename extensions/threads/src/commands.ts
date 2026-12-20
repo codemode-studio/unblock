@@ -8,7 +8,6 @@ import {
   type Caller,
   fenced,
   type LinkOrigin,
-  linkConnection,
   mayGrant,
 } from "@unblock/contracts/caller";
 import { levelNeeded } from "@unblock/contracts/command";
@@ -575,18 +574,6 @@ const ProviderChanges = SdkStream.make("threads.providerChanges", {
   access: "read",
   acceptsLinks: true,
 });
-
-/** A person, or a linked machine over a full-access link, sees which account an agent is signed in with. */
-const accountShownTo = (caller: Caller) =>
-  linkConnection(caller)
-    ? caller.level === "full-access"
-    : (caller.who ?? "person") === "person" && caller.thread === undefined;
-
-const withoutEmail = (descriptor: Provider.Descriptor): Provider.Descriptor => {
-  if (descriptor.auth?.email === undefined) return descriptor;
-  const { email: _email, ...auth } = descriptor.auth;
-  return { ...descriptor, auth };
-};
 
 export const newId = (prefix: string) => `${prefix}:${NodeCrypto.randomUUID()}`;
 
@@ -1638,12 +1625,12 @@ export const register = Effect.fnUntraced(function* (
   );
 
   yield* Command.handle(Providers, (_, caller) =>
-    accountShownTo(caller) ? agents.list : Effect.map(agents.list, (all) => all.map(withoutEmail)),
+    Effect.map(agents.list, Provider.listFor(caller)),
   );
 
   yield* SdkStream.handle(ProviderChanges, (_, { caller }) =>
     agents.changes.pipe(
-      Stream.map((all) => (accountShownTo(caller) ? all : all.map(withoutEmail))),
+      Stream.map(Provider.listFor(caller)),
       Stream.zipWithIndex,
       Stream.map(([item, index]) => ({ sequence: index + 1, item })),
     ),

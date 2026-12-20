@@ -1,9 +1,4 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import {
-  THREAD_CREDENTIAL_ENV,
-  THREAD_HOME_ENV,
-  THREAD_SOCKET_ENV,
-} from "@unblock/contracts/kernel";
 import type {
   CodexSettings,
   ModelSelection,
@@ -19,9 +14,11 @@ import { applyCodexModelCatalog } from "@unblock/orchestration/provider/codexMod
 import { checkCodexProviderStatus } from "@unblock/orchestration/provider/CodexProvider";
 import { makeCodexTextGeneration } from "@unblock/orchestration/textGeneration/CodexTextGeneration";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 
 import { catalog, catalogModels, DEFAULT_IDENTITY, type Identity, type Probed } from "./codex.ts";
+import { codexHostEnvironment } from "./environment.ts";
 
 const missing = (program: string) =>
   program === "codex"
@@ -38,15 +35,14 @@ const signIn = (settings: CodexSettings) => {
 
 export const probe = Effect.fn("agent-codex.probe")(function* (settings: CodexSettings) {
   const home = yield* HostProcess.HomeDirectory;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const { environment, homePath } = yield* codexHostEnvironment(settings.homePath);
   const resolved: CodexSettings = {
     ...settings,
     binaryPath: expandHomePath(settings.binaryPath, home),
+    homePath,
   };
-  const draft = yield* checkCodexProviderStatus(
-    resolved,
-    undefined,
-    yield* HostProcess.Environment,
-  );
+  const draft = yield* checkCodexProviderStatus(resolved, undefined, environment);
   const discovered = applyCodexModelCatalog(draft, catalog ?? undefined).models;
   const models = discovered.length > 0 ? discovered : catalogModels;
   const checked: Probed = {
@@ -54,7 +50,6 @@ export const probe = Effect.fn("agent-codex.probe")(function* (settings: CodexSe
     models,
     installed: draft.installed,
     auth: draft.auth,
-    ...(draft.usageLimits === undefined ? {} : { usageLimits: draft.usageLimits }),
   };
   if (!draft.installed) {
     return { ...checked, reason: missing(resolved.binaryPath) } satisfies Probed;
@@ -63,12 +58,22 @@ export const probe = Effect.fn("agent-codex.probe")(function* (settings: CodexSe
     return { ...checked, reason: signIn(resolved) } satisfies Probed;
   }
   if (draft.status === "error") {
+    if (homePath && !(yield* fileSystem.exists(homePath).pipe(Effect.orElseSucceed(() => false)))) {
+      return {
+        ...checked,
+        auth: { status: "unauthenticated" },
+        reason: signIn(resolved),
+      } satisfies Probed;
+    }
     return {
       ...checked,
       reason: draft.message ?? `${resolved.binaryPath} could not be checked.`,
     } satisfies Probed;
   }
-  return checked;
+  return {
+    ...checked,
+    ...(draft.usageLimits === undefined ? {} : { usageLimits: draft.usageLimits }),
+  } satisfies Probed;
 });
 
 export const adapterFor = (
@@ -77,20 +82,24 @@ export const adapterFor = (
   identity: Identity = DEFAULT_IDENTITY,
   models?: Effect.Effect<ReadonlyArray<ServerProviderModel>>,
 ) =>
-  CodexAdapterV2.createCodexAdapterV2(
-    {
-      instanceId: identity.id,
-      displayName: identity.id === DEFAULT_IDENTITY.id ? undefined : identity.name,
-      environment: [],
-      enabled: true,
-      config: settings,
-    },
-    { onUsageLimits, ...(models === undefined ? {} : { models }) },
-  ).pipe(
-    Effect.provide(
-      Layer.mergeAll(CodexAdapterV2.layerAppServerClientFactory, NodeCrypto.layerDigest),
-    ),
-  );
+  Effect.gen(function* () {
+    const { environment, homePath } = yield* codexHostEnvironment(settings.homePath);
+    return yield* CodexAdapterV2.createCodexAdapterV2(
+      {
+        instanceId: identity.id,
+        displayName: identity.id === DEFAULT_IDENTITY.id ? undefined : identity.name,
+        environment: [],
+        enabled: true,
+        config: { ...settings, homePath },
+      },
+      { onUsageLimits, ...(models === undefined ? {} : { models }) },
+    ).pipe(
+      Effect.provideService(HostProcess.Environment, environment),
+      Effect.provide(
+        Layer.mergeAll(CodexAdapterV2.layerAppServerClientFactory, NodeCrypto.layerDigest),
+      ),
+    );
+  });
 
 const smallModel = (identity: Identity): ModelSelection => ({
   instanceId: identity.id,
@@ -99,15 +108,10 @@ const smallModel = (identity: Identity): ModelSelection => ({
 
 export const textGenerationFor = (settings: CodexSettings, identity: Identity = DEFAULT_IDENTITY) =>
   Effect.gen(function* () {
-    const {
-      [THREAD_CREDENTIAL_ENV]: _credential,
-      [THREAD_HOME_ENV]: _home,
-      [THREAD_SOCKET_ENV]: _socket,
-      ...environment
-    } = yield* HostProcess.Environment;
+    const { environment, homePath } = yield* codexHostEnvironment(settings.homePath);
     const home = yield* HostProcess.HomeDirectory;
     const codex = yield* makeCodexTextGeneration(
-      { ...settings, binaryPath: expandHomePath(settings.binaryPath, home) },
+      { ...settings, binaryPath: expandHomePath(settings.binaryPath, home), homePath },
       environment,
     );
     return TextWriter.withDefaultModel(codex, smallModel(identity));

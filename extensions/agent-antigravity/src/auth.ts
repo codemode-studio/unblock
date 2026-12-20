@@ -23,8 +23,8 @@ import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { type Chosen, splitLaunchArguments } from "./antigravity.ts";
-import { hostEnvironment } from "./environment.ts";
+import type { Chosen } from "./antigravity.ts";
+import { hostEnvironment, resolveProfile } from "./environment.ts";
 
 export const ANTIGRAVITY_AUTH_METHODS: ReadonlyArray<ProviderAuthMethod> = [
   {
@@ -75,14 +75,14 @@ const extractUrlFromLine = (line: string): string | undefined => {
   return match ? antigravitySignInUrl(match[0]) : undefined;
 };
 
-const buildEnvironment = (chosen: Chosen, manual: boolean) =>
+const buildEnvironment = (explicitHome: string, manual: boolean) =>
   Effect.gen(function* () {
-    const env: NodeJS.ProcessEnv = yield* hostEnvironment(chosen);
+    const env: NodeJS.ProcessEnv = yield* hostEnvironment(explicitHome);
     env.NO_COLOR = "1";
     if (manual) {
       delete env.DISPLAY;
       delete env.WAYLAND_DISPLAY;
-    } else if (!chosen.home.trim()) {
+    } else if (!explicitHome) {
       delete env.SSH_CLIENT;
       delete env.SSH_CONNECTION;
       delete env.SSH_TTY;
@@ -129,7 +129,8 @@ export const makeAntigravityAuth = Effect.fn("AntigravityAuth.make")(function* (
       );
     const capturedPath = path.join(directory, "url");
     const manual = context.callbackMode === "client";
-    const env = yield* buildEnvironment(chosen, manual);
+    const profile = resolveProfile(chosen, homeDir);
+    const env = yield* buildEnvironment(profile.explicitHome, manual);
     const openedUrl = yield* Deferred.make<string>();
 
     if (platform !== "win32") {
@@ -185,8 +186,8 @@ export const makeAntigravityAuth = Effect.fn("AntigravityAuth.make")(function* (
       reportChange.pipe(Effect.forkIn(controllerScope), Effect.asVoid),
     );
 
-    const args = chosen.home.trim()
-      ? ["acp", ...splitLaunchArguments(chosen.launchArguments), "--login"]
+    const args = profile.explicitHome
+      ? [...profile.acpArgs, "--login"]
       : manual
         ? ["login", "--no-browser"]
         : ["login"];
@@ -302,8 +303,8 @@ export const makeAntigravityAuth = Effect.fn("AntigravityAuth.make")(function* (
     Effect.gen(function* () {
       const chosen = options.getChosen();
       const program = expandHomePath(chosen.program.trim() || "agy", homeDir);
-      const env = yield* buildEnvironment(chosen, true);
-      const args = ["acp", ...splitLaunchArguments(chosen.launchArguments)];
+      const { acpArgs: args, explicitHome } = resolveProfile(chosen, homeDir);
+      const env = yield* buildEnvironment(explicitHome, true);
       const resolved = yield* resolveSpawnCommand(program, args, { env }).pipe(
         Effect.mapError((cause) =>
           failure("logout", "Could not run Antigravity to sign out.", cause),
@@ -354,7 +355,7 @@ export const makeAntigravityAuth = Effect.fn("AntigravityAuth.make")(function* (
     instanceId: options.instanceId,
     credentialBinding: {
       owner: "provider",
-      key: `antigravity:${options.getChosen().home.trim() || "default"}`,
+      key: `antigravity:${resolveProfile(options.getChosen(), homeDir).effectiveHome}`,
     },
     methods: Effect.succeed(ANTIGRAVITY_AUTH_METHODS),
     defaultMethodId: "oauth-personal",

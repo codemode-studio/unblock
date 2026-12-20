@@ -8,7 +8,7 @@ const {
   sortModels,
   toKernelPreset,
 } = require("./pickers");
-const { currentUsageWindow, formatResetTime } = require("./usage-limits");
+const { currentUsageWindow, formatResetTime, readyProvider: ready } = require("./usage-limits");
 const {
   anchored,
   privateText,
@@ -120,14 +120,6 @@ function acp(provider) {
   return ["acpRegistry", "kiro", "fx"].includes(provider?.driver);
 }
 
-function ready(provider) {
-  return (
-    provider?.available &&
-    provider.installed !== false &&
-    provider.auth?.status !== "unauthenticated"
-  );
-}
-
 function hasModels(provider) {
   return ready(provider) && !!provider.models?.length;
 }
@@ -209,12 +201,13 @@ function usageRows(limits, keyPrefix) {
   const now = Date.now();
   return (limits?.windows ?? [])
     .filter((window) => currentUsageWindow(window, now))
-    .map((window) => usageWindow(window, keyPrefix));
+    .map((window) => usageWindow(window, keyPrefix, now));
 }
 
-function usageWindow(window, keyPrefix) {
-  const pct = Math.max(0, Math.min(100, Math.round(window.usedPercent ?? 0)));
-  const reset = window.resetsAt ? formatResetTime(window.resetsAt) : null;
+function usageWindow(window, keyPrefix, now = Date.now()) {
+  const used = Number.isFinite(window.usedPercent) ? window.usedPercent : 0;
+  const pct = Math.max(0, Math.min(100, Math.round(used)));
+  const reset = window.resetsAt ? formatResetTime(window.resetsAt, now) : null;
   const fillColor = pct >= 100 ? "status-danger" : pct >= 80 ? "status-warning" : "accent";
   return col({ key: keyPrefix + window.id, w: "full", gap: 4, shrink: false }, [
     row({ w: "full", align: "center", gap: 8 }, [
@@ -293,6 +286,16 @@ function accentSwatches({ prefix, selected, disabled, onPick }) {
   ]);
 }
 
+const AUTH_PHASE_RANK = {
+  idle: 0,
+  starting: 1,
+  waiting: 2,
+  verifying: 3,
+  succeeded: 4,
+  failed: 4,
+  cancelled: 4,
+};
+
 function isAuthActive(state) {
   return (
     state &&
@@ -304,6 +307,8 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
   let providers;
   let selectedId;
   let request;
+  let catalogEpoch = 0;
+  let pendingRefresh = false;
   const pendingProbes = new Set();
   let saving;
   let error;
@@ -312,9 +317,11 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
   let checkedAccount;
 
   let authSub = null;
-  let authState = null;
-  let authCall = null;
-  let authError = null;
+  const authStates = new Map();
+  const authErrors = new Map();
+  const authCalls = new Map();
+  const retiredFlowIds = new Set();
+  const autoOpenedFlows = new Set();
   let authMethodOpen = false;
   let authMethodByProvider = {};
   let authCallbackText = "";
@@ -366,19 +373,19 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
     return list.find((p) => p.id === selectedId) ?? providers?.find((p) => p.id === selectedId);
   }
 
-  function instancesFor(extension) {
+  function instancesFor(extension, settings) {
     const key = extension + ".instances";
-    const pending = pendingInstances[extension];
-    if (pending) return pending;
-    const raw = ctx.preferences?.[key];
+    if (!settings && pendingInstances[extension]) return pendingInstances[extension];
+    const read = settings ? (id) => settings.get(id) : settingFor;
+    const raw = settings ? read(key)?.value : ctx.preferences?.[key];
     if (!Array.isArray(raw)) return [];
-    if (settingFor(key)?.layer !== "user") return raw;
+    if (read(key)?.layer !== "user") return raw;
     const primary = Object.keys(runtimes).find((id) => runtimes[id].extension === extension);
     return raw.map((entry) => {
       if (entry.id !== primary) return entry;
       const effective = Object.assign({}, entry);
       for (const field of ["home", "program", "launchArguments"]) {
-        if (settingFor(extension + "." + field)?.layer === "space") delete effective[field];
+        if (read(extension + "." + field)?.layer === "space") delete effective[field];
       }
       return effective;
     });
@@ -405,6 +412,15 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
     return null;
   }
 
+  function activeAuthCall(instanceId = selectedId) {
+    if (!instanceId) return null;
+    for (const entry of authCalls.values()) {
+      if (entry.instanceId !== instanceId) continue;
+      if (entry.action === "cancel" || !retiredFlowIds.has(entry.flowId)) return entry;
+    }
+    return null;
+  }
+
   function stopAuthSub() {
     if (authSub) {
       unsubscribe?.(authSub.key);
@@ -412,11 +428,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
     }
   }
 
-  function clearAuthState() {
-    stopAuthSub();
-    authState = null;
-    authCall = null;
-    authError = null;
+  function clearAuthInputs() {
     authMethodOpen = false;
     authCallbackText = "";
     authCallbackVersion++;
@@ -426,8 +438,28 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
     authCopied = null;
   }
 
+  function clearAuthState() {
+    stopAuthSub();
+    authStates.clear();
+    authErrors.clear();
+    authCalls.clear();
+    retiredFlowIds.clear();
+    autoOpenedFlows.clear();
+    clearAuthInputs();
+  }
+
+  function dropProviderAuth(instanceId) {
+    const current = authStates.get(instanceId);
+    if (current?.flowId) retiredFlowIds.add(current.flowId);
+    authStates.delete(instanceId);
+    authErrors.delete(instanceId);
+    for (const [key, call] of authCalls) {
+      if (call.instanceId === instanceId) authCalls.delete(key);
+    }
+  }
+
   function ensureAuthSub(instanceId) {
-    if (!ctx.connected || !subscribe || !instanceId) return;
+    if (!ctx.connected || ctx.machineDefaults || !subscribe || !instanceId) return;
     if (authSub?.instanceId === instanceId) return;
     stopAuthSub();
     authSub = {
@@ -436,13 +468,18 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
     };
   }
 
+  function resumeAuth() {
+    if (!ctx.connected || ctx.machineDefaults || !selectedId || authSub) return;
+    const call = activeAuthCall(selectedId);
+    if (isAuthActive(activeAuthFor({ id: selectedId })) || (call && call.action !== "logout")) {
+      ensureAuthSub(selectedId);
+    }
+  }
+
   function authMethodsFor(p) {
+    const state = activeAuthFor(p);
     const live =
-      authState?.instanceId === p?.id &&
-      Array.isArray(authState.methods) &&
-      authState.methods.length
-        ? authState.methods
-        : null;
+      state && Array.isArray(state.methods) && state.methods.length ? state.methods : null;
     if (live) return live;
     return Array.isArray(p?.authMethods) ? p.authMethods : [];
   }
@@ -454,29 +491,125 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
     return methods.find((m) => m.id === picked) ?? methods[0];
   }
 
-  function applyAuthState(next) {
-    if (!next || !next.instanceId) return;
-    const prevPhase = authState?.instanceId === next.instanceId ? authState.phase : null;
-    const prevInteractionId =
-      authState?.instanceId === next.instanceId ? authState.interaction?.id : null;
-    authState = next;
-    authError = null;
-    if (next.interaction?.id !== prevInteractionId) {
+  function requestCatalogRefresh() {
+    if (!ctx.connected) return;
+    if (request || saving) {
+      pendingRefresh = true;
+      return;
+    }
+    refresh(false);
+  }
+
+  function invalidateProviderAfterAuth(instanceId, { signedOut }) {
+    catalogEpoch++;
+    revealed = null;
+    if (Array.isArray(providers)) {
+      providers = providers.map((entry) => {
+        if (entry.id !== instanceId) return entry;
+        const next = { ...entry };
+        delete next.usageLimits;
+        if (signedOut) {
+          next.available = false;
+          next.auth = { status: "unauthenticated" };
+        } else if (next.auth?.status === "authenticated") {
+          next.auth = { status: "authenticated" };
+        }
+        return next;
+      });
+    }
+    requestCatalogRefresh();
+  }
+
+  function applyAuthState(next, { source = "stream", callFlowId = null, callAction = null } = {}) {
+    if (!next || !next.instanceId) return false;
+    const nextFlowId = next.flowId || null;
+    const effectiveFlowId = nextFlowId ?? callFlowId ?? null;
+    if (effectiveFlowId && retiredFlowIds.has(effectiveFlowId)) return false;
+
+    const pending = activeAuthCall(next.instanceId);
+    const current = authStates.get(next.instanceId) ?? null;
+    if (source === "stream") {
+      if (pending?.action === "logout") return false;
+      if (pending?.action === "start" && !isAuthActive(next)) {
+        if (nextFlowId) pending.completion = next;
+        return false;
+      }
+      if (current && isAuthActive(current)) {
+        if (current.flowId && nextFlowId && current.flowId === nextFlowId) {
+          if ((AUTH_PHASE_RANK[next.phase] ?? 0) < (AUTH_PHASE_RANK[current.phase] ?? 0)) {
+            return false;
+          }
+        } else if (!isAuthActive(next)) {
+          if (nextFlowId && nextFlowId !== current.flowId) {
+            retiredFlowIds.add(nextFlowId);
+            return false;
+          }
+          if (next.phase === "idle" && nextFlowId === null && !next.message) return false;
+        }
+      } else if (!isAuthActive(next) && next.phase === "succeeded") {
+        if (nextFlowId) retiredFlowIds.add(nextFlowId);
+        return false;
+      }
+    } else if (callAction !== "logout") {
+      if (pending?.action === "logout") return false;
+      if (current && isAuthActive(current)) {
+        if (current.flowId && effectiveFlowId && current.flowId === effectiveFlowId) {
+          if ((AUTH_PHASE_RANK[next.phase] ?? 0) < (AUTH_PHASE_RANK[current.phase] ?? 0)) {
+            return false;
+          }
+        } else if (
+          callAction !== "start" &&
+          current.flowId &&
+          effectiveFlowId &&
+          current.flowId !== effectiveFlowId
+        ) {
+          retiredFlowIds.add(effectiveFlowId);
+          return false;
+        }
+      }
+    }
+
+    const prevPhase = current ? current.phase : null;
+    const prevInteractionId = current ? current.interaction?.id : null;
+    const prevFlowId = current ? current.flowId : null;
+    if (next.phase === "succeeded" || next.phase === "failed" || next.phase === "cancelled") {
+      if (effectiveFlowId) retiredFlowIds.add(effectiveFlowId);
+      if (nextFlowId && nextFlowId !== effectiveFlowId) retiredFlowIds.add(nextFlowId);
+      if (prevFlowId && prevFlowId !== effectiveFlowId) retiredFlowIds.add(prevFlowId);
+    }
+    authStates.set(next.instanceId, next);
+    authErrors.delete(next.instanceId);
+    if (next.instanceId === selectedId && next.interaction?.id !== prevInteractionId) {
       authCallbackText = "";
       authCallbackVersion++;
       authCredentialValues = {};
       authCredentialVersion++;
       authCopied = null;
     }
-    if (next.phase === "succeeded" && prevPhase !== "succeeded") {
-      confirmLogoutFor = null;
-      refresh(false);
+    if (next.phase === "cancelled" && connectingId === next.instanceId) {
+      connectingId = null;
     }
+    if (
+      next.phase === "succeeded" &&
+      (prevPhase !== "succeeded" || (effectiveFlowId && effectiveFlowId !== prevFlowId))
+    ) {
+      if (confirmLogoutFor === next.instanceId) confirmLogoutFor = null;
+      if (connectingId === next.instanceId) connectingId = null;
+      invalidateProviderAfterAuth(next.instanceId, { signedOut: false });
+    }
+    return true;
   }
 
   function startSignIn(p, methodId) {
-    if (!ctx.connected || !p || authCall) return;
-    authError = null;
+    if (!ctx.connected || !p || activeAuthCall(p.id)) return;
+    const current = authStates.get(p.id);
+    if (isAuthActive(current)) return;
+    if (current) {
+      if (current.flowId) retiredFlowIds.add(current.flowId);
+      authStates.delete(p.id);
+    }
+    revealed = null;
+    authErrors.delete(p.id);
     authMethodOpen = false;
     confirmLogoutFor = null;
     ensureAuthSub(p.id);
@@ -486,84 +619,91 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
       ...(chosen ? { methodId: chosen } : {}),
       callbackMode: "server",
     };
-    authCall = {
-      key: invoke("threads.providerAuthStart", input),
+    const key = invoke("threads.providerAuthStart", input);
+    authCalls.set(key, {
       action: "start",
       instanceId: p.id,
-    };
+    });
   }
 
   function cancelSignIn(p) {
-    if (!ctx.connected || !p || !authState?.flowId || authCall) return;
-    authError = null;
-    authCall = {
-      key: invoke("threads.providerAuthCancel", {
-        instanceId: p.id,
-        flowId: authState.flowId,
-      }),
+    const state = activeAuthFor(p);
+    if (!ctx.connected || !p || !state?.flowId || activeAuthCall(p.id)) return;
+    authErrors.delete(p.id);
+    const key = invoke("threads.providerAuthCancel", {
+      instanceId: p.id,
+      flowId: state.flowId,
+    });
+    authCalls.set(key, {
       action: "cancel",
       instanceId: p.id,
-    };
+      flowId: state.flowId,
+    });
   }
 
   function completeSignIn(p) {
-    if (!ctx.connected || !p || !authState?.flowId || authCall) return;
+    const state = activeAuthFor(p);
+    if (!ctx.connected || !p || !state?.flowId || activeAuthCall(p.id)) return;
     const value = authCallbackText.trim();
     if (!value) {
-      authError = "Paste the code or callback link from your browser first.";
+      authErrors.set(p.id, "Paste the code or callback link from your browser first.");
       return;
     }
-    authError = null;
-    authCall = {
-      key: invoke("threads.providerAuthComplete", {
-        instanceId: p.id,
-        flowId: authState.flowId,
-        callbackUrl: value,
-      }),
+    authErrors.delete(p.id);
+    const key = invoke("threads.providerAuthComplete", {
+      instanceId: p.id,
+      flowId: state.flowId,
+      callbackUrl: value,
+    });
+    authCalls.set(key, {
       action: "complete",
       instanceId: p.id,
-    };
+      flowId: state.flowId,
+    });
   }
 
   function respondCredentials(p, interaction) {
-    if (!ctx.connected || !p || !authState?.flowId || !interaction || authCall) return;
+    const state = activeAuthFor(p);
+    if (!ctx.connected || !p || !state?.flowId || !interaction || activeAuthCall(p.id)) return;
     const values = {};
     for (const field of interaction.fields ?? []) {
       const val = String(authCredentialValues[field.name] ?? "").trim();
       if (!val) {
-        authError = "Enter " + field.label + " to continue.";
+        authErrors.set(p.id, "Enter " + field.label + " to continue.");
         return;
       }
       values[field.name] = val;
     }
-    authError = null;
-    authCall = {
-      key: invoke("threads.providerAuthRespond", {
-        instanceId: p.id,
-        flowId: authState.flowId,
-        interactionId: interaction.id,
-        response: { type: "credentials", values },
-      }),
+    authErrors.delete(p.id);
+    const key = invoke("threads.providerAuthRespond", {
+      instanceId: p.id,
+      flowId: state.flowId,
+      interactionId: interaction.id,
+      response: { type: "credentials", values },
+    });
+    authCalls.set(key, {
       action: "respond",
       instanceId: p.id,
-    };
+      flowId: state.flowId,
+    });
   }
 
   function signOutProvider(p) {
-    if (!ctx.connected || !p || authCall) return;
-    authError = null;
+    if (!ctx.connected || !p || activeAuthCall(p.id)) return;
+    dropProviderAuth(p.id);
     confirmLogoutFor = null;
     ensureAuthSub(p.id);
-    authCall = {
-      key: invoke("threads.providerAuthLogout", { instanceId: p.id }),
+    const key = invoke("threads.providerAuthLogout", { instanceId: p.id });
+    authCalls.set(key, {
       action: "logout",
       instanceId: p.id,
-    };
+    });
   }
 
   function select(id) {
     if (selectedId !== id) {
-      clearAuthState();
+      stopAuthSub();
+      clearAuthInputs();
     }
     selectedId = id;
     checkedAccount = false;
@@ -573,6 +713,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
     fallbackPicker = false;
     writerPicker = false;
     modelDrag = null;
+    resumeAuth();
   }
 
   function hideTransient() {
@@ -582,17 +723,44 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
     writerPicker = false;
     copied = false;
     addModal = null;
-    authMethodOpen = false;
-    confirmLogoutFor = null;
     presetSub = null;
     presetDrag = null;
     modelDrag = null;
     stopAuthSub();
+    clearAuthInputs();
   }
 
-  function runtimeChanged(extensions) {
+  function accountRuntimes(driver, settings) {
+    const { extension, program } = runtimes[driver];
+    const read = (field) => settings.get(extension + "." + field)?.value;
+    const result = new Map();
+    for (const entry of [{ id: driver }, ...instancesFor(extension, settings)]) {
+      result.set(
+        entry.id,
+        JSON.stringify([
+          entry.program?.trim() || read("program")?.trim() || program,
+          entry.launchArguments ?? read("launchArguments") ?? "",
+          (entry.home ?? (entry.id === driver ? read("home") : ""))?.trim() ?? "",
+        ]),
+      );
+    }
+    return result;
+  }
+
+  function runtimeChanged(extensions, previous) {
     for (const extension of extensions) pendingProbes.add(extension);
-    clearAuthState();
+    catalogEpoch++;
+    pendingRefresh = false;
+    for (const [driver, { extension }] of Object.entries(runtimes)) {
+      if (!extensions.includes(extension)) continue;
+      const next = accountRuntimes(driver, ctx.byId);
+      for (const [id, before] of accountRuntimes(driver, previous)) {
+        if (next.get(id) === before) continue;
+        if (authSub?.instanceId === id) stopAuthSub();
+        if (selectedId === id) clearAuthInputs();
+        dropProviderAuth(id);
+      }
+    }
     revealed = null;
     checkedAccount = false;
     providers = null;
@@ -609,16 +777,21 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
     const extension =
       extensionOverride ?? runtimeFor(p)?.extension ?? (acp(p) ? "agent-acp" : null);
     const check = pendingProbes.values().next().value ?? (probe ? extension : null);
+    if (!check) pendingRefresh = false;
     request = {
       key: invoke(check ? check + ".refresh" : "threads.providers", {}),
       check,
       account: p?.id,
+      epoch: catalogEpoch,
     };
   }
 
   function start(initialProvider) {
     providers = null;
     request = null;
+    catalogEpoch++;
+    pendingRefresh = false;
+    pendingProbes.clear();
     saving = null;
     error = null;
     savedModels.clear();
@@ -629,6 +802,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
     addModal = null;
     addSearch = "";
     addSearchVersion++;
+    clearAuthState();
     select(initialProvider ?? ctx.preferences?.[defaultModel]?.instanceId);
     refresh();
   }
@@ -656,11 +830,12 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
 
   function receive(frame) {
     if (authSub && frame.id === authSub.key) {
+      const subInstanceId = authSub.instanceId;
       if (frame.chunk && Array.isArray(frame.result)) {
         for (const entry of frame.result) {
           const item = entry?.item ?? entry;
-          if (item && item.instanceId === selectedId) {
-            applyAuthState(item);
+          if (item && item.instanceId === subInstanceId && item.instanceId === selectedId) {
+            applyAuthState(item, { source: "stream" });
           }
         }
       } else if (frame.done || frame.error) {
@@ -668,30 +843,54 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
       }
       return true;
     }
-    if (authCall && frame.id === authCall.key) {
-      const { action, instanceId } = authCall;
-      authCall = null;
+    if (authCalls.has(frame.id)) {
+      const { action, instanceId, flowId, completion } = authCalls.get(frame.id);
+      authCalls.delete(frame.id);
+      const retired = flowId && retiredFlowIds.has(flowId);
       if (frame.error) {
-        authError = rpc.reason(
-          frame.error,
-          action === "logout"
-            ? "Could not sign out. Try again."
-            : "Sign-in could not be completed. Try again.",
-        );
+        if (!retired) {
+          authErrors.set(
+            instanceId,
+            rpc.reason(
+              frame.error,
+              action === "logout"
+                ? "Could not sign out. Try again."
+                : "Sign-in could not be completed. Try again.",
+            ),
+          );
+        }
       } else if (frame.result) {
-        if (instanceId === selectedId) applyAuthState(frame.result);
-        if (action === "logout") refresh(false);
+        if (completion && completion.flowId && completion.flowId !== frame.result.flowId) {
+          retiredFlowIds.add(completion.flowId);
+        }
+        const result =
+          completion && completion.flowId === frame.result.flowId ? completion : frame.result;
+        const applied = applyAuthState(result, {
+          source: "rpc",
+          callFlowId: flowId ?? null,
+          callAction: action,
+        });
+        if (action === "logout") {
+          invalidateProviderAfterAuth(instanceId, { signedOut: true });
+        } else if (applied && instanceId === selectedId && isAuthActive(result)) {
+          ensureAuthSub(instanceId);
+        }
       }
       return true;
     }
     if (request && frame.id === request.key) {
-      const { check, account } = request;
+      const { check, account, epoch } = request;
       request = null;
-      if (frame.error) error = "Couldn’t check providers. Try again.";
-      else if (check) {
+      if (frame.error) {
+        if (check) pendingProbes.delete(check);
+        error = "Couldn’t check providers. Try again.";
+        if (pendingRefresh) refresh(false);
+      } else if (check) {
         pendingProbes.delete(check);
         checkedAccount = account === selectedId;
         refresh();
+      } else if (epoch !== catalogEpoch) {
+        refresh(false);
       } else {
         providers = frame.result.toSorted((a, b) => Number(hasModels(b)) - Number(hasModels(a)));
         const visible = configuredProviders();
@@ -699,6 +898,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
         if (!current) {
           select((visible.find(setupOption) ?? visible[0] ?? providers[0])?.id);
         }
+        if (pendingProbes.size || pendingRefresh) refresh();
       }
       return true;
     }
@@ -747,14 +947,18 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
       revealed = null;
       done?.();
     }
-    if (pendingProbes.size) refresh();
+    if (pendingProbes.size || pendingRefresh) refresh();
     return true;
   }
 
   function disconnect() {
     if (saving) error = "Connection lost. Check the setting before trying again.";
     request = null;
+    catalogEpoch++;
+    pendingRefresh = false;
+    pendingProbes.clear();
     saving = null;
+    connectingId = null;
     pendingEnabled = undefined;
     pendingHidden = undefined;
     pendingInstances = {};
@@ -966,6 +1170,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
     if (info && !info.defaultInstance) {
       const next = instancesFor(info.extension).filter((entry) => entry.id !== p.id);
       save(info.extension + ".instances", next, () => {
+        dropProviderAuth(p.id);
         select(p.driver);
         refresh(true, info.extension);
       });
@@ -977,7 +1182,10 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
         save(
           acpAgentsKey,
           list.filter((entry) => entry.id !== p.id),
-          () => refresh(true, "agent-acp"),
+          () => {
+            dropProviderAuth(p.id);
+            refresh(true, "agent-acp");
+          },
         );
       }
     }
@@ -997,7 +1205,11 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
   }
 
   function activeAuthFor(p) {
-    return authState && authState.instanceId === p?.id ? authState : null;
+    return p?.id ? (authStates.get(p.id) ?? null) : null;
+  }
+
+  function authErrorFor(instanceId) {
+    return instanceId ? (authErrors.get(instanceId) ?? null) : null;
   }
 
   function authSection(p, { showRefresh = true, showRemove = false } = {}) {
@@ -1052,6 +1264,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
       showMethodPicker && authMethodOpen && !offline()
         ? anchored(
             {
+              key: methodTriggerKey + "-popover",
               anchor: methodTriggerKey,
               side: "bottom",
               align: "end",
@@ -1093,13 +1306,17 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
         })
       : null;
 
+    const pendingCall = activeAuthCall(p.id);
     if (ctx.machineDefaults) return remove;
     const controls = [];
     if (canAuth) {
       if (activeFlow) {
         if (url) {
+          const openKey = (state.flowId ?? p.id) + "\0" + url;
+          const autoOpen = !autoOpenedFlows.has(openKey);
+          if (autoOpen) autoOpenedFlows.add(openKey);
           controls.push(
-            openUrl({ key: "provider-auth-open-" + state.flowId, url, autoOpen: true }, [
+            openUrl({ key: "provider-auth-open-" + state.flowId, url, autoOpen }, [
               button({
                 key: "provider-auth-open-browser",
                 title: "Open browser",
@@ -1132,13 +1349,13 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
             key: "provider-auth-cancel",
             title: "Cancel",
             compact: true,
-            disabled: offline() || !!authCall || !state?.flowId,
+            disabled: offline() || !!pendingCall || !state?.flowId,
             onPress: () => cancelSignIn(p),
           }),
         );
       } else {
         if (showMethodPicker) {
-          const methodDisabled = offline() || !!authCall;
+          const methodDisabled = offline() || !!pendingCall;
           controls.push(
             row(
               {
@@ -1179,7 +1396,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
               key: "provider-change-account",
               title: "Change account",
               compact: true,
-              disabled: offline() || !!authCall,
+              disabled: offline() || !!pendingCall,
               onPress: () => startSignIn(p),
             }),
           );
@@ -1189,7 +1406,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
                 key: "provider-sign-out",
                 title: "Sign out",
                 compact: true,
-                disabled: offline() || !!authCall,
+                disabled: offline() || !!pendingCall,
                 onPress: () => {
                   confirmLogoutFor = p.id;
                 },
@@ -1204,7 +1421,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
               title: retry ? "Retry sign-in" : "Sign in",
               compact: true,
               primary: true,
-              disabled: offline() || !!authCall,
+              disabled: offline() || !!pendingCall,
               onPress: () => startSignIn(p),
             }),
           );
@@ -1222,11 +1439,12 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
           })
         : null;
 
+    const showEmail = !activeFlow && isSignedIn && !!email;
     const summary = col({ grow: 1, minW: 0, gap: 2, clip: true }, [
       label("Account", "body", { color: "text-strong", shrink: false }),
       row({ w: "full", align: "center", gap: 6, minW: 0 }, [
-        isSignedIn && email ? privateValue("account", "account", email, "meta") : null,
-        isSignedIn && email && statusDetail
+        showEmail ? privateValue("account", "account", email, "meta") : null,
+        showEmail && statusDetail
           ? label("·", "meta", { color: "text-weaker", shrink: false })
           : null,
         statusDetail
@@ -1238,8 +1456,8 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
                   : "text-weak",
               grow: 1,
               minW: 0,
-              truncate: isSignedIn && !!email,
-              wrap: !(isSignedIn && email),
+              truncate: showEmail,
+              wrap: !showEmail,
             })
           : null,
       ]),
@@ -1257,16 +1475,6 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
         methodDropdown,
       ]),
     ];
-
-    if (confirmLogoutFor === p.id) {
-      blocks.push(
-        label(
-          "Signing out stops any running threads using this account. Your thread history stays.",
-          "meta",
-          { color: "status-warning", wrap: true },
-        ),
-      );
-    }
 
     if (interaction?.type === "deviceCode") {
       blocks.push(
@@ -1345,7 +1553,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
               minW: 0,
               onChange: ({ text }) => {
                 authCallbackText = text;
-                authError = null;
+                authErrors.delete(p.id);
               },
               onSubmit: () => completeSignIn(p),
             }),
@@ -1354,7 +1562,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
               title: "Continue",
               compact: true,
               primary: true,
-              disabled: offline() || !!authCall,
+              disabled: offline() || !!pendingCall,
               onPress: () => completeSignIn(p),
             }),
           ],
@@ -1389,7 +1597,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
                 minW: 0,
                 onChange: ({ text }) => {
                   authCredentialValues = { ...authCredentialValues, [field.name]: text };
-                  authError = null;
+                  authErrors.delete(p.id);
                 },
                 onSubmit: () => respondCredentials(p, interaction),
               }),
@@ -1399,7 +1607,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
                     title: "Connect",
                     compact: true,
                     primary: true,
-                    disabled: offline() || !!authCall,
+                    disabled: offline() || !!pendingCall,
                     onPress: () => respondCredentials(p, interaction),
                   })
                 : null,
@@ -1410,13 +1618,13 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
     }
 
     const failedDetail =
-      authError || (state?.phase === "failed" && state.message ? state.message : null);
+      authErrorFor(p.id) || (state?.phase === "failed" && state.message ? state.message : null);
     if (failedDetail) {
       blocks.push(
         feedback("provider-auth-error-" + p.id, failedDetail, {
           dismiss: () => {
-            authError = null;
-            if (authState?.phase === "failed") authState = null;
+            authErrors.delete(p.id);
+            if (authStates.get(p.id)?.phase === "failed") authStates.delete(p.id);
           },
         }),
       );
@@ -1816,8 +2024,8 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
     const state = activeAuthFor(p);
     return (
       authMethodsFor(p).length > 1 ||
-      !!authCall ||
-      !!authError ||
+      !!activeAuthCall(p.id) ||
+      !!authErrorFor(p.id) ||
       isAuthActive(state) ||
       state?.phase === "failed"
     );
@@ -1826,7 +2034,13 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
   function connect(p) {
     select(p.id);
     connectingId = p.id;
-    if (p.canAuthenticate === true && authMethodsFor(p).length <= 1) startSignIn(p);
+    if (
+      p.canAuthenticate === true &&
+      authMethodsFor(p).length <= 1 &&
+      !isAuthActive(activeAuthFor(p))
+    ) {
+      startSignIn(p);
+    }
   }
 
   function recheck(p) {
@@ -1837,12 +2051,12 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
   function connectAction(p) {
     if (hasModels(p) || (signInOpen(p) && p.canAuthenticate === true)) return null;
     const signedOut = p.installed !== false && p.auth?.status === "unauthenticated";
-    const checking = signedOut && connectingId === p.id;
+    const checking = signedOut && connectingId === p.id && p.canAuthenticate !== true;
     return button({
       key: "setup-connect-" + p.id,
       title: !signedOut ? "Refresh" : checking ? "Check sign-in" : "Sign in",
       compact: true,
-      disabled: busy() || !!authCall,
+      disabled: busy() || !!activeAuthCall(p.id),
       onPress: () => (signedOut && !checking ? connect(p) : recheck(p)),
     });
   }
@@ -2088,7 +2302,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
     const compact = width < 380;
     const accentRow = compact ? col : row;
     const info = runtimeFor(p);
-    const usage = usageRows(p.usageLimits, "provider-usage-");
+    const usage = ready(p) ? usageRows(p.usageLimits, "provider-usage-") : [];
     const isAcp = acp(p);
     const customCfg = instanceConfigFor(p);
     const isCustomInstance = (info && !info.defaultInstance) || (isAcp && !!customCfg);
@@ -2722,12 +2936,12 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
         ? confirmDialog({
             key: "provider-logout-dialog",
             title: "Sign out of " + p.name + "?",
-            message: "You’ll need to sign in again to run threads with this provider.",
+            message: "Signing out stops active runs on this account. Your thread history stays.",
             cancelKey: "provider-logout-cancel",
             confirmKey: "provider-logout-confirm",
             confirmTitle: "Sign out",
             confirmSymbol: null,
-            disabled: offline() || !!authCall,
+            disabled: offline() || !!activeAuthCall(p.id),
             focusReturn: "provider-sign-out",
             onCancel: () => {
               confirmLogoutFor = null;
@@ -2740,6 +2954,8 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
 
   return {
     start,
+    refresh,
+    resumeAuth,
     runtimeChanged,
     receive,
     disconnect,
@@ -2776,23 +2992,31 @@ module.exports.settings = function providerSettings(host) {
     },
     onShow(state) {
       const previous = ctx.byId;
+      const wasConnected = ctx.connected;
       ctx.machineDefaults = state.machineDefaults;
       ctx.defaultsPending = state.machineDefaults && state.busy;
       ctx.connected = state.connected;
       ctx.spaceLayer = state.spaceLayer;
       ctx.byId = state.byId;
       ctx.preferences = Object.fromEntries(state.settings.map(({ id, value }) => [id, value]));
+      let reloaded = false;
       if (page && ctx.connected && !ctx.machineDefaults) {
         const changed = state.settings.filter(({ extensionId, id, layer: scope, value }) => {
           if (!managedExtensions.has(extensionId)) return false;
-          const before = previous.get(id);
+          const before = previous?.get(id);
           return (
             !before ||
             before.layer !== scope ||
             (before.value !== value && JSON.stringify(before.value) !== JSON.stringify(value))
           );
         });
-        if (changed.length) page.runtimeChanged(changed.map((setting) => setting.extensionId));
+        if (changed.length) {
+          reloaded = true;
+          page.runtimeChanged(
+            changed.map((setting) => setting.extensionId),
+            previous,
+          );
+        }
       }
       if (!page && ctx.connected) {
         page = module.exports({
@@ -2804,6 +3028,9 @@ module.exports.settings = function providerSettings(host) {
           open: host.open,
         });
         page.start();
+      } else if (page && ctx.connected && !reloaded) {
+        if (!wasConnected) page.refresh();
+        else page.resumeAuth();
       }
     },
     receive(frame, unwrap) {
@@ -2814,6 +3041,8 @@ module.exports.settings = function providerSettings(host) {
     },
     render(state) {
       if (!page) return [];
+      ctx.machineDefaults = state.machineDefaults;
+      ctx.defaultsPending = state.machineDefaults && state.busy;
       ctx.connected = state.connected;
       ctx.spaceLayer = state.spaceLayer;
       ctx.byId = state.byId;

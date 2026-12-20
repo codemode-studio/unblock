@@ -12,8 +12,12 @@ import { expandHomePath } from "@unblock/provider-core/server/pathExpansion";
 import * as ProviderAuthFlow from "@unblock/provider-core/server/providerAuthFlow";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+
+import { codexHostEnvironment, effectiveHome, resolveHome } from "./environment.ts";
 
 export const CODEX_AUTH_METHODS: ReadonlyArray<ProviderAuthMethod> = [
   { id: "chatgpt", name: "ChatGPT account", description: null, type: "agent" },
@@ -45,6 +49,9 @@ export const makeCodexAuth = Effect.fn("CodexAuth.make")(function* (options: {
   readonly onChanged: Effect.Effect<void>;
 }) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const home = yield* HostProcess.HomeDirectory;
 
   const failure = (operation: string, detail: string, cause?: unknown) =>
     new ProviderSetupError({
@@ -57,16 +64,18 @@ export const makeCodexAuth = Effect.fn("CodexAuth.make")(function* (options: {
   const openClient = (operation: string) =>
     Effect.gen(function* () {
       const settings = options.getSettings();
-      const home = yield* HostProcess.HomeDirectory;
-      const environment = yield* HostProcess.Environment;
+      const userHome = yield* HostProcess.HomeDirectory;
+      const { environment, homePath } = yield* codexHostEnvironment(settings.homePath);
       const { client } = yield* withCodexAppServerClient({
-        binaryPath: expandHomePath(settings.binaryPath, home),
-        homePath: settings.homePath || undefined,
+        binaryPath: expandHomePath(settings.binaryPath, userHome),
+        homePath: homePath || undefined,
         launchArgs: settings.launchArgs || undefined,
         environment,
         cwd: process.cwd(),
       }).pipe(
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(Path.Path, path),
         Effect.mapError((cause) =>
           errorTag(cause) === "CodexAppServerSpawnError"
             ? failure(operation, "Codex is not installed. Install Codex, then sign in.", cause)
@@ -85,6 +94,19 @@ export const makeCodexAuth = Effect.fn("CodexAuth.make")(function* (options: {
     methodId: string,
     context: ProviderAuthFlow.ProviderAuthFlowContext,
   ) {
+    const configuredHome = resolveHome(
+      options.getSettings().homePath,
+      yield* HostProcess.HomeDirectory,
+    );
+    if (configuredHome) {
+      yield* fileSystem
+        .makeDirectory(configuredHome, { recursive: true, mode: 0o700 })
+        .pipe(
+          Effect.mapError((cause) =>
+            failure("start", "Could not prepare the Codex home folder.", cause),
+          ),
+        );
+    }
     const client = yield* openClient("start");
     const stopped = client.awaitTermination.pipe(
       Effect.mapError((cause) =>
@@ -191,6 +213,16 @@ export const makeCodexAuth = Effect.fn("CodexAuth.make")(function* (options: {
 
   const logout = Effect.scoped(
     Effect.gen(function* () {
+      const configuredHome = resolveHome(
+        options.getSettings().homePath,
+        yield* HostProcess.HomeDirectory,
+      );
+      if (
+        configuredHome &&
+        !(yield* fileSystem.exists(configuredHome).pipe(Effect.orElseSucceed(() => false)))
+      ) {
+        return;
+      }
       const client = yield* openClient("logout");
       yield* client
         .request("account/logout", undefined)
@@ -209,11 +241,12 @@ export const makeCodexAuth = Effect.fn("CodexAuth.make")(function* (options: {
     Effect.as("Signed out of Codex."),
   );
 
+  const hostEnv = yield* HostProcess.Environment;
   const controller: ProviderAuthController = yield* ProviderAuthFlow.make({
     instanceId: options.instanceId,
     credentialBinding: {
       owner: "provider",
-      key: `codex:${options.getSettings().homePath.trim() || "default"}`,
+      key: `codex:${effectiveHome(options.getSettings().homePath, home, hostEnv)}`,
     },
     methods: Effect.succeed(CODEX_AUTH_METHODS),
     defaultMethodId: "chatgpt",

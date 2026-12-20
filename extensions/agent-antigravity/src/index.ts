@@ -152,11 +152,11 @@ export default Extension.make({
           current && JSON.stringify(current.chosen) === JSON.stringify(chosen)
             ? current
             : undefined;
-        const usage = reusable?.usage ?? Provider.reportedUsageLimits();
-        if (initialUsageLimits !== undefined) {
-          yield* usage.replace(initialUsageLimits);
+        if (current?.key === key) {
+          yield* current.usage.replace(initialUsageLimits);
+          return descriptor;
         }
-        if (current?.key === key) return descriptor;
+        const usage = Provider.reportedUsageLimits(initialUsageLimits);
         if (current !== undefined) yield* Scope.close(current.scope, Exit.void);
         if (current && !reusable) yield* Scope.close(current.authScope, Exit.void);
         const scope = yield* Scope.fork(outer);
@@ -183,6 +183,7 @@ export default Extension.make({
           implementation: {
             adapter: adapterFor(chosen, identity),
             usageLimits: usage.usageLimits,
+            usageChanges: usage.usageChanges,
             auth,
           },
         }).pipe(Scope.provide(scope));
@@ -237,8 +238,11 @@ export default Extension.make({
     }
     const { started } = yield* Extensions.Extensions;
     yield* Effect.andThen(started, refresh).pipe(Effect.ignore, Effect.forkScoped);
-    yield* Command.handle(Refresh, () =>
-      refresh.pipe(Effect.mapError((cause) => new Command.Failure({ reason: cause.message }))),
+    yield* Command.handle(Refresh, (_, caller) =>
+      refresh.pipe(
+        Effect.map(Provider.descriptorFor(caller)),
+        Effect.mapError((cause) => new Command.Failure({ reason: cause.message })),
+      ),
     );
     yield* Stream.unwrap(Setting.changes()).pipe(
       Stream.filter(

@@ -1,4 +1,8 @@
-import { type ProviderSessionId, ProviderSetupError } from "@unblock/orchestration-contracts";
+import {
+  type ProviderInstanceId,
+  type ProviderSessionId,
+  ProviderSetupError,
+} from "@unblock/orchestration-contracts";
 import * as OrchestrationRuntime from "@unblock/orchestration/host/OrchestrationRuntime";
 import * as ProviderAdapter from "@unblock/provider-core/server/ProviderAdapter";
 import { ExtensionPoint, Registry } from "@unblock/sdk";
@@ -17,6 +21,8 @@ import * as Provider from "./provider.ts";
 type Adapter = ProviderAdapter.ProviderAdapterV2["Service"];
 type Contribution = ExtensionPoint.Contribution<Provider.Descriptor, Provider.Implementation>;
 
+type Auth = NonNullable<Provider.Implementation["auth"]>;
+const isSetupError = Schema.is(ProviderSetupError);
 const isDescriptor = Schema.is(Provider.Descriptor);
 const BUILD_TIMEOUT = "30 seconds";
 
@@ -24,7 +30,29 @@ const endingSessionsWhenGone = (
   contribution: Contribution,
   adapter: Adapter,
   gone: Deferred.Deferred<void>,
+  checkPeers: (
+    id: ProviderInstanceId,
+    auth: Auth,
+  ) => Effect.Effect<ReadonlyArray<Auth>, ProviderSetupError>,
 ): Adapter => {
+  const { auth } = contribution.implementation;
+  const open: Adapter["openSession"] = (input) => {
+    if (!auth) return adapter.openSession(input);
+    const start = checkPeers(adapter.instanceId, auth).pipe(
+      Effect.andThen(() => adapter.openSession(input)),
+    );
+    return (auth.withAccess?.(start) ?? start).pipe(
+      Effect.mapError((cause) =>
+        isSetupError(cause)
+          ? new ProviderAdapter.ProviderAdapterOpenSessionError({
+              driver: adapter.driver,
+              providerSessionId: input.providerSessionId,
+              cause,
+            })
+          : cause,
+      ),
+    );
+  };
   const failWhenGone = (providerSessionId: ProviderSessionId) =>
     Stream.interruptWhen(
       Deferred.await(gone).pipe(
@@ -46,7 +74,7 @@ const endingSessionsWhenGone = (
   return {
     ...adapter,
     openSession: (input) =>
-      Effect.map(adapter.openSession(input), (session) => {
+      Effect.map(open(input), (session) => {
         const { subscribeEvents } = session;
         return {
           ...session,
@@ -85,7 +113,30 @@ export const make = Effect.gen(function* () {
   const shownRef = yield* SubscriptionRef.make<ReadonlyArray<Provider.Descriptor>>([]);
   let listed: ReadonlyArray<Provider.Descriptor> = [];
   let usage = new Map<string, NonNullable<Provider.Implementation["usageLimits"]>>();
-  let authControllers = new Map<string, NonNullable<Provider.Implementation["auth"]>>();
+  let usageChanges: ReadonlyArray<NonNullable<Provider.Implementation["usageChanges"]>> = [];
+  let authControllers = new Map<string, Auth>();
+  const checkPeers = (instanceId: ProviderInstanceId, auth: Auth) =>
+    Effect.gen(function* () {
+      const binding = auth.credentialBinding;
+      const peers: Array<Auth> = [];
+      if (!binding) return peers;
+      for (const peer of authControllers.values()) {
+        if (
+          peer === auth ||
+          peer.credentialBinding?.key !== binding.key ||
+          peer.credentialBinding.owner !== binding.owner
+        )
+          continue;
+        if (peer.isChangingCredentials && (yield* peer.isChangingCredentials))
+          return yield* new ProviderSetupError({
+            instanceId,
+            operation: "session",
+            detail: "Provider sign-in is changing. Try again after it finishes.",
+          });
+        peers.push(peer);
+      }
+      return peers;
+    });
   let catchUp: Effect.Effect<void> = Effect.void;
   const withUsage = (descriptor: Provider.Descriptor) => {
     const read = usage.get(descriptor.id);
@@ -106,7 +157,20 @@ export const make = Effect.gen(function* () {
         Effect.suspend(() => catchUp),
         SubscriptionRef.changes(shownRef),
       ),
-    ).pipe(Stream.mapEffect((shown) => Effect.forEach(shown, withUsage))),
+    ).pipe(
+      Stream.switchMap((shown) => {
+        const snapshots = Effect.forEach(shown, withUsage);
+        return usageChanges.length === 0
+          ? Stream.fromEffect(snapshots)
+          : Stream.zipLatestAll(...usageChanges).pipe(Stream.mapEffect(() => snapshots));
+      }),
+    ),
+    stopPeerSessions: (id: ProviderInstanceId, auth: Auth) =>
+      checkPeers(id, auth).pipe(
+        Effect.flatMap((peers) =>
+          Effect.forEach(peers, (peer) => peer.invalidate ?? Effect.void, { discard: true }),
+        ),
+      ),
     authFor: (id: string) =>
       Effect.suspend(() => catchUp).pipe(
         Effect.andThen(Effect.sync(() => authControllers.get(id))),
@@ -185,7 +249,7 @@ export const make = Effect.gen(function* () {
             writer !== undefined && Exit.isSuccess(writer) ? writer.value : undefined;
           const offered = yield* Scope.fork(scope);
           yield* adapters
-            .add(endingSessionsWhenGone(owner.contribution, adapter, owner.gone), {
+            .add(endingSessionsWhenGone(owner.contribution, adapter, owner.gone, checkPeers), {
               supportedRuntimeModes: descriptor.supportedRuntimeModes,
               textGeneration,
             })
@@ -248,6 +312,9 @@ export const make = Effect.gen(function* () {
               const read = owner.contribution.implementation.usageLimits;
               return read === undefined ? [] : [[id, read] as const];
             }),
+          );
+          usageChanges = [...owners.values()].flatMap(
+            ({ contribution }) => contribution.implementation.usageChanges ?? [],
           );
           authControllers = new Map(
             [...owners].flatMap(([id, owner]) => {

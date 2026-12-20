@@ -1,11 +1,6 @@
 import * as NodePath from "node:path";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import {
-  THREAD_CREDENTIAL_ENV,
-  THREAD_HOME_ENV,
-  THREAD_SOCKET_ENV,
-} from "@unblock/contracts/kernel";
 import type { ServerProviderAuth, ServerProviderModel } from "@unblock/orchestration-contracts";
 import * as HostProcess from "@unblock/orchestration-shared/HostProcess";
 import { resolveSelfInvocation } from "@unblock/orchestration-shared/nodeRuntime";
@@ -53,37 +48,17 @@ import {
   type Probed,
   splitLaunchArguments,
 } from "./grok.ts";
+import { hostEnvironment, resolveHome } from "./environment.ts";
 
 const PROBE_TIMEOUT = "10 seconds";
 const USAGE_TIMEOUT = "8 seconds";
 
 const firstLine = (text: string) => text.trim().split("\n")[0]?.trim() ?? "";
 
-const resolveHome = (rawHome: string, userHome: string): string => {
-  const trimmed = rawHome.trim();
-  return trimmed ? expandHomePath(trimmed, userHome) : "";
-};
-
 const resolveProgram = (rawProgram: string, userHome: string): string => {
   const trimmed = rawProgram.trim() || "grok";
   return expandHomePath(trimmed, userHome);
 };
-
-const hostEnvironment = (chosen: Chosen) =>
-  Effect.gen(function* () {
-    const {
-      [THREAD_CREDENTIAL_ENV]: _credential,
-      [THREAD_HOME_ENV]: _home,
-      [THREAD_SOCKET_ENV]: _socket,
-      ...base
-    } = yield* HostProcess.Environment;
-    const home = resolveHome(chosen.home, yield* HostProcess.HomeDirectory);
-    return {
-      ...base,
-      GROK_DISABLE_AUTOUPDATER: "1",
-      ...(home ? { GROK_HOME: home } : {}),
-    } satisfies NodeJS.ProcessEnv;
-  });
 
 const acpArgsFor = (chosen: Chosen): ReadonlyArray<string> => [
   "agent",

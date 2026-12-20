@@ -10,6 +10,7 @@ import { resolveSpawnCommand } from "@unblock/orchestration-shared/shell";
 import {
   makeClaudeEnvironment,
   mergeClaudeProcessEnvironment,
+  resolveClaudeHomePath,
 } from "@unblock/orchestration/provider/Drivers/ClaudeHome";
 import type { ProviderAuthController } from "@unblock/provider-core/server/auth";
 import { collectUint8StreamText } from "@unblock/provider-core/server/collectStreamText";
@@ -28,6 +29,8 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+
+import { claudeHostEnvironment } from "./environment.ts";
 
 export const CLAUDE_AUTH_METHODS: ReadonlyArray<ProviderAuthMethod> = [
   {
@@ -74,12 +77,12 @@ const quoteShellArgument = (value: string): string => `'${value.replaceAll("'", 
 
 const buildEnvironment = (settings: ClaudeSettings) =>
   Effect.gen(function* () {
-    const base = yield* mergeClaudeProcessEnvironment(
-      settings,
-      undefined,
-      yield* HostProcess.Environment,
+    const { environment: hostEnvironment, homePath } = yield* claudeHostEnvironment(
+      settings.homePath,
     );
-    return yield* makeClaudeEnvironment(settings, base);
+    const resolvedSettings: ClaudeSettings = { ...settings, homePath };
+    const base = yield* mergeClaudeProcessEnvironment(resolvedSettings, undefined, hostEnvironment);
+    return yield* makeClaudeEnvironment(resolvedSettings, base);
   });
 
 export const makeClaudeAuth = Effect.fn("ClaudeAuth.make")(function* (options: {
@@ -329,11 +332,13 @@ export const makeClaudeAuth = Effect.fn("ClaudeAuth.make")(function* (options: {
     return "Signed out of Claude Code.";
   });
 
+  const hostEnv = yield* HostProcess.Environment;
+  const effectiveHome = yield* resolveClaudeHomePath(options.getSettings(), hostEnv);
   const controller: ProviderAuthController = yield* ProviderAuthFlow.make({
     instanceId: options.instanceId,
     credentialBinding: {
       owner: "provider",
-      key: `claude:${options.getSettings().homePath.trim() || "default"}`,
+      key: `claude:${effectiveHome}`,
     },
     methods: Effect.succeed(CLAUDE_AUTH_METHODS),
     defaultMethodId: "claudeai",

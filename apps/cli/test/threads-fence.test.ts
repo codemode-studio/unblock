@@ -190,14 +190,9 @@ const repository = (name: string) => {
   return repo;
 };
 
-/**
- * Pairs a new key as a link at `level` by redeeming a link code over the
- * channel, and keeps that connection for the scope: what it runs comes from
- * the link, as `name`.
- */
-const linkAs = (name: string, level: AccessLevel) =>
+const linkAs = (name: string, level: AccessLevel, kind: "link" | "client" = "link") =>
   Effect.gen(function* () {
-    const { code } = yield* invoke<{ code: string }>("machines.pair", { kind: "link", level });
+    const { code } = yield* invoke<{ code: string }>("machines.pair", { kind, level });
     const key = yield* Effect.orDie(Identity.load(NodePath.join(home, "links", `${name}.key`)));
     const linked = yield* Effect.orDie(
       Remote.connect({
@@ -403,7 +398,7 @@ describe("work from a link", () => {
   );
 
   it(
-    "shows an agent's account to a person and a full-access link, never to a link below it, a thread's agent or an automation",
+    "shows provider emails only to the local person and full-access remote users",
     SLOW,
     async () => {
       const result = await run(
@@ -419,6 +414,9 @@ describe("work from a link", () => {
           );
           const full = yield* linkAs("account-full", "full-access");
           const below = yield* linkAs("account-below", "auto-accept-edits");
+          const remote = yield* linkAs("account-client", "read-only", "client");
+          const owner = yield* linkAs("account-owner", "full-access", "client");
+          const snapshot = Option.getOrThrow(yield* remote.firstOf("threads.providerChanges", {}));
           const { threadId } = yield* invoke<{ threadId: string }>("threads.create", {
             folder: folder(),
             modelSelection: scripted,
@@ -438,6 +436,9 @@ describe("work from a link", () => {
             automation,
             full: email(yield* full.call<Listed>("threads.providers", {}, "full-access")),
             below: email(yield* below.call<Listed>("threads.providers", {})),
+            remote: email(yield* remote.call<Listed>("threads.providers", {})),
+            remoteStream: email(snapshot.item as Listed),
+            owner: email(yield* owner.call<Listed>("threads.providers", {}, "full-access")),
             agent: email(asAgent),
           };
         }),
@@ -448,6 +449,9 @@ describe("work from a link", () => {
         automation: "hidden",
         full: "scripted@example.invalid",
         below: "hidden",
+        remote: "hidden",
+        remoteStream: "hidden",
+        owner: "scripted@example.invalid",
         agent: "hidden",
       });
     },

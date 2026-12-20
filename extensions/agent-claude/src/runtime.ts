@@ -1,9 +1,4 @@
 import {
-  THREAD_CREDENTIAL_ENV,
-  THREAD_HOME_ENV,
-  THREAD_SOCKET_ENV,
-} from "@unblock/contracts/kernel";
-import {
   type ClaudeSettings,
   DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER,
   type ModelSelection,
@@ -38,6 +33,7 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
 import { DEFAULT_IDENTITY, type Identity, type Probed } from "./claude.ts";
+import { claudeHostEnvironment } from "./environment.ts";
 
 const PROBE_TIMEOUT = "10 seconds";
 const AuthStatus = Schema.fromJsonString(
@@ -110,12 +106,14 @@ export const probe = Effect.fn("agent-claude.probe")(function* (
   settings: ClaudeSettings,
   scopedLimitNames?: Ref.Ref<ClaudeScopedLimitNames>,
 ) {
-  const base = yield* mergeClaudeProcessEnvironment(
-    settings,
-    undefined,
-    yield* HostProcess.Environment,
+  const { environment: hostEnvironment, homePath } = yield* claudeHostEnvironment(
+    settings.homePath,
   );
-  const environment = providerProbeEnvironment(yield* makeClaudeEnvironment(settings, base));
+  const resolvedSettings: ClaudeSettings = { ...settings, homePath };
+  const base = yield* mergeClaudeProcessEnvironment(resolvedSettings, undefined, hostEnvironment);
+  const environment = providerProbeEnvironment(
+    yield* makeClaudeEnvironment(resolvedSettings, base),
+  );
   const program = expandHomePath(settings.binaryPath, yield* HostProcess.HomeDirectory);
   const run = (args: ReadonlyArray<string>) =>
     spawnAndCollect(
@@ -170,12 +168,13 @@ export const probe = Effect.fn("agent-claude.probe")(function* (
       reason: `Claude Code is not signed in. Run \`${login}\` in a terminal, then agent-claude.refresh.`,
     } satisfies Probed;
   }
-  const isApiKey = status?.authMethod?.toLowerCase().replaceAll(/[\s_-]/g, "") === "apikey";
+  const normalizedMethod = status?.authMethod?.toLowerCase().replaceAll(/[\s_-]/g, "");
+  const skipsUsageProbe = normalizedMethod === "apikey" || normalizedMethod === "thirdparty";
   const usageLimits =
-    status?.loggedIn === true && !isApiKey
+    status?.loggedIn === true && !skipsUsageProbe
       ? yield* ClaudeUsage.probeClaudeUsageLimits(
-          { ...settings, binaryPath: program },
-          base,
+          { ...resolvedSettings, binaryPath: program },
+          providerProbeEnvironment(base),
           scopedLimitNames ?? (yield* makeClaudeScopedLimitNames),
         )
       : undefined;
@@ -193,16 +192,24 @@ export const adapterFor = (
   identity: Identity = DEFAULT_IDENTITY,
   scopedLimitNames?: Ref.Ref<ClaudeScopedLimitNames>,
 ) =>
-  ClaudeAdapterV2.createClaudeAdapterV2(
-    {
-      instanceId: identity.id,
-      displayName: identity.id === DEFAULT_IDENTITY.id ? undefined : identity.name,
-      environment: [],
-      enabled: true,
-      config: settings,
-    },
-    { onUsageLimits, ...(scopedLimitNames === undefined ? {} : { scopedLimitNames }) },
-  ).pipe(Effect.provide(ClaudeAdapterV2.layerQueryRunner));
+  Effect.gen(function* () {
+    const { environment: hostEnvironment, homePath } = yield* claudeHostEnvironment(
+      settings.homePath,
+    );
+    return yield* ClaudeAdapterV2.createClaudeAdapterV2(
+      {
+        instanceId: identity.id,
+        displayName: identity.id === DEFAULT_IDENTITY.id ? undefined : identity.name,
+        environment: [],
+        enabled: true,
+        config: { ...settings, homePath },
+      },
+      { onUsageLimits, ...(scopedLimitNames === undefined ? {} : { scopedLimitNames }) },
+    ).pipe(
+      Effect.provideService(HostProcess.Environment, hostEnvironment),
+      Effect.provide(ClaudeAdapterV2.layerQueryRunner),
+    );
+  });
 
 const smallModel = (identity: Identity): ModelSelection => ({
   instanceId: identity.id,
@@ -214,13 +221,19 @@ export const textGenerationFor = (
   identity: Identity = DEFAULT_IDENTITY,
 ) =>
   Effect.gen(function* () {
-    const {
-      [THREAD_CREDENTIAL_ENV]: _credential,
-      [THREAD_HOME_ENV]: _home,
-      [THREAD_SOCKET_ENV]: _socket,
-      ...environment
-    } = yield* mergeClaudeProcessEnvironment(settings, undefined, yield* HostProcess.Environment);
+    const { environment: hostEnvironment, homePath } = yield* claudeHostEnvironment(
+      settings.homePath,
+    );
+    const resolvedSettings: ClaudeSettings = { ...settings, homePath };
+    const environment = yield* mergeClaudeProcessEnvironment(
+      resolvedSettings,
+      undefined,
+      hostEnvironment,
+    );
     const binaryPath = expandHomePath(settings.binaryPath, yield* HostProcess.HomeDirectory);
-    const claude = yield* makeClaudeTextGeneration({ ...settings, binaryPath }, environment);
+    const claude = yield* makeClaudeTextGeneration(
+      { ...resolvedSettings, binaryPath },
+      environment,
+    );
     return TextWriter.withDefaultModel(claude, smallModel(identity));
   });

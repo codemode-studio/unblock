@@ -1873,6 +1873,9 @@ fn usage_reads_fresh_limits_on_open_and_never_shows_stale_amounts() {
         {"id":"codex","name":"Codex","driver":"codex","available":true},
         {"id":"claude","name":"Claude","driver":"claudeAgent","available":true,
          "usageLimits":{"checkedAt":"2026-12-19T10:00:00.000Z","windows":[],"needsUsageAccess":true}},
+        {"id":"work","name":"Work","driver":"codex","available":true,
+         "auth":{"status":"unauthenticated"},
+         "usageLimits":{"windows":[{"id":"session","label":"Session","usedPercent":94}]}},
         {"id":"grokBuild","name":"Grok Build","driver":"grokBuild","available":false}
     ]);
 
@@ -1885,6 +1888,10 @@ fn usage_reads_fresh_limits_on_open_and_never_shows_stale_amounts() {
     assert!(shows(&rt, "76%") && shows(&rt, "Session"));
     assert!(!shows(&rt, "99%"), "the weekly limit has already reset");
     assert!(shows(&rt, "Scripted") && shows(&rt, "Codex") && !shows(&rt, "Grok Build"));
+    assert!(
+        rt.find("usage-work").is_none(),
+        "signed-out accounts stay out of Usage"
+    );
     assert!(shows(&rt, "No usage reported"));
     assert!(shows(&rt, "Usage access required"));
     press(&mut rt, rune::Key::Escape);
