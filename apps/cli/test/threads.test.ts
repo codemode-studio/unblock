@@ -732,17 +732,22 @@ describe("the threads extension", () => {
               ...(cursor === undefined ? {} : { cursor }),
             });
           const pages: Array<HistoryPage> = [yield* history()];
-          const fromSnapshot = yield* history(snapshot.historyCursor ?? undefined);
+          yield* invoke("threads.rename", { threadId, title: "History review" });
+          if (!snapshot.historyCursor) throw new Error("Expected a snapshot history cursor.");
+          const fromSnapshot = yield* history(snapshot.historyCursor);
+          const fromCursor = fromSnapshot.nextCursor
+            ? yield* history(fromSnapshot.nextCursor)
+            : null;
           while (pages.at(-1)?.nextCursor != null) {
             pages.push(yield* history(pages.at(-1)?.nextCursor ?? undefined));
           }
           const older = pages.toReversed().flatMap((page) => page.items.map(({ item }) => item));
           const all = [...older, ...snapshot.projection.turnItems];
           const badCursor = yield* refusalOf(invoke("threads.history", { threadId, cursor: "x" }));
-          const start = (page: HistoryPage | undefined) =>
-            JSON.stringify([page?.items, page?.nextCursor, page?.hasMoreHistory]);
+          const contents = (page?: HistoryPage | null) => [page?.items, page?.hasMoreHistory];
+          expect(contents(fromSnapshot)).toEqual(contents(pages[0]));
+          expect(contents(fromCursor)).toEqual(contents(pages[1]));
           return {
-            sameStart: start(fromSnapshot) === start(pages[0]),
             pages: pages.length,
             capped: pages.every(
               (page) => Buffer.byteLength(JSON.stringify(page.items)) <= 256 * 1024 + 1024,
@@ -760,7 +765,6 @@ describe("the threads extension", () => {
 
       const turns = Array.from({ length: 12 }, (_, index) => index + 1);
       expect(result).toEqual({
-        sameStart: true,
         pages: 2,
         capped: true,
         last: false,
