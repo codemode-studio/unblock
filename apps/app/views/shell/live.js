@@ -27,7 +27,6 @@ let data = { rows: [], projects: [], olderSettled: [] };
 let snapshot = sidebar.indexSidebar(data, []);
 let selection;
 let restoring;
-let persistent = false;
 let offPage;
 let existenceCheck;
 let last;
@@ -568,7 +567,6 @@ module.exports = {
   setTypography: require("./view").setTypography,
   systemAppearance: pages.systemAppearance,
   restore(saved) {
-    persistent = true;
     restoring = saved ?? {};
     panels.restore(saved);
   },
@@ -825,7 +823,6 @@ module.exports = {
       update: pages.update,
     };
     snapshot.live = {
-      persistent,
       testKernel: chrome.testKernel,
       projects,
       projectsReady,

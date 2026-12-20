@@ -304,6 +304,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
   let providers;
   let selectedId;
   let request;
+  const pendingProbes = new Set();
   let saving;
   let error;
   let revealed;
@@ -576,6 +577,16 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
     stopAuthSub();
   }
 
+  function runtimeChanged(extensions) {
+    for (const extension of extensions) pendingProbes.add(extension);
+    clearAuthState();
+    revealed = null;
+    checkedAccount = false;
+    providers = null;
+    request = null;
+    refresh();
+  }
+
   function refresh(probe = false, extensionOverride = null) {
     if (!ctx.connected || request || saving) return;
     error = null;
@@ -584,8 +595,12 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
     const p = active();
     const extension =
       extensionOverride ?? runtimeFor(p)?.extension ?? (acp(p) ? "agent-acp" : null);
-    const check = probe && extension ? (p?.id ?? extension) : null;
-    request = { key: invoke(check ? extension + ".refresh" : "threads.providers", {}), check };
+    const check = pendingProbes.values().next().value ?? (probe ? extension : null);
+    request = {
+      key: invoke(check ? check + ".refresh" : "threads.providers", {}),
+      check,
+      account: p?.id,
+    };
   }
 
   function start(initialProvider) {
@@ -657,11 +672,12 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
       return true;
     }
     if (request && frame.id === request.key) {
-      const { check } = request;
+      const { check, account } = request;
       request = null;
       if (frame.error) error = "Couldn’t check providers. Try again.";
       else if (check) {
-        checkedAccount = check === selectedId;
+        pendingProbes.delete(check);
+        checkedAccount = account === selectedId;
         refresh();
       } else {
         providers = frame.result.toSorted((a, b) => Number(hasModels(b)) - Number(hasModels(a)));
@@ -718,6 +734,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
       revealed = null;
       done?.();
     }
+    if (pendingProbes.size) refresh();
     return true;
   }
 
@@ -1055,6 +1072,8 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
         }),
       );
     }
+
+    if (ctx.machineDefaults) return controls[0] ?? null;
 
     if (canAuth) {
       if (activeFlow) {
@@ -2273,7 +2292,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
               ]),
             ])
           : null,
-        usage.length
+        !ctx.machineDefaults && usage.length
           ? col({ key: "provider-usage", w: "full", gap: 6, py: 4, shrink: false }, [
               heading("Usage", 28),
               ...usage,
@@ -2568,7 +2587,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
         !managedExtensions.has(setting.extensionId),
     );
     return [
-      providers !== null && !p
+      !request && !p
         ? iconButton({
             key: "providers-refresh",
             title: "Refresh providers",
@@ -2635,10 +2654,12 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
                                 })
                               : null,
                           ]),
-                          label(status(item), "meta", {
-                            color: ready(item) ? "text-weak" : "status-warning",
-                            truncate: true,
-                          }),
+                          !ctx.machineDefaults
+                            ? label(status(item), "meta", {
+                                color: ready(item) ? "text-weak" : "status-warning",
+                                truncate: true,
+                              })
+                            : null,
                         ]),
                       ],
                     );
@@ -2792,6 +2813,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
 
   return {
     start,
+    runtimeChanged,
     receive,
     disconnect,
     hideTransient,
@@ -2826,10 +2848,20 @@ module.exports.settings = function providerSettings(host) {
       page?.disconnect();
     },
     onShow(state) {
+      const previous = ctx.byId;
+      ctx.machineDefaults = state.machineDefaults;
       ctx.connected = state.connected;
       ctx.spaceLayer = state.spaceLayer;
       ctx.byId = state.byId;
       ctx.preferences = Object.fromEntries(state.settings.map(({ id, value }) => [id, value]));
+      if (page && ctx.connected && !ctx.machineDefaults) {
+        const changed = state.settings.filter(({ extensionId, id, value }) => {
+          if (!managedExtensions.has(extensionId)) return false;
+          const before = previous.get(id)?.value;
+          return before !== value && JSON.stringify(before) !== JSON.stringify(value);
+        });
+        if (changed.length) page.runtimeChanged(changed.map((setting) => setting.extensionId));
+      }
       if (!page && ctx.connected) {
         page = module.exports({
           ctx,

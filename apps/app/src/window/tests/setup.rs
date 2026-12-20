@@ -571,6 +571,61 @@ fn open_provider_settings() -> (Runtime<Window>, Receiver<Value>) {
 }
 
 #[test]
+fn provider_accounts_require_a_specific_space() {
+    let (mut rt, rx) = open_provider_settings();
+    assert!(rt.find("provider-reveal-account").is_some());
+    setup_click(&mut rt, "settings-space");
+    let _ = next_page_rpc(&rx, "spaces.list");
+    setup_click(&mut rt, "settings-machine-defaults");
+    let read = next_page_rpc(&rx, "settings.list");
+    reply(
+        &mut rt,
+        &read,
+        json!([
+            {"id":"agent-codex.program","extensionId":"agent-codex","title":"Executable","schema":{"type":"string"},"default":"codex","value":"codex","layer":"user","ui":{"page":"providers","mono":true}}
+        ]),
+    );
+    let mut catalog = setup_catalog();
+    catalog[2]["canAuthenticate"] = json!(true);
+    catalog[2]["canLogout"] = json!(true);
+    reply(&mut rt, &next_page_rpc(&rx, "threads.providers"), catalog);
+    assert!(rt.find("setting-input-agent-codex.program").is_some());
+    assert!(rt.find("provider-sign-out").is_none());
+    assert!(rt.find("provider-reveal-account").is_none());
+    setup_click(&mut rt, "provider-claudeAgent");
+    assert!(rt.find("provider-copy-command").is_none());
+}
+
+#[test]
+fn provider_launch_changes_hide_the_previous_account_until_rechecked() {
+    let (mut rt, rx) = open_provider_settings();
+    setup_click(&mut rt, "provider-reveal-account");
+    assert!(shows(&rt, "private@example.test"));
+    rt.click("setting-input-agent-codex.program");
+    rt.paste("-other");
+    press(&mut rt, rune::Key::Enter);
+    rt.frame(0.2);
+    let write = next_page_rpc(&rx, "settings.set");
+    reply(
+        &mut rt,
+        &write,
+        json!({
+            "id":"agent-codex.program","extensionId":"agent-codex","title":"Executable","schema":{"type":"string"},"default":"codex","value":"codex-other","layer":"space","ui":{"page":"providers","mono":true}
+        }),
+    );
+    assert!(rt.find("provider-reveal-account").is_none());
+    let probe = next_page_rpc(&rx, "agent-codex.refresh");
+    reply(&mut rt, &probe, json!({}));
+    assert!(rt.find("provider-reveal-account").is_none());
+    let mut catalog = setup_catalog();
+    catalog[2]["auth"]["email"] = json!("other@example.test");
+    reply(&mut rt, &next_page_rpc(&rx, "threads.providers"), catalog);
+    assert!(!shows(&rt, "other@example.test"));
+    setup_click(&mut rt, "provider-reveal-account");
+    assert!(shows(&rt, "other@example.test"));
+}
+
+#[test]
 fn provider_login_uses_the_selected_spaces_executable_and_account_folder() {
     let (mut rt, _rx) = open_provider_settings();
     let clipboard = rune::clipboard::memory();
