@@ -1,4 +1,5 @@
 import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -9,6 +10,30 @@ import { expect, it } from "vite-plus/test";
 import { invoke, scripted, type ScriptedKernel, start } from "./scripted-kernel.ts";
 
 const main = NodeURL.fileURLToPath(new URL("../src/main.ts", import.meta.url));
+
+const checksumOf = (root: string, space: string) => {
+  const hash = NodeCrypto.createHash("sha256").update(JSON.stringify(space));
+  const visit = (relative: string) => {
+    const path = NodePath.join(root, relative);
+    const info = NodeFS.lstatSync(path);
+    if (info.isDirectory()) {
+      hash.update(JSON.stringify([relative, "directory"]));
+      for (const name of NodeFS.readdirSync(path).toSorted()) visit(NodePath.join(relative, name));
+      return;
+    }
+    hash.update(JSON.stringify([relative, info.mode & 0o100, info.size]));
+    hash.update(NodeFS.readFileSync(path));
+  };
+  visit("");
+  return hash.digest("hex");
+};
+
+const updateChecksum = (directory: string) => {
+  const manifestPath = NodePath.join(directory, "manifest.json");
+  const manifest = JSON.parse(NodeFS.readFileSync(manifestPath, "utf8"));
+  manifest.sha256 = checksumOf(NodePath.join(directory, "space"), manifest.space);
+  NodeFS.writeFileSync(manifestPath, JSON.stringify(manifest) + "\n", { mode: 0o600 });
+};
 
 const un = (home: string, args: string[], env: NodeJS.ProcessEnv = {}) =>
   NodeChildProcess.spawnSync(process.execPath, [main, ...args], {
@@ -239,6 +264,129 @@ it("rejects thread shells, symlinks and damaged backups without publishing parti
     expect(NodeFS.existsSync(named)).toBe(false);
     expect(NodeFS.readFileSync(database)).toEqual(before);
     expect(NodeFS.readdirSync(NodePath.dirname(space))).toEqual([".locks"]);
+  } finally {
+    await kernel.stop();
+  }
+}, 60_000);
+
+it("checkpoints workflows.sqlite WAL without copying -shm and rejects corrupt workflows.sqlite", async () => {
+  const kernel = await start("backup-workflows-");
+  const { home } = kernel;
+  const space = NodePath.join(home, "spaces", "default");
+  const snapshot = NodePath.join(home, "snapshot");
+  const corruptSnapshot = NodePath.join(home, "corrupt-snapshot");
+  const freshHome = NodePath.join(home, "fresh-home");
+  const corruptRestoreHome = NodePath.join(home, "corrupt-restore-home");
+  try {
+    expect(un(home, ["stop"]).status).toBe(0);
+    const workflowsDir = NodePath.join(space, "data", "workflows");
+    NodeFS.mkdirSync(workflowsDir, { recursive: true });
+    const workflowsDb = NodePath.join(workflowsDir, "workflows.sqlite");
+    const db = new DatabaseSync(workflowsDb);
+    try {
+      db.exec("PRAGMA journal_mode=WAL; CREATE TABLE probe AS SELECT 'wf-ok' AS value");
+      const backup = un(home, ["backup", snapshot]);
+      expect(backup.status, backup.stderr).toBe(0);
+      expect(NodeFS.readdirSync(NodePath.join(snapshot, "space/data/workflows"))).toEqual([
+        "workflows.sqlite",
+      ]);
+    } finally {
+      db.close();
+    }
+
+    NodeFS.writeFileSync(
+      NodePath.join(snapshot, "space/data/workflows/workflows.sqlite-shm"),
+      "old v1 index",
+    );
+    updateChecksum(snapshot);
+    const restored = un(freshHome, ["restore", snapshot]);
+    expect(restored.status, restored.stderr).toBe(0);
+    expect(NodeFS.readdirSync(NodePath.join(freshHome, "spaces/default/data/workflows"))).toEqual([
+      "workflows.sqlite",
+    ]);
+    const copy = new DatabaseSync(
+      NodePath.join(freshHome, "spaces/default/data/workflows/workflows.sqlite"),
+      { readOnly: true },
+    );
+    try {
+      expect(copy.prepare("SELECT value FROM probe").get()?.value).toBe("wf-ok");
+    } finally {
+      copy.close();
+    }
+
+    NodeFS.writeFileSync(workflowsDb, "corrupt workflow database");
+    const badBackup = un(home, ["backup", corruptSnapshot]);
+    expect(badBackup.status).toBe(1);
+    expect(badBackup.stderr).toContain("workflows.sqlite");
+    expect(NodeFS.existsSync(corruptSnapshot)).toBe(false);
+
+    NodeFS.writeFileSync(
+      NodePath.join(snapshot, "space/data/workflows/workflows.sqlite"),
+      "corrupt workflow database",
+    );
+    updateChecksum(snapshot);
+    const badRestore = un(corruptRestoreHome, ["restore", snapshot]);
+    expect(badRestore.status).toBe(1);
+    expect(badRestore.stderr).toContain("workflows.sqlite");
+    expect(NodeFS.existsSync(NodePath.join(corruptRestoreHome, "spaces/default"))).toBe(false);
+  } finally {
+    await kernel.stop();
+  }
+}, 60_000);
+
+it("rejects absent spaces, unexpected lock files and missing backup payloads without leaving ghost locks", async () => {
+  const kernel = await start("backup-safety-");
+  const { home } = kernel;
+  const ghostHome = NodePath.join(home, "ghost-home");
+  const freshHome = NodePath.join(home, "fresh-home");
+  const lockHome = NodePath.join(home, "lock-home");
+  const missingPayloadHome = NodePath.join(home, "missing-payload-home");
+  const snapshot = NodePath.join(home, "snapshot");
+  const lockSnapshot = NodePath.join(home, "lock-snapshot");
+  const incompleteSnapshot = NodePath.join(home, "incomplete-snapshot");
+  try {
+    const missingSpace = un(ghostHome, ["backup", snapshot, "--space", "ghost"]);
+    expect(missingSpace.status).toBe(1);
+    expect(missingSpace.stderr).toContain('Space "ghost" does not exist');
+    expect(NodeFS.existsSync(NodePath.join(ghostHome, "spaces"))).toBe(false);
+
+    const missingBackup = un(freshHome, ["restore", NodePath.join(home, "no-such-backup")]);
+    expect(missingBackup.status).toBe(1);
+    expect(NodeFS.existsSync(NodePath.join(freshHome, "spaces"))).toBe(false);
+
+    expect(un(home, ["stop"]).status).toBe(0);
+    expect(un(home, ["backup", snapshot]).status).toBe(0);
+
+    const wrongSpace = un(freshHome, ["restore", snapshot, "--space", "studio"]);
+    expect(wrongSpace.status).toBe(1);
+    expect(wrongSpace.stderr).toContain("--space default");
+    expect(NodeFS.existsSync(NodePath.join(freshHome, "spaces"))).toBe(false);
+
+    NodeFS.cpSync(snapshot, lockSnapshot, { recursive: true });
+    NodeFS.chmodSync(lockSnapshot, 0o700);
+    NodeFS.writeFileSync(NodePath.join(lockSnapshot, "space/desktop-drafts.lock"), "", {
+      mode: 0o600,
+    });
+    const lockedRestore = un(lockHome, ["restore", lockSnapshot]);
+    expect(lockedRestore.status).toBe(1);
+    expect(lockedRestore.stderr).toContain("Unexpected files");
+    expect(NodeFS.existsSync(NodePath.join(lockHome, "spaces"))).toBe(false);
+
+    NodeFS.mkdirSync(incompleteSnapshot, { mode: 0o700 });
+    NodeFS.copyFileSync(
+      NodePath.join(snapshot, "manifest.json"),
+      NodePath.join(incompleteSnapshot, "manifest.json"),
+    );
+    const missingPayload = un(missingPayloadHome, ["restore", incompleteSnapshot]);
+    expect(missingPayload.status).toBe(1);
+    expect(missingPayload.stderr).toContain("Missing space data");
+    expect(NodeFS.existsSync(NodePath.join(missingPayloadHome, "spaces"))).toBe(false);
+    NodeFS.symlinkSync(
+      NodePath.join(snapshot, "space"),
+      NodePath.join(incompleteSnapshot, "space"),
+    );
+    expect(un(missingPayloadHome, ["restore", incompleteSnapshot]).status).toBe(1);
+    expect(NodeFS.existsSync(NodePath.join(missingPayloadHome, "spaces"))).toBe(false);
   } finally {
     await kernel.stop();
   }

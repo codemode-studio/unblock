@@ -30,10 +30,13 @@ class BackupFailed extends Schema.TaggedError<BackupFailed>()("BackupFailed", {
   message: Schema.String,
 }) {}
 
+const workflowIndex = "data/workflows/workflows.sqlite-shm";
+
 const excluded = new Set([
   "identity",
   "access",
   "machines.json",
+  "desktop-drafts.lock",
   "data.db-shm",
   "data/threads/worktrees",
   "data/threads/caches",
@@ -44,6 +47,9 @@ const excluded = new Set([
 
 const exists = (path: string) => NodeFS.lstatSync(path, { throwIfNoEntry: false }) !== undefined;
 
+const excludedFile = (relative: string, name = relative) =>
+  excluded.has(relative) || name === "node_modules" || /^desktop[^/]*\.tmp$/.test(relative);
+
 const copySpace = (source: string, target: string, restoring: boolean) => {
   const copy = (relative: string) => {
     const from = NodePath.join(source, relative);
@@ -53,8 +59,8 @@ const copySpace = (source: string, target: string, restoring: boolean) => {
       if (relative !== "") NodeFS.mkdirSync(to, { mode: 0o700 });
       for (const name of NodeFS.readdirSync(from)) {
         const child = NodePath.join(relative, name);
-        if (!restoring && child === "desktop-drafts.lock") continue;
-        if (excluded.has(child) || name === "node_modules" || /^desktop[^/]*\.tmp$/.test(child)) {
+        if (!restoring && child === workflowIndex) continue;
+        if (excludedFile(child, name)) {
           if (restoring) throw new Error("Unexpected files in the backup. Use a trusted backup.");
           continue;
         }
@@ -98,11 +104,15 @@ const checksum = (root: string, space: string) => {
 };
 
 const checkDatabases = (root: string) => {
-  for (const file of ["data.db", "data/threads/userdata/statev2.sqlite"]) {
+  for (const file of [
+    "data.db",
+    "data/threads/userdata/statev2.sqlite",
+    "data/workflows/workflows.sqlite",
+  ]) {
     const path = NodePath.join(root, file);
     if (file !== "data.db" && !exists(path)) continue;
     try {
-      if (!NodeFS.statSync(path).isFile()) throw new Error();
+      if (!NodeFS.lstatSync(path).isFile()) throw new Error();
       const db = new DatabaseSync(path);
       try {
         db.exec("PRAGMA trusted_schema = OFF");
@@ -112,6 +122,7 @@ const checkDatabases = (root: string) => {
         ) {
           throw new Error();
         }
+        db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
       } finally {
         db.close();
       }
@@ -122,7 +133,11 @@ const checkDatabases = (root: string) => {
 };
 
 const readManifest = (directory: string) => {
-  const problem = problemWith(NodeFS.lstatSync(directory), "folder");
+  const folderInfo = NodeFS.lstatSync(directory, { throwIfNoEntry: false });
+  if (folderInfo === undefined) {
+    throw new Error(`Backup directory ${directory} does not exist.`);
+  }
+  const problem = problemWith(folderInfo, "folder");
   if (problem) throw new Error(`The backup ${problem}. Use a private backup folder (mode 700).`);
   const file = NodePath.join(directory, "manifest.json");
   const info = NodeFS.lstatSync(file, { throwIfNoEntry: false });
@@ -137,8 +152,35 @@ const readManifest = (directory: string) => {
 
 type Paths = ReturnType<typeof resolvePaths>;
 
-const transfer = (action: "backup" | "restore", directory: string, paths: Paths) => {
-  const restoring = action === "restore";
+const checkSpaceExists = (paths: Paths) => {
+  if (!NodeFS.lstatSync(paths.spaceDir, { throwIfNoEntry: false })?.isDirectory()) {
+    throw new Error(`Space "${paths.space}" does not exist at ${paths.spaceDir}.`);
+  }
+};
+
+const checkRestoreSource = (directory: string, space: string) => {
+  const manifest = readManifest(directory);
+  if (manifest.space !== space) {
+    throw new Error(
+      `This backup belongs to space "${manifest.space}". Use --space ${manifest.space}.`,
+    );
+  }
+  const payload = NodePath.join(directory, "space");
+  if (!NodeFS.lstatSync(payload, { throwIfNoEntry: false })?.isDirectory()) {
+    throw new Error("Missing space data in the backup. Use a complete backup.");
+  }
+  if (NodeFS.readdirSync(payload).some((name) => excludedFile(name))) {
+    throw new Error("Unexpected files in the backup. Use a trusted backup.");
+  }
+  return { manifest, payload };
+};
+
+const transfer = (
+  directory: string,
+  paths: Paths,
+  restore: ReturnType<typeof checkRestoreSource> | undefined,
+) => {
+  const restoring = restore !== undefined;
   const target = restoring ? paths.spaceDir : directory;
   const parent = NodeFS.realpathSync(NodePath.dirname(target));
   const spaces = NodeFS.realpathSync(NodePath.dirname(paths.spaceDir));
@@ -153,16 +195,12 @@ const transfer = (action: "backup" | "restore", directory: string, paths: Paths)
   const stage = NodeFS.mkdtempSync(NodePath.join(parent, ".un-stage-"));
   try {
     if (restoring) {
-      const manifest = readManifest(directory);
-      if (manifest.space !== paths.space) {
-        throw new Error(
-          `This backup belongs to space "${manifest.space}". Use --space ${manifest.space}.`,
-        );
-      }
-      copySpace(NodePath.join(directory, "space"), stage, true);
+      const { manifest, payload } = restore;
+      copySpace(payload, stage, true);
       if (checksum(stage, paths.space) !== manifest.sha256) {
         throw new Error("Backup checksum mismatch. Use an intact backup.");
       }
+      NodeFS.rmSync(NodePath.join(stage, workflowIndex), { force: true });
       checkDatabases(stage);
     } else {
       const payload = NodePath.join(stage, "space");
@@ -200,6 +238,17 @@ export const run = (action: "backup" | "restore", directory: string, space?: str
       });
     }
     const folder = NodePath.resolve(directory);
+    const restore = yield* Effect.try({
+      try: () => {
+        if (action === "restore") return checkRestoreSource(folder, paths.space);
+        checkSpaceExists(paths);
+        return undefined;
+      },
+      catch: (error) =>
+        new BackupFailed({
+          message: oneLine(error instanceof Error ? error.message : String(error)),
+        }),
+    });
     yield* acquireSpaceLock(paths.home, paths.space).pipe(
       Effect.mapError(
         (error) =>
@@ -209,14 +258,14 @@ export const run = (action: "backup" | "restore", directory: string, space?: str
       ),
     );
     const work = Effect.try({
-      try: () => transfer(action, folder, paths),
+      try: () => transfer(folder, paths, restore),
       catch: (error) =>
         new BackupFailed({
           message: oneLine(error instanceof Error ? error.message : String(error)),
         }),
     });
     if (action === "restore") {
-      yield* withExclusiveFileLock(registryLockPath(paths.home), 0, work).pipe(
+      yield* withExclusiveFileLock(registryLockPath(paths.home), 3_000, work).pipe(
         Effect.mapError((error) =>
           typeof error === "string"
             ? new BackupFailed({ message: `Cannot lock the spaces registry. ${error} Try again.` })
