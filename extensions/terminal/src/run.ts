@@ -7,11 +7,17 @@ const RAW_MOST = 4 * OUTPUT_MOST;
 const quotePosix = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`;
 const quoteFish = (text: string) => `'${text.replaceAll("\\", "\\\\").replaceAll("'", "\\'")}'`;
 
-export const commandLine = (shell: string, nonce: string, command: string) => {
+export const commandLine = (shell: string, nonce: string, command: string, folder?: string) => {
   const fish = NodePath.basename(shell) === "fish";
   const quoted = fish ? quoteFish(command) : quotePosix(command);
+  const execute =
+    folder === undefined
+      ? `eval ${quoted}`
+      : fish
+        ? `fish -c 'cd "$argv[1]"; and eval "$argv[2]"' ${quoteFish(folder)} ${quoted}`
+        : `(cd ${quotePosix(folder)} && eval ${quoted})`;
   const status = fish ? "$status" : '"$?"';
-  return ` printf '\\033]6973;start;%s\\007' ${nonce}; eval ${quoted}; printf '\\033]6973;end;%s;%s\\007' ${nonce} ${status}\n`;
+  return ` printf '\\033]6973;start;%s\\007' ${nonce}; ${execute}; printf '\\033]6973;end;%s;%s\\007' ${nonce} ${status}\n`;
 };
 
 const ESC = "\x1b";

@@ -277,16 +277,10 @@ export const make = (options: {
     const workspace = (threadId: string) =>
       Effect.gen(function* () {
         const [offer] = yield* offers;
-        const found =
-          offer === undefined ? undefined : yield* offer.implementation.thread(threadId);
-        if (found === undefined) {
-          return yield* fail(
-            offer === undefined
-              ? "Threads is turned off, so no thread has a terminal."
-              : `There is no thread ${threadId}.`,
-          );
-        }
-        return found;
+        if (!offer) return yield* fail("Threads is turned off, so no thread has a terminal.");
+        const found = yield* offer.implementation.thread(threadId);
+        if (!found) return yield* fail(`There is no thread ${threadId}.`);
+        return { ...found, projectScript: offer.implementation.projectScript };
       });
 
     const toTerminal = (process: Daemon.ProcessInfo): Terminal => ({
@@ -683,6 +677,7 @@ export const make = (options: {
         timeoutSeconds?: number | undefined;
       },
       caller: Caller,
+      scriptFolder?: string,
     ) =>
       Effect.gen(function* () {
         yield* reach(caller, input.threadId);
@@ -732,9 +727,9 @@ export const make = (options: {
                 attachment_id: attachmentId,
                 cols: terminal.cols,
                 rows: terminal.rows,
-                data_base64: Buffer.from(Run.commandLine(shell, nonce, input.command)).toString(
-                  "base64",
-                ),
+                data_base64: Buffer.from(
+                  Run.commandLine(shell, nonce, input.command, scriptFolder),
+                ).toString("base64"),
               });
               typed = true;
             });
@@ -788,6 +783,54 @@ export const make = (options: {
           timedOut: outcome === undefined,
           controlTaken: outcome?.kind === "taken",
           ...follow.sofar(),
+        };
+      });
+
+    const resolveScript = (threadId: string, scriptId: string) =>
+      Effect.gen(function* () {
+        const { folder, projectId, projectScript } = yield* workspace(threadId);
+        if (!projectScript) return yield* fail("Threads does not provide saved project scripts.");
+        const script = yield* projectScript(projectId, scriptId);
+        if (script === undefined) {
+          return yield* fail(`Thread ${threadId}'s project has no saved script ${scriptId}.`);
+        }
+        if (script.command.trim() === "") {
+          return yield* fail(`Saved script ${script.id} has an empty command.`);
+        }
+        if (script.command.length > WRITE_MOST / 2) {
+          return yield* fail(
+            `Saved script ${script.id} is too long to run in a terminal (at most ${WRITE_MOST / 2} characters).`,
+          );
+        }
+        return { script, folder };
+      });
+
+    const runScript = (
+      input: {
+        threadId: string;
+        scriptId: string;
+        terminalId?: number | undefined;
+        timeoutSeconds?: number | undefined;
+      },
+      caller: Caller,
+    ) =>
+      Effect.gen(function* () {
+        yield* reach(caller, input.threadId);
+        const { script, folder } = yield* resolveScript(input.threadId, input.scriptId);
+        const ran = yield* run(
+          {
+            threadId: input.threadId,
+            terminalId: input.terminalId,
+            command: script.command,
+            timeoutSeconds: input.timeoutSeconds,
+          },
+          caller,
+          folder,
+        );
+        return {
+          ...ran,
+          scriptId: script.id,
+          scriptName: script.name,
         };
       });
 
@@ -922,6 +965,7 @@ export const make = (options: {
       control,
       read,
       run,
+      runScript,
       watch,
     };
   });

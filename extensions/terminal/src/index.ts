@@ -136,6 +136,21 @@ const Read = Command.make("terminal.read", {
   expose: ["cli", "agent"],
 });
 
+const RunTimeout = Schema.optional(
+  Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 300 })),
+);
+
+const RunOutput = Schema.Struct({
+  terminalId: Schema.Int,
+  exitCode: Schema.NullOr(Schema.Int),
+  output: Schema.String,
+  truncated: Schema.Boolean,
+  timedOut: Schema.Boolean,
+  controlTaken: Schema.Boolean,
+});
+
+const ScriptId = Schema.String.check(Schema.isTrimmed(), Schema.isMinLength(1));
+
 const Run = Command.make("terminal.run", {
   title: "Run a command in a terminal",
   description: `Types a shell command into a thread's terminal, where the person sees it, and returns its exit code and the last ${OUTPUT_MOST / 1024} KiB of its output once it ends. Without terminalId, the last one that runs (an agent's own), or a new one. After timeoutSeconds (default 30, at most 300), or when a person takes control, it returns what came so far; read the rest with terminal.read.`,
@@ -143,17 +158,26 @@ const Run = Command.make("terminal.run", {
     threadId: Schema.String,
     terminalId: Schema.optional(TerminalId),
     command: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(WRITE_MOST / 2)),
-    timeoutSeconds: Schema.optional(
-      Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 300 })),
-    ),
+    timeoutSeconds: RunTimeout,
+  }),
+  output: RunOutput,
+  access: "destructive",
+  expose: ["cli", "agent"],
+});
+
+const RunScript = Command.make("terminal.runScript", {
+  title: "Run a saved project script in a terminal",
+  description: `Runs a saved script by ID in the thread’s checkout. Returns the exit code and last ${OUTPUT_MOST / 1024} KiB of output.`,
+  input: Schema.Struct({
+    threadId: Schema.String,
+    scriptId: ScriptId,
+    terminalId: Schema.optional(TerminalId),
+    timeoutSeconds: RunTimeout,
   }),
   output: Schema.Struct({
-    terminalId: Schema.Int,
-    exitCode: Schema.NullOr(Schema.Int),
-    output: Schema.String,
-    truncated: Schema.Boolean,
-    timedOut: Schema.Boolean,
-    controlTaken: Schema.Boolean,
+    ...RunOutput.fields,
+    scriptId: Schema.String,
+    scriptName: Schema.String,
   }),
   access: "destructive",
   expose: ["cli", "agent"],
@@ -202,6 +226,7 @@ export default Extension.make({
     yield* Command.handle(Close, (input, caller) => Effect.as(terminals.close(input, caller), {}));
     yield* Command.handle(Read, terminals.read);
     yield* Command.handle(Run, terminals.run);
+    yield* Command.handle(RunScript, terminals.runScript);
     yield* Stream.handle(Output, (input, { after, caller }) =>
       terminals.watch(input, after, caller),
     );

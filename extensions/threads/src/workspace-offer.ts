@@ -16,6 +16,7 @@ import * as EventSink from "@unblock/orchestration/orchestration/EventSink";
 import * as ImportedHistory from "@unblock/orchestration/orchestration/importedHistory";
 import * as ProjectStore from "@unblock/orchestration/orchestration/ProjectStore";
 import * as ProjectionStore from "@unblock/orchestration/orchestration/ProjectionStore";
+import { isUserProject } from "@unblock/orchestration/project/ManagedProjectFolders";
 import * as ThreadImportService from "@unblock/orchestration/orchestration/ThreadImportService";
 import * as ThreadManagementService from "@unblock/orchestration/orchestration/ThreadManagementService";
 import { ExtensionPoint } from "@unblock/sdk";
@@ -141,6 +142,15 @@ export const register = (
           Effect.flatMap(projects.getShell),
           Effect.map(Option.isSome),
           Effect.orElseSucceed(() => false),
+        ),
+      projectScript: (projectId, scriptId) =>
+        decodeProjectId(projectId).pipe(
+          Effect.flatMap(projects.getShell),
+          Effect.map(Option.filter(isUserProject)),
+          Effect.map((project) =>
+            Option.getOrUndefined(project)?.scripts.find((item) => item.id === scriptId),
+          ),
+          Effect.orElseSucceed(() => undefined),
         ),
       linkedThreads: (items, projectId) =>
         ThreadLinks.linkedThreads(items, projectId).pipe(

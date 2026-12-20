@@ -61,11 +61,22 @@ export interface LocalImportResult {
   readonly appended: number;
 }
 
+export interface ProjectScript {
+  readonly id: string;
+  readonly name: string;
+  readonly command: string;
+}
+
 export interface Implementation {
   /** The thread's workspace, or undefined when there is no such thread. */
   readonly thread: (threadId: string) => Effect.Effect<Workspace | undefined>;
   /** Whether a project, not deleted, has this id. */
   readonly projectExists: (projectId: string) => Effect.Effect<boolean>;
+  /** A saved script of a user project, not deleted, by its id, or undefined when none matches. */
+  readonly projectScript?: (
+    projectId: string,
+    scriptId: string,
+  ) => Effect.Effect<ProjectScript | undefined>;
   /** Each issue or pull request id mapped to its latest active thread, optionally within one project. */
   readonly linkedThreads?: (
     items: ReadonlyArray<ThreadLinks.Item>,
