@@ -1,5 +1,6 @@
 import { type Caller, mayGrant, rank } from "@unblock/contracts/caller";
-import { Collection, Command, Setting, Store, Stream } from "@unblock/sdk";
+import { SettingState } from "@unblock/contracts/setting";
+import { Calls, Collection, Command, Setting, Store, Stream } from "@unblock/sdk";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -367,12 +368,23 @@ export const register = Effect.fnUntraced(function* (options: {
 }) {
   const engine = Deferred.await(options.engine);
   const settings = yield* Setting.Settings;
-  const defaultModel = Effect.gen(function* () {
-    const value =
-      (yield* settings.read("bots.defaultModel")) ?? (yield* settings.read("threads.defaultModel"));
-    if (!value) return yield* refuse("Choose a model for this bot or set a default in Settings.");
-    return yield* Schema.decodeUnknownEffect(ModelSelection)(value);
-  }).pipe(Effect.mapError((error) => (error instanceof Command.Failure ? error : explain(error))));
+  const calls = yield* Calls.Calls;
+  const defaultModel = (caller: Caller) =>
+    Effect.gen(function* () {
+      const value =
+        (yield* settings.read("bots.defaultModel")) ??
+        (yield* calls
+          .run(
+            "settings.get",
+            { id: "threads.defaultModel" },
+            { who: "bot", level: "read-only", for: caller },
+          )
+          .pipe(Effect.flatMap(Schema.decodeUnknownEffect(SettingState)))).value;
+      if (!value) return yield* refuse("Choose a model for this bot or set a default in Settings.");
+      return yield* Schema.decodeUnknownEffect(ModelSelection)(value);
+    }).pipe(
+      Effect.mapError((error) => (error instanceof Command.Failure ? error : explain(error))),
+    );
 
   const onThisMachine = (machine: string | undefined) =>
     machine === undefined || machine === options.machine
@@ -415,7 +427,7 @@ export const register = Effect.fnUntraced(function* (options: {
           name: input.name,
           avatar: input.avatar,
           instructions: input.instructions,
-          modelSelection: input.modelSelection ?? (yield* defaultModel),
+          modelSelection: input.modelSelection ?? (yield* defaultModel(caller)),
           accessMode: input.accessMode,
           machine: options.machine,
         })

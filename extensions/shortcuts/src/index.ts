@@ -23,7 +23,7 @@ const List = Command.make("shortcuts.list", {
   title: "List keyboard shortcuts",
   description:
     "Every shortcut in force, default or saved, with the commands it collides with, and the commands that take one.",
-  input: Schema.Struct({}),
+  input: Schema.Struct({ layer: Schema.optionalKey(Schema.Literal("user")) }),
   output: Bindings.Snapshot,
   access: "read",
   expose: ["palette", "cli", "agent"],
@@ -136,6 +136,7 @@ export default Extension.make({
       edit: (
         rules: ReadonlyArray<Bindings.StoredRule>,
       ) => Effect.Effect<ReadonlyArray<Bindings.StoredRule>, E>,
+      resetAll = false,
     ) =>
       Effect.andThen(
         exceptThreadAgent(caller),
@@ -143,16 +144,22 @@ export default Extension.make({
           Effect.gen(function* () {
             const inForce = yield* saved;
             const target = layer ?? (inForce.layer === "default" ? "user" : inForce.layer);
-            const rules = yield* edit((yield* savedIn(target)).rules);
-            if (rules.length === 0) yield* Setting.reset(Rules.id, target);
-            else yield* Setting.set(Rules.id, rules, target);
+            const base = target === "space" ? inForce : yield* savedIn(target);
+            const rules = yield* edit(base.rules);
+            const masksInherited =
+              rules.length === 0 &&
+              target === "space" &&
+              !resetAll &&
+              (yield* savedIn("user")).rules.length > 0;
+            if (rules.length || masksInherited) yield* Setting.set(Rules.id, rules, target);
+            else yield* Setting.reset(Rules.id, target);
             return Bindings.snapshot((yield* saved).rules, options);
           }).pipe(Effect.mapError(failure)),
         ),
       );
 
-    yield* Command.handle(List, () =>
-      Effect.map(saved, ({ rules }) => Bindings.snapshot(rules, options)).pipe(
+    yield* Command.handle(List, ({ layer }) =>
+      Effect.map(savedIn(layer), ({ rules }) => Bindings.snapshot(rules, options)).pipe(
         Effect.mapError(failure),
       ),
     );
@@ -163,7 +170,7 @@ export default Extension.make({
       change(caller, layer, (rules) => Bindings.remove(rules, input)),
     );
     yield* Command.handle(Reset, ({ layer, command }, caller) =>
-      change(caller, layer, (rules) => Bindings.reset(rules, command)),
+      change(caller, layer, (rules) => Bindings.reset(rules, command), command === undefined),
     );
     yield* Stream.handle(Changes, () =>
       EffectStream.unwrap(Setting.changes()).pipe(

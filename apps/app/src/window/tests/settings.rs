@@ -99,6 +99,33 @@ fn live_settings_opens_and_closes_with_motion() {
     );
 }
 
+fn machines_listen_setting() -> Value {
+    json!({
+        "id": "machines.listen",
+        "extensionId": "machines",
+        "title": "Listen for devices",
+        "schema": {"type": "object", "properties": {"enabled": {"type": "boolean"}, "host": {"type": "string"}, "port": {"type": "integer"}}},
+        "default": {"enabled": false, "host": "127.0.0.1", "port": 7300},
+        "secrets": [],
+        "value": {"enabled": false, "host": "127.0.0.1", "port": 7300},
+        "layer": "default",
+        "ui": {
+            "page": "machines",
+            "section": "This machine",
+            "sectionOrder": 10,
+            "order": 20,
+            "label": "Listen for devices",
+            "control": "fields",
+            "fields": [
+                {"key": "enabled", "label": "Enabled", "type": "boolean", "toggle": true},
+                {"key": "host", "label": "Host", "type": "string", "placeholder": "127.0.0.1", "mono": true, "required": true},
+                {"key": "port", "label": "Port", "type": "integer", "placeholder": "7300", "mono": true, "min": 0, "max": 65535}
+            ],
+            "summary": {"mode": "template", "template": "{{host}}:{{port}}"}
+        }
+    })
+}
+
 #[test]
 fn live_settings_matches_paper_geometry_and_handles_real_settings() {
     let (mut rt, rx) = live_header();
@@ -136,14 +163,17 @@ fn live_settings_matches_paper_geometry_and_handles_real_settings() {
         &space,
         json!({"space":{"id":"personal","name":"Personal"}}),
     );
-    assert!(shows(&rt, "All machines"));
+    assert!(shows(&rt, "Studio"));
     let links = next_page_rpc(&rx, "machines.links");
     reply(&mut rt, &links, json!({"links":[]}));
-    assert!(shows(&rt, "All machines"));
+    assert!(shows(&rt, "Studio"));
     let machine_rect = rect(&rt, "settings-machine");
     assert_eq!(machine_rect[0] + machine_rect[2] + 8., close_btn[0]);
     assert_eq!(machine_rect[3], 32.);
-    assert!(rt.find("settings-space").is_none());
+    let space_rect = rect(&rt, "settings-space");
+    assert_eq!(space_rect[0] + space_rect[2] + 8., machine_rect[0]);
+    assert_eq!(space_rect[3], 32.);
+    assert!(shows(&rt, "Personal"));
 
     reply(&mut rt, &ui, standard_settings_ui());
 
@@ -437,30 +467,7 @@ fn live_settings_matches_paper_geometry_and_handles_real_settings() {
         "value": {"host": "github.com", "login": "donnes"},
         "layer": "user"
     });
-    let machines_listen = json!({
-        "id": "machines.listen",
-        "extensionId": "machines",
-        "title": "Listen for devices",
-        "schema": {"type": "object", "properties": {"enabled": {"type": "boolean"}, "host": {"type": "string"}, "port": {"type": "integer"}}},
-        "default": {"enabled": false, "host": "127.0.0.1", "port": 7300},
-        "secrets": [],
-        "value": {"enabled": false, "host": "127.0.0.1", "port": 7300},
-        "layer": "default",
-        "ui": {
-            "page": "machines",
-            "section": "This machine",
-            "sectionOrder": 10,
-            "order": 20,
-            "label": "Listen for devices",
-            "control": "fields",
-            "fields": [
-                {"key": "enabled", "label": "Enabled", "type": "boolean", "toggle": true},
-                {"key": "host", "label": "Host", "type": "string", "placeholder": "127.0.0.1", "mono": true, "required": true},
-                {"key": "port", "label": "Port", "type": "integer", "placeholder": "7300", "mono": true, "min": 0, "max": 65535}
-            ],
-            "summary": {"mode": "template", "template": "{{host}}:{{port}}"}
-        }
-    });
+    let machines_listen = machines_listen_setting();
     let custom_ext_mode = json!({
         "id": "demo-ext.mode",
         "extensionId": "demo-ext",
@@ -828,11 +835,66 @@ fn live_settings_matches_paper_geometry_and_handles_real_settings() {
 }
 
 #[test]
+fn settings_scope_follows_the_header_without_switching_the_thread() {
+    let (mut rt, rx) = live_header();
+    rt.click("composer-t");
+    rt.paste("Unsent draft");
+    let local = json!({"current":true,"id":"personal","name":"Personal","running":true});
+    let other = json!({"id":"lab","name":"Lab","running":true,"path":"/home/spaces/lab"});
+    open_spaces(&mut rt, &rx, json!([local, other]));
+    setup_click(&mut rt, "settings-nav-general");
+    setup_click(&mut rt, "settings-space");
+    let list = next_page_rpc(&rx, "spaces.list");
+    reply(&mut rt, &list, json!({"current":"personal","spaces":[local,other]}));
+    setup_click(&mut rt, "settings-space-lab");
+    let watch = rx.try_recv().unwrap();
+    assert_eq!(watch["method"], "stream.subscribe");
+    assert_eq!(watch["params"]["id"], "settings.changes");
+    assert_eq!(watch["space"], json!({"current":"personal","id":"lab","path":other["path"]}));
+    let id = "threads.settleOnMerge";
+    let mut setting = json!({
+        "id":id,"extensionId":"threads","title":"Settle on merge","value":true,
+        "default":false,"layer":"user","ui":{"page":"general","scopes":["user","space"]}
+    });
+    let mut snapshot = standard_settings_ui();
+    snapshot["_tag"] = json!("Snapshot");
+    snapshot["settings"] = json!([setting]);
+    deliver(&mut rt, watch["id"].as_str().unwrap(), snapshot.clone());
+    assert!(shows(&rt, "Lab"));
+    assert!(rt.find("setting-reset-threads.settleOnMerge").is_none());
+    setup_click(&mut rt, "setting-toggle-threads.settleOnMerge");
+    let write = next_page_rpc(&rx, "settings.set");
+    assert_eq!(write["space"], watch["id"]);
+    assert_eq!(write["params"]["input"], json!({"id":id,"layer":"space","value":false}));
+    setting["layer"] = json!("space");
+    setting["value"] = json!(false);
+    reply(&mut rt, &write, setting.clone());
+    assert!(rt.find("setting-reset-threads.settleOnMerge").is_some());
+    setup_click(&mut rt, "settings-space");
+    let _ = next_page_rpc(&rx, "spaces.list");
+    setup_click(&mut rt, "settings-machine-defaults");
+    let stop = rx.try_recv().unwrap();
+    assert_eq!(stop["params"]["requestId"], watch["id"]);
+    assert_eq!(stop["space"], watch["id"]);
+    let read = next_page_rpc(&rx, "settings.list");
+    assert!(read.get("space").is_none());
+    assert_eq!(read["params"]["input"], json!({"layer":"user"}));
+    reply(&mut rt, &read, snapshot["settings"].clone());
+    deliver(&mut rt, watch["id"].as_str().unwrap(), json!({"_tag":"Changed","setting":setting}));
+    assert!(shows(&rt, "Machine defaults"));
+    setup_click(&mut rt, "setting-reset-threads.settleOnMerge");
+    let reset = next_page_rpc(&rx, "settings.reset");
+    assert!(reset.get("space").is_none());
+    assert_eq!(reset["params"]["input"], json!({"id":id,"layer":"user"}));
+    setup_click(&mut rt, "workspace-page-close");
+    assert!(mentions(&rt, "Unsent draft"));
+}
+
+#[test]
 fn settings_machine_picker_scopes_reads_and_writes_and_discards_late_replies() {
     let (mut rt, rx) = live_header();
     workspace_action(&mut rt, "open-settings");
     rt.frame(0.2);
-    assert!(shows(&rt, "All machines"));
     let list = next_page_rpc(&rx, "settings.list");
     let ui = next_page_rpc(&rx, "settings.ui");
     let status = next_page_rpc(&rx, "machines.status");
@@ -850,13 +912,16 @@ fn settings_machine_picker_scopes_reads_and_writes_and_discards_late_replies() {
     });
     reply(&mut rt, &ui, standard_settings_ui());
     reply(&mut rt, &status, json!({"machine":"local","name":"Studio"}));
-    reply(&mut rt, &space, json!({"space":{"name":"Personal"}}));
+    reply(&mut rt, &space, json!({"space":{"id":"personal","name":"Personal"}}));
     reply(
         &mut rt,
         &links,
         json!({"links":[{"machine":"remote","name":"mbp","label":"MacBook Pro","level":"full-access"},{"machine":"limited","label":"Lab","level":"read-only"}]}),
     );
     reply(&mut rt, &list, json!([shell]));
+    assert!(shows(&rt, "Personal") && shows(&rt, "Studio"), "links should not hide the active space picker");
+    setup_click(&mut rt, "settings-machine");
+    setup_click(&mut rt, "settings-machine-all");
     assert!(shows(&rt, "All machines"));
     assert!(shows(&rt, "Studio") && shows(&rt, "MacBook Pro") && shows(&rt, "Lab"));
     rt.click("settings-machine");
@@ -871,7 +936,7 @@ fn settings_machine_picker_scopes_reads_and_writes_and_discards_late_replies() {
     let read = next_page_rpc(&rx, "machines.call");
     assert_eq!(
         read["params"]["input"],
-        json!({"machine":"remote","command":"settings.list","input":{}})
+        json!({"machine":"remote","command":"settings.list","input":{"layer":"user"}})
     );
     let read_ui = next_page_rpc(&rx, "machines.call");
     assert_eq!(
@@ -907,12 +972,17 @@ fn settings_machine_picker_scopes_reads_and_writes_and_discards_late_replies() {
     let read_ui = next_page_rpc(&rx, "machines.call");
     let mut other = shell.clone();
     other["value"] = json!("/remote");
+    let mut remote_ui = standard_settings_ui();
+    remote_ui["pages"].as_array_mut().unwrap().push(json!({
+        "id":"shortcuts","extensionId":"shortcuts","title":"Shortcuts","icon":"keyboard","order":30,"view":"shortcuts.page"
+    }));
     reply(
         &mut rt,
         &read_ui,
-        json!({"machine":"remote","output": standard_settings_ui()}),
+        json!({"machine":"remote","output": remote_ui}),
     );
-    reply(&mut rt, &read, json!({"machine":"remote","output":[other]}));
+    let remote_model = json!({"id":"threads.defaultModel","extensionId":"threads","title":"Default model","value":{"instanceId":"codex","model":"large"},"layer":"user","ui":{"page":"providers","scopes":["user","space"]}});
+    reply(&mut rt, &read, json!({"machine":"remote","output":[other,remote_model]}));
     assert!(shows(&rt, "MacBook Pro"));
     assert_no_sensitive_leak(
         &rt,
@@ -937,6 +1007,34 @@ fn settings_machine_picker_scopes_reads_and_writes_and_discards_late_replies() {
     );
     fail_page_rpc(&mut rt, &reset, "Access refused");
     assert!(shows(&rt, "Access refused") && shows(&rt, "/remote"));
+    setup_click(&mut rt, "settings-nav-shortcuts");
+    let read_keys = next_page_rpc(&rx, "machines.call");
+    assert_eq!(read_keys["params"]["input"],json!({"machine":"remote","command":"shortcuts.list","input":{"layer":"user"}}));
+    reply(&mut rt,&read_keys,json!({"machine":"remote","output":rebound("sidebar.toggle",'u')}));
+    setup_click(&mut rt,"shortcut-sidebar.toggle-reset");
+    let save_keys = next_page_rpc(&rx, "machines.call");
+    assert_eq!(save_keys["params"]["input"],json!({"machine":"remote","command":"shortcuts.reset","input":{"command":"sidebar.toggle","layer":"user"}}));
+    reply(&mut rt,&save_keys,json!({"machine":"remote","output":rebound("sidebar.toggle",'x')}));
+    let reread = next_page_rpc(&rx, "machines.call");
+    assert_eq!(reread["params"],read_keys["params"]);
+    reply(&mut rt,&reread,json!({"machine":"remote","output":shortcut_snapshot(|_| {})}));
+    assert!(rt.find("shortcut-sidebar.toggle-reset").is_none());
+    setup_click(&mut rt,"settings-nav-providers");
+    let providers = next_page_rpc(&rx, "machines.call");
+    assert_eq!(providers["params"]["input"]["command"], "threads.providers");
+    reply(&mut rt, &providers, json!({"machine":"remote","output":setup_catalog()}));
+    let [x,y,_,_] = rect(&rt, "page-settings");
+    rt.wheel(x + 500., y + 300., -6000.);
+    rt.frame(0.2);
+    assert!(element(&rt, "setting-model").label.unwrap().contains("Large"));
+    setup_click(&mut rt, "provider-reset-model");
+    let clear = rx.try_iter().find(|frame|frame["params"]["input"]["command"]=="settings.reset").expect("reset default model");
+    assert_eq!(clear["params"]["input"]["input"], json!({"id":"threads.defaultModel","layer":"user"}));
+    reply(&mut rt, &clear, json!({"machine":"remote","output":{"id":"threads.defaultModel","layer":"space","value":{"instanceId":"codex","model":"mini"}}}));
+    let reread = next_page_rpc(&rx, "machines.call");
+    assert_eq!(reread["params"],read["params"]);
+    reply(&mut rt,&reread,json!({"machine":"remote","output":[other,{"id":"threads.defaultModel","layer":"default","value":null}]}));
+    assert!(rt.find("provider-reset-model").is_none());
     rt.click("settings-machine");
     rt.frame(0.2);
     rt.click("settings-machine-all");

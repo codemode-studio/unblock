@@ -25,6 +25,7 @@ import * as Semaphore from "effect/Semaphore";
 
 import { check, Problem } from "./check.ts";
 import { makeRepository } from "./git.ts";
+import { ImportKind, importSource, stageImport } from "./import.ts";
 import { template } from "./template.ts";
 
 const Change = Schema.Struct({
@@ -85,10 +86,19 @@ const Views = Command.make("extensions.views", {
   output: Schema.Struct({ views: Schema.Array(ExtensionViewSource) }),
 });
 
+const Import = Command.make("extensions.import", {
+  title: "Import an extension",
+  description: "Copies a folder or public Git repository into this space as a disabled extension.",
+  access: "admin",
+  expose: localOnly,
+  input: Schema.Struct({ source: Schema.String, kind: Schema.optionalKey(ImportKind) }),
+  output: Change,
+});
+
 const Create = Command.make("extensions.create", {
   title: "Create an extension",
   description:
-    "Makes a working extension with one command in the space's extension folder and returns the folder. Edit its files, then run extensions.check and extensions.commit.",
+    "Scaffolds one command and returns the folder. Edit, run extensions.check, then extensions.commit.",
   access: "admin",
   expose,
   input: Schema.Struct({
@@ -111,8 +121,7 @@ const Check = Command.make("extensions.check", {
 
 const Diff = Command.make("extensions.diff", {
   title: "Show changes to extensions",
-  description:
-    "Without change, the edits to the space's extensions since the last recorded change. With change, what that change did.",
+  description: "Shows unrecorded extension edits or the diff of a recorded change.",
   access: "read",
   expose,
   input: Schema.Struct({ change: Schema.optional(Schema.String) }),
@@ -132,7 +141,7 @@ const Commit = Command.make("extensions.commit", {
 const Undo = Command.make("extensions.undo", {
   title: "Undo a change to an extension",
   description:
-    "Reverts a recorded change, and the extension reloads. Undoing the change that created an extension removes it, and undoing a removal brings the extension back.",
+    "Reverts a change and reloads the extension. Undoing creation removes it. Undoing removal restores it.",
   access: "admin",
   expose,
   input: OneChange,
@@ -142,7 +151,7 @@ const Undo = Command.make("extensions.undo", {
 const Remove = Command.make("extensions.remove", {
   title: "Remove an extension",
   description:
-    "Moves a space extension's folder out of the extension folder as a recorded change that extensions.undo brings back whole. The last 20 removed folders are kept. Its stored data stays in the space's data folder. A built-in cannot be removed, only disabled.",
+    "Removes a space extension and keeps its data. Use extensions.undo to restore one of the last 20 removals. Built-ins can only be disabled.",
   access: "admin",
   expose,
   input: OneExtension,
@@ -331,7 +340,10 @@ export default Extension.make({
       return commit === undefined ? undefined : yield* store(commit, id, title, caller);
     });
 
-    const undoing = Effect.ignore({ log: "Warn", message: "Could not take a removal back" });
+    const undoing = Effect.ignore({
+      log: "Warn",
+      message: "Could not roll back an extension change",
+    });
 
     const prune = Effect.gen(function* () {
       const kept = (yield* removals.query())
@@ -370,6 +382,55 @@ export default Extension.make({
           views: views.toSorted((a, b) => a.id.localeCompare(b.id)),
         })),
       ),
+    );
+
+    yield* Command.handle(Import, ({ source, kind }, caller) =>
+      Effect.gen(function* () {
+        yield* requireLocalPerson(caller, "import extensions");
+        const imported = yield* importSource(source, kind);
+        const { id, title } = imported;
+        const root = path.join(space, id);
+        const available = Effect.gen(function* () {
+          if ((yield* kindOf(root)) !== undefined || (yield* hasBuiltIn(id))) {
+            return yield* failure(`An extension named ${id} already exists.`);
+          }
+        });
+        yield* available;
+        const scratch = yield* fs.makeTempDirectoryScoped({
+          directory: path.dirname(space),
+          prefix: ".import-",
+        });
+        const staged = path.join(scratch, "extension");
+        const from =
+          "url" in imported ? yield* repository.clone(imported.url, scratch) : imported.folder;
+        yield* stageImport(from, staged).pipe(
+          Effect.catchTag("PlatformError", () =>
+            Effect.fail(
+              failure(
+                "Couldn’t copy the extension. Check that each file is readable and there’s enough disk space.",
+              ),
+            ),
+          ),
+        );
+        return yield* inRepository(
+          Effect.gen(function* () {
+            yield* available;
+            if (yield* repository.tracks(id)) {
+              return yield* failure(`Record the deletion of ${id} before importing it again.`);
+            }
+            yield* extensions.disableMissing(id);
+            yield* fs.rename(staged, root);
+            return yield* Effect.gen(function* () {
+              yield* extensions.setEnabled(id, false);
+              const commit = yield* repository.record(id, commitMessage(title, id, caller), true);
+              if (!commit) return yield* failure(`Couldn’t record the import of ${id}.`);
+              return yield* store(commit, id, title, caller).pipe(
+                Effect.onError(() => undoing(repository.drop(commit))),
+              );
+            }).pipe(Effect.onError(() => undoing(fs.rename(root, staged))));
+          }).pipe(Effect.uninterruptible),
+        );
+      }).pipe(Effect.scoped, Effect.mapError(asFailure)),
     );
 
     yield* Command.handle(Create, ({ id, name, description }) =>

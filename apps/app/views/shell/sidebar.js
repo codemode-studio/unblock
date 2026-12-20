@@ -42,7 +42,7 @@ const { rowPad } = sidebarLayout;
 const cardPad = sidebarLayout.card.pad;
 const rowGap = sidebarLayout.gap.status;
 const navigationRowHeight = 30;
-const navigationRowGap = 1;
+const navigationRowGap = 4;
 const navigationGap = 12;
 const footerGap = 12;
 const footerPad = 10;
@@ -1767,7 +1767,7 @@ function render(
           ? row({ key: "inbox-count" }, [badge(inboxUnread)])
           : null,
       ],
-      { height: navigationRowHeight, top: 0 },
+      { height: navigationRowHeight, top: 0, bottom: 0 },
     );
   });
   const body = virtualRows(

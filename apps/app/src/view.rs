@@ -393,7 +393,11 @@ impl Motion {
         let (heights, known) = match &previous {
             Some(s) => (s.heights.clone(), s.known.clone()),
             None => {
-                let heights = self.row_heights.borrow_mut().remove(&id).unwrap_or_default();
+                let heights = self
+                    .row_heights
+                    .borrow_mut()
+                    .remove(&id)
+                    .unwrap_or_default();
                 let known = Rc::new(heights.rows.borrow().clone());
                 (heights, known)
             }
@@ -637,8 +641,7 @@ fn virtual_rows(motion: Rc<Motion>) -> HostNode {
                     .iter()
                     .map(|id| id.as_str().and_then(|id| state.known.get(id).copied()))
                     .collect();
-                let version: Vec<Option<u32>> =
-                    known.iter().map(|h| h.map(f32::to_bits)).collect();
+                let version: Vec<Option<u32>> = known.iter().map(|h| h.map(f32::to_bits)).collect();
                 list = list
                     .virtual_row_heights(move |_: &Window, i| known.get(i).copied().flatten())
                     .virtual_row_heights_version(version);
@@ -3252,15 +3255,13 @@ fn submit_field(fields: TextFields) -> HostNode {
             .ok_or("Missing field")?
             .to_owned();
         let fields = fields.clone();
-        Ok(
-            child
-                .disabled(false)
-                .on_press(move |window: &mut Window, tx: &mut rune::Tx| {
-                    submit(&fields, &id, tx.mods().primary(), window, tx);
-                    let focus = fields.borrow().get(&id).and_then(|f| f.focus_id.clone());
-                    tx.focus(focus.unwrap_or_else(|| id.clone()), false);
-                }),
-        )
+        Ok(child
+            .disabled(false)
+            .on_press(move |window: &mut Window, tx: &mut rune::Tx| {
+                submit(&fields, &id, tx.mods().primary(), window, tx);
+                let focus = fields.borrow().get(&id).and_then(|f| f.focus_id.clone());
+                tx.focus(focus.unwrap_or_else(|| id.clone()), false);
+            }))
     })
     .props(|p| p == "field")
 }

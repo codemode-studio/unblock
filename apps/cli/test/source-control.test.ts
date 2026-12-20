@@ -352,6 +352,158 @@ describe("source control", () => {
     );
   });
 
+  it("lists and reads a pull request with its size, labels, commits and diff, acting on one named by URL only in its own repository", async () => {
+    const repository = github.repository("donnes-personal", "monodrive-diff");
+    const pull = github.pull(repository, {
+      title: "Show diffs",
+      head: "diffs",
+      author: "donnes-work",
+      labels: ["ui"],
+      files: [{ filename: "src/diff.ts", status: "modified", patch: "@@ -1 +1 @@\n-old\n+new" }],
+    });
+    const work = await checkout(kernel, "donnes-personal", "monodrive-diff");
+    const url = `https://github.com/donnes-personal/monodrive-diff/pull/${pull.number}`;
+    const elsewhere = `https://github.com/donnes-personal/fsearch/pull/${pull.number}`;
+    const target = { folder: work, number: pull.number, url };
+
+    const listed = await kernel.run(invoke("source-control.list", { folder: work }));
+    expect(listed).toMatchObject({
+      repository: "donnes-personal/monodrive-diff",
+      host: "github.com",
+      viewer: "donnes-personal",
+      pullRequests: [
+        {
+          number: pull.number,
+          additions: 3,
+          deletions: 1,
+          labels: [{ name: "ui" }],
+          mergeability: "mergeable",
+        },
+      ],
+    });
+    expect(await kernel.run(invoke("source-control.read", target))).toMatchObject({
+      url,
+      commits: [{ oid: pull.headSha, messageHeadline: "Show diffs" }],
+      commentsTruncated: false,
+    });
+    expect(await kernel.run(invoke("source-control.diff", target))).toEqual({
+      patch: expect.stringContaining("+new"),
+      truncated: false,
+      nextCursor: null,
+    });
+
+    const notHere = `${elsewhere} is not pull request ${pull.number} of donnes-personal/monodrive-diff`;
+    const agent = { who: "agent", thread: "thread-diff", level: "auto" } as const;
+    const refused = await kernel.run(
+      Effect.all({
+        read: refusal("source-control.read", { ...target, url: elsewhere }),
+        number: refusal("source-control.read", { ...target, number: pull.number + 1 }),
+        diff: refusal("source-control.diff", { ...target, url: elsewhere }),
+        agentDiff: refusal("source-control.diff", target, agent),
+        merge: refusal("source-control.merge", {
+          ...target,
+          url: elsewhere,
+          expectedHeadSha: pull.headSha,
+        }),
+        stream: Effect.gen(function* () {
+          const client = yield* KernelClient.KernelClient;
+          return yield* client["stream.subscribe"]({
+            id: "source-control.pullRequest",
+            input: { ...target, url: elsewhere },
+          }).pipe(
+            Stream.runHead,
+            Effect.flip,
+            Effect.map((error) => error.message),
+          );
+        }),
+      }),
+    );
+    expect(refused.read).toContain(notHere);
+    expect(refused.number).toContain(`${url} is not pull request ${pull.number + 1}`);
+    expect(refused.diff).toContain(notHere);
+    expect(refused.agentDiff).toContain("not available to agents");
+    expect(refused.merge).toContain(notHere);
+    expect(refused.stream).toContain(notHere);
+    expect(pull.state).toBe("OPEN");
+  });
+
+  it("reads a cross-referenced pull request with its own account and refuses an unrelated target", async () => {
+    const base = github.repository("donnes-personal", "sync-queue");
+    const related = github.repository("donnes-work", "watcher", { members: ["donnes-work"] });
+    const folder = await checkout(kernel, related.owner, related.name);
+    const work = await checkout(kernel, base.owner, base.name);
+    await kernel.run(
+      invoke("source-control.chooseAccount", { host: "github.com", login: "donnes-work", folder }),
+    );
+    const pull = github.pull(related, {
+      title: "Keep watches available",
+      head: "reserve",
+      author: "donnes-work",
+      files: [{ filename: "watch.ts", status: "modified", patch: "@@ -1 +1 @@\n-old\n+reserve" }],
+    });
+    const url = `https://github.com/donnes-work/watcher/pull/${pull.number}`;
+    const issue = github.issue(base, {
+      title: "Watcher limit",
+      author: "donnes-personal",
+      timeline: [
+        {
+          __typename: "CrossReferencedEvent",
+          id: "CR_1",
+          createdAt: "2026-12-01T09:00:00Z",
+          actor: {
+            __typename: "User",
+            login: "donnes-work",
+            avatarUrl: "https://avatars.example.invalid/donnes-work",
+          },
+          source: {
+            __typename: "PullRequest",
+            number: pull.number,
+            title: pull.title,
+            url,
+            state: pull.state,
+            isDraft: false,
+            repository: { nameWithOwner: "donnes-work/watcher" },
+          },
+        },
+      ],
+    });
+    const target = {
+      folder: work,
+      number: pull.number,
+      url,
+      viaIssue: `https://github.com/donnes-personal/sync-queue/issues/${issue.number}`,
+    };
+    const item = await kernel.run(
+      Effect.gen(function* () {
+        const client = yield* KernelClient.KernelClient;
+        return yield* client["stream.subscribe"]({
+          id: "source-control.pullRequest",
+          input: target,
+        }).pipe(Stream.take(1), Stream.runCollect);
+      }),
+    );
+    expect(item).toMatchObject([
+      { item: { _tag: "pullRequest", pullRequest: { url, title: pull.title } } },
+    ]);
+    expect(await kernel.run(invoke("source-control.read", target))).toMatchObject({
+      url,
+      title: pull.title,
+    });
+    const agent = { who: "agent", level: "full-access" } as const;
+    expect(await kernel.run(refusal("source-control.read", target, agent))).toContain("not linked");
+    expect(await kernel.run(invoke("source-control.diff", target))).toMatchObject({
+      patch: expect.stringContaining("+reserve"),
+    });
+    issue.timeline = [];
+    expect(await kernel.run(refusal("source-control.diff", target))).toContain("not linked");
+    expect(
+      await kernel.run(
+        refusal("source-control.merge", { ...target, expectedHeadSha: pull.headSha }),
+      ),
+    ).toContain("is not pull request");
+    expect(pull.state).toBe("OPEN");
+  });
+
   it("says when gh cannot check its accounts, and still acts as the one it has active", async () => {
     const work = await checkout(kernel, "donnes-personal", "fsearch");
     signInGh(kernel.home, SIGNED_IN, { unreachable: true });
@@ -1475,6 +1627,19 @@ export default Extension.make({
           createdAt: "2026-12-01T10:00:00Z",
         },
       ],
+      timeline: [
+        {
+          __typename: "LabeledEvent",
+          id: "LE_seed",
+          createdAt: "2026-12-01T09:00:00Z",
+          actor: {
+            __typename: "User",
+            login: "donnes-work",
+            avatarUrl: "https://avatars.example.invalid/donnes-work",
+          },
+          label: { name: "bug" },
+        },
+      ],
       updatedAt: "2026-12-01T10:00:00Z",
     });
     github.issue(repository, {
@@ -1569,6 +1734,11 @@ export default Extension.make({
     );
 
     expect(titles(result.open)).toEqual(["Index hidden files", "Watcher misses renamed folders"]);
+    expect(result.open).toMatchObject({
+      repository: "donnes-personal/fsearch",
+      host: "github.com",
+      viewer: "donnes-personal",
+    });
     expect(titles(result.searched)).toEqual(["Watcher misses renamed folders"]);
     expect(titles(result.labelled)).toEqual(["Watcher misses renamed folders"]);
     expect(result.pages).toEqual(["Index hidden files", "Watcher misses renamed folders"]);
@@ -1582,6 +1752,7 @@ export default Extension.make({
       state: { category: "open", name: "Open" },
       labels: ["bug"],
       comments: [{ author: "donnes-work", body: "Seen on Linux too." }],
+      activity: [{ kind: "labeled", actor: "donnes-work", detail: "bug" }],
     });
     expect(result.read.states.map((state) => state.name)).toContain("Completed");
     expect(result.byUrl).toEqual(result.read);

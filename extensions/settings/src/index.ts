@@ -49,7 +49,7 @@ const List = Command.make("settings.list", {
   title: "List settings",
   access: "read",
   expose: ["palette", "cli", "agent"],
-  input: Schema.Struct({}),
+  input: Schema.Struct({ layer: Schema.optional(Schema.Literal("user")) }),
   output: Schema.Array(SettingState),
 });
 
@@ -73,7 +73,7 @@ const SetValue = Command.make("settings.set", {
   title: "Change a setting",
   access: "admin",
   expose: ["palette", "cli", "agent"],
-  description: "Saves the value in the user's settings, or in the space's with layer: space.",
+  description: "Saves a shared value or a space override (layer=space).",
   input: Schema.Struct({
     id: Schema.String,
     value: Schema.Unknown,
@@ -86,8 +86,7 @@ const Reset = Command.make("settings.reset", {
   title: "Reset a setting",
   access: "admin",
   expose: ["palette", "cli", "agent"],
-  description:
-    "Removes the value saved in the user's settings, or in the space's with layer: space.",
+  description: "Clears a shared value or a space override (layer=space).",
   input: Schema.Struct({ id: Schema.String, layer: Schema.optional(SettingLayer) }),
   output: SettingState,
 });
@@ -131,7 +130,18 @@ export default Extension.make({
     });
     yield* Setting.declare(DeveloperTools);
     yield* Setting.declare(UpdateTrack);
-    yield* Command.handle(List, () => Effect.mapError(Setting.list, failure));
+    yield* Command.handle(List, ({ layer }) =>
+      Setting.list.pipe(
+        Effect.flatMap((items) =>
+          layer === "user"
+            ? Effect.forEach(items, (item) =>
+                item.layer === "space" ? Setting.inspect(item.id, layer) : Effect.succeed(item),
+              )
+            : Effect.succeed(items),
+        ),
+        Effect.mapError(failure),
+      ),
+    );
     yield* Command.handle(Ui, () => Effect.mapError(Setting.ui, failure));
     yield* Command.handle(Get, ({ id }) => Effect.mapError(Setting.inspect(id), failure));
     yield* Command.handle(SetValue, ({ id, value, layer }, caller) =>

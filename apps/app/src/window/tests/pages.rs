@@ -55,7 +55,18 @@ fn live_sidebar_exposes_only_real_surfaces_with_prefetched_bots() {
     );
     let inbox = rect(&rt, "Inbox");
     let machines = rect(&rt, "Machines");
-    assert_eq!(machines, [inbox[0], inbox[1] + 31., inbox[2], inbox[3]]);
+    assert_eq!(
+        machines,
+        [inbox[0], inbox[1] + inbox[3] + 4., inbox[2], inbox[3]]
+    );
+    assert!(
+        rt.find("Pull requests").is_none(),
+        "Pull requests live in Inbox, not as a standalone sidebar row"
+    );
+    assert!(
+        rt.find("Issues").is_none(),
+        "Issues live in Inbox, not as a standalone sidebar row"
+    );
     assert!(rx.try_recv().is_err(), "startup must not repeat page reads");
 
     rt.click("spaces");
@@ -105,6 +116,10 @@ fn search_button_opens_palette_runs_threads_search_drops_stale_replies_and_selec
     let listing = rx.try_recv().expect("list kernel commands on palette open");
     assert_eq!(listing["method"], "command.list");
     reply(&mut rt, &listing, json!([]));
+    assert!(
+        !shows(&rt, "Open pull requests") && !shows(&rt, "Open issues"),
+        "palette must not expose standalone Pull requests or Issues pages"
+    );
     assert!(
         rx.try_recv().is_err(),
         "opening palette must not invoke threads.search on empty query"
@@ -460,6 +475,7 @@ fn live_bots_lists_inspects_memory_sends_and_manages_bots_without_showing_model(
     let mut second = bot.clone();
     second["id"] = json!("bot-checks");
     second["name"] = json!("Checks");
+    second["machine"] = json!("ed25519:another-machine-key");
     reply(&mut rt, &list, json!({"bots": [bot, second]}));
     rt.click("bot-radar");
     rt.frame(0.2);
@@ -486,6 +502,24 @@ fn live_bots_lists_inspects_memory_sends_and_manages_bots_without_showing_model(
         !shows(&rt, "ed25519:opaque-machine-key"),
         "opaque machine identifier in the bot inspector"
     );
+    let claims_connected = |rt: &Runtime<Window>| {
+        let inspector = rect(rt, "bot-inspector");
+        shows(rt, "Connected")
+            || rt.elements().iter().any(|e| {
+                !e.exiting
+                    && e.role != "icon"
+                    && e.fill.a > 0.
+                    && e.rect[2] > 0.
+                    && e.rect[2] <= 8.
+                    && e.rect[3] <= 8.
+                    && e.rect[0] >= inspector[0]
+                    && e.rect[0] < inspector[0] + inspector[2]
+            })
+    };
+    assert!(
+        !claims_connected(&rt),
+        "bot computer shown as connected before its machine is known"
+    );
     let activity = next_page_rpc(&rx, "bots.activity");
     reply(
         &mut rt,
@@ -505,6 +539,7 @@ fn live_bots_lists_inspects_memory_sends_and_manages_bots_without_showing_model(
         json!({"automations":[{"id":"auto-1","name":"Nightly check","enabled":true,"triggers":[]}]}),
     );
     assert!(shows(&rt, "Studio"));
+    assert!(shows(&rt, "Connected"));
     assert!(
         shows(&rt, "What changed?"),
         "machine instructions leaked into user text"
@@ -584,6 +619,10 @@ fn live_bots_lists_inspects_memory_sends_and_manages_bots_without_showing_model(
         element(&rt, "composer-bot-checks").text,
         draft,
         "another bot inherited the draft"
+    );
+    assert!(
+        !claims_connected(&rt),
+        "a bot on another machine shown as connected"
     );
 
     reply(
@@ -1765,6 +1804,64 @@ fn bot_composer_docks_its_errors_at_the_narrower_width() {
 }
 
 #[test]
+fn bot_inspector_resizes_within_its_limits_and_keeps_its_width() {
+    let (mut rt, rx) = live_header();
+    rt.set_viewport((1440., 900.), 1.);
+    rt.click("Bots");
+    rt.frame(0.2);
+    rt.click("Bots");
+    rt.frame(0.2);
+    let list = next_page_rpc(&rx, "bots.list");
+    reply(
+        &mut rt,
+        &list,
+        json!({"bots": [{"id": "bot-radar", "name": "Radar", "avatar": {"color": "cyan"}, "accessMode": "auto", "threadId": "t-radar"}]}),
+    );
+    rt.click("bot-radar");
+    rt.frame(0.3);
+    let width = |rt: &Runtime<Window>| rect(rt, "bot-inspector")[2];
+    let chat = |rt: &Runtime<Window>| rect(rt, "page")[2];
+    assert_eq!(width(&rt), 320.);
+    let handle = rect(&rt, "bot-inspector-resize");
+    let page = rect(&rt, "page");
+    assert_eq!(handle[0], page[0] + page[2]);
+    assert_eq!(handle[2], 8.);
+    assert_eq!(rect(&rt, "bot-inspector")[0], handle[0] + 8.);
+    let drag = |rt: &mut Runtime<Window>, dx: f32| {
+        let [x, y, w, h] = rect(rt, "bot-inspector-resize");
+        let (x, y) = (x + w / 2., y + h / 2.);
+        rt.pointer_move(x, y);
+        rt.frame(0.1);
+        assert_eq!(rt.cursor(), rune::Cursor::ResizeColumn);
+        rt.pointer_down(x, y);
+        rt.pointer_move(x + dx / 2., y);
+        rt.pointer_move(x + dx, y);
+        rt.pointer_up(x + dx, y);
+        rt.frame(0.3);
+    };
+    drag(&mut rt, -100.);
+    assert_eq!(width(&rt), 420.);
+    drag(&mut rt, 400.);
+    assert_eq!(width(&rt), 280., "the inspector stops at its minimum");
+    drag(&mut rt, -600.);
+    assert_eq!(width(&rt), 560., "and at its maximum");
+
+    rt.set_viewport((1100., 800.), 1.);
+    rt.frame(0.3);
+    assert_eq!(chat(&rt), 400., "a narrower window keeps room for the chat");
+    rt.set_viewport((1440., 900.), 1.);
+    rt.frame(0.3);
+    assert_eq!(width(&rt), 560., "the dragged width returns with the room");
+
+    rt.click("t");
+    rt.frame(0.3);
+    assert!(rt.find("bot-inspector").is_none());
+    rt.click("bot-radar");
+    rt.frame(0.3);
+    assert_eq!(width(&rt), 560., "switching views keeps the dragged width");
+}
+
+#[test]
 fn usage_reads_fresh_limits_on_open_and_never_shows_stale_amounts() {
     let (mut rt, rx) = live_header();
     let providers = json!([
@@ -1798,7 +1895,10 @@ fn usage_reads_fresh_limits_on_open_and_never_shows_stale_amounts() {
     rt.click("usage");
     rt.frame(0.2);
     let read = next_page_rpc(&rx, "threads.providers");
-    assert!(!shows(&rt, "76%"), "a new read must not show the last amounts");
+    assert!(
+        !shows(&rt, "76%"),
+        "a new read must not show the last amounts"
+    );
     assert!(shows(&rt, "Scripted"));
     fail_page_rpc(&mut rt, &read, "Agent unreachable");
     assert!(shows(&rt, "Agent unreachable") && !shows(&rt, "76%"));

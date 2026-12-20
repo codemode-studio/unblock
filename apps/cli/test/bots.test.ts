@@ -142,6 +142,22 @@ afterAll(async () => {
   for (const home of homes.splice(0)) NodeFS.rmSync(home, { recursive: true, force: true });
 });
 
+it(
+  "inherits the Providers model when the bot and Bots settings have no selection",
+  SLOW,
+  async () => {
+    const kernel = await startKernel("provider-default");
+    await kernel.run(
+      Effect.gen(function* () {
+        const create = invoke("bots.create", { name: "Radar", accessMode: "approval-required" });
+        expect(yield* why(create)).toContain("Choose a model");
+        yield* invoke("settings.set", { id: "threads.defaultModel", value: scripted });
+        expect(yield* create).toMatchObject({ bot: { modelSelection: scripted } });
+      }),
+    );
+  },
+);
+
 describe("bots", () => {
   let kernel: Kernel;
   let projectId: string;

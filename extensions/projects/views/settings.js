@@ -254,6 +254,7 @@ module.exports = function createProjectSettingsViews(host) {
 
   function header(state) {
     if (!project) {
+      if (state.otherSpace) return null;
       return iconTextButton({
         key: "projects-add",
         title: "Add project",

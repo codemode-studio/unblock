@@ -413,7 +413,7 @@ const receive = (message) => {
   }
   if (held.length === 0) {
     log(`held ${message.method}`);
-    if (!watching) fs.watch(state, release);
+    if (!watching) fs.watch(state, { persistent: false }, release);
     watching = true;
   }
   held.push(message);

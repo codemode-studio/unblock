@@ -150,6 +150,38 @@ describe("spaces registry", () => {
     }
   });
 
+  it("creates a space from a name alone without taking an existing id", async () => {
+    const home = makeHome();
+    NodeFS.mkdirSync(NodePath.join(home, "spaces", "design-lab"), { recursive: true });
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const registry = yield* SpaceRegistry.make({
+            home,
+            currentSpace: SpaceId.make("default"),
+            probeSpace: () => Effect.succeed("stopped" as const),
+          });
+          const lab = yield* registry.create({ name: "Design lab" });
+          expect(lab).toMatchObject({ id: "design-lab-2", name: "Design lab", description: "" });
+          expect(NodeFS.existsSync(NodePath.join(home, "spaces", "design-lab-2", "data"))).toBe(
+            true,
+          );
+          expect((yield* registry.create({ name: "Design lab" })).id).toBe("design-lab-3");
+          expect((yield* registry.create({ name: "Café Ünïcode" })).id).toBe("cafe-unicode");
+          expect((yield* registry.create({ name: "工作" })).id).toBe("space");
+          expect((yield* registry.create({ name: "42" })).id).toBe("space-2");
+          const ids = (yield* registry.list).map((s) => s.id);
+          expect(new Set(ids).size).toBe(ids.length);
+
+          const taken = yield* Effect.flip(registry.create({ id: SpaceId.make("design-lab") }));
+          expect(taken.message).toContain("already exists");
+          const empty = yield* Effect.flip(registry.create({}));
+          expect(empty.message).toContain("name");
+        }),
+      ),
+    );
+  });
+
   it("refuses removing the space currently served by this kernel", async () => {
     const home = makeHome();
     NodeFS.mkdirSync(NodePath.join(home, "spaces", "work"), { recursive: true });

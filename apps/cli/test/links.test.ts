@@ -182,6 +182,32 @@ const startKernel = async (name: string) => {
   return { name, home, url, machine, folder, process: child, log, logged, run };
 };
 
+const rawRedeem = (target: Kernel, code: string, kind?: "client" | "link") =>
+  Effect.runPromise(
+    Effect.gen(function* () {
+      const key = yield* Effect.orDie(
+        Identity.load(
+          NodePath.join(target.home, "raw-guard", `${Math.random().toString(36).slice(2)}.key`),
+        ),
+      );
+      return yield* Remote.connect({
+        url: target.url,
+        key,
+        pin: { _tag: "Key", id: target.machine },
+        open: {
+          _tag: "Redeem",
+          code,
+          name: "probe",
+          ...(kind === undefined ? {} : { kind }),
+        },
+      }).pipe(
+        Effect.map((connected) => connected.accepted.kind ?? "client"),
+        Effect.catchTag("RemoteRefused", (refused) => Effect.succeed(refused.reason)),
+        Effect.scoped,
+      );
+    }).pipe(Effect.orDie),
+  );
+
 type Kernel = Awaited<ReturnType<typeof startKernel>>;
 
 interface Ran {
@@ -754,7 +780,7 @@ describe("links between kernels", () => {
         ],
         intoLink: [
           1,
-          "That's a code for pairing a device. On bot-box, make a link code with `un pair --link --level <level>`.\n",
+          "That's a code for pairing a device only. On bot-box, make a code with `un pair --level <level>` (at auto-accept-edits or lower, or full-access).\n",
         ],
         kinds: { notConsumed: "link", asClient: "code-invalid", thenAsLink: "code-invalid" },
         tools: [],
@@ -796,6 +822,206 @@ describe("links between kernels", () => {
       );
 
       expect(answered).toBe(fenced("machines.status", "vorea"));
+    },
+  );
+
+  it(
+    "links another machine with a shared invite from un pair --level, consumes it atomically across client and link, and keeps link fences and ceilings without escalation",
+    SLOW,
+    async () => {
+      await allowRepos(b);
+      const repo = repository(b, "shared-invite");
+      const invite = await un(b.home, ["pair", "--level", "auto-accept-edits"]);
+      const code = invite.stdout.split("\n")[0] ?? "";
+      expect(invite.code, invite.stderr).toBe(0);
+      expect(code).toMatch(/^ui1-/);
+
+      const linked = await un(a.home, ["link", b.url, "--as", "bot-box"], `${code}\n`);
+      const replayAsClient = await un(
+        newHome("replay-client"),
+        ["connect", b.url, "--as", "b"],
+        `${code}\n`,
+      );
+
+      const inviteForClient = await un(b.home, ["pair", "--level", "auto-accept-edits"]);
+      const clientFirstCode = inviteForClient.stdout.split("\n")[0] ?? "";
+      const clientFirst = await un(
+        newHome("client-first"),
+        ["connect", b.url, "--as", "b"],
+        `${clientFirstCode}\n`,
+      );
+      const replayAsLink = await un(
+        a.home,
+        ["link", b.url, "--as", "bot-box"],
+        `${clientFirstCode}\n`,
+      );
+
+      const created = await unRun<{ machine: string; output: { threadId: string } }>(
+        a.home,
+        "machines.call",
+        {
+          machine: "bot-box",
+          command: "threads.create",
+          input: { folder: repo, modelSelection: scripted, accessMode: "auto-accept-edits" },
+        },
+      );
+      const fencedStatus = await a.run(why(call("bot-box", "machines.status")));
+
+      const roInvite = await un(b.home, ["pair", "--level", "read-only"]);
+      const roCode = roInvite.stdout.split("\n")[0] ?? "";
+      const roLinked = await un(a.home, ["link", b.url, "--as", "bot-box"], `${roCode}\n`);
+      const roListed = await a.run(
+        call<{ threads: ReadonlyArray<unknown> }>("bot-box", "threads.list"),
+      );
+      const roCreate = await a.run(
+        why(
+          call("bot-box", "threads.create", {
+            folder: repo,
+            modelSelection: scripted,
+            accessMode: "approval-required",
+          }),
+        ),
+      );
+
+      const fullInvite = await un(c.home, ["pair", "--level", "full-access"]);
+      const fullCode = fullInvite.stdout.split("\n")[0] ?? "";
+      const fullLinked = await un(a.home, ["link", c.url, "--as", "monodrive"], `${fullCode}\n`);
+      const noChain = await a.run(
+        why(
+          call("monodrive", "machines.call", {
+            machine: "bot-box",
+            command: "threads.list",
+            input: {},
+          }),
+        ),
+      );
+
+      expect({
+        linked: linked.code,
+        replayAsClient: [replayAsClient.code, replayAsClient.stderr],
+        clientFirst: clientFirst.code,
+        replayAsLink: [replayAsLink.code, replayAsLink.stderr],
+        created: [created.machine, typeof created.output.threadId],
+        fencedStatus,
+        roLinked: roLinked.code,
+        roListed: Array.isArray(roListed.threads),
+        roCreate,
+        fullLinked: fullLinked.code,
+        noChain,
+      }).toEqual({
+        linked: 0,
+        replayAsClient: [
+          1,
+          "This pairing code isn't valid. Make a new one with `un pair` on the machine.\n",
+        ],
+        clientFirst: 0,
+        replayAsLink: [
+          1,
+          "machines.link failed: Nothing was sent to bot-box: This pairing code isn't valid. Make a new one with `un pair` on the machine.\n",
+        ],
+        created: [b.machine, "string"],
+        fencedStatus: `machines.call failed: bot-box refused machines.status: ${fenced("machines.status", "fsearch")}`,
+        roLinked: 0,
+        roListed: true,
+        roCreate:
+          "machines.call failed: bot-box refused threads.create: threads.create needs the auto-accept-edits level; this caller has read-only.",
+        fullLinked: 0,
+        noChain:
+          "machines.call failed: machines.call failed on monodrive: Work that came through a link can't call another machine: links don't chain. Ask the user on the machine it came from to link it to that machine directly.",
+      });
+    },
+  );
+
+  it(
+    "refuses link redemption for default, auto, agent-issued, remote-device-issued and client-only codes, and refuses prefix swaps or cross-kind raw redeems",
+    SLOW,
+    async () => {
+      const defaultCode = (await un(b.home, ["pair"])).stdout.split("\n")[0] ?? "";
+      const autoCode = (await un(b.home, ["pair", "--level", "auto"])).stdout.split("\n")[0] ?? "";
+      const explicitClient = (
+        await b.run(
+          invoke<{ code: string }>("machines.pair", { level: "full-access", kind: "client" }),
+        )
+      ).code;
+      const legacyLink = (await linkCode(b, "read-only")).code;
+      const sharedToSwap =
+        (await un(b.home, ["pair", "--level", "read-only"])).stdout.split("\n")[0] ?? "";
+
+      const here = await agentOn(b, "full-access");
+      const agentIssued = JSON.parse(
+        (await here.agent.call("machines_pair", { level: "full-access" })).text,
+      ) as { code: string; kinds?: ReadonlyArray<string> };
+      const agentForSwap = JSON.parse(
+        (await here.agent.call("machines_pair", { level: "full-access" })).text,
+      ) as { code: string };
+      await b.run(complete(here.turn));
+
+      const remoteHome = newHome("remote-issuer");
+      const fullForRemote =
+        (await un(b.home, ["pair", "--level", "full-access"])).stdout.split("\n")[0] ?? "";
+      await un(remoteHome, ["connect", b.url, "--as", "b"], `${fullForRemote}\n`);
+      const remoteIssued = JSON.parse(
+        (
+          await un(remoteHome, [
+            "run",
+            "--machine",
+            "b",
+            "machines.pair",
+            "--input",
+            '{"level":"full-access"}',
+          ])
+        ).stdout,
+      ) as { code: string; kinds?: ReadonlyArray<string> };
+
+      const autoIntoLink = await un(a.home, ["link", b.url, "--as", "bot-box"], `${autoCode}\n`);
+      const agentIntoLink = await un(
+        a.home,
+        ["link", b.url, "--as", "bot-box"],
+        `${agentIssued.code}\n`,
+      );
+      const remoteIntoLink = await un(
+        a.home,
+        ["link", b.url, "--as", "bot-box"],
+        `${remoteIssued.code}\n`,
+      );
+
+      expect({
+        prefixes: [
+          defaultCode.slice(0, 4),
+          autoCode.slice(0, 4),
+          explicitClient.slice(0, 4),
+          agentIssued.code.slice(0, 4),
+          remoteIssued.code.slice(0, 4),
+        ],
+        cliRefusals: [autoIntoLink.code, agentIntoLink.code, remoteIntoLink.code],
+        defaultRawLink: await rawRedeem(b, defaultCode, "link"),
+        defaultConsumed: await rawRedeem(b, defaultCode, "client"),
+        autoRawLink: await rawRedeem(b, autoCode, "link"),
+        explicitClientRawLink: await rawRedeem(b, explicitClient, "link"),
+        agentRawLink: await rawRedeem(b, agentIssued.code, "link"),
+        agentPrefixSwap: await rawRedeem(b, agentForSwap.code.replace(/^un1-/, "ui1-"), "link"),
+        agentConsumedAfterSwap: await rawRedeem(b, agentForSwap.code, "client"),
+        remoteRawLink: await rawRedeem(b, remoteIssued.code, "link"),
+        legacyLinkAsClient: await rawRedeem(b, legacyLink, "client"),
+        legacyLinkConsumed: await rawRedeem(b, legacyLink, "link"),
+        sharedSwappedToUn1: await rawRedeem(b, sharedToSwap.replace(/^ui1-/, "un1-"), "client"),
+        sharedConsumedAfterSwap: await rawRedeem(b, sharedToSwap, "link"),
+      }).toEqual({
+        prefixes: ["un1-", "un1-", "un1-", "un1-", "un1-"],
+        cliRefusals: [1, 1, 1],
+        defaultRawLink: "code-invalid",
+        defaultConsumed: "code-invalid",
+        autoRawLink: "code-invalid",
+        explicitClientRawLink: "code-invalid",
+        agentRawLink: "code-invalid",
+        agentPrefixSwap: "code-invalid",
+        agentConsumedAfterSwap: "code-invalid",
+        remoteRawLink: "code-invalid",
+        legacyLinkAsClient: "code-invalid",
+        legacyLinkConsumed: "code-invalid",
+        sharedSwappedToUn1: "code-invalid",
+        sharedConsumedAfterSwap: "code-invalid",
+      });
     },
   );
 });

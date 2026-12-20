@@ -778,7 +778,7 @@ fn live_linked_items_follow_the_thread_and_link_and_unlink_through_commands() {
     reply(
         &mut rt,
         &read,
-        json!({"title":"Handle a full disk during sync","state":{"name":"Open","category":"open"},
+        json!({"url":LINKED_ISSUE,"title":"Handle a full disk during sync","state":{"name":"Open","category":"open"},
             "body":"","assignees":[],"comments":[],"commentCount":2,"linkedPullRequests":[]}),
     );
     assert!(rt.find("linked-issue-12").is_some());
@@ -829,6 +829,28 @@ fn live_linked_items_follow_the_thread_and_link_and_unlink_through_commands() {
     assert!(rt.find("linked-pr-31").is_some());
     assert!(shows(&rt, "Pause sync when the disk is full"));
 
+    let details = next_call(&rx, "source-control.read");
+    assert_eq!(details["params"]["input"]["url"], pull["url"]);
+    receive(
+        &mut rt,
+        Data::from_json(&json!({"id":details["id"],"error":{"message":"GitHub is offline."}})),
+    );
+    assert!(shows(&rt, "GitHub is offline."));
+    assert!(shows(&rt, "Pause sync when the disk is full"));
+    rt.click("linked-read-retry");
+    rt.frame(0.2);
+    let retry = next_call(&rx, "source-control.read");
+    assert_eq!(retry["params"], details["params"]);
+    reply(
+        &mut rt,
+        &retry,
+        json!({"url":pull["url"],"number":31,"title":"Pause sync while offline","state":"open"}),
+    );
+    assert!(!shows(&rt, "GitHub is offline."));
+    assert!(shows(&rt, "Pause sync while offline"));
+    let [x, y, width, height] = rect(&rt, "linked-issue-12");
+    rt.pointer_move(x + width / 2., y + height / 2.);
+    rt.frame(0.2);
     rt.click("linked-unlink-issue-12");
     rt.frame(0.1);
     let unlink = next_call(&rx, "threads.unlinkIssue");
@@ -844,6 +866,246 @@ fn live_linked_items_follow_the_thread_and_link_and_unlink_through_commands() {
     );
     assert!(rt.find("linked-issue-12").is_none());
     assert!(rt.find("linked-pr-31").is_some());
+}
+
+const LINKED_ISSUE: &str = "https://github.com/donnes/monodrive/issues/12";
+
+#[test]
+fn linked_items_include_related_pull_requests_and_open_independent_tabs() {
+    let (mut rt, rx) = live_runtime();
+    let stream = connect(&mut rt, &rx);
+    add_source_project(&mut rt, &rx, "/secondary");
+    let issue = json!({
+        "projectId":"secondary","tracker":"github","host":"github.com","scope":"donnes/monodrive","key":"12",
+        "url":LINKED_ISSUE,"displayKey":"#12","title":"Handle a full disk","source":"manual"
+    });
+    let primary = "https://github.com/donnes/monodrive/pull/31";
+    let other = "https://github.com/donnes/unblock/pull/5";
+    let pull = json!({
+        "host":"github.com","repository":"donnes/monodrive","number":31,"url":primary,
+        "source":"manual","snapshot":{"title":"Pause sync","state":"open","isDraft":false}
+    });
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","projection":{"thread":linked_thread(json!([issue]), json!([pull])),"runs":[],"visibleTurnItems":[]}}),
+    );
+    reply(&mut rt, &menu_check(&rx, "t"), json!({"allowed":true}));
+    open_surface(&mut rt, "surface-link");
+    let detail = json!({
+        "title":"Handle a full disk","url":LINKED_ISSUE,"key":"12","displayKey":"#12",
+        "state":{"name":"Open","category":"open"},"body":"[Check available space](https://github.com/donnes/unblock/pull/5)",
+        "labels":[],"assignees":[],"comments":[],"commentCount":0,"linkedPullRequests":[
+            {"url":primary,"title":"Pause sync","state":"open","closesIssue":true},
+            {"url":other,"title":"Check available space","state":"merged","closesIssue":false}
+        ]
+    });
+    let read = next_call(&rx, "source-control.issue");
+    assert_eq!(read["params"]["input"]["folder"], "/secondary");
+    reply(&mut rt, &read, detail.clone());
+    assert!(shows(&rt, "Check available space"));
+    assert_eq!(
+        rt.elements()
+            .iter()
+            .filter(|el| !el.exiting && el.key.as_deref() == Some("linked-pr-31"))
+            .count(),
+        1
+    );
+    rt.click("linked-pr-5");
+    rt.frame(0.3);
+    let follow = next_call(&rx, "source-control.pullRequest");
+    assert_eq!(
+        follow["params"]["input"],
+        json!({"folder":"/secondary","url":other,"number":5,"viaIssue":LINKED_ISSUE})
+    );
+    rt.click("panel-tab-linked");
+    rt.frame(0.3);
+    let issue_tab = format!("panel-tab-issue-{LINKED_ISSUE}");
+    rt.click("linked-issue-12");
+    rt.frame(0.3);
+    assert!(rt.find(&issue_tab).is_some());
+    assert!(rt.find("panel-tab-linked").is_some());
+    let issue_detail = next_call(&rx, "source-control.issue");
+    assert_eq!(issue_detail["params"]["input"]["folder"], "/secondary");
+    reply(&mut rt, &issue_detail, detail);
+    let [x, y, _, h] = rect(&rt, &format!("md-root-review-issue-body-{LINKED_ISSUE}"));
+    rt.pointer_move(x + 24., y + h / 2.);
+    rt.pointer_down(x + 24., y + h / 2.);
+    rt.pointer_up(x + 24., y + h / 2.);
+    rt.frame(0.3);
+    let reopened = next_call(&rx, "source-control.pullRequest");
+    assert_eq!(reopened["params"], follow["params"]);
+    assert!(rt.find(&issue_tab).is_some());
+    rt.click("panel-tab-linked");
+    rt.frame(0.3);
+    rt.click("linked-pr-31");
+    rt.frame(0.3);
+    let primary_tab = format!("panel-tab-request-{primary}");
+    assert!(rt.find(&primary_tab).is_some());
+    rt.click("panel-tab-linked");
+    rt.frame(0.3);
+    rt.click("linked-issue-12");
+    rt.frame(0.3);
+    assert!(rt.find(&primary_tab).is_some());
+    assert_eq!(
+        rt.elements()
+            .iter()
+            .filter(|el| !el.exiting && el.key.as_deref() == Some(issue_tab.as_str()))
+            .count(),
+        1
+    );
+}
+
+fn live_issue_composer() -> (Runtime<Window>, Receiver<Value>, String) {
+    let (mut rt, rx) = live_runtime();
+    let stream = connect(&mut rt, &rx);
+    let url = LINKED_ISSUE;
+    let issue = json!({
+        "tracker":"github","host":"github.com","scope":"donnes/monodrive","key":"12",
+        "url":url,"displayKey":"#12",
+        "title":"Handle a full disk","source":"manual","linkedAt":"2026-12-18T10:00:00.000Z"
+    });
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","projection":{"thread":linked_thread(json!([issue]), json!([])),"runs":[],"visibleTurnItems":[]}}),
+    );
+    reply(&mut rt, &menu_check(&rx, "t"), json!({"allowed":true}));
+    open_surface(&mut rt, "surface-link");
+    let detail = json!({"title":"Handle a full disk","url":url,"state":{"name":"Open","category":"open"},
+        "body":"","assignees":[],"comments":[],"commentCount":0,"linkedPullRequests":[]});
+    reply(
+        &mut rt,
+        &next_call(&rx, "source-control.issue"),
+        detail.clone(),
+    );
+    rt.click("linked-issue-12");
+    rt.frame(0.2);
+    reply(&mut rt, &next_call(&rx, "source-control.issue"), detail);
+    let field = format!("issue-comment-t-{url}");
+    rt.click(&field);
+    rt.frame(0.2);
+    (rt, rx, field)
+}
+
+#[test]
+fn live_issue_detail_keeps_the_draft_across_tabs_and_escape() {
+    let (mut rt, _, field) = live_issue_composer();
+    rt.paste("Check the remaining space.");
+    press(&mut rt, rune::Key::Escape);
+    rt.frame(0.2);
+    assert_eq!(
+        rt.state.text_fields[&field].text,
+        "Check the remaining space."
+    );
+    rt.click("panel-tab-linked");
+    rt.frame(0.2);
+    assert!(rt.find(&field).is_none());
+    rt.click("linked-issue-12");
+    rt.frame(0.2);
+    assert_eq!(
+        rt.state.text_fields[&field].text,
+        "Check the remaining space."
+    );
+}
+
+#[test]
+fn live_issue_detail_keeps_edits_made_while_a_comment_is_posting() {
+    let (mut rt, rx, field) = live_issue_composer();
+    rt.paste("Reproduced");
+    press(&mut rt, rune::Key::Enter);
+    rt.frame(0.1);
+    let post = next_call(&rx, "source-control.commentIssue");
+    rt.paste(" on Linux");
+    rt.frame(0.1);
+    assert_eq!(rt.state.text_fields[&field].text, "Reproduced on Linux");
+    reply(&mut rt, &post, json!({"key":"12"}));
+    assert!(
+        rt.find("issue-comment-form").is_some(),
+        "a reply discarded new edits"
+    );
+    assert_eq!(rt.state.text_fields[&field].text, "Reproduced on Linux");
+}
+
+#[test]
+fn live_issue_detail_handles_a_success_after_closing_the_panel() {
+    let (mut rt, rx, field) = live_issue_composer();
+    rt.paste("The fix works.");
+    rt.click("issue-comment-submit");
+    rt.frame(0.1);
+    let post = next_call(&rx, "source-control.commentIssue");
+    rt.click(&format!("panel-close-issue-{LINKED_ISSUE}"));
+    rt.frame(0.45);
+    reply(&mut rt, &post, json!({"key":"12"}));
+    rt.click("linked-issue-12");
+    rt.frame(0.2);
+    assert!(
+        rt.state.text_fields[&field].text.is_empty(),
+        "a posted comment returned as an unsent draft"
+    );
+}
+
+#[test]
+fn live_issue_detail_posts_one_comment_keeps_the_draft_on_failure_and_rereads_the_issue() {
+    let (mut rt, rx, field) = live_issue_composer();
+    let url = LINKED_ISSUE;
+    rt.paste("Reproduced with a full SSD.");
+    rt.click("issue-comment-submit");
+    rt.frame(0.1);
+    let post = next_call(&rx, "source-control.commentIssue");
+    assert_eq!(
+        post["params"]["input"],
+        json!({"folder":"/repo","issue":url,"body":"Reproduced with a full SSD."})
+    );
+    rt.click("issue-comment-submit");
+    press(&mut rt, rune::Key::Enter);
+    rt.frame(0.1);
+    assert!(
+        rx.try_iter()
+            .all(|frame| frame["params"]["id"] != "source-control.commentIssue"),
+        "a second comment went out while the first was in flight"
+    );
+    receive(
+        &mut rt,
+        Data::from_json(
+            &json!({"id":post["id"],"error":{"message":"GitHub refused the comment."}}),
+        ),
+    );
+    assert!(shows(&rt, "GitHub refused the comment."));
+    assert_eq!(
+        rt.state.text_fields[&field].text,
+        "Reproduced with a full SSD."
+    );
+
+    rt.click("issue-comment-submit");
+    rt.frame(0.1);
+    let post = next_call(&rx, "source-control.commentIssue");
+    receive(&mut rt, interrupted(post["id"].as_str().unwrap()));
+    assert_local_feedback(
+        &rt,
+        "issue-comment-error",
+        "Couldn’t confirm the post. Check the issue before posting again.",
+    );
+
+    rt.click("issue-comment-submit");
+    rt.frame(0.1);
+    let post = next_call(&rx, "source-control.commentIssue");
+    reply(
+        &mut rt,
+        &post,
+        json!({"tracker":"github","host":"github.com","scope":"donnes/monodrive","key":"12"}),
+    );
+    assert!(rt.find("issue-comment-form").is_some());
+    let read = next_call(&rx, "source-control.issue");
+    assert_eq!(
+        read["params"]["input"],
+        json!({"folder":"/repo","issue":url})
+    );
+
+    assert_eq!(
+        rt.state.text_fields[&field].text, "",
+        "a posted comment came back as a draft"
+    );
 }
 
 #[test]
@@ -890,7 +1152,9 @@ fn toggling_the_sidebar_keeps_the_header_actions_on_the_window_edge() {
         let settled = rect(&rt, "page")[2];
         assert_eq!(settled > page, hidden);
         assert!(
-            widths.iter().any(|w| (w - page).abs() > 4. && (w - settled).abs() > 4.),
+            widths
+                .iter()
+                .any(|w| (w - page).abs() > 4. && (w - settled).abs() > 4.),
             "the page snapped instead of following the sidebar: {widths:?}"
         );
     }
@@ -903,15 +1167,9 @@ fn the_panel_clip_leaves_room_for_its_edge() {
     rt.click("right-panel");
     rt.frame(1.);
     let [x, y, w, h] = rect(&rt, "panel");
-    assert_eq!(
-        rect(&rt, "panel-clip"),
-        [x - 1., y - 1., w + 2., h + 2.]
-    );
+    assert_eq!(rect(&rt, "panel-clip"), [x - 1., y - 1., w + 2., h + 2.]);
     let [x, y, w, h] = rect(&rt, "selection-panel-tabs");
-    assert_eq!(
-        rect(&rt, "panel-scroll"),
-        [x - 1., y - 1., w + 2., h + 2.]
-    );
+    assert_eq!(rect(&rt, "panel-scroll"), [x - 1., y - 1., w + 2., h + 2.]);
 }
 
 #[test]
@@ -925,7 +1183,9 @@ fn the_sidebar_clip_leaves_room_for_the_selected_row_edge() {
         .find(|e| {
             !e.exiting
                 && e.path.contains("/sidebar-rows")
-                && e.key.as_deref().is_some_and(|k| k.starts_with("selection-"))
+                && e.key
+                    .as_deref()
+                    .is_some_and(|k| k.starts_with("selection-"))
         })
         .expect("the selected row draws its face")
         .rect;
@@ -958,7 +1218,11 @@ fn the_sidebar_resizes_between_its_limits_and_keeps_its_width() {
     assert_eq!(rect(&rt, "sidebar-clip")[2], 240.);
     let (x, _) = rt.find("sidebar-resize").unwrap();
     drag(&mut rt, x, -200.);
-    assert_eq!(rect(&rt, "sidebar")[2], 220., "the sidebar stops at its minimum");
+    assert_eq!(
+        rect(&rt, "sidebar")[2],
+        220.,
+        "the sidebar stops at its minimum"
+    );
     let (x, _) = rt.find("sidebar-resize").unwrap();
     drag(&mut rt, x, 400.);
     assert_eq!(rect(&rt, "sidebar")[2], 400., "and at its maximum");
@@ -973,7 +1237,9 @@ fn a_restored_session_brings_back_the_sidebar_width() {
             .script
             .call(
                 "restore",
-                [Data::from_json(&json!({"selection":"t","sidebarWidth":320}))],
+                [Data::from_json(
+                    &json!({"selection":"t","sidebarWidth":320}),
+                )],
             )
             .unwrap()
     });

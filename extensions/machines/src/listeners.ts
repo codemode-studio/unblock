@@ -1,4 +1,5 @@
 import * as NodeNet from "node:net";
+import * as NodeOS from "node:os";
 
 import {
   type ListenAddress,
@@ -501,10 +502,43 @@ export const make = (
     /** Where a client can dial this machine, best first; `remote` leaves out this computer's own. */
     const addresses = (remote: boolean) => {
       const listen = listenStatus();
-      const own: Array<RouteAddress> =
-        listen._tag === "Listening" && !isWildcard(direct.value?.host ?? "")
-          ? [{ route: DIRECT, url: listen.url, order: isLoopback(listen.url) ? 0 : 10 }]
-          : [];
+      const own: Array<RouteAddress> = [];
+      if (listen._tag === "Listening") {
+        const host = direct.value?.host ?? "";
+        if (isWildcard(host) && !remote) {
+          const port = directListener()?.opened;
+          if (port?._tag === "Listening") {
+            const loopback = host === "::" ? "[::1]" : "127.0.0.1";
+            const localAddresses = new Set([loopback]);
+            for (const interfaces of Object.values(NodeOS.networkInterfaces())) {
+              for (const entry of interfaces ?? []) {
+                if (
+                  host === "0.0.0.0" &&
+                  entry.family === "IPv4" &&
+                  !entry.internal &&
+                  /^(?:10\.|192\.168\.|172\.(?:1[6-9]|2[0-9]|3[01])\.)/.test(entry.address)
+                )
+                  localAddresses.add(entry.address);
+                if (
+                  host === "::" &&
+                  entry.family === "IPv6" &&
+                  !entry.internal &&
+                  /^f[cd][a-f0-9]{2}:/i.test(entry.address)
+                )
+                  localAddresses.add("[" + entry.address + "]");
+              }
+            }
+            for (const address of localAddresses)
+              own.push({
+                route: DIRECT,
+                url: `ws://${address}:${port.port}/ws`,
+                order: address === loopback ? 0 : 10,
+              });
+          }
+        } else if (!isWildcard(host)) {
+          own.push({ route: DIRECT, url: listen.url, order: isLoopback(listen.url) ? 0 : 10 });
+        }
+      }
       const all = [
         ...own,
         ...ordered().flatMap((entry) => {

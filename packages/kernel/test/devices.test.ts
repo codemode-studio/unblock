@@ -878,4 +878,270 @@ describe("Devices", () => {
 
     expect(result).toEqual({ id: MACHINE, devices: "MachineNotAllowed" });
   });
+
+  it("returns an opaque invitationId only to a local full-access person, revokes pending invites without unpairing existing connections or writing to storage, and is harmless when already redeemed or expired", async () => {
+    const files = new Map<string, string>();
+    const laptop = peer();
+    const bot = peer();
+    const other = peer();
+
+    const result = await run(
+      Effect.gen(function* () {
+        const service = yield* machine;
+        const shared = yield* service.pair({ level: "auto-accept-edits", by: owner });
+        const auto = yield* service.pair({ level: "auto", by: owner });
+        const link = yield* service.pair({ level: "full-access", by: owner, kind: "link" });
+        const nonLocalHumans: ReadonlyArray<Caller> = [
+          { who: "agent", level: "full-access" },
+          { who: "person", level: "full-access", device: newKey() },
+          { who: "person", level: "auto" },
+          { who: "person", level: "full-access", thread: "t1" },
+          { who: "bot", level: "full-access" },
+        ];
+        const nonHumanIds = yield* Effect.forEach(nonLocalHumans, (by) =>
+          Effect.map(service.pair({ level: "read-only", by }), (pairing) => pairing.invitationId),
+        );
+
+        const filesBeforeRedeem = files.size;
+        const revokedShared = yield* service.revokeInvitation!(shared.invitationId!, owner);
+        const revokedSharedAgain = yield* service.revokeInvitation!(shared.invitationId!, owner);
+        const redeemSharedClient = yield* tried(other, {
+          _tag: "Redeem",
+          code: shared.code,
+          name: "other",
+        });
+        const redeemSharedLink = yield* tried(bot, {
+          _tag: "Redeem",
+          code: shared.code,
+          name: "bot",
+          kind: "link",
+        });
+
+        const nextEvent = yield* feed;
+        const revokedByRawCode = yield* service.revokeInvitation!(auto.code, owner);
+        const redeemedAuto = yield* tried(laptop, {
+          _tag: "Redeem",
+          code: auto.code,
+          name: "laptop",
+        });
+        const live = yield* held(laptop);
+        const consumed = yield* nextEvent("DeviceChanged");
+        const revokedAfterRedeem = yield* service.revokeInvitation!(auto.invitationId!, owner);
+
+        const replacement = yield* service.pair({
+          level: "read-only",
+          by: owner,
+          forDevice: laptop.key,
+        });
+        const revokedReplacement = yield* service.revokeInvitation!(
+          replacement.invitationId!,
+          owner,
+        );
+        const redeemReplacement = yield* tried(laptop, {
+          _tag: "Redeem",
+          code: replacement.code,
+          name: "laptop",
+        });
+        const stillConnected = yield* tried(laptop, { _tag: "Connect" });
+        const liveStillOpen = yield* Effect.raceFirst(
+          Effect.as(live.ended, false),
+          Effect.succeed(true),
+        );
+        yield* live.close;
+
+        const revokedLink = yield* service.revokeInvitation!(link.invitationId!, owner);
+        const redeemRevokedLink = yield* tried(bot, {
+          _tag: "Redeem",
+          code: link.code,
+          name: "bot",
+        });
+
+        const expiring = yield* service.pair({ level: "read-only", by: owner });
+        yield* TestClock.adjust("5 minutes");
+        const revokedExpired = yield* service.revokeInvitation!(expiring.invitationId!, owner);
+        const revokedUnknown = yield* service.revokeInvitation!("no-such-invitation", owner);
+        const saved = files.get("devices.json") ?? "";
+
+        return {
+          sharedId: shared.invitationId,
+          consumedMatch: consumed.invitationId === auto.invitationId,
+          sharedCode: shared.code,
+          boundPrefix: replacement.code.slice(0, 4),
+          autoId: auto.invitationId,
+          linkId: link.invitationId,
+          nonHumanIds,
+          filesBeforeRedeem,
+          revokedShared,
+          revokedSharedAgain,
+          redeemSharedClient,
+          redeemSharedLink,
+          revokedByRawCode,
+          redeemedAuto,
+          revokedAfterRedeem,
+          revokedReplacement,
+          redeemReplacement,
+          stillConnected,
+          liveStillOpen,
+          pairedCount: (yield* service.devices).length,
+          revokedLink,
+          redeemRevokedLink,
+          revokedExpired,
+          revokedUnknown,
+          leaksInFile:
+            saved.includes(shared.invitationId ?? "missing") ||
+            saved.includes(auto.invitationId ?? "missing") ||
+            saved.includes(auto.code.split("-")[2] ?? "missing"),
+        };
+      }),
+      files,
+    );
+
+    const sharedSecret = result.sharedCode.split("-")[2] ?? "";
+    expect(result.sharedCode.slice(0, 4)).toBe("ui1-");
+    expect(result.consumedMatch).toBe(true);
+    expect(result.boundPrefix).toBe("un1-");
+    expect(typeof result.sharedId).toBe("string");
+    expect(result.sharedId!.length).toBeGreaterThan(0);
+    expect(result.sharedId).not.toBe(result.sharedCode);
+    expect(result.sharedId).not.toContain(sharedSecret);
+    expect(result.autoId).toBeDefined();
+    expect(result.autoId).not.toBe(result.sharedId);
+    expect(result.linkId).toBeDefined();
+    expect(result.nonHumanIds).toEqual(Array(5).fill(undefined));
+    expect({
+      filesBeforeRedeem: result.filesBeforeRedeem,
+      revokedShared: result.revokedShared,
+      revokedSharedAgain: result.revokedSharedAgain,
+      redeemSharedClient: result.redeemSharedClient,
+      redeemSharedLink: result.redeemSharedLink,
+      revokedByRawCode: result.revokedByRawCode,
+      redeemedAuto: result.redeemedAuto,
+      revokedAfterRedeem: result.revokedAfterRedeem,
+      revokedReplacement: result.revokedReplacement,
+      redeemReplacement: result.redeemReplacement,
+      stillConnected: result.stillConnected,
+      liveStillOpen: result.liveStillOpen,
+      pairedCount: result.pairedCount,
+      revokedLink: result.revokedLink,
+      redeemRevokedLink: result.redeemRevokedLink,
+      revokedExpired: result.revokedExpired,
+      revokedUnknown: result.revokedUnknown,
+      leaksInFile: result.leaksInFile,
+    }).toEqual({
+      filesBeforeRedeem: 0,
+      revokedShared: { revoked: true },
+      revokedSharedAgain: { revoked: false },
+      redeemSharedClient: codeInvalid,
+      redeemSharedLink: codeInvalid,
+      revokedByRawCode: { revoked: false },
+      redeemedAuto: { accepted: "auto" },
+      revokedAfterRedeem: { revoked: false },
+      revokedReplacement: { revoked: true },
+      redeemReplacement: codeInvalid,
+      stillConnected: { accepted: "auto" },
+      liveStillOpen: true,
+      pairedCount: 1,
+      revokedLink: { revoked: true },
+      redeemRevokedLink: codeInvalid,
+      revokedExpired: { revoked: false },
+      revokedUnknown: { revoked: false },
+      leaksInFile: false,
+    });
+  });
+
+  it("refuses invitation revocation from non-local-human callers and extensions without devices capability, and keeps trial services side-effect free", async () => {
+    const bot = peer();
+    const origin: Caller = {
+      who: "agent",
+      level: "full-access",
+      origin: { link: newKey(), label: "fsearch" },
+    };
+    const notLocalHumans: ReadonlyArray<Caller> = [
+      { who: "agent", level: "full-access" },
+      { who: "person", level: "full-access", device: newKey() },
+      { who: "person", level: "auto" },
+      { who: "person", level: "full-access", thread: "t1" },
+      { who: "bot", level: "full-access" },
+    ];
+
+    const result = await run(
+      Effect.gen(function* () {
+        const devices = yield* Devices.Devices;
+        const service = yield* machine;
+        const pending = yield* service.pair({ level: "auto-accept-edits", by: owner });
+        const refused = yield* tags(notLocalHumans, (by) =>
+          service.revokeInvitation!(pending.invitationId!, by),
+        );
+        const refusedMessages = yield* Effect.forEach(notLocalHumans, (by) =>
+          Effect.map(
+            Effect.flip(service.revokeInvitation!(pending.invitationId!, by)),
+            (e) => e.message,
+          ),
+        );
+        const fromOrigin = (yield* Effect.flip(
+          service.revokeInvitation!(pending.invitationId!, origin),
+        ))._tag;
+
+        const noCap = devices.forExtension({
+          id: machines,
+          manifest: { name: "machines", version: "1.0.0" },
+        });
+        const withoutCap = (yield* Effect.flip(
+          noCap.revokeInvitation!(pending.invitationId!, owner),
+        ))._tag;
+
+        const trial = devices.forTrial({ id: machines, manifest });
+        const trialPair = yield* trial.pair({ level: "auto-accept-edits", by: owner });
+        const trialPairAgent = yield* trial.pair({
+          level: "read-only",
+          by: { who: "agent", level: "full-access" },
+        });
+        const redeemTrial = yield* tried(peer(), {
+          _tag: "Redeem",
+          code: trialPair.code,
+          name: "trial",
+        });
+        const trialRevoke = yield* trial.revokeInvitation!(pending.invitationId!, owner);
+        const trialRevokeAgent = (yield* Effect.flip(
+          trial.revokeInvitation!(pending.invitationId!, { who: "agent", level: "full-access" }),
+        ))._tag;
+
+        const redeemedReal = yield* tried(bot, {
+          _tag: "Redeem",
+          code: pending.code,
+          name: "bot",
+          kind: "link",
+        });
+        return {
+          refused,
+          leaksSecret: refusedMessages.some(
+            (message) =>
+              message.includes(pending.code) || message.includes(pending.invitationId ?? "missing"),
+          ),
+          fromOrigin,
+          withoutCap,
+          trialHasId:
+            typeof trialPair.invitationId === "string" && trialPair.invitationId.length > 0,
+          trialAgentId: trialPairAgent.invitationId,
+          redeemTrial,
+          trialRevoke,
+          trialRevokeAgent,
+          redeemedReal,
+        };
+      }),
+    );
+
+    expect(result).toEqual({
+      refused: Array(5).fill("InvitationNeedsPerson"),
+      leaksSecret: false,
+      fromOrigin: "OriginManagesNoDevice",
+      withoutCap: "MachineNotAllowed",
+      trialHasId: true,
+      trialAgentId: undefined,
+      redeemTrial: codeInvalid,
+      trialRevoke: { revoked: false },
+      trialRevokeAgent: "InvitationNeedsPerson",
+      redeemedReal: { accepted: "auto-accept-edits" },
+    });
+  });
 });

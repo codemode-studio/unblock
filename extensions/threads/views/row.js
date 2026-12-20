@@ -8,6 +8,7 @@ const review = require("./diff");
 const surfaces = {
   "pull-request": require("./pull-request"),
   linked: require("./linked"),
+  issue: require("./issue"),
   browser: require("./browser"),
   terminal: require("./terminal"),
   files: require("./files"),
@@ -45,7 +46,7 @@ module.exports = {
     const context = { ...input, now: session.now };
     if (tab.kind === "terminal" || tab.kind === "files" || tab.kind === "code")
       context.workspace = workspace(snapshots, diffs, input);
-    if (tab.kind === "pull-request" || tab.kind === "linked")
+    if (tab.kind === "pull-request" || tab.kind === "linked" || tab.kind === "issue")
       context.review = sourceControl(snapshots.reviews, context, threadView.git);
     const git = threadView.git(threadId);
     return surfaces[tab.kind]({

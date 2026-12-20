@@ -1512,7 +1512,9 @@ fn opening_a_group_menu_keeps_the_hovered_title_width() {
     let title = |rt: &Runtime<Window>| {
         rt.elements()
             .into_iter()
-            .find(|e| !e.exiting && e.text.as_deref() == Some("Automate Real Estate SPE Management"))
+            .find(|e| {
+                !e.exiting && e.text.as_deref() == Some("Automate Real Estate SPE Management")
+            })
             .expect("group title")
             .rect[2]
     };
@@ -1523,5 +1525,9 @@ fn opening_a_group_menu_keeps_the_hovered_title_width() {
     rt.click("options-active-group-g");
     rt.frame(0.3);
     assert!(rt.find("group-options-menu").is_some());
-    assert_eq!(title(&rt), hovered, "the title widened when its menu opened");
+    assert_eq!(
+        title(&rt),
+        hovered,
+        "the title widened when its menu opened"
+    );
 }

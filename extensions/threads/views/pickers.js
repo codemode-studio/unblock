@@ -150,7 +150,7 @@ function entriesOf(providers) {
 
 function entryOf(providers, providerId, slug) {
   const provider = providers.find((p) => p.id === providerId);
-  const model = provider?.models.find((m) => m.slug === slug);
+  const model = provider?.models?.find((m) => m.slug === slug);
   return model ? { provider, model } : null;
 }
 
@@ -913,6 +913,14 @@ function modelMenu(pick, providers, change, actions, dismiss = close, presetStor
           },
           [
             modelSearch(first),
+            actions?.onClear && !needle
+              ? menuItem({
+                  key: "model-none",
+                  title: "None",
+                  marked: !pick.slug,
+                  onPress: actions.onClear,
+                })
+              : null,
             actions?.catalogError
               ? feedback("catalog-error", actions.catalogError, {
                   action: button({
@@ -982,6 +990,7 @@ function makePresetStore(actions, presetProviders) {
     live,
     providers: presetProviders,
     list,
+    canReset: !live || actions.presetActions.canReset,
     canAdd: live ? list.length < maxPresets : list.length < limit,
     add(item) {
       if (live) {
@@ -1333,16 +1342,18 @@ function presetsEditor(pick, providers, presetStore) {
             : undefined,
         }),
         box({ grow: 1 }),
-        button({
-          key: "presets-reset",
-          compact: true,
-          title: "Reset to defaults",
-          quiet: true,
-          onPress() {
-            presetStore.reset();
-            sub = null;
-          },
-        }),
+        presetStore.canReset
+          ? button({
+              key: "presets-reset",
+              compact: true,
+              title: presetStore.live ? "Use shared presets" : "Reset to defaults",
+              quiet: true,
+              onPress() {
+                presetStore.reset();
+                sub = null;
+              },
+            })
+          : null,
       ]),
     ],
   );
@@ -1549,6 +1560,7 @@ function settingsModelPicker({
   presets: saved,
   disabled,
   onChange,
+  onClear,
   refresh,
   open: isOpen,
   onOpen,
@@ -1701,6 +1713,7 @@ function settingsModelPicker({
     );
   const actions = {
     keepOpen: !writer,
+    onClear,
     hidePresets: writer,
     inherited,
     catalogPending: providers === null,

@@ -61,6 +61,7 @@ const outgoing = [];
 let serial = 0;
 let connection = 0;
 let projectsList;
+let projectsReady = false;
 let browserWatch = null;
 const browserRevealSeq = new Map();
 let addingFrom = null;
@@ -80,6 +81,7 @@ function listedProjects(frame) {
     listError = rpc.reason(frame.error, "Unable to load projects. Reopen New thread to try again.");
     return;
   }
+  projectsReady = true;
   projects = new Map();
   for (const project of frame.result.projects) {
     projects.set(project.id, {
@@ -427,6 +429,7 @@ function disconnect() {
   pages.disconnect();
   outgoing.length = 0;
   projectsList = null;
+  projectsReady = false;
   browserWatch = null;
   browserRevealSeq.clear();
   for (const edits of [projectEdits, groupEdits, threadEdits]) {
@@ -800,7 +803,7 @@ module.exports = {
       },
     });
     if (pages.selectedBot() && (!panel.sidebar || chrome.width >= 1040))
-      panel.frame = pages.botInspector();
+      panel.frame = pages.botInspector(chrome, panel.sidebarSize);
     const target = !projectsList && panel.sidebar && layout === "by-project" ? revealProject : null;
     if (target) revealProject = null;
     snapshot.activePanel = panel.active;
@@ -814,6 +817,7 @@ module.exports = {
       persistent,
       testKernel: chrome.testKernel,
       projects,
+      projectsReady,
       notice: feedback("project-error", projectValidation, {
         title: "Add project",
         dismiss: () => {
@@ -905,7 +909,15 @@ module.exports = {
       undefined,
       panel.sidebarWidth,
     );
-    const page = pages.render({ ...chrome, headerInset: panel.headerInset }, select, known);
+    const page = pages.render(
+      {
+        ...chrome,
+        headerInset: panel.headerInset,
+        pageWidth: chrome.width - panel.sidebarSize - 8,
+      },
+      select,
+      known,
+    );
     return panels.frame(
       panel,
       left,
@@ -963,6 +975,8 @@ module.exports = {
                       source: draft ? (draftMember ?? last) : null,
                       hiddenModels: preferences["threads.hiddenModels"],
                       modelPresets: preferences["threads.modelPresets"],
+                      hasSpacePresets:
+                        pages.localSetting("threads.modelPresets")?.layer === "space",
                       modelOrder: preferences["threads.modelOrder"],
                       defaultModel:
                         project?.defaultModelSelection ?? preferences["threads.defaultModel"],

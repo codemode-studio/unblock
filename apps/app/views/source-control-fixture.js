@@ -56,9 +56,10 @@ function fixture(items, { threadId, tab, now }, getGit) {
       if (ref.url !== current?.pullRequest?.url) related.set(ref.url, ref);
     }
   }
-  const owner = tab.url
-    ? Object.keys(items).find((id) => items[id].pullRequest?.url === tab.url)
-    : threadId;
+  const owner =
+    tab.kind === "pull-request" && tab.url
+      ? Object.keys(items).find((id) => items[id].pullRequest?.url === tab.url)
+      : threadId;
   const data = items[owner];
   const git = getGit(owner);
   const request = !tab.url && data?.unlinked ? undefined : data?.pullRequest;
@@ -68,6 +69,7 @@ function fixture(items, { threadId, tab, now }, getGit) {
     refreshed: data?.refreshed,
     reverted: data?.reverted,
     issues,
+    issue: current?.issues?.find((issue) => issue.url === tab.url),
     refreshedIssue: current?.refreshedIssue,
     refreshIssue(issue) {
       current.refreshedIssue = issue.url;

@@ -1012,13 +1012,13 @@ function selection(group, selected, corner = tabRadius, raised = true) {
   );
 }
 
-function segments(options, value, onChange, group) {
+function segments(options, value, onChange, group, compact = false) {
   return ui.row(
     {
       ...track,
       gap: 2,
       h: control.h,
-      ...(group ? { key: group, grow: 1, role: "radiogroup" } : {}),
+      ...(group ? { key: group, grow: compact ? 0 : 1, role: "radiogroup" } : {}),
     },
     options.map(({ key, title, symbol, count, warning }, index) => {
       const selected = key === value;
@@ -1038,7 +1038,11 @@ function segments(options, value, onChange, group) {
           label: count ? title + ", " + count : title,
           selected,
           h: tabSize,
-          ...(group ? { grow: 1, px: 5 } : { px: 11, shrink: false }),
+          ...(compact
+            ? { px: 9, shrink: false }
+            : group
+              ? { grow: 1, px: 5 }
+              : { px: 11, shrink: false }),
           gap: symbol ? 6 : count ? 5 : 0,
           center: true,
           focusable: true,
@@ -1054,13 +1058,16 @@ function segments(options, value, onChange, group) {
           selection(group || options[0].key, selected),
           ...face(id, pin, tabRadius, false),
           symbol ? icon(symbol, iconTone, 14) : null,
-          label(title, "control", {
-            color: tone,
-            weight: 500,
-          }),
+          compact && symbol && !selected
+            ? null
+            : label(title, "control", {
+                color: tone,
+                weight: 500,
+              }),
           count ? label(String(count), "meta", { size: 11, lineHeight: 14, tabular: true }) : null,
         ],
       );
+      if (compact && symbol && !selected) return ui.tooltip({ text: title }, [tab]);
       return selected ? layer(-1, tab) : tab;
     }),
   );

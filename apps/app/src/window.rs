@@ -521,8 +521,29 @@ impl Window {
     }
 }
 
+fn source_control_views(sources: ViewSources) -> ViewSources {
+    sources
+        .with("issue.js", extension_view!("source-control/views/issue.js"))
+        .with(
+            "pull-request.js",
+            extension_view!("source-control/views/pull-request.js"),
+        )
+        .with(
+            "review-actions.js",
+            extension_view!("source-control/views/review-actions.js"),
+        )
+        .with(
+            "review-items.js",
+            extension_view!("source-control/views/review-items.js"),
+        )
+        .with(
+            "build-issue.js",
+            extension_view!("source-control/views/build-issue.js"),
+        )
+}
+
 fn thread_sources(entry: Source) -> ViewSources {
-    ViewSources::single(entry)
+    source_control_views(ViewSources::single(entry))
         .with("terminal.js", extension_view!("terminal/views/terminal.js"))
         .with("files.js", extension_view!("projects/views/files.js"))
         .with("code.js", extension_view!("projects/views/code.js"))
@@ -635,19 +656,17 @@ fn slot_node(
             let name = name.to_owned();
             let key = key.to_owned();
             let resolve = resolve.clone();
-            return Ok(container.retained(&slot.region, move |window: &Window, cx| {
-                let structure = window.rows.structure();
-                let motion = window.rows.motion.revision();
-                let reduced = cx.is_reduced_motion();
-                let version = if streams {
-                    window.rows.script.version()
-                } else {
-                    structure
-                };
-                memo(
-                    &memo_key,
-                    (asked, &key, version, motion, reduced),
-                    || {
+            return Ok(
+                container.retained(&slot.region, move |window: &Window, cx| {
+                    let structure = window.rows.structure();
+                    let motion = window.rows.motion.revision();
+                    let reduced = cx.is_reduced_motion();
+                    let version = if streams {
+                        window.rows.script.version()
+                    } else {
+                        structure
+                    };
+                    memo(&memo_key, (asked, &key, version, motion, reduced), || {
                         let mut args = vec![input.clone()];
                         if streams {
                             args.push(Data::String(format!(
@@ -676,9 +695,9 @@ fn slot_node(
                                 .transition(rune::Transition::none())
                                 .child(child),
                         }
-                    },
-                )
-            }));
+                    })
+                }),
+            );
         }
         resolve(name, key, &[input], &rows)
     })
@@ -725,22 +744,6 @@ impl Window {
                 .with(
                     "source-control-fixture.js",
                     app_view!("source-control-fixture.js"),
-                )
-                .with(
-                    "pull-request.js",
-                    extension_view!("source-control/views/pull-request.js"),
-                )
-                .with(
-                    "review-actions.js",
-                    extension_view!("source-control/views/review-actions.js"),
-                )
-                .with(
-                    "review-items.js",
-                    extension_view!("source-control/views/review-items.js"),
-                )
-                .with(
-                    "build-issue.js",
-                    extension_view!("source-control/views/build-issue.js"),
                 )
                 .with(
                     "linked.js",
@@ -956,34 +959,10 @@ fn connected_window(kernel: Kernel, checkout: Option<Arc<Path>>) -> Window {
                 "linked.js",
                 extension_view!("source-control/views/linked.js"),
             )
-            .with(
-                "review-items.js",
-                extension_view!("source-control/views/review-items.js"),
-            )
-            .with(
-                "review-actions.js",
-                extension_view!("source-control/views/review-actions.js"),
-            )
-            .with(
-                "build-issue.js",
-                extension_view!("source-control/views/build-issue.js"),
-            )
             .with("checkout.js", extension_view!("projects/views/checkout.js"))
             .with(
                 "pull-request-live.js",
                 extension_view!("source-control/views/pull-request-live.js"),
-            )
-            .with(
-                "pull-request.js",
-                extension_view!("source-control/views/pull-request.js"),
-            )
-            .with(
-                "review-actions.js",
-                extension_view!("source-control/views/review-actions.js"),
-            )
-            .with(
-                "review-items.js",
-                extension_view!("source-control/views/review-items.js"),
             )
             .with(
                 "attachments.js",
@@ -1008,68 +987,74 @@ fn connected_window(kernel: Kernel, checkout: Option<Arc<Path>>) -> Window {
     });
     let shell = View::load(
         "shell",
-        shell_sources(ViewSources::single(app_view!("shell/live.js")))
-            .with("add-project.js", app_view!("shell/add-project.js"))
-            .with("inbox.js", app_view!("shell/inbox.js"))
-            .with("pickers.js", extension_view!("threads/views/pickers.js"))
-            .with("setup.js", extension_view!("threads/views/setup.js"))
-            .with(
-                "providers.js",
-                extension_view!("threads/views/providers.js"),
-            )
-            .with(
-                "usage-limits.js",
-                extension_view!("threads/views/usage-limits.js"),
-            )
-            .with(
-                "extensions.js",
-                extension_view!("extensions/views/extensions.js"),
-            )
-            .with("machines.js", extension_view!("machines/views/machines.js"))
-            .with("spaces.js", extension_view!("spaces/views/spaces.js"))
-            .with("new-bot.js", extension_view!("bots/views/new-bot.js"))
-            .with(
-                "bot-inspector.js",
-                extension_view!("bots/views/inspector.js"),
-            )
-            .with(
-                "bot-routine-modal.js",
-                extension_view!("bots/views/routine-modal.js"),
-            )
-            .with(
-                "bot-memory-modal.js",
-                extension_view!("bots/views/memory-modal.js"),
-            )
-            .with(
-                "threads-settings.js",
-                extension_view!("threads/views/settings.js"),
-            )
-            .with(
-                "github-settings.js",
-                extension_view!("github/views/settings.js"),
-            )
-            .with(
-                "themes-settings.js",
-                extension_view!("themes/views/settings.js"),
-            )
-            .with(
-                "projects-settings.js",
-                extension_view!("projects/views/settings.js"),
-            )
-            .with(
-                "bots-settings.js",
-                extension_view!("bots/views/settings.js"),
-            )
-            .with(
-                "shortcuts-settings.js",
-                extension_view!("shortcuts/views/settings.js"),
-            )
-            .with("settings-views.js", app_view!("shell/settings-views.js"))
-            .with("about.js", extension_view!("settings/views/about.js"))
-            .with("settings.js", app_view!("shell/settings.js"))
-            .with("palette.js", app_view!("shell/palette.js"))
-            .with("workspace-pages.js", app_view!("shell/workspace-pages.js"))
-            .from_checkout(checkout),
+        source_control_views(shell_sources(ViewSources::single(app_view!(
+            "shell/live.js"
+        ))))
+        .with(
+            "pull-request-live.js",
+            extension_view!("source-control/views/pull-request-live.js"),
+        )
+        .with("add-project.js", app_view!("shell/add-project.js"))
+        .with("inbox.js", app_view!("shell/inbox.js"))
+        .with("pickers.js", extension_view!("threads/views/pickers.js"))
+        .with("setup.js", extension_view!("threads/views/setup.js"))
+        .with(
+            "providers.js",
+            extension_view!("threads/views/providers.js"),
+        )
+        .with(
+            "usage-limits.js",
+            extension_view!("threads/views/usage-limits.js"),
+        )
+        .with(
+            "extensions.js",
+            extension_view!("extensions/views/extensions.js"),
+        )
+        .with("machines.js", extension_view!("machines/views/machines.js"))
+        .with("spaces.js", extension_view!("spaces/views/spaces.js"))
+        .with("new-bot.js", extension_view!("bots/views/new-bot.js"))
+        .with(
+            "bot-inspector.js",
+            extension_view!("bots/views/inspector.js"),
+        )
+        .with(
+            "bot-routine-modal.js",
+            extension_view!("bots/views/routine-modal.js"),
+        )
+        .with(
+            "bot-memory-modal.js",
+            extension_view!("bots/views/memory-modal.js"),
+        )
+        .with(
+            "threads-settings.js",
+            extension_view!("threads/views/settings.js"),
+        )
+        .with(
+            "github-settings.js",
+            extension_view!("github/views/settings.js"),
+        )
+        .with(
+            "themes-settings.js",
+            extension_view!("themes/views/settings.js"),
+        )
+        .with(
+            "projects-settings.js",
+            extension_view!("projects/views/settings.js"),
+        )
+        .with(
+            "bots-settings.js",
+            extension_view!("bots/views/settings.js"),
+        )
+        .with(
+            "shortcuts-settings.js",
+            extension_view!("shortcuts/views/settings.js"),
+        )
+        .with("settings-views.js", app_view!("shell/settings-views.js"))
+        .with("about.js", extension_view!("settings/views/about.js"))
+        .with("settings.js", app_view!("shell/settings.js"))
+        .with("palette.js", app_view!("shell/palette.js"))
+        .with("workspace-pages.js", app_view!("shell/workspace-pages.js"))
+        .from_checkout(checkout),
         theme,
         Some(slot),
     );
@@ -2204,7 +2189,9 @@ mod tests {
         restore_sidebar(rt);
         let subscribe = rx.try_recv().unwrap();
         assert_eq!(subscribe["params"]["input"]["threadId"], "t");
-        let agents = rx.try_recv().expect("follow the agents for real provider labels");
+        let agents = rx
+            .try_recv()
+            .expect("follow the agents for real provider labels");
         assert_eq!(agents["method"], "stream.subscribe");
         assert_eq!(agents["params"]["id"], "threads.providerChanges");
         let agents = agents["id"].as_str().unwrap().to_owned();
@@ -2245,6 +2232,21 @@ mod tests {
             rt,
             &projects,
             json!({"projects":[{"id":"p","title":"Project","workspaceRoot":"/repo"}]}),
+        );
+    }
+
+    fn add_source_project(rt: &mut Runtime<Window>, rx: &Receiver<Value>, root: &str) {
+        let other = json!({"id":"secondary","title":"Monodrive","workspaceRoot":root});
+        sidebar_change(rt, json!({"kind":"project.updated","project":other}));
+        let request = rx.try_recv().expect("reload project folders");
+        assert_eq!(request["params"]["id"], "projects.list");
+        reply(
+            rt,
+            &request,
+            json!({"projects":[
+                {"id":"p","title":"Unblock","workspaceRoot":"/repo"},
+                other
+            ]}),
         );
     }
 
@@ -6660,7 +6662,11 @@ mod tests {
                         .iter()
                         .filter(|e| e.path.starts_with(&prefix) && e.opacity > 0.01)
                         .collect();
-                    let Some(title) = inside.iter().find(|e| e.text == row.label) else {
+                    let Some(title) = inside
+                        .iter()
+                        .filter(|e| e.text == row.label)
+                        .max_by(|a, b| a.rect[2].total_cmp(&b.rect[2]))
+                    else {
                         continue;
                     };
                     let title_end = title.rect[0] + title.rect[2];

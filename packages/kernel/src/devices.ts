@@ -157,8 +157,11 @@ export class Devices extends Context.Service<
   }
 >()("unblock/kernel/Devices") {}
 
+const PREFIX = { client: "un1", link: "ul1", invite: "ui1" };
+
 interface Code {
-  readonly kind: DeviceKind;
+  readonly id?: string | undefined;
+  readonly kind: keyof typeof PREFIX;
   readonly secret: Uint8Array;
   readonly level: Device["level"];
   readonly forDevice: DeviceId | undefined;
@@ -192,6 +195,14 @@ const noOrigin = (by: Caller | undefined) =>
     ? Effect.void
     : Effect.fail(new OriginManagesNoDevice({ link: by.origin.label }));
 
+const isLocalHuman = (by: Caller) => localPerson(by) && by.thread === undefined;
+
+const requireLocalHuman = (by: Caller) =>
+  Effect.andThen(
+    noOrigin(by),
+    isLocalHuman(by) ? Effect.void : Effect.fail(new Machine.InvitationNeedsPerson()),
+  );
+
 /** Narrowing or forgetting a linked machine needs a person at this machine. */
 const managing =
   (id: DeviceId, by: Caller | undefined, action: "narrow" | "forget") =>
@@ -203,7 +214,6 @@ const managing =
 const linkLevel = (level: AccessLevel) =>
   level === "auto" ? Effect.fail(new LinkLevelRefused({ level })) : Effect.void;
 
-const PREFIX: Record<DeviceKind, string> = { client: "un1", link: "ul1" };
 const kindOf = (device: Device) => device.kind ?? "client";
 
 const allows = (extension: ExtensionIdentity) =>
@@ -279,9 +289,13 @@ const make = Effect.gen(function* () {
       }
     });
 
-  const changed = (device: Device) =>
+  const changed = (device: Device, invitationId?: string) =>
     Effect.flatMap(Clock.currentTimeMillis, (now) =>
-      publish({ _tag: "DeviceChanged", device: stateOf(device, now) }),
+      publish({
+        _tag: "DeviceChanged",
+        device: stateOf(device, now),
+        ...(invitationId ? { invitationId } : {}),
+      }),
     );
 
   /**
@@ -315,12 +329,13 @@ const make = Effect.gen(function* () {
   const pairDevice = <E = never>(
     device: Device,
     check?: (current: ReadonlyMap<DeviceId, Device>) => Effect.Effect<void, E>,
+    invitationId?: string,
   ) =>
     Effect.gen(function* () {
       yield* save((next) => next.set(device.id, device), check);
       announcedExpired.delete(device.id);
       yield* revoke(device.id);
-      yield* changed(device);
+      yield* changed(device, invitationId);
     });
 
   const touch = (id: DeviceId, route: string) =>
@@ -416,7 +431,7 @@ const make = Effect.gen(function* () {
       return entry === undefined ? Effect.void : settle(entry, outcome, decision);
     });
 
-  const redeem = (peer: Peer, code: string, name: Device["name"]) =>
+  const redeem = (peer: Peer, code: string, name: Device["name"], requestedKind?: DeviceKind) =>
     Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis;
       const [prefix, mark, secret = ""] = code.split("-");
@@ -435,12 +450,15 @@ const make = Effect.gen(function* () {
       ) {
         return yield* Effect.fail(refused("code-invalid"));
       }
-      const redeemed = found;
+      const kind = requestedKind ?? (found.kind === "link" ? "link" : "client");
+      if (found.kind !== "invite" && found.kind !== kind) {
+        return yield* Effect.fail(refused("code-invalid"));
+      }
       let replaced: DeviceKind | undefined;
       const sameKindUnlessPerson = (current: ReadonlyMap<DeviceId, Device>) => {
         const existing = current.get(peer.key);
         replaced = existing === undefined ? undefined : kindOf(existing);
-        return replaced !== undefined && replaced !== redeemed.kind && !localPerson(redeemed.by)
+        return replaced !== undefined && replaced !== kind && !localPerson(found.by)
           ? Effect.fail(refused("code-invalid"))
           : Effect.void;
       };
@@ -455,9 +473,10 @@ const make = Effect.gen(function* () {
           ...granted(found.by),
           lastUsedAt: now,
           lastRoute: peer.route,
-          kind: found.kind,
+          kind,
         },
         sameKindUnlessPerson,
+        found.id,
       ).pipe(Effect.catchTag("DevicesUnavailable", () => Effect.fail(refused("unavailable"))));
       return replaced;
     });
@@ -532,7 +551,7 @@ const make = Effect.gen(function* () {
       if (open._tag === "Request") yield* request(peer, open.name, waiting);
       else yield* reserve(peer.key);
       const replaced =
-        open._tag === "Redeem" ? yield* redeem(peer, open.code, open.name) : undefined;
+        open._tag === "Redeem" ? yield* redeem(peer, open.code, open.name, open.kind) : undefined;
       const admitted = yield* register(peer.key, peer.route);
       return replaced === undefined ? admitted : { ...admitted, replaced };
     });
@@ -577,11 +596,13 @@ const make = Effect.gen(function* () {
   const mint = (options: { level: AccessLevel; by: Caller; kind: DeviceKind | undefined }) =>
     Effect.gen(function* () {
       yield* noOrigin(options.by);
-      const kind = options.kind ?? "client";
-      if (kind === "link" && !localPerson(options.by)) {
-        return yield* new LinkNeedsPerson({ action: "code" });
+      const kind: Code["kind"] =
+        options.kind ??
+        (isLocalHuman(options.by) && options.level !== "auto" ? "invite" : "client");
+      if (kind !== "client") {
+        if (!isLocalHuman(options.by)) return yield* new LinkNeedsPerson({ action: "code" });
+        yield* linkLevel(options.level);
       }
-      if (kind === "link") yield* linkLevel(options.level);
       yield* notAbove(options.level, options.by.level);
       const secret = base32(crypto.getRandomValues(new Uint8Array(10)));
       return { kind, secret, code: `${PREFIX[kind]}-${fingerprint}-${secret}` };
@@ -638,14 +659,20 @@ const make = Effect.gen(function* () {
     ),
     pair: ({ level, by, forDevice, kind }) =>
       Effect.gen(function* () {
-        const minted = yield* mint({ level, by, kind });
+        const minted = yield* mint({
+          level,
+          by,
+          kind: kind ?? (forDevice === undefined ? undefined : "client"),
+        });
         yield* ready;
         const now = yield* Clock.currentTimeMillis;
         for (const code of codes) {
           if (code.expiresAt <= now) codes.delete(code);
         }
         const expiresAt = now + CODE_LIFE;
+        const invitationId = isLocalHuman(by) ? crypto.randomUUID() : undefined;
         codes.add({
+          ...(invitationId === undefined ? {} : { id: invitationId }),
           kind: minted.kind,
           secret: encoder.encode(minted.secret),
           level,
@@ -653,7 +680,29 @@ const make = Effect.gen(function* () {
           expiresAt,
           by,
         });
-        return { code: minted.code, level, expiresAt };
+        return {
+          code: minted.code,
+          level,
+          expiresAt,
+          ...(invitationId === undefined ? {} : { invitationId }),
+        };
+      }),
+    revokeInvitation: (invitationId, by) =>
+      Effect.gen(function* () {
+        yield* requireLocalHuman(by);
+        const now = yield* Clock.currentTimeMillis;
+        let revoked = false;
+        for (const code of codes) {
+          if (code.expiresAt <= now) {
+            codes.delete(code);
+            continue;
+          }
+          if (code.id === invitationId) {
+            codes.delete(code);
+            revoked = true;
+          }
+        }
+        return { revoked };
       }),
     approve: (id, { level, by }) =>
       Effect.gen(function* () {
@@ -713,13 +762,23 @@ const make = Effect.gen(function* () {
         if (rank(level) >= rank(device.level)) {
           return yield* new NotNarrower({ id, level, current: device.level });
         }
-        if (kindOf(device) === "link") yield* linkLevel(level);
-        yield* save((next) => {
-          const current = next.get(id);
-          if (current !== undefined && rank(level) < rank(current.level)) {
-            next.set(id, { ...current, level });
-          }
-        }, needsPerson);
+        yield* save(
+          (next) => {
+            const current = next.get(id);
+            if (current !== undefined && rank(level) < rank(current.level)) {
+              next.set(id, { ...current, level });
+            }
+          },
+          (current) =>
+            Effect.gen(function* () {
+              yield* needsPerson(current);
+              const latest = current.get(id);
+              if (!latest) return yield* new DeviceNotFound({ id });
+              if (rank(level) >= rank(latest.level))
+                return yield* new NotNarrower({ id, level, current: latest.level });
+              if (kindOf(latest) === "link") yield* linkLevel(level);
+            }),
+        );
         yield* revoke(id);
         const narrowed = records.get(id) ?? { ...device, level };
         yield* changed(narrowed);
@@ -791,6 +850,7 @@ const make = Effect.gen(function* () {
       listen: () => no,
       provideName: () => no,
       pair: () => no,
+      revokeInvitation: () => no,
       approve: () => no,
       deny: () => no,
       narrow: () => no,
@@ -809,12 +869,22 @@ const make = Effect.gen(function* () {
       allows(extension)
         ? {
             ...service,
-            pair: ({ level, by, kind }) =>
+            pair: ({ level, by, kind, forDevice }) =>
               Effect.gen(function* () {
-                const { code } = yield* mint({ level, by, kind });
+                const { code } = yield* mint({
+                  level,
+                  by,
+                  kind: kind ?? (forDevice === undefined ? undefined : "client"),
+                });
                 const now = yield* Clock.currentTimeMillis;
-                return { code, level, expiresAt: now + CODE_LIFE };
+                return {
+                  code,
+                  level,
+                  expiresAt: now + CODE_LIFE,
+                  ...(isLocalHuman(by) ? { invitationId: crypto.randomUUID() } : {}),
+                };
               }),
+            revokeInvitation: (_id, by) => Effect.as(requireLocalHuman(by), { revoked: false }),
             provideName: () => Effect.void,
             listen: ({ host, port }) =>
               Effect.succeed({ url: `ws://${host.includes(":") ? `[${host}]` : host}:${port}/ws` }),

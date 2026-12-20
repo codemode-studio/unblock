@@ -264,7 +264,7 @@ fn settings_record_clear_and_reset_a_shortcut_and_warn_about_a_shared_key() {
     let set = next_page_rpc(&rx, "shortcuts.set");
     assert_eq!(
         set["params"]["input"],
-        json!({"command":"chat.new","key":"mod+y","when":"!terminalFocus","only":true}),
+        json!({"command":"chat.new","key":"mod+y","when":"!terminalFocus","only":true,"layer":"space"}),
         "a recorded key takes the place of both"
     );
     reply(&mut rt, &set, shortcut_snapshot(|_| {}));
@@ -273,7 +273,7 @@ fn settings_record_clear_and_reset_a_shortcut_and_warn_about_a_shared_key() {
     press(&mut rt, rune::Key::Backspace);
     rt.frame(0.2);
     let remove = next_page_rpc(&rx, "shortcuts.remove");
-    assert_eq!(remove["params"]["input"], json!({"command":"chat.new"}));
+    assert_eq!(remove["params"]["input"], json!({"command":"chat.new","layer":"space"}));
     reply(&mut rt, &remove, shortcut_snapshot(|_| {}));
 
     rt.click(keys);
@@ -294,7 +294,7 @@ fn settings_record_clear_and_reset_a_shortcut_and_warn_about_a_shared_key() {
     let set = next_page_rpc(&rx, "shortcuts.set");
     assert_eq!(
         set["params"]["input"],
-        json!({"command":"sidebar.toggle","key":"mod+b","only":true}),
+        json!({"command":"sidebar.toggle","key":"mod+b","only":true,"layer":"space"}),
         "a key pressed while recording is recorded, not run"
     );
     assert_eq!(sidebar_width(&mut rt), 280.);
@@ -330,7 +330,7 @@ fn settings_record_clear_and_reset_a_shortcut_and_warn_about_a_shared_key() {
     rt.click("shortcut-sidebar.toggle-reset");
     rt.frame(0.2);
     let reset = next_page_rpc(&rx, "shortcuts.reset");
-    assert_eq!(reset["params"]["input"], json!({"command":"sidebar.toggle"}));
+    assert_eq!(reset["params"]["input"], json!({"command":"sidebar.toggle","layer":"space"}));
     reply(&mut rt, &reset, shortcut_snapshot(|_| {}));
     deliver(&mut rt, "app:shortcuts", shortcut_snapshot(|_| {}));
     assert!(shows(&rt, "No conflicts"));
@@ -340,7 +340,7 @@ fn settings_record_clear_and_reset_a_shortcut_and_warn_about_a_shared_key() {
     press(&mut rt, rune::Key::Backspace);
     rt.frame(0.2);
     let remove = next_page_rpc(&rx, "shortcuts.remove");
-    assert_eq!(remove["params"]["input"], json!({"command":"sidebar.toggle"}));
+    assert_eq!(remove["params"]["input"], json!({"command":"sidebar.toggle","layer":"space"}));
     let unassigned = shortcut_snapshot(|bindings| {
         let binding = bindings
             .iter_mut()
@@ -527,7 +527,7 @@ fn reset_all_is_offered_when_only_an_unreadable_rule_is_saved() {
     rt.click("shortcuts-reset");
     rt.frame(0.2);
     let reset = next_page_rpc(&rx, "shortcuts.reset");
-    assert_eq!(reset["params"]["input"], json!({}));
+    assert_eq!(reset["params"]["input"], json!({"layer":"space"}));
 }
 
 fn keys_stay_behind(rt: &mut Runtime<Window>, preview: &str) {

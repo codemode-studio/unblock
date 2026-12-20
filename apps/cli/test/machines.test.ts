@@ -1094,6 +1094,260 @@ describe("the un command as a remote client", () => {
       stderr: `Can't reach ws://127.0.0.1:${port}/ws.\n`,
     });
   });
+
+  it("issues one shared invite code at an explicit level that pairs a client, stays single-use, keeps fingerprint pinning, and keeps default, auto, remote-issued and explicit client codes client-only", async () => {
+    const a = await startKernel("a");
+    await a.run(listenOn(0));
+    const { listen } = await a.run(status);
+    const url = listen._tag === "Listening" ? listen.url : "";
+
+    const shared = await un(a.home, "pair", "--level", "auto-accept-edits");
+    const [code = "", summary = "", deviceLine = "", machineLine = ""] = shared.stdout
+      .trim()
+      .split("\n");
+    const pairResult = (await a.run(invoke("machines.pair", { level: "auto-accept-edits" }))) as {
+      code: string;
+      kinds?: ReadonlyArray<string>;
+    };
+
+    const middle = Effect.runSync(
+      Identity.load(NodePath.join(newHome("middle"), "k", "relay.key")),
+    );
+    const relay = await terminating(url, middle);
+    let throughRelay: Ran;
+    let sentToRelay = -1;
+    try {
+      throughRelay = await connectWith(newHome("relay-client"), relay.url, code);
+      sentToRelay = relay.fromDevice.length;
+    } finally {
+      await relay.close();
+    }
+
+    const b = newHome("b");
+    const connected = await connectWith(b, url, code, "--as", "a");
+    const reused = await connectWith(newHome("c"), url, code, "--as", "a");
+    const listed = (await a.run(invoke("machines.devices"))) as {
+      devices: ReadonlyArray<{ level: string; kind?: string }>;
+    };
+
+    const defaultPair = (await a.run(invoke("machines.pair", {}))) as {
+      code: string;
+      kinds?: ReadonlyArray<string>;
+    };
+    const autoPair = (await a.run(invoke("machines.pair", { level: "auto" }))) as {
+      code: string;
+      kinds?: ReadonlyArray<string>;
+    };
+    const explicitClient = (await a.run(
+      invoke("machines.pair", { level: "full-access", kind: "client" }),
+    )) as { code: string; kinds?: ReadonlyArray<string> };
+
+    const fullClient = newHome("full-client");
+    const fullInvite = await un(a.home, "pair", "--level", "full-access");
+    const fullCode = fullInvite.stdout.trim().split("\n")[0] ?? "";
+    await connectWith(fullClient, url, fullCode, "--as", "a");
+    const remotePair = JSON.parse(
+      (
+        await un(
+          fullClient,
+          "run",
+          "--machine",
+          "a",
+          "machines.pair",
+          "--input",
+          '{"level":"full-access"}',
+        )
+      ).stdout,
+    ) as { code: string; kinds?: ReadonlyArray<string> };
+
+    expect({
+      sharedPrefix: code.slice(0, 4),
+      summary,
+      deviceLine,
+      machineLine,
+      pairResult: [pairResult.code.slice(0, 4), pairResult.kinds],
+      throughRelay: throughRelay.code,
+      sentToRelay,
+      connected: connected.code,
+      reused: [reused.code, reused.stderr],
+      listed: listed.devices.map(({ level, kind }) => ({ level, kind })),
+      defaultPair: [defaultPair.code.slice(0, 4), defaultPair.kinds],
+      autoPair: [autoPair.code.slice(0, 4), autoPair.kinds],
+      explicitClient: [explicitClient.code.slice(0, 4), explicitClient.kinds],
+      remotePair: [remotePair.code.slice(0, 4), remotePair.kinds],
+    }).toEqual({
+      sharedPrefix: "ui1-",
+      summary: expect.stringMatching(
+        /^Pairs one client or machine at auto-accept-edits until \d\d:\d\d:\d\d\.$/,
+      ),
+      deviceLine: `On a device: un connect ${url}`,
+      machineLine: `On another machine: un link ${url}`,
+      pairResult: ["ui1-", ["client", "link"]],
+      throughRelay: 1,
+      sentToRelay: 0,
+      connected: 0,
+      reused: [1, "This pairing code isn't valid. Make a new one with `un pair` on the machine.\n"],
+      listed: [{ level: "auto-accept-edits", kind: "client" }],
+      defaultPair: ["un1-", ["client"]],
+      autoPair: ["un1-", ["client"]],
+      explicitClient: ["un1-", ["client"]],
+      remotePair: ["un1-", ["client"]],
+    });
+  });
+
+  it("returns an opaque invitationId only to a local full-access person, revokes pending invitations via machines.revokeInvitation, and refuses agents and remote callers", async () => {
+    const a = await startKernel("a");
+    await a.run(listenOn(0));
+    const { listen } = await a.run(status);
+    const url = listen._tag === "Listening" ? listen.url : "";
+
+    const shared = (await a.run(invoke("machines.pair", { level: "auto-accept-edits" }))) as {
+      code: string;
+      invitationId?: string;
+    };
+    const revoked = await un(
+      a.home,
+      "run",
+      "machines.revokeInvitation",
+      "--input",
+      JSON.stringify({ invitationId: shared.invitationId }),
+    );
+    const revokedAgain = (await a.run(
+      invoke("machines.revokeInvitation", { invitationId: shared.invitationId }),
+    )) as { revoked: boolean };
+    const redeemRevoked = await connectWith(newHome("revoked"), url, shared.code, "--as", "a");
+
+    const fullInvite = (await a.run(invoke("machines.pair", { level: "full-access" }))) as {
+      code: string;
+      invitationId?: string;
+    };
+    const revokeByCode = (await a.run(
+      invoke("machines.revokeInvitation", { invitationId: fullInvite.code }),
+    )) as { revoked: boolean };
+    const fullClient = newHome("full-client");
+    const pairedFull = await connectWith(fullClient, url, fullInvite.code, "--as", "a");
+    const revokeAfterRedeem = (await a.run(
+      invoke("machines.revokeInvitation", { invitationId: fullInvite.invitationId }),
+    )) as { revoked: boolean };
+    const stillWorks = await un(fullClient, "run", "--machine", "a", "themes.list");
+
+    const pending = (await a.run(invoke("machines.pair", { level: "read-only" }))) as {
+      code: string;
+      invitationId?: string;
+    };
+    const remotePair = JSON.parse(
+      (
+        await un(
+          fullClient,
+          "run",
+          "--machine",
+          "a",
+          "machines.pair",
+          "--input",
+          '{"level":"full-access"}',
+        )
+      ).stdout,
+    ) as { code: string; invitationId?: string };
+    const remoteRevoke = await un(
+      fullClient,
+      "run",
+      "--machine",
+      "a",
+      "machines.revokeInvitation",
+      "--input",
+      JSON.stringify({ invitationId: pending.invitationId }),
+    );
+
+    const protocolChecks = await a.run(
+      Effect.gen(function* () {
+        const client = yield* KernelClient.KernelClient;
+        const listed = yield* client["command.list"]();
+        const descriptor = listed.find((each) => each.id === "machines.revokeInvitation");
+        const agentPair = (yield* client["command.invoke"]({
+          id: "machines.pair",
+          input: { level: "read-only" },
+          caller: { who: "agent", level: "full-access" },
+        })) as { code: string; invitationId?: string };
+        const agentRevoke = yield* Effect.flip(
+          client["command.invoke"]({
+            id: "machines.revokeInvitation",
+            input: { invitationId: pending.invitationId },
+            caller: { who: "agent", level: "full-access" },
+          }),
+        );
+        const lowerLevelRevoke = yield* Effect.flip(
+          client["command.invoke"]({
+            id: "machines.revokeInvitation",
+            input: { invitationId: pending.invitationId },
+            caller: { who: "person", level: "auto" },
+          }),
+        );
+        return {
+          descriptor: descriptor
+            ? { access: descriptor.access, expose: descriptor.expose }
+            : undefined,
+          agentPairHasId: agentPair.invitationId !== undefined,
+          agentRevoke: agentRevoke._tag,
+          lowerLevelRevoke: lowerLevelRevoke._tag,
+        };
+      }),
+    );
+
+    const redeemPendingAfterRefusals = await connectWith(
+      newHome("pending-ok"),
+      url,
+      pending.code,
+      "--as",
+      "a",
+    );
+    const saved = NodeFS.readFileSync(NodePath.join(a.home, "access", "devices.json"), "utf8");
+
+    expect(typeof shared.invitationId).toBe("string");
+    expect(shared.invitationId).not.toBe(shared.code);
+    expect(shared.invitationId).not.toContain(shared.code.split("-")[2] ?? "");
+    expect({
+      revoked: [revoked.code, JSON.parse(revoked.stdout)],
+      revokedAgain,
+      redeemRevoked: [redeemRevoked.code, redeemRevoked.stderr],
+      revokeByCode,
+      pairedFull: pairedFull.code,
+      revokeAfterRedeem,
+      stillWorks: stillWorks.code,
+      remotePairHasId: remotePair.invitationId !== undefined,
+      remoteRevokeCode: remoteRevoke.code,
+      remoteRevokeLeaks:
+        remoteRevoke.stderr.includes(pending.code) ||
+        remoteRevoke.stderr.includes(pending.invitationId ?? "missing"),
+      protocolChecks,
+      redeemPendingAfterRefusals: redeemPendingAfterRefusals.code,
+      savedLeaks:
+        saved.includes(shared.invitationId ?? "missing") ||
+        saved.includes(fullInvite.invitationId ?? "missing") ||
+        saved.includes(pending.invitationId ?? "missing"),
+    }).toEqual({
+      revoked: [0, { revoked: true }],
+      revokedAgain: { revoked: false },
+      redeemRevoked: [
+        1,
+        "This pairing code isn't valid. Make a new one with `un pair` on the machine.\n",
+      ],
+      revokeByCode: { revoked: false },
+      pairedFull: 0,
+      revokeAfterRedeem: { revoked: false },
+      stillWorks: 0,
+      remotePairHasId: false,
+      remoteRevokeCode: 1,
+      remoteRevokeLeaks: false,
+      protocolChecks: {
+        descriptor: { access: "admin", expose: ["cli"] },
+        agentPairHasId: false,
+        agentRevoke: "CommandNotExposed",
+        lowerLevelRevoke: "CommandNotAllowed",
+      },
+      redeemPendingAfterRefusals: 0,
+      savedLeaks: false,
+    });
+  });
 });
 
 const MARKER = "monodrive-marker-5e1f";

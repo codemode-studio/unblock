@@ -70,6 +70,27 @@ const sortSpaces = (list: ReadonlyArray<StoredSpace>) =>
 
 export type SpaceChange = Collection.Change<Space>;
 
+const MAX_ID_LENGTH = 64;
+
+const slugOf = (name: string) =>
+  name
+    .normalize("NFKD")
+    .replace(/\p{M}+/gu, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^[^a-z]+/, "")
+    .slice(0, MAX_ID_LENGTH)
+    .replace(/-+$/, "") || "space";
+
+const unusedIdFor = (name: string, taken: ReadonlySet<string>) => {
+  const base = slugOf(name);
+  for (let n = 1; ; n += 1) {
+    const suffix = n === 1 ? "" : `-${n}`;
+    const candidate = `${base.slice(0, MAX_ID_LENGTH - suffix.length).replace(/-+$/, "")}${suffix}`;
+    if (!taken.has(candidate)) return SpaceId.make(candidate);
+  }
+};
+
 export const make = Effect.fnUntraced(function* (options: {
   readonly home: string;
   readonly currentSpace: SpaceId;
@@ -229,14 +250,17 @@ export const make = Effect.fnUntraced(function* (options: {
   );
 
   const create = (input: {
-    readonly id: SpaceId;
+    readonly id?: SpaceId | undefined;
     readonly name?: string | undefined;
     readonly description?: string | undefined;
   }) =>
     withRegistryLock(
       Effect.gen(function* () {
         const merged = yield* loadMerged;
-        if (merged.some((each) => each.id === input.id)) {
+        if (input.id === undefined && input.name === undefined) {
+          return yield* new SpaceRefused({ message: "Give the new space a name." });
+        }
+        if (input.id !== undefined && merged.some((each) => each.id === input.id)) {
           return yield* new SpaceRefused({
             message: `Space "${input.id}" already exists.`,
           });
@@ -246,8 +270,10 @@ export const make = Effect.fnUntraced(function* (options: {
             message: `There are already ${MAX_SPACES} spaces, the most this machine keeps. Remove one first.`,
           });
         }
+        const id =
+          input.id ?? unusedIdFor(input.name ?? "", new Set(merged.map((each) => each.id)));
         const now = yield* Clock.currentTimeMillis;
-        const spaceDir = folderOf(input.id);
+        const spaceDir = folderOf(id);
         for (const sub of ["extensions", "data", "secrets"]) {
           NodeFS.mkdirSync(NodePath.join(spaceDir, sub), { recursive: true, mode: 0o700 });
         }
@@ -258,8 +284,8 @@ export const make = Effect.fnUntraced(function* (options: {
           if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error;
         }
         const record: StoredSpace = {
-          id: input.id,
-          name: input.name ?? defaultNameFor(input.id),
+          id,
+          name: input.name ?? defaultNameFor(id),
           description: input.description ?? "",
           createdAt: now,
           updatedAt: now,

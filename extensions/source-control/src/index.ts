@@ -2,7 +2,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs/promises";
 import * as NodePath from "node:path";
 
-import { approvesShell, type Caller } from "@unblock/contracts/caller";
+import { approvesShell, type Caller, localPerson } from "@unblock/contracts/caller";
 import {
   type PullRequestComment,
   PullRequestListState,
@@ -63,7 +63,9 @@ const Folder = TrimmedNonEmptyString.annotate({
   description: "An absolute path: a project folder, a thread's worktree, or a folder inside one.",
 });
 const Number = Schema.Int.check(Schema.isGreaterThan(0));
+const Url = Schema.optionalKey(TrimmedNonEmptyString);
 const Branch = TrimmedNonEmptyString;
+const DIFF_MOST_CHARACTERS = 1_000_000;
 const human = ["palette", "cli"] as const;
 const REVIEW_DIFF_PAGES = 10;
 const agents = ["palette", "cli", "agent"] as const;
@@ -81,7 +83,7 @@ type Summary = typeof Summary.Type;
 
 const Hosts = Command.make("source-control.hosts", {
   title: "List code hosts",
-  description: "The code hosts Unblock can reach, each with the hosts it serves.",
+  description: "The code hosts Unblock reaches, with the hosts each serves.",
   access: "read",
   expose: human,
   input: Schema.Struct({}),
@@ -90,8 +92,7 @@ const Hosts = Command.make("source-control.hosts", {
 
 const RepositoriesOf = Command.make("source-control.repositories", {
   title: "List repositories",
-  description:
-    "Repositories accessible through signed-in code host extensions, optionally filtered by host or search query.",
+  description: "Repositories the signed-in code host accounts reach, filtered by host or query.",
   access: "read",
   expose: agents,
   input: Schema.Struct({
@@ -115,7 +116,7 @@ const RepositoriesOf = Command.make("source-control.repositories", {
 const AccountsOf = Command.make("source-control.accounts", {
   title: "List accounts",
   description:
-    "The accounts on a host: those its command is signed in to and a saved token's, and which one Unblock acts as, for folder's repository when given.",
+    "A host's accounts, from its command and a saved token, and which Unblock acts as, for folder's repository when given.",
   access: "read",
   expose: human,
   input: Schema.Struct({
@@ -146,7 +147,7 @@ const AccountsOf = Command.make("source-control.accounts", {
 const ChooseAccount = Command.make("source-control.chooseAccount", {
   title: "Choose an account",
   description:
-    "Sets the login Unblock acts as on host, or only for folder's repository when given. A null login clears the choice.",
+    "Sets the login Unblock acts as on host, or only for folder's repository. Null clears it.",
   access: "admin",
   expose: human,
   input: Schema.Struct({
@@ -167,17 +168,47 @@ const List = Command.make("source-control.list", {
     state: Schema.optional(PullRequestListState),
     limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))),
   }),
-  output: Schema.Struct({ pullRequests: Schema.Array(Entry), truncated: Schema.Boolean }),
+  output: Schema.Struct({
+    pullRequests: Schema.Array(Entry),
+    truncated: Schema.Boolean,
+    repository: Schema.String,
+    host: Schema.String,
+    viewer: Schema.String,
+  }),
 });
 
 const Read = Command.make("source-control.read", {
   title: "Read a pull request",
   description:
-    "A pull request's state, checks, reviews and review threads. Default: the checked-out branch's.",
+    "A pull request with its checks, reviews and commits. Default: the checked-out branch's.",
   access: "read",
   expose: agents,
-  input: Schema.Struct({ folder: Folder, number: Schema.optional(Number) }),
+  input: Schema.Struct({
+    folder: Folder,
+    number: Schema.optional(Number),
+    url: Url,
+    viaIssue: Url,
+  }),
   output: Detail,
+});
+
+const Diff = Command.make("source-control.diff", {
+  title: "Read a pull request's diff",
+  description: "A page of a pull request's patch.",
+  access: "read",
+  expose: human,
+  input: Schema.Struct({
+    folder: Folder,
+    number: Number,
+    url: Url,
+    viaIssue: Url,
+    cursor: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(4_096))),
+  }),
+  output: Schema.Struct({
+    patch: Schema.String,
+    truncated: Schema.Boolean,
+    nextCursor: Schema.NullOr(Schema.String),
+  }),
 });
 
 const Find = Command.make("source-control.find", {
@@ -192,7 +223,7 @@ const Find = Command.make("source-control.find", {
 const Create = Command.make("source-control.create", {
   title: "Open a pull request",
   description:
-    "Opens a pull request from a pushed branch, default the checked-out one, into base, default the repository's default branch. Returns the open one when the branch already has it.",
+    "Opens a pull request from a pushed branch (default: checked out) into base, or returns the branch's open one.",
   access: "destructive",
   expose: agents,
   input: Schema.Struct({
@@ -223,7 +254,7 @@ const Create = Command.make("source-control.create", {
 const WritePullRequest = Command.make("source-control.writePullRequest", {
   title: "Write a pull request",
   description:
-    "Has the agent threads.writer names write a title and body for a pull request from the checked-out branch into base, default the repository's default branch, for source-control.create. Sends the branch's commits and diff to that agent and opens nothing.",
+    "Has threads.writer's agent draft a title and body for the checked-out branch into base, from its commits and diff. Opens nothing.",
   access: "write",
   expose: human,
   input: Schema.Struct({
@@ -248,6 +279,7 @@ const CheckLogs = Command.make("source-control.checkLogs", {
   input: Schema.Struct({
     folder: Folder,
     number: Schema.optional(Number),
+    url: Url,
     check: Schema.optional(TrimmedNonEmptyString),
     lines: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 2_000 }))),
   }),
@@ -264,13 +296,13 @@ const CheckLogs = Command.make("source-control.checkLogs", {
 
 const Merge = Command.make("source-control.merge", {
   title: "Merge a pull request",
-  description:
-    "Merges a pull request, default the checked-out branch's, only while its head is still expectedHeadSha (headSha in source-control.read).",
+  description: "Merges a pull request only while its head is expectedHeadSha.",
   access: "destructive",
   expose: agents,
   input: Schema.Struct({
     folder: Folder,
     number: Schema.optional(Number),
+    url: Url,
     expectedHeadSha: TrimmedNonEmptyString,
     method: Schema.optional(PullRequestMergeMethod),
   }),
@@ -284,12 +316,13 @@ const Merge = Command.make("source-control.merge", {
 const Respond = Command.make("source-control.respond", {
   title: "Answer on a pull request",
   description:
-    "Replies to a review thread, resolves or reopens it with resolved, or without reviewThreadId comments on the pull request.",
+    "Replies to reviewThreadId, sets its resolved, or without it comments on the pull request.",
   access: "destructive",
   expose: agents,
   input: Schema.Struct({
     folder: Folder,
     number: Schema.optional(Number),
+    url: Url,
     reviewThreadId: Schema.optional(TrimmedNonEmptyString),
     body: Schema.optional(TrimmedNonEmptyString),
     resolved: Schema.optional(Schema.Boolean),
@@ -305,6 +338,7 @@ const RerunChecks = Command.make("source-control.rerunChecks", {
   input: Schema.Struct({
     folder: Folder,
     number: Schema.optional(Number),
+    url: Url,
     check: Schema.optional(TrimmedNonEmptyString),
   }),
   output: Schema.Array(
@@ -321,9 +355,7 @@ const ReviewComment = Schema.Struct({
   line: Number,
   startLine: Schema.optional(Number),
   side: Schema.optional(
-    Schema.Literals(["new", "old"]).annotate({
-      description: "Default new. old: line numbers in the base, for removed lines.",
-    }),
+    Schema.Literals(["new", "old"]).annotate({ description: "old: base lines, for removed ones." }),
   ),
   body: TrimmedNonEmptyString.check(Schema.isMaxLength(65_536)),
 });
@@ -332,12 +364,13 @@ type ReviewComment = typeof ReviewComment.Type;
 const Review = Command.make("source-control.review", {
   title: "Review a pull request",
   description:
-    "Submits a review (approve, request changes or comment) with comments on diff lines. Approving needs expectedHeadSha (headSha in source-control.read).",
+    "Submits a review with comments on diff lines. Approving needs expectedHeadSha (headSha in source-control.read).",
   access: "destructive",
   expose: agents,
   input: Schema.Struct({
     folder: Folder,
     number: Schema.optional(Number),
+    url: Url,
     verdict: PullRequestReviewVerdict,
     expectedHeadSha: Schema.optional(TrimmedNonEmptyString),
     body: Schema.optional(Schema.String.check(Schema.isMaxLength(65_536))),
@@ -348,13 +381,13 @@ const Review = Command.make("source-control.review", {
 
 const Update = Command.make("source-control.update", {
   title: "Edit a pull request",
-  description:
-    "Changes a pull request's title, body or base, or with ready leaves draft (false: back to draft).",
+  description: "Changes a pull request's title, body or base, or its draft state with ready.",
   access: "destructive",
   expose: agents,
   input: Schema.Struct({
     folder: Folder,
     number: Schema.optional(Number),
+    url: Url,
     title: Schema.optional(TrimmedNonEmptyString),
     body: Schema.optional(Schema.String.check(Schema.isMaxLength(65_536))),
     base: Schema.optional(Branch),
@@ -365,24 +398,23 @@ const Update = Command.make("source-control.update", {
 
 const Checkout = Command.make("source-control.checkout", {
   title: "Check out a pull request",
-  description:
-    "Checks a pull request's branch out in folder, a thread's worktree or a project folder, fetching it from its repository. Refused while a thread runs there.",
+  description: "Checks a pull request's branch out in folder. Refused while a thread runs there.",
   access: "destructive",
   expose: human,
-  input: Schema.Struct({ folder: Folder, number: Number }),
+  input: Schema.Struct({ folder: Folder, number: Number, url: Url }),
   output: Schema.Struct({ branch: Schema.String }),
 });
 
 const Refresh = Command.make("source-control.refresh", {
   title: "Read a pull request again",
-  description:
-    "Reads a pull request now, so its source-control.pullRequest streams and the threads tied to it get any change.",
+  description: "Reads a pull request now, for its streams and threads.",
   access: "read",
   expose: human,
   acceptsAutomations: true,
   input: Schema.Struct({
     folder: Folder,
     number: Number,
+    url: Url,
     force: Schema.optional(Schema.Boolean),
   }),
   output: Schema.Struct({}),
@@ -398,7 +430,7 @@ const PullRequest = Stream.make("source-control.pullRequest", {
   title: "A pull request as it changes",
   description:
     "A pull request with its checks, reviews and review threads: a snapshot, then each change, read while someone follows it (each minute while it is active, every five when quiet, every fifteen once closed, never once merged). An unavailable item says why a read failed.",
-  input: Schema.Struct({ folder: Folder, number: Number }),
+  input: Schema.Struct({ folder: Folder, number: Number, url: Url, viaIssue: Url }),
   item: Followed,
   access: "read",
 });
@@ -895,6 +927,74 @@ export default Extension.make({
         });
       }
       return found.number;
+    });
+
+    const targetOf = Effect.fnUntraced(function* (
+      repository: Repository,
+      number: number | undefined,
+      url: string | undefined,
+    ) {
+      if (url === undefined) return yield* numberFor(repository, number);
+      const parsed = yield* (
+        repository.provider.implementation.changeRequestUrl?.(url) ?? Effect.succeed(null)
+      );
+      if (
+        parsed !== null &&
+        parsed.host.toLowerCase() === repository.host &&
+        parsed.repository.toLowerCase() === repository.repository.toLowerCase() &&
+        (number === undefined || parsed.number === number)
+      ) {
+        return parsed.number;
+      }
+      return yield* new Command.Failure({
+        reason: `${url} is not ${number === undefined ? "a pull request" : `pull request ${number}`} of ${repository.repository}, the repository at ${repository.root}. Open it on ${repository.host}, or from a checkout of its own repository.`,
+      });
+    });
+
+    const readablePull = Effect.fnUntraced(function* (
+      input: typeof Read.input.Type,
+      caller: Caller,
+    ) {
+      const { folder, url, number, viaIssue } = input;
+      const from = yield* repositoryAt(folder, caller);
+      if (viaIssue === undefined) {
+        return { repository: from, number: yield* targetOf(from, number, url) };
+      }
+      const { host, provider } = from;
+      const parse = provider.implementation.changeRequestUrl;
+      const parsed =
+        url && parse && localPerson(caller) && caller.thread === undefined
+          ? yield* parse(url)
+          : null;
+      if (
+        !url ||
+        !parsed ||
+        parsed.host.toLowerCase() !== host ||
+        (number !== undefined && parsed.number !== number) ||
+        !(yield* Issues.linksPullRequest(from, viaIssue, url))
+      ) {
+        return yield* new Command.Failure({
+          reason:
+            "This pull request is not linked from the issue. Refresh the issue to see its current links.",
+        });
+      }
+      const repository = parsed.repository;
+      const key = sourceControlDefinitions.repositoryKeyFromRemote(`https://${host}/${repository}`);
+      const account = yield* withSettings(Accounts.choose(provider, host, key));
+      const connection = yield* connectionFor(provider, account);
+      return {
+        repository: {
+          root: from.root,
+          provider,
+          host,
+          repository,
+          key,
+          account,
+          connection,
+          issues: connection.issues,
+        },
+        number: parsed.number,
+      };
     });
 
     const readDetail = (repository: Repository, number: number) =>
@@ -1427,14 +1527,40 @@ export default Extension.make({
         return {
           pullRequests: page.items.map(entryOf),
           truncated: page.truncated || page.continues,
+          repository: repository.repository,
+          host: repository.host,
+          viewer,
         };
       }),
     );
 
-    yield* Command.handle(Read, ({ folder, number }, caller) =>
+    yield* Command.handle(Read, (input, caller) =>
       Effect.gen(function* () {
-        const repository = yield* repositoryAt(folder, caller);
-        return yield* readDetail(repository, yield* numberFor(repository, number));
+        const { repository, number } = yield* readablePull(input, caller);
+        return yield* readDetail(repository, number);
+      }),
+    );
+
+    yield* Command.handle(Diff, (input, caller) =>
+      Effect.gen(function* () {
+        const { repository, number } = yield* readablePull(input, caller);
+        const { cursor } = input;
+        const slice = yield* repository.connection.pullRequests
+          .getDiff({
+            ...ref(repository),
+            number,
+            ...(cursor === undefined ? {} : { cursor }),
+          })
+          .pipe(Effect.mapError(explain));
+        const patch =
+          slice.patch.length <= DIFF_MOST_CHARACTERS
+            ? slice.patch
+            : slice.patch.slice(0, slice.patch.lastIndexOf("\n", DIFF_MOST_CHARACTERS) + 1);
+        return {
+          patch,
+          truncated: slice.truncated || patch.length < slice.patch.length,
+          nextCursor: slice.nextCursor,
+        };
       }),
     );
 
@@ -1642,7 +1768,7 @@ export default Extension.make({
       }),
     );
 
-    yield* Command.handle(CheckLogs, ({ folder, number, check, lines }, caller) =>
+    yield* Command.handle(CheckLogs, ({ folder, number, url: link, check, lines }, caller) =>
       Effect.gen(function* () {
         const repository = yield* repositoryAt(folder, caller);
         const pullRequests = repository.connection.pullRequests;
@@ -1653,7 +1779,10 @@ export default Extension.make({
           });
         }
         const detail = yield* pullRequests
-          .getChangeRequest({ ...ref(repository), number: yield* numberFor(repository, number) })
+          .getChangeRequest({
+            ...ref(repository),
+            number: yield* targetOf(repository, number, link),
+          })
           .pipe(Effect.mapError(explain));
         const wanted: ReadonlyArray<ProviderCheckReference> = detail.checks.filter((each) =>
           check === undefined
@@ -1705,10 +1834,10 @@ export default Extension.make({
         Effect.map(Option.getOrUndefined),
       );
 
-    yield* Command.handle(Merge, ({ folder, number, expectedHeadSha, method }, caller) =>
+    yield* Command.handle(Merge, ({ folder, number, url, expectedHeadSha, method }, caller) =>
       Effect.gen(function* () {
         const repository = yield* repositoryAt(folder, caller);
-        const target = yield* numberFor(repository, number);
+        const target = yield* targetOf(repository, number, url);
         yield* repository.connection.pullRequests
           .runAction({
             ...ref(repository),
@@ -1729,45 +1858,47 @@ export default Extension.make({
       }),
     );
 
-    yield* Command.handle(Respond, ({ folder, number, reviewThreadId, body, resolved }, caller) =>
-      Effect.gen(function* () {
-        if (body === undefined && (reviewThreadId === undefined || resolved === undefined)) {
-          return yield* new Command.Failure({
-            reason: "Pass body, or reviewThreadId with resolved.",
-          });
-        }
-        if (reviewThreadId === undefined && resolved !== undefined) {
-          return yield* new Command.Failure({ reason: "resolved needs reviewThreadId." });
-        }
-        const repository = yield* repositoryAt(folder, caller);
-        const target = { ...ref(repository), number: yield* numberFor(repository, number) };
-        const pullRequests = repository.connection.pullRequests;
-        if (body !== undefined) {
-          yield* (
-            reviewThreadId === undefined
-              ? pullRequests.comment({ ...target, body })
-              : pullRequests.replyToThread({ ...target, threadId: reviewThreadId, body })
-          ).pipe(Effect.mapError(explain));
-        }
-        if (reviewThreadId !== undefined && resolved !== undefined) {
-          yield* pullRequests
-            .setThreadResolution({ ...target, threadId: reviewThreadId, resolved })
-            .pipe(
-              Effect.mapError((error) =>
-                body === undefined
-                  ? explain(error)
-                  : new Command.Failure({
-                      reason: `The reply was posted, but setting resolved failed: ${error.message} Retry without body.`,
-                    }),
-              ),
-            );
-        }
-        yield* acted(repository, target.number);
-        return { replied: body !== undefined, resolved: resolved ?? null };
-      }),
+    yield* Command.handle(
+      Respond,
+      ({ folder, number, url, reviewThreadId, body, resolved }, caller) =>
+        Effect.gen(function* () {
+          if (body === undefined && (reviewThreadId === undefined || resolved === undefined)) {
+            return yield* new Command.Failure({
+              reason: "Pass body, or reviewThreadId with resolved.",
+            });
+          }
+          if (reviewThreadId === undefined && resolved !== undefined) {
+            return yield* new Command.Failure({ reason: "resolved needs reviewThreadId." });
+          }
+          const repository = yield* repositoryAt(folder, caller);
+          const target = { ...ref(repository), number: yield* targetOf(repository, number, url) };
+          const pullRequests = repository.connection.pullRequests;
+          if (body !== undefined) {
+            yield* (
+              reviewThreadId === undefined
+                ? pullRequests.comment({ ...target, body })
+                : pullRequests.replyToThread({ ...target, threadId: reviewThreadId, body })
+            ).pipe(Effect.mapError(explain));
+          }
+          if (reviewThreadId !== undefined && resolved !== undefined) {
+            yield* pullRequests
+              .setThreadResolution({ ...target, threadId: reviewThreadId, resolved })
+              .pipe(
+                Effect.mapError((error) =>
+                  body === undefined
+                    ? explain(error)
+                    : new Command.Failure({
+                        reason: `The reply was posted, but setting resolved failed: ${error.message} Retry without body.`,
+                      }),
+                ),
+              );
+          }
+          yield* acted(repository, target.number);
+          return { replied: body !== undefined, resolved: resolved ?? null };
+        }),
     );
 
-    yield* Command.handle(RerunChecks, ({ folder, number, check }, caller) =>
+    yield* Command.handle(RerunChecks, ({ folder, number, url: link, check }, caller) =>
       Effect.gen(function* () {
         const repository = yield* repositoryAt(folder, caller);
         const pullRequests = repository.connection.pullRequests;
@@ -1777,7 +1908,7 @@ export default Extension.make({
             reason: `${repository.host} cannot re-run checks.`,
           });
         }
-        const target = yield* numberFor(repository, number);
+        const target = yield* targetOf(repository, number, link);
         const detail = yield* pullRequests
           .getChangeRequest({ ...ref(repository), number: target })
           .pipe(Effect.mapError(explain));
@@ -1849,7 +1980,7 @@ export default Extension.make({
 
     yield* Command.handle(
       Review,
-      ({ folder, number, verdict, expectedHeadSha, body, comments }, caller) =>
+      ({ folder, number, url, verdict, expectedHeadSha, body, comments }, caller) =>
         Effect.gen(function* () {
           if (verdict === "approve" && expectedHeadSha === undefined) {
             return yield* new Command.Failure({
@@ -1858,7 +1989,7 @@ export default Extension.make({
             });
           }
           const repository = yield* repositoryAt(folder, caller);
-          const target = yield* numberFor(repository, number);
+          const target = yield* targetOf(repository, number, url);
           const drafts = yield* placed(repository, target, comments ?? []);
           yield* repository.connection.pullRequests
             .submitReview({
@@ -1875,7 +2006,7 @@ export default Extension.make({
         }),
     );
 
-    yield* Command.handle(Update, ({ folder, number, title, body, base, ready }, caller) =>
+    yield* Command.handle(Update, ({ folder, number, url, title, body, base, ready }, caller) =>
       Effect.gen(function* () {
         if (
           title === undefined &&
@@ -1886,7 +2017,7 @@ export default Extension.make({
           return yield* new Command.Failure({ reason: "Pass title, body, base or ready." });
         }
         const repository = yield* repositoryAt(folder, caller);
-        const target = yield* numberFor(repository, number);
+        const target = yield* targetOf(repository, number, url);
         const pullRequests = repository.connection.pullRequests;
         if (title !== undefined || body !== undefined || base !== undefined) {
           const update = pullRequests.updateChangeRequest;
@@ -1934,9 +2065,10 @@ export default Extension.make({
       }),
     );
 
-    yield* Command.handle(Checkout, ({ folder, number }, caller) =>
+    yield* Command.handle(Checkout, ({ folder, number, url }, caller) =>
       Effect.gen(function* () {
         const repository = yield* repositoryAt(folder, caller);
+        const target = yield* targetOf(repository, number, url);
         if (approvesShell(caller)) {
           return yield* new Command.Failure({
             reason:
@@ -1951,7 +2083,7 @@ export default Extension.make({
             .checkoutChangeRequest({
               cwd: repository.root,
               ...(repository.context === undefined ? {} : { context: repository.context }),
-              reference: String(number),
+              reference: String(target),
             })
             .pipe(Effect.mapError(explain)),
         );
@@ -1959,7 +2091,7 @@ export default Extension.make({
       }),
     );
 
-    yield* Command.handle(Refresh, ({ folder, number, force }, caller) =>
+    yield* Command.handle(Refresh, ({ folder, number, url, force }, caller) =>
       Effect.gen(function* () {
         if (force === true && ownsWork(caller)) {
           return yield* new Command.Failure({
@@ -1967,6 +2099,7 @@ export default Extension.make({
           });
         }
         const repository = yield* repositoryAt(folder, caller);
+        yield* targetOf(repository, number, url);
         if (ownsWork(caller) && !(yield* reads.spend(accountOf(repository)))) {
           return yield* new Command.Failure({
             reason: `${repository.account.login} has read its share of pull requests for now. Refresh it again in a minute.`,
@@ -1986,10 +2119,10 @@ export default Extension.make({
     );
 
     let sequence = Date.now();
-    yield* Stream.handle(PullRequest, ({ folder, number }, { caller }) =>
+    yield* Stream.handle(PullRequest, (input, { caller }) =>
       EffectStream.unwrap(
         Effect.gen(function* () {
-          const repository = yield* repositoryAt(folder, caller);
+          const { repository, number } = yield* readablePull(input, caller);
           return follower
             .follow(followKey(repository, number), {
               owner: repository.provider.implementation,

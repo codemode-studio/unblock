@@ -1,14 +1,15 @@
-fn inbox_pull_request() -> Value {
+fn inbox_pull_request_in(number: u64, repo: &str, project: &str, title: &str) -> Value {
+    let short = repo.rsplit('/').next().unwrap_or(repo);
     json!({
-        "id": "gh:donnes/unblock:pr:48",
+        "id": format!("gh:{repo}:pr:{number}"),
         "source": "source-control",
         "account": "github.com/donnes",
         "kind": "pull_request",
-        "number": 48,
-        "title": "Tighten sidebar spacing",
-        "url": "https://github.com/donnes/unblock/pull/48",
-        "project": "p",
-        "repository": "donnes/unblock",
+        "number": number,
+        "title": title,
+        "url": format!("https://github.com/{repo}/pull/{number}"),
+        "project": project,
+        "repository": repo,
         "state": "open",
         "reason": "review_requested",
         "updatedAt": "2026-12-15T10:00:00Z",
@@ -16,20 +17,102 @@ fn inbox_pull_request() -> Value {
         "snoozedUntil": null,
         "doneAt": null,
         "goneAt": null,
-        "ref": "unblock#48"
+        "ref": format!("{short}#{number}")
+    })
+}
+
+fn inbox_pull_request() -> Value {
+    inbox_pull_request_in(48, "donnes/unblock", "p", "Tighten sidebar spacing")
+}
+
+fn inbox_issue_in(number: u64, repo: &str, project: &str, title: &str) -> Value {
+    let short = repo.rsplit('/').next().unwrap_or(repo);
+    json!({
+        "id": format!("gh:{repo}:issue:{number}"),
+        "source": "source-control",
+        "account": "github.com/donnes",
+        "kind": "issue",
+        "number": number,
+        "title": title,
+        "url": format!("https://github.com/{repo}/issues/{number}"),
+        "project": project,
+        "repository": repo,
+        "state": "open",
+        "reason": "assigned",
+        "updatedAt": "2026-12-15T09:00:00Z",
+        "seenAt": "2026-12-15T09:05:00Z",
+        "snoozedUntil": null,
+        "doneAt": null,
+        "goneAt": null,
+        "ref": format!("{short}#{number}")
+    })
+}
+
+fn next_page_stream(rx: &Receiver<Value>, expected_stream: &str) -> Value {
+    let call = rx
+        .try_recv()
+        .unwrap_or_else(|_| panic!("expected {expected_stream} stream"));
+    assert!(
+        call["id"]
+            .as_str()
+            .is_some_and(|id| id.starts_with("pages:")),
+        "expected pages: prefix, got {call:?}"
+    );
+    assert_eq!(call["method"], "stream.subscribe");
+    assert_eq!(call["params"]["id"], expected_stream);
+    call
+}
+
+fn next_interrupt(rx: &Receiver<Value>, request_id: &str) {
+    let call = rx
+        .try_recv()
+        .unwrap_or_else(|_| panic!("expected interrupt for {request_id}"));
+    assert_eq!(call["method"], "@effect/rpc/Interrupt");
+    assert_eq!(call["params"]["requestId"], request_id);
+}
+
+fn pull_request_detail(url: &str, number: u64, title: &str, body: &str) -> Value {
+    json!({
+        "number": number,
+        "title": title,
+        "url": url,
+        "state": "open",
+        "isDraft": false,
+        "headBranch": "feat/detail",
+        "baseBranch": "main",
+        "headSha": format!("sha-{number}"),
+        "author": {"login": "donnes"},
+        "body": body,
+        "updatedAt": "2026-12-15T10:00:00Z",
+        "additions": 18,
+        "deletions": 4,
+        "changedFiles": 2,
+        "reviewDecision": "approved",
+        "mergeBlocked": null,
+        "labels": [{"name": "ui"}],
+        "reviewers": [{"login": "alex"}],
+        "checks": [{"name": "ci", "status": "success", "description": "Passed"}],
+        "comments": [],
+        "reviews": [],
+        "reviewThreads": [],
+        "viewerPermissions": {"comment": true, "resolve": true, "verdicts": ["comment", "approve", "request-changes"], "actions": ["ready", "draft"]}
     })
 }
 
 fn inbox_choices(sorts: &[(&str, &str)], filters: Value) -> Value {
-    let mut all = vec![json!({"id": "status", "title": "Status", "icon": "inbox", "default": "active", "values": [
-        {"value": "active", "title": "Active"},
-        {"value": "snoozed", "title": "Snoozed"},
-        {"value": "done", "title": "Done"}
-    ]})];
-    all.push(json!({"id": "kind", "title": "Type", "icon": "pull-request", "values": [
-        {"value": "pull_request", "title": "Pull request"},
-        {"value": "issue", "title": "Issue"}
-    ]}));
+    let mut all = vec![
+        json!({"id": "status", "title": "Status", "icon": "inbox", "default": "active", "values": [
+            {"value": "active", "title": "Active"},
+            {"value": "snoozed", "title": "Snoozed"},
+            {"value": "done", "title": "Done"}
+        ]}),
+    ];
+    all.push(
+        json!({"id": "kind", "title": "Type", "icon": "pull-request", "values": [
+            {"value": "pull_request", "title": "Pull request"},
+            {"value": "issue", "title": "Issue"}
+        ]}),
+    );
     all.extend(filters.as_array().cloned().unwrap_or_default());
     let mut listed = vec![
         json!({"id": "updated", "title": "Recently updated", "icon": "clock"}),
@@ -61,7 +144,11 @@ fn open_inbox(rt: &mut Runtime<Window>, rx: &Receiver<Value>, items: Value) -> V
     assert_eq!(filters["params"]["input"], json!({}));
     let list = next_page_rpc(rx, "inbox.list");
     reply(rt, &filters, inbox_choices(&[], json!([])));
-    reply(rt, &list, json!({"items": items, "unread": 0, "sources": []}));
+    reply(
+        rt,
+        &list,
+        json!({"items": items, "unread": 0, "sources": []}),
+    );
     list
 }
 
@@ -109,6 +196,11 @@ fn live_inbox_lists_marks_refreshes_and_starts_linked_threads() {
             "next": null,
             "sources": [{"id": "s1", "source": "source-control", "account": "github.com/donnes", "readAt": "2026-12-15T10:00:00Z", "error": null, "triedAt": "2026-12-15T10:00:00Z"}]
         }),
+    );
+    let pr_stream = next_page_stream(&rx, "source-control.pullRequest");
+    assert_eq!(
+        pr_stream["params"]["input"],
+        json!({"folder": "/repo", "number": 48, "url": "https://github.com/donnes/unblock/pull/48"})
     );
 
     assert!(shows(&rt, "Tighten sidebar spacing"));
@@ -202,11 +294,18 @@ fn live_inbox_lists_marks_refreshes_and_starts_linked_threads() {
 
     rt.click("inbox-item-1");
     rt.frame(0.2);
+    next_interrupt(&rx, pr_stream["id"].as_str().unwrap());
+    let issue_read = next_page_rpc(&rx, "source-control.issue");
+    assert_eq!(
+        issue_read["params"]["input"],
+        json!({"folder": "/repo", "issue": "https://github.com/donnes/unblock/issues/12"})
+    );
     assert!(shows(&rt, "Issue · donnes/unblock #12"));
     assert!(shows(&rt, "#12"));
     assert!(rt.find("inbox-open-thread").is_some());
     rt.click("inbox-item-0");
     rt.frame(0.2);
+    let pr_stream = next_page_stream(&rx, "source-control.pullRequest");
 
     rt.click("inbox-refresh");
     rt.frame(0.2);
@@ -283,6 +382,7 @@ fn live_inbox_lists_marks_refreshes_and_starts_linked_threads() {
         &reopen,
         json!({"items": [seen_item], "missing": []}),
     );
+    next_interrupt(&rx, pr_stream["id"].as_str().unwrap());
 
     rt.click("inbox-filters");
     rt.frame(0.1);
@@ -298,6 +398,7 @@ fn live_inbox_lists_marks_refreshes_and_starts_linked_threads() {
         &active_again,
         json!({"items": [seen_item, linked_item], "unread": 0, "next": null, "sources": []}),
     );
+    let _pr_stream = next_page_stream(&rx, "source-control.pullRequest");
 
     rt.click("inbox-start-thread-menu");
     rt.frame(0.2);
@@ -373,6 +474,7 @@ fn live_inbox_lists_marks_refreshes_and_starts_linked_threads() {
     rx.try_iter().for_each(drop);
 
     open_inbox(&mut rt, &rx, json!([pr_item]));
+    let late_stream = next_page_stream(&rx, "source-control.pullRequest");
 
     rt.click("inbox-start-thread");
     rt.frame(0.2);
@@ -380,6 +482,7 @@ fn live_inbox_lists_marks_refreshes_and_starts_linked_threads() {
     rt.click("Inbox");
     rt.frame(0.2);
     assert!(rt.find("page-inbox").is_none());
+    next_interrupt(&rx, late_stream["id"].as_str().unwrap());
     reply(
         &mut rt,
         &pending,
@@ -418,6 +521,7 @@ fn inbox_starts_with_the_provider_default_before_the_open_threads_model() {
         &list,
         json!({"items":[inbox_pull_request()],"sources":[],"unread":1}),
     );
+    next_page_stream(&rx, "source-control.pullRequest");
     setup_click(&mut rt, "inbox-start-thread");
     assert_eq!(
         next_page_rpc(&rx, "inbox.startThread")["params"]["input"]["modelSelection"],
@@ -429,10 +533,22 @@ fn inbox_starts_with_the_provider_default_before_the_open_threads_model() {
 fn adding_an_inbox_source_opens_extensions() {
     let (mut rt, rx) = live_header();
     open_inbox(&mut rt, &rx, json!([inbox_pull_request()]));
+    next_page_stream(&rx, "source-control.pullRequest");
     rt.click("inbox-add-source");
     rt.frame(0.3);
     assert!(rt.find("page-extensions-header").is_some());
     assert!(rt.find("page-settings").is_none());
+    assert!(
+        rt.find("inbox-list").is_some(),
+        "Extensions opens over the Inbox"
+    );
+    press(&mut rt, rune::Key::Escape);
+    rt.frame(0.3);
+    assert!(rt.find("page-extensions").is_none());
+    assert!(
+        rt.find("inbox-list").is_some(),
+        "closing Extensions returns to the Inbox"
+    );
 }
 
 fn empty_workspace() -> (Runtime<Window>, Receiver<Value>) {
@@ -494,12 +610,27 @@ fn an_inbox_without_sources_offers_extensions_instead_of_empty_controls() {
     rt.click("inbox-browse-extensions");
     rt.frame(0.3);
     assert!(rt.find("page-extensions-header").is_some());
+    assert!(
+        rt.find("inbox-empty").is_some(),
+        "Extensions opens over the Inbox"
+    );
+    rt.click("extensions-close");
+    rt.frame(0.3);
+    assert!(rt.find("page-extensions").is_none());
+    assert!(
+        rt.find("inbox-empty").is_some(),
+        "closing Extensions returns to the Inbox"
+    );
 }
 
 #[test]
 fn an_inbox_with_sources_but_no_projects_offers_to_add_one() {
     let (mut rt, rx) = empty_workspace();
-    open_empty_inbox(&mut rt, &rx, json!([{"id": "source-control", "title": "Source control"}]));
+    open_empty_inbox(
+        &mut rt,
+        &rx,
+        json!([{"id": "source-control", "title": "Source control"}]),
+    );
     assert!(rt.find("inbox-browse-extensions").is_none());
     assert!(shows(&rt, "No projects yet"));
     assert!(rt.find("inbox-sort").is_none());
@@ -523,6 +654,7 @@ fn an_older_kernel_still_says_when_there_are_no_projects() {
 fn inbox_offers_each_sources_sorts_and_filters_and_keeps_them_per_source() {
     let (mut rt, rx) = live_header();
     open_inbox(&mut rt, &rx, json!([inbox_pull_request()]));
+    next_page_stream(&rx, "source-control.pullRequest");
 
     rt.click("inbox-sort");
     rt.frame(0.2);
@@ -545,7 +677,10 @@ fn inbox_offers_each_sources_sorts_and_filters_and_keeps_them_per_source() {
         &mut rt,
         &choices,
         inbox_choices(
-            &[("readiness", "Merge readiness"), ("blocked", "Blocked on me")],
+            &[
+                ("readiness", "Merge readiness"),
+                ("blocked", "Blocked on me"),
+            ],
             json!([{"id": "author", "title": "Author", "icon": "account", "values": [
                 {"value": "donnes", "title": "donnes"},
                 {"value": "donnes-work", "title": "donnes-work"}
@@ -657,6 +792,7 @@ fn inbox_offers_each_sources_sorts_and_filters_and_keeps_them_per_source() {
 fn dragging_the_inbox_split_resizes_the_list_down_to_its_minimum() {
     let (mut rt, rx) = live_header();
     open_inbox(&mut rt, &rx, json!([inbox_pull_request()]));
+    next_page_stream(&rx, "source-control.pullRequest");
     let width = |rt: &Runtime<Window>| rect(rt, "inbox-list")[2];
     let drag = |rt: &mut Runtime<Window>, dx: f32| {
         let [x, y, w, h] = rect(rt, "inbox-split-resize");
@@ -719,4 +855,310 @@ fn a_window_restored_on_the_inbox_lists_it_once_on_the_first_connection() {
         json!({"items": [inbox_pull_request()], "unread": 1, "sources": []}),
     );
     assert!(shows(&rt, "Tighten sidebar spacing"));
+}
+
+#[test]
+fn inbox_renders_rich_pull_request_detail_and_keeps_same_number_repos_separate() {
+    let (mut rt, rx) = live_header();
+    rt.set_viewport((1480., 900.), 1.);
+    add_source_project(&mut rt, &rx, "/second");
+
+    let repo_url = "https://github.com/donnes/unblock/pull/12";
+    let other_url = "https://github.com/donnes/monodrive/pull/12";
+    let first_item = inbox_pull_request_in(12, "donnes/unblock", "p", "Use the system picker");
+    let second_item = inbox_pull_request_in(
+        12,
+        "donnes/monodrive",
+        "secondary",
+        "Connect to the remote drive",
+    );
+
+    open_inbox(
+        &mut rt,
+        &rx,
+        json!([first_item.clone(), second_item.clone()]),
+    );
+    let first_stream = next_page_stream(&rx, "source-control.pullRequest");
+    assert_eq!(
+        first_stream["params"]["input"],
+        json!({"folder": "/repo", "number": 12, "url": repo_url})
+    );
+    deliver(
+        &mut rt,
+        first_stream["id"].as_str().unwrap(),
+        json!({"_tag": "pullRequest", "pullRequest": pull_request_detail(repo_url, 12, "Use the system picker", "Replaces the custom picker with the native dialog.")}),
+    );
+    assert!(shows(
+        &rt,
+        "Replaces the custom picker with the native dialog."
+    ));
+    assert!(rt.find("request-tabs").is_some());
+    assert!(rt.find("pr-compose").is_some());
+    assert!(rt.find("merge").is_some());
+    assert!(rt.find("inbox-start-split").is_some());
+    assert!(rt.find("inbox-mark-done").is_some());
+
+    rt.click("inbox-item-1");
+    rt.frame(0.2);
+    next_interrupt(&rx, first_stream["id"].as_str().unwrap());
+    let second_stream = next_page_stream(&rx, "source-control.pullRequest");
+    assert_eq!(
+        second_stream["params"]["input"],
+        json!({"folder": "/second", "number": 12, "url": other_url})
+    );
+
+    deliver(
+        &mut rt,
+        first_stream["id"].as_str().unwrap(),
+        json!({"_tag": "pullRequest", "pullRequest": pull_request_detail(repo_url, 12, "Stale PR title", "Stale description that must not overwrite")}),
+    );
+    assert!(
+        !shows(&rt, "Stale description that must not overwrite"),
+        "stale PR stream chunk must be ignored after switching rows"
+    );
+
+    deliver(
+        &mut rt,
+        second_stream["id"].as_str().unwrap(),
+        json!({"_tag": "pullRequest", "pullRequest": pull_request_detail(other_url, 12, "Connect to the remote drive", "Mounts the remote drive over TLS.")}),
+    );
+    assert!(shows(&rt, "Mounts the remote drive over TLS."));
+
+    rt.click("inbox-source-github");
+    rt.frame(0.2);
+    let gh_filters = next_page_rpc(&rx, "inbox.filters");
+    let gh_list = next_page_rpc(&rx, "inbox.list");
+    reply(&mut rt, &gh_filters, inbox_choices(&[], json!([])));
+    reply(
+        &mut rt,
+        &gh_list,
+        json!({"items": [first_item, second_item], "unread": 2, "sources": []}),
+    );
+    assert!(
+        rx.try_recv().is_err(),
+        "switching to GitHub tab with the same selected PR keeps its stream alive"
+    );
+    assert!(shows(&rt, "Mounts the remote drive over TLS."));
+}
+
+#[test]
+fn inbox_issue_detail_retries_preserves_draft_on_escape_drops_stale_reads_and_drills_into_linked_pr()
+ {
+    let (mut rt, rx) = live_header();
+    rt.set_viewport((1480., 900.), 1.);
+
+    let url_53 = "https://github.com/donnes/unblock/issues/53";
+    let url_54 = "https://github.com/donnes/unblock/issues/54";
+    let pr_48 = "https://github.com/donnes/unblock/pull/48";
+    let item_53 = inbox_issue_in(53, "donnes/unblock", "p", "Respect the network limit");
+    let item_54 = inbox_issue_in(54, "donnes/unblock", "p", "Flush pending writes");
+
+    open_inbox(&mut rt, &rx, json!([item_53, item_54]));
+    let first_read = next_page_rpc(&rx, "source-control.issue");
+    assert_eq!(
+        first_read["params"]["input"],
+        json!({"folder": "/repo", "issue": url_53})
+    );
+    fail_page_rpc(&mut rt, &first_read, "Connection dropped");
+    assert!(rt.find("issue-comment-form").is_none());
+    assert!(
+        rt.find("issue-retry").is_some(),
+        "failed issue detail should offer Retry"
+    );
+
+    rt.click("issue-retry");
+    rt.frame(0.2);
+    let retry = next_page_rpc(&rx, "source-control.issue");
+    assert_eq!(
+        retry["params"]["input"],
+        json!({"folder": "/repo", "issue": url_53})
+    );
+    let issue_payload = json!({
+        "url": url_53,
+        "key": "53",
+        "displayKey": "#53",
+        "tracker": "github",
+        "host": "github.com",
+        "scope": "donnes/unblock",
+        "state": {"category": "open", "name": "Open"},
+        "states": [
+            {"category": "open", "name": "Open"},
+            {"category": "closed", "name": "Closed"}
+        ],
+        "title": "Respect the network limit",
+        "body": "Enforce the configured cap before scheduling transfers.",
+        "author": "donnes",
+        "labels": ["network"],
+        "assignees": ["donnes"],
+        "updatedAt": "2026-12-18T12:00:00Z",
+        "commentCount": 0,
+        "comments": [],
+        "linkedPullRequests": [{
+            "url": pr_48,
+            "number": 48,
+            "title": "Tighten sidebar spacing",
+            "state": "open",
+            "isDraft": false,
+            "closesIssue": true
+        }]
+    });
+    reply(&mut rt, &retry, issue_payload.clone());
+    assert!(shows(
+        &rt,
+        "Enforce the configured cap before scheduling transfers."
+    ));
+    assert!(rt.find("issue-pr-48").is_some());
+
+    let field = format!("issue-comment-page-{url_53}");
+    rt.click(&field);
+    rt.paste("Reproduced offline.");
+    rt.frame(0.2);
+    press(&mut rt, rune::Key::Escape);
+    rt.frame(0.2);
+    assert!(
+        rt.find("page-inbox").is_some()
+            && rt.find(&field).is_some()
+            && mentions(&rt, "Reproduced offline."),
+        "Escape inside the issue comment field must preserve the draft and stay in Inbox"
+    );
+
+    rt.click("issue-pr-48");
+    rt.frame(0.2);
+    let linked_stream = next_page_stream(&rx, "source-control.pullRequest");
+    assert_eq!(
+        linked_stream["params"]["input"],
+        json!({"folder": "/repo", "number": 48, "url": pr_48})
+    );
+    deliver(
+        &mut rt,
+        linked_stream["id"].as_str().unwrap(),
+        json!({"_tag": "pullRequest", "pullRequest": pull_request_detail(pr_48, 48, "Tighten sidebar spacing", "Linked PR body from issue detail.")}),
+    );
+    assert!(shows(&rt, "Linked PR body from issue detail."));
+    assert!(rt.find("request-back").is_some());
+
+    rt.click("request-back");
+    rt.frame(0.2);
+    next_interrupt(&rx, linked_stream["id"].as_str().unwrap());
+    let reread_53 = next_page_rpc(&rx, "source-control.issue");
+    assert_eq!(
+        reread_53["params"]["input"],
+        json!({"folder": "/repo", "issue": url_53})
+    );
+    assert!(
+        mentions(&rt, "Reproduced offline."),
+        "returning from linked PR must preserve the issue comment draft"
+    );
+
+    rt.click("inbox-item-1");
+    rt.frame(0.2);
+    let read_54 = next_page_rpc(&rx, "source-control.issue");
+    assert_eq!(
+        read_54["params"]["input"],
+        json!({"folder": "/repo", "issue": url_54})
+    );
+
+    reply(&mut rt, &reread_53, issue_payload);
+    assert!(
+        !shows(
+            &rt,
+            "Enforce the configured cap before scheduling transfers."
+        ),
+        "stale issue detail reply must not overwrite the newly selected issue"
+    );
+
+    reply(
+        &mut rt,
+        &read_54,
+        json!({
+            "url": url_54,
+            "key": "54",
+            "displayKey": "#54",
+            "tracker": "github",
+            "host": "github.com",
+            "scope": "donnes/unblock",
+            "state": {"category": "open", "name": "Open"},
+            "title": "Flush pending writes",
+            "body": "Drain the write queue before shutdown.",
+            "author": "donnes",
+            "labels": [],
+            "assignees": [],
+            "updatedAt": "2026-12-18T12:00:00Z",
+            "commentCount": 0,
+            "comments": []
+        }),
+    );
+    assert!(shows(&rt, "Drain the write queue before shutdown."));
+}
+
+#[test]
+fn inbox_falls_back_offline_and_resumes_live_detail_on_reconnect() {
+    let (mut rt, rx) = live_header();
+    rt.set_viewport((1480., 900.), 1.);
+
+    let pr_item = inbox_pull_request();
+    let pr_url = "https://github.com/donnes/unblock/pull/48";
+    open_inbox(&mut rt, &rx, json!([pr_item.clone()]));
+    let stream = next_page_stream(&rx, "source-control.pullRequest");
+    deliver(
+        &mut rt,
+        stream["id"].as_str().unwrap(),
+        json!({"_tag": "pullRequest", "pullRequest": pull_request_detail(pr_url, 48, "Tighten sidebar spacing", "Live PR description.")}),
+    );
+    assert!(shows(&rt, "Live PR description."));
+    assert!(rt.find("merge").is_some());
+
+    offline(&mut rt);
+    assert!(rt.find("page-inbox").is_some());
+    assert!(rt.find("inbox-detail-head").is_some());
+    assert!(rt.find("inbox-detail-external").is_some());
+    assert!(shows(&rt, "Offline"));
+    assert!(rt.find("merge").is_none());
+    assert!(rx.try_recv().is_err(), "offline inbox must not issue RPCs");
+
+    receive(
+        &mut rt,
+        chunk(
+            "1",
+            json!({
+                "kind": "snapshot",
+                "rows": [{
+                    "threadId": "t", "projectId": "p", "title": "Live",
+                    "section": "active", "orderKey": "a", "updatedAt": "2026-12-15T10:10:00Z",
+                    "providerInstanceId": "scripted", "modelSelection": {"instanceId": "scripted", "model": "scripted-model"}
+                }],
+                "projects": [{"id": "p", "workspaceRoot": "/repo", "title": "Project"}],
+                "olderSettled": []
+            }),
+        ),
+    );
+    let mut pr_resumed = false;
+    for call in rx.try_iter() {
+        if call["method"] == "command.invoke" && call["params"]["id"] == "projects.list" {
+            reply(
+                &mut rt,
+                &call,
+                json!({"projects": [{"id": "p", "title": "Project", "workspaceRoot": "/repo"}]}),
+            );
+        } else if call["method"] == "command.invoke" && call["params"]["id"] == "inbox.filters" {
+            reply(&mut rt, &call, inbox_choices(&[], json!([])));
+        } else if call["method"] == "command.invoke" && call["params"]["id"] == "inbox.list" {
+            reply(
+                &mut rt,
+                &call,
+                json!({"items": [pr_item.clone()], "unread": 1, "sources": []}),
+            );
+        } else if call["method"] == "stream.subscribe"
+            && call["params"]["id"] == "source-control.pullRequest"
+        {
+            pr_resumed = true;
+            deliver(
+                &mut rt,
+                call["id"].as_str().unwrap(),
+                json!({"_tag": "pullRequest", "pullRequest": pull_request_detail(pr_url, 48, "Tighten sidebar spacing", "Resumed live PR description.")}),
+            );
+        }
+    }
+    assert!(pr_resumed, "reconnecting must resume the live PR stream");
+    assert!(shows(&rt, "Resumed live PR description."));
 }

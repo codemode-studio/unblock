@@ -103,8 +103,15 @@ fn dock_stacks_states_least_urgent_first_and_dismisses_one_row_at_a_time() {
         ("attachment-error", "status-danger"),
         ("queue-error", "status-danger"),
     ] {
-        assert_eq!(element(&rt, key).fill.a, 0., "{key} keeps the dock's surface");
-        assert_eq!(element(&rt, &format!("{key}-message")).text_color, tone(token));
+        assert_eq!(
+            element(&rt, key).fill.a,
+            0.,
+            "{key} keeps the dock's surface"
+        );
+        assert_eq!(
+            element(&rt, &format!("{key}-message")).text_color,
+            tone(token)
+        );
     }
     assert_eq!(
         element(&rt, "composer-reply-preview").text_color,

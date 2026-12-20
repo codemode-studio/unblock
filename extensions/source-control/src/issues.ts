@@ -1,5 +1,7 @@
 import type { Caller } from "@unblock/contracts/caller";
 import {
+  IssueEventKind,
+  IssueEventReference,
   IssueInvolvement,
   IssueListSort,
   IssueListState,
@@ -71,6 +73,18 @@ const Detail = Schema.Struct({
       closesIssue: Schema.Boolean,
     }),
   ),
+  activity: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        id: Schema.String,
+        kind: IssueEventKind,
+        actor: Schema.NullOr(Schema.String),
+        createdAt: Schema.String,
+        detail: Schema.NullOr(Schema.String),
+        reference: Schema.optional(IssueEventReference),
+      }),
+    ),
+  ),
 });
 
 const Written = Schema.Struct(Identity);
@@ -96,13 +110,19 @@ const List = Command.make("source-control.issues", {
     limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))),
     cursor: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(4_096))),
   }),
-  output: Schema.Struct({ issues: Schema.Array(Entry), nextCursor: Schema.NullOr(Schema.String) }),
+  output: Schema.Struct({
+    issues: Schema.Array(Entry),
+    nextCursor: Schema.NullOr(Schema.String),
+    repository: Schema.String,
+    host: Schema.String,
+    viewer: Schema.String,
+  }),
 });
 
 const Read = Command.make("source-control.issue", {
   title: "Read an issue",
   description:
-    "An issue of folder's repository with its body, recent comments, linked pull requests and the states it can move to.",
+    "An issue with its body, recent comments, activity, linked pull requests and the states it can move to.",
   access: "read",
   expose: agents,
   input: Schema.Struct({ folder: Folder, issue: IssueName }),
@@ -126,7 +146,7 @@ const Create = Command.make("source-control.createIssue", {
 
 const Comment = Command.make("source-control.commentIssue", {
   title: "Comment on an issue",
-  description: "Posts a comment on an issue of folder's repository.",
+  description: "Comments on an issue.",
   access: "destructive",
   expose: agents,
   input: Schema.Struct({ folder: Folder, issue: IssueName, body: Text }),
@@ -135,8 +155,7 @@ const Comment = Command.make("source-control.commentIssue", {
 
 const SetState = Command.make("source-control.setIssueState", {
   title: "Close or reopen an issue",
-  description:
-    "Moves an issue of folder's repository to one of its states, by name from source-control.issue's states.",
+  description: "Moves an issue to one of source-control.issue's states, by name.",
   access: "destructive",
   expose: agents,
   input: Schema.Struct({ folder: Folder, issue: IssueName, state: TrimmedNonEmptyString }),
@@ -148,6 +167,7 @@ export interface Repository {
   readonly root: string;
   readonly host: string;
   readonly repository: string;
+  readonly account: { readonly login: string };
   readonly provider: {
     readonly implementation: Pick<Provider.Implementation, "issueUrl" | "isIssueKey">;
   };
@@ -188,6 +208,17 @@ const locate = Effect.fnUntraced(function* (repository: Repository, issue: strin
     : yield* new Command.Failure({
         reason: `${issue} is not an issue of ${repository.repository}, the repository at ${repository.root}. Name it from a checkout of its own repository.`,
       });
+});
+
+export const linksPullRequest = Effect.fnUntraced(function* (
+  repository: Repository,
+  issue: string,
+  url: string,
+) {
+  const target = yield* locate(repository, issue);
+  const tracker = yield* trackerOf(repository);
+  const detail = yield* tracker.getIssue(target).pipe(Effect.mapError(explain));
+  return detail.linkedPullRequests.some((pull) => pull.url === url);
 });
 
 const unable = (tracker: IssueTrackerApi, what: string) =>
@@ -258,6 +289,9 @@ export const register = Effect.fnUntraced(function* (resolve: {
         return {
           issues: page.items.map((issue) => entryOf(tracker, where, issue)),
           nextCursor: page.nextCursor,
+          repository: repository.repository,
+          host: repository.host,
+          viewer: "viewer" in filter ? filter.viewer : repository.account.login,
         };
       }),
   );
@@ -285,6 +319,14 @@ export const register = Effect.fnUntraced(function* (resolve: {
           title: pullRequest.title,
           state: pullRequest.state,
           closesIssue: pullRequest.closesIssue,
+        })),
+        activity: detail.events.map((event) => ({
+          id: event.id,
+          kind: event.kind,
+          actor: actorName(event.actor),
+          createdAt: event.createdAt,
+          detail: event.detail,
+          reference: event.reference,
         })),
       };
     }),

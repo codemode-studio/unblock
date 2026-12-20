@@ -30,6 +30,28 @@ pub struct HelloInfo {
     pub machine_name: Option<String>,
 }
 
+struct Scope {
+    key: String,
+    out: Sender<Value>,
+    replies: Receiver<Reply>,
+    issued: Vec<String>,
+    closed: Arc<AtomicBool>,
+}
+
+enum Reply {
+    Frame(Value),
+    Ended(String),
+}
+
+enum Attach {
+    Running(PathBuf),
+    Start {
+        home: PathBuf,
+        id: String,
+        socket: PathBuf,
+    },
+}
+
 pub enum Event {
     Workspace(Workspace, Box<crate::persistent::Session>),
     Rejected(String),
@@ -58,6 +80,8 @@ pub struct Kernel {
     wake: Option<rune::Waker>,
     send_failed: Arc<AtomicBool>,
     restarting: std::cell::Cell<bool>,
+    scope: std::cell::RefCell<Option<Scope>>,
+    local: std::cell::RefCell<std::collections::VecDeque<Value>>,
 }
 
 impl Kernel {
@@ -84,6 +108,8 @@ impl Kernel {
             wake: None,
             send_failed: Default::default(),
             restarting: Default::default(),
+            scope: Default::default(),
+            local: Default::default(),
         }
     }
 
@@ -103,6 +129,7 @@ impl Kernel {
     /// Frames still queued from the closed one are dropped.
     pub fn restart_session(&mut self) {
         self.restarting.set(self.writer.take().is_some());
+        self.close_scope();
         self.hello = None;
         self.connected_at = None;
     }
@@ -250,30 +277,32 @@ impl Kernel {
     }
 
     fn space_socket(&self, current: &str, id: &str, path: &str) -> Option<PathBuf> {
-        use sha2::{Digest, Sha256};
+        self.space_home(current, id, path).map(|(_, socket)| socket)
+    }
+
+    fn space_home(&self, current: &str, id: &str, path: &str) -> Option<(PathBuf, PathBuf)> {
         let folder = std::path::Path::new(path);
         let spaces = folder.parent()?;
         if current == id || folder.file_name()? != id || spaces.file_name()? != "spaces" {
             return None;
         }
         let home = spaces.parent()?.canonicalize().ok()?;
-        let socket = |name: &str| {
-            let mut digest = Sha256::new();
-            digest.update(home.as_os_str().as_encoded_bytes());
-            if name != "default" {
-                digest.update([0]);
-                digest.update(name);
-            }
-            let mut hash = [0; 8];
-            hash.copy_from_slice(&digest.finalize()[..8]);
-            self.socket_path()
-                .with_file_name(format!("{:016x}.sock", u64::from_be_bytes(hash)))
-        };
-        (socket(current) == self.socket_path()).then(|| socket(id))
+        let socket = |name| self.socket_path().with_file_name(socket_name(&home, name));
+        if socket(current) != self.socket_path() {
+            return None;
+        }
+        let socket = socket(id);
+        Some((home, socket))
     }
 
-    pub fn send(&self, frame: Value) {
-        if let Some(send) = self.sender() {
+    pub fn send(&self, mut frame: Value) {
+        if self.wake.is_some()
+            && let Some(space) = frame
+                .as_object_mut()
+                .and_then(|frame| frame.remove("space"))
+        {
+            self.send_scoped(space, frame);
+        } else if let Some(send) = self.sender() {
             send(frame);
         }
     }
@@ -282,7 +311,10 @@ impl Kernel {
         let writer = self.writer.clone()?;
         let failed = Arc::clone(&self.send_failed);
         let wake = self.wake.clone();
-        Some(move |frame| {
+        Some(move |frame: Value| {
+            if wake.is_some() && frame.get("space").is_some() {
+                return;
+            }
             if writer.send(frame).is_err() {
                 failed.store(true, Ordering::Release);
                 if let Some(wake) = wake {
@@ -292,8 +324,145 @@ impl Kernel {
         })
     }
 
+    fn send_scoped(&self, space: Value, frame: Value) {
+        let id = frame["id"].as_str().map(str::to_owned);
+        if space.is_object() {
+            self.close_scope();
+            let Some(key) = id else {
+                return;
+            };
+            match self.attach(&space) {
+                Some(attach) => self.open_scope(key, attach, frame),
+                None => self.fail(&key, "This space isn’t in the current workspace."),
+            }
+            return;
+        }
+        let mut scope = self.scope.borrow_mut();
+        let Some(live) = scope
+            .as_mut()
+            .filter(|scope| space == scope.key.as_str() && !scope.closed.load(Ordering::Acquire))
+        else {
+            drop(scope);
+            if let Some(id) = id {
+                self.fail(&id, "This space is no longer connected. Select it again.");
+            }
+            return;
+        };
+        if frame["method"] == "@effect/rpc/Interrupt" {
+            if frame["params"]["requestId"] == live.key.as_str() {
+                drop(scope);
+                return self.close_scope();
+            }
+        } else {
+            live.issued.extend(id);
+        }
+        let _ = live.out.send(frame);
+    }
+
+    fn attach(&self, space: &Value) -> Option<Attach> {
+        let id = space["id"].as_str().filter(|id| is_space_id(id))?;
+        let current = space["current"].as_str()?;
+        let (home, socket) = self.space_home(current, id, space["path"].as_str()?)?;
+        match &self.target {
+            Target::Socket(_) => Some(Attach::Running(socket)),
+            Target::Ready(workspace) => (workspace.space == current
+                && workspace.home.canonicalize().ok()? == home)
+                .then(|| Attach::Start {
+                    home,
+                    id: id.to_owned(),
+                    socket,
+                }),
+            Target::Local(_) => None,
+        }
+    }
+
+    fn open_scope(&self, key: String, attach: Attach, frame: Value) {
+        let Some(wake) = self.wake.clone() else {
+            return;
+        };
+        let (out, outgoing) = mpsc::channel();
+        let (reply, replies) = mpsc::sync_channel(64);
+        let closed = Arc::new(AtomicBool::new(false));
+        let _ = out.send(frame);
+        *self.scope.borrow_mut() = Some(Scope {
+            key: key.clone(),
+            out,
+            replies,
+            issued: vec![key],
+            closed: Arc::clone(&closed),
+        });
+        thread::spawn(move || {
+            let reason = run_scope(attach, outgoing, &closed, |frame| {
+                reply
+                    .send(Reply::Frame(frame))
+                    .map_err(|_| io::ErrorKind::BrokenPipe)?;
+                wake();
+                Ok(())
+            });
+            if !closed.swap(true, Ordering::AcqRel) && reply.send(Reply::Ended(reason)).is_ok() {
+                wake();
+            }
+        });
+    }
+
+    fn close_scope(&self) {
+        if let Some(scope) = self.scope.borrow_mut().take() {
+            scope.closed.store(true, Ordering::Release);
+        }
+    }
+
+    fn fail(&self, id: &str, message: &str) {
+        self.local
+            .borrow_mut()
+            .push_back(json!({"id": id, "error": {"_tag": "Cause", "data": [
+                {"_tag": "Fail", "error": {"_tag": "SpaceUnavailable", "message": message}}
+            ]}}));
+        if let Some(wake) = &self.wake {
+            wake();
+        }
+    }
+
+    fn next_scoped(&self) -> Option<Value> {
+        loop {
+            if let Some(frame) = self.local.borrow_mut().pop_front() {
+                return Some(frame);
+            }
+            let mut slot = self.scope.borrow_mut();
+            let scope = slot.as_mut()?;
+            let reason = match scope.replies.try_recv() {
+                Ok(Reply::Frame(frame)) => {
+                    let Some(at) = frame["id"]
+                        .as_str()
+                        .and_then(|id| scope.issued.iter().position(|issued| issued == id))
+                    else {
+                        continue;
+                    };
+                    if frame["chunk"] == true {
+                        let _ = scope.out.send(
+                            json!({"method":"@effect/rpc/Ack","params":{"requestId":frame["id"]}}),
+                        );
+                    } else {
+                        scope.issued.remove(at);
+                    }
+                    return Some(frame);
+                }
+                Err(mpsc::TryRecvError::Empty) => return None,
+                Ok(Reply::Ended(reason)) => reason,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    "Lost the connection to this space. Select it again to reconnect.".into()
+                }
+            };
+            let issued = slot.take().map(|scope| scope.issued).unwrap_or_default();
+            drop(slot);
+            for id in issued {
+                self.fail(&id, &reason);
+            }
+        }
+    }
+
     pub fn next(&self) -> Option<Event> {
         if self.send_failed.swap(false, Ordering::AcqRel) {
+            self.close_scope();
             return Some(Event::Offline);
         }
         while let Ok(event) = self.events.try_recv() {
@@ -307,12 +476,83 @@ impl Kernel {
                 Event::Message(_) | Event::Workspace(..) => {}
                 Event::Offline | Event::Rejected(_) | Event::Connected(..) => {
                     self.restarting.set(false);
+                    self.close_scope();
                 }
             }
             return Some(event);
         }
-        None
+        self.next_scoped().map(Event::Message)
     }
+}
+
+fn run_scope(
+    attach: Attach,
+    outgoing: Receiver<Value>,
+    closed: &Arc<AtomicBool>,
+    deliver: impl FnMut(Value) -> io::Result<()>,
+) -> String {
+    let socket = match attach {
+        Attach::Running(socket) => socket,
+        Attach::Start { home, id, socket } => match Workspace::ensure(Some(&id)) {
+            Ok(started)
+                if started.space == id
+                    && started.socket == socket
+                    && started
+                        .home
+                        .canonicalize()
+                        .is_ok_and(|started| started == home) =>
+            {
+                socket
+            }
+            Ok(_) => return "Couldn’t verify this space’s kernel. Reopen Unblock to retry.".into(),
+            Err(error) if error.kind() == io::ErrorKind::InvalidInput => return error.to_string(),
+            Err(error) => {
+                eprintln!("Could not start the {id} space: {error}");
+                return "Couldn’t start this space. Check its kernel log and select it again."
+                    .into();
+            }
+        },
+    };
+    if closed.load(Ordering::Acquire) {
+        return String::new();
+    }
+    let mut outgoing = Some(outgoing);
+    let mut deliver = deliver;
+    let ended = UnixStream::connect(&socket).and_then(|stream| {
+        session_with_timeout(stream, HANDSHAKE_TIMEOUT, |event| match event {
+            Event::Connected(writer, _) => {
+                if let Some(outgoing) = outgoing.take() {
+                    let closed = Arc::clone(closed);
+                    thread::spawn(move || {
+                        for frame in outgoing {
+                            if closed.load(Ordering::Acquire) || writer.send(frame).is_err() {
+                                break;
+                            }
+                        }
+                    });
+                }
+                Ok(())
+            }
+            Event::Message(frame) => deliver(frame),
+            _ => Ok(()),
+        })
+    });
+    match ended {
+        Ok(Some(reason)) => reason,
+        _ if outgoing.is_some() => {
+            "Couldn’t reach this space’s kernel. Start it and select the space again.".into()
+        }
+        _ => "Lost the connection to this space. Select it again to reconnect.".into(),
+    }
+}
+
+fn is_space_id(id: &str) -> bool {
+    id.len() <= 64
+        && id.starts_with(|c: char| c.is_ascii_lowercase())
+        && !id.ends_with('-')
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
 fn rejection(reply: &Value) -> Option<String> {
@@ -354,6 +594,19 @@ fn rejection(reply: &Value) -> Option<String> {
         return Some("Use the local kernel socket for this user.".into());
     }
     None
+}
+
+fn socket_name(home: &std::path::Path, space: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let mut digest = Sha256::new();
+    digest.update(home.as_os_str().as_encoded_bytes());
+    if space != "default" {
+        digest.update([0]);
+        digest.update(space);
+    }
+    let mut hash = [0; 8];
+    hash.copy_from_slice(&digest.finalize()[..8]);
+    format!("{:016x}.sock", u64::from_be_bytes(hash))
 }
 
 pub fn is_sidebar(id: &str) -> bool {
@@ -490,7 +743,9 @@ fn session_with_timeout(
         if forwarded.is_err() {
             let _ = socket.shutdown(Shutdown::Both);
         }
-        let read = reading.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+        let read = reading
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
         forwarded.and(read)
     })?;
     Ok(None)
@@ -776,4 +1031,306 @@ mod tests {
             .expect("dropping writer must shut down socket and end session");
     }
 
+    use std::os::unix::net::UnixListener;
+
+    struct Peer(BufReader<UnixStream>);
+
+    impl Peer {
+        fn accept(listener: &UnixListener) -> Self {
+            let mut peer = Peer::connected(listener);
+            assert_eq!(peer.read().unwrap()["method"], "kernel.hello");
+            peer.write(
+                json!({"id":"0","result":{"protocol":1,"version":"1","machine":{"id":"m"},
+                "caller":{"who":"person","level":"full-access","fenced":false}}}),
+            );
+            peer
+        }
+
+        fn connected(listener: &UnixListener) -> Self {
+            let listener = listener.try_clone().unwrap();
+            let (accepted, stream) = mpsc::channel();
+            thread::spawn(move || {
+                let _ = accepted.send(listener.accept().map(|(stream, _)| stream));
+            });
+            let stream = stream
+                .recv_timeout(Duration::from_secs(5))
+                .expect("nothing connected")
+                .unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            Peer(BufReader::new(stream))
+        }
+
+        fn read(&mut self) -> Option<Value> {
+            let mut line = String::new();
+            (self.0.read_line(&mut line).unwrap() > 0).then(|| serde_json::from_str(&line).unwrap())
+        }
+
+        fn write(&mut self, frame: Value) {
+            writeln!(self.0.get_mut(), "{frame}").unwrap();
+        }
+    }
+
+    struct Scoped {
+        dir: PathBuf,
+        home: PathBuf,
+        kernel: Kernel,
+        wakes: Receiver<()>,
+        main: Peer,
+    }
+
+    impl Scoped {
+        fn connect(name: &str) -> Self {
+            let dir = crate::scratch_path(name);
+            std::fs::create_dir_all(dir.join("home/spaces")).unwrap();
+            let home = dir.join("home").canonicalize().unwrap();
+            let socket = dir.join(socket_name(&home, "default"));
+            let listener = UnixListener::bind(&socket).unwrap();
+            let mut kernel = Kernel::new(socket);
+            let (woke, wakes) = mpsc::channel();
+            kernel.start_with(
+                Arc::new(move || {
+                    let _ = woke.send(());
+                }),
+                HANDSHAKE_TIMEOUT,
+                Duration::from_millis(1),
+            );
+            let main = Peer::accept(&listener);
+            let mut scoped = Scoped {
+                dir,
+                home,
+                kernel,
+                wakes,
+                main,
+            };
+            match scoped.event() {
+                Event::Connected(writer, _) => scoped.kernel.writer = Some(writer),
+                _ => panic!("expected the main session"),
+            }
+            scoped
+        }
+
+        fn listen(&self, space: &str) -> UnixListener {
+            UnixListener::bind(self.dir.join(socket_name(&self.home, space))).unwrap()
+        }
+
+        fn open(&self, key: &str, id: &str, path: &str) {
+            self.kernel.send(json!({
+                "id": key,
+                "space": {"current": "default", "id": id, "path": path},
+                "method": "stream.subscribe",
+                "params": {"id": "settings.changes", "input": {}},
+            }));
+        }
+
+        fn path(&self, id: &str) -> String {
+            self.home.join("spaces").join(id).display().to_string()
+        }
+
+        fn event(&self) -> Event {
+            loop {
+                if let Some(event) = self.kernel.next() {
+                    return event;
+                }
+                self.wakes
+                    .recv_timeout(Duration::from_secs(5))
+                    .expect("no kernel event");
+            }
+        }
+
+        fn message(&self) -> Value {
+            match self.event() {
+                Event::Message(frame) => frame,
+                _ => panic!("expected a message"),
+            }
+        }
+
+        fn failed(&self, id: &str) {
+            let frame = self.message();
+            assert_eq!(frame["id"], id, "{frame}");
+            assert_eq!(frame["error"]["data"][0]["_tag"], "Fail", "{frame}");
+            assert!(frame["error"]["data"][0]["error"]["message"].is_string());
+        }
+
+        fn main_receives(&mut self, id: &str) {
+            self.kernel.send(json!({"id": id, "method": "command.run"}));
+            assert_eq!(self.main.read().unwrap()["id"], id);
+        }
+    }
+
+    impl Drop for Scoped {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    #[test]
+    fn scoped_frames_reach_only_the_selected_space_and_only_issued_replies_return() {
+        let mut scoped = Scoped::connect("scope-route");
+        let lab = scoped.listen("lab");
+        scoped.open("pages:1", "lab", &scoped.path("lab"));
+        let mut peer = Peer::accept(&lab);
+        assert_eq!(
+            peer.read().unwrap(),
+            json!({"jsonrpc":"2.0","id":"pages:1","method":"stream.subscribe",
+                "params":{"id":"settings.changes","input":{}}})
+        );
+        scoped.kernel.send(
+            json!({"id":"pages:2","space":"pages:1","method":"command.run",
+            "params":{"id":"settings.set"}}),
+        );
+        assert_eq!(
+            peer.read().unwrap(),
+            json!({"jsonrpc":"2.0","id":"pages:2","method":"command.run","params":{"id":"settings.set"}})
+        );
+        scoped.main_receives("5");
+
+        for frame in [
+            json!({"id":"1","chunk":true,"values":["forged sidebar"]}),
+            json!({"id":"5","result":"forged main reply"}),
+            json!({"id":"pages:1","chunk":true,"values":[1]}),
+            json!({"id":"pages:2","result":{"ok":true}}),
+            json!({"id":"pages:2","result":"after its exit"}),
+            json!({"id":"pages:1","chunk":true,"values":[2]}),
+        ] {
+            peer.write(frame);
+        }
+        assert_eq!(scoped.message()["values"], json!([1]));
+        assert_eq!(
+            peer.read().unwrap(),
+            json!({"jsonrpc":"2.0","method":"@effect/rpc/Ack","params":{"requestId":"pages:1"}})
+        );
+        assert_eq!(scoped.message()["result"], json!({"ok":true}));
+        assert_eq!(scoped.message()["values"], json!([2]));
+
+        scoped.kernel.send(json!({"method":"@effect/rpc/Interrupt",
+            "params":{"requestId":"pages:1"},"space":"pages:1"}));
+        while let Some(frame) = peer.read() {
+            assert_eq!(frame["method"], "@effect/rpc/Ack", "{frame}");
+        }
+        scoped
+            .kernel
+            .send(json!({"id":"pages:3","space":"pages:1","method":"command.run"}));
+        scoped.failed("pages:3");
+        scoped.main_receives("6");
+        assert!(scoped.kernel.next().is_none());
+    }
+
+    #[test]
+    fn an_unavailable_or_invalid_space_fails_only_its_scope() {
+        let mut scoped = Scoped::connect("scope-fail");
+        scoped.open("pages:1", "lab", &scoped.path("lab"));
+        scoped.failed("pages:1");
+        scoped
+            .kernel
+            .send(json!({"id":"pages:2","space":"pages:1","method":"command.run"}));
+        scoped.failed("pages:2");
+        scoped
+            .kernel
+            .send(json!({"id":"pages:3","space":"pages:9","method":"command.run"}));
+        scoped.failed("pages:3");
+
+        let lab = scoped.listen("lab");
+        let flag = scoped.listen("--help");
+        let elsewhere = scoped.dir.join("other/spaces/lab");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        for (key, id, path) in [
+            ("pages:4", "..", scoped.path("..")),
+            ("pages:5", "--help", scoped.path("--help")),
+            ("pages:6", "lab", elsewhere.display().to_string()),
+            ("pages:7", "default", scoped.path("default")),
+            ("pages:8", "Lab", scoped.path("Lab")),
+        ] {
+            scoped.open(key, id, &path);
+            scoped.failed(key);
+        }
+        flag.set_nonblocking(true).unwrap();
+        assert!(flag.accept().is_err(), "a flag-shaped space was dialed");
+        scoped.open("pages:10", "lab", &scoped.path("lab"));
+        let mut peer = Peer::accept(&lab);
+        assert_eq!(peer.read().unwrap()["id"], "pages:10");
+        scoped.main_receives("7");
+    }
+
+    #[test]
+    fn replacing_a_scope_closes_it_and_drops_its_late_replies() {
+        let scoped = Scoped::connect("scope-replace");
+        let lab = scoped.listen("lab");
+        scoped.open("pages:1", "lab", &scoped.path("lab"));
+        let mut first = Peer::accept(&lab);
+        assert_eq!(first.read().unwrap()["id"], "pages:1");
+        scoped.open("pages:2", "lab", &scoped.path("lab"));
+        let mut second = Peer::accept(&lab);
+        assert_eq!(second.read().unwrap()["id"], "pages:2");
+        assert!(
+            first.read().is_none(),
+            "the replaced scope stayed connected"
+        );
+        let _ = writeln!(
+            first.0.get_mut(),
+            "{}",
+            json!({"id":"pages:1","result":"late"})
+        );
+        second.write(json!({"id":"pages:2","chunk":true,"values":["current"]}));
+        assert_eq!(scoped.message()["id"], "pages:2");
+    }
+
+    #[test]
+    fn a_companion_that_drops_or_refuses_fails_its_open_requests_once() {
+        let mut scoped = Scoped::connect("scope-drop");
+        let lab = scoped.listen("lab");
+        scoped.open("pages:1", "lab", &scoped.path("lab"));
+        let mut peer = Peer::accept(&lab);
+        assert_eq!(peer.read().unwrap()["id"], "pages:1");
+        scoped
+            .kernel
+            .send(json!({"id":"pages:2","space":"pages:1","method":"command.run"}));
+        assert_eq!(peer.read().unwrap()["id"], "pages:2");
+        drop(peer);
+        scoped.failed("pages:1");
+        scoped.failed("pages:2");
+        assert!(scoped.kernel.next().is_none());
+
+        scoped.open("pages:3", "lab", &scoped.path("lab"));
+        let mut refusing = Peer::connected(&lab);
+        assert_eq!(refusing.read().unwrap()["method"], "kernel.hello");
+        refusing.write(
+            json!({"id":"0","result":{"protocol":1,"version":"1","machine":{"id":"m"},
+            "caller":{"who":"person","level":"read-only","fenced":false}}}),
+        );
+        let frame = scoped.message();
+        assert_eq!(frame["id"], "pages:3");
+        assert_eq!(
+            frame["error"]["data"][0]["error"]["message"],
+            "Use the local kernel socket for this user."
+        );
+        scoped.main_receives("8");
+    }
+
+    #[test]
+    fn main_offline_closes_the_scope_without_reporting_it() {
+        let scoped = Scoped::connect("scope-offline");
+        let lab = scoped.listen("lab");
+        scoped.open("pages:1", "lab", &scoped.path("lab"));
+        let mut peer = Peer::accept(&lab);
+        assert_eq!(peer.read().unwrap()["id"], "pages:1");
+        scoped.main.0.get_ref().shutdown(Shutdown::Both).unwrap();
+        assert!(matches!(scoped.event(), Event::Offline));
+        assert!(peer.read().is_none(), "the scope outlived the main session");
+    }
+
+    #[test]
+    fn an_unstarted_kernel_passes_scoped_frames_through_to_its_writer() {
+        let mut kernel = Kernel::new("unused.sock".into());
+        let (tx, rx) = mpsc::channel();
+        kernel.writer = Some(tx);
+        let open = json!({"id":"pages:1","space":{"current":"default","id":"lab","path":"/h/spaces/lab"},
+            "method":"stream.subscribe","params":{"id":"settings.changes","input":{}}});
+        let request = json!({"id":"pages:2","space":"pages:1","method":"command.run"});
+        kernel.send(open.clone());
+        kernel.send(request.clone());
+        assert_eq!(rx.try_recv().unwrap(), open);
+        assert_eq!(rx.try_recv().unwrap(), request);
+    }
 }

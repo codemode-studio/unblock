@@ -6,7 +6,7 @@ fn setup_click(rt: &mut Runtime<Window>, key: &str) {
 
 fn setup_catalog() -> Value {
     json!([
-        {"id":"scripted","name":"Scripted","driver":"scripted","available":true,"models":[]},
+        {"id":"scripted","name":"Scripted","driver":"scripted","available":true},
         {"id":"opencode","name":"OpenCode","driver":"acpRegistry","available":false,"installed":true,"models":[]},
         {"id":"codex","name":"Codex","driver":"codex","version":"1.2.3","available":true,
          "auth":{"status":"authenticated","email":"private@example.test"},
@@ -269,7 +269,13 @@ fn setup_only_advances_after_saves_and_only_offers_optional_extensions() {
 }
 
 fn open_setup_providers(catalog: Value) -> (Runtime<Window>, Receiver<Value>) {
-    let (mut rt, rx) = live_header();
+    advance_to_providers(live_header(), catalog)
+}
+
+fn advance_to_providers(
+    (mut rt, rx): (Runtime<Window>, Receiver<Value>),
+    catalog: Value,
+) -> (Runtime<Window>, Receiver<Value>) {
     workspace_action(&mut rt, "open-setup");
     rt.frame(0.2);
     let space = next_page_rpc(&rx, "spaces.current");
@@ -294,6 +300,50 @@ fn open_setup_providers(catalog: Value) -> (Runtime<Window>, Receiver<Value>) {
     setup_click(&mut rt, "setup-continue");
     reply(&mut rt, &next_page_rpc(&rx, "threads.providers"), catalog);
     (rt, rx)
+}
+
+#[test]
+fn setup_keeps_model_choices_in_the_space_that_overrode_them() {
+    let (mut rt, rx) = live_runtime();
+    let _stream = connect_thread(&mut rt, &rx);
+    reply(
+        &mut rt,
+        &next_page_rpc(&rx, "bots.list"),
+        json!({"bots":[]}),
+    );
+    let prefs = rx.try_recv().unwrap();
+    assert_eq!(prefs["params"]["id"], "settings.changes");
+    answer_projects(&mut rt, &rx);
+    deliver(
+        &mut rt,
+        prefs["id"].as_str().unwrap(),
+        json!({"_tag":"Snapshot","settings":[
+            {"id":"threads.defaultModel","value":null,"layer":"space"},
+            {"id":"threads.fallbackModel","value":null,"layer":"space"}
+        ]}),
+    );
+    while rx.try_recv().is_ok() {}
+    let catalog = json!([setup_catalog()[2]]);
+    let (mut rt, rx) = advance_to_providers((rt, rx), catalog.clone());
+    setup_click(&mut rt, "setup-continue");
+    setup_click(&mut rt, "setting-fallback-model");
+    reply(&mut rt, &next_page_rpc(&rx, "threads.providers"), catalog);
+    setup_click(&mut rt, "model-large");
+    let fallback = next_page_rpc(&rx, "settings.set");
+    let input = &fallback["params"]["input"];
+    assert_eq!(input["id"], "threads.fallbackModel");
+    assert_eq!(input["layer"], "space");
+    reply(&mut rt, &fallback, input.clone());
+    if rt.find("model-menu").is_some() {
+        press(&mut rt, rune::Key::Escape);
+        rt.frame(0.2);
+    }
+    setup_click(&mut rt, "setup-continue");
+    let suggested = next_page_rpc(&rx, "settings.set");
+    let input = &suggested["params"]["input"];
+    assert_eq!(input["id"], "threads.defaultModel");
+    assert_eq!(input["layer"], "space");
+    assert_eq!(input["value"]["instanceId"], "codex");
 }
 
 fn signed_in(id: &str, name: &str, driver: &str, slug: &str) -> Value {
@@ -465,8 +515,7 @@ fn setup_model_step_saves_the_default_fallback_and_text_generation_models() {
     next_page_rpc(&rx, "extensions.list");
 }
 
-#[test]
-fn providers_hide_account_details_again_when_selection_changes_and_use_the_live_model_picker() {
+fn open_provider_settings() -> (Runtime<Window>, Receiver<Value>) {
     let (mut rt, rx) = live_header();
     workspace_action(&mut rt, "open-settings");
     rt.frame(0.2);
@@ -478,7 +527,7 @@ fn providers_hide_account_details_again_when_selection_changes_and_use_the_live_
             "machines.status",
             json!({"machine":"local","name":"Studio"}),
         ),
-        ("spaces.current", json!({"space":{"name":"Personal"}})),
+        ("spaces.current", json!({"space":{"id":"personal","name":"Personal"}})),
         ("machines.links", json!({"links":[]})),
     ] {
         reply(&mut rt, &next_page_rpc(&rx, name), value);
@@ -487,8 +536,10 @@ fn providers_hide_account_details_again_when_selection_changes_and_use_the_live_
         &mut rt,
         &list,
         json!([
-          {"id":"threads.defaultModel","extensionId":"threads","title":"Default model","value":null,"layer":"default","ui":{"page":"providers"}},
-          {"id":"threads.fallbackModel","extensionId":"threads","title":"Fallback model","value":null,"layer":"default","ui":{"page":"providers"}},
+          {"id":"threads.defaultModel","extensionId":"threads","title":"Default model","value":null,"layer":"default","ui":{"page":"providers","scopes":["user","space"]}},
+          {"id":"threads.fallbackModel","extensionId":"threads","title":"Fallback model","value":null,"layer":"default","ui":{"page":"providers","scopes":["user","space"]}},
+          {"id":"threads.hiddenModels","extensionId":"threads","value":{"opencode":["base"]},"layer":"user","ui":{"page":"providers","scopes":["user","space"],"hidden":true}},
+          {"id":"threads.modelPresets","extensionId":"threads","value":[{"id":"local","instanceId":"scripted","model":"scripted-model"}],"layer":"space","ui":{"page":"providers","scopes":["user","space"],"hidden":true}},
           {"id":"agent-codex.program","extensionId":"agent-codex","title":"Executable","schema":{"type":"string"},"default":"codex","value":"codex","layer":"default","ui":{"page":"providers","mono":true}},
           {"id":"agent-codex.launchArguments","extensionId":"agent-codex","title":"Launch arguments","schema":{"type":"string"},"default":"","value":"","layer":"default","ui":{"page":"providers","mono":true}},
           {"id":"agent-claude.program","extensionId":"agent-claude","title":"Executable","schema":{"type":"string"},"default":"claude","value":"claude","layer":"default","ui":{"page":"providers","mono":true}},
@@ -512,6 +563,51 @@ fn providers_hide_account_details_again_when_selection_changes_and_use_the_live_
         &next_page_rpc(&rx, "threads.providers"),
         setup_catalog(),
     );
+    (rt, rx)
+}
+
+#[test]
+fn providers_write_to_the_space_in_the_header_and_revert_to_the_machine_default() {
+    let (mut rt, rx) = open_provider_settings();
+    let [x, y, _, _] = rect(&rt, "page-settings");
+    rt.wheel(x + 500., y + 300., -6000.);
+    rt.frame(0.2);
+    let id = "threads.defaultModel";
+    assert!(shows(&rt, "Personal") && shows(&rt, "Studio"));
+    assert!(rt.find("provider-default-model-row-space").is_none());
+    assert!(rt.find("provider-reset-model").is_none());
+    setup_click(&mut rt, "setting-model");
+    reply(
+        &mut rt,
+        &next_page_rpc(&rx, "threads.providers"),
+        setup_catalog(),
+    );
+    setup_click(&mut rt, "model-mini");
+    let save = next_page_rpc(&rx, "settings.set");
+    let local = json!({"id":id,"layer":"space","value":{"instanceId":"codex","model":"mini"}});
+    assert_eq!(save["params"]["input"], local);
+    reply(&mut rt, &save, local);
+    press(&mut rt, rune::Key::Escape);
+    rt.frame(0.2);
+    setup_click(&mut rt, "provider-reset-model");
+    let restore = next_page_rpc(&rx, "settings.reset");
+    assert_eq!(restore["params"]["input"], json!({"id":id,"layer":"space"}));
+    reply(
+        &mut rt,
+        &restore,
+        json!({"id":id,"layer":"user","value":{"instanceId":"codex","model":"large"}}),
+    );
+    assert!(
+        element(&rt, "setting-model")
+            .label
+            .unwrap()
+            .contains("Large")
+    );
+}
+
+#[test]
+fn providers_hide_account_details_again_when_selection_changes_and_use_the_live_model_picker() {
+    let (mut rt, rx) = open_provider_settings();
     assert_eq!(rect(&rt, "page-settings"), [212., 98., 1016., 704.]);
     assert!(rt.find("setting-input-agent-codex.program").is_some());
     assert!(
@@ -569,8 +665,8 @@ fn providers_hide_account_details_again_when_selection_changes_and_use_the_live_
         hide["params"]["input"],
         json!({
             "id": "threads.hiddenModels",
-            "layer": "user",
-            "value": {"codex": ["mini"]}
+            "layer": "space",
+            "value": {"opencode":["base"], "codex": ["mini"]}
         })
     );
     assert_eq!(
@@ -580,7 +676,7 @@ fn providers_hide_account_details_again_when_selection_changes_and_use_the_live_
     reply(
         &mut rt,
         &hide,
-        json!({"id":"threads.hiddenModels","value":{"codex":["mini"]}}),
+        json!({"id":"threads.hiddenModels","layer":"space","value":hide["params"]["input"]["value"]}),
     );
     let email = "private@example.test";
     assert!(!shows(&rt, email));
@@ -592,6 +688,12 @@ fn providers_hide_account_details_again_when_selection_changes_and_use_the_live_
     let [x, y, _, _] = rect(&rt, "page-settings");
     rt.wheel(x + 500., y + 300., -6000.);
     rt.frame(0.2);
+    assert!(rt.find("provider-preset-local-model").is_some());
+    setup_click(&mut rt, "provider-presets-reset");
+    let reset_presets = next_page_rpc(&rx, "threads.resetPresets");
+    assert_eq!(reset_presets["params"]["input"], json!({"layer":"space"}));
+    reply(&mut rt, &reset_presets, json!({"presets":[]}));
+    assert!(rt.find("provider-presets-empty").is_some());
     setup_click(&mut rt, "setting-model");
     reply(
         &mut rt,
@@ -604,13 +706,13 @@ fn providers_hide_account_details_again_when_selection_changes_and_use_the_live_
     assert_eq!(
         save["params"]["input"],
         json!({
-            "id":"threads.defaultModel","layer":"user","value":{"instanceId":"codex","model":"mini"}
+            "id":"threads.defaultModel","layer":"space","value":{"instanceId":"codex","model":"mini"}
         })
     );
     reply(
         &mut rt,
         &save,
-        json!({"id":"threads.defaultModel","value":{"instanceId":"codex","model":"mini"}}),
+        json!({"id":"threads.defaultModel","layer":"space","value":{"instanceId":"codex","model":"mini"}}),
     );
     press(&mut rt, rune::Key::Escape);
     rt.frame(0.2);
@@ -618,7 +720,7 @@ fn providers_hide_account_details_again_when_selection_changes_and_use_the_live_
     let reset = next_page_rpc(&rx, "settings.reset");
     assert_eq!(
         reset["params"]["input"],
-        json!({"id":"threads.defaultModel","layer":"user"})
+        json!({"id":"threads.defaultModel","layer":"space"})
     );
     reply(
         &mut rt,
@@ -637,6 +739,7 @@ fn providers_hide_account_details_again_when_selection_changes_and_use_the_live_
     setup_click(&mut rt, "add-identity-color-blue");
     setup_click(&mut rt, "add-identity-save");
     let save_instance = next_page_rpc(&rx, "settings.set");
+    assert_eq!(save_instance["params"]["input"]["layer"], "space");
     assert_eq!(
         save_instance["params"]["input"]["id"],
         "agent-claude.instances"
@@ -668,13 +771,13 @@ fn providers_hide_account_details_again_when_selection_changes_and_use_the_live_
     assert_eq!(
         save_fb["params"]["input"],
         json!({
-            "id":"threads.fallbackModel","layer":"user","value":{"instanceId":"codex","model":"mini"}
+            "id":"threads.fallbackModel","layer":"space","value":{"instanceId":"codex","model":"mini"}
         })
     );
     reply(
         &mut rt,
         &save_fb,
-        json!({"id":"threads.fallbackModel","value":{"instanceId":"codex","model":"mini"}}),
+        json!({"id":"threads.fallbackModel","layer":"space","value":{"instanceId":"codex","model":"mini"}}),
     );
     press(&mut rt, rune::Key::Escape);
     rt.frame(0.2);
@@ -682,12 +785,29 @@ fn providers_hide_account_details_again_when_selection_changes_and_use_the_live_
     let reset_fb = next_page_rpc(&rx, "settings.reset");
     assert_eq!(
         reset_fb["params"]["input"],
-        json!({"id":"threads.fallbackModel","layer":"user"})
+        json!({"id":"threads.fallbackModel","layer":"space"})
     );
     reply(
         &mut rt,
         &reset_fb,
-        json!({"id":"threads.fallbackModel","value":null}),
+        json!({"id":"threads.fallbackModel","layer":"user","value":{"instanceId":"codex","model":"large"}}),
+    );
+    setup_click(&mut rt, "setting-fallback-model");
+    reply(
+        &mut rt,
+        &next_page_rpc(&rx, "threads.providers"),
+        setup_catalog(),
+    );
+    setup_click(&mut rt, "model-none");
+    let no_fallback = next_page_rpc(&rx, "settings.set");
+    assert_eq!(
+        no_fallback["params"]["input"],
+        json!({"id":"threads.fallbackModel","layer":"space","value":null})
+    );
+    reply(
+        &mut rt,
+        &no_fallback,
+        json!({"id":"threads.fallbackModel","layer":"space","value":null}),
     );
     offline(&mut rt);
     assert!(rx.try_recv().is_err());

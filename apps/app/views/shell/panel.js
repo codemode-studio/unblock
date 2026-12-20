@@ -33,6 +33,7 @@ const liveSurfaces = surfaces.filter(
 const choices = surfaces.filter((entry) => entry.kind);
 const kinds = new Map(choices.map((entry) => [entry.kind, entry]));
 kinds.set("picker", { title: "New tab", symbol: "grid" });
+kinds.set("issue", { title: "Issue", symbol: "issue" });
 kinds.set("code", { title: "Code", symbol: "file" });
 
 function state(id) {
@@ -80,7 +81,9 @@ function activate(panel, target) {
   if (kind === "code") Object.assign(tab, { line: null, side: null });
   if (kind === "files") tab.reveal = null;
   if (kind === "diff") tab.branchRange = false;
-  Object.assign(tab, request, { serial });
+  if (kind === "pull-request" && tab.link && !tab.link.viaIssue && request.link?.viaIssue)
+    Object.assign(tab, request, { serial, link: tab.link });
+  else Object.assign(tab, request, { serial });
   select(panel, tab);
 }
 
@@ -209,7 +212,24 @@ const closeInset = 4;
 
 function tabButton(panel, tab, maxW, onClose) {
   const active = panel.active === tab;
-  const { id, title, symbol } = tab;
+  const { id, title } = tab;
+  const status = tab.link?.state?.category ?? tab.link?.state;
+  const symbol =
+    tab.kind === "issue" && status === "closed"
+      ? "issue-closed"
+      : status === "merged"
+        ? "merge"
+        : tab.symbol;
+  const color =
+    status === "open"
+      ? "status-success"
+      : status === "closed" && tab.kind === "pull-request"
+        ? "status-danger"
+        : status === "closed" || status === "merged"
+          ? "text-interactive"
+          : active
+            ? "icon-strong"
+            : "icon-base";
   const node = row(
     {
       key: "tab-" + id,
@@ -241,7 +261,7 @@ function tabButton(panel, tab, maxW, onClose) {
           onPress: () => select(panel, tab),
         },
         [
-          icon(symbol, active ? "icon-strong" : "icon-base", 14),
+          icon(symbol, color, 14),
           label(title, "control", {
             truncate: true,
             minW: 0,
@@ -347,13 +367,15 @@ function layout(
   const panelHeight = chrome.height - 65;
   const inset = full ? chrome.titlebarInset + 8 : 8;
   const active = visible ? panel.active : null;
+  const sourceItem =
+    active?.kind === "linked" || active?.kind === "issue" || active?.kind === "pull-request";
   const slotInput =
     active && active.kind !== "picker"
       ? {
           threadId,
           connected,
           project,
-          ...(active.kind === "linked"
+          ...(sourceItem
             ? {
                 projects,
                 selection: {
@@ -380,13 +402,13 @@ function layout(
             : {}),
           ...(active.kind === "browser" ||
           active.kind === "terminal" ||
-          active.kind === "pull-request" ||
-          active.kind === "linked" ||
+          sourceItem ||
           (active.kind === "code" && panelWidth < 128)
             ? { width: panelWidth }
             : {}),
           ...(active.kind === "browser" ||
           active.kind === "terminal" ||
+          sourceItem ||
           (active.kind === "code" && panelHeight < 196)
             ? { height: panelHeight }
             : {}),

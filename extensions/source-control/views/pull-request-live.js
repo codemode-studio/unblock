@@ -1,32 +1,82 @@
 const rpc = require("./rpc");
 const pullRequest = require("./pull-request");
+const { folderFor, sameRepository } = require("./review-items");
 
 const numberIn = (url) => {
-  const found = /\/pull\/(\d+)/.exec(url ?? "");
+  const found = /\/(?:pull|pulls|merge_requests)\/(\d+)/.exec(url ?? "");
   return found ? Number(found[1]) : undefined;
 };
 
+const normalized = (url) =>
+  String(url ?? "")
+    .trim()
+    .replace(/[?#].*$/, "")
+    .replace(/\/+$/, "")
+    .toLowerCase();
+
+const sameUrl = (a, b) => normalized(a) === normalized(b);
+
 const blankDraft = () => ({ title: "", body: "", base: "", draft: false, revision: 0 });
 
-module.exports = function session({ threadId, cwd, tab }, call, interrupt) {
+const unconfirmed = "Couldn’t confirm the post. Check the pull request before posting again.";
+const posts = new Map();
+const diffs = new Map();
+
+function receivePost(frame) {
+  const post = posts.get(frame.id);
+  if (!post) return false;
+  posts.delete(frame.id);
+  const { draft, text, done } = post;
+  draft.posting = false;
+  if (frame.error) {
+    draft.error = rpc.reason(frame.error, unconfirmed);
+    return true;
+  }
+  draft.error = null;
+  if (draft.text === text) draft.text = "";
+  done?.(frame.result);
+  return true;
+}
+
+function offline() {
+  for (const { draft } of posts.values()) {
+    draft.posting = false;
+    draft.error = unconfirmed;
+  }
+  posts.clear();
+}
+
+function session({ threadId, cwd, tab }, call, interrupt) {
+  const named = tab.url ?? null;
+  const viaIssue = tab.link?.viaIssue;
+  let folder;
+  const reference = { ...(named ? { url: named } : {}), ...(viaIssue ? { viaIssue } : {}) };
   let detached = false;
   let stream = null;
   let number = null;
   let created = null;
   let request = null;
   let unavailable = null;
+  let mismatch = null;
   let failure = null;
   let busy = null;
   const pending = new Map();
   const logs = new Map();
   let logsHead = null;
   let form = null;
+  let loadingDiff = null;
 
   function invoke(command, input, done) {
     const id = call("command.invoke", command, input);
     pending.set(id, done);
     return id;
   }
+
+  function requestInput(input = {}) {
+    return { folder, number: request.number, ...reference, ...input };
+  }
+
+  const canAct = () => !!folder && !!request && !detached;
 
   function follow(next) {
     if (detached || next === number) return;
@@ -35,30 +85,77 @@ module.exports = function session({ threadId, cwd, tab }, call, interrupt) {
     number = next;
     request = null;
     unavailable = null;
+    mismatch = null;
     logs.clear();
-    if (next)
+    if (next && folder)
       stream = call("stream.subscribe", "source-control.pullRequest", {
-        folder: cwd,
+        folder,
         number: next,
+        ...reference,
       });
   }
 
   function act(kind, command, input, done) {
-    if (busy || !request) return;
+    if (viaIssue || busy || !canAct()) return;
     busy = kind;
     failure = null;
-    const target = command.startsWith("threads.")
-      ? input
-      : { folder: cwd, number: request.number, ...input };
-    invoke(command, target, (result, error) => {
-      busy = null;
-      if (error) failure = rpc.reason(error, "The pull request action failed.");
-      else done?.(result);
+    invoke(
+      command,
+      command.startsWith("threads.") ? input : requestInput(input),
+      (result, error) => {
+        busy = null;
+        if (error) failure = rpc.reason(error, "The pull request action failed.");
+        else done?.(result);
+      },
+    );
+  }
+
+  function post(draft, command, input, done) {
+    if (viaIssue || !draft || draft.posting || !canAct()) return;
+    draft.posting = true;
+    draft.error = null;
+    const id = call("command.invoke", command, requestInput(input));
+    posts.set(id, { draft, text: draft.text, done });
+  }
+
+  const diffKey = () => folder + "\n" + request.url + "@" + (request.headSha ?? request.updatedAt);
+
+  function loadDiff(more) {
+    if (!canAct()) return;
+    const key = diffKey();
+    let entry = diffs.get(key);
+    if (entry?.loading || entry?.error) return;
+    if (more ? !entry?.nextCursor : entry?.loaded) return;
+    if (!entry) {
+      entry = { patch: "", truncated: false, nextCursor: null, loading: false, error: null };
+      diffs.set(key, entry);
+      if (diffs.size > 16) diffs.delete(diffs.keys().next().value);
+    }
+    const cursor = more ? entry.nextCursor : null;
+    entry.loading = true;
+    loadingDiff = entry;
+    invoke("source-control.diff", requestInput(cursor ? { cursor } : {}), (result, error) => {
+      entry.loading = false;
+      loadingDiff = null;
+      if (error) {
+        entry.error = rpc.reason(error, "Could not read the changes.");
+        return;
+      }
+      entry.patch = cursor && entry.patch ? entry.patch + "\n" + result.patch : result.patch;
+      entry.loaded = true;
+      entry.truncated = !!result.truncated;
+      entry.nextCursor = result.nextCursor ?? null;
+      entry.parsed = null;
     });
   }
 
+  function currentDiff() {
+    if (!request) return undefined;
+    return diffs.get(diffKey());
+  }
+
   function readGit() {
-    invoke("git.refresh", { folder: cwd, omitFiles: true }, (result, error) => {
+    invoke("git.refresh", { folder, omitFiles: true }, (result, error) => {
       if (!form) return;
       if (error) form.error = rpc.reason(error, "Could not read the branch.");
       else
@@ -100,7 +197,7 @@ module.exports = function session({ threadId, cwd, tab }, call, interrupt) {
       formStep(
         "write the pull request",
         "source-control.writePullRequest",
-        { folder: cwd, ...(base ? { base } : {}) },
+        { folder, ...(base ? { base } : {}) },
         (result) => {
           form.draft = {
             ...form.draft,
@@ -113,7 +210,7 @@ module.exports = function session({ threadId, cwd, tab }, call, interrupt) {
       );
     },
     push() {
-      formStep("push the branch", "git.push", { folder: cwd }, () => readGit());
+      formStep("push the branch", "git.push", { folder }, () => readGit());
     },
     submit() {
       const title = form?.draft.title.trim();
@@ -123,7 +220,7 @@ module.exports = function session({ threadId, cwd, tab }, call, interrupt) {
         "create the pull request",
         "source-control.create",
         {
-          folder: cwd,
+          folder,
           title,
           threadId,
           ...(body ? { body } : {}),
@@ -142,26 +239,50 @@ module.exports = function session({ threadId, cwd, tab }, call, interrupt) {
   function receiveItems(items) {
     for (const { item } of items ?? []) {
       if (item?._tag === "pullRequest") {
-        const head = item.pullRequest.headSha ?? item.pullRequest.updatedAt;
+        const next = item.pullRequest;
+        if (named && !sameUrl(next.url, named)) {
+          request = null;
+          mismatch = named;
+          unavailable = "Unblock read " + next.url + " for this tab, so nothing is shown here.";
+          continue;
+        }
+        const head = next.headSha ?? next.updatedAt;
         if (head !== logsHead) logs.clear();
         logsHead = head;
-        request = item.pullRequest;
+        request = next;
         unavailable = null;
+        mismatch = null;
       } else if (item?._tag === "unavailable") {
         unavailable = item.reason;
       }
     }
   }
 
-  function review() {
+  function review(currentThread) {
     const permissions = request?.viewerPermissions;
-    const open = request?.state === "open";
+    const open = !viaIssue && request?.state === "open";
+    const primary = !named && !!threadId;
+    const linked =
+      primary ||
+      (!!named &&
+        !viaIssue &&
+        (currentThread?.pullRequests?.some(
+          (item) => item.source !== "stack-dismissed" && sameUrl(item.url, named),
+        ) ||
+          sameUrl(currentThread?.linkedPullRequest?.url, named)));
+    const retry = () => {
+      const again = number;
+      number = null;
+      follow(again);
+    };
     return {
       live: true,
       loading: !!number && !request && !unavailable,
       request: request ?? undefined,
-      primary: !tab.url,
-      linked: !tab.url,
+      mismatch,
+      primary,
+      linked,
+      readOnly: !!viaIssue,
       issues: [],
       related: [],
       error: failure ?? unavailable,
@@ -170,58 +291,75 @@ module.exports = function session({ threadId, cwd, tab }, call, interrupt) {
             failure = null;
           }
         : null,
-      retry: () => {
-        const again = number;
-        number = null;
-        follow(again);
-      },
+      retry,
       busy,
       blocked: request?.mergeBlocked,
       logs: Array.from(logs.values()),
       loadCheckLog(name) {
-        if (logs.has(name) || !request) return;
+        if (viaIssue || logs.has(name) || !canAct()) return;
         logs.set(name, { name, loading: true });
-        invoke(
-          "source-control.checkLogs",
-          { folder: cwd, number: request.number, check: name },
-          (result, error) => {
-            if (error)
-              logs.set(name, { name, error: rpc.reason(error, "Could not read the log.") });
-            else for (const entry of result) logs.set(entry.name, entry);
-          },
-        );
+        invoke("source-control.checkLogs", requestInput({ check: name }), (result, error) => {
+          if (error) logs.set(name, { name, error: rpc.reason(error, "Could not read the log.") });
+          else for (const entry of result) logs.set(entry.name, entry);
+        });
       },
-      rerunCheck: (check) => act("rerun", "source-control.rerunChecks", { check: check.name }),
+      rerunCheck: viaIssue
+        ? null
+        : (check) => act("rerun", "source-control.rerunChecks", { check: check.name }),
       canReady: open && request.isDraft && permissions?.actions?.includes("ready") !== false,
       canDraft: open && !request.isDraft && permissions?.actions?.includes("draft") !== false,
       verdicts: open ? (permissions?.verdicts ?? ["comment"]) : [],
-      canResolve: permissions?.resolve !== false,
-      refresh: () => act("refresh", "source-control.refresh", { force: true }),
-      unlink: () =>
-        act("unlink", "threads.unlinkPullRequest", { threadId, pullRequest: request.url }, () => {
-          created = null;
-        }),
-      reply: (thread, body, done) =>
-        act("reply", "source-control.respond", { reviewThreadId: thread.id, body }, done),
+      canComment: !viaIssue && !!request && permissions?.comment !== false,
+      canResolve: !viaIssue && permissions?.resolve !== false,
+      refresh: viaIssue ? retry : () => act("refresh", "source-control.refresh", { force: true }),
+      unlink: linked
+        ? () =>
+            act(
+              "unlink",
+              "threads.unlinkPullRequest",
+              { threadId, pullRequest: request.url },
+              () => {
+                created = null;
+              },
+            )
+        : null,
+      checkout:
+        !primary && open && request.headBranch
+          ? () => act("checkout", "source-control.checkout", {})
+          : null,
+      reply: (thread, body, done, draft) =>
+        draft
+          ? post(draft, "source-control.respond", { reviewThreadId: thread.id, body }, done)
+          : act("reply", "source-control.respond", { reviewThreadId: thread.id, body }, done),
       resolve: (thread) =>
         act("resolve", "source-control.respond", {
           reviewThreadId: thread.id,
           resolved: !thread.isResolved,
         }),
-      submitReview: ({ verdict, body }, done) =>
-        act(
-          "review",
-          "source-control.review",
-          {
-            verdict,
-            ...(verdict === "approve" ? { expectedHeadSha: request.headSha } : {}),
-            ...(body.trim() ? { body: body.trim() } : {}),
-          },
-          done,
-        ),
+      comment: (body, done, draft) => post(draft, "source-control.respond", { body }, done),
+      submitReview: ({ verdict, body }, done, draft) => {
+        const input = {
+          verdict,
+          ...(verdict === "approve" ? { expectedHeadSha: request.headSha } : {}),
+          ...(body.trim() ? { body: body.trim() } : {}),
+        };
+        if (draft) post(draft, "source-control.review", input, done);
+        else act("review", "source-control.review", input, done);
+      },
       setReady: (ready) => act("ready", "source-control.update", { ready }),
       merge: () => act("merge", "source-control.merge", { expectedHeadSha: request.headSha }),
-      create: { ...create, ...form, open: !!form },
+      diff: currentDiff(),
+      loadDiff: () => loadDiff(false),
+      loadMoreDiff: () => loadDiff(true),
+      retryDiff() {
+        const entry = currentDiff();
+        if (!entry) return loadDiff(false);
+        entry.error = null;
+        if (entry.loaded) return loadDiff(true);
+        diffs.delete(diffKey());
+        loadDiff(false);
+      },
+      create: threadId && !named ? { ...create, ...form, open: !!form } : undefined,
     };
   }
 
@@ -229,13 +367,18 @@ module.exports = function session({ threadId, cwd, tab }, call, interrupt) {
     threadId,
     cwd,
     id: tab.id,
+    viaIssue,
+    projectId: tab.link?.projectId,
     detach() {
       detached = true;
       if (stream) interrupt(stream);
       stream = null;
       pending.clear();
+      if (loadingDiff) loadingDiff.loading = false;
+      loadingDiff = null;
     },
     receive(frame) {
+      if (receivePost(frame)) return true;
       if (pending.has(frame.id)) {
         const done = pending.get(frame.id);
         pending.delete(frame.id);
@@ -252,8 +395,35 @@ module.exports = function session({ threadId, cwd, tab }, call, interrupt) {
       return true;
     },
     render(input, open) {
-      follow(numberIn(tab.url) ?? input.pullRequest?.number ?? created);
-      return pullRequest({ ...input, now: new Date().toISOString(), review: review(), open });
+      const next = folderFor(tab.link?.projectId, input, cwd);
+      if (next !== folder) {
+        follow(null);
+        folder = next;
+      }
+      follow(
+        named ? (numberIn(named) ?? tab.link?.number) : (input.pullRequest?.number ?? created),
+      );
+      if (!folder) unavailable = "No checkout for this pull request.";
+      return pullRequest({
+        ...input,
+        now: new Date().toISOString(),
+        review: review(input.thread),
+        open(target) {
+          if (target?.link) {
+            if (tab.link?.projectId) target.link.projectId = tab.link.projectId;
+            if (!input.standalone && (viaIssue || !sameRepository(target.url, request?.url))) {
+              const issue = input.thread?.issues?.find((item) => sameUrl(item.url, target.url));
+              if (!issue) return open({ kind: "browser", url: target.url });
+              target.link.projectId = issue.projectId;
+            }
+          }
+          open(target);
+        },
+      });
     },
   };
-};
+}
+
+module.exports = session;
+module.exports.receivePost = receivePost;
+module.exports.offline = offline;

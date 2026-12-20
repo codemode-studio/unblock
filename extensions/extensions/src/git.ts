@@ -41,6 +41,43 @@ export const makeRepository = Effect.fnUntraced(function* (directory: string) {
     LC_ALL: "C",
   };
 
+  const clone = Effect.fnUntraced(function* (url: string, cwd: string) {
+    const folder = path.join(cwd, "checkout");
+    const result = yield* run(
+      "git",
+      [
+        ...CONFIG,
+        "-c",
+        "http.followRedirects=false",
+        "clone",
+        "--quiet",
+        "--depth=1",
+        "--no-tags",
+        "--no-recurse-submodules",
+        "--template=",
+        "--",
+        url,
+        folder,
+      ],
+      { cwd, env: { ...environment, GIT_ALLOW_PROTOCOL: "https" } },
+    ).pipe(
+      Effect.timeoutOrElse({
+        duration: "1 minute",
+        orElse: () =>
+          Effect.fail(
+            new Command.Failure({ reason: "The Git server didn’t respond in time. Try again." }),
+          ),
+      }),
+    );
+    if (result.exitCode !== 0) {
+      return yield* new Command.Failure({
+        reason:
+          "Couldn’t download the extension. Check your connection and that the repository is public.",
+      });
+    }
+    return folder;
+  });
+
   const result = (args: ReadonlyArray<string>, env: Readonly<Record<string, string>> = {}) =>
     run("git", ["--git-dir", gitDirectory, "--work-tree", directory, ...CONFIG, ...args], {
       cwd: directory,
@@ -87,8 +124,8 @@ export const makeRepository = Effect.fnUntraced(function* (directory: string) {
   });
 
   /** Commits the edits under `folder`, or returns undefined when there are none. */
-  const record = Effect.fnUntraced(function* (folder: string, message: string) {
-    yield* git(["add", "--all", "--", folder]);
+  const record = Effect.fnUntraced(function* (folder: string, message: string, force = false) {
+    yield* git(["add", "--all", ...(force ? ["--force"] : []), "--", folder]);
     const staged = yield* result(["diff", "--cached", "--quiet", "--", folder]);
     if (staged.exitCode === 0) return undefined;
     yield* git(["commit", "--quiet", "-m", message, "--", folder]);
@@ -149,5 +186,5 @@ export const makeRepository = Effect.fnUntraced(function* (directory: string) {
     return yield* git(["diff", "--cached", "--no-color", "HEAD"], scratchIndex);
   });
 
-  return { ensure, record, drop, lineCounts, tracks, isClean, revert, diff };
+  return { ensure, clone, record, drop, lineCounts, tracks, isClean, revert, diff };
 });

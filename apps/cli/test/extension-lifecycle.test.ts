@@ -275,7 +275,265 @@ export default Extension.make({
 });
 `;
 
+const fakeGit = (runtime: string, remotes: Readonly<Record<string, string>>) => {
+  const bin = NodePath.join(runtime, "bin");
+  const clones = NodePath.join(runtime, "clones");
+  NodeFS.mkdirSync(bin);
+  const cases = Object.entries(remotes)
+    .map(([url, folder]) => `      ${JSON.stringify(url)}) cp -R ${JSON.stringify(folder)} "$2" ;;`)
+    .join("\n");
+  NodeFS.writeFileSync(
+    NodePath.join(bin, "git"),
+    `#!/bin/sh
+PATH="${process.env["PATH"]}"
+for arg do
+  if [ "$arg" = clone ]; then
+    test "$GIT_CONFIG_GLOBAL" = /dev/null && test "$GIT_CONFIG_NOSYSTEM" = 1 && test "$GIT_TERMINAL_PROMPT" = 0 && test "$GIT_ALLOW_PROTOCOL" = https || exit 1
+    while [ "$#" -gt 2 ]; do shift; done
+    printf '%s\\n' "$1" >> ${JSON.stringify(clones)}
+    case "$1" in
+${cases}
+      *) exit 128 ;;
+    esac
+    mkdir "$2/.git"
+    exit $?
+  fi
+done
+exec git "$@"
+`,
+    { mode: 0o700 },
+  );
+  return { bin, clones };
+};
+
 describe("extension lifecycle and per-space setup", () => {
+  it(
+    "imports a folder as one disabled, undoable extension without running its code",
+    SLOW,
+    async () => {
+      await withShortFolder(async (runtime) => {
+        const home = NodePath.join(runtime, "home");
+        const env = { XDG_RUNTIME_DIR: runtime };
+        const marker = NodePath.join(runtime, "ran");
+        const source = writeSpaceExtension(runtime, "library", "greeting", {
+          name: "Greeting",
+          code:
+            `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(marker)}, "yes");\n` +
+            simpleExtension("greeting", "Hello"),
+        });
+        gitIn(source, "init", "-q");
+        NodeFS.writeFileSync(NodePath.join(source, ".env"), "ignored");
+        NodeFS.mkdirSync(NodePath.join(source, "empty"));
+        NodeFS.mkdirSync(NodePath.join(source, "node_modules"));
+        NodeFS.writeFileSync(NodePath.join(source, "node_modules", "ignored"), "ignored");
+        const root = NodePath.join(home, "spaces", "default", "extensions", "greeting");
+        try {
+          const { socket } = await startSpace(home, env);
+          const imported = await un(
+            home,
+            ["run", "extensions.import", "--input", JSON.stringify({ source })],
+            env,
+          );
+          expect(imported.code, imported.stderr).toBe(0);
+          const change = JSON.parse(imported.stdout);
+          expect(change).toMatchObject({ extension: "greeting", reviewed: false });
+          expect(NodeFS.existsSync(NodePath.join(root, ".env"))).toBe(false);
+          expect(NodeFS.existsSync(NodePath.join(root, "node_modules"))).toBe(false);
+          await onSocket(
+            socket,
+            Effect.gen(function* () {
+              expect(yield* statusOf("greeting")).toEqual({ source: "space", state: "disabled" });
+              expect(NodeFS.existsSync(marker)).toBe(false);
+              expect(yield* why(invoke("extensions.import", { source }))).toContain("already");
+              const { diff } = yield* invoke<{ diff: string }>("extensions.diff", {
+                change: change.id,
+              });
+              expect(diff).toContain("greeting.ping");
+              yield* invoke("extensions.setEnabled", { id: "greeting", enabled: true });
+              expect(yield* invoke("greeting.ping", {})).toBe("Hello");
+              yield* invoke("extensions.undo", { change: change.id });
+              expect(NodeFS.existsSync(root)).toBe(false);
+              yield* gone("greeting");
+            }),
+          );
+          expect(NodeFS.existsSync(marker)).toBe(true);
+          expect(NodeFS.existsSync(NodePath.join(source, "extension.json"))).toBe(true);
+        } finally {
+          await stopSpace(home, env);
+        }
+      });
+    },
+  );
+
+  it(
+    "imports from GitHub and other HTTPS Git hosts without borrowing the user's Git settings or copying checkout metadata",
+    SLOW,
+    async () => {
+      await withShortFolder(async (runtime) => {
+        const home = NodePath.join(runtime, "home");
+        const library = (id: string) =>
+          writeSpaceExtension(runtime, "library", id, { code: simpleExtension(id, id) });
+        const { bin, clones } = fakeGit(runtime, {
+          "https://github.com/donnes/welcome.git": library("welcome"),
+          "https://github.com/donnes/Greeter.git": library("greeter"),
+          "https://github.com/donnes/notes.git": library("notes"),
+          "https://git.example.test:8443/team/tools/kit.git": library("kit"),
+          "https://code.example.test/group/sub/widgets": library("widgets"),
+        });
+        const env = { XDG_RUNTIME_DIR: runtime, PATH: `${bin}:${process.env["PATH"]}` };
+        try {
+          const { socket } = await startSpace(home, env);
+          await onSocket(
+            socket,
+            Effect.gen(function* () {
+              const change = yield* invoke("extensions.import", {
+                source: "https://github.com/donnes/welcome/",
+              });
+              expect(change).toMatchObject({
+                extension: "welcome",
+                title: expect.stringContaining("donnes/welcome"),
+                reviewed: false,
+              });
+              expect(yield* statusOf("welcome")).toEqual({ source: "space", state: "disabled" });
+              const folder = NodePath.join(home, "spaces", "default", "extensions", "welcome");
+              expect(NodeFS.readdirSync(folder).toSorted()).toEqual(["extension.json", "src"]);
+              expect(
+                yield* invoke("extensions.import", {
+                  kind: "github",
+                  source: " donnes/Greeter.git ",
+                }),
+              ).toMatchObject({ extension: "greeter", title: expect.stringContaining("GitHub") });
+              expect(
+                yield* invoke("extensions.import", {
+                  kind: "github",
+                  source: "https://github.com/donnes/notes",
+                }),
+              ).toMatchObject({ extension: "notes" });
+              expect(
+                yield* invoke("extensions.import", {
+                  kind: "git",
+                  source: "https://git.example.test:8443/team/tools/kit.git",
+                }),
+              ).toMatchObject({
+                extension: "kit",
+                title: expect.stringContaining("git.example.test:8443/team/tools/kit"),
+              });
+              expect(
+                yield* invoke("extensions.import", {
+                  source: "https://code.example.test/group/sub/widgets/",
+                }),
+              ).toMatchObject({ extension: "widgets" });
+              for (const id of ["greeter", "notes", "kit", "widgets"]) {
+                expect(yield* statusOf(id)).toEqual({ source: "space", state: "disabled" });
+              }
+            }),
+          );
+          expect(NodeFS.readFileSync(clones, "utf8").trim().split("\n")).toEqual([
+            "https://github.com/donnes/welcome.git",
+            "https://github.com/donnes/Greeter.git",
+            "https://github.com/donnes/notes.git",
+            "https://git.example.test:8443/team/tools/kit.git",
+            "https://code.example.test/group/sub/widgets",
+          ]);
+        } finally {
+          await stopSpace(home, env);
+        }
+      });
+    },
+  );
+
+  it("refuses unsafe extension imports before publishing files or running code", SLOW, async () => {
+    await withShortFolder(async (runtime) => {
+      const home = NodePath.join(runtime, "home");
+      const env: Record<string, string> = { XDG_RUNTIME_DIR: runtime };
+      const source = writeSpaceExtension(runtime, "library", "sample", {
+        code: simpleExtension("sample", "example"),
+      });
+      const link = NodePath.join(source, "outside");
+      NodeFS.symlinkSync(home, link);
+      const { bin, clones } = fakeGit(runtime, {});
+      env.PATH = `${bin}:${process.env["PATH"]}`;
+      try {
+        const { socket } = await startSpace(home, env);
+        await onSocket(
+          socket,
+          Effect.gen(function* () {
+            const agent: Caller = { who: "agent", level: "full-access" };
+            expect(yield* why(invokeAs(agent, "extensions.import", { source }))).toContain(
+              "not available to agents",
+            );
+            const threaded: Caller = { who: "person", level: "full-access", thread: "example" };
+            expect(yield* why(invokeAs(threaded, "extensions.import", { source }))).toContain(
+              "local person",
+            );
+            const reader: Caller = { who: "person", level: "read-only" };
+            expect(
+              (yield* Effect.flip(invokeAs(reader, "extensions.import", { source })))._tag,
+            ).toBe("CommandNotAllowed");
+            expect(
+              yield* why(
+                invoke("extensions.import", { source: NodePath.join(runtime, "threads") }),
+              ),
+            ).toContain("already");
+            for (const [kind, input, reason] of [
+              [undefined, "http://example.test/user/repo", "HTTPS"],
+              [undefined, "donnes/sample", "absolute folder path"],
+              ["folder", "https://github.com/donnes/sample", "absolute folder path"],
+              ["folder", "donnes/sample", "absolute folder path"],
+              ["git", source, "HTTPS Git URL"],
+              ["git", "donnes/sample", "HTTPS Git URL"],
+              ["git", "http://example.test/team/sample.git", "HTTPS"],
+              ["git", "ssh://git@example.test/team/sample.git", "HTTPS"],
+              ["git", "git@example.test:team/sample.git", "HTTPS Git URL"],
+              ["git", "file:///srv/team/sample.git", "HTTPS"],
+              ["git", "ext::sh -c touch% /tmp/pwned", "HTTPS"],
+              ["git", "--upload-pack=touch /tmp/pwned", "HTTPS Git URL"],
+              ["git", "https://user:token@example.test/team/sample.git", "username"],
+              ["git", "https://token@example.test/team/sample.git", "username"],
+              ["git", "https://example.test/team/sample.git?ref=main", "query"],
+              ["git", "https://example.test/", "repository path"],
+              ["github", source, "owner/repo"],
+              ["github", "https://example.test/donnes/sample", "owner/repo"],
+              ["github", "https://github.com/donnes/sample/tree/main", "owner/repo"],
+              ["github", "donnes/sample/extra", "owner/repo"],
+              ["github", "-donnes/sample", "owner/repo"],
+            ] as const) {
+              const call = kind === undefined ? { source: input } : { kind, source: input };
+              expect(yield* why(invoke("extensions.import", call)), `${kind} ${input}`).toContain(
+                reason,
+              );
+            }
+            expect(
+              yield* why(
+                invoke("extensions.import", {
+                  source: "https://github.com/donnes/my_extension.git",
+                }),
+              ),
+            ).toContain("folder name");
+            expect(yield* why(invoke("extensions.import", { source }))).toContain("symbolic link");
+            NodeFS.unlinkSync(link);
+            NodeFS.writeFileSync(
+              NodePath.join(source, "extension.json"),
+              JSON.stringify({
+                name: "Sample",
+                version: "1.0.0",
+                entry: "../elsewhere.ts",
+              }),
+            );
+            expect(yield* why(invoke("extensions.import", { source }))).toContain("entry");
+            expect(yield* sourceOf("sample")).toBeUndefined();
+            expect(
+              NodeFS.existsSync(NodePath.join(home, "spaces", "default", "extensions", "sample")),
+            ).toBe(false);
+          }),
+        );
+        expect(NodeFS.existsSync(clones)).toBe(false);
+      } finally {
+        await stopSpace(home, env);
+      }
+    });
+  });
+
   it(
     "removes an extension added by hand, whether or not it was ever recorded, as a change undo brings back with its ignored files and nested repositories, and refuses built-ins, files, thread agents and callers below full access",
     SLOW,

@@ -164,6 +164,10 @@ function once(elements, text) {
 await verify(async (socket) => {
   const firstPid = await status();
   await run("settings.set", { id: "machines.name", value: "Studio" });
+  await run("settings.set", {
+    id: "machines.listen",
+    value: { enabled: true, host: "127.0.0.1", port: 0 },
+  });
   const { project } = await run("projects.add", { folder: repo, title: projectTitle });
   const { threadId, agentFolder } = await run("threads.create", {
     folder: repo,
@@ -793,8 +797,24 @@ await verify(async (socket) => {
         input({ type: "key", name: "Escape" }, { type: "key-up", name: "Escape" });
       await tap("spaces");
       await tap("open-extensions");
+      await wait({ key: "page-extensions", text: "Always on" });
+      await capture("extensions");
+      await tap("extensions-add");
+      await wait({ key: "extensions-add-menu", text: "Clone GitHub owner/repo" });
+      const sources = await capture("extensions-add-menu");
+      assert.ok(!sources.some((e) => e.text === "New project"));
+      await tap("extensions-add-github");
+      await wait({ key: "extension-source-dialog", text: "GitHub repository" });
+      await capture("extensions-add-github");
+      await escape();
+      await wait({ idle: true });
+      passed(
+        "Add extension listed each source and opened GitHub repository in front of Extensions",
+      );
+      await input({ type: "move", key: "extensions-body" });
+      await input({ type: "wheel", key: "extensions-body", dy: -4000, precise: true });
       await wait({ text: "Cost on rows" });
-      const installed = await capture("extensions");
+      const installed = await capture("extensions-added");
       once(installed, "What each thread has spent");
       const card = installed.find((e) => e.text === "Cost on rows").key.replace(/-name$/, "");
       assert.match(card, /^extension-local-\d+$/);
@@ -825,6 +845,8 @@ await verify(async (socket) => {
       assert.ok(existsSync(join(added, "extension.json")));
       assert.equal(await run("cost-on-rows.total"), "0");
       passed("Removed an extension added by hand from its menu and brought it back from Changes");
+      await tap("extensions-close");
+      await wait({ idle: true });
 
       await tap("spaces");
       await tap("open-machines");
@@ -835,12 +857,12 @@ await verify(async (socket) => {
       await capture("machines-menu");
       await escape();
       await tap("machines-pair");
-      await tap("machines-level");
       await wait({ key: "machines-level-full-access" });
       await capture("machines-pair-access");
       await tap("machines-level-auto-accept-edits");
-      await wait({ key: "machines-level", text: "Accept edits" });
-      passed("Opened a machine's menu and chose a pairing access level from the shared select");
+      await wait({ text: "Accept edits" });
+      await capture("machines-pair-edits");
+      passed("Chose Accept edits in the sharing controls");
     } catch (error) {
       await capture("failure").catch(() => {});
       throw error;

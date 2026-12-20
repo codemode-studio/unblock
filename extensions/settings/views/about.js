@@ -151,7 +151,7 @@ module.exports = function about(host) {
   function run(command) {
     updateError = null;
     pending = {
-      key: host.invoke(command, command === "updater.restart" ? { window: true } : {}),
+      key: host.invokeLocal(command, command === "updater.restart" ? { window: true } : {}),
       command,
     };
   }
@@ -166,11 +166,11 @@ module.exports = function about(host) {
       onShow({ connected }) {
         if (connected && !request && !info) request = host.kernelStatus();
       },
-      receive(frame, unwrap) {
+      receive(frame) {
         if (pending && frame.id === pending.key) {
           const { command } = pending;
           pending = null;
-          if (frame.error || !unwrap(frame)) {
+          if (frame.error || !frame.result) {
             updateError = rpc.reason(frame.error, "Couldn’t reach the updater. Try again.");
           } else if (command === "updater.restart") host.quit();
           return true;

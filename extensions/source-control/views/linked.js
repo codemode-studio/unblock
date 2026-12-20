@@ -1,258 +1,512 @@
 const {
+  anchored,
+  avatar,
   box,
-  col,
-  row,
-  label,
-  icon,
   button,
+  col,
+  feedback,
+  hideOnHover,
+  icon,
   iconButton,
   item,
-  toolbarActions,
-  textField,
-  feedback,
+  label,
+  menu,
+  menuItem,
   radius,
-  track,
-  tabSize,
+  row,
   tabRadius,
+  tabSize,
+  textField,
+  track,
 } = require("./view");
-const { note, empty, divider } = require("./review-items");
-const reviewActions = require("./review-actions");
-const buildIssue = require("./build-issue");
+const { empty, divider, folderFor, itemTab } = require("./review-items");
+const issueView = require("./issue");
 const rpc = require("./rpc");
-const selected = new Map();
 
-const KNOWN_TRACKERS = new Set(["github", "gitlab", "linear", "jira"]);
+const {
+  pullOf,
+  sameUrl,
+  issueSymbol,
+  issueColor,
+  pullColor,
+  trackerIcon,
+  ago,
+  nameOf,
+  detailFor,
+  remember,
+} = issueView;
 
-function trackerIcon(tracker) {
-  return KNOWN_TRACKERS.has(tracker) ? tracker : "link";
+const sorts = [
+  { id: "updated", title: "Recently updated" },
+  { id: "linked", title: "Recently linked" },
+  { id: "number", title: "Number" },
+];
+const fixtureViews = new Map();
+
+const time = (iso) => (iso ? Date.parse(iso) || 0 : 0);
+const numberOf = (entry) => entry.number ?? Number(/\d+/.exec(entry.key ?? "")?.[0] ?? 0);
+
+function sorted(list, sort) {
+  const by =
+    sort === "number"
+      ? numberOf
+      : sort === "linked"
+        ? (entry) => time(entry.linkedAt)
+        : (entry) => time(entry.updatedAt ?? entry.linkedAt);
+  return list.toSorted((a, b) => by(b) - by(a));
 }
 
-function openRequest(input, request) {
-  if (input.review.request?.url === request.url) return input.open("pull-request");
-  input.open({
-    kind: "pull-request",
-    id: "request-" + request.url,
-    title: "#" + request.number,
-    url: request.url,
+function pullIdentity(link) {
+  const where = pullOf(link.url);
+  const host = link.host ?? where?.host ?? "github.com";
+  const repository = link.repository ?? where?.repository ?? "";
+  const number = link.number ?? where?.number;
+  return (host + "/" + repository + "#" + number).toLowerCase();
+}
+
+function rowKeys(list, base, scope) {
+  const seen = new Set();
+  return list.map((entry) => {
+    let key = base(entry);
+    if (seen.has(key)) key += "-" + (scope(entry) ?? "").replace(/[^\w.-]+/g, "-");
+    seen.add(key);
+    return key;
   });
 }
 
-function requestLink(input, request) {
+function tabOf(entry) {
+  return entry.kind === "issue"
+    ? itemTab("issue", {
+        url: entry.url,
+        key: entry.key,
+        displayKey: entry.displayKey,
+        title: entry.title,
+        state: entry.state?.category,
+        repository: entry.scope,
+        host: entry.host,
+        source: entry.source,
+        projectId: entry.projectId,
+      })
+    : itemTab("pull-request", {
+        url: entry.url,
+        number: entry.number,
+        viaIssue: entry.viaIssue,
+        title: entry.title,
+        state: entry.state,
+        repository: entry.repository,
+        host: entry.host,
+        source: entry.source,
+        projectId: entry.projectId,
+      });
+}
+
+function hover(status, actions) {
+  return row({ shrink: false, minW: 48, h: 36, align: "center", justify: "end" }, [
+    hideOnHover([status]),
+    row(
+      {
+        pin: { left: 0, right: 0, top: 0, bottom: 0 },
+        align: "center",
+        justify: "end",
+        gap: 2,
+        hoverTransition: 0.075,
+        revealOnHover: true,
+      },
+      actions,
+    ),
+  ]);
+}
+
+function entryRow(entry, rowKey, context) {
+  const pull = entry.kind === "pull-request";
+  const prefix = pull ? "pr" : "issue";
+  const narrow = context.width < 420;
+  const symbol = pull
+    ? entry.state === "merged"
+      ? "merge"
+      : "pull-request"
+    : issueSymbol(entry.state);
+  const color = pull ? pullColor(entry.state, entry.isDraft) : issueColor(entry.state);
+  const reference = pull ? "#" + entry.number : entry.displayKey;
+  const changes = pull && entry.additions != null && entry.deletions != null;
+  const status = col({ align: "end", gap: 2 }, [
+    changes
+      ? row({ gap: 4, align: "center" }, [
+          label("+" + entry.additions, "reference", { color: "status-success" }),
+          label("−" + entry.deletions, "reference", { color: "status-danger" }),
+        ])
+      : null,
+    entry.updatedAt ? label(ago(entry.updatedAt, context.now), "meta") : null,
+  ]);
+  const actions = [
+    iconButton({
+      key: "linked-open-" + prefix + "-" + rowKey,
+      symbol: "open-file",
+      title: "Open in browser",
+      size: 24,
+      onPress: () => context.open({ kind: "browser", url: entry.url }),
+    }),
+    context.unlink && entry.linked
+      ? iconButton({
+          key: "linked-unlink-" + prefix + "-" + rowKey,
+          symbol: "close",
+          title: pull ? "Unlink pull request" : "Unlink issue",
+          size: 24,
+          onPress: () => context.unlink(entry),
+        })
+      : null,
+  ];
   return item(
-    "linked-pr-" + request.number,
-    request.title,
+    "linked-" + prefix + "-" + rowKey,
+    entry.title,
     false,
-    () => openRequest(input, request),
+    () => context.open(context.target?.(entry) ?? tabOf(entry)),
     [
-      col({ w: 18, h: 38, pt: 2 }, [
-        icon("pull-request", request.state === "open" ? "status-success" : "text-interactive"),
+      col({ w: 16, h: 36, pt: 2, shrink: false }, [icon(symbol, color, 15, "info")]),
+      col({ grow: 1, minW: 0, gap: 3 }, [
+        row({ w: "full", gap: 6, align: "center", minW: 0 }, [
+          label(reference, "reference", { shrink: false }),
+          label(entry.title, "control", { color: "text-strong", minW: 0, truncate: true }),
+        ]),
+        row({ w: "full", gap: 6, align: "center", minW: 0 }, [
+          entry.author ? avatar(entry.author, "violet", 14) : null,
+          entry.author ? label(entry.author, "meta", { color: "text-weak", shrink: false }) : null,
+          pull ? null : icon(trackerIcon(entry.tracker), "icon-weak", 12),
+          label(pull ? entry.repository : entry.scope, pull ? "reference" : "meta", {
+            minW: 0,
+            truncate: true,
+          }),
+          pull && !narrow && entry.head
+            ? label(entry.head + " → " + entry.base, "reference", { minW: 0, truncate: true })
+            : null,
+        ]),
       ]),
-      col({ grow: 1, minW: 0, gap: 4 }, [
-        label(request.title, "card", { truncate: true }),
-        label(request.repository + "  #" + request.number, "meta", { truncate: true }),
-      ]),
-      icon("right", "icon-weak", 12),
+      hover(status, actions),
     ],
-    { height: 54 },
+    { height: 40 },
   );
 }
 
-function detail(input, state) {
-  const { issue } = state;
-  const { trigger, overlay } = reviewActions(input, state, issue);
-  const linked = input.review.issues.includes(issue);
-  return col({ key: "issue-" + issue.key, w: "full", grow: 1, minH: 0 }, [
-    row({ w: "full", align: "center", h: 48, shrink: false, pl: 12, pr: 18, gap: 7 }, [
-      iconButton({
-        key: "issue-back",
-        symbol: "left",
-        title: "Back to linked items",
-        onPress: () => selected.delete(input.threadId),
-      }),
-      icon(trackerIcon(issue.tracker), "icon-base", 15),
-      label(issue.displayKey, "card", { minW: 0, truncate: true }),
-      box({ grow: 1 }),
-      toolbarActions([buildIssue(input, issue, true), trigger]),
-    ]),
-    col({ w: "full", grow: 1, minH: 0, scrollY: true, px: 18, py: 12, gap: 18 }, [
-      col({ w: "full", gap: 8, shrink: false }, [
-        label(issue.title, "title", { wrap: true }),
-        row({ align: "center", gap: 8 }, [
-          label(issue.state.name, "control", {
-            color: issue.state.category === "open" ? "status-success" : "text-weak",
+function sortControl(state) {
+  const trigger = button({
+    key: "linked-sort",
+    title: "Sort",
+    symbol: "sort",
+    showTitle: true,
+    compact: true,
+    quiet: true,
+    selected: state.sortOpen,
+    onPress: () => {
+      state.sortOpen = true;
+    },
+  });
+  if (!state.sortOpen) return trigger;
+  const dismiss = () => {
+    state.sortOpen = false;
+  };
+  return row({ shrink: false }, [
+    trigger,
+    anchored({ anchor: "linked-sort", side: "bottom", align: "end", gap: 4, onDismiss: dismiss }, [
+      menu(
+        { key: "linked-sort-menu", label: "Sort linked items", width: 200 },
+        sorts.map((each) =>
+          menuItem({
+            key: "linked-sort-" + each.id,
+            title: each.title,
+            marked: state.sort === each.id,
+            onPress: () => {
+              dismiss();
+              state.sort = each.id;
+            },
           }),
-          label(issue.scope, "meta", { minW: 0, truncate: true }),
-          !linked
-            ? label("Unlinked", "meta")
-            : input.review.refreshedIssue === issue.url
-              ? label("Checked just now", "meta")
-              : null,
-        ]),
-      ]),
-      label(issue.body, "body", { wrap: true, selectable: true, shrink: false }),
-      issue.assignees.length
-        ? row({ w: "full", align: "center", gap: 8, shrink: false }, [
-            label("Assigned to", "control"),
-            label(
-              issue.assignees.map((person) => person.name || person.login).join(", "),
-              "control",
-              { color: "text-strong", truncate: true },
-            ),
-          ])
-        : null,
-      issue.linkedPullRequests.length
-        ? col({ w: "full", shrink: false, gap: 6 }, [
-            label("Pull requests", "section"),
-            ...issue.linkedPullRequests.map((request) => requestLink(input, request)),
-          ])
-        : null,
-      issue.comments.length ? divider() : null,
-      ...issue.comments.map((comment) => note(comment, input.now)),
+        ),
+      ),
     ]),
-    overlay,
   ]);
+}
+
+function groups(issues, pulls, state, context) {
+  const sortedIssues = sorted(issues, state.sort);
+  const sortedPulls = sorted(pulls, state.sort);
+  const issueKeys = rowKeys(
+    sortedIssues,
+    (entry) => entry.key,
+    (entry) => entry.scope,
+  );
+  const pullKeys = rowKeys(
+    sortedPulls,
+    (entry) => String(entry.number),
+    (entry) => entry.repository,
+  );
+  const header = (title, first, sortable) =>
+    row({ w: "full", h: 32, pl: 10, pr: 2, align: "center", shrink: false, mt: first ? 0 : 8 }, [
+      label(title, "section", { grow: 1 }),
+      sortable ? sortControl(state) : null,
+    ]);
+  return col(
+    { key: "linked-list", w: "full", grow: 1, minH: 0, scrollY: true, px: 6, py: 6, gap: 2 },
+    [
+      sortedIssues.length ? header("Issues", true, !sortedPulls.length) : null,
+      ...sortedIssues.map((entry, index) => entryRow(entry, issueKeys[index], context)),
+      sortedIssues.length && sortedPulls.length ? divider() : null,
+      sortedPulls.length ? header("Pull requests", !sortedIssues.length, true) : null,
+      ...sortedPulls.map((entry, index) => entryRow(entry, pullKeys[index], context)),
+    ],
+  );
+}
+
+function summary(issues, pulls, syncedAt, now) {
+  const entries = [...issues, ...pulls];
+  const linked = entries.filter((entry) => entry.linked).length;
+  const open = entries.filter(
+    (entry) =>
+      entry.linked &&
+      (entry.kind === "issue" ? entry.state?.category === "open" : entry.state === "open"),
+  ).length;
+  return [linked + " linked", open + " open", syncedAt ? "synced " + ago(syncedAt, now) : null]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+function pullEntry(pull, linked) {
+  return {
+    kind: "pull-request",
+    url: pull.url,
+    number: pull.number,
+    repository: pull.repository ?? pullOf(pull.url)?.repository,
+    host: pullOf(pull.url)?.host,
+    title: pull.title,
+    state: pull.state,
+    isDraft: pull.isDraft,
+    author: nameOf(pull.author),
+    head: pull.headBranch,
+    base: pull.baseBranch,
+    additions: pull.additions,
+    deletions: pull.deletions,
+    updatedAt: pull.updatedAt,
+    linked,
+  };
 }
 
 function fixtureView(input) {
-  const { issues, related, request } = input.review;
-  const current = selected.get(input.threadId);
-  if (current) return detail(input, current);
-  if (!issues.length && !related.length)
-    return empty(
-      "link",
-      "No linked items",
-      request
-        ? button({
-            key: "linked-request",
-            title: "View pull request",
-            onPress: () => input.open("pull-request"),
-          })
+  const { issues, related, request, primary } = input.review;
+  const now = input.now ?? new Date().toISOString();
+  let state = fixtureViews.get(input.threadId);
+  if (!state) fixtureViews.set(input.threadId, (state = { sort: "updated", sortOpen: false }));
+  const issueEntries = issues.map((issue) => ({
+    kind: "issue",
+    url: issue.url,
+    key: issue.key,
+    displayKey: issue.displayKey,
+    title: issue.title,
+    state: issue.state,
+    author: nameOf(issue.author),
+    tracker: issue.tracker,
+    scope: issue.scope,
+    host: issue.host,
+    updatedAt: issue.updatedAt,
+    linked: true,
+    issue,
+  }));
+  const pullEntries = [
+    ...(primary && request ? [pullEntry(request, true)] : []),
+    ...related.map((pull) => pullEntry(pull, false)),
+  ];
+  if (!issueEntries.length && !pullEntries.length) return empty("link", "No linked items");
+  const context = {
+    now,
+    width: input.width ?? 520,
+    open: (target) => input.open(target),
+    target: (entry) =>
+      entry.kind === "pull-request" && primary && sameUrl(entry.url, request?.url)
+        ? "pull-request"
         : null,
-    );
-  return col({ key: "linked-view", w: "full", grow: 1, minH: 0, scrollY: true, pad: 10, gap: 2 }, [
-    issues.length ? label("Issues", "section", { px: 10, py: 8 }) : null,
-    ...issues.map((issue) =>
-      item(
-        "linked-issue-" + issue.key,
-        issue.title,
-        false,
-        () => selected.set(input.threadId, { issue }),
-        [
-          col({ w: 18, h: 38, pt: 2 }, [icon(trackerIcon(issue.tracker), "icon-base", 16)]),
-          col({ grow: 1, minW: 0, gap: 4 }, [
-            label(issue.title, "card", { truncate: true }),
-            row({ align: "center", gap: 8 }, [
-              label(issue.displayKey, "meta"),
-              label(issue.state.name, "meta", {
-                color: issue.state.category === "open" ? "text-weak" : "text-weaker",
-              }),
-              issue.commentCount
-                ? row({ align: "center", gap: 4 }, [
-                    icon("comment", "icon-weak", 13),
-                    label(String(issue.commentCount), "meta"),
-                  ])
-                : null,
-            ]),
-          ]),
-          buildIssue(input, issue),
-        ],
-        { height: 54 },
-      ),
-    ),
-    related.length ? label("Pull requests", "section", { px: 10, pt: 20, pb: 8 }) : null,
-    ...related.map((ref) => requestLink(input, ref)),
+    unlink: (entry) =>
+      entry.kind === "issue"
+        ? input.review.setIssueLinked(entry.issue, false)
+        : input.review.unlink(),
+  };
+  return col({ key: "linked-view", w: "full", grow: 1, minH: 0 }, [
+    groups(issueEntries, pullEntries, state, context),
+    divider(),
+    row({ w: "full", h: 40, px: 12, align: "center", shrink: false }, [
+      label(summary(issueEntries, pullEntries, null, now), "meta", { grow: 1, truncate: true }),
+    ]),
   ]);
-}
-
-function visiblePullRequests(thread) {
-  const list = [];
-  const seen = new Set();
-  for (const link of thread?.pullRequests ?? []) {
-    if (link.source === "stack-dismissed") continue;
-    const key = link.url || `${link.repository}#${link.number}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    list.push(link);
-  }
-  const legacy = thread?.linkedPullRequest;
-  if (legacy) {
-    const key = legacy.url || `${legacy.repository}#${legacy.number}`;
-    if (!seen.has(key)) {
-      list.push({
-        host: "github.com",
-        repository: legacy.repository,
-        number: legacy.number,
-        url: legacy.url,
-        source: "manual",
-        snapshot: null,
-      });
-    }
-  }
-  return list;
-}
-
-function prStateColor(state, isDraft) {
-  if (isDraft) return "text-weak";
-  if (state === "open") return "status-success";
-  if (state === "merged") return "text-interactive";
-  return "text-weaker";
-}
-
-function prStateLabel(state, isDraft) {
-  if (isDraft && state === "open") return "Draft";
-  if (state === "open") return "Open";
-  if (state === "merged") return "Merged";
-  if (state === "closed") return "Closed";
-  return null;
 }
 
 function detectLinkKind(value, currentKind) {
   if (/\/(?:pull|merge_requests)\/\d+/i.test(value)) return "pr";
-  if (/\/issues\/\d+/i.test(value)) return "issue";
+  if (/\/issues?\/[\w-]+/i.test(value)) return "issue";
   return currentKind;
 }
 
 function liveSession({ threadId, cwd: initialCwd }, call, open) {
   let cwd = initialCwd;
-  const issueDetails = new Map();
-  const prDetails = new Map();
+  const handlers = new Map();
   const issueReads = new Map();
-  const prReads = new Map();
-  const unlinks = new Map();
-  let selectedIssueUrl = null;
+  const pullReads = new Map();
+  const unlinks = new Set();
+  const state = { sort: "updated", sortOpen: false };
   let linking = false;
   let linkKind = "issue";
   let linkDraft = "";
   let linkKey = null;
   let actionError = null;
   let formRevision = 0;
+  let syncedAt = null;
 
-  function fetchIssue(link, force = false) {
-    if (!cwd) return;
-    const existing = issueDetails.get(link.url);
-    if (!force && (existing?.pending || existing?.detail || existing?.error)) return;
-    const key = call("command.invoke", "source-control.issue", {
-      folder: cwd,
-      issue: link.url || link.key,
-    });
-    issueDetails.set(link.url, { ...existing, pending: true, error: null });
-    issueReads.set(key, link.url);
+  function invoke(command, input, done) {
+    const id = call("command.invoke", command, input);
+    handlers.set(id, done);
+    return id;
   }
 
-  function fetchPr(link, force = false) {
-    if (!cwd || !link.number) return;
-    const existing = prDetails.get(link.url);
-    if (
-      !force &&
-      (existing?.pending || existing?.detail || existing?.error || link.snapshot?.title)
-    )
-      return;
-    const key = call("command.invoke", "source-control.read", {
-      folder: cwd,
-      number: link.number,
-    });
-    prDetails.set(link.url, { ...existing, pending: true, error: null });
-    prReads.set(key, link.url);
+  function readIssue(link, folder, force) {
+    const existing = issueReads.get(link.url);
+    if (!folder || (!force && existing?.folder === folder)) return;
+    const id = invoke(
+      "source-control.issue",
+      { folder, issue: link.url || link.key },
+      (result, error) => {
+        if (issueReads.get(link.url)?.pending !== id) return;
+        if (error || !sameUrl(result?.url, link.url)) {
+          issueReads.set(link.url, {
+            folder,
+            pending: null,
+            error: error ? rpc.reason(error, "Could not load the issue.") : "Mismatched issue.",
+          });
+          return;
+        }
+        remember(folder, result);
+        issueReads.set(link.url, { folder, pending: null, error: null });
+        syncedAt = new Date().toISOString();
+      },
+    );
+    issueReads.set(link.url, { folder, pending: id });
+  }
+
+  function readPull(entry, folder, force) {
+    const cached = pullReads.get(entry.identity);
+    const existing = cached?.folder === folder ? cached : null;
+    if (!folder || !entry.number || (!force && existing)) return;
+    const id = invoke(
+      "source-control.read",
+      { folder, number: entry.number, url: entry.url, viaIssue: entry.viaIssue },
+      (result, error) => {
+        if (pullReads.get(entry.identity)?.pending !== id) return;
+        const matches = !error && (!entry.url || sameUrl(result?.url, entry.url));
+        pullReads.set(entry.identity, {
+          folder,
+          pending: null,
+          detail: matches ? result : existing?.detail,
+          error: matches ? null : rpc.reason(error, "Mismatched pull request."),
+        });
+        if (matches) syncedAt = new Date().toISOString();
+      },
+    );
+    pullReads.set(entry.identity, { detail: existing?.detail, folder, pending: id });
+  }
+
+  function collect(thread, projects) {
+    const folderOf = (link) => folderFor(link.projectId, { projects, thread }, cwd);
+    const issues = [];
+    const seenIssues = new Set();
+    for (const link of thread?.issues ?? []) {
+      const identity = (link.url ?? link.host + "/" + link.scope + "#" + link.key).toLowerCase();
+      if (seenIssues.has(identity)) continue;
+      seenIssues.add(identity);
+      const folder = folderOf(link);
+      const detail = detailFor(folder, link.url);
+      issues.push({
+        kind: "issue",
+        identity,
+        link,
+        folder,
+        projectId: link.projectId,
+        url: link.url,
+        key: link.key,
+        displayKey: link.displayKey,
+        title: detail?.title ?? link.title,
+        state: detail?.state ?? null,
+        author: nameOf(detail?.author),
+        tracker: link.tracker,
+        scope: link.scope,
+        host: link.host,
+        updatedAt: detail?.updatedAt,
+        linkedAt: link.linkedAt,
+        source: link.source,
+        linked: true,
+        detail,
+      });
+    }
+
+    const pulls = [];
+    const seen = new Set();
+    for (const link of thread?.pullRequests ?? []) {
+      if (link.source === "stack-dismissed") seen.add(pullIdentity(link));
+    }
+    const add = (link, extra) => {
+      const identity = pullIdentity(link);
+      if (seen.has(identity)) return;
+      seen.add(identity);
+      const where = pullOf(link.url);
+      const cached = pullReads.get(identity);
+      const read = cached?.folder === extra.folder ? cached?.detail : undefined;
+      const snapshot = link.snapshot;
+      const source = read ?? snapshot ?? link;
+      pulls.push({
+        kind: "pull-request",
+        identity,
+        projectId: link.projectId,
+        url: link.url,
+        number: link.number ?? where?.number,
+        repository: link.repository ?? where?.repository,
+        host: link.host ?? where?.host,
+        title: source.title ?? link.title ?? "Pull request #" + (link.number ?? where?.number),
+        state: source.state ?? link.state,
+        isDraft: source.isDraft ?? link.isDraft ?? false,
+        author: nameOf(source.author),
+        head: source.headBranch,
+        base: source.baseBranch,
+        additions: source.additions,
+        deletions: source.deletions,
+        updatedAt: source.updatedAt ?? undefined,
+        linkedAt: link.linkedAt,
+        source: link.source,
+        syncedAt: snapshot?.syncedAt,
+        needsRead: snapshot?.additions == null || snapshot?.author === undefined,
+        ...extra,
+      });
+    };
+    for (const link of thread?.pullRequests ?? []) {
+      if (link.source !== "stack-dismissed") add(link, { linked: true, folder: folderOf(link) });
+    }
+    const legacy = thread?.linkedPullRequest;
+    if (legacy) add({ ...legacy, source: "manual" }, { linked: true, folder: cwd });
+    for (const entry of issues) {
+      for (const pull of entry.detail?.linkedPullRequests ?? []) {
+        const where = pullOf(pull.url);
+        const repository = pull.repository ?? where?.repository;
+        const own = repository && repository.toLowerCase() === entry.scope?.toLowerCase();
+        add(
+          { ...pull, repository, number: pull.number ?? where?.number, host: where?.host },
+          {
+            linked: false,
+            source: "issue",
+            projectId: entry.projectId,
+            folder: entry.folder,
+            viaIssue: own ? undefined : entry.url,
+          },
+        );
+      }
+    }
+    return { issues, pulls };
+  }
+
+  function refresh(issues, pulls) {
+    for (const entry of issues) readIssue(entry.link, entry.folder, true);
+    for (const entry of pulls) readPull(entry, entry.folder, true);
   }
 
   function startLink(kind) {
@@ -274,112 +528,47 @@ function liveSession({ threadId, cwd: initialCwd }, call, open) {
     if (!value) return;
     linkDraft = value;
     actionError = null;
-    const kind = detectLinkKind(value, linkKind);
-    linkKind = kind;
-    linkKey =
-      kind === "pr"
-        ? call("command.invoke", "threads.linkPullRequest", { threadId, pullRequest: value })
-        : call("command.invoke", "threads.linkIssue", { threadId, issue: value });
+    linkKind = detectLinkKind(value, linkKind);
+    const id = invoke(
+      linkKind === "pr" ? "threads.linkPullRequest" : "threads.linkIssue",
+      linkKind === "pr" ? { threadId, pullRequest: value } : { threadId, issue: value },
+      (_, error) => {
+        if (linkKey !== id) return;
+        linkKey = null;
+        if (error) {
+          actionError = rpc.reason(
+            error,
+            "Could not link item. Check the reference and try again.",
+          );
+        } else {
+          linking = false;
+          linkDraft = "";
+        }
+      },
+    );
+    linkKey = id;
   }
 
-  function unlinkIssue(link) {
-    if (unlinks.has(link.url)) return;
+  function unlink(entry) {
+    const identity = entry.identity;
+    if (unlinks.has(identity)) return;
+    unlinks.add(identity);
     actionError = null;
-    const key = call("command.invoke", "threads.unlinkIssue", {
-      threadId,
-      issue: link.url || link.key,
-    });
-    unlinks.set(key, { kind: "issue", url: link.url });
-  }
-
-  function unlinkPr(link) {
-    if (unlinks.has(link.url)) return;
-    actionError = null;
-    const key = call("command.invoke", "threads.unlinkPullRequest", {
-      threadId,
-      pullRequest: link.url || String(link.number),
-    });
-    unlinks.set(key, { kind: "pr", url: link.url });
-  }
-
-  function openInBrowser(url) {
-    if (!url) return;
-    open({ kind: "browser", url });
-  }
-
-  function receive(frame) {
-    if (linkKey && frame.id === linkKey) {
-      linkKey = null;
-      if (frame.error) {
-        actionError = rpc.reason(
-          frame.error,
-          "Could not link item. Check the reference and try again.",
-        );
-      } else {
-        linking = false;
-        linkDraft = "";
-        actionError = null;
-      }
-      return true;
-    }
-
-    if (unlinks.has(frame.id)) {
-      const entry = unlinks.get(frame.id);
-      unlinks.delete(frame.id);
-      if (frame.error) {
-        actionError = rpc.reason(frame.error, "Could not unlink item.");
-      } else if (entry.kind === "issue" && selectedIssueUrl === entry.url) {
-        selectedIssueUrl = null;
-      }
-      return true;
-    }
-
-    if (issueReads.has(frame.id)) {
-      const url = issueReads.get(frame.id);
-      issueReads.delete(frame.id);
-      const prev = issueDetails.get(url);
-      if (frame.error) {
-        issueDetails.set(url, {
-          ...prev,
-          pending: false,
-          error: rpc.reason(frame.error, "Could not load issue details."),
-        });
-      } else {
-        issueDetails.set(url, {
-          pending: false,
-          error: null,
-          detail: frame.result,
-          refreshed: true,
-        });
-      }
-      return true;
-    }
-
-    if (prReads.has(frame.id)) {
-      const url = prReads.get(frame.id);
-      prReads.delete(frame.id);
-      const prev = prDetails.get(url);
-      if (frame.error) {
-        prDetails.set(url, {
-          ...prev,
-          pending: false,
-          error: rpc.reason(frame.error, "Could not load pull request details."),
-        });
-      } else {
-        prDetails.set(url, {
-          pending: false,
-          error: null,
-          detail: frame.result,
-        });
-      }
-      return true;
-    }
-
-    return false;
+    const issue = entry.kind === "issue";
+    invoke(
+      issue ? "threads.unlinkIssue" : "threads.unlinkPullRequest",
+      issue
+        ? { threadId, issue: entry.url || entry.key }
+        : { threadId, pullRequest: entry.url || String(entry.number) },
+      (_, error) => {
+        unlinks.delete(identity);
+        if (error) actionError = rpc.reason(error, "Could not unlink item.");
+      },
+    );
   }
 
   function linkForm() {
-    const seg = (kind, title) => {
+    const segment = (kind, title) => {
       const active = linkKind === kind;
       return row(
         {
@@ -415,8 +604,8 @@ function liveSession({ threadId, cwd: initialCwd }, call, open) {
       },
       [
         row({ ...track, align: "center", gap: 2, h: 32 }, [
-          seg("issue", "Issue"),
-          seg("pr", "Pull request"),
+          segment("issue", "Issue"),
+          segment("pr", "Pull request"),
         ]),
         row(
           {
@@ -466,191 +655,36 @@ function liveSession({ threadId, cwd: initialCwd }, call, open) {
     );
   }
 
-  function renderIssueDetail(link, now) {
-    const cached = issueDetails.get(link.url);
-    const live = cached?.detail;
-    const title = live?.title ?? link.title;
-    const state = live?.state ?? null;
-    const body = live?.body ?? "";
-    const assignees = live?.assignees ?? [];
-    const comments = live?.comments ?? [];
-    const linkedPrs = live?.linkedPullRequests ?? [];
-
-    return col({ key: "issue-" + link.key, w: "full", grow: 1, minH: 0 }, [
-      row({ w: "full", align: "center", h: 48, shrink: false, pl: 12, pr: 12, gap: 7 }, [
-        iconButton({
-          key: "issue-back",
-          symbol: "left",
-          title: "Back to linked items",
-          onPress: () => {
-            selectedIssueUrl = null;
+  function errorRow() {
+    return actionError
+      ? feedback("linked-error", actionError, {
+          inline: true,
+          dismiss: () => {
+            actionError = null;
           },
-        }),
-        icon(trackerIcon(link.tracker), "icon-base", 15),
-        label(link.displayKey, "card", { minW: 0, truncate: true }),
-        box({ grow: 1 }),
-        toolbarActions([
-          iconButton({
-            key: "issue-refresh",
-            symbol: "reload",
-            title: "Refresh issue",
-            onPress: cwd ? () => fetchIssue(link, true) : undefined,
-          }),
-          iconButton({
-            key: "issue-open-browser",
-            symbol: "open-file",
-            title: "Open in browser",
-            onPress: () => openInBrowser(link.url),
-          }),
-          iconButton({
-            key: "issue-unlink",
-            symbol: "close",
-            title: "Unlink issue",
-            onPress: () => unlinkIssue(link),
-          }),
-        ]),
-      ]),
-      divider(),
-      actionError
-        ? feedback("linked-error", actionError, {
-            inline: true,
-            dismiss: () => {
-              actionError = null;
-            },
-          })
-        : null,
-      cached?.error
-        ? feedback("linked-issue-error", cached.error, {
-            inline: true,
-            action: cwd
-              ? button({
-                  key: "linked-issue-retry",
-                  title: "Retry",
-                  compact: true,
-                  onPress: () => fetchIssue(link, true),
-                })
-              : null,
-          })
-        : null,
-      col({ w: "full", grow: 1, minH: 0, scrollY: true, px: 18, py: 12, gap: 18 }, [
-        col({ w: "full", gap: 8, shrink: false }, [
-          label(title, "title", { wrap: true }),
-          row({ align: "center", gap: 8 }, [
-            state
-              ? label(state.name, "control", {
-                  color: state.category === "open" ? "status-success" : "text-weak",
-                })
-              : null,
-            label(link.scope, "meta", { minW: 0, truncate: true }),
-          ]),
-        ]),
-        body ? label(body, "body", { wrap: true, selectable: true, shrink: false }) : null,
-        assignees.length
-          ? row({ w: "full", align: "center", gap: 8, shrink: false }, [
-              label("Assigned to", "control"),
-              label(assignees.join(", "), "control", {
-                color: "text-strong",
-                truncate: true,
-              }),
-            ])
-          : null,
-        linkedPrs.length
-          ? col({ w: "full", shrink: false, gap: 6 }, [
-              label("Pull requests", "section"),
-              ...linkedPrs.map((pr, index) =>
-                item(
-                  "issue-pr-" + index,
-                  pr.title,
-                  false,
-                  () => openInBrowser(pr.url),
-                  [
-                    col({ w: 18, h: 38, pt: 2 }, [
-                      icon(
-                        "pull-request",
-                        pr.state === "open" ? "status-success" : "text-interactive",
-                      ),
-                    ]),
-                    col({ grow: 1, minW: 0, gap: 4 }, [
-                      label(pr.title, "card", { truncate: true }),
-                      label(pr.state, "meta", { truncate: true }),
-                    ]),
-                    icon("open-file", "icon-weak", 12),
-                  ],
-                  { height: 54 },
-                ),
-              ),
-            ])
-          : null,
-        comments.length ? divider() : null,
-        ...comments.map((comment) =>
-          note(
-            {
-              ...comment,
-              author:
-                typeof comment.author === "string"
-                  ? { login: comment.author, name: comment.author }
-                  : comment.author,
-            },
-            now,
-          ),
-        ),
-      ]),
-    ]);
+        })
+      : null;
   }
 
   return {
     threadId,
-    receive,
-    render({ thread, cwd: nextCwd }) {
-      cwd = nextCwd ?? cwd;
+    receive(frame) {
+      const done = handlers.get(frame.id);
+      if (!done) return false;
+      handlers.delete(frame.id);
+      done(frame.result, frame.error);
+      return true;
+    },
+    render(input) {
+      cwd = input.cwd ?? cwd;
       const now = new Date().toISOString();
-      const issues = thread?.issues ?? [];
-      const pullRequests = visiblePullRequests(thread);
+      const { issues, pulls } = collect(input.thread, input.projects);
+      for (const entry of issues) readIssue(entry.link, entry.folder, false);
+      for (const entry of pulls) if (entry.needsRead) readPull(entry, entry.folder, false);
 
-      for (const link of issues) fetchIssue(link, false);
-      for (const link of pullRequests) fetchPr(link, false);
-
-      if (selectedIssueUrl) {
-        const current = issues.find((entry) => entry.url === selectedIssueUrl);
-        if (current) return renderIssueDetail(current, now);
-        selectedIssueUrl = null;
-      }
-
-      const summary = [
-        issues.length ? `${issues.length} ${issues.length === 1 ? "issue" : "issues"}` : null,
-        pullRequests.length
-          ? `${pullRequests.length} ${pullRequests.length === 1 ? "PR" : "PRs"}`
-          : null,
-      ]
-        .filter(Boolean)
-        .join(" · ");
-
-      const footer = col({ w: "full", shrink: false }, [
-        divider(),
-        linking
-          ? linkForm()
-          : row({ w: "full", h: 44, px: 12, align: "center", gap: 8 }, [
-              label(summary || "No linked items", "meta", { grow: 1, truncate: true }),
-              button({
-                key: "linked-add",
-                title: "Link item",
-                symbol: "plus",
-                compact: true,
-                onPress: () => startLink("issue"),
-              }),
-            ]),
-      ]);
-
-      if (!issues.length && !pullRequests.length) {
+      if (!issues.length && !pulls.length) {
         return col({ key: "linked-view", w: "full", grow: 1, minH: 0 }, [
-          actionError
-            ? feedback("linked-error", actionError, {
-                inline: true,
-                dismiss: () => {
-                  actionError = null;
-                },
-              })
-            : null,
+          errorRow(),
           empty(
             "link",
             "No linked items",
@@ -661,6 +695,7 @@ function liveSession({ threadId, cwd: initialCwd }, call, open) {
                     key: "linked-empty-issue",
                     title: "Link issue",
                     symbol: "plus",
+                    showTitle: true,
                     compact: true,
                     onPress: () => startLink("issue"),
                   }),
@@ -668,6 +703,7 @@ function liveSession({ threadId, cwd: initialCwd }, call, open) {
                     key: "linked-empty-pr",
                     title: "Link pull request",
                     symbol: "pull-request",
+                    showTitle: true,
                     compact: true,
                     onPress: () => startLink("pr"),
                   }),
@@ -677,110 +713,87 @@ function liveSession({ threadId, cwd: initialCwd }, call, open) {
         ]);
       }
 
+      const failedIssue = issues.find(
+        (entry) =>
+          issueReads.get(entry.url)?.error && issueReads.get(entry.url)?.folder === entry.folder,
+      );
+      const failedPull = pulls.find(
+        (entry) =>
+          pullReads.get(entry.identity)?.error &&
+          pullReads.get(entry.identity)?.folder === entry.folder,
+      );
+      const problem = failedIssue
+        ? issueReads.get(failedIssue.url).error
+        : failedPull
+          ? pullReads.get(failedPull.identity).error
+          : null;
+      const latest = pulls
+        .map((entry) => entry.syncedAt)
+        .concat(syncedAt)
+        .filter(Boolean)
+        .toSorted()
+        .at(-1);
+      const context = {
+        now,
+        width: input.width ?? 520,
+        open,
+        unlink: (entry) => unlink(entry),
+      };
       return col({ key: "linked-view", w: "full", grow: 1, minH: 0 }, [
-        actionError
-          ? feedback("linked-error", actionError, {
+        errorRow(),
+        problem && !actionError
+          ? feedback("linked-read-error", problem, {
               inline: true,
-              dismiss: () => {
-                actionError = null;
-              },
+              action: button({
+                key: "linked-read-retry",
+                title: "Retry",
+                compact: true,
+                onPress: () =>
+                  failedIssue
+                    ? readIssue(failedIssue.link, failedIssue.folder, true)
+                    : readPull(failedPull, failedPull.folder, true),
+              }),
             })
           : null,
-        col({ w: "full", grow: 1, minH: 0, scrollY: true, pad: 10, gap: 2 }, [
-          issues.length ? label("Issues", "section", { px: 10, py: 8 }) : null,
-          ...issues.map((link) => {
-            const fetched = issueDetails.get(link.url)?.detail;
-            const title = fetched?.title ?? link.title;
-            const state = fetched?.state ?? null;
-            const commentCount = fetched?.commentCount ?? 0;
-            return item(
-              "linked-issue-" + link.key,
-              title,
-              false,
-              () => {
-                selectedIssueUrl = link.url;
-                fetchIssue(link, false);
+        groups(issues, pulls, state, context),
+        divider(),
+        linking
+          ? linkForm()
+          : row(
+              {
+                key: "linked-footer",
+                w: "full",
+                h: 40,
+                pl: 12,
+                pr: 8,
+                align: "center",
+                gap: 4,
+                shrink: false,
               },
               [
-                col({ w: 18, h: 38, pt: 2 }, [icon(trackerIcon(link.tracker), "icon-base", 16)]),
-                col({ grow: 1, minW: 0, gap: 4 }, [
-                  label(title, "card", { truncate: true }),
-                  row({ align: "center", gap: 8 }, [
-                    label(link.displayKey, "meta"),
-                    state
-                      ? label(state.name, "meta", {
-                          color: state.category === "open" ? "status-success" : "text-weaker",
-                        })
-                      : null,
-                    commentCount > 0
-                      ? row({ align: "center", gap: 4 }, [
-                          icon("comment", "icon-weak", 13),
-                          label(String(commentCount), "meta"),
-                        ])
-                      : null,
-                  ]),
-                ]),
-                toolbarActions([
-                  iconButton({
-                    key: "linked-open-issue-" + link.key,
-                    symbol: "open-file",
-                    title: "Open in browser",
-                    onPress: () => openInBrowser(link.url),
-                  }),
-                  iconButton({
-                    key: "linked-unlink-issue-" + link.key,
-                    symbol: "close",
-                    title: "Unlink issue",
-                    onPress: () => unlinkIssue(link),
-                  }),
-                ]),
+                label(summary(issues, pulls, latest, now), "meta", {
+                  grow: 1,
+                  minW: 0,
+                  truncate: true,
+                }),
+                iconButton({
+                  key: "linked-refresh",
+                  symbol: "reload",
+                  title: "Refresh linked items",
+                  size: 28,
+                  onPress: () => refresh(issues, pulls),
+                }),
+                button({
+                  key: "linked-add",
+                  title: "Link item",
+                  symbol: "plus",
+                  showTitle: true,
+                  compact: true,
+                  quiet: true,
+                  onPress: () => startLink("issue"),
+                }),
               ],
-              { height: 54 },
-            );
-          }),
-          pullRequests.length
-            ? label("Pull requests", "section", {
-                px: 10,
-                pt: issues.length ? 20 : 8,
-                pb: 8,
-              })
-            : null,
-          ...pullRequests.map((link) => {
-            const fetched = prDetails.get(link.url)?.detail;
-            const title = fetched?.title ?? link.snapshot?.title ?? "Pull request #" + link.number;
-            const state = fetched?.state ?? link.snapshot?.state ?? "open";
-            const isDraft = fetched?.isDraft ?? link.snapshot?.isDraft ?? false;
-            const stateText = prStateLabel(state, isDraft);
-            return item(
-              "linked-pr-" + link.number,
-              title,
-              false,
-              () => openInBrowser(link.url),
-              [
-                col({ w: 18, h: 38, pt: 2 }, [icon("pull-request", prStateColor(state, isDraft))]),
-                col({ grow: 1, minW: 0, gap: 4 }, [
-                  label(title, "card", { truncate: true }),
-                  row({ align: "center", gap: 8 }, [
-                    label(link.repository + "  #" + link.number, "meta", { truncate: true }),
-                    stateText
-                      ? label(stateText, "meta", { color: prStateColor(state, isDraft) })
-                      : null,
-                  ]),
-                ]),
-                toolbarActions([
-                  iconButton({
-                    key: "linked-unlink-pr-" + link.number,
-                    symbol: "close",
-                    title: "Unlink pull request",
-                    onPress: () => unlinkPr(link),
-                  }),
-                ]),
-              ],
-              { height: 54 },
-            );
-          }),
-        ]),
-        footer,
+            ),
       ]);
     },
   };
@@ -788,3 +801,5 @@ function liveSession({ threadId, cwd: initialCwd }, call, open) {
 
 module.exports = fixtureView;
 module.exports.session = liveSession;
+module.exports.receiveComment = issueView.receiveComment;
+module.exports.offline = issueView.offline;

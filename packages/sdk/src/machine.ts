@@ -7,6 +7,7 @@ import type {
   DeviceNotFound,
   DevicesUnavailable,
   DeviceState,
+  InviteCode,
   KeyIsLinked,
   LevelTooHigh,
   LinkCode,
@@ -53,11 +54,21 @@ export class MachineNotAllowed extends Schema.TaggedError<MachineNotAllowed>()(
   }
 }
 
+export class InvitationNeedsPerson extends Schema.TaggedError<InvitationNeedsPerson>()(
+  "InvitationNeedsPerson",
+  {},
+) {
+  override get message() {
+    return "Revoking an invitation needs a person at the machine this ran on, not an agent, a paired device or a linked machine.";
+  }
+}
+
 /** A one-use code that pairs a device, or links a machine, at `level` until `expiresAt`. */
 export interface Pairing {
-  readonly code: PairingCode | LinkCode;
+  readonly code: PairingCode | LinkCode | InviteCode;
   readonly level: AccessLevel;
   readonly expiresAt: number;
+  readonly invitationId?: string | undefined;
 }
 
 /**
@@ -98,8 +109,9 @@ export class Machine extends Context.Service<
     readonly access: Stream.Stream<AccessEvent, MachineNotAllowed | DevicesUnavailable>;
     /**
      * A code for one device, valid for five minutes, at a level no higher than
-     * `by`'s. With `forDevice`, only that key can redeem it. A `link` code
-     * pairs another machine's kernel and needs a person at this machine.
+     * `by`'s. With `forDevice`, only that key can redeem it. An invitation from
+     * a local owner also permits a kernel link unless the level is `auto`.
+     * Set `kind` to restrict redemption to a client or a link.
      */
     readonly pair: (options: {
       readonly level: AccessLevel;
@@ -114,6 +126,17 @@ export class Machine extends Context.Service<
       | OriginManagesNoDevice
       | LinkNeedsPerson
       | LinkLevelRefused
+    >;
+    /**
+     * Cancels a pending pairing invitation issued to a local full-access person.
+     * Harmless when already redeemed, expired or unknown, and never unpairs a device.
+     */
+    readonly revokeInvitation?: (
+      invitationId: string,
+      by: Caller,
+    ) => Effect.Effect<
+      { readonly revoked: boolean },
+      MachineNotAllowed | OriginManagesNoDevice | InvitationNeedsPerson
     >;
     /** Pairs a waiting device at a level no higher than `by`'s. */
     readonly approve: (
@@ -173,7 +196,7 @@ export class Links extends Context.Service<
     /** Redeems a link code at the first of `candidates` that answers, in their order. */
     readonly link: (options: {
       readonly candidates: ReadonlyArray<{ readonly url: string; readonly route: string }>;
-      readonly code: LinkCode;
+      readonly code: LinkCode | InviteCode;
       readonly name?: LinkName | undefined;
       readonly as: DeviceName;
       readonly by: Caller;

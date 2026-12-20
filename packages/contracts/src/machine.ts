@@ -57,6 +57,12 @@ export const LinkCode = Schema.String.pipe(
 );
 export type LinkCode = typeof LinkCode.Type;
 
+/** `ui1-<fingerprint>-<secret>`: pairs either a client device or a linked machine, as the redeemer asks. */
+export const InviteCode = Schema.String.pipe(
+  Schema.check(Schema.isPattern(/^ui1-[a-z2-7]{26}-[a-z2-7]{16}$/)),
+);
+export type InviteCode = typeof InviteCode.Type;
+
 /** A client is a person's device; a link is another machine's kernel calling this one. */
 export const DeviceKind = Schema.Literals(["client", "link"]);
 export type DeviceKind = typeof DeviceKind.Type;
@@ -143,7 +149,10 @@ export const AccessEvent = Schema.Union([
     devices: Schema.Array(DeviceState),
     requests: Schema.Array(PendingRequest),
   }),
-  Schema.TaggedStruct("DeviceChanged", { device: DeviceState }),
+  Schema.TaggedStruct("DeviceChanged", {
+    device: DeviceState,
+    invitationId: Schema.optional(Schema.String),
+  }),
   Schema.TaggedStruct("DeviceRemoved", { id: DeviceId }),
   Schema.TaggedStruct("RequestAdded", { request: PendingRequest }),
   Schema.TaggedStruct("RequestEnded", {
@@ -258,7 +267,12 @@ export const CHANNEL_SUBPROTOCOL = "unblock.1";
 /** The client's opening line, sent inside TLS before any RPC. */
 export const Open = Schema.Union([
   Schema.TaggedStruct("Connect", {}),
-  Schema.TaggedStruct("Redeem", { code: Schema.Union([PairingCode, LinkCode]), name: DeviceName }),
+  Schema.TaggedStruct("Redeem", {
+    code: Schema.Union([PairingCode, LinkCode, InviteCode]),
+    name: DeviceName,
+    /** Which connection kind a shared invite should create; omitted defaults to the code's fixed kind, or "client". */
+    kind: Schema.optional(DeviceKind),
+  }),
   Schema.TaggedStruct("Request", { name: DeviceName }),
   /** Unpairs the key that opened, whatever its kind. */
   Schema.TaggedStruct("Leave", {}),

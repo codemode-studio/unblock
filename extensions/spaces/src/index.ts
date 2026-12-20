@@ -12,8 +12,7 @@ const everyone = ["palette", "cli", "agent"] as const;
 
 const List = Command.make("spaces.list", {
   title: "List spaces",
-  description:
-    "Every space on this machine, which one this kernel is serving, and which ones currently have a running kernel.",
+  description: "Lists local spaces with their current and running status.",
   access: "read",
   expose: everyone,
   input: Schema.Struct({}),
@@ -34,14 +33,13 @@ const Current = Command.make("spaces.current", {
 
 const Create = Command.make("spaces.create", {
   title: "Create a space",
-  description:
-    "Creates an isolated space with its own extensions, settings, secrets, store and threads. Start it with `un serve --space <id>`.",
+  description: "Creates an isolated space by name or id. Start it with `un serve --space <id>`.",
   access: "admin",
   expose: everyone,
   input: Schema.Struct({
-    id: SpaceId,
-    name: Schema.optional(SpaceName),
-    description: Schema.optional(SpaceDescription),
+    id: Schema.optionalKey(SpaceId),
+    name: Schema.optionalKey(SpaceName),
+    description: Schema.optionalKey(SpaceDescription),
   }),
   output: Schema.Struct({ space: Space }),
 });
@@ -61,8 +59,7 @@ const Update = Command.make("spaces.update", {
 
 const Remove = Command.make("spaces.remove", {
   title: "Remove a space",
-  description:
-    "Deletes a stopped non-default space and its folder. Refuses the default space, the current space, or any space with a running kernel.",
+  description: "Deletes a stopped space and its folder, except the current or default space.",
   access: "admin",
   expose: everyone,
   input: Schema.Struct({ id: SpaceId }),

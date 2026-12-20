@@ -7,6 +7,7 @@ const {
   button,
   col,
   confirmDialog,
+  dragHandle,
   feedback,
   icon,
   iconButton,
@@ -30,6 +31,10 @@ const WEEKDAYS = [
   "Fridays",
   "Saturdays",
 ];
+
+const WIDTH = { initial: 320, min: 280, max: 560 };
+const MIN_CHAT_WIDTH = 400;
+const GUTTER = 8;
 
 const ACCESS_ORDER = ["approval-required", "auto-accept-edits", "auto", "full-access"];
 
@@ -124,6 +129,9 @@ module.exports = function createBotInspector({
   let confirmDeleteRoutine = null;
 
   let error = null;
+
+  let preferredWidth = WIDTH.initial;
+  let dragStart;
 
   function syncBot(bot) {
     if (!bot) {
@@ -235,9 +243,13 @@ module.exports = function createBotInspector({
     return false;
   }
 
-  function render({ bot, detail, machine, connected }) {
+  function render({ bot, detail, machine, connected, chrome, sidebar }) {
     syncBot(bot);
+    const room = chrome.width - sidebar - 2 * GUTTER - MIN_CHAT_WIDTH;
+    const clamp = (value) => Math.max(WIDTH.min, Math.min(WIDTH.max, room, value));
+    const width = clamp(preferredWidth);
     const machineLabel = machineDisplay(bot, machine);
+    const machineConnected = connected && !!machine?.machine && machine.machine === bot.machine;
     const botRoutines = (bot.routines ?? []).map((id) => {
       const found = routines.find((a) => a.id === id);
       return found ?? { id, name: id, enabled: true, triggers: [] };
@@ -464,8 +476,13 @@ module.exports = function createBotInspector({
           col({ w: "full", radius: radius.panel, clip: true }, [
             row({ w: "full", px: 12, py: 10, gap: 10, align: "center" }, [
               icon("machines", "icon-base", 15),
-              label(machineLabel, "control", { color: "text-strong", truncate: true }),
-              box({ w: 5, h: 5, radius: 2.5, fill: "status-success", shrink: false }),
+              label(machineLabel, "control", { grow: 1, color: "text-strong", truncate: true }),
+              machineConnected
+                ? row({ align: "center", gap: 6, shrink: false }, [
+                    box({ w: 6, h: 6, radius: 3, fill: "status-success" }),
+                    label("Connected", "meta", { color: "text-weak" }),
+                  ])
+                : null,
             ]),
             box({ w: "full", h: 1, fill: "border-weak", shrink: false }),
             row(
@@ -744,12 +761,33 @@ module.exports = function createBotInspector({
             )
           : null;
 
-    return box(
+    const resize = dragHandle(
+      {
+        horizontal: true,
+        pitch: 1,
+        onMove({ phase, steps, keyboard }) {
+          dragStart ??= width;
+          preferredWidth = clamp(dragStart - steps * (keyboard ? 16 : 1));
+          if (phase !== "move") dragStart = undefined;
+        },
+      },
+      [
+        box({
+          key: "bot-inspector-resize",
+          label: "Resize bot inspector",
+          focusable: true,
+          w: GUTTER,
+          h: "full",
+          shrink: false,
+        }),
+      ],
+    );
+
+    const inspector = box(
       {
         key: "bot-inspector",
-        w: 320,
+        w: width,
         h: "full",
-        ml: 8,
         shrink: false,
         fill: "bg-base",
         radius: radius.panel,
@@ -807,6 +845,7 @@ module.exports = function createBotInspector({
         ),
       ],
     );
+    return row({ h: "full", shrink: false }, [resize, inspector]);
   }
 
   function disconnect() {
@@ -818,6 +857,11 @@ module.exports = function createBotInspector({
   }
 
   return {
+    session: () => ({ botInspectorWidth: Math.round(dragStart ?? preferredWidth) }),
+    restore(saved) {
+      const width = saved?.botInspectorWidth;
+      if (Number.isFinite(width)) preferredWidth = Math.max(WIDTH.min, Math.min(WIDTH.max, width));
+    },
     fetchRoutines,
     routinesFor: (botId) =>
       activeBotId === botId

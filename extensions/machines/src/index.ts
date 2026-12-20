@@ -1,6 +1,6 @@
 import * as NodeOS from "node:os";
 
-import { AccessLevel, type Caller } from "@unblock/contracts/caller";
+import { AccessLevel, type Caller, localPerson } from "@unblock/contracts/caller";
 import { LinkName, LinkState, LinkSummary } from "@unblock/contracts/link";
 import {
   AccessEvent,
@@ -8,6 +8,7 @@ import {
   DeviceKind,
   DeviceName,
   DeviceState,
+  InviteCode,
   ListenAddress,
   LinkCode,
   ListenStatus,
@@ -142,7 +143,7 @@ const Devices = Command.make("machines.devices", {
 const Pair = Command.make("machines.pair", {
   title: "Pair a device",
   description:
-    "Makes a code that pairs one device for five minutes, at read-only unless level says more. With forDevice, only that key can use it. With kind link, the code links another machine instead, needs level, and only a person at this machine can make one.",
+    "Makes a five-minute one-use code. With an explicit level from a local full-access person (except auto), pairs a device or links a machine. Without level, pairs one read-only device. Pass kind to restrict to client or link.",
   access: "admin",
   expose: ["palette", "cli", "agent"],
   input: Schema.Struct({
@@ -151,12 +152,23 @@ const Pair = Command.make("machines.pair", {
     kind: Schema.optional(DeviceKind),
   }),
   output: Schema.Struct({
-    code: Schema.Union([PairingCode, LinkCode]),
+    code: Schema.Union([PairingCode, LinkCode, InviteCode]),
     level: AccessLevel,
     expiresAt: Schema.Int,
+    invitationId: Schema.optional(Schema.String),
+    kinds: Schema.optional(Schema.Array(DeviceKind)),
     url: Schema.optional(Schema.String),
     addresses: Schema.optional(Schema.Array(RouteAddress)),
   }),
+});
+
+const RevokeInvitation = Command.make("machines.revokeInvitation", {
+  title: "Revoke invitation",
+  description: "Cancels a pending pairing invitation.",
+  access: "admin",
+  expose: ["cli"],
+  input: Schema.Struct({ invitationId: Schema.String }),
+  output: Schema.Struct({ revoked: Schema.Boolean }),
 });
 
 const Approve = Command.make("machines.approve", {
@@ -223,12 +235,12 @@ const Call = Command.make("machines.call", {
 const Link = Command.make("machines.link", {
   title: "Link to a machine",
   description:
-    "Links this machine to another with a link code from `un pair --link` there, dialing candidates in order. Every agent here can then run commands there through machines.call. Only a person at this machine can link.",
+    "Links this machine to another with a code from `un pair --level <level>` there, dialing candidates in order. Every agent here can then run commands there through machines.call. Only a person at this machine can link.",
   access: "admin",
   expose: ["palette", "cli"],
   input: Schema.Struct({
     candidates: Schema.Array(Schema.Struct({ url: Schema.String, route: Schema.String })),
-    code: LinkCode,
+    code: Schema.Union([InviteCode, LinkCode]),
     name: Schema.optional(LinkName),
   }),
   output: Schema.Struct({
@@ -348,6 +360,12 @@ export default Extension.make({
             return Effect.map(
               Effect.forEach(event.requests, shown, { concurrency: "unbounded" }),
               (requests) => ({ ...event, requests }),
+            );
+          case "DeviceChanged":
+            return Effect.succeed(
+              localPerson(caller) && caller.thread === undefined
+                ? event
+                : { _tag: "DeviceChanged", device: event.device },
             );
           case "RequestAdded":
             return Effect.map(shown(event.request), (request) => ({ ...event, request }));
@@ -474,16 +492,34 @@ export default Extension.make({
         if (kind === "link" && level === undefined) {
           return yield* new Command.Failure({ reason: "A link code needs a level: pass level." });
         }
-        const pairing = yield* machine.pair({ level: level ?? "read-only", by, forDevice, kind });
+        const pairing = yield* machine.pair({
+          level: level ?? "read-only",
+          by,
+          forDevice,
+          kind: kind ?? (level === undefined ? "client" : undefined),
+        });
         yield* follow;
         const listen = yield* listeners.listenStatus;
         const addresses = yield* listeners.addresses(by.device !== undefined);
+        const kinds: ReadonlyArray<DeviceKind> = Schema.is(InviteCode)(pairing.code)
+          ? ["client", "link"]
+          : Schema.is(LinkCode)(pairing.code)
+            ? ["link"]
+            : ["client"];
         return {
           ...pairing,
+          kinds,
           ...(listen._tag === "Listening" ? { url: listen.url } : {}),
           addresses,
         };
       }).pipe(Effect.mapError(failure)),
+    );
+    yield* Command.handle(RevokeInvitation, ({ invitationId }, by) =>
+      machine.revokeInvitation === undefined
+        ? Effect.fail(
+            new Command.Failure({ reason: "This kernel does not support revoking invitations." }),
+          )
+        : machine.revokeInvitation(invitationId, by).pipe(Effect.mapError(failure)),
     );
     yield* Command.handle(Approve, ({ request, level }, by) =>
       Effect.mapError(machine.approve(request, { level, by }), failure),

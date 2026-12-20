@@ -58,7 +58,7 @@ const LayerInput = Schema.optional(SettingLayer);
 
 const ListPresets = Command.make("threads.listPresets", {
   title: "List model presets",
-  description: "Saved model presets in display order and custom model order per provider.",
+  description: "Lists this space's presets and model order by provider.",
   access: "read",
   expose: ["palette", "cli", "agent"],
   acceptsLinks: true,
@@ -71,7 +71,7 @@ const ListPresets = Command.make("threads.listPresets", {
 
 const SavePreset = Command.make("threads.savePreset", {
   title: "Save a model preset",
-  description: "Adds a model preset or updates an existing one by id.",
+  description: "Adds or updates a preset by id. Defaults to this space.",
   access: "write",
   expose: ["palette", "cli", "agent"],
   input: Schema.Struct({
@@ -90,7 +90,7 @@ const SavePreset = Command.make("threads.savePreset", {
 
 const ReorderPresets = Command.make("threads.reorderPresets", {
   title: "Reorder model presets",
-  description: "Sets the display order of saved model presets by id.",
+  description: "Orders presets by id. Defaults to this space.",
   access: "write",
   expose: ["palette", "cli", "agent"],
   input: Schema.Struct({
@@ -104,7 +104,7 @@ const ReorderPresets = Command.make("threads.reorderPresets", {
 
 const RemovePreset = Command.make("threads.removePreset", {
   title: "Remove a model preset",
-  description: "Removes a saved model preset by id.",
+  description: "Removes a preset by id. Defaults to this space.",
   access: "write",
   expose: ["palette", "cli", "agent"],
   input: Schema.Struct({
@@ -119,7 +119,7 @@ const RemovePreset = Command.make("threads.removePreset", {
 
 const ResetPresets = Command.make("threads.resetPresets", {
   title: "Reset model presets",
-  description: "Resets saved model presets in the chosen layer.",
+  description: 'Restores shared presets here. Layer "user" clears shared presets.',
   access: "write",
   expose: ["palette", "cli", "agent"],
   input: Schema.Struct({
@@ -132,7 +132,7 @@ const ResetPresets = Command.make("threads.resetPresets", {
 
 const ReorderModels = Command.make("threads.reorderModels", {
   title: "Reorder provider models",
-  description: "Sets the display order of models for one provider in the model picker.",
+  description: "Orders one provider's models. Defaults to this space.",
   access: "write",
   expose: ["palette", "cli", "agent"],
   input: Schema.Struct({
@@ -180,26 +180,29 @@ const generateId = (existing: ReadonlySet<string>): PresetId => {
   return PresetId.make(`preset-${NodeCrypto.randomUUID()}`);
 };
 
-const targetLayer = (current: SettingLayer | "default", requested?: SettingLayer): SettingLayer =>
-  requested ?? (current === "default" ? "user" : current);
-
 export const register = Effect.gen(function* () {
   const writing = yield* Semaphore.make(1);
 
-  const readPresets = Effect.fnUntraced(function* (layer?: SettingLayer) {
-    const state = yield* Setting.inspect(ModelPresetsSetting.id, layer);
-    return { presets: yield* decodePresets(state.value), layer: state.layer };
+  const readPresets = Effect.fnUntraced(function* (target?: SettingLayer) {
+    const state = yield* Setting.inspect(
+      ModelPresetsSetting.id,
+      target === "space" ? undefined : target,
+    );
+    return yield* decodePresets(state.value);
   });
 
-  const readModelOrder = Effect.fnUntraced(function* (layer?: SettingLayer) {
-    const state = yield* Setting.inspect(ModelOrderSetting.id, layer);
-    return { modelOrder: yield* decodeModelOrder(state.value), layer: state.layer };
+  const readModelOrder = Effect.fnUntraced(function* (target?: SettingLayer) {
+    const state = yield* Setting.inspect(
+      ModelOrderSetting.id,
+      target === "space" ? undefined : target,
+    );
+    return yield* decodeModelOrder(state.value);
   });
 
   yield* Command.handle(ListPresets, () =>
     Effect.all({
-      presets: Effect.map(readPresets(), ({ presets }) => presets),
-      modelOrder: Effect.map(readModelOrder(), ({ modelOrder }) => modelOrder),
+      presets: readPresets(),
+      modelOrder: readModelOrder(),
     }).pipe(Effect.mapError(failure)),
   );
 
@@ -208,9 +211,7 @@ export const register = Effect.gen(function* () {
       exceptThreadAgent(caller),
       writing.withPermit(
         Effect.gen(function* () {
-          const effective = yield* readPresets();
-          const target = targetLayer(effective.layer, layer);
-          const current = (yield* readPresets(target)).presets;
+          const current = yield* readPresets(layer);
           const existingIndex = id === undefined ? -1 : current.findIndex((p) => p.id === id);
           if (existingIndex === -1 && current.length >= MAX_PRESETS) {
             return yield* Effect.fail(
@@ -233,8 +234,8 @@ export const register = Effect.gen(function* () {
           };
           const next =
             existingIndex >= 0 ? current.with(existingIndex, preset) : [...current, preset];
-          yield* Setting.set(ModelPresetsSetting.id, next, target);
-          return { preset, presets: (yield* readPresets()).presets };
+          yield* Setting.set(ModelPresetsSetting.id, next, layer ?? "space");
+          return { preset, presets: yield* readPresets(layer) };
         }).pipe(
           Effect.mapError((error) => (error instanceof Command.Failure ? error : failure(error))),
         ),
@@ -247,9 +248,7 @@ export const register = Effect.gen(function* () {
       exceptThreadAgent(caller),
       writing.withPermit(
         Effect.gen(function* () {
-          const effective = yield* readPresets();
-          const target = targetLayer(effective.layer, layer);
-          const current = (yield* readPresets(target)).presets;
+          const current = yield* readPresets(layer);
           const byId = new Map(current.map((preset) => [preset.id, preset] as const));
           const seen = new Set<string>();
           const reordered: Array<ModelPreset> = [];
@@ -283,8 +282,8 @@ export const register = Effect.gen(function* () {
               }),
             );
           }
-          yield* Setting.set(ModelPresetsSetting.id, reordered, target);
-          return { presets: (yield* readPresets()).presets };
+          yield* Setting.set(ModelPresetsSetting.id, reordered, layer ?? "space");
+          return { presets: yield* readPresets(layer) };
         }).pipe(
           Effect.mapError((error) => (error instanceof Command.Failure ? error : failure(error))),
         ),
@@ -297,9 +296,7 @@ export const register = Effect.gen(function* () {
       exceptThreadAgent(caller),
       writing.withPermit(
         Effect.gen(function* () {
-          const effective = yield* readPresets();
-          const target = targetLayer(effective.layer, layer);
-          const current = (yield* readPresets(target)).presets;
+          const current = yield* readPresets(layer);
           const next = current.filter((preset) => preset.id !== id);
           if (next.length === current.length) {
             return yield* Effect.fail(
@@ -308,8 +305,8 @@ export const register = Effect.gen(function* () {
               }),
             );
           }
-          yield* Setting.set(ModelPresetsSetting.id, next, target);
-          return { removed: true, presets: (yield* readPresets()).presets };
+          yield* Setting.set(ModelPresetsSetting.id, next, layer ?? "space");
+          return { removed: true, presets: yield* readPresets(layer) };
         }).pipe(
           Effect.mapError((error) => (error instanceof Command.Failure ? error : failure(error))),
         ),
@@ -322,10 +319,8 @@ export const register = Effect.gen(function* () {
       exceptThreadAgent(caller),
       writing.withPermit(
         Effect.gen(function* () {
-          const effective = yield* readPresets();
-          const target = targetLayer(effective.layer, layer);
-          yield* Setting.reset(ModelPresetsSetting.id, target);
-          return { presets: (yield* readPresets()).presets };
+          yield* Setting.reset(ModelPresetsSetting.id, layer ?? "space");
+          return { presets: yield* readPresets(layer) };
         }).pipe(Effect.mapError(failure)),
       ),
     ),
@@ -336,17 +331,15 @@ export const register = Effect.gen(function* () {
       exceptThreadAgent(caller),
       writing.withPermit(
         Effect.gen(function* () {
-          const effective = yield* readModelOrder();
-          const target = targetLayer(effective.layer, layer);
-          const current = (yield* readModelOrder(target)).modelOrder;
+          const current = yield* readModelOrder(layer);
           const deduped = [...new Set(modelOrder)];
           const next: Record<string, ReadonlyArray<typeof TrimmedNonEmptyString.Type>> = {
             ...current,
           };
           if (deduped.length === 0) delete next[instanceId];
           else next[instanceId] = deduped;
-          yield* Setting.set(ModelOrderSetting.id, next, target);
-          const resolved = (yield* readModelOrder()).modelOrder;
+          yield* Setting.set(ModelOrderSetting.id, next, layer ?? "space");
+          const resolved = yield* readModelOrder(layer);
           return { instanceId, modelOrder: resolved[instanceId] ?? [] };
         }).pipe(Effect.mapError(failure)),
       ),

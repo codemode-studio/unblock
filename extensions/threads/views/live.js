@@ -14,6 +14,7 @@ const session = require("./session");
 const pullRequestSession = require("./pull-request-live");
 const browserSession = require("./browser-session");
 const linkedView = require("./linked");
+const issueView = require("./issue");
 const edits = new Map();
 const attachments = require("./attachments");
 const { orderProviders } = require("./pickers");
@@ -37,6 +38,7 @@ let terminal;
 let pullRequest;
 let browser;
 let linked;
+let issue;
 let stream;
 let streamRevision = 0;
 let drawnThread = null;
@@ -610,6 +612,17 @@ function settleDiff(state) {
 
 function panel(view, input) {
   const { threadId, cwd: folder, connected } = input;
+  if (
+    issue &&
+    (!connected ||
+      input.tab.kind !== "issue" ||
+      issue.threadId !== threadId ||
+      issue.id !== input.tab.id ||
+      issue.cwd !== folder)
+  ) {
+    issue.detach();
+    issue = null;
+  }
   if (!connected) {
     comparison = null;
     reader = null;
@@ -643,7 +656,8 @@ function panel(view, input) {
     browser.detach();
     browser = null;
   }
-  if (input.tab.kind === "linked") {
+  const thread = selectedThread?.id === threadId ? selectedThread : null;
+  if (input.tab.kind === "linked" || input.tab.kind === "issue") {
     pullRequest?.detach();
     pullRequest = null;
     if (terminal) {
@@ -652,19 +666,16 @@ function panel(view, input) {
     }
     comparison = null;
     reader = null;
+    if (input.tab.kind === "issue") {
+      issue ??= issueView.session(input, call, interrupt);
+      return motion({ w: "full", grow: 1, minH: 0 }, [issue.render({ ...input, thread }, open)]);
+    }
     if (linked?.threadId !== threadId) {
       linked = linkedView.session({ threadId, cwd: folder }, call, open);
     }
-    return motion({ w: "full", grow: 1, minH: 0 }, [
-      linked.render({
-        ...input,
-        cwd: folder,
-        thread: selectedThread?.id === threadId ? selectedThread : null,
-      }),
-    ]);
+    return motion({ w: "full", grow: 1, minH: 0 }, [linked.render({ ...input, thread })]);
   }
-  linked = null;
-  if (!folder) {
+  if (!folder && !(input.tab.kind === "pull-request" && input.tab.link?.projectId)) {
     comparison = null;
     reader = null;
     return notice("No checkout for this thread.");
@@ -692,12 +703,16 @@ function panel(view, input) {
     if (
       pullRequest?.threadId !== threadId ||
       pullRequest.cwd !== folder ||
-      pullRequest.id !== input.tab.id
+      pullRequest.id !== input.tab.id ||
+      pullRequest.viaIssue !== input.tab.link?.viaIssue ||
+      pullRequest.projectId !== input.tab.link?.projectId
     ) {
       pullRequest?.detach();
       pullRequest = pullRequestSession(input, call, interrupt);
     }
-    return motion({ w: "full", grow: 1, minH: 0 }, [pullRequest.render(input, open)]);
+    return motion({ w: "full", grow: 1, minH: 0 }, [
+      pullRequest.render({ ...input, thread }, open),
+    ]);
   }
   if (pullRequest) {
     pullRequest.detach();
@@ -1033,9 +1048,10 @@ function receive(frame) {
   }
   if (terminal?.receive(frame)) return;
   if (browser?.receive(frame)) return;
-  if (linked?.receive(frame)) return;
+  if (issueView.receiveComment(frame, issue) || issue?.receive(frame) || linked?.receive(frame))
+    return;
   if (reader?.receive(frame)) return;
-  if (pullRequest?.receive(frame)) return;
+  if (pullRequestSession.receivePost(frame) || pullRequest?.receive(frame)) return;
   if (comparison?.turnKey && frame.id === comparison.turnKey) {
     comparison.turnKey = null;
     const patch = frame.result?.diff;
@@ -1252,6 +1268,10 @@ function offline() {
   linked = null;
   reader = null;
   comparison = null;
+  issue?.detach();
+  issue = null;
+  issueView.offline();
+  pullRequestSession.offline();
   attachments.offline();
   for (const [id, edit] of edits) {
     if (edit.key) finishEdit(id, edit, unknownOutcome, true);
@@ -1330,8 +1350,9 @@ function resolvePresets(input) {
   return pendingPresets ?? (Array.isArray(input.modelPresets) ? input.modelPresets : []);
 }
 
-function presetActionsFor(connected, currentPresets) {
+function presetActionsFor({ connected, hasSpacePresets }, currentPresets) {
   return {
+    canReset: hasSpacePresets,
     save(preset) {
       if (!connected) return;
       const key = call("command.invoke", "threads.savePreset", preset);
@@ -1363,7 +1384,6 @@ function presetActionsFor(connected, currentPresets) {
       if (!connected) return;
       const key = call("command.invoke", "threads.resetPresets", {});
       presetCalls.set(key, "reset");
-      pendingPresets = [];
     },
   };
 }
@@ -1404,7 +1424,7 @@ function draftComposer(view, input) {
     refreshModels,
     allProviders: orderedProviders,
     presets: currentPresets,
-    presetActions: presetActionsFor(input.connected, currentPresets),
+    presetActions: presetActionsFor(input, currentPresets),
     catalogPending,
     catalogError,
     recovery: recoveries.get(draftId)?.groupId === draftGroup ? recoveryFor(draftId) : undefined,
@@ -1596,7 +1616,7 @@ function content(view, input, drawing) {
     refreshModels,
     allProviders: orderedProviders,
     presets: currentPresets,
-    presetActions: presetActionsFor(connected, currentPresets),
+    presetActions: presetActionsFor(input, currentPresets),
     find,
     catalogPending,
     catalogError,
@@ -2104,7 +2124,22 @@ module.exports = {
       browser.detach();
       browser = null;
     }
-    if (input.panel !== "linked" || linked?.threadId !== thread?.threadId) linked = null;
+    if (
+      issue &&
+      (!connected ||
+        input.panel !== "issue" ||
+        thread?.threadId !== issue.threadId ||
+        input.cwd !== issue.cwd)
+    ) {
+      issue.detach();
+      issue = null;
+    }
+    if (
+      !connected ||
+      linked?.threadId !== thread?.threadId ||
+      (input.panel !== "linked" && input.panel !== "issue" && input.panel !== "pull-request")
+    )
+      linked = null;
     if (input.panel !== "diff" || comparison?.threadId !== thread?.threadId) comparison = null;
     if (
       (input.panel !== "files" && input.panel !== "code") ||

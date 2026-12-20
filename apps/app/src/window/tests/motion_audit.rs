@@ -869,7 +869,8 @@ fn cross_app_elevation_geometry_and_composer_mask_invariants() {
             .expect("rgba pixels");
         assert!(w > 0 && h > 0);
         // Sample the 12px gutter directly below the composer card inside the stage.
-        let gutter_y0 = ((composer[1] + composer[3] - stage[1]) as u32 + 3).min(h.saturating_sub(1));
+        let gutter_y0 =
+            ((composer[1] + composer[3] - stage[1]) as u32 + 3).min(h.saturating_sub(1));
         let gutter_y1 = (h.saturating_sub(2)).max(gutter_y0);
         let x0 = ((composer[0] - stage[0]) as u32 + 24).min(w.saturating_sub(1));
         let x1 = ((composer[0] + composer[2] - stage[0]) as u32)

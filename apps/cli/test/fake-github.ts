@@ -85,6 +85,7 @@ export interface FakePull {
   mergedBy?: string;
   /** The logins asked to review it. */
   reviewRequests?: Array<string>;
+  labels?: Array<string>;
 }
 
 export interface FakeIssueComment {
@@ -107,6 +108,8 @@ export interface FakeIssue {
   readonly createdAt: string;
   updatedAt: string;
   closedAt: string | null;
+  /** Timeline nodes as GitHub's GraphQL returns them. */
+  timeline?: Array<Record<string, unknown>>;
 }
 
 export interface FakeRepository {
@@ -590,7 +593,9 @@ export const makeFakeGitHub = async () => {
     reviewRequests: connection(
       (pull.reviewRequests ?? []).map((login) => ({ requestedReviewer: user(login) })),
     ),
-    labels: connection([]),
+    labels: connection(
+      (pull.labels ?? []).map((name) => ({ __typename: "Label", name, color: "ededed" })),
+    ),
     reactionGroups: noReactions,
     commits: connection([
       {
@@ -704,7 +709,7 @@ export const makeFakeGitHub = async () => {
         args,
       ),
     closedByPullRequestsReferences: connection([]),
-    timelineItems: connection([]),
+    timelineItems: connection(issue.timeline ?? []),
   });
 
   /** The repositories a search names, refused whole when the viewer cannot see one, as GitHub refuses it. */

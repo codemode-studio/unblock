@@ -20,6 +20,7 @@ const {
   selection,
   selectTrigger: settingsSelectTrigger,
   settingsSwitch,
+  spaceTile,
   tabRadius,
   tabSize,
   textField,
@@ -496,6 +497,8 @@ module.exports = function createView({
   unwrap,
   close,
   selectMachine,
+  selectSettingsSpace,
+  refreshMachineDefaults,
 }) {
   let openSelect = null;
   let filterVersion = 0;
@@ -514,7 +517,7 @@ module.exports = function createView({
 
   function effectiveSetting(setting) {
     if (pendingWrite && pendingWrite.id === setting.id && settings.writeKey) {
-      return { ...setting, value: pendingWrite.value, layer: "user" };
+      return { ...setting, value: pendingWrite.value, layer: pendingWrite.layer };
     }
     return setting;
   }
@@ -534,16 +537,30 @@ module.exports = function createView({
     filterVersion++;
   }
 
+  function selectedSpace() {
+    if (settings.target?.remote) return null;
+    return settings.scope ? settings.scope.space : ctx.space;
+  }
+
+  function settingLayer(setting) {
+    return selectedSpace()?.id && setting.ui?.scopes?.includes("space") ? "space" : "user";
+  }
+
   function writeSetting(setting, value, keepOpen = false) {
     if (!ctx.connected || settings.writeKey || settings.remoteKey) return;
     if (!keepOpen) openSelect = null;
     settings.error = null;
     settings.writeId = setting.id;
     const page = settings.localUi.pages.find((p) => p.id === setting.ui?.page);
-    settings.writeTarget = registeredViews.get(page?.view)?.appOnly ? null : settings.target;
-    const reset = value === undefined || JSON.stringify(value) === JSON.stringify(setting.default);
-    pendingWrite = { id: setting.id, value: reset ? setting.default : value };
-    const input = { id: setting.id, layer: "user" };
+    settings.writeTarget = registeredViews.get(page?.view)?.appOnly
+      ? { app: true }
+      : settings.target;
+    const writeLayer = settingLayer(setting);
+    const reset =
+      value === undefined ||
+      (writeLayer === "user" && JSON.stringify(value) === JSON.stringify(setting.default));
+    pendingWrite = { id: setting.id, value: reset ? setting.value : value, layer: writeLayer };
+    const input = { id: setting.id, layer: writeLayer };
     if (!reset) input.value = value;
     settings.writeKey = invoke(
       reset ? "settings.reset" : "settings.set",
@@ -557,10 +574,10 @@ module.exports = function createView({
   }
 
   function renderResetControl(setting, disabled) {
-    return setting.layer === "user"
+    return setting.layer === settingLayer(setting)
       ? iconButton({
           key: "setting-reset-" + setting.id,
-          title: "Reset to default",
+          title: setting.layer === "space" ? "Use machine default" : "Reset to default",
           symbol: "revert",
           size: 24,
           iconSize: 14,
@@ -628,10 +645,13 @@ module.exports = function createView({
     settingRow: (setting, options) =>
       renderSettingRow({ setting, meta: { ...settingMeta(setting), hint: undefined, ...options } }),
     invoke: (command, input) => invoke(command, input),
+    refreshMachineDefaults,
+    invokeLocal: (command, input) => invoke(command, input, { app: true }),
     subscribe: (id, input) => subscribe?.(id, input),
     unsubscribe: (requestId) => unsubscribe?.(requestId),
     writeSetting,
     resetSetting,
+    settingLayer,
     navigate: (pageId) => navigateById(pageId),
     isOpenSelect: (id) => openSelect === id,
     openSelect: (id) => {
@@ -1269,7 +1289,7 @@ module.exports = function createView({
   }
 
   function contributedView(descriptor, fallback) {
-    if (settings.target?.remote || !descriptor?.view) return fallback;
+    if (settings.target?.remote || settings.scope || !descriptor?.view) return fallback;
     const asset = ctx.views?.find(
       (view) => view.id === descriptor.view && view.extensionId === descriptor.extensionId,
     );
@@ -1389,16 +1409,17 @@ module.exports = function createView({
   function renderSettings(chrome) {
     if (!settings.editingId && structured) structured = null;
     const remote = settings.target?.remote;
-    const items = settings.remote ?? settings.local;
-    const uiSnapshot = remote ? settings.remoteUi : settings.localUi;
+    const scope = settings.scope;
+    const items = scope?.items ?? settings.remote ?? settings.local;
+    const uiSnapshot = scope?.ui ?? (remote ? settings.remoteUi : settings.localUi);
     const byId = new Map(items.map((entry) => [entry.id, entry]));
     let pages = buildPages(items, uiSnapshot, registeredViews);
-    if (remote) {
+    if (remote || scope) {
       const localPages = buildPages(settings.local, settings.localUi, registeredViews).filter(
         (page) => registeredViews.get(page.view)?.appOnly,
       );
       pages = pages
-        .filter((page) => !registeredViews.get(page.view)?.localOnly)
+        .filter((page) => !remote || !registeredViews.get(page.view)?.localOnly)
         .filter((page) => !localPages.some((local) => local.id === page.id))
         .concat(localPages);
     }
@@ -1425,7 +1446,10 @@ module.exports = function createView({
       const slot = !target ? "all" : !target.remote ? "local" : String(index);
       const key = (inMenu ? "settings-machine-" : "settings-target-") + slot;
       const marked =
-        inMenu && (!target ? !settings.target : target.machine === settings.target?.machine);
+        inMenu &&
+        (!target
+          ? settings.target === null
+          : !!currentMachine && target.machine === currentMachine.machine);
       const disabled = locked || target?.disabled;
       if (!target) {
         return menuItem({
@@ -1478,7 +1502,11 @@ module.exports = function createView({
         ],
       );
     };
-    const selectedMachineLabel = settings.target ? settings.target.name : "All machines";
+    const currentMachine = settings.target === undefined ? ctx.localMachine : settings.target;
+    const selectedMachineLabel =
+      settings.target === null && settings.links.length
+        ? "All machines"
+        : (currentMachine?.name ?? "This machine");
     const needle = settings.filter.trim().toLowerCase();
     const searching = needle.length > 0;
 
@@ -1489,15 +1517,39 @@ module.exports = function createView({
     const spaces = !searching && activePage?.id === "spaces" && settings.group === "spaces";
 
     const appOnly = !searching && registeredViews.get(activePage?.view)?.appOnly;
-    const overview = !appOnly && !settings.target && settings.links.length > 0;
-    const busy = !!settings.remoteKey;
+    const overview = !appOnly && settings.target === null && settings.links.length > 0;
+    const awaitingSpace = !appOnly && !spaces && !!scope && !scope.items;
+    const busy = !!settings.remoteKey || awaitingSpace;
     const dialogW = Math.min(1016, Math.max(320, chrome.width - 48));
     const dialogH = Math.min(704, Math.max(240, chrome.height - 48));
-    const activeView = !searching && !overview && registeredViews.get(activePage?.view);
+    const activeView =
+      !searching && !overview && !awaitingSpace && registeredViews.get(activePage?.view);
+    const space = selectedSpace();
+    const spaceMenu = openSelect === "space";
+    const canPickSpace = !!ctx.space?.id && !remote && !overview && !spaces && !appOnly;
+    const spaceName = space?.name ?? "Machine defaults";
+    const nameWidth = Math.max(52, Math.min(152, (dialogW - 630) / 2));
+    const headerName = (name) =>
+      label(name, "control", {
+        color: locked ? "text-weaker" : "text-strong",
+        maxW: nameWidth,
+        minW: 0,
+        truncate: true,
+      });
+    const pickSpace = (target) => {
+      openSelect = null;
+      if (locked || (target?.id === space?.id && !awaitingSpace)) return;
+      selectSettingsSpace(target);
+    };
+    const available = spaceManager?.switcher().spaces ?? [];
+    const choices = available.length ? available : ctx.space ? [ctx.space] : [];
     shownView = activeView;
     const viewStateBase = {
       initialProjectId: settings.initialProjectId,
-      spaceName: ctx.space?.name,
+      spaceName: space?.name,
+      spaceLayer: space?.id ? "space" : "user",
+      otherSpace: !!scope?.space,
+      machineDefaults: scope?.space === null,
       machineName: settings.target?.name ?? ctx.localMachine?.name,
       width: dialogW - 222 - 72,
       height: dialogH,
@@ -1515,7 +1567,7 @@ module.exports = function createView({
       scopeKey: currentScopeKey(activePage?.id),
     };
 
-    if (!searching && !spaces && !overview && activePage) {
+    if (!searching && !spaces && !overview && !awaitingSpace && activePage) {
       for (const section of activePage.sections) {
         const customView = registeredViews.get(section.view);
         customView?.onShow?.({ ...viewStateBase, section });
@@ -1679,11 +1731,29 @@ module.exports = function createView({
           : appOnly
             ? null
             : row({ key: "settings-machine-controls", align: "center", gap: 8, shrink: false }, [
+                canPickSpace
+                  ? settingsSelectTrigger({
+                      key: "settings-space",
+                      title: "Space",
+                      valueText: spaceName,
+                      valueNode: row({ gap: 6, align: "center" }, [
+                        space ? spaceTile(space, 18) : icon("settings", "icon-base", 15),
+                        headerName(spaceName),
+                      ]),
+                      open: spaceMenu,
+                      disabled: locked || !!settings.writeKey || !!settings.editingId,
+                      onPress: () => {
+                        openSelect = spaceMenu ? null : "space";
+                        if (!spaceMenu) spaceManager.refresh();
+                      },
+                    })
+                  : null,
                 settingsSelectTrigger({
                   key: "settings-machine",
                   symbol: "machines",
                   title: "Machine",
                   valueText: selectedMachineLabel,
+                  valueNode: headerName(selectedMachineLabel),
                   open: machineMenu,
                   disabled: locked,
                   onPress: () => {
@@ -1691,6 +1761,49 @@ module.exports = function createView({
                   },
                 }),
               ]),
+        spaceMenu && canPickSpace
+          ? anchored(
+              {
+                anchor: "settings-space",
+                side: "bottom",
+                align: "end",
+                gap: 4,
+                onDismiss: () => {
+                  openSelect = null;
+                },
+                focusReturn: "settings-space",
+              },
+              [
+                menu({ key: "settings-space-menu", width: 240, label: "Space" }, [
+                  menuItem({
+                    key: "settings-machine-defaults",
+                    symbol: "settings",
+                    title: "Machine defaults",
+                    marked: !space,
+                    onPress: () => pickSpace(null),
+                  }),
+                  menuDivider(),
+                  ...choices.map((choice) => {
+                    const stopped =
+                      !choice.current && choice.id !== ctx.space?.id && !choice.running;
+                    return menuItem({
+                      key: "settings-space-" + choice.id,
+                      title: choice.name,
+                      leading: spaceTile(choice, 18),
+                      marked: choice.id === space?.id,
+                      disabled: stopped && !ctx.persistent,
+                      detail: stopped
+                        ? ctx.persistent
+                          ? "Starts this space"
+                          : "Stopped"
+                        : undefined,
+                      onPress: () => pickSpace(choice),
+                    });
+                  }),
+                ]),
+              ],
+            )
+          : null,
         machineMenu && !appOnly
           ? anchored(
               {
@@ -1705,8 +1818,7 @@ module.exports = function createView({
               },
               [
                 menu({ key: "settings-machine-menu", width: 240, label: "Machine" }, [
-                  machineRow(null, 0, true),
-                  menuDivider(),
+                  ...(settings.links.length ? [machineRow(null, 0, true), menuDivider()] : []),
                   ...machines.map((target, index) => machineRow(target, index, true)),
                 ]),
               ],
@@ -1725,7 +1837,9 @@ module.exports = function createView({
     );
 
     let contentBody;
-    if (searching) {
+    if (awaitingSpace && !spaces) {
+      contentBody = [];
+    } else if (searching) {
       contentBody = renderSearchPage(pages, needle, byId);
     } else if (spaces) {
       contentBody = spaceManager.body();

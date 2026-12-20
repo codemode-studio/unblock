@@ -222,7 +222,7 @@ function heading(title, height = 35) {
 
 function modelHeading(key, title, mt) {
   return row({ key, w: "full", mt, h: 32, align: "center", shrink: false }, [
-    label(title, "control", { size: 13, lineHeight: 18, weight: 500, color: "text-weak" }),
+    label(title, "control", { size: 13, lineHeight: 18, weight: 500, color: "text-weak", grow: 1 }),
   ]);
 }
 
@@ -310,9 +310,8 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
   let authCopied = null;
 
   let picker;
-  let saved;
+  const savedModels = new Map();
   let fallbackPicker;
-  let savedFallback;
   let writerPicker;
   let savedWriter;
   let connectingId = null;
@@ -580,8 +579,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
     request = null;
     saving = null;
     error = null;
-    saved = undefined;
-    savedFallback = undefined;
+    savedModels.clear();
     savedWriter = undefined;
     connectingId = null;
     setupSearch = "";
@@ -593,7 +591,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
     refresh();
   }
 
-  function save(id, value, done, layerName = "user") {
+  function save(id, value, done, layerName = ctx.spaceLayer ?? "user") {
     if (!ctx.connected || saving) return;
     error = null;
     if (id !== defaultModel || value === undefined) picker = false;
@@ -604,7 +602,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
       value === undefined
         ? invoke("settings.reset", input)
         : invoke("settings.set", { ...input, value });
-    saving = { key, id, done };
+    saving = { key, id, done, before: settingFor(id) };
     if (id === acpEnabled) pendingEnabled = value;
     if (id === hiddenModelsKey) pendingHidden = value;
     if (id === acpAgentsKey) pendingCustomAcp = value;
@@ -685,7 +683,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
       return true;
     }
     if (!saving || frame.id !== saving.key) return false;
-    const { id, done } = saving;
+    const { id, done, before } = saving;
     saving = null;
     if (id === acpEnabled) pendingEnabled = undefined;
     if (id === hiddenModelsKey) pendingHidden = undefined;
@@ -698,9 +696,11 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
     }
     if (frame.error) error = "Couldn’t save the setting. Try again.";
     else {
-      if (id === defaultModel) saved = frame.result.value;
-      if (id === fallbackModel) savedFallback = frame.result.value;
-      if (id === writerKey) savedWriter = frame.result.value;
+      const masked = ctx.spaceLayer === "user" && frame.result?.layer === "space";
+      if (masked) host?.refreshMachineDefaults?.();
+      else if (id === defaultModel || id === fallbackModel)
+        savedModels.set(id, { before, after: frame.result });
+      if (id === writerKey) savedWriter = masked ? undefined : frame.result.value;
       revealed = null;
       done?.();
     }
@@ -819,7 +819,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
             refresh(true, draft.extension);
             onDone?.();
           },
-          "space",
+          ctx.spaceLayer ?? "space",
         );
         return;
       }
@@ -1986,11 +1986,15 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
     return list.map(fromKernelPreset).filter(Boolean);
   }
 
+  function saveOrder(command, input) {
+    return invoke(command, ctx.spaceLayer === "user" ? { ...input, layer: "user" } : input);
+  }
+
   function savePreset(item) {
     if (offline()) return;
     error = null;
     const payload = toKernelPreset(item);
-    const key = invoke("threads.savePreset", payload);
+    const key = saveOrder("threads.savePreset", payload);
     presetCalls.set(key, "save");
     const current = savedPresets().map(toKernelPreset);
     if (payload.id) {
@@ -2004,11 +2008,19 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
   function removePreset(chosen) {
     if (offline()) return;
     error = null;
-    const key = invoke("threads.removePreset", { id: chosen.id });
+    const key = saveOrder("threads.removePreset", { id: chosen.id });
     presetCalls.set(key, "remove");
     pendingPresets = savedPresets()
       .filter((entry) => entry.id !== chosen.id)
       .map(toKernelPreset);
+  }
+
+  function resetPresets() {
+    if (ctx.spaceLayer !== "space" || offline() || presetCalls.size) return;
+    error = null;
+    presetSub = null;
+    presetDrag = null;
+    presetCalls.set(invoke("threads.resetPresets", { layer: "space" }), "reset");
   }
 
   function reorderPreset(id, { phase, steps, keyboard }) {
@@ -2034,7 +2046,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
     if (!changed) return;
     error = null;
     const ids = finalOrder.map((entry) => entry.id);
-    const key = invoke("threads.reorderPresets", { ids });
+    const key = saveOrder("threads.reorderPresets", { ids });
     presetCalls.set(key, "reorder");
     pendingPresets = finalOrder.map(toKernelPreset);
   }
@@ -2092,7 +2104,10 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
     const hiddenSlugs = group === "hidden" ? finalSlugs : hiddenModels.map((entry) => entry.slug);
     const nextOrder = [...shownSlugs, ...hiddenSlugs];
     error = null;
-    const key = invoke("threads.reorderModels", { instanceId: providerId, modelOrder: nextOrder });
+    const key = saveOrder("threads.reorderModels", {
+      instanceId: providerId,
+      modelOrder: nextOrder,
+    });
     modelOrderCalls.set(key, providerId);
     pendingModelOrder = { ...pendingModelOrder, [providerId]: nextOrder };
   }
@@ -2387,12 +2402,24 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
     );
   }
 
-  function modelValue() {
-    return saved === undefined ? ctx.preferences?.[defaultModel] : saved;
+  function settingFor(id) {
+    return ctx.byId ? ctx.byId.get(id) : ctx.localSetting(id);
   }
 
-  function fallbackModelValue() {
-    return savedFallback === undefined ? ctx.preferences?.[fallbackModel] : savedFallback;
+  function modelSetting(id) {
+    const setting = settingFor(id);
+    const saved = savedModels.get(id);
+    return saved && saved.before === setting ? saved.after : setting;
+  }
+
+  function modelValue(id = defaultModel) {
+    const setting = modelSetting(id);
+    return setting ? setting.value : ctx.preferences?.[id];
+  }
+
+  function saveModel(id, value, done) {
+    const writeLayer = ctx.spaceLayer ?? (modelSetting(id)?.layer === "space" ? "space" : "user");
+    save(id, value, done, writeLayer);
   }
 
   function readyCatalog() {
@@ -2419,7 +2446,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
 
   function modelSettingRow(key, title, chosen, reset) {
     return row({ key, w: "full", h: 43, align: "center", gap: 4, shrink: false }, [
-      label(title, "body", { color: "text-strong", grow: 1 }),
+      label(title, "body", { color: "text-strong", grow: 1, truncate: true }),
       reset
         ? iconButton({
             ...reset,
@@ -2450,46 +2477,45 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
       onDismiss: () => {
         picker = false;
       },
-      onChange: (value) => save(defaultModel, value),
+      onChange: (value) => saveModel(defaultModel, value),
     });
     const fallback = settingsModelPicker({
       ...shared,
       key: "setting-fallback-model",
       placeholder: "None",
       labelPrefix: "Fallback model: ",
-      value: fallbackModelValue(),
+      value: modelValue(fallbackModel),
       open: fallbackPicker,
       onOpen: () => openPicker(fallbackModel),
       onDismiss: () => {
         fallbackPicker = false;
       },
-      onChange: (value) => save(fallbackModel, value),
+      onChange: (value) => saveModel(fallbackModel, value),
+      onClear: () => {
+        fallbackPicker = false;
+        saveModel(fallbackModel, null);
+      },
     });
+    function resetModel(id, key, title) {
+      if (ctx.spaceLayer === "space") {
+        if (modelSetting(id)?.layer !== "space") return null;
+        title = "Use machine default";
+      } else if (modelSetting(id)?.layer === "space" || !modelValue(id)) return null;
+      return { key, title, onPress: () => saveModel(id) };
+    }
     const rows = [
       modelHeading("provider-new-threads-heading", "New threads", mt),
       modelSettingRow(
         "provider-default-model-row",
         "Default model",
         model,
-        modelValue()
-          ? {
-              key: "provider-reset-model",
-              title: "Reset to default",
-              onPress: () => save(defaultModel),
-            }
-          : null,
+        resetModel(defaultModel, "provider-reset-model", "Clear default model"),
       ),
       modelSettingRow(
         "provider-fallback-model-row",
         "Fallback model",
         fallback,
-        fallbackModelValue()
-          ? {
-              key: "provider-reset-fallback-model",
-              title: "Clear fallback model",
-              onPress: () => save(fallbackModel),
-            }
-          : null,
+        resetModel(fallbackModel, "provider-reset-fallback-model", "Clear fallback model"),
       ),
     ];
     if (!writer) return rows;
@@ -2662,6 +2688,16 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
             color: "text-weak",
             grow: 1,
           }),
+          ctx.spaceLayer === "space" && settingFor(modelPresetsKey)?.layer === "space"
+            ? button({
+                key: "provider-presets-reset",
+                compact: true,
+                quiet: true,
+                title: "Use shared presets",
+                disabled: offline() || presetCalls.size > 0,
+                onPress: resetPresets,
+              })
+            : null,
           button({
             key: "provider-presets-add",
             compact: true,
@@ -2753,7 +2789,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
     suggestedModel,
     canContinue: () => !!providers?.some(hasModels),
     error: () => error,
-    saveDefault: (value, done) => save(defaultModel, value, done),
+    saveDefault: (value, done) => saveModel(defaultModel, value, done),
   };
 };
 
@@ -2777,6 +2813,7 @@ module.exports.settings = function providerSettings(host) {
     },
     onShow(state) {
       ctx.connected = state.connected;
+      ctx.spaceLayer = state.spaceLayer;
       ctx.byId = state.byId;
       ctx.preferences = Object.fromEntries(state.settings.map(({ id, value }) => [id, value]));
       if (!page && ctx.connected) {
@@ -2800,6 +2837,7 @@ module.exports.settings = function providerSettings(host) {
     render(state) {
       if (!page) return [];
       ctx.connected = state.connected;
+      ctx.spaceLayer = state.spaceLayer;
       ctx.byId = state.byId;
       ctx.preferences = Object.fromEntries(state.settings.map(({ id, value }) => [id, value]));
       return page.render(state);

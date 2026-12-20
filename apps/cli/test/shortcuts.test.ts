@@ -323,15 +323,48 @@ describe("keyboard shortcuts", () => {
             layer: "user",
           });
           const userFile = savedRules();
+          const defaults = yield* invoke<Snapshot>("shortcuts.list", { layer: "user" });
           yield* invoke("shortcuts.reset", { command: "chat.find", layer: "user" });
           const afterUserReset = NodeFS.readFileSync(settingsFile(), "utf8");
           const space = yield* invoke<Snapshot>("shortcuts.reset", { layer: "space" });
-          return { user, userFile, afterUserReset, space };
+          yield* invoke("shortcuts.set", {
+            command: "chat.find",
+            key: "mod+alt+f",
+            only: true,
+            layer: "user",
+          });
+          const firstOverride = yield* invoke<Snapshot>("shortcuts.set", {
+            command: "sidebar.toggle",
+            key: "mod+e",
+            only: true,
+            layer: "space",
+          });
+          yield* invoke("shortcuts.reset", { layer: "space", command: "sidebar.toggle" });
+          const builtin = yield* invoke<Snapshot>("shortcuts.reset", {
+            layer: "space",
+            command: "chat.find",
+          });
+          const inherited = yield* invoke<Snapshot>("shortcuts.reset", { layer: "space" });
+          yield* invoke("shortcuts.reset", { layer: "user" });
+          return {
+            user,
+            defaults,
+            userFile,
+            afterUserReset,
+            space,
+            firstOverride,
+            builtin,
+            inherited,
+          };
         }),
       );
 
       expect(result.userFile).toEqual([{ key: "mod+alt+f", command: "chat.find" }]);
       expect(of(result.user, "sidebar.toggle").map((each) => each.key)).toEqual(["mod+e"]);
+      expect(of(result.defaults, "chat.find").map((each) => each.key)).toEqual(["mod+alt+f"]);
+      expect(of(result.firstOverride, "chat.find").map((each) => each.key)).toEqual(["mod+alt+f"]);
+      expect(of(result.builtin, "chat.find").map((each) => each.key)).toEqual(["mod+f"]);
+      expect(of(result.inherited, "chat.find").map((each) => each.key)).toEqual(["mod+alt+f"]);
       expect(result.afterUserReset).not.toContain("shortcuts.rules");
       expect(of(result.space, "sidebar.toggle").map((each) => each.key)).toEqual(["mod+b"]);
     },

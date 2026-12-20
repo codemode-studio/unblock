@@ -25,23 +25,14 @@ interface PresetsSnapshot {
   readonly modelOrder: Record<string, ReadonlyArray<string>>;
 }
 
-const unRun = (
-  home: string,
-  command: string,
-  input: object = {},
-  extra: ReadonlyArray<string> = [],
-) =>
+const un = (home: string, args: ReadonlyArray<string>) =>
   new Promise<{ readonly status: number | null; readonly stdout: string; readonly stderr: string }>(
     (resolve, reject) => {
-      const child = NodeChildProcess.spawn(
-        process.execPath,
-        [MAIN, "run", command, "--input", JSON.stringify(input), ...extra],
-        {
-          env: { ...process.env, UNBLOCK_HOME: home, UNBLOCK_MACHINE: "" },
-          stdio: ["ignore", "pipe", "pipe"],
-          timeout: 30_000,
-        },
-      );
+      const child = NodeChildProcess.spawn(process.execPath, [MAIN, ...args], {
+        env: { ...process.env, UNBLOCK_HOME: home, UNBLOCK_MACHINE: "" },
+        stdio: ["ignore", "pipe", "pipe"],
+        timeout: 30_000,
+      });
       let stdout = "";
       let stderr = "";
       child.stdout.on("data", (chunk) => {
@@ -54,6 +45,16 @@ const unRun = (
       child.once("close", (status) => resolve({ status, stdout, stderr }));
     },
   );
+
+const unRun = (
+  home: string,
+  command: string,
+  input: object = {},
+  extra: ReadonlyArray<string> = [],
+) => un(home, ["run", command, "--input", JSON.stringify(input), ...extra]);
+
+const presetIds = (snapshot: { readonly presets: ReadonlyArray<Preset> }) =>
+  snapshot.presets.map((preset) => preset.id);
 
 let kernel: ScriptedKernel;
 
@@ -297,6 +298,102 @@ describe("model presets and ordering", () => {
       ]);
 
       await kernel.run(invoke("threads.resetPresets", {}));
+    },
+  );
+
+  it(
+    "edits the current space on top of the shared presets and model order, leaving other spaces alone",
+    SLOW,
+    async () => {
+      const home = kernel.home;
+      const sibling = async () => {
+        const listed = await unRun(home, "threads.listPresets", {}, ["--space", "work"]);
+        expect(listed.status, listed.stderr).toBe(0);
+        return JSON.parse(listed.stdout) as PresetsSnapshot;
+      };
+      const current = () => kernel.run(invoke<PresetsSnapshot>("threads.listPresets", {}));
+
+      await kernel.run(
+        Effect.gen(function* () {
+          for (const layer of ["user", "space"]) {
+            yield* invoke("settings.reset", { id: "threads.modelPresets", layer });
+            yield* invoke("settings.reset", { id: "threads.modelOrder", layer });
+          }
+          for (const id of ["shared-a", "shared-b"]) {
+            yield* invoke("threads.savePreset", {
+              id,
+              instanceId: "codex",
+              model: "gpt-6.3-astra",
+              layer: "user",
+            });
+          }
+          yield* invoke("threads.reorderModels", {
+            instanceId: "codex",
+            modelOrder: ["large", "mini"],
+            layer: "user",
+          });
+          yield* invoke("threads.reorderModels", {
+            instanceId: "claudeAgent",
+            modelOrder: ["opus", "sonnet"],
+            layer: "user",
+          });
+        }),
+      );
+      const created = await un(home, ["space", "create", "work"]);
+      expect(created.status, created.stderr).toBe(0);
+      const served = await un(home, ["serve", "--detach", "--space", "work"]);
+      expect(served.status, served.stderr).toBe(0);
+      try {
+        const shared = {
+          presets: ["shared-a", "shared-b"],
+          modelOrder: { codex: ["large", "mini"], claudeAgent: ["opus", "sonnet"] },
+        };
+
+        await kernel.run(
+          Effect.gen(function* () {
+            yield* invoke("threads.savePreset", {
+              id: "space-c",
+              instanceId: "claudeAgent",
+              model: "claude-opus-5-5",
+            });
+            yield* invoke("threads.reorderPresets", { ids: ["space-c", "shared-b", "shared-a"] });
+            yield* invoke("threads.removePreset", { id: "shared-a" });
+            yield* invoke("threads.reorderModels", {
+              instanceId: "codex",
+              modelOrder: ["mini", "large"],
+            });
+          }),
+        );
+        const edited = await current();
+        expect(presetIds(edited)).toEqual(["space-c", "shared-b"]);
+        expect(edited.modelOrder).toEqual({
+          codex: ["mini", "large"],
+          claudeAgent: ["opus", "sonnet"],
+        });
+        const untouched = await sibling();
+        expect(presetIds(untouched)).toEqual(shared.presets);
+        expect(untouched.modelOrder).toEqual(shared.modelOrder);
+
+        const saved = await kernel.run(
+          invoke<{ readonly presets: ReadonlyArray<Preset> }>("threads.savePreset", {
+            id: "shared-d",
+            instanceId: "codex",
+            model: "gpt-6.3-astra",
+            layer: "user",
+          }),
+        );
+        expect(presetIds(saved)).toEqual([...shared.presets, "shared-d"]);
+        expect(presetIds(await current())).toEqual(["space-c", "shared-b"]);
+        expect(presetIds(await sibling())).toEqual([...shared.presets, "shared-d"]);
+
+        const reset = await kernel.run(
+          invoke<{ readonly presets: ReadonlyArray<Preset> }>("threads.resetPresets", {}),
+        );
+        expect(presetIds(reset)).toEqual([...shared.presets, "shared-d"]);
+        expect(presetIds(await sibling())).toEqual([...shared.presets, "shared-d"]);
+      } finally {
+        await un(home, ["stop", "--space", "work"]);
+      }
     },
   );
 });

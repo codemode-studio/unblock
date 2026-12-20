@@ -20,6 +20,8 @@ import {
 import {
   codeFingerprint,
   DeviceName,
+  InviteCode,
+  LinkCode,
   LinkNeedsPerson,
   type MachineId,
 } from "@unblock/contracts/machine";
@@ -85,6 +87,8 @@ const decodeFile = Schema.decodeUnknownEffect(Schema.fromJsonString(LinksFile));
 const decodeStatus = Schema.decodeUnknownOption(Schema.Struct({ name: DeviceName }));
 const isLinkName = Schema.is(LinkName);
 const isDeviceName = Schema.is(DeviceName);
+const isInviteCode = Schema.is(InviteCode);
+const isLinkCode = Schema.is(LinkCode);
 
 const fingerprintOf = (key: string) =>
   Effect.promise(() =>
@@ -362,6 +366,12 @@ const make = Effect.gen(function* () {
           "none of its addresses is ws://host:port/ws or wss://host:port/ws.",
         );
       }
+      if (!isLinkCode(options.code) && !isInviteCode(options.code)) {
+        return yield* notSent(
+          "refused",
+          "that code can't link another machine. Make an invite with `un pair --level <level>` there.",
+        );
+      }
       const fingerprint = options.code.split("-")[1] ?? "";
       if (fingerprint === ownFingerprint) {
         return yield* notSent("refused", "that is this machine. A machine can't link to itself.");
@@ -391,7 +401,12 @@ const make = Effect.gen(function* () {
           .dial({
             urls: candidates.map((candidate) => candidate.url),
             pin: { _tag: "Code", fingerprint },
-            open: { _tag: "Redeem", code: options.code, name: options.as },
+            open: {
+              _tag: "Redeem",
+              code: options.code,
+              name: options.as,
+              ...(isInviteCode(options.code) ? { kind: "link" as const } : {}),
+            },
           })
           .pipe(
             Effect.catch((failure): Effect.Effect<never, CallNotSent | LinkOutcomeUnknown> =>

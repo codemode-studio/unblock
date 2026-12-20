@@ -381,18 +381,12 @@ fn header_button(
 }
 
 fn frame_card(key: String, title: &str, p: Palette, actions: Vec<El>, body: El) -> El {
-    let mut header = row()
-        .w_full()
-        .h(32.0)
-        .px(12.0)
-        .gap(8.0)
-        .center_y()
-        .child(
-            text(title)
-                .font(TextStyle::new(11.5, 500.0).mono().lh(14.0))
-                .color(p.text_weaker)
-                .grow(1.0),
-        );
+    let mut header = row().w_full().h(32.0).px(12.0).gap(8.0).center_y().child(
+        text(title)
+            .font(TextStyle::new(11.5, 500.0).mono().lh(14.0))
+            .color(p.text_weaker)
+            .grow(1.0),
+    );
     for action in actions {
         header = header.child(action);
     }
@@ -555,6 +549,7 @@ pub fn node(
         let doc_id = args.string("id").unwrap_or("md").to_owned();
         let cwd = args.string("cwd").map(str::to_owned);
         let streaming = args.flag("streaming");
+        let web_only = args.flag("webOnly");
         let selectable = args
             .data("selectable")
             .and_then(|d| d.as_bool())
@@ -614,12 +609,12 @@ pub fn node(
         if !highlights.is_empty() {
             md = md.highlights(highlights);
         }
-        md = md.block_keys(block_starts.iter().enumerate().map(|(idx, &start)| {
-            match &active_block {
+        md = md.block_keys(block_starts.iter().enumerate().map(
+            |(idx, &start)| match &active_block {
                 Some((active, key)) if *active == start => (start, key.clone()),
                 _ => (start, format!("{doc_id}-{idx}")),
-            }
-        }));
+            },
+        ));
 
         // Style t3-context:// links as subtle inline pills with tooltips
         md = md
@@ -654,16 +649,21 @@ pub fn node(
                 None
             });
 
-        // Link clicks: external URLs open directly via OS; app/context links & in-workspace links
-        // notify JS; out-of-workspace existing local paths open via OS handler.
         let link_cwd = cwd.clone();
         md = md.on_link_tx::<Window>(move |window, url, tx| {
             let trimmed = url.trim();
             if trimmed.starts_with("http://")
                 || trimmed.starts_with("https://")
-                || trimmed.starts_with("mailto:")
+                || (!web_only && trimmed.starts_with("mailto:"))
             {
-                let _ = tx.open_url(trimmed);
+                if web_only && let Some(handler) = &on_link {
+                    handler.run(window, tx, vec![("href", Data::String(trimmed.to_owned()))]);
+                } else {
+                    let _ = tx.open_url(trimmed);
+                }
+                return;
+            }
+            if web_only {
                 return;
             }
             if trimmed.starts_with("t3-context://") || trimmed.starts_with("unblock://") {
@@ -696,7 +696,12 @@ pub fn node(
         // Inline & block images via ImageCache + click-to-zoom lightbox
         let image_cwd = cwd.clone();
         md = md
-            .images(move |img_src| images::resolve_image(img_src, image_cwd.as_deref()))
+            .images(move |img_src| {
+                if web_only {
+                    return None;
+                }
+                images::resolve_image(img_src, image_cwd.as_deref())
+            })
             .image_frame(move |img_el, frame| {
                 let src_owned = frame.src.to_owned();
                 let alt_owned = frame.alt.to_owned();
@@ -980,6 +985,7 @@ pub fn node(
             p,
             "id" | "text"
                 | "cwd"
+                | "webOnly"
                 | "streaming"
                 | "selectable"
                 | "maxWidth"
@@ -1134,6 +1140,9 @@ mod tests {
         let (starts, rewritten) = state.block_starts("doc", "Another answer");
         assert_eq!(*starts, *top_level_block_starts("Another answer"));
         assert_ne!(rewritten.epoch, streamed.epoch);
-        assert_ne!(state.block_starts("other", "").1.source_id, streamed.source_id);
+        assert_ne!(
+            state.block_starts("other", "").1.source_id,
+            streamed.source_id
+        );
     }
 }

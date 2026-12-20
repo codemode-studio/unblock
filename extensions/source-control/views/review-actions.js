@@ -10,6 +10,7 @@ const {
   openUrl,
   shortcuts,
 } = require("./view");
+const { itemTab } = require("./review-items");
 
 const destinations = {
   github: "Open on GitHub",
@@ -85,12 +86,7 @@ module.exports = (input, state, issue) => {
   function openRevert() {
     const revert = input.review.revert();
     dismiss();
-    input.open({
-      kind: "pull-request",
-      id: "request-" + revert.url,
-      url: revert.url,
-      title: "#" + revert.number,
-    });
+    input.open(itemTab("pull-request", revert));
   }
   const linked = issue ? issues.includes(issue) : primary;
   const linkAction = issue
@@ -100,8 +96,14 @@ module.exports = (input, state, issue) => {
         linked ? "Unlink from this thread" : "Link to this thread",
         () => input.review.setIssueLinked(issue, !linked),
       )
-    : primary
+    : (input.review.linked ?? primary) && input.review.unlink
       ? action("unlink", "link", "Unlink from this thread", input.review.unlink)
+      : null;
+  const checkoutAction =
+    !issue && input.review.checkout && !state.wide
+      ? action("checkout", "branch", "Check out branch", () => {
+          state.confirmCheckout = true;
+        })
       : null;
   const draftAction =
     !issue && input.review.canDraft
@@ -128,7 +130,7 @@ module.exports = (input, state, issue) => {
       side: "bottom",
       align: "end",
       gap: 4,
-      focusReturn: "composer-" + input.threadId,
+      focusReturn: input.threadId ? "composer-" + input.threadId : anchor,
       onDismiss: dismiss,
     },
     [
@@ -141,6 +143,7 @@ module.exports = (input, state, issue) => {
           issue ? () => input.review.refreshIssue(issue) : input.review.refresh,
         ),
         draftAction,
+        checkoutAction,
         canAttach ? menuDivider() : null,
         canAttach
           ? action(

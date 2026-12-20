@@ -20,6 +20,7 @@ const {
   iconButton,
   label,
   menuItem,
+  openUrl,
   radius,
   row,
 } = require("./view");
@@ -63,6 +64,7 @@ const ctx = {
   localMachine: null,
   space: null,
   spaceKey: null,
+  localSetting,
   get preferences() {
     return Object.fromEntries(settings.local.map(({ id, value }) => [id, value]));
   },
@@ -126,6 +128,7 @@ const settings = {
   localUi: { pages: [], sections: [] },
   links: [],
   target: null,
+  scope: null,
   remote: null,
   remoteUi: null,
   pendingRemoteUi: null,
@@ -162,6 +165,20 @@ const handoff = {
 };
 
 const pages = new Map();
+const inlinePages = new Set(["inbox", "bots", "machines"]);
+let external;
+
+function openExternal(url) {
+  if (/^https?:\/\//.test(url)) external = { key: "source-external-" + ++serial, url };
+}
+
+function externalLink() {
+  if (!external) return null;
+  const link = external;
+  external = null;
+  return openUrl({ ...link, autoOpen: true }, [box({ w: 0, h: 0 })]);
+}
+
 const loaders = {
   setup: () => require("./setup"),
   machines: () => require("./machines"),
@@ -174,8 +191,11 @@ let iconsKey, viewsKey;
 let appearance = "dark",
   themeKey,
   appliedTheme;
+function localSetting(id) {
+  return settings.local.find((entry) => entry.id === id);
+}
 function resolveTheme() {
-  const selected = settings.local.find((entry) => entry.id === "themes.selected")?.value;
+  const selected = localSetting("themes.selected")?.value;
   const scheme =
     selected?.scheme === "light" || selected?.scheme === "dark" ? selected.scheme : appearance;
   const id = selected?.[scheme];
@@ -248,7 +268,7 @@ function extensionChanges(events) {
     }
   }
   ctx.extensionStates = extensionStates;
-  const selected = settings.local.find((e) => e.id === "themes.selected")?.value;
+  const selected = localSetting("themes.selected")?.value;
   if (
     events.some((event) => {
       const owner = event.status?.id ?? event.id;
@@ -269,6 +289,7 @@ function extensionChanges(events) {
   if (currentPage === "inbox" && events.some((event) => event._tag !== "Snapshot")) fetchInbox();
   if (!enabled(currentDialog)) currentDialog = null;
   if (!enabled(currentPage)) {
+    hidePage(currentPage);
     currentPage = null;
     inbox.follow = false;
   }
@@ -315,16 +336,13 @@ function setupFailure() {
   });
 }
 
-function subscribe(id, input) {
-  const key = "pages:" + ++serial;
-  outgoing.push({ id: key, method: "stream.subscribe", params: { id, input } });
-  return key;
+function subscribe(id, input, space) {
+  return request("stream.subscribe", { id, input }, space);
 }
 
-function unsubscribe(requestId) {
+function unsubscribe(requestId, space) {
   if (!requestId) return;
-  const key = "pages:" + ++serial;
-  outgoing.push({ id: key, method: "@effect/rpc/Interrupt", params: { requestId } });
+  request("@effect/rpc/Interrupt", { requestId }, space);
 }
 
 const updates = { key: null, state: null, quit: false, pending: null };
@@ -347,9 +365,10 @@ function updateTitle() {
   return updateStep()?.title ?? "Updates";
 }
 
-function openAbout() {
+function openSettings(group, machine) {
   open("settings");
-  settings.group = "about";
+  settings.group = group;
+  if (machine) selectMachine(machine);
 }
 
 function followUpdates() {
@@ -368,18 +387,22 @@ function updatesFrame(frame) {
   return true;
 }
 
-function request(method, params) {
+function request(method, params, space) {
   const key = "pages:" + ++serial;
-  outgoing.push({ id: key, method, params });
+  outgoing.push({ id: key, method, params, ...(space ? { space } : {}) });
   return key;
 }
 
-function invoke(id, input) {
-  return request("command.invoke", { id, input });
+function invoke(id, input, space) {
+  return request("command.invoke", { id, input }, space);
 }
 
 function close(result) {
   if (currentDialog) {
+    if (currentDialog === "settings") {
+      clearSettingsScope();
+      if (currentPage === "machines") pages.get("machines")?.refresh();
+    }
     if (currentDialog === "setup" && result?.completed) completeSetup();
     if (currentDialog === "palette") paletteView.closed();
     currentDialog = null;
@@ -388,11 +411,18 @@ function close(result) {
   showThread();
 }
 
+function hidePage(page) {
+  if (page === "inbox") inboxController.hide();
+  else pages.get(page)?.hide?.();
+}
+
 function showThread() {
+  if (currentDialog === "settings") clearSettingsScope();
   if (currentDialog === "palette") paletteView.closed();
   currentDialog = null;
   setupCheck = null;
   inbox.follow = false;
+  hidePage(currentPage);
   currentPage = null;
 }
 
@@ -648,7 +678,7 @@ function fetchSettings() {
     settings.uiKey = invoke("settings.ui", {});
   }
   fetchMachine();
-  if (settings.group !== "spaces" && !ctx.space && !ctx.spaceKey)
+  if ((settings.group !== "spaces" || settings.scope?.reconnecting) && !ctx.space && !ctx.spaceKey)
     ctx.spaceKey = invoke("spaces.current", {});
   if (enabled("machines")) settings.linksKey = invoke("machines.links", {});
 }
@@ -656,15 +686,85 @@ function fetchSettings() {
 function invokeSetting(command, input, target = settings.target) {
   return target?.remote
     ? invoke("machines.call", { machine: target.machine, command, input })
-    : invoke(command, input);
+    : invoke(command, input, target?.app ? undefined : settings.scope?.stream);
+}
+
+function clearSettingsScope() {
+  const scope = settings.scope;
+  if (!scope) return;
+  settingsView.onTargetChange();
+  unsubscribe(scope.stream, scope.stream);
+  settings.scope = null;
+  settings.editingId = null;
+  settings.writeKey = settings.writeId = settings.writeTarget = null;
+}
+
+function selectSettingsSpace(space) {
+  if (!ctx.connected || settings.target?.remote || settings.writeKey || settings.editingId) return;
+  if (settings.scope) clearSettingsScope();
+  else settingsView.onTargetChange();
+  settings.error = settings.initialProjectId = null;
+  settings.requested = settings.remoteKey = settings.remoteUiKey = settings.pendingRemoteUi = null;
+  if (space && space.id === ctx.space?.id) return;
+  if (!space) {
+    settings.scope = { space: null, listKey: invoke("settings.list", { layer: "user" }) };
+    return;
+  }
+  const stream = subscribe(
+    "settings.changes",
+    {},
+    {
+      current: ctx.space.id,
+      id: space.id,
+      path: space.path,
+    },
+  );
+  settings.scope = { space, stream };
+}
+
+function receiveSettingsScope(frame) {
+  const scope = settings.scope;
+  if (!scope || !frame.id) return false;
+  if (frame.id === scope.listKey) {
+    scope.listKey = null;
+    if (!Array.isArray(frame.result) || frame.result.some((entry) => entry.layer === "space")) {
+      settings.error = rpc.reason(frame.error, "Unable to read machine defaults.");
+      scope.items = null;
+    } else scope.items = visibleSettings(frame.result);
+    return true;
+  }
+  if (frame.id !== scope.stream) return false;
+  if (!frame.chunk) {
+    settingsView.onTargetChange();
+    settings.error = settings.writeKey
+      ? lostSetting
+      : rpc.reason(frame.error, "Unable to connect to this space. Select a space to try again.");
+    settings.editingId = settings.writeKey = settings.writeTarget = settings.writeId = null;
+    scope.items = scope.stream = null;
+    return true;
+  }
+  for (const { item } of frame.result) {
+    if (item._tag === "Snapshot") {
+      scope.items = visibleSettings(item.settings);
+      scope.ui = { pages: item.pages ?? [], sections: item.sections ?? [] };
+    } else if (item._tag === "Changed" && scope.items) {
+      scope.items = updateSetting(scope.items, item.setting);
+    }
+  }
+  return true;
+}
+
+function updateSetting(items, setting) {
+  return visibleSettings(items.map((entry) => (entry.id === setting.id ? setting : entry)));
 }
 
 function showSettings(target, items = null, ui = null) {
+  if (settings.scope) clearSettingsScope();
+  else settingsView.onTargetChange();
   if (target?.remote) settings.initialProjectId = null;
   settings.target = target;
   settings.remote = items;
   settings.remoteUi = target?.remote ? (ui ?? { pages: [], sections: [] }) : null;
-  settingsView.onTargetChange();
 }
 
 function selectMachine(target) {
@@ -672,9 +772,21 @@ function selectMachine(target) {
   settings.error = null;
   settings.pendingRemoteUi = null;
   settings.requested = target?.remote ? target : null;
-  settings.remoteKey = settings.requested ? invokeSetting("settings.list", {}, target) : null;
+  settings.remoteKey = settings.requested
+    ? invokeSetting("settings.list", { layer: "user" }, target)
+    : null;
   settings.remoteUiKey = settings.requested ? invokeSetting("settings.ui", {}, target) : null;
   if (!settings.requested) showSettings(target);
+}
+
+function refreshMachineDefaults() {
+  if (!ctx.connected) return;
+  if (settings.target?.remote && !settings.remoteKey) {
+    settings.requested = settings.target;
+    settings.remoteKey = invokeSetting("settings.list", { layer: "user" });
+  } else if (settings.scope?.space === null && !settings.scope.listKey) {
+    settings.scope.listKey = invoke("settings.list", { layer: "user" });
+  }
 }
 
 function settingResult(frame, target = settings.target) {
@@ -695,8 +807,10 @@ function fetchHandoff(threadId) {
 
 function open(page, initialProjectId) {
   if (!enabled(page)) return;
+  if (currentDialog === "settings") clearSettingsScope();
   setupCheck = null;
-  if (["inbox", "bots", "extensions", "machines"].includes(page)) {
+  if (inlinePages.has(page)) {
+    if (currentPage !== page) hidePage(currentPage);
     currentDialog = null;
     currentPage = page;
   } else currentDialog = page;
@@ -705,7 +819,7 @@ function open(page, initialProjectId) {
     settings.group = "spaces";
     settings.filter = "";
     settings.editingId = null;
-    selectMachine(null);
+    selectMachine(ctx.localMachine ?? undefined);
     spaceManager.start(page === "new-space");
     fetchSettings();
     return;
@@ -721,6 +835,7 @@ function open(page, initialProjectId) {
           enabled,
           ctx,
           open,
+          openSettings,
           close: (result) => {
             if (active() === page) close(result);
           },
@@ -740,7 +855,7 @@ function open(page, initialProjectId) {
     settings.initialProjectId = initialProjectId;
     settings.group = initialProjectId ? "projects" : page === "providers" ? page : "general";
     settingsView.onOpen();
-    selectMachine(initialProjectId ? ctx.localMachine : null);
+    selectMachine(ctx.localMachine ?? undefined);
     fetchSettings();
     return;
   }
@@ -768,6 +883,7 @@ function toggle(page) {
 
 function togglePalette(available) {
   if (currentDialog === "palette") return close();
+  if (currentDialog === "settings") clearSettingsScope();
   setupCheck = null;
   currentDialog = "palette";
   paletteView.open(available);
@@ -782,7 +898,7 @@ function receive(frame) {
       appliedTheme = null;
       return true;
     }
-    const selected = settings.local.find((entry) => entry.id === "themes.selected")?.value;
+    const selected = localSetting("themes.selected")?.value;
     return {
       palette: frame.result.colors,
       typography: {
@@ -816,7 +932,7 @@ function receive(frame) {
   if (updates.pending && frame.id === updates.pending.key) {
     const { command } = updates.pending;
     updates.pending = null;
-    if (frame.error) openAbout();
+    if (frame.error) openSettings("about");
     else if (command === "updater.restart") updates.quit = true;
     return true;
   }
@@ -841,6 +957,7 @@ function receive(frame) {
   const spaceResult = spaceManager.receive(frame);
   if (spaceResult) return spaceResult;
   for (const page of pages.values()) if (page.receive(frame)) return true;
+  if (inboxController.receive(frame)) return true;
   if (frame.id === usage.key) {
     usage.key = null;
     if (frame.error) usage.error = rpc.reason(frame.error, "Unable to read usage.");
@@ -1008,6 +1125,10 @@ function receive(frame) {
   if (frame.id === ctx.spaceKey) {
     ctx.spaceKey = null;
     ctx.space = frame.result?.space ?? null;
+    if (settings.scope?.reconnecting) {
+      if (ctx.space || !settings.scope.space) selectSettingsSpace(settings.scope.space);
+      else settings.error = rpc.reason(frame.error, "Unable to restore the selected space.");
+    }
     return true;
   }
   if (frame.id === ctx.machineKey) {
@@ -1016,8 +1137,7 @@ function receive(frame) {
     if (
       ctx.localMachine &&
       currentDialog === "settings" &&
-      settings.initialProjectId &&
-      !settings.target &&
+      settings.target === undefined &&
       !settings.requested
     )
       settings.target = ctx.localMachine;
@@ -1097,6 +1217,7 @@ function receive(frame) {
     return true;
   }
 
+  if (receiveSettingsScope(frame)) return true;
   if (frame.id === settings.stream) {
     settings.subscribed = !!frame.chunk;
     if (!frame.chunk) {
@@ -1121,11 +1242,11 @@ function receive(frame) {
           outgoing.push({ id: extensionWatch, method: "extension.watch" });
         }
       } else if (item._tag === "Changed") {
-        settings.local = visibleSettings(
-          settings.local.map((entry) => (entry.id === item.setting.id ? item.setting : entry)),
-        );
+        settings.local = updateSetting(settings.local, item.setting);
       }
     }
+    if (settings.scope?.space === null)
+      settings.scope.listKey = invoke("settings.list", { layer: "user" });
     resolveTheme();
     return true;
   }
@@ -1151,6 +1272,7 @@ function receive(frame) {
     const result = settingResult(frame, target);
     if (!Array.isArray(result))
       settings.error = rpc.reason(frame.error, "Unable to read settings on this machine.");
+    else if (target === settings.target && !ui) settings.remote = visibleSettings(result);
     else showSettings(target, visibleSettings(result), ui);
     return true;
   }
@@ -1211,14 +1333,21 @@ function receive(frame) {
         : rpc.reason(frame.error, "Unable to update setting.");
     } else {
       settings.error = null;
-      const scope = target?.remote ? "remote" : "local";
-      settings[scope] = settings[scope].map((entry) => (entry.id === id ? result : entry));
+      const scope = target?.app ? null : settings.scope;
+      if (scope?.items) {
+        if (!scope.space && result.layer === "space")
+          scope.listKey = invoke("settings.list", { layer: "user" });
+        else scope.items = updateSetting(scope.items, result);
+      } else if (target?.remote) {
+        if (result.layer === "space") refreshMachineDefaults();
+        else settings.remote = updateSetting(settings.remote, result);
+      } else settings.local = updateSetting(settings.local, result);
       if (id === "machines.name" && !settings.target?.remote) {
         if (settings.target) settings.target = { ...settings.target, name: result.value };
         ctx.localMachine = null;
         fetchMachine();
       }
-      if (scope === "local" && id === "themes.selected") resolveTheme();
+      if (!scope && !target?.remote && id === "themes.selected") resolveTheme();
       settingsView.saved(id);
     }
     return true;
@@ -1311,6 +1440,7 @@ function disconnect() {
   setupSave = null;
   spaceManager.disconnect();
   for (const page of pages.values()) page.disconnect();
+  inboxController.disconnect();
   ctx.connected = false;
   outgoing.length = 0;
   providersKey = null;
@@ -1352,6 +1482,11 @@ function disconnect() {
 
   settings.stream = null;
   settings.subscribed = false;
+  if (settings.scope) {
+    settings.editingId = null;
+    settings.scope.items = settings.scope.stream = settings.scope.listKey = null;
+    settings.scope.reconnecting = true;
+  }
   settings.listKey = null;
   settings.uiKey = null;
   settings.linksKey = null;
@@ -1392,10 +1527,14 @@ function defaultAccessMode(projectId) {
   );
 }
 
-const renderInbox = inboxView({
+const inboxController = inboxView({
   inbox,
   ctx,
   invoke,
+  call: (method, id, input) => request(method, { id, input }),
+  interrupt: unsubscribe,
+  enabled,
+  openExternal,
   fetchInbox,
   listInbox,
   pickModel,
@@ -1492,7 +1631,7 @@ function selectedBot() {
   return currentPage === "bots" ? bots.items.find((b) => b.id === bots.selectedId) : null;
 }
 
-function botInspector() {
+function botInspector(chrome, sidebar) {
   const selected = selectedBot();
   if (!selected) return null;
   const current = ctx.threads.get(selected.threadId);
@@ -1503,6 +1642,8 @@ function botInspector() {
     working: !!current?.working,
     connected: ctx.connected,
     automationsEnabled: enabled("automations"),
+    chrome,
+    sidebar,
   });
 }
 
@@ -1847,6 +1988,7 @@ function renderBots(chrome) {
             activities: bots.activityByBot.get(selected.id) ?? [],
             hiddenModels: ctx.preferences["threads.hiddenModels"],
             modelPresets: ctx.preferences["threads.modelPresets"],
+            hasSpacePresets: localSetting("threads.modelPresets")?.layer === "space",
             modelOrder: ctx.preferences["threads.modelOrder"],
             connected: ctx.connected,
           },
@@ -1870,14 +2012,16 @@ const settingsView = require("./settings")({
     outgoing.push({ id, method: "kernel.status" });
     return id;
   },
-  subscribe,
-  unsubscribe,
+  subscribe: (id, input) => subscribe(id, input, settings.scope?.stream),
+  unsubscribe: (id) => unsubscribe(id, settings.scope?.stream),
   updates: () => updates.state,
   quit: () => {
     updates.quit = true;
   },
   unwrap: (frame) => settingResult(frame),
   selectMachine,
+  selectSettingsSpace,
+  refreshMachineDefaults,
   close,
 });
 
@@ -2084,7 +2228,7 @@ function render(chrome, select, thread) {
   activeThread = thread ?? null;
   if (!currentPage) return null;
   if (pages.has(currentPage)) return pages.get(currentPage).render(chrome);
-  if (currentPage === "inbox") return renderInbox(chrome);
+  if (currentPage === "inbox") return inboxController.render(chrome);
   if (currentPage === "bots") return renderBots(chrome);
   return null;
 }
@@ -2098,6 +2242,9 @@ function dialog(chrome) {
 }
 
 function sync(snapshot, usageOpen) {
+  ctx.projects = snapshot?.live?.projects ?? snapshot?.projectById ?? new Map();
+  ctx.projectById = snapshot?.projectById ?? new Map();
+  ctx.projectsReady = snapshot?.live?.projectsReady !== false;
   const reconnecting = !ctx.connected && snapshot?.live?.connected;
   ctx.connected = !!snapshot?.live?.connected;
   if (reconnecting) {
@@ -2116,7 +2263,7 @@ function sync(snapshot, usageOpen) {
     fetchSettings();
     if (settings.target?.remote) {
       settings.requested = settings.target;
-      settings.remoteKey = invokeSetting("settings.list", {});
+      settings.remoteKey = invokeSetting("settings.list", { layer: "user" });
       settings.remoteUiKey = invokeSetting("settings.ui", {});
     }
   }
@@ -2124,8 +2271,6 @@ function sync(snapshot, usageOpen) {
   ctx.addSidebarProject = snapshot?.live?.addProject;
   ctx.openAddProject = snapshot?.live?.addProjectFromPage;
   ctx.projectsChanged = snapshot?.live?.projectsChanged;
-  ctx.projects = snapshot?.live?.projects ?? snapshot?.projectById ?? new Map();
-  ctx.projectById = snapshot?.projectById ?? new Map();
   ctx.threads = snapshot?.threads ?? new Map();
   ctx.now = snapshot?.now ?? Date.now();
 }
@@ -2145,6 +2290,7 @@ module.exports = {
   setupNotice: () => setupNotice?.(),
   render,
   overlay: (chrome) =>
+    externalLink() ??
     botRoutineModal.render(ctx.connected) ??
     botMemoryModal.render(ctx.connected) ??
     newBotModal.render(chrome, ctx.connected, ctx.preferences["threads.modelPresets"]),
@@ -2160,17 +2306,19 @@ module.exports = {
   active,
   dialog,
   session: () => ({
+    ...botInspectorView.session(),
     page: currentPage,
     bot: currentPage === "bots" ? bots.selectedId : null,
     inbox: { source: inbox.source, views: inbox.views, listWidth: inbox.listWidth },
   }),
   restore(saved) {
     ctx.persistent = true;
+    botInspectorView.restore(saved);
     const kept = saved?.inbox;
     if (typeof kept?.source === "string") inbox.source = kept.source;
     if (kept?.views && typeof kept.views === "object") inbox.views = kept.views;
     if (Number.isFinite(kept?.listWidth)) inbox.listWidth = kept.listWidth;
-    if (["inbox", "bots", "extensions", "machines"].includes(saved?.page)) {
+    if (inlinePages.has(saved?.page)) {
       if (saved.page === "bots" && typeof saved.bot === "string") bots.selectedId = saved.bot;
       currentPage = saved.page;
     }
@@ -2184,7 +2332,7 @@ module.exports = {
   update() {
     const step = updateStep();
     if (!step) {
-      if (updates.state?.phase === "unsupported" || !updates.state) openAbout();
+      if (updates.state?.phase === "unsupported" || !updates.state) openSettings("about");
       return;
     }
     updates.pending = {
@@ -2203,6 +2351,7 @@ module.exports = {
   fetchBots,
   watchSettings,
   preferences: () => settings.local,
+  localSetting,
   botRoster: () => bots.items,
   selectedBot,
   botThread(id, threadId) {

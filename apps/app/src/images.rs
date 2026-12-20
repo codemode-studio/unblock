@@ -1,4 +1,5 @@
 use base64::{Engine, engine::general_purpose::STANDARD};
+use qrcodegen::{QrCode, QrCodeEcc};
 use rune::{Image, ImageCache, Pixels};
 use std::{
     cell::RefCell,
@@ -30,6 +31,9 @@ const PROJECT_ICONS: [(&str, &[u8]); 4] = [
 ];
 
 const MAX_CACHED_IMAGES: usize = 128;
+const MAX_QR_PAYLOAD_BYTES: usize = 2048;
+const QR_QUIET_ZONE_MODULES: usize = 4;
+const QR_TARGET_MIN_PX: usize = 376;
 
 struct Loaded {
     revision: Arc<AtomicU64>,
@@ -114,8 +118,26 @@ pub fn serve_fixture_file(path: impl Into<PathBuf>, src: String) {
 }
 
 pub fn resolve_image(src: &str, cwd: Option<&str>) -> Option<Image> {
+    if src.contains('\0') {
+        return None;
+    }
+    if let Some(payload) = src.strip_prefix("qr:") {
+        if payload.is_empty() || payload.len() > MAX_QR_PAYLOAD_BYTES {
+            return None;
+        }
+        return LOADED.with(|loaded| {
+            let key = format!("qr:{}", sha256_hex(payload.as_bytes()));
+            if let Some(entry) = loaded.handles.borrow().get(&key) {
+                return entry.clone();
+            }
+            let img =
+                render_qr_rgba(payload).map(|(side, rgba)| loaded.cache.rgba(side, side, rgba));
+            loaded.handles.borrow_mut().insert(key, img.clone());
+            img
+        });
+    }
     let trimmed = src.trim();
-    if trimmed.is_empty() || trimmed.contains('\0') {
+    if trimmed.is_empty() {
         return None;
     }
     let fixture = resolve_local_path(trimmed, cwd)
@@ -140,7 +162,7 @@ pub fn resolve_image(src: &str, cwd: Option<&str>) -> Option<Image> {
             return once(format!("builtin:{trimmed}"), &|| Some(cache.load(bytes)));
         }
         if trimmed.starts_with("data:") {
-            let key = format!("data:{}", blake3_hex(trimmed.as_bytes()));
+            let key = format!("data:{}", sha256_hex(trimmed.as_bytes()));
             return once(key, &|| decode_data_url(cache, trimmed));
         }
         once(
@@ -174,6 +196,7 @@ pub fn resolve_local_path(src: &str, cwd: Option<&str>) -> Option<PathBuf> {
         || trimmed.starts_with("https://")
         || trimmed.starts_with("mailto:")
         || trimmed.starts_with("data:")
+        || trimmed.starts_with("qr:")
         || trimmed.starts_with('#')
     {
         return None;
@@ -236,11 +259,45 @@ fn hex_val(b: u8) -> Option<u8> {
     }
 }
 
-fn blake3_hex(bytes: &[u8]) -> String {
+fn render_qr_rgba(payload: &str) -> Option<(u32, Vec<u8>)> {
+    if payload.is_empty() || payload.len() > MAX_QR_PAYLOAD_BYTES {
+        return None;
+    }
+    let qr = QrCode::encode_text(payload, QrCodeEcc::Medium).ok()?;
+    let qr_size = usize::try_from(qr.size()).ok()?;
+    let total_modules = qr_size + QR_QUIET_ZONE_MODULES * 2;
+    let raw_scale = QR_TARGET_MIN_PX.div_ceil(total_modules).max(2);
+    let module_px = raw_scale + (raw_scale & 1);
+    let side = total_modules.checked_mul(module_px)?;
+    let side_u32 = u32::try_from(side).ok()?;
+
+    let mut rgba = vec![255u8; side.checked_mul(side)?.checked_mul(4)?];
+    for my in 0..qr_size {
+        let py_base = (my + QR_QUIET_ZONE_MODULES) * module_px;
+        for mx in 0..qr_size {
+            if !qr.get_module(mx as i32, my as i32) {
+                continue;
+            }
+            let px_base = (mx + QR_QUIET_ZONE_MODULES) * module_px;
+            for dy in 0..module_px {
+                let row_offset = ((py_base + dy) * side + px_base) * 4;
+                for dx in 0..module_px {
+                    let i = row_offset + dx * 4;
+                    rgba[i] = 0;
+                    rgba[i + 1] = 0;
+                    rgba[i + 2] = 0;
+                }
+            }
+        }
+    }
+    Some((side_u32, rgba))
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
     use sha2::{Digest, Sha256};
     let digest = Sha256::digest(bytes);
-    let mut out = String::with_capacity(16);
-    for b in &digest[..8] {
+    let mut out = String::with_capacity(64);
+    for b in &digest {
         use std::fmt::Write;
         let _ = write!(out, "{b:02x}");
     }
@@ -298,5 +355,106 @@ mod tests {
         ];
         std::fs::remove_dir_all(&base).unwrap();
         assert_eq!(results, [true, true, false, false, false, false]);
+    }
+
+    #[test]
+    fn qr_images_render_literal_utf8_with_quiet_zone_bounds_and_digest_cache() {
+        assert!(resolve_image("qr:", None).is_none());
+        assert!(resolve_image("qr:bad\0payload", None).is_none());
+        assert!(resolve_local_path("qr:https://example.ts.net/route", Some("/tmp")).is_none());
+
+        let over_limit = format!("qr:{}", "a".repeat(MAX_QR_PAYLOAD_BYTES + 1));
+        assert!(resolve_image(&over_limit, None).is_none());
+
+        let at_limit = format!("qr:{}", "a".repeat(MAX_QR_PAYLOAD_BYTES));
+        let max_img = resolve_image(&at_limit, None).expect("max payload should resolve");
+        let [mw, mh] = max_img.wait().expect("max payload should decode");
+        assert_eq!(mw, mh);
+        assert!(mw >= QR_TARGET_MIN_PX as u32);
+
+        let payload = "https://mac.tail12345.ts.net/route?token=secret%20value#café ";
+        let src = format!("qr:{payload}");
+        let img = resolve_image(&src, Some("/a")).expect("valid qr payload");
+        let cached = resolve_image(&src, Some("/b")).expect("cached qr payload");
+        assert_eq!(img.id(), cached.id());
+
+        let expected_key = format!("qr:{}", sha256_hex(payload.as_bytes()));
+        LOADED.with(|loaded| {
+            let handles = loaded.handles.borrow();
+            assert!(handles.get(&expected_key).is_some());
+            assert!(handles.map.keys().all(|k| !k.contains("secret")));
+        });
+
+        let decoded_variant = resolve_image(
+            "qr:https://mac.tail12345.ts.net/route?token=secret value#café ",
+            None,
+        )
+        .expect("decoded variant");
+        let trimmed_variant = resolve_image(
+            "qr:https://mac.tail12345.ts.net/route?token=secret%20value#café",
+            None,
+        )
+        .expect("trimmed variant");
+        assert_ne!(img.id(), decoded_variant.id());
+        assert_ne!(img.id(), trimmed_variant.id());
+
+        let [w, h] = img.wait().expect("qr image decodes");
+        assert_eq!(w, h);
+        assert!(w >= QR_TARGET_MIN_PX as u32);
+        assert!(w.is_multiple_of(2));
+
+        let qr = QrCode::encode_text(payload, QrCodeEcc::Medium).unwrap();
+        let qr_size = qr.size() as usize;
+        let total_modules = qr_size + QR_QUIET_ZONE_MODULES * 2;
+        let side = w as usize;
+        assert!(side.is_multiple_of(total_modules));
+        let module_px = side / total_modules;
+        assert!(module_px >= 2 && module_px.is_multiple_of(2));
+
+        img.with_mip(0, |mw, mh, px| {
+            assert_eq!((mw as usize, mh as usize), (side, side));
+            let pixel = |x: usize, y: usize| {
+                let i = (y * side + x) * 4;
+                [px[i], px[i + 1], px[i + 2], px[i + 3]]
+            };
+            let white = [255, 255, 255, 255];
+            let black = [0, 0, 0, 255];
+
+            let quiet_px = QR_QUIET_ZONE_MODULES * module_px;
+            for y in 0..side {
+                for x in 0..side {
+                    if x < quiet_px || x >= side - quiet_px || y < quiet_px || y >= side - quiet_px
+                    {
+                        assert_eq!(pixel(x, y), white, "quiet zone must be pure white");
+                    }
+                }
+            }
+            for my in 0..qr_size {
+                for mx in 0..qr_size {
+                    let expected = if qr.get_module(mx as i32, my as i32) {
+                        black
+                    } else {
+                        white
+                    };
+                    let x0 = (mx + QR_QUIET_ZONE_MODULES) * module_px;
+                    let y0 = (my + QR_QUIET_ZONE_MODULES) * module_px;
+                    assert_eq!(pixel(x0, y0), expected);
+                    assert_eq!(pixel(x0 + module_px - 1, y0 + module_px - 1), expected);
+                }
+            }
+        })
+        .expect("mip 0 available");
+
+        img.with_mip(1, |mw, mh, px| {
+            assert_eq!((mw as usize, mh as usize), (side / 2, side / 2));
+            assert!(mw >= 188);
+            for &rgba in px.as_chunks::<4>().0 {
+                assert!(
+                    rgba == [0, 0, 0, 255] || rgba == [255, 255, 255, 255],
+                    "1x mip must stay pure black/white without gray module seams: {rgba:?}"
+                );
+            }
+        })
+        .expect("mip 1 available");
     }
 }

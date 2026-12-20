@@ -8,6 +8,7 @@ fn management_stream(rx: &Receiver<Value>, name: &str) -> String {
 #[test]
 fn management_extensions_protect_required_entries_and_review_only_the_selected_change() {
     let (mut rt, rx) = live_header();
+    rt.set_viewport((1600., 1240.), 1.);
     workspace_action(&mut rt, "open-extensions");
     rt.frame(0.2);
     let list = next_page_rpc(&rx, "extensions.list");
@@ -28,7 +29,28 @@ fn management_extensions_protect_required_entries_and_review_only_the_selected_c
     );
     assert_eq!(rect(&rt, "page-extensions-header")[3], 48.);
     assert_eq!(rect(&rt, "extension-terminal")[3], 56.);
-    assert!((rect(&rt, "extension-terminal")[2] - 319.).abs() < 1.);
+    let dialog = rect(&rt, "page-extensions");
+    let card = rect(&rt, "extension-terminal");
+    assert!(
+        card[2] * 3. < dialog[2] && card[2] * 4. > dialog[2],
+        "three columns: {card:?}"
+    );
+    rt.set_viewport((900., 784.), 1.);
+    rt.frame(0.3);
+    let dialog = rect(&rt, "page-extensions");
+    let card = rect(&rt, "extension-terminal");
+    assert!(
+        dialog[0] >= 16. && dialog[0] + dialog[2] <= 884.,
+        "{dialog:?}"
+    );
+    assert!(
+        dialog[1] >= 16. && dialog[1] + dialog[3] <= 768.,
+        "{dialog:?}"
+    );
+    assert!(
+        card[2] * 2. < dialog[2] && card[2] * 3. > dialog[2],
+        "two columns: {card:?}"
+    );
     assert_eq!(rect(&rt, "extension-terminal-toggle")[2..], [26., 16.]);
     assert!(rt.find("extension-threads-toggle").is_none());
     assert!(shows(&rt, "private-sample"));
@@ -102,39 +124,170 @@ fn management_extensions_protect_required_entries_and_review_only_the_selected_c
     rt.frame(0.2);
 }
 
+fn management_open_extensions(rt: &mut Runtime<Window>, rx: &Receiver<Value>) {
+    workspace_action(rt, "open-extensions");
+    rt.frame(0.2);
+    let list = next_page_rpc(rx, "extensions.list");
+    management_stream(rx, "extensions.changes");
+    reply(rt, &list, json!([]));
+}
+
+fn management_add_from(rt: &mut Runtime<Window>, source: &str) {
+    rt.click("extensions-add");
+    rt.frame(0.2);
+    rt.click(&format!("extensions-add-{source}"));
+    rt.frame(0.2);
+    assert!(rt.find("extensions-add-menu").is_none());
+    assert!(rt.find("extension-source-dialog").is_some());
+    assert!(rt.find("page-extensions").is_some());
+    assert_eq!(focused(rt).as_deref(), Some("extension-source"));
+}
+
 #[test]
-fn management_create_records_the_generated_extension_and_refreshes_the_list() {
+fn management_extensions_is_a_modal_that_closes_with_its_button_and_escape() {
     let (mut rt, rx) = live_header();
-    workspace_action(&mut rt, "open-extensions");
-    rt.frame(0.2);
-    let list = next_page_rpc(&rx, "extensions.list");
-    management_stream(&rx, "extensions.changes");
-    reply(&mut rt, &list, json!([]));
-    rt.click("extensions-new");
-    rt.frame(0.2);
-    rt.click("extension-id");
-    rt.paste("hello");
-    rt.frame(0.2);
-    rt.click("extension-create");
-    let create = next_page_rpc(&rx, "extensions.create");
-    assert_eq!(create["params"]["input"], json!({"id":"hello"}));
-    reply(
-        &mut rt,
-        &create,
-        json!({"id":"hello","path":"/private-sample/hello"}),
+    rt.set_viewport((1600., 1240.), 1.);
+    management_open_extensions(&mut rt, &rx);
+    rt.frame(0.3);
+    let dialog = rect(&rt, "page-extensions");
+    assert!((dialog[0] + dialog[2] / 2. - 800.).abs() < 1., "{dialog:?}");
+    assert!((dialog[1] + dialog[3] / 2. - 620.).abs() < 1., "{dialog:?}");
+    assert!(
+        rt.find("header-t").is_some(),
+        "the thread stays behind Extensions"
     );
-    let record = next_page_rpc(&rx, "extensions.commit");
-    assert_eq!(record["params"]["input"], json!({"id":"hello"}));
+    rt.click("extensions-close");
+    rt.frame(0.3);
+    assert!(rt.find("page-extensions").is_none());
+    workspace_action(&mut rt, "open-extensions");
+    rt.frame(0.3);
+    let list = next_page_rpc(&rx, "extensions.list");
+    reply(&mut rt, &list, json!([]));
+    assert!(rt.find("page-extensions").is_some());
+    press(&mut rt, rune::Key::Escape);
+    rt.frame(0.3);
+    assert!(rt.find("page-extensions").is_none());
+}
+
+#[test]
+fn management_adds_extensions_from_each_source_in_a_dialog_over_extensions() {
+    let (mut rt, rx) = live_header();
+    management_open_extensions(&mut rt, &rx);
+    assert!(rt.find("extensions-import").is_none());
+    assert!(shows(&rt, "Add extension"));
+    rt.click("extensions-add");
+    rt.frame(0.2);
+    let menu = rect(&rt, "extensions-add-menu");
+    let trigger = rect(&rt, "extensions-add");
+    assert!(
+        menu[1] > trigger[1] + trigger[3],
+        "the menu opens below Add extension"
+    );
+    assert!((menu[0] + menu[2] - trigger[0] - trigger[2]).abs() < 1.);
+    for text in [
+        "Sources",
+        "Local folder",
+        "Browse a folder on disk",
+        "Git URL",
+        "Clone from a remote URL",
+        "GitHub repository",
+        "Clone GitHub owner/repo",
+    ] {
+        assert!(shows(&rt, text), "{text}");
+    }
+    assert!(!shows(&rt, "New project"));
+    let title = rect(&rt, "extensions-add-git-title");
+    let detail = rect(&rt, "extensions-add-git-detail");
+    assert_eq!(title[1] + title[3] / 2., detail[1] + detail[3] / 2.);
+    assert!(detail[0] > title[0] + title[2]);
+    press(&mut rt, rune::Key::Escape);
+    rt.frame(0.2);
+    assert!(rt.find("extensions-add-menu").is_none());
+    assert!(rt.find("page-extensions").is_some());
+    assert_eq!(focused(&rt).as_deref(), Some("extensions-add"));
+
+    management_add_from(&mut rt, "github");
+    assert!(shows(&rt, "GitHub repository"));
+    assert!(rt.find("extension-id").is_none() && rt.find("extension-name").is_none());
+    rt.paste("donnes/greeting");
+    rt.frame(0.2);
+    rt.click("extension-source-submit");
+    let github = next_page_rpc(&rx, "extensions.import");
+    assert_eq!(
+        github["params"]["input"],
+        json!({"kind":"github","source":"donnes/greeting"})
+    );
+    fail_page_rpc(&mut rt, &github, "Repository unavailable");
+    rt.frame(0.2);
+    assert!(rt.find("extension-source-dialog").is_some());
+    assert!(rt.find("extension-source-error").is_some());
+    assert!(shows(&rt, "Repository unavailable"));
+    assert_eq!(
+        rt.state.text_fields["extension-source"].text,
+        "donnes/greeting"
+    );
+    press(&mut rt, rune::Key::Escape);
+    rt.frame(0.3);
+    assert!(rt.find("extension-source-dialog").is_none());
+    assert!(rt.find("page-extensions").is_some());
+    assert!(!shows(&rt, "Repository unavailable"));
+    assert_eq!(focused(&rt).as_deref(), Some("extensions-add"));
+
+    management_add_from(&mut rt, "git");
+    assert!(shows(&rt, "Git URL"));
+    let url = "https://example.com/donnes/greeting.git";
+    rt.paste(url);
+    rt.frame(0.2);
+    press(&mut rt, rune::Key::Enter);
+    let git = next_page_rpc(&rx, "extensions.import");
+    assert_eq!(git["params"]["input"], json!({"kind":"git","source":url}));
     reply(
         &mut rt,
-        &record,
-        json!({"id":"change","extension":"hello","title":"Add hello","added":2,"removed":0,"reviewed":false,"at":"2026-01-01T12:00:00Z"}),
+        &git,
+        json!({"id":"change","extension":"greeting","title":"Import greeting","added":2,"removed":0,"reviewed":false,"at":"2026-01-01T12:00:00Z"}),
     );
     next_page_rpc(&rx, "extensions.list");
-    assert!(rt.find("extension-form").is_none());
+    rt.frame(0.3);
+    assert!(rt.find("extension-source-dialog").is_none());
+    assert!(rt.find("page-extensions").is_some());
+    assert!(rx.try_recv().is_err(), "import already recorded the change");
+
+    management_add_from(&mut rt, "folder");
+    assert!(shows(&rt, "Local folder"));
+    rt.click("extension-choose-folder");
+    rt.frame(0.05);
+    rt.resolve_file_dialog(Some("/private-sample/greeting".into()))
+        .unwrap();
+    rt.frame(0.1);
+    assert_eq!(
+        rt.state.text_fields["extension-source"].text,
+        "/private-sample/greeting"
+    );
+    rt.click("extension-source-cancel");
+    rt.frame(0.3);
+    assert!(rt.find("extension-source-dialog").is_none());
+    assert!(rx.try_recv().is_err());
+    management_add_from(&mut rt, "folder");
+    assert_eq!(rt.state.text_fields["extension-source"].text, "");
+    rt.paste("/private-sample/greeting");
+    rt.frame(0.2);
+    rt.click("extension-source-submit");
+    let folder = next_page_rpc(&rx, "extensions.import");
+    assert_eq!(
+        folder["params"]["input"],
+        json!({"kind":"folder","source":"/private-sample/greeting"})
+    );
+}
+
+fn listening_machine() -> Value {
+    json!({"name":"private-sample-local","machine":"private-sample-id","listen":{"_tag":"Listening","url":"ws://127.0.0.1:7300/ws"},"addresses":[{"route":"direct","url":"ws://127.0.0.1:7300/ws"}]})
 }
 
 fn management_machines() -> (Runtime<Window>, Receiver<Value>, String) {
+    management_machines_with(listening_machine())
+}
+
+fn management_machines_with(status_result: Value) -> (Runtime<Window>, Receiver<Value>, String) {
     let (mut rt, rx) = live_header();
     workspace_action(&mut rt, "open-machines");
     rt.frame(0.2);
@@ -142,11 +295,7 @@ fn management_machines() -> (Runtime<Window>, Receiver<Value>, String) {
     let links = next_page_rpc(&rx, "machines.links");
     let stream = management_stream(&rx, "machines.access");
     no_loading_text(&rt, "opening machines");
-    reply(
-        &mut rt,
-        &status,
-        json!({"name":"private-sample-local","machine":"private-sample-id","listen":{"_tag":"Listening","url":"private-sample-url"},"addresses":[{"route":"direct","url":"private-sample-url"}]}),
-    );
+    reply(&mut rt, &status, status_result);
     reply(
         &mut rt,
         &links,
@@ -211,38 +360,59 @@ fn management_machines_mask_both_layouts_and_confirm_before_unlinking() {
 }
 
 #[test]
-fn management_pairing_starts_read_only_and_requires_a_separate_reveal_for_codes_and_requests() {
+fn management_sharing_starts_read_only_and_approval_requires_a_revealed_phrase() {
     let (mut rt, rx, stream) = management_machines();
     rt.click("machines-pair");
     rt.frame(0.2);
-    let pair_track = rect(&rt, "pair-kind");
-    let device_tab = rect(&rt, "pair-kind-pair-client");
-    let machine_tab = rect(&rt, "pair-kind-pair-link");
-    assert!(
-        (device_tab[2] - machine_tab[2]).abs() <= 1.
-            && (device_tab[2] + machine_tab[2] + 6. - pair_track[2]).abs() <= 2.,
-        "pair kind segments must fill the full track width: track={pair_track:?} device={device_tab:?} machine={machine_tab:?}"
-    );
+    assert!(rt.find("pair-kind").is_none());
+    for level in [
+        "read-only",
+        "approval-required",
+        "auto-accept-edits",
+        "auto",
+        "full-access",
+    ] {
+        let key = format!("machines-level-{level}");
+        assert!(element(&rt, &key).focusable);
+        rt.click(&key);
+        rt.frame(0.2);
+    }
+    rt.click("machines-level-read-only");
+    rt.frame(0.2);
     assert!(rx.try_recv().is_err());
     rt.click("machines-generate");
     let pair = next_page_rpc(&rx, "machines.pair");
-    assert_eq!(
-        pair["params"]["input"],
-        json!({"level":"read-only","kind":"client"})
-    );
+    assert_eq!(pair["params"]["input"], json!({"level":"read-only"}));
     reply(
         &mut rt,
         &pair,
-        json!({"level":"read-only","code":"secret-pairing-code","expiresAt":4102444800000_i64,"url":"https://tailnet.example"}),
+        json!({"level":"read-only","code":"secret-pairing-code","invitationId":"sample-id","expiresAt":4102444800000_i64,"url":"https://tailnet.example"}),
     );
     assert!(!shows(&rt, "secret-pairing-code"));
+    assert!(rt.find("machines-copy-code").is_some());
+    assert!(rt.find("machines-copy-link").is_some());
+    let access = rect(&rt, "machines-level");
+    let qr = rect(&rt, "machines-qr");
+    assert!(access[0] + access[2] < qr[0]);
+    rt.click("machines-level-full-access");
+    rt.frame(0.2);
+    assert!(rt.find("machines-copy-link").is_none());
+    rt.click("machines-discard");
+    rt.frame(0.2);
+    assert!(rt.find("machines-copy-link").is_some());
+    rt.click("machine-close");
+    rt.frame(0.2);
+    rt.click("machines-pair");
+    rt.frame(0.2);
+    rt.click("machines-revoke");
+    let revoke = next_page_rpc(&rx, "machines.revokeInvitation");
+    assert_eq!(
+        revoke["params"]["input"],
+        json!({"invitationId":"sample-id"})
+    );
+    reply(&mut rt, &revoke, json!({"revoked":true}));
+    rt.frame(0.2);
     assert!(rt.find("machines-copy-code").is_none());
-    rt.click("machines-reveal-code");
-    rt.frame(0.2);
-    assert!(shows(&rt, "secret-pairing-code"));
-    rt.click("machines-reveal-code");
-    rt.frame(0.2);
-    assert!(!shows(&rt, "secret-pairing-code"));
     rt.click("machine-close");
     rt.frame(0.2);
     deliver(
@@ -257,8 +427,6 @@ fn management_pairing_starts_read_only_and_requires_a_separate_reveal_for_codes_
     rt.click("machine-reveal-phrase");
     rt.frame(0.2);
     assert!(shows(&rt, "secret-verify-phrase"));
-    rt.click("machines-level");
-    rt.frame(0.2);
     rt.click("machines-level-auto-accept-edits");
     rt.frame(0.2);
     assert!(rt.find("machines-level-menu").is_none());
@@ -276,6 +444,63 @@ fn management_pairing_starts_read_only_and_requires_a_separate_reveal_for_codes_
     reply(&mut rt, &approve, json!({}));
     rt.frame(0.2);
     assert!(rt.find("machine-request-0").is_none());
+}
+
+#[test]
+fn management_machines_add_uses_the_address_and_code_from_the_same_invitation() {
+    let (mut rt, rx, _) = management_machines();
+    rt.click("machines-add");
+    rt.frame(0.2);
+    rt.click("machine-invite");
+    let code = "ui1-abcdefghijklmnopqrstuvwxyz-abcdefghijklmnop";
+    rt.paste(format!(
+        "unblock://pair?url=ws%3A%2F%2F127.0.0.1%3A7311%2Fws#{code}"
+    ));
+    rt.frame(0.2);
+    rt.click("machines-connect");
+    let link = next_page_rpc(&rx, "machines.link");
+    assert_eq!(
+        link["params"]["input"],
+        json!({"candidates":[{"route":"direct","url":"ws://127.0.0.1:7311/ws"}],"code":code})
+    );
+}
+
+#[test]
+fn management_machines_offer_sharing_without_discovery_and_require_a_route_to_make_a_code() {
+    let (mut rt, rx, _) = management_machines_with(
+        json!({"name":"private-sample-local","machine":"private-sample-id","listen":{"_tag":"Off"},"addresses":[]}),
+    );
+    rt.frame(0.2);
+    assert!(rt.find("machines-nearby").is_none());
+    rt.click("machines-pair");
+    rt.frame(0.2);
+    assert!(rt.find("machines-generate").is_none());
+    rt.click("machines-network-settings");
+    rt.frame(0.2);
+    let list = next_page_rpc(&rx, "settings.list");
+    let ui = next_page_rpc(&rx, "settings.ui");
+    let machine = next_page_rpc(&rx, "machines.status");
+    next_page_rpc(&rx, "spaces.current");
+    let links = next_page_rpc(&rx, "machines.links");
+    reply(&mut rt, &list, json!([machines_listen_setting()]));
+    reply(&mut rt, &ui, standard_settings_ui());
+    reply(
+        &mut rt,
+        &machine,
+        json!({"name":"private-sample-local","machine":"private-sample-id"}),
+    );
+    reply(
+        &mut rt,
+        &links,
+        json!({"links":[{"name":"Other","machine":"another","level":"full-access"}]}),
+    );
+    rt.frame(0.2);
+    assert!(rt.find("setting-toggle-machines.listen").is_some());
+    press(&mut rt, rune::Key::Escape);
+    rt.frame(0.2);
+    let status = next_page_rpc(&rx, "machines.status");
+    reply(&mut rt, &status, listening_machine());
+    assert!(element(&rt, "machines-pair").focusable);
 }
 
 #[test]
@@ -343,6 +568,8 @@ fn management_navigation_follows_extension_availability_without_a_restart() {
         json!({"_tag":"Updated","status":{"id":"machines","state":"disabled"}}),
     );
     assert!(rt.find("Machines").is_none());
+    rt.click("extensions-close");
+    rt.frame(0.3);
     workspace_action(&mut rt, "open-setup");
     rt.frame(0.2);
     assert!(rt.find("page-setup").is_some());

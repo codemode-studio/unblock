@@ -300,6 +300,21 @@ describe("spaces", () => {
           );
           expect(removeDefault).toContain("cannot be removed");
 
+          const named = await onSocket(
+            defaultInfo.socket,
+            Effect.gen(function* () {
+              const unnamed = yield* why(invoke("spaces.create", {}));
+              const { space } = yield* invoke<{ space: SpaceEntry }>("spaces.create", {
+                name: "Work",
+              });
+              const removed = yield* invoke("spaces.remove", { id: space.id });
+              return { unnamed, space, removed };
+            }),
+          );
+          expect(named.unnamed).toContain("name");
+          expect(named.space).toMatchObject({ id: "work-2", name: "Work", description: "" });
+          expect(named.removed).toEqual({ removed: true });
+
           // Concurrent user-layer settings writes across both running kernels do not clobber each other.
           await Promise.all([
             onSocket(

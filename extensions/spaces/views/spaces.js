@@ -2,6 +2,7 @@ const {
   box,
   button,
   col,
+  confirmDialog,
   copyText,
   feedback,
   icon,
@@ -14,6 +15,7 @@ const {
   textField,
   tile,
 } = require("./view");
+const rpc = require("./rpc");
 
 module.exports = function spaces({ ctx, invoke, open }) {
   let entries = [],
@@ -21,6 +23,7 @@ module.exports = function spaces({ ctx, invoke, open }) {
     write,
     opening,
     editor,
+    removing,
     error;
   let version = 0;
 
@@ -29,14 +32,14 @@ module.exports = function spaces({ ctx, invoke, open }) {
   }
 
   function edit(space) {
-    editor = { space, name: space?.name ?? "", id: space?.id ?? "" };
+    editor = { space, name: space?.name ?? "" };
     error = null;
     version++;
   }
 
   function start(create = false) {
     if (!write) {
-      editor = null;
+      editor = removing = null;
       error = null;
       if (create) edit();
     }
@@ -76,10 +79,21 @@ module.exports = function spaces({ ctx, invoke, open }) {
     }
     if (frame.id !== write) return false;
     write = null;
+    if (removing) {
+      const { id } = removing.space;
+      removing = null;
+      if (frame.result?.removed) entries = entries.filter((s) => s.id !== id);
+      else error = rpc.reason(frame.error, "Couldn’t remove the space. Refresh to check it.");
+      refresh();
+      return true;
+    }
     if (!frame.result?.space) {
-      error = editor?.space
-        ? "Couldn’t rename the space. Check your permissions."
-        : "Couldn’t create the space. Check the ID and your permissions.";
+      error = rpc.reason(
+        frame.error,
+        editor?.space
+          ? "Couldn’t save the space. Check your permissions."
+          : "Couldn’t create the space. Check your permissions.",
+      );
       return true;
     }
     const space = frame.result.space;
@@ -93,20 +107,17 @@ module.exports = function spaces({ ctx, invoke, open }) {
   }
 
   function disconnect() {
-    if (write) error = "Connection lost. Check the space before saving again.";
-    write = read = opening = null;
+    if (write)
+      error = removing
+        ? "Connection lost. Refresh to check whether the space was removed."
+        : "Connection lost. Check the space before saving again.";
+    write = read = opening = removing = null;
   }
 
   function valid() {
+    const name = editor.name.trim();
     return (
-      ctx.connected &&
-      !write &&
-      editor.name.trim().length > 0 &&
-      editor.name.trim().length <= 80 &&
-      (editor.space
-        ? editor.name.trim() !== editor.space.name
-        : /^[a-z](?:[a-z0-9-]{0,62}[a-z0-9])?$/.test(editor.id) &&
-          !entries.some((s) => s.id === editor.id))
+      ctx.connected && !write && name.length > 0 && name.length <= 80 && name !== editor.space?.name
     );
   }
 
@@ -114,75 +125,70 @@ module.exports = function spaces({ ctx, invoke, open }) {
     if (!valid()) return;
     if (!opening) read = null;
     error = null;
-    write = invoke(editor.space ? "spaces.update" : "spaces.create", {
-      id: editor.id,
-      name: editor.name.trim(),
-    });
+    const name = editor.name.trim();
+    write = editor.space
+      ? invoke("spaces.update", { id: editor.space.id, name })
+      : invoke("spaces.create", { name });
   }
 
-  function field(key, title, value, onChange) {
-    return col({ gap: 6, grow: 1, minW: 0 }, [
-      label(title, "control", { weight: 500 }),
-      row(
-        {
-          w: "full",
-          h: 32,
-          px: 10,
-          align: "center",
-          fill: "bg-base",
-          radius: radius.lg,
-          shadow: "input",
-        },
-        [
-          textField({
-            id: key,
-            name: title,
-            value,
-            valueVersion: version,
-            maxLines: 1,
-            keepText: true,
-            transient: true,
-            autoFocus: key === "space-name",
-            onChange: ({ text }) => onChange(text),
-            onSubmit: save,
-          }),
-        ],
-      ),
-    ]);
+  function remove() {
+    if (!ctx.connected || write) return;
+    if (!opening) read = null;
+    error = null;
+    write = invoke("spaces.remove", { id: removing.space.id });
+  }
+
+  function removal() {
+    if (!removing) return null;
+    const { space, anchor } = removing;
+    return confirmDialog({
+      key: "space-removal",
+      title: "Remove " + space.name + "?",
+      message:
+        "This permanently deletes the space’s folder on this machine, including its threads, settings, secrets and extensions. This can’t be undone.",
+      confirmTitle: "Remove space",
+      disabled: !!write || !ctx.connected,
+      focusReturn: anchor,
+      onCancel: () => {
+        removing = null;
+      },
+      onConfirm: remove,
+    });
   }
 
   function form() {
     const target = editor;
     return col({ key: "space-editor", w: "full", gap: 10, py: 8, shrink: false }, [
-      row({ w: "full", align: "center", gap: 10 }, [
-        field("space-name", "Name", target.name, (text) => {
-          target.name = text;
-          if (!target.custom && !target.space) {
-            target.id = text
-              .toLowerCase()
-              .replace(/[^a-z0-9]+/g, "-")
-              .replace(/^[^a-z]+/, "")
-              .slice(0, 64)
-              .replace(/-+$/, "");
-            version++;
-          }
-        }),
-        target.space
-          ? null
-          : field("space-id", "Space ID", target.id, (text) => {
-              target.id = text;
-              target.custom = true;
+      col({ w: "full", gap: 6 }, [
+        label("Name", "control", { weight: 500 }),
+        row(
+          {
+            w: "full",
+            h: 32,
+            px: 10,
+            align: "center",
+            fill: "bg-base",
+            radius: radius.lg,
+            shadow: "input",
+          },
+          [
+            textField({
+              id: "space-name",
+              name: "Name",
+              value: target.name,
+              valueVersion: version,
+              maxLines: 1,
+              keepText: true,
+              transient: true,
+              autoFocus: true,
+              onChange: ({ text }) => {
+                target.name = text;
+              },
+              onSubmit: save,
             }),
+          ],
+        ),
       ]),
-      target.space
-        ? null
-        : label(
-            entries.some((s) => s.id === target.id)
-              ? "This space ID is taken."
-              : "Use lowercase letters, numbers and hyphens. The ID can’t change later.",
-            "meta",
-            { wrap: true },
-          ),
       row({ w: "full", align: "center", gap: 4 }, [
         box({ grow: 1 }),
         button({
@@ -289,11 +295,25 @@ module.exports = function spaces({ ctx, invoke, open }) {
                         }),
                       ])),
                 iconButton({
-                  key: "space-rename-" + i,
-                  title: "Rename space",
+                  key: "space-edit-" + s.id,
+                  title: "Edit space",
                   symbol: "rename",
-                  onPress: ctx.connected && !editor ? () => edit(s) : undefined,
+                  onPress: ctx.connected && !editor && !write ? () => edit(s) : undefined,
                 }),
+                s.id !== "default" && !s.current && !s.running
+                  ? iconButton({
+                      key: "space-remove-" + s.id,
+                      title: "Remove space",
+                      symbol: "delete",
+                      onPress:
+                        ctx.connected && !editor && !write
+                          ? () => {
+                              error = null;
+                              removing = { space: s, anchor: "space-remove-" + s.id };
+                            }
+                          : undefined,
+                    })
+                  : null,
                 s.current ? icon("check", "text-interactive", 14) : null,
               ],
             ),
@@ -309,6 +329,7 @@ module.exports = function spaces({ ctx, invoke, open }) {
           [tile(p, 20), label(p.title, "body", { color: "text-strong", truncate: true })],
         ),
       ),
+      removal(),
     ];
   }
   return { start, refresh, launch, receive, disconnect, openFailed, switcher, header, body };

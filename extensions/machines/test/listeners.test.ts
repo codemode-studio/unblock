@@ -118,6 +118,24 @@ const run = <A, E>(effect: Effect.Effect<A, E, Scope.Scope>) =>
   Effect.runPromise(Effect.scoped(effect));
 
 describe("the listeners machines keeps for routes", () => {
+  it("offers a dialable local address instead of the wildcard after turning on network sharing", async () => {
+    const machine = machineWith();
+    const { local, remote } = await run(
+      Effect.gen(function* () {
+        const { listeners, setDirect } = yield* listenersOn(machine.service);
+        yield* setDirect({ enabled: true, host: "0.0.0.0", port: 0 });
+        return {
+          local: yield* listeners.addresses(false),
+          remote: yield* listeners.addresses(true),
+        };
+      }),
+    );
+    expect(local.map((entry) => entry.url)).toContain("ws://127.0.0.1:40000/ws");
+    expect(
+      remote.some((entry) => entry.url.includes("127.0.0.1") || entry.url.includes("0.0.0.0")),
+    ).toBe(false);
+  });
+
   it("never listens everywhere for a route, nor on a name: such a bind is refused and the route says why", async () => {
     const machine = machineWith();
     const result = await run(

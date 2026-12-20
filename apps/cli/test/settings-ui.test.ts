@@ -581,6 +581,23 @@ export default Extension.make({
     },
   );
 
+  it("can show machine defaults without losing a space override", async () => {
+    const id = "threads.autoSettleAfterDays";
+    const [defaults, resolved] = await kernel.run(
+      Effect.gen(function* () {
+        yield* invoke("settings.set", { id, layer: "user", value: 7 });
+        yield* invoke("settings.set", { id, layer: "space", value: 14 });
+        const shared = yield* invoke("settings.list", { layer: "user" });
+        const effective = yield* invoke("settings.list", {});
+        yield* invoke("settings.reset", { id, layer: "space" });
+        yield* invoke("settings.reset", { id, layer: "user" });
+        return [shared, effective];
+      }),
+    );
+    expect(defaults).toContainEqual(expect.objectContaining({ id, value: 7, layer: "user" }));
+    expect(resolved).toContainEqual(expect.objectContaining({ id, value: 14, layer: "space" }));
+  });
+
   it("refuses a thread's agent that changes or resets a setting, and lets an agent outside a thread", async () => {
     const threadAgent = { who: "agent", level: "full-access", thread: "thread-1" } as const;
     const outsideThread = { who: "agent", level: "full-access" } as const;

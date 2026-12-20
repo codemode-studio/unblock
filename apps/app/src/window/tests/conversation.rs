@@ -639,7 +639,9 @@ fn composer_model_shows_effort_and_speed_once_its_agent_finishes_checking() {
     }]);
     receive(
         &mut rt,
-        Data::from_json(&json!({"id":agents,"chunk":true,"result":[{"sequence":2,"item":checked}]})),
+        Data::from_json(
+            &json!({"id":agents,"chunk":true,"result":[{"sequence":2,"item":checked}]}),
+        ),
     );
     assert_eq!(
         element(&rt, "model").label.as_deref(),
@@ -649,7 +651,8 @@ fn composer_model_shows_effort_and_speed_once_its_agent_finishes_checking() {
     assert_eq!(element(&rt, "model-effort").text.as_deref(), Some("Medium"));
     assert!(rt.find("model-mode-standard").is_some());
     assert!(
-        rx.try_iter().all(|call| call["params"]["id"] != "threads.providers"),
+        rx.try_iter()
+            .all(|call| call["params"]["id"] != "threads.providers"),
         "the chip does not wait for the picker to read the agents again"
     );
 }
@@ -796,6 +799,10 @@ fn live_presets_follow_settings_and_save_pick_reorder_and_remove_through_command
     open(&mut rt);
     rt.click("presets-edit");
     rt.frame(0.2);
+    assert!(
+        rt.find("presets-reset").is_none(),
+        "inherited presets have no space override to reset"
+    );
     let (x, y) = rt.find("deep-grip").unwrap();
     rt.pointer_down(x, y);
     for step in 1..=5 {
@@ -841,9 +848,28 @@ fn live_presets_follow_settings_and_save_pick_reorder_and_remove_through_command
     deliver(
         &mut rt,
         &prefs,
-        json!({"_tag":"Changed","setting":{"id":"threads.modelPresets","value":[quick, deep]}}),
+        json!({"_tag":"Changed","setting":{"id":"threads.modelPresets","value":[quick, deep],"layer":"space"}}),
     );
     assert!(top(&rt, "quick-grip") < top(&rt, "deep-grip"));
+    rt.click("presets-reset");
+    rt.frame(0.2);
+    let reset = rx
+        .try_iter()
+        .find(|f| f["params"]["id"] == "threads.resetPresets")
+        .expect("reset restores the inherited presets");
+    assert_eq!(reset["params"]["input"], json!({}));
+    assert!(
+        rt.find("deep-grip").is_some(),
+        "keep the list visible while reset is pending"
+    );
+    reply(&mut rt, &reset, json!({"presets":[deep, quick]}));
+    deliver(
+        &mut rt,
+        &prefs,
+        json!({"_tag":"Changed","setting":{"id":"threads.modelPresets","value":[deep, quick],"layer":"user"}}),
+    );
+    assert!(rt.find("presets-reset").is_none());
+    assert!(top(&rt, "deep-grip") < top(&rt, "quick-grip"));
 
     rt.click("deep-delete");
     rt.frame(0.2);
@@ -1187,9 +1213,7 @@ fn streamed_text_redraws_the_thread_without_its_header() {
         }}),
     );
     let drawn = rt.state.rows.drawn();
-    let delta = |offset: usize, chunk: &str| {
-        json!({"kind":"text-delta","live":true,"target":"turn-item","id":"a","offset":offset,"chunk":chunk})
-    };
+    let delta = |offset: usize, chunk: &str| json!({"kind":"text-delta","live":true,"target":"turn-item","id":"a","offset":offset,"chunk":chunk});
     deliver(&mut rt, &stream, delta(3, " two"));
     assert!(shows(&rt, "One two"));
     deliver(&mut rt, &stream, delta(7, " three"));
@@ -1220,9 +1244,7 @@ fn streamed_text_redraws_the_thread_without_its_header() {
 fn a_work_row_update_keeps_the_header_and_the_composer_until_a_request_arrives() {
     let (mut rt, rx) = live_runtime();
     let stream = connect(&mut rt, &rx);
-    let tool = |status: &str| {
-        json!({"id":"c","runId":"r","type":"command_execution","status":status,"title":"Run check","input":"vp run check"})
-    };
+    let tool = |status: &str| json!({"id":"c","runId":"r","type":"command_execution","status":status,"title":"Run check","input":"vp run check"});
     let update = |payload: Value| json!({"kind":"event","event":{"type":"turn-item.updated","payload":payload}});
     deliver(
         &mut rt,
@@ -1240,7 +1262,9 @@ fn a_work_row_update_keeps_the_header_and_the_composer_until_a_request_arrives()
     deliver(
         &mut rt,
         &stream,
-        update(json!({"id":"a","runId":"r","type":"assistant_message","status":"completed","text":"The upload works."})),
+        update(
+            json!({"id":"a","runId":"r","type":"assistant_message","status":"completed","text":"The upload works."}),
+        ),
     );
     assert!(shows(&rt, "The upload works."));
     assert_eq!(
@@ -1280,9 +1304,7 @@ fn a_tool_update_redraws_its_row_and_no_settled_answer() {
         rows.extend((0..answers).map(|i| {
             json!({"item":{"id":format!("a{i}"),"runId":"r","type":"assistant_message","status":"completed","text":format!("Step {i} is done.")}})
         }));
-        let tool = |status: &str| {
-            json!({"id":"c","runId":"r","type":"command_execution","status":status,"title":"Run check","input":"vp run check"})
-        };
+        let tool = |status: &str| json!({"id":"c","runId":"r","type":"command_execution","status":status,"title":"Run check","input":"vp run check"});
         rows.push(json!({"item":tool("running")}));
         deliver(
             &mut rt,

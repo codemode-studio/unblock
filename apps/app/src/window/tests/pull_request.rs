@@ -236,7 +236,21 @@ fn live_pull_request_replies_resolves_and_reviews() {
         rt.find("reply-editor").is_some(),
         "the reply stays until the kernel takes it"
     );
+    rt.click("reply-t-T_1");
+    rt.paste(" Still testing.");
+    rt.frame(0.2);
     reply(&mut rt, &respond, json!({"replied":true,"resolved":null}));
+    assert!(
+        rt.find("reply-editor").is_some()
+            && rt.elements().iter().any(|element| !element.exiting
+                && element
+                    .text
+                    .as_deref()
+                    .is_some_and(|text| text.contains("Still testing."))),
+        "a response must not discard a newer edit"
+    );
+    rt.click("cancel-reply");
+    rt.frame(0.2);
     assert!(rt.find("reply-editor").is_none());
 
     rt.click("resolve-0");
@@ -248,11 +262,13 @@ fn live_pull_request_replies_resolves_and_reviews() {
     );
     reply(&mut rt, &resolve, json!({"replied":false,"resolved":true}));
 
+    rt.click("pr-compose");
+    rt.frame(0.2);
     rt.click("pr-review-open");
     rt.frame(0.3);
     rt.click("pr-verdict-request-changes");
     rt.frame(0.2);
-    rt.click("pr-review-body-t-7");
+    rt.click("pr-review-body-t-https://github.com/donnes/monodrive/pull/7");
     rt.paste("Cover the empty folder.");
     rt.frame(0.1);
     rt.click("pr-review-submit");

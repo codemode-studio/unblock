@@ -26,6 +26,9 @@ const {
   windowDrag,
 } = require("./view");
 const { snoozeTimes } = require("./time");
+const issueView = require("./issue");
+const pullRequestSession = require("./pull-request-live");
+const { hostOf, itemTab, repositoryOf, sameRepository } = require("./review-items");
 
 const sourceNames = {
   github: "GitHub",
@@ -247,10 +250,40 @@ function filterValueTitle(filter, value) {
   return filter.values.find((each) => each.value === value)?.title ?? value;
 }
 
+function sourceItemTab(item) {
+  if (
+    !item ||
+    item.source !== "source-control" ||
+    !item.url ||
+    (item.kind !== "pull_request" && item.kind !== "issue")
+  ) {
+    return null;
+  }
+  const kind = item.kind === "issue" ? "issue" : "pull-request";
+  const repository = item.repository ?? repositoryOf(item.url);
+  const host = hostOf(item.url) ?? item.account?.split("/")[0];
+  const key = item.number != null ? String(item.number) : undefined;
+  return itemTab(kind, {
+    url: item.url,
+    number: item.number,
+    key,
+    displayKey: key ? "#" + key : item.ref,
+    title: item.title,
+    state: item.state,
+    repository,
+    host,
+    projectId: item.project,
+  });
+}
+
 function createView({
   inbox,
   ctx,
   invoke,
+  call,
+  interrupt,
+  enabled,
+  openExternal,
   fetchInbox,
   listInbox,
   pickModel,
@@ -265,6 +298,157 @@ function createView({
   let filterSub = null;
   let menuItemId = null;
   let dragStart;
+  let visible = false;
+  let detailSession = null;
+  let detailItemId = null;
+  let detailStack = [];
+
+  function detachSession() {
+    detailSession?.session.detach();
+    detailSession = null;
+  }
+
+  function activeIssueSession() {
+    return visible && detailSession?.kind === "issue" ? detailSession.session : null;
+  }
+
+  function projectList() {
+    const map = new Map();
+    for (const project of ctx.projectById?.values?.() ?? []) {
+      if (project?.id) map.set(project.id, project);
+    }
+    for (const project of ctx.projects?.values?.() ?? []) {
+      if (project?.id) map.set(project.id, project);
+    }
+    return [...map.values()];
+  }
+
+  function resolveFolder(projectId) {
+    if (!projectId || ctx.projectsReady === false) return null;
+    const project = ctx.projects.get(projectId) ?? ctx.projectById?.get(projectId);
+    return project?.workspaceRoot ?? null;
+  }
+
+  function folderForUrl(url) {
+    const repository = repositoryOf(url)?.toLowerCase();
+    const host = hostOf(url);
+    if (!repository) return null;
+    for (const item of inbox.items ?? []) {
+      if (item.source !== "source-control" || !item.project) continue;
+      const itemRepo = (item.repository ?? repositoryOf(item.url))?.toLowerCase();
+      const itemHost = hostOf(item.url) ?? item.account?.split("/")[0]?.toLowerCase();
+      if (itemRepo === repository && (!itemHost || !host || itemHost === host)) {
+        const folder = resolveFolder(item.project);
+        if (folder) return { cwd: folder, projectId: item.project };
+      }
+    }
+    return null;
+  }
+
+  function rootDetail(selected) {
+    const tab = sourceItemTab(selected);
+    if (!tab) return null;
+    const cwd = resolveFolder(selected.project);
+    if (!cwd) return null;
+    return { tab, cwd };
+  }
+
+  function canShowLiveDetail() {
+    return !!ctx.connected && !!call && (!enabled || enabled("source-control"));
+  }
+
+  function ensureDetailSession(entry) {
+    if (!entry || !visible || !canShowLiveDetail()) {
+      detachSession();
+      return null;
+    }
+    const key = entry.tab.id + "\n" + entry.cwd;
+    if (detailSession?.key === key) return detailSession;
+    detachSession();
+    const factory = entry.tab.kind === "issue" ? issueView.session : pullRequestSession;
+    detailSession = {
+      key,
+      id: entry.tab.id,
+      kind: entry.tab.kind,
+      cwd: entry.cwd,
+      session: factory({ threadId: null, cwd: entry.cwd, tab: entry.tab }, call, interrupt),
+    };
+    return detailSession;
+  }
+
+  function popDetail() {
+    if (!detailStack.length) return;
+    detailStack = detailStack.slice(0, -1);
+    detachSession();
+  }
+
+  function openFrom(origin, root) {
+    return (target) => {
+      if (!target || typeof target !== "object") return;
+      if (target.kind === "browser") {
+        if (target.url) openExternal?.(target.url);
+        return;
+      }
+      if ((target.kind === "issue" || target.kind === "pull-request") && target.url) {
+        if (root && target.kind === root.tab.kind && issueView.sameUrl(target.url, root.tab.url)) {
+          detailStack = [];
+          detachSession();
+          return;
+        }
+        const sameRepo = sameRepository(target.url, origin.tab.url);
+        const match = !sameRepo ? folderForUrl(target.url) : null;
+        let cwd = null;
+        if (sameRepo && !origin.tab.link?.viaIssue) {
+          cwd = origin.cwd;
+          if (target.link) target.link.projectId = origin.tab.link?.projectId;
+        } else if (match) {
+          cwd = match.cwd;
+          if (target.link?.viaIssue) delete target.link.viaIssue;
+          if (target.link) target.link.projectId = match.projectId;
+        } else if (target.link?.viaIssue) {
+          cwd = origin.cwd;
+          if (target.link) target.link.projectId = origin.tab.link?.projectId;
+        } else {
+          openExternal?.(target.url);
+          return;
+        }
+        if (
+          detailStack.length &&
+          detailStack.at(-1).tab.id === target.id &&
+          detailStack.at(-1).cwd === cwd
+        ) {
+          return;
+        }
+        detailStack = [...detailStack.slice(-11), { tab: target, cwd }];
+        detachSession();
+      }
+    };
+  }
+
+  function receive(frame) {
+    if (
+      issueView.receiveComment(frame, activeIssueSession()) ||
+      pullRequestSession.receivePost(frame)
+    ) {
+      return true;
+    }
+    return !!detailSession?.session.receive(frame);
+  }
+
+  function disconnect() {
+    openMenu = null;
+    filterSub = null;
+    detachSession();
+    issueView.offline();
+    pullRequestSession.offline();
+  }
+
+  function hide() {
+    visible = false;
+    openMenu = null;
+    filterSub = null;
+    detachSession();
+  }
 
   function choose(change) {
     const view = viewOf(inbox);
@@ -594,6 +778,10 @@ function createView({
         hoverTransition: 0.075,
         onPress: () => {
           openMenu = null;
+          if (inbox.selectedId !== item.id || detailStack.length) {
+            detailStack = [];
+            detachSession();
+          }
           inbox.selectedId = item.id;
           inbox.pendingLink = null;
           inbox.error = null;
@@ -947,8 +1135,63 @@ function createView({
     return null;
   }
 
-  function renderDetail(selected, model, busy, compactDetail) {
+  function renderLinkRecovery(selected) {
+    if (inbox.pendingLink?.itemId !== selected.id) return null;
+    return box({ w: "full", px: 24, pt: 12, pb: 4, shrink: false }, [
+      col(
+        {
+          key: "inbox-link-recovery",
+          w: "full",
+          pad: 12,
+          gap: 8,
+          radius: radius.panel,
+          fill: "surface-1",
+          shadow: "raised",
+        },
+        [
+          label("Thread created, but linking failed.", "control", {
+            color: "status-warning",
+            weight: 500,
+          }),
+          label(inbox.pendingLink.error, "meta", { color: "text-weak", wrap: true }),
+          row({ w: "full", gap: 6 }, [
+            button({
+              key: "inbox-retry-link",
+              title: "Retry link",
+              compact: true,
+              primary: true,
+              disabled: !ctx.connected || !!inbox.linkRetryKey,
+              onPress: () => {
+                const pending = inbox.pendingLink;
+                const command =
+                  pending.kind === "issue" ? "threads.linkIssue" : "threads.linkPullRequest";
+                const payload =
+                  pending.kind === "issue"
+                    ? { threadId: pending.threadId, issue: pending.url }
+                    : { threadId: pending.threadId, pullRequest: pending.url };
+                inbox.follow = true;
+                inbox.linkRetryKey = invoke(command, payload);
+              },
+            }),
+            button({
+              key: "inbox-open-linked",
+              title: "Open thread",
+              compact: true,
+              onPress: () => {
+                const targetId = inbox.pendingLink.threadId;
+                inbox.pendingLink = null;
+                activateThread(targetId);
+              },
+            }),
+          ]),
+        ],
+      ),
+    ]);
+  }
+
+  function renderDetail(selected, model, busy, compactDetail, detailWidth, detailHeight) {
     if (!selected) {
+      detachSession();
       return row({ key: "inbox-detail", grow: 1, minW: 0, h: "full", center: true }, [
         inbox.loaded ? label("No inbox items.", "meta") : null,
       ]);
@@ -1085,6 +1328,153 @@ function createView({
       ],
     );
 
+    const contextStrip = row(
+      {
+        key: "inbox-detail-context",
+        w: "full",
+        align: "center",
+        gap: 8,
+        px: 24,
+        pt: 8,
+        pb: 10,
+        shrink: false,
+      },
+      [
+        label(sourceTitle(selected), "meta", {
+          color: "text-weak",
+          truncate: true,
+          minW: 0,
+          shrink: true,
+        }),
+        chip(reason),
+        wake ? label("Snoozed until " + wake, "meta", { color: "text-weak", shrink: false }) : null,
+        selected.doneAt ? label("Done", "meta", { color: "text-weak", shrink: false }) : null,
+        selected.goneAt
+          ? label("No longer active upstream", "meta", {
+              color: "status-warning",
+              shrink: false,
+            })
+          : null,
+        selected.threadId && compactDetail
+          ? row(
+              {
+                key: "inbox-prop-open-thread",
+                role: "button",
+                label: linkedThread?.title ?? "Open thread",
+                focusable: true,
+                h: 22,
+                px: 6,
+                gap: 5,
+                align: "center",
+                radius: radius.lg,
+                hover: "surface-hover",
+                press: "surface-press",
+                onPress: () => activateThread(selected.threadId),
+              },
+              [
+                icon("comment", "text-interactive", 12),
+                label(linkedThread?.title ?? "Open linked thread", "meta", {
+                  color: "text-interactive",
+                  weight: 500,
+                  truncate: true,
+                  minW: 0,
+                }),
+              ],
+            )
+          : null,
+        !model
+          ? label("No available agent model.", "meta", {
+              color: "status-warning",
+              truncate: true,
+              minW: 0,
+            })
+          : null,
+      ],
+    );
+
+    const linkRecovery = renderLinkRecovery(selected);
+
+    if (detailStack.length && ctx.projectsReady !== false) {
+      const roots = new Set(
+        projectList()
+          .map((each) => each.workspaceRoot)
+          .filter(Boolean),
+      );
+      detailStack = detailStack.filter((entry) => roots.has(entry.cwd));
+    }
+
+    const root = rootDetail(selected);
+    if (root && canShowLiveDetail()) {
+      const current = detailStack.length ? detailStack.at(-1) : root;
+      const live = ensureDetailSession(current);
+      if (live) {
+        const bodyHeight = Math.max(200, detailHeight - 90);
+        const liveNode = live.session.render(
+          {
+            threadId: null,
+            cwd: current.cwd,
+            tab: current.tab,
+            connected: ctx.connected,
+            width: detailWidth,
+            height: bodyHeight,
+            projects: projectList(),
+            standalone: true,
+            ...(detailStack.length ? { back: popDetail } : {}),
+          },
+          openFrom(current, root),
+        );
+        return col({ key: "inbox-detail", grow: 1, minW: 0, h: "full", minH: 0 }, [
+          detailToolbar,
+          contextStrip,
+          linkRecovery,
+          box({ w: "full", h: 1, shrink: false, fill: "border-weak" }),
+          col({ key: "inbox-detail-live-" + current.tab.id, w: "full", grow: 1, minH: 0 }, [
+            liveNode,
+          ]),
+        ]);
+      }
+    }
+
+    detachSession();
+
+    if (!ctx.connected && detailStack.length) {
+      const current = detailStack.at(-1);
+      return col({ key: "inbox-detail", grow: 1, minW: 0, h: "full", minH: 0 }, [
+        detailToolbar,
+        contextStrip,
+        linkRecovery,
+        box({ w: "full", h: 1, shrink: false, fill: "border-weak" }),
+        col({ key: "inbox-detail-offline", w: "full", grow: 1, center: true, gap: 10, px: 24 }, [
+          icon(current.tab.kind === "issue" ? "issue" : "pull-request", "icon-weak", 22),
+          label(current.tab.link?.title ?? current.tab.title, "body", {
+            maxW: Math.max(200, detailWidth - 48),
+            truncate: true,
+          }),
+          label("Offline", "meta"),
+          row({ align: "center", gap: 8 }, [
+            button({
+              key: "inbox-detail-back",
+              title: "Back",
+              symbol: "left",
+              showTitle: true,
+              compact: true,
+              onPress: popDetail,
+            }),
+            openExternal && current.tab.url
+              ? button({
+                  key: "inbox-detail-external",
+                  title: "Open in browser",
+                  symbol: "open-file",
+                  showTitle: true,
+                  compact: true,
+                  onPress: () => openExternal(current.tab.url),
+                })
+              : null,
+          ]),
+        ]),
+      ]);
+    }
+
     return col({ key: "inbox-detail", grow: 1, minW: 0, h: "full", minH: 0 }, [
       detailToolbar,
       col({ w: "full", grow: 1, minH: 0, scrollY: true, pb: 24 }, [
@@ -1098,6 +1488,9 @@ function createView({
               label(state.text, "meta", { color: state.color, weight: 500 }),
             ]),
             updated ? label(updated, "meta", { color: "text-weak", shrink: false }) : null,
+            !ctx.connected
+              ? label("Offline", "meta", { color: "text-weaker", shrink: false })
+              : null,
             wake
               ? label("Snoozed until " + wake, "meta", { color: "text-weak", shrink: false })
               : null,
@@ -1183,65 +1576,25 @@ function createView({
               : null,
           ]),
         ]),
-        inbox.pendingLink?.itemId === selected.id
-          ? box({ w: "full", px: 24, pt: 16, shrink: false }, [
-              col(
-                {
-                  key: "inbox-link-recovery",
-                  w: "full",
-                  pad: 12,
-                  gap: 8,
-                  radius: radius.panel,
-                  fill: "surface-1",
-                  shadow: "raised",
-                },
-                [
-                  label("Thread created, but linking failed.", "control", {
-                    color: "status-warning",
-                    weight: 500,
-                  }),
-                  label(inbox.pendingLink.error, "meta", { color: "text-weak", wrap: true }),
-                  row({ w: "full", gap: 6 }, [
-                    button({
-                      key: "inbox-retry-link",
-                      title: "Retry link",
-                      compact: true,
-                      primary: true,
-                      disabled: !ctx.connected || !!inbox.linkRetryKey,
-                      onPress: () => {
-                        const pending = inbox.pendingLink;
-                        const command =
-                          pending.kind === "issue"
-                            ? "threads.linkIssue"
-                            : "threads.linkPullRequest";
-                        const payload =
-                          pending.kind === "issue"
-                            ? { threadId: pending.threadId, issue: pending.url }
-                            : { threadId: pending.threadId, pullRequest: pending.url };
-                        inbox.follow = true;
-                        inbox.linkRetryKey = invoke(command, payload);
-                      },
-                    }),
-                    button({
-                      key: "inbox-open-linked",
-                      title: "Open thread",
-                      compact: true,
-                      onPress: () => {
-                        const targetId = inbox.pendingLink.threadId;
-                        inbox.pendingLink = null;
-                        activateThread(targetId);
-                      },
-                    }),
-                  ]),
-                ],
-              ),
+        !ctx.connected && selected.source === "source-control" && selected.url && openExternal
+          ? row({ w: "full", px: 24, pt: 14, shrink: false }, [
+              button({
+                key: "inbox-detail-external",
+                title: "Open in browser",
+                symbol: "open-file",
+                showTitle: true,
+                compact: true,
+                onPress: () => openExternal(selected.url),
+              }),
             ])
           : null,
+        linkRecovery,
       ]),
     ]);
   }
 
   function renderInbox(chrome) {
+    visible = true;
     const sources = sourceChoices();
     const visibleItems = inbox.items;
     const selected =
@@ -1249,6 +1602,11 @@ function createView({
     if (!selected || selected.id !== menuItemId) {
       if (openMenu !== "sort" && openMenu !== "filters") openMenu = null;
       menuItemId = selected?.id ?? null;
+    }
+    if ((selected?.id ?? null) !== detailItemId) {
+      detailItemId = selected?.id ?? null;
+      detailStack = [];
+      detachSession();
     }
     const model = selected ? pickModel(selected.project) : null;
     const sourceErrors = inbox.sources.filter((s) => s.error);
@@ -1264,16 +1622,22 @@ function createView({
             ? emptyStates.projects
             : null;
     const emptyAction = empty?.action(ctx, openExtensions);
+    if (empty) detachSession();
 
     const sidebarHidden = (chrome?.headerInset ?? 20) > 20;
-    const paneWidth = Math.max(400, (chrome?.width || 1440) - (sidebarHidden ? 16 : 288));
+    const paneWidth = Math.max(
+      400,
+      chrome?.pageWidth ?? (chrome?.width || 1440) - (sidebarHidden ? 16 : 288),
+    );
     const maxListWidth = Math.max(
       MIN_LIST_WIDTH,
       paneWidth - SPLIT_HANDLE_WIDTH - MIN_DETAIL_WIDTH,
     );
     const clampList = (width) => Math.min(maxListWidth, Math.max(MIN_LIST_WIDTH, width));
     const listWidth = clampList(inbox.listWidth ?? LIST_WIDTH);
-    const compactDetail = paneWidth - listWidth - SPLIT_HANDLE_WIDTH < 460;
+    const detailWidth = Math.max(MIN_DETAIL_WIDTH, paneWidth - listWidth - SPLIT_HANDLE_WIDTH);
+    const detailHeight = Math.max(240, (chrome?.height || 900) - 64);
+    const compactDetail = detailWidth < 460;
 
     const header = windowDrag([
       row(
@@ -1409,7 +1773,7 @@ function createView({
                 ),
               ],
             ),
-            renderDetail(selected, model, busy, compactDetail),
+            renderDetail(selected, model, busy, compactDetail, detailWidth, detailHeight),
           ]),
     ]);
 
@@ -1443,7 +1807,7 @@ function createView({
     );
   }
 
-  return renderInbox;
+  return { render: renderInbox, receive, disconnect, hide };
 }
 
 module.exports = Object.assign(createView, { scopeOf, listInput, inboxStatus });

@@ -50,6 +50,10 @@ function setting(key, title, issue, controls) {
   );
 }
 
+function usesSnapshot(state) {
+  return state.target?.remote || state.otherSpace || state.machineDefaults;
+}
+
 module.exports = function createShortcutsSettingsViews(host) {
   let recording = null;
   let saving = null;
@@ -57,14 +61,23 @@ module.exports = function createShortcutsSettingsViews(host) {
   const remote = { scope: null, key: null, data: null };
 
   function data(state) {
-    return state.target?.remote ? (remote.data ?? empty) : keymap.snapshot();
+    return usesSnapshot(state) ? (remote.data ?? empty) : keymap.snapshot();
+  }
+
+  function read() {
+    remote.key = host.invoke("shortcuts.list", remote.defaults ? { layer: "user" } : {});
+  }
+
+  function clear() {
+    saving = recording = error = null;
+    remote.scope = remote.key = remote.data = null;
   }
 
   function save(state, command, input) {
     recording = null;
     if (saving || state.disabled) return;
     error = null;
-    saving = host.invoke(command, input);
+    saving = host.invoke(command, { ...input, layer: state.spaceLayer });
   }
 
   function recorder(state, command, keys, id) {
@@ -163,11 +176,13 @@ module.exports = function createShortcutsSettingsViews(host) {
   return {
     "shortcuts.page": {
       onShow(state) {
-        if (!state.target?.remote || !state.connected || remote.scope === state.scopeKey) return;
+        if (!usesSnapshot(state) || !state.connected || remote.scope === state.scopeKey) return;
         remote.scope = state.scopeKey;
         remote.data = null;
-        remote.key = host.invoke("shortcuts.list", {});
+        remote.defaults = state.spaceLayer === "user";
+        read();
       },
+      onTargetChange: clear,
       onHide() {
         recording = null;
         error = null;
@@ -186,7 +201,14 @@ module.exports = function createShortcutsSettingsViews(host) {
           saving = null;
           if (frame.error || !result)
             error = rpc.reason(frame.error, "Couldn’t save the shortcut.");
-        } else remote.key = null;
+          else if (remote.scope && remote.defaults) {
+            read();
+            return true;
+          }
+        } else {
+          remote.key = null;
+          if (!result?.bindings) error = rpc.reason(frame.error, "Couldn’t read shortcuts.");
+        }
         if (result?.bindings) remote.data = result;
         return true;
       },
@@ -195,6 +217,8 @@ module.exports = function createShortcutsSettingsViews(host) {
         const titles = new Map(commands.map((command) => [command.id, command.title]));
         const conflicts = bindings.filter((entry) => entry.conflicts.length).length;
         const conflictText = conflicts === 0 ? "No conflicts" : conflicts + " shortcuts conflict";
+        const overrides =
+          state.spaceLayer === "space" && state.byId.get("shortcuts.rules")?.layer === "space";
         const custom = [
           ...new Set(
             bindings.filter((entry) => entry.source === "custom").map((entry) => entry.command),
@@ -228,10 +252,11 @@ module.exports = function createShortcutsSettingsViews(host) {
             setting("shortcuts-reset-all", "Keyboard shortcuts", null, [
               button({
                 key: "shortcuts-reset",
-                title: "Reset all shortcuts",
+                title: overrides ? "Use machine defaults" : "Reset all shortcuts",
                 symbol: "revert",
                 showTitle: true,
-                disabled: state.disabled || !!saving || !(custom.length || issues.length),
+                disabled:
+                  state.disabled || !!saving || !(overrides || custom.length || issues.length),
                 onPress: () => save(state, "shortcuts.reset", {}),
               }),
             ]),
