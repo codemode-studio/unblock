@@ -6011,42 +6011,11 @@ mod tests {
     }
 
     #[tear_pbt::test]
-    fn every_thread_shows_once_inside_the_sidebar_on_shared_columns() {
-        property(sidebar_snapshot(), |cx, snapshot| {
-            let ids: Vec<String> = snapshot["rows"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|row| row["threadId"].as_str().unwrap().to_owned())
-                .collect();
-            cx.collect(if ids.is_empty() {
-                "no threads"
-            } else {
-                "threads"
-            });
-            if ids.len() == 1 {
-                let mut broken = snapshot.clone();
-                broken["rows"] = "x".repeat(500_000).into();
-                let mut recovering = runtime(window(broken));
-                prop_assert!(recovering.find("Inbox").is_some());
-                let rows = Data::from_json(&snapshot);
-                recovering.update(move |window, _| {
-                    window
-                        .shell
-                        .script
-                        .call(
-                            "initialize",
-                            [rows.clone(), Data::from_json(&serde_json::json!([]))],
-                        )
-                        .unwrap();
-                });
-                recovering.frame(0.016);
-                recovering.click("Inbox");
-                expand_sidebar(&mut recovering, true);
-                prop_assert!(recovering.find(&ids[0]).is_some());
-            }
-            if (2..=5).contains(&ids.len()) {
-                let mut tall = snapshot.clone();
+    fn long_sidebars_keep_rows_reachable_when_scrolling_and_collapsing() {
+        property(sidebar_snapshot(), |_, snapshot| {
+            let count = snapshot["rows"].as_array().unwrap().len();
+            if (2..=5).contains(&count) {
+                let mut tall = snapshot;
                 let rows = tall["rows"].as_array_mut().unwrap();
                 let mut thread = rows[0].clone();
                 thread["group"] = serde_json::Value::Null;
@@ -6057,7 +6026,7 @@ mod tests {
                     thread["orderKey"] = format!("{i:03}").into();
                     rows.push(thread.clone());
                 }
-                if ids.len() == 5 {
+                if count == 5 {
                     for row in &mut rows[30..77] {
                         row["section"] = "active".into();
                         row["working"] = true.into();
@@ -6069,13 +6038,13 @@ mod tests {
                 list.set_wheel_glide(false);
                 list.wheel(140., 400., -3000.);
                 list.frame(0.016);
-                if ids.len() != 5 {
+                if count != 5 {
                     list.click("settled");
                     list.frame(0.5);
                     list.wheel(140., 400., -500.);
                 }
                 list.frame(0.016);
-                if ids.len() == 2 {
+                if count == 2 {
                     list.update(|_, tx| tx.focus("settled", true));
                     list.frame(0.016);
                     press(&mut list, rune::Key::Enter);
@@ -6085,7 +6054,7 @@ mod tests {
                     press(&mut list, rune::Key::Enter);
                     list.frame(0.5);
                     prop_assert!(list.find("thread-030").is_some());
-                } else if ids.len() == 5 {
+                } else if count == 5 {
                     let group = format!("active-group-{}", GROUPS[0].0);
                     let (_, top) = list.find(&group).unwrap();
                     let ([_, view_top, _, view_height], _) =
@@ -6113,7 +6082,7 @@ mod tests {
                         "second click missed the group"
                     );
                 } else {
-                    let reopen = ids.len() == 3;
+                    let reopen = count == 3;
                     list.click("settled");
                     list.frame(0.05);
                     if reopen {
@@ -6143,9 +6112,8 @@ mod tests {
                         );
                     }
                 }
-            }
-            if ids.len() == 12 {
-                let mut long = snapshot.clone();
+            } else if count == 12 {
+                let mut long = snapshot;
                 let rows = long["rows"].as_array_mut().unwrap();
                 let mut thread = rows[0].clone();
                 thread["section"] = "active".into();
@@ -6239,6 +6207,45 @@ mod tests {
                     list.presented_focus_key(),
                     Some(if has_bots { "bots" } else { "active" })
                 );
+            }
+        })
+        .check();
+    }
+
+    #[tear_pbt::test]
+    fn every_thread_shows_once_inside_the_sidebar_on_shared_columns() {
+        property(sidebar_snapshot(), |cx, snapshot| {
+            let ids: Vec<String> = snapshot["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|row| row["threadId"].as_str().unwrap().to_owned())
+                .collect();
+            cx.collect(if ids.is_empty() {
+                "no threads"
+            } else {
+                "threads"
+            });
+            if ids.len() == 1 {
+                let mut broken = snapshot.clone();
+                broken["rows"] = "x".repeat(500_000).into();
+                let mut recovering = runtime(window(broken));
+                prop_assert!(recovering.find("Inbox").is_some());
+                let rows = Data::from_json(&snapshot);
+                recovering.update(move |window, _| {
+                    window
+                        .shell
+                        .script
+                        .call(
+                            "initialize",
+                            [rows.clone(), Data::from_json(&serde_json::json!([]))],
+                        )
+                        .unwrap();
+                });
+                recovering.frame(0.016);
+                recovering.click("Inbox");
+                expand_sidebar(&mut recovering, true);
+                prop_assert!(recovering.find(&ids[0]).is_some());
             }
             let mut rt = runtime(window(snapshot));
             rt.set_viewport((spec().size.0, 700. + ids.len() as f32 * 80.), 1.);

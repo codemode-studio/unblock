@@ -25,7 +25,14 @@ export async function withApp(args, out, drive, env = process.env, profile = "de
   const dir = mkdtempSync(resolve(out, "ui-"));
   const path = resolve(dir, "i");
   const watcher = watch(dir);
-  const ready = once(watcher, "change", { signal: AbortSignal.timeout(15000) });
+  const ready = (async () => {
+    for await (const [event, file] of on(watcher, "change", {
+      signal: AbortSignal.timeout(15000),
+    })) {
+      // On Linux the socket appears at bind. Rune sets its permissions after listen.
+      if (process.platform !== "linux" || (event === "change" && file === "i")) return;
+    }
+  })();
   const root = resolve(cwd, "../..");
   const app = spawn(
     `.scratch/target/app/${profile === "dev" ? "debug" : profile}/unblock`,
