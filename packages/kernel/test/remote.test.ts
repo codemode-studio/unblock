@@ -810,8 +810,16 @@ describe("Remote", () => {
           client["command.invoke"]({ id: "echo.hold", input: {} }),
         );
         const running = holding.running;
+        const cancelled = calls.pop()!;
+        yield* Fiber.interrupt(cancelled);
+        yield* client["kernel.status"]();
+        const replacement = yield* Effect.forkChild(
+          client["command.invoke"]({ id: "echo.hold", input: {} }),
+          { startImmediately: true },
+        );
+        yield* client["kernel.status"]();
         yield* Deferred.succeed(holding.release, undefined);
-        const answers = yield* Fiber.joinAll(calls);
+        const answers = yield* Fiber.joinAll([...calls, replacement]);
         const after = yield* client["command.invoke"]({ id: "echo.caller", input: {} });
         return { running, refused: refused.message, answers: answers.length, after: typeof after };
       }),
@@ -851,13 +859,18 @@ describe("Remote", () => {
           Stream.runDrain(client["stream.subscribe"]({ id: "echo.ticks", input: {} })),
         );
         const watch = yield* Effect.flip(Stream.runDrain(client["extension.watch"]()));
+        yield* Fiber.interrupt(watching.pop()!);
+        yield* client["kernel.status"]();
+        const reopened = yield* Stream.runHead(
+          client["stream.subscribe"]({ id: "echo.ticks", input: {} }),
+        );
         yield* Fiber.interruptAll(watching);
-        return { stream: stream.message, watch: watch.message };
+        return { stream: stream.message, watch: watch.message, reopened: reopened._tag };
       }),
     );
 
     const busy = "This connection already has 32 streams open. Close one before opening another.";
-    expect(result).toEqual({ stream: busy, watch: busy });
+    expect(result).toEqual({ stream: busy, watch: busy, reopened: "Some" });
   });
 
   it("ends a device's subscribed stream and its connection when it is forgotten", async () => {
@@ -950,6 +963,47 @@ describe("Remote", () => {
       garbled: Devices.refused("malformed"),
       disguised: Devices.refused("malformed"),
       waiting: 0,
+    });
+  });
+
+  it("narrows a transport ceiling that omits who to an agent when requested, and refuses kernel.stop for a caller with a link origin", async () => {
+    const result = await run(
+      Effect.gen(function* () {
+        const implicitPerson = yield* servedAs({ level: "full-access", device: newKey() });
+        const narrowedWrite = yield* outcome(
+          implicitPerson["command.invoke"]({
+            id: "echo.write",
+            input: {},
+            caller: { who: "agent", level: "full-access" },
+          }),
+        );
+        const narrowedCaller = yield* implicitPerson["command.invoke"]({
+          id: "echo.caller",
+          input: {},
+          caller: { who: "agent", level: "full-access" },
+        });
+        const person = yield* local;
+        const stopWithOrigin = yield* outcome(
+          person["kernel.stop"]({
+            caller: {
+              who: "person",
+              level: "full-access",
+              origin: { link: newKey(), label: "remote" },
+            },
+          }),
+        );
+        return {
+          narrowedWrite,
+          narrowedCaller: callerFrom(narrowedCaller),
+          stopWithOrigin,
+        };
+      }),
+    );
+
+    expect(result).toEqual({
+      narrowedWrite: "CommandNotExposed",
+      narrowedCaller: expect.objectContaining({ who: "agent", level: "full-access" }),
+      stopWithOrigin: "StopRefused",
     });
   });
 });

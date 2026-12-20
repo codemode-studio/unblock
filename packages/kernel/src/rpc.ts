@@ -53,7 +53,7 @@ const narrowed = (ceiling: Caller, sent: Caller | undefined): Caller => {
     } = sent;
     return { ...claimed, level };
   }
-  const asAgent = ceiling.who === "person" && sent.who === "agent";
+  const asAgent = (ceiling.who ?? "person") === "person" && sent.who === "agent";
   const forAgent = linkConnection(ceiling) && sent.who === "agent";
   return {
     ...ceiling,
@@ -142,6 +142,9 @@ const stopRefusal = (transport: Caller, caller: Caller) => {
   }
   if (transport !== localUser || caller.device !== undefined) {
     return "A paired device cannot stop this machine's kernel; run `un stop` on the machine itself.";
+  }
+  if (caller.origin !== undefined) {
+    return "A linked machine cannot stop this machine's kernel; run `un stop` on the machine itself.";
   }
   if ((caller.who ?? "person") !== "person") {
     return `Only a person can stop the kernel, not ${caller.who === "agent" ? "an agent" : `the ${caller.who}`}; run \`un stop\`.`;

@@ -49,6 +49,7 @@ export class Start extends Context.Service<
 export const make = Effect.gen(function* () {
   const done = yield* Deferred.make<void, KernelStopping>();
   let open = false;
+  let stopped = false;
   let extensions = 0;
   let loaded = 0;
   let waitingInAll = 0;
@@ -56,6 +57,8 @@ export const make = Effect.gen(function* () {
 
   const wait = (connection: unknown) =>
     Effect.suspend((): Effect.Effect<void, ConnectionBusy | KernelStopping> => {
+      if (open) return Effect.void;
+      if (stopped) return Effect.fail(new KernelStopping());
       if (waitingInAll >= WAITING_IN_ALL) {
         return Effect.fail(new ConnectionBusy({ limit: "starting", count: waitingInAll }));
       }
@@ -90,11 +93,12 @@ export const make = Effect.gen(function* () {
     loadedOne: Effect.sync(() => {
       loaded += 1;
     }),
-    finish: Effect.suspend(() => {
-      open = true;
-      return Deferred.succeed(done, undefined);
+    finish: Effect.map(Deferred.succeed(done, undefined), (finished) => {
+      if (finished) open = true;
     }),
-    stop: Effect.asVoid(Deferred.fail(done, new KernelStopping())),
+    stop: Effect.map(Deferred.fail(done, new KernelStopping()), (failed) => {
+      if (failed) stopped = true;
+    }),
   });
 });
 

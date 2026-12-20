@@ -7,31 +7,29 @@ export const BUFFER = 256;
 
 const BEHIND = Symbol("behind");
 
+interface Subscriber<A> {
+  readonly queue: Queue.Queue<A | typeof BEHIND>;
+  behind: boolean;
+}
+
 /**
  * Events for subscribers that each hold at most `BUFFER` of them, so a client that stops reading
  * holds a bounded queue. One too far behind to take an event loses the ones it holds and reads a
  * fresh snapshot in their place, then the events after it.
  */
 export const make = <A>() => {
-  const feeds = new Set<Queue.Queue<A | typeof BEHIND>>();
+  const feeds = new Set<Subscriber<A>>();
 
   const publish = (event: A) =>
-    Effect.suspend(() => {
-      let behind: Array<Queue.Queue<A | typeof BEHIND>> | undefined;
+    Effect.sync(() => {
       for (const feed of feeds) {
-        if (!Queue.offerUnsafe(feed, event)) (behind ??= []).push(feed);
+        if (feed.behind) continue;
+        if (!Queue.offerUnsafe(feed.queue, event)) {
+          while (Queue.sizeUnsafe(feed.queue) > 0) Queue.takeUnsafe(feed.queue);
+          feed.behind = true;
+          Queue.offerUnsafe(feed.queue, BEHIND);
+        }
       }
-      return behind === undefined
-        ? Effect.void
-        : Effect.forEach(
-            behind,
-            (feed) =>
-              Effect.andThen(
-                Queue.clear(feed),
-                Effect.sync(() => void Queue.offerUnsafe(feed, BEHIND)),
-              ),
-            { discard: true },
-          );
     });
 
   /**
@@ -49,18 +47,22 @@ export const make = <A>() => {
       Effect.gen(function* () {
         const feed = yield* Effect.acquireRelease(
           Effect.map(Queue.bounded<A | typeof BEHIND>(BUFFER), (queue) => {
-            feeds.add(queue);
-            return queue;
+            const subscriber: Subscriber<A> = { queue, behind: false };
+            feeds.add(subscriber);
+            return subscriber;
           }),
-          (queue) => Effect.sync(() => feeds.delete(queue)),
+          (subscriber) => Effect.sync(() => feeds.delete(subscriber)),
         );
         let snapshot = yield* options.snapshot;
-        const live = Stream.fromQueue(feed).pipe(
+        const live = Stream.fromEffectRepeat(Queue.take(feed.queue)).pipe(
           Stream.mapEffect((event) =>
             event === BEHIND
-              ? Effect.map(options.snapshot, (fresh) => {
-                  snapshot = fresh;
-                  return options.again(fresh);
+              ? Effect.suspend(() => {
+                  feed.behind = false;
+                  return Effect.map(options.snapshot, (fresh) => {
+                    snapshot = fresh;
+                    return options.again(fresh);
+                  });
                 })
               : Effect.succeed(options.each(event, snapshot)),
           ),

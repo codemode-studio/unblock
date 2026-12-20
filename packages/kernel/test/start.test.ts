@@ -1,11 +1,12 @@
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as Stream from "effect/Stream";
 import { describe, expect, it } from "vite-plus/test";
 
 import { Start } from "../src/index.ts";
 
-const outcomeOf = (exit: Exit.Exit<string, { readonly _tag: string; readonly limit?: string }>) =>
+const outcomeOf = <A>(exit: Exit.Exit<A, { readonly _tag: string; readonly limit?: string }>) =>
   Exit.isSuccess(exit)
     ? exit.value
     : (exit.cause.reasons.find((reason) => reason._tag === "Fail")?.error._tag ?? "interrupted");
@@ -59,6 +60,50 @@ describe("the start gate", () => {
       pastKernel: "ConnectionBusy",
       ran: Start.WAITING_IN_ALL,
       refused: 0,
+    });
+  });
+
+  it("keeps failing gated calls and streams with KernelStopping if stop runs before finish, even at the waiting cap", async () => {
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const start = yield* Start.make;
+        const waiting = yield* Effect.forEach(
+          Array.from({ length: Start.WAITING_PER_CONNECTION }),
+          () =>
+            Effect.forkChild(Stream.runDrain(start.gateStream("c", Stream.succeed("ok"))), {
+              startImmediately: true,
+            }),
+        );
+        yield* Fiber.interrupt(waiting[0]!);
+        const replacement = yield* Effect.forkChild(
+          Stream.runDrain(start.gateStream("c", Stream.succeed("ok"))),
+          { startImmediately: true },
+        );
+
+        yield* start.stop;
+        const atCapAfterStop = yield* Effect.exit(start.gate("c", Effect.succeed("ran")));
+        yield* start.finish;
+        const callAfterLateFinish = yield* Effect.exit(start.gate("c", Effect.succeed("ran")));
+        const streamAfterLateFinish = yield* Effect.exit(
+          Stream.runDrain(start.gateStream("c", Stream.succeed("ran"))),
+        );
+        const drained = yield* Effect.forEach([...waiting.slice(1), replacement], (fiber) =>
+          Effect.map(Fiber.await(fiber), outcomeOf),
+        );
+        return {
+          atCapAfterStop: outcomeOf(atCapAfterStop),
+          callAfterLateFinish: outcomeOf(callAfterLateFinish),
+          streamAfterLateFinish: outcomeOf(streamAfterLateFinish),
+          waitingFailed: drained.every((each) => each === "KernelStopping"),
+        };
+      }),
+    );
+
+    expect(result).toEqual({
+      atCapAfterStop: "KernelStopping",
+      callAfterLateFinish: "KernelStopping",
+      streamAfterLateFinish: "KernelStopping",
+      waitingFailed: true,
     });
   });
 });
