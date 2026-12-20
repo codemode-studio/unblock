@@ -2833,6 +2833,7 @@ describe("a thread's title", () => {
           const threadId = yield* createThread;
           yield* send(threadId, "Rename the config loader");
           yield* shell.waitFor(titled(threadId, "Rename the config loader"));
+          yield* invoke("scripted.held-writes", { count: 1 });
           yield* invoke("threads.rename", { threadId, title: "My loader pass" });
           yield* shell.waitFor(titled(threadId, "My loader pass"));
           yield* answerTitle({ title: "Config loader rename" });
