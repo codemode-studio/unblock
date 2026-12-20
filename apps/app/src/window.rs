@@ -1660,7 +1660,7 @@ impl Window {
         next.inactive_spaces
             .remove(next.kernel.as_ref().unwrap().socket_path());
         next.edits = self.edits.take();
-        web_surface::shutdown();
+        web_surface::leave_space();
         *self = next;
     }
 

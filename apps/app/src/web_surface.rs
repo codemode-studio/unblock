@@ -299,6 +299,7 @@ struct Store {
     surfaces: RefCell<HashMap<String, Shown>>,
     clicked: RefCell<Option<String>>,
     link: RefCell<Option<Link>>,
+    closing: RefCell<Vec<std::thread::JoinHandle<()>>>,
 }
 
 thread_local! {
@@ -444,17 +445,23 @@ pub fn close_unshown(tx: &mut rune::Tx) {
     });
 }
 
-pub fn shutdown() {
-    let link = STORE.with(|store| {
+pub fn leave_space() {
+    STORE.with(|store| {
         store.surfaces.borrow_mut().clear();
         store.clicked.take();
-        store.link.take()
-    });
-    if let Some(Link { send, thread }) = link {
-        drop(send);
-        if let Some(thread) = thread {
-            let _ = thread.join();
+        let mut closing = store.closing.borrow_mut();
+        closing.retain(|thread| !thread.is_finished());
+        if let Some(Link { send, thread }) = store.link.take() {
+            drop(send);
+            closing.extend(thread);
         }
+    });
+}
+
+pub fn shutdown() {
+    leave_space();
+    for thread in STORE.with(|store| store.closing.take()) {
+        let _ = thread.join();
     }
 }
 
@@ -2579,6 +2586,34 @@ pub(crate) mod fake {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn leaving_a_space_disconnects_the_browser_without_waiting_for_it_to_exit() {
+        let (send, commands) = mpsc::channel();
+        let (closed, disconnected) = mpsc::channel();
+        let (release, released) = mpsc::channel();
+        let (done, finished) = mpsc::channel();
+        let thread = std::thread::spawn(move || {
+            assert!(commands.recv().is_err());
+            closed.send(()).unwrap();
+            if released.recv_timeout(Duration::from_secs(2)).is_ok() {
+                done.send(()).unwrap();
+            }
+        });
+        STORE.with(|store| {
+            store.link.replace(Some(Link {
+                send: Box::new(move |cmd| send.send(cmd).unwrap()),
+                thread: Some(thread),
+            }));
+        });
+        leave_space();
+        disconnected.recv_timeout(Duration::from_secs(2)).unwrap();
+        release
+            .send(())
+            .expect("space switch waited for browser exit");
+        shutdown();
+        finished.try_recv().expect("quit left the browser running");
+    }
 
     fn html(id: &str, html: &str) -> SurfaceSpec {
         SurfaceSpec {
