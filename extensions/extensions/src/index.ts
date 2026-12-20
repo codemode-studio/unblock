@@ -234,11 +234,9 @@ const requireLocalPerson = (caller: Caller, action: string) => {
   return Effect.void;
 };
 
-const requireOutsideThread = (caller: Caller) =>
+const requireOutsideThread = (caller: Caller, action: string, ask: string) =>
   caller.thread !== undefined || !["person", "agent"].includes(caller.who ?? "person")
-    ? Effect.fail(
-        failure("A thread's agent cannot remove an extension. Ask the person to remove it."),
-      )
+    ? Effect.fail(failure(`A thread's agent cannot ${action}. Ask the person to ${ask}.`))
     : Effect.void;
 
 const commitMessage = (title: string, id: string, caller: Caller) =>
@@ -491,7 +489,7 @@ export default Extension.make({
 
     yield* Command.handle(Remove, ({ id }, caller) =>
       Effect.andThen(
-        requireOutsideThread(caller),
+        requireOutsideThread(caller, "remove an extension", "remove it"),
         inRepository(
           Effect.gen(function* () {
             const root = path.join(space, id);
@@ -568,37 +566,41 @@ export default Extension.make({
     );
 
     yield* Command.handle(Undo, ({ change: id }, caller) =>
-      inRepository(
-        Effect.gen(function* () {
-          const change = yield* recorded(id);
-          const root = path.join(space, change.extension);
-          const removal = Option.getOrUndefined(yield* removals.get(change.id));
-          if (removal !== undefined && (yield* kindOf(root)) !== undefined) {
-            return yield* failure(`${change.extension} exists again. Remove it before undoing.`);
-          }
-          if (!(yield* repository.isClean(change.extension))) {
-            return yield* failure(
-              `${change.extension} has edits that are not recorded. Record them with extensions.commit before undoing.`,
-            );
-          }
-          const message = commitMessage(`Undo: ${change.title}`, change.extension, caller);
-          const kept = removedFolder(removal?.folder);
-          if (removal?.disabled === true) yield* disable(change.extension);
-          if (kept !== undefined && (yield* fs.exists(kept))) {
-            yield* fs.rename(kept, root);
-            yield* repository.record(change.extension, message);
-          } else {
-            yield* repository.revert(change.id, message);
-          }
-          if (removal !== undefined) yield* removals.delete(change.id);
-          yield* changes.delete(change.id);
-          return change;
-        }),
+      Effect.andThen(
+        requireOutsideThread(caller, "undo a change", "undo it"),
+        inRepository(
+          Effect.gen(function* () {
+            const change = yield* recorded(id);
+            const root = path.join(space, change.extension);
+            const removal = Option.getOrUndefined(yield* removals.get(change.id));
+            if (removal !== undefined && (yield* kindOf(root)) !== undefined) {
+              return yield* failure(`${change.extension} exists again. Remove it before undoing.`);
+            }
+            if (!(yield* repository.isClean(change.extension))) {
+              return yield* failure(
+                `${change.extension} has edits that are not recorded. Record them with extensions.commit before undoing.`,
+              );
+            }
+            const message = commitMessage(`Undo: ${change.title}`, change.extension, caller);
+            const kept = removedFolder(removal?.folder);
+            if (removal?.disabled === true) yield* disable(change.extension);
+            if (kept !== undefined && (yield* fs.exists(kept))) {
+              yield* fs.rename(kept, root);
+              yield* repository.record(change.extension, message);
+            } else {
+              yield* repository.revert(change.id, message);
+            }
+            if (removal !== undefined) yield* removals.delete(change.id);
+            yield* changes.delete(change.id);
+            return change;
+          }),
+        ),
       ),
     );
 
-    yield* Command.handle(Keep, ({ change: id }) =>
+    yield* Command.handle(Keep, ({ change: id }, caller) =>
       Effect.gen(function* () {
+        yield* requireOutsideThread(caller, "mark a change reviewed", "review it");
         const change = { ...(yield* recorded(id)), reviewed: true };
         yield* changes.put(change);
         return change;

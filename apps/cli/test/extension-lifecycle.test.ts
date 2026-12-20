@@ -892,9 +892,18 @@ describe("extension lifecycle and per-space setup", () => {
                 "extensions.list",
                 {},
               )).find(({ id }) => id === "handmade");
+              const threadAgent: Caller = {
+                who: "agent",
+                level: "full-access",
+                thread: "thread-1",
+              };
               const refusals = {
-                threadAgent: yield* why(
-                  removeAs({ who: "agent", level: "full-access", thread: "thread-1" }, "handmade"),
+                threadAgent: yield* why(removeAs(threadAgent, "handmade")),
+                threadAgentKeep: yield* why(
+                  invokeAs(threadAgent, "extensions.keep", { change: "0".repeat(40) }),
+                ),
+                threadAgentUndo: yield* why(
+                  invokeAs(threadAgent, "extensions.undo", { change: "0".repeat(40) }),
                 ),
                 recordingStarted: NodeFS.existsSync(
                   NodePath.join(home, "spaces", "default", "extensions", ".git"),
@@ -975,6 +984,10 @@ describe("extension lifecycle and per-space setup", () => {
                 "extensions.remove failed: themes is built in, so it cannot be removed. Disable it instead.",
               threadAgent:
                 "extensions.remove failed: A thread's agent cannot remove an extension. Ask the person to remove it.",
+              threadAgentKeep:
+                "extensions.keep failed: A thread's agent cannot mark a change reviewed. Ask the person to review it.",
+              threadAgentUndo:
+                "extensions.undo failed: A thread's agent cannot undo a change. Ask the person to undo it.",
               recordingStarted: false,
               belowFullAccess: "CommandNotAllowed",
               unknown:

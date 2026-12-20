@@ -650,6 +650,7 @@ describe("moving a thread between two real kernels", () => {
     SLOW,
     async () => {
       const { threadId: busy } = await newThread();
+      const { threadId: another } = await newThread();
       const byAgent = await fsearch.run(
         Effect.gen(function* () {
           yield* invoke("threads.send", { threadId: busy, text: "Move yourself." });
@@ -659,6 +660,9 @@ describe("moving a thread between two real kernels", () => {
           );
           const tried = yield* Effect.promise(() =>
             agent.call("threads_handoff", { threadId: busy, machine: "bot-box" }),
+          );
+          const triedAnother = yield* Effect.promise(() =>
+            agent.call("threads_handoff", { threadId: another, machine: "bot-box" }),
           );
           const byHand = yield* Effect.forEach(
             [
@@ -679,7 +683,7 @@ describe("moving a thread between two real kernels", () => {
             (call) =>
               Effect.promise(() => agent.call("machines_call", { machine: "bot-box", ...call })),
           );
-          return { tried, byHand, turn: turn.turn };
+          return { tried, triedAnother, byHand, turn: turn.turn };
         }),
       );
       const fromB = mark(botBox);
@@ -736,6 +740,12 @@ describe("moving a thread between two real kernels", () => {
       expect(byAgent.tried.text).toContain(
         "A thread's agent can't move its own thread. Ask the user to move it",
       );
+      expect(byAgent.triedAnother).toMatchObject({
+        isError: true,
+        text: expect.stringContaining(
+          `The agent of thread ${busy} can act only on its own thread, not on ${another}.`,
+        ),
+      });
       for (const [index, command] of ["threads.uploadBegin", "threads.importCancel"].entries()) {
         expect(byAgent.byHand[index]?.isError).toBe(true);
         expect(byAgent.byHand[index]?.text).toContain(

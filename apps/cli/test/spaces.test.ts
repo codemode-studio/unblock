@@ -137,12 +137,31 @@ describe("spaces", () => {
                   id: "default",
                 }),
               );
-              return { createAsAgent, updateAsReadOnly, removeAsWrite };
+              const threadAgent = {
+                who: "agent",
+                level: "full-access",
+                thread: "thread-1",
+              } as const;
+              const byThreadAgent = yield* Effect.forEach(
+                [
+                  ["spaces.create", { id: "blocked" }],
+                  ["spaces.update", { id: "default", name: "Nope" }],
+                  ["spaces.remove", { id: "blocked" }],
+                ] as const,
+                ([command, input]) => why(invokeAs(threadAgent, command, input)),
+              );
+              return { createAsAgent, updateAsReadOnly, removeAsWrite, byThreadAgent };
             }),
           );
           expect(refusals.createAsAgent).toContain("full-access");
           expect(refusals.updateAsReadOnly).toContain("full-access");
           expect(refusals.removeAsWrite).toContain("full-access");
+          expect(refusals.byThreadAgent).toEqual(
+            ["spaces.create", "spaces.update", "spaces.remove"].map(
+              (command) =>
+                `${command} failed: A thread's agent can list spaces but not change them. Ask the person to change them in Settings or with \`un run\`.`,
+            ),
+          );
 
           // Create "work" space via CLI subcommand.
           const createdCli = await un(

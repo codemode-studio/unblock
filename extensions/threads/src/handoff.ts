@@ -679,6 +679,7 @@ export const register = Effect.fnUntraced(function* (options: {
   yield* Command.handle(Handoff, ({ threadId, machine, project, timeoutSeconds }, caller) =>
     Effect.gen(function* () {
       yield* notFromItsAgents(caller, threadId, yield* moving.family(threadId));
+      yield* drive.mayDrive(caller, threadId, "moving it");
       const { handoffId, sends } = yield* moving
         .start({ threadId, machine, project })
         .pipe(Effect.mapError(explain));

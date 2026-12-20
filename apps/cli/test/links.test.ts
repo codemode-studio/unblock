@@ -593,6 +593,45 @@ describe("links between kernels", () => {
   );
 
   it(
+    "shows a waiting request's phrase and address to the machine's own person, not to a full-access link",
+    SLOW,
+    async () => {
+      const asking = NodeChildProcess.spawn(
+        process.execPath,
+        [MAIN, "connect", c.url, "--request", "--name", "vorea"],
+        {
+          env: {
+            ...process.env,
+            UNBLOCK_HOME: newHome("asking"),
+            UNBLOCK_MACHINE: "",
+            UNBLOCK_PAIRING_CODE: "",
+            UNBLOCK_LOG_LEVEL: "",
+          },
+          stdio: ["ignore", "ignore", "pipe"],
+        },
+      );
+      try {
+        const shown = await new Promise<string>((resolve) =>
+          NodeReadline.createInterface({ input: asking.stderr }).once("line", resolve),
+        );
+        type Listed = { readonly requests: ReadonlyArray<{ readonly phrase?: string }> };
+        const local = await c.run(invoke<Listed>("machines.devices"));
+        const linked = await a.run(call<Listed>("monodrive", "machines.devices"));
+
+        expect({
+          local: local.requests.map(({ phrase }) => phrase),
+          linked: linked.requests.map((request) => Object.keys(request).toSorted()),
+        }).toEqual({
+          local: [shown.split(": ")[1]],
+          linked: [["device", "expiresAt", "id", "name", "route"]],
+        });
+      } finally {
+        asking.kill();
+      }
+    },
+  );
+
+  it(
     "holds a thread's agent to a thread's limits on the machine it calls through a full-access link",
     SLOW,
     async () => {

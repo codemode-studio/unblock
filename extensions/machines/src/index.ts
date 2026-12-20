@@ -344,7 +344,7 @@ export default Extension.make({
 
     /** A waiting request's phrase, address and hint are for those who may approve it. */
     const requestFor = (caller: Caller) => (request: PendingRequest) =>
-      caller.level !== "full-access"
+      caller.level !== "full-access" || caller.origin !== undefined
         ? Effect.succeed(withoutApproverFields(request))
         : request.address === undefined
           ? Effect.succeed(request)

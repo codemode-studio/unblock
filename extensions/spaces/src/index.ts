@@ -1,5 +1,6 @@
 import * as NodePath from "node:path";
 
+import type { Caller } from "@unblock/contracts/caller";
 import { Collection, Command, Extension, Extensions, KernelHome, Stream } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -78,6 +79,16 @@ const decodeSpaceId = Schema.decodeUnknownOption(SpaceId);
 const explain = (error: { readonly message: string }) =>
   new Command.Failure({ reason: error.message });
 
+const exceptThreadAgent = (caller: Caller) =>
+  caller.thread === undefined
+    ? Effect.void
+    : Effect.fail(
+        new Command.Failure({
+          reason:
+            "A thread's agent can list spaces but not change them. Ask the person to change them in Settings or with `un run`.",
+        }),
+      );
+
 const currentSpaceOf = (spaceExtensionsDir: string | undefined): SpaceId => {
   if (spaceExtensionsDir === undefined) return SpaceId.make(DEFAULT_SPACE);
   const candidate = NodePath.basename(NodePath.dirname(spaceExtensionsDir));
@@ -105,19 +116,27 @@ export default Extension.make({
         Effect.mapError(explain),
       ),
     );
-    yield* Command.handle(Create, (input) =>
-      registry.create(input).pipe(
-        Effect.map((space) => ({ space })),
-        Effect.mapError(explain),
+    yield* Command.handle(Create, (input, caller) =>
+      Effect.andThen(
+        exceptThreadAgent(caller),
+        registry.create(input).pipe(
+          Effect.map((space) => ({ space })),
+          Effect.mapError(explain),
+        ),
       ),
     );
-    yield* Command.handle(Update, (input) =>
-      registry.update(input).pipe(
-        Effect.map((space) => ({ space })),
-        Effect.mapError(explain),
+    yield* Command.handle(Update, (input, caller) =>
+      Effect.andThen(
+        exceptThreadAgent(caller),
+        registry.update(input).pipe(
+          Effect.map((space) => ({ space })),
+          Effect.mapError(explain),
+        ),
       ),
     );
-    yield* Command.handle(Remove, ({ id }) => registry.remove(id).pipe(Effect.mapError(explain)));
+    yield* Command.handle(Remove, ({ id }, caller) =>
+      Effect.andThen(exceptThreadAgent(caller), registry.remove(id).pipe(Effect.mapError(explain))),
+    );
     yield* Stream.handle(All, () => registry.watch);
   }),
 });
