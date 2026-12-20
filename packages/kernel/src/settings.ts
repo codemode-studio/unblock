@@ -92,6 +92,10 @@ export class Settings extends Context.Service<
 
 type Declared = ExtensionPoint.Contribution<SettingDescriptor, Setting.Implementation>;
 type Values = Record<string, unknown>;
+interface SettingsSnapshot {
+  readonly settings: ReadonlyArray<SettingState>;
+  readonly shared: Values | undefined;
+}
 type Event = Stream.Sequenced<SettingsEvent>;
 
 const fields = (value: unknown): Values => (Predicate.isObject(value) ? { ...value } : {});
@@ -105,6 +109,11 @@ const masked = (value: unknown, secrets: ReadonlyArray<string>) => {
   }
   return copy;
 };
+
+const publicationKey = (state: SettingState, shared: Values | undefined) =>
+  state.layer === "space" && shared && Object.hasOwn(shared, state.id)
+    ? JSON.stringify([state, masked(shared[state.id], state.secrets)])
+    : JSON.stringify(state);
 
 const isSecretField = Schema.is(SecretField);
 const isSettingId = Schema.is(SettingId);
@@ -261,8 +270,14 @@ const makeFor = Effect.fnUntraced(function* (registry: Registry["Service"], writ
       ),
     );
 
-  const list = Effect.flatMap(Effect.all([declared, readAll]), ([all, files]) =>
-    Effect.forEach(all, (setting) => stateOf(setting, files)),
+  const readSnapshot = Effect.flatMap(Effect.all([declared, readAll]), ([all, files]) =>
+    Effect.map(
+      Effect.forEach(all, (setting) => stateOf(setting, files)),
+      (settings): SettingsSnapshot => ({
+        settings,
+        shared: externalChanges && files.find((file) => file.layer === "user")?.values,
+      }),
+    ),
   );
 
   const layerFile = (layer: SettingLayer) => {
@@ -288,22 +303,17 @@ const makeFor = Effect.fnUntraced(function* (registry: Registry["Service"], writ
       events.publish({ sequence: ++sequence, item: { _tag: "Changed", setting: state } }),
     ).pipe(Effect.as(state));
 
-  const recordPublished = (settings: ReadonlyArray<SettingState>) => {
-    lastPublished = new Map(settings.map((state) => [state.id, JSON.stringify(state)]));
+  const recordPublished = ({ settings, shared }: SettingsSnapshot) => {
+    lastPublished = new Map(settings.map((state) => [state.id, publicationKey(state, shared)]));
   };
 
-  /**
-   * Compares `settings` against `lastPublished`, publishes individual `Changed`
-   * events for every setting whose effective state diverged externally (skipping
-   * `localId`, which the caller announces itself), and updates `lastPublished`.
-   */
-  const reconcilePublished = (settings: ReadonlyArray<SettingState>, localId?: string) =>
+  const reconcilePublished = ({ settings, shared }: SettingsSnapshot, localId?: string) =>
     Effect.gen(function* () {
       const prior = lastPublished;
       const next = new Map<string, string>();
       const diverged: Array<SettingState> = [];
       for (const state of settings) {
-        const serialized = JSON.stringify(state);
+        const serialized = publicationKey(state, shared);
         next.set(state.id, serialized);
         if (prior !== undefined && state.id !== localId && prior.get(state.id) !== serialized) {
           diverged.push(state);
@@ -332,7 +342,7 @@ const makeFor = Effect.fnUntraced(function* (registry: Registry["Service"], writ
     Effect.gen(function* () {
       const next = yield* inspect(id);
       if (externalChanges !== undefined) {
-        yield* reconcilePublished(yield* list, id);
+        yield* reconcilePublished(yield* readSnapshot, id);
       } else if (lastPublished !== undefined) {
         lastPublished.set(next.id, JSON.stringify(next));
       }
@@ -406,8 +416,9 @@ const makeFor = Effect.fnUntraced(function* (registry: Registry["Service"], writ
   const changes = (mayReach: (owner: ExtensionId) => boolean) => (after: number | undefined) =>
     events.subscribe({
       snapshot: writes.withPermit(
-        Effect.map(Effect.all([list, uiSnapshot]), ([settings, ui]): Event => {
-          if (lastPublished === undefined) recordPublished(settings);
+        Effect.map(Effect.all([readSnapshot, uiSnapshot]), ([current, ui]): Event => {
+          if (lastPublished === undefined) recordPublished(current);
+          const { settings } = current;
           return {
             sequence,
             item: {
@@ -464,16 +475,17 @@ const makeFor = Effect.fnUntraced(function* (registry: Registry["Service"], writ
           const touched = owners.has(id) || now.has(id);
           owners = now;
           if (!touched) return;
-          const [settings, ui] = yield* Effect.all([list, uiSnapshot]);
+          const [current, ui] = yield* Effect.all([readSnapshot, uiSnapshot]);
+          const { settings, shared } = current;
           if (lastPublished !== undefined) {
             for (const state of settings) {
               const previous = lastPublished.get(state.id);
-              if (previous !== undefined && previous !== JSON.stringify(state)) {
+              if (previous !== undefined && previous !== publicationKey(state, shared)) {
                 yield* announce(state);
               }
             }
           }
-          recordPublished(settings);
+          recordPublished(current);
           yield* events.publish({
             sequence: ++sequence,
             item: { _tag: "Snapshot", settings, pages: ui.pages, sections: ui.sections },
@@ -517,7 +529,9 @@ const makeFor = Effect.fnUntraced(function* (registry: Registry["Service"], writ
     });
 
     return {
-      list: Effect.map(list, (all) => all.filter((state) => mayReach(state.extensionId))),
+      list: Effect.map(readSnapshot, ({ settings }) =>
+        settings.filter((state) => mayReach(state.extensionId)),
+      ),
       ui: Effect.map(uiSnapshot, (snapshot): SettingsUiSnapshot => ({
         pages: snapshot.pages.filter((page) => mayReach(page.extensionId)),
         sections: snapshot.sections.filter((section) => mayReach(section.extensionId)),
@@ -568,7 +582,8 @@ const makeFor = Effect.fnUntraced(function* (registry: Registry["Service"], writ
     writes
       .withPermit(
         Effect.gen(function* () {
-          const read = withLayerLock === undefined ? list : withLayerLock(layer, list);
+          const read =
+            withLayerLock === undefined ? readSnapshot : withLayerLock(layer, readSnapshot);
           const settings = yield* read;
           yield* reconcilePublished(settings);
         }),

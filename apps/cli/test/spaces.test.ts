@@ -398,8 +398,16 @@ describe("spaces", () => {
             "threads.autoSettleAfterDays": 14,
           });
 
-          // P1-3: user-layer change in default propagates as an individual Changed event on work's settings.changes stream.
-          const propagatedSetting = await onSocket(
+          await onSocket(
+            workInfo.socket,
+            invoke("source-control.chooseAccount", {
+              host: "other.test",
+              login: "override",
+              layer: "space",
+            }),
+          );
+
+          const propagatedSettings = await onSocket(
             workInfo.socket,
             Effect.gen(function* () {
               const client = yield* KernelClient.KernelClient;
@@ -413,6 +421,16 @@ describe("spaces", () => {
               yield* Effect.promise(() =>
                 onSocket(
                   defaultInfo.socket,
+                  invoke("source-control.chooseAccount", {
+                    host: "github.com",
+                    login: "shared",
+                    layer: "user",
+                  }),
+                ),
+              );
+              yield* Effect.promise(() =>
+                onSocket(
+                  defaultInfo.socket,
                   invoke("settings.set", {
                     id: "threads.autoSettleAfterDays",
                     value: 21,
@@ -420,28 +438,34 @@ describe("spaces", () => {
                   }),
                 ),
               );
-              for (;;) {
+              const changes = new Map<string, unknown>();
+              while (
+                !changes.has("source-control.accounts") ||
+                !changes.has("threads.autoSettleAfterDays")
+              ) {
                 const next = (yield* Queue.take(items)) as {
                   item?: { _tag?: string; setting?: { id?: string; value?: unknown } };
                 };
-                if (
-                  next.item?._tag === "Changed" &&
-                  next.item.setting?.id === "threads.autoSettleAfterDays"
-                ) {
-                  return next.item.setting;
+                if (next.item?._tag === "Changed" && next.item.setting?.id) {
+                  changes.set(next.item.setting.id, next.item.setting.value);
                 }
               }
+              return changes;
             }).pipe(
               Effect.timeoutOrElse({
                 duration: "10 seconds",
                 orElse: () =>
-                  Effect.die(new Error("Work did not receive the shared settings change.")),
+                  Effect.die(
+                    new Error(
+                      "Work did not receive both the inherited setting and the masked account change.",
+                    ),
+                  ),
               }),
             ),
           );
-          expect(propagatedSetting).toMatchObject({
-            id: "threads.autoSettleAfterDays",
-            value: 21,
+          expect(propagatedSettings.get("threads.autoSettleAfterDays")).toBe(21);
+          expect(propagatedSettings.get("source-control.accounts")).toEqual({
+            "other.test": "override",
           });
 
           // P2-5: stopping "work" updates running status on default's spaces.all stream without editing spaces.json.
