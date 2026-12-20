@@ -33,6 +33,7 @@ import * as NodeRemoteDialer from "./node-remote-dialer.ts";
 import * as NodeRemoteListener from "./node-remote-listener.ts";
 import { resolvePaths, runDirectoryExists, socketFits } from "./paths.ts";
 import * as RecursiveWatch from "./recursive-watch.ts";
+import * as StallWatchdog from "./stall-watchdog.ts";
 import {
   acquireSpaceLock,
   spaceExists,
@@ -255,90 +256,126 @@ export const serve = (options: {
         ? (yield* Effect.promise(() => import("./worker-watch.ts"))).watch
         : undefined;
 
-    const kernel = Kernel.layer.pipe(
-      Layer.provide(Layer.succeed(Kernel.Rpc.TransportCaller, Kernel.Rpc.localUser)),
-      Layer.provide(
-        Layer.succeed(Kernel.KernelProcess.KernelProcess, {
-          info: Effect.sync(() => ({
-            version: options.version,
-            mcp: {
-              listening: httpServer.listening,
-              version: Kernel.McpTools.server.version,
-              protocols: Kernel.McpTools.server.protocols.map((p) => p.protocolVersion),
-            },
-            pid: process.pid,
-            startedAt,
-            ...(process.env.UNBLOCK_TEST_KERNEL === "1" ? { testKernel: true } : {}),
-          })),
-          stop: Deferred.succeed(stopping, undefined).pipe(Effect.asVoid),
+    const previousStall = StallWatchdog.readStallReport(paths.stallReport);
+    if (previousStall !== undefined) {
+      const who =
+        previousStall.extension === undefined
+          ? "an unknown source"
+          : previousStall.stage === undefined
+            ? `${previousStall.source ?? "space"} extension ${previousStall.extension}`
+            : `${previousStall.source ?? "space"} extension ${previousStall.extension} (${previousStall.stage})`;
+      yield* Effect.logWarning(
+        `Previous kernel was stopped after blocking for ${previousStall.seconds} seconds (${who}).`,
+      ).pipe(
+        Effect.annotateLogs({
+          ...(previousStall.extension === undefined ? {} : { extension: previousStall.extension }),
+          ...(previousStall.source === undefined ? {} : { source: previousStall.source }),
+          ...(previousStall.stage === undefined ? {} : { stage: previousStall.stage }),
         }),
-      ),
-      Layer.provide(
-        Layer.succeed(Kernel.MachineIdentity.MachineIdentity, {
-          id: Schema.decodeSync(MachineId)(key.id),
-        }),
-      ),
-      Layer.provide(Layer.succeed(Kernel.Devices.DevicesConfig, { file: paths.devices })),
-      Layer.provide(Layer.succeed(Kernel.Links.LinksConfig, { file: paths.links })),
-      Layer.provide(NodeRemoteListener.layer(key)),
-      Layer.provide(NodeRemoteDialer.layer(key)),
-      Layer.provide(
-        httpConnectionsClosed(httpServer).pipe(
-          Layer.provideMerge(
-            NodeHttpServer.layer(() => httpServer, {
-              host: "127.0.0.1",
-              port: 0,
-              disablePreemptiveShutdown: true,
-            }),
-          ),
-        ),
-      ),
-      Layer.provide(
-        Layer.succeed(Kernel.ExtensionHost.ExtensionHostConfig, {
-          sources: [
-            { source: "builtin", directory: paths.builtinExtensions },
-            { source: "space", directory: paths.spaceExtensions },
-          ],
-          typechecker: NodeExtensionLoader.typechecker(),
-          dataDirectory: paths.spaceData,
-          home: paths.home,
-          required: REQUIRED_EXTENSIONS,
-          dependencies: BUILTIN_DEPENDENCIES,
-          ...(watcher === undefined ? {} : { watcher }),
-        }),
-      ),
-      Layer.provide(NodeExtensionLoader.layer(paths.builtinExtensions)),
-      Layer.provide(SqliteClient.layer({ filename: paths.database })),
-      Layer.provide(
-        Layer.succeed(Kernel.Settings.SettingsConfig, {
-          layers: [
-            { layer: "user", file: paths.userSettings, secrets: paths.userSecrets },
-            { layer: "space", file: paths.spaceSettings, secrets: paths.spaceSecrets },
-          ],
-          withLayerLock: (layer, effect) =>
-            layer === "user"
-              ? withExclusiveFileLock(userSettingsLockPath(paths.home), 5_000, effect).pipe(
-                  Effect.mapError((error) =>
-                    typeof error === "string"
-                      ? new SettingsUnavailable({
-                          reason: `${paths.userSettings} could not be locked: ${error}`,
-                        })
-                      : error,
-                  ),
-                )
-              : effect,
-          externalChanges: watchUserSettings(paths.home),
-        }),
-      ),
-      Layer.provide(FileSecretStore.layer),
-      Layer.provide(RecursiveWatch.layer),
-      Layer.provide(RpcServer.layerProtocolSocketServer),
-      Layer.provide(serialization),
-      Layer.provide(local.layer),
-    );
+      );
+    }
+    const disableAtStart =
+      previousStall?.extension === undefined
+        ? undefined
+        : {
+            id: previousStall.extension,
+            reason: StallWatchdog.stallDisableReason(previousStall),
+          };
 
     yield* Effect.gen(function* () {
+      const watchdog = yield* StallWatchdog.start({
+        reportFile: paths.stallReport,
+        logFile: process.env[LOG_FILE_ENV],
+        spaceExtensionsDir: paths.spaceExtensions,
+        builtinExtensionsDir: paths.builtinExtensions,
+      });
+
+      const kernel = Kernel.layer.pipe(
+        Layer.provide(Layer.succeed(Kernel.Rpc.TransportCaller, Kernel.Rpc.localUser)),
+        Layer.provide(
+          Layer.succeed(Kernel.KernelProcess.KernelProcess, {
+            info: Effect.sync(() => ({
+              version: options.version,
+              mcp: {
+                listening: httpServer.listening,
+                version: Kernel.McpTools.server.version,
+                protocols: Kernel.McpTools.server.protocols.map((p) => p.protocolVersion),
+              },
+              pid: process.pid,
+              startedAt,
+              ...(process.env.UNBLOCK_TEST_KERNEL === "1" ? { testKernel: true } : {}),
+            })),
+            stop: Deferred.succeed(stopping, undefined).pipe(Effect.asVoid),
+          }),
+        ),
+        Layer.provide(
+          Layer.succeed(Kernel.MachineIdentity.MachineIdentity, {
+            id: Schema.decodeSync(MachineId)(key.id),
+          }),
+        ),
+        Layer.provide(Layer.succeed(Kernel.Devices.DevicesConfig, { file: paths.devices })),
+        Layer.provide(Layer.succeed(Kernel.Links.LinksConfig, { file: paths.links })),
+        Layer.provide(NodeRemoteListener.layer(key)),
+        Layer.provide(NodeRemoteDialer.layer(key)),
+        Layer.provide(
+          httpConnectionsClosed(httpServer).pipe(
+            Layer.provideMerge(
+              NodeHttpServer.layer(() => httpServer, {
+                host: "127.0.0.1",
+                port: 0,
+                disablePreemptiveShutdown: true,
+              }),
+            ),
+          ),
+        ),
+        Layer.provide(
+          Layer.succeed(Kernel.ExtensionHost.ExtensionHostConfig, {
+            sources: [
+              { source: "builtin", directory: paths.builtinExtensions },
+              { source: "space", directory: paths.spaceExtensions },
+            ],
+            typechecker: NodeExtensionLoader.typechecker(),
+            dataDirectory: paths.spaceData,
+            home: paths.home,
+            required: REQUIRED_EXTENSIONS,
+            dependencies: BUILTIN_DEPENDENCIES,
+            ...(watcher === undefined ? {} : { watcher }),
+            ...(watchdog === undefined ? {} : { stage: watchdog.stage }),
+            ...(disableAtStart === undefined ? {} : { disableAtStart }),
+          }),
+        ),
+        Layer.provide(NodeExtensionLoader.layer(paths.builtinExtensions)),
+        Layer.provide(SqliteClient.layer({ filename: paths.database })),
+        Layer.provide(
+          Layer.succeed(Kernel.Settings.SettingsConfig, {
+            layers: [
+              { layer: "user", file: paths.userSettings, secrets: paths.userSecrets },
+              { layer: "space", file: paths.spaceSettings, secrets: paths.spaceSecrets },
+            ],
+            withLayerLock: (layer, effect) =>
+              layer === "user"
+                ? withExclusiveFileLock(userSettingsLockPath(paths.home), 5_000, effect).pipe(
+                    Effect.mapError((error) =>
+                      typeof error === "string"
+                        ? new SettingsUnavailable({
+                            reason: `${paths.userSettings} could not be locked: ${error}`,
+                          })
+                        : error,
+                    ),
+                  )
+                : effect,
+            externalChanges: watchUserSettings(paths.home),
+          }),
+        ),
+        Layer.provide(FileSecretStore.layer),
+        Layer.provide(RecursiveWatch.layer),
+        Layer.provide(RpcServer.layerProtocolSocketServer),
+        Layer.provide(serialization),
+        Layer.provide(local.layer),
+      );
+
       const built = yield* Layer.build(kernel);
+      StallWatchdog.removeStallReport(paths.stallReport);
       const host = Context.get(built, Kernel.ExtensionHost.ExtensionHost);
       const start = Context.get(built, Kernel.Start.Start);
       const logging = yield* Effect.context<never>();

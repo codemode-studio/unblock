@@ -61,6 +61,13 @@ export interface ExtensionSourceDirectory {
   readonly directory: string;
 }
 
+export type ExtensionStage = "import" | "activate" | "unload";
+
+export interface DisabledAtStart {
+  readonly id: ExtensionId;
+  readonly reason: string;
+}
+
 export class ExtensionHostConfig extends Context.Service<
   ExtensionHostConfig,
   {
@@ -81,6 +88,10 @@ export class ExtensionHostConfig extends Context.Service<
       directory: string,
       options: FileSystem.WatchOptions,
     ) => Stream.Stream<FileSystem.WatchEvent, PlatformError.PlatformError>;
+    /** Marks an extension's import, activation or unload while it runs, returning a release function. */
+    readonly stage?: (stage: ExtensionStage, id: ExtensionId) => () => void;
+    /** A space extension blamed for stalling the previous kernel, disabled before preloading. */
+    readonly disableAtStart?: DisabledAtStart;
     /** Extensions that must stay enabled and cannot be disabled. */
     readonly required?: ReadonlyArray<ExtensionId>;
     /** Hard runtime dependencies declared by the host (extension id -> required extension ids). */
@@ -128,11 +139,13 @@ const WALK_CONCURRENCY = 16;
 const TIMESTAMP_TICK = 10;
 const DISABLED_STORE_ID = ExtensionId.make("extensions");
 const DISABLED_STORE_KEY = "host.disabledExtensions";
+const DISABLED_REASONS_STORE_KEY = "host.disabledExtensionReasons";
 const isExtensionId = Schema.is(ExtensionId);
 const isLocaleCode = Schema.is(LocaleCode);
 const decodeManifest = Schema.decodeUnknownEffect(Schema.fromJsonString(ExtensionManifest));
 const decodeLocaleCatalog = Schema.decodeUnknownEffect(Schema.fromJsonString(LocaleCatalog));
 const decodeDisabledIds = Schema.decodeUnknownOption(Schema.Array(ExtensionId));
+const decodeDisabledReasons = Schema.decodeUnknownOption(Schema.Record(ExtensionId, Schema.String));
 
 const sameStatus = (a: ExtensionStatus, b: ExtensionStatus) =>
   a.id === b.id &&
@@ -236,11 +249,25 @@ const make = Effect.gen(function* () {
     dataDirectory,
     home,
     watcher,
+    stage,
+    disableAtStart,
     required = [],
     dependencies = {},
   } = yield* ExtensionHostConfig;
   const hostScope = yield* Effect.scope;
   const extensionsScope = yield* Scope.fork(hostScope);
+
+  const inStage = <A, E, R>(
+    kind: ExtensionStage,
+    id: ExtensionId,
+    self: Effect.Effect<A, E, R>,
+  ): Effect.Effect<A, E, R> =>
+    stage === undefined
+      ? self
+      : Effect.suspend(() => {
+          const leave = stage(kind, id);
+          return Effect.ensuring(self, Effect.sync(leave));
+        });
 
   const loaded = new Map<ExtensionId, Loaded>();
   const filesAtLoad = new Map<ExtensionId, string | undefined>();
@@ -253,6 +280,7 @@ const make = Effect.gen(function* () {
   );
   const hostStore = store.forExtension(DISABLED_STORE_ID);
   const disabled = new Set<ExtensionId>();
+  const disabledReasons = new Map<ExtensionId, string>();
 
   const directDependenciesOf = (id: ExtensionId): ReadonlySet<ExtensionId> => {
     const out = new Set<ExtensionId>();
@@ -320,6 +348,14 @@ const make = Effect.gen(function* () {
   const persistDisabled = (next: ReadonlySet<ExtensionId>) =>
     hostStore.setValue(DISABLED_STORE_KEY, [...next].toSorted());
 
+  const persistDisabledReasons = (next: ReadonlyMap<ExtensionId, string>) =>
+    hostStore.setValue(DISABLED_REASONS_STORE_KEY, Object.fromEntries(next));
+
+  const protectedAtStart = new Set<ExtensionId>(requiredSet);
+  for (const req of requiredSet) {
+    for (const dep of allDependenciesOf(req)) protectedAtStart.add(dep);
+  }
+
   const storedDisabled = yield* hostStore
     .getValue(DISABLED_STORE_KEY)
     .pipe(
@@ -332,15 +368,31 @@ const make = Effect.gen(function* () {
   if (storedDisabled !== undefined) {
     const decoded = decodeDisabledIds(storedDisabled);
     if (Option.isSome(decoded)) {
-      const protectedAtStart = new Set<ExtensionId>(requiredSet);
-      for (const req of requiredSet) {
-        for (const dep of allDependenciesOf(req)) protectedAtStart.add(dep);
-      }
       for (const id of decoded.value) {
         if (!protectedAtStart.has(id)) disabled.add(id);
       }
     } else {
       yield* Effect.logWarning("Ignoring invalid disabled extensions state in store.");
+    }
+  }
+
+  const storedReasons = yield* hostStore
+    .getValue(DISABLED_REASONS_STORE_KEY)
+    .pipe(
+      Effect.catch((error) =>
+        Effect.logWarning(
+          `Could not read disabled extension reasons from store: ${error.message}`,
+        ).pipe(Effect.as(undefined)),
+      ),
+    );
+  if (storedReasons !== undefined) {
+    const decoded = decodeDisabledReasons(storedReasons);
+    if (Option.isSome(decoded)) {
+      for (const [id, reason] of Object.entries(decoded.value)) {
+        if (isExtensionId(id) && disabled.has(id)) disabledReasons.set(id, reason);
+      }
+    } else {
+      yield* Effect.logWarning("Ignoring invalid disabled extension reasons in store.");
     }
   }
 
@@ -363,6 +415,22 @@ const make = Effect.gen(function* () {
     }
     return undefined;
   });
+
+  if (disableAtStart !== undefined && !protectedAtStart.has(disableAtStart.id)) {
+    const located = yield* locate(disableAtStart.id);
+    if (located?.source === "space") {
+      disabled.add(disableAtStart.id);
+      disabledReasons.set(disableAtStart.id, disableAtStart.reason);
+      yield* persistDisabled(disabled).pipe(
+        Effect.andThen(persistDisabledReasons(disabledReasons)),
+        Effect.catch((error) =>
+          Effect.logWarning(
+            `Could not save disabled state for ${disableAtStart.id}: ${error.message}`,
+          ),
+        ),
+      );
+    }
+  }
 
   /**
    * Each of an extension's own files with its size, time and inode, as one
@@ -581,7 +649,7 @@ const make = Effect.gen(function* () {
           locales: readLocales(root),
           icons: readIcons(root, id),
           views: readViews(root, id, manifest),
-          extension: load(root, manifest),
+          extension: load(id, root, manifest),
         }).pipe(
           Effect.map(({ locales, icons, views, extension }) => ({
             manifest,
@@ -624,8 +692,12 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  const load = (root: string, manifest: ExtensionManifest) =>
-    loader.load({ root, entry: entryOf(root, manifest), attempt: ++loads }).pipe(
+  const load = (id: ExtensionId, root: string, manifest: ExtensionManifest) =>
+    inStage(
+      "import",
+      id,
+      loader.load({ root, entry: entryOf(root, manifest), attempt: ++loads }),
+    ).pipe(
       Effect.timeoutOrElse({
         duration: EXTENSION_STAGE_LIMIT,
         orElse: () =>
@@ -734,7 +806,7 @@ const make = Effect.gen(function* () {
         const slow = yield* Effect.logWarning(
           `Extension ${id} has been unloading for ${SLOW_UNLOAD}.`,
         ).pipe(Effect.delay(SLOW_UNLOAD), Effect.forkDetach({ startImmediately: true }));
-        yield* Scope.close(inner, exit);
+        yield* inStage("unload", id, Scope.close(inner, exit));
         yield* Fiber.interrupt(slow);
         unloading.delete(id);
         yield* Effect.logDebug("Extension unloaded");
@@ -752,7 +824,7 @@ const make = Effect.gen(function* () {
     const { outer, inner } = yield* extensionScopes(id);
     const exit = yield* live(id, manifest).pipe(
       Effect.flatMap((services) =>
-        withServices(id, manifest, locales, services, extension.activate),
+        inStage("activate", id, withServices(id, manifest, locales, services, extension.activate)),
       ),
       Effect.timeoutOption(EXTENSION_STAGE_LIMIT),
       Scope.provide(inner),
@@ -935,6 +1007,15 @@ const make = Effect.gen(function* () {
           ),
         );
       }
+      if (disabledReasons.delete(id)) {
+        yield* persistDisabledReasons(disabledReasons).pipe(
+          Effect.catch((error) =>
+            Effect.logWarning(
+              `Could not clean disabled reason for removed ${id}: ${error.message}`,
+            ),
+          ),
+        );
+      }
       yield* Effect.logDebug("Extension removed").pipe(Effect.annotateLogs({ extension: id }));
       yield* changes.publish({ _tag: "Removed", id });
       yield* refreshCanDisable();
@@ -947,6 +1028,7 @@ const make = Effect.gen(function* () {
       const manifest = yield* readManifest(location.root).pipe(Effect.option);
       if (Option.isSome(manifest)) updateManifestRequires(id, manifest.value);
       const about = Option.isSome(manifest) ? described(manifest.value) : lastDescribed(current);
+      const reason = disabledReasons.get(id);
       const nextStatus: ExtensionStatus = {
         id,
         source: location.source,
@@ -955,6 +1037,7 @@ const make = Effect.gen(function* () {
         ...(Option.isSome(manifest) && manifest.value.icon ? { icon: manifest.value.icon } : {}),
         generation: current?.status.generation ?? 0,
         ...about,
+        ...(reason === undefined ? {} : { error: reason }),
         enabled: false,
         canDisable: disableRefusal(id) === undefined,
       };
@@ -1024,6 +1107,7 @@ const make = Effect.gen(function* () {
           const about = Option.isSome(manifest)
             ? described(manifest.value)
             : lastDescribed(current);
+          const reason = disabledReasons.get(id);
           const nextStatus: ExtensionStatus = {
             id,
             source: location?.source ?? current!.status.source,
@@ -1034,6 +1118,7 @@ const make = Effect.gen(function* () {
               : {}),
             generation: current?.status.generation ?? 0,
             ...about,
+            ...(reason === undefined ? {} : { error: reason }),
             enabled: false,
             canDisable: disableRefusal(id) === undefined,
           };
@@ -1075,6 +1160,13 @@ const make = Effect.gen(function* () {
           );
         }
         disabled.delete(id);
+        if (disabledReasons.delete(id)) {
+          yield* persistDisabledReasons(disabledReasons).pipe(
+            Effect.catch((error) =>
+              Effect.logWarning(`Could not clear why ${id} was disabled: ${error.message}`),
+            ),
+          );
+        }
         updateManifestRequires(id, manifest);
         filesAtLoad.set(id, files);
         const nextStatus: ExtensionStatus = {
@@ -1150,7 +1242,7 @@ const make = Effect.gen(function* () {
       const locales = yield* readLocales(location.root);
       yield* readIcons(location.root, id);
       yield* readViews(location.root, id, manifest);
-      const extension = yield* load(location.root, manifest);
+      const extension = yield* load(id, location.root, manifest);
       const trial = KernelRegistry.make();
       const trialSettings = (yield* settings.forTrial(trial))({ id, manifest });
       yield* Effect.gen(function* () {
@@ -1170,7 +1262,11 @@ const make = Effect.gen(function* () {
           calls: KernelCalls.forTrial({ id }),
           data,
         };
-        yield* withServices(id, manifest, locales, services, extension.activate);
+        yield* inStage(
+          "activate",
+          id,
+          withServices(id, manifest, locales, services, extension.activate),
+        );
       }).pipe(
         Effect.scoped,
         Effect.catchCause((cause) =>

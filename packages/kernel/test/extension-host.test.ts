@@ -127,9 +127,12 @@ let lingering:
  * automation at full access for its own caller. "admin" answers its `say`,
  * which needs full access.
  */
+let loadedIds: Array<string> = [];
+
 const loader = Layer.succeed(ExtensionLoader.ExtensionLoader, {
   load: ({ root, attempt }) =>
     Effect.gen(function* () {
+      loadedIds.push(NodePath.basename(root));
       const behavior = NodeFS.readFileSync(NodePath.join(root, "behavior"), "utf8");
       if (behavior === "slow-import" && holding !== undefined) {
         yield* Deferred.succeed(holding, undefined);
@@ -483,7 +486,12 @@ const links = Links.layer.pipe(
   ),
 );
 
-const kernel = () =>
+const kernel = (options?: {
+  readonly database?: string;
+  readonly required?: ReadonlyArray<ExtensionId>;
+  readonly disableAtStart?: { readonly id: ExtensionId; readonly reason: string };
+  readonly stage?: (stage: "import" | "activate" | "unload", id: ExtensionId) => () => void;
+}) =>
   ExtensionHost.layer.pipe(
     Layer.provideMerge(Layer.mergeAll(Commands.layer, Streams.layer)),
     Layer.provideMerge(
@@ -497,7 +505,7 @@ const kernel = () =>
     ),
     Layer.provide(
       SqliteClient.layer({
-        filename: ":memory:",
+        filename: options?.database ?? ":memory:",
         transformResultNames: (name) => {
           noticeRead();
           return name;
@@ -515,6 +523,11 @@ const kernel = () =>
         dataDirectory: NodePath.join(home, "data"),
         home,
         ...(givenWatcher === undefined ? {} : { watcher: givenWatcher }),
+        ...(options?.required === undefined ? {} : { required: options.required }),
+        ...(options?.disableAtStart === undefined
+          ? {}
+          : { disableAtStart: options.disableAtStart }),
+        ...(options?.stage === undefined ? {} : { stage: options.stage }),
       }),
     ),
     Layer.provide(loader),
@@ -650,6 +663,7 @@ const setup = () => {
   holding = undefined;
   lingering = undefined;
   givenWatcher = undefined;
+  loadedIds = [];
 };
 
 /** What `stream` gives after its first item, once `burst` ran with nothing read meanwhile. */
@@ -1504,5 +1518,126 @@ describe("ExtensionHost", () => {
       wider: transport,
       narrower: { ...transport, level: "read-only" },
     });
+  });
+
+  it("disables a blamed space extension before importing it, leaves required and built-in ones alone, and clears its reason on enable", async () => {
+    setup();
+    write(space(), "bad", "hello");
+    write(space(), "good", "counter");
+    write(space(), "req", "hello");
+    write(builtin(), "core", "hello");
+    const db = NodePath.join(home, "state.db");
+    const badId = ExtensionId.make("bad");
+    const reqId = ExtensionId.make("req");
+    const coreId = ExtensionId.make("core");
+    const reason =
+      "Turned off because it blocked the kernel for 30 seconds while activating. Fix it, then turn it on again.";
+
+    const first = await Effect.runPromise(
+      Effect.gen(function* () {
+        const host = yield* ExtensionHost.ExtensionHost;
+        return {
+          bad: (yield* host.list).find(({ id }) => id === "bad"),
+          imported: [...loadedIds],
+        };
+      }).pipe(
+        Effect.provide(
+          kernel({ database: db, required: [reqId], disableAtStart: { id: badId, reason } }),
+        ),
+        Effect.scoped,
+      ),
+    );
+
+    expect(first.imported).not.toContain("bad");
+    expect(first.bad).toMatchObject({ state: "disabled", enabled: false, error: reason });
+
+    loadedIds = [];
+    const second = await Effect.runPromise(
+      Effect.gen(function* () {
+        const host = yield* ExtensionHost.ExtensionHost;
+        const beforeEnable = (yield* host.list).find(({ id }) => id === "bad");
+        const enabled = yield* seenHost!.setEnabled(badId, true);
+        return { beforeEnable, enabled, afterSay: yield* say("bad") };
+      }).pipe(Effect.provide(kernel({ database: db, required: [reqId] })), Effect.scoped),
+    );
+
+    expect(second.beforeEnable).toMatchObject({ state: "disabled", enabled: false, error: reason });
+    expect(second.enabled).toMatchObject({ state: "active", enabled: true });
+    expect(second.enabled.error).toBeUndefined();
+    expect(second.afterSay).toBe("hello");
+
+    const third = await Effect.runPromise(
+      Effect.gen(function* () {
+        const host = yield* ExtensionHost.ExtensionHost;
+        return (yield* host.list).find(({ id }) => id === "bad");
+      }).pipe(Effect.provide(kernel({ database: db, required: [reqId] })), Effect.scoped),
+    );
+    expect(third).toMatchObject({ state: "active", enabled: true });
+    expect(third?.error).toBeUndefined();
+
+    const untouched = await Effect.runPromise(
+      Effect.gen(function* () {
+        const host = yield* ExtensionHost.ExtensionHost;
+        return (yield* host.list).find(({ id }) => id === "req");
+      }).pipe(
+        Effect.provide(
+          kernel({ database: db, required: [reqId], disableAtStart: { id: reqId, reason } }),
+        ),
+        Effect.scoped,
+      ),
+    );
+    expect(untouched).toMatchObject({ state: "active", enabled: true });
+    expect(untouched?.error).toBeUndefined();
+
+    const builtinUntouched = await Effect.runPromise(
+      Effect.gen(function* () {
+        const host = yield* ExtensionHost.ExtensionHost;
+        return (yield* host.list).find(({ id }) => id === "core");
+      }).pipe(
+        Effect.provide(
+          kernel({ database: db, required: [reqId], disableAtStart: { id: coreId, reason } }),
+        ),
+        Effect.scoped,
+      ),
+    );
+    expect(builtinUntouched).toMatchObject({ state: "active", enabled: true });
+    expect(builtinUntouched?.error).toBeUndefined();
+  });
+
+  it("marks import, activate, trial activate and unload stages around extension lifecycle", async () => {
+    setup();
+    write(space(), "worker", "counter");
+    const events: Array<string> = [];
+
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        yield* tryActivate("worker");
+      }).pipe(
+        Effect.provide(
+          kernel({
+            stage: (kind, id) => {
+              events.push(`enter:${kind}:${id}`);
+              return () => {
+                events.push(`leave:${kind}:${id}`);
+              };
+            },
+          }),
+        ),
+        Effect.scoped,
+      ),
+    );
+
+    expect(events).toEqual([
+      "enter:import:worker",
+      "leave:import:worker",
+      "enter:activate:worker",
+      "leave:activate:worker",
+      "enter:import:worker",
+      "leave:import:worker",
+      "enter:activate:worker",
+      "leave:activate:worker",
+      "enter:unload:worker",
+      "leave:unload:worker",
+    ]);
   });
 });

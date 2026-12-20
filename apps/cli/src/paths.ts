@@ -42,6 +42,7 @@ export const resolvePaths = (spaceOverride?: string) => {
     userSecrets: NodePath.join(home, "secrets"),
     spaceSettings: NodePath.join(space, "settings.json"),
     spaceSecrets: NodePath.join(space, "secrets"),
+    stallReport: NodePath.join(space, "stall-report.json"),
     kernelKey:
       spaceId === DEFAULT_SPACE
         ? NodePath.join(home, "identity", "kernel.key")
