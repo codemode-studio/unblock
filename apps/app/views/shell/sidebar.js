@@ -699,11 +699,14 @@ function spacesMenu(spaces, layout, setLayout, live) {
 
 function footerPopup(spaces, layout, setLayout, live, devtools) {
   if (footerMenu === "developer" && !devtools) closeFooter();
+  if (footerMenu === "usage" && !live?.pages) closeFooter();
   if (!footerMenu) return null;
   const content =
     footerMenu === "spaces"
       ? spacesMenu(spaces, layout, setLayout, live)
-      : developer.menu(live, devtools);
+      : footerMenu === "usage"
+        ? live.pages.usageMenu(closeFooter)
+        : developer.menu(live, devtools);
   return anchored(
     {
       anchor: footerMenu,
@@ -794,7 +797,19 @@ function footer(
     },
     [
       switcher,
-      iconButton({ key: "usage", title: "Usage", symbol: "usage", size: 30 }),
+      iconButton({
+        key: "usage",
+        title: "Usage",
+        symbol: "usage",
+        size: 30,
+        pressed: footerMenu === "usage",
+        onPress: live?.pages
+          ? () => {
+              toggleFooter("usage");
+              if (footerMenu === "usage") live.pages.readUsage();
+            }
+          : undefined,
+      }),
       box({ grow: 1 }),
       devtools
         ? developer.trigger(
@@ -1379,7 +1394,7 @@ function render(
   width = 280,
 ) {
   snapshot.sidebarVisible = visible;
-  snapshot.live?.pages?.sync?.(snapshot);
+  snapshot.live?.pages?.sync?.(snapshot, visible && footerMenu === "usage");
   if (!visible) {
     closeFooter();
     closeGroup();

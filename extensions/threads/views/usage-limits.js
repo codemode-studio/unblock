@@ -12,6 +12,11 @@ function parseIsoMs(iso) {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
+function currentUsageWindow(window, now) {
+  const reset = parseIsoMs(window.resetsAt);
+  return reset === null || reset > now;
+}
+
 function exhaustedUsageWindow(provider, now = Date.now(), model) {
   const windows = provider?.usageLimits?.windows ?? [];
   const exhausted = windows.filter((window) => {
@@ -26,9 +31,7 @@ function exhaustedUsageWindow(provider, now = Date.now(), model) {
     ) {
       return false;
     }
-    const resetMs = parseIsoMs(window.resetsAt);
-    if (resetMs !== null && resetMs <= now) return false;
-    return true;
+    return currentUsageWindow(window, now);
   });
   if (exhausted.length === 0) return null;
   if (model === undefined) return exhausted[0];
@@ -143,6 +146,7 @@ function formatResetTime(iso, nowMs = Date.now()) {
 }
 
 module.exports = {
+  currentUsageWindow,
   exhaustedUsageWindow,
   resolveNewThreadModelSelection,
   formatResetTime,

@@ -9,7 +9,7 @@ const {
   sortModels,
   toKernelPreset,
 } = require("./pickers");
-const { formatResetTime } = require("./usage-limits");
+const { currentUsageWindow, formatResetTime } = require("./usage-limits");
 const {
   anchored,
   privateText,
@@ -185,6 +185,33 @@ function loginFor(provider, preferences, customHome) {
   if (program) return { text: quote(program) };
   if (["copilot", "opencode", "gemini"].includes(provider.id)) return { text: provider.id };
   return null;
+}
+
+function usageRows(limits, keyPrefix) {
+  const now = Date.now();
+  return (limits?.windows ?? [])
+    .filter((window) => currentUsageWindow(window, now))
+    .map((window) => usageWindow(window, keyPrefix));
+}
+
+function usageWindow(window, keyPrefix) {
+  const pct = Math.max(0, Math.min(100, Math.round(window.usedPercent ?? 0)));
+  const reset = window.resetsAt ? formatResetTime(window.resetsAt) : null;
+  const fillColor = pct >= 100 ? "status-danger" : pct >= 80 ? "status-warning" : "accent";
+  return col({ key: keyPrefix + window.id, w: "full", gap: 4, shrink: false }, [
+    row({ w: "full", align: "center", gap: 8 }, [
+      label(window.label, "meta", { color: "text-strong", grow: 1, truncate: true }),
+      reset ? label("Resets " + reset, "meta", { color: "text-weaker", shrink: false }) : null,
+      label(pct + "%", "reference", {
+        color: pct >= 100 ? "status-danger" : "text-weak",
+        shrink: false,
+      }),
+    ]),
+    row({ w: "full", h: 4, radius: 2, fill: "surface-3", clip: true }, [
+      pct > 0 ? box({ grow: pct, h: 4, radius: 2, fill: fillColor }) : null,
+      pct < 100 ? box({ grow: 100 - pct, h: 4 }) : null,
+    ]),
+  ]);
 }
 
 function heading(title, height = 35) {
@@ -2082,6 +2109,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
 
   function details(p, width) {
     const info = runtimeFor(p);
+    const usage = usageRows(p.usageLimits, "provider-usage-");
     const isAcp = acp(p);
     const customCfg = instanceConfigFor(p);
     const isCustomInstance = (info && !info.defaultInstance) || (isAcp && !!customCfg);
@@ -2216,45 +2244,10 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
               ]),
             ])
           : null,
-        p.usageLimits?.windows?.length
+        usage.length
           ? col({ key: "provider-usage", w: "full", gap: 6, py: 4, shrink: false }, [
               heading("Usage", 28),
-              ...p.usageLimits.windows.map((window) => {
-                const pct = Math.max(0, Math.min(100, Math.round(window.usedPercent ?? 0)));
-                const reset = window.resetsAt ? formatResetTime(window.resetsAt) : null;
-                const fillColor =
-                  pct >= 100 ? "status-danger" : pct >= 80 ? "status-warning" : "accent";
-                return col(
-                  { key: "provider-usage-" + window.id, w: "full", gap: 4, shrink: false },
-                  [
-                    row({ w: "full", align: "center", gap: 8 }, [
-                      label(window.label, "meta", {
-                        color: "text-strong",
-                        grow: 1,
-                        truncate: true,
-                      }),
-                      reset
-                        ? label("Resets " + reset, "meta", { color: "text-weaker", shrink: false })
-                        : null,
-                      label(pct + "%", "reference", {
-                        color: pct >= 100 ? "status-danger" : "text-weak",
-                        shrink: false,
-                      }),
-                    ]),
-                    row({ w: "full", h: 4, radius: 2, fill: "surface-3", clip: true }, [
-                      pct > 0
-                        ? box({
-                            grow: pct,
-                            h: 4,
-                            radius: 2,
-                            fill: fillColor,
-                          })
-                        : null,
-                      pct < 100 ? box({ grow: 100 - pct, h: 4 }) : null,
-                    ]),
-                  ],
-                );
-              }),
+              ...usage,
             ])
           : null,
         runtimeRows.length ? heading("Runtime", 28) : null,
@@ -2763,6 +2756,8 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
     saveDefault: (value, done) => save(defaultModel, value, done),
   };
 };
+
+module.exports.usageRows = usageRows;
 
 module.exports.settings = function providerSettings(host) {
   let page;

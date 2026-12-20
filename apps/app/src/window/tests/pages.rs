@@ -1756,3 +1756,78 @@ fn bot_composer_docks_its_errors_at_the_narrower_width() {
         "a long message truncates before the row's actions: {message:?}"
     );
 }
+
+#[test]
+fn usage_reads_fresh_limits_on_open_and_never_shows_stale_amounts() {
+    let (mut rt, rx) = live_header();
+    let providers = json!([
+        {"id":"scripted","name":"Scripted","driver":"scripted","available":true,
+         "usageLimits":{"checkedAt":"2026-12-19T10:00:00.000Z","windows":[
+            {"id":"session","kind":"session","label":"Session","usedPercent":76,"resetsAt":"2099-12-18T01:00:00.000Z"},
+            {"id":"weekly","kind":"weekly","label":"Weekly","usedPercent":99,"resetsAt":"2020-12-18T01:00:00.000Z"}
+         ]}},
+        {"id":"codex","name":"Codex","driver":"codex","available":true},
+        {"id":"claude","name":"Claude","driver":"claudeAgent","available":true,
+         "usageLimits":{"checkedAt":"2026-12-19T10:00:00.000Z","windows":[],"needsUsageAccess":true}},
+        {"id":"grokBuild","name":"Grok Build","driver":"grokBuild","available":false}
+    ]);
+
+    rt.click("usage");
+    rt.frame(0.2);
+    let read = next_page_rpc(&rx, "threads.providers");
+    assert!(rx.try_recv().is_err());
+    no_loading_text(&rt, "usage");
+    reply(&mut rt, &read, providers.clone());
+    assert!(shows(&rt, "76%") && shows(&rt, "Session"));
+    assert!(!shows(&rt, "99%"), "the weekly limit has already reset");
+    assert!(shows(&rt, "Scripted") && shows(&rt, "Codex") && !shows(&rt, "Grok Build"));
+    assert!(shows(&rt, "No usage reported"));
+    assert!(shows(&rt, "Usage access required"));
+    press(&mut rt, rune::Key::Escape);
+    rt.frame(0.2);
+    assert!(!shows(&rt, "76%"));
+    assert!(rx.try_recv().is_err(), "closing must not read again");
+
+    rt.click("usage");
+    rt.frame(0.2);
+    let read = next_page_rpc(&rx, "threads.providers");
+    assert!(!shows(&rt, "76%"), "a new read must not show the last amounts");
+    assert!(shows(&rt, "Scripted"));
+    fail_page_rpc(&mut rt, &read, "Agent unreachable");
+    assert!(shows(&rt, "Agent unreachable") && !shows(&rt, "76%"));
+    rt.click("usage");
+    rt.frame(0.2);
+
+    rt.click("usage");
+    rt.frame(0.2);
+    let read = next_page_rpc(&rx, "threads.providers");
+    reply(&mut rt, &read, providers);
+    assert!(shows(&rt, "76%"));
+    rt.click("usage-provider-settings");
+    rt.frame(0.3);
+    assert!(rt.find("page-settings").is_some());
+    assert!(!shows(&rt, "76%"));
+    rt.click("workspace-page-close");
+    rt.frame(0.3);
+    while rx.try_recv().is_ok() {}
+
+    offline(&mut rt);
+    rt.click("usage");
+    rt.frame(0.2);
+    assert!(rx.try_recv().is_err(), "offline must not read");
+    assert!(!shows(&rt, "76%"));
+    assert!(rt.find("usage-error").is_some());
+    restore_sidebar(&mut rt);
+    let reads: Vec<_> = rx
+        .try_iter()
+        .filter(|call| call["params"]["id"] == "threads.providers")
+        .collect();
+    assert_eq!(reads.len(), 1, "an open Usage menu refreshes on reconnect");
+    reply(
+        &mut rt,
+        &reads[0],
+        json!([{"id":"codex","name":"Codex","driver":"codex","available":true}]),
+    );
+    assert!(rt.find("usage-codex").is_some() && rt.find("usage-scripted").is_none());
+    assert!(rt.find("usage-error").is_none());
+}

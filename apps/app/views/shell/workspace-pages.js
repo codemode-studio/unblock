@@ -1,6 +1,8 @@
 const rpc = require("./rpc");
 const inboxView = require("./inbox");
+const { usageRows } = require("./providers");
 const {
+  agentIcon,
   anchored,
   menuLayout,
   avatar,
@@ -11,6 +13,7 @@ const {
   slot,
   windowDrag,
   menu,
+  menuDivider,
   feedback,
   icon,
   setExtensionIcons,
@@ -67,6 +70,7 @@ const ctx = {
 
 let providers = null;
 let providersKey = null;
+const usage = { key: null, providers: null, error: null };
 
 const inbox = {
   source: "all",
@@ -480,6 +484,67 @@ function ensureProviders() {
   providersKey = invoke("threads.providers", {});
 }
 
+function readUsage() {
+  usage.providers = null;
+  usage.error = null;
+  usage.key = ctx.connected ? invoke("threads.providers", {}) : null;
+}
+
+function providerUsage(provider) {
+  const limits = usage.providers ? provider.usageLimits : null;
+  const windows = usageRows(limits, "usage-" + provider.id + "-");
+  const problem = limits?.needsUsageAccess ? "Usage access required" : limits?.unavailable?.message;
+  return col({ key: "usage-" + provider.id, w: "full", gap: 8, px: 6, py: 6, shrink: false }, [
+    row({ w: "full", h: 20, align: "center", gap: 8 }, [
+      agentIcon(provider.driver, 16, provider.id, provider.accentColor),
+      label(provider.name ?? provider.id, "control", {
+        color: "text-strong",
+        grow: 1,
+        truncate: true,
+      }),
+      usage.providers && !windows.length && !problem
+        ? label("No usage reported", "meta", { color: "text-weaker", shrink: false })
+        : null,
+    ]),
+    problem ? label(problem, "meta", { color: "status-warning", wrap: true }) : null,
+    ...windows,
+  ]);
+}
+
+function usageMenu(closeMenu) {
+  const error = ctx.connected ? usage.error : "Connection lost";
+  const ready = (usage.providers ?? providers ?? []).filter(
+    (provider) => provider.available !== false && provider.installed !== false,
+  );
+  const body = error
+    ? [
+        row({ key: "usage-error", w: "full", px: 6, py: 6, shrink: false }, [
+          label(error, "meta", { color: "status-danger", wrap: true }),
+        ]),
+      ]
+    : usage.providers && !ready.length
+      ? [
+          row({ key: "usage-empty", w: "full", px: 6, py: 6, shrink: false }, [
+            label("No usage reported", "meta", { color: "text-weaker" }),
+          ]),
+        ]
+      : ready.map(providerUsage);
+  return menu({ key: "usage-menu", width: 280, label: "Usage" }, [
+    ...body,
+    body.length ? menuDivider() : null,
+    menuItem({
+      key: "usage-provider-settings",
+      title: "Provider settings",
+      symbol: "settings",
+      disabled: !ctx.connected,
+      onPress: () => {
+        closeMenu();
+        open("providers");
+      },
+    }),
+  ]);
+}
+
 function waitsOnYou(thread) {
   return !!thread && ["approval", "input", "request"].includes(thread.needsYou);
 }
@@ -776,6 +841,12 @@ function receive(frame) {
   const spaceResult = spaceManager.receive(frame);
   if (spaceResult) return spaceResult;
   for (const page of pages.values()) if (page.receive(frame)) return true;
+  if (frame.id === usage.key) {
+    usage.key = null;
+    if (frame.error) usage.error = rpc.reason(frame.error, "Unable to read usage.");
+    else if (Array.isArray(frame.result)) providers = usage.providers = frame.result;
+    return true;
+  }
   if (frame.id === providersKey) {
     providersKey = null;
     if (!frame.error && Array.isArray(frame.result)) providers = frame.result;
@@ -1243,6 +1314,8 @@ function disconnect() {
   ctx.connected = false;
   outgoing.length = 0;
   providersKey = null;
+  usage.key = usage.providers = null;
+  usage.error = null;
 
   paletteView.disconnect();
 
@@ -2024,10 +2097,11 @@ function dialog(chrome) {
   return null;
 }
 
-function sync(snapshot) {
+function sync(snapshot, usageOpen) {
   const reconnecting = !ctx.connected && snapshot?.live?.connected;
   ctx.connected = !!snapshot?.live?.connected;
   if (reconnecting) {
+    if (usageOpen) readUsage();
     if (currentPage && !pages.has(currentPage)) {
       const previousDialog = currentDialog;
       open(currentPage);
@@ -2103,6 +2177,8 @@ module.exports = {
   },
   inline: () => !!currentPage,
   inboxUnread: () => inbox.unread,
+  readUsage,
+  usageMenu,
   updateReady: () => updates.state?.phase === "ready",
   updateTitle,
   update() {
