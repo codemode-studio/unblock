@@ -252,7 +252,7 @@ module.exports = function createShortcutsSettingsViews(host) {
             setting("shortcuts-reset-all", "Keyboard shortcuts", null, [
               button({
                 key: "shortcuts-reset",
-                title: overrides ? "Use machine defaults" : "Reset all shortcuts",
+                title: overrides ? "Inherit from All spaces" : "Reset all shortcuts",
                 symbol: "revert",
                 showTitle: true,
                 disabled:

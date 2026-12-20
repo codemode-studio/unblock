@@ -46,10 +46,18 @@ module.exports = function spaces({ ctx, invoke, open }) {
     refresh();
   }
 
-  function launch(id) {
+  function requestOpen(id, mode) {
     if (!ctx.connected || opening) return;
-    opening = id;
+    opening = { id, mode };
     read = invoke("spaces.list", {});
+  }
+
+  function launch(id) {
+    requestOpen(id, "window");
+  }
+
+  function switchTo(id) {
+    requestOpen(id, "switch");
   }
 
   function openFailed() {
@@ -60,20 +68,23 @@ module.exports = function spaces({ ctx, invoke, open }) {
   function receive(frame) {
     if (frame.id === read) {
       read = null;
-      const id = opening;
+      const action = opening;
       opening = null;
       if (!Array.isArray(frame.result?.spaces)) {
-        if (id) openFailed();
+        if (action) openFailed();
         else error = "Couldn’t read spaces. Refresh to try again.";
         return true;
       }
       entries = frame.result.spaces;
       ctx.space = entries.find((s) => s.current);
-      if (id) {
-        const target = entries.find((s) => s.id === id);
-        if (!target || (!target.running && !ctx.persistent) || target.current || !ctx.space)
+      if (action) {
+        const target = entries.find((s) => s.id === action.id);
+        if (!target || (!target.running && !ctx.canStartSpaces) || target.current || !ctx.space)
           openFailed();
-        else return { openSpace: { current: ctx.space.id, path: target.path, id } };
+        else {
+          const payload = { current: ctx.space.id, path: target.path, id: action.id };
+          return action.mode === "switch" ? { switchSpace: payload } : { openSpace: payload };
+        }
       }
       return true;
     }
@@ -277,7 +288,7 @@ module.exports = function spaces({ ctx, invoke, open }) {
                   label(s.current ? "Current space" : s.running ? "Running" : "Stopped", "meta"),
                 ]),
                 !s.current &&
-                  (s.running || ctx.persistent
+                  (s.running || ctx.canStartSpaces
                     ? button({
                         key: "space-launch-" + i,
                         title: "Open in new window",
@@ -332,5 +343,17 @@ module.exports = function spaces({ ctx, invoke, open }) {
       removal(),
     ];
   }
-  return { start, refresh, launch, receive, disconnect, openFailed, switcher, header, body };
+  return {
+    start,
+    refresh,
+    launch,
+    canStart: () => !!ctx.canStartSpaces,
+    switchTo,
+    receive,
+    disconnect,
+    openFailed,
+    switcher,
+    header,
+    body,
+  };
 };

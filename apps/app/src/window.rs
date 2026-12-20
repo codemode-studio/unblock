@@ -325,6 +325,25 @@ pub struct Window {
     telemetry: std::cell::RefCell<DevTelemetry>,
     fixture: Option<Fixture>,
     edits: Option<crate::views::Watch>,
+    checkout: Option<Arc<Path>>,
+    wake: Option<rune::Waker>,
+    pending_switch: Option<PendingSwitch>,
+    inactive_spaces: HashMap<PathBuf, SpaceSnapshot>,
+    space_generation: u64,
+}
+
+enum SpaceSnapshot {
+    File(PathBuf),
+    InMemory {
+        navigation: Data,
+        drafts: crate::persistent::Drafts,
+    },
+}
+
+struct PendingSwitch {
+    target_id: String,
+    next: Box<Window>,
+    deadline: Option<std::time::Instant>,
 }
 
 /// What a fixture window gave its views at launch, kept to give again to a view reloaded from its checkout.
@@ -355,6 +374,7 @@ struct MenuHover {
     press: rune_psychoscript::Press,
 }
 
+const SWITCH_WAKE: rune::WakeKey = rune::WakeKey::new(0x7377_6974);
 const MENU_WAKE: rune::WakeKey = rune::WakeKey::new(0x6d65_6e75);
 
 impl Window {
@@ -666,36 +686,47 @@ fn slot_node(
                     } else {
                         structure
                     };
-                    memo(&memo_key, (asked, &key, version, motion, reduced), || {
-                        let mut args = vec![input.clone()];
-                        if streams {
-                            args.push(Data::String(format!(
-                                "{asked}:{structure}:{motion}:{reduced}"
-                            )));
-                        }
-                        let child = resolve(&name, &key, &args, &window.rows)
-                            .unwrap_or_else(|_| rune::el());
-                        match name.as_str() {
-                            "thread.header" => rune::row()
-                                .grow(1.)
-                                .min_w(0.)
-                                .center_y()
-                                .instant_changes()
-                                .transition(rune::Transition::none())
-                                .child(child),
-                            "thread.content" | "thread.draft" | "panel.right" => rune::col()
-                                .w_full()
-                                .grow(1.)
-                                .min_h(0.)
-                                .instant_changes()
-                                .transition(rune::Transition::none())
-                                .child(child),
-                            _ => rune::col()
-                                .instant_changes()
-                                .transition(rune::Transition::none())
-                                .child(child),
-                        }
-                    })
+                    memo(
+                        &memo_key,
+                        (
+                            window.space_generation,
+                            asked,
+                            &key,
+                            version,
+                            motion,
+                            reduced,
+                        ),
+                        || {
+                            let mut args = vec![input.clone()];
+                            if streams {
+                                args.push(Data::String(format!(
+                                    "{asked}:{structure}:{motion}:{reduced}"
+                                )));
+                            }
+                            let child = resolve(&name, &key, &args, &window.rows)
+                                .unwrap_or_else(|_| rune::el());
+                            match name.as_str() {
+                                "thread.header" => rune::row()
+                                    .grow(1.)
+                                    .min_w(0.)
+                                    .center_y()
+                                    .instant_changes()
+                                    .transition(rune::Transition::none())
+                                    .child(child),
+                                "thread.content" | "thread.draft" | "panel.right" => rune::col()
+                                    .w_full()
+                                    .grow(1.)
+                                    .min_h(0.)
+                                    .instant_changes()
+                                    .transition(rune::Transition::none())
+                                    .child(child),
+                                _ => rune::col()
+                                    .instant_changes()
+                                    .transition(rune::Transition::none())
+                                    .child(child),
+                            }
+                        },
+                    )
                 }),
             );
         }
@@ -897,6 +928,11 @@ impl Window {
             telemetry: std::cell::RefCell::default(),
             fixture: None,
             edits: None,
+            checkout: None,
+            wake: None,
+            pending_switch: None,
+            inactive_spaces: HashMap::new(),
+            space_generation: 0,
         }
     }
 
@@ -1073,12 +1109,13 @@ fn connected_window(kernel: Kernel, checkout: Option<Arc<Path>>) -> Window {
         .with("settings.js", app_view!("shell/settings.js"))
         .with("palette.js", app_view!("shell/palette.js"))
         .with("workspace-pages.js", app_view!("shell/workspace-pages.js"))
-        .from_checkout(checkout),
+        .from_checkout(checkout.clone()),
         theme,
         Some(slot),
     );
     let mut w = Window::from_views(shell, rows, Some(kernel));
     w.has_retained_slots = true;
+    w.checkout = checkout;
     w
 }
 
@@ -1155,29 +1192,56 @@ impl Window {
         });
     }
 
+    fn navigation(&self, session: &crate::persistent::Session) -> Data {
+        let mut saved = match session.load() {
+            Some(Data::Map(saved)) => saved,
+            _ => Default::default(),
+        };
+        let can_start = self
+            .kernel
+            .as_ref()
+            .is_some_and(|kernel| kernel.direct_socket().is_none());
+        saved.insert("canStartSpaces".to_owned(), Data::Bool(can_start));
+        Data::Map(saved)
+    }
+
     fn restore_session(
         &mut self,
         session: crate::persistent::Session,
     ) -> Result<(), rune_psychoscript::ScriptError> {
-        let saved = session.load().unwrap_or_default();
-        let pending = {
-            let drafts = session.saved.borrow();
-            for (id, text) in &drafts.text {
-                if id.starts_with("composer-") && id.len() <= 1024 && !text.is_empty() {
-                    self.text_fields
-                        .entry(id.clone())
-                        .or_insert_with(|| rune::TextEdit::new(text));
-                }
-            }
-            Data::from_json(&drafts.pending)
-        };
-        self.restore_drafts(pending)?;
+        let saved = self.navigation(&session);
+        self.restore_space(&saved, &session.saved.borrow(), true)?;
         self.session = Some(session);
-        self.shell.script.call("restore", [saved])
+        Ok(())
     }
 
-    fn restore_drafts(&mut self, pending: Data) -> Result<(), rune_psychoscript::ScriptError> {
-        if let Data::List(restore) = self.rows.script.query("restoreDrafts", [pending])? {
+    fn restore_space(
+        &mut self,
+        navigation: &Data,
+        drafts: &crate::persistent::Drafts,
+        scoped: bool,
+    ) -> Result<(), rune_psychoscript::ScriptError> {
+        for (id, text) in &drafts.text {
+            if id.starts_with("composer-") && id.len() <= 1024 && !text.is_empty() {
+                self.text_fields
+                    .entry(id.clone())
+                    .or_insert_with(|| rune::TextEdit::new(text));
+            }
+        }
+        self.restore_drafts(Data::from_json(&drafts.pending), scoped)?;
+        self.shell.script.call("restore", [navigation.clone()])
+    }
+
+    fn restore_drafts(
+        &mut self,
+        pending: Data,
+        scoped: bool,
+    ) -> Result<(), rune_psychoscript::ScriptError> {
+        if let Data::List(restore) = self
+            .rows
+            .script
+            .query("restoreDrafts", [pending, Data::Bool(scoped)])?
+        {
             for result in restore {
                 self.update_composer(result)?;
             }
@@ -1199,7 +1263,7 @@ impl Window {
         let navigation = self
             .session
             .as_ref()
-            .and_then(|session| session.load())
+            .map(|session| self.navigation(session))
             .unwrap_or_default();
         let mut loaded = false;
         for (view, edit) in edits {
@@ -1257,7 +1321,7 @@ impl Window {
         }?;
         if let (Loaded::Rows, Some(session)) = (loaded, &self.session) {
             let pending = Data::from_json(&session.saved.borrow().pending);
-            self.restore_drafts(pending)?;
+            self.restore_drafts(pending, true)?;
         }
         self.view(loaded)
             .script
@@ -1360,7 +1424,25 @@ impl Window {
                 space.get("current").as_str(),
                 space.get("id").as_str(),
                 space.get("path").as_str(),
-            ) && kernel.open_space(current, id, path).is_err()
+            ) {
+                let session = self.session.as_ref().and_then(|session| {
+                    kernel
+                        .resolve_switch(current, id, path)
+                        .and_then(|target| session.for_space(&target.home, current, id))
+                });
+                if kernel
+                    .open_space(current, id, path, session.as_deref())
+                    .is_err()
+                {
+                    self.shell.script.call("spaceOpenFailed", [])?;
+                }
+            }
+            let switch = result.get("switchSpace");
+            if let (Some(current), Some(id), Some(path)) = (
+                switch.get("current").as_str(),
+                switch.get("id").as_str(),
+                switch.get("path").as_str(),
+            ) && !self.begin_space_switch(current, id, path)
             {
                 self.shell.script.call("spaceOpenFailed", [])?;
             }
@@ -1435,8 +1517,167 @@ impl Window {
         Ok(())
     }
 
-    fn receive(&mut self) -> bool {
-        let mut changed = false;
+    fn begin_space_switch(&mut self, current: &str, id: &str, path: &str) -> bool {
+        if self
+            .pending_switch
+            .as_ref()
+            .is_some_and(|pending| pending.target_id == id)
+        {
+            return true;
+        }
+        let Some(kernel) = self.kernel.as_ref() else {
+            return false;
+        };
+        let Some(target) = kernel.resolve_switch(current, id, path) else {
+            return false;
+        };
+        let home = target.home.clone();
+        let wake = self
+            .wake
+            .clone()
+            .or_else(|| kernel.wake())
+            .unwrap_or_else(|| Arc::new(|| {}));
+        let candidate = kernel.start_switch(target, wake);
+        let mut next = Box::new(connected_window(candidate, self.checkout.clone()));
+        next.primary = self.primary;
+        next.wake = self.wake.clone();
+        next.space_generation = self.space_generation.wrapping_add(1);
+        let fonts = &Theme::fixture().fonts;
+        next.pending_fonts = Some((fonts["sans"].clone(), fonts["mono"].clone()));
+        if let Some(wake) = &next.wake {
+            next.shell.script.set_waker(wake.clone());
+            next.rows.script.set_waker(wake.clone());
+        }
+        if let Some(socket) = next.kernel.as_ref().unwrap().direct_socket() {
+            let restore = match self.inactive_spaces.get(socket) {
+                Some(SpaceSnapshot::InMemory { navigation, drafts }) => {
+                    next.restore_space(navigation, drafts, false)
+                }
+                Some(SpaceSnapshot::File(path)) => {
+                    next.restore_session(crate::persistent::Session::open(path))
+                }
+                None => match self
+                    .session
+                    .as_ref()
+                    .and_then(|session| session.for_space(&home, current, id))
+                {
+                    Some(path) => next.restore_session(crate::persistent::Session::open(&path)),
+                    None => Ok(()),
+                },
+            };
+            if let Err(error) = restore {
+                eprintln!("space restore: {}", error.message);
+                return false;
+            }
+        }
+        self.pending_switch = Some(PendingSwitch {
+            target_id: id.to_owned(),
+            next,
+            deadline: None,
+        });
+        true
+    }
+
+    fn poll_pending_switch(&mut self) -> Result<bool, rune_psychoscript::ScriptError> {
+        let Some(mut pending) = self.pending_switch.take() else {
+            return Ok(false);
+        };
+        let next = &mut pending.next;
+        while let Some(event) = next.kernel.as_ref().and_then(Kernel::next) {
+            match event {
+                Event::Workspace(target, session) => {
+                    next.kernel.as_mut().unwrap().ready(target);
+                    next.restore_session(*session)?;
+                }
+                Event::Connected(writer, hello) => {
+                    next.connected(writer, hello)?;
+                    pending.deadline =
+                        Some(std::time::Instant::now() + crate::kernel::HANDSHAKE_TIMEOUT);
+                }
+                Event::Rejected(_) | Event::Offline => return Ok(false),
+                Event::Message(frame) => {
+                    let sidebar = frame["id"].as_str().is_some_and(is_sidebar);
+                    if sidebar
+                        && (frame["chunk"] != true
+                            || frame["result"][0]["item"]["kind"] != "snapshot")
+                    {
+                        return Ok(false);
+                    }
+                    next.thread_frame(Data::from_json(&frame))?;
+                    if sidebar {
+                        self.complete_space_switch(*pending.next);
+                        return Ok(true);
+                    }
+                }
+            }
+        }
+        if !pending
+            .deadline
+            .is_some_and(|deadline| std::time::Instant::now() >= deadline)
+        {
+            self.pending_switch = Some(pending);
+        }
+        Ok(false)
+    }
+
+    fn complete_space_switch(&mut self, mut next: Window) {
+        let navigation = self.shell.eval("session", &[]);
+        if let Some(session) = &self.session {
+            self.save_drafts();
+            if let Some(Ok(Data::String(snapshot))) = navigation {
+                session.save(&snapshot);
+            }
+            if let Some(socket) = self.kernel.as_ref().and_then(Kernel::direct_socket) {
+                self.inactive_spaces
+                    .insert(socket.to_owned(), SpaceSnapshot::File(session.path.clone()));
+            }
+        } else if let Some(kernel) = &self.kernel {
+            let saved = match navigation {
+                Some(Ok(Data::String(json))) => serde_json::from_str(&json).unwrap_or_default(),
+                _ => serde_json::Value::Null,
+            };
+            let text = self
+                .text_fields
+                .iter()
+                .filter(|(id, edit)| id.starts_with("composer-") && !edit.text.is_empty())
+                .map(|(id, edit)| (id.clone(), edit.text.clone()))
+                .collect();
+            let pending = self
+                .rows
+                .eval("draftState", &[])
+                .and_then(Result::ok)
+                .unwrap_or_default()
+                .to_json();
+            self.inactive_spaces.insert(
+                kernel.socket_path().to_owned(),
+                SpaceSnapshot::InMemory {
+                    navigation: Data::from_json(&saved),
+                    drafts: crate::persistent::Drafts { text, pending },
+                },
+            );
+        }
+        next.inactive_spaces = std::mem::take(&mut self.inactive_spaces);
+        next.inactive_spaces
+            .remove(next.kernel.as_ref().unwrap().socket_path());
+        next.edits = self.edits.take();
+        web_surface::shutdown();
+        *self = next;
+    }
+
+    fn receive(&mut self) -> (bool, bool) {
+        let switching = self.pending_switch.is_some();
+        let switched = switching
+            && self.poll_pending_switch().unwrap_or_else(|error| {
+                eprintln!("space switch: {}", error.message);
+                false
+            });
+        let mut changed = switching && self.pending_switch.is_none();
+        if changed
+            && !switched
+            && let Err(error) = self.shell.script.call("spaceOpenFailed", [])
+        {
+            eprintln!("space switch: {}", error.message);
+        }
         while let Some(event) = self.kernel.as_ref().and_then(Kernel::next) {
             let kernel = self.kernel.as_mut().unwrap();
             changed = true;
@@ -1465,7 +1706,7 @@ impl Window {
                 eprintln!("kernel: {}", error.message);
             }
         }
-        changed
+        (changed, switched)
     }
 
     fn connected(
@@ -1705,6 +1946,7 @@ fn view(state: &Window, cx: &mut Cx<Window>) -> El {
     let window = memo(
         "window",
         (
+            state.space_generation,
             state.shell.script.version(),
             rows_memo_key,
             reduced,
@@ -1789,6 +2031,7 @@ fn view(state: &Window, cx: &mut Cx<Window>) -> El {
         root = root.child(memo(
             "overlay",
             (
+                state.space_generation,
                 id,
                 reduced,
                 width.to_bits(),
@@ -1825,6 +2068,7 @@ fn view(state: &Window, cx: &mut Cx<Window>) -> El {
             root = root.child(memo(
                 "perf-hud",
                 (
+                    state.space_generation,
                     hud_rev,
                     state.shell.script.version(),
                     reduced,
@@ -1999,8 +2243,17 @@ pub fn spec() -> AppSpec<Window> {
         }
         let waiting_for_workspace = s.session.is_none();
         let reloaded = s.edits.as_ref().is_some_and(|edits| edits.rang()) && s.load_edits();
+        let (received, switched) = s.receive();
+        if switched {
+            tx.cancel_wake(MENU_WAKE);
+        } else if let Some(deadline) = s.pending_switch.as_ref().and_then(|p| p.deadline) {
+            tx.wake_after_key(
+                SWITCH_WAKE,
+                deadline.saturating_duration_since(std::time::Instant::now()),
+            );
+        }
         let other_changed =
-            s.receive() | s.run_requested(tx) | due | rested.is_some() | moved | polled | reloaded;
+            received | s.run_requested(tx) | due | rested.is_some() | moved | polled | reloaded;
         if std::mem::take(&mut s.quit_requested) {
             tx.quit();
         }
@@ -2011,6 +2264,7 @@ pub fn spec() -> AppSpec<Window> {
         if (waiting_for_workspace && s.session.is_some())
             || swapping
             || reloaded
+            || switched
             || (hud_changed && !other_changed)
         {
             tx.instant();
@@ -2047,6 +2301,7 @@ pub fn spec() -> AppSpec<Window> {
         true
     });
     spec.setup = Some(|s, w| {
+        s.wake = Some(w.clone());
         if let Some(k) = &mut s.kernel {
             k.start(w.clone());
         }

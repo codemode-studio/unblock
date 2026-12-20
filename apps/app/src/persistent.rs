@@ -20,7 +20,12 @@ pub(crate) struct Workspace {
 
 impl Workspace {
     pub fn ensure(space: Option<&str>) -> io::Result<Self> {
+        Self::ensure_in(None, space)
+    }
+
+    pub fn ensure_in(home: Option<&Path>, space: Option<&str>) -> io::Result<Self> {
         if env::var("UNBLOCK_TEST_KERNEL").as_deref() == Ok("1")
+            && home.is_none()
             && env::var_os("UNBLOCK_HOME").is_none_or(|home| home.is_empty())
         {
             return Err(io::Error::new(
@@ -48,11 +53,14 @@ impl Workspace {
             let app = Path::new(env!("CARGO_MANIFEST_DIR"));
             let mut cmd = Command::new("node");
             cmd.arg(app.join("../cli/src/main.ts"));
-            if env::var_os("UNBLOCK_HOME").is_none() {
+            if home.is_none() && env::var_os("UNBLOCK_HOME").is_none() {
                 cmd.env("UNBLOCK_HOME", app.join("../../.scratch/home"));
             }
             cmd
         };
+        if let Some(home) = home {
+            cmd.env("UNBLOCK_HOME", home);
+        }
         cmd.args(["serve", "--ensure"]);
         if let Some(id) = space {
             cmd.args(["--space", id]);
@@ -160,6 +168,7 @@ enum Update {
 }
 
 pub(crate) struct Session {
+    pub path: PathBuf,
     previous: RefCell<Vec<u8>>,
     pub saved: RefCell<Drafts>,
     tx: Option<mpsc::Sender<Update>>,
@@ -185,6 +194,7 @@ impl Session {
         let saved = Drafts::load(&drafts);
         let (tx, rx) = mpsc::channel();
         let mut state = saved.clone();
+        let session_path = path.clone();
         let worker = thread::spawn(move || {
             let mut previous_state = state.clone();
             while let Ok(first) = rx.recv() {
@@ -225,11 +235,23 @@ impl Session {
             }
         });
         Self {
+            path: session_path,
             previous: RefCell::new(previous),
             saved: RefCell::new(saved),
             tx: Some(tx),
             worker: Some(worker),
         }
+    }
+
+    pub fn for_space(&self, home: &Path, current: &str, target: &str) -> Option<PathBuf> {
+        let current_dir = self.path.parent()?.canonicalize().ok()?;
+        let expected_dir = home.join("spaces").join(current).canonicalize().ok()?;
+        if current_dir != expected_dir {
+            return None;
+        }
+        let file_name = self.path.file_name()?;
+        let target_dir = home.join("spaces").join(target);
+        target_dir.is_dir().then(|| target_dir.join(file_name))
     }
 
     pub fn load(&self) -> Option<Data> {
@@ -332,4 +354,34 @@ fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
         let _ = fs::remove_file(&tmp);
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn session_for_space_resolves_only_per_space_session_files() {
+        let dir = crate::scratch_path("session-for-space");
+        let default_dir = dir.join("home/spaces/default");
+        let lab_dir = dir.join("home/spaces/lab");
+        fs::create_dir_all(&default_dir).unwrap();
+        fs::create_dir_all(&lab_dir).unwrap();
+        let home = dir.join("home").canonicalize().unwrap();
+
+        let dev = Session::open(&default_dir.join("desktop-dev.json"));
+        assert_eq!(
+            dev.for_space(&home, "default", "lab"),
+            Some(home.join("spaces/lab/desktop-dev.json"))
+        );
+        assert_eq!(dev.for_space(&home, "default", "missing"), None);
+        assert_eq!(dev.for_space(&home, "lab", "default"), None);
+
+        let custom = Session::open(&dir.join("custom.json"));
+        assert_eq!(custom.for_space(&home, "default", "lab"), None);
+
+        drop(dev);
+        drop(custom);
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

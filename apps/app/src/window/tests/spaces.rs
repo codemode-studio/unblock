@@ -216,3 +216,77 @@ fn spaces_rename_by_name_only_and_remove_only_stopped_secondary_spaces_after_con
     reply(&mut rt, &lost, json!({"removed":true}));
     assert!(shows(&rt, "Lab two"));
 }
+
+#[test]
+fn switching_to_an_invalid_space_keeps_the_thread_and_draft() {
+    let (mut rt, rx) = live_header();
+    let spaces = json!([
+        {"current":true,"id":"default","name":"Personal","running":true,"path":"/sandbox/spaces/default"},
+        {"current":false,"id":"lab","name":"Lab","running":true,"path":"/other/spaces/lab"}
+    ]);
+    rt.click("composer-t");
+    rt.paste("Keep this draft");
+    open_spaces(&mut rt, &rx, spaces.clone());
+    rt.click("workspace-page-close");
+    rt.frame(0.2);
+    rt.click("spaces");
+    rt.frame(0.2);
+    assert!(shows(&rt, "Switch space"));
+    rt.click("space-1");
+    rt.frame(0.2);
+    let list = next_page_rpc(&rx, "spaces.list");
+    reply(&mut rt, &list, json!({"current":"default","spaces":spaces}));
+    assert!(rt.find("space-error").is_some());
+    rt.click("workspace-page-close");
+    rt.frame(0.2);
+    assert_eq!(
+        element(&rt, "composer-t").text.as_deref(),
+        Some("Keep this draft")
+    );
+}
+
+#[test]
+fn settings_spaces_preserves_explicit_open_in_new_window_action() {
+    let (mut rt, rx) = live_header();
+    rt.click("composer-t");
+    rt.paste("Stay in this window");
+    let spaces = json!([
+        {"current": true, "id": "default", "name": "Personal", "running": true, "path": "/sandbox/spaces/default"},
+        {"current": false, "id": "lab", "name": "Lab", "running": true, "path": "/sandbox/spaces/lab"}
+    ]);
+    open_spaces(&mut rt, &rx, spaces.clone());
+    assert!(rt.find("space-launch-1").is_some());
+    assert!(shows(&rt, "Open in new window"));
+    rt.click("space-launch-1");
+    rt.frame(0.2);
+    let list = next_page_rpc(&rx, "spaces.list");
+    let mut result = Data::Nil;
+    rt.update(|w, _| {
+        result = w
+            .shell
+            .script
+            .query(
+                "receive",
+                [Data::from_json(&json!({
+                    "id": list["id"],
+                    "result": {"current": "default", "spaces": spaces}
+                }))],
+            )
+            .unwrap();
+    });
+    assert_eq!(result.get("openSpace").get("id").as_str(), Some("lab"));
+    assert_eq!(
+        result.get("openSpace").get("current").as_str(),
+        Some("default")
+    );
+    assert!(
+        matches!(result.get("switchSpace"), Data::Nil),
+        "Settings Open in new window must emit openSpace, not switchSpace"
+    );
+    rt.click("workspace-page-close");
+    rt.frame(0.2);
+    assert_eq!(
+        element(&rt, "composer-t").text.as_deref(),
+        Some("Stay in this window")
+    );
+}

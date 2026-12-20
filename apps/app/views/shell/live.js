@@ -730,7 +730,8 @@ module.exports = {
     if (changedProjects) refreshProjects(true);
     reindex();
     if (restoring && connected) {
-      const saved = selection || pages.inline() ? {} : restoring;
+      const saved =
+        selection || pages.inline() ? { canStartSpaces: restoring.canStartSpaces } : restoring;
       restoring = null;
       if (typeof saved.selection === "string" && saved.selection) {
         selection = saved.selection;

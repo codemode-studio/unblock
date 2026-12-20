@@ -577,7 +577,7 @@ module.exports = function createView({
     return setting.layer === settingLayer(setting)
       ? iconButton({
           key: "setting-reset-" + setting.id,
-          title: setting.layer === "space" ? "Use machine default" : "Reset to default",
+          title: setting.layer === "space" ? "Inherit from All spaces" : "Reset to default",
           symbol: "revert",
           size: 24,
           iconSize: 14,
@@ -1504,7 +1504,7 @@ module.exports = function createView({
     };
     const currentMachine = settings.target === undefined ? ctx.localMachine : settings.target;
     const selectedMachineLabel =
-      settings.target === null && settings.links.length
+      settings.target === null && machines.length
         ? "All machines"
         : (currentMachine?.name ?? "This machine");
     const needle = settings.filter.trim().toLowerCase();
@@ -1517,7 +1517,7 @@ module.exports = function createView({
     const spaces = !searching && activePage?.id === "spaces" && settings.group === "spaces";
 
     const appOnly = !searching && registeredViews.get(activePage?.view)?.appOnly;
-    const overview = !appOnly && settings.target === null && settings.links.length > 0;
+    const overview = !appOnly && settings.target === null && machines.length > 0;
     const awaitingSpace = !appOnly && !spaces && !!scope && !scope.items;
     const busy = !!settings.remoteKey || awaitingSpace;
     const dialogW = Math.min(1016, Math.max(320, chrome.width - 48));
@@ -1527,7 +1527,7 @@ module.exports = function createView({
     const space = selectedSpace();
     const spaceMenu = openSelect === "space";
     const canPickSpace = !!ctx.space?.id && !remote && !overview && !spaces && !appOnly;
-    const spaceName = space?.name ?? "Machine defaults";
+    const spaceName = space?.name ?? "All spaces";
     const nameWidth = Math.max(52, Math.min(152, (dialogW - 630) / 2));
     const headerName = (name) =>
       label(name, "control", {
@@ -1778,7 +1778,7 @@ module.exports = function createView({
                   menuItem({
                     key: "settings-machine-defaults",
                     symbol: "settings",
-                    title: "Machine defaults",
+                    title: "All spaces",
                     marked: !space,
                     onPress: () => pickSpace(null),
                   }),
@@ -1791,9 +1791,9 @@ module.exports = function createView({
                       title: choice.name,
                       leading: spaceTile(choice, 18),
                       marked: choice.id === space?.id,
-                      disabled: stopped && !ctx.persistent,
+                      disabled: stopped && !ctx.canStartSpaces,
                       detail: stopped
-                        ? ctx.persistent
+                        ? ctx.canStartSpaces
                           ? "Starts this space"
                           : "Stopped"
                         : undefined,
@@ -1818,7 +1818,7 @@ module.exports = function createView({
               },
               [
                 menu({ key: "settings-machine-menu", width: 240, label: "Machine" }, [
-                  ...(settings.links.length ? [machineRow(null, 0, true), menuDivider()] : []),
+                  ...(machines.length ? [machineRow(null, 0, true), menuDivider()] : []),
                   ...machines.map((target, index) => machineRow(target, index, true)),
                 ]),
               ],

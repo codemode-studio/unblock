@@ -648,8 +648,8 @@ function spacesMenu(spaces, layout, setLayout, live) {
         detail: pages
           ? space.current
             ? "Current space"
-            : space.running || live?.persistent
-              ? "Open in new window"
+            : space.running || pages.spaceManager.canStart()
+              ? "Switch space"
               : "Stopped"
           : undefined,
         active: pages && space.current,
@@ -659,7 +659,8 @@ function spacesMenu(spaces, layout, setLayout, live) {
           pages && !space.current
             ? () => {
                 closeFooter();
-                if (space.running || live?.persistent) pages.spaceManager.launch(space.id);
+                if (space.running || pages.spaceManager.canStart())
+                  pages.spaceManager.switchTo(space.id);
                 else pages.open("spaces");
               }
             : space.id === currentSpace

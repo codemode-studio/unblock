@@ -1894,8 +1894,8 @@ module.exports = {
     }
     return { sends, files: attachments.snapshot() };
   },
-  restoreDrafts(state) {
-    persistent = true;
+  restoreDrafts(state, scoped = true) {
+    persistent = scoped;
     attachments.load(state?.files);
     const restore = [];
     if (!Array.isArray(state?.sends)) return restore;

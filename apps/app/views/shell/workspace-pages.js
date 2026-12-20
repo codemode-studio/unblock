@@ -728,7 +728,7 @@ function receiveSettingsScope(frame) {
   if (frame.id === scope.listKey) {
     scope.listKey = null;
     if (!Array.isArray(frame.result) || frame.result.some((entry) => entry.layer === "space")) {
-      settings.error = rpc.reason(frame.error, "Unable to read machine defaults.");
+      settings.error = rpc.reason(frame.error, "Unable to read settings for all spaces.");
       scope.items = null;
     } else scope.items = visibleSettings(frame.result);
     return true;
@@ -2312,7 +2312,7 @@ module.exports = {
     inbox: { source: inbox.source, views: inbox.views, listWidth: inbox.listWidth },
   }),
   restore(saved) {
-    ctx.persistent = true;
+    ctx.canStartSpaces = saved?.canStartSpaces === true;
     botInspectorView.restore(saved);
     const kept = saved?.inbox;
     if (typeof kept?.source === "string") inbox.source = kept.source;

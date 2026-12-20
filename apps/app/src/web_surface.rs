@@ -445,7 +445,11 @@ pub fn close_unshown(tx: &mut rune::Tx) {
 }
 
 pub fn shutdown() {
-    let link = STORE.with(|store| store.link.take());
+    let link = STORE.with(|store| {
+        store.surfaces.borrow_mut().clear();
+        store.clicked.take();
+        store.link.take()
+    });
     if let Some(Link { send, thread }) = link {
         drop(send);
         if let Some(thread) = thread {

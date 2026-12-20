@@ -4,7 +4,8 @@ import { linkSync, mkdirSync, readFileSync, statSync, unlinkSync } from "node:fs
 import { createServer } from "node:net";
 import { join } from "node:path";
 
-import { settledFrame, withApp } from "../apps/app/inspector.mjs";
+import { headlessDisplay, settledFrame, withApp } from "../apps/app/inspector.mjs";
+import { socketPaths } from "../apps/cli/src/local-kernel.ts";
 import { SCRATCH } from "./git-isolation.ts";
 import { verification } from "./verification.ts";
 
@@ -12,7 +13,7 @@ const { verify, name, repo, home, env, status, run, un, nextTurn, passed } =
   verification("persistent");
 const out = join(SCRATCH, "proof", name);
 const session = join(home, "spaces/default/desktop.json");
-const open = (drive, args = []) =>
+const open = (drive, args = [], displayEnv = env) =>
   withApp(
     args,
     out,
@@ -20,11 +21,11 @@ const open = (drive, args = []) =>
       try {
         await drive(call);
       } catch (error) {
-        await call("snap", { path: join(out, "failure.png") });
+        await call("snap", { path: join(out, "failure.png") }).catch(() => {});
         throw error;
       }
     },
-    env,
+    displayEnv,
   );
 const wait = (call, key, text) => call("wait", { key, text, timeout: 10 });
 const tap = async (call, key) => {
@@ -33,8 +34,28 @@ const tap = async (call, key) => {
 };
 const sidebarMoving = (e) => e.key === "sidebar-clip" && e.moving;
 
+function staleKernel() {
+  const listener = createServer((client) => {
+    client.on("error", () => {});
+    client.once("data", () => {
+      listener.close();
+      const result = {
+        protocol: 1,
+        machine: { id: "probe" },
+        version: "0.0.0",
+        testKernel: true,
+        caller: { who: "person", level: "full-access", fenced: false },
+      };
+      client.end(JSON.stringify({ jsonrpc: "2.0", id: "0", result }) + "\n");
+    });
+  });
+  return listener;
+}
+
 await verify(async (socket) => {
   mkdirSync(out, { mode: 0o700 });
+  await using display = await headlessDisplay(env);
+  const runApp = (drive, args = []) => open(drive, args, display.env);
   const create = async (title) =>
     (
       await run("threads.create", {
@@ -51,7 +72,7 @@ await verify(async (socket) => {
   const { runId } = await run("threads.send", { threadId: other, text: "Check uploads offline" });
   const agent = await nextTurn(other);
   assert.equal(agent.runId, runId);
-  await open(async (call) => {
+  await runApp(async (call) => {
     await tap(call, other);
     await wait(call, "composer-" + other);
     await tap(call, selected);
@@ -59,7 +80,7 @@ await verify(async (socket) => {
     await call("input", { events: [{ type: "type", text: draft, every: 0 }] });
     await wait(call, "composer-" + selected, draft);
     await tap(call, "toggle");
-    await wait(call, "toggle");
+    await settledFrame(call, sidebarMoving);
   });
   assert.equal(await status(), first);
   const saved = JSON.parse(readFileSync(session, "utf8"));
@@ -82,7 +103,7 @@ await verify(async (socket) => {
   passed(
     "Closing the desktop left the same kernel running and its agent finished without a window",
   );
-  await open(async (call) => {
+  await runApp(async (call) => {
     await wait(call, "composer-" + selected, draft);
     const tree = await settledFrame(call, sidebarMoving);
     assert.equal(tree.elements.find((e) => e.key === "sidebar-clip").rect[2], 8);
@@ -124,7 +145,7 @@ await verify(async (socket) => {
     env.UNBLOCK_TEST_KERNEL = "1";
   }
   passed("A stopped test workspace refused to start without its scratch environment");
-  await open(async (call) => {
+  await runApp(async (call) => {
     await wait(call, "composer-" + other, "Uploads resume offline.");
     assert.notEqual(await status(), first);
     await call("snap", { path: join(out, "restarted.png") });
@@ -135,7 +156,7 @@ await verify(async (socket) => {
   const before = readFileSync(session, "utf8");
   await run("spaces.create", { id: "lab", name: "Lab" });
   try {
-    await open(
+    await runApp(
       async (call) => {
         await wait(call, "composer-new");
         assert.equal((await run("spaces.current")).space.id, "default");
@@ -149,33 +170,160 @@ await verify(async (socket) => {
       "new",
     );
     assert.equal(readFileSync(session, "utf8"), before);
+    const labProviders = JSON.parse(
+      await un("run", "threads.providers", "--space", "lab", "--input", "{}"),
+    );
+    const labProvider = labProviders.find((p) => p.available && p.models?.length);
+    assert(labProvider, "expected an available provider in lab space");
+    const labThread = (
+      await un(
+        "run",
+        "threads.create",
+        "--space",
+        "lab",
+        "--input",
+        JSON.stringify({
+          title: "Lab only work",
+          folder: repo,
+          modelSelection: { instanceId: labProvider.id, model: labProvider.models[0].slug },
+          accessMode: "approval-required",
+        }),
+      )
+    ).threadId;
+    const labDraft = "Draft isolated to lab.";
+    await un("stop", "--space", "lab");
+    await runApp(async (call) => {
+      await wait(call, "composer-" + other, "Uploads resume offline.");
+      await tap(call, "spaces");
+      await wait(call, "space-1");
+      const { tree: menuTree } = await call("tree");
+      assert(
+        menuTree.elements.some((e) => !e.exiting && e.text === "Switch space"),
+        "sidebar space menu should offer in-place Switch space",
+      );
+      assert(
+        !menuTree.elements.some((e) => !e.exiting && e.text === "Open in new window"),
+        "sidebar space menu should not advertise Open in new window",
+      );
+      await tap(call, "space-1");
+      await call("wait", { key: labThread, timeout: 20 });
+      await wait(call, "composer-new");
+      const { tree: labTree } = await call("tree");
+      assert(
+        !labTree.elements.some((e) => e.key === other && !e.exiting),
+        "default space thread leaked after switching to lab",
+      );
+      await tap(call, labThread);
+      await tap(call, "composer-" + labThread);
+      await call("input", { events: [{ type: "type", text: labDraft, every: 0 }] });
+      await wait(call, "composer-" + labThread, labDraft);
+      await call("snap", { path: join(out, "switched-lab.png") });
+      await tap(call, "spaces");
+      await tap(call, "space-0");
+      await call("wait", {
+        key: "composer-" + other,
+        text: "Uploads resume offline.",
+        timeout: 20,
+      });
+      const { tree: backTree } = await call("tree");
+      assert(
+        !backTree.elements.some((e) => e.key === labThread && !e.exiting),
+        "lab thread leaked after switching back to default",
+      );
+      await tap(call, "spaces");
+      await tap(call, "open-spaces");
+      await wait(call, "space-launch-1", "Open in new window");
+      await tap(call, "workspace-page-close");
+      await wait(call, "composer-" + other, "Uploads resume offline.");
+      await call("snap", { path: join(out, "switched-back.png") });
+    });
+    assert.equal(
+      JSON.parse(readFileSync(join(home, "spaces/lab/desktop.json"), "utf8")).selection,
+      labThread,
+    );
+    const labDrafts = JSON.parse(
+      readFileSync(join(home, "spaces/lab/desktop-drafts.json"), "utf8"),
+    );
+    assert.equal(labDrafts.text["composer-" + labThread], labDraft);
+    assert.equal(labDrafts.text["composer-" + selected], undefined);
+    assert.equal(JSON.parse(readFileSync(session, "utf8")).selection, other);
+    const defaultDrafts = JSON.parse(readFileSync(drafts, "utf8"));
+    assert.equal(defaultDrafts.text["composer-" + selected], draft);
+    assert.equal(defaultDrafts.text["composer-" + labThread], undefined);
+
+    const direct = ["--kernel-socket", socket];
+    const writeDraft = async (call) => {
+      await tap(call, selected);
+      await tap(call, "composer-" + selected);
+      await call("input", { events: [{ type: "type", text: "Only in this window", every: 0 }] });
+      await wait(call, "composer-" + selected, "Only in this window");
+      await tap(call, "spaces");
+      await tap(call, "space-1");
+    };
+    await runApp(async (call) => {
+      await writeDraft(call);
+      await wait(call, labThread);
+      await tap(call, "spaces");
+      await tap(call, "space-0");
+      await wait(call, "composer-" + selected, "Only in this window");
+      await tap(call, "new-thread");
+      await tap(call, "composer-new");
+      await call("input", { events: [{ type: "type", text: "Start in this project", every: 0 }] });
+      await wait(call, "composer-new", "Start in this project");
+      await tap(call, "spaces");
+      await tap(call, "space-1");
+      await wait(call, labThread);
+      await tap(call, "spaces");
+      await tap(call, "space-0");
+      await wait(call, "composer-new", "Start in this project");
+    }, direct);
+    assert.equal(JSON.parse(readFileSync(drafts, "utf8")).text["composer-" + selected], draft);
+    passed("Direct connections keep unsaved drafts in memory across space switches");
+
+    await un("stop", "--space", "lab");
+    await runApp(
+      async (call) => {
+        await wait(call, "composer-" + other);
+        await tap(call, "spaces");
+        await wait(call, "space-1");
+        const { tree } = await call("tree");
+        assert(tree.elements.some((e) => !e.exiting && e.text === "Stopped"));
+      },
+      [...direct, "--session", session],
+    );
+    passed("Saving a direct connection’s session does not enable starting stopped spaces");
+    const sibling = staleKernel();
+    try {
+      sibling.listen(socketPaths(home, "lab").socket);
+      await once(sibling, "listening");
+      await runApp(async (call) => {
+        await writeDraft(call);
+        await wait(call, "space-error");
+        await tap(call, "workspace-page-close");
+        await wait(call, "composer-" + selected, "Only in this window");
+      }, direct);
+      assert(!sibling.listening, "the destination must have answered hello");
+      passed("A destination that drops after hello leaves the current space and draft open");
+    } finally {
+      if (sibling.listening) sibling.close();
+    }
   } finally {
     await un("stop", "--space", "lab");
   }
-  passed("Opening a stopped space kept the first space and its saved navigation intact");
+  passed(
+    "Switching spaces in place started a stopped space, isolated sessions and drafts, and preserved Settings new-window launch",
+  );
 
   await un("stop");
   const probe = join(socket, "..", name.slice(-8));
-  const listener = createServer((client) => {
-    client.once("data", () => {
-      listener.close();
-      const result = {
-        protocol: 1,
-        machine: { id: "probe" },
-        version: "0.0.0",
-        testKernel: true,
-        caller: { who: "person", level: "full-access", fenced: false },
-      };
-      client.end(JSON.stringify({ jsonrpc: "2.0", id: "0", result }) + "\n");
-    });
-  });
+  const listener = staleKernel();
   let linked;
   try {
     listener.listen(probe);
     await once(listener, "listening");
     linkSync(probe, socket);
     linked = statSync(probe);
-    await open(async (call) => {
+    await runApp(async (call) => {
       await wait(call, "composer-" + other, "Uploads resume offline.");
       await status();
       assert.equal((await run("threads.get", { threadId: other })).projection.runs.length, 1);

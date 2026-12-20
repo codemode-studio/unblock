@@ -174,6 +174,12 @@ fn live_settings_matches_paper_geometry_and_handles_real_settings() {
     assert_eq!(space_rect[0] + space_rect[2] + 8., machine_rect[0]);
     assert_eq!(space_rect[3], 32.);
     assert!(shows(&rt, "Personal"));
+    setup_click(&mut rt, "settings-machine");
+    setup_click(&mut rt, "settings-machine-all");
+    assert!(shows(&rt, "All machines"));
+    assert!(rt.find("settings-space").is_none());
+    setup_click(&mut rt, "settings-target-local");
+    assert!(shows(&rt, "Studio") && shows(&rt, "Personal"));
 
     reply(&mut rt, &ui, standard_settings_ui());
 
@@ -881,7 +887,7 @@ fn settings_scope_follows_the_header_without_switching_the_thread() {
     assert_eq!(read["params"]["input"], json!({"layer":"user"}));
     reply(&mut rt, &read, snapshot["settings"].clone());
     deliver(&mut rt, watch["id"].as_str().unwrap(), json!({"_tag":"Changed","setting":setting}));
-    assert!(shows(&rt, "Machine defaults"));
+    assert!(shows(&rt, "All spaces"));
     setup_click(&mut rt, "setting-reset-threads.settleOnMerge");
     let reset = next_page_rpc(&rx, "settings.reset");
     assert!(reset.get("space").is_none());
