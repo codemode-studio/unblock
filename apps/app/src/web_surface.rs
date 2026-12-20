@@ -1898,15 +1898,31 @@ fn export_blend_to_glb(blend_path: &Path) -> Result<PathBuf, String> {
         "Blender is not installed on PATH. Install Blender to preview .blend files.".to_owned()
     })?;
 
+    static NEXT_EXPORT: AtomicU64 = AtomicU64::new(0);
+    let id = NEXT_EXPORT.fetch_add(1, Ordering::Relaxed);
+    let temporary = cache_dir.join(format!("{hex}-{}-{id}.glb", std::process::id()));
+    let result = run_blender(&blender, blend_path, &temporary).and_then(|()| {
+        std::fs::rename(&temporary, &out_glb)
+            .map_err(|e| format!("Cannot cache Blender preview: {e}"))
+    });
+    if let Err(error) = result {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(error);
+    }
+    Ok(out_glb)
+}
+
+fn run_blender(blender: &Path, blend_path: &Path, out_glb: &Path) -> Result<(), String> {
     let py = format!(
         "import bpy; bpy.ops.export_scene.gltf(filepath={}, export_format='GLB')",
         serde_json::to_string(&out_glb.to_string_lossy()).unwrap()
     );
-    let output = Command::new(&blender)
+    let output = Command::new(blender)
         .arg("--background")
         .arg("--factory-startup")
         .arg("--disable-autoexec")
         .arg(blend_path)
+        .args(["--python-exit-code", "1"])
         .arg("--python-expr")
         .arg(&py)
         .stdin(Stdio::null())
@@ -1915,7 +1931,7 @@ fn export_blend_to_glb(blend_path: &Path) -> Result<PathBuf, String> {
         .output()
         .map_err(|e| format!("Failed to launch Blender: {e}"))?;
 
-    if !output.status.success() || !out_glb.is_file() {
+    if !output.status.success() || !out_glb.metadata().is_ok_and(|m| m.len() > 0) {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let tail = stderr
             .lines()
@@ -1936,7 +1952,7 @@ fn export_blend_to_glb(blend_path: &Path) -> Result<PathBuf, String> {
             }
         ));
     }
-    Ok(out_glb)
+    Ok(())
 }
 
 fn find_blender() -> Option<PathBuf> {
