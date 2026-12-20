@@ -1057,6 +1057,17 @@ fn settings_machine_picker_scopes_reads_and_writes_and_discards_late_replies() {
     assert_eq!(reread["params"],read["params"]);
     reply(&mut rt,&reread,json!({"machine":"remote","output":[other,{"id":"threads.defaultModel","layer":"default","value":null}]}));
     assert!(rt.find("provider-reset-model").is_none());
+    rt.wheel(x + 500., y + 300., 6000.);
+    rt.frame(0.2);
+    setup_click(&mut rt, "provider-model-toggle-mini");
+    let hide = next_page_rpc(&rx, "machines.call");
+    reply(&mut rt, &hide, json!({"machine":"remote","output":{"id":"threads.hiddenModels","layer":"space","value":{"codex":["large"]}}}));
+    let masked = next_page_rpc(&rx, "machines.call");
+    assert_eq!(masked["params"], read["params"]);
+    fail_page_rpc(&mut rt, &masked, "Connection lost");
+    assert!(rt.find("provider-model-toggle-large").is_none());
+    assert!(rt.find("settings-target-1").is_some());
+    assert!(shows(&rt, "Connection lost"));
     rt.click("settings-machine");
     rt.frame(0.2);
     rt.click("settings-machine-all");

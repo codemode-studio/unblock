@@ -1274,9 +1274,10 @@ function receive(frame) {
     settings.requested = null;
     settings.pendingRemoteUi = null;
     const result = settingResult(frame, target);
-    if (!Array.isArray(result))
+    if (!Array.isArray(result) || result.some((entry) => entry.layer === "space")) {
+      if (settings.target?.remote) showSettings(null);
       settings.error = rpc.reason(frame.error, "Unable to read settings on this machine.");
-    else if (target === settings.target && !ui) settings.remote = visibleSettings(result);
+    } else if (target === settings.target && !ui) settings.remote = visibleSettings(result);
     else showSettings(target, visibleSettings(result), ui);
     return true;
   }
