@@ -4,7 +4,10 @@ import { DatabaseSync } from "node:sqlite";
 import * as NodeURL from "node:url";
 
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { afterEach, describe, expect, it } from "vite-plus/test";
@@ -142,14 +145,126 @@ describe("the workflow runtime", () => {
         });
         yield* runtime.define([]);
         const started = yield* Effect.flip(
-          runtime.withEngine((workflows) => workflows.start("naps", {}, { idempotencyKey: "k" }), {
-            name: "naps",
-            version: 1,
-          }),
+          runtime.withEngine(
+            (workflows) => workflows.start("naps", {}, { idempotencyKey: "k" }),
+            definedAs([]).descriptor,
+          ),
         );
         return { started: started._tag, runs: yield* runtime.reads.list({ limit: 10 }) };
       }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
     );
     expect(result).toEqual({ started: "EngineRestarted", runs: [] });
+  });
+
+  it("refuses a start authorized against a definition that was since replaced at the same version", async () => {
+    const folder = scratchFolder();
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const runtime = yield* Runtime.make({
+          dataDirectory: folder,
+          calls: noCalls,
+          maxSteps: Effect.succeed(200),
+        });
+        const authorized = definedAs([]);
+        yield* runtime.define([authorized]);
+        yield* runtime.define([definedAs([])]);
+        const started = yield* Effect.flip(
+          runtime.withEngine(
+            (workflows) => workflows.start("naps", {}, { idempotencyKey: "k" }),
+            authorized.descriptor,
+          ),
+        );
+        return { started: started._tag, runs: yield* runtime.reads.list({ limit: 10 }) };
+      }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
+    );
+    expect(result).toEqual({ started: "EngineRestarted", runs: [] });
+  });
+
+  it("holds a caller until the engine has applied the definitions registered now", async () => {
+    const folder = scratchFolder();
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const runtime = yield* Runtime.make({
+          dataDirectory: folder,
+          calls: noCalls,
+          maxSteps: Effect.succeed(200),
+        });
+        const before: ReadonlyArray<Runtime.Defined> = [];
+        const after = [definedAs([])];
+        let registered = before;
+        const current = Effect.sync(() => registered);
+        yield* runtime.define(before);
+        yield* runtime.caughtUp(current);
+        registered = after;
+        const waiting = yield* Effect.forkChild(runtime.caughtUp(current), {
+          startImmediately: true,
+        });
+        const held = waiting.pollUnsafe() === undefined;
+        yield* runtime.define(after);
+        yield* Fiber.join(waiting);
+        return held;
+      }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
+    );
+    expect(result).toBe(true);
+  });
+
+  it("lets a waiting caller go when the registry returns to the list already applied", async () => {
+    const folder = scratchFolder();
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const runtime = yield* Runtime.make({
+          dataDirectory: folder,
+          calls: noCalls,
+          maxSteps: Effect.succeed(200),
+        });
+        const applied: ReadonlyArray<Runtime.Defined> = [];
+        let registered = applied;
+        const current = Effect.sync(() => registered);
+        yield* runtime.define(applied);
+        registered = [definedAs([])];
+        const waiting = yield* Effect.forkChild(runtime.caughtUp(current), {
+          startImmediately: true,
+        });
+        const held = waiting.pollUnsafe() === undefined;
+        registered = applied;
+        yield* runtime.define(applied);
+        yield* Fiber.join(waiting);
+        return held;
+      }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
+    );
+    expect(result).toBe(true);
+  });
+
+  it("lets a waiting caller go when the runtime stops", async () => {
+    const folder = scratchFolder();
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const scope = yield* Scope.make();
+        const runtime = yield* Runtime.make({
+          dataDirectory: folder,
+          calls: noCalls,
+          maxSteps: Effect.succeed(200),
+        }).pipe(Scope.provide(scope));
+        yield* runtime.define([]);
+        const waiting = yield* Effect.forkChild(
+          runtime
+            .caughtUp(Effect.succeed([definedAs([])]))
+            .pipe(
+              Effect.andThen(
+                runtime.withEngine((workflows) =>
+                  workflows.start("naps", {}, { idempotencyKey: "k" }),
+                ),
+              ),
+              Effect.flip,
+            ),
+          { startImmediately: true },
+        );
+        const held = waiting.pollUnsafe() === undefined;
+        yield* Scope.close(scope, Exit.void);
+        const started = yield* Fiber.join(waiting);
+        return { held, started: started._tag };
+      }).pipe(Effect.provide(TestClock.layer())),
+    );
+    expect(result).toEqual({ held: true, started: "EngineRestarted" });
   });
 });

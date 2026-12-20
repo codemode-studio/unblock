@@ -39,6 +39,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Migrator from "effect/sql/Migrator";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as Agents from "./agents.ts";
 import * as Reads from "./reads.ts";
@@ -167,7 +168,6 @@ export const make = Effect.fnUntraced(function* (options: Options) {
   const store = yield* Effect.provideContext(WorkflowStore.make, sqlContext);
   const storeLayer = Layer.succeed(WorkflowStore.WorkflowStore, store);
 
-  let defined: ReadonlyArray<Defined> = [];
   const build = (each: Defined): Built => {
     try {
       return {
@@ -373,7 +373,7 @@ export const make = Effect.fnUntraced(function* (options: Options) {
     starting: boolean,
     use: (workflows: Workflows.Workflows["Service"]) => Effect.Effect<A, E>,
     otherwise: Effect.Effect<A, E>,
-    expects?: string,
+    expects?: Workflow.Descriptor,
   ): Effect.Effect<A, E | EngineRestarted> =>
     Effect.uninterruptibleMask((restore) => {
       let counted = false;
@@ -382,7 +382,13 @@ export const make = Effect.fnUntraced(function* (options: Options) {
           if (starting && stopping) return yield* new EngineRestarted();
           const engine = starting ? yield* open : active;
           if (engine === undefined) return undefined;
-          if (expects !== undefined && !engine.tags.has(expects)) {
+          if (
+            expects !== undefined &&
+            !(
+              engine.tags.has(Upstream.engineTag(expects)) &&
+              built.some((each) => each.descriptor === expects)
+            )
+          ) {
             return yield* new EngineRestarted();
           }
           inUse++;
@@ -409,37 +415,42 @@ export const make = Effect.fnUntraced(function* (options: Options) {
       );
     });
 
-  /** Runs `use` on the engine, opening it; `expects` names a workflow it must have been built with. */
+  /** Runs `use` on the engine, opening it; `expects` is the definition it must have been built with. */
   const withEngine = <A, E>(
     use: (workflows: Workflows.Workflows["Service"]) => Effect.Effect<A, E>,
-    expects?: { readonly name: string; readonly version: number },
-  ) =>
-    using(
-      true,
-      use,
-      Effect.die(new Error("The workflow engine did not start.")),
-      expects === undefined ? undefined : Upstream.engineTag(expects),
-    );
+    expects?: Workflow.Descriptor,
+  ) => using(true, use, Effect.die(new Error("The workflow engine did not start.")), expects);
+
+  const applied = yield* SubscriptionRef.make<ReadonlyArray<Defined>>([]);
+  const stopped = yield* Deferred.make<void>();
 
   const define = (contributions: ReadonlyArray<Defined>) =>
     transitions.withPermit(
       Effect.gen(function* () {
-        defined = contributions;
-        built = defined.map(build);
-        yield* close;
-        yield* decide;
+        if (contributions !== SubscriptionRef.getUnsafe(applied)) {
+          built = contributions.map(build);
+          yield* close;
+          yield* decide;
+        }
+        yield* SubscriptionRef.set(applied, contributions);
       }),
     );
 
+  const caughtUp = (current: Effect.Effect<ReadonlyArray<Defined>>) =>
+    SubscriptionRef.changes(applied).pipe(
+      Stream.mapEffect((list) => Effect.map(current, (now) => now === list)),
+      Stream.filter((same) => same),
+      Stream.runHead,
+      Effect.raceFirst(Deferred.await(stopped)),
+      Effect.asVoid,
+    );
+
   yield* Effect.addFinalizer(() =>
-    Effect.forkDetach(
-      transitions.withPermit(
-        Effect.suspend(() => {
-          stopping = true;
-          return close;
-        }),
-      ),
-    ).pipe(
+    Effect.suspend(() => {
+      stopping = true;
+      return Deferred.succeed(stopped, undefined);
+    }).pipe(
+      Effect.andThen(Effect.forkDetach(transitions.withPermit(close))),
       Effect.flatMap((closing) => Fiber.await(closing).pipe(Effect.timeoutOption(SHUTDOWN))),
       Effect.asVoid,
     ),
@@ -507,6 +518,7 @@ export const make = Effect.fnUntraced(function* (options: Options) {
   return {
     store,
     define,
+    caughtUp,
     built: () => built,
     withEngine,
     reads: Reads.make(store, resumesAt),

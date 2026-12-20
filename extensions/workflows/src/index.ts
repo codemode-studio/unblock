@@ -105,7 +105,7 @@ export default Extension.make({
     );
 
     yield* Commands.register({
-      runtime: load,
+      runtime: Effect.tap(load, (made) => made.caughtUp(definitions)),
       loaded: () => runtime,
       whenLoaded: Deferred.await(loaded),
       anyRuns: Effect.map(probe(file, []), (found) => found.anyRuns),
@@ -118,7 +118,8 @@ export default Extension.make({
       yield* ExtensionPoint.watch(Workflow.point).pipe(
         Stream.runForEach((contributions) =>
           Effect.gen(function* () {
-            if (runtime !== undefined) return yield* runtime.define(contributions);
+            const made = yield* loading.withPermit(Effect.sync(() => runtime));
+            if (made !== undefined) return yield* made.define(yield* definitions);
             if (contributions.length === 0) return;
             const found = yield* probe(
               file,

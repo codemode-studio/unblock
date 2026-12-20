@@ -308,20 +308,25 @@ export const register = Effect.fnUntraced(function* (options: Options) {
 
   yield* handle(Start, (input, caller) =>
     Effect.gen(function* () {
-      const defined = (yield* options.definitions).filter(
-        (each) =>
-          each.descriptor.name === input.workflow &&
-          (input.version === undefined || each.descriptor.version === input.version),
-      );
-      const newest = defined.toSorted((a, b) => b.descriptor.version - a.descriptor.version)[0];
-      if (newest === undefined) {
-        return yield* refuse(
-          `No workflow ${input.workflow}${input.version === undefined ? "" : ` at version ${input.version}`} is defined. workflows.list lists them.`,
+      const authorized = Effect.gen(function* () {
+        const defined = (yield* options.definitions).filter(
+          (each) =>
+            each.descriptor.name === input.workflow &&
+            (input.version === undefined || each.descriptor.version === input.version),
         );
-      }
-      yield* within(caller, newest.descriptor.accessMode, `Workflow ${input.workflow}`);
+        const found = defined.toSorted((a, b) => b.descriptor.version - a.descriptor.version)[0];
+        if (found === undefined) {
+          return yield* refuse(
+            `No workflow ${input.workflow}${input.version === undefined ? "" : ` at version ${input.version}`} is defined. workflows.list lists them.`,
+          );
+        }
+        yield* within(caller, found.descriptor.accessMode, `Workflow ${input.workflow}`);
+        return found;
+      });
+      yield* authorized;
       yield* tooLarge("The run's input", input.input ?? {});
       const runtime = yield* options.runtime;
+      const newest = yield* authorized;
       const key = input.key ?? crypto.randomUUID();
       return yield* starting.withPermit(
         Effect.gen(function* () {
@@ -343,7 +348,7 @@ export const register = Effect.fnUntraced(function* (options: Options) {
                   idempotencyKey: key,
                   version: newest.descriptor.version,
                 }),
-              { name: input.workflow, version: newest.descriptor.version },
+              newest.descriptor,
             )
             .pipe(
               Effect.mapError((error) =>
