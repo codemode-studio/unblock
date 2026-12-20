@@ -1446,8 +1446,6 @@ export default Extension.make({
       }),
     );
 
-    const choosingAccount = yield* Semaphore.make(1);
-
     yield* Command.handle(AccountsOf, ({ host: named, folder, layer }, caller) =>
       Effect.gen(function* () {
         const found = folder === undefined ? undefined : yield* identityOf(folder, caller);
@@ -1509,20 +1507,11 @@ export default Extension.make({
           found === undefined ? Accounts.HostAccounts : Accounts.ProjectAccounts;
         const targetKey = found === undefined ? host : found.identity.canonicalKey;
         const targetLayer = layer ?? "user";
-        yield* choosingAccount.withPermit(
-          Effect.gen(function* () {
-            const current = yield* Accounts.readLayer(targetSetting, targetLayer);
-            const { [targetKey]: _previous, ...others } = current;
-            const choice =
-              login ?? (targetLayer === "space" && !inherit ? Accounts.automatic : undefined);
-            const next = choice === undefined ? others : { ...others, [targetKey]: choice };
-            if (Object.keys(next).length === 0) {
-              yield* Setting.reset(targetSetting.id, targetLayer);
-            } else {
-              yield* Setting.set(targetSetting.id, next, targetLayer);
-            }
-          }).pipe(withSettings, Effect.mapError(failure)),
-        );
+        const choice =
+          login ?? (targetLayer === "space" && !inherit ? Accounts.automatic : undefined);
+        yield* settings
+          .setEntry(targetSetting.id, targetLayer, targetKey, choice)
+          .pipe(Effect.mapError(failure));
         return found === undefined ? {} : { repository: found.identity.canonicalKey };
       }),
     );

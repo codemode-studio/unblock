@@ -328,67 +328,78 @@ const makeFor = Effect.fnUntraced(function* (registry: Registry["Service"], writ
       ? writes.withPermit(withLayerLock === undefined ? change : withLayerLock(layer, change))
       : Effect.fail(unchangeable);
 
-  const set = (id: string, input: unknown, layer: SettingLayer) =>
-    changing(
-      layer,
-      Effect.gen(function* () {
-        const setting = yield* find(id);
-        const normalized = yield* setting.implementation.normalize(input);
-        const file = yield* layerFile(layer);
-        const values = yield* readLayer(file.file);
-        let value = normalized;
-        if (setting.descriptor.secrets.length > 0) {
-          const withoutSecrets = fields(normalized);
-          const updates: Array<Effect.Effect<void, SettingsUnavailable>> = [];
-          for (const field of setting.descriptor.secrets) {
-            const at = yield* secretPath(file, id, field);
-            const secret = withoutSecrets[field];
-            if (secret === STORED) {
-              if ((yield* secrets.read(at)) === undefined) {
-                return yield* new SettingInvalid({
-                  id,
-                  issue: `${field} has no stored secret in the ${layer} settings. Send its value.`,
-                });
-              }
-            } else if (typeof secret === "string" && secret !== "") {
-              updates.push(secrets.write(at, secret));
-              withoutSecrets[field] = STORED;
-            } else {
-              updates.push(secrets.remove(at));
-            }
-          }
-          yield* Effect.all(updates, { discard: true });
-          value = withoutSecrets;
-        }
-        yield* writeLayer(file.file, { ...values, [id]: value });
-        const next = yield* inspect(id);
-        if (externalChanges !== undefined) {
-          yield* reconcilePublished(yield* list, id);
-        } else if (lastPublished !== undefined) {
-          lastPublished.set(next.id, JSON.stringify(next));
-        }
-        return yield* announce(next);
-      }),
-    );
+  const publishChange = (id: string) =>
+    Effect.gen(function* () {
+      const next = yield* inspect(id);
+      if (externalChanges !== undefined) {
+        yield* reconcilePublished(yield* list, id);
+      } else if (lastPublished !== undefined) {
+        lastPublished.set(next.id, JSON.stringify(next));
+      }
+      return yield* announce(next);
+    });
 
-  const reset = (id: string, layer: SettingLayer) =>
+  const setLocked = (id: string, input: unknown, layer: SettingLayer) =>
+    Effect.gen(function* () {
+      const setting = yield* find(id);
+      const normalized = yield* setting.implementation.normalize(input);
+      const file = yield* layerFile(layer);
+      const values = yield* readLayer(file.file);
+      let value = normalized;
+      if (setting.descriptor.secrets.length > 0) {
+        const withoutSecrets = fields(normalized);
+        const updates: Array<Effect.Effect<void, SettingsUnavailable>> = [];
+        for (const field of setting.descriptor.secrets) {
+          const at = yield* secretPath(file, id, field);
+          const secret = withoutSecrets[field];
+          if (secret === STORED) {
+            if ((yield* secrets.read(at)) === undefined) {
+              return yield* new SettingInvalid({
+                id,
+                issue: `${field} has no stored secret in the ${layer} settings. Send its value.`,
+              });
+            }
+          } else if (typeof secret === "string" && secret !== "") {
+            updates.push(secrets.write(at, secret));
+            withoutSecrets[field] = STORED;
+          } else {
+            updates.push(secrets.remove(at));
+          }
+        }
+        yield* Effect.all(updates, { discard: true });
+        value = withoutSecrets;
+      }
+      yield* writeLayer(file.file, { ...values, [id]: value });
+      return yield* publishChange(id);
+    });
+
+  const resetLocked = (id: string, layer: SettingLayer) =>
+    Effect.gen(function* () {
+      const setting = yield* find(id);
+      const file = yield* layerFile(layer);
+      const { [id]: _removed, ...values } = yield* readLayer(file.file);
+      for (const field of setting.descriptor.secrets) {
+        yield* secrets.remove(yield* secretPath(file, id, field));
+      }
+      yield* writeLayer(file.file, values);
+      return yield* publishChange(id);
+    });
+
+  const setEntry = (id: string, layer: SettingLayer, key: string, value: unknown) =>
     changing(
       layer,
       Effect.gen(function* () {
-        const setting = yield* find(id);
-        const file = yield* layerFile(layer);
-        const { [id]: _removed, ...values } = yield* readLayer(file.file);
-        for (const field of setting.descriptor.secrets) {
-          yield* secrets.remove(yield* secretPath(file, id, field));
+        const state = yield* inspect(id, layer);
+        if (state.issue || state.secrets.length || !Predicate.isObject(state.value)) {
+          return yield* new SettingInvalid({
+            id,
+            issue: state.issue ?? "Expected a record without secrets.",
+          });
         }
-        yield* writeLayer(file.file, values);
-        const next = yield* inspect(id);
-        if (externalChanges !== undefined) {
-          yield* reconcilePublished(yield* list, id);
-        } else if (lastPublished !== undefined) {
-          lastPublished.set(next.id, JSON.stringify(next));
-        }
-        return yield* announce(next);
+        const { [key]: _removed, ...rest } = state.value;
+        if (value === undefined && Object.keys(rest).length === 0)
+          return yield* resetLocked(id, layer);
+        return yield* setLocked(id, value === undefined ? rest : { ...rest, [key]: value }, layer);
       }),
     );
 
@@ -512,8 +523,11 @@ const makeFor = Effect.fnUntraced(function* (registry: Registry["Service"], writ
         sections: snapshot.sections.filter((section) => mayReach(section.extensionId)),
       })),
       inspect: (id, layer) => Effect.andThen(reachable(id), inspect(id, layer)),
-      set: (id, value, layer) => Effect.andThen(reachable(id), set(id, value, layer)),
-      reset: (id, layer) => Effect.andThen(reachable(id), reset(id, layer)),
+      set: (id, value, layer) =>
+        Effect.andThen(reachable(id), changing(layer, setLocked(id, value, layer))),
+      reset: (id, layer) => Effect.andThen(reachable(id), changing(layer, resetLocked(id, layer))),
+      setEntry: (id, layer, key, value) =>
+        Effect.andThen(reachable(id), setEntry(id, layer, key, value)),
       changes: changes(mayReach),
       read,
     };

@@ -257,6 +257,16 @@ export class Settings extends Context.Service<
       SettingState,
       SettingNotFound | SettingNotAllowed | SettingInvalid | SettingsUnavailable
     >;
+    /** Atomically edit one key of a non-secret record. Undefined removes the key and resets an empty layer. */
+    readonly setEntry: (
+      id: string,
+      layer: SettingLayer,
+      key: string,
+      value: unknown,
+    ) => Effect.Effect<
+      SettingState,
+      SettingNotFound | SettingNotAllowed | SettingInvalid | SettingsUnavailable
+    >;
     readonly reset: (
       id: string,
       layer: SettingLayer,

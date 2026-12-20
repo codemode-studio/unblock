@@ -82,7 +82,7 @@ const unavailable = (error: Provider.Unavailable) => new Command.Failure({ reaso
 const readSetting = <A>(setting: Setting.Setting<A>) =>
   Setting.get(setting).pipe(Effect.orElseSucceed(() => setting.default));
 
-export const readLayer = <A>(setting: Setting.Setting<A>, layer: SettingLayer) =>
+const readLayer = <A>(setting: Setting.Setting<A>, layer: SettingLayer) =>
   Setting.inspect(setting.id, layer).pipe(
     Effect.flatMap((state) =>
       Schema.decodeUnknownEffect(Schema.toCodecJson(setting.schema))(state.value),

@@ -315,6 +315,31 @@ describe("spaces", () => {
           expect(named.space).toMatchObject({ id: "work-2", name: "Work", description: "" });
           expect(named.removed).toEqual({ removed: true });
 
+          const choices = Array.from({ length: 16 }, (_, i) => ({
+            host: `host${i}.test`,
+            login: `account${i}`,
+            layer: "user",
+          }));
+          await Promise.all(
+            [defaultInfo.socket, workInfo.socket].map((socket, index) =>
+              onSocket(
+                socket,
+                Effect.forEach(
+                  choices.filter((_, i) => i % 2 === index),
+                  (choice) => invoke("source-control.chooseAccount", choice),
+                  { concurrency: "unbounded" },
+                ),
+              ),
+            ),
+          );
+          const saved = await onSocket(
+            defaultInfo.socket,
+            invoke<{ value: unknown }>("settings.get", { id: "source-control.accounts" }),
+          );
+          expect(saved.value).toMatchObject(
+            Object.fromEntries(choices.map(({ host, login }) => [host, login])),
+          );
+
           // Concurrent user-layer settings writes across both running kernels do not clobber each other.
           await Promise.all([
             onSocket(
