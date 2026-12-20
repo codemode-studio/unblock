@@ -101,7 +101,7 @@ let seenHost: SdkExtensions.Extensions["Service"] | undefined;
 const tryActivate = (id: string) =>
   seenHost === undefined ? Effect.die("No extension saw the host.") : seenHost.tryActivate(id);
 
-/** Once set, a "slow" extension that activates completes it and never finishes. */
+/** Signals a stalled import or activation. */
 let holding: Deferred.Deferred<void> | undefined;
 
 /** What a "lingers" extension's unload waits for, once its `say` ran: `reached` it completes, `released` it waits on. */
@@ -131,6 +131,10 @@ const loader = Layer.succeed(ExtensionLoader.ExtensionLoader, {
   load: ({ root, attempt }) =>
     Effect.gen(function* () {
       const behavior = NodeFS.readFileSync(NodePath.join(root, "behavior"), "utf8");
+      if (behavior === "slow-import" && holding !== undefined) {
+        yield* Deferred.succeed(holding, undefined);
+        return yield* Effect.never;
+      }
       if (behavior === "broken") {
         return yield* new ExtensionLoader.ExtensionLoadError({ reason: "Could not load it." });
       }
@@ -564,10 +568,10 @@ const runStopped = <A, E>(effect: Parameters<typeof run<A, E>>[0]) =>
   );
 
 /**
- * Runs `effect` with a clock whose 30 second sleeps, the time an activation is given, each wait
+ * Runs `effect` with a clock whose 30 second sleeps, the time an import or activation is given, each wait
  * for `expire`, which ends the oldest one still waiting. Every other sleep is the live clock's.
  */
-const withActivationLimits = <A, E, R>(
+const withExtensionLimits = <A, E, R>(
   effect: (expire: Effect.Effect<void>) => Effect.Effect<A, E, R>,
 ) =>
   Effect.gen(function* () {
@@ -1123,12 +1127,17 @@ describe("ExtensionHost", () => {
     expect(reason).toBe("Activation did not finish within 10 seconds.");
   });
 
-  it("starts with an extension failed when its activation never finishes", async () => {
+  const stalls = [
+    { behavior: "slow-import", stage: "Import" },
+    { behavior: "slow", stage: "Activation" },
+  ];
+
+  it.each(stalls)("startup continues after $stage timeout", async ({ behavior, stage }) => {
     setup();
-    write(space(), "slow", "slow");
+    write(space(), "slow", behavior);
 
     const result = await Effect.runPromise(
-      withActivationLimits((expire) =>
+      withExtensionLimits((expire) =>
         Effect.gen(function* () {
           const begun = yield* Deferred.make<void>();
           holding = begun;
@@ -1152,23 +1161,23 @@ describe("ExtensionHost", () => {
 
     expect(result).toEqual({
       state: "failed",
-      error: "Activation did not finish within 30 seconds.",
+      error: `${stage} did not finish within 30 seconds.`,
       later: "loaded",
     });
   });
 
-  it("keeps the last good version and reloads other extensions when a newer one never finishes activating", async () => {
+  it.each(stalls)("reload keeps working after $stage timeout", async ({ behavior, stage }) => {
     setup();
     write(space(), "slow", "slow");
     write(space(), "other", "v1");
 
     const result = await Effect.runPromise(
-      withActivationLimits((expire) =>
+      withExtensionLimits((expire) =>
         Effect.gen(function* () {
           const host = yield* ExtensionHost.ExtensionHost;
           const begun = yield* Deferred.make<void>();
           holding = begun;
-          write(space(), "slow", "slow");
+          write(space(), "slow", behavior);
           changed(space(), "slow");
           yield* Deferred.await(begun);
           holding = undefined;
@@ -1190,7 +1199,7 @@ describe("ExtensionHost", () => {
 
     expect(result).toEqual({
       state: "active",
-      error: "Activation did not finish within 30 seconds.",
+      error: `${stage} did not finish within 30 seconds.`,
       kept: "done",
       other: "v2",
     });

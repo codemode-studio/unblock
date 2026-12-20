@@ -157,7 +157,7 @@ A subscriber applies a snapshot, then ordered changes. Resume with `after` set t
 
 ### Kernel lifecycle
 
-Serialize activation and fail one that has not finished after 30 seconds. Tie registrations, credentials, subscriptions and child processes to their owning Effect Scope. Reload just the changed extension. Keep the last working version on failure. Unloading releases resources while stored data survives.
+Allow 30 seconds each for module import and activation. Import extensions concurrently at startup and serialize activation. A timeout stops the host waiting for an import. Node can still finish evaluating the module. Tie registrations, credentials, subscriptions and child processes to their owning Effect Scope. Reload just the changed extension. Keep the last working version on failure. Unloading releases resources while stored data survives.
 
 The CLI supplies the host with required extensions and built-in dependencies. Space extensions declare dependencies in `extension.json` through `requires`. The host persists disabled IDs per space, skips loading disabled extensions and refuses to disable dependencies still in use. Clients follow `extension.watch` for availability and which extensions can be disabled.
 

@@ -116,7 +116,7 @@ interface Loaded {
 
 const RELOAD_DEBOUNCE = "100 millis";
 const TRIAL_LIMIT = "10 seconds";
-const ACTIVATION_LIMIT = "30 seconds";
+const EXTENSION_STAGE_LIMIT = "30 seconds";
 const SLOW_UNLOAD = "10 seconds";
 const WATCH_RESTART_DELAY = 100;
 const WATCH_RETRY_LIMIT = 5_000;
@@ -574,31 +574,8 @@ const make = Effect.gen(function* () {
     return views as ReadonlyArray<ExtensionViewSource>;
   });
 
-  const loadForManifest = (root: string, id: ExtensionId, manifest: ExtensionManifest) =>
-    Effect.all({
-      locales: readLocales(root),
-      icons: readIcons(root, id),
-      views: readViews(root, id, manifest),
-      extension: load(root, manifest),
-    }).pipe(
-      Effect.map(({ locales, icons, views, extension }) => ({
-        manifest,
-        locales,
-        icons,
-        views,
-        icon: resolveIcon(id, manifest, icons),
-        extension,
-      })),
-      Effect.catchDefect((defect) =>
-        Effect.fail(
-          new ExtensionLoadError({ reason: `Loading crashed: ${Cause.pretty(Cause.die(defect))}` }),
-        ),
-      ),
-      Effect.result,
-    );
-
-  const loadCandidate = (root: string, id: ExtensionId) =>
-    readManifest(root).pipe(
+  const loadCandidate = (root: string, id: ExtensionId, checked?: ExtensionManifest) =>
+    (checked === undefined ? readManifest(root) : Effect.succeed(checked)).pipe(
       Effect.flatMap((manifest) =>
         Effect.all({
           locales: readLocales(root),
@@ -648,7 +625,17 @@ const make = Effect.gen(function* () {
     );
 
   const load = (root: string, manifest: ExtensionManifest) =>
-    loader.load({ root, entry: entryOf(root, manifest), attempt: ++loads });
+    loader.load({ root, entry: entryOf(root, manifest), attempt: ++loads }).pipe(
+      Effect.timeoutOrElse({
+        duration: EXTENSION_STAGE_LIMIT,
+        orElse: () =>
+          Effect.fail(
+            new ExtensionLoadError({
+              reason: `Import did not finish within ${EXTENSION_STAGE_LIMIT}.`,
+            }),
+          ),
+      }),
+    );
 
   const live = Effect.fnUntraced(function* (id: ExtensionId, manifest: ExtensionManifest) {
     const data = path.join(dataDirectory, id);
@@ -767,7 +754,7 @@ const make = Effect.gen(function* () {
       Effect.flatMap((services) =>
         withServices(id, manifest, locales, services, extension.activate),
       ),
-      Effect.timeoutOption(ACTIVATION_LIMIT),
+      Effect.timeoutOption(EXTENSION_STAGE_LIMIT),
       Scope.provide(inner),
       Effect.exit,
     );
@@ -775,7 +762,7 @@ const make = Effect.gen(function* () {
     yield* Scope.close(outer, exit);
     return {
       reason: Exit.isSuccess(exit)
-        ? `Activation did not finish within ${ACTIVATION_LIMIT}.`
+        ? `Activation did not finish within ${EXTENSION_STAGE_LIMIT}.`
         : `Activation failed: ${Cause.pretty(exit.cause)}`,
     };
   });
@@ -1069,7 +1056,7 @@ const make = Effect.gen(function* () {
         if (depRefusal !== undefined) return yield* failToggle(depRefusal);
 
         const files = yield* filesOf(location.root, location.source);
-        const candidate = yield* loadForManifest(location.root, id, manifest);
+        const candidate = yield* loadCandidate(location.root, id, manifest);
         if (candidate._tag === "Failure") {
           return yield* failToggle(`Could not enable ${id}: ${candidate.failure.reason}`);
         }
