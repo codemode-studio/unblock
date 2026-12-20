@@ -1,0 +1,144 @@
+name: Flake
+
+# The tests, repeated on CI's runners, to measure a test that fails only
+# sometimes: how often it fails and with what log. Started by hand, from the
+# "Run workflow" menu or with
+# `gh workflow run flake.yml -f repeats=20 -f only=apps/cli/test/threads.test.ts`.
+# It runs for no push and no pull request. A job ends green when its loop
+# finished, whatever the tests did: the result is the table in the job's
+# summary and the log of each iteration in its artifact.
+on:
+  workflow_dispatch:
+    inputs:
+      repeats:
+        description: "Times to run the tests on each runner"
+        type: number
+        default: 10
+      only:
+        description: "A test file, or part of a test's name (empty: every test)"
+        required: false
+      x86_64:
+        description: "Linux x86_64"
+        type: boolean
+        default: true
+      arm64:
+        description: "Linux arm64"
+        type: boolean
+        default: true
+      macos:
+        description: "macOS"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: flake
+  cancel-in-progress: false
+
+jobs:
+  flake:
+    name: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner:
+          - blacksmith-8vcpu-ubuntu-2404
+          - blacksmith-8vcpu-ubuntu-2404-arm
+          - blacksmith-6vcpu-macos-27
+        exclude:
+          - runner: ${{ !inputs.x86_64 && 'blacksmith-8vcpu-ubuntu-2404' || 'none' }}
+          - runner: ${{ !inputs.arm64 && 'blacksmith-8vcpu-ubuntu-2404-arm' || 'none' }}
+          - runner: ${{ !inputs.macos && 'blacksmith-6vcpu-macos-27' || 'none' }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - uses: ./.github/actions/setup
+      - name: Repeat
+        timeout-minutes: 340
+        env:
+          REPEATS: ${{ inputs.repeats }}
+          ONLY: ${{ inputs.only }}
+        run: |
+          select=(-r --concurrency-limit 2)
+          filter=()
+          if [ -f "$ONLY" ]; then
+            package=$(dirname "$ONLY")
+            until [ -f "$package/package.json" ]; do package=$(dirname "$package"); done
+            select=(-F "./$package")
+            filter=("${ONLY#"$package"/}")
+          elif [ -n "$ONLY" ]; then
+            filter=(-t "$ONLY")
+          fi
+          mkdir "$RUNNER_TEMP/flake"
+          # Vitest appends a report for each package to GITHUB_STEP_SUMMARY,
+          # which would bury the table below under hundreds of them.
+          for i in $(seq -w 1 "$REPEATS"); do
+            log=$RUNNER_TEMP/flake/$i
+            status=0
+            GITHUB_STEP_SUMMARY=$log.md vp run "${select[@]}" --no-cache --log labeled test "${filter[@]}" >"$log.log" 2>&1 || status=$?
+            echo "iteration $i: exit $status" | tee -a "$log.log"
+          done
+      - name: Summary
+        if: always()
+        env:
+          RUNNER_NAME: ${{ matrix.runner }}
+        run: |
+          awk -v runner="$RUNNER_NAME" -v commit="${GITHUB_SHA:0:8}" '
+            function cell(text,    out, at) {
+              out = ""
+              while ((at = index(text, "|")) > 0) {
+                out = out substr(text, 1, at - 1) "\\|"
+                text = substr(text, at + 1)
+              }
+              return out text
+            }
+            FNR == 1 { runs++ }
+            /^iteration [0-9]+: exit / {
+              finished++
+              if ($4 != 0) {
+                failed++
+                if (!(FILENAME in named)) unnamed = unnamed " " substr($2, 1, length($2) - 1)
+              }
+              next
+            }
+            { gsub(/\033\[[0-9;]*m/, "") }
+            !match($0, /^\[[^]]*#test\] ?/) { next }
+            { label = substr($0, 1, RLENGTH); line = substr($0, RLENGTH + 1) }
+            match(line, /^~\/[^$]*\$ /) { folder[label] = substr(line, 3, RLENGTH - 4) "/"; next }
+            match(line, /^ *FAIL +/) {
+              test = folder[label] substr(line, RLENGTH + 1)
+              named[FILENAME] = listed = 1
+              if (!((FILENAME, test) in seen)) { seen[FILENAME, test] = 1; count[test]++ }
+              if (!(test in error)) { error[test] = ""; waiting[label] = waiting[label] SUBSEP test }
+              next
+            }
+            line != "" && waiting[label] != "" {
+              found = split(waiting[label], tests, SUBSEP)
+              for (i = 2; i <= found; i++) error[tests[i]] = line
+              waiting[label] = ""
+            }
+            END {
+              printf "### %s at %s: %d of %d iterations failed\n\n", runner, commit, failed, runs
+              if (finished < runs) print "The last iteration did not finish.\n"
+              if (unnamed != "") printf "Failed without naming a test: iteration%s\n\n", unnamed
+              if (!listed) exit
+              print "| File | Test | Failed in | First error |"
+              print "| --- | --- | --- | --- |"
+              for (test in count) {
+                at = index(test, " > ")
+                file = at ? substr(test, 1, at - 1) : test
+                title = at ? substr(test, at + 3) : ""
+                printf "| %s | %s | %d of %d | %s |\n", cell(file), cell(title), count[test], runs, cell(error[test]) | "sort"
+              }
+            }
+          ' "$RUNNER_TEMP"/flake/*.log | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: flake-${{ matrix.runner }}
+          path: ${{ runner.temp }}/flake
+          if-no-files-found: ignore
