@@ -17,7 +17,10 @@ import type * as ProviderAdapter from "@unblock/provider-core/server/ProviderAda
 import type { ProviderUsageLimitsReport } from "@unblock/provider-core/server/snapshot";
 import { applyUsageLimitsUpdate, makeUsageLimits } from "@unblock/provider-core/server/usageLimits";
 import { ExtensionPoint, Setting } from "@unblock/sdk";
+import * as Cause from "effect/Cause";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -240,6 +243,90 @@ export const refreshOnAuthChange = (refresh: Effect.Effect<void>, outer: Scope.S
     Effect.forkIn(outer),
     Effect.flatMap((fiber) => Effect.interruptible(Fiber.join(fiber))),
   );
+
+export const withIdentity = (
+  descriptor: Descriptor,
+  identity: { readonly name: string; readonly accentColor?: string },
+): Descriptor => {
+  const { accentColor: _dropped, ...rest } = descriptor;
+  return {
+    ...rest,
+    name: identity.name,
+    ...(identity.accentColor === undefined ? {} : { accentColor: identity.accentColor }),
+  };
+};
+
+export interface RefreshRunner<T, A, ERead, ERun = ERead> {
+  readonly read: Effect.Effect<ReadonlyArray<T>, ERead>;
+  readonly signatureOf: (entries: ReadonlyArray<T>) => string;
+  readonly run: (entries: ReadonlyArray<T>, mode: "all" | "changed") => Effect.Effect<A, ERun>;
+}
+
+export const RefreshInput = Schema.Struct({
+  onlyChanged: Schema.optional(Schema.Boolean),
+});
+
+export const makeRefresh = <T, A, ERead, ERun = ERead>(
+  runner: RefreshRunner<T, A, ERead, ERun>,
+): Effect.Effect<{
+  readonly all: Effect.Effect<A, ERead | ERun>;
+  readonly changed: Effect.Effect<A, ERead | ERun>;
+  readonly full: Effect.Effect<A, ERead | ERun>;
+}> =>
+  Effect.gen(function* () {
+    const lock = yield* Semaphore.make(1);
+    let inFlight:
+      | {
+          readonly signature: string;
+          readonly mode: "all" | "changed";
+          readonly done: Deferred.Deferred<A, ERun>;
+        }
+      | undefined;
+
+    const execute = (
+      mode: "all" | "changed",
+      preferCoalesce: boolean,
+    ): Effect.Effect<A, ERead | ERun> =>
+      Effect.suspend(() =>
+        Effect.gen(function* () {
+          const requested = yield* runner.read;
+          const requestedSig = runner.signatureOf(requested);
+          const active = inFlight;
+          if (
+            preferCoalesce &&
+            active !== undefined &&
+            active.signature === requestedSig &&
+            (mode === "changed" || active.mode === "all")
+          ) {
+            const joined = yield* Effect.exit(Deferred.await(active.done));
+            if (!Exit.isFailure(joined) || !Cause.hasInterruptsOnly(joined.cause)) {
+              return yield* joined;
+            }
+          }
+          return yield* Semaphore.withPermit(lock)(
+            Effect.gen(function* () {
+              const configured = yield* runner.read;
+              const signature = runner.signatureOf(configured);
+              const done = yield* Deferred.make<A, ERun>();
+              inFlight = { signature, mode, done };
+              return yield* runner.run(configured, mode).pipe(
+                Effect.onExit((exit) =>
+                  Effect.sync(() => {
+                    if (inFlight?.done === done) inFlight = undefined;
+                  }).pipe(Effect.andThen(Deferred.done(done, exit))),
+                ),
+              );
+            }),
+          );
+        }),
+      );
+
+    return {
+      all: execute("all", false),
+      changed: execute("changed", true),
+      full: execute("all", true),
+    };
+  });
 
 /**
  * Defers building a provider's auth controller until the first session, sign-in, sign-out or

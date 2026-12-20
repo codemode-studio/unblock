@@ -947,13 +947,22 @@ fn providers_hide_account_details_again_when_selection_changes_and_use_the_live_
         json!({"id":"agent-claude.instances","value":save_instance["params"]["input"]["value"]}),
     );
     assert!(
-        rt.find("provider-codex").is_some() && rt.find("provider-details-codex").is_some(),
-        "Providers panes must stay populated while probing after adding an instance"
+        rt.find("provider-codex").is_some()
+            && rt.find("provider-claude-work").is_some()
+            && rt.find("provider-details-claude-work").is_some(),
+        "Newly added provider must appear and select immediately while probing"
     );
+    assert!(!shows(&rt, "Unavailable"));
     let refresh_claude = next_page_rpc(&rx, "agent-claude.refresh");
+    assert_eq!(
+        refresh_claude["params"]["input"],
+        json!({"onlyChanged": true})
+    );
     reply(&mut rt, &refresh_claude, json!({}));
     assert!(
-        rt.find("provider-codex").is_some() && rt.find("provider-details-codex").is_some(),
+        rt.find("provider-codex").is_some()
+            && rt.find("provider-claude-work").is_some()
+            && rt.find("provider-details-claude-work").is_some(),
         "Providers panes must stay populated while reloading catalog after adding an instance"
     );
     let refresh_catalog = next_page_rpc(&rx, "threads.providers");

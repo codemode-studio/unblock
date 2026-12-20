@@ -11,7 +11,6 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
-import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import { type Chosen, chosen, Custom, KNOWN, locate } from "./agents.ts";
@@ -78,7 +77,7 @@ const Refresh = Command.make("agent-acp.refresh", {
     "Looks for each ACP agent's program again, checks the sign-in of those turned on, and offers those that can run to threads.",
   access: "read",
   expose: ["palette", "cli", "agent"],
-  input: Schema.Struct({}),
+  input: Provider.RefreshInput,
   output: Schema.Array(Provider.Descriptor),
 });
 
@@ -93,17 +92,28 @@ export default Extension.make({
     const context = yield* Effect.context<Extension.Services>();
     const folder = (yield* DataDirectory).path;
     const outer = yield* Effect.scope;
-    const lock = yield* Semaphore.make(1);
-    const offered = new Map<string, { readonly key: string; readonly scope: Scope.Closeable }>();
+    const offered = new Map<
+      string,
+      {
+        readonly key: string;
+        readonly scope: Scope.Closeable;
+        readonly agent: Chosen;
+        readonly descriptor: Provider.Descriptor;
+        readonly probed: boolean;
+      }
+    >();
 
-    const offer = (agent: Chosen, descriptor: Provider.Descriptor) =>
+    const offer = (agent: Chosen, descriptor: Provider.Descriptor, probed: boolean) =>
       Effect.gen(function* () {
         const key = JSON.stringify({ agent, descriptor });
         const current = offered.get(agent.id);
-        if (current?.key === key) return descriptor;
+        if (current?.key === key) {
+          if (current.probed !== probed) offered.set(agent.id, { ...current, probed });
+          return descriptor;
+        }
         if (current !== undefined) yield* Scope.close(current.scope, Exit.void);
         const scope = yield* Scope.fork(outer);
-        offered.set(agent.id, { key, scope });
+        offered.set(agent.id, { key, scope, agent, descriptor, probed });
         yield* ExtensionPoint.contribute(Provider.point, {
           descriptor,
           implementation: {
@@ -123,46 +133,74 @@ export default Extension.make({
         yield* Scope.close(current.scope, Exit.void);
       });
 
-    const refresh = Effect.gen(function* () {
+    const readAgents = Effect.gen(function* () {
       const programs = yield* Setting.get(Programs);
-      const agents = chosen(
-        programs,
-        yield* Setting.get(Enabled),
-        yield* Setting.get(Agents),
-      ).filter(
+      return chosen(programs, yield* Setting.get(Enabled), yield* Setting.get(Agents)).filter(
         (agent) =>
           !agent.known ||
           Boolean(programs[agent.id]?.trim()) ||
           locate(agent.program) !== undefined,
       );
-      for (const id of offered.keys()) {
-        if (!agents.some((agent) => agent.id === id)) yield* withdraw(id);
-      }
-      if (agents.length === 0) return [];
-      const acp = yield* Effect.promise(loadAcp);
-      return yield* Effect.forEach(
-        agents,
-        (agent) =>
-          (agent.on
-            ? acp.probe(agent, folder).pipe(
-                Effect.map((provider) => acp.descriptorFor(agent, provider)),
-                Effect.catchCause(() =>
-                  Effect.succeed({
-                    ...acp.descriptorFor(agent, undefined),
-                    reason: `${agent.name} could not be checked.`,
-                  }),
-                ),
-              )
-            : Effect.succeed(acp.offDescriptor(agent))
-          ).pipe(Effect.flatMap((descriptor) => offer(agent, descriptor))),
-        { concurrency: 4 },
-      );
-    }).pipe(Semaphore.withPermit(lock), Effect.provideContext(context));
+    }).pipe(Effect.provideContext(context));
+
+    const refresher = yield* Provider.makeRefresh({
+      read: readAgents,
+      signatureOf: (agents) => JSON.stringify(agents),
+      run: (agents, mode) =>
+        Effect.gen(function* () {
+          for (const id of offered.keys()) {
+            if (!agents.some((agent) => agent.id === id)) yield* withdraw(id);
+          }
+          if (agents.length === 0) return [];
+          const acp = yield* Effect.promise(loadAcp);
+          for (const agent of agents) {
+            if (!offered.has(agent.id) && agent.on) {
+              yield* offer(
+                agent,
+                {
+                  ...acp.descriptorFor(agent, undefined),
+                  reason: `Checking whether ${agent.name} can run.`,
+                },
+                false,
+              );
+            }
+          }
+          return yield* Effect.forEach(
+            agents,
+            (agent) => {
+              const current = offered.get(agent.id);
+              if (
+                mode === "changed" &&
+                current !== undefined &&
+                current.probed &&
+                current.agent.on === agent.on &&
+                current.agent.program === agent.program
+              ) {
+                return offer(agent, Provider.withIdentity(current.descriptor, agent), true);
+              }
+              return (
+                agent.on
+                  ? acp.probe(agent, folder).pipe(
+                      Effect.map((provider) => acp.descriptorFor(agent, provider)),
+                      Effect.catchCause(() =>
+                        Effect.succeed({
+                          ...acp.descriptorFor(agent, undefined),
+                          reason: `${agent.name} could not be checked.`,
+                        }),
+                      ),
+                    )
+                  : Effect.succeed(acp.offDescriptor(agent))
+              ).pipe(Effect.flatMap((descriptor) => offer(agent, descriptor, true)));
+            },
+            { concurrency: 4 },
+          );
+        }).pipe(Effect.provideContext(context)),
+    });
 
     const { started } = yield* Extensions.Extensions;
-    yield* Effect.andThen(started, refresh).pipe(Effect.ignore, Effect.forkScoped);
-    yield* Command.handle(Refresh, (_, caller) =>
-      refresh.pipe(
+    yield* Effect.andThen(started, refresher.all).pipe(Effect.ignore, Effect.forkScoped);
+    yield* Command.handle(Refresh, (input, caller) =>
+      (input.onlyChanged === true ? refresher.changed : refresher.full).pipe(
         Effect.map(Provider.listFor(caller)),
         Effect.mapError((cause) => new Command.Failure({ reason: cause.message })),
       ),
@@ -171,7 +209,7 @@ export default Extension.make({
       Stream.filter(
         ({ item }) => item._tag === "Changed" && item.setting.id.startsWith("agent-acp."),
       ),
-      Stream.runForEach(() => refresh.pipe(Effect.ignore)),
+      Stream.runForEach(() => refresher.changed.pipe(Effect.ignore)),
       Effect.forkScoped,
     );
   }),

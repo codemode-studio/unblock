@@ -304,6 +304,22 @@ function isAuthActive(state) {
   );
 }
 
+function optimisticProvider(draft, id, name, accentColor, config) {
+  const next = Object.assign({}, draft.provider, {
+    id,
+    name,
+    available: false,
+    pending: true,
+    optimisticConfig: config,
+  });
+  if (accentColor) next.accentColor = accentColor;
+  else delete next.accentColor;
+  delete next.auth;
+  delete next.usageLimits;
+  delete next.reason;
+  return next;
+}
+
 module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx, host }) {
   let providers;
   let selectedId;
@@ -366,7 +382,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
     const customIds = new Set(customAcpAgents().map((a) => a.id));
     return (providers ?? []).filter((item) => {
       if (!acp(item)) return true;
-      return item.available || enabled.includes(item.id) || customIds.has(item.id);
+      return item.available || item.pending || enabled.includes(item.id) || customIds.has(item.id);
     });
   }
 
@@ -406,10 +422,14 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
   function instanceConfigFor(p) {
     const info = runtimeFor(p);
     if (info) {
-      return instancesFor(info.extension).find((entry) => entry.id === p.id) ?? null;
+      return (
+        instancesFor(info.extension).find((entry) => entry.id === p.id) ??
+        p.optimisticConfig ??
+        null
+      );
     }
     if (acp(p)) {
-      return customAcpAgents().find((entry) => entry.id === p.id) ?? null;
+      return customAcpAgents().find((entry) => entry.id === p.id) ?? p.optimisticConfig ?? null;
     }
     return null;
   }
@@ -760,37 +780,65 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
   }
 
   function runtimeChanged(extensions, previous) {
-    for (const extension of extensions) pendingProbes.add(extension);
     catalogEpoch++;
     pendingRefresh = false;
     const changedIds = new Set();
     const removedIds = new Set();
+    const needsProbe = new Set();
     for (const [driver, { extension }] of Object.entries(runtimes)) {
       if (!extensions.includes(extension)) continue;
-      const next = accountRuntimes(driver, ctx.byId);
-      for (const [id, before] of accountRuntimes(driver, previous)) {
-        if (next.get(id) === before) continue;
-        if (!next.has(id)) removedIds.add(id);
-        else changedIds.add(id);
+      const beforeMap = accountRuntimes(driver, previous);
+      const nextMap = accountRuntimes(driver, ctx.byId);
+      for (const [id, before] of beforeMap) {
+        if (nextMap.get(id) === before) continue;
+        if (!nextMap.has(id)) removedIds.add(id);
+        else {
+          changedIds.add(id);
+          needsProbe.add(extension);
+        }
         if (authSub?.instanceId === id) stopAuthSub();
         if (selectedId === id) clearAuthInputs();
         dropProviderAuth(id);
       }
-    }
-    if (extensions.includes("agent-acp") && previous) {
-      const prevCustom = Array.isArray(previous.get(acpAgentsKey)?.value)
-        ? previous.get(acpAgentsKey).value
-        : [];
-      const nextCustom = new Set(customAcpAgents().map((a) => a.id));
-      for (const entry of prevCustom) {
-        if (!nextCustom.has(entry.id)) {
-          removedIds.add(entry.id);
-          if (authSub?.instanceId === entry.id) stopAuthSub();
-          if (selectedId === entry.id) clearAuthInputs();
-          dropProviderAuth(entry.id);
-        }
+      for (const id of nextMap.keys()) {
+        if (!beforeMap.has(id)) needsProbe.add(extension);
       }
     }
+    if (extensions.includes("agent-acp")) {
+      if (previous) {
+        const prevCustom = Array.isArray(previous.get(acpAgentsKey)?.value)
+          ? previous.get(acpAgentsKey).value
+          : [];
+        const nextCustom = customAcpAgents();
+        const prevById = new Map(prevCustom.map((a) => [a.id, a]));
+        const nextById = new Map(nextCustom.map((a) => [a.id, a]));
+        for (const entry of prevCustom) {
+          if (!nextById.has(entry.id)) {
+            removedIds.add(entry.id);
+            if (authSub?.instanceId === entry.id) stopAuthSub();
+            if (selectedId === entry.id) clearAuthInputs();
+            dropProviderAuth(entry.id);
+          } else if (nextById.get(entry.id)?.program !== entry.program) {
+            changedIds.add(entry.id);
+            needsProbe.add("agent-acp");
+          }
+        }
+        for (const entry of nextCustom) {
+          if (!prevById.has(entry.id)) needsProbe.add("agent-acp");
+        }
+        if (
+          JSON.stringify(previous.get(acpEnabled)?.value) !==
+            JSON.stringify(ctx.byId?.get(acpEnabled)?.value) ||
+          JSON.stringify(previous.get("agent-acp.programs")?.value) !==
+            JSON.stringify(ctx.byId?.get("agent-acp.programs")?.value)
+        ) {
+          needsProbe.add("agent-acp");
+        }
+      } else {
+        needsProbe.add("agent-acp");
+      }
+    }
+    for (const extension of needsProbe) pendingProbes.add(extension);
     revealed = null;
     checkedAccount = false;
     if (Array.isArray(providers) && (changedIds.size || removedIds.size)) {
@@ -812,16 +860,20 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
         select((visible.find(setupOption) ?? visible[0] ?? providers[0])?.id);
       }
     }
-    if (request?.check && extensions.every((ext) => ext === request.check)) {
+    if (request?.check && [...needsProbe].every((ext) => ext === request.check)) {
       pendingProbes.delete(request.check);
       request = { ...request, epoch: catalogEpoch };
+      return;
+    }
+    if (!needsProbe.size && request) {
+      pendingRefresh = true;
       return;
     }
     request = null;
     refresh();
   }
 
-  function refresh(probe = false, extensionOverride = null) {
+  function refresh(probe = false, extensionOverride = null, onlyChanged = false) {
     if (!ctx.connected || request || saving) return;
     error = null;
     revealed = null;
@@ -829,10 +881,15 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
     const p = active();
     const extension =
       extensionOverride ?? runtimeFor(p)?.extension ?? (acp(p) ? "agent-acp" : null);
-    const check = pendingProbes.values().next().value ?? (probe ? extension : null);
+    const pendingProbe = pendingProbes.values().next().value;
+    const check = pendingProbe ?? (probe ? extension : null);
+    const partial = pendingProbe !== undefined || onlyChanged;
     if (!check) pendingRefresh = false;
     request = {
-      key: invoke(check ? check + ".refresh" : "threads.providers", {}),
+      key: invoke(
+        check ? check + ".refresh" : "threads.providers",
+        check && partial ? { onlyChanged: true } : {},
+      ),
       check,
       account: p?.id,
       epoch: catalogEpoch,
@@ -1100,6 +1157,12 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
     };
   }
 
+  function upsertOptimistic(entry) {
+    if (!Array.isArray(providers)) return;
+    const index = providers.findIndex((item) => item.id === entry.id);
+    providers = index >= 0 ? providers.with(index, entry) : [...providers, entry];
+  }
+
   function saveIdentityDraft(draft, onDone) {
     const trimmedName = draft.label.trim();
     const trimmedId = draft.id.trim();
@@ -1138,7 +1201,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
           draft.extension + ".home",
           trimmedPath,
           () => {
-            refresh(true, draft.extension);
+            refresh(true, draft.extension, true);
             onDone?.();
           },
           ctx.spaceLayer ?? "space",
@@ -1155,9 +1218,12 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
         ...(trimmedPath ? { home: trimmedPath } : {}),
       };
       save(draft.extension + ".instances", [...list, entry], () => {
+        upsertOptimistic(
+          optimisticProvider(draft, trimmedId, trimmedName, draft.accentColor, entry),
+        );
         selectWhenReady(trimmedId);
         onDone?.();
-        refresh(true, draft.extension);
+        refresh(true, draft.extension, true);
       });
       return;
     }
@@ -1167,7 +1233,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
       save(acpEnabled, next, () => {
         selectWhenReady(trimmedId);
         onDone?.();
-        refresh(true, "agent-acp");
+        refresh(true, "agent-acp", true);
       });
       return;
     }
@@ -1181,10 +1247,27 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
       ...(draft.accentColor ? { accentColor: draft.accentColor } : {}),
     };
     save(acpAgentsKey, [...list, entry], () => {
+      upsertOptimistic(optimisticProvider(draft, trimmedId, trimmedName, draft.accentColor, entry));
       selectWhenReady(trimmedId);
       onDone?.();
-      refresh(true, "agent-acp");
+      refresh(true, "agent-acp", true);
     });
+  }
+
+  function applyOptimisticAccent(id, color) {
+    if (!Array.isArray(providers)) return;
+    const updated = [];
+    for (const item of providers) {
+      if (item.id !== id) {
+        updated.push(item);
+        continue;
+      }
+      const next = Object.assign({}, item);
+      if (color) next.accentColor = color;
+      else delete next.accentColor;
+      updated.push(next);
+    }
+    providers = updated;
   }
 
   function updateAccent(p, color) {
@@ -1204,9 +1287,10 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
         nextEntry.home !== undefined ||
         nextEntry.program !== undefined ||
         nextEntry.launchArguments !== undefined;
-      save(info.extension + ".instances", keepDefault ? [...list, nextEntry] : list, () =>
-        refresh(false, info.extension),
-      );
+      save(info.extension + ".instances", keepDefault ? [...list, nextEntry] : list, () => {
+        applyOptimisticAccent(p.id, color);
+        refresh(false, info.extension);
+      });
       return;
     }
     if (acp(p)) {
@@ -1221,7 +1305,10 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
         ...(color ? { accentColor: color } : {}),
       };
       if (!color) delete nextEntry.accentColor;
-      save(acpAgentsKey, [...list, nextEntry], () => refresh(false, "agent-acp"));
+      save(acpAgentsKey, [...list, nextEntry], () => {
+        applyOptimisticAccent(p.id, color);
+        refresh(false, "agent-acp");
+      });
     }
   }
 
@@ -1235,7 +1322,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
           providers = providers.filter((entry) => entry.id !== p.id);
         }
         select(p.driver);
-        refresh(true, info.extension);
+        refresh(true, info.extension, true);
       });
       return;
     }
@@ -1254,7 +1341,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
             if (selectedId === p.id) {
               select((visible.find(setupOption) ?? visible[0] ?? providers?.[0])?.id);
             }
-            refresh(true, "agent-acp");
+            refresh(true, "agent-acp", true);
           },
         );
       }
@@ -1378,7 +1465,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
 
     const pendingCall = activeAuthCall(p.id);
     const ext = runtimeFor(p)?.extension ?? (acp(p) ? "agent-acp" : null);
-    const probing = !!ext && (pendingProbes.has(ext) || request?.check === ext);
+    const probing = !!p.pending || (!!ext && (pendingProbes.has(ext) || request?.check === ext));
     if (ctx.machineDefaults) return remove;
     const controls = [];
     const credentialFields = interaction?.type === "credentials" ? interaction.fields : null;
@@ -2880,7 +2967,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
                                 })
                               : null,
                           ]),
-                          !ctx.machineDefaults
+                          !ctx.machineDefaults && !item.pending
                             ? label(status(item), "meta", {
                                 color: ready(item) ? "text-weak" : "status-warning",
                                 truncate: true,

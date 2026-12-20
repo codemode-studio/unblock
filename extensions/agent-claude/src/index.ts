@@ -14,7 +14,6 @@ import * as Exit from "effect/Exit";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
-import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import {
@@ -102,9 +101,12 @@ const Refresh = Command.make("agent-claude.refresh", {
     "Looks for the claude program and its sign-in again, and offers Claude Code to threads when it can run.",
   access: "read",
   expose: ["palette", "cli", "agent"],
-  input: Schema.Struct({}),
+  input: Provider.RefreshInput,
   output: Provider.Descriptor,
 });
+
+const placeholder = (identity: Identity) =>
+  descriptorFor({ version: null, reason: `Checking whether ${identity.name} can run.` }, identity);
 
 export default Extension.make({
   activate: Effect.gen(function* () {
@@ -115,7 +117,6 @@ export default Extension.make({
 
     const context = yield* Effect.context<Extension.Services>();
     const outer = yield* Effect.scope;
-    const lock = yield* Semaphore.make(1);
     const offered = new Map<
       string,
       {
@@ -124,6 +125,8 @@ export default Extension.make({
         readonly authScope: Scope.Closeable;
         readonly auth: NonNullable<Provider.Implementation["auth"]>;
         readonly settings: ClaudeSettings;
+        readonly descriptor: Provider.Descriptor;
+        readonly probed: boolean;
         readonly usage: ReturnType<typeof Provider.reportedUsageLimits>;
         readonly scopedLimitNames: Ref.Ref<ClaudeScopedLimitNames>;
       }
@@ -144,8 +147,12 @@ export default Extension.make({
       descriptor: Provider.Descriptor,
       settings: ClaudeSettings,
       identity: Identity,
-      scopedLimitNames?: Ref.Ref<ClaudeScopedLimitNames>,
-      initialUsageLimits?: ServerProviderUsageLimits,
+      options?: {
+        readonly scopedLimitNames?: Ref.Ref<ClaudeScopedLimitNames> | undefined;
+        readonly initialUsageLimits?: ServerProviderUsageLimits | undefined;
+        readonly probed?: boolean;
+        readonly keepUsage?: boolean;
+      },
     ) =>
       Effect.gen(function* () {
         const key = JSON.stringify({ descriptor, settings });
@@ -154,14 +161,23 @@ export default Extension.make({
           current && JSON.stringify(current.settings) === JSON.stringify(settings)
             ? current
             : undefined;
+        const probed = options?.probed ?? current?.probed ?? false;
         if (current?.key === key) {
-          if (scopedLimitNames)
-            yield* Ref.set(current.scopedLimitNames, yield* Ref.get(scopedLimitNames));
-          yield* current.usage.replace(initialUsageLimits);
+          if (current.probed !== probed) offered.set(identity.id, { ...current, probed });
+          if (options?.scopedLimitNames)
+            yield* Ref.set(current.scopedLimitNames, yield* Ref.get(options.scopedLimitNames));
+          if (!options?.keepUsage) yield* current.usage.replace(options?.initialUsageLimits);
           return descriptor;
         }
-        const usage = Provider.reportedUsageLimits(initialUsageLimits);
-        const names = scopedLimitNames ?? (yield* makeClaudeScopedLimitNames);
+        const usage =
+          reusable && options?.keepUsage
+            ? reusable.usage
+            : Provider.reportedUsageLimits(options?.initialUsageLimits);
+        const names =
+          options?.scopedLimitNames ??
+          (reusable && options?.keepUsage
+            ? reusable.scopedLimitNames
+            : yield* makeClaudeScopedLimitNames);
         if (current !== undefined) yield* Scope.close(current.scope, Exit.void);
         if (current && !reusable) yield* Scope.close(current.authScope, Exit.void);
         const scope = yield* Scope.fork(outer);
@@ -188,6 +204,8 @@ export default Extension.make({
           authScope,
           auth,
           settings,
+          descriptor,
+          probed,
           usage,
           scopedLimitNames: names,
         });
@@ -214,44 +232,58 @@ export default Extension.make({
         }
       });
 
-    const refresh = Effect.gen(function* () {
-      const configured = yield* entries;
-      yield* withdrawRemoved(new Set(configured.map((entry) => entry.identity.id)));
-      const results = yield* Effect.forEach(
-        configured,
-        ({ identity, settings }) =>
-          Effect.gen(function* () {
-            const names = yield* makeClaudeScopedLimitNames;
-            const probed = yield* probe(settings, names);
-            return yield* offer(
-              descriptorFor(probed, identity),
-              settings,
-              identity,
-              names,
-              probed.usageLimits,
-            );
-          }),
-        { concurrency: "unbounded" },
-      );
-      return results[0]!;
-    }).pipe(Semaphore.withPermit(lock), Effect.provideContext(context));
-    triggerRefresh = Provider.refreshOnAuthChange(refresh.pipe(Effect.ignore), outer);
+    const refresher = yield* Provider.makeRefresh({
+      read: entries.pipe(Effect.provideContext(context)),
+      signatureOf: (configured) => JSON.stringify(configured),
+      run: (configured, mode) =>
+        Effect.gen(function* () {
+          yield* withdrawRemoved(new Set(configured.map((entry) => entry.identity.id)));
+          for (const { identity, settings } of configured) {
+            if (!offered.has(identity.id)) {
+              yield* offer(placeholder(identity), settings, identity, { probed: false });
+            }
+          }
+          const results = yield* Effect.forEach(
+            configured,
+            ({ identity, settings }) =>
+              Effect.gen(function* () {
+                const current = offered.get(identity.id);
+                if (
+                  mode === "changed" &&
+                  current !== undefined &&
+                  current.probed &&
+                  JSON.stringify(current.settings) === JSON.stringify(settings)
+                ) {
+                  return yield* offer(
+                    Provider.withIdentity(current.descriptor, identity),
+                    settings,
+                    identity,
+                    { probed: true, keepUsage: true },
+                  );
+                }
+                const names = yield* makeClaudeScopedLimitNames;
+                const probed = yield* probe(settings, names);
+                return yield* offer(descriptorFor(probed, identity), settings, identity, {
+                  scopedLimitNames: names,
+                  initialUsageLimits: probed.usageLimits,
+                  probed: true,
+                });
+              }),
+            { concurrency: "unbounded" },
+          );
+          return results[0]!;
+        }).pipe(Effect.provideContext(context)),
+    });
+    triggerRefresh = Provider.refreshOnAuthChange(refresher.all.pipe(Effect.ignore), outer);
 
     const initial = yield* entries;
     for (const { identity, settings } of initial) {
-      yield* offer(
-        descriptorFor(
-          { version: null, reason: `Checking whether ${identity.name} can run.` },
-          identity,
-        ),
-        settings,
-        identity,
-      );
+      yield* offer(placeholder(identity), settings, identity, { probed: false });
     }
     const { started } = yield* Extensions.Extensions;
-    yield* Effect.andThen(started, refresh).pipe(Effect.ignore, Effect.forkScoped);
-    yield* Command.handle(Refresh, (_, caller) =>
-      refresh.pipe(
+    yield* Effect.andThen(started, refresher.all).pipe(Effect.ignore, Effect.forkScoped);
+    yield* Command.handle(Refresh, (input, caller) =>
+      (input.onlyChanged === true ? refresher.changed : refresher.full).pipe(
         Effect.map(Provider.descriptorFor(caller)),
         Effect.mapError((cause) => new Command.Failure({ reason: cause.message })),
       ),
@@ -260,7 +292,7 @@ export default Extension.make({
       Stream.filter(
         ({ item }) => item._tag === "Changed" && item.setting.id.startsWith("agent-claude."),
       ),
-      Stream.runForEach(() => refresh.pipe(Effect.ignore)),
+      Stream.runForEach(() => refresher.changed.pipe(Effect.ignore)),
       Effect.forkScoped,
     );
   }),

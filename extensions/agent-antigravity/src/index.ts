@@ -15,7 +15,6 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
-import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import {
@@ -103,9 +102,19 @@ const Refresh = Command.make("agent-antigravity.refresh", {
     "Looks for the agy program and its sign-in again, and offers Antigravity to threads when it can run.",
   access: "read",
   expose: ["palette", "cli", "agent"],
-  input: Schema.Struct({}),
+  input: Provider.RefreshInput,
   output: Provider.Descriptor,
 });
+
+const placeholder = (identity: Identity) =>
+  descriptorFor(
+    {
+      version: null,
+      models: catalogModels,
+      reason: `Checking whether ${identity.name} can run.`,
+    },
+    identity,
+  );
 
 export default Extension.make({
   activate: Effect.gen(function* () {
@@ -118,7 +127,6 @@ export default Extension.make({
     yield* Effect.sync(() => NodeFS.mkdirSync(folder, { recursive: true }));
     const context = yield* Effect.context<Extension.Services>();
     const outer = yield* Effect.scope;
-    const lock = yield* Semaphore.make(1);
     const offered = new Map<
       string,
       {
@@ -127,6 +135,8 @@ export default Extension.make({
         readonly authScope: Scope.Closeable;
         readonly auth: NonNullable<Provider.Implementation["auth"]>;
         readonly chosen: Chosen;
+        readonly descriptor: Provider.Descriptor;
+        readonly probed: boolean;
         readonly usage: ReturnType<typeof Provider.reportedUsageLimits>;
       }
     >();
@@ -143,7 +153,11 @@ export default Extension.make({
       descriptor: Provider.Descriptor,
       chosen: Chosen,
       identity: Identity,
-      initialUsageLimits?: ServerProviderUsageLimits,
+      options?: {
+        readonly initialUsageLimits?: ServerProviderUsageLimits | undefined;
+        readonly probed?: boolean;
+        readonly keepUsage?: boolean;
+      },
     ) =>
       Effect.gen(function* () {
         const key = JSON.stringify({ descriptor, chosen });
@@ -152,11 +166,16 @@ export default Extension.make({
           current && JSON.stringify(current.chosen) === JSON.stringify(chosen)
             ? current
             : undefined;
+        const probed = options?.probed ?? current?.probed ?? false;
         if (current?.key === key) {
-          yield* current.usage.replace(initialUsageLimits);
+          if (current.probed !== probed) offered.set(identity.id, { ...current, probed });
+          if (!options?.keepUsage) yield* current.usage.replace(options?.initialUsageLimits);
           return descriptor;
         }
-        const usage = Provider.reportedUsageLimits(initialUsageLimits);
+        const usage =
+          reusable && options?.keepUsage
+            ? reusable.usage
+            : Provider.reportedUsageLimits(options?.initialUsageLimits);
         if (current !== undefined) yield* Scope.close(current.scope, Exit.void);
         if (current && !reusable) yield* Scope.close(current.authScope, Exit.void);
         const scope = yield* Scope.fork(outer);
@@ -177,7 +196,16 @@ export default Extension.make({
               Effect.provideContext(Context.omit(Scope.Scope)(context)),
             ),
           );
-        offered.set(identity.id, { key, scope, authScope, auth, chosen, usage });
+        offered.set(identity.id, {
+          key,
+          scope,
+          authScope,
+          auth,
+          chosen,
+          descriptor,
+          probed,
+          usage,
+        });
         yield* ExtensionPoint.contribute(Provider.point, {
           descriptor,
           implementation: {
@@ -200,46 +228,56 @@ export default Extension.make({
         }
       });
 
-    const refresh = Effect.gen(function* () {
-      const configured = yield* entries;
-      yield* withdrawRemoved(new Set(configured.map((entry) => entry.identity.id)));
-      const results = yield* Effect.forEach(
-        configured,
-        ({ identity, chosen }) =>
-          Effect.gen(function* () {
-            const probed = yield* probe(chosen, folder, identity);
-            return yield* offer(
-              descriptorFor(probed, identity),
-              chosen,
-              identity,
-              probed.usageLimits,
-            );
-          }),
-        { concurrency: "unbounded" },
-      );
-      return results[0]!;
-    }).pipe(Semaphore.withPermit(lock), Effect.provideContext(context));
-    triggerRefresh = Provider.refreshOnAuthChange(refresh.pipe(Effect.ignore), outer);
+    const refresher = yield* Provider.makeRefresh({
+      read: entries.pipe(Effect.provideContext(context)),
+      signatureOf: (configured) => JSON.stringify(configured),
+      run: (configured, mode) =>
+        Effect.gen(function* () {
+          yield* withdrawRemoved(new Set(configured.map((entry) => entry.identity.id)));
+          for (const { identity, chosen } of configured) {
+            if (!offered.has(identity.id)) {
+              yield* offer(placeholder(identity), chosen, identity, { probed: false });
+            }
+          }
+          const results = yield* Effect.forEach(
+            configured,
+            ({ identity, chosen }) =>
+              Effect.gen(function* () {
+                const current = offered.get(identity.id);
+                if (
+                  mode === "changed" &&
+                  current !== undefined &&
+                  current.probed &&
+                  JSON.stringify(current.chosen) === JSON.stringify(chosen)
+                ) {
+                  return yield* offer(
+                    Provider.withIdentity(current.descriptor, identity),
+                    chosen,
+                    identity,
+                    { probed: true, keepUsage: true },
+                  );
+                }
+                const probed = yield* probe(chosen, folder, identity);
+                return yield* offer(descriptorFor(probed, identity), chosen, identity, {
+                  initialUsageLimits: probed.usageLimits,
+                  probed: true,
+                });
+              }),
+            { concurrency: "unbounded" },
+          );
+          return results[0]!;
+        }).pipe(Effect.provideContext(context)),
+    });
+    triggerRefresh = Provider.refreshOnAuthChange(refresher.all.pipe(Effect.ignore), outer);
 
     const initial = yield* entries;
     for (const { identity, chosen } of initial) {
-      yield* offer(
-        descriptorFor(
-          {
-            version: null,
-            models: catalogModels,
-            reason: `Checking whether ${identity.name} can run.`,
-          },
-          identity,
-        ),
-        chosen,
-        identity,
-      );
+      yield* offer(placeholder(identity), chosen, identity, { probed: false });
     }
     const { started } = yield* Extensions.Extensions;
-    yield* Effect.andThen(started, refresh).pipe(Effect.ignore, Effect.forkScoped);
-    yield* Command.handle(Refresh, (_, caller) =>
-      refresh.pipe(
+    yield* Effect.andThen(started, refresher.all).pipe(Effect.ignore, Effect.forkScoped);
+    yield* Command.handle(Refresh, (input, caller) =>
+      (input.onlyChanged === true ? refresher.changed : refresher.full).pipe(
         Effect.map(Provider.descriptorFor(caller)),
         Effect.mapError((cause) => new Command.Failure({ reason: cause.message })),
       ),
@@ -248,7 +286,7 @@ export default Extension.make({
       Stream.filter(
         ({ item }) => item._tag === "Changed" && item.setting.id.startsWith("agent-antigravity."),
       ),
-      Stream.runForEach(() => refresh.pipe(Effect.ignore)),
+      Stream.runForEach(() => refresher.changed.pipe(Effect.ignore)),
       Effect.forkScoped,
     );
   }),
