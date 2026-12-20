@@ -1549,7 +1549,7 @@ module.exports = function createView({
       spaceName: space?.name,
       spaceLayer: space?.id ? "space" : "user",
       otherSpace: !!scope?.space,
-      machineDefaults: scope?.space === null,
+      machineDefaults: !!remote || scope?.space === null,
       machineName: settings.target?.name ?? ctx.localMachine?.name,
       width: dialogW - 222 - 72,
       height: dialogH,

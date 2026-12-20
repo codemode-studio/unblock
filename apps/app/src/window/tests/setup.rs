@@ -594,6 +594,9 @@ fn provider_accounts_require_a_specific_space() {
     assert!(rt.find("provider-reveal-account").is_none());
     setup_click(&mut rt, "provider-claudeAgent");
     assert!(rt.find("provider-copy-command").is_none());
+    setup_click(&mut rt, "provider-add");
+    assert!(rt.find("add-provider-card-codex").is_some());
+    assert!(!shows(&rt, "Signed in") && !shows(&rt, "Sign in required"));
 }
 
 #[test]

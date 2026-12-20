@@ -56,7 +56,7 @@ const List = Command.make("settings.list", {
 const Ui = Command.make("settings.ui", {
   title: "List Settings pages and sections",
   access: "read",
-  expose: ["palette", "cli"],
+  expose: ["palette", "cli", "link"],
   input: Schema.Struct({}),
   output: SettingsUiSnapshot,
 });

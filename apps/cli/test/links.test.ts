@@ -6,6 +6,7 @@ import * as NodeURL from "node:url";
 
 import * as KernelClient from "@unblock/client";
 import type { ExtensionStatus } from "@unblock/contracts/extension";
+import type { SettingsUiSnapshot } from "@unblock/contracts/setting";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -597,6 +598,11 @@ describe("links between kernels", () => {
     async () => {
       const id = "settings.updateTrack";
       const here = await agentOn(a, "full-access");
+      const agentUi = await here.agent.call("machines_call", {
+        machine: "monodrive",
+        command: "settings.ui",
+        input: {},
+      });
       const byAgent = await here.agent.call("machines_call", {
         machine: "monodrive",
         command: "settings.set",
@@ -609,6 +615,12 @@ describe("links between kernels", () => {
       );
       await c.run(invoke("settings.reset", { id }));
 
+      expect(agentUi).toMatchObject({
+        isError: true,
+        text: expect.stringContaining("settings.ui is not available to agents"),
+      });
+      const layout = await a.run(call<SettingsUiSnapshot>("monodrive", "settings.ui"));
+      expect(layout.pages.some((page) => page.id === "providers")).toBe(true);
       expect({ byAgent, afterAgent: afterAgent.value, byPerson: byPerson.value }).toEqual({
         byAgent: {
           text: "machines.call failed: settings.set failed on monodrive: A thread's agent can read settings but not change them. Ask the person to change it in Settings or with `un run`.",

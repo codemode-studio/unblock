@@ -1029,6 +1029,8 @@ fn settings_machine_picker_scopes_reads_and_writes_and_discards_late_replies() {
     let providers = next_page_rpc(&rx, "machines.call");
     assert_eq!(providers["params"]["input"]["command"], "threads.providers");
     reply(&mut rt, &providers, json!({"machine":"remote","output":setup_catalog()}));
+    assert!(rt.find("provider-details-codex").is_some());
+    assert!(rt.find("provider-reveal-account").is_none());
     let [x,y,_,_] = rect(&rt, "page-settings");
     rt.wheel(x + 500., y + 300., -6000.);
     rt.frame(0.2);

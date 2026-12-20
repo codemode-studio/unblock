@@ -1734,7 +1734,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
       row(
         { w: "full", cols: narrow ? 1 : 2, gap: 8, shrink: false },
         items.map((item) => {
-          const badgeText = badgeOf?.(item);
+          const badgeText = ctx.machineDefaults ? null : badgeOf?.(item);
           const itemReady = hasModels(item);
           const needsAuth = item.auth?.status === "unauthenticated";
           const dotFill = itemReady
@@ -1774,10 +1774,12 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
               agentIcon(item.driver, 18, item.id, item.accentColor),
               col({ grow: 1, minW: 0, gap: 2 }, [
                 label(item.name, "card", { truncate: true }),
-                row({ align: "center", gap: 5 }, [
-                  box({ w: 6, h: 6, radius: 3, fill: dotFill, shrink: false }),
-                  label(status(item), "meta", { color: statusColor, truncate: true }),
-                ]),
+                ctx.machineDefaults
+                  ? null
+                  : row({ align: "center", gap: 5 }, [
+                      box({ w: 6, h: 6, radius: 3, fill: dotFill, shrink: false }),
+                      label(status(item), "meta", { color: statusColor, truncate: true }),
+                    ]),
               ]),
               badgeText
                 ? label(badgeText, "meta", { color: "text-weaker", shrink: false })
