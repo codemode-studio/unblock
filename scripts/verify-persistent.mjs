@@ -191,6 +191,14 @@ await verify(async (socket) => {
       )
     ).threadId;
     const labDraft = "Draft isolated to lab.";
+    await un(
+      "run",
+      "settings.set",
+      "--space",
+      "lab",
+      "--input",
+      JSON.stringify({ id: "threads.defaultPermissions", value: "auto", layer: "space" }),
+    );
     await un("stop", "--space", "lab");
     await runApp(async (call) => {
       await wait(call, "composer-" + other, "Uploads resume offline.");
@@ -208,6 +216,7 @@ await verify(async (socket) => {
       await tap(call, "space-1");
       await call("wait", { key: labThread, timeout: 20 });
       await wait(call, "composer-new");
+      await wait(call, "access", "Access: Approve for me");
       const { tree: labTree } = await call("tree");
       assert(
         !labTree.elements.some((e) => e.key === other && !e.exiting),
@@ -236,6 +245,31 @@ await verify(async (socket) => {
       await tap(call, "workspace-page-close");
       await wait(call, "composer-" + other, "Uploads resume offline.");
       await call("snap", { path: join(out, "switched-back.png") });
+      await tap(call, "new-thread");
+      await tap(call, "composer-new");
+      await call("input", {
+        events: [{ type: "type", text: "Unsent persistent choice", every: 0 }],
+      });
+      await wait(call, "composer-new", "Unsent persistent choice");
+      await tap(call, "access");
+      await tap(call, "access-auto-accept-edits");
+      await wait(call, "access", "Access: Accept edits");
+      await tap(call, "model");
+      await tap(call, "rail-codex");
+      await tap(call, "model-gpt-6-luna");
+      await wait(call, "model", "Model: GPT-6 Luna");
+      await tap(call, "spaces");
+      await tap(call, "space-1");
+      await wait(call, "composer-" + labThread, labDraft);
+      await tap(call, "spaces");
+      await tap(call, "space-0");
+      await call("wait", {
+        key: "composer-new",
+        text: "Unsent persistent choice",
+        timeout: 20,
+      });
+      await wait(call, "access", "Access: Accept edits");
+      await wait(call, "model", "Model: GPT-6 Luna");
     });
     assert.equal(
       JSON.parse(readFileSync(join(home, "spaces/lab/desktop.json"), "utf8")).selection,
@@ -246,10 +280,44 @@ await verify(async (socket) => {
     );
     assert.equal(labDrafts.text["composer-" + labThread], labDraft);
     assert.equal(labDrafts.text["composer-" + selected], undefined);
-    assert.equal(JSON.parse(readFileSync(session, "utf8")).selection, other);
+    assert.deepEqual(labDrafts.pending?.choices ?? [], []);
+    assert.equal(JSON.parse(readFileSync(session, "utf8")).selection, "new");
     const defaultDrafts = JSON.parse(readFileSync(drafts, "utf8"));
     assert.equal(defaultDrafts.text["composer-" + selected], draft);
     assert.equal(defaultDrafts.text["composer-" + labThread], undefined);
+    assert.equal(defaultDrafts.pending?.choices?.length, 1);
+    assert.equal(defaultDrafts.pending.choices[0].runtimeMode, "auto-accept-edits");
+    assert.equal(defaultDrafts.pending.choices[0].modelSelection?.instanceId, "codex");
+    assert.equal(defaultDrafts.pending.choices[0].modelSelection?.model, "gpt-6-luna");
+
+    await runApp(async (call) => {
+      await wait(call, "composer-new", "Unsent persistent choice");
+      await wait(call, "access", "Access: Accept edits");
+      await wait(call, "model", "Model: GPT-6 Luna");
+      await wait(call, "send");
+      await tap(call, "send");
+      await wait(call, "thread-options");
+      const listed = await run("threads.list");
+      const createdId = listed.threads.find(
+        (entry) => entry.threadId !== selected && entry.threadId !== other,
+      )?.threadId;
+      assert(createdId, "expected threads.create to persist the new thread");
+      const { projection: created } = await run("threads.get", { threadId: createdId });
+      assert.equal(created.thread.runtimeMode, "auto-accept-edits");
+      assert.equal(created.thread.modelSelection?.instanceId, "codex");
+      assert.equal(created.thread.modelSelection?.model, "gpt-6-luna");
+      await wait(call, "composer-" + createdId);
+      await tap(call, "new-thread");
+      await wait(call, "composer-new");
+      await wait(call, "access", "Access: Full access");
+      await tap(call, other);
+      await wait(call, "composer-" + other, "Uploads resume offline.");
+    });
+    assert.equal(JSON.parse(readFileSync(session, "utf8")).selection, other);
+    assert.deepEqual(JSON.parse(readFileSync(drafts, "utf8")).pending?.choices ?? [], []);
+    passed(
+      "Persistent mode preserved explicit draft model/access across space switches and reopen, followed late No Project settings, and cleared choices on send",
+    );
 
     const direct = ["--kernel-socket", socket];
     const writeDraft = async (call) => {
@@ -270,15 +338,27 @@ await verify(async (socket) => {
       await tap(call, "composer-new");
       await call("input", { events: [{ type: "type", text: "Start in this project", every: 0 }] });
       await wait(call, "composer-new", "Start in this project");
+      await tap(call, "access");
+      await tap(call, "access-auto-accept-edits");
+      await wait(call, "access", "Access: Accept edits");
+      await tap(call, "model");
+      await tap(call, "rail-codex");
+      await tap(call, "model-gpt-6-luna");
+      await wait(call, "model", "Model: GPT-6 Luna");
       await tap(call, "spaces");
       await tap(call, "space-1");
       await wait(call, labThread);
       await tap(call, "spaces");
       await tap(call, "space-0");
       await wait(call, "composer-new", "Start in this project");
+      await wait(call, "access", "Access: Accept edits");
+      await wait(call, "model", "Model: GPT-6 Luna");
     }, direct);
     assert.equal(JSON.parse(readFileSync(drafts, "utf8")).text["composer-" + selected], draft);
-    passed("Direct connections keep unsaved drafts in memory across space switches");
+    assert.deepEqual(JSON.parse(readFileSync(drafts, "utf8")).pending?.choices ?? [], []);
+    passed(
+      "Direct connections keep unsaved drafts and explicit choices in memory across space switches",
+    );
 
     await un("stop", "--space", "lab");
     await runApp(

@@ -132,7 +132,7 @@ impl Drafts {
         } else {
             merge_changes(&mut disk.text, &previous.text, &self.text);
             let mut pending = serde_json::json!({});
-            for (list, key) in [("files", "threadId"), ("sends", "key")] {
+            for (list, key) in [("files", "threadId"), ("sends", "key"), ("choices", "key")] {
                 let mut entries = disk.records(list, key);
                 merge_changes(
                     &mut entries,
@@ -382,6 +382,62 @@ mod tests {
 
         drop(dev);
         drop(custom);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn drafts_save_merges_choices_across_concurrent_windows_and_preserves_deletes() {
+        let dir = crate::scratch_path("draft-choices-merge");
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("desktop-drafts.json");
+
+        let empty = Drafts::default();
+        let choice_a = serde_json::json!({
+            "key": "new@proj-a",
+            "modelSelection": { "instanceId": "codex", "model": "gpt-6-luna" },
+            "runtimeMode": "auto-accept-edits"
+        });
+        let choice_b = serde_json::json!({
+            "key": "new@proj-b",
+            "runtimeMode": "full-access"
+        });
+
+        let mut win_a = empty.clone();
+        win_a.pending = serde_json::json!({ "files": [], "sends": [], "choices": [choice_a] });
+        win_a.save(&path, &empty).unwrap();
+
+        let mut win_b = empty.clone();
+        win_b.pending = serde_json::json!({ "files": [], "sends": [], "choices": [choice_b] });
+        win_b.save(&path, &empty).unwrap();
+
+        let merged = Drafts::load(&path);
+        assert_eq!(merged.records("choices", "key").len(), 2);
+        assert_eq!(merged.records("choices", "key")["new@proj-a"], choice_a);
+        assert_eq!(merged.records("choices", "key")["new@proj-b"], choice_b);
+
+        let mut win_a_sent = win_a.clone();
+        win_a_sent.pending = serde_json::json!({ "files": [], "sends": [], "choices": [] });
+        win_a_sent.save(&path, &win_a).unwrap();
+
+        let after_send = Drafts::load(&path);
+        assert_eq!(after_send.records("choices", "key").len(), 1);
+        assert_eq!(after_send.records("choices", "key")["new@proj-b"], choice_b);
+
+        // Concurrent window editing only text without touching choices preserves choice_b
+        let mut win_c = empty.clone();
+        win_c
+            .text
+            .insert("composer-t".into(), "Still drafting".into());
+        win_c.save(&path, &empty).unwrap();
+
+        let after_text = Drafts::load(&path);
+        assert_eq!(
+            after_text.text.get("composer-t").map(String::as_str),
+            Some("Still drafting")
+        );
+        assert_eq!(after_text.records("choices", "key").len(), 1);
+        assert_eq!(after_text.records("choices", "key")["new@proj-b"], choice_b);
+
         let _ = fs::remove_dir_all(&dir);
     }
 }

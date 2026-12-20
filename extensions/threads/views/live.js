@@ -72,9 +72,11 @@ const commandErrors = new Map();
 const unknownOutcome = "Connection lost. Check the thread before trying again.";
 const recoveries = new Map();
 const fallbackDismissed = new Set();
-let draftChoice;
+const ACCESS_MODES = new Set(["approval-required", "auto-accept-edits", "auto", "full-access"]);
+const draftChoices = new Map();
 let draftFallbackDismissed = false;
 let draftFallbackVersion;
+let draftFallbackKey;
 let modelChoice;
 let created;
 let submission;
@@ -559,6 +561,7 @@ function submit(threadId, text, primary, reply) {
   if (threadId === "new") {
     submission.draftVersion = activeDraft;
     submission.draftId = key;
+    submission.choiceKey = created.choiceKey;
     command("threads.create", created.input, text);
   } else {
     sendSubmitted(primary && activeRun());
@@ -1246,10 +1249,13 @@ function receive(frame) {
     } else if (id === "threads.create") {
       const { threadId } = frame.result;
       const source = submission.draftId;
+      const choiceKey = submission.choiceKey;
       recoveries.delete(source);
+      if (choiceKey) draftChoices.delete(choiceKey);
       created.threadId = threadId;
       submission.threadId = threadId;
       submission.draftId = null;
+      submission.choiceKey = null;
       sendSubmitted(false);
       if (!active && activeDraft === submission.draftVersion && source === draftId)
         return { createdThread: threadId, source };
@@ -1423,6 +1429,56 @@ function visibleProviders(list, hiddenModels, currentSelection) {
     .filter((provider) => (provider.models?.length ?? 0) > 0);
 }
 
+function draftChoiceKey(projectId, groupId) {
+  if (groupId) return "new-group@" + JSON.stringify([projectId ?? null, groupId]);
+  return projectId ? "new@" + projectId : "new";
+}
+
+function parseModelSelection(value) {
+  if (!value || typeof value !== "object") return undefined;
+  if (!nonblank(value.instanceId) || !nonblank(value.model)) return undefined;
+  let options;
+  if (Array.isArray(value.options)) {
+    const valid = [];
+    for (const option of value.options.slice(0, 32)) {
+      if (
+        option &&
+        typeof option === "object" &&
+        nonblank(option.id) &&
+        (typeof option.value === "string" ||
+          typeof option.value === "boolean" ||
+          (typeof option.value === "number" && Number.isFinite(option.value)))
+      ) {
+        valid.push({ id: option.id, value: option.value });
+      }
+    }
+    if (valid.length) options = valid;
+  }
+  return {
+    instanceId: value.instanceId,
+    model: value.model,
+    ...(options ? { options } : {}),
+  };
+}
+
+function parseRuntimeMode(value) {
+  return typeof value === "string" && ACCESS_MODES.has(value) ? value : undefined;
+}
+
+function setDraftChoice(key, patch) {
+  const next = { ...draftChoices.get(key), ...patch };
+  const modelSelection = parseModelSelection(next.modelSelection);
+  const runtimeMode = parseRuntimeMode(next.runtimeMode);
+  if (!modelSelection && !runtimeMode) {
+    draftChoices.delete(key);
+    return;
+  }
+  const choice = {};
+  if (modelSelection) choice.modelSelection = modelSelection;
+  if (runtimeMode) choice.runtimeMode = runtimeMode;
+  draftChoices.set(key, choice);
+}
+
 function draftComposer(view, input) {
   const { source, projectReady } = input;
   const base = draftInput(input);
@@ -1430,11 +1486,15 @@ function draftComposer(view, input) {
     draftFallbackVersion = input.draftVersion;
     draftFallbackDismissed = false;
   }
+  let activeChoiceKey = draftChoiceKey(
+    base.project ? timeline.draftProject(base, true)?.id : input.draftProjectId,
+    base.group?.id,
+  );
   const orderedProviders = orderProviders(providers, input.modelOrder);
   const shownProviders = visibleProviders(
     orderedProviders,
     input.hiddenModels,
-    draftChoice?.modelSelection,
+    draftChoices.get(activeChoiceKey)?.modelSelection,
   );
   const currentPresets = resolvePresets(input);
   let activeFallback = null;
@@ -1457,19 +1517,19 @@ function draftComposer(view, input) {
     draftId,
     ...attachments.controls(draftId, call, !!pending || !projectReady),
     template(selected) {
-      if (draftChoice?.projectId !== selected.id) {
-        draftChoice = {
-          projectId: selected.id,
-          runtimeMode: input.defaultPermissions ?? "approval-required",
-        };
+      const key = draftChoiceKey(selected.id, base.group?.id);
+      activeChoiceKey = key;
+      if (draftFallbackKey !== key) {
+        draftFallbackKey = key;
         draftFallbackDismissed = false;
       }
+      const saved = draftChoices.get(key);
       const inherited =
         selected.noProject || selected.id === source?.projectId ? source?.modelSelection : null;
       const baseDefault = selected.defaultModelSelection ?? input.defaultModel ?? inherited;
       const resolved = resolveNewThreadModelSelection({
         defaultSelection: baseDefault,
-        explicitSelection: draftChoice.modelSelection ?? null,
+        explicitSelection: saved?.modelSelection ?? null,
         fallbackSelection: input.fallbackModel ?? null,
         providers,
       });
@@ -1478,7 +1538,7 @@ function draftComposer(view, input) {
           ? {
               ...resolved.fallback,
               onUseDefault: () => {
-                draftChoice.modelSelection = resolved.fallback.defaultSelection;
+                setDraftChoice(key, { modelSelection: resolved.fallback.defaultSelection });
                 draftFallbackDismissed = true;
               },
               onDismiss: () => {
@@ -1488,16 +1548,16 @@ function draftComposer(view, input) {
           : null;
       return {
         threadId: "new",
-        runtimeMode: draftChoice.runtimeMode,
+        runtimeMode: saved?.runtimeMode ?? input.defaultPermissions ?? "approval-required",
         modelSelection: resolved.selection,
       };
     },
     fallbackNotice: () => activeFallback,
     access(mode) {
-      draftChoice.runtimeMode = mode;
+      setDraftChoice(activeChoiceKey, { runtimeMode: mode });
     },
     model(selection) {
-      draftChoice.modelSelection = selection;
+      setDraftChoice(activeChoiceKey, { modelSelection: selection });
     },
     create(selected, worktree, text, { modelSelection, runtimeMode }, groupId) {
       const workspace =
@@ -1510,6 +1570,7 @@ function draftComposer(view, input) {
         modelSelection,
         runtimeMode,
         project: selected,
+        choiceKey: draftChoiceKey(selected.id, base.group?.id),
         input: {
           folder: selected.noProject ? null : selected.workspaceRoot,
           ...(groupId && { groupId }),
@@ -1892,11 +1953,25 @@ module.exports = {
         reattach: submission.attachments?.map((file) => file.name),
       });
     }
-    return { sends, files: attachments.snapshot() };
+    const choices = [];
+    for (const [key, choice] of draftChoices) {
+      const entry = { key };
+      if (choice.modelSelection) entry.modelSelection = choice.modelSelection;
+      if (choice.runtimeMode) entry.runtimeMode = choice.runtimeMode;
+      if (entry.modelSelection || entry.runtimeMode) choices.push(entry);
+    }
+    return { sends, files: attachments.snapshot(), choices };
   },
   restoreDrafts(state, scoped = true) {
     persistent = scoped;
     attachments.load(state?.files);
+    draftChoices.clear();
+    if (Array.isArray(state?.choices)) {
+      for (const entry of state.choices) {
+        if (typeof entry?.key !== "string" || !entry.key) continue;
+        setDraftChoice(entry.key, entry);
+      }
+    }
     const restore = [];
     if (!Array.isArray(state?.sends)) return restore;
     for (const send of state.sends) {
@@ -2177,15 +2252,12 @@ module.exports = {
     if (connected && !agentChanges) followAgents();
     else if (connected && draft && activeDraft !== input.draftVersion) refreshModels();
     if (activeDraft !== input.draftVersion) {
-      draftChoice = null;
+      draftFallbackKey = undefined;
       if (draft) draftGroup = input.draftDetached ? undefined : input.group?.id;
     }
     activeDraft = input.draftVersion;
     if (draft) {
-      let key = "new";
-      if (persistent && input.group)
-        key = "new-group@" + JSON.stringify([input.draftProjectId, input.group.id]);
-      else if (persistent && input.draftProjectId) key = "new@" + input.draftProjectId;
+      const key = persistent ? draftChoiceKey(input.draftProjectId, input.group?.id) : "new";
       if (key !== draftId) attachments.dismiss(draftId);
       draftId = key;
     }
