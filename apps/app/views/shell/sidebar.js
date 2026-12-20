@@ -41,8 +41,8 @@ const { snoozeTimes } = require("./time");
 const { rowPad } = sidebarLayout;
 const cardPad = sidebarLayout.card.pad;
 const rowGap = sidebarLayout.gap.status;
-const navigationHeight = 3 * 30 + 2;
-
+const navigationRowHeight = 30;
+const navigationRowGap = 1;
 const navigationGap = 12;
 const footerGap = 12;
 const footerPad = 10;
@@ -1403,7 +1403,14 @@ function render(
   }
   const live = snapshot.live;
   const liveBotsEnabled = !!live?.pages?.enabled("bots");
-  const liveInboxEnabled = !!live?.pages?.enabled("inbox");
+  const pageNames = live
+    ? ["Inbox", "Machines"].filter((name) => live.pages?.enabled(name.toLowerCase()))
+    : ["Inbox", "Automations", "Machines"];
+  const navigationHeight = pageNames.length
+    ? pageNames.length * navigationRowHeight +
+      (pageNames.length - 1) * navigationRowGap +
+      navigationGap
+    : 0;
   const roster = liveBotsEnabled ? (live.pages.botRoster?.() ?? []) : [];
   const botRows = roster.map((bot) =>
     Object.assign({}, bot, {
@@ -1415,13 +1422,7 @@ function render(
     ? "1:" + botRows.map((bot) => bot.id + ":" + bot.name + ":" + bot.state.kind).join(",")
     : "0";
   const height = Math.floor(
-    sidebarHeight -
-      48 -
-      12 -
-      footerGap -
-      30 -
-      footerPad -
-      (live ? (liveInboxEnabled ? 30 + navigationGap : 0) : navigationHeight + navigationGap),
+    sidebarHeight - 48 - 12 - footerGap - 30 - footerPad - navigationHeight,
   );
   const projects = snapshot.projectById;
   let model = snapshot.list;
@@ -1749,30 +1750,26 @@ function render(
   }
 
   const activePage = live?.pages?.active?.() ?? null;
-  const inboxUnread = live?.pages?.inboxUnread?.() ?? 0;
-  const liveNavigation = liveInboxEnabled
-    ? [
-        scrollOrigin([
-          col({ w: "full", shrink: false, gap: 1, mb: navigationGap }, [
-            item(
-              "Inbox",
-              "Inbox",
-              activePage === "inbox",
-              live.connected ? () => live.pages.toggle("inbox") : undefined,
-              [
-                lead(icon("inbox")),
-                label("Inbox", "body", {
-                  grow: 1,
-                  color: activePage === "inbox" ? "text-strong" : "text-weak",
-                }),
-                inboxUnread > 0 ? row({ key: "inbox-count" }, [badge(inboxUnread)]) : null,
-              ],
-              { height: 30, top: 0 },
-            ),
-          ]),
-        ]),
-      ]
-    : [];
+  const inboxUnread = live ? live.pages?.inboxUnread?.() : 3;
+  const pageRows = pageNames.map((name) => {
+    const id = name.toLowerCase();
+    const selected = live ? activePage === id : selection === name;
+    const open = () => (live ? live.pages.toggle(id) : select(name));
+    return item(
+      name,
+      name,
+      selected,
+      live && !live.connected ? undefined : open,
+      [
+        lead(icon(id)),
+        label(name, "body", { grow: 1, color: selected ? "text-strong" : "text-weak" }),
+        id === "inbox" && inboxUnread > 0
+          ? row({ key: "inbox-count" }, [badge(inboxUnread)])
+          : null,
+      ],
+      { height: navigationRowHeight, top: 0 },
+    );
+  });
   const body = virtualRows(
     {
       switching,
@@ -1784,32 +1781,13 @@ function render(
       pt: 12,
     },
     rowList(model, drawRow, drawBot, switching, model.entries.length > previousCount, live),
-    live
-      ? liveNavigation
-      : [
+    pageRows.length
+      ? [
           scrollOrigin([
-            col(
-              { w: "full", shrink: false, gap: 1, mb: navigationGap },
-              ["Inbox", "Automations", "Machines"].map((name) =>
-                item(
-                  name,
-                  name,
-                  selection === name,
-                  () => select(name),
-                  [
-                    lead(icon(name.toLowerCase())),
-                    label(name, "body", {
-                      grow: 1,
-                      color: selection === name ? "text-strong" : "text-weak",
-                    }),
-                    name === "Inbox" ? row({ key: "inbox-count" }, [badge(3)]) : null,
-                  ],
-                  { height: 30, top: 0 },
-                ),
-              ),
-            ),
+            col({ w: "full", shrink: false, gap: navigationRowGap, mb: navigationGap }, pageRows),
           ]),
-        ],
+        ]
+      : [],
   );
   const searchButton = live
     ? live.pages

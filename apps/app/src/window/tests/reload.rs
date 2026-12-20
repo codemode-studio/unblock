@@ -136,8 +136,8 @@ fn an_edit_to_a_live_view_starts_a_new_kernel_session_on_the_thread_that_was_ope
     edit(
         &root,
         "apps/app/views/shell/sidebar.js",
-        "label(\"Inbox\", \"body\"",
-        "label(\"Edited inbox\", \"body\"",
+        "label(name, \"body\"",
+        "label(\"Edited \" + name, \"body\"",
     );
     edit(
         &root,
@@ -153,7 +153,7 @@ fn an_edit_to_a_live_view_starts_a_new_kernel_session_on_the_thread_that_was_ope
     rt.update(|window, _| window.connected(second, hello).unwrap());
     receive(&mut rt, two_threads());
     assert_eq!(subscribed_thread(&sent).as_deref(), Some("u"));
-    assert!(shows(&rt, "Edited inbox"));
+    assert!(shows(&rt, "Edited Inbox"));
 
     drop(rt);
     fs::remove_dir_all(root).unwrap();

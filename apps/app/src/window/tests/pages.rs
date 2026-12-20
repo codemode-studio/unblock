@@ -53,10 +53,9 @@ fn live_sidebar_exposes_only_real_surfaces_with_prefetched_bots() {
         rt.find("Automations").is_none(),
         "unwired Automations must not appear in live sidebar"
     );
-    assert!(
-        rt.find("Machines").is_none(),
-        "unwired Machines must not appear in live sidebar"
-    );
+    let inbox = rect(&rt, "Inbox");
+    let machines = rect(&rt, "Machines");
+    assert_eq!(machines, [inbox[0], inbox[1] + 31., inbox[2], inbox[3]]);
     assert!(rx.try_recv().is_err(), "startup must not repeat page reads");
 
     rt.click("spaces");
@@ -71,6 +70,14 @@ fn live_sidebar_exposes_only_real_surfaces_with_prefetched_bots() {
     );
     press(&mut rt, rune::Key::Escape);
     rt.frame(0.2);
+
+    rt.click("Machines");
+    rt.frame(0.2);
+    assert!(rt.find("page-machines").is_some());
+    next_page_rpc(&rx, "machines.status");
+    rt.click("Machines");
+    rt.frame(0.2);
+    assert!(rt.find("header-t").is_some());
 
     let mut demo = desktop_runtime();
     assert!(demo.find("Inbox").is_some());

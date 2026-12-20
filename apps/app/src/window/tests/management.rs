@@ -306,6 +306,7 @@ fn management_navigation_follows_extension_availability_without_a_restart() {
         json!({"_tag":"Snapshot","extensions":[{"id":"terminal","state":"disabled"},{"id":"bots","state":"active"},{"id":"inbox","state":"disabled"}]}),
     );
     assert!(rt.find("Inbox").is_none() && rt.find("Bots").is_some());
+    assert!(rt.find("Machines").is_some());
     rt.click("right-panel");
     rt.frame(0.45);
     assert!(rt.find("surface-terminal").is_none() && rt.find("surface-folder").is_some());
@@ -341,6 +342,7 @@ fn management_navigation_follows_extension_availability_without_a_restart() {
         &mut rt,
         json!({"_tag":"Updated","status":{"id":"machines","state":"disabled"}}),
     );
+    assert!(rt.find("Machines").is_none());
     workspace_action(&mut rt, "open-setup");
     rt.frame(0.2);
     assert!(rt.find("page-setup").is_some());
