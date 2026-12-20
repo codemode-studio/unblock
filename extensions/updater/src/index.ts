@@ -37,6 +37,7 @@ const Checked = Schema.Struct({
   current: Schema.Struct({ version: Schema.NullOr(Schema.String), commit: Schema.String }),
   available: Schema.NullOr(Release),
   prepared: Schema.Boolean,
+  error: Schema.optional(Schema.String),
   failed: Schema.optional(Failure),
 });
 
@@ -112,6 +113,39 @@ const settledFrom = ({ track, current, available, failed }: State): State => ({
 
 const lastLine = (text: string) => text.trim().split("\n").at(-1) ?? "";
 
+const readLogLine = (logPath: string, offset: number) => {
+  try {
+    const fd = NodeFS.openSync(logPath, "r");
+    try {
+      const tail = Buffer.alloc(4096);
+      const position = Math.max(offset, NodeFS.fstatSync(fd).size - tail.length);
+      const count = NodeFS.readSync(fd, tail, 0, tail.length, position);
+      return lastLine(tail.toString("utf8", 0, count));
+    } finally {
+      NodeFS.closeSync(fd);
+    }
+  } catch {
+    return "";
+  }
+};
+
+const watchRestart = (helper: NodeChildProcess.ChildProcess, logPath: string, offset: number) =>
+  Effect.callback<string>((resume) => {
+    const onError = (error: Error) => resume(Effect.succeed(error.message));
+    const onExit = (code: number | null, signal: NodeJS.Signals | null) => {
+      const fallback = signal
+        ? `Restart interrupted by ${signal}.`
+        : `Restart helper exited with code ${code} before the kernel stopped.`;
+      resume(Effect.succeed(readLogLine(logPath, offset) || fallback));
+    };
+    helper.once("exit", onExit);
+    helper.once("error", onError);
+    return Effect.sync(() => {
+      helper.off("exit", onExit);
+      helper.off("error", onError);
+    });
+  });
+
 export default Extension.make({
   activate: Effect.gen(function* () {
     const home = (yield* KernelHome).path;
@@ -172,9 +206,10 @@ export default Extension.make({
           decodeChecked(output),
           () => "It answered nonsense.",
         );
-        yield* change((current) => ({
+        yield* change(() => ({
           phase: checked.prepared ? "ready" : "idle",
-          track: current.track,
+          track: checked.track,
+          ...(checked.error ? { error: checked.error } : {}),
           current: checked.current,
           ...(checked.available === null ? {} : { available: checked.available }),
           ...(checked.failed === undefined ? {} : { failed: checked.failed }),
@@ -194,11 +229,11 @@ export default Extension.make({
       let output = "";
       yield* stable(["check", "--track", chosen], (line) =>
         Effect.sync(() => {
-          output = line;
+          if (line.trim() !== "") output = line;
         }),
       ).pipe(
         Effect.andThen(() => settle(output)),
-        Effect.catch((error: string) => failWith(error)),
+        Effect.catch(failWith),
       );
     });
 
@@ -212,7 +247,7 @@ export default Extension.make({
         if (step._tag === "Some")
           return change((current) => ({ ...current, step: step.value.step }));
         return Effect.sync(() => {
-          output = line;
+          if (line.trim() !== "") output = line;
         });
       }).pipe(
         Effect.andThen(() => settle(output)),
@@ -250,27 +285,47 @@ export default Extension.make({
     );
 
     yield* Command.handle(Restart, ({ window }) =>
-      Effect.gen(function* () {
-        const current = yield* supported;
-        if (current.phase !== "ready") {
-          return yield* refuse("No update is ready. Download one first.");
-        }
-        const log = NodeFS.openSync(`${checkout}.update.log`, "a", 0o600);
-        const helper = NodeChildProcess.spawn(
-          process.execPath,
-          [
-            STABLE,
-            "switch",
-            ...(window ? ["--window"] : []),
-            ...(space === undefined ? [] : ["--space", space]),
-          ],
-          { detached: true, env: { ...process.env, ...env }, stdio: ["ignore", log, log] },
-        );
-        NodeFS.closeSync(log);
-        helper.unref();
-        yield* change((now) => ({ ...now, phase: "restarting" }));
-        return yield* SubscriptionRef.get(state);
-      }),
+      busy.withPermit(
+        Effect.gen(function* () {
+          const current = yield* supported;
+          if (current.phase === "restarting") {
+            return yield* refuse("Unblock is restarting to update.");
+          }
+          if (current.phase !== "ready") {
+            return yield* refuse("No update is ready. Download one first.");
+          }
+          const logPath = `${checkout}.update.log`;
+          const log = NodeFS.openSync(logPath, "a", 0o600);
+          const offset = NodeFS.fstatSync(log).size;
+          let helper: NodeChildProcess.ChildProcess;
+          try {
+            helper = NodeChildProcess.spawn(
+              process.execPath,
+              [
+                STABLE,
+                "switch",
+                ...(window ? ["--window"] : []),
+                ...(space === undefined ? [] : ["--space", space]),
+              ],
+              { detached: true, env: { ...process.env, ...env }, stdio: ["ignore", log, log] },
+            );
+          } finally {
+            NodeFS.closeSync(log);
+          }
+          helper.unref();
+          yield* Effect.forkIn(
+            watchRestart(helper, logPath, offset).pipe(
+              Effect.flatMap((reason) =>
+                busy.withPermit(failWith(`Couldn’t restart to update: ${reason}`)),
+              ),
+            ),
+            scope,
+            { startImmediately: true },
+          );
+          yield* change((now) => ({ ...settledFrom(now), phase: "restarting" }));
+          return yield* SubscriptionRef.get(state);
+        }),
+      ),
     );
 
     yield* Stream.handle(Changes, () =>

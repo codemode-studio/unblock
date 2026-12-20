@@ -12,6 +12,7 @@ const DEFAULT_DIR = path.join(DATA, "unblock", "stable");
 const DIR = path.resolve(process.env.UNBLOCK_STABLE_DIR || DEFAULT_DIR);
 const HOME = path.resolve(process.env.UNBLOCK_HOME || path.join(os.homedir(), ".un"));
 const MAIN = path.join(DIR, "apps/cli/src/main.ts");
+const REPO_MAIN = path.join(REPO, "apps/cli/src/main.ts");
 const BINARY = path.join(DIR, ".scratch/target/app/release/unblock");
 const APP_PATH = path.join(os.homedir(), "Applications", "Unblock.app");
 const APP =
@@ -56,10 +57,17 @@ The home is $UNBLOCK_HOME, or ~/.un: your real Unblock.`;
 
 class StableError extends Error {}
 
+const firstLine = (text: string | Buffer | null | undefined) =>
+  text
+    ?.toString()
+    .split("\n")
+    .map((line) => line.trim())
+    .find(Boolean) ?? "";
+
 const git = (cwd: string, ...args: string[]) => {
   const ran = spawnSync("git", args, { cwd, encoding: "utf8" });
   if (ran.status !== 0) {
-    throw new StableError(`git ${args.join(" ")} failed: ${ran.stderr.trim()}`);
+    throw new StableError(`git ${args.join(" ")} failed: ${firstLine(ran.stderr)}`);
   }
   return ran.stdout.trim();
 };
@@ -77,42 +85,83 @@ const build = (cwd: string, command: string, args: string[], env: Record<string,
   }
 };
 
-const un = (...args: string[]) =>
-  spawnSync(process.execPath, [MAIN, ...args], {
+const runCli = (main: string, ...args: string[]) =>
+  spawnSync(process.execPath, [main, ...args], {
     cwd: os.homedir(),
     env: { ...process.env, UNBLOCK_HOME: HOME, UNBLOCK_STABLE_CHECKOUT: DIR },
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
   });
 
+const un = (...args: string[]) => runCli(MAIN, ...args);
+
 interface Kernel {
   readonly running: boolean;
   readonly pid?: number;
 }
 
-const kernel = (): Kernel => {
-  const ran = un("status", "--json");
-  if (ran.status !== 0 && ran.status !== 3) throw new StableError(ran.stderr.trim());
+const reasonOf = (ran: ReturnType<typeof spawnSync>) =>
+  firstLine(ran.stderr) ||
+  firstLine(ran.stdout) ||
+  ran.error?.message ||
+  (ran.signal ? `killed by ${ran.signal}` : `exited with code ${ran.status ?? 1}`);
+
+const existsAt = (target: string) => fs.lstatSync(target, { throwIfNoEntry: false }) !== undefined;
+
+const headOf = (checkout: string) => {
+  const ran = spawnSync("git", ["rev-parse", "HEAD"], { cwd: checkout, encoding: "utf8" });
+  return ran.status === 0 ? ran.stdout.trim() : null;
+};
+
+const kernel = (main = MAIN): Kernel => {
+  const ran = runCli(main, "status", "--json");
+  if (ran.status !== 0 && ran.status !== 3) throw new StableError(reasonOf(ran));
   return JSON.parse(ran.stdout) as Kernel;
 };
 
 const checkedOut = (checkout = DIR) => fs.existsSync(path.join(checkout, ".git"));
 
-const builtCommit = (checkout = DIR) => {
+const writeJson = (file: string, value: object) => {
+  const written = `${file}.${process.pid}`;
+  fs.writeFileSync(written, `${JSON.stringify(value)}\n`);
+  fs.renameSync(written, file);
+};
+
+const buildInfo = (checkout = DIR) => {
   const marker = path.join(checkout, ".scratch/stable.json");
-  return fs.existsSync(marker)
-    ? (JSON.parse(fs.readFileSync(marker, "utf8")) as { commit: string }).commit
+  if (!fs.existsSync(marker)) return null;
+  try {
+    const parsed = JSON.parse(fs.readFileSync(marker, "utf8")) as {
+      commit?: unknown;
+      preparedFrom?: unknown;
+    };
+    return typeof parsed?.commit === "string"
+      ? { commit: parsed.commit, preparedFrom: parsed.preparedFrom }
+      : null;
+  } catch {
+    return null;
+  }
+};
+
+const preparedCommit = (slot: string, from: string) => {
+  const built = buildInfo(slot);
+  return built?.preparedFrom === from && checkedOut(slot) && headOf(slot) === built.commit
+    ? built.commit
     : null;
 };
 
-const pinned = () => {
+const requireCheckout = () => {
   if (!checkedOut()) {
     throw new StableError(
       `There is no stable checkout at ${DIR}. Run \`vp run stable pin\` first.`,
     );
   }
+};
+
+const pinned = () => {
+  requireCheckout();
   const commit = git(DIR, "rev-parse", "HEAD");
-  if (builtCommit() !== commit) {
+  if (buildInfo()?.commit !== commit) {
     throw new StableError(
       `The stable checkout at ${DIR} is at ${commit.slice(0, 8)}, which was never built there. Run \`vp run stable pin\` again.`,
     );
@@ -127,10 +176,14 @@ const inUse = () => (linked() ? path.resolve(path.dirname(DIR), fs.readlinkSync(
 const spare = () => (linked() ? (SLOTS.find((slot) => slot !== inUse()) ?? SLOTS[1]) : SLOTS[1]);
 
 const pointAt = (slot: string) => {
-  const next = `${DIR}.link`;
-  fs.rmSync(next, { force: true });
+  const next = `${DIR}.link.${process.pid}`;
   fs.symlinkSync(path.basename(slot), next);
-  fs.renameSync(next, DIR);
+  try {
+    fs.renameSync(next, DIR);
+  } catch (error) {
+    fs.rmSync(next, { force: true });
+    throw error;
+  }
 };
 
 const quoted = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`;
@@ -164,7 +217,9 @@ const buildCheckout = (checkout: string, step: (name: string) => void = () => {}
   );
   fs.writeFileSync(path.join(target, "release/un"), launcher(), { mode: 0o755 });
   const commit = git(checkout, "rev-parse", "HEAD");
-  fs.writeFileSync(path.join(checkout, ".scratch/stable.json"), `${JSON.stringify({ commit })}\n`);
+  const marker = path.join(checkout, ".scratch/stable.json");
+  fs.mkdirSync(path.dirname(marker), { recursive: true });
+  writeJson(marker, { commit });
   return commit;
 };
 
@@ -203,48 +258,53 @@ const assembleApp = (checkout: string) => {
   const contents = path.join(next, "Contents");
   const resources = path.join(contents, "Resources");
   fs.rmSync(next, { recursive: true, force: true });
-  fs.mkdirSync(path.join(contents, "MacOS"), { recursive: true });
-  fs.mkdirSync(resources);
-  fs.copyFileSync(
-    path.join(checkout, ".scratch/target/app/release/unblock"),
-    path.join(next, "Contents/MacOS/unblock"),
-  );
-  fs.chmodSync(path.join(contents, "MacOS/unblock"), 0o755);
-  fs.writeFileSync(path.join(contents, "MacOS/un"), launcher(), { mode: 0o755 });
-  fs.writeFileSync(path.join(contents, "Info.plist"), PLIST);
-  const icon = path.join(checkout, "assets/app-icons");
-  const compiled = spawnSync(
-    "xcrun",
-    [
-      "actool",
-      path.join(icon, "classic.icon"),
-      "--compile",
-      resources,
-      "--app-icon",
-      "classic",
-      "--output-partial-info-plist",
-      path.join(next, "icon.plist"),
-      "--platform",
-      "macosx",
-      "--minimum-deployment-target",
-      "12.0",
-    ],
-    { stdio: "ignore" },
-  );
-  fs.rmSync(path.join(next, "icon.plist"), { force: true });
-  if (compiled.status !== 0 || !fs.existsSync(path.join(resources, "classic.icns"))) {
-    build(checkout, "sips", [
-      "-s",
-      "format",
-      "icns",
-      path.join(icon, "unblock-1024.png"),
-      "--out",
-      path.join(resources, "classic.icns"),
-    ]);
-  }
-  const identity = signer();
-  for (const signed of [path.join(contents, "MacOS/un"), next]) {
-    build(checkout, "codesign", ["--force", "--timestamp=none", "--sign", identity, signed]);
+  try {
+    fs.mkdirSync(path.join(contents, "MacOS"), { recursive: true });
+    fs.mkdirSync(resources);
+    fs.copyFileSync(
+      path.join(checkout, ".scratch/target/app/release/unblock"),
+      path.join(next, "Contents/MacOS/unblock"),
+    );
+    fs.chmodSync(path.join(contents, "MacOS/unblock"), 0o755);
+    fs.writeFileSync(path.join(contents, "MacOS/un"), launcher(), { mode: 0o755 });
+    fs.writeFileSync(path.join(contents, "Info.plist"), PLIST);
+    const icon = path.join(checkout, "assets/app-icons");
+    const compiled = spawnSync(
+      "xcrun",
+      [
+        "actool",
+        path.join(icon, "classic.icon"),
+        "--compile",
+        resources,
+        "--app-icon",
+        "classic",
+        "--output-partial-info-plist",
+        path.join(next, "icon.plist"),
+        "--platform",
+        "macosx",
+        "--minimum-deployment-target",
+        "12.0",
+      ],
+      { stdio: "ignore" },
+    );
+    fs.rmSync(path.join(next, "icon.plist"), { force: true });
+    if (compiled.status !== 0 || !fs.existsSync(path.join(resources, "classic.icns"))) {
+      build(checkout, "sips", [
+        "-s",
+        "format",
+        "icns",
+        path.join(icon, "unblock-1024.png"),
+        "--out",
+        path.join(resources, "classic.icns"),
+      ]);
+    }
+    const identity = signer();
+    for (const signed of [path.join(contents, "MacOS/un"), next]) {
+      build(checkout, "codesign", ["--force", "--timestamp=none", "--sign", identity, signed]);
+    }
+  } catch (error) {
+    fs.rmSync(next, { recursive: true, force: true });
+    throw error;
   }
 };
 
@@ -287,7 +347,7 @@ const ciOf = (commit: string) => {
 
 const pin = (ref: string | undefined, force: boolean) => {
   const exists = checkedOut();
-  if (exists && builtCommit() !== null && kernel().running) {
+  if (exists && kernel(REPO_MAIN).running) {
     throw new StableError(
       `The stable kernel is running on ${HOME}. Stop it first with \`vp run stable stop\`.`,
     );
@@ -351,7 +411,7 @@ const start = (window: boolean) => {
   let pid = before.pid ?? null;
   if (!before.running) {
     const started = un("serve", "--detach");
-    if (started.status !== 0) throw new StableError(started.stderr.trim());
+    if (started.status !== 0) throw new StableError(reasonOf(started));
     pid = (JSON.parse(started.stdout) as { pid: number }).pid;
   }
   console.log(
@@ -370,9 +430,9 @@ const start = (window: boolean) => {
 };
 
 const stop = () => {
-  pinned();
-  const stopped = un("stop");
-  if (stopped.status !== 0) throw new StableError(stopped.stderr.trim());
+  requireCheckout();
+  const stopped = runCli(REPO_MAIN, "stop");
+  if (stopped.status !== 0) throw new StableError(reasonOf(stopped));
   console.log(stopped.stdout.trim());
 };
 
@@ -424,10 +484,20 @@ interface Failure {
   readonly reason: string;
 }
 
-const failedStart = () =>
-  fs.existsSync(REPORT)
-    ? (JSON.parse(fs.readFileSync(REPORT, "utf8")) as { failed?: Failure }).failed
-    : undefined;
+const failedStart = () => {
+  if (!fs.existsSync(REPORT)) return undefined;
+  try {
+    const parsed = JSON.parse(fs.readFileSync(REPORT, "utf8")) as { failed?: Partial<Failure> };
+    const failed = parsed?.failed;
+    return typeof failed?.version === "string" &&
+      typeof failed?.commit === "string" &&
+      typeof failed?.reason === "string"
+      ? (failed as Failure)
+      : undefined;
+  } catch {
+    return undefined;
+  }
+};
 
 const readTrack = (value: string | undefined): Track => {
   if (value === undefined || value === "stable" || value === "nightly") return value ?? "stable";
@@ -440,21 +510,17 @@ const check = (track: Track) => {
     cwd: DIR,
     encoding: "utf8",
   });
-  if (fetched.status !== 0) {
-    throw new StableError(`Couldn’t fetch releases from origin: ${fetched.stderr.trim()}`);
-  }
+
   const list = tagged();
   const target = newest(list, track);
   const available =
     target && target.commit !== head && !contains(head, target.commit)
       ? { version: format(target.version), tag: target.tag, commit: target.commit }
       : null;
-  const slot = spare();
-  const prepared =
-    available !== null &&
-    checkedOut(slot) &&
-    builtCommit(slot) === available.commit &&
-    git(slot, "rev-parse", "HEAD") === available.commit;
+  const prepared = available !== null && preparedCommit(spare(), head) === available.commit;
+  const error =
+    fetched.status === 0 ? undefined : `Couldn’t fetch releases from origin: ${reasonOf(fetched)}`;
+  if (error && !prepared) throw new StableError(error);
   const failed = failedStart();
   return {
     path: DIR,
@@ -462,6 +528,7 @@ const check = (track: Track) => {
     current: { version: labelOf(list, head), commit: head },
     available,
     prepared,
+    error,
     ...(failed && failed.commit === available?.commit ? { failed } : {}),
   };
 };
@@ -482,7 +549,7 @@ const prepare = (track: Track) => {
     if (checkedOut(slot)) {
       fs.rmSync(path.join(slot, ".scratch/stable.json"), { force: true });
       git(slot, "checkout", "--quiet", "--force", "--detach", available.commit);
-    } else if (fs.existsSync(slot)) {
+    } else if (existsAt(slot)) {
       throw new StableError(
         `${slot} is in the way and is not a checkout. Move it aside and try again.`,
       );
@@ -498,20 +565,19 @@ const prepare = (track: Track) => {
       stdio: ["ignore", "inherit", fd],
     });
     fs.closeSync(fd);
-    if (built.status !== 0 || builtCommit(slot) !== available.commit) {
-      const said = fs.readFileSync(log, "utf8").trim().split("\n").at(-1) ?? "";
+    if (built.status !== 0 || buildInfo(slot)?.commit !== available.commit) {
+      const said =
+        fs.readFileSync(log, "utf8").trim().split("\n").at(-1) || built.error?.message || "";
       throw new StableError(
         `Building ${available.version} failed${said ? `: ${said}` : ""}. See ${log}.`,
       );
     }
+    writeJson(path.join(slot, ".scratch/stable.json"), {
+      commit: available.commit,
+      preparedFrom: state.current.commit,
+    });
   }
   console.log(JSON.stringify({ ...state, prepared: true }));
-};
-
-const report = (outcome: object) => {
-  const written = `${REPORT}.${process.pid}`;
-  fs.writeFileSync(written, `${JSON.stringify(outcome)}\n`);
-  fs.renameSync(written, REPORT);
 };
 
 const spaceArgs = (space: string | undefined) => (space === undefined ? [] : ["--space", space]);
@@ -519,30 +585,46 @@ const spaceArgs = (space: string | undefined) => (space === undefined ? [] : ["-
 const switchTo = (window: boolean, space: string | undefined) => {
   const from = pinned();
   const slot = spare();
-  const commit = builtCommit(slot);
-  if (commit === null || !checkedOut(slot) || git(slot, "rev-parse", "HEAD") !== commit) {
+  const commit = preparedCommit(slot, from);
+  if (commit === null) {
     throw new StableError("No release is prepared. Run `vp run stable prepare` first.");
+  }
+  if (!linked() && existsAt(SLOTS[0])) {
+    throw new StableError(`${SLOTS[0]} is in the way. Move it aside and switch again.`);
   }
   const list = tagged();
   const version = labelOf(list, commit) ?? commit.slice(0, 8);
   const before = labelOf(list, from) ?? from.slice(0, 8);
   assembleApp(slot);
   const stopped = un("stop", ...spaceArgs(space));
-  if (stopped.status !== 0) throw new StableError(stopped.stderr.trim());
-  let previous = inUse();
-  if (!linked()) {
-    const [first] = SLOTS;
-    if (fs.existsSync(first)) {
-      throw new StableError(`${first} is in the way. Move it aside and switch again.`);
-    }
-    git(slot, "worktree", "move", DIR, first);
-    previous = first;
+  if (stopped.status !== 0) {
+    if (APP !== undefined) fs.rmSync(APP.next, { recursive: true, force: true });
+    throw new StableError(reasonOf(stopped));
   }
-  pointAt(slot);
+  const previous = inUse();
+  const rollback = (reason: string): never => {
+    if (APP !== undefined) fs.rmSync(APP.next, { recursive: true, force: true });
+    if (inUse() === slot) pointAt(previous === DIR ? SLOTS[0] : previous);
+    else if (previous === DIR && !existsAt(DIR)) git(slot, "worktree", "move", SLOTS[0], DIR);
+    const restarted = un("serve", "--detach", ...spaceArgs(space));
+    writeJson(REPORT, { failed: { version, commit, reason } });
+    if (window && restarted.status === 0) openWindow(space);
+    throw new StableError(
+      `${version} didn’t start, so the stable checkout went back to ${before}: ${reason}` +
+        (restarted.status === 0 ? "" : ` ${before} didn’t start either: ${reasonOf(restarted)}`),
+    );
+  };
+  try {
+    if (previous === DIR) git(slot, "worktree", "move", DIR, SLOTS[0]);
+    pointAt(slot);
+  } catch (error) {
+    rollback(error instanceof Error ? error.message : String(error));
+  }
   const started = un("serve", "--detach", ...spaceArgs(space));
   if (started.status === 0) {
     placeApp();
-    report({ updated: { from: before, to: version } });
+    writeJson(path.join(slot, ".scratch/stable.json"), { commit });
+    writeJson(REPORT, { updated: { from: before, to: version } });
     console.log(
       JSON.stringify({
         path: DIR,
@@ -553,16 +635,7 @@ const switchTo = (window: boolean, space: string | undefined) => {
     );
     return;
   }
-  const reason = started.stderr.trim();
-  if (APP !== undefined) fs.rmSync(APP.next, { recursive: true, force: true });
-  pointAt(previous);
-  const restarted = un("serve", "--detach", ...spaceArgs(space));
-  report({ failed: { version, commit, reason } });
-  if (window && restarted.status === 0) openWindow(space);
-  throw new StableError(
-    `${version} didn’t start, so the stable checkout went back to ${before}: ${reason}` +
-      (restarted.status === 0 ? "" : ` ${before} didn’t start either: ${restarted.stderr.trim()}`),
-  );
+  rollback(reasonOf(started));
 };
 
 const parsed = <T>(parse: () => T) => {
