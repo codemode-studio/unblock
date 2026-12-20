@@ -2,14 +2,79 @@ import { Command } from "@unblock/sdk";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
+import type { GitProtocol } from "./import.ts";
 import { firstLine, run } from "./run.ts";
 
 const NAME = "Unblock";
 const EMAIL = "unblock@localhost";
 
-const CONFIG = ["-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false"];
+const CONFIG = [
+  "-c",
+  "core.hooksPath=/dev/null",
+  "-c",
+  "commit.gpgsign=false",
+  "-c",
+  "core.fsmonitor=false",
+];
+
+const SSH_ENV_CONFIG = Config.all({
+  HOME: Config.String("HOME").pipe(Config.option),
+  SSH_AUTH_SOCK: Config.String("SSH_AUTH_SOCK").pipe(Config.option),
+  USER: Config.String("USER").pipe(Config.option),
+  LOGNAME: Config.String("LOGNAME").pipe(Config.option),
+  TMPDIR: Config.String("TMPDIR").pipe(Config.option),
+});
+
+const SSH_HOST_KEY_FAILED = /host key verification failed/i;
+const SSH_AUTH_FAILED =
+  /permission denied \(|permission denied, please try again|authentication failed|could not read (?:username|password)/i;
+const HTTPS_AUTH_FAILED =
+  /authentication failed|could not read (?:username|password)|terminal prompts disabled/i;
+
+const readSshEnvironment = SSH_ENV_CONFIG.pipe(
+  Effect.map((entries) => {
+    const env: Record<string, string> = {};
+    for (const [key, value] of Object.entries(entries)) {
+      if (Option.isSome(value) && value.value !== "") env[key] = value.value;
+    }
+    return env;
+  }),
+  Effect.orElseSucceed((): Readonly<Record<string, string>> => ({})),
+);
+
+const cloneFailure = (protocol: GitProtocol, stderr: string) => {
+  if (protocol === "ssh") {
+    if (SSH_HOST_KEY_FAILED.test(stderr)) {
+      return new Command.Failure({
+        reason:
+          "Couldn’t verify the Git server’s SSH host key. Add the host to known_hosts, then try again.",
+      });
+    }
+    if (SSH_AUTH_FAILED.test(stderr)) {
+      return new Command.Failure({
+        reason:
+          "Couldn’t authenticate with the Git server over SSH. Check your SSH key or agent, then try again.",
+      });
+    }
+    return new Command.Failure({
+      reason:
+        "Couldn’t download the extension over SSH. Check your connection, SSH access and the repository URL.",
+    });
+  }
+  if (HTTPS_AUTH_FAILED.test(stderr)) {
+    return new Command.Failure({
+      reason:
+        "Couldn’t authenticate with the Git server over HTTPS. Use an SSH Git URL for private repositories.",
+    });
+  }
+  return new Command.Failure({
+    reason:
+      "Couldn’t download the extension. Check your connection and that the repository is reachable, or use an SSH Git URL for private repositories.",
+  });
+};
 
 const failed = (
   what: string,
@@ -41,8 +106,21 @@ export const makeRepository = Effect.fnUntraced(function* (directory: string) {
     LC_ALL: "C",
   };
 
-  const clone = Effect.fnUntraced(function* (url: string, cwd: string) {
+  const clone = Effect.fnUntraced(function* (url: string, cwd: string, protocol: GitProtocol) {
     const folder = path.join(cwd, "checkout");
+    const env =
+      protocol === "ssh"
+        ? {
+            ...environment,
+            ...(yield* readSshEnvironment),
+            GIT_ALLOW_PROTOCOL: "ssh",
+            GIT_SSH_COMMAND: "ssh -o BatchMode=yes -o UpdateHostKeys=no",
+            SSH_ASKPASS_REQUIRE: "never",
+          }
+        : {
+            ...environment,
+            GIT_ALLOW_PROTOCOL: "https",
+          };
     const result = yield* run(
       "git",
       [
@@ -59,7 +137,7 @@ export const makeRepository = Effect.fnUntraced(function* (directory: string) {
         url,
         folder,
       ],
-      { cwd, env: { ...environment, GIT_ALLOW_PROTOCOL: "https" } },
+      { cwd, env },
     ).pipe(
       Effect.timeoutOrElse({
         duration: "1 minute",
@@ -70,10 +148,7 @@ export const makeRepository = Effect.fnUntraced(function* (directory: string) {
       }),
     );
     if (result.exitCode !== 0) {
-      return yield* new Command.Failure({
-        reason:
-          "Couldn’t download the extension. Check your connection and that the repository is public.",
-      });
+      return yield* cloneFailure(protocol, result.stderr);
     }
     return folder;
   });

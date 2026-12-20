@@ -28,6 +28,7 @@ export const run = (
         cwd: options.cwd,
         env: options.env,
         extendEnv: options.env === undefined,
+        stdin: "ignore",
         forceKillAfter: "1 second",
       }),
     );

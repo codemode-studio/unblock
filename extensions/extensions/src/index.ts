@@ -88,7 +88,7 @@ const Views = Command.make("extensions.views", {
 
 const Import = Command.make("extensions.import", {
   title: "Import an extension",
-  description: "Copies a folder or public Git repository into this space as a disabled extension.",
+  description: "Copies a folder or Git repository into this space as a disabled extension.",
   access: "admin",
   expose: localOnly,
   input: Schema.Struct({ source: Schema.String, kind: Schema.optionalKey(ImportKind) }),
@@ -402,7 +402,9 @@ export default Extension.make({
         });
         const staged = path.join(scratch, "extension");
         const from =
-          "url" in imported ? yield* repository.clone(imported.url, scratch) : imported.folder;
+          "url" in imported
+            ? yield* repository.clone(imported.url, scratch, imported.protocol)
+            : imported.folder;
         yield* stageImport(from, staged).pipe(
           Effect.catchTag("PlatformError", () =>
             Effect.fail(

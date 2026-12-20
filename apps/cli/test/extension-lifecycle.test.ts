@@ -275,6 +275,132 @@ export default Extension.make({
 });
 `;
 
+const bareExtensionRepo = (
+  runtime: string,
+  id: string,
+  options: { readonly code: string; readonly name?: string },
+) => {
+  const seed = writeSpaceExtension(runtime, "seed", id, options);
+  NodeFS.writeFileSync(NodePath.join(seed, ".env"), "ignored");
+  const bare = NodePath.join(runtime, "remotes", `${id}.git`);
+  NodeFS.mkdirSync(NodePath.dirname(bare), { recursive: true });
+  const env = {
+    PATH: process.env["PATH"],
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_AUTHOR_NAME: "Test",
+    GIT_AUTHOR_EMAIL: "test@localhost",
+    GIT_COMMITTER_NAME: "Test",
+    GIT_COMMITTER_EMAIL: "test@localhost",
+  };
+  for (const args of [
+    ["init", "--quiet", "--initial-branch=main"],
+    ["add", "--all"],
+    ["commit", "--quiet", "-m", "Seed"],
+  ]) {
+    NodeChildProcess.execFileSync("git", args, { cwd: seed, env });
+  }
+  NodeChildProcess.execFileSync("git", ["clone", "--quiet", "--bare", seed, bare], {
+    cwd: runtime,
+    env,
+  });
+  return bare;
+};
+
+const fakeSsh = (
+  runtime: string,
+  expected: { readonly home: string; readonly authSock: string },
+  routes: ReadonlyArray<{
+    readonly target: string;
+    readonly port?: string;
+    readonly repoPath: string;
+    readonly bare: string;
+  }>,
+) => {
+  const bin = NodePath.join(runtime, "ssh-bin");
+  const calls = NodePath.join(runtime, "ssh-calls");
+  NodeFS.mkdirSync(bin);
+  const cases = routes
+    .map(
+      ({ target, port = "", repoPath, bare }) =>
+        `  ${JSON.stringify(`${target}|${port}|git-upload-pack '${repoPath}'`)}) exec git-upload-pack ${JSON.stringify(bare)} ;;`,
+    )
+    .join("\n");
+  NodeFS.writeFileSync(
+    NodePath.join(bin, "ssh"),
+    `#!/bin/sh
+PATH=${JSON.stringify(process.env["PATH"] ?? "")}
+test "$GIT_CONFIG_GLOBAL" = /dev/null || { echo "bad GIT_CONFIG_GLOBAL" >&2; exit 2; }
+test "$GIT_CONFIG_NOSYSTEM" = 1 || { echo "bad GIT_CONFIG_NOSYSTEM" >&2; exit 2; }
+test "$GIT_TERMINAL_PROMPT" = 0 || { echo "bad GIT_TERMINAL_PROMPT" >&2; exit 2; }
+test "$GIT_ALLOW_PROTOCOL" = ssh || { echo "bad GIT_ALLOW_PROTOCOL=$GIT_ALLOW_PROTOCOL" >&2; exit 2; }
+test "$SSH_ASKPASS_REQUIRE" = never || { echo "bad SSH_ASKPASS_REQUIRE" >&2; exit 2; }
+test "$HOME" = ${JSON.stringify(expected.home)} || { echo "bad HOME=$HOME" >&2; exit 2; }
+test "$SSH_AUTH_SOCK" = ${JSON.stringify(expected.authSock)} || { echo "bad SSH_AUTH_SOCK=$SSH_AUTH_SOCK" >&2; exit 2; }
+test -z "$GITHUB_TOKEN" && test -z "$GIT_ASKPASS" && test -z "$SSH_ASKPASS" && test -z "$GIT_SSH" || { echo "leaked env" >&2; exit 2; }
+batch=0
+no_update=0
+port=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -o)
+      if [ "$2" = "BatchMode=yes" ]; then batch=1; fi
+      if [ "$2" = "UpdateHostKeys=no" ]; then no_update=1; fi
+      shift 2
+      ;;
+    -oBatchMode=yes)
+      batch=1
+      shift
+      ;;
+    -oUpdateHostKeys=no)
+      no_update=1
+      shift
+      ;;
+    -p)
+      port="$2"
+      shift 2
+      ;;
+    --)
+      shift
+      break
+      ;;
+    -*)
+      shift
+      ;;
+    *)
+      break
+      ;;
+  esac
+done
+test "$batch" = 1 || { echo "missing BatchMode=yes" >&2; exit 2; }
+test "$no_update" = 1 || { echo "missing UpdateHostKeys=no" >&2; exit 2; }
+target="$1"
+cmd="$2"
+entry="$target|$port|$cmd"
+printf '%s\\n' "$entry" >> ${JSON.stringify(calls)}
+case "$target" in
+  git@unknown.invalid)
+    echo "Host key verification failed." >&2
+    exit 255
+    ;;
+  git@denied.invalid)
+    echo "git@denied.invalid: Permission denied (publickey). leaked-stderr-marker" >&2
+    exit 255
+    ;;
+esac
+case "$entry" in
+${cases}
+  *)
+    echo "fatal: repository not found" >&2
+    exit 128
+    ;;
+esac
+`,
+    { mode: 0o700 },
+  );
+  return { bin, calls };
+};
+
 const fakeGit = (runtime: string, remotes: Readonly<Record<string, string>>) => {
   const bin = NodePath.join(runtime, "bin");
   const clones = NodePath.join(runtime, "clones");
@@ -378,7 +504,7 @@ describe("extension lifecycle and per-space setup", () => {
           "https://github.com/donnes/Greeter.git": library("greeter"),
           "https://github.com/donnes/notes.git": library("notes"),
           "https://git.example.test:8443/team/tools/kit.git": library("kit"),
-          "https://code.example.test/group/sub/widgets": library("widgets"),
+          "https://code.example.test/~alice/My%20Project/_git/widgets": library("widgets"),
         });
         const env = { XDG_RUNTIME_DIR: runtime, PATH: `${bin}:${process.env["PATH"]}` };
         try {
@@ -420,7 +546,7 @@ describe("extension lifecycle and per-space setup", () => {
               });
               expect(
                 yield* invoke("extensions.import", {
-                  source: "https://code.example.test/group/sub/widgets/",
+                  source: "https://code.example.test/~alice/My Project/_git/widgets/",
                 }),
               ).toMatchObject({ extension: "widgets" });
               for (const id of ["greeter", "notes", "kit", "widgets"]) {
@@ -433,7 +559,192 @@ describe("extension lifecycle and per-space setup", () => {
             "https://github.com/donnes/Greeter.git",
             "https://github.com/donnes/notes.git",
             "https://git.example.test:8443/team/tools/kit.git",
-            "https://code.example.test/group/sub/widgets",
+            "https://code.example.test/~alice/My%20Project/_git/widgets",
+          ]);
+        } finally {
+          await stopSpace(home, env);
+        }
+      });
+    },
+  );
+
+  it(
+    "imports from SSH Git URLs (SCP-like and ssh://) non-interactively with local SSH agent access, disabled by default and undoable",
+    SLOW,
+    async () => {
+      await withShortFolder(async (runtime) => {
+        const home = NodePath.join(runtime, "home");
+        const userHome = NodePath.join(runtime, "user-home");
+        NodeFS.mkdirSync(userHome, { recursive: true });
+        const authSock = NodePath.join(runtime, "agent.sock");
+        const marker = NodePath.join(runtime, "ssh-ran");
+        const alpha = bareExtensionRepo(runtime, "alpha", {
+          name: "Alpha",
+          code:
+            `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(marker)}, "yes");\n` +
+            simpleExtension("alpha", "from-ssh"),
+        });
+        const beta = bareExtensionRepo(runtime, "beta", {
+          code: simpleExtension("beta", "beta"),
+        });
+        const gamma = bareExtensionRepo(runtime, "gamma", {
+          code: simpleExtension("gamma", "gamma"),
+        });
+        const secretExt = bareExtensionRepo(runtime, "secret-ext", {
+          code: simpleExtension("secret-ext", "private-ok"),
+        });
+        const { bin, calls } = fakeSsh(runtime, { home: userHome, authSock }, [
+          { target: "git@example.test", repoPath: "team/alpha.git", bare: alpha },
+          {
+            target: "git@git.example.test",
+            port: "2222",
+            repoPath: "/team/tools/beta.git",
+            bare: beta,
+          },
+          { target: "code.example.test", repoPath: "/group/gamma", bare: gamma },
+          { target: "git@private.test", repoPath: "org/secret-ext.git", bare: secretExt },
+        ]);
+        const env = {
+          XDG_RUNTIME_DIR: runtime,
+          HOME: userHome,
+          SSH_AUTH_SOCK: authSock,
+          GITHUB_TOKEN: "must-not-leak-token",
+          GIT_ASKPASS: "/bin/false",
+          SSH_ASKPASS: "/bin/false",
+          GIT_SSH: "/bin/false",
+          PATH: `${bin}:${process.env["PATH"]}`,
+        };
+        try {
+          const { socket } = await startSpace(home, env);
+          await onSocket(
+            socket,
+            Effect.gen(function* () {
+              const agent: Caller = { who: "agent", level: "full-access" };
+              expect(
+                yield* why(
+                  invokeAs(agent, "extensions.import", {
+                    kind: "git",
+                    source: "git@example.test:team/alpha.git",
+                  }),
+                ),
+              ).toContain("not available to agents");
+              const threaded: Caller = {
+                who: "person",
+                level: "full-access",
+                thread: "thread-1",
+              };
+              expect(
+                yield* why(
+                  invokeAs(threaded, "extensions.import", {
+                    kind: "git",
+                    source: "ssh://git@git.example.test:2222/team/tools/beta.git",
+                  }),
+                ),
+              ).toContain("local person");
+              const automation: Caller = { who: "automation", level: "full-access" };
+              expect(
+                yield* why(
+                  invokeAs(automation, "extensions.import", {
+                    source: "git@example.test:team/alpha.git",
+                  }),
+                ),
+              ).toContain("local person");
+              const autoCaller: Caller = { who: "person", level: "auto" };
+              expect(
+                (yield* Effect.flip(
+                  invokeAs(autoCaller, "extensions.import", {
+                    source: "git@example.test:team/alpha.git",
+                  }),
+                ))._tag,
+              ).toBe("CommandNotAllowed");
+              const reader: Caller = { who: "person", level: "read-only" };
+              expect(
+                (yield* Effect.flip(
+                  invokeAs(reader, "extensions.import", {
+                    source: "git@example.test:team/alpha.git",
+                  }),
+                ))._tag,
+              ).toBe("CommandNotAllowed");
+              expect(NodeFS.existsSync(calls)).toBe(false);
+
+              const first = yield* invoke<{ readonly id: string; readonly extension: string }>(
+                "extensions.import",
+                {
+                  kind: "git",
+                  source: "git@example.test:team/alpha.git",
+                },
+              );
+              expect(first).toMatchObject({
+                extension: "alpha",
+                title: "Import example.test/team/alpha from Git",
+                reviewed: false,
+              });
+              expect(yield* statusOf("alpha")).toEqual({ source: "space", state: "disabled" });
+              expect(NodeFS.existsSync(marker)).toBe(false);
+              const alphaFolder = NodePath.join(home, "spaces", "default", "extensions", "alpha");
+              expect(NodeFS.readdirSync(alphaFolder).toSorted()).toEqual(["extension.json", "src"]);
+              expect(NodeFS.existsSync(NodePath.join(alphaFolder, ".env"))).toBe(false);
+
+              expect(
+                yield* invoke("extensions.import", {
+                  kind: "git",
+                  source: "ssh://git@git.example.test:2222/team/tools/beta.git",
+                }),
+              ).toMatchObject({
+                extension: "beta",
+                title: "Import git.example.test:2222/team/tools/beta from Git",
+              });
+              expect(
+                yield* invoke("extensions.import", {
+                  source: "ssh://code.example.test/group/gamma/",
+                }),
+              ).toMatchObject({
+                extension: "gamma",
+                title: "Import code.example.test/group/gamma from Git",
+              });
+              expect(
+                yield* invoke("extensions.import", {
+                  source: "git@private.test:org/secret-ext.git",
+                }),
+              ).toMatchObject({
+                extension: "secret-ext",
+                title: "Import private.test/org/secret-ext from Git",
+              });
+              for (const id of ["beta", "gamma", "secret-ext"]) {
+                expect(yield* statusOf(id)).toEqual({ source: "space", state: "disabled" });
+              }
+
+              yield* invoke("extensions.setEnabled", { id: "alpha", enabled: true });
+              expect(yield* invoke("alpha.ping", {})).toBe("from-ssh");
+              expect(NodeFS.existsSync(marker)).toBe(true);
+              yield* invoke("extensions.undo", { change: first.id });
+              expect(NodeFS.existsSync(alphaFolder)).toBe(false);
+              yield* gone("alpha");
+
+              const hostKeyError = yield* why(
+                invoke("extensions.import", {
+                  source: "git@unknown.invalid:team/blocked.git",
+                }),
+              );
+              expect(hostKeyError).toContain("known_hosts");
+              const authError = yield* why(
+                invoke("extensions.import", {
+                  source: "git@denied.invalid:team/private.git",
+                }),
+              );
+              expect(authError).toContain("SSH key");
+              expect(authError).not.toContain("leaked-stderr-marker");
+              expect(yield* sourceOf("blocked")).toBeUndefined();
+              expect(yield* sourceOf("private")).toBeUndefined();
+            }),
+          );
+          expect(NodeFS.readFileSync(calls, "utf8").trim().split("\n")).toEqual([
+            "git@example.test||git-upload-pack 'team/alpha.git'",
+            "git@git.example.test|2222|git-upload-pack '/team/tools/beta.git'",
+            "code.example.test||git-upload-pack '/group/gamma'",
+            "git@private.test||git-upload-pack 'org/secret-ext.git'",
+            "git@unknown.invalid||git-upload-pack 'team/blocked.git'",
+            "git@denied.invalid||git-upload-pack 'team/private.git'",
           ]);
         } finally {
           await stopSpace(home, env);
@@ -478,20 +789,36 @@ describe("extension lifecycle and per-space setup", () => {
             for (const [kind, input, reason] of [
               [undefined, "http://example.test/user/repo", "HTTPS"],
               [undefined, "donnes/sample", "absolute folder path"],
+              [undefined, "git@example.test:team/sample.git?ref=main", "query"],
               ["folder", "https://github.com/donnes/sample", "absolute folder path"],
               ["folder", "donnes/sample", "absolute folder path"],
-              ["git", source, "HTTPS Git URL"],
-              ["git", "donnes/sample", "HTTPS Git URL"],
+              ["git", source, "Git URL"],
+              ["git", "donnes/sample", "Git URL"],
               ["git", "http://example.test/team/sample.git", "HTTPS"],
-              ["git", "ssh://git@example.test/team/sample.git", "HTTPS"],
-              ["git", "git@example.test:team/sample.git", "HTTPS Git URL"],
+              ["git", "git://example.test/team/sample.git", "HTTPS"],
               ["git", "file:///srv/team/sample.git", "HTTPS"],
               ["git", "ext::sh -c touch% /tmp/pwned", "HTTPS"],
-              ["git", "--upload-pack=touch /tmp/pwned", "HTTPS Git URL"],
-              ["git", "https://user:token@example.test/team/sample.git", "username"],
-              ["git", "https://token@example.test/team/sample.git", "username"],
-              ["git", "https://example.test/team/sample.git?ref=main", "query"],
+              ["git", "--upload-pack=touch /tmp/pwned", "Git URL"],
+              ["git", "-oProxyCommand=x:team/sample.git", "Git URL"],
+              ["git", "ssh://-oProxyCommand=x/team/sample.git", "Git URL"],
+              ["git", "ssh://-user@example.test/team/sample.git", "Git URL"],
+              ["git", "ssh://git@-example.test/team/sample.git", "Git URL"],
+              ["git", "git@-example.test:team/sample.git", "Git URL"],
+              ["git", "git@example.test:-oProxyCommand=x/sample.git", "Git URL"],
+              ["git", "git@example.test:team/../sample.git", "Git URL"],
+              ["git", "ssh://git@example.test/team/../sample.git", "Git URL"],
+              ["git", "https://user:s3cret-token@example.test/team/sample.git", "username"],
+              ["git", "https://s3cret-token@example.test/team/sample.git", "username"],
+              ["git", "ssh://git:s3cret-pass@example.test/team/sample.git", "password"],
+              ["git", "ssh://git:@example.test/team/sample.git", "password"],
+              ["git", "git:s3cret-pass@example.test:team/sample.git", "password"],
+              ["git", "https://example.test/team/sample.git?token=s3cret-query", "query"],
+              ["git", "ssh://git@example.test/team/sample.git?token=s3cret-query", "query"],
+              ["git", "git@example.test:team/sample.git?token=s3cret-query", "query"],
+              ["git", "git@example.test:team/sample.git#main", "query"],
               ["git", "https://example.test/", "repository path"],
+              ["git", "ssh://git@example.test/", "repository path"],
+              ["git", "git@example.test:", "repository path"],
               ["github", source, "owner/repo"],
               ["github", "https://example.test/donnes/sample", "owner/repo"],
               ["github", "https://github.com/donnes/sample/tree/main", "owner/repo"],
@@ -499,9 +826,9 @@ describe("extension lifecycle and per-space setup", () => {
               ["github", "-donnes/sample", "owner/repo"],
             ] as const) {
               const call = kind === undefined ? { source: input } : { kind, source: input };
-              expect(yield* why(invoke("extensions.import", call)), `${kind} ${input}`).toContain(
-                reason,
-              );
+              const message = yield* why(invoke("extensions.import", call));
+              expect(message, `${kind} ${input}`).toContain(reason);
+              expect(message, `${kind} ${input}`).not.toContain("s3cret");
             }
             expect(
               yield* why(
