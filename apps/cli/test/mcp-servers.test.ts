@@ -1114,11 +1114,11 @@ describe("mcp servers", () => {
       }),
     );
     const running = !notes.exited().includes(pid);
-    const code = await kernel.restart().then(() => 0);
+    await kernel.restart();
     const exited = notes.exited().includes(pid);
     await kernel.run(invoke("mcp-servers.remove", { name: "stopping" }));
 
-    expect({ running, code, exited }).toEqual({ running: true, code: 0, exited: true });
+    expect({ running, exited }).toEqual({ running: true, exited: true });
   });
 
   it(
@@ -1602,12 +1602,12 @@ describe("mcp servers", () => {
         }),
       );
       remote.mode("hang-close");
-      const code = await kernel.restart().then(() => 0);
+      await kernel.restart();
       const ended = remote.log().includes("end session-1");
       remote.mode(undefined);
       await kernel.run(invoke("mcp-servers.remove", { name: "stopping-remote" }));
 
-      expect({ code, ended }).toEqual({ code: 0, ended: true });
+      expect(ended).toBe(true);
     },
   );
 });

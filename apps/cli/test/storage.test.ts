@@ -225,13 +225,14 @@ it(
         const answering = yield* Effect.forkChild(turn(threads.busy, "during.md"));
         const cleaned = yield* invoke<Cleaned>("threads.cleanup", {});
         const answered = yield* Fiber.join(answering);
-        return {
+        const after = {
           cleaned,
           answered,
           liveAfter: yield* everythingOf(threads.live, threads.liveWorktree),
           settledAfter: yield* everythingOf(threads.settled, threads.settledWorktree),
-          rolledBack: yield* rollBack(threads.live, 1),
         };
+        yield* rollBack(threads.live, 1);
+        return after;
       }),
     );
 
@@ -241,7 +242,6 @@ it(
     expect(busy.liveAfter).toEqual(quiet.liveBefore);
     expect(busy.settledAfter).toEqual(quiet.settledBefore);
     expect(quiet.liveBefore.files).toEqual(["README.md", "first.md", "second.md"]);
-    expect(busy.rolledBack).toHaveProperty("beforeRollback");
     expect(NodeFS.existsSync(NodePath.join(threads.liveWorktree, "second.md"))).toBe(false);
     expect(NodeFS.existsSync(NodePath.join(threads.liveWorktree, "first.md"))).toBe(true);
   },

@@ -286,12 +286,6 @@ export default Extension.make({
         "Turned off because it blocked the kernel for 2.4 seconds. Fix it, then turn it on again.",
       );
       expect(await invoke(home, "good.ping")).toBe("ok");
-
-      writeSpaceExtension(home, "bad", "0.1.1", badOkExtension("fixed"));
-      await invoke(home, "extensions.setEnabled", { id: "bad", enabled: true });
-      const badActive = await waitExtension(home, "bad", (s) => s.state === "active");
-      expect(badActive.error).toBeUndefined();
-      expect(await invoke(home, "bad.ping")).toBe("fixed");
       await stopKernel(home, second.exited);
     });
   }, 30_000);

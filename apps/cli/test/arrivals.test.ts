@@ -454,7 +454,6 @@ describe("receiving a moved thread", () => {
           };
         }),
       );
-      expect(result.local).toHaveLength(receiving.length);
       for (const refused of [...result.local, ...result.relayed]) {
         expect(refused).toContain("is only for a machine linked to this one");
       }

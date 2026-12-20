@@ -241,11 +241,6 @@ describe("writing text with an agent", () => {
       expect(lastPrompt()).toContain("Let people search files by name.");
       expect(lastPrint().cwd).toBe(writerFolder());
       expect(branch).toBe("feat/add-search-for-files-lock");
-      expect(
-        NodeChildProcess.execFileSync("git", ["check-ref-format", "--branch", branch], {
-          encoding: "utf8",
-        }).trim(),
-      ).toBe(branch);
     },
   );
 

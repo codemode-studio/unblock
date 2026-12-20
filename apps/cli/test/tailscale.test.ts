@@ -694,7 +694,6 @@ describe("the un command on a tailnet", () => {
     await firstError(other);
     const remote = await un(b.home, "run", "--machine", "a", "machines.devices");
 
-    const port = portOf(url);
     expect({
       pairing: { said: pairing.stdout.split("\n").slice(2), note: pairing.stderr },
       listed,
@@ -729,7 +728,6 @@ describe("the un command on a tailnet", () => {
       saved: [{ alias: "a", first: url, addresses: [{ url, route: "tailscale", order: 0 }] }],
       remote: [["device", "expiresAt", "id", "name", "route"]],
     });
-    expect(port).toBeGreaterThan(0);
   });
 
   it("sends nothing to a machine on the tailnet that doesn't answer as Unblock, and says why for each", async () => {
@@ -773,7 +771,7 @@ describe("the un command on a tailnet", () => {
   });
 
   it("refuses a name several machines share, listing their full names, sends nothing, and takes an exact full name over a first label", async () => {
-    const { a, b, url } = await tailnetOfTwo();
+    const { a, b } = await tailnetOfTwo();
     const shared = { ...fsearch, HostName: "unblock", Online: true };
     tailnet(b.home, {
       "status.json": status({
@@ -812,7 +810,6 @@ describe("the un command on a tailnet", () => {
       exact: ["unblock.example.ts.net"],
       requests: 0,
     });
-    expect(portOf(url)).toBeGreaterThan(0);
   });
 
   it("keeps a peer's name on its own row, escaping a newline or tab in it", async () => {

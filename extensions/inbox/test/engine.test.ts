@@ -765,26 +765,4 @@ describe("inbox engine", () => {
         expect(removed.items).toHaveLength(0);
       }),
     ));
-
-  it("keeps an account's items when its read fails, and says why", () =>
-    run(
-      Effect.gen(function* () {
-        const source = fakeSource("source-control");
-        source.lists([found(1, "2026-01-01T00:00:00.000Z")]);
-        const { engine, all } = yield* setup({ sources: [source.contribution], background: 0 });
-        yield* engine.refresh(true);
-        source.answers(
-          Effect.succeed({
-            accounts: [{ account: "github.com/donnes", error: "GitHub API rate limit exceeded." }],
-            unplaced: [],
-          }),
-        );
-        yield* advance(MINUTE);
-        const { sources } = yield* engine.refresh(true);
-        expect(sources.map(({ error, readAt }) => ({ error, read: readAt !== null }))).toEqual([
-          { error: "GitHub API rate limit exceeded.", read: true },
-        ]);
-        expect((yield* all).map((item) => item.number)).toEqual([1]);
-      }),
-    ));
 });

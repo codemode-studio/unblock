@@ -296,7 +296,6 @@ describe("spaces", () => {
           expect(crossSpaceMachine.code).toBe(1);
           expect(crossSpaceMachine.stderr).toContain("reaches other machines only through links");
 
-          // F3: non-default spaces isolate devices.json and links.json inside spaces/<id>/access/.
           expect(NodeFS.existsSync(NodePath.join(home, "spaces", "work", "data.db"))).toBe(true);
           expect(NodeFS.existsSync(NodePath.join(home, "spaces", "default", "data.db"))).toBe(true);
 

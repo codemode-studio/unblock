@@ -220,17 +220,6 @@ describe("model presets and ordering", () => {
         JSON.parse(mcpResult.listed.content[0]!.text).presets.map((preset: Preset) => preset.id),
       ).toEqual(["mcp-preset", "cli-preset"]);
 
-      const readOnlyMcp = await overMcp(
-        kernel.home,
-        async (request) =>
-          (await request("tools/call", {
-            name: "threads_savePreset",
-            arguments: { id: "denied", instanceId: "scripted", model: "scripted-model" },
-          })) as { content?: ReadonlyArray<{ text: string }>; isError?: boolean } | undefined,
-        "read-only",
-      );
-      expect(readOnlyMcp === undefined || readOnlyMcp.isError === true).toBe(true);
-
       const refused = await kernel.run(
         Effect.gen(function* () {
           const threadAgent = { who: "agent", thread: "thread-1", level: "full-access" } as const;

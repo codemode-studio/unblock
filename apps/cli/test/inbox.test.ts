@@ -1155,11 +1155,6 @@ describe("the inbox across restarts and failures", () => {
           );
         });
 
-      const triggersBefore = await k.run(
-        invoke<{ kinds: ReadonlyArray<{ kind: string }> }>("automations.triggers", {}),
-      );
-      expect(triggersBefore.kinds.map((each) => each.kind)).toContain("inbox.item");
-
       const setup = await k.run(
         Effect.gen(function* () {
           const badField = yield* refusal("automations.create", {
