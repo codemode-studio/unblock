@@ -458,6 +458,51 @@ describe("a thread's terminal", () => {
   );
 
   it(
+    "runs a command when the shell finishes starting after the foreground snapshot",
+    SLOW,
+    async () => {
+      const shell = NodePath.join(kernel.home, "sh");
+      const reached = NodePath.join(kernel.home, "reached");
+      const release = NodePath.join(kernel.home, "release");
+      NodeChildProcess.execFileSync("mkfifo", [reached, release]);
+      NodeFS.writeFileSync(
+        shell,
+        `#!${SYSTEM_SHELL}
+exec ${process.platform === "linux" ? "/bin/bash" : SYSTEM_SHELL} -c 'echo ready > "$1"; read -r start < "$2"; exec "$3"' launcher "${reached}" "${release}" "${SYSTEM_SHELL}"
+`,
+        { mode: 0o755 },
+      );
+      const configure = (value: string) =>
+        kernel.run(invoke("settings.set", { id: "terminal.shell", value }));
+      await configure(shell);
+      try {
+        const result = await kernel.run(
+          Effect.gen(function* () {
+            const { threadId } = yield* createThread(kernel.home, "shell-launcher");
+            const running = yield* invoke<Ran>("terminal.run", {
+              threadId,
+              command: "printf started",
+              timeoutSeconds: 5,
+            }).pipe(Effect.forkScoped);
+            yield* Effect.promise(() => NodeFS.promises.readFile(reached));
+            const { terminals } = yield* invoke<{
+              terminals: { foregroundProcess: string | null }[];
+            }>("terminal.list", { threadId });
+            yield* Effect.promise(() => NodeFS.promises.writeFile(release, "go\n"));
+            const ran = yield* Fiber.join(running);
+            yield* invoke("terminal.close", { threadId, terminalId: ran.terminalId });
+            return { ran, launcher: terminals[0]?.foregroundProcess };
+          }),
+        );
+        if (process.platform === "linux") expect(result.launcher).toBe("bash");
+        expect(result.ran).toMatchObject({ exitCode: 0, output: "started" });
+      } finally {
+        await configure(SYSTEM_SHELL);
+      }
+    },
+  );
+
+  it(
     "gives a shell the thread's credential only when its agent opened it, runs an agent's command in its own terminal unless it names another, and fences agents to their own thread",
     SLOW,
     async () => {

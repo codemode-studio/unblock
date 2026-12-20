@@ -713,9 +713,15 @@ export const make = (options: {
             let foreground = attached.process.pty?.foreground_process ?? null;
             let printed = attached.replay_base64 !== "";
             let held = false;
-            const ready = () =>
-              !openedHere || (printed && (!DAEMON_KNOWS_FOREGROUND || foreground === shell));
-            const type = Effect.gen(function* () {
+            const typeWhenReady = Effect.gen(function* () {
+              if (openedHere) {
+                if (!printed) return;
+                if (DAEMON_KNOWS_FOREGROUND && foreground !== shell) {
+                  const current = yield* find(input.threadId, terminal.terminalId);
+                  foreground = current.pty?.foreground_process ?? null;
+                  if (foreground !== shell) return;
+                }
+              }
               if (foreground && foreground !== shell) {
                 return yield* fail(
                   `Terminal ${terminal.terminalId} is running ${foreground}. Wait for it to end, or read it with terminal.read.`,
@@ -733,7 +739,7 @@ export const make = (options: {
               });
               typed = true;
             });
-            if (ready()) yield* type;
+            yield* typeWhenReady;
             const step = (
               event: Daemon.StreamEvent,
             ): Effect.Effect<Ran | undefined, Command.Failure> => {
@@ -754,7 +760,9 @@ export const make = (options: {
                 case "exited":
                   return fail(`Terminal ${terminal.terminalId}'s shell exited during the command.`);
               }
-              return typed || !ready() ? Effect.undefined : Effect.as(type, undefined);
+              if (typed || (event.type !== "output" && foreground !== shell))
+                return Effect.undefined;
+              return Effect.as(typeWhenReady, undefined);
             };
             return yield* events.pipe(
               Stream.mapError(explain),
