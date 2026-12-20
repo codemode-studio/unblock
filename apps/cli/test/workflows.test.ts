@@ -616,11 +616,16 @@ describe("workflows", () => {
   });
 
   it(
-    "goes on with an agent step on the same thread after each of three un stops, stops that turn when cancelled, and pauses at a person's Stop",
+    "resends an agent step after each of three stops with thread continuation off, cancels the active turn and respects a person's Stop",
     { timeout: 300_000 },
     async () => {
+      const id = "threads.continueAfterRestart";
+      onTestFinished(async () => {
+        await run(invoke("settings.reset", { id }));
+      });
       const { runId, threadId, cancelled, cancelledThread } = await run(
         Effect.gen(function* () {
+          yield* invoke("settings.set", { id, value: false });
           const folder = repository(NodePath.join(home, "bot-box"));
           const { project } = yield* invoke<{ project: { id: string } }>("projects.add", {
             folder,
@@ -686,19 +691,29 @@ describe("workflows", () => {
           const done = yield* untilRun(runId, (each) => each.status === "completed");
           const steps = (yield* get(runId)).steps;
 
+          const { recentRuns } = yield* invoke<{ recentRuns: ReadonlyArray<{ runId: string }> }>(
+            "threads.read",
+            { threadId, runLimit: 10 },
+          );
           const stopped = yield* start("agent", { project: NodePath.join(home, "bot-box") });
           yield* invoke("scripted.next-turn", { workflowRunId: stopped });
           const [step] = (yield* get(stopped)).steps;
           yield* invoke("threads.interrupt", { threadId: step?.threadId ?? "" });
           const paused = yield* untilRun(stopped, (each) => each.status === "paused");
           yield* invoke("workflows.cancel", { runId: stopped });
-          return { done, steps, paused };
+          return { done, steps, paused, recentRuns };
         }),
       );
       for (const each of resent) {
         expect(each.text).toMatch(/cut off when Unblock restarted.*Review what changed\./s);
       }
       expect(new Set(resent.map((each) => each.runId)).size).toBe(3);
+      expect(ended.recentRuns.map((each) => each.runId)).toEqual([
+        turn.runId,
+        second.runId,
+        result.turn.runId,
+        expect.any(String),
+      ]);
       expect(result.stoppedAgain).toBe("interrupted");
       expect(ended.done.result).toBe("Reviewed after a restart.");
       expect(ended.steps.map((step) => step.threadId)).toEqual([threadId]);
@@ -707,10 +722,10 @@ describe("workflows", () => {
   );
 
   it(
-    "follows the turn threads continue after a crash instead of sending the step again",
+    "follows completed and cancelled agent steps across thread continuations after a crash",
     { timeout: 180_000 },
     async () => {
-      const { runId, threadId } = await run(
+      const { runId, threadId, cancelled, cancelledThread } = await run(
         Effect.gen(function* () {
           const folder = repository(NodePath.join(home, "configs"));
           const { project } = yield* invoke<{ project: { id: string } }>("projects.add", {
@@ -721,7 +736,16 @@ describe("workflows", () => {
           const [step] = (yield* get(started)).steps;
           const stepThread = step?.threadId ?? "";
           yield* turnRunning(stepThread);
-          return { runId: started, threadId: stepThread };
+          const other = yield* start("agent", { project: project.id });
+          yield* invoke("scripted.next-turn", { workflowRunId: other });
+          const otherThread = (yield* get(other)).steps[0]?.threadId ?? "";
+          yield* turnRunning(otherThread);
+          return {
+            runId: started,
+            threadId: stepThread,
+            cancelled: other,
+            cancelledThread: otherThread,
+          };
         }),
       );
       await killKernel();
@@ -731,6 +755,16 @@ describe("workflows", () => {
           yield* ready;
           const turn = yield* invoke<{ turn: number; text: string }>("scripted.next-turn", {
             threadId,
+          });
+          const resumed = yield* invoke<{ text: string }>("scripted.next-turn", {
+            threadId: cancelledThread,
+          });
+          yield* turnRunning(cancelledThread);
+          yield* invoke("workflows.cancel", { runId: cancelled });
+          yield* untilRun(cancelled, (each) => each.status === "cancelled");
+          const stopped = yield* invoke<{ status: string }>("threads.wait", {
+            threadId: cancelledThread,
+            timeoutSeconds: 5,
           });
           yield* invoke("scripted.text", {
             turn: turn.turn,
@@ -744,9 +778,11 @@ describe("workflows", () => {
             "threads.read",
             { threadId, runLimit: 10 },
           );
-          return { turn, done, runs: read.recentRuns.map((each) => each.status) };
+          return { resumed, stopped, turn, done, runs: read.recentRuns.map((each) => each.status) };
         }),
       );
+      expect(result.resumed.text).toContain("Continue where you left off.");
+      expect(result.stopped.status).toBe("interrupted");
       expect(result.turn.text).toContain("Continue where you left off.");
       expect(result.done.result).toBe("Reviewed after a crash.");
       expect(result.runs).toHaveLength(2);

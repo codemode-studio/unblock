@@ -326,13 +326,14 @@ const SubmitOutput = Command.make("threads.submitOutput", {
 const Interrupt = Command.make("threads.interrupt", {
   title: "Stop a run",
   description:
-    "Stops a thread's running run, or the run runId names. A message sent but not yet started is held instead, until threads.startQueued; when there is neither, it says no_active_run. With holdQueue the queued messages wait instead of starting, until threads.startQueued. Omit threadId for this thread.",
+    "Stops the active run or the one named by runId. With followRestart, stops that run's continuation. Holds a pending send until threads.startQueued. Returns no_active_run if idle. With holdQueue, also holds queued messages. Omit threadId for this thread.",
   access: "write",
   expose: ["palette", "cli", "agent"],
   acceptsLinks: true,
   input: Schema.Struct({
     threadId: OwnThreadId,
     runId: Schema.optional(RunId),
+    followRestart: Schema.optional(Schema.Boolean),
     reason: RunInterrupt.reason,
     holdQueue: Schema.optional(Schema.Boolean),
   }),
@@ -1237,6 +1238,9 @@ export const register = Effect.fnUntraced(function* (
       const threadId = yield* threadOf(caller, input.threadId);
       yield* ownThreadOrTask(caller, threadId);
       const thread = yield* changeable(caller, threadId);
+      if (input.followRestart && (input.runId === undefined || input.holdQueue)) {
+        return yield* refuse("Use followRestart with runId and without holdQueue.");
+      }
       if (input.holdQueue === true) {
         const { runs } = yield* threads
           .getProjectThreadRecords({ projectId: thread.projectId, threadId }, ["runs"], {
@@ -1264,7 +1268,9 @@ export const register = Effect.fnUntraced(function* (
           projectId: thread.projectId,
           commandId: CommandId.make(newId("command")),
           threadId,
-          ...(input.runId === undefined ? {} : { runId: input.runId }),
+          ...(input.runId === undefined
+            ? {}
+            : { runId: input.runId, followRestart: input.followRestart === true }),
           ...(input.reason === undefined ? {} : { reason: input.reason }),
         })
         .pipe(Effect.mapError(failure));

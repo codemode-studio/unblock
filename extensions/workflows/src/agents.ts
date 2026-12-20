@@ -239,7 +239,7 @@ export const make = Effect.fnUntraced(function* (options: Options) {
             threadId: thread.threadId,
             ...(thread.turnId === undefined
               ? {}
-              : { runId: turn?.current_run_id ?? thread.turnId }),
+              : { runId: turn?.current_run_id ?? thread.turnId, followRestart: true }),
           },
           Interrupted,
         );
