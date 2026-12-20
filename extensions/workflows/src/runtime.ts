@@ -195,7 +195,7 @@ export const make = Effect.fnUntraced(function* (options: Options) {
   );
   const primitives = (runId: string) =>
     primitivesOf(options.maxSteps, (command, input) =>
-      Effect.flatMap(levelOf(runId), (level) =>
+      Effect.flatMap(Effect.andThen(Effect.yieldNow, levelOf(runId)), (level) =>
         options.calls.run(command, input, { who: "automation", level }),
       ).pipe(Effect.annotateLogs({ workflowRun: runId })),
     );
