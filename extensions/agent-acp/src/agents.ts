@@ -1,6 +1,8 @@
 import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
+import { expandHomePath } from "@unblock/provider-core/server/pathExpansion";
 import * as Schema from "effect/Schema";
 
 /** An agent that speaks ACP on its standard input and output. */
@@ -130,28 +132,34 @@ export const chosen = (
   enabled: ReadonlyArray<string>,
   custom: typeof Custom.Type,
 ): ReadonlyArray<Chosen> => {
-  const own = custom.map((agent) => {
+  const seenOwn = new Set<string>();
+  const own: Array<Chosen> = [];
+  for (const agent of custom) {
+    if (seenOwn.has(agent.id)) continue;
+    seenOwn.add(agent.id);
     const knownMatch = KNOWN.find((item) => item.id === agent.id);
     const description = agent.description ?? knownMatch?.description;
-    return {
+    const program =
+      agent.program.trim() || (knownMatch ? programs[agent.id]?.trim() || knownMatch.program : "");
+    own.push({
       id: agent.id,
       name: agent.name,
-      program: agent.program,
+      program,
       arguments: agent.arguments ?? knownMatch?.arguments ?? [],
       ...(description !== undefined ? { description } : {}),
       ...(agent.accentColor !== undefined ? { accentColor: agent.accentColor } : {}),
       ...(knownMatch?.driver !== undefined ? { driver: knownMatch.driver } : {}),
       known: false,
       on: true,
-    };
-  });
+    });
+  }
   const known = KNOWN.flatMap((agent) =>
-    own.some((mine) => mine.id === agent.id)
+    seenOwn.has(agent.id)
       ? []
       : [
           {
             ...agent,
-            program: programs[agent.id] || agent.program,
+            program: programs[agent.id]?.trim() || agent.program,
             known: true,
             on: enabled.includes(agent.id),
           },
@@ -170,11 +178,18 @@ const runnable = (file: string) => {
 };
 
 /** Where `program` runs from: itself when it names a path, else the first match on PATH. */
-export const locate = (program: string, path = process.env.PATH ?? "") => {
-  if (program.includes("/")) return runnable(program) ? program : undefined;
+export const locate = (
+  program: string,
+  path = process.env.PATH ?? "",
+  home = process.env.HOME || NodeOS.homedir(),
+) => {
+  const trimmed = program.trim();
+  if (!trimmed) return undefined;
+  const expanded = expandHomePath(trimmed, home);
+  if (expanded.includes("/")) return runnable(expanded) ? expanded : undefined;
   for (const folder of path.split(NodePath.delimiter)) {
     if (folder === "") continue;
-    const file = NodePath.join(folder, program);
+    const file = NodePath.join(folder, expanded);
     if (runnable(file)) return file;
   }
   return undefined;

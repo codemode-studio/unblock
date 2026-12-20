@@ -527,7 +527,10 @@ fn open_provider_settings() -> (Runtime<Window>, Receiver<Value>) {
             "machines.status",
             json!({"machine":"local","name":"Studio"}),
         ),
-        ("spaces.current", json!({"space":{"id":"personal","name":"Personal"}})),
+        (
+            "spaces.current",
+            json!({"space":{"id":"personal","name":"Personal"}}),
+        ),
         ("machines.links", json!({"links":[]})),
     ] {
         reply(&mut rt, &next_page_rpc(&rx, name), value);
@@ -543,6 +546,7 @@ fn open_provider_settings() -> (Runtime<Window>, Receiver<Value>) {
           {"id":"agent-codex.program","extensionId":"agent-codex","title":"Executable","schema":{"type":"string"},"default":"codex","value":"codex","layer":"default","ui":{"page":"providers","mono":true}},
           {"id":"agent-codex.launchArguments","extensionId":"agent-codex","title":"Launch arguments","schema":{"type":"string"},"default":"","value":"","layer":"default","ui":{"page":"providers","mono":true}},
           {"id":"agent-claude.program","extensionId":"agent-claude","title":"Executable","schema":{"type":"string"},"default":"claude","value":"claude","layer":"default","ui":{"page":"providers","mono":true}},
+          {"id":"agent-claude.instances","extensionId":"agent-claude","value":[{"id":"claudeAgent","name":"Claude Code","home":"~/Work profile","program":"~/bin/claude-dev"}],"layer":"space","ui":{"page":"providers","hidden":true}},
         ]),
     );
     reply(&mut rt, &ui, standard_settings_ui());
@@ -564,6 +568,19 @@ fn open_provider_settings() -> (Runtime<Window>, Receiver<Value>) {
         setup_catalog(),
     );
     (rt, rx)
+}
+
+#[test]
+fn provider_login_uses_the_selected_spaces_executable_and_account_folder() {
+    let (mut rt, _rx) = open_provider_settings();
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    setup_click(&mut rt, "provider-claudeAgent");
+    setup_click(&mut rt, "provider-copy-command");
+    assert_eq!(
+        clipboard.content().unwrap().text(),
+        r#"CLAUDE_CONFIG_DIR="$HOME"/'Work profile' "$HOME"/bin/claude-dev auth login"#
+    );
 }
 
 #[test]
@@ -745,7 +762,7 @@ fn providers_hide_account_details_again_when_selection_changes_and_use_the_live_
         "agent-claude.instances"
     );
     assert_eq!(
-        save_instance["params"]["input"]["value"][0]["accentColor"],
+        save_instance["params"]["input"]["value"][1]["accentColor"],
         "blue"
     );
     reply(

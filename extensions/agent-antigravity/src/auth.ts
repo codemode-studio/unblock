@@ -15,8 +15,10 @@ import * as HostProcess from "@unblock/orchestration-shared/HostProcess";
 import { resolveSpawnCommand } from "@unblock/orchestration-shared/shell";
 import * as AcpSessionRuntime from "@unblock/provider-acp/server/AcpSessionRuntime";
 import type { ProviderAuthController } from "@unblock/provider-core/server/auth";
+import { expandHomePath } from "@unblock/provider-core/server/pathExpansion";
 import * as ProviderAuthFlow from "@unblock/provider-core/server/providerAuthFlow";
 import * as Deferred from "effect/Deferred";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -101,7 +103,10 @@ const buildEnvironment = (chosen: Chosen, manual: boolean) =>
       ...base
     } = yield* HostProcess.Environment;
     const caBundle = resolveLinuxCaBundle(base);
-    const customHome = chosen.home.trim();
+    const trimmedHome = chosen.home.trim();
+    const customHome = trimmedHome
+      ? expandHomePath(trimmedHome, yield* HostProcess.HomeDirectory)
+      : "";
     const env: NodeJS.ProcessEnv = {
       ...base,
       AGY_CLI_DISABLE_AUTO_UPDATE: "true",
@@ -131,9 +136,11 @@ export const makeAntigravityAuth = Effect.fn("AntigravityAuth.make")(function* (
   const path = yield* Path.Path;
   const platform = yield* HostProcess.Platform;
   const homeDir = yield* HostProcess.HomeDirectory;
-  const authContext = yield* Effect.context<
-    ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path
-  >();
+  const controllerScope = yield* Effect.scope;
+  const authContext = Context.make(ChildProcessSpawner.ChildProcessSpawner, spawner).pipe(
+    Context.add(FileSystem.FileSystem, fileSystem),
+    Context.add(Path.Path, path),
+  );
 
   const failure = (operation: string, detail: string, cause?: unknown) =>
     new ProviderSetupError({
@@ -148,7 +155,7 @@ export const makeAntigravityAuth = Effect.fn("AntigravityAuth.make")(function* (
     context: ProviderAuthFlow.ProviderAuthFlowContext,
   ) {
     const chosen = options.getChosen();
-    const program = chosen.program.trim() || "agy";
+    const program = expandHomePath(chosen.program.trim() || "agy", homeDir);
     const directory = yield* fileSystem
       .makeTempDirectoryScoped({ prefix: "unblock-agy-login-" })
       .pipe(
@@ -210,7 +217,9 @@ export const makeAntigravityAuth = Effect.fn("AntigravityAuth.make")(function* (
       changePending = false;
       return options.onChanged;
     });
-    yield* Effect.addFinalizer(() => reportChange);
+    yield* Effect.addFinalizer(() =>
+      reportChange.pipe(Effect.forkIn(controllerScope), Effect.asVoid),
+    );
 
     const args = manual ? ["login", "--no-browser"] : ["login"];
     const resolved = yield* resolveSpawnCommand(program, args, { env }).pipe(
@@ -324,7 +333,7 @@ export const makeAntigravityAuth = Effect.fn("AntigravityAuth.make")(function* (
   const logout = Effect.scoped(
     Effect.gen(function* () {
       const chosen = options.getChosen();
-      const program = chosen.program.trim() || "agy";
+      const program = expandHomePath(chosen.program.trim() || "agy", homeDir);
       const env = yield* buildEnvironment(chosen, true);
       const args = ["acp", ...splitLaunchArguments(chosen.launchArguments)];
       const resolved = yield* resolveSpawnCommand(program, args, { env }).pipe(

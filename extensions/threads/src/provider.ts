@@ -16,10 +16,50 @@ import type { ProviderUsageLimitsReport } from "@unblock/provider-core/server/sn
 import { applyUsageLimitsUpdate, makeUsageLimits } from "@unblock/provider-core/server/usageLimits";
 import { ExtensionPoint } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
+
+export const InstanceEntry = Schema.Struct({
+  id: Schema.String.check(Schema.isPattern(/^[a-zA-Z][a-zA-Z0-9_-]{0,47}$/)),
+  name: Schema.String,
+  accentColor: Schema.optional(Schema.String),
+  program: Schema.optional(Schema.String),
+  launchArguments: Schema.optional(Schema.String),
+  home: Schema.optional(Schema.String),
+});
+
+export const resolveInstances = (
+  base: { readonly id: ProviderInstanceId; readonly name: string },
+  defaultProgram: string,
+  input: {
+    readonly program: string;
+    readonly launchArguments: string;
+    readonly home: string;
+    readonly instances: ReadonlyArray<typeof InstanceEntry.Type>;
+  },
+) => {
+  const program = input.program.trim() || defaultProgram;
+  const primary = input.instances.find((item) => item.id === base.id) ?? base;
+  const entries = new Map<string, typeof InstanceEntry.Type>([[base.id, primary]]);
+  for (const item of input.instances) {
+    if (!entries.has(item.id)) entries.set(item.id, item);
+  }
+  return Array.from(entries.values(), (item) => ({
+    identity: {
+      id: ProviderInstanceId.make(item.id),
+      name: item.name.trim() || (item.id === base.id ? base.name : item.id),
+      ...(item.accentColor ? { accentColor: item.accentColor } : {}),
+    },
+    chosen: {
+      program: item.program?.trim() || program,
+      launchArguments: item.launchArguments ?? input.launchArguments,
+      home: (item.home ?? (item.id === base.id ? input.home : "")).trim(),
+    },
+  }));
+};
 
 /** An agent a thread can run, as a client lists it. */
 export const Descriptor = Schema.Struct({
@@ -125,6 +165,12 @@ export const reportedUsageLimits = () => {
     usageLimits: Effect.sync(() => current),
   };
 };
+
+export const refreshOnAuthChange = (refresh: Effect.Effect<void>, outer: Scope.Scope) =>
+  refresh.pipe(
+    Effect.forkIn(outer),
+    Effect.flatMap((fiber) => Effect.interruptible(Fiber.join(fiber))),
+  );
 
 /**
  * Defers building a provider's auth controller until the first sign-in, sign-out or

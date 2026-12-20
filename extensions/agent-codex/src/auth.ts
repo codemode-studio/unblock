@@ -8,6 +8,7 @@ import {
 import * as HostProcess from "@unblock/orchestration-shared/HostProcess";
 import { withCodexAppServerClient } from "@unblock/orchestration/provider/CodexProvider";
 import type { ProviderAuthController } from "@unblock/provider-core/server/auth";
+import { expandHomePath } from "@unblock/provider-core/server/pathExpansion";
 import * as ProviderAuthFlow from "@unblock/provider-core/server/providerAuthFlow";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -56,9 +57,10 @@ export const makeCodexAuth = Effect.fn("CodexAuth.make")(function* (options: {
   const openClient = (operation: string) =>
     Effect.gen(function* () {
       const settings = options.getSettings();
+      const home = yield* HostProcess.HomeDirectory;
       const environment = yield* HostProcess.Environment;
       const { client } = yield* withCodexAppServerClient({
-        binaryPath: settings.binaryPath,
+        binaryPath: expandHomePath(settings.binaryPath, home),
         homePath: settings.homePath || undefined,
         launchArgs: settings.launchArgs || undefined,
         environment,

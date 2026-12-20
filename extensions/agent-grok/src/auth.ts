@@ -12,8 +12,10 @@ import {
 import * as HostProcess from "@unblock/orchestration-shared/HostProcess";
 import { resolveSpawnCommand } from "@unblock/orchestration-shared/shell";
 import type { ProviderAuthController } from "@unblock/provider-core/server/auth";
+import { expandHomePath } from "@unblock/provider-core/server/pathExpansion";
 import * as ProviderAuthFlow from "@unblock/provider-core/server/providerAuthFlow";
 import * as Deferred from "effect/Deferred";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -55,7 +57,10 @@ const buildEnvironment = (chosen: Chosen) =>
       [THREAD_SOCKET_ENV]: _socket,
       ...base
     } = yield* HostProcess.Environment;
-    const customHome = chosen.home.trim();
+    const trimmedHome = chosen.home.trim();
+    const customHome = trimmedHome
+      ? expandHomePath(trimmedHome, yield* HostProcess.HomeDirectory)
+      : "";
     return {
       ...base,
       GROK_DISABLE_AUTOUPDATER: "1",
@@ -100,9 +105,11 @@ export const makeGrokAuth = Effect.fn("GrokAuth.make")(function* (options: {
   const path = yield* Path.Path;
   const platform = yield* HostProcess.Platform;
   const homeDir = yield* HostProcess.HomeDirectory;
-  const authContext = yield* Effect.context<
-    ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path
-  >();
+  const controllerScope = yield* Effect.scope;
+  const authContext = Context.make(ChildProcessSpawner.ChildProcessSpawner, spawner).pipe(
+    Context.add(FileSystem.FileSystem, fileSystem),
+    Context.add(Path.Path, path),
+  );
 
   const failure = (operation: string, detail: string, cause?: unknown) =>
     new ProviderSetupError({
@@ -117,7 +124,7 @@ export const makeGrokAuth = Effect.fn("GrokAuth.make")(function* (options: {
     context: ProviderAuthFlow.ProviderAuthFlowContext,
   ) {
     const chosen = options.getChosen();
-    const program = chosen.program.trim() || "grok";
+    const program = expandHomePath(chosen.program.trim() || "grok", homeDir);
     const useDevice = methodId === "device" || context.callbackMode === "client";
     const directory = yield* fileSystem
       .makeTempDirectoryScoped({ prefix: "unblock-grok-login-" })
@@ -171,7 +178,9 @@ export const makeGrokAuth = Effect.fn("GrokAuth.make")(function* (options: {
       changePending = false;
       return options.onChanged;
     });
-    yield* Effect.addFinalizer(() => reportChange);
+    yield* Effect.addFinalizer(() =>
+      reportChange.pipe(Effect.forkIn(controllerScope), Effect.asVoid),
+    );
 
     const args = useDevice ? ["login", "--device-auth"] : ["login", "--oauth"];
     const resolved = yield* resolveSpawnCommand(program, args, { env }).pipe(
@@ -275,7 +284,7 @@ export const makeGrokAuth = Effect.fn("GrokAuth.make")(function* (options: {
   const logout = Effect.scoped(
     Effect.gen(function* () {
       const chosen = options.getChosen();
-      const program = chosen.program.trim() || "grok";
+      const program = expandHomePath(chosen.program.trim() || "grok", homeDir);
       const env = yield* buildEnvironment(chosen);
       const resolved = yield* resolveSpawnCommand(program, ["logout"], { env }).pipe(
         Effect.mapError((cause) =>

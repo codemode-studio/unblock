@@ -91,4 +91,29 @@ describe("the availability probe", () => {
     assert.strictEqual(descriptor.accentColor, "green");
     assert.strictEqual(descriptor.available, true);
   });
+
+  it.effect("expands a leading tilde in agent-codex.program when probing", () =>
+    Effect.gen(function* () {
+      const home = scratchFolder();
+      const bin = NodePath.join(home, "bin");
+      NodeFS.mkdirSync(bin, { recursive: true });
+      const target = NodePath.join(bin, "my-codex");
+      NodeFS.symlinkSync(FAKE_CODEX, target);
+      const probed = yield* probe(
+        settingsFor({ program: "~/bin/my-codex", launchArguments: "", home: "~/.codex-work" }),
+      ).pipe(
+        Effect.scoped,
+        Effect.provideService(HostProcess.Environment, {
+          PATH: NODE_FOLDER,
+          HOME: home,
+          FAKE_CODEX_STATE: home,
+        }),
+        Effect.provideService(HostProcess.HomeDirectory, home),
+        Effect.provide(NodeServices.layer),
+      );
+      assert.strictEqual(probed.installed, true);
+      assert.strictEqual(probed.version, "0.200.0");
+      assert.strictEqual(probed.reason, undefined);
+    }),
+  );
 });

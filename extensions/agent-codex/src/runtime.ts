@@ -13,6 +13,7 @@ import { DEFAULT_TEXT_GENERATION_MODEL } from "@unblock/orchestration-contracts"
 import * as HostProcess from "@unblock/orchestration-shared/HostProcess";
 import * as TextWriter from "@unblock/orchestration/host/text-writer";
 import * as CodexAdapterV2 from "@unblock/orchestration/orchestration/Adapters/CodexAdapterV2";
+import { expandHomePath } from "@unblock/provider-core/server/pathExpansion";
 import type { ProviderUsageLimitsReport } from "@unblock/provider-core/server/snapshot";
 import { applyCodexModelCatalog } from "@unblock/orchestration/provider/codexModelCatalog";
 import { checkCodexProviderStatus } from "@unblock/orchestration/provider/CodexProvider";
@@ -36,8 +37,13 @@ const signIn = (settings: CodexSettings) => {
 };
 
 export const probe = Effect.fn("agent-codex.probe")(function* (settings: CodexSettings) {
+  const home = yield* HostProcess.HomeDirectory;
+  const resolved: CodexSettings = {
+    ...settings,
+    binaryPath: expandHomePath(settings.binaryPath, home),
+  };
   const draft = yield* checkCodexProviderStatus(
-    settings,
+    resolved,
     undefined,
     yield* HostProcess.Environment,
   );
@@ -51,15 +57,15 @@ export const probe = Effect.fn("agent-codex.probe")(function* (settings: CodexSe
     ...(draft.usageLimits === undefined ? {} : { usageLimits: draft.usageLimits }),
   };
   if (!draft.installed) {
-    return { ...checked, reason: missing(settings.binaryPath) } satisfies Probed;
+    return { ...checked, reason: missing(resolved.binaryPath) } satisfies Probed;
   }
   if (draft.auth.status === "unauthenticated") {
-    return { ...checked, reason: signIn(settings) } satisfies Probed;
+    return { ...checked, reason: signIn(resolved) } satisfies Probed;
   }
   if (draft.status === "error") {
     return {
       ...checked,
-      reason: draft.message ?? `${settings.binaryPath} could not be checked.`,
+      reason: draft.message ?? `${resolved.binaryPath} could not be checked.`,
     } satisfies Probed;
   }
   return checked;
@@ -99,6 +105,10 @@ export const textGenerationFor = (settings: CodexSettings, identity: Identity = 
       [THREAD_SOCKET_ENV]: _socket,
       ...environment
     } = yield* HostProcess.Environment;
-    const codex = yield* makeCodexTextGeneration(settings, environment);
+    const home = yield* HostProcess.HomeDirectory;
+    const codex = yield* makeCodexTextGeneration(
+      { ...settings, binaryPath: expandHomePath(settings.binaryPath, home) },
+      environment,
+    );
     return TextWriter.withDefaultModel(codex, smallModel(identity));
   });

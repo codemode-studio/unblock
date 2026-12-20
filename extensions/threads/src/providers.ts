@@ -111,6 +111,16 @@ export const make = Effect.gen(function* () {
       Effect.suspend(() => catchUp).pipe(
         Effect.andThen(Effect.sync(() => authControllers.get(id))),
       ),
+    authChanges: (id: string) =>
+      Stream.unwrap(
+        Effect.as(
+          Effect.suspend(() => catchUp),
+          SubscriptionRef.changes(shownRef),
+        ),
+      ).pipe(
+        Stream.map(() => authControllers.get(id)),
+        Stream.changes,
+      ),
     /** Why no agent with this id can start a session, as the agent's extension put it. */
     reasonFor: (id: string) => {
       const withId = listed.filter((descriptor) => descriptor.id === id);

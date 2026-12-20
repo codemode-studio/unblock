@@ -125,4 +125,34 @@ esac`),
       });
     }),
   );
+
+  it.effect("expands a leading tilde in agent-claude.program when probing", () =>
+    Effect.gen(function* () {
+      const home = fakePath();
+      const bin = NodePath.join(home, "bin");
+      NodeFS.mkdirSync(bin, { recursive: true });
+      NodeFS.writeFileSync(
+        NodePath.join(bin, "my-claude"),
+        `#!/bin/sh
+case "$1" in
+  --version) echo "2.1.400 (Claude Code)" ;;
+  auth) echo '{"loggedIn": true, "email": "tilde@monodrive.invalid", "subscriptionType": "pro"}' ;;
+esac
+`,
+        { mode: 0o755 },
+      );
+      const probed = yield* probe(
+        settingsFor({ program: "~/bin/my-claude", launchArguments: "", home: "" }),
+      ).pipe(
+        Effect.provideService(HostProcess.Environment, { PATH: "" }),
+        Effect.provideService(HostProcess.HomeDirectory, home),
+        Effect.provide(NodeServices.layer),
+      );
+      assert.deepStrictEqual(probed, {
+        version: "2.1.400",
+        installed: true,
+        auth: { status: "authenticated", label: "Claude Pro", email: "tilde@monodrive.invalid" },
+      });
+    }),
+  );
 });

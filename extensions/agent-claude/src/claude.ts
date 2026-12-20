@@ -5,7 +5,7 @@ import {
   type OrchestrationV2ProviderCapabilities,
   type ProviderAuthMethod,
   ProviderDriverKind,
-  ProviderInstanceId,
+  type ProviderInstanceId,
   type ServerProviderAuth,
   type ServerProviderUsageLimits,
 } from "@unblock/orchestration-contracts";

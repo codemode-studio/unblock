@@ -141,6 +141,13 @@ function status(provider) {
   return "Ready";
 }
 
+function quotePath(path) {
+  const value = path.trim();
+  if (value === "~") return '"$HOME"';
+  if (value.startsWith("~/")) return '"$HOME"/' + quote(value.slice(2));
+  return quote(value);
+}
+
 function quote(value) {
   return /^[a-zA-Z0-9_./-]+$/.test(value) ? value : "'" + value.replaceAll("'", "'\\''") + "'";
 }
@@ -170,19 +177,26 @@ function descriptionOf(provider) {
   return provider.description || acpDescriptions[provider.id] || "ACP coding agent";
 }
 
-function loginFor(provider, preferences, customHome) {
+function loginFor(provider, preferences, instance) {
   const info = runtimeFor(provider);
   if (info) {
-    const home = customHome ?? (info.defaultInstance ? preferences[info.extension + ".home"] : "");
-    const program = preferences[info.extension + ".program"] || info.program;
+    const home =
+      instance?.home ?? (info.defaultInstance ? preferences[info.extension + ".home"] : "");
+    const program =
+      instance?.program?.trim() || preferences[info.extension + ".program"]?.trim() || info.program;
     return {
-      text: (home ? info.home + "=" + quote(home) + " " : "") + quote(program) + info.login,
+      text:
+        (home?.trim() ? info.home + "=" + quotePath(home) + " " : "") +
+        quotePath(program) +
+        info.login,
     };
   }
   if (!acp(provider)) return null;
-  const custom = preferences[acpAgentsKey]?.find((a) => a.id === provider.id);
-  const program = custom?.program || preferences["agent-acp.programs"]?.[provider.id];
-  if (program) return { text: quote(program) };
+  const programs = preferences["agent-acp.programs"] ?? {};
+  const program =
+    instance?.program?.trim() ||
+    (Object.hasOwn(programs, provider.id) && programs[provider.id]?.trim());
+  if (program) return { text: quotePath(program) };
   if (["copilot", "opencode", "gemini"].includes(provider.id)) return { text: provider.id };
   return null;
 }
@@ -1435,7 +1449,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
 
   function signIn(p) {
     const cfg = instanceConfigFor(p);
-    const command = loginFor(p, ctx.preferences ?? {}, cfg?.home);
+    const command = loginFor(p, ctx.preferences ?? {}, cfg);
     const hidden = command?.private && revealed !== "command";
     return col({ w: "full", gap: 10, shrink: false }, [
       checkedAccount
@@ -2499,7 +2513,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
     function resetModel(id, key, title) {
       if (ctx.spaceLayer === "space") {
         if (modelSetting(id)?.layer !== "space") return null;
-        title = "Use machine default";
+        title = "Inherit from All spaces";
       } else if (modelSetting(id)?.layer === "space" || !modelValue(id)) return null;
       return { key, title, onPress: () => saveModel(id) };
     }

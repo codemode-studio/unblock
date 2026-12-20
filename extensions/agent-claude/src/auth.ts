@@ -13,8 +13,10 @@ import {
 } from "@unblock/orchestration/provider/Drivers/ClaudeHome";
 import type { ProviderAuthController } from "@unblock/provider-core/server/auth";
 import { collectUint8StreamText } from "@unblock/provider-core/server/collectStreamText";
+import { expandHomePath } from "@unblock/provider-core/server/pathExpansion";
 import * as ProviderAuthFlow from "@unblock/provider-core/server/providerAuthFlow";
 import * as Deferred from "effect/Deferred";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -90,9 +92,11 @@ export const makeClaudeAuth = Effect.fn("ClaudeAuth.make")(function* (options: {
   const path = yield* Path.Path;
   const platform = yield* HostProcess.Platform;
   const home = yield* HostProcess.HomeDirectory;
-  const authContext = yield* Effect.context<
-    ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path
-  >();
+  const controllerScope = yield* Effect.scope;
+  const authContext = Context.make(ChildProcessSpawner.ChildProcessSpawner, spawner).pipe(
+    Context.add(FileSystem.FileSystem, fileSystem),
+    Context.add(Path.Path, path),
+  );
 
   const failure = (operation: string, detail: string, cause?: unknown) =>
     new ProviderSetupError({
@@ -108,7 +112,7 @@ export const makeClaudeAuth = Effect.fn("ClaudeAuth.make")(function* (options: {
     env: NodeJS.ProcessEnv,
     cwd: string,
   ) {
-    const command = yield* resolveSpawnCommand(binaryPath, args, { env });
+    const command = yield* resolveSpawnCommand(expandHomePath(binaryPath, home), args, { env });
     return yield* spawner.spawn(
       ChildProcess.make(command.command, command.args, {
         env,
@@ -214,7 +218,9 @@ export const makeClaudeAuth = Effect.fn("ClaudeAuth.make")(function* (options: {
       changePending = false;
       return options.onChanged;
     });
-    yield* Effect.addFinalizer(() => reportChange);
+    yield* Effect.addFinalizer(() =>
+      reportChange.pipe(Effect.forkIn(controllerScope), Effect.asVoid),
+    );
 
     const child = yield* spawnClaude(
       settings.binaryPath,

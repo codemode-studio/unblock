@@ -37,6 +37,7 @@ import { checkKiroProviderStatus, kiroDefaultModelId } from "@unblock/provider-k
 import { KiroSettings } from "@unblock/provider-kiro/settings";
 import * as ProviderHost from "@unblock/provider-core/server/ProviderHost";
 import * as ProviderEventLoggers from "@unblock/provider-core/server/ProviderEventLoggers";
+import { expandHomePath } from "@unblock/provider-core/server/pathExpansion";
 import { providerProbeEnvironment } from "@unblock/provider-core/server/snapshotProbe";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -121,16 +122,22 @@ const hostEnvironment = Effect.gen(function* () {
   return environment;
 });
 
+const resolvedAgent = (agent: Agent, home: string): Agent => ({
+  ...agent,
+  program: expandHomePath(agent.program.trim(), home),
+});
+
 /** Kiro and fx read their sign-in and models from their own commands, as upstream's drivers do. */
 export const probe = (agent: Agent, folder: string) =>
   Effect.gen(function* () {
-    switch (agent.driver) {
+    const resolved = resolvedAgent(agent, yield* HostProcess.HomeDirectory);
+    switch (resolved.driver) {
       case "kiro":
-        return yield* checkKiroProviderStatus(kiroSettingsFor(agent), yield* hostEnvironment);
+        return yield* checkKiroProviderStatus(kiroSettingsFor(resolved), yield* hostEnvironment);
       case "fx":
-        return yield* checkFxProviderStatus(fxSettingsFor(agent), yield* hostEnvironment);
+        return yield* checkFxProviderStatus(fxSettingsFor(resolved), yield* hostEnvironment);
       default:
-        return yield* check(agent, folder);
+        return yield* check(resolved, folder);
     }
   }).pipe(Effect.scoped, Effect.provide(catalogOver(probeHost(folder))));
 
@@ -227,25 +234,26 @@ export const descriptorFor = (
 
 export const adapterFor = (agent: Agent, descriptor: Provider.Descriptor) =>
   Effect.gen(function* () {
+    const resolved = resolvedAgent(agent, yield* HostProcess.HomeDirectory);
     const loggers = yield* ProviderEventLoggers.ProviderEventLoggers;
     const makeNativeLogger = yield* makeAcpNativeLoggerFactory();
-    const { driver } = driverOf(agent);
+    const { driver } = driverOf(resolved);
     const common = {
-      instanceId: instanceIdOf(agent),
+      instanceId: instanceIdOf(resolved),
       environment: yield* hostEnvironment,
       selfInvocation: yield* resolveSelfInvocation(),
       nativeLogging: (threadId: Parameters<typeof makeNativeLogger>[0]["threadId"]) =>
         makeNativeLogger({ nativeEventLogger: loggers.native, provider: driver, threadId }),
     };
-    switch (agent.driver) {
+    switch (resolved.driver) {
       case "kiro":
         return yield* makeKiroAdapterV2({
           ...common,
-          settings: kiroSettingsFor(agent),
+          settings: kiroSettingsFor(resolved),
           defaultModel: Effect.succeed(kiroDefaultModelId(descriptor.models ?? [])),
         });
       case "fx": {
-        const settings = fxSettingsFor(agent);
+        const settings = fxSettingsFor(resolved);
         const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
         return yield* makeFxAdapterV2({
           ...common,
@@ -257,6 +265,6 @@ export const adapterFor = (agent: Agent, descriptor: Provider.Descriptor) =>
         });
       }
       default:
-        return yield* makeAcpRegistryAdapterV2({ ...common, settings: settingsFor(agent) });
+        return yield* makeAcpRegistryAdapterV2({ ...common, settings: settingsFor(resolved) });
     }
   }).pipe(Effect.provide(catalogOver(ProviderHostFromConfig.layer)));

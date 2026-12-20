@@ -1,10 +1,10 @@
 import * as Provider from "@unblock/extension-threads/provider";
 import {
   type CodexSettings,
-  ProviderInstanceId,
   type ServerProviderUsageLimits,
 } from "@unblock/orchestration-contracts";
 import { Command, Extension, ExtensionPoint, Extensions, Setting } from "@unblock/sdk";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
@@ -15,10 +15,10 @@ import * as Stream from "effect/Stream";
 import {
   adapterFor,
   catalogModels,
-  DEFAULT_IDENTITY,
   descriptorFor,
   type Identity,
   probe,
+  DEFAULT_IDENTITY,
   settingsFor,
   textGenerationFor,
 } from "./codex.ts";
@@ -33,7 +33,7 @@ const Program = Setting.make("agent-codex.program", {
     sectionKey: "section.codex",
     sectionOrder: 20,
     order: 10,
-    scopes: ["user", "machine"],
+    scopes: ["user", "space", "machine"],
     labelKey: "setting.program.label",
     placeholderKey: "setting.program.placeholder",
     mono: true,
@@ -50,7 +50,7 @@ const LaunchArguments = Setting.make("agent-codex.launchArguments", {
     sectionKey: "section.codex",
     sectionOrder: 20,
     order: 20,
-    scopes: ["user", "machine"],
+    scopes: ["user", "space", "machine"],
     labelKey: "setting.launchArguments.label",
     placeholderKey: "setting.launchArguments.placeholder",
     mono: true,
@@ -75,22 +75,11 @@ const Home = Setting.make("agent-codex.home", {
   },
 });
 
-const InstanceId = Schema.String.check(Schema.isPattern(/^[a-zA-Z][a-zA-Z0-9_-]{0,47}$/));
-
-const InstanceEntry = Schema.Struct({
-  id: InstanceId,
-  name: Schema.String,
-  accentColor: Schema.optional(Schema.String),
-  program: Schema.optional(Schema.String),
-  launchArguments: Schema.optional(Schema.String),
-  home: Schema.optional(Schema.String),
-});
-
 const Instances = Setting.make("agent-codex.instances", {
   title: "Codex identities",
   description:
     "Additional or customized Codex identities, each with its own id, label, optional accent color and config folder.",
-  schema: Schema.Array(InstanceEntry),
+  schema: Schema.Array(Provider.InstanceEntry),
   default: [],
   ui: {
     page: "providers",
@@ -130,7 +119,7 @@ export default Extension.make({
         readonly scope: Scope.Closeable;
         readonly authScope: Scope.Closeable;
         readonly auth: NonNullable<Provider.Implementation["auth"]>;
-        settings: CodexSettings;
+        readonly settings: CodexSettings;
         readonly usage: ReturnType<typeof Provider.reportedUsageLimits>;
       }
     >();
@@ -142,42 +131,10 @@ export default Extension.make({
         home: Setting.get(Home),
         instances: Setting.get(Instances),
       }),
-      ({ program, launchArguments, home, instances }) => {
-        const list: Array<{ readonly identity: Identity; readonly settings: CodexSettings }> = [];
-        const baseOverride = instances.find((item) => item.id === DEFAULT_IDENTITY.id);
-        list.push({
-          identity: baseOverride
-            ? {
-                id: DEFAULT_IDENTITY.id,
-                name: baseOverride.name.trim() || DEFAULT_IDENTITY.name,
-                ...(baseOverride.accentColor ? { accentColor: baseOverride.accentColor } : {}),
-              }
-            : DEFAULT_IDENTITY,
-          settings: settingsFor({
-            program: baseOverride?.program ?? program,
-            launchArguments: baseOverride?.launchArguments ?? launchArguments,
-            home: baseOverride?.home ?? home,
-          }),
-        });
-        const seen = new Set<string>([DEFAULT_IDENTITY.id]);
-        for (const item of instances) {
-          if (seen.has(item.id)) continue;
-          seen.add(item.id);
-          list.push({
-            identity: {
-              id: ProviderInstanceId.make(item.id),
-              name: item.name.trim() || item.id,
-              ...(item.accentColor ? { accentColor: item.accentColor } : {}),
-            },
-            settings: settingsFor({
-              program: item.program || program,
-              launchArguments: item.launchArguments ?? launchArguments,
-              home: item.home ?? "",
-            }),
-          });
-        }
-        return list;
-      },
+      (input) =>
+        Provider.resolveInstances(DEFAULT_IDENTITY, Program.default, input).map(
+          ({ identity, chosen }) => ({ identity, settings: settingsFor(chosen) }),
+        ),
     );
 
     let triggerRefresh: Effect.Effect<void> = Effect.void;
@@ -190,19 +147,21 @@ export default Extension.make({
       Effect.gen(function* () {
         const key = JSON.stringify({ descriptor, settings });
         const current = offered.get(identity.id);
-        const usage = current?.usage ?? Provider.reportedUsageLimits();
+        const reusable =
+          current && JSON.stringify(current.settings) === JSON.stringify(settings)
+            ? current
+            : undefined;
+        const usage = reusable?.usage ?? Provider.reportedUsageLimits();
         if (initialUsageLimits !== undefined) {
           yield* usage.replace(initialUsageLimits);
         }
-        if (current !== undefined) {
-          current.settings = settings;
-        }
         if (current?.key === key) return descriptor;
         if (current !== undefined) yield* Scope.close(current.scope, Exit.void);
+        if (current && !reusable) yield* Scope.close(current.authScope, Exit.void);
         const scope = yield* Scope.fork(outer);
-        const authScope = current?.authScope ?? (yield* Scope.fork(outer));
+        const authScope = reusable?.authScope ?? (yield* Scope.fork(outer));
         const auth =
-          current?.auth ??
+          reusable?.auth ??
           Provider.lazyAuthController(
             identity.id,
             authScope,
@@ -210,11 +169,11 @@ export default Extension.make({
               Effect.flatMap((loaded) =>
                 loaded.makeCodexAuth({
                   instanceId: identity.id,
-                  getSettings: () => offered.get(identity.id)?.settings ?? settings,
+                  getSettings: () => settings,
                   onChanged: Effect.suspend(() => triggerRefresh),
                 }),
               ),
-              Effect.provideContext(context),
+              Effect.provideContext(Context.omit(Scope.Scope)(context)),
             ),
           );
         offered.set(identity.id, { key, scope, authScope, auth, settings, usage });
@@ -260,7 +219,7 @@ export default Extension.make({
       );
       return results[0]!;
     }).pipe(Semaphore.withPermit(lock), Effect.provideContext(context));
-    triggerRefresh = refresh.pipe(Effect.ignore);
+    triggerRefresh = Provider.refreshOnAuthChange(refresh.pipe(Effect.ignore), outer);
 
     const initial = yield* entries;
     for (const { identity, settings } of initial) {

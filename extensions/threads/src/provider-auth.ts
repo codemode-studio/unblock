@@ -92,6 +92,7 @@ const toCommandFailure = (error: ProviderSetupError) =>
 
 export interface ProviderAuthLookup {
   readonly authFor: (id: string) => Effect.Effect<ProviderAuthController | undefined>;
+  readonly authChanges: (id: string) => EffectStream.Stream<ProviderAuthController | undefined>;
 }
 
 const requireController = (lookup: ProviderAuthLookup, instanceId: ProviderInstanceId) =>
@@ -167,22 +168,21 @@ export const register = (lookup: ProviderAuthLookup) =>
 
     yield* Stream.handle(AuthStream, (input, { caller }) => {
       let sequence = 0;
-      return EffectStream.unwrap(
-        lookup.authFor(input.instanceId).pipe(
-          Effect.map((controller) =>
-            controller === undefined
-              ? EffectStream.make({
-                  instanceId: input.instanceId,
-                  phase: "idle",
-                  flowId: null,
-                  authorizationUrl: null,
-                  expiresAt: null,
-                  message: null,
-                  interaction: null,
-                } satisfies ProviderAuthState)
-              : controller.subscribe(ownerFor(caller)),
-          ),
+      return lookup.authChanges(input.instanceId).pipe(
+        EffectStream.switchMap((controller) =>
+          controller === undefined
+            ? EffectStream.make({
+                instanceId: input.instanceId,
+                phase: "idle",
+                flowId: null,
+                authorizationUrl: null,
+                expiresAt: null,
+                message: null,
+                interaction: null,
+              } satisfies ProviderAuthState)
+            : controller.subscribe(ownerFor(caller)),
         ),
-      ).pipe(EffectStream.map((item) => ({ sequence: ++sequence, item })));
+        EffectStream.map((item) => ({ sequence: ++sequence, item })),
+      );
     });
   });

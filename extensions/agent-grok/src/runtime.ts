@@ -24,6 +24,7 @@ import { probeAcpRegistryConfiguration } from "@unblock/provider-acp-registry/se
 import { AcpRegistrySettings } from "@unblock/provider-acp-registry/settings";
 import * as ProviderEventLoggers from "@unblock/provider-core/server/ProviderEventLoggers";
 import * as ProviderHost from "@unblock/provider-core/server/ProviderHost";
+import { expandHomePath } from "@unblock/provider-core/server/pathExpansion";
 import {
   isCommandMissingCause,
   parseCliVersionResult,
@@ -58,6 +59,16 @@ const USAGE_TIMEOUT = "8 seconds";
 
 const firstLine = (text: string) => text.trim().split("\n")[0]?.trim() ?? "";
 
+const resolveHome = (rawHome: string, userHome: string): string => {
+  const trimmed = rawHome.trim();
+  return trimmed ? expandHomePath(trimmed, userHome) : "";
+};
+
+const resolveProgram = (rawProgram: string, userHome: string): string => {
+  const trimmed = rawProgram.trim() || "grok";
+  return expandHomePath(trimmed, userHome);
+};
+
 const hostEnvironment = (chosen: Chosen) =>
   Effect.gen(function* () {
     const {
@@ -66,7 +77,7 @@ const hostEnvironment = (chosen: Chosen) =>
       [THREAD_SOCKET_ENV]: _socket,
       ...base
     } = yield* HostProcess.Environment;
-    const home = chosen.home.trim();
+    const home = resolveHome(chosen.home, yield* HostProcess.HomeDirectory);
     return {
       ...base,
       GROK_DISABLE_AUTOUPDATER: "1",
@@ -80,10 +91,10 @@ const acpArgsFor = (chosen: Chosen): ReadonlyArray<string> => [
   ...splitLaunchArguments(chosen.launchArguments),
 ];
 
-const acpSettingsFor = (chosen: Chosen): AcpRegistrySettings =>
+const acpSettingsFor = (chosen: Chosen, program: string): AcpRegistrySettings =>
   Schema.decodeSync(AcpRegistrySettings)({
     source: "local",
-    commandPath: chosen.program || "grok",
+    commandPath: program,
     commandArgs: acpArgsFor(chosen),
   });
 
@@ -134,7 +145,9 @@ export const probe = Effect.fn("agent-grok.probe")(function* (
   folder: string,
   identity: Identity = DEFAULT_IDENTITY,
 ) {
-  const program = chosen.program.trim() || "grok";
+  const userHome = yield* HostProcess.HomeDirectory;
+  const program = resolveProgram(chosen.program, userHome);
+  const customHome = resolveHome(chosen.home, userHome);
   const env = providerProbeEnvironment(yield* hostEnvironment(chosen));
 
   const run = (args: ReadonlyArray<string>, timeout: "10 seconds" | "8 seconds" = PROBE_TIMEOUT) =>
@@ -177,7 +190,7 @@ export const probe = Effect.fn("agent-grok.probe")(function* (
   }
   const version = parseCliVersionResult(ranVersion);
 
-  const settings = acpSettingsFor(chosen);
+  const settings = acpSettingsFor(chosen, program);
   const acpProbe = yield* probeAcpRegistryConfiguration({
     instanceId: identity.id,
     settings,
@@ -190,12 +203,13 @@ export const probe = Effect.fn("agent-grok.probe")(function* (
 
   if (Result.isFailure(acpProbe)) {
     if (isAuthError(acpProbe.failure)) {
+      const login = customHome ? `GROK_HOME=${customHome} ${program} login` : `${program} login`;
       return {
         version,
         models,
         installed: true,
         auth: { status: "unauthenticated" },
-        reason: `Grok Build is not signed in. Run \`${program} login\` in a terminal, then agent-grok.refresh.`,
+        reason: `Grok Build is not signed in. Run \`${login}\` in a terminal, then agent-grok.refresh.`,
       } satisfies Probed;
     }
     const detail = firstLine(acpProbe.failure.message);
@@ -258,7 +272,7 @@ export const probe = Effect.fn("agent-grok.probe")(function* (
 
 export const adapterFor = (chosen: Chosen, identity: Identity = DEFAULT_IDENTITY) =>
   Effect.gen(function* () {
-    const program = chosen.program.trim() || "grok";
+    const program = resolveProgram(chosen.program, yield* HostProcess.HomeDirectory);
     const args = acpArgsFor(chosen);
     const baseEnv = yield* hostEnvironment(chosen);
     const loggers = yield* ProviderEventLoggers.ProviderEventLoggers;

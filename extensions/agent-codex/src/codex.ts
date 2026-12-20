@@ -5,7 +5,7 @@ import {
   type OrchestrationV2ProviderCapabilities,
   type ProviderAuthMethod,
   ProviderDriverKind,
-  ProviderInstanceId,
+  type ProviderInstanceId,
   type ServerProviderAuth,
   type ServerProviderModel,
   type ServerProviderUsageLimits,

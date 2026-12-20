@@ -238,4 +238,54 @@ exit 1
       NodeFS.rmSync(folder, { recursive: true, force: true });
     }
   });
+
+  it("expands tilde in program and home and includes GEMINI_HOME in sign-in hints", async () => {
+    const home = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "unblock-agy-tilde-"));
+    const bin = NodePath.join(home, "bin");
+    const logPath = NodePath.join(home, "probe.log");
+    NodeFS.mkdirSync(bin, { recursive: true });
+    const scriptPath = NodePath.join(bin, "my-agy");
+    NodeFS.writeFileSync(
+      scriptPath,
+      `#!/usr/bin/env node
+import * as fs from "node:fs";
+import * as readline from "node:readline";
+fs.appendFileSync(${JSON.stringify(logPath)}, \`\${process.env.GEMINI_HOME ?? ""}|\${process.argv.slice(2).join(" ")}\\n\`);
+if (process.argv[2] === "--version") {
+  console.log("1.4.2");
+  process.exit(0);
+}
+const rl = readline.createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") {
+    console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentCapabilities: {}, agentInfo: { name: "agy", version: "1.4.2" } } }));
+  } else if (msg.id !== undefined) {
+    console.log(JSON.stringify({ jsonrpc: "2.0", id: msg.id, error: { code: -32000, message: "Authentication required" } }));
+    process.exit(0);
+  }
+});
+`,
+      { mode: 0o755 },
+    );
+    try {
+      const result = await runProbe(
+        { program: "~/bin/my-agy", launchArguments: "--flag alpha", home: "~/.gemini-work" },
+        home,
+        { PATH: NodePath.dirname(process.execPath) },
+      );
+      const expectedHome = NodePath.join(home, ".gemini-work");
+      expect(result.installed).toBe(true);
+      expect(result.version).toBe("1.4.2");
+      expect(result.auth).toEqual({ status: "unauthenticated" });
+      expect(result.reason).toContain(`GEMINI_HOME=${expectedHome}`);
+      expect(result.reason).toContain(`${scriptPath} login`);
+      const lines = NodeFS.readFileSync(logPath, "utf8").trim().split("\n");
+      expect(lines[0]).toBe(`${expectedHome}|--version`);
+      expect(lines.some((line) => line === `${expectedHome}|acp --flag alpha`)).toBe(true);
+    } finally {
+      NodeFS.rmSync(home, { recursive: true, force: true });
+    }
+  });
 });

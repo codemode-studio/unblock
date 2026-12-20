@@ -22,6 +22,7 @@ import {
   mergeClaudeProcessEnvironment,
 } from "@unblock/orchestration/provider/Drivers/ClaudeHome";
 import { makeClaudeTextGeneration } from "@unblock/orchestration/textGeneration/ClaudeTextGeneration";
+import { expandHomePath } from "@unblock/provider-core/server/pathExpansion";
 import type { ProviderUsageLimitsReport } from "@unblock/provider-core/server/snapshot";
 import {
   isCommandMissingCause,
@@ -115,7 +116,7 @@ export const probe = Effect.fn("agent-claude.probe")(function* (
     yield* HostProcess.Environment,
   );
   const environment = providerProbeEnvironment(yield* makeClaudeEnvironment(settings, base));
-  const program = settings.binaryPath;
+  const program = expandHomePath(settings.binaryPath, yield* HostProcess.HomeDirectory);
   const run = (args: ReadonlyArray<string>) =>
     spawnAndCollect(
       program,
@@ -173,7 +174,7 @@ export const probe = Effect.fn("agent-claude.probe")(function* (
   const usageLimits =
     status?.loggedIn === true && !isApiKey
       ? yield* ClaudeUsage.probeClaudeUsageLimits(
-          settings,
+          { ...settings, binaryPath: program },
           base,
           scopedLimitNames ?? (yield* makeClaudeScopedLimitNames),
         )
@@ -219,6 +220,7 @@ export const textGenerationFor = (
       [THREAD_SOCKET_ENV]: _socket,
       ...environment
     } = yield* mergeClaudeProcessEnvironment(settings, undefined, yield* HostProcess.Environment);
-    const claude = yield* makeClaudeTextGeneration(settings, environment);
+    const binaryPath = expandHomePath(settings.binaryPath, yield* HostProcess.HomeDirectory);
+    const claude = yield* makeClaudeTextGeneration({ ...settings, binaryPath }, environment);
     return TextWriter.withDefaultModel(claude, smallModel(identity));
   });

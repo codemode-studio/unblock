@@ -26,7 +26,7 @@ const Programs = Setting.make("agent-acp.programs", {
     sectionKey: "section.acp",
     sectionOrder: 30,
     order: 20,
-    scopes: ["user", "machine"],
+    scopes: ["user", "space", "machine"],
     labelKey: "setting.programs.label",
     control: "string-record",
     emptyLabelKey: "setting.programs.empty",
@@ -130,7 +130,10 @@ export default Extension.make({
         yield* Setting.get(Enabled),
         yield* Setting.get(Agents),
       ).filter(
-        (agent) => !agent.known || programs[agent.id] || locate(agent.program) !== undefined,
+        (agent) =>
+          !agent.known ||
+          Boolean(programs[agent.id]?.trim()) ||
+          locate(agent.program) !== undefined,
       );
       for (const id of offered.keys()) {
         if (!agents.some((agent) => agent.id === id)) yield* withdraw(id);
