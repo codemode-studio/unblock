@@ -779,8 +779,12 @@ function selectMachine(target) {
   if (!settings.requested) showSettings(target);
 }
 
-function refreshMachineDefaults() {
+function applyMachineDefault(setting) {
   if (!ctx.connected) return;
+  if (setting.layer !== "space") {
+    if (settings.target?.remote) settings.remote = updateSetting(settings.remote, setting);
+    return;
+  }
   if (settings.target?.remote && !settings.remoteKey) {
     settings.requested = settings.target;
     settings.remoteKey = invokeSetting("settings.list", { layer: "user" });
@@ -1339,8 +1343,7 @@ function receive(frame) {
           scope.listKey = invoke("settings.list", { layer: "user" });
         else scope.items = updateSetting(scope.items, result);
       } else if (target?.remote) {
-        if (result.layer === "space") refreshMachineDefaults();
-        else settings.remote = updateSetting(settings.remote, result);
+        applyMachineDefault(result);
       } else settings.local = updateSetting(settings.local, result);
       if (id === "machines.name" && !settings.target?.remote) {
         if (settings.target) settings.target = { ...settings.target, name: result.value };
@@ -2021,7 +2024,7 @@ const settingsView = require("./settings")({
   unwrap: (frame) => settingResult(frame),
   selectMachine,
   selectSettingsSpace,
-  refreshMachineDefaults,
+  applyMachineDefault,
   close,
 });
 

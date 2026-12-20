@@ -257,6 +257,7 @@ module.exports = function createGithubSettingsViews(host, folder) {
 
   return {
     "github.settings.accounts": {
+      localOnly: true,
       onShow(state) {
         syncScope(state);
         const hostName = state.section?.props?.host || "github.com";

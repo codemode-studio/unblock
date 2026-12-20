@@ -390,7 +390,7 @@ function navGroupOrder(pages) {
   return [...STANDARD_NAV_ORDER, ...extra, "Extensions"];
 }
 
-function buildPages(items, uiSnapshot, registeredViews) {
+function buildPages(items, uiSnapshot, registeredViews, remote = false) {
   const declaredPages = new Map();
   for (const page of uiSnapshot?.pages ?? []) {
     declaredPages.set(page.id, {
@@ -439,6 +439,7 @@ function buildPages(items, uiSnapshot, registeredViews) {
 
   const claimedByView = new Set();
   for (const section of uiSnapshot?.sections ?? []) {
+    if (remote && registeredViews.get(section.view)?.localOnly) continue;
     const page = pageFor(section.page);
     page.sections.push(section);
     if (registeredViews.has(section.view)) {
@@ -498,7 +499,7 @@ module.exports = function createView({
   close,
   selectMachine,
   selectSettingsSpace,
-  refreshMachineDefaults,
+  applyMachineDefault,
 }) {
   let openSelect = null;
   let filterVersion = 0;
@@ -645,7 +646,7 @@ module.exports = function createView({
     settingRow: (setting, options) =>
       renderSettingRow({ setting, meta: { ...settingMeta(setting), hint: undefined, ...options } }),
     invoke: (command, input) => invoke(command, input),
-    refreshMachineDefaults,
+    applyMachineDefault,
     invokeLocal: (command, input) => invoke(command, input, { app: true }),
     subscribe: (id, input) => subscribe?.(id, input),
     unsubscribe: (requestId) => unsubscribe?.(requestId),
@@ -1413,7 +1414,7 @@ module.exports = function createView({
     const items = scope?.items ?? settings.remote ?? settings.local;
     const uiSnapshot = scope?.ui ?? (remote ? settings.remoteUi : settings.localUi);
     const byId = new Map(items.map((entry) => [entry.id, entry]));
-    let pages = buildPages(items, uiSnapshot, registeredViews);
+    let pages = buildPages(items, uiSnapshot, registeredViews, remote);
     if (remote || scope) {
       const localPages = buildPages(settings.local, settings.localUi, registeredViews).filter(
         (page) => registeredViews.get(page.view)?.appOnly,
@@ -1519,7 +1520,7 @@ module.exports = function createView({
     const appOnly = !searching && registeredViews.get(activePage?.view)?.appOnly;
     const overview = !appOnly && settings.target === null && machines.length > 0;
     const awaitingSpace = !appOnly && !spaces && !!scope && !scope.items;
-    const busy = !!settings.remoteKey || awaitingSpace;
+    const busy = !!settings.remoteKey || !!scope?.listKey || awaitingSpace;
     const dialogW = Math.min(1016, Math.max(320, chrome.width - 48));
     const dialogH = Math.min(704, Math.max(240, chrome.height - 48));
     const activeView =

@@ -982,13 +982,18 @@ fn settings_machine_picker_scopes_reads_and_writes_and_discards_late_replies() {
     remote_ui["pages"].as_array_mut().unwrap().push(json!({
         "id":"shortcuts","extensionId":"shortcuts","title":"Shortcuts","icon":"keyboard","order":30,"view":"shortcuts.page"
     }));
+    remote_ui["sections"].as_array_mut().unwrap().push(json!({
+        "id":"github.accounts","extensionId":"github","page":"source-control","title":"Accounts",
+        "sectionOrder":30,"order":10,"view":"github.settings.accounts"
+    }));
     reply(
         &mut rt,
         &read_ui,
         json!({"machine":"remote","output": remote_ui}),
     );
     let remote_model = json!({"id":"threads.defaultModel","extensionId":"threads","title":"Default model","value":{"instanceId":"codex","model":"large"},"layer":"user","ui":{"page":"providers","scopes":["user","space"]}});
-    reply(&mut rt, &read, json!({"machine":"remote","output":[other,remote_model]}));
+    let hidden = json!({"id":"threads.hiddenModels","extensionId":"threads","value":{},"layer":"user","ui":{"page":"providers","hidden":true}});
+    reply(&mut rt, &read, json!({"machine":"remote","output":[other,remote_model,hidden]}));
     assert!(shows(&rt, "MacBook Pro"));
     assert_no_sensitive_leak(
         &rt,
@@ -1031,6 +1036,15 @@ fn settings_machine_picker_scopes_reads_and_writes_and_discards_late_replies() {
     reply(&mut rt, &providers, json!({"machine":"remote","output":setup_catalog()}));
     assert!(rt.find("provider-details-codex").is_some());
     assert!(rt.find("provider-reveal-account").is_none());
+    setup_click(&mut rt, "provider-model-toggle-mini");
+    let hide = next_page_rpc(&rx, "machines.call");
+    assert_eq!(hide["params"]["input"]["input"]["value"], json!({"codex":["mini"]}));
+    reply(&mut rt, &hide, json!({"machine":"remote","output":{"id":"threads.hiddenModels","extensionId":"threads","layer":"user","value":{"codex":["mini"]},"ui":{"page":"providers","hidden":true}}}));
+    setup_click(&mut rt, "provider-model-toggle-mini");
+    let show = next_page_rpc(&rx, "machines.call");
+    assert_eq!(show["params"]["input"]["input"]["value"], json!({}));
+    reply(&mut rt, &show, json!({"machine":"remote","output":hidden}));
+    assert!(rt.find("settings-nav-source-control").is_none());
     let [x,y,_,_] = rect(&rt, "page-settings");
     rt.wheel(x + 500., y + 300., -6000.);
     rt.frame(0.2);

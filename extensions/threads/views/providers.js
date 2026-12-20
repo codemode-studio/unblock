@@ -621,7 +621,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
   }
 
   function save(id, value, done, layerName = ctx.spaceLayer ?? "user") {
-    if (!ctx.connected || saving) return;
+    if (offline() || saving) return;
     error = null;
     if (id !== defaultModel || value === undefined) picker = false;
     if (id !== fallbackModel || value === undefined) fallbackPicker = false;
@@ -727,8 +727,8 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
     if (frame.error) error = "Couldn’t save the setting. Try again.";
     else {
       const masked = ctx.spaceLayer === "user" && frame.result?.layer === "space";
-      if (masked) host?.refreshMachineDefaults?.();
-      else if (id === defaultModel || id === fallbackModel)
+      if (ctx.machineDefaults) host.applyMachineDefault(frame.result);
+      if (!masked && (id === defaultModel || id === fallbackModel))
         savedModels.set(id, { before, after: frame.result });
       if (id === writerKey) savedWriter = masked ? undefined : frame.result.value;
       revealed = null;
@@ -761,11 +761,11 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
   }
 
   function busy() {
-    return !!(request || saving || !ctx.connected);
+    return !!(request || saving || offline());
   }
 
   function offline() {
-    return !ctx.connected;
+    return !ctx.connected || !!ctx.defaultsPending;
   }
 
   function makeIdentityDraft(provider, mode) {
@@ -2852,6 +2852,7 @@ module.exports.settings = function providerSettings(host) {
     onShow(state) {
       const previous = ctx.byId;
       ctx.machineDefaults = state.machineDefaults;
+      ctx.defaultsPending = state.machineDefaults && state.busy;
       ctx.connected = state.connected;
       ctx.spaceLayer = state.spaceLayer;
       ctx.byId = state.byId;
