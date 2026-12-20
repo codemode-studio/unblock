@@ -727,9 +727,9 @@ fn sidebar_thread_hover_quick_actions_snooze_settle_and_reopen_without_layout_sh
     let settle_el = element(&rt, "thread-settle-t");
     assert_eq!(snooze_el.label.as_deref(), Some("Snooze"));
     assert_eq!(settle_el.label.as_deref(), Some("Settle"));
-    assert!(
-        settle_el.rect[0] - (snooze_el.rect[0] + snooze_el.rect[2]) >= 4.,
-        "quick action buttons must have at least 4px gap"
+    assert_eq!(
+        settle_el.rect[0],
+        snooze_el.rect[0] + snooze_el.rect[2] + 4.
     );
 
     rt.click("thread-snooze-t");

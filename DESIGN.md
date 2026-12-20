@@ -131,13 +131,28 @@ Use Geist for interface text and Geist Mono for references, branches, paths, com
 - The ring is a region's edge. Regions are not separated by drawn borders, and the sidebar has no dividers.
 - A surface is earned by being a thing the user opens, moves or selects. Don't box a group that spacing and a section label already separate.
 
+### Gaps between controls
+
+Measure horizontally from one click target to the next. Ignore rings, shadows and transparent pixels inside the target. Choose the gap by what the controls do together.
+
+| Gap | Use                                                                                            | Examples                                                                          |
+| --- | ---------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| 4px | Actions in a compact toolbar, hover row or dialog footer                                       | Inbox Sort, Filters and Refresh · Snooze and Settle · Cancel and Save             |
+| 8px | Independent controls in Settings, standalone page actions and the break between toolbar groups | Space and machine selectors · Account actions and Refresh · Share and Add machine |
+
+Use `toolbarActions` for each compact group and `toolbarLayout.groupGap` between groups. Native Markdown and preview headers use `view::toolbar_actions` for the same 4px gap. Keep the title 8px from the actions.
+
+Use `settingsControls` for adjacent controls in a settings row. Keep the row’s leading icon and text outside that group. Use `dialogActions` for a dialog footer, even inside Settings.
+
+Keep the gap when space runs out. Move actions to a second row before they clip. A button’s icon and label, a segmented track and the sidebar’s leading slot each have their own internal spacing.
+
 ### Buttons
 
 - **Primary:** fill `surface-inverse`, label and icon `text-on-inverse`, with the `primary` shadow. It is the one creating action of a page ("New automation", "Pair") or of a box ("Create", "Build"). A header has at most one.
 - **Destructive:** use ghost buttons with `status-danger` icons and labels, including confirmations. Keep the background transparent and omit the ring at rest. On hover use `surface-hover`. Keep the trash button’s target 32px square. Reset stays neutral, with a plain `icon-base` arrow for inline resets.
 - **Neutral:** fill `surface-hover`, label `text-strong`, with the `button` shadow. Everything else that needs to look like a button.
 - **Icon button:** a square neutral button, the icon in `icon-base`. The "⋯" button has no fill.
-- Use 32px buttons for page actions. Use small 28px buttons in dialogs. Fit each action to its content and align the footer actions to the right with 4px gaps. Keep titlebar icons, thread toolbar actions and composer triggers at 28px. The space switcher, Usage, Update and Developer tools buttons fill the 30px sidebar footer. Leave 4px between adjacent toolbar buttons and 8px between distinct groups. Measure from the edges of the click targets.
+- Use 32px buttons for page actions. Use small 28px buttons in dialogs. Fit each action to its content and align the footer actions to the right. Keep titlebar icons, thread toolbar actions and composer triggers at 28px. The space switcher, Usage, Update and Developer tools buttons fill the 30px sidebar footer.
 - Keep the workspace and controls in place during reads. Retain the last valid values for the same selection and disable unsafe actions until checks pass. Never show spinners or loading text. Show the consequence of a destructive action as soon as its dialog opens.
 - Keep a refusal in its dialog. If the thread is already gone, show a dismissible toast over the conversation. Name the worktree and offer Open folder when its location is known.
 - Standalone buttons, selects, and tab tracks share a 32px height, 8px corners and the half-pixel ring. Neutral buttons and selects have 12px horizontal padding. Use the `track` shadow on the dark track and the `raised` shadow on the active tab.
@@ -190,7 +205,7 @@ Copy the artboard "Sidebar · one line" on the Components page, then mark the op
 - **Needs you is an icon on the row.** It is never its own section.
 - **A thread group** is a faintly filled card with a header (stack icon, name, most urgent status, count, chevron) above one-line rows. Collapsed, it shows only the header. A thread stays in its group while it works. Keep the hover and selection fills 2 pixels inside the card, including below the last row. Inside an open project, an open group uses `surface-1` with a `border-weak` hairline at the project's row edges. The nested card has radius 8 and its rows use radius 6 and 6 pixels of horizontal padding to keep the project's columns aligned. A closed group inside a project is a plain row.
 - **Hovering a row** opens a floating card: title, repository, machine, branch, worktree, model, then linked pull requests.
-- **Footer.** Overlap the 18-pixel space tiles on the left with the current space in front. Show only the tile even with one space. A space that needs you carries a dot. Usage follows the tiles. Update sits at the far right. When enabled, Developer tools sits 4px to its left. On a test kernel the code icon uses `status-warning`. Settings lives in the spaces menu.
+- **Footer.** Show only the current space’s 18-pixel tile and the chevron on the left. Show its name on hover. List all spaces in the menu, mark the current one and show attention dots beside spaces that need you. Usage follows the switcher. Update sits at the far right. When enabled, Developer tools sits 4px to its left. On a test kernel the code icon uses `status-warning`. Settings lives in the spaces menu.
 
 ## Menus
 

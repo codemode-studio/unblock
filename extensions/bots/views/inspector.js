@@ -16,6 +16,7 @@ const {
   menuItem,
   radius,
   row,
+  dialogActions,
   settingsSwitch,
   textField,
 } = require("./view");
@@ -317,7 +318,7 @@ module.exports = function createBotInspector({
         ],
       ),
       instructionsDirty
-        ? row({ w: "full", justify: "end", gap: 6 }, [
+        ? dialogActions([
             button({
               key: "bot-instructions-cancel",
               title: "Cancel",
@@ -641,7 +642,7 @@ module.exports = function createBotInspector({
                     }),
                   ],
                 ),
-                row({ w: "full", justify: "end", gap: 8 }, [
+                dialogActions([
                   button({
                     key: "bot-identity-cancel",
                     title: "Cancel",

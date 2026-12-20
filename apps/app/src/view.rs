@@ -83,6 +83,10 @@ pub(crate) struct Motion {
 
 const MOTION_FPS: f64 = 60.;
 
+pub(crate) fn toolbar_actions() -> El {
+    rune::row().center_y().gap(4.)
+}
+
 fn ring_canvas(fraction: f32, track: rune::Color, arc: rune::Color) -> El {
     rune::canvas_with(move |[w, h], _| {
         let size = w.min(h);

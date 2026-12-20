@@ -20,6 +20,7 @@ const track = { pad: 2, fill: "bg-weak", radius: control.radius, shadow: "track"
 const tabSize = control.h - 2 * track.pad;
 const tabRadius = track.radius - track.pad;
 const toolbarLayout = { size: 28, gap: 4, groupGap: 8 };
+const settingsControlGap = toolbarLayout.groupGap;
 const menuPad = 4;
 const menuLayout = { pad: menuPad, rowPad: 6, rowRadius: radius.panel - menuPad };
 const sidebarLayout = {
@@ -788,6 +789,13 @@ function confirmDialog({
   );
 }
 
+function settingsControls(children) {
+  const controls = children.filter(Boolean);
+  return controls.length > 1
+    ? ui.row({ align: "center", gap: settingsControlGap, shrink: false }, controls)
+    : (controls[0] ?? null);
+}
+
 function toolbarActions(children) {
   return ui.row({ align: "center", shrink: false, gap: toolbarLayout.gap }, children);
 }
@@ -1508,6 +1516,8 @@ module.exports = {
   textField: ui.textField,
   toolbar,
   toolbarLayout,
+  settingsControlGap,
+  settingsControls,
   toolbarActions,
   dialogActions,
   confirmDialog,

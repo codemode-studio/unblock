@@ -1154,7 +1154,7 @@ function createView({
             weight: 500,
           }),
           label(inbox.pendingLink.error, "meta", { color: "text-weak", wrap: true }),
-          row({ w: "full", gap: 6 }, [
+          row({ w: "full", gap: toolbarLayout.gap }, [
             button({
               key: "inbox-retry-link",
               title: "Retry link",
@@ -1660,7 +1660,7 @@ function createView({
           box({ grow: 1, minW: 8 }),
           empty
             ? null
-            : row({ align: "center", gap: 6, shrink: false }, [
+            : toolbarActions([
                 headerButton({ key: "inbox-sort", title: "Sort", symbol: "sort", menu: "sort" }),
                 headerButton({
                   key: "inbox-filters",

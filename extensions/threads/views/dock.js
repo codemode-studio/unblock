@@ -1,4 +1,15 @@
-const { col, copyText, fadeScroll, icon, iconButton, label, radius, row } = require("./view");
+const {
+  col,
+  copyText,
+  fadeScroll,
+  icon,
+  iconButton,
+  label,
+  radius,
+  row,
+  toolbarActions,
+  toolbarLayout,
+} = require("./view");
 
 const inset = 20;
 const maxH = 190;
@@ -106,17 +117,21 @@ function item({
                 })
               : null,
           ]),
-          shown.length ? row({ gap: 2, align: "center", shrink: false }, shown) : null,
-          dismiss
-            ? iconButton({
-                key: dismissKey,
-                title: dismissTitle,
-                symbol: "close",
-                size: 22,
-                iconSize: 12,
-                color: "icon-weak",
-                onPress: dismiss,
-              })
+          trailing
+            ? toolbarActions([
+                ...shown,
+                dismiss
+                  ? iconButton({
+                      key: dismissKey,
+                      title: dismissTitle,
+                      symbol: "close",
+                      size: 22,
+                      iconSize: 12,
+                      color: "icon-weak",
+                      onPress: dismiss,
+                    })
+                  : null,
+              ])
             : null,
         ],
       ),
@@ -151,7 +166,13 @@ function queued({ key, text, muted = false, tag = null, actions = [] }) {
       }),
       tag ? label(tag, "meta", { color: "text-weaker", shrink: false }) : null,
       row(
-        { gap: 2, align: "center", shrink: false, revealOnHover: true, hoverTransition: 0.1 },
+        {
+          gap: toolbarLayout.gap,
+          align: "center",
+          shrink: false,
+          revealOnHover: true,
+          hoverTransition: 0.1,
+        },
         actions.filter(Boolean),
       ),
     ],

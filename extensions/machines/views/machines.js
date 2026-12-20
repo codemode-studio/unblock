@@ -21,6 +21,8 @@ const {
   menuItem,
   radius,
   row,
+  toolbarActions,
+  toolbarLayout,
   segments,
   windowDrag,
 } = require("./view");
@@ -540,7 +542,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
               pl: 10,
               pr: 4,
               align: "center",
-              gap: 5,
+              gap: toolbarLayout.groupGap,
             },
             [
               label("unblock://pair?url=" + endpoint + "#…", "reference", {
@@ -549,11 +551,13 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
                 truncate: true,
                 size: 11,
               }),
-              copy("link", "Copy link", link, "copy"),
-              copy("code", "Copy code", invitation.code),
+              toolbarActions([
+                copy("link", "Copy link", link, "copy"),
+                copy("code", "Copy code", invitation.code),
+              ]),
             ],
           )
-        : row({ w: "full", align: "center", gap: 6 }, [
+        : row({ w: "full", align: "center", gap: toolbarLayout.groupGap }, [
             label(
               changed && endpoint
                 ? "The old link will stop working."
@@ -573,39 +577,41 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
               "meta",
               { grow: 1, minW: 0, wrap: true },
             ),
-            changed
-              ? button({
-                  key: "machines-discard",
-                  title: "Discard",
-                  compact: true,
-                  onPress: () => {
-                    form.level = invitation.level;
-                  },
-                })
-              : null,
-            endpoint
-              ? button({
-                  key: "machines-generate",
-                  title: changed ? "Replace link" : "Create link",
-                  symbol: "link",
-                  showTitle: true,
-                  primary: true,
-                  compact: true,
-                  disabled: busy,
-                  onPress: generate,
-                })
-              : button({
-                  key: "machines-network-settings",
-                  title: canEnable ? enableTitle : "Network settings",
-                  disabled: busy,
-                  compact: true,
-                  onPress: canEnable
-                    ? enable
-                    : () => {
-                        dismiss();
-                        openSettings("machines", machine);
-                      },
-                }),
+            toolbarActions([
+              changed
+                ? button({
+                    key: "machines-discard",
+                    title: "Discard",
+                    compact: true,
+                    onPress: () => {
+                      form.level = invitation.level;
+                    },
+                  })
+                : null,
+              endpoint
+                ? button({
+                    key: "machines-generate",
+                    title: changed ? "Replace link" : "Create link",
+                    symbol: "link",
+                    showTitle: true,
+                    primary: true,
+                    compact: true,
+                    disabled: busy,
+                    onPress: generate,
+                  })
+                : button({
+                    key: "machines-network-settings",
+                    title: canEnable ? enableTitle : "Network settings",
+                    disabled: busy,
+                    compact: true,
+                    onPress: canEnable
+                      ? enable
+                      : () => {
+                          dismiss();
+                          openSettings("machines", machine);
+                        },
+                  }),
+            ]),
           ]),
     ]);
     const size = width >= 600 ? 188 : 145;
@@ -944,20 +950,20 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
         ),
       ]),
       data.phrase
-        ? button({
-            key: key + "-decline",
-            title: "Decline",
-            disabled: !!pending || !ctx.connected,
-            onPress: () => run("deny", { request: data.id }),
-          })
-        : null,
-      data.phrase
-        ? button({
-            key: key + "-review",
-            title: "Review",
-            primary: true,
-            onPress: () => select(key + "-review", { type: "request", data }),
-          })
+        ? toolbarActions([
+            button({
+              key: key + "-decline",
+              title: "Decline",
+              disabled: !!pending || !ctx.connected,
+              onPress: () => run("deny", { request: data.id }),
+            }),
+            button({
+              key: key + "-review",
+              title: "Review",
+              primary: true,
+              onPress: () => select(key + "-review", { type: "request", data }),
+            }),
+          ])
         : null,
     ]);
   }

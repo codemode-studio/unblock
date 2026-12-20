@@ -14,6 +14,7 @@ const {
   menuItem,
   privateText,
   row,
+  settingsControlGap,
 } = require("./view");
 
 function knownLogins(entry, pinnedLogin) {
@@ -498,7 +499,7 @@ module.exports = function createGithubSettingsViews(host, folder) {
                   ]),
                 ],
               ),
-              row({ align: "center", gap: 6, shrink: false }, [
+              row({ align: "center", gap: settingsControlGap, shrink: false }, [
                 refreshBtn,
                 resetBtn,
                 pickerTrigger,

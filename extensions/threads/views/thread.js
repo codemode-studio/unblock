@@ -25,6 +25,7 @@ const {
   radius,
   reveal,
   row,
+  toolbarActions,
   scrollToBottom,
   submitField,
   textField,
@@ -1056,28 +1057,30 @@ function planCard(item, links, onToggle) {
             minW: 0,
             truncate: true,
           }),
-          copyText({ text: item.markdown ?? "" }, [
+          toolbarActions([
+            copyText({ text: item.markdown ?? "" }, [
+              iconButton({
+                key: "plan-copy-" + item.id,
+                title: "Copy plan markdown",
+                symbol: "copy",
+                size: 24,
+                color: "icon-weak",
+              }),
+            ]),
             iconButton({
-              key: "plan-copy-" + item.id,
-              title: "Copy plan markdown",
-              symbol: "copy",
+              key: "plan-toggle-" + item.id,
+              title: collapsed ? "Expand plan" : "Collapse plan",
+              symbol: "down",
               size: 24,
+              rotate: collapsed ? -90 : 0,
               color: "icon-weak",
+              onPress: () => {
+                if (collapsed) collapsedPlans.delete(item.id);
+                else collapsedPlans.add(item.id);
+                onToggle?.();
+              },
             }),
           ]),
-          iconButton({
-            key: "plan-toggle-" + item.id,
-            title: collapsed ? "Expand plan" : "Collapse plan",
-            symbol: "down",
-            size: 24,
-            rotate: collapsed ? -90 : 0,
-            color: "icon-weak",
-            onPress: () => {
-              if (collapsed) collapsedPlans.delete(item.id);
-              else collapsedPlans.add(item.id);
-              onToggle?.();
-            },
-          }),
         ],
       ),
       collapsed ? null : box({ w: "full", h: 1, shrink: false, fill: "border-weak" }),

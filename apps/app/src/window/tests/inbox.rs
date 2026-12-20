@@ -230,7 +230,8 @@ fn live_inbox_lists_marks_refreshes_and_starts_linked_threads() {
     assert_eq!(active_tab[3], 24.);
     assert_eq!(sort[3], 28.);
     assert_eq!(filters[3], 28.);
-    assert!((filters[0] - (sort[0] + sort[2]) - 6.).abs() < 1.);
+    assert_eq!(filters[0], sort[0] + sort[2] + 4.);
+    assert_eq!(refresh[0], filters[0] + filters[2] + 4.);
     assert!(rt.find("inbox-source-github").is_some());
     assert!(rt.find("inbox-add-source").is_some());
     assert!(

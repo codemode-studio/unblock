@@ -15,6 +15,7 @@ const {
   menuItem,
   radius,
   row,
+  toolbarLayout,
   textField,
 } = require("./view");
 const { empty, divider, folderFor, itemTab } = require("./review-items");
@@ -99,20 +100,23 @@ function tabOf(entry) {
 }
 
 function hover(status, actions) {
-  return row({ shrink: false, minW: 48, h: 36, align: "center", justify: "end" }, [
-    hideOnHover([status]),
-    row(
-      {
-        pin: { left: 0, right: 0, top: 0, bottom: 0 },
-        align: "center",
-        justify: "end",
-        gap: 2,
-        hoverTransition: 0.075,
-        revealOnHover: true,
-      },
-      actions,
-    ),
-  ]);
+  return row(
+    { shrink: false, minW: 2 * 24 + toolbarLayout.gap, h: 36, align: "center", justify: "end" },
+    [
+      hideOnHover([status]),
+      row(
+        {
+          pin: { left: 0, right: 0, top: 0, bottom: 0 },
+          align: "center",
+          justify: "end",
+          gap: toolbarLayout.gap,
+          hoverTransition: 0.075,
+          revealOnHover: true,
+        },
+        actions,
+      ),
+    ],
+  );
 }
 
 function entryRow(entry, rowKey, context) {

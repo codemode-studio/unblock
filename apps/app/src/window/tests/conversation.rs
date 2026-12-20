@@ -2370,14 +2370,9 @@ flowchart LR
     assert!(shows(&rt, "Architecture summary"));
     assert!(shows(&rt, "Native Rune"));
     assert!(shows(&rt, "Note"));
-    assert!(
-        rt.find("a1-wrap-0").is_some(),
-        "expected code block wrap control"
-    );
-    assert!(
-        rt.find("a1-copy-code-0").is_some(),
-        "expected code block copy control"
-    );
+    let wrap = rect(&rt, "a1-wrap-0");
+    let copy = rect(&rt, "a1-copy-code-0");
+    assert_eq!(copy[0] - wrap[0] - wrap[2], 4.);
     assert!(
         rt.find("a1-copy-diagram-1").is_some(),
         "expected mermaid diagram copy control"
@@ -2575,6 +2570,9 @@ fn previews_start_on_a_click_and_stop_when_nothing_shows_them() {
     assert_eq!(made("Target.createTarget").len(), 2);
     assert_eq!(made("Target.closeTarget").len(), 0);
 
+    let reload = rect(&rt, "ws-reload-tool-surface-chart-a-false");
+    let expand = rect(&rt, "ws-expand-tool-surface-chart-a");
+    assert_eq!(expand[0] - reload[0] - reload[2], 4.);
     rt.click("ws-expand-tool-surface-chart-a");
     rt.frame(0.3);
     assert_eq!(made("Target.createTarget").len(), 3);

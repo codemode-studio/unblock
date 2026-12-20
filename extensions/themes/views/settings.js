@@ -10,6 +10,7 @@ const {
   radius,
   rich,
   row,
+  settingsControlGap,
   searchField,
 } = require("./view");
 const rpc = require("./rpc");
@@ -240,7 +241,7 @@ module.exports = function createThemesSettings(host) {
     }
 
     function settingRow(title, controls) {
-      return row({ w: "full", h: 48, gap: 6, align: "center", shrink: false }, [
+      return row({ w: "full", h: 48, gap: settingsControlGap, align: "center", shrink: false }, [
         label(title, "body", { color: "text-strong" }),
         box({ grow: 1 }),
         ...controls,

@@ -151,7 +151,7 @@ function crumbs(input, { url, number, repository, status, trigger, checkout }) {
       pl: headerLeft,
       pr: headerRight,
       align: "center",
-      gap: 6,
+      gap: ui.toolbarLayout.gap,
       shrink: false,
     },
     [

@@ -22,7 +22,7 @@ function toolbarSpacing(elements, ...keys) {
   for (const key of keys) {
     const [x, , width, height] = find(elements, key).rect;
     assert.equal(height, 28, key);
-    if (right !== undefined) assert.equal(x - right, 4, "Gap before " + key);
+    if (right !== undefined) assert(Math.abs(x - right - 4) < 0.02, "Gap before " + key);
     right = x + width;
   }
 }
@@ -326,7 +326,7 @@ await withApp(["--fixture"], out, async (call) => {
   await tap("panel-new");
   await tap("surface-pull-request");
   const pullRequest = await capture("pull-request");
-  toolbarSpacing(pullRequest, "review-diff", "pr-actions");
+  toolbarSpacing(pullRequest, "request-status", "pr-actions");
   assert(!find(pullRequest, "merge").focusable, "A failed required check blocks merging");
   await tap("pr-actions");
   const prMenu = await capture("pr-actions");
@@ -634,8 +634,8 @@ await withApp(["--fixture"], out, async (call) => {
   const current = spaces.find((e) => e.path.includes("/spaces-menu/") && e.text === "P");
   assert(trigger && current);
   assert.equal(current.rect[0], trigger.rect[0], "The active space must align with its trigger");
+  assert(!shows(inbox, "spaces", "W"), "Only the current space belongs in the sidebar footer");
   for (const name of ["Personal", "Work"]) {
-    assert(shows(inbox, "spaces", name[0]));
     const row = spaces.find((e) => e.path.includes("/spaces-menu/") && e.label === name);
     assert(row && shows(spaces, row.key, name[0]), name + " tile missing from the space switcher");
   }

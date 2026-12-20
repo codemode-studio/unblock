@@ -11,6 +11,7 @@ const {
   keycap,
   recordShortcut,
   row,
+  settingsControlGap,
 } = require("./view");
 
 const empty = { bindings: [], commands: [], groups: [], issues: [] };
@@ -45,7 +46,7 @@ function setting(key, title, issue, controls) {
           ? label(issue, "meta", { size: 12, lineHeight: 17, color: "status-warning", wrap: true })
           : null,
       ]),
-      row({ align: "center", gap: 8, shrink: false }, controls),
+      row({ align: "center", gap: settingsControlGap, shrink: false }, controls),
     ],
   );
 }

@@ -1313,8 +1313,15 @@ fn provider_oauth_sign_in_and_sign_out_flow_works_in_settings() {
         );
     };
     assert_single_line(&rt, "Signed in");
-    assert!(rt.find("provider-change-account").is_some());
-    assert!(rt.find("provider-sign-out").is_some());
+    let assert_account_layout = |rt: &Runtime<Window>| {
+        let change = rect(rt, "provider-change-account");
+        let sign_out = rect(rt, "provider-sign-out");
+        let refresh = rect(rt, "provider-refresh");
+        assert!(change[1] >= refresh[1] + refresh[3] + 8.);
+        assert_eq!(change[1], sign_out[1]);
+        assert_eq!(change[0] + change[2] + 8., sign_out[0]);
+    };
+    assert_account_layout(&rt);
 
     // Switch to Grok Build -> interrupts previous auth stream; already signed in hides method picker
     setup_click(&mut rt, "provider-grok");
@@ -1322,6 +1329,7 @@ fn provider_oauth_sign_in_and_sign_out_flow_works_in_settings() {
     rt.set_viewport((820., 600.), 1.);
     rt.frame(0.4);
     assert_single_line(&rt, "Grok API Key");
+    assert_account_layout(&rt);
     rt.set_viewport((1440., 900.), 1.);
     rt.frame(0.4);
     let interrupt = rx

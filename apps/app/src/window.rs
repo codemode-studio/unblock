@@ -760,10 +760,18 @@ impl Window {
                 project["workspaceRoot"].as_str(),
                 project["faviconPath"].as_str(),
             ) {
-                crate::images::serve_fixture_file(
-                    std::path::Path::new(root).join("public/favicon.png"),
-                    favicon.to_owned(),
-                );
+                let worktrees = sidebar["rows"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|row| row["projectId"] == project["id"])
+                    .filter_map(|row| row["worktreePath"].as_str());
+                for folder in std::iter::once(root).chain(worktrees) {
+                    crate::images::serve_fixture_file(
+                        std::path::Path::new(folder).join("public/favicon.png"),
+                        favicon.to_owned(),
+                    );
+                }
             }
         }
         let theme = Theme::fixture();

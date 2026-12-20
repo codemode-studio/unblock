@@ -25,6 +25,7 @@ const {
   radius,
   reveal,
   row,
+  settingsControlGap,
   shortcuts,
   textField,
 } = require("./view");
@@ -1175,7 +1176,7 @@ function editPresetRow({
       py: 1,
       pl: inset,
       pr: 2,
-      gap: 6,
+      gap: settingsControlGap,
       align: "center",
     },
     [

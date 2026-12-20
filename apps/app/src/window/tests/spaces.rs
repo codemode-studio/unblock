@@ -221,18 +221,23 @@ fn spaces_rename_by_name_only_and_remove_only_stopped_secondary_spaces_after_con
 fn switching_to_an_invalid_space_keeps_the_thread_and_draft() {
     let (mut rt, rx) = live_header();
     let spaces = json!([
-        {"current":true,"id":"default","name":"Personal","running":true,"path":"/sandbox/spaces/default"},
-        {"current":false,"id":"lab","name":"Lab","running":true,"path":"/other/spaces/lab"}
+        {"current":false,"id":"lab","name":"Lab","running":true,"path":"/other/spaces/lab"},
+        {"current":true,"id":"default","name":"Personal","running":true,"path":"/sandbox/spaces/default"}
     ]);
     rt.click("composer-t");
     rt.paste("Keep this draft");
     open_spaces(&mut rt, &rx, spaces.clone());
     rt.click("workspace-page-close");
     rt.frame(0.2);
+    let [x, y, w, h] = rect(&rt, "spaces");
+    rt.pointer_move(x + w / 2., y + h / 2.);
+    rt.frame(0.);
+    rt.frame(0.4);
+    assert_eq!(rt.help_tooltip().map(|(text, _)| text), Some("Personal"));
     rt.click("spaces");
     rt.frame(0.2);
     assert!(shows(&rt, "Switch space"));
-    rt.click("space-1");
+    rt.click("space-0");
     rt.frame(0.2);
     let list = next_page_rpc(&rx, "spaces.list");
     reply(&mut rt, &list, json!({"current":"default","spaces":spaces}));

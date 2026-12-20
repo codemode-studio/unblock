@@ -17,6 +17,7 @@ const {
   privateText,
   radius,
   row,
+  settingsControlGap,
   selection,
   selectTrigger: settingsSelectTrigger,
   settingsSwitch,
@@ -623,10 +624,15 @@ module.exports = function createView({
       },
       [
         titleCol,
-        row({ key: "setting-controls-" + setting.id, align: "center", gap: 8, shrink: false }, [
-          renderResetControl(setting, disabled),
-          rightControl,
-        ]),
+        row(
+          {
+            key: "setting-controls-" + setting.id,
+            align: "center",
+            gap: settingsControlGap,
+            shrink: false,
+          },
+          [renderResetControl(setting, disabled), rightControl],
+        ),
         ...extra,
       ],
     );
@@ -895,7 +901,7 @@ module.exports = function createView({
       );
     }
 
-    return row({ w: "full", align: "center", gap: 8, pb: 6, shrink: false }, [
+    return row({ w: "full", align: "center", gap: settingsControlGap, pb: 6, shrink: false }, [
       ...fieldNodes,
       button({
         key: "setting-cancel-" + setting.id,
@@ -963,7 +969,7 @@ module.exports = function createView({
     ) {
       const val = setting.value && typeof setting.value === "object" ? setting.value : {};
       const summary = summarizeValue(setting, meta);
-      rightControl = row({ align: "center", gap: 8, shrink: false }, [
+      rightControl = row({ align: "center", gap: settingsControlGap, shrink: false }, [
         sensitive
           ? privateText({
               key: "setting-reveal-" + setting.id,
@@ -1072,7 +1078,7 @@ module.exports = function createView({
     } else {
       const input = inputs.get(setting.id);
       if (sensitive && (!input || input.text === input.saved)) {
-        rightControl = row({ align: "center", gap: 8, shrink: false }, [
+        rightControl = row({ align: "center", gap: settingsControlGap, shrink: false }, [
           privateText({
             key: "setting-reveal-" + setting.id,
             title: meta.title,
@@ -1711,7 +1717,7 @@ module.exports = function createView({
         key: "page-settings-header",
         mx: 6,
         h: 68,
-        gap: 8,
+        gap: settingsControlGap,
         align: "center",
         shrink: false,
       },
@@ -1732,37 +1738,45 @@ module.exports = function createView({
           ? spaceManager.header()
           : appOnly
             ? null
-            : row({ key: "settings-machine-controls", align: "center", gap: 8, shrink: false }, [
-                canPickSpace
-                  ? settingsSelectTrigger({
-                      key: "settings-space",
-                      title: "Space",
-                      valueText: spaceName,
-                      valueNode: row({ gap: 6, align: "center" }, [
-                        space ? spaceTile(space, 18) : icon("settings", "icon-base", 15),
-                        headerName(spaceName),
-                      ]),
-                      open: spaceMenu,
-                      disabled: locked || !!settings.writeKey || !!settings.editingId,
-                      onPress: () => {
-                        openSelect = spaceMenu ? null : "space";
-                        if (!spaceMenu) spaceManager.refresh();
-                      },
-                    })
-                  : null,
-                settingsSelectTrigger({
-                  key: "settings-machine",
-                  symbol: "machines",
-                  title: "Machine",
-                  valueText: selectedMachineLabel,
-                  valueNode: headerName(selectedMachineLabel),
-                  open: machineMenu,
-                  disabled: locked,
-                  onPress: () => {
-                    openSelect = machineMenu ? null : "machine";
-                  },
-                }),
-              ]),
+            : row(
+                {
+                  key: "settings-machine-controls",
+                  align: "center",
+                  gap: settingsControlGap,
+                  shrink: false,
+                },
+                [
+                  canPickSpace
+                    ? settingsSelectTrigger({
+                        key: "settings-space",
+                        title: "Space",
+                        valueText: spaceName,
+                        valueNode: row({ gap: 6, align: "center" }, [
+                          space ? spaceTile(space, 18) : icon("settings", "icon-base", 15),
+                          headerName(spaceName),
+                        ]),
+                        open: spaceMenu,
+                        disabled: locked || !!settings.writeKey || !!settings.editingId,
+                        onPress: () => {
+                          openSelect = spaceMenu ? null : "space";
+                          if (!spaceMenu) spaceManager.refresh();
+                        },
+                      })
+                    : null,
+                  settingsSelectTrigger({
+                    key: "settings-machine",
+                    symbol: "machines",
+                    title: "Machine",
+                    valueText: selectedMachineLabel,
+                    valueNode: headerName(selectedMachineLabel),
+                    open: machineMenu,
+                    disabled: locked,
+                    onPress: () => {
+                      openSelect = machineMenu ? null : "machine";
+                    },
+                  }),
+                ],
+              ),
         spaceMenu && canPickSpace
           ? anchored(
               {

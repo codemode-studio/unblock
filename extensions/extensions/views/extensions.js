@@ -22,6 +22,7 @@ const {
   radius,
   row,
   segments,
+  settingsControls,
   settingsSwitch,
   textField,
 } = require("./view");
@@ -639,34 +640,36 @@ module.exports = function createPage({ invoke, subscribe, ctx, close }) {
           }),
         ],
       ),
-      entry.canDisable
-        ? settingsSwitch({
-            key: key + "-toggle",
-            compact: true,
-            title: (entry.enabled ? "Disable " : "Enable ") + (entry.name ?? entry.id),
-            checked: entry.enabled,
-            disabled: !ctx.connected,
-            onPress: () =>
-              run("setEnabled", { id: entry.id, enabled: !entry.enabled }, (status) => {
-                installed = installed.map((current) =>
-                  current.id === status.id ? status : current,
-                );
-              }),
-          })
-        : null,
-      local
-        ? iconButton({
-            key: key + "-options",
-            title: "Extension options",
-            size: 22,
-            symbol: "more",
-            pressed: open,
-            onPress: () => {
-              detail = null;
-              options = open ? null : entry.id;
-            },
-          })
-        : null,
+      settingsControls([
+        entry.canDisable
+          ? settingsSwitch({
+              key: key + "-toggle",
+              compact: true,
+              title: (entry.enabled ? "Disable " : "Enable ") + (entry.name ?? entry.id),
+              checked: entry.enabled,
+              disabled: !ctx.connected,
+              onPress: () =>
+                run("setEnabled", { id: entry.id, enabled: !entry.enabled }, (status) => {
+                  installed = installed.map((current) =>
+                    current.id === status.id ? status : current,
+                  );
+                }),
+            })
+          : null,
+        local
+          ? iconButton({
+              key: key + "-options",
+              title: "Extension options",
+              size: 22,
+              symbol: "more",
+              pressed: open,
+              onPress: () => {
+                detail = null;
+                options = open ? null : entry.id;
+              },
+            })
+          : null,
+      ]),
       selected ? details(entry, key + "-details", height) : null,
       open ? optionsMenu(entry, key + "-options") : null,
     ]);

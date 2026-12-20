@@ -131,9 +131,9 @@ fn themes_choose_both_in_system_and_override_only_the_explicit_appearance() {
         let font = rect(&rt, &key);
         let size = rect(&rt, &format!("{key}-size"));
         assert_eq!(
-            size[0] - font[0] - font[2] - 2.,
-            4.,
-            "visible gap between the two button outlines"
+            size[0],
+            font[0] + font[2] + 8.,
+            "font and size controls follow the settings gap"
         );
         let preview = rect(&rt, &format!("{key}-preview"));
         assert!(preview[1] >= font[1] + font[3]);

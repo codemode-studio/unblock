@@ -34,6 +34,8 @@ const {
   providerAccentColors,
   radius,
   row,
+  settingsControlGap,
+  settingsControls,
   settingsSwitch,
   selection,
   textField,
@@ -1000,7 +1002,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
     return authState && authState.instanceId === p?.id ? authState : null;
   }
 
-  function authSection(p, { showRefresh = true, showRemove = false, stacked = false } = {}) {
+  function authSection(p, { showRefresh = true, showRemove = false } = {}) {
     const canAuth = p.canAuthenticate === true && p.installed !== false;
     const state = activeAuthFor(p);
     const activeFlow = isAuthActive(state);
@@ -1082,22 +1084,19 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
           )
         : null;
 
-    const controls = [];
-    if (showRemove) {
-      controls.push(
-        button({
+    const remove = showRemove
+      ? iconButton({
           key: "provider-remove-identity",
-          title: "Remove",
-          compact: true,
-          danger: true,
-          disabled: offline() || !!saving || activeFlow,
-          onPress: () => removeIdentity(p),
-        }),
-      );
-    }
+          title: "Remove provider",
+          symbol: "delete",
+          size: 32,
+          color: "status-danger",
+          onPress: offline() || saving || activeFlow ? undefined : () => removeIdentity(p),
+        })
+      : null;
 
-    if (ctx.machineDefaults) return controls[0] ?? null;
-
+    if (ctx.machineDefaults) return remove;
+    const controls = [];
     if (canAuth) {
       if (activeFlow) {
         if (url) {
@@ -1215,65 +1214,50 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
       }
     }
 
-    if (showRefresh && !activeFlow) {
-      controls.push(
-        canAuth
-          ? iconButton({
-              key: "provider-refresh",
-              title: "Refresh",
-              symbol: "reload",
-              size: 26,
-              disabled: offline() || !!request,
-              onPress: () => refresh(true),
-            })
-          : button({
-              key: "provider-refresh",
-              title: p.auth?.status === "unauthenticated" ? "Check sign-in" : "Refresh",
-              compact: true,
-              disabled: offline(),
-              onPress: () => refresh(true),
-            }),
-      );
-    }
+    const refreshButton =
+      showRefresh && !activeFlow
+        ? iconButton({
+            key: "provider-refresh",
+            title: !canAuth && p.auth?.status === "unauthenticated" ? "Check sign-in" : "Refresh",
+            symbol: "reload",
+            onPress: offline() || request ? undefined : () => refresh(true),
+          })
+        : null;
 
-    const account = stacked ? col : row;
+    const summary = col({ grow: 1, minW: 0, gap: 2, clip: true }, [
+      label("Account", "body", { color: "text-strong", shrink: false }),
+      row({ w: "full", align: "center", gap: 6, minW: 0 }, [
+        isSignedIn && email ? privateValue("account", "account", email, "meta") : null,
+        isSignedIn && email && statusDetail
+          ? label("·", "meta", { color: "text-weaker", shrink: false })
+          : null,
+        statusDetail
+          ? label(statusDetail, "meta", {
+              color: activeFlow
+                ? "text-weak"
+                : p.auth?.status === "unauthenticated" || p.installed === false
+                  ? "status-warning"
+                  : "text-weak",
+              grow: 1,
+              minW: 0,
+              truncate: isSignedIn && !!email,
+              wrap: !(isSignedIn && email),
+            })
+          : null,
+      ]),
+    ]);
+    const actions = settingsControls(controls);
     const blocks = [
-      account(
-        {
-          w: "full",
-          minH: 40,
-          py: 4,
-          align: stacked ? "start" : "center",
-          gap: stacked ? 4 : 10,
-          shrink: false,
-        },
-        [
-          col({ ...(stacked ? { w: "full" } : { grow: 1 }), minW: 0, gap: 2, clip: true }, [
-            label("Account", "body", { color: "text-strong", shrink: false }),
-            row({ w: "full", align: "center", gap: 6, minW: 0 }, [
-              isSignedIn && email ? privateValue("account", "account", email, "meta") : null,
-              isSignedIn && email && statusDetail
-                ? label("·", "meta", { color: "text-weaker", shrink: false })
-                : null,
-              statusDetail
-                ? label(statusDetail, "meta", {
-                    color: activeFlow
-                      ? "text-weak"
-                      : p.auth?.status === "unauthenticated" || p.installed === false
-                        ? "status-warning"
-                        : "text-weak",
-                    grow: 1,
-                    minW: 0,
-                    truncate: isSignedIn && !!email,
-                    wrap: !(isSignedIn && email),
-                  })
-                : null,
-            ]),
-          ]),
-          row({ align: "center", gap: 4, shrink: false }, controls),
-          methodDropdown,
-        ],
-      ),
+      col({ w: "full", py: 4, align: "start", gap: settingsControlGap, shrink: false }, [
+        row({ w: "full", align: "center", gap: settingsControlGap }, [
+          summary,
+          refreshButton,
+          remove,
+          showRefresh ? null : actions,
+        ]),
+        showRefresh ? actions : null,
+        methodDropdown,
+      ]),
     ];
 
     if (confirmLogoutFor === p.id) {
@@ -2198,6 +2182,8 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
   }
 
   function details(p, width) {
+    const compact = width < 380;
+    const accentRow = compact ? col : row;
     const info = runtimeFor(p);
     const usage = usageRows(p.usageLimits, "provider-usage-");
     const isAcp = acp(p);
@@ -2303,7 +2289,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
       },
       [
         enableControl(p),
-        authSection(p, { showRemove: isCustomInstance, stacked: width < 600 }),
+        authSection(p, { showRemove: isCustomInstance }),
         isCustomInstance
           ? col({ w: "full", gap: 4, py: 4, shrink: false }, [
               heading("Identity", 28),
@@ -2323,15 +2309,20 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
                     }),
                   ])
                 : null,
-              row({ w: "full", h: 32, align: "center", gap: 8 }, [
-                label("Accent color", "body", { color: "text-strong", grow: 1 }),
-                accentSwatches({
-                  prefix: "provider-accent",
-                  selected: p.accentColor ?? "",
-                  disabled: offline() || !!saving,
-                  onPick: (color) => updateAccent(p, color),
-                }),
-              ]),
+              accentRow(
+                compact
+                  ? { w: "full", align: "start", gap: settingsControlGap }
+                  : { w: "full", h: 32, align: "center", gap: settingsControlGap },
+                [
+                  label("Accent color", "body", { color: "text-strong", grow: compact ? 0 : 1 }),
+                  accentSwatches({
+                    prefix: "provider-accent",
+                    selected: p.accentColor ?? "",
+                    disabled: offline() || !!saving,
+                    onPick: (color) => updateAccent(p, color),
+                  }),
+                ],
+              ),
             ])
           : null,
         !ctx.machineDefaults && usage.length
@@ -2520,7 +2511,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
   }
 
   function modelSettingRow(key, title, chosen, reset) {
-    return row({ key, w: "full", h: 43, align: "center", gap: 4, shrink: false }, [
+    return row({ key, w: "full", h: 43, align: "center", gap: settingsControlGap, shrink: false }, [
       label(title, "body", { color: "text-strong", grow: 1, truncate: true }),
       reset
         ? iconButton({
@@ -2614,6 +2605,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
 
   function render(state) {
     const { width, page } = state;
+    const listWidth = width < 680 ? 172 : 222;
     const p = active();
     const readyProviders = readyCatalog();
     const presetList = presetDrag ? presetDrag.current : savedPresets();
@@ -2654,7 +2646,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
             col(
               {
                 key: "provider-list",
-                w: width < 680 ? 172 : 222,
+                w: listWidth,
                 h: "full",
                 shrink: false,
                 pad: 8,
@@ -2740,7 +2732,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
               ],
             ),
             p
-              ? details(p, width)
+              ? details(p, width - listWidth)
               : providers
                 ? row({ grow: 1, center: true }, [label("No providers found", "control")])
                 : null,
@@ -2753,7 +2745,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
           w: "full",
           mt: 16,
           h: 32,
-          gap: 6,
+          gap: settingsControlGap,
           align: "center",
           shrink: false,
         },

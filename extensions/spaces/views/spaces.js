@@ -11,6 +11,7 @@ const {
   label,
   radius,
   row,
+  settingsControlGap,
   spaceTile,
   textField,
   tile,
@@ -226,7 +227,10 @@ module.exports = function spaces({ ctx, invoke, open }) {
   function switcher() {
     return {
       current: ctx.space?.id,
-      spaces: entries.map((s) => (s.current && ctx.space ? ctx.space : s)),
+      spaces:
+        entries.length === 0 && ctx.space
+          ? [ctx.space]
+          : entries.map((s) => (s.current && ctx.space ? ctx.space : s)),
     };
   }
 
@@ -275,7 +279,7 @@ module.exports = function spaces({ ctx, invoke, open }) {
                 w: "full",
                 h: 54,
                 px: 12,
-                gap: 10,
+                gap: settingsControlGap,
                 align: "center",
                 shrink: false,
                 fill: s.current ? "surface-2" : undefined,

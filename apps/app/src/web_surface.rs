@@ -527,9 +527,10 @@ pub fn render_surface_card(
         )
         .child(badge);
 
+    let mut actions = crate::view::toolbar_actions();
     if mounted.is_some() {
         let reload_spec = spec.clone();
-        header = header.child(
+        actions = actions.child(
             small_action(
                 format!("ws-reload-{}-{}", spec.id, expanded),
                 "Reload",
@@ -550,7 +551,7 @@ pub fn render_surface_card(
     if let Some(src) = &spec.src {
         if src.starts_with("http://") || src.starts_with("https://") {
             let url = src.clone();
-            header = header.child(
+            actions = actions.child(
                 small_action(
                     format!("ws-open-{}-{}", spec.id, expanded),
                     "Open",
@@ -563,7 +564,7 @@ pub fn render_surface_card(
                 }),
             );
         } else if let Some(path) = images::resolve_in_folder(src, spec.cwd.as_deref()) {
-            header = header.child(
+            actions = actions.child(
                 small_action(
                     format!("ws-open-{}-{}", spec.id, expanded),
                     "Open",
@@ -579,7 +580,7 @@ pub fn render_surface_card(
     }
 
     if expanded {
-        header = header.child(
+        actions = actions.child(
             small_action(
                 format!("ws-close-{}", spec.id),
                 "Close",
@@ -593,7 +594,7 @@ pub fn render_surface_card(
         );
     } else if mounted.is_some() {
         let expand_spec = spec.clone();
-        header = header.child(
+        actions = actions.child(
             small_action(
                 format!("ws-expand-{}", spec.id),
                 "Expand",
@@ -607,6 +608,7 @@ pub fn render_surface_card(
         );
     }
 
+    let header = header.child(actions);
     let body = match mounted {
         None => {
             let id = spec.id.clone();

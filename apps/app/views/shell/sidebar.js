@@ -230,7 +230,6 @@ function botsHeading({ open, working }, action = null) {
 }
 
 let footerMenu;
-let currentSpace;
 let projectMenu = null;
 let groupMenu = null;
 let groupSub = null;
@@ -411,7 +410,7 @@ function threadQuickActions(thread, live, edit, held) {
     {
       key: "thread-actions-" + threadId,
       align: "center",
-      gap: 6,
+      gap: toolbarLayout.gap,
       shrink: false,
     },
     [
@@ -615,7 +614,7 @@ function toggleFooter(key) {
   footerMenu = footerMenu === key ? null : key;
 }
 
-function spacesMenu(spaces, layout, setLayout, live) {
+function spacesMenu({ spaces, selected }, layout, setLayout, live) {
   const groupBy = (key, title, symbol) =>
     menuItem({
       key,
@@ -646,24 +645,24 @@ function spacesMenu(spaces, layout, setLayout, live) {
         title: space.name,
         leading: spaceTile(space, 18),
         detail: pages
-          ? space.current
+          ? space === selected
             ? "Current space"
             : space.running || pages.spaceManager.canStart()
               ? "Switch space"
               : "Stopped"
           : undefined,
-        active: pages && space.current,
-        marked: space.id === currentSpace,
+        active: pages && space === selected,
+        marked: space === selected,
         trailing: space.needsYou ? [icon("attention", "status-warning", 13)] : [],
         onPress:
-          pages && !space.current
+          pages && space !== selected
             ? () => {
                 closeFooter();
                 if (space.running || pages.spaceManager.canStart())
                   pages.spaceManager.switchTo(space.id);
                 else pages.open("spaces");
               }
-            : space.id === currentSpace
+            : space === selected
               ? closeFooter
               : undefined,
       }),
@@ -698,13 +697,13 @@ function spacesMenu(spaces, layout, setLayout, live) {
   ]);
 }
 
-function footerPopup(spaces, layout, setLayout, live, devtools) {
+function footerPopup(workspace, layout, setLayout, live, devtools) {
   if (footerMenu === "developer" && !devtools) closeFooter();
   if (footerMenu === "usage" && !live?.pages) closeFooter();
   if (!footerMenu) return null;
   const content =
     footerMenu === "spaces"
-      ? spacesMenu(spaces, layout, setLayout, live)
+      ? spacesMenu(workspace, layout, setLayout, live)
       : footerMenu === "usage"
         ? live.pages.usageMenu(closeFooter)
         : developer.menu(live, devtools);
@@ -721,31 +720,14 @@ function footerPopup(spaces, layout, setLayout, live, devtools) {
   );
 }
 
-function footer(
-  { spaces, current, updateReady, updateTitle, update: runUpdate },
-  layout,
-  setLayout,
-  live,
-  devtools,
-) {
-  const step = 16;
-  if (live) currentSpace = current;
-  else currentSpace ??= current;
-  const ordered = spaces.toSorted((a, b) => (b.id === currentSpace) - (a.id === currentSpace));
-  if (live) ordered.length = Math.min(3, ordered.length);
-  const faces = ordered.map((space, i) =>
-    box({ pin: { left: i * step, top: 0 } }, [
-      spaceTile(space, 18, {
-        halo: i === 0 ? 1.5 : 0,
-        needsYou: space.needsYou,
-      }),
-    ]),
-  );
+function footer(workspace, layout, setLayout, live, devtools) {
+  const { spaces, current, updateReady, updateTitle, update: runUpdate } = workspace;
+  const selected = spaces.find((space) => (current == null ? space.current : space.id === current));
   const switcher = row(
     {
       key: "spaces",
       role: "button",
-      label: spaces.length ? "Switch space" : "Workspace",
+      label: selected ? "Switch space (" + selected.name + ")" : "Workspace",
       focusable: true,
       onPress: () => toggleFooter("spaces"),
       fill: footerMenu === "spaces" ? "surface-press" : undefined,
@@ -760,9 +742,9 @@ function footer(
       pr: 6,
     },
     [
-      faces.length
-        ? box({ w: (ordered.length - 1) * step + 18, h: 18, shrink: false }, faces.toReversed())
-        : spaceTile({ name: "Unblock" }, 18),
+      selected
+        ? spaceTile(selected, 18, { needsYou: selected.needsYou })
+        : icon("grid", "icon-base", 18),
       row({ w: 12, h: 12, center: true }, [icon("up", "icon-weak", 12)]),
     ],
   );
@@ -797,7 +779,7 @@ function footer(
       mt: footerGap,
     },
     [
-      switcher,
+      selected ? tooltip({ text: selected.name }, [switcher]) : switcher,
       iconButton({
         key: "usage",
         title: "Usage",
@@ -820,7 +802,7 @@ function footer(
           )
         : null,
       update,
-      footerPopup(spaces, layout, setLayout, live, devtools),
+      footerPopup({ spaces, selected }, layout, setLayout, live, devtools),
     ],
   );
 }

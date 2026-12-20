@@ -22,6 +22,7 @@ const {
   privateText,
   radius,
   row,
+  settingsControls,
   searchField,
   settingsSwitch,
   spaceTile,
@@ -75,7 +76,7 @@ function folderButton(key, folder) {
 }
 
 function formRow(title, ...controls) {
-  return setting(title, controls, null, 42);
+  return setting(title, [settingsControls(controls)], null, 42);
 }
 
 function pathText(key, path) {
@@ -669,19 +670,21 @@ module.exports = function createProjectSettingsViews(host) {
           label(name, "body", body),
           pathText(key + "-path", path),
         ]),
-        index
-          ? iconButton({
-              key: key + "-remove",
-              title: "Remove folder from project",
-              symbol: "delete",
-              size: 32,
-              color: "status-danger",
-              onPress: disabled
-                ? undefined
-                : () => update({ addedFolders: added.filter((f) => f.path !== path) }),
-            })
-          : null,
-        folderButton(key + "-open", path),
+        settingsControls([
+          index
+            ? iconButton({
+                key: key + "-remove",
+                title: "Remove folder from project",
+                symbol: "delete",
+                size: 32,
+                color: "status-danger",
+                onPress: disabled
+                  ? undefined
+                  : () => update({ addedFolders: added.filter((f) => f.path !== path) }),
+              })
+            : null,
+          folderButton(key + "-open", path),
+        ]),
       ]);
     }
     function pathRow(key, name, path, trailing) {
@@ -930,15 +933,17 @@ module.exports = function createProjectSettingsViews(host) {
         hidden(key + "-command", "command", entry.command),
       ]),
       when ? label(when, "control", { shrink: false }) : null,
-      copyText({ text: entry.command }, [
-        iconButton({
-          key: key + "-copy",
-          title: "Copy command",
-          symbol: "copy",
-          onPress: () => {},
-        }),
+      settingsControls([
+        copyText({ text: entry.command }, [
+          iconButton({
+            key: key + "-copy",
+            title: "Copy command",
+            symbol: "copy",
+            onPress: () => {},
+          }),
+        ]),
+        action,
       ]),
-      action,
     ]);
   }
 

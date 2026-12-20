@@ -381,15 +381,12 @@ fn header_button(
 }
 
 fn frame_card(key: String, title: &str, p: Palette, actions: Vec<El>, body: El) -> El {
-    let mut header = row().w_full().h(32.0).px(12.0).gap(8.0).center_y().child(
+    let header = row().w_full().h(32.0).px(12.0).gap(8.0).center_y().child(
         text(title)
             .font(TextStyle::new(11.5, 500.0).mono().lh(14.0))
             .color(p.text_weaker)
             .grow(1.0),
     );
-    for action in actions {
-        header = header.child(action);
-    }
     col()
         .key(key)
         .w_full()
@@ -397,7 +394,7 @@ fn frame_card(key: String, title: &str, p: Palette, actions: Vec<El>, body: El) 
         .radius(radius::PANEL)
         .border(0.5, p.border_base)
         .clip_rounded(radius::PANEL)
-        .child(header)
+        .child(header.child(crate::view::toolbar_actions().children(actions)))
         .child(el().w_full().h(1.0).fill(p.border_weak))
         .child(body)
 }
@@ -1028,7 +1025,7 @@ pub fn render_lightbox(
 
     let open_path = images::resolve_local_path(&lightbox.src, None);
 
-    let mut header = row()
+    let header = row()
         .w_full()
         .h(40.0)
         .px(14.0)
@@ -1044,8 +1041,9 @@ pub fn render_lightbox(
                 .min_w(0.0),
         );
 
+    let mut actions = crate::view::toolbar_actions();
     if let Some(path) = open_path.filter(|p| p.exists()) {
-        header = header.child(
+        actions = actions.child(
             header_button(
                 "lightbox-open".into(),
                 "Open",
@@ -1079,7 +1077,7 @@ pub fn render_lightbox(
         Some(glyph) => close_btn.child(glyph),
         None => close_btn,
     };
-    header = header.child(close_btn);
+    let header = header.child(actions.child(close_btn));
 
     let picture = el()
         .size(disp_w, disp_h)
