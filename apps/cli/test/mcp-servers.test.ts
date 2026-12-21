@@ -103,7 +103,16 @@ const fake = (name: string) => {
         string
       >,
     /** Lets the server with `pid` answer the listings it holds in hold-list. */
-    release: (pid: number) => process.kill(pid, "SIGUSR2"),
+    release: (pid: number) => {
+      try {
+        process.kill(pid, "SIGUSR2");
+      } catch (cause) {
+        throw new Error(
+          `The fake server ${name} (pid ${pid}) was gone before its release. It logged:\n${log().join("\n")}`,
+          { cause },
+        );
+      }
+    },
     /** Resolves once the server with `pid` logged its exit. */
     exit: (pid: number) => when(() => pids("exit").includes(pid)),
     /** Resolves with the pid of the first server that logged its start. */
@@ -999,6 +1008,7 @@ describe("mcp servers", () => {
       const held = Array.from({ length: 4 }, (_, index) => fake(`held-${index}`));
       const before = fake("late");
       const after = fake("late-moved");
+      const added = [...held.keys()].map((index) => `held-${index}`).concat("late");
       const result = await kernel.run(
         Effect.gen(function* () {
           for (const [index, server] of held.entries()) {
@@ -1020,14 +1030,17 @@ describe("mcp servers", () => {
             arguments: { text: "after" },
           });
           yield* finish(agent.turn);
-          for (const name of [...held.keys()].map((index) => `held-${index}`).concat("late")) {
-            yield* invoke("mcp-servers.remove", { name });
-          }
           return {
             first: listed.servers.find(({ name }) => name === "late")?.error,
             called: called.text,
           };
-        }),
+        }).pipe(
+          Effect.ensuring(
+            Effect.forEach(added, (name) => Effect.ignore(invoke("mcp-servers.remove", { name })), {
+              discard: true,
+            }),
+          ),
+        ),
       );
 
       expect({
