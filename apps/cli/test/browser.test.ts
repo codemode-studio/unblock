@@ -1,4 +1,6 @@
 import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+import * as NodeHTTP from "node:http";
 import * as NodeURL from "node:url";
 
 import * as KernelClient from "@unblock/client";
@@ -11,6 +13,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
+import { type FakeChromium, startFakeChromium } from "../../../extensions/browser/test/fake-cdp.ts";
 import { invoke, invokeAs, scripted, start, why } from "./scripted-kernel.ts";
 import { overMcp } from "./stdio-mcp.ts";
 import { runOptions } from "./test-signal.ts";
@@ -90,15 +93,26 @@ const unRun = (home: string, command: string, input: object) =>
   );
 
 let kernel: Awaited<ReturnType<typeof start>>;
+let fakeChromium: FakeChromium | null = null;
+const useRealChromium = process.env.UNBLOCK_REAL_CHROMIUM === "1";
 
 describe("browser extension", () => {
   beforeAll(async () => {
+    if (!useRealChromium) {
+      fakeChromium = await startFakeChromium();
+      process.env.UNBLOCK_CHROMIUM = fakeChromium.bin;
+    }
     kernel = await start("browser");
     await kernel.run(untilBrowser);
   }, SLOW.timeout);
 
   afterAll(async () => {
     await kernel?.stop();
+    if (fakeChromium !== null) {
+      delete process.env.UNBLOCK_CHROMIUM;
+      await fakeChromium.close();
+      fakeChromium = null;
+    }
   }, SLOW.timeout);
 
   it(
@@ -285,7 +299,15 @@ describe("browser extension", () => {
         "auto-accept-edits",
       );
 
-      expect(mcp.browserTools).toEqual(["browser_close", "browser_list", "browser_open"]);
+      expect(mcp.browserTools).toEqual([
+        "browser_act",
+        "browser_close",
+        "browser_eval",
+        "browser_list",
+        "browser_open",
+        "browser_screenshot",
+        "browser_snapshot",
+      ]);
       expect(mcp.opened.isError).toBeFalsy();
       expect(mcp.openedPayload.tab?.openedBy).toBe("agent");
       expect(mcp.openedPayload.tab?.reveal).toBe(true);
@@ -346,6 +368,487 @@ describe("browser extension", () => {
       expect(refusals.reportByAgent).toContain("not available to agents");
       expect(refusals.unsafeScheme).toContain("Unsupported URL scheme");
       expect(refusals.missingThread).toContain("was not found");
+
+      const inspectRefusals = await kernel.run(
+        Effect.gen(function* () {
+          const readOnlyAct = yield* why(
+            invokeAs(readOnlyCaller, "browser.act", {
+              threadId: first.threadId,
+              action: "click",
+              selector: "button",
+            }),
+          );
+          const readOnlyEval = yield* why(
+            invokeAs(readOnlyCaller, "browser.eval", {
+              threadId: first.threadId,
+              expression: "1 + 1",
+            }),
+          );
+          const otherSnapshot = yield* why(
+            invokeAs(otherAgent, "browser.snapshot", {
+              threadId: first.threadId,
+            }),
+          );
+          const otherScreenshot = yield* why(
+            invokeAs(otherAgent, "browser.screenshot", {
+              threadId: first.threadId,
+            }),
+          );
+          return { readOnlyAct, readOnlyEval, otherSnapshot, otherScreenshot };
+        }),
+      );
+      expect(inspectRefusals.readOnlyAct).toContain("auto-accept-edits");
+      expect(inspectRefusals.readOnlyEval).toContain("auto-accept-edits");
+      expect(inspectRefusals.otherSnapshot).toContain("own thread");
+      expect(inspectRefusals.otherScreenshot).toContain("own thread");
+    },
+    SLOW.timeout,
+  );
+
+  it(
+    "drives headless Chromium pages via snapshot, act, eval, screenshot, MCP, and per-thread isolation",
+    async () => {
+      let rootRequests = 0;
+      const server = NodeHTTP.createServer((req, res) => {
+        if (req.url === "/done") {
+          res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+          res.end(
+            `<!doctype html><html><head><title>Done Page</title></head><body><h1>Submitted OK</h1><a href="/">Back home</a></body></html>`,
+          );
+          return;
+        }
+        rootRequests += 1;
+        res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+        res.end(`<!doctype html>
+<html>
+<head><title>Demo App</title></head>
+<body>
+  <h1>Unblock Browser Demo</h1>
+  <label for="name">Your name</label>
+  <input id="name" type="text" placeholder="Enter name" />
+  <label for="secret">Secret</label>
+  <input id="secret" type="password" value="top-secret-password" />
+  <input id="locked" type="text" disabled value="locked" />
+  <fieldset disabled>
+    <input id="fs-input" type="text" value="in-fieldset" />
+    <select id="fs-select"><option value="a">A</option></select>
+  </fieldset>
+  <label for="plan">Plan</label>
+  <select id="plan">
+    <option value="free">Free</option>
+    <option value="pro">Pro</option>
+    <option value="blocked" disabled>Blocked</option>
+    <option value="dup" disabled>Dup Disabled</option>
+    <option value="dup">Dup Enabled</option>
+  </select>
+  <button id="greet" type="button" onclick="document.getElementById('out').textContent = 'Hello ' + document.getElementById('name').value + ' (' + document.getElementById('plan').value + ')'; console.error('demo-error-line');">Greet</button>
+  <div id="out"></div>
+  <a id="next" href="/done">Go to done</a>
+  <a id="bad-link" href="http://127.0.0.1:1/dead">Broken link</a>
+</body>
+</html>`);
+      });
+
+      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+      const addr = server.address();
+      const port = typeof addr === "object" && addr !== null ? addr.port : 0;
+      const baseUrl = `http://127.0.0.1:${port}`;
+
+      try {
+        const first = Schema.decodeUnknownSync(Schema.Struct({ threadId: Schema.String }))(
+          await kernel.run(
+            invoke("threads.create", {
+              folder: null,
+              modelSelection: scripted,
+              accessMode: "auto-accept-edits",
+            }),
+          ),
+        );
+        const second = Schema.decodeUnknownSync(Schema.Struct({ threadId: Schema.String }))(
+          await kernel.run(
+            invoke("threads.create", {
+              folder: null,
+              modelSelection: scripted,
+              accessMode: "auto-accept-edits",
+            }),
+          ),
+        );
+
+        const opened = Schema.decodeUnknownSync(Schema.Struct({ tab: BrowserTab }))(
+          await kernel.run(
+            unRun(kernel.home, "browser.open", { threadId: first.threadId, url: baseUrl }),
+          ),
+        );
+        const tabId = opened.tab.tabId;
+
+        const snap1 = (await kernel.run(
+          unRun(kernel.home, "browser.snapshot", { threadId: first.threadId, tabId }),
+        )) as {
+          title: string;
+          text: string;
+          elements: Array<{ ref: string; role: string; name: string; value?: string }>;
+          consoleErrors: Array<{ level: string; text: string }>;
+        };
+        expect(snap1.title).toBe("Demo App");
+        expect(snap1.text).toContain("Unblock Browser Demo");
+
+        const nameInput = snap1.elements.find((e) => e.name === "Your name");
+        const secretInput = snap1.elements.find((e) => e.name === "Secret");
+        const planSelect = snap1.elements.find((e) => e.name === "Plan");
+        const greetBtn = snap1.elements.find((e) => e.name === "Greet");
+        const nextLink = snap1.elements.find((e) => e.name === "Go to done");
+        expect(nameInput).toBeDefined();
+        expect(secretInput?.value).toBe("•••");
+        expect(planSelect).toBeDefined();
+        expect(greetBtn).toBeDefined();
+        expect(nextLink).toBeDefined();
+
+        // Fill, select, and click using @eN refs from snapshot.
+        await kernel.run(
+          unRun(kernel.home, "browser.act", {
+            threadId: first.threadId,
+            tabId,
+            action: "fill",
+            ref: `@${nameInput!.ref}`,
+            value: "Donnes",
+          }),
+        );
+        await kernel.run(
+          unRun(kernel.home, "browser.act", {
+            threadId: first.threadId,
+            tabId,
+            action: "select",
+            ref: planSelect!.ref,
+            value: "pro",
+          }),
+        );
+        await kernel.run(
+          unRun(kernel.home, "browser.act", {
+            threadId: first.threadId,
+            tabId,
+            action: "click",
+            ref: greetBtn!.ref,
+          }),
+        );
+
+        const snap2 = (await kernel.run(
+          unRun(kernel.home, "browser.snapshot", { threadId: first.threadId, tabId }),
+        )) as {
+          text: string;
+          consoleErrors: Array<{ level: string; text: string }>;
+        };
+        expect(snap2.text).toContain("Hello Donnes (pro)");
+        expect(snap2.consoleErrors.some((e) => e.text.includes("demo-error-line"))).toBe(true);
+
+        // Eval sets localStorage in thread 1 and verifies return value.
+        const evalRes = (await kernel.run(
+          unRun(kernel.home, "browser.eval", {
+            threadId: first.threadId,
+            tabId,
+            expression:
+              "localStorage.setItem('thread-secret', 'only-thread-1'); document.getElementById('out').textContent",
+          }),
+        )) as { value: unknown; error: string | null };
+        expect(evalRes.error).toBeNull();
+        expect(evalRes.value).toBe("Hello Donnes (pro)");
+
+        // Thread 2 gets an isolated BrowserContext and cannot see thread 1's localStorage.
+        const opened2 = Schema.decodeUnknownSync(Schema.Struct({ tab: BrowserTab }))(
+          await kernel.run(
+            unRun(kernel.home, "browser.open", { threadId: second.threadId, url: baseUrl }),
+          ),
+        );
+        const isolated = (await kernel.run(
+          unRun(kernel.home, "browser.eval", {
+            threadId: second.threadId,
+            tabId: opened2.tab.tabId,
+            expression: "localStorage.getItem('thread-secret')",
+          }),
+        )) as { value: unknown; error: string | null };
+        expect(isolated.error).toBeNull();
+        expect(isolated.value).toBeNull();
+
+        // Click link navigates to /done, then back returns to Demo App.
+        const clicked = (await kernel.run(
+          unRun(kernel.home, "browser.act", {
+            threadId: first.threadId,
+            tabId,
+            action: "click",
+            selector: "#next",
+          }),
+        )) as { url: string; title: string; tab: { canGoBack: boolean } };
+        expect(clicked.url).toBe(`${baseUrl}/done`);
+        expect(clicked.title).toBe("Done Page");
+        expect(clicked.tab.canGoBack).toBe(true);
+
+        const backed = (await kernel.run(
+          unRun(kernel.home, "browser.act", {
+            threadId: first.threadId,
+            tabId,
+            action: "back",
+          }),
+        )) as { url: string; title: string };
+        expect(backed.url).toBe(`${baseUrl}/`);
+        expect(backed.title).toBe("Demo App");
+
+        // Typing or filling a disabled field fails instead of leaking text into the previous field.
+        await kernel.run(
+          unRun(kernel.home, "browser.act", {
+            threadId: first.threadId,
+            tabId,
+            action: "fill",
+            selector: "#name",
+            value: "Keep",
+          }),
+        );
+        const disabledFill = await kernel.run(
+          why(
+            invoke("browser.act", {
+              threadId: first.threadId,
+              tabId,
+              action: "fill",
+              selector: "#locked",
+              value: "nope",
+            }),
+          ),
+        );
+        expect(disabledFill).toContain("disabled");
+        const disabledType = await kernel.run(
+          why(
+            invoke("browser.act", {
+              threadId: first.threadId,
+              tabId,
+              action: "type",
+              selector: "#locked",
+              value: "nope",
+            }),
+          ),
+        );
+        expect(disabledType).toContain("disabled");
+        const nameAfterDisabled = (await kernel.run(
+          unRun(kernel.home, "browser.eval", {
+            threadId: first.threadId,
+            tabId,
+            expression: "document.querySelector('#name').value",
+          }),
+        )) as { value: unknown };
+        expect(nameAfterDisabled.value).toBe("Keep");
+
+        // Inherited disabled <fieldset> inputs/selects and disabled <option> are also rejected.
+        const fieldsetFill = await kernel.run(
+          why(
+            invoke("browser.act", {
+              threadId: first.threadId,
+              tabId,
+              action: "fill",
+              selector: "#fs-input",
+              value: "nope",
+            }),
+          ),
+        );
+        expect(fieldsetFill).toContain("disabled");
+        const fieldsetSelect = await kernel.run(
+          why(
+            invoke("browser.act", {
+              threadId: first.threadId,
+              tabId,
+              action: "select",
+              selector: "#fs-select",
+              value: "a",
+            }),
+          ),
+        );
+        expect(fieldsetSelect).toContain("disabled");
+        const disabledOption = await kernel.run(
+          why(
+            invoke("browser.act", {
+              threadId: first.threadId,
+              tabId,
+              action: "select",
+              selector: "#plan",
+              value: "blocked",
+            }),
+          ),
+        );
+        expect(disabledOption).toContain("disabled");
+
+        // Selecting an enabled option sharing a value with an earlier disabled option picks the enabled index.
+        await kernel.run(
+          invoke("browser.act", {
+            threadId: first.threadId,
+            tabId,
+            action: "select",
+            selector: "#plan",
+            value: "Dup Enabled",
+          }),
+        );
+        if (useRealChromium) {
+          const selectedOpt = (await kernel.run(
+            invoke("browser.eval", {
+              threadId: first.threadId,
+              tabId,
+              expression:
+                "({ text: document.querySelector('#plan').selectedOptions[0].text, disabled: document.querySelector('#plan').selectedOptions[0].disabled })",
+            }),
+          )) as { value: { text: string; disabled: boolean } };
+          expect(selectedOpt.value).toEqual({ text: "Dup Enabled", disabled: false });
+        }
+
+        // Reloading a #fragment URL (even with a pending fragment navigation) performs a real HTTP reload and preserves #section.
+        const reqsBeforePendingFragReload = rootRequests;
+        await kernel.run(
+          invoke("browser.navigate", {
+            threadId: first.threadId,
+            tabId,
+            url: `${baseUrl}/#section`,
+          }),
+        );
+        await kernel.run(invoke("browser.reload", { threadId: first.threadId, tabId }));
+        const reloadedFrag = (await kernel.run(
+          invoke("browser.act", { threadId: first.threadId, tabId, action: "reload" }),
+        )) as { url: string; ok: boolean };
+        expect(reloadedFrag.ok).toBe(true);
+        expect(reloadedFrag.url).toBe(`${baseUrl}/#section`);
+        const reqsAfterReload = rootRequests;
+        if (useRealChromium) {
+          expect(reqsAfterReload).toBeGreaterThan(reqsBeforePendingFragReload);
+        }
+        // Snapshot after browser.reload -> act(reload) does not trigger an extra HTTP reload.
+        await kernel.run(invoke("browser.snapshot", { threadId: first.threadId, tabId }));
+        if (useRealChromium) {
+          expect(rootRequests).toBe(reqsAfterReload);
+        }
+
+        // Clicking an unreachable link reports status="error", and a subsequent snapshot recovers.
+        const badLinkErr = await kernel.run(
+          why(
+            invoke("browser.act", {
+              threadId: first.threadId,
+              tabId,
+              action: "click",
+              selector: "#bad-link",
+            }),
+          ),
+        );
+        expect(badLinkErr).toContain("Navigation failed");
+        const listedAfterBadClick = Schema.decodeUnknownSync(
+          Schema.Struct({ tabs: Schema.Array(BrowserTab) }),
+        )(await kernel.run(invoke("browser.list", { threadId: first.threadId })));
+        expect(listedAfterBadClick.tabs.find((t) => t.tabId === tabId)?.status).toBe("error");
+        const recoveredSnap = (await kernel.run(
+          invoke("browser.snapshot", { threadId: first.threadId, tabId }),
+        )) as { title: string; tab: { status: string } };
+        expect(recoveredSnap.title).toBe("Demo App");
+        expect(recoveredSnap.tab.status).toBe("ready");
+
+        // Concurrent click + snapshot preserves /done without reverting to Demo App.
+        const [concClick, concSnap] = await Promise.all([
+          kernel.run(
+            invoke("browser.act", {
+              threadId: first.threadId,
+              tabId,
+              action: "click",
+              selector: "#next",
+            }),
+          ) as Promise<{ url: string; title: string }>,
+          kernel.run(invoke("browser.snapshot", { threadId: first.threadId, tabId })) as Promise<{
+            url: string;
+            title: string;
+          }>,
+        ]);
+        expect(concClick.url).toBe(`${baseUrl}/done`);
+        expect(concSnap.url).toBe(`${baseUrl}/done`);
+        expect(concSnap.title).toBe("Done Page");
+        await kernel.run(
+          invoke("browser.act", { threadId: first.threadId, tabId, action: "back" }),
+        );
+
+        // Screenshot produces a real PNG file inside the space data directory.
+        const shot = (await kernel.run(
+          unRun(kernel.home, "browser.screenshot", { threadId: first.threadId, tabId }),
+        )) as { path: string; bytes: number; title: string };
+        expect(shot.bytes).toBeGreaterThan(100);
+        expect(shot.title).toBe("Demo App");
+        const header = NodeFS.readFileSync(shot.path).subarray(0, 4);
+        expect(header.equals(Buffer.from([0x89, 0x50, 0x4e, 0x47]))).toBe(true);
+
+        // Verify browser_snapshot and browser_act work end-to-end through stdio MCP too.
+        const mcpInteraction = await overMcp(
+          kernel.home,
+          async (request) => {
+            const snapCall = (await request("tools/call", {
+              name: "browser_snapshot",
+              arguments: { threadId: first.threadId, tabId },
+            })) as { isError?: boolean; content?: Array<{ type: string; text: string }> };
+            const actCall = (await request("tools/call", {
+              name: "browser_act",
+              arguments: {
+                threadId: first.threadId,
+                tabId,
+                action: "click",
+                selector: "#next",
+              },
+            })) as { isError?: boolean; content?: Array<{ type: string; text: string }> };
+            return {
+              snapError: snapCall.isError ?? false,
+              snap: JSON.parse(snapCall.content?.[0]?.text ?? "{}") as { title?: string },
+              actError: actCall.isError ?? false,
+              act: JSON.parse(actCall.content?.[0]?.text ?? "{}") as {
+                url?: string;
+                title?: string;
+              },
+            };
+          },
+          "auto-accept-edits",
+        );
+        expect(mcpInteraction.snapError).toBe(false);
+        expect(mcpInteraction.snap.title).toBe("Demo App");
+        expect(mcpInteraction.actError).toBe(false);
+        expect(mcpInteraction.act.url).toBe(`${baseUrl}/done`);
+        expect(mcpInteraction.act.title).toBe("Done Page");
+
+        // Failed navigation reports status="error" on the tab rather than leaving it stuck loading.
+        const badTab = Schema.decodeUnknownSync(Schema.Struct({ tab: BrowserTab }))(
+          await kernel.run(
+            invoke("browser.open", {
+              threadId: first.threadId,
+              url: useRealChromium ? "http://127.0.0.1:1/" : `${baseUrl}/fail-nav`,
+              reuseExistingTab: false,
+            }),
+          ),
+        );
+        const navErr = await kernel.run(
+          why(
+            invoke("browser.snapshot", {
+              threadId: first.threadId,
+              tabId: badTab.tab.tabId,
+            }),
+          ),
+        );
+        expect(navErr).toContain("Navigation failed");
+        const listedAfterFail = Schema.decodeUnknownSync(
+          Schema.Struct({ tabs: Schema.Array(BrowserTab) }),
+        )(await kernel.run(invoke("browser.list", { threadId: first.threadId })));
+        const failedTab = listedAfterFail.tabs.find((t) => t.tabId === badTab.tab.tabId);
+        expect(failedTab?.status).toBe("error");
+        expect(failedTab?.error).toContain("Navigation failed");
+
+        await kernel.run(unRun(kernel.home, "browser.close", { threadId: first.threadId, tabId }));
+        await kernel.run(
+          unRun(kernel.home, "browser.close", {
+            threadId: first.threadId,
+            tabId: badTab.tab.tabId,
+          }),
+        );
+        await kernel.run(
+          unRun(kernel.home, "browser.close", {
+            threadId: second.threadId,
+            tabId: opened2.tab.tabId,
+          }),
+        );
+      } finally {
+        server.close();
+      }
     },
     SLOW.timeout,
   );

@@ -198,6 +198,11 @@ export const make = Effect.gen(function* () {
       : Effect.succeed(chosen);
   };
 
+  const get = Effect.fnUntraced(function* (threadId: string, tabId: string | undefined) {
+    const tab = yield* pickTab(threadId, tabId);
+    return snapshotOf(tab);
+  });
+
   const open = Effect.fnUntraced(function* (input: {
     readonly threadId: string;
     readonly url?: string | undefined;
@@ -408,6 +413,7 @@ export const make = Effect.gen(function* () {
 
   return {
     list: listTabs,
+    get,
     open,
     navigate,
     back: (threadId: string, tabId: string | undefined) => stepHistory(threadId, tabId, -1),

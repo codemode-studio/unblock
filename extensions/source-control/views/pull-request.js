@@ -295,7 +295,10 @@ function header(input, state, request, trigger, wide) {
 }
 
 function tabsOf(input) {
-  return TABS.filter((tab) => tab.key !== "code" || input.review.loadDiff || input.review.diff);
+  return TABS.filter(
+    (tab) =>
+      tab.key !== "code" || input.review.primary || input.review.loadDiff || input.review.diff,
+  );
 }
 
 function selectTab(input, state, tab) {
@@ -1016,8 +1019,12 @@ function code(input, state, request) {
           }),
       })
     : null;
+  const localBar = local
+    ? row({ w: "full", align: "center", justify: "end", shrink: false }, [local])
+    : null;
   if (entry?.error && !entry.loaded)
     return [
+      ...(localBar ? [localBar] : []),
       ui.feedback("pr-diff-error", entry.error, {
         action: button({
           key: "pr-diff-retry",
@@ -1027,7 +1034,7 @@ function code(input, state, request) {
         }),
       }),
     ];
-  if (!entry?.loaded) return [];
+  if (!entry?.loaded) return localBar ? [localBar] : [];
   entry.parsed ??= parsePatch(entry.patch);
   const files = entry.parsed;
   let budget = OPEN_DIFF_LINES;
