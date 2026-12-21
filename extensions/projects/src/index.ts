@@ -346,13 +346,22 @@ export default Extension.make({
       keepsHome(caller, reached) ? Files.entryPathOf(reached.root, home) : undefined;
     yield* Command.handle(List, ({ archived = false }) =>
       Effect.gen(function* () {
-        const all = yield* (yield* store).list.pipe(Effect.mapError(explain));
-        const shown = all.filter((project) => (project.archivedAt != null) === archived);
-        return {
-          projects: shown.toSorted(
-            (a, b) => (a.pinnedAt == null ? 1 : 0) - (b.pinnedAt == null ? 1 : 0),
-          ),
-        };
+        const keeper = yield* store;
+        const all = yield* keeper.list.pipe(Effect.mapError(explain));
+        const shown = all
+          .filter((project) => (project.archivedAt != null) === archived)
+          .toSorted((a, b) => (a.pinnedAt == null ? 1 : 0) - (b.pinnedAt == null ? 1 : 0));
+        const projects = yield* Effect.forEach(
+          shown,
+          (project) =>
+            project.repositoryIdentity != null
+              ? Effect.succeed(project)
+              : keeper
+                  .identity(project.workspaceRoot)
+                  .pipe(Effect.map((repositoryIdentity) => ({ ...project, repositoryIdentity }))),
+          { concurrency: "unbounded" },
+        );
+        return { projects };
       }),
     );
 
@@ -433,7 +442,12 @@ export default Extension.make({
                 }),
               )
             : yield* inside(root, faviconPath);
-          yield* outsideGitFolder(candidate, caller, "read");
+          const realCandidate = yield* Effect.promise(() =>
+            NodeFS.promises.realpath(candidate).catch(() => candidate),
+          );
+          if ((yield* Files.inGitFolder(candidate)) || (yield* Files.inGitFolder(realCandidate))) {
+            return yield* refuse("Choose an icon file outside the repository's .git folder.");
+          }
           const isFile = yield* Effect.promise(() =>
             NodeFS.promises
               .stat(candidate)

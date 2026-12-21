@@ -418,6 +418,27 @@ fn project_settings_all_machines_shows_machine_icons_filters_by_machine_and_show
     assert!(shows(&rt, "Studio"));
     assert!(shows(&rt, "unblock") && !shows(&rt, "monodrive"));
     assert!(rt.find("project-machine-0-0").is_none());
+
+    // Opening the project on Studio alone, then switching to All machines rebuilds the group (R3-1).
+    setup_click(&mut rt, "project-settings-0");
+    reply(
+        &mut rt,
+        &next_page_rpc(&rx, "projects.get"),
+        json!({
+            "project": local_project,
+            "threadCount": 0,
+            "repository": {"name":"unblock","canonicalKey":"gitlab.com/donnes/unblock"},
+            "repositories": [],
+            "checkouts": [{"path":"/local/unblock","branch":"main"}]
+        }),
+    );
+    assert!(rt.find("project-workspace-mixed").is_none());
+    setup_click(&mut rt, "settings-machine");
+    setup_click(&mut rt, "settings-machine-all");
+    assert!(
+        rt.find("project-workspace-mixed").is_some(),
+        "switching single machine -> All machines must rebuild the grouped project instances"
+    );
 }
 
 #[test]
@@ -466,4 +487,282 @@ fn project_settings_back_button_space_menu_icon_file_picker_and_workspace_reset(
     assert!(rt.find("settings-nav-back").is_some());
     setup_click(&mut rt, "settings-nav-back");
     assert!(rt.find("project-settings-0").is_some() || rt.find("projects-back-button").is_some());
+}
+
+#[test]
+fn project_settings_back_remote_failure_local_folders_late_reply_and_space_switch() {
+    let (mut rt, rx) = live_header();
+    let personal = json!({"current":true,"id":"personal","name":"Personal","running":true});
+    let work = json!({"current":false,"id":"work","name":"Work","path":"/spaces/work","running":true});
+    workspace_action(&mut rt, "by-project");
+    answer_projects(&mut rt, &rx);
+    rt.frame(0.5);
+    setup_click(&mut rt, "options-p");
+    setup_click(&mut rt, "project-settings");
+
+    let list = next_page_rpc(&rx, "settings.list");
+    let ui = next_page_rpc(&rx, "settings.ui");
+    let status = next_page_rpc(&rx, "machines.status");
+    let space = next_page_rpc(&rx, "spaces.current");
+    let links = next_page_rpc(&rx, "machines.links");
+    reply(
+        &mut rt,
+        &links,
+        json!({"links":[{"machine":"remote","name":"mbp","label":"MacBook Pro","level":"full-access"}]}),
+    );
+    reply(&mut rt, &space, json!({"space": personal.clone()}));
+    reply(
+        &mut rt,
+        &ui,
+        json!({"pages":[
+            {"id":"general","extensionId":"settings","title":"General","order":10},
+            {"id":"projects","extensionId":"projects","title":"Projects","view":"projects.settings","order":105}
+        ],"sections":[]}),
+    );
+    reply(&mut rt, &list, json!([]));
+    reply(&mut rt, &status, json!({"machine":"local","name":"Studio"}));
+
+    let local_active = next_page_rpc(&rx, "projects.list");
+    let local_archived = next_page_rpc(&rx, "projects.list");
+    let initial_get = next_page_rpc(&rx, "projects.get");
+    let providers = next_page_rpc(&rx, "threads.providers");
+    let remote_active = next_page_rpc(&rx, "machines.call");
+    let remote_archived = next_page_rpc(&rx, "machines.call");
+
+    let local_project = json!({
+        "id": "p",
+        "title": "unblock",
+        "workspaceRoot": "/local/unblock",
+        "repositoryIdentity": {"canonicalKey": "github.com/donnes/unblock"},
+        "trackedFolders": [{"name":"vorea","path":"/vorea"}],
+        "scripts": []
+    });
+    let remote_project = json!({
+        "id": "p-remote",
+        "title": "unblock",
+        "workspaceRoot": "/remote/unblock",
+        "repositoryIdentity": {"canonicalKey": "github.com/donnes/unblock"},
+        "trackedFolders": [{"name":"mac-only","path":"/Users/donnes/mac-only"}],
+        "scripts": []
+    });
+    reply(&mut rt, &local_archived, json!({"projects":[]}));
+    reply(&mut rt, &local_active, json!({"projects":[local_project.clone()]}));
+    reply(&mut rt, &providers, project_catalog());
+    // Fail remote project lists once and confirm subsequent renders do not retry in a loop (A8).
+    fail_page_rpc(&mut rt, &remote_active, "Remote unavailable");
+    fail_page_rpc(&mut rt, &remote_archived, "Remote unavailable");
+    reply(
+        &mut rt,
+        &initial_get,
+        json!({
+            "project": local_project.clone(),
+            "threadCount": 0,
+            "repository": {"name":"unblock","canonicalKey":"gitlab.com/donnes/unblock"},
+            "repositories": [],
+            "checkouts": [{"path":"/local/unblock","branch":"main"}]
+        }),
+    );
+    rt.frame(0.2);
+    assert!(
+        rx.try_recv().is_err(),
+        "failed remote projects.list must not re-request in a loop on subsequent renders"
+    );
+
+    // Pressing Back after opening via initialProjectId must stay on the list and not reopen (A6).
+    setup_click(&mut rt, "projects-back-button");
+    assert!(rt.find("project-settings-0").is_some());
+    assert!(rx.try_recv().is_err(), "Back must not re-invoke projects.get from stale initialProjectId");
+
+    // Now test grouped project folder edit does NOT broadcast addedFolders to remote (A4),
+    // and a late projects.update reply after navigating away does not crash (A7).
+    let (mut rt2, rx2) = live_header();
+    workspace_action(&mut rt2, "open-settings");
+    rt2.frame(0.2);
+    let list2 = next_page_rpc(&rx2, "settings.list");
+    let ui2 = next_page_rpc(&rx2, "settings.ui");
+    reply(&mut rt2, &next_page_rpc(&rx2, "machines.status"), json!({"machine":"local","name":"Studio"}));
+    reply(&mut rt2, &next_page_rpc(&rx2, "spaces.current"), json!({"space": personal.clone()}));
+    reply(
+        &mut rt2,
+        &next_page_rpc(&rx2, "machines.links"),
+        json!({"links":[{"machine":"remote","name":"mbp","label":"MacBook Pro","level":"full-access"}]}),
+    );
+    reply(
+        &mut rt2,
+        &ui2,
+        json!({"pages":[
+            {"id":"general","extensionId":"settings","title":"General","order":10},
+            {"id":"projects","extensionId":"projects","title":"Projects","view":"projects.settings","order":105}
+        ],"sections":[]}),
+    );
+    reply(&mut rt2, &list2, json!([]));
+    while let Ok(frame) = rx2.try_recv() {
+        if frame["params"]["id"] == "machines.call" {
+            reply(&mut rt2, &frame, json!({"machine":"remote","output":[]}));
+        }
+    }
+    setup_click(&mut rt2, "settings-nav-projects");
+    reply(&mut rt2, &next_page_rpc(&rx2, "projects.list"), json!({"projects":[local_project.clone()]}));
+    reply(&mut rt2, &next_page_rpc(&rx2, "projects.list"), json!({"projects":[]}));
+    reply(&mut rt2, &next_page_rpc(&rx2, "machines.call"), json!({"machine":"remote","output":{"projects":[remote_project]}}));
+    reply(&mut rt2, &next_page_rpc(&rx2, "machines.call"), json!({"machine":"remote","output":{"projects":[]}}));
+
+    setup_click(&mut rt2, "project-settings-0");
+    reply(
+        &mut rt2,
+        &next_page_rpc(&rx2, "projects.get"),
+        json!({
+            "project": local_project.clone(),
+            "threadCount": 0,
+            "repository": {"name":"unblock","canonicalKey":"gitlab.com/donnes/unblock"},
+            "repositories": [],
+            "checkouts": [{"path":"/local/unblock","branch":"main"}]
+        }),
+    );
+    reply(&mut rt2, &next_page_rpc(&rx2, "threads.providers"), project_catalog());
+
+    setup_click(&mut rt2, "project-settings-tabs-folders");
+    setup_click(&mut rt2, "project-folder-add");
+    rt2.resolve_file_dialog(Some("/monodrive".into())).unwrap();
+    rt2.frame(0.2);
+    let folder_update = next_page_rpc(&rx2, "projects.update");
+    assert_eq!(
+        folder_update["params"]["input"],
+        json!({"projectId":"p","addedFolders":[{"name":"vorea","path":"/vorea"},{"name":"monodrive","path":"/monodrive"}]})
+    );
+    assert!(
+        rx2.try_recv().is_err(),
+        "editing addedFolders on a grouped project must not broadcast to secondary machines"
+    );
+
+    // Navigate away while projects.update is still in flight, then deliver the late reply (A7).
+    setup_click(&mut rt2, "settings-nav-general");
+    let mut saved_project = local_project.clone();
+    saved_project["trackedFolders"] = json!([{"name":"vorea","path":"/vorea"},{"name":"monodrive","path":"/monodrive"}]);
+    reply(&mut rt2, &folder_update, json!({"project": saved_project}));
+    while let Ok(frame) = rx2.try_recv() {
+        assert!(frame["id"].as_str().is_some_and(|id| id.starts_with("shell:")));
+    }
+    assert!(rt2.find("page-settings").is_some());
+
+    // Re-open the project, rename it (with update returning repositoryIdentity: null) and verify
+    // it stays grouped as a single row instead of splitting (R2-5), then switch machine remote -> All
+    // and switch space to Work -> clears previous space's project detail/group (R2-1).
+    setup_click(&mut rt2, "settings-nav-projects");
+    setup_click(&mut rt2, "project-settings-0");
+    reply(
+        &mut rt2,
+        &next_page_rpc(&rx2, "projects.get"),
+        json!({
+            "project": local_project.clone(),
+            "threadCount": 0,
+            "repository": {"name":"unblock","canonicalKey":"gitlab.com/donnes/unblock"},
+            "repositories": [],
+            "checkouts": [{"path":"/local/unblock","branch":"main"}]
+        }),
+    );
+    setup_click(&mut rt2, "project-name");
+    press(&mut rt2, rune::Key::End);
+    rt2.paste(" app");
+    rt2.frame(0.2);
+    setup_click(&mut rt2, "project-name-save");
+    let rename_local = next_page_rpc(&rx2, "projects.update");
+    let rename_remote = next_page_rpc(&rx2, "machines.call");
+    let mut renamed_local = local_project.clone();
+    renamed_local["title"] = json!("unblock app");
+    renamed_local["repositoryIdentity"] = Value::Null;
+    let mut renamed_remote = json!({
+        "id": "p-remote",
+        "title": "unblock app",
+        "workspaceRoot": "/remote/unblock",
+        "repositoryIdentity": null,
+        "scripts": []
+    });
+    reply(&mut rt2, &rename_local, json!({"project": renamed_local}));
+    while let Ok(frame) = rx2.try_recv() {
+        assert!(frame["id"].as_str().is_some_and(|id| id.starts_with("shell:")));
+    }
+    reply(
+        &mut rt2,
+        &rename_remote,
+        json!({"machine":"remote","output":{"project": renamed_remote.take()}}),
+    );
+    setup_click(&mut rt2, "projects-back-button");
+    assert!(
+        rt2.find("project-settings-0").is_some() && rt2.find("project-settings-1").is_none(),
+        "grouped project must remain a single row when projects.update omits repositoryIdentity"
+    );
+
+    // Select grouped project, switch to remote machine, return to All machines, then switch to Work space.
+    setup_click(&mut rt2, "project-settings-0");
+    reply(
+        &mut rt2,
+        &next_page_rpc(&rx2, "projects.get"),
+        json!({
+            "project": local_project,
+            "threadCount": 0,
+            "repository": {"name":"unblock","canonicalKey":"gitlab.com/donnes/unblock"},
+            "repositories": [],
+            "checkouts": [{"path":"/local/unblock","branch":"main"}]
+        }),
+    );
+    setup_click(&mut rt2, "settings-machine");
+    setup_click(&mut rt2, "settings-machine-1");
+    let remote_ui_call = next_page_rpc(&rx2, "machines.call");
+    reply(
+        &mut rt2,
+        &remote_ui_call,
+        json!({"machine":"remote","output":{"pages":[
+            {"id":"general","extensionId":"settings","title":"General","order":10},
+            {"id":"projects","extensionId":"projects","title":"Projects","view":"projects.settings","order":105}
+        ],"sections":[]}}),
+    );
+    let remote_get = next_page_rpc(&rx2, "machines.call");
+    let remote_providers = next_page_rpc(&rx2, "machines.call");
+    reply(
+        &mut rt2,
+        &remote_get,
+        json!({"machine":"remote","output":{
+            "project": {"id":"p-remote","title":"unblock app","workspaceRoot":"/remote/unblock","scripts":[]},
+            "threadCount": 0,
+            "repository": {"name":"unblock","canonicalKey":"github.com/donnes/unblock"},
+            "repositories": [],
+            "checkouts": [{"path":"/remote/unblock","branch":"main"}]
+        }}),
+    );
+    reply(&mut rt2, &remote_providers, json!({"machine":"remote","output": project_catalog()}));
+    setup_click(&mut rt2, "settings-machine");
+    setup_click(&mut rt2, "settings-machine-all");
+    setup_click(&mut rt2, "settings-space");
+    reply(
+        &mut rt2,
+        &next_page_rpc(&rx2, "spaces.list"),
+        json!({"current":"personal","spaces":[personal, work]}),
+    );
+    setup_click(&mut rt2, "settings-space-work");
+    let sub = rx2.try_recv().expect("work space stream.subscribe");
+    assert_eq!(sub["method"], "stream.subscribe");
+    rt2.update(|s, _| {
+        s.thread_frame(Data::from_json(&json!({
+            "id": sub["id"],
+            "chunk": true,
+            "result": [{"item": {
+                "_tag": "Snapshot",
+                "settings": [],
+                "pages": [
+                    {"id":"general","extensionId":"settings","title":"General","order":10},
+                    {"id":"projects","extensionId":"projects","title":"Projects","view":"projects.settings","order":105}
+                ],
+                "sections": []
+            }}]
+        })))
+        .unwrap();
+    });
+    rt2.frame(0.2);
+    assert!(
+        rt2.find("projects-back-button").is_none(),
+        "changing space must clear the previous space's project detail selection"
+    );
+    let work_active = next_page_rpc(&rx2, "projects.list");
+    assert_eq!(work_active["space"], sub["id"]);
 }

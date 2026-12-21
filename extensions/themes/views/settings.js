@@ -432,9 +432,7 @@ module.exports = function createThemesSettings(host) {
         else error = rpc.reason(frame.error, "Unable to read themes.");
         return true;
       },
-      onScopeChange() {
-        error = null;
-      },
+      onScopeChange: reset,
       onHide: reset,
       onTargetChange: reset,
       disconnect: reset,

@@ -1,11 +1,19 @@
 const rpc = require("./rpc");
 const { settingsModelPicker } = require("./pickers");
 
+function scopeOf(state) {
+  return (
+    (state.target?.remote ? state.target.machine : "local") +
+    ":" +
+    (state.spaceId ?? (state.otherSpace ? "other" : "all"))
+  );
+}
+
 function makePickerView(host, settingId, { writer = false, fallback } = {}) {
   let catalog = null;
   let catalogError = null;
   let catalogKey = null;
-  let catalogMachine = null;
+  let catalogScope = null;
   let epoch = 0;
 
   function resetCatalog() {
@@ -13,14 +21,14 @@ function makePickerView(host, settingId, { writer = false, fallback } = {}) {
     catalog = null;
     catalogError = null;
     catalogKey = null;
-    catalogMachine = null;
+    catalogScope = null;
   }
 
   function refresh(state) {
     if (catalogKey || !state?.connected) return;
     catalogError = null;
     const currentEpoch = epoch;
-    catalogMachine = state.target?.remote ? state.target.machine : "local";
+    catalogScope = scopeOf(state);
     catalogKey = {
       id: host.invoke("threads.providers", {}),
       epoch: currentEpoch,
@@ -28,11 +36,11 @@ function makePickerView(host, settingId, { writer = false, fallback } = {}) {
   }
 
   function ensureLoaded(state) {
-    const machine = state.target?.remote ? state.target.machine : "local";
-    if (catalogMachine && catalogMachine !== machine) {
+    const scope = scopeOf(state);
+    if (catalogScope && catalogScope !== scope) {
       resetCatalog();
     }
-    if (!catalog && !catalogKey && state?.connected) {
+    if (!catalog && !catalogKey && !catalogError && state?.connected) {
       refresh(state);
     }
   }
@@ -59,6 +67,9 @@ function makePickerView(host, settingId, { writer = false, fallback } = {}) {
   return {
     onShow(state) {
       if (state?.byId?.has(settingId)) ensureLoaded(state);
+    },
+    onScopeChange() {
+      if (host.isOpenSelect(settingId)) host.closeSelect();
     },
     onTargetChange() {
       resetCatalog();

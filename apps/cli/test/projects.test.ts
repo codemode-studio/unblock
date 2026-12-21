@@ -226,6 +226,10 @@ describe("projects", () => {
       NodeFS.mkdirSync(NodePath.join(root, "assets"), { recursive: true });
       const iconFile = NodePath.join(root, "assets", "logo.png");
       NodeFS.writeFileSync(iconFile, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+      const gitIcon = NodePath.join(root, ".git", "logo.png");
+      NodeFS.writeFileSync(gitIcon, Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+      const gitLink = NodePath.join(root, "assets", "git-link.png");
+      NodeFS.symlinkSync(gitIcon, gitLink);
       const outsideFile = at("outside.png");
       NodeFS.writeFileSync(outsideFile, Buffer.from([0x89, 0x50, 0x4e, 0x47]));
 
@@ -242,16 +246,27 @@ describe("projects", () => {
           const outside = yield* why(
             invoke("projects.update", { projectId: project.id, faviconPath: outsideFile }),
           );
+          const insideGit = yield* why(
+            invoke("projects.update", { projectId: project.id, faviconPath: ".git/logo.png" }),
+          );
+          const symlinkToGit = yield* why(
+            invoke("projects.update", {
+              projectId: project.id,
+              faviconPath: "assets/git-link.png",
+            }),
+          );
           const cleared = yield* invoke<{ project: Project & { faviconPath?: string | null } }>(
             "projects.update",
             { projectId: project.id, faviconPath: null },
           );
-          return { fromAbsolute, outside, cleared };
+          return { fromAbsolute, outside, insideGit, symlinkToGit, cleared };
         }),
       );
 
       expect(result.fromAbsolute.project.faviconPath).toBe("assets/logo.png");
       expect(result.outside).toContain("inside the project folder");
+      expect(result.insideGit).toContain("outside the repository's .git folder");
+      expect(result.symlinkToGit).toContain("outside the repository's .git folder");
       expect(result.cleared.project.faviconPath).toBeNull();
     },
   );
@@ -292,14 +307,22 @@ describe("projects", () => {
             }),
           );
           expect(duplicate).toContain("already");
-          return yield* invoke<{
+          const listed = yield* invoke<{
+            projects: ReadonlyArray<{
+              id: string;
+              repositoryIdentity?: { canonicalKey: string } | null;
+            }>;
+          }>("projects.list", {});
+          const details = yield* invoke<{
             project: { trackedFolders: ReadonlyArray<{ name: string; path: string }> };
             repository: { canonicalKey: string } | null;
             repositories: ReadonlyArray<{ name: string; path: string }>;
             projectFile: unknown;
           }>("projects.get", { projectId: project.id });
+          return { ...details, listed: listed.projects.find((entry) => entry.id === project.id) };
         }),
       );
+      expect(result.listed?.repositoryIdentity?.canonicalKey).toContain("donnes/unblock");
       expect(result.project.trackedFolders).toEqual([
         { name: "Extra", path: NodeFS.realpathSync(at("extra-folder")) },
       ]);

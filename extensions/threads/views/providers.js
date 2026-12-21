@@ -929,7 +929,15 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
       value === undefined
         ? invoke("settings.reset", input)
         : invoke("settings.set", { ...input, value });
-    saving = { key, id, done, before: settingFor(id) };
+    saving = {
+      key,
+      id,
+      done,
+      before: settingFor(id),
+      target: ctx.target ?? null,
+      machineDefaults: !!ctx.machineDefaults,
+      spaceLayer: ctx.spaceLayer,
+    };
     if (id === acpEnabled) pendingEnabled = value;
     if (id === hiddenModelsKey) pendingHidden = value;
     if (id === acpAgentsKey) pendingCustomAcp = value;
@@ -1042,7 +1050,14 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
       return true;
     }
     if (!saving || frame.id !== saving.key) return false;
-    const { id, done, before } = saving;
+    const {
+      id,
+      done,
+      before,
+      target: saveTarget,
+      machineDefaults: saveDefaults,
+      spaceLayer: saveLayer,
+    } = saving;
     saving = null;
     if (id === acpEnabled) pendingEnabled = undefined;
     if (id === hiddenModelsKey) pendingHidden = undefined;
@@ -1053,10 +1068,10 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
       delete next[ext];
       pendingInstances = next;
     }
-    if (frame.error) error = "Couldn’t save the setting. Try again.";
+    if (frame.error || !frame.result) error = "Couldn’t save the setting. Try again.";
     else {
-      const masked = ctx.spaceLayer === "user" && frame.result?.layer === "space";
-      if (ctx.machineDefaults) host.applyMachineDefault(frame.result);
+      const masked = saveLayer === "user" && frame.result.layer === "space";
+      if (saveDefaults) host.applyMachineDefault(frame.result, saveTarget);
       if (!masked && (id === defaultModel || id === fallbackModel))
         savedModels.set(id, { before, after: frame.result });
       if (id === writerKey) savedWriter = masked ? undefined : frame.result.value;
@@ -3181,9 +3196,10 @@ module.exports.settings = function providerSettings(host) {
       const previous = ctx.byId;
       const wasConnected = ctx.connected;
       ctx.machineDefaults = state.machineDefaults;
-      ctx.defaultsPending = state.machineDefaults && state.busy;
+      ctx.defaultsPending = !!state.busy || !!state.disabled;
       ctx.connected = state.connected;
       ctx.spaceLayer = state.spaceLayer;
+      ctx.target = state.target ?? null;
       ctx.byId = state.byId;
       ctx.preferences = Object.fromEntries(state.settings.map(({ id, value }) => [id, value]));
       let reloaded = false;
@@ -3229,9 +3245,10 @@ module.exports.settings = function providerSettings(host) {
     render(state) {
       if (!page) return [];
       ctx.machineDefaults = state.machineDefaults;
-      ctx.defaultsPending = state.machineDefaults && state.busy;
+      ctx.defaultsPending = !!state.busy || !!state.disabled;
       ctx.connected = state.connected;
       ctx.spaceLayer = state.spaceLayer;
+      ctx.target = state.target ?? null;
       ctx.byId = state.byId;
       ctx.preferences = Object.fromEntries(state.settings.map(({ id, value }) => [id, value]));
       return page.render(state);

@@ -585,16 +585,25 @@ module.exports = function createView({
     return selectedSpace()?.id && setting.ui?.scopes?.includes("space") ? "space" : "user";
   }
 
+  function scopeUnavailable() {
+    if (settings.remoteKey || settings.requested) return true;
+    if (settings.target?.remote) return !settings.remote;
+    if (!settings.scope) return false;
+    if (settings.scope.space === null) return !!settings.scope.listKey || !!settings.scope.failed;
+    return !settings.scope.items || !settings.scope.stream;
+  }
+
   function writeSetting(setting, value, keepOpen = false) {
-    if (!ctx.connected || settings.writeKey || settings.remoteKey) return;
+    if (!ctx.connected || settings.writeKey || scopeUnavailable()) return;
     if (typeof setting.onWrite === "function") return setting.onWrite(value);
     if (!keepOpen) openSelect = null;
     settings.error = null;
+    settings.remoteWriteFailed = false;
     settings.writeId = setting.id;
     const page = settings.localUi.pages.find((p) => p.id === setting.ui?.page);
-    settings.writeTarget = registeredViews.get(page?.view)?.appOnly
-      ? { app: true }
-      : settings.target;
+    const isAppOnly = !!registeredViews.get(page?.view)?.appOnly;
+    settings.writeTarget = isAppOnly ? { app: true } : settings.target;
+    settings.writeScope = isAppOnly ? null : settings.scope;
     const writeLayer = settingLayer(setting);
     const reset =
       value === undefined ||
@@ -602,12 +611,14 @@ module.exports = function createView({
     pendingWrite = { id: setting.id, value: reset ? setting.value : value, layer: writeLayer };
     const input = { id: setting.id, layer: writeLayer };
     if (!reset) input.value = value;
-    settings.writeKey = invoke(
-      reset ? "settings.reset" : "settings.set",
-      input,
-      settings.writeTarget,
-    );
-    if (!registeredViews.get(page?.view)?.appOnly && settings.target === null) {
+    const key = invoke(reset ? "settings.reset" : "settings.set", input, settings.writeTarget);
+    if (!key) {
+      settings.writeId = settings.writeTarget = settings.writeScope = null;
+      pendingWrite = null;
+      return;
+    }
+    settings.writeKey = key;
+    if (!isAppOnly && settings.target === null && writeLayer === "user") {
       writeAllMachinesSetting?.(reset, input);
     }
   }
@@ -768,6 +779,12 @@ module.exports = function createView({
     );
   }
 
+  const pendingInvokeTargets = new Map();
+  const trackInvoke = (key, target) => {
+    if (key) pendingInvokeTargets.set(key, target ?? null);
+    return key;
+  };
+
   const host = {
     clearPrivacy,
     addProject: () => {
@@ -782,11 +799,12 @@ module.exports = function createView({
     renderSections: renderPageSections,
     settingRow: (setting, options) =>
       renderSettingRow({ setting, meta: { ...settingMeta(setting), hint: undefined, ...options } }),
-    invoke: (command, input) => invoke(command, input),
-    invokeOnMachine: (target, command, input) => invokeOnMachine(target, command, input),
-    unwrapForMachine: (frame, target) => unwrap(frame, target),
+    invoke: (command, input) => trackInvoke(invoke(command, input), settings.target),
+    invokeOnMachine: (target, command, input) =>
+      trackInvoke(invokeOnMachine(target, command, input), target),
+    unwrapForMachine: (frame, target) => unwrap(frame, target ?? null),
     applyMachineDefault,
-    invokeLocal: (command, input) => invoke(command, input, { app: true }),
+    invokeLocal: (command, input) => trackInvoke(invoke(command, input, { app: true }), null),
     subscribe: (id, input) => subscribe?.(id, input),
     unsubscribe: (requestId) => unsubscribe?.(requestId),
     writeSetting,
@@ -797,6 +815,11 @@ module.exports = function createView({
       return available.length ? available : ctx.space ? [ctx.space] : [];
     },
     navigate: (pageId, options) => navigateById(pageId, options),
+    consumeInitialProject: () => {
+      const id = settings.initialProjectId;
+      settings.initialProjectId = null;
+      return id;
+    },
     isOpenSelect: (id) => openSelect === id,
     openSelect: (id) => {
       openSelect = id;
@@ -822,7 +845,9 @@ module.exports = function createView({
   }
 
   function currentScopeKey(pageId) {
-    return (settings.target?.machine ?? "local") + ":" + (pageId ?? "") + ":" + sessionEpoch;
+    const machine = settings.target === null ? "all" : (settings.target?.machine ?? "local");
+    const space = settings.target?.remote ? "remote" : (selectedSpace()?.id ?? "all");
+    return machine + ":" + space + ":" + (pageId ?? "") + ":" + sessionEpoch;
   }
 
   function beginEdit(setting, meta) {
@@ -856,7 +881,7 @@ module.exports = function createView({
   }
 
   function saveFields(setting, meta) {
-    if (!ctx.connected || settings.writeKey || settings.remoteKey) return;
+    if (!ctx.connected || settings.writeKey || scopeUnavailable()) return;
     if (!structured) return;
     const current = setting.value && typeof setting.value === "object" ? setting.value : {};
     const next = { ...current };
@@ -930,7 +955,7 @@ module.exports = function createView({
       if (editing) cancelEdit();
     }
     function save() {
-      if (!ctx.connected || settings.remoteKey || settings.writeKey) return;
+      if (!ctx.connected || scopeUnavailable() || settings.writeKey) return;
       if (input.text === saved && !setting.mixed) return cancel();
       const parsed = parseEditorInput(setting, meta, input.text);
       if (parsed.error) {
@@ -1029,7 +1054,7 @@ module.exports = function createView({
 
   function renderSettingRow({ setting: rawSetting, meta }) {
     const setting = effectiveSetting(rawSetting);
-    const switchingRemote = !!settings.remoteKey;
+    const switchingRemote = scopeUnavailable();
     const disabled = !ctx.connected || switchingRemote;
     const editing = settings.editingId === setting.id;
     const isBool = isBoolSetting(setting, meta);
@@ -1275,8 +1300,17 @@ module.exports = function createView({
     if (settings.filter) clearFilter();
   }
 
+  const MACHINE_LOCAL_SETTINGS = new Set([
+    "machines.name",
+    "machines.listen",
+    "tailscale.expose",
+    "threads.linkFolders",
+    "threads.cloneFolder",
+  ]);
+
   function decorateMultiMachine(rawItems) {
     if (settings.target !== null) return rawItems;
+    const spaceSelected = !!selectedSpace()?.id;
     const remoteLinks = (settings.links ?? []).filter(
       (link) => !link.disabled && settings.remoteCache?.get(link.machine)?.items,
     );
@@ -1284,14 +1318,18 @@ module.exports = function createView({
     const localName = ctx.localMachine?.name ?? "This machine";
     const localId = ctx.localMachine?.machine ?? "local";
     return rawItems.map((entry) => {
+      if (MACHINE_LOCAL_SETTINGS.has(entry.id)) return entry;
+      if (spaceSelected && entry.ui?.scopes?.includes("space")) return entry;
       const machineValues = [
         { machine: localId, name: localName, value: entry.value, layer: entry.layer, local: true },
       ];
+      const remoteEntries = [];
       for (const link of remoteLinks) {
         const remoteItem = settings.remoteCache
           .get(link.machine)
           ?.items?.find((candidate) => candidate.id === entry.id);
         if (remoteItem) {
+          remoteEntries.push(remoteItem);
           machineValues.push({
             machine: link.machine,
             name: link.name,
@@ -1303,6 +1341,22 @@ module.exports = function createView({
       }
       if (machineValues.length <= 1) return entry;
       const mixed = machineValues.some((mv) => !sameValue(mv.value, machineValues[0].value));
+      if (entry.id === "terminal.shell" && Array.isArray(entry.ui?.options)) {
+        const sharedOptions = entry.ui.options.filter(
+          (opt) =>
+            opt.value === "" ||
+            remoteEntries.every(
+              (re) =>
+                Array.isArray(re.ui?.options) && re.ui.options.some((ro) => ro.value === opt.value),
+            ),
+        );
+        return {
+          ...entry,
+          ui: { ...entry.ui, options: sharedOptions, allowCustom: undefined },
+          mixed,
+          machineValues,
+        };
+      }
       return { ...entry, mixed, machineValues };
     });
   }
@@ -1704,8 +1758,9 @@ module.exports = function createView({
     const spaces = !searching && activePage?.id === "spaces" && settings.group === "spaces";
 
     const appOnly = !searching && registeredViews.get(activePage?.view)?.appOnly;
-    const awaitingOtherSpace = !appOnly && !spaces && awaitingSpace;
-    const busy = !!settings.remoteKey || awaitingOtherSpace;
+    const disconnectedOtherSpace = !remote && !!scope?.space && !scope.stream;
+    const awaitingOtherSpace = !appOnly && !spaces && (awaitingSpace || disconnectedOtherSpace);
+    const busy = (!appOnly && !spaces && scopeUnavailable()) || awaitingOtherSpace;
     const dialogW = Math.min(1016, Math.max(320, chrome.width - 48));
     const dialogH = Math.min(704, Math.max(240, chrome.height - 48));
     const activeView = !searching && registeredViews.get(activePage?.view);
@@ -2013,7 +2068,9 @@ module.exports = function createView({
               },
               [
                 menu({ key: "settings-machine-menu", width: 240, label: "Machine" }, [
-                  ...(machines.length ? [machineRow(null, 0, true), menuDivider()] : []),
+                  ...(machines.length && activePage?.id !== "machines"
+                    ? [machineRow(null, 0, true), menuDivider()]
+                    : []),
                   ...machines.map((target, index) => machineRow(target, index, true)),
                 ]),
               ],
@@ -2127,13 +2184,18 @@ module.exports = function createView({
       if (settings.editingId === id) settings.editingId = null;
     },
     receive(frame) {
+      const hasOrigin = !!frame.id && pendingInvokeTargets.has(frame.id);
+      const originTarget = hasOrigin ? pendingInvokeTargets.get(frame.id) : undefined;
+      if (hasOrigin) pendingInvokeTargets.delete(frame.id);
+      const unwrapFrame = hasOrigin ? (f) => unwrap(f, originTarget) : unwrap;
       for (const view of registeredViews.values()) {
-        if (view.receive?.(frame, unwrap)) return true;
+        if (view.receive?.(frame, unwrapFrame)) return true;
       }
       return false;
     },
     disconnect() {
       sessionEpoch++;
+      pendingInvokeTargets.clear();
       openSelect = null;
       structured = null;
       pendingWrite = null;

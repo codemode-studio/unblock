@@ -486,6 +486,25 @@ fn live_settings_matches_paper_geometry_and_handles_real_settings() {
         "layer": "default"
     });
 
+    let mut user_terminal_shell = terminal_shell.clone();
+    user_terminal_shell["layer"] = json!("default");
+    let user_settings = json!([
+        user_terminal_shell,
+        sidebar_grouping,
+        inbox_poll,
+        themes_selected,
+        response_streaming,
+        continue_restart,
+        writer,
+        auto_settle,
+        submodules,
+        link_folders,
+        git_fetch,
+        accounts,
+        secret_token,
+        machines_listen,
+        custom_ext_mode
+    ]);
     reply(
         &mut rt,
         &list,
@@ -507,6 +526,10 @@ fn live_settings_matches_paper_geometry_and_handles_real_settings() {
             custom_ext_mode
         ]),
     );
+
+    let user_list = next_page_rpc(&rx, "settings.list");
+    assert_eq!(user_list["params"]["input"], json!({"layer":"user"}));
+    reply(&mut rt, &user_list, user_settings);
 
     let initial = next_page_rpc(&rx, "themes.resolve");
     assert_eq!(initial["params"]["input"]["id"], "dark");
@@ -1008,6 +1031,9 @@ fn settings_machine_picker_scopes_reads_and_writes_and_discards_late_replies() {
     // Now switch to shortcuts on MacBook Pro and verify remote shortcuts + providers scoping.
     setup_click(&mut rt, "settings-nav-shortcuts");
     assert!(shows(&rt, "All machines"), "switching page uses that page's own scope");
+    let local_keys = next_page_rpc(&rx, "shortcuts.list");
+    assert_eq!(local_keys["params"]["input"], json!({"layer":"user"}));
+    reply(&mut rt, &local_keys, shortcut_snapshot(|_| {}));
     setup_click(&mut rt, "settings-machine");
     setup_click(&mut rt, "settings-machine-1");
     let read_keys = next_page_rpc(&rx, "machines.call");
@@ -2582,4 +2608,273 @@ fn notifications_page_sits_below_shortcuts_and_terminal_shell_uses_select() {
         save["params"]["input"],
         json!({"id":"terminal.shell","value":"/bin/zsh","layer":"user"})
     );
+}
+
+#[test]
+fn settings_space_scope_all_machines_isolation_remote_error_and_failed_other_space() {
+    let (mut rt, rx) = live_header();
+    let personal = json!({"current":true,"id":"personal","name":"Personal","running":true});
+    let work = json!({"current":false,"id":"work","name":"Work","path":"/spaces/work","running":true});
+    workspace_action(&mut rt, "open-settings");
+    rt.frame(0.2);
+    let list = next_page_rpc(&rx, "settings.list");
+    let ui = next_page_rpc(&rx, "settings.ui");
+    reply(
+        &mut rt,
+        &next_page_rpc(&rx, "machines.status"),
+        json!({"machine":"local","name":"Studio"}),
+    );
+    reply(
+        &mut rt,
+        &next_page_rpc(&rx, "spaces.current"),
+        json!({"space": personal.clone()}),
+    );
+    reply(
+        &mut rt,
+        &next_page_rpc(&rx, "machines.links"),
+        json!({"links":[{"machine":"remote","name":"mbp","label":"MacBook Pro","level":"full-access"}]}),
+    );
+    reply(&mut rt, &ui, standard_settings_ui());
+
+    let space_stream = json!({
+        "id": "threads.responseStreaming",
+        "extensionId": "threads",
+        "title": "Show responses",
+        "schema": {"type": "string", "enum": ["paragraph", "turn"]},
+        "default": "paragraph",
+        "value": "turn",
+        "layer": "space",
+        "ui": {
+            "page": "threads",
+            "section": "Conversation",
+            "label": "Show responses",
+            "control": "select",
+            "scopes": ["user", "space"],
+            "options": [
+                {"value": "paragraph", "label": "By paragraph"},
+                {"value": "turn", "label": "Whole turn"}
+            ]
+        }
+    });
+    let mut user_stream = space_stream.clone();
+    user_stream["value"] = json!("paragraph");
+    user_stream["layer"] = json!("user");
+    let remote_stream = user_stream.clone();
+
+    // Local effective snapshot has a space override on Threads while General is active (A10).
+    reply(&mut rt, &list, json!([space_stream.clone()]));
+    let mut saw_user_list = false;
+    let mut saw_remote_list = false;
+    while !saw_user_list || !saw_remote_list {
+        let call = rx.try_recv().expect("expected user settings.list and remote prefetch");
+        match call["params"]["id"].as_str() {
+            Some("settings.list") => {
+                assert_eq!(call["params"]["input"], json!({"layer":"user"}));
+                reply(&mut rt, &call, json!([user_stream.clone()]));
+                saw_user_list = true;
+            }
+            Some("machines.call") => {
+                assert_eq!(
+                    call["params"]["input"],
+                    json!({"machine":"remote","command":"settings.list","input":{"layer":"user"}})
+                );
+                reply(&mut rt, &call, json!({"machine":"remote","output":[remote_stream.clone()]}));
+                saw_remote_list = true;
+            }
+            other => panic!("unexpected rpc {other:?}"),
+        }
+    }
+
+    // Threads opens in All spaces + All machines using user layer (not poisoned by space override).
+    setup_click(&mut rt, "settings-nav-threads");
+    assert!(shows(&rt, "All spaces") && shows(&rt, "All machines"));
+    assert!(!shows(&rt, "Mixed") && shows(&rt, "By paragraph"));
+
+    // Selecting Personal space under All machines must not mix local space override with remote user value
+    // and must NOT broadcast layer:"user" writes to remote machines (A2).
+    setup_click(&mut rt, "settings-space");
+    reply(
+        &mut rt,
+        &next_page_rpc(&rx, "spaces.list"),
+        json!({"current":"personal","spaces":[personal.clone(), work.clone()]}),
+    );
+    setup_click(&mut rt, "settings-space-personal");
+    assert!(shows(&rt, "Personal") && shows(&rt, "All machines"));
+    assert!(
+        rt.find("setting-mixed-threads.responseStreaming").is_none(),
+        "space-scoped view must not mix local space value with remote user value"
+    );
+    setup_click(&mut rt, "setting-select-threads.responseStreaming");
+    setup_click(&mut rt, "setting-select-threads.responseStreaming-option-paragraph");
+    let space_write = next_page_rpc(&rx, "settings.set");
+    assert_eq!(
+        space_write["params"]["input"],
+        json!({"id":"threads.responseStreaming","layer":"space","value":"paragraph"})
+    );
+    assert!(
+        rx.try_recv().is_err(),
+        "space-scoped write under All machines must not broadcast to remote machines"
+    );
+    let mut updated_space = space_stream.clone();
+    updated_space["value"] = json!("paragraph");
+    reply(&mut rt, &space_write, updated_space);
+
+    // Switching back to All spaces + All machines and writing broadcasts to remote;
+    // failing the remote write surfaces a partial error (A9).
+    setup_click(&mut rt, "settings-space");
+    reply(
+        &mut rt,
+        &next_page_rpc(&rx, "spaces.list"),
+        json!({"current":"personal","spaces":[personal.clone(), work.clone()]}),
+    );
+    setup_click(&mut rt, "settings-machine-defaults");
+    let reread_user = next_page_rpc(&rx, "settings.list");
+    reply(&mut rt, &reread_user, json!([user_stream.clone()]));
+    setup_click(&mut rt, "setting-select-threads.responseStreaming");
+    setup_click(&mut rt, "setting-select-threads.responseStreaming-option-turn");
+    let local_write = next_page_rpc(&rx, "settings.set");
+    let remote_write = next_page_rpc(&rx, "machines.call");
+    assert_eq!(
+        remote_write["params"]["input"],
+        json!({"machine":"remote","command":"settings.set","input":{"id":"threads.responseStreaming","layer":"user","value":"turn"}})
+    );
+    let mut updated_user = user_stream.clone();
+    updated_user["value"] = json!("turn");
+    // Deliver remote failure BEFORE local success to verify partial failure survives (A9).
+    fail_page_rpc(&mut rt, &remote_write, "Remote machine offline");
+    reply(&mut rt, &local_write, updated_user);
+    assert!(
+        shows(&rt, "Couldn’t update MacBook Pro: Remote machine offline"),
+        "failed remote all-machine write must remain visible even when local success arrives last"
+    );
+
+    // Switching to an uncached remote blocks declarative writes while pending (R2-2),
+    // and failing the initial remote read reverts pageScopes so space switches do not retry it (R2-7).
+    let (mut rt3, rx3) = live_header();
+    workspace_action(&mut rt3, "open-settings");
+    rt3.frame(0.2);
+    let list3 = next_page_rpc(&rx3, "settings.list");
+    let ui3 = next_page_rpc(&rx3, "settings.ui");
+    reply(&mut rt3, &next_page_rpc(&rx3, "machines.status"), json!({"machine":"local","name":"Studio"}));
+    reply(&mut rt3, &next_page_rpc(&rx3, "spaces.current"), json!({"space": personal.clone()}));
+    reply(
+        &mut rt3,
+        &next_page_rpc(&rx3, "machines.links"),
+        json!({"links":[{"machine":"remote-b","name":"mini","label":"Mac mini","level":"full-access"}]}),
+    );
+    let mut ui3_val = standard_settings_ui();
+    ui3_val["pages"].as_array_mut().unwrap().push(json!({
+        "id":"shortcuts","extensionId":"shortcuts","title":"Shortcuts","icon":"keyboard","order":30,"view":"shortcuts.page"
+    }));
+    reply(&mut rt3, &ui3, ui3_val);
+    reply(&mut rt3, &list3, json!([user_stream.clone()]));
+    let prefetch_b = next_page_rpc(&rx3, "machines.call");
+    setup_click(&mut rt3, "settings-nav-threads");
+    setup_click(&mut rt3, "settings-machine");
+    setup_click(&mut rt3, "settings-machine-1");
+    let ui_b = next_page_rpc(&rx3, "machines.call");
+    assert_eq!(ui_b["params"]["input"]["command"], "settings.ui");
+    assert!(
+        !element(&rt3, "setting-select-threads.responseStreaming").focusable,
+        "pending uncached remote selection must disable declarative controls"
+    );
+    fail_page_rpc(&mut rt3, &prefetch_b, "Host unreachable");
+    fail_page_rpc(&mut rt3, &ui_b, "Host unreachable");
+    assert!(shows(&rt3, "Host unreachable"));
+    // Choosing a space now must NOT re-request the failed remote-b.
+    setup_click(&mut rt3, "settings-space");
+    reply(
+        &mut rt3,
+        &next_page_rpc(&rx3, "spaces.list"),
+        json!({"current":"personal","spaces":[personal.clone(), work.clone()]}),
+    );
+    setup_click(&mut rt3, "settings-space-personal");
+    assert!(shows(&rt3, "Personal") && shows(&rt3, "All machines"));
+    assert!(
+        rx3.try_recv().is_err(),
+        "failed initial remote switch must revert pageScopes instead of re-requesting on space change"
+    );
+
+    // Failed shortcuts.list in All spaces must not leave current-space bindings editable (N1).
+    setup_click(&mut rt3, "settings-nav-shortcuts");
+    let failed_keys = next_page_rpc(&rx3, "shortcuts.list");
+    fail_page_rpc(&mut rt3, &failed_keys, "Unable to read shortcuts");
+    assert!(shows(&rt3, "Unable to read shortcuts"));
+    assert!(
+        rt3.find("shortcut-sidebar.toggle-keys").is_none(),
+        "failed All spaces shortcut read must not fall back to editable current-space bindings"
+    );
+
+    // Switching from another space (Work) to an unreachable remote restores Work's stream (R2-7).
+    setup_click(&mut rt3, "settings-nav-threads");
+    setup_click(&mut rt3, "settings-space");
+    reply(
+        &mut rt3,
+        &next_page_rpc(&rx3, "spaces.list"),
+        json!({"current":"personal","spaces":[personal.clone(), work.clone()]}),
+    );
+    setup_click(&mut rt3, "settings-space-work");
+    let work_sub1 = rx3.try_recv().expect("work space stream.subscribe");
+    assert_eq!(work_sub1["method"], "stream.subscribe");
+    rt3.update(|s, _| {
+        s.thread_frame(Data::from_json(&json!({
+            "id": work_sub1["id"],
+            "chunk": true,
+            "result": [{"item": {"_tag": "Snapshot", "settings": [user_stream.clone()], "pages": [], "sections": []}}]
+        })))
+        .unwrap();
+    });
+    rt3.frame(0.2);
+    setup_click(&mut rt3, "settings-machine");
+    setup_click(&mut rt3, "settings-machine-1");
+    let mut remote_calls = Vec::new();
+    while let Ok(frame) = rx3.try_recv() {
+        if frame["params"]["id"] == "machines.call" {
+            remote_calls.push(frame);
+        }
+    }
+    assert!(!remote_calls.is_empty());
+    for call in &remote_calls {
+        fail_page_rpc(&mut rt3, call, "Mac mini offline");
+    }
+    let work_resub = rx3.try_recv().expect("restored Work space must re-subscribe stream");
+    assert_eq!(work_resub["method"], "stream.subscribe");
+    assert!(shows(&rt3, "Mac mini offline"));
+
+    // Switching to another space whose stream fails after snapshot must block writes
+    // and never route an unscoped write to the active space (A3 / N2).
+    setup_click(&mut rt, "settings-space");
+    reply(
+        &mut rt,
+        &next_page_rpc(&rx, "spaces.list"),
+        json!({"current":"personal","spaces":[personal, work]}),
+    );
+    setup_click(&mut rt, "settings-space-work");
+    let sub = rx.try_recv().expect("other space stream.subscribe");
+    assert_eq!(sub["method"], "stream.subscribe");
+    let sub_id = sub["id"].clone();
+    rt.update(|s, _| {
+        s.thread_frame(Data::from_json(&json!({
+            "id": sub_id,
+            "chunk": true,
+            "result": [{"item": {"_tag": "Snapshot", "settings": [user_stream.clone()], "pages": [], "sections": []}}]
+        })))
+        .unwrap();
+    });
+    rt.frame(0.2);
+    // Drop the other-space stream with an error while cached items remain visible.
+    rt.update(|s, _| {
+        s.thread_frame(Data::from_json(&json!({
+            "id": sub["id"],
+            "error": {"code": "disconnected", "message": "Space stopped"}
+        })))
+        .unwrap();
+    });
+    rt.frame(0.2);
+    assert!(shows(&rt, "Space stopped"));
+    assert!(
+        !element(&rt, "setting-select-threads.responseStreaming").focusable,
+        "setting controls must be disabled when other-space stream disconnects"
+    );
+    assert!(rx.try_recv().is_err(), "no unscoped writes may be sent to active space");
 }

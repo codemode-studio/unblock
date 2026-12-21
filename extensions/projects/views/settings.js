@@ -102,10 +102,47 @@ function relativeInside(root, file) {
   return rel && !rel.startsWith("..") ? rel : null;
 }
 
+function localSpaceKey(state) {
+  return state?.otherSpace ? (state.spaceId ?? "other") : "default";
+}
+
 function machineCacheKey(machine, state) {
   if (machine?.remote) return "remote:" + machine.machine;
-  return "local:" + (state?.otherSpace ? (state.spaceId ?? "other") : "default");
+  return "local:" + localSpaceKey(state);
 }
+
+function providerScopeFor(target, spaceKey) {
+  return target?.remote ? "remote:" + target.machine : "local:" + (spaceKey ?? "default");
+}
+
+function localTargetOf(state) {
+  return (
+    state?.localMachine ?? {
+      machine: "local",
+      name: state?.machineName ?? "This machine",
+      remote: false,
+    }
+  );
+}
+
+function machineIdOf(target) {
+  return target?.remote ? "remote:" + target.machine : "local";
+}
+
+function sameTarget(a, b) {
+  if (a?.remote || b?.remote) return !!a?.remote && !!b?.remote && a.machine === b.machine;
+  return true;
+}
+
+const BROADCAST_FIELDS = new Set([
+  "title",
+  "projectIcon",
+  "faviconPath",
+  "defaultModelSelection",
+  "defaultThreadEnvMode",
+  "pinned",
+  "archived",
+]);
 
 function workspaceLabel(value) {
   return value === "worktree" ? "New worktree" : "Current checkout";
@@ -135,12 +172,14 @@ module.exports = function createProjectSettingsViews(host) {
   const pendingWrites = new Map();
   let detailKey = null;
   let providersKey = null;
+  let providersScope = null;
   let writeKey = null;
   let providers = null;
   let providerError = null;
   let detail = null;
   let project = null;
   let projectTarget = null;
+  let projectSpaceKey = null;
   let projectGroup = null;
   let accounts = null;
   let tab = "overview";
@@ -171,7 +210,7 @@ module.exports = function createProjectSettingsViews(host) {
   function clearSelection() {
     section("overview");
     detail = accounts = draftName = detailKey = null;
-    project = projectTarget = projectGroup = null;
+    project = projectTarget = projectSpaceKey = projectGroup = null;
   }
 
   function reset() {
@@ -179,7 +218,7 @@ module.exports = function createProjectSettingsViews(host) {
     machineProjects.clear();
     pendingLists.clear();
     pendingWrites.clear();
-    providersKey = writeKey = null;
+    providersKey = providersScope = writeKey = null;
     providers = providerError = null;
     query = "";
   }
@@ -195,27 +234,59 @@ module.exports = function createProjectSettingsViews(host) {
     const key = machineCacheKey(target, state);
     let bucket = machineProjects.get(key);
     if (!bucket) {
-      bucket = { target, active: null, archived: null, activeKey: null, archivedKey: null };
+      bucket = {
+        target,
+        active: null,
+        archived: null,
+        activeKey: null,
+        archivedKey: null,
+        activeFailed: false,
+        archivedFailed: false,
+      };
       machineProjects.set(key, bucket);
     } else {
       bucket.target = target;
     }
-    if (force || (bucket.active === null && !bucket.activeKey)) {
+    if (force || (bucket.active === null && !bucket.activeKey && !bucket.activeFailed)) {
       const id = invokeFor(target, "projects.list", {});
-      bucket.activeKey = id;
-      pendingLists.set(id, { key, target, kind: "active" });
+      if (id) {
+        bucket.activeKey = id;
+        bucket.activeFailed = false;
+        pendingLists.set(id, { key, target, kind: "active" });
+      }
     }
-    if (force || (bucket.archived === null && !bucket.archivedKey)) {
+    if (force || (bucket.archived === null && !bucket.archivedKey && !bucket.archivedFailed)) {
       const id = invokeFor(target, "projects.list", { archived: true });
-      bucket.archivedKey = id;
-      pendingLists.set(id, { key, target, kind: "archived" });
+      if (id) {
+        bucket.archivedKey = id;
+        bucket.archivedFailed = false;
+        pendingLists.set(id, { key, target, kind: "archived" });
+      }
     }
   }
 
-  function loadProviders() {
-    if (providersKey) return;
+  function loadProviders(target = projectTarget, spaceKey = projectSpaceKey) {
+    const scope = providerScopeFor(target, spaceKey);
+    if (providersKey?.scope === scope) return;
+    if (providersScope && providersScope !== scope) {
+      providers = null;
+    }
     providerError = null;
-    providersKey = invokeFor(projectTarget, "threads.providers", {});
+    providersScope = scope;
+    const id = invokeFor(target, "threads.providers", {});
+    providersKey = id ? { id, target, scope } : null;
+  }
+
+  function ensureProvidersForSelection(state) {
+    const scope = providerScopeFor(projectTarget, projectSpaceKey ?? localSpaceKey(state));
+    if (providersScope !== scope) {
+      providers = null;
+      providerError = null;
+      providersKey = null;
+      loadProviders(projectTarget, projectSpaceKey ?? localSpaceKey(state));
+    } else if (!providers && !providersKey) {
+      loadProviders(projectTarget, projectSpaceKey ?? localSpaceKey(state));
+    }
   }
 
   function findProjectEntry(id, state) {
@@ -229,31 +300,39 @@ module.exports = function createProjectSettingsViews(host) {
     return null;
   }
 
-  function selectGroup(group) {
+  function selectGroup(group, state) {
     section("overview");
     detail = accounts = draftName = detailKey = null;
     if (!group) {
-      project = projectTarget = projectGroup = null;
+      project = projectTarget = projectSpaceKey = projectGroup = null;
       return;
     }
     const primary = group.instances[0];
     projectGroup = group;
     project = primary.project;
     projectTarget = primary.target;
-    detailKey = invokeFor(projectTarget, "projects.get", { projectId: project.id });
-    if (!providers) loadProviders();
+    projectSpaceKey = localSpaceKey(state);
+    const id = invokeFor(projectTarget, "projects.get", { projectId: project.id });
+    detailKey = id
+      ? { id, projectId: project.id, target: projectTarget, spaceKey: projectSpaceKey }
+      : null;
+    ensureProvidersForSelection(state);
   }
 
   function selectById(id, state) {
-    if (!id) return selectGroup(null);
+    if (!id) return selectGroup(null, state);
     const found = findProjectEntry(id, state);
     if (!found) {
       detail = accounts = draftName = detailKey = null;
       project = null;
       projectTarget = null;
+      projectSpaceKey = localSpaceKey(state);
       projectGroup = null;
-      detailKey = host.invoke("projects.get", { projectId: id });
-      if (!providers) loadProviders();
+      const reqId = host.invoke("projects.get", { projectId: id });
+      detailKey = reqId
+        ? { id: reqId, projectId: id, target: null, spaceKey: projectSpaceKey }
+        : null;
+      ensureProvidersForSelection(state);
       return;
     }
     const grouped = buildGroupedRows(state, "active")
@@ -265,46 +344,93 @@ module.exports = function createProjectSettingsViews(host) {
         primary: found.project,
         instances: [found],
       },
+      state,
     );
   }
 
   function update(changes, state) {
     if (writeKey || !detail || !project) return;
     error = null;
-    writeKey = invokeFor(projectTarget, "projects.update", { projectId: project.id, ...changes });
-    if (state?.allMachines && projectGroup && projectGroup.instances.length > 1) {
+    const originTarget = projectTarget;
+    const originSpaceKey = localSpaceKey(state);
+    const originCacheKey = machineCacheKey(originTarget, state);
+    const id = invokeFor(originTarget, "projects.update", { projectId: project.id, ...changes });
+    if (!id) return;
+    writeKey = {
+      id,
+      projectId: project.id,
+      target: originTarget,
+      spaceKey: originSpaceKey,
+      cacheKey: originCacheKey,
+      archivedAt: project.archivedAt,
+      pinnedAt: project.pinnedAt,
+    };
+    const sharedChanges = {};
+    for (const [k, v] of Object.entries(changes)) {
+      if (BROADCAST_FIELDS.has(k)) sharedChanges[k] = v;
+    }
+    if (
+      Object.keys(sharedChanges).length > 0 &&
+      state?.allMachines &&
+      projectGroup &&
+      projectGroup.instances.length > 1
+    ) {
       for (const inst of projectGroup.instances) {
-        if (inst.target === projectTarget && inst.project.id === project.id) continue;
+        if (sameTarget(inst.target, originTarget)) continue;
         const extraKey = invokeFor(inst.target, "projects.update", {
           projectId: inst.project.id,
-          ...changes,
+          ...sharedChanges,
         });
-        pendingWrites.set(extraKey, { target: inst.target });
+        if (extraKey) {
+          pendingWrites.set(extraKey, {
+            target: inst.target,
+            spaceKey: originSpaceKey,
+            cacheKey: machineCacheKey(inst.target, state),
+            projectId: inst.project.id,
+            archivedAt: inst.project.archivedAt,
+            pinnedAt: inst.project.pinnedAt,
+          });
+        }
       }
     }
   }
 
-  function replaceProjectInCache(updated, target) {
-    for (const bucket of machineProjects.values()) {
-      if (target?.remote ? bucket.target?.machine !== target.machine : bucket.target?.remote) {
-        continue;
+  function invalidateBucket(cacheKey) {
+    const bucket = machineProjects.get(cacheKey);
+    if (bucket) {
+      bucket.active = null;
+      bucket.archived = null;
+      bucket.activeFailed = false;
+      bucket.archivedFailed = false;
+    }
+  }
+
+  function replaceProjectInCache(updated, target, cacheKey, spaceKey) {
+    const merge = (prev) =>
+      !updated.repositoryIdentity && prev?.repositoryIdentity
+        ? { ...updated, repositoryIdentity: prev.repositoryIdentity }
+        : updated;
+    const bucket = cacheKey ? machineProjects.get(cacheKey) : null;
+    const buckets = bucket ? [bucket] : [...machineProjects.values()];
+    for (const entry of buckets) {
+      if (!bucket && !sameTarget(entry.target, target)) continue;
+      if (entry.active) {
+        entry.active = entry.active.map((p) => (p.id === updated.id ? merge(p) : p));
       }
-      if (bucket.active) {
-        bucket.active = bucket.active.map((p) => (p.id === updated.id ? updated : p));
-      }
-      if (bucket.archived) {
-        bucket.archived = bucket.archived.map((p) => (p.id === updated.id ? updated : p));
+      if (entry.archived) {
+        entry.archived = entry.archived.map((p) => (p.id === updated.id ? merge(p) : p));
       }
     }
-    if (projectGroup) {
+    if (projectGroup && (target?.remote || (spaceKey && projectSpaceKey === spaceKey))) {
+      const nextInstances = projectGroup.instances.map((inst) =>
+        inst.project.id === updated.id && sameTarget(inst.target, target)
+          ? { ...inst, project: merge(inst.project) }
+          : inst,
+      );
       projectGroup = {
         ...projectGroup,
-        instances: projectGroup.instances.map((inst) =>
-          inst.project.id === updated.id &&
-          (inst.target?.remote ? inst.target.machine === target?.machine : !target?.remote)
-            ? { ...inst, project: updated }
-            : inst,
-        ),
+        primary: nextInstances[0]?.project ?? projectGroup.primary,
+        instances: nextInstances,
       };
     }
   }
@@ -317,21 +443,31 @@ module.exports = function createProjectSettingsViews(host) {
       const req = pendingLists.get(id);
       pendingLists.delete(id);
       const bucket = machineProjects.get(req.key);
-      const result = req.target?.remote ? host.unwrapForMachine(frame, req.target) : unwrap(frame);
+      const result = host.unwrapForMachine(frame, req.target ?? null);
       if (bucket) {
         if (req.kind === "active") {
           if (bucket.activeKey === id) bucket.activeKey = null;
-          if (Array.isArray(result?.projects)) bucket.active = result.projects;
-          else if (!req.target?.remote) {
-            bucket.active = bucket.active ?? [];
-            error = rpc.reason(frame.error, "Couldn’t read projects.");
+          if (Array.isArray(result?.projects)) {
+            bucket.active = result.projects;
+            bucket.activeFailed = false;
+          } else {
+            bucket.activeFailed = true;
+            if (!req.target?.remote) {
+              bucket.active = bucket.active ?? [];
+              error = rpc.reason(frame.error, "Couldn’t read projects.");
+            }
           }
         } else {
           if (bucket.archivedKey === id) bucket.archivedKey = null;
-          if (Array.isArray(result?.projects)) bucket.archived = result.projects;
-          else if (!req.target?.remote) {
-            bucket.archived = bucket.archived ?? [];
-            error = rpc.reason(frame.error, "Couldn’t read projects.");
+          if (Array.isArray(result?.projects)) {
+            bucket.archived = result.projects;
+            bucket.archivedFailed = false;
+          } else {
+            bucket.archivedFailed = true;
+            if (!req.target?.remote) {
+              bucket.archived = bucket.archived ?? [];
+              error = rpc.reason(frame.error, "Couldn’t read projects.");
+            }
           }
         }
       }
@@ -340,82 +476,126 @@ module.exports = function createProjectSettingsViews(host) {
     if (pendingWrites.has(id)) {
       const req = pendingWrites.get(id);
       pendingWrites.delete(id);
-      const result = req.target?.remote ? host.unwrapForMachine(frame, req.target) : unwrap(frame);
-      if (result?.project) replaceProjectInCache(result.project, req.target, req.state);
+      const result = host.unwrapForMachine(frame, req.target ?? null);
+      if (frame.error || !result?.project) {
+        error =
+          "Couldn’t save project on " +
+          (req.target?.name ?? "remote machine") +
+          ": " +
+          rpc.reason(frame.error, "Unable to update project.");
+      } else if (
+        result.project.archivedAt !== req.archivedAt ||
+        result.project.pinnedAt !== req.pinnedAt
+      ) {
+        invalidateBucket(req.cacheKey);
+      } else {
+        replaceProjectInCache(result.project, req.target, req.cacheKey, req.spaceKey);
+      }
       return true;
     }
-    if (![detailKey, providersKey, writeKey].includes(id)) return false;
-    const result = projectTarget?.remote
-      ? host.unwrapForMachine(frame, projectTarget)
-      : unwrap(frame);
-    if (id === providersKey) {
+    if (providersKey && id === providersKey.id) {
+      const req = providersKey;
       providersKey = null;
+      if (req.scope !== providersScope) return true;
+      const result = host.unwrapForMachine(frame, req.target ?? null);
       if (Array.isArray(result)) providers = result;
       else providerError = rpc.reason(frame.error, "Couldn’t read models.");
-    } else if (id === detailKey) {
+      return true;
+    }
+    if (detailKey && id === detailKey.id) {
+      const req = detailKey;
       detailKey = null;
+      const result = host.unwrapForMachine(frame, req.target ?? null);
       if (!result?.project) {
         error = rpc.reason(frame.error, "Couldn’t read the project.");
       } else {
         detail = result;
-        project = result.project;
+        const identity =
+          result.project.repositoryIdentity ??
+          project?.repositoryIdentity ??
+          (result.repository?.canonicalKey
+            ? { canonicalKey: result.repository.canonicalKey }
+            : null);
+        project = identity ? { ...result.project, repositoryIdentity: identity } : result.project;
+        projectTarget = req.target;
+        projectSpaceKey = req.spaceKey;
         accounts = !projectTarget?.remote
           ? githubSettings.forProject(host, project, result.repository)
           : null;
       }
-    } else if (id === writeKey) {
+      return true;
+    }
+    if (writeKey && id === writeKey.id) {
+      const req = writeKey;
       writeKey = null;
+      const result = host.unwrapForMachine(frame, req.target ?? null);
       if (!result?.project && !result?.removed) {
         error = rpc.reason(frame.error, "Couldn’t save the project.");
         return true;
       }
       revealed = null;
-      if (!projectTarget?.remote) host.projectsChanged();
+      if (!req.target?.remote) host.projectsChanged();
+      const stillActive =
+        project?.id === req.projectId &&
+        sameTarget(projectTarget, req.target) &&
+        (req.target?.remote || projectSpaceKey === req.spaceKey);
       if (result.removed) {
-        const target = projectTarget;
-        clearSelection();
-        for (const bucket of machineProjects.values()) {
-          if (target?.remote ? bucket.target?.machine === target.machine : !bucket.target?.remote) {
-            bucket.active = null;
-            bucket.archived = null;
-          }
-        }
+        if (stillActive) clearSelection();
+        invalidateBucket(req.cacheKey);
       } else {
-        const before = project;
-        project = result.project;
-        if (draftName?.trim() === project.title) {
-          draftName = null;
-          revision++;
-        }
-        if (script) closeDialog();
-        if (project.archivedAt !== before.archivedAt || project.pinnedAt !== before.pinnedAt) {
-          for (const bucket of machineProjects.values()) {
-            if (
-              projectTarget?.remote
-                ? bucket.target?.machine === projectTarget.machine
-                : !bucket.target?.remote
-            ) {
-              bucket.active = null;
-              bucket.archived = null;
-            }
+        const updated =
+          stillActive && !result.project.repositoryIdentity && project?.repositoryIdentity
+            ? { ...result.project, repositoryIdentity: project.repositoryIdentity }
+            : result.project;
+        if (stillActive) {
+          project = updated;
+          if (draftName?.trim() === updated.title) {
+            draftName = null;
+            revision++;
           }
+          if (script) closeDialog();
+        }
+        if (updated.archivedAt !== req.archivedAt || updated.pinnedAt !== req.pinnedAt) {
+          invalidateBucket(req.cacheKey);
         } else {
-          replaceProjectInCache(project, projectTarget);
+          replaceProjectInCache(updated, req.target, req.cacheKey, req.spaceKey);
         }
       }
+      return true;
     }
-    return true;
+    return false;
+  }
+
+  function ambiguousCanonicalKeys(machines, state, kind) {
+    const ambiguous = new Set();
+    for (const m of machines) {
+      const bucket = machineProjects.get(machineCacheKey(m, state));
+      const list = kind
+        ? (bucket?.[kind] ?? [])
+        : [...(bucket?.active ?? []), ...(bucket?.archived ?? [])];
+      const seen = new Set();
+      for (const p of list) {
+        const key = p.repositoryIdentity?.canonicalKey;
+        if (!key) continue;
+        if (seen.has(key)) ambiguous.add(key);
+        else seen.add(key);
+      }
+    }
+    return ambiguous;
   }
 
   function buildGroupedRows(state, kind) {
     const machines = targetMachines(state);
+    const canGroup = state.allMachines && machines.length > 1;
+    const ambiguous = canGroup ? ambiguousCanonicalKeys(machines, state, kind) : null;
     const groups = [];
     const byCanonical = new Map();
     for (const m of machines) {
       const bucket = machineProjects.get(machineCacheKey(m, state));
       const list = bucket?.[kind] ?? [];
       for (const p of list) {
-        const canonical = state.allMachines ? p.repositoryIdentity?.canonicalKey : null;
+        const rawCanonical = canGroup ? p.repositoryIdentity?.canonicalKey : null;
+        const canonical = rawCanonical && !ambiguous.has(rawCanonical) ? rawCanonical : null;
         if (canonical && byCanonical.has(canonical)) {
           byCanonical.get(canonical).instances.push({ project: p, target: m });
           continue;
@@ -650,7 +830,7 @@ module.exports = function createProjectSettingsViews(host) {
                   },
                   [
                     icon("machines", "icon-base", 13),
-                    label(inst.target.name, "control", {
+                    label(inst.target?.name ?? "This machine", "control", {
                       color: "text-strong",
                       grow: 1,
                       minW: 0,
@@ -1085,7 +1265,18 @@ module.exports = function createProjectSettingsViews(host) {
             focusReturn: "project-remove",
             onCancel: closeDialog,
             onConfirm: () => {
-              writeKey = invokeFor(projectTarget, "projects.remove", { projectId: project.id });
+              const reqId = invokeFor(projectTarget, "projects.remove", { projectId: project.id });
+              if (reqId) {
+                writeKey = {
+                  id: reqId,
+                  projectId: project.id,
+                  target: projectTarget,
+                  spaceKey: localSpaceKey(state),
+                  cacheKey: machineCacheKey(projectTarget, state),
+                  archivedAt: project.archivedAt,
+                  pinnedAt: project.pinnedAt,
+                };
+              }
             },
           })
         : null,
@@ -1428,8 +1619,92 @@ module.exports = function createProjectSettingsViews(host) {
     ];
   }
 
+  function syncProjectGroup(state) {
+    if (!project) return;
+    const allTargets = state?.allMachines
+      ? targetMachines(state)
+      : [localTargetOf(state), ...(state?.machines ?? []).filter((m) => m.remote && !m.disabled)];
+    const resolvedTarget = projectTarget?.remote ? projectTarget : localTargetOf(state);
+    const canonical =
+      project.repositoryIdentity?.canonicalKey ?? detail?.repository?.canonicalKey ?? null;
+    const ambiguous =
+      canonical && allTargets.length > 1 ? ambiguousCanonicalKeys(allTargets, state, null) : null;
+    const canMatchCanonical = !!canonical && allTargets.length > 1 && !ambiguous?.has(canonical);
+    const instances = [];
+    const seenMachines = new Set();
+    const addInstance = (p, t) => {
+      const mKey = machineIdOf(t);
+      if (seenMachines.has(mKey)) return;
+      seenMachines.add(mKey);
+      instances.push({ project: p, target: t });
+    };
+    const kind = project.archivedAt ? "archived" : "active";
+    const otherKind = kind === "active" ? "archived" : "active";
+    if (canMatchCanonical) {
+      for (const m of allTargets) {
+        const bucket = machineProjects.get(machineCacheKey(m, state));
+        const list = [...(bucket?.[kind] ?? []), ...(bucket?.[otherKind] ?? [])];
+        const match = sameTarget(m, resolvedTarget)
+          ? (list.find((p) => p.id === project.id) ?? null)
+          : (list.find((p) => p.repositoryIdentity?.canonicalKey === canonical) ?? null);
+        if (match) addInstance(match, m);
+      }
+    }
+    if (!seenMachines.has(machineIdOf(resolvedTarget))) {
+      addInstance(project, resolvedTarget);
+    }
+    if (instances.length > 0) {
+      projectGroup = {
+        key:
+          (canMatchCanonical ? canonical : null) ??
+          (resolvedTarget?.remote ? resolvedTarget.machine + ":" : "") + project.id,
+        primary: instances[0].project,
+        instances,
+      };
+    }
+  }
+
   function render(state) {
-    const disabled = state.disabled || !!writeKey || !detail || !!detailKey;
+    if (project && projectSpaceKey !== localSpaceKey(state)) {
+      clearSelection();
+    }
+    if (detailKey && detailKey.spaceKey !== localSpaceKey(state)) {
+      detailKey = null;
+    }
+    if (project) syncProjectGroup(state);
+    const remoteTargets = state.allMachines ? targetMachines(state).filter((m) => m.remote) : [];
+    const remotesLoading = remoteTargets.some((m) => {
+      const bucket = machineProjects.get(machineCacheKey(m, state));
+      return (
+        !bucket ||
+        !!bucket.activeKey ||
+        !!bucket.archivedKey ||
+        (bucket.active === null && !bucket.activeFailed) ||
+        (bucket.archived === null && !bucket.archivedFailed)
+      );
+    });
+    const failedRemotes = remoteTargets.filter((m) => {
+      const bucket = machineProjects.get(machineCacheKey(m, state));
+      return !!bucket?.activeFailed || !!bucket?.archivedFailed;
+    });
+    const disabled = state.disabled || !!writeKey || !detail || !!detailKey || remotesLoading;
+    const remoteNotice =
+      !script && !removing && failedRemotes.length
+        ? feedback(
+            "project-settings-remote-unavailable",
+            "Couldn’t read projects on " + failedRemotes.map((m) => m.name).join(", ") + ".",
+            {
+              action: button({
+                key: "project-settings-remote-retry",
+                title: "Retry",
+                compact: true,
+                onPress: () => {
+                  for (const m of failedRemotes) ensureListed(m, state, true);
+                },
+              }),
+            },
+          )
+        : null;
     const issue =
       !script && !removing && error
         ? feedback("project-settings-error", error, {
@@ -1439,7 +1714,9 @@ module.exports = function createProjectSettingsViews(host) {
           })
         : null;
     const pane = { w: "full", shrink: false, enter: "none", exit: "none" };
-    if (!project) return [issue, col({ ...pane, key: "projects-index" }, projectIndex(state))];
+    if (!project) {
+      return [issue, remoteNotice, col({ ...pane, key: "projects-index" }, projectIndex(state))];
+    }
     const content =
       tab === "scripts"
         ? scriptList(state, disabled)
@@ -1448,6 +1725,7 @@ module.exports = function createProjectSettingsViews(host) {
           : overview(state, disabled);
     return [
       issue,
+      remoteNotice,
       row({ key: "project-settings-navigation", h: 48, w: "full", shrink: false, align: "start" }, [
         settingsTabs({
           key: "project-settings-tabs",
@@ -1469,6 +1747,13 @@ module.exports = function createProjectSettingsViews(host) {
         for (const m of targets) {
           if (!m?.remote) ensureListed(m, state);
         }
+        if (project && projectSpaceKey !== localSpaceKey(state)) {
+          clearSelection();
+        }
+        if (detailKey && detailKey.spaceKey !== localSpaceKey(state)) {
+          detailKey = null;
+        }
+        if (project) syncProjectGroup(state);
         if (project && !state.allMachines && state.target) {
           const sameMachine = state.target.remote
             ? projectTarget?.remote && projectTarget.machine === state.target.machine
@@ -1482,15 +1767,21 @@ module.exports = function createProjectSettingsViews(host) {
             if (match) {
               project = match.project;
               projectTarget = match.target;
+              projectSpaceKey = localSpaceKey(state);
               detail = accounts = draftName = null;
-              detailKey = invokeFor(projectTarget, "projects.get", { projectId: project.id });
+              const id = invokeFor(projectTarget, "projects.get", { projectId: project.id });
+              detailKey = id
+                ? { id, projectId: project.id, target: projectTarget, spaceKey: projectSpaceKey }
+                : null;
+              ensureProvidersForSelection(state);
             } else {
               clearSelection();
             }
           }
         }
         if (state.initialProjectId && !project && !detailKey) {
-          selectById(state.initialProjectId, state);
+          const initialId = host.consumeInitialProject?.() ?? state.initialProjectId;
+          selectById(initialId, state);
         }
         for (const m of targets) {
           if (m?.remote) ensureListed(m, state);
@@ -1518,9 +1809,13 @@ module.exports = function createProjectSettingsViews(host) {
           detail = accounts = draftName = detailKey = null;
           project = null;
           projectTarget = null;
+          projectSpaceKey = "default";
           projectGroup = null;
-          detailKey = host.invoke("projects.get", { projectId: id });
-          if (!providers) loadProviders();
+          const reqId = host.invoke("projects.get", { projectId: id });
+          detailKey = reqId
+            ? { id: reqId, projectId: id, target: null, spaceKey: "default" }
+            : null;
+          loadProviders(null, "default");
         }
       },
       title: titleBar,

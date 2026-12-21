@@ -344,7 +344,7 @@ fn search_shortcut_opens_and_closes_the_palette() {
     assert!(rt.find("page-palette").is_none());
 }
 
-fn open_shortcut_settings() -> (Runtime<Window>, Receiver<Value>) {
+fn open_shortcut_settings_with(snapshot: Value) -> (Runtime<Window>, Receiver<Value>) {
     let (mut rt, rx) = live_header();
     workspace_action(&mut rt, "open-settings");
     rt.frame(0.2);
@@ -374,7 +374,14 @@ fn open_shortcut_settings() -> (Runtime<Window>, Receiver<Value>) {
     );
     rt.click("settings-nav-shortcuts");
     rt.frame(0.3);
+    let user_keys = next_page_rpc(&rx, "shortcuts.list");
+    assert_eq!(user_keys["params"]["input"], json!({"layer":"user"}));
+    reply(&mut rt, &user_keys, snapshot);
     (rt, rx)
+}
+
+fn open_shortcut_settings() -> (Runtime<Window>, Receiver<Value>) {
+    open_shortcut_settings_with(shortcut_snapshot(|_| {}))
 }
 
 #[test]
@@ -415,6 +422,9 @@ fn settings_record_clear_and_reset_a_shortcut_and_warn_about_a_shared_key() {
         "a recorded key takes the place of both"
     );
     reply(&mut rt, &set, shortcut_snapshot(|_| {}));
+    let reread = next_page_rpc(&rx, "shortcuts.list");
+    assert_eq!(reread["params"]["input"], json!({"layer":"user"}));
+    reply(&mut rt, &reread, shortcut_snapshot(|_| {}));
     rt.click("shortcut-chat.new-keys");
     rt.frame(0.2);
     press(&mut rt, rune::Key::Backspace);
@@ -422,6 +432,9 @@ fn settings_record_clear_and_reset_a_shortcut_and_warn_about_a_shared_key() {
     let remove = next_page_rpc(&rx, "shortcuts.remove");
     assert_eq!(remove["params"]["input"], json!({"command":"chat.new","layer":"user"}));
     reply(&mut rt, &remove, shortcut_snapshot(|_| {}));
+    let reread = next_page_rpc(&rx, "shortcuts.list");
+    assert_eq!(reread["params"]["input"], json!({"layer":"user"}));
+    reply(&mut rt, &reread, shortcut_snapshot(|_| {}));
 
     rt.click(keys);
     rt.frame(0.2);
@@ -470,6 +483,9 @@ fn settings_record_clear_and_reset_a_shortcut_and_warn_about_a_shared_key() {
         }
     });
     reply(&mut rt, &set, shared.clone());
+    let reread = next_page_rpc(&rx, "shortcuts.list");
+    assert_eq!(reread["params"]["input"], json!({"layer":"user"}));
+    reply(&mut rt, &reread, shared.clone());
     deliver(&mut rt, "app:shortcuts", shared);
     assert!(shows(&rt, "Also bound to Open command palette"));
     assert!(shows(&rt, "Also bound to Toggle sidebar") && shows(&rt, "2 shortcuts conflict"));
@@ -479,6 +495,9 @@ fn settings_record_clear_and_reset_a_shortcut_and_warn_about_a_shared_key() {
     let reset = next_page_rpc(&rx, "shortcuts.reset");
     assert_eq!(reset["params"]["input"], json!({"command":"sidebar.toggle","layer":"user"}));
     reply(&mut rt, &reset, shortcut_snapshot(|_| {}));
+    let reread = next_page_rpc(&rx, "shortcuts.list");
+    assert_eq!(reread["params"]["input"], json!({"layer":"user"}));
+    reply(&mut rt, &reread, shortcut_snapshot(|_| {}));
     deliver(&mut rt, "app:shortcuts", shortcut_snapshot(|_| {}));
     assert!(shows(&rt, "No conflicts"));
 
@@ -499,6 +518,9 @@ fn settings_record_clear_and_reset_a_shortcut_and_warn_about_a_shared_key() {
         binding["unassigned"] = json!(true);
     });
     reply(&mut rt, &remove, unassigned.clone());
+    let reread = next_page_rpc(&rx, "shortcuts.list");
+    assert_eq!(reread["params"]["input"], json!({"layer":"user"}));
+    reply(&mut rt, &reread, unassigned.clone());
     deliver(&mut rt, "app:shortcuts", unassigned);
     assert_eq!(
         element(&rt, keys).label.as_deref(),
@@ -663,9 +685,9 @@ fn a_view_written_before_commands_still_hears_its_keys() {
 
 #[test]
 fn reset_all_is_offered_when_only_an_unreadable_rule_is_saved() {
-    let (mut rt, rx) = open_shortcut_settings();
     let mut unreadable = shortcut_snapshot(|_| {});
     unreadable["issues"] = json!(["\"mod+\" is not a shortcut."]);
+    let (mut rt, rx) = open_shortcut_settings_with(unreadable.clone());
     deliver(&mut rt, "app:shortcuts", unreadable);
     let [x, y, _, _] = rect(&rt, "page-settings");
     rt.wheel(x + 500., y + 300., -6000.);

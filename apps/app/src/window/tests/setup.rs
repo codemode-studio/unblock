@@ -549,6 +549,22 @@ fn open_provider_settings() -> (Runtime<Window>, Receiver<Value>) {
           {"id":"agent-claude.instances","extensionId":"agent-claude","value":[{"id":"claudeAgent","name":"Claude Code","home":"~/Work profile","program":"~/bin/claude-dev"}],"layer":"space","ui":{"page":"providers","scopes":["user","space"],"hidden":true}},
         ]),
     );
+    let user_list = next_page_rpc(&rx, "settings.list");
+    assert_eq!(user_list["params"]["input"], json!({"layer":"user"}));
+    reply(
+        &mut rt,
+        &user_list,
+        json!([
+          {"id":"threads.defaultModel","extensionId":"threads","title":"Default model","value":null,"layer":"default","ui":{"page":"providers","scopes":["user","space"]}},
+          {"id":"threads.fallbackModel","extensionId":"threads","title":"Fallback model","value":null,"layer":"default","ui":{"page":"providers","scopes":["user","space"]}},
+          {"id":"threads.hiddenModels","extensionId":"threads","value":{"opencode":["base"]},"layer":"user","ui":{"page":"providers","scopes":["user","space"],"hidden":true}},
+          {"id":"threads.modelPresets","extensionId":"threads","value":[],"layer":"default","ui":{"page":"providers","scopes":["user","space"],"hidden":true}},
+          {"id":"agent-codex.program","extensionId":"agent-codex","title":"Executable","schema":{"type":"string"},"default":"codex","value":"codex","layer":"default","ui":{"page":"providers","mono":true}},
+          {"id":"agent-codex.launchArguments","extensionId":"agent-codex","title":"Launch arguments","schema":{"type":"string"},"default":"","value":"","layer":"default","ui":{"page":"providers","mono":true}},
+          {"id":"agent-claude.program","extensionId":"agent-claude","title":"Executable","schema":{"type":"string"},"default":"claude","value":"claude","layer":"default","ui":{"page":"providers","scopes":["user","space"],"mono":true}},
+          {"id":"agent-claude.instances","extensionId":"agent-claude","value":[],"layer":"default","ui":{"page":"providers","scopes":["user","space"],"hidden":true}},
+        ]),
+    );
     reply(&mut rt, &ui, standard_settings_ui());
     assert!(
         rt.find("settings-nav").is_some(),
@@ -683,6 +699,17 @@ fn provider_login_prefers_space_home_and_program_over_inherited_user_instance() 
         &list,
         json!([
           {"id":"agent-claude.program","extensionId":"agent-claude","title":"Executable","schema":{"type":"string"},"default":"claude","value":"~/bin/claude-space","layer":"space","ui":{"page":"providers","scopes":["user","space","machine"],"mono":true}},
+          {"id":"agent-claude.home","extensionId":"agent-claude","title":"Config folder","schema":{"type":"string"},"default":"","value":"~/User profile-space","layer":"user","ui":{"page":"providers","scopes":["user","space","machine"],"mono":true}},
+          {"id":"agent-claude.instances","extensionId":"agent-claude","value":[{"id":"claudeAgent","name":"Claude Code","home":"~/User profile","program":"~/bin/claude-user"}],"layer":"user","ui":{"page":"providers","scopes":["user","space","machine"],"hidden":true}},
+        ]),
+    );
+    let user_list = next_page_rpc(&rx, "settings.list");
+    assert_eq!(user_list["params"]["input"], json!({"layer":"user"}));
+    reply(
+        &mut rt,
+        &user_list,
+        json!([
+          {"id":"agent-claude.program","extensionId":"agent-claude","title":"Executable","schema":{"type":"string"},"default":"claude","value":"claude","layer":"default","ui":{"page":"providers","scopes":["user","space","machine"],"mono":true}},
           {"id":"agent-claude.home","extensionId":"agent-claude","title":"Config folder","schema":{"type":"string"},"default":"","value":"~/User profile-space","layer":"user","ui":{"page":"providers","scopes":["user","space","machine"],"mono":true}},
           {"id":"agent-claude.instances","extensionId":"agent-claude","value":[{"id":"claudeAgent","name":"Claude Code","home":"~/User profile","program":"~/bin/claude-user"}],"layer":"user","ui":{"page":"providers","scopes":["user","space","machine"],"hidden":true}},
         ]),

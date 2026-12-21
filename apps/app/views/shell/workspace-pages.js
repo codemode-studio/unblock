@@ -138,10 +138,12 @@ const settings = {
   spaceCache: new Map(),
   remoteCache: new Map(),
   remoteWrites: new Map(),
+  remoteWriteFailed: false,
   remote: null,
   remoteUi: null,
   pendingRemoteUi: null,
   requested: null,
+  requestedFrom: null,
   listKey: null,
   uiKey: null,
   linksKey: null,
@@ -150,6 +152,7 @@ const settings = {
   writeKey: null,
   writeId: null,
   writeTarget: null,
+  writeScope: null,
   group: "all",
   filter: "",
   editingId: null,
@@ -1019,36 +1022,56 @@ function watchSettings() {
   };
 }
 
-function activePageHasSpaceOverride() {
-  const pageId = settings.group || "general";
-  return settings.local.some(
-    (entry) =>
-      entry.layer === "space" &&
-      entry.ui?.scopes?.includes("space") &&
-      (pageId === "all" || (entry.ui?.page ?? "general") === pageId),
-  );
+function localHasSpaceOverride() {
+  return settings.local.some((entry) => entry.layer === "space");
 }
 
 function ensureUserLocal(force = false) {
   if (!ctx.connected || settings.userListKey) return;
   if (!force && settings.userLocal) return;
-  if (!force && !activePageHasSpaceOverride()) return;
+  if (!force && !localHasSpaceOverride()) return;
   settings.userListKey = invoke("settings.list", { layer: "user" });
 }
 
-function ensureRemoteCached(target, { needUi = false } = {}) {
+const MACHINE_LOCAL_SETTINGS = new Set([
+  "machines.name",
+  "machines.listen",
+  "tailscale.expose",
+  "threads.linkFolders",
+  "threads.cloneFolder",
+]);
+
+function localMachineTarget() {
+  return {
+    machine: ctx.localMachine?.machine ?? "local",
+    name: ctx.localMachine?.name ?? null,
+    remote: false,
+  };
+}
+
+function ensureRemoteCached(target, { needUi = false, retry = false } = {}) {
   if (!ctx.connected || !target?.remote || target.disabled) return null;
   let entry = settings.remoteCache.get(target.machine);
   if (!entry) {
-    entry = { target, items: null, ui: null, listKey: null, uiKey: null, error: null };
+    entry = {
+      target,
+      items: null,
+      ui: null,
+      listKey: null,
+      uiKey: null,
+      error: null,
+      pendingUpdates: new Map(),
+    };
     settings.remoteCache.set(target.machine, entry);
   } else {
     entry.target = target;
+    entry.pendingUpdates = entry.pendingUpdates ?? new Map();
   }
-  if (!entry.items && !entry.listKey) {
+  if (!entry.items && !entry.listKey && (retry || !entry.error)) {
+    entry.error = null;
     entry.listKey = invokeSetting("settings.list", { layer: "user" }, target);
   }
-  if (needUi && !entry.ui && !entry.uiKey) {
+  if (needUi && !entry.ui && !entry.uiKey && (retry || !entry.error)) {
     entry.uiKey = invokeSetting("settings.ui", {}, target);
   }
   return entry;
@@ -1078,20 +1101,34 @@ function fetchSettings() {
 }
 
 function invokeSetting(command, input, target = settings.target) {
-  return target?.remote
-    ? invoke("machines.call", { machine: target.machine, command, input })
-    : invoke(command, input, target?.app ? undefined : settings.scope?.stream);
+  if (target?.remote) {
+    return invoke("machines.call", { machine: target.machine, command, input });
+  }
+  if (!target?.app && settings.scope?.space && !settings.scope.stream) {
+    return null;
+  }
+  return invoke(command, input, target?.app ? undefined : settings.scope?.stream);
 }
 
 function invokeOnMachine(target, command, input) {
   if (target?.remote) {
     return invoke("machines.call", { machine: target.machine, command, input });
   }
+  if (settings.scope?.space && !settings.scope.stream) {
+    return null;
+  }
   return invoke(command, input, settings.scope?.stream);
 }
 
 function writeAllMachinesSetting(reset, input) {
-  if (!ctx.connected || settings.target !== null) return;
+  if (
+    !ctx.connected ||
+    settings.target !== null ||
+    input.layer === "space" ||
+    MACHINE_LOCAL_SETTINGS.has(input.id)
+  ) {
+    return;
+  }
   const command = reset ? "settings.reset" : "settings.set";
   const remoteInput = reset
     ? { id: input.id, layer: "user" }
@@ -1099,9 +1136,21 @@ function writeAllMachinesSetting(reset, input) {
   for (const link of settings.links) {
     if (link.disabled) continue;
     const cached = settings.remoteCache.get(link.machine);
-    if (cached?.items && !cached.items.some((entry) => entry.id === input.id)) continue;
+    const remoteEntry = cached?.items?.find((entry) => entry.id === input.id);
+    if (cached?.items && !remoteEntry) continue;
+    if (input.id === "terminal.shell" && !reset && input.value !== "") {
+      const options = remoteEntry?.ui?.options;
+      if (!Array.isArray(options) || !options.some((opt) => opt.value === input.value)) continue;
+    }
     const key = invokeSetting(command, remoteInput, link);
-    settings.remoteWrites.set(key, { machine: link.machine, id: input.id });
+    if (key) {
+      settings.remoteWrites.set(key, {
+        machine: link.machine,
+        name: link.name,
+        id: input.id,
+        target: link,
+      });
+    }
   }
 }
 
@@ -1112,6 +1161,7 @@ function clearSettingsScope() {
   settings.spaceCache.clear();
   settings.remoteCache.clear();
   settings.remoteWrites.clear();
+  settings.remoteWriteFailed = false;
   settings.pageScopes.clear();
   settings.userLocal = null;
   settings.userListKey = null;
@@ -1121,11 +1171,12 @@ function clearSettingsScope() {
   settings.remote = null;
   settings.remoteUi = null;
   settings.requested = null;
+  settings.requestedFrom = null;
   settings.remoteKey = null;
   settings.remoteUiKey = null;
   settings.pendingRemoteUi = null;
   settings.editingId = null;
-  settings.writeKey = settings.writeId = settings.writeTarget = null;
+  settings.writeKey = settings.writeId = settings.writeTarget = settings.writeScope = null;
   settingsView.onTargetChange();
 }
 
@@ -1136,6 +1187,7 @@ function resetSettingsSession() {
   settings.spaceCache.clear();
   settings.remoteCache.clear();
   settings.remoteWrites.clear();
+  settings.remoteWriteFailed = false;
   settings.pageScopes.clear();
   settings.userLocal = null;
   settings.userListKey = null;
@@ -1144,6 +1196,7 @@ function resetSettingsSession() {
   settings.remote = null;
   settings.remoteUi = null;
   settings.requested = null;
+  settings.requestedFrom = null;
   settings.remoteKey = null;
   settings.remoteUiKey = null;
   settings.pendingRemoteUi = null;
@@ -1152,6 +1205,9 @@ function resetSettingsSession() {
 function defaultPageScope(pageId) {
   if (pageId === "providers") {
     return { space: ctx.space ?? null, machine: null };
+  }
+  if (pageId === "machines") {
+    return { space: null, machine: localMachineTarget() };
   }
   return { space: null, machine: null };
 }
@@ -1168,7 +1224,7 @@ function stopOtherSpaceStream(keepSpaceId = null) {
   }
 }
 
-function applyPageScope(pageId, { forceUserLocal = false } = {}) {
+function applyPageScope(pageId, { forceUserLocal = false, prevScope } = {}) {
   const saved = pageScopeOf(pageId);
   const machine = saved.machine ?? null;
   const space = machine?.remote ? null : (saved.space ?? null);
@@ -1176,12 +1232,13 @@ function applyPageScope(pageId, { forceUserLocal = false } = {}) {
   settings.editingId = null;
   settings.pendingRemoteUi = null;
   settings.requested = null;
+  settings.requestedFrom = null;
   settings.remoteKey = null;
   settings.remoteUiKey = null;
 
   if (machine?.remote) {
     stopOtherSpaceStream();
-    const cached = ensureRemoteCached(machine, { needUi: true });
+    const cached = ensureRemoteCached(machine, { needUi: true, retry: true });
     if (cached?.items) {
       settings.target = machine;
       settings.scope = null;
@@ -1189,6 +1246,11 @@ function applyPageScope(pageId, { forceUserLocal = false } = {}) {
       settings.remoteUi = cached.ui ?? { pages: [], sections: [] };
     } else {
       settings.requested = machine;
+      settings.requestedFrom = {
+        pageId,
+        machine: machine.machine,
+        prevScope: prevScope === undefined ? null : prevScope,
+      };
       settings.remoteKey = cached?.listKey ?? null;
       settings.remoteUiKey = cached?.uiKey ?? null;
     }
@@ -1254,13 +1316,15 @@ function receiveSettingsScope(frame) {
   if (!frame.id) return false;
   if (frame.id === settings.userListKey) {
     settings.userListKey = null;
+    if (settings.scope?.space === null) settings.scope.listKey = null;
     if (!Array.isArray(frame.result) || frame.result.some((entry) => entry.layer === "space")) {
       settings.error = rpc.reason(frame.error, "Unable to read settings for all spaces.");
+      if (settings.scope?.space === null && !settings.userLocal) settings.scope.failed = true;
     } else {
       settings.userLocal = visibleSettings(frame.result);
       if (settings.scope?.space === null) {
         settings.scope.items = settings.userLocal;
-        settings.scope.listKey = null;
+        settings.scope.failed = false;
       }
     }
     return true;
@@ -1277,7 +1341,12 @@ function receiveSettingsScope(frame) {
               frame.error,
               "Unable to connect to this space. Select a space to try again.",
             );
-        settings.editingId = settings.writeKey = settings.writeTarget = settings.writeId = null;
+        settings.editingId =
+          settings.writeKey =
+          settings.writeTarget =
+          settings.writeScope =
+          settings.writeId =
+            null;
       }
       settings.spaceCache.delete(spaceId);
       return true;
@@ -1297,16 +1366,34 @@ function receiveSettingsScope(frame) {
       cached.listKey = null;
       const result = settingResult(frame, cached.target);
       const isRequested = settings.requested?.machine === machineId;
+      const requestedFrom = isRequested ? settings.requestedFrom : null;
+      if (settings.remoteKey === frame.id) settings.remoteKey = null;
       if (isRequested) {
-        settings.remoteKey = null;
         settings.requested = null;
+        settings.requestedFrom = null;
       }
       if (!Array.isArray(result) || result.some((entry) => entry.layer === "space")) {
         cached.error = rpc.reason(frame.error, "Unable to read settings on this machine.");
+        if (!cached.items) {
+          if (requestedFrom && requestedFrom.machine === machineId) {
+            if (requestedFrom.prevScope) {
+              settings.pageScopes.set(requestedFrom.pageId, requestedFrom.prevScope);
+            } else {
+              settings.pageScopes.delete(requestedFrom.pageId);
+            }
+          }
+          for (const [pid, ps] of settings.pageScopes) {
+            if (ps.machine?.remote && ps.machine.machine === machineId) {
+              settings.pageScopes.delete(pid);
+            }
+          }
+        }
         if (isRequested || (settings.target?.remote && settings.target.machine === machineId)) {
+          const pageId = settings.group || "general";
           if (settings.target?.remote && settings.target.machine === machineId) {
-            const pageId = settings.group || "general";
             settings.pageScopes.set(pageId, { space: null, machine: null });
+            applyPageScope(pageId);
+          } else if (requestedFrom && requestedFrom.pageId === pageId) {
             applyPageScope(pageId);
           }
           settings.error = cached.error;
@@ -1314,6 +1401,17 @@ function receiveSettingsScope(frame) {
       } else {
         cached.error = null;
         cached.items = visibleSettings(result);
+        let needsUserRefresh = false;
+        if (cached.pendingUpdates?.size) {
+          for (const pending of cached.pendingUpdates.values()) {
+            if (pending.layer !== "space") {
+              cached.items = updateSetting(cached.items, pending);
+            } else {
+              needsUserRefresh = true;
+            }
+          }
+          cached.pendingUpdates.clear();
+        }
         if (isRequested || (settings.target?.remote && settings.target.machine === machineId)) {
           settings.target = cached.target;
           settings.scope = null;
@@ -1321,13 +1419,21 @@ function receiveSettingsScope(frame) {
           settings.remoteUi = cached.ui ?? settings.remoteUi ?? { pages: [], sections: [] };
           settingsView.onScopeChange?.();
         }
+        if (needsUserRefresh && !cached.listKey) {
+          cached.listKey = invokeSetting("settings.list", { layer: "user" }, cached.target);
+          if (settings.target?.remote && settings.target.machine === machineId) {
+            settings.remoteKey = cached.listKey;
+          }
+        }
       }
       return true;
     }
     if (frame.id === cached.uiKey) {
       cached.uiKey = null;
       const result = settingResult(frame, cached.target);
-      if (settings.requested?.machine === machineId) settings.remoteUiKey = null;
+      if (settings.remoteUiKey === frame.id || settings.requested?.machine === machineId) {
+        settings.remoteUiKey = null;
+      }
       if (result && (Array.isArray(result.pages) || Array.isArray(result.sections))) {
         cached.ui = {
           pages: Array.isArray(result.pages) ? result.pages : [],
@@ -1344,15 +1450,17 @@ function receiveSettingsScope(frame) {
   if (remoteWrite) {
     settings.remoteWrites.delete(frame.id);
     const cached = settings.remoteCache.get(remoteWrite.machine);
-    if (cached?.items) {
-      const result = settingResult(frame, cached.target);
-      if (!frame.error && result?.id === remoteWrite.id) {
-        if (result.layer !== "space") {
-          cached.items = updateSetting(cached.items, result);
-        } else if (!cached.listKey) {
-          cached.listKey = invokeSetting("settings.list", { layer: "user" }, cached.target);
-        }
-      }
+    const result = settingResult(frame, remoteWrite.target);
+    if (frame.error || result?.id !== remoteWrite.id) {
+      settings.remoteWriteFailed = true;
+      settings.error = rpc.interrupted(frame.error)
+        ? `Connection lost while updating ${remoteWrite.name}.`
+        : `Couldn’t update ${remoteWrite.name}: ${rpc.reason(frame.error, "Unable to update setting.")}`;
+    } else if (cached?.items) {
+      applyMachineDefault(result, remoteWrite.target);
+    } else {
+      const entry = ensureRemoteCached(remoteWrite.target);
+      if (entry) entry.pendingUpdates.set(result.id, result);
     }
     return true;
   }
@@ -1366,32 +1474,42 @@ function updateSetting(items, setting) {
 function selectMachine(target) {
   if (settings.writeKey || settings.editingId || target?.disabled) return;
   const pageId = settings.group || "general";
+  if (pageId === "machines" && !target) return;
+  const prevScope = settings.pageScopes.has(pageId) ? { ...settings.pageScopes.get(pageId) } : null;
   const current = pageScopeOf(pageId);
   const nextMachine = target ?? null;
   const nextSpace = nextMachine?.remote ? null : (current.space ?? null);
   settings.pageScopes.set(pageId, { space: nextSpace, machine: nextMachine });
   if (nextMachine?.remote) settings.initialProjectId = null;
-  applyPageScope(pageId);
+  applyPageScope(pageId, { prevScope });
 }
 
-function applyMachineDefault(setting) {
-  if (!ctx.connected) return;
+function applyMachineDefault(setting, target = settings.target) {
+  if (!ctx.connected || !setting) return;
   if (setting.layer !== "space") {
-    if (settings.target?.remote) {
-      settings.remote = updateSetting(settings.remote, setting);
-      const cached = settings.remoteCache.get(settings.target.machine);
+    if (target?.remote) {
+      const cached = settings.remoteCache.get(target.machine);
       if (cached?.items) cached.items = updateSetting(cached.items, setting);
+      if (
+        settings.target?.remote &&
+        settings.target.machine === target.machine &&
+        settings.remote
+      ) {
+        settings.remote = updateSetting(settings.remote, setting);
+      }
     } else if (settings.userLocal) {
       settings.userLocal = updateSetting(settings.userLocal, setting);
       if (settings.scope?.space === null) settings.scope.items = settings.userLocal;
     }
     return;
   }
-  if (settings.target?.remote) {
-    const cached = settings.remoteCache.get(settings.target.machine);
+  if (target?.remote) {
+    const cached = settings.remoteCache.get(target.machine);
     if (cached && !cached.listKey) {
-      cached.listKey = invokeSetting("settings.list", { layer: "user" }, settings.target);
-      settings.remoteKey = cached.listKey;
+      cached.listKey = invokeSetting("settings.list", { layer: "user" }, target);
+      if (settings.target?.remote && settings.target.machine === target.machine) {
+        settings.remoteKey = cached.listKey;
+      }
     }
   } else if (settings.scope?.space === null) {
     ensureUserLocal(true);
@@ -1865,12 +1983,17 @@ function receive(frame) {
         }
       }
     }
+    if (!localHasSpaceOverride()) {
+      settings.userLocal = settings.local;
+    } else if (settings.userLocal === settings.local) {
+      settings.userLocal = null;
+    }
     if (settings.scope?.space === null) {
-      if (activePageHasSpaceOverride()) {
+      if (localHasSpaceOverride()) {
         ensureUserLocal(true);
+        settings.scope.items = settings.userLocal ?? settings.local;
         settings.scope.listKey = settings.userListKey;
       } else {
-        settings.userLocal = settings.local;
         settings.scope.items = settings.userLocal;
         settings.scope.listKey = null;
       }
@@ -1910,11 +2033,13 @@ function receive(frame) {
       settings.error = rpc.reason(frame.error, "Unable to load settings.");
     } else {
       settings.local = visibleSettings(frame.result);
-      if (!settings.local.some((entry) => entry.layer === "space")) {
+      if (!localHasSpaceOverride()) {
         settings.userLocal = settings.local;
+      } else if (settings.userLocal === settings.local) {
+        settings.userLocal = null;
       }
       if (settings.scope?.space === null) {
-        if (activePageHasSpaceOverride()) {
+        if (localHasSpaceOverride()) {
           settings.scope.items = settings.userLocal ?? settings.local;
           ensureUserLocal();
           settings.scope.listKey = settings.userListKey;
@@ -1937,8 +2062,10 @@ function receive(frame) {
   if (frame.id === settings.writeKey) {
     const id = settings.writeId;
     const target = settings.writeTarget;
+    const originScope = target?.app ? null : settings.writeScope;
     const result = settingResult(frame, target);
     settings.writeTarget = null;
+    settings.writeScope = null;
     settings.writeKey = null;
     settings.writeId = null;
     if (frame.error || result?.id !== id) {
@@ -1946,35 +2073,40 @@ function receive(frame) {
         ? lostSetting
         : rpc.reason(frame.error, "Unable to update setting.");
     } else {
-      settings.error = null;
-      const scope = target?.app ? null : settings.scope;
-      if (scope?.space === null) {
+      if (!settings.remoteWriteFailed) settings.error = null;
+      if (target?.remote) {
+        applyMachineDefault(result, target);
+      } else if (originScope?.space === null) {
         if (result.layer === "space") {
           ensureUserLocal(true);
-          scope.listKey = settings.userListKey;
+          if (settings.scope?.space === null) settings.scope.listKey = settings.userListKey;
         } else {
           if (settings.userLocal) settings.userLocal = updateSetting(settings.userLocal, result);
-          scope.items = updateSetting(scope.items ?? settings.local, result);
+          if (originScope.items) originScope.items = updateSetting(originScope.items, result);
           if (!settings.local.some((e) => e.id === result.id && e.layer === "space")) {
             settings.local = updateSetting(settings.local, result);
           }
         }
-      } else if (scope?.items) {
-        scope.items = updateSetting(scope.items, result);
-      } else if (target?.remote) {
-        applyMachineDefault(result);
+      } else if (originScope?.space) {
+        if (originScope.items) originScope.items = updateSetting(originScope.items, result);
       } else {
         settings.local = updateSetting(settings.local, result);
         if (result.layer !== "space" && settings.userLocal) {
           settings.userLocal = updateSetting(settings.userLocal, result);
         }
       }
-      if (id === "machines.name" && !settings.target?.remote) {
-        if (settings.target) settings.target = { ...settings.target, name: result.value };
+      if (id === "machines.name" && !target?.remote) {
+        if (settings.target && !settings.target.remote) {
+          settings.target = { ...settings.target, name: result.value };
+        }
         ctx.localMachine = null;
         fetchMachine();
       }
-      if ((!scope || scope.space === null) && !target?.remote && id === "themes.selected")
+      if (
+        (!originScope || originScope.space === null) &&
+        !target?.remote &&
+        id === "themes.selected"
+      )
         resolveTheme();
       settingsView.saved(id);
     }
@@ -2115,6 +2247,7 @@ function disconnect() {
   settings.spaceCache.clear();
   settings.remoteCache.clear();
   settings.remoteWrites.clear();
+  settings.remoteWriteFailed = false;
   if (settings.scope) {
     settings.editingId = null;
     settings.scope.items = settings.scope.stream = settings.scope.listKey = null;
@@ -2127,11 +2260,13 @@ function disconnect() {
   settings.remoteUiKey = null;
   settings.pendingRemoteUi = null;
   settings.requested = null;
+  settings.requestedFrom = null;
   settingsView.disconnect();
   if (settings.writeKey) {
     settings.writeKey = null;
     settings.writeId = null;
     settings.writeTarget = null;
+    settings.writeScope = null;
     settings.error = lostSetting;
   }
 

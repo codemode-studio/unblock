@@ -88,10 +88,12 @@ module.exports = function createGithubSettingsViews(host, folder) {
     if (!entry) {
       entry = {
         key,
+        scopeKey: state?.scopeKey ?? null,
         host: hostName,
         digest: null,
         data: lastDataByHost.get(hostName) ?? null,
         loaded: false,
+        failed: false,
         readKey: null,
         saveKey: null,
         error: null,
@@ -100,6 +102,8 @@ module.exports = function createGithubSettingsViews(host, folder) {
         epoch: 0,
       };
       byScope.set(key, entry);
+    } else if (state?.scopeKey) {
+      entry.scopeKey = state.scopeKey;
     }
     return entry;
   }
@@ -117,6 +121,7 @@ module.exports = function createGithubSettingsViews(host, folder) {
       entry.digest = null;
       entry.data = null;
       entry.loaded = false;
+      entry.failed = false;
       entry.readKey = null;
       entry.saveKey = null;
       entry.error = null;
@@ -143,17 +148,25 @@ module.exports = function createGithubSettingsViews(host, folder) {
   }
 
   function refreshHost(entry, state) {
-    if (!state?.connected || entry.readKey || entry.saveKey) return;
+    if (!state?.connected || state?.disabled || entry.readKey || entry.saveKey) return;
     entry.error = null;
+    entry.failed = false;
     const currentEpoch = entry.epoch;
-    entry.readKey = {
-      id: host.invoke("source-control.accounts", accountsInput(entry.host, state)),
-      epoch: currentEpoch,
-    };
+    const id = host.invoke("source-control.accounts", accountsInput(entry.host, state));
+    if (id) entry.readKey = { id, epoch: currentEpoch };
   }
 
   function chooseAccount(entry, login, state, { inherit = false } = {}) {
-    if (!state?.connected || entry.saveKey || state.busy) return;
+    if (
+      !state?.connected ||
+      state?.disabled ||
+      !entry.loaded ||
+      entry.readKey ||
+      entry.saveKey ||
+      state.busy
+    ) {
+      return;
+    }
     host.closeSelect();
     entry.visibleOption = null;
     entry.revealed = false;
@@ -161,17 +174,14 @@ module.exports = function createGithubSettingsViews(host, folder) {
     entry.readKey = null;
     const currentEpoch = entry.epoch;
     const layer = writeLayer(state);
-    entry.saveKey = {
-      id: host.invoke("source-control.chooseAccount", {
-        host: entry.data?.host ?? entry.host,
-        ...(folder ? { folder } : {}),
-        login,
-        ...(layer ? { layer } : {}),
-        ...(inherit ? { inherit: true } : {}),
-      }),
-      epoch: currentEpoch,
-      state,
-    };
+    const id = host.invoke("source-control.chooseAccount", {
+      host: entry.data?.host ?? entry.host,
+      ...(folder ? { folder } : {}),
+      login,
+      ...(layer ? { layer } : {}),
+      ...(inherit ? { inherit: true } : {}),
+    });
+    if (id) entry.saveKey = { id, epoch: currentEpoch, state };
   }
 
   function receive(frame, unwrap) {
@@ -182,9 +192,11 @@ module.exports = function createGithubSettingsViews(host, folder) {
         if (expected.epoch !== entry.epoch) return true;
         const result = unwrap(frame);
         if (frame.error || !result || !Array.isArray(result.accounts)) {
+          entry.failed = true;
           entry.error = rpc.reason(frame.error, "Unable to read GitHub accounts.");
         } else {
           entry.error = null;
+          entry.failed = false;
           entry.revealed = false;
           entry.loaded = true;
           entry.data = result;
@@ -203,7 +215,11 @@ module.exports = function createGithubSettingsViews(host, folder) {
             : rpc.reason(frame.error, "Unable to save GitHub account.");
         } else {
           entry.error = null;
-          refreshHost(entry, expected.state);
+          if (lastScopeKey && entry.scopeKey === lastScopeKey) {
+            refreshHost(entry, expected.state);
+          } else {
+            entry.loaded = false;
+          }
         }
         return true;
       }
@@ -215,6 +231,7 @@ module.exports = function createGithubSettingsViews(host, folder) {
     for (const entry of byScope.values()) {
       entry.epoch++;
       entry.readKey = null;
+      entry.failed = false;
       if (entry.saveKey) {
         entry.saveKey = null;
         entry.error = "Connection lost. Check your GitHub account before trying again.";
@@ -225,7 +242,8 @@ module.exports = function createGithubSettingsViews(host, folder) {
   }
 
   function renderAccountChoice(entry, pinnedLogin, accounts, state, triggerKey) {
-    const disabled = state.disabled;
+    const disabled =
+      state.disabled || !state.connected || !entry.loaded || !!entry.readKey || !!entry.saveKey;
     const open = host.isOpenSelect(triggerKey);
     const trigger = host.shared.settingsSelectTrigger({
       key: triggerKey,
@@ -317,11 +335,18 @@ module.exports = function createGithubSettingsViews(host, folder) {
           refreshHost(entry, state);
           return;
         }
-        if (!entry.loaded && !entry.readKey && state.connected) {
+        if (
+          !entry.loaded &&
+          !entry.failed &&
+          !entry.readKey &&
+          state.connected &&
+          !state.disabled
+        ) {
           refreshHost(entry, state);
         }
       },
       onScopeChange() {
+        lastScopeKey = null;
         hideAll();
         if (host.isOpenSelect("github-account-select")) host.closeSelect();
       },
@@ -383,7 +408,8 @@ module.exports = function createGithubSettingsViews(host, folder) {
           entry.loaded &&
           !accounts.some((account) => account.login === pinnedLogin);
         const hasSensitive = accounts.length > 0 || !!pinnedLogin || !!chosen?.login;
-        const busy = state.disabled;
+        const busy =
+          state.disabled || !state.connected || !entry.loaded || !!entry.readKey || !!entry.saveKey;
         const signedOut = entry.loaded && accounts.length === 0 && !pinnedLogin;
 
         let subtitle = null;
@@ -403,7 +429,7 @@ module.exports = function createGithubSettingsViews(host, folder) {
           iconSize: 14,
           color: "icon-base",
           onPress:
-            !state.connected || entry.readKey || entry.saveKey
+            !state.connected || state.disabled || entry.readKey || entry.saveKey
               ? undefined
               : () => refreshHost(entry, state),
         });
