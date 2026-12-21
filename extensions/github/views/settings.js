@@ -57,16 +57,40 @@ function writeLayer(state) {
   return undefined;
 }
 
+function cacheKey(hostName, state) {
+  const machine = state?.target?.remote ? state.target.machine : "local";
+  const space =
+    state?.spaceLayer === "space"
+      ? (state.spaceId ?? (state.otherSpace ? "other" : "current"))
+      : "user";
+  return machine + ":" + space + ":" + hostName;
+}
+
+function accountDigest(state) {
+  const hostSetting = state?.byId?.get("source-control.accounts");
+  const projectSetting = state?.byId?.get("source-control.projectAccounts");
+  return JSON.stringify([
+    hostSetting?.value ?? null,
+    hostSetting?.layer ?? null,
+    projectSetting?.value ?? null,
+    projectSetting?.layer ?? null,
+  ]);
+}
+
 module.exports = function createGithubSettingsViews(host, folder) {
-  const byHost = new Map();
+  const byScope = new Map();
+  const lastDataByHost = new Map();
   let lastScopeKey = null;
 
-  function entryFor(hostName) {
-    let entry = byHost.get(hostName);
+  function entryFor(hostName, state) {
+    const key = cacheKey(hostName, state);
+    let entry = byScope.get(key);
     if (!entry) {
       entry = {
+        key,
         host: hostName,
-        data: null,
+        digest: null,
+        data: lastDataByHost.get(hostName) ?? null,
         loaded: false,
         readKey: null,
         saveKey: null,
@@ -75,22 +99,22 @@ module.exports = function createGithubSettingsViews(host, folder) {
         copied: false,
         epoch: 0,
       };
-      byHost.set(hostName, entry);
+      byScope.set(key, entry);
     }
     return entry;
   }
 
   function hideAll() {
-    for (const entry of byHost.values()) {
+    for (const entry of byScope.values()) {
       entry.revealed = false;
       entry.copied = false;
     }
   }
 
   function resetAll() {
-    for (const entry of byHost.values()) {
+    for (const entry of byScope.values()) {
       entry.epoch++;
-      entry.settings = null;
+      entry.digest = null;
       entry.data = null;
       entry.loaded = false;
       entry.readKey = null;
@@ -99,6 +123,8 @@ module.exports = function createGithubSettingsViews(host, folder) {
       entry.revealed = false;
       entry.copied = false;
     }
+    byScope.clear();
+    lastDataByHost.clear();
   }
 
   function syncScope(state) {
@@ -149,7 +175,7 @@ module.exports = function createGithubSettingsViews(host, folder) {
   }
 
   function receive(frame, unwrap) {
-    for (const entry of byHost.values()) {
+    for (const entry of byScope.values()) {
       if (entry.readKey && frame.id === entry.readKey.id) {
         const expected = entry.readKey;
         entry.readKey = null;
@@ -162,6 +188,7 @@ module.exports = function createGithubSettingsViews(host, folder) {
           entry.revealed = false;
           entry.loaded = true;
           entry.data = result;
+          lastDataByHost.set(entry.host, result);
         }
         return true;
       }
@@ -185,7 +212,7 @@ module.exports = function createGithubSettingsViews(host, folder) {
   }
 
   function disconnect() {
-    for (const entry of byHost.values()) {
+    for (const entry of byScope.values()) {
       entry.epoch++;
       entry.readKey = null;
       if (entry.saveKey) {
@@ -281,23 +308,22 @@ module.exports = function createGithubSettingsViews(host, folder) {
       onShow(state) {
         syncScope(state);
         const hostName = state.section?.props?.host || "github.com";
-        const entry = entryFor(hostName);
-        if (entry.settings !== state.settings) {
-          entry.settings = state.settings;
+        const entry = entryFor(hostName, state);
+        const digest = accountDigest(state);
+        const accountsChanged = entry.digest !== null && entry.digest !== digest;
+        entry.digest = digest;
+        if (accountsChanged && state.connected && !entry.saveKey) {
           entry.readKey = null;
-          entry.data = null;
-          entry.loaded = false;
-          entry.revealed = false;
-          entry.copied = false;
+          refreshHost(entry, state);
+          return;
         }
-        if (
-          !entry.loaded &&
-          !entry.readKey &&
-          state.connected &&
-          (state.target || !state.hasLinks)
-        ) {
+        if (!entry.loaded && !entry.readKey && state.connected) {
           refreshHost(entry, state);
         }
+      },
+      onScopeChange() {
+        hideAll();
+        if (host.isOpenSelect("github-account-select")) host.closeSelect();
       },
       onTargetChange() {
         resetAll();
@@ -311,7 +337,7 @@ module.exports = function createGithubSettingsViews(host, folder) {
       render(state) {
         syncScope(state);
         const hostName = state.section?.props?.host || "github.com";
-        const entry = entryFor(hostName);
+        const entry = entryFor(hostName, state);
         const hostSetting = state.byId.get("source-control.accounts");
         const projectSetting = state.byId.get("source-control.projectAccounts");
         const hostAccounts = hostSetting?.value;

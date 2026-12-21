@@ -17,8 +17,11 @@ const {
   input: textInput,
   label,
   menu,
+  menuDivider,
+  menuItem,
   copyText,
   openFolder,
+  pickFile,
   pickFolder,
   privateText,
   radius,
@@ -31,6 +34,7 @@ const {
   spaceTile,
   textarea,
   tile,
+  tooltip,
 } = require("./view");
 
 const tabs = [
@@ -46,6 +50,7 @@ const scriptIcons = {
   build: "hammer",
   debug: "terminal",
 };
+const ICON_FILE_EXTENSIONS = "png,jpg,jpeg,gif,webp,svg,ico,icns,avif";
 const line = { w: "full", gap: 10, align: "center", shrink: false };
 const body = { lineHeight: 20, color: "text-strong", truncate: true, minW: 0 };
 
@@ -82,15 +87,61 @@ function pathText(key, path) {
   });
 }
 
+function sameValue(a, b) {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+function relativeInside(root, file) {
+  if (!root || !file) return null;
+  const cleanRoot = root.replace(/\/+$/, "");
+  const cleanFile = file.replace(/\/+$/, "");
+  if (!cleanRoot || !cleanFile.startsWith(cleanRoot + "/")) return null;
+  const rel = cleanFile.slice(cleanRoot.length + 1);
+  return rel && !rel.startsWith("..") ? rel : null;
+}
+
+function machineCacheKey(machine, state) {
+  if (machine?.remote) return "remote:" + machine.machine;
+  return "local:" + (state?.otherSpace ? (state.spaceId ?? "other") : "default");
+}
+
+function workspaceLabel(value) {
+  return value === "worktree" ? "New worktree" : "Current checkout";
+}
+
+function modelLabel(value) {
+  if (!value?.model) return "Default";
+  return value.model;
+}
+
+function targetMachines(state) {
+  const local = state.localMachine ?? {
+    machine: "local",
+    name: state.machineName ?? "This machine",
+    remote: false,
+  };
+  if (state.target?.remote) return [state.target];
+  if (!state.allMachines) return [local];
+  const remotes = (state.machines ?? []).filter((m) => m.remote && !m.disabled);
+  return [local, ...remotes];
+}
+
 module.exports = function createProjectSettingsViews(host) {
   const { settingsTabs, settingsSelectTrigger } = host.shared;
-  let projects = null;
-  let archived = null;
-  let listKey, archiveKey, detailKey, providersKey, writeKey;
+  const machineProjects = new Map();
+  const pendingLists = new Map();
+  const pendingWrites = new Map();
+  let detailKey = null;
+  let providersKey = null;
+  let writeKey = null;
   let providers = null;
   let providerError = null;
   let detail = null;
   let project = null;
+  let projectTarget = null;
+  let projectGroup = null;
   let accounts = null;
   let tab = "overview";
   let error = null;
@@ -117,60 +168,190 @@ module.exports = function createProjectSettingsViews(host) {
     tab = next;
   }
 
-  function reset() {
+  function clearSelection() {
     section("overview");
-    listKey = archiveKey = detailKey = providersKey = writeKey = null;
-    projects = archived = null;
+    detail = accounts = draftName = detailKey = null;
+    project = projectTarget = projectGroup = null;
+  }
+
+  function reset() {
+    clearSelection();
+    machineProjects.clear();
+    pendingLists.clear();
+    pendingWrites.clear();
+    providersKey = writeKey = null;
     providers = providerError = null;
-    project = detail = draftName = accounts = null;
     query = "";
   }
 
-  function list() {
-    listKey = host.invoke("projects.list", {});
-    archiveKey = host.invoke("projects.list", { archived: true });
+  function invokeFor(target, command, input) {
+    if (target?.remote && host.invokeOnMachine) {
+      return host.invokeOnMachine(target, command, input);
+    }
+    return host.invoke(command, input);
+  }
+
+  function ensureListed(target, state, force = false) {
+    const key = machineCacheKey(target, state);
+    let bucket = machineProjects.get(key);
+    if (!bucket) {
+      bucket = { target, active: null, archived: null, activeKey: null, archivedKey: null };
+      machineProjects.set(key, bucket);
+    } else {
+      bucket.target = target;
+    }
+    if (force || (bucket.active === null && !bucket.activeKey)) {
+      const id = invokeFor(target, "projects.list", {});
+      bucket.activeKey = id;
+      pendingLists.set(id, { key, target, kind: "active" });
+    }
+    if (force || (bucket.archived === null && !bucket.archivedKey)) {
+      const id = invokeFor(target, "projects.list", { archived: true });
+      bucket.archivedKey = id;
+      pendingLists.set(id, { key, target, kind: "archived" });
+    }
   }
 
   function loadProviders() {
     if (providersKey) return;
     providerError = null;
-    providersKey = host.invoke("threads.providers", {});
+    providersKey = invokeFor(projectTarget, "threads.providers", {});
   }
 
-  function select(id) {
+  function findProjectEntry(id, state) {
+    const machines = targetMachines(state);
+    for (const m of machines) {
+      const bucket = machineProjects.get(machineCacheKey(m, state));
+      const found =
+        bucket?.active?.find((p) => p.id === id) ?? bucket?.archived?.find((p) => p.id === id);
+      if (found) return { project: found, target: m };
+    }
+    return null;
+  }
+
+  function selectGroup(group) {
     section("overview");
     detail = accounts = draftName = detailKey = null;
-    project = projects?.find((p) => p.id === id) ?? archived?.find((p) => p.id === id) ?? null;
-    if (id) {
+    if (!group) {
+      project = projectTarget = projectGroup = null;
+      return;
+    }
+    const primary = group.instances[0];
+    projectGroup = group;
+    project = primary.project;
+    projectTarget = primary.target;
+    detailKey = invokeFor(projectTarget, "projects.get", { projectId: project.id });
+    if (!providers) loadProviders();
+  }
+
+  function selectById(id, state) {
+    if (!id) return selectGroup(null);
+    const found = findProjectEntry(id, state);
+    if (!found) {
+      detail = accounts = draftName = detailKey = null;
+      project = null;
+      projectTarget = null;
+      projectGroup = null;
       detailKey = host.invoke("projects.get", { projectId: id });
       if (!providers) loadProviders();
+      return;
+    }
+    const grouped = buildGroupedRows(state, "active")
+      .concat(buildGroupedRows(state, "archived"))
+      .find((g) => g.instances.some((inst) => inst.project.id === id));
+    selectGroup(
+      grouped ?? {
+        key: found.project.id,
+        primary: found.project,
+        instances: [found],
+      },
+    );
+  }
+
+  function update(changes, state) {
+    if (writeKey || !detail || !project) return;
+    error = null;
+    writeKey = invokeFor(projectTarget, "projects.update", { projectId: project.id, ...changes });
+    if (state?.allMachines && projectGroup && projectGroup.instances.length > 1) {
+      for (const inst of projectGroup.instances) {
+        if (inst.target === projectTarget && inst.project.id === project.id) continue;
+        const extraKey = invokeFor(inst.target, "projects.update", {
+          projectId: inst.project.id,
+          ...changes,
+        });
+        pendingWrites.set(extraKey, { target: inst.target });
+      }
     }
   }
 
-  function update(changes) {
-    if (writeKey || !detail) return;
-    error = null;
-    writeKey = host.invoke("projects.update", { projectId: project.id, ...changes });
+  function replaceProjectInCache(updated, target) {
+    for (const bucket of machineProjects.values()) {
+      if (target?.remote ? bucket.target?.machine !== target.machine : bucket.target?.remote) {
+        continue;
+      }
+      if (bucket.active) {
+        bucket.active = bucket.active.map((p) => (p.id === updated.id ? updated : p));
+      }
+      if (bucket.archived) {
+        bucket.archived = bucket.archived.map((p) => (p.id === updated.id ? updated : p));
+      }
+    }
+    if (projectGroup) {
+      projectGroup = {
+        ...projectGroup,
+        instances: projectGroup.instances.map((inst) =>
+          inst.project.id === updated.id &&
+          (inst.target?.remote ? inst.target.machine === target?.machine : !target?.remote)
+            ? { ...inst, project: updated }
+            : inst,
+        ),
+      };
+    }
   }
 
   function receive(frame, unwrap) {
     if (accounts?.receive(frame, unwrap)) return true;
     const { id } = frame;
-    if (!id || ![listKey, archiveKey, detailKey, providersKey, writeKey].includes(id)) return false;
-    const result = unwrap(frame);
+    if (!id) return false;
+    if (pendingLists.has(id)) {
+      const req = pendingLists.get(id);
+      pendingLists.delete(id);
+      const bucket = machineProjects.get(req.key);
+      const result = req.target?.remote ? host.unwrapForMachine(frame, req.target) : unwrap(frame);
+      if (bucket) {
+        if (req.kind === "active") {
+          if (bucket.activeKey === id) bucket.activeKey = null;
+          if (Array.isArray(result?.projects)) bucket.active = result.projects;
+          else if (!req.target?.remote) {
+            bucket.active = bucket.active ?? [];
+            error = rpc.reason(frame.error, "Couldn’t read projects.");
+          }
+        } else {
+          if (bucket.archivedKey === id) bucket.archivedKey = null;
+          if (Array.isArray(result?.projects)) bucket.archived = result.projects;
+          else if (!req.target?.remote) {
+            bucket.archived = bucket.archived ?? [];
+            error = rpc.reason(frame.error, "Couldn’t read projects.");
+          }
+        }
+      }
+      return true;
+    }
+    if (pendingWrites.has(id)) {
+      const req = pendingWrites.get(id);
+      pendingWrites.delete(id);
+      const result = req.target?.remote ? host.unwrapForMachine(frame, req.target) : unwrap(frame);
+      if (result?.project) replaceProjectInCache(result.project, req.target, req.state);
+      return true;
+    }
+    if (![detailKey, providersKey, writeKey].includes(id)) return false;
+    const result = projectTarget?.remote
+      ? host.unwrapForMachine(frame, projectTarget)
+      : unwrap(frame);
     if (id === providersKey) {
       providersKey = null;
       if (Array.isArray(result)) providers = result;
       else providerError = rpc.reason(frame.error, "Couldn’t read models.");
-    } else if (id === listKey || id === archiveKey) {
-      if (id === listKey) {
-        listKey = null;
-        projects = result?.projects ?? [];
-      } else {
-        archiveKey = null;
-        archived = result?.projects ?? [];
-      }
-      if (!result) error = rpc.reason(frame.error, "Couldn’t read projects.");
     } else if (id === detailKey) {
       detailKey = null;
       if (!result?.project) {
@@ -178,19 +359,27 @@ module.exports = function createProjectSettingsViews(host) {
       } else {
         detail = result;
         project = result.project;
-        accounts = githubSettings.forProject(host, project, result.repository);
+        accounts = !projectTarget?.remote
+          ? githubSettings.forProject(host, project, result.repository)
+          : null;
       }
-    } else {
+    } else if (id === writeKey) {
       writeKey = null;
       if (!result?.project && !result?.removed) {
         error = rpc.reason(frame.error, "Couldn’t save the project.");
         return true;
       }
       revealed = null;
-      host.projectsChanged();
+      if (!projectTarget?.remote) host.projectsChanged();
       if (result.removed) {
-        select(null);
-        list();
+        const target = projectTarget;
+        clearSelection();
+        for (const bucket of machineProjects.values()) {
+          if (target?.remote ? bucket.target?.machine === target.machine : !bucket.target?.remote) {
+            bucket.active = null;
+            bucket.archived = null;
+          }
+        }
       } else {
         const before = project;
         project = result.project;
@@ -199,21 +388,52 @@ module.exports = function createProjectSettingsViews(host) {
           revision++;
         }
         if (script) closeDialog();
-        if (project.archivedAt !== before.archivedAt || project.pinnedAt !== before.pinnedAt)
-          list();
-        else {
-          const replace = (p) => (p.id === project.id ? project : p);
-          projects = projects?.map(replace);
-          archived = archived?.map(replace);
+        if (project.archivedAt !== before.archivedAt || project.pinnedAt !== before.pinnedAt) {
+          for (const bucket of machineProjects.values()) {
+            if (
+              projectTarget?.remote
+                ? bucket.target?.machine === projectTarget.machine
+                : !bucket.target?.remote
+            ) {
+              bucket.active = null;
+              bucket.archived = null;
+            }
+          }
+        } else {
+          replaceProjectInCache(project, projectTarget);
         }
       }
     }
     return true;
   }
 
+  function buildGroupedRows(state, kind) {
+    const machines = targetMachines(state);
+    const groups = [];
+    const byCanonical = new Map();
+    for (const m of machines) {
+      const bucket = machineProjects.get(machineCacheKey(m, state));
+      const list = bucket?.[kind] ?? [];
+      for (const p of list) {
+        const canonical = state.allMachines ? p.repositoryIdentity?.canonicalKey : null;
+        if (canonical && byCanonical.has(canonical)) {
+          byCanonical.get(canonical).instances.push({ project: p, target: m });
+          continue;
+        }
+        const entry = {
+          key: canonical ?? (m.remote ? m.machine + ":" : "") + p.id,
+          primary: p,
+          instances: [{ project: p, target: m }],
+        };
+        if (canonical) byCanonical.set(canonical, entry);
+        groups.push(entry);
+      }
+    }
+    return groups;
+  }
+
   function titleBar() {
     if (!project) return null;
-    const overrides = tab === "overrides";
     function crumb(key, text, onPress) {
       return row(
         {
@@ -237,87 +457,114 @@ module.exports = function createProjectSettingsViews(host) {
         ],
       );
     }
-    return row({ minW: 0, align: "center", gap: 10 }, [
-      crumb("projects-back", "Projects", () => select(null)),
-      overrides ? icon("right", "icon-base", 12) : label("/", "body"),
-      crumb("project-title", project.title, overrides ? () => section("overview") : null),
-      overrides ? icon("right", "icon-base", 12) : null,
-      overrides ? label("Overrides", "title", { shrink: false }) : null,
+    return row({ minW: 0, align: "center", gap: 8 }, [
+      iconButton({
+        key: "projects-back-button",
+        title: "Back to Projects",
+        symbol: "left",
+        size: 28,
+        iconSize: 14,
+        corner: radius.lg,
+        onPress: writeKey ? undefined : clearSelection,
+      }),
+      crumb("projects-back", "Projects", clearSelection),
+      label("/", "body", { color: "text-weaker" }),
+      crumb("project-title", project.title, null),
     ]);
   }
 
   function header(state) {
-    if (!project) {
-      if (state.otherSpace) return null;
-      return iconTextButton({
-        key: "projects-add",
-        title: "Add project",
-        symbol: "plus",
-        disabled: state.disabled,
-        onPress: host.addProject,
-      });
-    }
-    if (!accounts || tab === "overrides") return null;
+    if (project) return null;
+    if (state.otherSpace || state.target?.remote) return null;
     return iconTextButton({
-      key: "project-overrides",
-      title: "Project overrides",
-      symbol: "settings",
-      disabled: state.disabled || !!writeKey,
-      onPress: () => section("overrides"),
+      key: "projects-add",
+      title: "Add project",
+      symbol: "plus",
+      disabled: state.disabled,
+      onPress: host.addProject,
     });
   }
 
   function projectIndex(state) {
     const needle = query.trim().toLowerCase();
-    function entries(values, group, prefix = "") {
-      const matches =
-        values?.filter((p) =>
+    function entries(groups, groupTitle, prefix = "") {
+      const matches = groups.filter((g) =>
+        g.instances.some(({ project: p }) =>
           [
             p.title,
             p.workspaceRoot,
             p.repositoryIdentity?.displayName,
             p.repositoryIdentity?.name,
           ].some((text) => text?.toLowerCase().includes(needle)),
-        ) ?? [];
+        ),
+      );
       if (!matches.length && prefix) return [];
       return [
-        heading(group),
-        ...matches.map((p, i) =>
-          row(
+        groupTitle ? heading(groupTitle) : null,
+        ...matches.map((g, i) => {
+          const p = g.primary;
+          const pinned = g.instances.some((inst) => inst.project.pinnedAt);
+          return row(
             {
               ...line,
               key: "project-settings-" + prefix + i,
               role: "button",
               label: p.title,
               h: 46,
+              px: 10,
               hover: "surface-hover",
               press: "surface-press",
               radius: radius.lg,
               focusable: !state.disabled,
-              onPress: state.disabled ? undefined : () => select(p.id),
+              onPress: state.disabled ? undefined : () => selectGroup(g, state),
             },
             [
               tile(p),
               label(p.title, "body", { ...body, grow: 1, weight: 500 }),
-              p.pinnedAt ? icon("pin", "icon-base", 14) : null,
-              state.machineName
-                ? label(state.machineName, "meta", { color: "text-weak", truncate: true })
+              pinned ? icon("pin", "icon-base", 14) : null,
+              state.allMachines
+                ? row(
+                    { align: "center", gap: 4, shrink: false },
+                    g.instances.map((inst, idx) =>
+                      tooltip(
+                        {
+                          key: "project-machine-" + prefix + i + "-" + idx,
+                          text: inst.target.name,
+                        },
+                        [
+                          row(
+                            {
+                              w: 20,
+                              h: 20,
+                              center: true,
+                              shrink: false,
+                            },
+                            [icon("machines", "icon-base", 14)],
+                          ),
+                        ],
+                      ),
+                    ),
+                  )
                 : null,
               icon("right", "icon-base", 14),
             ],
-          ),
-        ),
-      ];
+          );
+        }),
+      ].filter(Boolean);
     }
     function clear() {
       query = "";
       revision++;
     }
-    const activeRows = entries(
-      projects,
-      state.spaceName ? "Projects in " + state.spaceName : "Projects",
-    );
-    const archivedRows = entries(archived, "Archived projects", "archived-");
+    const activeGroups = buildGroupedRows(state, "active");
+    const archivedGroups = buildGroupedRows(state, "archived");
+    const activeRows = entries(activeGroups, null);
+    const archivedRows = entries(archivedGroups, "Archived projects", "archived-");
+    const machines = targetMachines(state);
+    const loaded = machines.some((m) => {
+      const bucket = machineProjects.get(machineCacheKey(m, state));
+      return bucket && bucket.active !== null && bucket.archived !== null;
+    });
     const clone = state.byId.get("threads.cloneFolder");
     return [
       row({ w: "full", h: 32, shrink: false }, [
@@ -336,30 +583,99 @@ module.exports = function createProjectSettingsViews(host) {
           query ? clear : null,
         ),
       ]),
+      box({ h: 10, shrink: false }),
       ...activeRows,
       ...archivedRows,
-      projects && archived && activeRows.length === 1 && !archivedRows.length && !error
+      loaded && activeRows.length === 0 && archivedRows.length === 0 && !error
         ? label(needle ? "No matching projects" : "No projects", "control")
         : null,
+      clone ? box({ h: 12, shrink: false }) : null,
       clone ? heading("New projects") : null,
       clone ? host.settingRow(clone, { inputWidth: 254 }) : null,
     ];
   }
 
-  function resetButton(key, changes, disabled) {
+  function resetButton(key, title, changes, disabled, state) {
     return iconButton({
       key,
-      title: "Reset to default",
+      title,
       symbol: "revert",
       size: 24,
-      onPress: disabled ? undefined : () => update(changes),
+      onPress: disabled ? undefined : () => update(changes, state),
     });
   }
 
-  function nameField(disabled) {
+  function machineDiffControl(key, instances, formatValue, disabled) {
+    if (!instances || instances.length <= 1) return { button: null, popover: null };
+    const open = host.isOpenSelect(key);
+    return {
+      button: iconButton({
+        key,
+        title: "Values differ across machines",
+        symbol: "machines",
+        size: 24,
+        iconSize: 14,
+        color: "icon-base",
+        pressed: open,
+        onPress: disabled
+          ? undefined
+          : () => {
+              if (open) host.closeSelect();
+              else host.openSelect(key);
+            },
+      }),
+      popover: open
+        ? popup(
+            key,
+            "Values across machines",
+            260,
+            [
+              row({ w: "full", px: 6, py: 4, shrink: false }, [
+                label("Differs across machines", "meta", {
+                  color: "text-weak",
+                  weight: 500,
+                }),
+              ]),
+              ...instances.map((inst, idx) =>
+                row(
+                  {
+                    key: key + "-row-" + idx,
+                    w: "full",
+                    minH: 30,
+                    px: 6,
+                    py: 4,
+                    gap: 8,
+                    align: "center",
+                    shrink: false,
+                  },
+                  [
+                    icon("machines", "icon-base", 13),
+                    label(inst.target.name, "control", {
+                      color: "text-strong",
+                      grow: 1,
+                      minW: 0,
+                      truncate: true,
+                    }),
+                    label(formatValue(inst.project), "meta", {
+                      color: "text-weak",
+                      maxW: 110,
+                      truncate: true,
+                      shrink: false,
+                    }),
+                  ],
+                ),
+              ),
+            ],
+            host.closeSelect,
+          )
+        : null,
+    };
+  }
+
+  function nameField(disabled, state) {
     const dirty = draftName != null && draftName !== project.title;
     const save = () => {
-      if (!disabled && dirty && draftName.trim()) update({ title: draftName.trim() });
+      if (!disabled && dirty && draftName.trim()) update({ title: draftName.trim() }, state);
     };
     function discard() {
       draftName = null;
@@ -403,15 +719,16 @@ module.exports = function createProjectSettingsViews(host) {
     });
   }
 
-  function iconChooser(disabled) {
+  function iconChooser(disabled, state) {
     const key = "project-icon";
     const chosen = project.projectIcon;
+    const hasCustom = !!chosen || !!project.faviconPath;
     const open = host.isOpenSelect(key);
     const colors = ["gray", "red", "orange", "yellow", "green", "cyan", "blue", "purple", "pink"];
     const names = ["folder", "search", "inbox", "branch", "machines"];
     function choose(projectIcon) {
       host.closeSelect();
-      update({ projectIcon });
+      update({ projectIcon }, state);
     }
     function choice(name, value) {
       return row(
@@ -430,16 +747,64 @@ module.exports = function createProjectSettingsViews(host) {
         [tile({ ...project, projectIcon: value }, 24)],
       );
     }
+    const currentId = project.id;
+    const fileBtn = button({
+      key: "project-icon-file",
+      title: "Choose file",
+      disabled,
+    });
+    const chooseFileControl = projectTarget?.remote
+      ? null
+      : disabled
+        ? fileBtn
+        : pickFile(
+            {
+              title: "Choose project icon",
+              directory: project.workspaceRoot,
+              filterName: "Images",
+              extensions: ICON_FILE_EXTENSIONS,
+              onPick({ file, error: issue }) {
+                if (currentId !== project?.id || tab !== "overview") return;
+                if (issue) {
+                  error = issue;
+                  return;
+                }
+                const rel = relativeInside(project.workspaceRoot, file);
+                if (!rel) {
+                  error = "Choose an image file inside the project folder.";
+                  return;
+                }
+                update({ faviconPath: rel, projectIcon: null }, state);
+              },
+            },
+            [fileBtn],
+          );
+    const resetChanges = {
+      ...(chosen ? { projectIcon: null } : {}),
+      ...(project.faviconPath ? { faviconPath: null } : {}),
+    };
     return [
-      chosen ? resetButton("project-icon-reset", { projectIcon: null }, disabled) : null,
+      hasCustom
+        ? resetButton(
+            "project-icon-reset",
+            "Reset to automatic icon",
+            resetChanges,
+            disabled,
+            state,
+          )
+        : null,
       tile(project, 26),
       button({
         key,
         title: "Choose icon",
         selected: open,
         disabled,
-        onPress: () => host.openSelect(key),
+        onPress: () => {
+          if (open) host.closeSelect();
+          else host.openSelect(key);
+        },
       }),
+      chooseFileControl,
       open
         ? popup(
             key,
@@ -474,11 +839,114 @@ module.exports = function createProjectSettingsViews(host) {
     ];
   }
 
+  function spaceControl(state, disabled) {
+    const ownerSpaceName = state.spaceName ?? state.activeSpaceName;
+    if (!ownerSpaceName || projectTarget?.remote) return null;
+    const key = "project-space";
+    const open = host.isOpenSelect(key);
+    const choices = host.spaceChoices?.() ?? [];
+    const ownerSpace = choices.find((s) => s.name === ownerSpaceName) ??
+      state.activeSpace ?? { name: ownerSpaceName };
+    return setting(
+      "Space",
+      [
+        settingsSelectTrigger({
+          key,
+          title: "Space",
+          valueText: ownerSpaceName,
+          valueNode: row({ align: "center", gap: 6 }, [
+            spaceTile(ownerSpace, 18),
+            label(ownerSpaceName, "control", {
+              color: "text-strong",
+              maxW: 180,
+              truncate: true,
+            }),
+          ]),
+          open,
+          disabled,
+          onPress: () => {
+            if (open) host.closeSelect();
+            else host.openSelect(key);
+          },
+        }),
+        open
+          ? popup(
+              key,
+              "Project space",
+              240,
+              [
+                ...choices.map((choice) => {
+                  const isOwner = choice.name === ownerSpaceName;
+                  return menuItem({
+                    key: "project-space-option-" + (choice.id ?? choice.name),
+                    title: choice.name,
+                    leading: spaceTile(choice, 18),
+                    marked: isOwner,
+                    disabled: !isOwner,
+                    detail: isOwner ? "Owns this project" : undefined,
+                    onPress: isOwner ? () => host.closeSelect() : undefined,
+                  });
+                }),
+                choices.length ? menuDivider() : null,
+                menuItem({
+                  key: "project-space-manage",
+                  symbol: "grid",
+                  title: "Manage spaces",
+                  onPress: () => {
+                    host.closeSelect();
+                    host.navigate("spaces", { pushHistory: true, returnProjectId: project.id });
+                  },
+                }),
+              ],
+              host.closeSelect,
+            )
+          : null,
+      ],
+      "Space that owns this project.",
+    );
+  }
+
   function overview(state, disabled) {
+    const instances =
+      state.allMachines && projectGroup?.instances?.length > 1 ? projectGroup.instances : null;
+    const modelMixed =
+      !!instances &&
+      instances.some(
+        (inst) =>
+          !sameValue(
+            inst.project.defaultModelSelection ?? null,
+            instances[0].project.defaultModelSelection ?? null,
+          ),
+      );
+    const inheritedWorkspace = state.byId.get("threads.defaultWorkspace")?.value ?? "local";
+    const workspaceMixed =
+      !!instances &&
+      instances.some(
+        (inst) =>
+          (inst.project.defaultThreadEnvMode ?? inheritedWorkspace) !==
+          (instances[0].project.defaultThreadEnvMode ?? inheritedWorkspace),
+      );
+    const modelDiff = modelMixed
+      ? machineDiffControl(
+          "project-model-mixed",
+          instances,
+          (p) => modelLabel(p.defaultModelSelection),
+          disabled,
+        )
+      : { button: null, popover: null };
+    const workspaceDiff = workspaceMixed
+      ? machineDiffControl(
+          "project-workspace-mixed",
+          instances,
+          (p) => workspaceLabel(p.defaultThreadEnvMode ?? inheritedWorkspace),
+          disabled,
+        )
+      : { button: null, popover: null };
     const model = settingsModelPicker({
       key: "project-model",
       placeholder: "Providers default",
-      inherited: !project.defaultModelSelection,
+      mixed: modelMixed,
+      inherited: !modelMixed && !project.defaultModelSelection,
       value: project.defaultModelSelection ?? state.byId.get("threads.defaultModel")?.value,
       presets: state.byId.get("threads.modelPresets")?.value,
       providers,
@@ -488,70 +956,89 @@ module.exports = function createProjectSettingsViews(host) {
       onOpen: () => host.openSelect("project-model"),
       onDismiss: host.closeSelect,
       refresh: loadProviders,
-      onChange: (value) => update({ defaultModelSelection: value }),
+      onChange: (value) => update({ defaultModelSelection: value }, state),
     });
+    const hasWorkspaceOverride =
+      !workspaceMixed &&
+      !!project.defaultThreadEnvMode &&
+      project.defaultThreadEnvMode !== inheritedWorkspace;
+    const effectiveWorkspace = workspaceMixed
+      ? null
+      : (project.defaultThreadEnvMode ?? inheritedWorkspace);
     const count = detail?.threadCount;
     const archive = !project.archivedAt;
     return [
       heading("Identity"),
-      setting("Name", [nameField(disabled)]),
-      setting("Project icon", iconChooser(disabled)),
-      state.spaceName
-        ? setting("Space", [
-            settingsSelectTrigger({
-              key: "project-space",
-              title: "Space",
-              valueText: state.spaceName,
-              valueNode: row({ align: "center", gap: 6 }, [
-                spaceTile({ name: state.spaceName }, 18),
-                label(state.spaceName, "control", {
-                  color: "text-strong",
-                  maxW: 180,
-                  truncate: true,
-                }),
-              ]),
-              disabled,
-              onPress: () => host.navigate("spaces"),
-            }),
-          ])
-        : null,
+      setting("Name", [nameField(disabled, state)]),
+      setting(
+        "Project icon",
+        iconChooser(disabled, state),
+        !project.projectIcon && project.faviconPath ? project.faviconPath : null,
+      ),
+      spaceControl(state, disabled),
       setting("Pin project", [
         settingsSwitch({
           key: "project-pin",
           title: "Pin project",
           checked: !!project.pinnedAt,
           disabled,
-          onPress: () => update({ pinned: !project.pinnedAt }),
+          onPress: () => update({ pinned: !project.pinnedAt }, state),
         }),
       ]),
       box({ h: 16 }),
       heading("New threads"),
       setting("Default model", [
-        project.defaultModelSelection
-          ? resetButton("project-model-reset", { defaultModelSelection: null }, disabled)
+        modelDiff.button,
+        project.defaultModelSelection || modelMixed
+          ? resetButton(
+              "project-model-reset",
+              "Reset to default model",
+              { defaultModelSelection: null },
+              disabled,
+              state,
+            )
           : null,
         model.trigger,
+        modelDiff.popover,
         model.overlay,
         model.options,
       ]),
       setting("Workspace", [
-        project.defaultThreadEnvMode
-          ? resetButton("project-workspace-reset", { defaultThreadEnvMode: null }, disabled)
+        workspaceDiff.button,
+        hasWorkspaceOverride || workspaceMixed
+          ? resetButton(
+              "project-workspace-reset",
+              "Reset to default (" + workspaceLabel(inheritedWorkspace) + ")",
+              { defaultThreadEnvMode: null },
+              disabled,
+              state,
+            )
           : null,
+        workspaceMixed ? label("Mixed", "meta", { color: "text-weak", shrink: false }) : null,
         settingsTabs({
           key: "project-workspace",
           disabled,
-          value:
-            project.defaultThreadEnvMode ??
-            state.byId.get("threads.defaultWorkspace")?.value ??
-            "local",
+          value: effectiveWorkspace,
           options: [
             { key: "local", title: "Current checkout" },
             { key: "worktree", title: "New worktree" },
           ],
-          onChange: (defaultThreadEnvMode) => update({ defaultThreadEnvMode }),
+          onChange: (defaultThreadEnvMode) =>
+            update(
+              {
+                defaultThreadEnvMode:
+                  !workspaceMixed && defaultThreadEnvMode === inheritedWorkspace
+                    ? null
+                    : defaultThreadEnvMode,
+              },
+              state,
+            ),
         }),
+        workspaceDiff.popover,
       ]),
+      accounts ? box({ h: 16 }) : null,
+      accounts ? heading("Source control") : null,
+      accounts ? accounts.render(state) : null,
       box({ w: "full", pt: 24, pb: 16, shrink: false }, [divider()]),
       setting(
         archive ? "Hide from project pickers" : "Show in project pickers",
@@ -560,7 +1047,7 @@ module.exports = function createProjectSettingsViews(host) {
             key: "project-archive",
             title: archive ? "Archive project" : "Restore project",
             disabled,
-            onPress: () => update({ archived: archive }),
+            onPress: () => update({ archived: archive }, state),
           }),
         ],
         archive ? "Keeps threads and files." : null,
@@ -598,7 +1085,7 @@ module.exports = function createProjectSettingsViews(host) {
             focusReturn: "project-remove",
             onCancel: closeDialog,
             onConfirm: () => {
-              writeKey = host.invoke("projects.remove", { projectId: project.id });
+              writeKey = invokeFor(projectTarget, "projects.remove", { projectId: project.id });
             },
           })
         : null,
@@ -630,29 +1117,34 @@ module.exports = function createProjectSettingsViews(host) {
       symbol: "plus",
       disabled,
     });
-    const addFolder = disabled
-      ? add
-      : pickFolder(
-          {
-            onPick({ folder, error: issue }) {
-              if (current !== project?.id || tab !== "folders") return;
-              if (issue) error = issue;
-              else if (
-                folder &&
-                folder !== project.workspaceRoot &&
-                !added.some((f) => f.path === folder)
-              ) {
-                update({
-                  addedFolders: [
-                    ...added,
-                    { name: folder.split("/").at(-1) || folder, path: folder },
-                  ],
-                });
-              }
+    const addFolder = projectTarget?.remote
+      ? null
+      : disabled
+        ? add
+        : pickFolder(
+            {
+              onPick({ folder, error: issue }) {
+                if (current !== project?.id || tab !== "folders") return;
+                if (issue) error = issue;
+                else if (
+                  folder &&
+                  folder !== project.workspaceRoot &&
+                  !added.some((f) => f.path === folder)
+                ) {
+                  update(
+                    {
+                      addedFolders: [
+                        ...added,
+                        { name: folder.split("/").at(-1) || folder, path: folder },
+                      ],
+                    },
+                    state,
+                  );
+                }
+              },
             },
-          },
-          [add],
-        );
+            [add],
+          );
     function folderRow(name, path, index) {
       const key = "project-folder-" + index;
       return row({ ...line, h: 56, key }, [
@@ -671,10 +1163,10 @@ module.exports = function createProjectSettingsViews(host) {
                 color: "status-danger",
                 onPress: disabled
                   ? undefined
-                  : () => update({ addedFolders: added.filter((f) => f.path !== path) }),
+                  : () => update({ addedFolders: added.filter((f) => f.path !== path) }, state),
               })
             : null,
-          folderButton(key + "-open", path),
+          projectTarget?.remote ? null : folderButton(key + "-open", path),
         ]),
       ]);
     }
@@ -696,7 +1188,11 @@ module.exports = function createProjectSettingsViews(host) {
     )?.branch;
     return [
       heading("Project folders", addFolder),
-      folderRow(state.machineName ?? "This machine", project.workspaceRoot, 0),
+      folderRow(
+        projectTarget?.name ?? state.machineName ?? "This machine",
+        project.workspaceRoot,
+        0,
+      ),
       ...added.map(({ name, path }, i) => folderRow(name, path, i + 1)),
       root || repositories.length ? box({ h: 16 }) : null,
       root || repositories.length ? heading("Repositories", null, 35) : null,
@@ -718,7 +1214,7 @@ module.exports = function createProjectSettingsViews(host) {
           "project-checkout-" + i,
           branch ?? (path === project.workspaceRoot ? "Current checkout" : "Worktree"),
           path,
-          folderButton("project-checkout-open-" + i, path),
+          projectTarget?.remote ? null : folderButton("project-checkout-open-" + i, path),
         ),
       ),
     ];
@@ -741,9 +1237,12 @@ module.exports = function createProjectSettingsViews(host) {
         autoOpenPreview: draft.previewUrl?.trim() ? draft.autoOpenPreview : undefined,
       };
       const scripts = project.scripts ?? [];
-      update({
-        scripts: editing ? scripts.map((s) => (s.id === next.id ? next : s)) : [...scripts, next],
-      });
+      update(
+        {
+          scripts: editing ? scripts.map((s) => (s.id === next.id ? next : s)) : [...scripts, next],
+        },
+        state,
+      );
     }
     function fieldProps(id, key, name, placeholder = name) {
       return {
@@ -785,7 +1284,8 @@ module.exports = function createProjectSettingsViews(host) {
               compact: true,
               danger: true,
               disabled,
-              onPress: () => update({ scripts: project.scripts.filter((s) => s.id !== draft.id) }),
+              onPress: () =>
+                update({ scripts: project.scripts.filter((s) => s.id !== draft.id) }, state),
             })
           : null,
         footer: [
@@ -940,15 +1440,6 @@ module.exports = function createProjectSettingsViews(host) {
         : null;
     const pane = { w: "full", shrink: false, enter: "none", exit: "none" };
     if (!project) return [issue, col({ ...pane, key: "projects-index" }, projectIndex(state))];
-    if (tab === "overrides") {
-      return [
-        issue,
-        col({ ...pane, key: "project-settings-overrides" }, [
-          heading("Source control"),
-          accounts.render(state),
-        ]),
-      ];
-    }
     const content =
       tab === "scripts"
         ? scriptList(state, disabled)
@@ -972,21 +1463,65 @@ module.exports = function createProjectSettingsViews(host) {
 
   return {
     "projects.settings": {
-      localOnly: true,
       onShow(state) {
         if (!state.connected) return;
-        if (!projects && !listKey) {
-          list();
-          if (state.initialProjectId) select(state.initialProjectId);
+        const targets = targetMachines(state);
+        for (const m of targets) {
+          if (!m?.remote) ensureListed(m, state);
         }
-        if (tab === "overrides") accounts?.onShow(state);
+        if (project && !state.allMachines && state.target) {
+          const sameMachine = state.target.remote
+            ? projectTarget?.remote && projectTarget.machine === state.target.machine
+            : !projectTarget?.remote;
+          if (!sameMachine) {
+            const match = projectGroup?.instances?.find((inst) =>
+              state.target.remote
+                ? inst.target?.remote && inst.target.machine === state.target.machine
+                : !inst.target?.remote,
+            );
+            if (match) {
+              project = match.project;
+              projectTarget = match.target;
+              detail = accounts = draftName = null;
+              detailKey = invokeFor(projectTarget, "projects.get", { projectId: project.id });
+            } else {
+              clearSelection();
+            }
+          }
+        }
+        if (state.initialProjectId && !project && !detailKey) {
+          selectById(state.initialProjectId, state);
+        }
+        for (const m of targets) {
+          if (m?.remote) ensureListed(m, state);
+        }
+        if (project && tab === "overview") accounts?.onShow(state);
       },
-      onHide: reset,
+      onScopeChange() {
+        closeDialog();
+        accounts?.onScopeChange?.();
+      },
+      onHide() {
+        clearSelection();
+        accounts?.onHide?.();
+      },
       onTargetChange: reset,
       disconnect: reset,
       projectsChanged(id) {
-        list();
-        select(id);
+        for (const bucket of machineProjects.values()) {
+          if (!bucket.target?.remote) {
+            bucket.active = null;
+            bucket.archived = null;
+          }
+        }
+        if (id) {
+          detail = accounts = draftName = detailKey = null;
+          project = null;
+          projectTarget = null;
+          projectGroup = null;
+          detailKey = host.invoke("projects.get", { projectId: id });
+          if (!providers) loadProviders();
+        }
       },
       title: titleBar,
       header,

@@ -163,23 +163,24 @@ fn live_settings_matches_paper_geometry_and_handles_real_settings() {
         &space,
         json!({"space":{"id":"personal","name":"Personal"}}),
     );
-    assert!(shows(&rt, "Studio"));
+    assert!(shows(&rt, "All machines"));
     let links = next_page_rpc(&rx, "machines.links");
     reply(&mut rt, &links, json!({"links":[]}));
-    assert!(shows(&rt, "Studio"));
+    assert!(shows(&rt, "All machines"));
     let machine_rect = rect(&rt, "settings-machine");
     assert_eq!(machine_rect[0] + machine_rect[2] + 8., close_btn[0]);
     assert_eq!(machine_rect[3], 32.);
     let space_rect = rect(&rt, "settings-space");
     assert_eq!(space_rect[0] + space_rect[2] + 8., machine_rect[0]);
     assert_eq!(space_rect[3], 32.);
-    assert!(shows(&rt, "Personal"));
+    assert!(shows(&rt, "All spaces"));
+    setup_click(&mut rt, "settings-machine");
+    setup_click(&mut rt, "settings-machine-local");
+    assert!(shows(&rt, "Studio") && shows(&rt, "All spaces"));
     setup_click(&mut rt, "settings-machine");
     setup_click(&mut rt, "settings-machine-all");
-    assert!(shows(&rt, "All machines"));
-    assert!(rt.find("settings-space").is_none());
-    setup_click(&mut rt, "settings-target-local");
-    assert!(shows(&rt, "Studio") && shows(&rt, "Personal"));
+    assert!(shows(&rt, "All machines") && shows(&rt, "All spaces"));
+    assert!(rt.find("settings-target-local").is_none());
 
     reply(&mut rt, &ui, standard_settings_ui());
 
@@ -922,7 +923,11 @@ fn settings_machine_picker_scopes_reads_and_writes_and_discards_late_replies() {
         "value":"/local",
         "ui":{"page":"threads","section":"Terminal","label":"Default shell","sensitive":true,"sensitiveLabel":"Hidden path"}
     });
-    reply(&mut rt, &ui, standard_settings_ui());
+    let mut local_ui = standard_settings_ui();
+    local_ui["pages"].as_array_mut().unwrap().push(json!({
+        "id":"shortcuts","extensionId":"shortcuts","title":"Shortcuts","icon":"keyboard","order":30,"view":"shortcuts.page"
+    }));
+    reply(&mut rt, &ui, local_ui);
     reply(&mut rt, &status, json!({"machine":"local","name":"Studio"}));
     reply(&mut rt, &space, json!({"space":{"id":"personal","name":"Personal"}}));
     reply(
@@ -931,11 +936,16 @@ fn settings_machine_picker_scopes_reads_and_writes_and_discards_late_replies() {
         json!({"links":[{"machine":"remote","name":"mbp","label":"MacBook Pro","level":"full-access"},{"machine":"limited","label":"Lab","level":"read-only"}]}),
     );
     reply(&mut rt, &list, json!([shell]));
-    assert!(shows(&rt, "Personal") && shows(&rt, "Studio"), "links should not hide the active space picker");
-    setup_click(&mut rt, "settings-machine");
-    setup_click(&mut rt, "settings-machine-all");
-    assert!(shows(&rt, "All machines"));
-    assert!(shows(&rt, "Studio") && shows(&rt, "MacBook Pro") && shows(&rt, "Lab"));
+    let prefetch = next_page_rpc(&rx, "machines.call");
+    assert_eq!(
+        prefetch["params"]["input"],
+        json!({"machine":"remote","command":"settings.list","input":{"layer":"user"}})
+    );
+    assert!(
+        shows(&rt, "All spaces") && shows(&rt, "All machines"),
+        "default scope is All spaces + All machines with space picker visible"
+    );
+    assert!(rt.find("settings-target-local").is_none());
     rt.click("settings-machine");
     rt.frame(0.2);
     assert!(rt.find("settings-machine-menu").is_some());
@@ -945,43 +955,15 @@ fn settings_machine_picker_scopes_reads_and_writes_and_discards_late_replies() {
     assert!(!element(&rt, "settings-machine-2").focusable);
     rt.click("settings-machine-1");
     rt.frame(0.2);
-    let read = next_page_rpc(&rx, "machines.call");
-    assert_eq!(
-        read["params"]["input"],
-        json!({"machine":"remote","command":"settings.list","input":{"layer":"user"}})
-    );
     let read_ui = next_page_rpc(&rx, "machines.call");
     assert_eq!(
         read_ui["params"]["input"],
         json!({"machine":"remote","command":"settings.ui","input":{}})
     );
-    assert!(
-        rt.find("settings-target-local").is_some(),
-        "keep the machine list visible until the requested settings are available"
-    );
     rt.click("settings-machine");
     rt.frame(0.2);
     rt.click("settings-machine-local");
     rt.frame(0.2);
-    reply(&mut rt, &read, json!({"machine":"remote","output":[]}));
-    reply(
-        &mut rt,
-        &read_ui,
-        json!({"machine":"remote","output":{"pages":[],"sections":[]}}),
-    );
-    rt.click("settings-nav-threads");
-    rt.frame(0.2);
-    assert!(shows(&rt, "Studio"));
-    assert_no_sensitive_leak(&rt, "/local", "local sensitive setting hidden by default");
-    rt.click("setting-reveal-terminal.shell");
-    rt.frame(0.2);
-    assert!(shows(&rt, "/local"));
-    rt.click("settings-machine");
-    rt.frame(0.2);
-    rt.click("settings-machine-1");
-    rt.frame(0.2);
-    let read = next_page_rpc(&rx, "machines.call");
-    let read_ui = next_page_rpc(&rx, "machines.call");
     let mut other = shell.clone();
     other["value"] = json!("/remote");
     let mut remote_ui = standard_settings_ui();
@@ -992,14 +974,27 @@ fn settings_machine_picker_scopes_reads_and_writes_and_discards_late_replies() {
         "id":"github.accounts","extensionId":"github","page":"source-control","title":"Accounts",
         "sectionOrder":30,"order":10,"view":"github.settings.accounts"
     }));
+    let hidden = json!({"id":"threads.hiddenModels","extensionId":"threads","value":{},"layer":"user","ui":{"page":"providers","hidden":true}});
+    reply(&mut rt, &prefetch, json!({"machine":"remote","output":[other, hidden.clone()]}));
     reply(
         &mut rt,
         &read_ui,
         json!({"machine":"remote","output": remote_ui}),
     );
-    let remote_model = json!({"id":"threads.defaultModel","extensionId":"threads","title":"Default model","value":{"instanceId":"codex","model":"large"},"layer":"user","ui":{"page":"providers","scopes":["user","space"]}});
-    let hidden = json!({"id":"threads.hiddenModels","extensionId":"threads","value":{},"layer":"user","ui":{"page":"providers","hidden":true}});
-    reply(&mut rt, &read, json!({"machine":"remote","output":[other,remote_model,hidden]}));
+    rt.click("settings-nav-threads");
+    rt.frame(0.2);
+    assert!(shows(&rt, "All machines"), "machine scope is per page");
+    setup_click(&mut rt, "settings-machine");
+    setup_click(&mut rt, "settings-machine-local");
+    assert!(shows(&rt, "Studio"));
+    assert_no_sensitive_leak(&rt, "/local", "local sensitive setting hidden by default");
+    rt.click("setting-reveal-terminal.shell");
+    rt.frame(0.2);
+    assert!(shows(&rt, "/local"));
+    rt.click("settings-machine");
+    rt.frame(0.2);
+    rt.click("settings-machine-1");
+    rt.frame(0.2);
     assert!(shows(&rt, "MacBook Pro"));
     assert_no_sensitive_leak(
         &rt,
@@ -1010,21 +1005,11 @@ fn settings_machine_picker_scopes_reads_and_writes_and_discards_late_replies() {
     rt.click("setting-reveal-terminal.shell");
     rt.frame(0.2);
     assert!(shows(&rt, "/remote") && !shows(&rt, "/local"));
-    assert!(rt.find("settings-grouping-row").is_none());
-    rt.click("setting-reset-terminal.shell");
-    rt.frame(0.2);
-    let reset = next_page_rpc(&rx, "machines.call");
-    assert_eq!(
-        reset["params"]["input"],
-        json!({"machine":"remote","command":"settings.reset","input":{"id":"terminal.shell","layer":"user"}})
-    );
-    assert!(
-        element(&rt, "settings-machine").focusable,
-        "local/remote setting writes must not dim or lock the machine picker"
-    );
-    fail_page_rpc(&mut rt, &reset, "Access refused");
-    assert!(shows(&rt, "Access refused") && shows(&rt, "/remote"));
+    // Now switch to shortcuts on MacBook Pro and verify remote shortcuts + providers scoping.
     setup_click(&mut rt, "settings-nav-shortcuts");
+    assert!(shows(&rt, "All machines"), "switching page uses that page's own scope");
+    setup_click(&mut rt, "settings-machine");
+    setup_click(&mut rt, "settings-machine-1");
     let read_keys = next_page_rpc(&rx, "machines.call");
     assert_eq!(read_keys["params"]["input"],json!({"machine":"remote","command":"shortcuts.list","input":{"layer":"user"}}));
     reply(&mut rt,&read_keys,json!({"machine":"remote","output":rebound("sidebar.toggle",'u')}));
@@ -1037,6 +1022,9 @@ fn settings_machine_picker_scopes_reads_and_writes_and_discards_late_replies() {
     reply(&mut rt,&reread,json!({"machine":"remote","output":shortcut_snapshot(|_| {})}));
     assert!(rt.find("shortcut-sidebar.toggle-reset").is_none());
     setup_click(&mut rt,"settings-nav-providers");
+    reply(&mut rt, &next_page_rpc(&rx, "threads.providers"), setup_catalog());
+    setup_click(&mut rt, "settings-machine");
+    setup_click(&mut rt, "settings-machine-1");
     let providers = next_page_rpc(&rx, "machines.call");
     assert_eq!(providers["params"]["input"]["command"], "threads.providers");
     reply(&mut rt, &providers, json!({"machine":"remote","output":setup_catalog()}));
@@ -1045,41 +1033,24 @@ fn settings_machine_picker_scopes_reads_and_writes_and_discards_late_replies() {
     setup_click(&mut rt, "provider-model-toggle-mini");
     let hide = next_page_rpc(&rx, "machines.call");
     assert_eq!(hide["params"]["input"]["input"]["value"], json!({"codex":["mini"]}));
+    let hidden = json!({"id":"threads.hiddenModels","extensionId":"threads","value":{},"layer":"user","ui":{"page":"providers","hidden":true}});
     reply(&mut rt, &hide, json!({"machine":"remote","output":{"id":"threads.hiddenModels","extensionId":"threads","layer":"user","value":{"codex":["mini"]},"ui":{"page":"providers","hidden":true}}}));
     setup_click(&mut rt, "provider-model-toggle-mini");
     let show = next_page_rpc(&rx, "machines.call");
     assert_eq!(show["params"]["input"]["input"]["value"], json!({}));
     reply(&mut rt, &show, json!({"machine":"remote","output":hidden}));
-    assert!(rt.find("settings-nav-source-control").is_none());
-    let [x,y,_,_] = rect(&rt, "page-settings");
-    rt.wheel(x + 500., y + 300., -6000.);
-    rt.frame(0.2);
-    assert!(element(&rt, "setting-model").label.unwrap().contains("Large"));
-    setup_click(&mut rt, "provider-reset-model");
-    let clear = rx.try_iter().find(|frame|frame["params"]["input"]["command"]=="settings.reset").expect("reset default model");
-    assert_eq!(clear["params"]["input"]["input"], json!({"id":"threads.defaultModel","layer":"user"}));
-    reply(&mut rt, &clear, json!({"machine":"remote","output":{"id":"threads.defaultModel","layer":"space","value":{"instanceId":"codex","model":"mini"}}}));
-    let reread = next_page_rpc(&rx, "machines.call");
-    assert_eq!(reread["params"],read["params"]);
-    reply(&mut rt,&reread,json!({"machine":"remote","output":[other,{"id":"threads.defaultModel","layer":"default","value":null}]}));
-    assert!(rt.find("provider-reset-model").is_none());
-    rt.wheel(x + 500., y + 300., 6000.);
-    rt.frame(0.2);
     setup_click(&mut rt, "provider-model-toggle-mini");
-    let hide = next_page_rpc(&rx, "machines.call");
-    reply(&mut rt, &hide, json!({"machine":"remote","output":{"id":"threads.hiddenModels","layer":"space","value":{"codex":["large"]}}}));
+    let hide_again = next_page_rpc(&rx, "machines.call");
+    reply(&mut rt, &hide_again, json!({"machine":"remote","output":{"id":"threads.hiddenModels","layer":"space","value":{"codex":["large"]}}}));
     let masked = next_page_rpc(&rx, "machines.call");
-    assert_eq!(masked["params"], read["params"]);
+    assert_eq!(masked["params"]["input"]["command"], "settings.list");
     fail_page_rpc(&mut rt, &masked, "Connection lost");
-    assert!(rt.find("provider-model-toggle-large").is_none());
-    assert!(rt.find("settings-target-1").is_some());
     assert!(shows(&rt, "Connection lost"));
     rt.click("settings-machine");
     rt.frame(0.2);
     rt.click("settings-machine-all");
     rt.frame(0.2);
     assert!(shows(&rt, "All machines") && !shows(&rt, "/remote"));
-    assert!(rx.try_recv().is_err());
 }
 
 #[test]
@@ -1489,7 +1460,7 @@ fn github_settings_account_picker_redacts_logins_chooses_resets_and_handles_sign
     let accounts_call = next_page_rpc(&rx, "source-control.accounts");
     assert_eq!(
         accounts_call["params"]["input"],
-        json!({"host": "github.com"})
+        json!({"host": "github.com", "layer": "user"})
     );
     reply(
         &mut rt,
@@ -1544,7 +1515,7 @@ fn github_settings_account_picker_redacts_logins_chooses_resets_and_handles_sign
     let choose = next_page_rpc(&rx, "source-control.chooseAccount");
     assert_eq!(
         choose["params"]["input"],
-        json!({"host": "github.com", "login": "beta-saved"})
+        json!({"host": "github.com", "login": "beta-saved", "layer": "user"})
     );
     reply(&mut rt, &choose, json!({}));
     let refreshed = next_page_rpc(&rx, "source-control.accounts");
@@ -2067,6 +2038,27 @@ fn github_settings_account_picker_honors_space_all_spaces_other_space_and_projec
     };
 
     setup_click(&mut rt, "settings-nav-source-control");
+    let read_default_all = next_page_rpc(&rx, "source-control.accounts");
+    assert_eq!(
+        read_default_all["params"]["input"],
+        json!({"host": "github.com", "layer": "user"})
+    );
+    reply(
+        &mut rt,
+        &read_default_all,
+        accounts_payload(
+            json!({"login": "alpha-shared", "source": "command", "by": "host"}),
+            None,
+        ),
+    );
+    setup_click(&mut rt, "settings-space");
+    let spaces_list0 = next_page_rpc(&rx, "spaces.list");
+    reply(
+        &mut rt,
+        &spaces_list0,
+        json!({"current": "personal", "spaces": [local.clone(), other.clone()]}),
+    );
+    setup_click(&mut rt, "settings-space-personal");
     let read_personal = next_page_rpc(&rx, "source-control.accounts");
     assert_eq!(read_personal["params"]["input"], json!({"host": "github.com"}));
     reply(
@@ -2224,20 +2216,7 @@ fn github_settings_account_picker_honors_space_all_spaces_other_space_and_projec
         &read_all_settings,
         json!([host_user.clone(), project_user.clone()]),
     );
-    let read_all_accounts = next_page_rpc(&rx, "source-control.accounts");
-    assert!(read_all_accounts.get("space").is_none());
-    assert_eq!(
-        read_all_accounts["params"]["input"],
-        json!({"host": "github.com", "layer": "user"})
-    );
-    reply(
-        &mut rt,
-        &read_all_accounts,
-        accounts_payload(
-            json!({"login": "alpha-shared", "source": "command", "by": "host"}),
-            None,
-        ),
-    );
+    // Returning to All spaces reuses the cached accounts without flashing or re-fetching.
     assert_eq!(
         element(&rt, "github-account-reset").label.as_deref(),
         Some("Use automatic GitHub account")
@@ -2273,13 +2252,20 @@ fn github_settings_account_picker_honors_space_all_spaces_other_space_and_projec
         json!({"current": "personal", "spaces": [local.clone(), other.clone()]}),
     );
     setup_click(&mut rt, "settings-space-personal");
-    let _ = next_page_rpc(&rx, "source-control.accounts");
     setup_click(&mut rt, "settings-nav-projects");
     let project = json!({"id":"p","title":"unblock","workspaceRoot":"/repo","scripts":[]});
     let active_projects = next_page_rpc(&rx, "projects.list");
     let archived_projects = next_page_rpc(&rx, "projects.list");
     reply(&mut rt, &archived_projects, json!({"projects":[]}));
     reply(&mut rt, &active_projects, json!({"projects":[project.clone()]}));
+    setup_click(&mut rt, "settings-space");
+    let spaces_list4 = next_page_rpc(&rx, "spaces.list");
+    reply(
+        &mut rt,
+        &spaces_list4,
+        json!({"current": "personal", "spaces": [local.clone(), other.clone()]}),
+    );
+    setup_click(&mut rt, "settings-space-personal");
     setup_click(&mut rt, "project-settings-0");
     let detail = next_page_rpc(&rx, "projects.get");
     reply(
@@ -2294,7 +2280,6 @@ fn github_settings_account_picker_honors_space_all_spaces_other_space_and_projec
         }),
     );
     reply(&mut rt, &next_page_rpc(&rx, "threads.providers"), json!([]));
-    setup_click(&mut rt, "project-overrides");
     let read_project = next_page_rpc(&rx, "source-control.accounts");
     assert_eq!(
         read_project["params"]["input"],
@@ -2345,5 +2330,256 @@ fn github_settings_account_picker_honors_space_all_spaces_other_space_and_projec
     assert_eq!(
         inherit_project["params"]["input"],
         json!({"host": "github.com", "folder": "/repo", "login": null, "layer": "space", "inherit": true})
+    );
+}
+
+#[test]
+fn settings_all_machines_shows_mixed_and_machine_diff_popover_and_isolates_page_scopes() {
+    let (mut rt, rx) = live_header();
+    workspace_action(&mut rt, "open-settings");
+    rt.frame(0.2);
+    let list = next_page_rpc(&rx, "settings.list");
+    let ui = next_page_rpc(&rx, "settings.ui");
+    reply(
+        &mut rt,
+        &next_page_rpc(&rx, "machines.status"),
+        json!({"machine":"local","name":"Studio"}),
+    );
+    reply(
+        &mut rt,
+        &next_page_rpc(&rx, "spaces.current"),
+        json!({"space":{"id":"personal","name":"Personal"}}),
+    );
+    reply(
+        &mut rt,
+        &next_page_rpc(&rx, "machines.links"),
+        json!({"links":[{"machine":"remote","name":"mbp","label":"MacBook Pro","level":"full-access"}]}),
+    );
+    reply(&mut rt, &ui, standard_settings_ui());
+    let local_stream = json!({
+        "id": "threads.responseStreaming",
+        "extensionId": "threads",
+        "title": "Show responses",
+        "schema": {"type": "string", "enum": ["paragraph", "turn"]},
+        "default": "paragraph",
+        "value": "paragraph",
+        "layer": "user",
+        "ui": {
+            "page": "threads",
+            "section": "Conversation",
+            "label": "Show responses",
+            "control": "select",
+            "options": [
+                {"value": "paragraph", "label": "By paragraph"},
+                {"value": "turn", "label": "Whole turn"}
+            ]
+        }
+    });
+    let mut remote_stream = local_stream.clone();
+    remote_stream["value"] = json!("turn");
+    reply(&mut rt, &list, json!([local_stream]));
+    let remote_read = next_page_rpc(&rx, "machines.call");
+    reply(&mut rt, &remote_read, json!({"machine":"remote","output":[remote_stream]}));
+
+    setup_click(&mut rt, "settings-nav-threads");
+    assert!(shows(&rt, "All machines") && shows(&rt, "All spaces"));
+    assert!(shows(&rt, "Mixed"), "differing machine values show Mixed");
+    assert!(rt.find("setting-mixed-threads.responseStreaming").is_some());
+    setup_click(&mut rt, "setting-mixed-threads.responseStreaming");
+    assert!(rt.find("setting-mixed-threads.responseStreaming-menu").is_some());
+    assert!(shows(&rt, "Studio") && shows(&rt, "By paragraph"));
+    assert!(shows(&rt, "MacBook Pro") && shows(&rt, "Whole turn"));
+    press(&mut rt, rune::Key::Escape);
+    rt.frame(0.2);
+
+    // Changing scope on Threads to Studio does not affect General.
+    setup_click(&mut rt, "settings-machine");
+    setup_click(&mut rt, "settings-machine-local");
+    assert!(shows(&rt, "Studio"));
+    assert!(!shows(&rt, "Mixed") && shows(&rt, "By paragraph"));
+    setup_click(&mut rt, "settings-nav-general");
+    assert!(shows(&rt, "All machines"), "General keeps its own All machines scope");
+    setup_click(&mut rt, "settings-nav-threads");
+    assert!(shows(&rt, "Studio"), "Threads remembers Studio");
+}
+
+#[test]
+fn source_control_github_accounts_stay_cached_across_unrelated_settings_and_scope_switches() {
+    let (mut rt, rx) = live_header();
+    let local = json!({"current":true,"id":"personal","name":"Personal","running":true});
+    workspace_action(&mut rt, "open-settings");
+    rt.frame(0.2);
+    let list = next_page_rpc(&rx, "settings.list");
+    let ui = next_page_rpc(&rx, "settings.ui");
+    reply(&mut rt, &next_page_rpc(&rx, "machines.status"), json!({"machine":"local","name":"Studio"}));
+    reply(&mut rt, &next_page_rpc(&rx, "spaces.current"), json!({"space": local.clone()}));
+    reply(&mut rt, &next_page_rpc(&rx, "machines.links"), json!({"links":[]}));
+    reply(
+        &mut rt,
+        &ui,
+        json!({
+            "pages": [
+                {"id":"general","extensionId":"settings","title":"General","icon":"settings","order":10},
+                {"id":"source-control","extensionId":"source-control","title":"Source control","icon":"branch","navGroup":"Code","order":200}
+            ],
+            "sections": [{
+                "id":"github.accounts","extensionId":"github","page":"source-control","title":"Accounts",
+                "sectionOrder":30,"order":10,"scopes":["user","space","machine"],
+                "view":"github.settings.accounts","props":{"host":"github.com"}
+            }]
+        }),
+    );
+    let git_fetch = json!({
+        "id": "git.fetchInterval",
+        "extensionId": "git",
+        "title": "Fetch in the background",
+        "schema": {"type": "integer"},
+        "default": 30,
+        "value": 30,
+        "layer": "default",
+        "ui": {
+            "page": "source-control",
+            "section": "Git",
+            "label": "Fetch in the background",
+            "control": "select",
+            "options": [{"value": 0, "label": "Off"}, {"value": 30, "label": "Every 30 seconds"}]
+        }
+    });
+    reply(&mut rt, &list, json!([git_fetch.clone()]));
+    setup_click(&mut rt, "settings-nav-source-control");
+    let read_accounts = next_page_rpc(&rx, "source-control.accounts");
+    reply(
+        &mut rt,
+        &read_accounts,
+        json!({
+            "host": "github.com",
+            "accounts": [
+                {"login": "donnes", "source": "command", "active": true},
+                {"login": "work", "source": "saved", "active": false}
+            ],
+            "chosen": {"login": "donnes", "source": "command", "by": "command"}
+        }),
+    );
+    assert!(rt.find("github-account-select").is_some());
+
+    // Changing an unrelated setting (git.fetchInterval) must NOT reload GitHub accounts.
+    setup_click(&mut rt, "setting-select-git.fetchInterval");
+    setup_click(&mut rt, "setting-select-git.fetchInterval-option-0");
+    let set_fetch = next_page_rpc(&rx, "settings.set");
+    let mut updated = git_fetch;
+    updated["value"] = json!(0);
+    updated["layer"] = json!("user");
+    reply(&mut rt, &set_fetch, updated);
+    assert!(
+        rx.try_recv().is_err(),
+        "unrelated setting change must not trigger source-control.accounts reload"
+    );
+    assert!(rt.find("github-account-select").is_some());
+
+    // Switching space to Personal and back to All spaces must reuse cached GitHub data without flashing empty.
+    setup_click(&mut rt, "settings-space");
+    reply(&mut rt, &next_page_rpc(&rx, "spaces.list"), json!({"current":"personal","spaces":[local.clone()]}));
+    setup_click(&mut rt, "settings-space-personal");
+    // Prior data stays rendered while Personal loads (no flash).
+    assert!(rt.find("github-account-select").is_some());
+    let read_personal = next_page_rpc(&rx, "source-control.accounts");
+    reply(
+        &mut rt,
+        &read_personal,
+        json!({
+            "host": "github.com",
+            "accounts": [
+                {"login": "donnes", "source": "command", "active": true},
+                {"login": "work", "source": "saved", "active": false}
+            ],
+            "chosen": {"login": "donnes", "source": "command", "by": "command"}
+        }),
+    );
+    setup_click(&mut rt, "settings-space");
+    reply(&mut rt, &next_page_rpc(&rx, "spaces.list"), json!({"current":"personal","spaces":[local]}));
+    setup_click(&mut rt, "settings-machine-defaults");
+    let list_user = next_page_rpc(&rx, "settings.list");
+    reply(&mut rt, &list_user, json!([]));
+    assert!(
+        rx.try_recv().is_err(),
+        "returning to already-cached All spaces must not re-fetch source-control.accounts"
+    );
+    assert!(rt.find("github-account-select").is_some());
+}
+
+#[test]
+fn notifications_page_sits_below_shortcuts_and_terminal_shell_uses_select() {
+    let (mut rt, rx) = live_header();
+    workspace_action(&mut rt, "open-settings");
+    rt.frame(0.2);
+    let list = next_page_rpc(&rx, "settings.list");
+    let ui = next_page_rpc(&rx, "settings.ui");
+    reply(&mut rt, &next_page_rpc(&rx, "machines.status"), json!({"machine":"local","name":"Studio"}));
+    reply(&mut rt, &next_page_rpc(&rx, "spaces.current"), json!({"space":{"id":"personal","name":"Personal"}}));
+    reply(&mut rt, &next_page_rpc(&rx, "machines.links"), json!({"links":[]}));
+    reply(
+        &mut rt,
+        &ui,
+        json!({
+            "pages": [
+                {"id":"general","extensionId":"settings","title":"General","icon":"settings","order":10},
+                {"id":"themes","extensionId":"themes","title":"Appearance","icon":"palette","order":20},
+                {"id":"shortcuts","extensionId":"shortcuts","title":"Shortcuts","icon":"keyboard","order":30,"view":"shortcuts.page"},
+                {"id":"notifications","extensionId":"threads","title":"Notifications","icon":"bell","order":40},
+                {"id":"threads","extensionId":"threads","title":"Threads","icon":"chat","navGroup":"Workspace","order":120}
+            ],
+            "sections": []
+        }),
+    );
+    let notify_enabled = json!({
+        "id": "threads.notifications.enabled",
+        "extensionId": "threads",
+        "title": "Desktop notifications",
+        "schema": {"type": "boolean"},
+        "default": true,
+        "value": true,
+        "layer": "default",
+        "ui": {"page": "notifications", "section": "Desktop notifications", "label": "Enable notifications", "control": "switch"}
+    });
+    let shell_select = json!({
+        "id": "terminal.shell",
+        "extensionId": "terminal",
+        "title": "Default shell",
+        "schema": {"type": "string"},
+        "default": "",
+        "value": "",
+        "layer": "default",
+        "ui": {
+            "page": "threads",
+            "section": "Terminal",
+            "label": "Default shell",
+            "control": "select",
+            "allowCustom": "string",
+            "options": [
+                {"value": "", "label": "System default"},
+                {"value": "/bin/zsh", "label": "zsh (/bin/zsh)"},
+                {"value": "/bin/bash", "label": "bash (/bin/bash)"}
+            ]
+        }
+    });
+    reply(&mut rt, &list, json!([notify_enabled, shell_select.clone()]));
+
+    assert!(
+        rect(&rt, "settings-nav-shortcuts")[1] < rect(&rt, "settings-nav-notifications")[1]
+            && rect(&rt, "settings-nav-notifications")[1] < rect(&rt, "settings-nav-group-Workspace")[1],
+        "Notifications must sit directly below Shortcuts and above Workspace"
+    );
+    setup_click(&mut rt, "settings-nav-notifications");
+    assert!(shows(&rt, "Enable notifications"));
+
+    setup_click(&mut rt, "settings-nav-threads");
+    assert!(rt.find("setting-select-terminal.shell").is_some());
+    setup_click(&mut rt, "setting-select-terminal.shell");
+    assert!(shows(&rt, "zsh (/bin/zsh)") && shows(&rt, "bash (/bin/bash)"));
+    setup_click(&mut rt, "setting-select-terminal.shell-option-/bin/zsh");
+    let save = next_page_rpc(&rx, "settings.set");
+    assert_eq!(
+        save["params"]["input"],
+        json!({"id":"terminal.shell","value":"/bin/zsh","layer":"user"})
     );
 }

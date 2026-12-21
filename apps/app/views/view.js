@@ -2211,6 +2211,7 @@ module.exports = {
   submitField: ui.submitField,
   copyText: ui.copyText,
   pickFiles: ui.pickFiles,
+  pickFile: ui.pickFile,
   pickFolder: ui.pickFolder,
   openFolder: ui.openFolder,
   openUrl: ui.openUrl,

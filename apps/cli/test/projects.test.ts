@@ -219,6 +219,44 @@ describe("projects", () => {
   );
 
   it(
+    "updates a project's faviconPath from an image file inside the project and refuses outside files",
+    SLOW,
+    async () => {
+      const root = repository(at("icon-project"));
+      NodeFS.mkdirSync(NodePath.join(root, "assets"), { recursive: true });
+      const iconFile = NodePath.join(root, "assets", "logo.png");
+      NodeFS.writeFileSync(iconFile, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+      const outsideFile = at("outside.png");
+      NodeFS.writeFileSync(outsideFile, Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+
+      const result = await kernel.run(
+        Effect.gen(function* () {
+          const { project } = yield* invoke<{ project: Project }>("projects.add", { folder: root });
+          const fromAbsolute = yield* invoke<{
+            project: Project & { faviconPath?: string | null };
+          }>("projects.update", {
+            projectId: project.id,
+            faviconPath: iconFile,
+            projectIcon: null,
+          });
+          const outside = yield* why(
+            invoke("projects.update", { projectId: project.id, faviconPath: outsideFile }),
+          );
+          const cleared = yield* invoke<{ project: Project & { faviconPath?: string | null } }>(
+            "projects.update",
+            { projectId: project.id, faviconPath: null },
+          );
+          return { fromAbsolute, outside, cleared };
+        }),
+      );
+
+      expect(result.fromAbsolute.project.faviconPath).toBe("assets/logo.png");
+      expect(result.outside).toContain("inside the project folder");
+      expect(result.cleared.project.faviconPath).toBeNull();
+    },
+  );
+
+  it(
     "shows a project's repository identity, the repositories one folder down and its project file",
     SLOW,
     async () => {

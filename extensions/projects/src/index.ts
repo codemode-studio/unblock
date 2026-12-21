@@ -6,6 +6,7 @@ import {
   OrchestrationProjectShell,
   PROJECT_TRACKED_FOLDERS_MAX,
   ProjectAddedFolders,
+  ProjectFaviconPath,
   ProjectIconOverride,
   ProjectId,
   ProjectScript,
@@ -90,6 +91,7 @@ const Update = Command.make("projects.update", {
   input: Schema.Struct({
     projectId: ProjectId,
     title: Schema.optionalKey(TrimmedNonEmptyString),
+    faviconPath: Schema.optionalKey(Schema.NullOr(ProjectFaviconPath)),
     projectIcon: Schema.optionalKey(Schema.NullOr(ProjectIconOverride)),
     defaultModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
     defaultThreadEnvMode: Schema.optionalKey(Schema.NullOr(ThreadEnvMode)),
@@ -409,13 +411,45 @@ export default Extension.make({
       }),
     );
 
-    yield* Command.handle(Update, ({ projectId, addedFolders, ...changes }, caller) =>
+    yield* Command.handle(Update, ({ projectId, addedFolders, faviconPath, ...changes }, caller) =>
       Effect.gen(function* () {
         if ((addedFolders || changes.scripts) && caller.level !== "full-access")
           return yield* refuse("Changing project folders or scripts requires full-access.");
         const keeper = yield* store;
+        let normalizedFavicon: string | null | undefined = faviconPath;
+        if (typeof faviconPath === "string") {
+          const project = yield* shellOf(projectId);
+          const root = yield* realFolder(project.workspaceRoot);
+          const candidate = NodePath.isAbsolute(faviconPath)
+            ? yield* Effect.promise(() =>
+                NodeFS.promises.realpath(faviconPath).catch(() => null),
+              ).pipe(
+                Effect.flatMap((real) => {
+                  if (real === null) return refuse(`There is no file at ${faviconPath}.`);
+                  const rel = Files.entryPathOf(root, real);
+                  if (rel === undefined || rel === "")
+                    return refuse("Choose an icon file inside the project folder.");
+                  return inside(root, rel);
+                }),
+              )
+            : yield* inside(root, faviconPath);
+          yield* outsideGitFolder(candidate, caller, "read");
+          const isFile = yield* Effect.promise(() =>
+            NodeFS.promises
+              .stat(candidate)
+              .then((stat) => stat.isFile() && stat.size > 0)
+              .catch(() => false),
+          );
+          if (!isFile)
+            return yield* refuse("Choose a non-empty image file inside the project folder.");
+          normalizedFavicon = relativeTo(root, candidate);
+        }
+        const nextChanges = {
+          ...changes,
+          ...(normalizedFavicon === undefined ? {} : { faviconPath: normalizedFavicon }),
+        };
         if (!addedFolders) {
-          yield* keeper.update(projectId, changes).pipe(Effect.mapError(explain));
+          yield* keeper.update(projectId, nextChanges).pipe(Effect.mapError(explain));
         } else {
           const project = yield* shellOf(projectId);
           const discovered = project.trackedFolders?.filter((entry) => entry.discovered) ?? [];
@@ -434,7 +468,7 @@ export default Extension.make({
             }),
           );
           yield* keeper
-            .update(projectId, { ...changes, trackedFolders: [...discovered, ...extra] })
+            .update(projectId, { ...nextChanges, trackedFolders: [...discovered, ...extra] })
             .pipe(Effect.mapError(explain));
         }
         return { project: yield* shellOf(projectId) };

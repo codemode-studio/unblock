@@ -55,9 +55,9 @@ export const NotifyEnabled = Setting.make("threads.notifyEnabled", {
   schema: Schema.Boolean,
   default: true,
   ui: {
-    page: "threads",
+    page: "notifications",
     sectionKey: "section.notifications",
-    sectionOrder: 40,
+    sectionOrder: 10,
     order: 10,
     scopes: ["user"],
     labelKey: "setting.notifyEnabled.label",
@@ -72,9 +72,9 @@ export const NotifyApprovals = Setting.make("threads.notifyApprovals", {
   schema: Schema.Boolean,
   default: true,
   ui: {
-    page: "threads",
+    page: "notifications",
     sectionKey: "section.notifications",
-    sectionOrder: 40,
+    sectionOrder: 10,
     order: 20,
     scopes: ["user"],
     labelKey: "setting.notifyApprovals.label",
@@ -88,9 +88,9 @@ export const NotifyCompleted = Setting.make("threads.notifyCompleted", {
   schema: Schema.Boolean,
   default: true,
   ui: {
-    page: "threads",
+    page: "notifications",
     sectionKey: "section.notifications",
-    sectionOrder: 40,
+    sectionOrder: 10,
     order: 30,
     scopes: ["user"],
     labelKey: "setting.notifyCompleted.label",
@@ -104,9 +104,9 @@ export const NotifyFailed = Setting.make("threads.notifyFailed", {
   schema: Schema.Boolean,
   default: true,
   ui: {
-    page: "threads",
+    page: "notifications",
     sectionKey: "section.notifications",
-    sectionOrder: 40,
+    sectionOrder: 10,
     order: 40,
     scopes: ["user"],
     labelKey: "setting.notifyFailed.label",
@@ -120,9 +120,9 @@ export const NotifySound = Setting.make("threads.notifySound", {
   schema: Schema.Boolean,
   default: true,
   ui: {
-    page: "threads",
+    page: "notifications",
     sectionKey: "section.notifications",
-    sectionOrder: 40,
+    sectionOrder: 10,
     order: 50,
     scopes: ["user"],
     labelKey: "setting.notifySound.label",
@@ -136,9 +136,9 @@ export const NotifyOnlyWhenUnfocused = Setting.make("threads.notifyOnlyWhenUnfoc
   schema: Schema.Boolean,
   default: true,
   ui: {
-    page: "threads",
+    page: "notifications",
     sectionKey: "section.notifications",
-    sectionOrder: 40,
+    sectionOrder: 10,
     order: 60,
     scopes: ["user"],
     labelKey: "setting.notifyOnlyWhenUnfocused.label",
@@ -148,6 +148,14 @@ export const NotifyOnlyWhenUnfocused = Setting.make("threads.notifyOnlyWhenUnfoc
 });
 
 export const declareSettings = Effect.gen(function* () {
+  yield* Setting.declarePage({
+    id: "notifications",
+    titleKey: "page.notifications.title",
+    icon: "bell",
+    order: 40,
+    scopes: ["user"],
+    keywords: ["alerts", "desktop", "sound", "approvals", "runs"],
+  });
   yield* Setting.declare(NotifyEnabled);
   yield* Setting.declare(NotifyApprovals);
   yield* Setting.declare(NotifyCompleted);

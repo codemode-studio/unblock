@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import { OUTPUT_MOST } from "./run.ts";
+import { discoverShells, shellOptionLabel } from "./shells.ts";
 import * as Terminals from "./terminals.ts";
 import { AttachmentId, Cols, Item, Rows, Terminal, TerminalId, WRITE_MOST } from "./terminals.ts";
 
@@ -23,23 +24,33 @@ const ConfirmEnd = Setting.make("terminal.confirmEnd", {
   },
 });
 
-const Shell = Setting.make("terminal.shell", {
-  title: "Terminal shell",
-  description: "The program a new terminal runs. Empty means $SHELL, or /bin/sh without it.",
-  schema: Schema.String,
-  default: "",
-  ui: {
-    page: "threads",
-    sectionKey: "section.terminal",
-    sectionOrder: 40,
-    order: 10,
-    scopes: ["user", "machine"],
-    labelKey: "setting.shell.label",
-    hintKey: "setting.shell.hint",
-    placeholderKey: "setting.shell.placeholder",
-    mono: true,
-  },
-});
+const makeShellSetting = () =>
+  Setting.make("terminal.shell", {
+    title: "Terminal shell",
+    description: "The program a new terminal runs. Empty means $SHELL, or /bin/sh without it.",
+    schema: Schema.String,
+    default: "",
+    ui: {
+      page: "threads",
+      sectionKey: "section.terminal",
+      sectionOrder: 40,
+      order: 10,
+      scopes: ["user", "machine"],
+      labelKey: "setting.shell.label",
+      hintKey: "setting.shell.hint",
+      placeholderKey: "setting.shell.placeholder",
+      control: "select",
+      options: [
+        { value: "", labelKey: "setting.shell.placeholder" },
+        ...discoverShells().map((shellPath) => ({
+          value: shellPath,
+          label: shellOptionLabel(shellPath),
+        })),
+      ],
+      allowCustom: "string",
+      mono: true,
+    },
+  });
 
 const ThreadInput = Schema.Struct({ threadId: Schema.String });
 const TerminalInput = Schema.Struct({ threadId: Schema.String, terminalId: TerminalId });
@@ -198,6 +209,7 @@ const Output = Stream.make("terminal.output", {
 
 export default Extension.make({
   activate: Effect.gen(function* () {
+    const Shell = makeShellSetting();
     yield* Setting.declare(Shell);
     yield* Setting.declare(ConfirmEnd);
     const settings = yield* Setting.Settings;

@@ -4,7 +4,7 @@
   "setting.confirmEnd.label": "Ask before ending a terminal session",
   "setting.confirmEnd.hint": "Always ask when a command is running or its status is unknown. The tab’s × leaves the session running.",
   "setting.shell.label": "Default shell",
-  "setting.shell.hint": "Leave blank to use the system shell for new sessions.",
+  "setting.shell.hint": "Choose the shell for new terminal sessions.",
   "setting.shell.placeholder": "System default",
   "setting.shell.sensitive": "Hidden path",
   "section.terminal": "Terminal"

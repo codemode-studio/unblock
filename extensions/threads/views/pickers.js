@@ -1550,6 +1550,7 @@ function settingsModelPicker({
   writer,
   inline,
   value,
+  mixed = false,
   inherited,
   placeholder,
   labelPrefix,
@@ -1627,9 +1628,9 @@ function settingsModelPicker({
       role: "button",
       label:
         (labelPrefix ?? (writer ? "Text generation model: " : "Default model: ")) +
-        (value?.model ? agent + ", " : "") +
-        display +
-        (detail ? ", " + detail : ""),
+        (mixed
+          ? "Mixed"
+          : (value?.model ? agent + ", " : "") + display + (detail ? ", " + detail : "")),
       selected: isOpen,
       disabled,
       focusable: !disabled,
@@ -1648,7 +1649,7 @@ function settingsModelPicker({
       press: "surface-press",
     },
     [
-      agentId
+      !mixed && agentId
         ? agentIcon(
             provider?.driver === "acpRegistry" ? agentId : (provider?.driver ?? agentId),
             16,
@@ -1656,28 +1657,30 @@ function settingsModelPicker({
             provider?.accentColor,
           )
         : null,
-      label(display, "control", {
+      label(mixed ? "Mixed" : display, "control", {
         color: disabled ? "text-weaker" : "text-strong",
-        maxW: detail ? 160 : 240,
+        maxW: detail && !mixed ? 160 : 240,
         truncate: true,
       }),
-      traits.effort
+      !mixed && traits.effort
         ? label(traits.effort, "control", {
             key: key + "-effort",
             color: "text-weak",
             shrink: false,
           })
         : null,
-      ...traits.symbols.map((symbol) =>
-        box(
-          {
-            key: key + "-mode-" + (symbol === "mode" ? "standard" : symbol),
-            shrink: false,
-            center: true,
-          },
-          [icon(symbol, disabled ? "icon-weaker" : "icon-base", 14)],
-        ),
-      ),
+      ...(mixed
+        ? []
+        : traits.symbols.map((symbol) =>
+            box(
+              {
+                key: key + "-mode-" + (symbol === "mode" ? "standard" : symbol),
+                shrink: false,
+                center: true,
+              },
+              [icon(symbol, disabled ? "icon-weaker" : "icon-base", 14)],
+            ),
+          )),
       icon("down", disabled ? "icon-weaker" : "icon-base", 12),
     ],
   );

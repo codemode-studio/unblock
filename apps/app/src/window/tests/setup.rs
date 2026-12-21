@@ -747,7 +747,7 @@ fn providers_write_to_the_space_in_the_header_and_revert_to_the_machine_default(
     rt.wheel(x + 500., y + 300., -6000.);
     rt.frame(0.2);
     let id = "threads.defaultModel";
-    assert!(shows(&rt, "Personal") && shows(&rt, "Studio"));
+    assert!(shows(&rt, "Personal") && shows(&rt, "All machines"));
     assert!(rt.find("provider-default-model-row-space").is_none());
     assert!(rt.find("provider-reset-model").is_none());
     setup_click(&mut rt, "setting-model");

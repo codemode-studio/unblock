@@ -3537,6 +3537,7 @@ impl View {
             .node(copy_text())
             .node(tooltip())
             .node(picker.node())
+            .node(crate::files::pick_file())
             .node(crate::files::pick_folder())
             .node(crate::files::open_folder())
             .node(crate::files::open_url())

@@ -32,6 +32,7 @@ export class ProjectRecordRefused extends Schema.TaggedError<ProjectRecordRefuse
 
 export interface ProjectChanges {
   readonly title?: string;
+  readonly faviconPath?: string | null;
   readonly projectIcon?: ProjectIconOverride | null;
   readonly defaultModelSelection?: ModelSelection | null;
   readonly defaultThreadEnvMode?: ThreadEnvMode | null;

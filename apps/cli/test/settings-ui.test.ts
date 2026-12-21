@@ -160,6 +160,7 @@ describe("extension-owned Settings UI and locales", () => {
         "general",
         "about",
         "themes",
+        "notifications",
         "threads",
         "bots",
         "providers",
@@ -168,6 +169,24 @@ describe("extension-owned Settings UI and locales", () => {
         "machines",
       ]) {
         expect(pageIds.has(expectedPage)).toBe(true);
+      }
+      const notificationsPage = result.ui.pages.find((page) => page.id === "notifications");
+      expect(notificationsPage).toMatchObject({
+        id: "notifications",
+        title: "Notifications",
+        icon: "bell",
+        order: 40,
+      });
+      expect(notificationsPage?.navGroup).toBeUndefined();
+      for (const id of [
+        "threads.notifyEnabled",
+        "threads.notifyApprovals",
+        "threads.notifyCompleted",
+        "threads.notifyFailed",
+        "threads.notifySound",
+        "threads.notifyOnlyWhenUnfocused",
+      ]) {
+        expect(byId.get(id)?.ui?.page).toBe("notifications");
       }
       for (const merged of ["terminal", "worktrees", "accounts"])
         expect(pageIds.has(merged)).toBe(false);
@@ -220,7 +239,12 @@ describe("extension-owned Settings UI and locales", () => {
         page: "threads",
         section: "Terminal",
         label: "Default shell",
+        control: "select",
+        allowCustom: "string",
       });
+      const shellOptions = byId.get("terminal.shell")?.ui?.options ?? [];
+      expect(shellOptions[0]).toEqual({ value: "", label: "System default" });
+      expect(shellOptions.length).toBeGreaterThan(1);
       expect(byId.get("terminal.shell")?.ui?.sensitive).toBeFalsy();
       expect(byId.get("github.apiUrl")?.ui).toMatchObject({
         page: "source-control",

@@ -5,6 +5,7 @@ function makePickerView(host, settingId, { writer = false, fallback } = {}) {
   let catalog = null;
   let catalogError = null;
   let catalogKey = null;
+  let catalogMachine = null;
   let epoch = 0;
 
   function resetCatalog() {
@@ -12,12 +13,14 @@ function makePickerView(host, settingId, { writer = false, fallback } = {}) {
     catalog = null;
     catalogError = null;
     catalogKey = null;
+    catalogMachine = null;
   }
 
   function refresh(state) {
     if (catalogKey || !state?.connected) return;
     catalogError = null;
     const currentEpoch = epoch;
+    catalogMachine = state.target?.remote ? state.target.machine : "local";
     catalogKey = {
       id: host.invoke("threads.providers", {}),
       epoch: currentEpoch,
@@ -25,7 +28,11 @@ function makePickerView(host, settingId, { writer = false, fallback } = {}) {
   }
 
   function ensureLoaded(state) {
-    if (!catalog && !catalogKey && state?.connected && (state.target || !state.hasLinks)) {
+    const machine = state.target?.remote ? state.target.machine : "local";
+    if (catalogMachine && catalogMachine !== machine) {
+      resetCatalog();
+    }
+    if (!catalog && !catalogKey && state?.connected) {
       refresh(state);
     }
   }
@@ -70,6 +77,7 @@ function makePickerView(host, settingId, { writer = false, fallback } = {}) {
       const disabled = state.disabled;
       const picker = settingsModelPicker({
         writer,
+        mixed: !!setting.mixed,
         inherited: !!fallback && !setting.value,
         value: setting.value ?? state.byId.get(fallback)?.value,
         presets: state.byId.get("threads.modelPresets")?.value,

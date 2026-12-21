@@ -20,7 +20,7 @@ fn project_settings_for_remote(
             "machines.status",
             json!({"machine":"local","name":"Studio"}),
         ),
-        ("spaces.current", json!({"space":{"name":"Personal"}})),
+        ("spaces.current", json!({"space":{"id":"personal","name":"Personal"}})),
         ("machines.links", json!({"links":[]})),
     ] {
         reply(&mut rt, &next_page_rpc(&rx, command), result);
@@ -45,7 +45,7 @@ fn project_settings_for_remote(
     assert_eq!(archived["params"]["input"], json!({"archived":true}));
     reply(&mut rt, &archived, json!({"projects":[]}));
     reply(&mut rt, &active, json!({"projects":[project]}));
-    assert_eq!(rect(&rt, "project-settings-0"), [470., 230., 722., 46.]);
+    assert_eq!(rect(&rt, "project-settings-0"), [470., 208., 722., 46.]);
     setup_click(&mut rt, "project-settings-0");
     assert!(!element(&rt, "project-remove").focusable);
     let detail = next_page_rpc(&rx, "projects.get");
@@ -215,17 +215,16 @@ fn project_settings_preserve_script_options_and_hide_commands_outside_the_editor
 fn project_settings_do_not_offer_github_logins_for_gitlab() {
     let (rt, _, _) = project_settings(1, Value::Null);
     assert!(rt.find("project-overrides").is_none());
+    assert!(rt.find("github-account-select").is_none());
 }
 
 #[test]
 fn project_settings_show_paths_and_scope_account_changes_to_the_repository() {
     let (mut rt, rx, _) = project_settings_for_remote(1, Value::Null, "github.com");
-    setup_click(&mut rt, "project-settings-tabs-folders");
-    assert!(shows(&rt, "main"));
-    assert!(shows(&rt, "/repo"));
-    setup_click(&mut rt, "project-overrides");
+    assert!(rt.find("project-overrides").is_none());
     let accounts = next_page_rpc(&rx, "source-control.accounts");
     assert_eq!(accounts["params"]["input"]["folder"], "/repo");
+    assert_eq!(accounts["params"]["input"]["layer"], "user");
     reply(
         &mut rt,
         &accounts,
@@ -237,8 +236,11 @@ fn project_settings_show_paths_and_scope_account_changes_to_the_repository() {
     setup_click(&mut rt, "github-account-option-0");
     assert_eq!(
         next_page_rpc(&rx, "source-control.chooseAccount")["params"]["input"],
-        json!({"folder":"/repo","host":"github.com","login":"private"})
+        json!({"folder":"/repo","host":"github.com","login":"private","layer":"user"})
     );
+    setup_click(&mut rt, "project-settings-tabs-folders");
+    assert!(shows(&rt, "main"));
+    assert!(shows(&rt, "/repo"));
 }
 
 #[test]
@@ -306,4 +308,162 @@ fn sidebar_project_settings_open_the_local_project_with_linked_machines() {
         next_page_rpc(&rx, "projects.get")["params"]["input"],
         json!({"projectId":"p"})
     );
+}
+
+#[test]
+fn project_settings_all_machines_shows_machine_icons_filters_by_machine_and_shows_mixed() {
+    let (mut rt, rx) = live_header();
+    workspace_action(&mut rt, "open-settings");
+    rt.frame(0.2);
+    let list = next_page_rpc(&rx, "settings.list");
+    let ui = next_page_rpc(&rx, "settings.ui");
+    for (command, result) in [
+        ("machines.status", json!({"machine":"local","name":"Studio"})),
+        ("spaces.current", json!({"space":{"id":"personal","name":"Personal"}})),
+        (
+            "machines.links",
+            json!({"links":[{"machine":"remote","name":"mbp","label":"MacBook Pro","level":"full-access"}]}),
+        ),
+    ] {
+        reply(&mut rt, &next_page_rpc(&rx, command), result);
+    }
+    reply(
+        &mut rt,
+        &ui,
+        json!({"pages":[
+            {"id":"general","extensionId":"settings","title":"General","order":10},
+            {"id":"projects","extensionId":"projects","title":"Projects","view":"projects.settings","order":105}
+        ],"sections":[]}),
+    );
+    reply(&mut rt, &list, json!([]));
+    // General prefetches remote settings on All machines; drain that if sent.
+    while let Ok(frame) = rx.try_recv() {
+        if frame["params"]["id"] == "machines.call" {
+            reply(&mut rt, &frame, json!({"machine":"remote","output":[]}));
+        }
+    }
+
+    setup_click(&mut rt, "settings-nav-projects");
+    let local_active = next_page_rpc(&rx, "projects.list");
+    let local_archived = next_page_rpc(&rx, "projects.list");
+    let remote_active = next_page_rpc(&rx, "machines.call");
+    let remote_archived = next_page_rpc(&rx, "machines.call");
+    assert_eq!(remote_active["params"]["input"]["command"], "projects.list");
+    assert_eq!(remote_archived["params"]["input"]["command"], "projects.list");
+
+    let local_project = json!({
+        "id": "p-local",
+        "title": "unblock",
+        "workspaceRoot": "/local/unblock",
+        "repositoryIdentity": {"canonicalKey": "github.com/donnes/unblock"},
+        "defaultThreadEnvMode": "worktree",
+        "scripts": []
+    });
+    let remote_project = json!({
+        "id": "p-remote",
+        "title": "unblock",
+        "workspaceRoot": "/remote/unblock",
+        "repositoryIdentity": {"canonicalKey": "github.com/donnes/unblock"},
+        "defaultThreadEnvMode": "local",
+        "scripts": []
+    });
+    let remote_only = json!({
+        "id": "p-only",
+        "title": "monodrive",
+        "workspaceRoot": "/remote/monodrive",
+        "repositoryIdentity": {"canonicalKey": "github.com/donnes/monodrive"},
+        "scripts": []
+    });
+
+    reply(&mut rt, &local_archived, json!({"projects":[]}));
+    reply(&mut rt, &local_active, json!({"projects":[local_project.clone()]}));
+    reply(&mut rt, &remote_archived, json!({"machine":"remote","output":{"projects":[]}}));
+    reply(&mut rt, &remote_active, json!({"machine":"remote","output":{"projects":[remote_project.clone(), remote_only.clone()]}}));
+
+    // All machines shows both projects and renders machine icons on rows (without redundant heading).
+    assert!(shows(&rt, "All machines"));
+    assert!(shows(&rt, "unblock") && shows(&rt, "monodrive"));
+    assert!(rt.find("project-machine-0-0").is_some());
+    assert!(rt.find("project-machine-0-1").is_some());
+
+    // Entering the shared project on All machines shows Mixed for workspace and opens machine diff popover.
+    setup_click(&mut rt, "project-settings-0");
+    let detail = next_page_rpc(&rx, "projects.get");
+    reply(
+        &mut rt,
+        &detail,
+        json!({
+            "project": local_project,
+            "threadCount": 0,
+            "repository": {"name":"unblock","canonicalKey":"gitlab.com/donnes/unblock"},
+            "repositories": [],
+            "checkouts": [{"path":"/local/unblock","branch":"main"}]
+        }),
+    );
+    reply(&mut rt, &next_page_rpc(&rx, "threads.providers"), project_catalog());
+    assert!(rt.find("project-workspace-mixed").is_some());
+    setup_click(&mut rt, "project-workspace-mixed");
+    assert!(rt.find("project-workspace-mixed-menu").is_some());
+    assert!(shows(&rt, "Studio") && shows(&rt, "MacBook Pro"));
+    press(&mut rt, rune::Key::Escape);
+    rt.frame(0.2);
+
+    // Back button returns to the project list without leaving Settings.
+    setup_click(&mut rt, "projects-back-button");
+    assert!(rt.find("project-settings-0").is_some());
+
+    // Filtering to Studio shows only Studio's project and omits row machine icons.
+    setup_click(&mut rt, "settings-machine");
+    setup_click(&mut rt, "settings-machine-local");
+    assert!(shows(&rt, "Studio"));
+    assert!(shows(&rt, "unblock") && !shows(&rt, "monodrive"));
+    assert!(rt.find("project-machine-0-0").is_none());
+}
+
+#[test]
+fn project_settings_back_button_space_menu_icon_file_picker_and_workspace_reset() {
+    let (mut rt, rx, mut project) = project_settings(1, Value::Null);
+    assert!(rt.find("projects-back-button").is_some());
+    assert!(rt.find("project-overrides").is_none());
+
+    // Picking a file inside the project sends relative faviconPath via projects.update.
+    setup_click(&mut rt, "project-icon-file");
+    rt.resolve_file_dialog(Some("/repo/assets/logo.png".into())).unwrap();
+    rt.frame(0.2);
+    let icon_update = next_page_rpc(&rx, "projects.update");
+    assert_eq!(
+        icon_update["params"]["input"],
+        json!({"projectId":"p","faviconPath":"assets/logo.png","projectIcon":null})
+    );
+    project_saved(&mut rt, &rx, icon_update, &mut project);
+    assert!(shows(&rt, "assets/logo.png"));
+
+    // Workspace reset is hidden when matching the inherited default, appears on override,
+    // and clears back to null when choosing the inherited default again.
+    assert!(rt.find("project-workspace-reset").is_none());
+    setup_click(&mut rt, "project-workspace-worktree");
+    let ws_override = next_page_rpc(&rx, "projects.update");
+    assert_eq!(
+        ws_override["params"]["input"],
+        json!({"projectId":"p","defaultThreadEnvMode":"worktree"})
+    );
+    project_saved(&mut rt, &rx, ws_override, &mut project);
+    assert!(rt.find("project-workspace-reset").is_some());
+    setup_click(&mut rt, "project-workspace-local");
+    let ws_default = next_page_rpc(&rx, "projects.update");
+    assert_eq!(
+        ws_default["params"]["input"],
+        json!({"projectId":"p","defaultThreadEnvMode":null})
+    );
+    project_saved(&mut rt, &rx, ws_default, &mut project);
+    assert!(rt.find("project-workspace-reset").is_none());
+
+    // Clicking Space opens an inline dropdown menu instead of jumping straight to Spaces.
+    setup_click(&mut rt, "project-space");
+    assert!(rt.find("project-space-menu").is_some());
+    assert!(rt.find("project-space-manage").is_some());
+    setup_click(&mut rt, "project-space-manage");
+    assert!(rt.find("settings-nav-back").is_some());
+    setup_click(&mut rt, "settings-nav-back");
+    assert!(rt.find("project-settings-0").is_some() || rt.find("projects-back-button").is_some());
 }

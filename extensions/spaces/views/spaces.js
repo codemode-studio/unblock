@@ -256,7 +256,7 @@ module.exports = function spaces({ ctx, invoke, open }) {
         : null,
       editor && !editor.space ? form() : null,
       ...switcher().spaces.map((s, i) =>
-        editor?.space?.id === s.id
+        editor?.space && editor.space.id === s.id
           ? form()
           : row(
               {

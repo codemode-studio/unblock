@@ -72,6 +72,69 @@ pub fn open_url() -> HostNode {
     .props(|p| matches!(p, "key" | "url" | "autoOpen"))
 }
 
+pub fn pick_file() -> HostNode {
+    HostNode::new("pickFile", |args| {
+        let [child]: [El; 1] = std::mem::take(&mut args.children)
+            .try_into()
+            .map_err(|_| "Expected one child")?;
+        let Some(on_pick) = args.press_later("onPick") else {
+            return Ok(child);
+        };
+        let title = args
+            .string("title")
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Choose file")
+            .to_owned();
+        let directory = args
+            .string("directory")
+            .filter(|s| !s.is_empty() && !s.contains('\0'))
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute());
+        let filter_name = args
+            .string("filterName")
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Files")
+            .to_owned();
+        let filters = args
+            .string("extensions")
+            .map(|raw| {
+                raw.split(',')
+                    .map(|ext| ext.trim().trim_start_matches('.').to_owned())
+                    .filter(|ext| !ext.is_empty())
+                    .collect::<Vec<_>>()
+            })
+            .filter(|exts| !exts.is_empty())
+            .map(|exts| vec![(filter_name, exts)])
+            .unwrap_or_default();
+        Ok(child.disabled(false).focusable(true).on_press(
+            move |_: &mut Window, tx: &mut rune::Tx| {
+                let on_pick = on_pick.clone();
+                tx.open_file(
+                    FileDialogOptions {
+                        title: title.clone(),
+                        directory: directory.clone(),
+                        filters: filters.clone(),
+                        add_to_recent: false,
+                        ..Default::default()
+                    },
+                    move |window: &mut Window, answer, tx| {
+                        let (name, value) = match answer {
+                            Ok(None) => return,
+                            Ok(Some(path)) => match path.to_str() {
+                                Some(file) if path.is_absolute() => ("file", file.to_owned()),
+                                _ => ("error", "Choose a local file with a valid path.".into()),
+                            },
+                            Err(_) => ("error", "Could not open the file picker.".into()),
+                        };
+                        on_pick.run(window, tx, vec![(name, Data::String(value))]);
+                    },
+                );
+            },
+        ))
+    })
+    .props(|p| matches!(p, "onPick" | "title" | "directory" | "extensions" | "filterName"))
+}
+
 pub fn pick_folder() -> HostNode {
     HostNode::new("pickFolder", |args| {
         let [child]: [El; 1] = std::mem::take(&mut args.children)

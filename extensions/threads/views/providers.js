@@ -3148,13 +3148,18 @@ module.exports.usageRows = usageRows;
 
 module.exports.settings = function providerSettings(host) {
   let page;
+  let activeScopeKey = null;
   const ctx = {};
   function clear() {
     page?.disconnect();
     page = null;
+    activeScopeKey = null;
   }
   return {
     onHide() {
+      page?.hideTransient?.();
+    },
+    onScopeChange() {
       page?.hideTransient?.();
     },
     onTargetChange: clear,
@@ -3163,6 +3168,16 @@ module.exports.settings = function providerSettings(host) {
       page?.disconnect();
     },
     onShow(state) {
+      const targetMachine = state.target?.remote ? state.target.machine : "local";
+      const targetSpace =
+        state.spaceLayer === "space"
+          ? (state.spaceId ?? (state.otherSpace ? "other" : "current"))
+          : "user";
+      const scopeKey = targetMachine + ":" + targetSpace;
+      if (activeScopeKey && activeScopeKey !== scopeKey) {
+        clear();
+      }
+      activeScopeKey = scopeKey;
       const previous = ctx.byId;
       const wasConnected = ctx.connected;
       ctx.machineDefaults = state.machineDefaults;

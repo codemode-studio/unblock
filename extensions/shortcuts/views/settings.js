@@ -51,17 +51,23 @@ function setting(key, title, issue, controls) {
 }
 
 function usesSnapshot(state) {
-  return state.target?.remote || state.otherSpace || state.machineDefaults;
+  return (
+    state.target?.remote ||
+    state.otherSpace ||
+    (state.machineDefaults && state.byId.get("shortcuts.rules")?.layer === "space")
+  );
 }
 
 module.exports = function createShortcutsSettingsViews(host) {
   let recording = null;
   let saving = null;
   let error = null;
-  const remote = { scope: null, key: null, data: null };
+  const remote = { scope: null, key: null, data: null, defaults: false };
+  const snapshotCache = new Map();
 
   function data(state) {
-    return usesSnapshot(state) ? (remote.data ?? empty) : keymap.snapshot();
+    if (!usesSnapshot(state)) return keymap.snapshot();
+    return snapshotCache.get(state.scopeKey) ?? remote.data ?? keymap.snapshot() ?? empty;
   }
 
   function read() {
@@ -71,6 +77,7 @@ module.exports = function createShortcutsSettingsViews(host) {
   function clear() {
     saving = recording = error = null;
     remote.scope = remote.key = remote.data = null;
+    snapshotCache.clear();
   }
 
   function save(state, command, input) {
@@ -178,9 +185,15 @@ module.exports = function createShortcutsSettingsViews(host) {
       onShow(state) {
         if (!usesSnapshot(state) || !state.connected || remote.scope === state.scopeKey) return;
         remote.scope = state.scopeKey;
-        remote.data = null;
         remote.defaults = state.spaceLayer === "user";
+        if (snapshotCache.has(state.scopeKey)) {
+          remote.data = snapshotCache.get(state.scopeKey);
+        }
         read();
+      },
+      onScopeChange() {
+        recording = null;
+        error = null;
       },
       onTargetChange: clear,
       onHide() {
@@ -209,7 +222,10 @@ module.exports = function createShortcutsSettingsViews(host) {
           remote.key = null;
           if (!result?.bindings) error = rpc.reason(frame.error, "Couldn’t read shortcuts.");
         }
-        if (result?.bindings) remote.data = result;
+        if (result?.bindings) {
+          remote.data = result;
+          if (remote.scope) snapshotCache.set(remote.scope, result);
+        }
         return true;
       },
       render(state) {
