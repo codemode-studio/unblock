@@ -1,4 +1,5 @@
 const {
+  box,
   button,
   col,
   divider,
@@ -60,8 +61,24 @@ function sameRepository(a, b) {
 }
 
 function itemTab(kind, item) {
-  const { url, key, displayKey, title, repository, host, state, source, viaIssue, projectId } =
-    item;
+  const {
+    url,
+    key,
+    displayKey,
+    title,
+    repository,
+    host,
+    state,
+    source,
+    viaIssue,
+    projectId,
+    author,
+    updatedAt,
+    labels,
+    checks,
+    review,
+    commentCount,
+  } = item;
   const number =
     item.number ??
     (Number(/\/(?:pull|pulls|merge_requests|issues)\/(\d+)/.exec(url)?.[1]) || undefined);
@@ -70,7 +87,24 @@ function itemTab(kind, item) {
     id: (kind === "issue" ? "issue-" : "request-") + url,
     title: displayKey || (number ? "#" + number : key || title),
     url,
-    link: { title, number, key, displayKey, repository, host, state, source, viaIssue, projectId },
+    link: {
+      title,
+      number,
+      key,
+      displayKey,
+      repository,
+      host,
+      state,
+      source,
+      viaIssue,
+      projectId,
+      author,
+      updatedAt,
+      labels,
+      checks,
+      review,
+      commentCount,
+    },
   };
 }
 
@@ -141,6 +175,69 @@ function note(comment, now, width, open) {
   );
 }
 
+function skeletonBar(key, w, h = 12) {
+  return box({
+    key,
+    w,
+    h,
+    radius: radius.md,
+    fill: "surface-hover",
+    shrink: false,
+  });
+}
+
+function loadingSkeleton(prefix, kind = "issue") {
+  const metaRow = row({ key: prefix + "-sk-meta", w: "full", gap: 8, align: "center" }, [
+    skeletonBar(prefix + "-sk-m1", 68, 12),
+    skeletonBar(prefix + "-sk-m2", 120, 12),
+    skeletonBar(prefix + "-sk-m3", 56, 12),
+  ]);
+  const tabsRow =
+    kind === "pull-request"
+      ? col({ key: prefix + "-sk-tabs", w: "full", gap: 10, shrink: false }, [
+          divider(),
+          row({ w: "full", gap: 16, align: "center" }, [
+            skeletonBar(prefix + "-sk-t1", 64, 14),
+            skeletonBar(prefix + "-sk-t2", 56, 14),
+            skeletonBar(prefix + "-sk-t3", 44, 14),
+            skeletonBar(prefix + "-sk-t4", 58, 14),
+          ]),
+          divider(),
+        ])
+      : null;
+  return col({ key: prefix + "-skeleton", w: "full", gap: 14, pt: 4, shrink: false }, [
+    metaRow,
+    tabsRow,
+    col({ key: prefix + "-sk-body", w: "full", gap: 8, shrink: false }, [
+      skeletonBar(prefix + "-sk-h1", 84, 11),
+      skeletonBar(prefix + "-sk-b1", "full", 12),
+      skeletonBar(prefix + "-sk-b2", "full", 12),
+      skeletonBar(prefix + "-sk-b3", 220, 12),
+    ]),
+    col(
+      {
+        key: prefix + "-sk-card",
+        w: "full",
+        pad: 12,
+        gap: 8,
+        radius: radius.lg,
+        fill: "bg-weak",
+        border: "border-base",
+        borderWidth: 0.5,
+        shrink: false,
+      },
+      [
+        row({ w: "full", gap: 8, align: "center" }, [
+          skeletonBar(prefix + "-sk-c1", 96, 12),
+          skeletonBar(prefix + "-sk-c2", 48, 11),
+        ]),
+        skeletonBar(prefix + "-sk-c3", "full", 11),
+        skeletonBar(prefix + "-sk-c4", 180, 11),
+      ],
+    ),
+  ]);
+}
+
 function empty(symbol, title, action) {
   return emptyState({ symbol, title, action });
 }
@@ -152,8 +249,10 @@ module.exports = {
   empty,
   folderFor,
   hostOf,
+  loadingSkeleton,
   repositoryOf,
   sameRepository,
+  skeletonBar,
   itemTab,
   markdown,
   note,

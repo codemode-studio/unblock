@@ -81,6 +81,28 @@ export interface RepositoryList {
   readonly truncated: boolean;
 }
 
+/** One CI workflow run artifact exposed by a code host provider. */
+export const WorkflowArtifact = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  sizeBytes: Schema.Int,
+  expired: Schema.Boolean,
+  createdAt: Schema.NullOr(Schema.String),
+  expiresAt: Schema.NullOr(Schema.String),
+  workflowName: Schema.NullOr(Schema.String),
+  runId: Schema.NullOr(Schema.String),
+  url: Schema.NullOr(Schema.String),
+});
+export type WorkflowArtifact = typeof WorkflowArtifact.Type;
+
+export const DownloadedArtifact = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  path: Schema.String,
+  sizeBytes: Schema.Int,
+});
+export type DownloadedArtifact = typeof DownloadedArtifact.Type;
+
 export interface Implementation {
   /** The accounts the host's command is signed in to on `host`, checked with the host, so it may reach the network. */
   readonly signedIn: (host: string) => Effect.Effect<ReadonlyArray<SignedIn>, Unavailable>;
@@ -116,6 +138,19 @@ export interface Implementation {
     account: Account,
     query?: string,
   ) => Effect.Effect<RepositoryList, Unavailable>;
+  /** Lists CI workflow run artifacts attached to `headSha` in `repository`. */
+  readonly artifacts?: (
+    account: Account,
+    repository: string,
+    headSha: string,
+  ) => Effect.Effect<ReadonlyArray<WorkflowArtifact>, Unavailable>;
+  /** Downloads a CI workflow artifact archive to a safe local folder. */
+  readonly downloadArtifact?: (
+    account: Account,
+    repository: string,
+    artifactId: string,
+    name: string,
+  ) => Effect.Effect<DownloadedArtifact, Unavailable>;
 }
 
 export const point = ExtensionPoint.make<Descriptor, Implementation>("source-control/provider");

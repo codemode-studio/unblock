@@ -1339,6 +1339,156 @@ fn live_issue_detail_posts_one_comment_keeps_the_draft_on_failure_and_rereads_th
 }
 
 #[test]
+fn live_issue_detail_edits_title_body_labels_and_loads_earlier_comments() {
+    let (mut rt, rx) = live_runtime();
+    let stream = connect(&mut rt, &rx);
+    let url = LINKED_ISSUE;
+    let issue = json!({
+        "tracker":"github","host":"github.com","scope":"donnes/monodrive","key":"12",
+        "url":url,"displayKey":"#12",
+        "title":"Fix sync queue","source":"manual","linkedAt":"2026-12-18T10:00:00.000Z"
+    });
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","projection":{"thread":linked_thread(json!([issue]), json!([])),"runs":[],"visibleTurnItems":[]}}),
+    );
+    reply(&mut rt, &menu_check(&rx, "t"), json!({"allowed":true}));
+    open_surface(&mut rt, "surface-link");
+    let detail = json!({
+        "tracker": "github",
+        "host": "github.com",
+        "scope": "donnes/monodrive",
+        "key": "12",
+        "displayKey": "#12",
+        "title": "Fix sync queue",
+        "url": url,
+        "state": {"name": "Open", "category": "open"},
+        "states": [{"name": "Open", "category": "open"}, {"name": "Closed", "category": "closed"}],
+        "author": "donnes",
+        "assignees": [],
+        "labels": ["bug"],
+        "createdAt": "2026-12-15T09:00:00Z",
+        "updatedAt": "2026-12-15T10:00:00Z",
+        "closedAt": null,
+        "body": "Original body",
+        "commentCount": 2,
+        "comments": [{"id": "c2", "author": "donnes", "body": "Latest comment", "createdAt": "2026-12-15T10:00:00Z"}],
+        "commentsTruncated": true,
+        "commentsCursor": "cursor-older",
+        "viewerPermissions": {"setState": true, "comment": true, "edit": true, "labels": true, "assignees": true},
+        "linkedPullRequests": []
+    });
+    reply(
+        &mut rt,
+        &next_call(&rx, "source-control.issue"),
+        detail.clone(),
+    );
+    rt.click("linked-issue-12");
+    rt.frame(0.2);
+    let read = next_call(&rx, "source-control.issue");
+    reply(&mut rt, &read, detail);
+
+    // Load earlier comments inline.
+    rt.click("issue-load-earlier");
+    rt.frame(0.2);
+    let page = next_call(&rx, "source-control.issueComments");
+    assert_eq!(page["params"]["input"]["cursor"], "cursor-older");
+    reply(
+        &mut rt,
+        &page,
+        json!({
+            "comments": [{"id": "c1", "author": "alice", "body": "Earlier comment", "createdAt": "2026-12-15T09:30:00Z"}],
+            "nextCursor": null
+        }),
+    );
+    assert!(shows(&rt, "Earlier comment"));
+    assert!(rt.find("issue-load-earlier").is_none());
+
+    // Edit title & body.
+    rt.click("issue-edit-start");
+    rt.frame(0.1);
+    rt.click("issue-edit-save");
+    rt.frame(0.2);
+    let edit = next_call(&rx, "source-control.updateIssue");
+    assert_eq!(edit["params"]["input"]["title"], "Fix sync queue");
+    assert_eq!(edit["params"]["input"]["body"], "Original body");
+    reply(
+        &mut rt,
+        &edit,
+        json!({"tracker":"github","host":"github.com","scope":"donnes/monodrive","key":"12"}),
+    );
+    let reread = next_call(&rx, "source-control.issue");
+    reply(
+        &mut rt,
+        &reread,
+        json!({
+            "tracker":"github","host":"github.com","scope":"donnes/monodrive","key":"12",
+            "displayKey":"#12","title":"Fix sync queue","url":url,
+            "state":{"name":"Open","category":"open"},"states":[{"name":"Open","category":"open"}],
+            "author":"donnes","assignees":[],"labels":["bug"],"createdAt":"2026-12-15T09:00:00Z",
+            "updatedAt":"2026-12-15T10:05:00Z","closedAt":null,"body":"Original body",
+            "commentCount":1,"comments":[],"commentsTruncated":false,"commentsCursor":null,
+            "viewerPermissions":{"setState":true,"comment":true,"edit":true,"labels":true,"assignees":true},
+            "linkedPullRequests":[]
+        }),
+    );
+
+    // Edit labels via issueCandidates.
+    rt.click("issue-edit-labels");
+    rt.frame(0.2);
+    let cands = next_call(&rx, "source-control.issueCandidates");
+    reply(
+        &mut rt,
+        &cands,
+        json!({
+            "labels": [{"name": "bug", "color": "ff0000"}, {"name": "urgent", "color": "ff9900"}, {"name": "triaged", "color": "00aa55"}],
+            "assignees": [{"login": "donnes", "name": "Donald"}],
+            "truncated": false
+        }),
+    );
+    rt.click("issue-label-opt-urgent");
+    rt.frame(0.2);
+    let label_edit = next_call(&rx, "source-control.updateIssue");
+    assert_eq!(label_edit["params"]["input"]["labels"], json!(["bug", "urgent"]));
+    reply(
+        &mut rt,
+        &label_edit,
+        json!({"tracker":"github","host":"github.com","scope":"donnes/monodrive","key":"12"}),
+    );
+    let label_reread = next_call(&rx, "source-control.issue");
+    // While reread is in flight, clicking another label must be ignored so it cannot overwrite the first update.
+    rt.click("issue-label-opt-triaged");
+    rt.frame(0.1);
+    assert!(
+        rx.try_iter()
+            .all(|frame| frame["params"]["id"] != "source-control.updateIssue"),
+        "label update fired while post-mutation reread was still in flight"
+    );
+    reply(
+        &mut rt,
+        &label_reread,
+        json!({
+            "tracker":"github","host":"github.com","scope":"donnes/monodrive","key":"12",
+            "displayKey":"#12","title":"Fix sync queue","url":url,
+            "state":{"name":"Open","category":"open"},"states":[{"name":"Open","category":"open"}],
+            "author":"donnes","assignees":[],"labels":["bug","urgent"],"createdAt":"2026-12-15T09:00:00Z",
+            "updatedAt":"2026-12-15T10:06:00Z","closedAt":null,"body":"Original body",
+            "commentCount":1,"comments":[],"commentsTruncated":false,"commentsCursor":null,
+            "viewerPermissions":{"setState":true,"comment":true,"edit":true,"labels":true,"assignees":true},
+            "linkedPullRequests":[]
+        }),
+    );
+    rt.click("issue-label-opt-triaged");
+    rt.frame(0.2);
+    let second_label = next_call(&rx, "source-control.updateIssue");
+    assert_eq!(
+        second_label["params"]["input"]["labels"],
+        json!(["bug", "urgent", "triaged"])
+    );
+}
+
+#[test]
 fn a_thread_at_rest_raises_nothing_so_paint_reuses_the_last_frame() {
     let mut rt = desktop_runtime();
     rt.click("thread-003");

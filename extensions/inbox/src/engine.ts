@@ -47,6 +47,7 @@ export interface Filter extends ItemScope {
   readonly reason?: Source.Reason | undefined;
   readonly state?: Source.State | undefined;
   readonly repository?: string | undefined;
+  readonly query?: string | undefined;
   readonly done?: boolean | undefined;
   readonly snoozed?: boolean | undefined;
   readonly status?: Status | undefined;
@@ -58,6 +59,7 @@ export interface Filter extends ItemScope {
 
 export type Mark =
   | { readonly _tag: "seen" }
+  | { readonly _tag: "unread" }
   | { readonly _tag: "snooze"; readonly until: string }
   | { readonly _tag: "done" }
   | { readonly _tag: "reopen" };
@@ -142,12 +144,33 @@ export const valuesOf = (
   }
 };
 
+const matchesQuery = (item: Item, query: string | undefined) => {
+  const needle = query?.trim().toLowerCase();
+  if (!needle) return true;
+  if (
+    item.title.toLowerCase().includes(needle) ||
+    item.repository.toLowerCase().includes(needle) ||
+    item.account.toLowerCase().includes(needle) ||
+    `#${item.number}`.includes(needle) ||
+    item.reason.toLowerCase().includes(needle)
+  ) {
+    return true;
+  }
+  if (item.facets) {
+    for (const values of Object.values(item.facets)) {
+      if (values.some((value) => value.toLowerCase().includes(needle))) return true;
+    }
+  }
+  return false;
+};
+
 const matchesBase = (
   item: Item,
   filter: Filter,
   projectsOf: (item: Item) => ReadonlyArray<string>,
 ) =>
   inScope(item, filter) &&
+  matchesQuery(item, filter.query) &&
   (filter.kind === undefined || item.kind === filter.kind) &&
   (filter.reason === undefined || item.reason === filter.reason) &&
   (filter.state === undefined || item.state === filter.state) &&
@@ -218,6 +241,8 @@ const marked = (item: Item, mark: Mark, now: string): Item => {
   switch (mark._tag) {
     case "seen":
       return { ...item, seenAt: now };
+    case "unread":
+      return { ...item, seenAt: null };
     case "snooze":
       return { ...item, snoozedUntil: mark.until };
     case "done":

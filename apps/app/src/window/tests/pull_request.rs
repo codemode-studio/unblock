@@ -344,3 +344,146 @@ fn live_pull_request_marks_ready_and_shows_merged_without_actions() {
     assert!(rt.find("merge-actions").is_none());
     assert!(rt.find("pr-review-open").is_none());
 }
+
+#[test]
+fn live_pull_request_inline_review_checks_edit_merge_method_and_ci_artifacts() {
+    let (mut rt, rx) = live_header();
+    linked_row(&mut rt, 7);
+    open_pull_request(&mut rt);
+    let stream = followed(&rx, 7);
+    deliver(
+        &mut rt,
+        &stream,
+        detail(
+            7,
+            json!({
+                "headSha": "abc123",
+                "mergeCapabilities": {"merge": true, "squash": true, "rebase": false},
+                "viewerPermissions": {"comment": true, "resolve": true, "verdicts": ["comment", "approve", "request-changes"], "actions": ["merge", "edit"]},
+                "checks": [
+                    {"name": "CI", "status": "failure", "required": true, "description": "failed", "url": "https://github.com/donnes/monodrive/runs/1"},
+                    {"name": "Lint", "status": "success", "description": "ok", "url": "https://github.com/donnes/monodrive/runs/2"}
+                ]
+            }),
+        ),
+    );
+
+    // Inline PR title edit calls source-control.update.
+    rt.click("pr-edit-start");
+    rt.frame(0.1);
+    rt.click("pr-edit-save");
+    rt.frame(0.2);
+    let edit = invoked(&rx, "source-control.update");
+    assert_eq!(edit["params"]["input"]["number"], 7);
+    assert!(edit["params"]["input"]["title"].is_string());
+    reply(&mut rt, &edit, json!({}));
+
+    // Passing check fetches logs on expand, and failed check log can be retried.
+    rt.click("check-1");
+    rt.frame(0.2);
+    let log_req = invoked(&rx, "source-control.checkLogs");
+    assert_eq!(log_req["params"]["input"]["check"], "Lint");
+    receive(
+        &mut rt,
+        Data::from_json(&json!({"id": log_req["id"], "error": {"message": "Temporary error"}})),
+    );
+    rt.click("check-log-retry-1");
+    rt.frame(0.2);
+    let retry_log = invoked(&rx, "source-control.checkLogs");
+    assert_eq!(retry_log["params"]["input"]["check"], "Lint");
+    reply(
+        &mut rt,
+        &retry_log,
+        json!([{"name": "Lint", "url": null, "log": "lint passed ok", "truncated": false, "detail": null}]),
+    );
+    assert!(shows(&rt, "lint passed ok"));
+
+    // Re-run failed surfaces rerun: false refusal instead of ignoring it.
+    rt.click("pr-checks-rerun-failed");
+    rt.frame(0.2);
+    let rerun = invoked(&rx, "source-control.rerunChecks");
+    reply(
+        &mut rt,
+        &rerun,
+        json!([{"name": "CI", "rerun": false, "detail": "Protected workflow cannot be re-run"}]),
+    );
+    assert!(shows(&rt, "Protected workflow cannot be re-run"));
+
+    // Code tab: author an inline review comment and submit it with source-control.review.
+    rt.click("pr-tab-code");
+    rt.frame(0.2);
+    let diff = invoked(&rx, "source-control.diff");
+    reply(
+        &mut rt,
+        &diff,
+        json!({
+            "patch": "diff --git a/src/app.ts b/src/app.ts\n--- a/src/app.ts\n+++ b/src/app.ts\n@@ -1,1 +1,2 @@\n const a = 1;\n+const b = 2;\n",
+            "truncated": false,
+            "nextCursor": null
+        }),
+    );
+    rt.click("pr-line-0-2-comment");
+    rt.frame(0.1);
+    rt.paste("Please rename b");
+    rt.frame(0.1);
+    rt.click("pr-inline-comment-add");
+    rt.frame(0.1);
+    rt.click("pr-compose");
+    rt.frame(0.2);
+    assert!(shows(&rt, "src/app.ts:2"));
+    rt.click("pr-review-submit");
+    rt.frame(0.2);
+    let review = invoked(&rx, "source-control.review");
+    assert_eq!(
+        review["params"]["input"]["comments"],
+        json!([{"path": "src/app.ts", "line": 2, "side": "new", "body": "Please rename b"}])
+    );
+    reply(&mut rt, &review, json!({"number": 7}));
+
+    // Artifacts tab loads CI workflow artifacts and downloads one.
+    rt.click("pr-tab-artifacts");
+    rt.frame(0.2);
+    let arts = invoked(&rx, "source-control.artifacts");
+    reply(
+        &mut rt,
+        &arts,
+        json!({
+            "supported": true,
+            "artifacts": [{
+                "id": "901",
+                "name": "linux-build",
+                "sizeBytes": 2048,
+                "expired": false,
+                "createdAt": "2026-12-15T10:00:00Z",
+                "expiresAt": null,
+                "workflowName": "CI",
+                "runId": "55",
+                "url": "https://github.com/donnes/monodrive/actions/runs/55"
+            }]
+        }),
+    );
+    assert!(shows(&rt, "linux-build"));
+    rt.click("pr-ci-artifact-download-901");
+    rt.frame(0.2);
+    let dl = invoked(&rx, "source-control.downloadArtifact");
+    assert_eq!(dl["params"]["input"]["artifactId"], "901");
+    reply(
+        &mut rt,
+        &dl,
+        json!({"id": "901", "name": "linux-build", "path": "/tmp/linux-build-901.zip", "sizeBytes": 2048}),
+    );
+    assert!(shows(&rt, "Saved to /tmp/linux-build-901.zip"));
+
+    // Merge confirmation exposes boolean mergeCapabilities and lets the user choose Squash.
+    rt.click("merge");
+    rt.frame(0.1);
+    assert!(rt.find("merge-method").is_some());
+    rt.click("merge-method");
+    rt.frame(0.1);
+    rt.click("merge-method-squash");
+    rt.frame(0.1);
+    rt.click("merge-confirm");
+    rt.frame(0.2);
+    let merged = invoked(&rx, "source-control.merge");
+    assert_eq!(merged["params"]["input"]["method"], "squash");
+}

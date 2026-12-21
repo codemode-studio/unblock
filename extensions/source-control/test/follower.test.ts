@@ -117,4 +117,50 @@ describe("following a pull request", () => {
     );
     expect(result).toBe(1);
   });
+
+  it("emits the recent snapshot immediately on resubscribe within ten seconds", async () => {
+    const result = await run(
+      Effect.gen(function* () {
+        const scope = yield* Effect.scope;
+        const follower = Follower.make<Read, string>(scope);
+        let reads = 0;
+        const read = Effect.suspend(() => {
+          reads++;
+          return Effect.succeed<Read>({
+            state: "open",
+            updatedAt: new Date(0).toISOString(),
+            closedAt: null,
+            read: reads,
+          });
+        });
+        const target = { owner: "github", stopped: "github is off.", read };
+        const first = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const q = yield* Queue.unbounded<Follower.Item<Read>>();
+            yield* follower.follow("github.com/donnes/monodrive#7", target).pipe(
+              Stream.runForEach((item) => Queue.offer(q, item)),
+              Effect.forkScoped,
+            );
+            return yield* Queue.take(q);
+          }),
+        );
+        const second = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const q = yield* Queue.unbounded<Follower.Item<Read>>();
+            yield* follower.follow("github.com/donnes/monodrive#7", target).pipe(
+              Stream.runForEach((item) => Queue.offer(q, item)),
+              Effect.forkScoped,
+            );
+            return yield* Queue.take(q);
+          }),
+        );
+        return {
+          first: first._tag === "pullRequest" ? first.pullRequest.read : null,
+          second: second._tag === "pullRequest" ? second.pullRequest.read : null,
+          reads,
+        };
+      }),
+    );
+    expect(result).toEqual({ first: 1, second: 1, reads: 1 });
+  });
 });

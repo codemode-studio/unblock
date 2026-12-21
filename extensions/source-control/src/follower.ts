@@ -36,6 +36,7 @@ interface Entry<A, Owner> {
 
 /** A refresh within this long of the latest read is answered from it. */
 const FRESH_MS = 10_000;
+const RECENT_MAX = 32;
 
 const reasonOf = (cause: Cause.Cause<{ readonly reason: string }>) => {
   const error = Cause.findErrorOption(cause);
@@ -50,12 +51,38 @@ const reasonOf = (cause: Cause.Cause<{ readonly reason: string }>) => {
  */
 export const make = <A extends Schedule.Read, Owner>(scope: Scope.Scope) => {
   const following = new Map<string, Entry<A, Owner>>();
+  const recent = new Map<
+    string,
+    {
+      readonly owner: Owner;
+      readonly item: Extract<Item<A>, { readonly _tag: "pullRequest" }>;
+      readonly readAt: number;
+    }
+  >();
   const taking = Semaphore.makeUnsafe(1);
+
+  const rememberRecent = (
+    key: string,
+    owner: Owner,
+    item: Extract<Item<A>, { readonly _tag: "pullRequest" }>,
+    readAt: number,
+  ) => {
+    recent.delete(key);
+    recent.set(key, { owner, item, readAt });
+    if (recent.size > RECENT_MAX) {
+      const oldest = recent.keys().next().value;
+      if (oldest !== undefined) recent.delete(oldest);
+    }
+  };
 
   const start = (key: string, target: Target<A, Owner>) =>
     Effect.gen(function* () {
       const own = yield* Scope.fork(scope);
-      const latest = yield* SubscriptionRef.make(Option.none<Item<A>>());
+      const cached = recent.get(key);
+      const initial = cached !== undefined && cached.owner === target.owner ? cached : undefined;
+      const latest = yield* SubscriptionRef.make(
+        initial !== undefined ? Option.some<Item<A>>(initial.item) : Option.none<Item<A>>(),
+      );
       const wake = yield* Queue.sliding<void>(1);
       const entry: Entry<A, Owner> = {
         owner: target.owner,
@@ -64,18 +91,27 @@ export const make = <A extends Schedule.Read, Owner>(scope: Scope.Scope) => {
         wake,
         scope: own,
         users: 1,
-        readAt: undefined,
+        readAt: initial?.readAt,
       };
       following.set(key, entry);
-      const publish = (item: Item<A>) =>
+      const publish = (item: Item<A>, readAt?: number) =>
         SubscriptionRef.update(latest, (previous) =>
           Option.isSome(previous) && JSON.stringify(previous.value) === JSON.stringify(item)
             ? previous
             : Option.some(item),
+        ).pipe(
+          Effect.tap(() =>
+            Effect.sync(() => {
+              if (item._tag === "pullRequest") {
+                rememberRecent(key, entry.owner, item, readAt ?? entry.readAt ?? 0);
+              }
+            }),
+          ),
         );
       let failedWait: number | undefined;
       const once = Effect.gen(function* () {
-        entry.readAt = yield* Clock.currentTimeMillis;
+        const startedAt = yield* Clock.currentTimeMillis;
+        entry.readAt = startedAt;
         return yield* target.read.pipe(
           Effect.matchCauseEffect({
             onFailure: (cause) =>
@@ -86,7 +122,7 @@ export const make = <A extends Schedule.Read, Owner>(scope: Scope.Scope) => {
                     return failedWait;
                   }),
             onSuccess: (pullRequest) =>
-              Effect.as(publish({ _tag: "pullRequest", pullRequest }), (now: number) => {
+              Effect.as(publish({ _tag: "pullRequest", pullRequest }, startedAt), (now: number) => {
                 failedWait = undefined;
                 return Schedule.nextRead(pullRequest, now);
               }),
@@ -94,13 +130,22 @@ export const make = <A extends Schedule.Read, Owner>(scope: Scope.Scope) => {
         );
       });
       yield* Effect.forkIn(
-        Effect.forever(
-          Effect.gen(function* () {
-            const wait = (yield* once)(yield* Clock.currentTimeMillis);
-            const woken = Queue.take(wake);
-            yield* wait === null ? woken : Effect.raceFirst(woken, Effect.sleep(wait));
-          }),
-        ),
+        Effect.gen(function* () {
+          if (initial !== undefined) {
+            const now = yield* Clock.currentTimeMillis;
+            const remaining = FRESH_MS - (now - initial.readAt);
+            if (remaining > 0) {
+              yield* Effect.raceFirst(Queue.take(wake), Effect.sleep(remaining));
+            }
+          }
+          yield* Effect.forever(
+            Effect.gen(function* () {
+              const wait = (yield* once)(yield* Clock.currentTimeMillis);
+              const woken = Queue.take(wake);
+              yield* wait === null ? woken : Effect.raceFirst(woken, Effect.sleep(wait));
+            }),
+          );
+        }),
         own,
       );
       return entry;
@@ -147,7 +192,10 @@ export const make = <A extends Schedule.Read, Owner>(scope: Scope.Scope) => {
     refresh: (key: string, options?: { readonly force?: boolean }) =>
       Effect.gen(function* () {
         const entry = following.get(key);
-        if (entry === undefined) return;
+        if (entry === undefined) {
+          if (options?.force === true) recent.delete(key);
+          return;
+        }
         if (options?.force !== true) {
           const now = yield* Clock.currentTimeMillis;
           if (entry.readAt !== undefined && now - entry.readAt < FRESH_MS) return;
@@ -156,18 +204,23 @@ export const make = <A extends Schedule.Read, Owner>(scope: Scope.Scope) => {
       }),
     /** Ends following everything whose owner is gone; its subscribers get why. */
     stop: (gone: (owner: Owner) => boolean) =>
-      Effect.forEach(
-        [...following].filter(([, entry]) => gone(entry.owner)),
-        ([key, entry]) =>
-          Effect.gen(function* () {
-            if (following.get(key) === entry) following.delete(key);
-            yield* Scope.close(entry.scope, Exit.void);
-            yield* SubscriptionRef.set(
-              entry.latest,
-              Option.some<Item<A>>({ _tag: "unavailable", reason: entry.stopped }),
-            );
-          }),
-        { discard: true },
-      ),
+      Effect.gen(function* () {
+        for (const [key, entry] of recent) {
+          if (gone(entry.owner)) recent.delete(key);
+        }
+        yield* Effect.forEach(
+          [...following].filter(([, entry]) => gone(entry.owner)),
+          ([key, entry]) =>
+            Effect.gen(function* () {
+              if (following.get(key) === entry) following.delete(key);
+              yield* Scope.close(entry.scope, Exit.void);
+              yield* SubscriptionRef.set(
+                entry.latest,
+                Option.some<Item<A>>({ _tag: "unavailable", reason: entry.stopped }),
+              );
+            }),
+          { discard: true },
+        );
+      }),
   };
 };

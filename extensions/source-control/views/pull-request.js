@@ -23,10 +23,17 @@ const VERDICT_LABELS = {
   approve: "Approve",
   "request-changes": "Request changes",
 };
+const MERGE_METHOD_LABELS = {
+  merge: "Merge commit",
+  squash: "Squash and merge",
+  rebase: "Rebase and merge",
+  "fast-forward": "Fast-forward",
+};
 const FAILED = new Set(["failure", "action-required", "cancelled"]);
 const PASSED = new Set(["success", "skipped", "neutral"]);
 const LONG_COMMENT = { characters: 1200, lines: 18, height: 320 };
 const OPEN_DIFF_LINES = 800;
+const MAX_INLINE_FILE_LINES = 400;
 
 function stateOf(input, url) {
   const key = (input.threadId ?? "page") + "-" + url;
@@ -37,11 +44,22 @@ function stateOf(input, url) {
       drafts: new Map(),
       expanded: new Set(),
       toggled: new Map(),
+      fullFiles: new Set(),
       descriptionOpen: true,
       checksOpen: null,
       commentsOpen: true,
       filter: "all",
       sort: "newest",
+      editing: false,
+      editTitle: "",
+      editBody: "",
+      editVersion: 0,
+      pendingComments: [],
+      inlineDraft: null,
+      fileFilter: "",
+      fileFilterVersion: 0,
+      mergeMethod: null,
+      mergeMethodOpen: false,
       composer: { open: false, mode: null },
       comment: { text: "", posting: false, error: null },
       review: { text: "", verdict: null, posting: false, error: null },
@@ -226,16 +244,98 @@ function header(input, state, request, trigger, wide) {
       checkout,
     }),
     col({ w: "full", px: input.pad, gap: 8, shrink: false }, [
-      label(request.title, "title", { wrap: true, selectable: true, size: 16, lineHeight: 22 }),
-      row({ w: "full", align: "center", gap: 6, minW: 0 }, [
+      state.editing
+        ? col({ key: "pr-edit-form", w: "full", gap: 8, shrink: false }, [
+            ui.textField({
+              id: "pr-edit-title",
+              name: "Pull request title",
+              placeholder: "Pull request title",
+              value: state.editTitle,
+              valueVersion: state.editVersion,
+              transient: true,
+              disabled: !!input.review.busy,
+              onChange: ({ text }) => {
+                state.editTitle = text;
+              },
+            }),
+            ui.textarea({
+              id: "pr-edit-body",
+              name: "Pull request description",
+              placeholder: "Describe this pull request",
+              value: state.editBody,
+              valueVersion: state.editVersion,
+              transient: true,
+              minH: 88,
+              maxLines: 10,
+              disabled: !!input.review.busy,
+              onChange: ({ text }) => {
+                state.editBody = text;
+              },
+            }),
+            row({ w: "full", gap: 6, justify: "end", align: "center", shrink: false }, [
+              button({
+                key: "pr-edit-cancel",
+                title: "Cancel",
+                compact: true,
+                quiet: true,
+                disabled: !!input.review.busy,
+                onPress: () => {
+                  state.editing = false;
+                },
+              }),
+              button({
+                key: "pr-edit-save",
+                title: "Save",
+                compact: true,
+                primary: true,
+                disabled: !!input.review.busy || !state.editTitle.trim(),
+                onPress: () => {
+                  const nextTitle = state.editTitle.trim();
+                  if (!nextTitle || !input.review.update) return;
+                  input.review.update({ title: nextTitle, body: state.editBody }, () => {
+                    state.editing = false;
+                  });
+                },
+              }),
+            ]),
+          ])
+        : row({ w: "full", gap: 8, align: "start", shrink: false }, [
+            label(request.title, "title", {
+              grow: 1,
+              minW: 0,
+              wrap: true,
+              selectable: true,
+              size: 16,
+              lineHeight: 22,
+            }),
+            input.review.canEdit && input.review.update
+              ? iconButton({
+                  key: "pr-edit-start",
+                  symbol: "rename",
+                  title: "Edit title and description",
+                  disabled: !!input.review.busy,
+                  onPress: () => {
+                    state.editing = true;
+                    state.editTitle = request.title ?? "";
+                    state.editBody = request.body ?? "";
+                    state.editVersion++;
+                  },
+                })
+              : null,
+          ]),
+      row({ key: "pr-author-row", w: "full", align: "center", gap: 6, minW: 0 }, [
         ui.avatar(author, "violet", 16),
         label(author, "control", { color: "text-strong", truncate: true, shrink: true }),
         updated
-          ? label("· updated " + updated.toLowerCase(), "meta", { truncate: true, shrink: true })
+          ? label("· updated " + updated.toLowerCase(), "meta", {
+              key: "pr-author-updated",
+              truncate: true,
+              shrink: true,
+            })
           : null,
-        box({ grow: 1 }),
+        box({ key: "pr-author-spacer", grow: 1 }),
         github && input.width >= 420 && !input.review.readOnly
-          ? ui.copyText({ text: command }, [
+          ? ui.copyText({ key: "pr-copy-checkout-wrap", text: command }, [
               row(
                 {
                   key: "pr-copy-checkout",
@@ -304,6 +404,7 @@ function tabsOf(input) {
 function selectTab(input, state, tab) {
   state.tab = tab;
   if (tab === "code" && !input.review.diff) input.review.loadDiff?.();
+  if (tab === "artifacts" && !input.review.artifacts) input.review.loadArtifacts?.();
 }
 
 function tabBar(input, state, request) {
@@ -441,12 +542,13 @@ function checkRow(input, state, check, index) {
           hover: "surface-hover",
           onPress: () => {
             state.check = expanded ? null : index;
-            if (!expanded && failed) input.review.loadCheckLog?.(check.name);
+            if (!expanded) input.review.loadCheckLog?.(check.name);
           },
         },
         [
           icon(symbol, color, 15),
           label(check.name, "control", { grow: 1, color: "text-strong", truncate: true }),
+          check.required ? chip("check-required-" + index, "Required") : null,
           label(check.description || check.status, "meta", {
             color: failed ? color : "text-weaker",
             truncate: true,
@@ -473,7 +575,7 @@ function checkRow(input, state, check, index) {
           })
         : null,
     ]),
-    expanded && (details || log?.error || check.url)
+    expanded && (log?.loading || details || log?.error || check.url)
       ? col(
           {
             key: "check-log-" + index,
@@ -486,25 +588,77 @@ function checkRow(input, state, check, index) {
             shrink: false,
           },
           [
+            log?.loading ? items.skeletonBar("check-log-loading-" + index, 180, 12) : null,
             log?.error
-              ? label(log.error, "meta", { w: "full", wrap: true, color: "status-danger" })
-              : null,
-            details
-              ? label(details, "reference", {
-                  w: "full",
-                  lineHeight: 19,
-                  wrap: true,
-                  selectable: true,
-                  color: "text-weak",
-                })
-              : null,
-            log?.truncated ? label("Showing the last lines", "meta") : null,
-            check.url
-              ? external(input, "check-open-" + index, check.url, "Open " + check.name, [
-                  label("Open details", "meta", { color: "text-interactive" }),
-                  icon("open-file", "text-interactive", 11),
+              ? row({ key: "check-log-error-" + index, w: "full", gap: 8, align: "center" }, [
+                  label(log.error, "meta", {
+                    grow: 1,
+                    minW: 0,
+                    wrap: true,
+                    color: "status-danger",
+                  }),
+                  input.review.loadCheckLog
+                    ? button({
+                        key: "check-log-retry-" + index,
+                        title: "Retry",
+                        compact: true,
+                        quiet: true,
+                        onPress: () => input.review.loadCheckLog(check.name),
+                      })
+                    : null,
                 ])
               : null,
+            details
+              ? col(
+                  {
+                    key: "check-log-body-" + index,
+                    w: "full",
+                    maxH: 280,
+                    scrollY: true,
+                    shrink: false,
+                  },
+                  [
+                    label(details, "reference", {
+                      w: "full",
+                      lineHeight: 19,
+                      wrap: true,
+                      selectable: true,
+                      color: "text-weak",
+                    }),
+                  ],
+                )
+              : null,
+            row(
+              {
+                key: "check-log-footer-" + index,
+                w: "full",
+                gap: 8,
+                align: "center",
+                shrink: false,
+              },
+              [
+                log?.truncated ? label("Showing the last lines", "meta") : null,
+                box({ grow: 1 }),
+                details
+                  ? ui.copyText({ text: details }, [
+                      button({
+                        key: "check-copy-" + index,
+                        title: "Copy log",
+                        symbol: "copy",
+                        compact: true,
+                        quiet: true,
+                        onPress: () => {},
+                      }),
+                    ])
+                  : null,
+                check.url
+                  ? external(input, "check-open-" + index, check.url, "Open " + check.name, [
+                      label("Open details", "meta", { color: "text-interactive" }),
+                      icon("open-file", "text-interactive", 11),
+                    ])
+                  : null,
+              ],
+            ),
           ],
         )
       : null,
@@ -514,6 +668,7 @@ function checkRow(input, state, check, index) {
 function checksSection(input, state, request) {
   const checks = request.checks ?? [];
   if (!checks.length) return null;
+  const hasFailed = checks.some((check) => FAILED.has(check.status));
   const open =
     state.checksOpen ??
     checks.some((check) => FAILED.has(check.status) || check.status === "pending");
@@ -525,7 +680,19 @@ function checksSection(input, state, request) {
       () => {
         state.checksOpen = !open;
       },
-      input.review.refreshed ? [label("Checked just now", "meta")] : [],
+      [
+        input.review.refreshed ? label("Checked just now", "meta") : null,
+        hasFailed && input.review.rerunFailedChecks
+          ? button({
+              key: "pr-checks-rerun-failed",
+              title: "Re-run failed",
+              compact: true,
+              quiet: true,
+              disabled: !!input.review.busy,
+              onPress: () => input.review.rerunFailedChecks(),
+            })
+          : null,
+      ].filter(Boolean),
     ),
     ...(open ? checks.map((check, i) => checkRow(input, state, check, i)) : []),
   ]);
@@ -627,15 +794,21 @@ function discussion(input, state, thread, index) {
           px: 4,
           radius: radius.lg,
           hover: "surface-hover",
-          onPress: () =>
-            input.standalone || input.review.readOnly
-              ? selectTab(input, state, "code")
-              : input.open({
-                  kind: "code",
-                  path,
-                  line,
-                  side: thread.side === "left" ? "old" : "new",
-                }),
+          onPress: () => {
+            if (input.standalone || input.review.readOnly) {
+              state.toggled.set(path, true);
+              state.fileFilter = "";
+              state.fileFilterVersion++;
+              selectTab(input, state, "code");
+            } else {
+              input.open({
+                kind: "code",
+                path,
+                line,
+                side: thread.side === "left" ? "old" : "new",
+              });
+            }
+          },
         },
         [
           icon("file", "icon-weak", 14),
@@ -929,6 +1102,37 @@ function timeline(input, request) {
   ];
 }
 
+function unquoteGitPath(raw) {
+  if (!raw || raw[0] !== '"' || raw.at(-1) !== '"') return raw;
+  const inner = raw.slice(1, -1);
+  const bytes = [];
+  for (let i = 0; i < inner.length; i++) {
+    if (inner[i] !== "\\") {
+      for (const byte of new TextEncoder().encode(inner[i])) bytes.push(byte);
+      continue;
+    }
+    const next = inner[++i];
+    if (next === undefined) break;
+    if (next >= "0" && next <= "7") {
+      const oct = inner.slice(i, i + 3);
+      if (/^[0-7]{3}$/.test(oct)) {
+        bytes.push(parseInt(oct, 8));
+        i += 2;
+        continue;
+      }
+    }
+    const map = { n: 10, r: 13, t: 9, b: 8, f: 12, '"': 34, "\\": 92 };
+    if (map[next] !== undefined) bytes.push(map[next]);
+    else for (const byte of new TextEncoder().encode(next)) bytes.push(byte);
+  }
+  return new TextDecoder().decode(new Uint8Array(bytes));
+}
+
+function stripDiffPrefix(raw, prefix) {
+  const path = unquoteGitPath(raw.trim());
+  return path.startsWith(prefix) ? path.slice(prefix.length) : path;
+}
+
 function parsePatch(patch) {
   const files = [];
   let file = null;
@@ -936,17 +1140,26 @@ function parsePatch(patch) {
   let newLine;
   for (const line of patch.split("\n")) {
     if (line.startsWith("diff --git ")) {
-      const path = /^diff --git "?a\/(.*?)"? "?b\/(.*?)"?$/.exec(line);
-      file = { path: path?.[2] ?? line.slice(11), additions: 0, deletions: 0, lines: [] };
+      const match = /^diff --git ("(?:\\.|[^"])*"|\S+) ("(?:\\.|[^"])*"|\S+)$/.exec(line);
+      file = {
+        path: match ? stripDiffPrefix(match[2], "b/") : line.slice(11),
+        additions: 0,
+        deletions: 0,
+        lines: [],
+      };
       files.push(file);
       oldLine = undefined;
       continue;
     }
     if (!file) continue;
+    if (oldLine === undefined && line.startsWith("rename to ")) {
+      file.path = unquoteGitPath(line.slice(10));
+      continue;
+    }
     if (oldLine === undefined && line.startsWith("+++ ")) {
-      const path = line.slice(4).split("\t")[0];
-      if (path.startsWith("b/")) file.path = path.slice(2);
-      else if (path === "/dev/null") file.deleted = true;
+      const raw = line.slice(4).split("\t")[0];
+      if (raw === "/dev/null") file.deleted = true;
+      else file.path = stripDiffPrefix(raw, "b/");
       continue;
     }
     const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
@@ -970,13 +1183,19 @@ function parsePatch(patch) {
   return files;
 }
 
-function diffLine(key, line) {
+function lineNumberAndSide(line) {
+  if (line.mark === "-") return { line: line.before, side: "old" };
+  return { line: line.after, side: "new" };
+}
+
+function diffLine(key, line, { canInlineComment, onStartComment } = {}) {
   if (line.header)
     return row(
       { key, w: "full", h: 26, px: 10, align: "center", fill: "surface-1", shrink: false },
       [label(line.header, "reference", { truncate: true })],
     );
   const tone = line.mark === "+" ? "status-success" : line.mark === "-" ? "status-danger" : null;
+  const loc = lineNumberAndSide(line);
   return row(
     {
       key,
@@ -989,6 +1208,16 @@ function diffLine(key, line) {
       fill: tone ? tone + "-bg" : undefined,
     },
     [
+      canInlineComment && loc.line
+        ? iconButton({
+            key: key + "-comment",
+            symbol: "plus",
+            title: "Comment on line " + loc.line,
+            size: 18,
+            iconSize: 10,
+            onPress: () => onStartComment(loc.line, loc.side),
+          })
+        : null,
       row({ w: 28, justify: "end", shrink: false }, [
         label(String(line.before ?? ""), "reference"),
       ]),
@@ -1001,6 +1230,85 @@ function diffLine(key, line) {
         selectable: true,
         color: tone ? "text-strong" : "text-weak",
       }),
+    ],
+  );
+}
+
+function inlineCommentEditor(input, state) {
+  const draft = state.inlineDraft;
+  if (!draft) return null;
+  const submit = (text) => {
+    const body = (text ?? draft.text).trim();
+    if (!body) return;
+    state.pendingComments = [
+      ...state.pendingComments,
+      {
+        id: "pending-" + Date.now() + "-" + state.pendingComments.length,
+        path: draft.path,
+        line: draft.line,
+        side: draft.side,
+        body,
+      },
+    ];
+    state.inlineDraft = null;
+  };
+  return col(
+    {
+      key: "pr-inline-comment-editor",
+      w: "full",
+      pad: 10,
+      gap: 8,
+      fill: "bg-weak",
+      border: "border-base",
+      borderWidth: 0.5,
+      shrink: false,
+    },
+    [
+      label(
+        "Review comment on " +
+          draft.path +
+          " L" +
+          draft.line +
+          (draft.side === "old" ? " (base)" : ""),
+        "meta",
+        { color: "text-weak" },
+      ),
+      ui.textarea({
+        id: "pr-inline-comment-input",
+        name: "Inline review comment",
+        placeholder: "Write a review comment",
+        autoFocus: true,
+        transient: true,
+        minH: 56,
+        maxLines: 8,
+        initial: draft.text,
+        onChange: ({ text }) => {
+          draft.text = text;
+        },
+        onEscape: () => {
+          state.inlineDraft = null;
+        },
+        onSubmit: ({ text }) => submit(text),
+      }),
+      row({ w: "full", gap: 6, justify: "end", align: "center", shrink: false }, [
+        button({
+          key: "pr-inline-comment-cancel",
+          title: "Cancel",
+          compact: true,
+          quiet: true,
+          onPress: () => {
+            state.inlineDraft = null;
+          },
+        }),
+        button({
+          key: "pr-inline-comment-add",
+          title: "Add to review",
+          compact: true,
+          primary: true,
+          disabled: !draft.text.trim(),
+          onPress: () => submit(),
+        }),
+      ]),
     ],
   );
 }
@@ -1021,12 +1329,11 @@ function code(input, state, request) {
           }),
       })
     : null;
-  const localBar = local
-    ? row({ w: "full", align: "center", justify: "end", shrink: false }, [local])
-    : null;
+  const localBar = () =>
+    local ? [row({ w: "full", align: "center", justify: "end", shrink: false }, [local])] : [];
   if (entry?.error && !entry.loaded)
     return [
-      ...(localBar ? [localBar] : []),
+      ...localBar(),
       ui.feedback("pr-diff-error", entry.error, {
         action: button({
           key: "pr-diff-retry",
@@ -1036,15 +1343,138 @@ function code(input, state, request) {
         }),
       }),
     ];
-  if (!entry?.loaded) return localBar ? [localBar] : [];
+  if (!entry?.loaded) return [...localBar(), items.loadingSkeleton("pr-diff-loading", "issue")];
   entry.parsed ??= parsePatch(entry.patch);
-  const files = entry.parsed;
+  const allFiles = entry.parsed;
+  const needle = state.fileFilter.trim().toLowerCase();
+  const files = needle
+    ? allFiles.filter((file) => file.path.toLowerCase().includes(needle))
+    : allFiles;
+
+  const threadsByLoc = new Map();
+  for (const thread of request.reviewThreads ?? []) {
+    if (!thread.path || !thread.line) continue;
+    const side = thread.side === "left" ? "old" : "new";
+    const key = thread.path + "\n" + side + "\n" + thread.line;
+    const list = threadsByLoc.get(key) ?? [];
+    list.push(thread);
+    threadsByLoc.set(key, list);
+  }
+  const pendingByLoc = new Map();
+  for (const pending of state.pendingComments) {
+    const key = pending.path + "\n" + pending.side + "\n" + pending.line;
+    const list = pendingByLoc.get(key) ?? [];
+    list.push(pending);
+    pendingByLoc.set(key, list);
+  }
+  const canInlineComment =
+    !input.review.readOnly &&
+    (input.review.verdicts?.length ?? 0) > 0 &&
+    !!input.review.submitReview;
+
   let budget = OPEN_DIFF_LINES;
+  const anyExpanded = files.some((file) => {
+    const auto = budget > 0;
+    budget -= file.lines.length;
+    return state.toggled.get(file.path) ?? auto;
+  });
+
+  budget = OPEN_DIFF_LINES;
   const cards = files.map((file, index) => {
     const auto = budget > 0;
     budget -= file.lines.length;
     const open = state.toggled.get(file.path) ?? auto;
     const split = file.path.lastIndexOf("/") + 1;
+    const truncatedFile =
+      file.lines.length > MAX_INLINE_FILE_LINES && !state.fullFiles.has(file.path);
+    const shownLines = truncatedFile ? file.lines.slice(0, MAX_INLINE_FILE_LINES) : file.lines;
+    const lineNodes = [];
+    if (open) {
+      if (!file.lines.length) {
+        lineNodes.push(label("No text changes", "control", { pad: 12 }));
+      } else {
+        for (let i = 0; i < shownLines.length; i++) {
+          const line = shownLines[i];
+          const loc = line.header ? null : lineNumberAndSide(line);
+          lineNodes.push(
+            diffLine("pr-line-" + index + "-" + i, line, {
+              canInlineComment,
+              onStartComment: (lineNum, side) => {
+                state.inlineDraft = { path: file.path, line: lineNum, side, text: "" };
+              },
+            }),
+          );
+          if (!loc?.line) continue;
+          const locKey = file.path + "\n" + loc.side + "\n" + loc.line;
+          const inlineThreads = threadsByLoc.get(locKey);
+          if (inlineThreads?.length) {
+            for (let t = 0; t < inlineThreads.length; t++) {
+              lineNodes.push(
+                box({ key: "pr-inline-thread-" + inlineThreads[t].id, w: "full", pad: 8 }, [
+                  discussion(input, state, inlineThreads[t], index * 1000 + t),
+                ]),
+              );
+            }
+          }
+          const queued = pendingByLoc.get(locKey);
+          if (queued?.length) {
+            for (const item of queued) {
+              lineNodes.push(
+                row(
+                  {
+                    key: "pr-pending-inline-" + item.id,
+                    w: "full",
+                    px: 10,
+                    py: 8,
+                    gap: 8,
+                    align: "center",
+                    fill: "surface-1",
+                    shrink: false,
+                  },
+                  [
+                    ui.chip({ text: "Pending", tone: "subtle" }),
+                    label(item.body, "control", { grow: 1, minW: 0, wrap: true }),
+                    iconButton({
+                      key: "pr-pending-remove-" + item.id,
+                      symbol: "delete",
+                      title: "Remove pending comment",
+                      size: 24,
+                      iconSize: 12,
+                      onPress: () => {
+                        state.pendingComments = state.pendingComments.filter(
+                          (pending) => pending.id !== item.id,
+                        );
+                      },
+                    }),
+                  ],
+                ),
+              );
+            }
+          }
+          if (
+            state.inlineDraft &&
+            state.inlineDraft.path === file.path &&
+            state.inlineDraft.line === loc.line &&
+            state.inlineDraft.side === loc.side
+          ) {
+            lineNodes.push(inlineCommentEditor(input, state));
+          }
+        }
+        if (truncatedFile) {
+          lineNodes.push(
+            row({ key: "pr-file-more-" + index, w: "full", pad: 8, justify: "center" }, [
+              button({
+                key: "pr-file-show-all-" + index,
+                title: "Show remaining " + (file.lines.length - MAX_INLINE_FILE_LINES) + " lines",
+                compact: true,
+                quiet: true,
+                onPress: () => state.fullFiles.add(file.path),
+              }),
+            ]),
+          );
+        }
+      }
+    }
     return col(
       {
         key: "pr-file-" + index,
@@ -1093,20 +1523,51 @@ function code(input, state, request) {
               : null,
           ],
         ),
-        ...(open
-          ? file.lines.length
-            ? file.lines.map((line, i) => diffLine("pr-line-" + index + "-" + i, line))
-            : [label("No text changes", "control", { pad: 12 })]
-          : []),
+        ...lineNodes,
       ],
     );
   });
   return [
     row({ key: "pr-code-header", w: "full", align: "center", gap: 8, shrink: false }, [
-      label(files.length + (files.length === 1 ? " file" : " files"), "section", { grow: 1 }),
+      label(
+        files.length +
+          (needle ? " of " + allFiles.length : "") +
+          (files.length === 1 ? " file" : " files"),
+        "section",
+        { shrink: false },
+      ),
+      allFiles.length > 1
+        ? box({ grow: 1, minW: 120 }, [
+            ui.input({
+              id: "pr-code-filter",
+              name: "Filter files",
+              placeholder: "Filter files",
+              value: state.fileFilter,
+              valueVersion: state.fileFilterVersion,
+              transient: true,
+              onChange: ({ text }) => {
+                state.fileFilter = text;
+              },
+            }),
+          ])
+        : box({ grow: 1 }),
+      allFiles.length > 1
+        ? button({
+            key: "pr-code-toggle-all",
+            title: anyExpanded ? "Collapse all" : "Expand all",
+            compact: true,
+            quiet: true,
+            onPress: () => {
+              const target = !anyExpanded;
+              for (const file of files) state.toggled.set(file.path, target);
+            },
+          })
+        : null,
       local,
     ]),
-    files.length ? null : label("No changes", "body", { color: "text-weaker" }),
+    files.length
+      ? null
+      : label(needle ? "No files match." : "No changes", "body", { color: "text-weaker" }),
     ...cards,
     entry.error
       ? ui.feedback("pr-diff-error", entry.error, {
@@ -1172,48 +1633,178 @@ function artifactsOf(request) {
   return Array.from(found.values());
 }
 
+function formatBytes(bytes) {
+  if (!Number.isFinite(bytes) || bytes < 1024) return (bytes || 0) + " B";
+  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + " KB";
+  return (bytes / (1024 * 1024)).toFixed(1) + " MB";
+}
+
 function artifacts(input, request) {
+  const ci = input.review.artifacts;
+  if (!ci && input.review.loadArtifacts) input.review.loadArtifacts();
+  const ciItems = ci?.items ?? [];
+  const downloads = input.review.downloadedArtifacts;
   const found = artifactsOf(request);
-  if (!found.length)
+  const sections = [];
+
+  if (ci?.loading) {
+    sections.push(
+      col({ key: "request-ci-artifacts-loading", w: "full", gap: 8, shrink: false }, [
+        label("CI artifacts", "section"),
+        items.loadingSkeleton("pr-artifacts-loading", "issue"),
+      ]),
+    );
+  } else if (ci?.error) {
+    sections.push(
+      ui.feedback("pr-artifacts-error", ci.error, {
+        action: input.review.loadArtifacts
+          ? button({
+              key: "pr-artifacts-retry",
+              title: "Retry",
+              compact: true,
+              onPress: () => input.review.loadArtifacts(true),
+            })
+          : null,
+      }),
+    );
+  } else if (ciItems.length) {
+    sections.push(
+      col({ key: "request-ci-artifacts", w: "full", gap: 6, shrink: false }, [
+        row({ w: "full", align: "center", gap: 8 }, [
+          label("CI artifacts", "section", { grow: 1 }),
+          input.review.loadArtifacts
+            ? iconButton({
+                key: "pr-artifacts-refresh",
+                symbol: "reload",
+                title: "Refresh CI artifacts",
+                size: 24,
+                iconSize: 12,
+                onPress: () => input.review.loadArtifacts(true),
+              })
+            : null,
+        ]),
+        ...ciItems.map((artifact) => {
+          const dl = downloads?.get(artifact.id);
+          return col(
+            {
+              key: "pr-ci-artifact-" + artifact.id,
+              w: "full",
+              px: 10,
+              py: 8,
+              gap: 6,
+              radius: radius.lg,
+              fill: "bg-weak",
+              border: "border-base",
+              borderWidth: 0.5,
+              shrink: false,
+            },
+            [
+              row({ w: "full", gap: 8, align: "center" }, [
+                icon("file", "icon-weak", 15),
+                col({ grow: 1, minW: 0, gap: 2 }, [
+                  label(artifact.name, "control", { color: "text-strong", truncate: true }),
+                  label(
+                    [artifact.workflowName, formatBytes(artifact.sizeBytes)]
+                      .filter(Boolean)
+                      .join(" · "),
+                    "meta",
+                    { truncate: true },
+                  ),
+                ]),
+                artifact.expired
+                  ? chip("artifact-expired-" + artifact.id, "Expired")
+                  : input.review.downloadArtifact
+                    ? button({
+                        key: "pr-ci-artifact-download-" + artifact.id,
+                        title: dl?.path ? "Re-download" : "Download",
+                        compact: true,
+                        disabled: !!dl?.loading,
+                        onPress: () => input.review.downloadArtifact(artifact),
+                      })
+                    : null,
+                artifact.url
+                  ? external(
+                      input,
+                      "pr-ci-artifact-open-" + artifact.id,
+                      artifact.url,
+                      "Open workflow run",
+                      [icon("open-file", "icon-weak", 12)],
+                    )
+                  : null,
+              ]),
+              dl?.error
+                ? label(dl.error, "meta", { color: "status-danger", wrap: true })
+                : dl?.path
+                  ? row({ w: "full", gap: 6, align: "center" }, [
+                      label("Saved to " + dl.path, "meta", {
+                        grow: 1,
+                        minW: 0,
+                        truncate: true,
+                        color: "status-success",
+                      }),
+                      ui.copyText({ text: dl.path }, [
+                        button({
+                          key: "pr-ci-artifact-copy-" + artifact.id,
+                          title: "Copy path",
+                          compact: true,
+                          quiet: true,
+                          onPress: () => {},
+                        }),
+                      ]),
+                    ])
+                  : null,
+            ],
+          );
+        }),
+      ]),
+    );
+  }
+
+  if (found.length) {
+    sections.push(
+      col({ key: "request-artifacts", w: "full", gap: 4, shrink: false }, [
+        ciItems.length ? label("Previews & deployments", "section") : null,
+        ...found.map((artifact, i) =>
+          external(
+            input,
+            "pr-artifact-" + i,
+            artifact.url,
+            "Open " + artifact.title,
+            [
+              icon(artifact.symbol, "icon-weak", 15),
+              col({ grow: 1, minW: 0, gap: 2 }, [
+                label(artifact.title, "control", { color: "text-strong", truncate: true }),
+                label(
+                  artifact.detail
+                    ? artifact.detail + " · " + hostOf(artifact.url)
+                    : hostOf(artifact.url),
+                  "meta",
+                  {
+                    truncate: true,
+                  },
+                ),
+              ]),
+              icon("open-file", "icon-weak", 13),
+            ],
+            { w: "full", h: 48, px: 8, gap: 10, radius: radius.lg },
+          ),
+        ),
+      ]),
+    );
+  }
+
+  if (!sections.length) {
     return [
       col(
         { key: "request-artifacts-empty", w: "full", gap: 8, pt: 24, center: true, shrink: false },
         [
           icon("globe", "icon-weak", 20),
-          label("No deployments or previews", "body", { color: "text-weaker" }),
+          label("No CI artifacts, deployments or previews", "body", { color: "text-weaker" }),
         ],
       ),
     ];
-  return [
-    col(
-      { key: "request-artifacts", w: "full", gap: 2, shrink: false },
-      found.map((artifact, i) =>
-        external(
-          input,
-          "pr-artifact-" + i,
-          artifact.url,
-          "Open " + artifact.title,
-          [
-            icon(artifact.symbol, "icon-weak", 15),
-            col({ grow: 1, minW: 0, gap: 2 }, [
-              label(artifact.title, "control", { color: "text-strong", truncate: true }),
-              label(
-                artifact.detail
-                  ? artifact.detail + " · " + hostOf(artifact.url)
-                  : hostOf(artifact.url),
-                "meta",
-                {
-                  truncate: true,
-                },
-              ),
-            ]),
-            icon("open-file", "icon-weak", 13),
-          ],
-          { w: "full", h: 48, px: 8, gap: 10, radius: radius.lg },
-        ),
-      ),
-    ),
-  ];
+  }
+  return sections;
 }
 
 function composerModes(input) {
@@ -1237,12 +1828,14 @@ function composer(input, state, request, modes) {
     ? "pr-review-body-" + owner + "-" + request.url
     : "pr-comment-body-" + owner + "-" + request.url;
   const busy = draft.posting;
+  const pendingComments = reviewing ? state.pendingComments : [];
   const needsSha = reviewing && verdict === "approve" && !request.headSha;
-  const needsBody = !reviewing || verdict !== "approve";
+  const needsBody = !reviewing || (verdict !== "approve" && pendingComments.length === 0);
   const close = () => {
     state.composer.open = false;
   };
   const done = () => {
+    if (reviewing) state.pendingComments = [];
     if ((!input.review.live || !draft.text) && state.composer.mode === mode) close();
   };
   function submit(text) {
@@ -1250,7 +1843,8 @@ function composer(input, state, request, modes) {
     if (text !== undefined) draft.text = text;
     const body = draft.text ?? "";
     if (needsBody && !body.trim()) return;
-    if (reviewing) input.review.submitReview({ verdict, body }, done, draft);
+    if (reviewing)
+      input.review.submitReview({ verdict, body, comments: pendingComments }, done, draft);
     else input.review.comment(body.trim(), done, draft);
   }
   const width = Math.max(260, Math.min(560, input.width - 2 * input.pad));
@@ -1302,6 +1896,58 @@ function composer(input, state, request, modes) {
         : reviewing
           ? box({ key: "pr-review-form" })
           : null,
+      reviewing && pendingComments.length
+        ? col(
+            {
+              key: "pr-review-pending-list",
+              w: "full",
+              gap: 4,
+              maxH: 120,
+              scrollY: true,
+              shrink: false,
+            },
+            [
+              label(
+                pendingComments.length +
+                  (pendingComments.length === 1 ? " inline comment" : " inline comments"),
+                "meta",
+              ),
+              ...pendingComments.map((item) =>
+                row(
+                  {
+                    key: "pr-review-pending-" + item.id,
+                    w: "full",
+                    px: 8,
+                    py: 4,
+                    gap: 6,
+                    align: "center",
+                    radius: radius.md,
+                    fill: "surface-1",
+                  },
+                  [
+                    label(item.path + ":" + item.line, "reference", {
+                      color: "text-weak",
+                      shrink: false,
+                    }),
+                    label(item.body, "meta", { grow: 1, minW: 0, truncate: true }),
+                    iconButton({
+                      key: "pr-review-pending-remove-" + item.id,
+                      symbol: "close",
+                      title: "Remove inline comment",
+                      size: 20,
+                      iconSize: 10,
+                      onPress: () => {
+                        state.pendingComments = state.pendingComments.filter(
+                          (pending) => pending.id !== item.id,
+                        );
+                      },
+                    }),
+                  ],
+                ),
+              ),
+            ],
+          )
+        : null,
       ui.textarea({
         id: field,
         placeholder: reviewing
@@ -1357,21 +2003,34 @@ function composer(input, state, request, modes) {
 
 function composeButton(state, modes) {
   if (!modes.length) return null;
+  const count = state.pendingComments.length;
   return box({ pin: { right: 16, bottom: 16 } }, [
-    iconButton({
-      key: "pr-compose",
-      title: modes.includes("comment") ? "Comment or review" : "Review",
-      symbol: "comment",
-      size: 32,
-      fill: "surface-floating",
-      border: "border-base",
-      borderWidth: 0.5,
-      corner: 16,
-      pressed: state.composer.open,
-      onPress: () => {
-        state.composer.open = !state.composer.open;
-      },
-    }),
+    count
+      ? button({
+          key: "pr-compose",
+          title: "Review (" + count + ")",
+          symbol: "comment",
+          compact: true,
+          primary: true,
+          onPress: () => {
+            state.composer.mode = "review";
+            state.composer.open = !state.composer.open;
+          },
+        })
+      : iconButton({
+          key: "pr-compose",
+          title: modes.includes("comment") ? "Comment or review" : "Review",
+          symbol: "comment",
+          size: 32,
+          fill: "surface-floating",
+          border: "border-base",
+          borderWidth: 0.5,
+          corner: 16,
+          pressed: state.composer.open,
+          onPress: () => {
+            state.composer.open = !state.composer.open;
+          },
+        }),
   ]);
 }
 
@@ -1526,6 +2185,13 @@ function merge(input, state) {
   const { request, blocked, busy } = input.review;
   const approved = request.reviewDecision === "approved";
   const confirm = state.confirm && !blocked && !busy;
+  const caps = request.mergeCapabilities;
+  const methods = caps
+    ? ["merge", "squash", "rebase", "fast-forward"].filter((method) => caps[method])
+    : [];
+  const chosenMethod = methods.includes(state.mergeMethod)
+    ? state.mergeMethod
+    : (methods[0] ?? null);
   return row(
     { key: "merge-actions", w: "full", minH: 60, shrink: false, align: "center", gap: 8, pad: 14 },
     [
@@ -1538,6 +2204,31 @@ function merge(input, state) {
         { grow: 1, minW: 0, wrap: true },
       ),
       ui.toolbarActions([
+        confirm && methods.length > 1
+          ? ui.select({
+              key: "merge-method",
+              title: "Merge method",
+              compact: true,
+              side: "top",
+              value: chosenMethod,
+              open: state.mergeMethodOpen,
+              disabled: !!busy,
+              options: methods.map((method) => ({
+                value: method,
+                label: MERGE_METHOD_LABELS[method] ?? method,
+              })),
+              onOpen: () => {
+                state.mergeMethodOpen = true;
+              },
+              onDismiss: () => {
+                state.mergeMethodOpen = false;
+              },
+              onSelect: (next) => {
+                state.mergeMethod = next;
+                state.mergeMethodOpen = false;
+              },
+            })
+          : null,
         confirm
           ? button({
               compact: true,
@@ -1547,6 +2238,7 @@ function merge(input, state) {
               disabled: !!busy,
               onPress: () => {
                 state.confirm = false;
+                state.mergeMethodOpen = false;
               },
             })
           : null,
@@ -1557,8 +2249,9 @@ function merge(input, state) {
           primary: !blocked,
           disabled: !!blocked || !!busy,
           onPress: () => {
-            if (confirm) input.review.merge();
+            if (confirm) input.review.merge(chosenMethod ?? undefined);
             state.confirm = !confirm;
+            state.mergeMethodOpen = false;
           },
         }),
       ]),
@@ -1589,9 +2282,20 @@ function checkoutDialog(input, state, request) {
 }
 
 function placeholder(input) {
-  const { tab, review } = input;
+  const { tab, review, now } = input;
   const link = tab.link ?? {};
   const number = link.number ?? /\/(\d+)\/?$/.exec(tab.url)?.[1];
+  const previewState =
+    link.state === "merged"
+      ? "merged"
+      : link.state === "closed"
+        ? "closed"
+        : link.state === "draft" || link.state === "open"
+          ? "open"
+          : null;
+  const previewStatus = previewState
+    ? statusOf({ state: previewState, isDraft: link.state === "draft" })
+    : null;
   return col(
     {
       key: review.loading ? "request-loading" : "request-unavailable",
@@ -1604,12 +2308,23 @@ function placeholder(input) {
         url: review.mismatch ?? tab.url,
         number: review.mismatch ? (/\/(\d+)\/?$/.exec(review.mismatch)?.[1] ?? number) : number,
         repository: link.repository ?? repositoryOf(tab.url),
-        status: null,
+        status: previewStatus,
         trigger: null,
         checkout: null,
       }),
-      col({ w: "full", px: input.pad, gap: 10, shrink: false }, [
+      col({ w: "full", px: input.pad, pb: 18, gap: 10, shrink: false }, [
         link.title ? label(link.title, "title", { wrap: true, selectable: true }) : null,
+        link.author || link.updatedAt
+          ? row({ w: "full", gap: 6, align: "center", minW: 0 }, [
+              link.author ? ui.avatar(link.author, "violet", 16) : null,
+              link.author
+                ? label(link.author, "control", { color: "text-strong", shrink: false })
+                : null,
+              link.updatedAt
+                ? label("updated " + items.age(link.updatedAt, now), "meta", { truncate: true })
+                : null,
+            ])
+          : null,
         review.error
           ? ui.feedback("pr-error", review.error, {
               action:
@@ -1622,7 +2337,9 @@ function placeholder(input) {
                     })
                   : null,
             })
-          : null,
+          : review.loading
+            ? items.loadingSkeleton("pr-loading", "pull-request")
+            : null,
       ]),
     ],
   );

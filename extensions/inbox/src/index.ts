@@ -94,6 +94,11 @@ const List = Command.make("inbox.list", {
     reason: Schema.optional(Source.Reason),
     state: Schema.optional(Source.State),
     repository: Schema.optional(Schema.String.annotate({ description: "Such as donnes/unblock." })),
+    query: Schema.optional(
+      Schema.String.check(Schema.isMaxLength(200)).annotate({
+        description: "Case-insensitive search across title, repository, number, author and labels.",
+      }),
+    ),
     project: Schema.optional(Schema.String),
     done: Schema.optional(Schema.Boolean.annotate({ description: "Include done ones." })),
     snoozed: Schema.optional(Schema.Boolean.annotate({ description: "Include snoozed ones." })),
@@ -160,6 +165,16 @@ const Refresh = Command.make("inbox.refresh", {
 const MarkSeen = Command.make("inbox.markSeen", {
   title: "Mark inbox items seen",
   description: "Until they change upstream.",
+  access: "write",
+  expose: everyone,
+  acceptsAutomations: true,
+  input: Schema.Struct({ ids: Ids }),
+  output: Marked,
+});
+
+const MarkUnread = Command.make("inbox.markUnread", {
+  title: "Mark inbox items unread",
+  description: "Marks inbox items unseen again.",
   access: "write",
   expose: everyone,
   acceptsAutomations: true,
@@ -495,6 +510,9 @@ export default Extension.make({
           });
 
     yield* Command.handle(MarkSeen, ({ ids }, caller) => marking(caller, ids, { _tag: "seen" }));
+    yield* Command.handle(MarkUnread, ({ ids }, caller) =>
+      marking(caller, ids, { _tag: "unread" }),
+    );
     yield* Command.handle(MarkDone, ({ ids }, caller) => marking(caller, ids, { _tag: "done" }));
     yield* Command.handle(Reopen, ({ ids }, caller) => marking(caller, ids, { _tag: "reopen" }));
     yield* Command.handle(Snooze, ({ ids, until }, caller) =>

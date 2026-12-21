@@ -424,6 +424,40 @@ const Refresh = Command.make("source-control.refresh", {
   output: Schema.Struct({}),
 });
 
+const Artifacts = Command.make("source-control.artifacts", {
+  title: "List pull request CI artifacts",
+  description: "Lists CI workflow run artifacts attached to a pull request's head commit.",
+  access: "read",
+  expose: agents,
+  input: Schema.Struct({
+    folder: Folder,
+    number: Schema.optional(Number),
+    url: Url,
+    viaIssue: Url,
+    headSha: Schema.optional(TrimmedNonEmptyString),
+  }),
+  output: Schema.Struct({
+    artifacts: Schema.Array(Provider.WorkflowArtifact),
+    supported: Schema.Boolean,
+  }),
+});
+
+const DownloadArtifact = Command.make("source-control.downloadArtifact", {
+  title: "Download a pull request CI artifact",
+  description: "Downloads a workflow run artifact archive into Unblock's artifacts folder.",
+  access: "write",
+  expose: human,
+  input: Schema.Struct({
+    folder: Folder,
+    number: Schema.optional(Number),
+    url: Url,
+    viaIssue: Url,
+    artifactId: TrimmedNonEmptyString,
+    name: TrimmedNonEmptyString,
+  }),
+  output: Provider.DownloadedArtifact,
+});
+
 const Followed = Schema.Union([
   Schema.TaggedStruct("pullRequest", { pullRequest: Detail }),
   Schema.TaggedStruct("unavailable", { reason: Schema.String }),
@@ -2123,6 +2157,46 @@ export default Extension.make({
           number,
         });
         return {};
+      }),
+    );
+
+    yield* Command.handle(Artifacts, (input, caller) =>
+      Effect.gen(function* () {
+        const resolved = yield* readablePull(input, caller);
+        const list = resolved.repository.provider.implementation.artifacts;
+        if (list === undefined) return { artifacts: [], supported: false };
+        let sha = input.headSha;
+        if (sha === undefined) {
+          const detail = yield* resolved.repository.connection.pullRequests
+            .getChangeRequest({ ...ref(resolved.repository), number: resolved.number })
+            .pipe(Effect.mapError(explain));
+          sha = detail.headSha ?? undefined;
+        }
+        if (sha === undefined) return { artifacts: [], supported: true };
+        const items = yield* list(
+          resolved.repository.account,
+          resolved.repository.repository,
+          sha,
+        ).pipe(Effect.mapError((error) => new Command.Failure({ reason: error.reason })));
+        return { artifacts: items, supported: true };
+      }),
+    );
+
+    yield* Command.handle(DownloadArtifact, (input, caller) =>
+      Effect.gen(function* () {
+        const resolved = yield* readablePull(input, caller);
+        const download = resolved.repository.provider.implementation.downloadArtifact;
+        if (download === undefined) {
+          return yield* new Command.Failure({
+            reason: `${resolved.repository.host} does not support downloading CI artifacts.`,
+          });
+        }
+        return yield* download(
+          resolved.repository.account,
+          resolved.repository.repository,
+          input.artifactId,
+          input.name,
+        ).pipe(Effect.mapError((error) => new Command.Failure({ reason: error.reason })));
       }),
     );
 

@@ -1,5 +1,6 @@
 const ui = require("./view");
 const {
+  anchored,
   avatar,
   box,
   button,
@@ -7,15 +8,27 @@ const {
   icon,
   iconButton,
   label,
+  menu,
+  menuItem,
   radius,
   row,
   select,
   submitField,
+  textarea,
   textField,
   toolbarActions,
+  tooltip,
   feedback,
 } = ui;
-const { markdown, age, folderFor, sameRepository, itemTab, note } = require("./review-items");
+const {
+  markdown,
+  age,
+  folderFor,
+  loadingSkeleton,
+  sameRepository,
+  itemTab,
+  note,
+} = require("./review-items");
 const reviewActions = require("./review-actions");
 const buildIssue = require("./build-issue");
 const rpc = require("./rpc");
@@ -142,11 +155,12 @@ function section(key, title, open, toggle) {
   );
 }
 
-function property(name, value) {
+function property(name, value, action = null) {
   return row({ w: "full", minH: 24, gap: 12, align: "center", shrink: false }, [
     icon(name === "Labels" ? "hash" : "account", "icon-weak", 13),
     label(name, "control", { w: 76, shrink: false }),
     row({ grow: 1, minW: 0, gap: 6, align: "center", wrap: true }, value),
+    action,
   ]);
 }
 
@@ -184,6 +198,7 @@ function eventText(event) {
 
 function eventRow(event, now, open) {
   const actor = nameOf(event.actor) ?? "Someone";
+  const summary = actor + " " + eventText(event);
   const reference = event.reference;
   const target = reference
     ? itemTab(reference.kind === "issue" ? "issue" : "pull-request", {
@@ -194,32 +209,34 @@ function eventRow(event, now, open) {
         repository: reference.repository,
       })
     : null;
-  return row(
-    {
-      key: "issue-event-" + event.id,
-      w: "full",
-      h: 26,
-      gap: 6,
-      align: "center",
-      shrink: false,
-      ...(target
-        ? {
-            role: "button",
-            label: actor + " " + eventText(event),
-            focusable: true,
-            radius: radius.md,
-            hover: "surface-hover",
-            onPress: () => open(target),
-          }
-        : {}),
-    },
-    [
-      avatar(actor, "violet", 16),
-      label(actor, "control", { color: "text-strong", weight: 500, shrink: false }),
-      label(eventText(event), "meta", { minW: 0, truncate: true }),
-      label(ago(event.createdAt, now), "meta", { shrink: false }),
-    ],
-  );
+  return tooltip({ text: summary }, [
+    row(
+      {
+        key: "issue-event-" + event.id,
+        w: "full",
+        h: 26,
+        gap: 6,
+        align: "center",
+        shrink: false,
+        ...(target
+          ? {
+              role: "button",
+              label: summary,
+              focusable: true,
+              radius: radius.md,
+              hover: "surface-hover",
+              onPress: () => open(target),
+            }
+          : {}),
+      },
+      [
+        avatar(actor, "violet", 16),
+        label(actor, "control", { color: "text-strong", weight: 500, shrink: false }),
+        label(eventText(event), "meta", { minW: 0, truncate: true }),
+        label(ago(event.createdAt, now), "meta", { shrink: false }),
+      ],
+    ),
+  ]);
 }
 
 function relatedRow(issue, pull, index, open) {
@@ -416,7 +433,15 @@ function render(input, model) {
     ? reviewActions({ ...input, review: model.review }, view, model.review.issue)
     : null;
   const author = nameOf(issue.author);
-  const comments = issue.comments ?? [];
+  const seenCommentIds = new Set();
+  const comments = [...(model.earlierComments ?? []), ...(issue.comments ?? [])].filter(
+    (comment) => {
+      if (!comment?.id) return true;
+      if (seenCommentIds.has(comment.id)) return false;
+      seenCommentIds.add(comment.id);
+      return true;
+    },
+  );
   const activity = model.activity ?? [];
   const timeline = [
     ...activity.map((event) => ({ at: event.createdAt, node: () => eventRow(event, now, open) })),
@@ -523,7 +548,85 @@ function render(input, model) {
       },
       [
         col({ key: "issue-intro", w: "full", gap: 6, shrink: false }, [
-          label(issue.title, "title", { wrap: true, selectable: true, size: 16, lineHeight: 22 }),
+          view.editing
+            ? col({ key: "issue-edit-form", w: "full", gap: 8, shrink: false }, [
+                textField({
+                  id: "issue-edit-title",
+                  name: "Issue title",
+                  placeholder: "Issue title",
+                  value: view.editTitle ?? "",
+                  valueVersion: view.editVersion ?? 0,
+                  transient: true,
+                  disabled: !!model.busy,
+                  onChange: ({ text }) => {
+                    view.editTitle = text;
+                  },
+                }),
+                textarea({
+                  id: "issue-edit-body",
+                  name: "Issue description",
+                  placeholder: "Add a description",
+                  value: view.editBody ?? "",
+                  valueVersion: view.editVersion ?? 0,
+                  transient: true,
+                  minH: 96,
+                  maxLines: 12,
+                  disabled: !!model.busy,
+                  onChange: ({ text }) => {
+                    view.editBody = text;
+                  },
+                }),
+                row({ w: "full", gap: 6, justify: "end", align: "center", shrink: false }, [
+                  button({
+                    key: "issue-edit-cancel",
+                    title: "Cancel",
+                    compact: true,
+                    quiet: true,
+                    disabled: !!model.busy,
+                    onPress: () => {
+                      view.editing = false;
+                    },
+                  }),
+                  button({
+                    key: "issue-edit-save",
+                    title: "Save",
+                    compact: true,
+                    primary: true,
+                    disabled: !!model.busy || !(view.editTitle ?? "").trim(),
+                    onPress: () => {
+                      const nextTitle = (view.editTitle ?? "").trim();
+                      if (!nextTitle || !model.updateIssue) return;
+                      model.updateIssue({ title: nextTitle, body: view.editBody ?? "" }, () => {
+                        view.editing = false;
+                      });
+                    },
+                  }),
+                ]),
+              ])
+            : row({ w: "full", gap: 8, align: "start", shrink: false }, [
+                label(issue.title, "title", {
+                  grow: 1,
+                  minW: 0,
+                  wrap: true,
+                  selectable: true,
+                  size: 16,
+                  lineHeight: 22,
+                }),
+                model.canEdit && model.updateIssue
+                  ? iconButton({
+                      key: "issue-edit-start",
+                      symbol: "rename",
+                      title: "Edit title and description",
+                      disabled: !!model.busy,
+                      onPress: () => {
+                        view.editing = true;
+                        view.editTitle = issue.title ?? "";
+                        view.editBody = issue.body ?? "";
+                        view.editVersion = (view.editVersion ?? 0) + 1;
+                      },
+                    })
+                  : null,
+              ]),
           row({ w: "full", gap: 6, align: "center", minW: 0 }, [
             author ? avatar(author, "violet", 16) : null,
             author ? label(author, "control", { color: "text-strong", shrink: false }) : null,
@@ -551,30 +654,83 @@ function render(input, model) {
         model.failure
           ? feedback("issue-action-error", model.failure, { dismiss: model.dismissFailure })
           : null,
-        issue.body
-          ? col({ key: "issue-body", w: "full", gap: 6, shrink: false }, [
-              section("issue-description", "Description", !view.hideBody, () => {
-                view.hideBody = !view.hideBody;
-              }),
-              view.hideBody
-                ? null
-                : markdown("issue-body-" + issue.url, issue.body, contentWidth, open),
-            ])
-          : null,
-        col({ key: "issue-metadata", w: "full", gap: 4, shrink: false }, [
-          property("Labels", labels.length ? labels.map(chip) : [label("None", "meta")]),
-          property(
-            "Assignees",
-            assignees.length
-              ? assignees.map((name) =>
-                  row({ gap: 6, align: "center", shrink: false }, [
-                    avatar(name, "blue", 16),
-                    label(name, "control", { color: "text-strong" }),
-                  ]),
-                )
-              : [label("None", "meta")],
-          ),
-        ]),
+        model.loading
+          ? loadingSkeleton("issue-loading", "issue")
+          : col({ key: "issue-content", w: "full", gap: 14, shrink: false }, [
+              !view.editing && issue.body
+                ? col({ key: "issue-body", w: "full", gap: 6, shrink: false }, [
+                    section("issue-description", "Description", !view.hideBody, () => {
+                      view.hideBody = !view.hideBody;
+                    }),
+                    view.hideBody
+                      ? null
+                      : markdown("issue-body-" + issue.url, issue.body, contentWidth, open),
+                  ])
+                : !view.editing && model.canEdit && model.updateIssue
+                  ? row({ key: "issue-body-empty", w: "full", align: "center" }, [
+                      button({
+                        key: "issue-add-body",
+                        title: "Add description",
+                        compact: true,
+                        quiet: true,
+                        disabled: !!model.busy,
+                        onPress: () => {
+                          view.editing = true;
+                          view.editTitle = issue.title ?? "";
+                          view.editBody = "";
+                          view.editVersion = (view.editVersion ?? 0) + 1;
+                        },
+                      }),
+                    ])
+                  : null,
+              col({ key: "issue-metadata", w: "full", gap: 4, shrink: false }, [
+                property(
+                  "Labels",
+                  labels.length ? labels.map(chip) : [label("None", "meta")],
+                  model.canLabels && model.updateIssue
+                    ? iconButton({
+                        key: "issue-edit-labels",
+                        symbol: "plus",
+                        title: "Edit labels",
+                        size: 24,
+                        iconSize: 12,
+                        pressed: view.picker === "labels",
+                        disabled: !!model.busy,
+                        onPress: () => {
+                          view.picker = view.picker === "labels" ? null : "labels";
+                          if (view.picker === "labels") model.loadCandidates?.();
+                        },
+                      })
+                    : null,
+                ),
+                property(
+                  "Assignees",
+                  assignees.length
+                    ? assignees.map((name) =>
+                        row({ gap: 6, align: "center", shrink: false }, [
+                          avatar(name, "blue", 16),
+                          label(name, "control", { color: "text-strong" }),
+                        ]),
+                      )
+                    : [label("None", "meta")],
+                  model.canAssignees && model.updateIssue
+                    ? iconButton({
+                        key: "issue-edit-assignees",
+                        symbol: "plus",
+                        title: "Edit assignees",
+                        size: 24,
+                        iconSize: 12,
+                        pressed: view.picker === "assignees",
+                        disabled: !!model.busy,
+                        onPress: () => {
+                          view.picker = view.picker === "assignees" ? null : "assignees";
+                          if (view.picker === "assignees") model.loadCandidates?.();
+                        },
+                      })
+                    : null,
+                ),
+              ]),
+            ]),
         related.length
           ? col({ key: "issue-links", w: "full", gap: 2, shrink: false }, [
               section("issue-related", "Linked pull requests", !view.hideRelated, () => {
@@ -585,32 +741,126 @@ function render(input, model) {
                 : related.map((pull, index) => relatedRow(issue, pull, index, open))),
             ])
           : null,
-        timeline.length
+        timeline.length || (!model.loading && !model.error && model.commentsCursor)
           ? col({ key: "issue-events", w: "full", gap: 8, shrink: false }, [
               section("issue-activity", "Activity", !view.hideActivity, () => {
                 view.hideActivity = !view.hideActivity;
               }),
-              ...(view.hideActivity ? [] : timeline.map((entry) => entry.node())),
-              !view.hideActivity && issue.commentsTruncated
-                ? row({ w: "full", gap: 8, align: "center" }, [
-                    label("Older comments are on the tracker.", "meta", {
-                      grow: 1,
-                      minW: 0,
-                      truncate: true,
-                    }),
+              !view.hideActivity && model.commentsCursor && model.loadEarlierComments
+                ? row({ key: "issue-earlier-comments", w: "full", gap: 8, align: "center" }, [
                     button({
-                      key: "issue-all-comments",
-                      title: "Open in browser",
+                      key: "issue-load-earlier",
+                      title: "Load earlier comments",
                       compact: true,
                       quiet: true,
-                      onPress: () => open({ kind: "browser", url: issue.url }),
+                      disabled: !!model.loadingComments,
+                      onPress: model.loadEarlierComments,
                     }),
                   ])
-                : null,
+                : !view.hideActivity && issue.commentsTruncated && !model.commentsCursor
+                  ? row({ w: "full", gap: 8, align: "center" }, [
+                      label("Older comments are on the tracker.", "meta", {
+                        grow: 1,
+                        minW: 0,
+                        truncate: true,
+                      }),
+                      button({
+                        key: "issue-all-comments",
+                        title: "Open in browser",
+                        compact: true,
+                        quiet: true,
+                        onPress: () => open({ kind: "browser", url: issue.url }),
+                      }),
+                    ])
+                  : null,
+              ...(view.hideActivity ? [] : timeline.map((entry) => entry.node())),
             ])
-          : null,
+          : !model.loading && !model.error
+            ? label("No activity yet", "meta", {
+                key: "issue-activity-empty",
+                color: "text-weaker",
+              })
+            : null,
       ],
     ),
+    view.picker === "labels" && model.canLabels && model.updateIssue
+      ? anchored(
+          {
+            anchor: "issue-edit-labels",
+            side: "bottom",
+            align: "end",
+            gap: 4,
+            onDismiss: () => {
+              view.picker = null;
+            },
+            focusReturn: "issue-edit-labels",
+          },
+          [
+            menu(
+              { key: "issue-labels-menu", width: 220, maxH: 260, label: "Labels" },
+              model.candidatesLoading
+                ? [loadingSkeleton("issue-labels-sk", "issue")]
+                : (model.candidates?.labels ?? []).length
+                  ? model.candidates.labels.map((candidate) => {
+                      const active = labels.includes(candidate.name);
+                      return menuItem({
+                        key: "issue-label-opt-" + candidate.name,
+                        title: candidate.name,
+                        marked: active,
+                        disabled: !!model.busy,
+                        onPress: () => {
+                          const next = active
+                            ? labels.filter((entry) => entry !== candidate.name)
+                            : [...labels, candidate.name];
+                          model.updateIssue({ labels: next });
+                        },
+                      });
+                    })
+                  : [label("No labels available", "meta", { pad: 8 })],
+            ),
+          ],
+        )
+      : null,
+    view.picker === "assignees" && model.canAssignees && model.updateIssue
+      ? anchored(
+          {
+            anchor: "issue-edit-assignees",
+            side: "bottom",
+            align: "end",
+            gap: 4,
+            onDismiss: () => {
+              view.picker = null;
+            },
+            focusReturn: "issue-edit-assignees",
+          },
+          [
+            menu(
+              { key: "issue-assignees-menu", width: 220, maxH: 260, label: "Assignees" },
+              model.candidatesLoading
+                ? [loadingSkeleton("issue-assignees-sk", "issue")]
+                : (model.candidates?.assignees ?? []).length
+                  ? model.candidates.assignees.map((candidate) => {
+                      const active = assignees.includes(candidate.login);
+                      return menuItem({
+                        key: "issue-assignee-opt-" + candidate.login,
+                        title: candidate.name
+                          ? candidate.login + " · " + candidate.name
+                          : candidate.login,
+                        marked: active,
+                        disabled: !!model.busy,
+                        onPress: () => {
+                          const next = active
+                            ? assignees.filter((entry) => entry !== candidate.login)
+                            : [...assignees, candidate.login];
+                          model.updateIssue({ assignees: next });
+                        },
+                      });
+                    })
+                  : [label("No assignees available", "meta", { pad: 8 })],
+            ),
+          ],
+        )
+      : null,
     model.composer ? composer(model) : null,
     actions?.overlay,
   ]);
@@ -651,6 +901,12 @@ function session({ threadId, cwd: initialCwd, tab }, call) {
   let busy = null;
   let failure = null;
   let detail;
+  let earlierComments = [];
+  let commentsCursor = null;
+  let loadingComments = false;
+  let candidates = null;
+  let candidatesLoading = false;
+  let onIssueUpdated = null;
 
   function invoke(command, input, done) {
     const id = call("command.invoke", command, input);
@@ -670,14 +926,51 @@ function session({ threadId, cwd: initialCwd, tab }, call) {
       } else {
         readError = null;
         detail = result;
+        earlierComments = [];
+        commentsCursor = result.commentsCursor ?? null;
         remember(folder, result);
+        onIssueUpdated?.(result);
       }
     });
     reading = id;
   }
 
+  function loadEarlierComments() {
+    if (detached || !folder || !url || !commentsCursor || loadingComments) return;
+    loadingComments = true;
+    const cursor = commentsCursor;
+    invoke("source-control.issueComments", { folder, issue: url, cursor }, (result, error) => {
+      loadingComments = false;
+      if (error) {
+        failure = rpc.reason(error, "Could not load earlier comments.");
+        return;
+      }
+      if (Array.isArray(result?.comments) && result.comments.length) {
+        earlierComments = [...result.comments, ...earlierComments];
+      }
+      commentsCursor = result?.nextCursor ?? null;
+    });
+  }
+
+  function loadCandidates() {
+    if (detached || !folder || candidatesLoading || candidates) return;
+    candidatesLoading = true;
+    invoke("source-control.issueCandidates", { folder }, (result, error) => {
+      candidatesLoading = false;
+      if (error) {
+        failure = rpc.reason(error, "Could not load labels and assignees.");
+        return;
+      }
+      candidates = {
+        labels: Array.isArray(result?.labels) ? result.labels : [],
+        assignees: Array.isArray(result?.assignees) ? result.assignees : [],
+        truncated: !!result?.truncated,
+      };
+    });
+  }
+
   function act(kind, command, input, after) {
-    if (busy || detached) return;
+    if (busy || (kind === "update" && reading) || detached) return;
     busy = kind;
     failure = null;
     invoke(command, input, (_, error) => {
@@ -720,17 +1013,30 @@ function session({ threadId, cwd: initialCwd, tab }, call) {
     },
     render(input, open) {
       cwd = input.cwd ?? cwd;
+      onIssueUpdated = input.onIssueUpdated ?? null;
       const threadLink = input.thread?.issues?.find((each) => sameUrl(each.url, url));
       const link = tab.link ?? {};
       const projectId = threadLink?.projectId ?? link.projectId;
       const nextFolder = input.connected !== false && folderFor(projectId, input, cwd);
       if (folder !== nextFolder) {
         folder = nextFolder;
-        detail = undefined;
+        detail = nextFolder ? detailFor(nextFolder, url) : undefined;
+        earlierComments = [];
+        commentsCursor = detail?.commentsCursor ?? null;
+        loadingComments = false;
+        candidates = null;
+        candidatesLoading = false;
         reading = null;
         readError = null;
         read();
       }
+      const fallbackState =
+        typeof link.state === "string"
+          ? {
+              name: link.state[0].toUpperCase() + link.state.slice(1),
+              category: link.state === "closed" ? "closed" : "open",
+            }
+          : null;
       const issue = {
         tracker: threadLink?.tracker ?? trackerOf(link.host),
         scope: threadLink?.scope ?? link.repository,
@@ -738,7 +1044,8 @@ function session({ threadId, cwd: initialCwd, tab }, call) {
         key: threadLink?.key ?? link.key ?? String(link.number ?? ""),
         displayKey: threadLink?.displayKey ?? link.displayKey ?? tab.title,
         title: threadLink?.title ?? link.title ?? tab.title,
-        state: null,
+        author: link.author ?? null,
+        state: fallbackState,
         ...detail,
         projectId,
         url,
@@ -749,23 +1056,52 @@ function session({ threadId, cwd: initialCwd, tab }, call) {
       const reviewIssue = issue;
       const canRead = !!folder && input.connected !== false;
       const canWrite = canRead && !!detail && !readError;
+      const perms = detail?.viewerPermissions;
+      const canSetState = canWrite && perms?.setState !== false;
+      const canComment = canWrite && perms?.comment !== false;
+      const canEdit = canWrite && perms?.edit !== false;
+      const canLabels = canWrite && perms?.labels !== false;
+      const canAssignees = canWrite && perms?.assignees !== false;
       return render(
         { ...input, now: new Date().toISOString() },
         {
           issue,
           ui: view,
           open,
+          loading: !!reading && !detail && !readError,
           activity: detail?.activity ?? detail?.events ?? [],
+          earlierComments,
+          commentsCursor,
+          loadingComments,
+          loadEarlierComments: canRead && commentsCursor ? loadEarlierComments : null,
+          candidates,
+          candidatesLoading,
+          loadCandidates: canRead ? loadCandidates : null,
+          canEdit,
+          canLabels,
+          canAssignees,
+          updateIssue: canWrite
+            ? (changes, done) =>
+                act(
+                  "update",
+                  "source-control.updateIssue",
+                  { folder, issue: url, ...changes },
+                  () => {
+                    done?.();
+                    read();
+                  },
+                )
+            : null,
           linked,
           error: readError,
           retry: canRead ? read : null,
           refresh: canRead ? read : null,
-          busy,
+          busy: busy ?? (reading ? "read" : null),
           failure,
           dismissFailure: () => {
             failure = null;
           },
-          setState: canWrite
+          setState: canSetState
             ? (state) =>
                 act("state", "source-control.setIssueState", { folder, issue: url, state }, read)
             : null,
@@ -798,12 +1134,13 @@ function session({ threadId, cwd: initialCwd, tab }, call) {
             Array.isArray(input.projects) &&
             typeof input.buildIssue === "function",
           composer:
-            canWrite || (canRead && !readError && detailFor(folder, url))
+            canComment ||
+            (canRead && !readError && detailFor(folder, url) && perms?.comment !== false)
               ? {
                   field: "issue-comment-" + (threadId ?? "page") + "-" + url,
                   name: "Comment on " + issue.displayKey,
                   draft,
-                  submit: canWrite ? submit : null,
+                  submit: canComment ? submit : null,
                 }
               : null,
           back: thread ? () => open("linked") : input.back,

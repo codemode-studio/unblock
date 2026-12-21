@@ -1,5 +1,13 @@
 const rpc = require("./rpc");
 const inboxView = require("./inbox");
+
+function inboxItemStatus(entry) {
+  return entry.doneAt ? "done" : entry.snoozedUntil ? "snoozed" : "active";
+}
+
+function inboxItemUnseenActive(entry) {
+  return !entry.seenAt && !entry.doneAt && !entry.snoozedUntil;
+}
 const { usageRows } = require("./providers");
 const { readyProvider } = require("./usage-limits");
 const {
@@ -88,7 +96,15 @@ const inbox = {
   listedInput: null,
   allCount: null,
   items: [],
+  next: null,
+  moreKey: null,
+  query: "",
+  queryVersion: 0,
+  selectedIds: new Set(),
   unread: 0,
+  unreadStream: null,
+  allStream: null,
+  allStreamSynced: false,
   counts: { active: 0, snoozed: 0, done: 0 },
   sources: [],
   selectedId: null,
@@ -96,6 +112,8 @@ const inbox = {
   listKey: null,
   refreshKey: null,
   actionKey: null,
+  actionMeta: null,
+  undo: null,
   startKey: null,
   startItem: null,
   follow: false,
@@ -298,7 +316,21 @@ function extensionChanges(events) {
     if (settings.target || settings.requested) selectMachine(null);
   }
   pages.get("extensions")?.updateStatuses(events);
-  if (currentPage === "inbox" && events.some((event) => event._tag !== "Snapshot")) fetchInbox();
+  const inboxSources = new Set([
+    "inbox",
+    "source-control",
+    ...(inbox.sources ?? []).map((s) => s.id),
+  ]);
+  if (
+    currentPage === "inbox" &&
+    events.some((event) => {
+      if (event._tag === "Snapshot") return false;
+      const id = event.status?.id ?? event.id;
+      return !id || inboxSources.has(id);
+    })
+  ) {
+    fetchInbox();
+  }
   if (!enabled(currentDialog)) currentDialog = null;
   if (!enabled(currentPage)) {
     hidePage(currentPage);
@@ -307,6 +339,8 @@ function extensionChanges(events) {
   }
   if (!hadBots && enabled("bots")) fetchBots();
   followUpdates();
+  followInboxUnread();
+  followInboxAll();
   if (!hadShortcuts && enabled("shortcuts"))
     outgoing.push({
       id: "app:shortcuts",
@@ -386,6 +420,30 @@ function openSettings(group, machine) {
   }
 }
 
+function followInboxUnread() {
+  const loaded = extensionStates.get("inbox") === "active";
+  if (loaded && !inbox.unreadStream) {
+    inbox.unreadStream = subscribe("inbox.unread", {});
+  }
+  if (!loaded && inbox.unreadStream) {
+    unsubscribe(inbox.unreadStream);
+    inbox.unreadStream = null;
+  }
+}
+
+function followInboxAll() {
+  const want = currentPage === "inbox" && extensionStates.get("inbox") === "active";
+  if (want && !inbox.allStream) {
+    inbox.allStreamSynced = false;
+    inbox.allStream = subscribe("inbox.all", {});
+  }
+  if (!want && inbox.allStream) {
+    unsubscribe(inbox.allStream);
+    inbox.allStream = null;
+    inbox.allStreamSynced = false;
+  }
+}
+
 function followUpdates() {
   const loaded = extensionStates.get("updater") === "active";
   if (loaded && !updates.key) updates.key = subscribe("updater.state", {});
@@ -427,8 +485,14 @@ function close(result) {
 }
 
 function hidePage(page) {
-  if (page === "inbox") inboxController.hide();
-  else pages.get(page)?.hide?.();
+  if (page === "inbox") {
+    inboxController.hide();
+    if (inbox.allStream) {
+      unsubscribe(inbox.allStream);
+      inbox.allStream = null;
+      inbox.allStreamSynced = false;
+    }
+  } else pages.get(page)?.hide?.();
 }
 
 function showThread() {
@@ -940,11 +1004,26 @@ function fetchInbox() {
 function listInbox() {
   if (!ctx.connected) return;
   inbox.error = null;
+  inbox.moreKey = null;
   const input = inboxView.listInput(inbox);
   inbox.global = Object.keys(input).length === 1;
   inbox.listedSource = inbox.source;
   inbox.listedInput = JSON.stringify(input);
   inbox.listKey = invoke("inbox.list", input);
+}
+
+function loadMoreInbox() {
+  if (!ctx.connected || !inbox.next || inbox.moreKey || inbox.listKey) return;
+  inbox.error = null;
+  const input = { ...inboxView.listInput(inbox), cursor: inbox.next };
+  inbox.moreKey = invoke("inbox.list", input);
+}
+
+function runInboxAction(command, input, meta = null) {
+  if (!ctx.connected || inbox.actionKey) return;
+  inbox.error = null;
+  inbox.actionMeta = meta;
+  inbox.actionKey = invoke(command, input);
 }
 
 function fetchBots() {
@@ -1600,6 +1679,7 @@ function open(page, initialProjectId) {
   }
   if (page === "inbox") {
     fetchInbox();
+    followInboxAll();
     if (!pickModel(null)) ensureProviders();
     return;
   }
@@ -1726,10 +1806,66 @@ function receive(frame) {
     return true;
   }
 
+  if (frame.id === inbox.unreadStream) {
+    if (frame.chunk && Array.isArray(frame.result)) {
+      const latest = frame.result.at(-1)?.item;
+      if (typeof latest?.count === "number") inbox.unread = latest.count;
+    } else if (frame.done || frame.error) {
+      inbox.unreadStream = null;
+    }
+    return true;
+  }
+
+  if (frame.id === inbox.allStream) {
+    if (frame.chunk && Array.isArray(frame.result)) {
+      let changed = false;
+      for (const entry of frame.result) {
+        const tag = entry?.item?._tag;
+        if (tag === "Snapshot") inbox.allStreamSynced = true;
+        else if (inbox.allStreamSynced && (tag === "Put" || tag === "Deleted")) changed = true;
+      }
+      if (
+        changed &&
+        currentPage === "inbox" &&
+        !inbox.listKey &&
+        !inbox.actionKey &&
+        !inbox.moreKey &&
+        inbox.items.length <= 50
+      ) {
+        listInbox();
+      }
+    } else if (frame.done || frame.error) {
+      inbox.allStream = null;
+      inbox.allStreamSynced = false;
+    }
+    return true;
+  }
+
   if (frame.id === inbox.choicesKey) {
     inbox.choicesKey = null;
     inbox.choices = frame.error ? null : (frame.result ?? null);
     if (JSON.stringify(inboxView.listInput(inbox)) !== inbox.listedInput) listInbox();
+    return true;
+  }
+
+  if (frame.id === inbox.moreKey) {
+    inbox.moreKey = null;
+    if (frame.error) {
+      inbox.error = rpc.reason(frame.error, "Unable to load more inbox items.");
+    } else {
+      inbox.error = null;
+      const incoming = frame.result?.items ?? [];
+      const seen = new Set(inbox.items.map((entry) => entry.id));
+      const merged = [...inbox.items];
+      for (const entry of incoming) {
+        if (!seen.has(entry.id)) {
+          seen.add(entry.id);
+          merged.push(entry);
+        }
+      }
+      inbox.items = merged;
+      inbox.next = frame.result?.next ?? null;
+    }
     return true;
   }
 
@@ -1741,6 +1877,7 @@ function receive(frame) {
       inbox.error = null;
       inbox.loaded = true;
       inbox.items = frame.result?.items ?? [];
+      inbox.next = frame.result?.next ?? null;
       if (inbox.global && typeof frame.result?.unread === "number") {
         inbox.unread = frame.result.unread;
       }
@@ -1760,8 +1897,20 @@ function receive(frame) {
         inbox.allCount = inbox.counts[inboxView.inboxStatus(inbox)] ?? inbox.items.length;
       }
       inbox.sources = frame.result?.sources ?? [];
+      const visibleIds = new Set(inbox.items.map((entry) => entry.id));
+      for (const id of inbox.selectedIds) {
+        if (!visibleIds.has(id)) inbox.selectedIds.delete(id);
+      }
       if (!inbox.items.some((entry) => entry.id === inbox.selectedId)) {
         inbox.selectedId = inbox.items[0]?.id ?? null;
+      }
+      if (
+        inbox.source !== "all" &&
+        !inbox.sources.some((s) => inboxView.sourceKey(s) === inbox.source) &&
+        !inbox.items.some((entry) => inboxView.sourceKey(entry) === inbox.source)
+      ) {
+        inbox.source = "all";
+        fetchInbox();
       }
     }
     return true;
@@ -1774,13 +1923,15 @@ function receive(frame) {
     } else {
       inbox.error = null;
       if (Array.isArray(frame.result?.sources)) inbox.sources = frame.result.sources;
-      fetchInbox();
+      if (frame.result?.read !== false) fetchInbox();
     }
     return true;
   }
 
   if (frame.id === inbox.actionKey) {
+    const meta = inbox.actionMeta;
     inbox.actionKey = null;
+    inbox.actionMeta = null;
     if (frame.error) {
       inbox.error = rpc.interrupted(frame.error)
         ? lostInbox
@@ -1788,23 +1939,58 @@ function receive(frame) {
     } else {
       inbox.error = null;
       const updated = new Map((frame.result?.items ?? []).map((entry) => [entry.id, entry]));
+      const currentIds = new Set(inbox.items.map((entry) => entry.id));
+      let restored = false;
+      for (const id of updated.keys()) {
+        if (!currentIds.has(id)) {
+          restored = true;
+          break;
+        }
+      }
+      const prevIndex = inbox.items.findIndex((entry) => entry.id === inbox.selectedId);
       const next = [];
       const status = inboxView.inboxStatus(inbox);
+      const counts = { ...inbox.counts };
+      let unreadDelta = 0;
       for (const entry of inbox.items) {
-        const replaced = updated.get(entry.id) ?? entry;
+        const replaced = updated.get(entry.id);
+        if (replaced) {
+          inbox.selectedIds.delete(entry.id);
+          const beforeStatus = inboxItemStatus(entry);
+          const afterStatus = inboxItemStatus(replaced);
+          if (beforeStatus !== afterStatus) {
+            counts[beforeStatus] = Math.max(0, (counts[beforeStatus] ?? 0) - 1);
+            counts[afterStatus] = (counts[afterStatus] ?? 0) + 1;
+          }
+          unreadDelta +=
+            (inboxItemUnseenActive(replaced) ? 1 : 0) - (inboxItemUnseenActive(entry) ? 1 : 0);
+        }
+        const current = replaced ?? entry;
         const hiddenByFilter =
-          (status === "active" && (replaced.doneAt || replaced.snoozedUntil)) ||
-          (status === "done" && !replaced.doneAt) ||
-          (status === "snoozed" && (!replaced.snoozedUntil || replaced.doneAt));
-        if (!hiddenByFilter) next.push(replaced);
+          (status === "active" && (current.doneAt || current.snoozedUntil)) ||
+          (status === "done" && !current.doneAt) ||
+          (status === "snoozed" && (!current.snoozedUntil || current.doneAt));
+        if (!hiddenByFilter) next.push(current);
       }
       inbox.items = next;
+      inbox.counts = counts;
+      if (inbox.listedSource === "all") {
+        inbox.allCount = counts[status] ?? next.length;
+      }
       if (!inbox.items.some((entry) => entry.id === inbox.selectedId)) {
-        inbox.selectedId = inbox.items[0]?.id ?? null;
+        const fallbackIndex =
+          prevIndex >= 0 ? Math.min(prevIndex, Math.max(0, inbox.items.length - 1)) : 0;
+        inbox.selectedId = inbox.items[fallbackIndex]?.id ?? null;
       }
-      if (inbox.global) {
-        inbox.unread = inbox.items.filter((entry) => !entry.seenAt && !entry.doneAt).length;
+      if (inbox.global && !inbox.unreadStream) {
+        inbox.unread = Math.max(0, inbox.unread + unreadDelta);
       }
+      if (meta?.undoLabel && updated.size > 0) {
+        inbox.undo = { label: meta.undoLabel, ids: [...updated.keys()] };
+      } else if (meta?.clearUndo) {
+        inbox.undo = null;
+      }
+      if (restored) listInbox();
     }
     return true;
   }
@@ -2234,10 +2420,15 @@ function disconnect() {
   paletteView.disconnect();
 
   inbox.listKey = null;
+  inbox.moreKey = null;
   inbox.choicesKey = null;
   inbox.refreshKey = null;
+  inbox.unreadStream = null;
+  inbox.allStream = null;
+  inbox.allStreamSynced = false;
   if (inbox.actionKey || inbox.startKey || inbox.linkRetryKey) {
     inbox.actionKey = null;
+    inbox.actionMeta = null;
     inbox.startKey = null;
     inbox.startItem = null;
     inbox.linkRetryKey = null;
@@ -2329,6 +2520,8 @@ const inboxController = inboxView({
   openExternal,
   fetchInbox,
   listInbox,
+  loadMoreInbox,
+  runInboxAction,
   pickModel,
   defaultWorkspace,
   defaultAccessMode,

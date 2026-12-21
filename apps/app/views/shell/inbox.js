@@ -12,6 +12,7 @@ const {
   icon,
   iconButton,
   iconTextButton,
+  input: textInput,
   label,
   layer,
   menu,
@@ -27,6 +28,7 @@ const {
   toolbarLayout,
   tooltip,
   track,
+  virtualRows,
   windowDrag,
 } = require("./view");
 const { snoozeTimes } = require("./time");
@@ -108,6 +110,8 @@ function listInput(inbox) {
   if (sort && sort !== inbox.choices.sorts[0].id) input.sort = sort;
   const filters = chosenFilters(inbox);
   if (Object.keys(filters).length) input.filters = filters;
+  const query = inbox.query?.trim();
+  if (query) input.query = query;
   return input;
 }
 
@@ -243,6 +247,12 @@ function sourceItemTab(item) {
     repository,
     host,
     projectId: item.project,
+    author: item.author,
+    updatedAt: item.updatedAt,
+    labels: item.labels,
+    checks: item.checks,
+    review: item.review,
+    commentCount: item.commentCount,
   });
 }
 
@@ -256,6 +266,8 @@ function createView({
   openExternal,
   fetchInbox,
   listInbox,
+  loadMoreInbox,
+  runInboxAction,
   pickModel,
   defaultWorkspace,
   defaultAccessMode,
@@ -272,6 +284,42 @@ function createView({
   let detailSession = null;
   let detailItemId = null;
   let detailStack = [];
+  let cachedProjectsKey = null;
+  let cachedProjects = [];
+  const rowSignatures = new Map();
+  let rowVersionSeq = 0;
+
+  function rowVersionFor(entry, selected, checked) {
+    const sig =
+      entry.updatedAt +
+      "\0" +
+      entry.title +
+      "\0" +
+      entry.state +
+      "\0" +
+      (entry.seenAt ?? "") +
+      "\0" +
+      (entry.doneAt ?? "") +
+      "\0" +
+      (entry.snoozedUntil ?? "") +
+      "\0" +
+      (entry.threadId ?? "") +
+      "\0" +
+      (selected ? 1 : 0) +
+      "\0" +
+      (checked ? 1 : 0);
+    const prev = rowSignatures.get(entry.id);
+    if (prev && prev.sig === sig) return prev.ver;
+    const ver = ++rowVersionSeq;
+    rowSignatures.set(entry.id, { sig, ver });
+    if (rowSignatures.size > 1000) rowSignatures.delete(rowSignatures.keys().next().value);
+    return ver;
+  }
+
+  function act(command, input, meta = null) {
+    if (runInboxAction) runInboxAction(command, input, meta);
+    else inbox.actionKey = invoke(command, input);
+  }
 
   function detachSession() {
     detailSession?.session.detach();
@@ -283,14 +331,20 @@ function createView({
   }
 
   function projectList() {
+    const a = ctx.projectById;
+    const b = ctx.projects;
+    const key = (a?.size ?? 0) + ":" + (b?.size ?? 0) + ":" + [...(b?.keys?.() ?? [])].join(",");
+    if (cachedProjectsKey === key) return cachedProjects;
     const map = new Map();
-    for (const project of ctx.projectById?.values?.() ?? []) {
+    for (const project of a?.values?.() ?? []) {
       if (project?.id) map.set(project.id, project);
     }
-    for (const project of ctx.projects?.values?.() ?? []) {
+    for (const project of b?.values?.() ?? []) {
       if (project?.id) map.set(project.id, project);
     }
-    return [...map.values()];
+    cachedProjectsKey = key;
+    cachedProjects = [...map.values()];
+    return cachedProjects;
   }
 
   function resolveFolder(projectId) {
@@ -470,10 +524,6 @@ function createView({
   }
 
   function sourceTabs(sources) {
-    if (inbox.source !== "all" && inbox.loaded && !sources.some((s) => s.key === inbox.source)) {
-      inbox.source = "all";
-      fetchInbox();
-    }
     const tabs = [{ key: "all", title: "All" }, ...sources];
     return row(
       {
@@ -728,6 +778,7 @@ function createView({
     const age = formatAge(item.updatedAt);
     const state = item.state && item.state !== "open" ? stateInfo(item) : null;
     const wake = item.snoozedUntil ? formatWake(item.snoozedUntil) : "";
+    const checked = inbox.selectedIds?.has(item.id) ?? false;
 
     return row(
       {
@@ -739,13 +790,13 @@ function createView({
         w: "full",
         px: 12,
         py: 10,
-        gap: 12,
+        gap: 10,
         align: "start",
         shrink: false,
         radius: radius.lg,
-        fill: selected ? "surface-1" : undefined,
+        fill: checked ? "surface-2" : selected ? "surface-1" : undefined,
         shadow: selected ? "raised" : undefined,
-        hover: selected ? undefined : "surface-hover",
+        hover: selected || checked ? undefined : "surface-hover",
         press: "surface-press",
         hoverTransition: 0.075,
         onPress: () => {
@@ -760,6 +811,32 @@ function createView({
         },
       },
       [
+        tooltip({ text: checked ? "Deselect" : "Select for bulk actions" }, [
+          row(
+            {
+              key: "inbox-select-" + index,
+              role: "checkbox",
+              label: (checked ? "Deselect " : "Select ") + item.ref,
+              selected: checked,
+              focusable: true,
+              w: 18,
+              h: 18,
+              mt: 1,
+              center: true,
+              shrink: false,
+              radius: radius.sm,
+              border: checked ? "text-interactive" : "border-base",
+              borderWidth: 1,
+              fill: checked ? "text-interactive" : undefined,
+              hover: checked ? undefined : "surface-hover",
+              onPress: () => {
+                if (checked) inbox.selectedIds.delete(item.id);
+                else inbox.selectedIds.add(item.id);
+              },
+            },
+            [checked ? icon("check", "text-on-inverse", 11) : null],
+          ),
+        ]),
         tooltip({ text: sourceTitle(item) }, [
           box({ pt: 1, shrink: false }, [icon(sourceGlyph(item), "icon-strong", 16)]),
         ]),
@@ -1011,10 +1088,14 @@ function createView({
                 disabled: !ctx.connected || busy,
                 onPress: () => {
                   openMenu = null;
-                  inbox.actionKey = invoke("inbox.snooze", {
-                    ids: [selected.id],
-                    until: option.until.toISOString(),
-                  });
+                  act(
+                    "inbox.snooze",
+                    {
+                      ids: [selected.id],
+                      until: option.until.toISOString(),
+                    },
+                    { undoLabel: "Snoozed " + selected.ref },
+                  );
                 },
               }),
             ),
@@ -1037,21 +1118,38 @@ function createView({
               disabled: !ctx.connected || busy,
               onPress: () => {
                 openMenu = null;
-                inbox.actionKey = invoke("inbox.markSeen", { ids: [selected.id] });
+                act("inbox.markSeen", { ids: [selected.id] });
               },
             })
-          : null,
+          : !selected.doneAt
+            ? menuItem({
+                key: "inbox-mark-unread",
+                symbol: "unread",
+                title: "Mark as unread",
+                height: 30,
+                autoFocus: true,
+                disabled: !ctx.connected || busy,
+                onPress: () => {
+                  openMenu = null;
+                  act("inbox.markUnread", { ids: [selected.id] });
+                },
+              })
+            : null,
         !selected.doneAt
           ? menuItem({
               key: "inbox-menu-mark-done",
               symbol: "done",
               title: "Mark done",
               height: 30,
-              autoFocus: !unseen,
+              autoFocus: !unseen && !!selected.doneAt,
               disabled: !ctx.connected || busy,
               onPress: () => {
                 openMenu = null;
-                inbox.actionKey = invoke("inbox.markDone", { ids: [selected.id] });
+                act(
+                  "inbox.markDone",
+                  { ids: [selected.id] },
+                  { undoLabel: "Marked " + selected.ref + " done" },
+                );
               },
             })
           : null,
@@ -1065,7 +1163,7 @@ function createView({
               disabled: !ctx.connected || busy,
               onPress: () => {
                 openMenu = null;
-                inbox.actionKey = invoke("inbox.reopen", { ids: [selected.id] });
+                act("inbox.reopen", { ids: [selected.id] }, { clearUndo: true });
               },
             })
           : null,
@@ -1284,7 +1382,11 @@ function createView({
                     ? undefined
                     : () => {
                         openMenu = null;
-                        inbox.actionKey = invoke("inbox.markDone", { ids: [selected.id] });
+                        act(
+                          "inbox.markDone",
+                          { ids: [selected.id] },
+                          { undoLabel: "Marked " + selected.ref + " done" },
+                        );
                       },
               })
             : null,
@@ -1301,7 +1403,7 @@ function createView({
                     ? undefined
                     : () => {
                         openMenu = null;
-                        inbox.actionKey = invoke("inbox.reopen", { ids: [selected.id] });
+                        act("inbox.reopen", { ids: [selected.id] }, { clearUndo: true });
                       },
               })
             : null,
@@ -1411,6 +1513,20 @@ function createView({
             height: bodyHeight,
             projects: projectList(),
             standalone: true,
+            onIssueUpdated: (updatedIssue) => {
+              if (!updatedIssue?.url) return;
+              const nextState = updatedIssue.state?.category === "closed" ? "closed" : "open";
+              inbox.items = inbox.items.map((entry) =>
+                issueView.sameUrl(entry.url, updatedIssue.url)
+                  ? {
+                      ...entry,
+                      title: updatedIssue.title ?? entry.title,
+                      state: nextState,
+                      updatedAt: updatedIssue.updatedAt ?? entry.updatedAt,
+                    }
+                  : entry,
+              );
+            },
             ...(detailStack.length ? { back: popDetail } : {}),
           },
           openFrom(current, root),
@@ -1568,7 +1684,7 @@ function createView({
               : null,
           ]),
         ]),
-        !ctx.connected && selected.source === "source-control" && selected.url && openExternal
+        selected.source === "source-control" && selected.url && openExternal
           ? row({ w: "full", px: 24, pt: 14, shrink: false }, [
               button({
                 key: "inbox-detail-external",
@@ -1601,12 +1717,39 @@ function createView({
       detachSession();
     }
     const model = selected ? pickModel(selected.project) : null;
-    const sourceErrors = inbox.sources.filter((s) => s.error);
+    const sourceErrors = [];
+    for (const source of inbox.sources) {
+      if (source.error) {
+        sourceErrors.push({
+          key: "inbox-source-error-" + source.id,
+          text: sourceTitle(source) + " · " + source.error,
+        });
+      }
+      if (Array.isArray(source.unread)) {
+        for (const issue of source.unread) {
+          sourceErrors.push({
+            key: "inbox-source-unread-" + source.id + "-" + issue.repository,
+            text: sourceTitle(source) + " · " + issue.repository + " · " + (issue.error ?? ""),
+          });
+        }
+      }
+    }
+    const lastReadAt = inbox.sources
+      .map((s) => s.readAt)
+      .filter(Boolean)
+      .toSorted()
+      .at(-1);
+    const lastSyncText = lastReadAt ? formatAge(lastReadAt) : null;
     const busy = !!inbox.actionKey || !!inbox.startKey || !!inbox.linkRetryKey;
     const filterCount = Object.keys(chosenFilters(inbox)).length;
+    const hasQuery = !!inbox.query?.trim();
+    const unseenVisibleIds = visibleItems
+      .filter((entry) => !entry.seenAt && !entry.doneAt)
+      .map((entry) => entry.id);
+    const selectedBulkIds = [...(inbox.selectedIds ?? [])];
     const registered = inbox.choices?.sources;
     const empty =
-      !inbox.loaded || visibleItems.length
+      !inbox.loaded || visibleItems.length || filterCount > 0 || hasQuery
         ? null
         : registered?.length === 0
           ? emptyStates.sources
@@ -1650,6 +1793,13 @@ function createView({
           ]),
           empty ? null : sourceTabs(sources),
           box({ grow: 1, minW: 8 }),
+          !empty && lastSyncText
+            ? label(
+                lastSyncText === "Now" ? "Synced just now" : "Synced " + lastSyncText + " ago",
+                "meta",
+                { key: "inbox-last-sync", color: "text-weaker", shrink: false },
+              )
+            : null,
           empty
             ? null
             : toolbarActions([
@@ -1702,12 +1852,50 @@ function createView({
         ? col(
             { key: "inbox-source-errors", w: "full", px: 20, pt: 8, gap: 4, shrink: false },
             sourceErrors.map((source) =>
-              label(sourceTitle(source) + " · " + source.error, "meta", {
-                key: "inbox-source-error-" + source.id,
+              label(source.text, "meta", {
+                key: source.key,
                 color: "status-warning",
                 wrap: true,
               }),
             ),
+          )
+        : null,
+      inbox.undo
+        ? row(
+            {
+              key: "inbox-undo-banner",
+              w: "full",
+              px: 20,
+              py: 6,
+              gap: 8,
+              align: "center",
+              fill: "surface-1",
+              shrink: false,
+            },
+            [
+              label(inbox.undo.label, "meta", { grow: 1, minW: 0, truncate: true }),
+              button({
+                key: "inbox-undo-action",
+                title: "Undo",
+                compact: true,
+                disabled: !ctx.connected || busy,
+                onPress: () => {
+                  const ids = inbox.undo?.ids ?? [];
+                  inbox.undo = null;
+                  if (ids.length) act("inbox.reopen", { ids }, { clearUndo: true });
+                },
+              }),
+              iconButton({
+                key: "inbox-undo-dismiss",
+                symbol: "close",
+                title: "Dismiss",
+                size: 22,
+                iconSize: 11,
+                onPress: () => {
+                  inbox.undo = null;
+                },
+              }),
+            ],
           )
         : null,
       empty
@@ -1727,18 +1915,201 @@ function createView({
                 key: "inbox-list",
                 w: listWidth,
                 h: "full",
-                pad: 10,
-                gap: 2,
-                scrollY: true,
                 shrink: false,
               },
-              visibleItems.length
-                ? visibleItems.map((entry, index) =>
-                    inboxRow(entry, index, entry.id === selected?.id),
-                  )
-                : inbox.loaded
-                  ? [label("All clear.", "meta", { pad: 8 })]
-                  : [],
+              [
+                row(
+                  {
+                    key: "inbox-search-bar",
+                    w: "full",
+                    px: 10,
+                    pt: 10,
+                    pb: 4,
+                    gap: 6,
+                    align: "center",
+                    shrink: false,
+                  },
+                  [
+                    box({ grow: 1, minW: 0 }, [
+                      textInput({
+                        id: "inbox-search",
+                        name: "Search inbox",
+                        placeholder: "Search inbox",
+                        value: inbox.query ?? "",
+                        valueVersion: inbox.queryVersion ?? 0,
+                        transient: true,
+                        onChange: ({ text }) => {
+                          inbox.query = text;
+                          listInbox();
+                        },
+                      }),
+                    ]),
+                    hasQuery
+                      ? iconButton({
+                          key: "inbox-search-clear",
+                          symbol: "close",
+                          title: "Clear search",
+                          size: 26,
+                          iconSize: 12,
+                          onPress: () => {
+                            inbox.query = "";
+                            inbox.queryVersion = (inbox.queryVersion ?? 0) + 1;
+                            listInbox();
+                          },
+                        })
+                      : null,
+                    unseenVisibleIds.length > 1 && selectedBulkIds.length === 0
+                      ? button({
+                          key: "inbox-mark-all-read",
+                          title: "Mark all read",
+                          compact: true,
+                          quiet: true,
+                          disabled: !ctx.connected || busy,
+                          onPress: () =>
+                            act("inbox.markSeen", { ids: unseenVisibleIds.slice(0, 100) }),
+                        })
+                      : null,
+                  ],
+                ),
+                selectedBulkIds.length > 0
+                  ? row(
+                      {
+                        key: "inbox-bulk-bar",
+                        w: "full",
+                        px: 10,
+                        py: 6,
+                        gap: 6,
+                        align: "center",
+                        fill: "surface-1",
+                        shrink: false,
+                      },
+                      [
+                        label(selectedBulkIds.length + " selected", "meta", {
+                          grow: 1,
+                          minW: 0,
+                          truncate: true,
+                        }),
+                        button({
+                          key: "inbox-bulk-read",
+                          title: "Read",
+                          compact: true,
+                          quiet: true,
+                          disabled: !ctx.connected || busy,
+                          onPress: () => act("inbox.markSeen", { ids: selectedBulkIds }),
+                        }),
+                        button({
+                          key: "inbox-bulk-done",
+                          title: "Done",
+                          compact: true,
+                          disabled: !ctx.connected || busy,
+                          onPress: () =>
+                            act(
+                              "inbox.markDone",
+                              { ids: selectedBulkIds },
+                              {
+                                undoLabel:
+                                  "Marked " +
+                                  selectedBulkIds.length +
+                                  (selectedBulkIds.length === 1 ? " item" : " items") +
+                                  " done",
+                              },
+                            ),
+                        }),
+                        iconButton({
+                          key: "inbox-bulk-clear",
+                          symbol: "close",
+                          title: "Clear selection",
+                          size: 22,
+                          iconSize: 11,
+                          onPress: () => inbox.selectedIds.clear(),
+                        }),
+                      ],
+                    )
+                  : null,
+                visibleItems.length
+                  ? virtualRows(
+                      {
+                        instantHeight: true,
+                        navigate: "adjacentRow",
+                      },
+                      {
+                        key: "inbox-rows",
+                        scrollY: false,
+                        shrink: false,
+                        count: visibleItems.length,
+                        estimatedRowHeight: 88,
+                        version: [
+                          inbox.source,
+                          inbox.query,
+                          inbox.selectedId,
+                          selectedBulkIds.length,
+                          visibleItems.length,
+                          busy,
+                        ],
+                        rowKey: (index) => visibleItems[index].id,
+                        rowVersions: visibleItems.map((entry) =>
+                          rowVersionFor(
+                            entry,
+                            entry.id === selected?.id,
+                            inbox.selectedIds.has(entry.id),
+                          ),
+                        ),
+                        renderRow: (index) =>
+                          box({ w: "full", px: 10, py: 1, shrink: false }, [
+                            inboxRow(
+                              visibleItems[index],
+                              index,
+                              visibleItems[index].id === selected?.id,
+                            ),
+                          ]),
+                      },
+                      [],
+                      inbox.next && loadMoreInbox
+                        ? row({ key: "inbox-load-more-row", w: "full", py: 8, justify: "center" }, [
+                            button({
+                              key: "inbox-load-more",
+                              title: "Load more",
+                              compact: true,
+                              quiet: true,
+                              disabled: !ctx.connected || !!inbox.moreKey,
+                              onPress: loadMoreInbox,
+                            }),
+                          ])
+                        : undefined,
+                    )
+                  : col(
+                      {
+                        key: "inbox-list-empty",
+                        w: "full",
+                        grow: 1,
+                        minH: 0,
+                        pad: 16,
+                        gap: 8,
+                      },
+                      inbox.loaded
+                        ? filterCount > 0 || hasQuery
+                          ? [
+                              label("No matching items.", "meta"),
+                              button({
+                                key: "inbox-clear-filters",
+                                title: "Clear filters",
+                                compact: true,
+                                quiet: true,
+                                onPress: () => {
+                                  inbox.query = "";
+                                  inbox.queryVersion = (inbox.queryVersion ?? 0) + 1;
+                                  inbox.views = {
+                                    ...inbox.views,
+                                    [inbox.source]: { ...viewOf(inbox), filters: {} },
+                                  };
+                                  listInbox();
+                                },
+                              }),
+                            ]
+                          : [label("All clear.", "meta")]
+                        : [],
+                    ),
+              ],
             ),
             dragHandle(
               {
@@ -1802,4 +2173,4 @@ function createView({
   return { render: renderInbox, receive, disconnect, hide };
 }
 
-module.exports = Object.assign(createView, { scopeOf, listInput, inboxStatus });
+module.exports = Object.assign(createView, { scopeOf, sourceKey, listInput, inboxStatus });

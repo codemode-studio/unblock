@@ -21,6 +21,24 @@ const blankDraft = () => ({ title: "", body: "", base: "", draft: false, revisio
 const unconfirmed = "Couldn’t confirm the post. Check the pull request before posting again.";
 const posts = new Map();
 const diffs = new Map();
+const requests = new Map();
+
+function requestCacheKey(folder, number, named) {
+  return folder + "\n" + number + "\n" + (named ?? "");
+}
+
+function cachedRequest(folder, number, named) {
+  if (!folder || !number) return null;
+  return requests.get(requestCacheKey(folder, number, named)) ?? null;
+}
+
+function rememberRequest(folder, number, named, value) {
+  if (!folder || !number || !value) return;
+  const key = requestCacheKey(folder, number, named);
+  requests.delete(key);
+  requests.set(key, value);
+  if (requests.size > 64) requests.delete(requests.keys().next().value);
+}
 
 function receivePost(frame) {
   const post = posts.get(frame.id);
@@ -63,6 +81,9 @@ function session({ threadId, cwd, tab }, call, interrupt) {
   const pending = new Map();
   const logs = new Map();
   let logsHead = null;
+  let artifactState = null;
+  let artifactHead = null;
+  const downloadedArtifacts = new Map();
   let form = null;
   let loadingDiff = null;
 
@@ -83,10 +104,12 @@ function session({ threadId, cwd, tab }, call, interrupt) {
     if (stream) interrupt(stream);
     stream = null;
     number = next;
-    request = null;
+    request = next && folder ? cachedRequest(folder, next, named) : null;
     unavailable = null;
     mismatch = null;
     logs.clear();
+    artifactState = null;
+    artifactHead = null;
     if (next && folder)
       stream = call("stream.subscribe", "source-control.pullRequest", {
         folder,
@@ -248,8 +271,11 @@ function session({ threadId, cwd, tab }, call, interrupt) {
         }
         const head = next.headSha ?? next.updatedAt;
         if (head !== logsHead) logs.clear();
+        if (head !== artifactHead) artifactState = null;
         logsHead = head;
+        artifactHead = head;
         request = next;
+        rememberRequest(folder, number, named, next);
         unavailable = null;
         mismatch = null;
       } else if (item?._tag === "unavailable") {
@@ -296,7 +322,8 @@ function session({ threadId, cwd, tab }, call, interrupt) {
       blocked: request?.mergeBlocked,
       logs: Array.from(logs.values()),
       loadCheckLog(name) {
-        if (viaIssue || logs.has(name) || !canAct()) return;
+        const existing = logs.get(name);
+        if (viaIssue || (existing && !existing.error) || !canAct()) return;
         logs.set(name, { name, loading: true });
         invoke("source-control.checkLogs", requestInput({ check: name }), (result, error) => {
           if (error) logs.set(name, { name, error: rpc.reason(error, "Could not read the log.") });
@@ -305,13 +332,95 @@ function session({ threadId, cwd, tab }, call, interrupt) {
       },
       rerunCheck: viaIssue
         ? null
-        : (check) => act("rerun", "source-control.rerunChecks", { check: check.name }),
+        : (check) =>
+            act("rerun", "source-control.rerunChecks", { check: check.name }, (outcomes) => {
+              const refused = Array.isArray(outcomes)
+                ? outcomes.find((entry) => entry && entry.rerun === false)
+                : null;
+              if (refused) {
+                failure = refused.detail || "Could not re-run " + refused.name + ".";
+              }
+            }),
+      rerunFailedChecks: viaIssue
+        ? null
+        : () =>
+            act("rerun", "source-control.rerunChecks", {}, (outcomes) => {
+              const refused = Array.isArray(outcomes)
+                ? outcomes.filter((entry) => entry && entry.rerun === false)
+                : [];
+              if (refused.length) {
+                failure =
+                  refused[0].detail ||
+                  "Could not re-run " + refused.map((entry) => entry.name).join(", ") + ".";
+              }
+            }),
+      artifacts: artifactState,
+      downloadedArtifacts,
+      loadArtifacts(force = false) {
+        if (!canAct()) return;
+        if (!force && (artifactState?.loading || artifactState?.loaded)) return;
+        const headSha = request.headSha;
+        artifactState = {
+          items: artifactState?.items ?? [],
+          loading: true,
+          loaded: false,
+          supported: true,
+          error: null,
+        };
+        invoke(
+          "source-control.artifacts",
+          requestInput(headSha ? { headSha } : {}),
+          (result, error) => {
+            if (error) {
+              artifactState = {
+                items: [],
+                loading: false,
+                loaded: false,
+                supported: true,
+                error: rpc.reason(error, "Could not load workflow artifacts."),
+              };
+              return;
+            }
+            artifactState = {
+              items: Array.isArray(result?.artifacts) ? result.artifacts : [],
+              loading: false,
+              loaded: true,
+              supported: result?.supported !== false,
+              error: null,
+            };
+          },
+        );
+      },
+      downloadArtifact: (artifact) => {
+        if (!canAct() || !artifact?.id || downloadedArtifacts.get(artifact.id)?.loading) return;
+        downloadedArtifacts.set(artifact.id, { loading: true });
+        invoke(
+          "source-control.downloadArtifact",
+          requestInput({ artifactId: artifact.id, name: artifact.name }),
+          (result, error) => {
+            if (error) {
+              downloadedArtifacts.set(artifact.id, {
+                error: rpc.reason(error, "Could not download artifact."),
+              });
+              return;
+            }
+            downloadedArtifacts.set(artifact.id, {
+              path: result?.path ?? "",
+              sizeBytes: result?.sizeBytes ?? artifact.sizeBytes,
+            });
+          },
+        );
+      },
       canReady: open && request.isDraft && permissions?.actions?.includes("ready") !== false,
       canDraft: open && !request.isDraft && permissions?.actions?.includes("draft") !== false,
+      canEdit: open && permissions?.actions?.includes("edit") !== false,
       verdicts: open ? (permissions?.verdicts ?? ["comment"]) : [],
       canComment: !viaIssue && !!request && permissions?.comment !== false,
       canResolve: !viaIssue && permissions?.resolve !== false,
       refresh: viaIssue ? retry : () => act("refresh", "source-control.refresh", { force: true }),
+      update: viaIssue
+        ? null
+        : (changes, done) => act("update", "source-control.update", changes, done),
       link:
         !linked && !viaIssue && threadId && request?.url
           ? () => act("link", "threads.linkPullRequest", { threadId, pullRequest: request.url })
@@ -341,17 +450,31 @@ function session({ threadId, cwd, tab }, call, interrupt) {
           resolved: !thread.isResolved,
         }),
       comment: (body, done, draft) => post(draft, "source-control.respond", { body }, done),
-      submitReview: ({ verdict, body }, done, draft) => {
+      submitReview: ({ verdict, body, comments }, done, draft) => {
+        const inline = Array.isArray(comments)
+          ? comments.map(({ path, line, startLine, side, body: text }) => ({
+              path,
+              line,
+              ...(startLine ? { startLine } : {}),
+              ...(side ? { side } : {}),
+              body: text,
+            }))
+          : [];
         const input = {
           verdict,
           ...(verdict === "approve" ? { expectedHeadSha: request.headSha } : {}),
           ...(body.trim() ? { body: body.trim() } : {}),
+          ...(inline.length ? { comments: inline } : {}),
         };
         if (draft) post(draft, "source-control.review", input, done);
         else act("review", "source-control.review", input, done);
       },
       setReady: (ready) => act("ready", "source-control.update", { ready }),
-      merge: () => act("merge", "source-control.merge", { expectedHeadSha: request.headSha }),
+      merge: (method) =>
+        act("merge", "source-control.merge", {
+          expectedHeadSha: request.headSha,
+          ...(method ? { method } : {}),
+        }),
       diff: currentDiff(),
       loadDiff: () => loadDiff(false),
       loadMoreDiff: () => loadDiff(true),

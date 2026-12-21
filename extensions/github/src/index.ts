@@ -10,6 +10,7 @@ import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
+import * as Artifacts from "./artifacts.ts";
 import * as Gh from "./gh.ts";
 import * as Repositories from "./repositories.ts";
 
@@ -135,6 +136,21 @@ export default Extension.make({
           }).pipe(Effect.provide(platform)),
         repositories: (account, query) =>
           Effect.flatMap(apiUrl, (url) => listRepositories(account, url, query)),
+        artifacts: (account, repository, headSha) =>
+          Effect.flatMap(apiUrl, (url) =>
+            Artifacts.listArtifacts(account, url, repository, headSha),
+          ),
+        downloadArtifact: (account, repository, artifactId, name) =>
+          Effect.flatMap(apiUrl, (url) =>
+            Artifacts.downloadArtifact(
+              account,
+              url,
+              repository,
+              artifactId,
+              name,
+              NodePath.join(dataFolder, "artifacts"),
+            ),
+          ),
       },
     });
   }),

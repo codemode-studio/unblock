@@ -765,4 +765,35 @@ describe("inbox engine", () => {
         expect(removed.items).toHaveLength(0);
       }),
     ));
+
+  it("filters by query across title, number and facets, and toggles unread back on", () =>
+    run(
+      Effect.gen(function* () {
+        const source = fakeSource("source-control");
+        source.lists([
+          found(11, "2026-12-15T10:00:00Z", {
+            title: "Fix macOS tooltip alignment",
+            facets: { label: ["ui"] },
+          }),
+          found(22, "2026-12-15T09:00:00Z", {
+            title: "Upgrade database pool",
+            facets: { label: ["backend"] },
+          }),
+        ]);
+        const { engine } = yield* setup({ sources: [source.contribution], background: 0 });
+        yield* engine.read(false);
+        const byTitle = yield* engine.list({ query: "tooltip", limit: 10 });
+        expect(byTitle.items.map((item) => item.number)).toEqual([11]);
+        const byFacet = yield* engine.list({ query: "backend", limit: 10 });
+        expect(byFacet.items.map((item) => item.number)).toEqual([22]);
+        const byNumber = yield* engine.list({ query: "#11", limit: 10 });
+        expect(byNumber.items.map((item) => item.number)).toEqual([11]);
+
+        const id = byTitle.items[0]!.id;
+        yield* engine.mark([id], { _tag: "seen" });
+        expect((yield* engine.list({ limit: 10 })).unread).toBe(1);
+        yield* engine.mark([id], { _tag: "unread" });
+        expect((yield* engine.list({ limit: 10 })).unread).toBe(2);
+      }),
+    ));
 });

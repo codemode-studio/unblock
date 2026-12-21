@@ -6,6 +6,7 @@ import {
   IssueListSort,
   IssueListState,
   IssueState,
+  IssueViewerPermissions,
   TrimmedNonEmptyString,
 } from "@unblock/orchestration-contracts";
 import type {
@@ -28,6 +29,7 @@ const IssueName = TrimmedNonEmptyString.check(Schema.isMaxLength(2_048)).annotat
 });
 const Text = Schema.String.check(Schema.isPattern(/\S/), Schema.isMaxLength(65_536));
 const agents = ["palette", "cli", "agent"] as const;
+const human = ["palette", "cli"] as const;
 
 const Identity = {
   tracker: Schema.String,
@@ -65,6 +67,8 @@ const Detail = Schema.Struct({
     }),
   ),
   commentsTruncated: Schema.Boolean,
+  commentsCursor: Schema.optional(Schema.NullOr(Schema.String)),
+  viewerPermissions: Schema.optional(IssueViewerPermissions),
   linkedPullRequests: Schema.Array(
     Schema.Struct({
       url: Schema.String,
@@ -160,6 +164,71 @@ const SetState = Command.make("source-control.setIssueState", {
   expose: agents,
   input: Schema.Struct({ folder: Folder, issue: IssueName, state: TrimmedNonEmptyString }),
   output: Written,
+});
+
+const Update = Command.make("source-control.updateIssue", {
+  title: "Edit an issue",
+  description: "Updates an issue's title, body, labels or assignees.",
+  access: "destructive",
+  expose: agents,
+  input: Schema.Struct({
+    folder: Folder,
+    issue: IssueName,
+    title: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(1_024))),
+    body: Schema.optional(Schema.String.check(Schema.isMaxLength(65_536))),
+    labels: Schema.optional(Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(50))),
+    assignees: Schema.optional(Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(25))),
+  }),
+  output: Written,
+});
+
+const Candidates = Command.make("source-control.issueCandidates", {
+  title: "List issue label and assignee candidates",
+  description: "Labels and assignees that can be applied to issues in folder's repository.",
+  access: "read",
+  expose: human,
+  input: Schema.Struct({
+    folder: Folder,
+    query: Schema.optional(Schema.String.check(Schema.isMaxLength(200))),
+  }),
+  output: Schema.Struct({
+    labels: Schema.Array(
+      Schema.Struct({
+        name: Schema.String,
+        color: Schema.NullOr(Schema.String),
+      }),
+    ),
+    assignees: Schema.Array(
+      Schema.Struct({
+        login: Schema.String,
+        name: Schema.NullOr(Schema.String),
+      }),
+    ),
+    truncated: Schema.Boolean,
+  }),
+});
+
+const Comments = Command.make("source-control.issueComments", {
+  title: "Read earlier issue comments",
+  description: "Loads an earlier page of comments on an issue using commentsCursor.",
+  access: "read",
+  expose: human,
+  input: Schema.Struct({
+    folder: Folder,
+    issue: IssueName,
+    cursor: TrimmedNonEmptyString.check(Schema.isMaxLength(4_096)),
+  }),
+  output: Schema.Struct({
+    comments: Schema.Array(
+      Schema.Struct({
+        id: Schema.String,
+        author: Schema.NullOr(Schema.String),
+        body: Schema.String,
+        createdAt: Schema.String,
+      }),
+    ),
+    nextCursor: Schema.NullOr(Schema.String),
+  }),
 });
 
 /** A repository as the source-control commands resolve it for a folder. */
@@ -314,6 +383,8 @@ export const register = Effect.fnUntraced(function* (resolve: {
           createdAt: comment.createdAt,
         })),
         commentsTruncated: detail.commentsCursor !== null || detail.commentsUnavailable === true,
+        commentsCursor: detail.commentsCursor,
+        viewerPermissions: detail.viewerPermissions,
         linkedPullRequests: detail.linkedPullRequests.map((pullRequest) => ({
           url: pullRequest.url,
           title: pullRequest.title,
@@ -377,6 +448,86 @@ export const register = Effect.fnUntraced(function* (resolve: {
       const target = yield* locate(repository, issue);
       yield* setState({ ...target, state }).pipe(Effect.mapError(explain));
       return { tracker: tracker.kind, host: target.host, scope: target.scope, key: target.key };
+    }),
+  );
+
+  yield* Command.handle(Update, ({ folder, issue, title, body, labels, assignees }, caller) =>
+    Effect.gen(function* () {
+      if (
+        title === undefined &&
+        body === undefined &&
+        labels === undefined &&
+        assignees === undefined
+      ) {
+        return yield* new Command.Failure({
+          reason: "Provide at least one of title, body, labels or assignees to update.",
+        });
+      }
+      const { repository, tracker } = yield* open(folder, caller);
+      const update = tracker.update;
+      if (update === undefined) return yield* unable(tracker, "edit issues");
+      if ((title !== undefined || body !== undefined) && !tracker.capabilities.edit) {
+        return yield* unable(tracker, "edit an issue's title or body");
+      }
+      if (labels !== undefined && !tracker.capabilities.labels) {
+        return yield* unable(tracker, "edit an issue's labels");
+      }
+      if (assignees !== undefined && !tracker.capabilities.assignees) {
+        return yield* unable(tracker, "edit an issue's assignees");
+      }
+      const target = yield* locate(repository, issue);
+      yield* update({
+        ...target,
+        ...(title === undefined ? {} : { title }),
+        ...(body === undefined ? {} : { body }),
+        ...(labels === undefined ? {} : { labels }),
+        ...(assignees === undefined ? {} : { assignees }),
+      }).pipe(Effect.mapError(explain));
+      return { tracker: tracker.kind, host: target.host, scope: target.scope, key: target.key };
+    }),
+  );
+
+  yield* Command.handle(Candidates, ({ folder, query }, caller) =>
+    Effect.gen(function* () {
+      const { repository, tracker } = yield* open(folder, caller);
+      const listCandidates =
+        tracker.capabilities.labels || tracker.capabilities.assignees
+          ? tracker.listCandidates
+          : undefined;
+      if (listCandidates === undefined) {
+        return { labels: [], assignees: [], truncated: false };
+      }
+      const found = yield* listCandidates({
+        cwd: repository.root,
+        host: repository.host,
+        scope: repository.repository,
+        ...(query === undefined ? {} : { query }),
+      }).pipe(Effect.mapError(explain));
+      return {
+        labels: found.labels.map((item) => ({ name: item.name, color: item.color ?? null })),
+        assignees: found.assignees.map((item) => ({
+          login: item.login,
+          name: item.name ?? null,
+        })),
+        truncated: found.truncated,
+      };
+    }),
+  );
+
+  yield* Command.handle(Comments, ({ folder, issue, cursor }, caller) =>
+    Effect.gen(function* () {
+      const { repository, tracker } = yield* open(folder, caller);
+      const target = yield* locate(repository, issue);
+      const page = yield* tracker.getComments({ ...target, cursor }).pipe(Effect.mapError(explain));
+      return {
+        comments: page.comments.map((comment) => ({
+          id: comment.id,
+          author: actorName(comment.author),
+          body: comment.body,
+          createdAt: comment.createdAt,
+        })),
+        nextCursor: page.nextCursor,
+      };
     }),
   );
 

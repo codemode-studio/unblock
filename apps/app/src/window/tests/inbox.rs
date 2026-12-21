@@ -1163,3 +1163,165 @@ fn inbox_falls_back_offline_and_resumes_live_detail_on_reconnect() {
     assert!(pr_resumed, "reconnecting must resume the live PR stream");
     assert!(shows(&rt, "Resumed live PR description."));
 }
+
+#[test]
+fn inbox_skeleton_cached_revisit_search_pagination_bulk_undo_and_unread() {
+    let (mut rt, rx) = live_header();
+    let pr_url = "https://github.com/donnes/unblock/pull/48";
+    let issue_url = "https://github.com/donnes/unblock/issues/53";
+    let third_url = "https://github.com/donnes/unblock/issues/54";
+    let pr_item = inbox_pull_request();
+    let issue_item = json!({
+        "id": "source-control:github.com/donnes:issue:donnes/unblock#53",
+        "source": "source-control",
+        "account": "github.com/donnes",
+        "kind": "issue",
+        "number": 53,
+        "ref": "donnes/unblock#53",
+        "title": "Improve loading skeletons",
+        "url": issue_url,
+        "project": "p",
+        "repository": "donnes/unblock",
+        "state": "open",
+        "reason": "assigned",
+        "updatedAt": "2026-12-15T10:00:00Z",
+        "seenAt": "2026-12-15T10:01:00Z",
+        "snoozedUntil": null,
+        "doneAt": null,
+        "goneAt": null,
+        "threadId": null
+    });
+    let third_item = json!({
+        "id": "source-control:github.com/donnes:issue:donnes/unblock#54",
+        "source": "source-control",
+        "account": "github.com/donnes",
+        "kind": "issue",
+        "number": 54,
+        "ref": "donnes/unblock#54",
+        "title": "Third paged item",
+        "url": third_url,
+        "project": "p",
+        "repository": "donnes/unblock",
+        "state": "open",
+        "reason": "mentioned",
+        "updatedAt": "2026-12-15T09:00:00Z",
+        "seenAt": null,
+        "snoozedUntil": null,
+        "doneAt": null,
+        "goneAt": null,
+        "threadId": null
+    });
+
+    rt.click("Inbox");
+    rt.frame(0.2);
+    reply(&mut rt, &next_page_rpc(&rx, "inbox.filters"), inbox_choices(&[], json!([])));
+    reply(
+        &mut rt,
+        &next_page_rpc(&rx, "inbox.list"),
+        json!({
+            "items": [pr_item.clone(), issue_item.clone()],
+            "unread": 1,
+            "counts": {"active": 3, "snoozed": 0, "done": 0},
+            "next": "cursor-2",
+            "sources": [{"id": "s1", "source": "source-control", "account": "github.com/donnes", "readAt": "2026-12-15T10:00:00Z", "error": null, "triedAt": "2026-12-15T10:00:00Z"}]
+        }),
+    );
+
+    // Cold PR load shows skeleton instead of an empty void.
+    let pr_stream = next_page_stream(&rx, "source-control.pullRequest");
+    assert!(
+        rt.find("pr-loading-skeleton").is_some(),
+        "cold PR load must render a loading skeleton"
+    );
+    deliver(
+        &mut rt,
+        pr_stream["id"].as_str().unwrap(),
+        json!({"_tag": "pullRequest", "pullRequest": pull_request_detail(pr_url, 48, "Tighten sidebar spacing", "Cached PR body")}),
+    );
+    assert!(shows(&rt, "Cached PR body"));
+
+    // Switch to issue (cold load shows issue skeleton) then switch back to PR: instant from cache!
+    rt.click("inbox-item-1");
+    rt.frame(0.2);
+    next_interrupt(&rx, pr_stream["id"].as_str().unwrap());
+    let issue_read = next_page_rpc(&rx, "source-control.issue");
+    assert!(
+        rt.find("issue-loading-skeleton").is_some(),
+        "cold issue load must render a loading skeleton"
+    );
+    reply(
+        &mut rt,
+        &issue_read,
+        json!({
+            "tracker":"github","host":"github.com","scope":"donnes/unblock","key":"53",
+            "displayKey":"#53","title":"Improve loading skeletons","url":issue_url,
+            "state":{"name":"Open","category":"open"},"states":[{"name":"Open","category":"open"}],
+            "author":"donnes","assignees":[],"labels":[],"createdAt":"2026-12-15T09:00:00Z",
+            "updatedAt":"2026-12-15T10:00:00Z","closedAt":null,"body":"Issue body",
+            "commentCount":0,"comments":[],"commentsTruncated":false,"linkedPullRequests":[]
+        }),
+    );
+    rt.click("inbox-item-0");
+    rt.frame(0.2);
+    let resub = next_page_stream(&rx, "source-control.pullRequest");
+    assert!(
+        shows(&rt, "Cached PR body"),
+        "revisiting a PR must render its cached detail immediately before the stream replies"
+    );
+
+    // Pagination appends the next page.
+    rt.click("inbox-load-more");
+    rt.frame(0.2);
+    let more = next_page_rpc(&rx, "inbox.list");
+    assert_eq!(more["params"]["input"]["cursor"], "cursor-2");
+    reply(
+        &mut rt,
+        &more,
+        json!({"items": [third_item.clone()], "unread": 2, "counts": {"active": 3, "snoozed": 0, "done": 0}, "next": null, "sources": []}),
+    );
+    assert!(shows(&rt, "Third paged item"));
+
+    // Bulk select and mark done shows Undo banner that calls inbox.reopen.
+    rt.click("inbox-select-0");
+    rt.frame(0.1);
+    rt.click("inbox-select-1");
+    rt.frame(0.1);
+    assert!(rt.find("inbox-bulk-bar").is_some());
+    rt.click("inbox-bulk-done");
+    rt.frame(0.2);
+    let bulk_done = next_page_rpc(&rx, "inbox.markDone");
+    assert_eq!(
+        bulk_done["params"]["input"]["ids"],
+        json!([pr_item["id"], issue_item["id"]])
+    );
+    let mut done_pr = pr_item.clone();
+    done_pr["doneAt"] = json!("2026-12-15T10:05:00Z");
+    let mut done_issue = issue_item.clone();
+    done_issue["doneAt"] = json!("2026-12-15T10:05:00Z");
+    reply(&mut rt, &bulk_done, json!({"items": [done_pr, done_issue], "missing": []}));
+    next_interrupt(&rx, resub["id"].as_str().unwrap());
+    let _third_read = next_page_rpc(&rx, "source-control.issue");
+    assert!(rt.find("inbox-undo-banner").is_some());
+    rt.click("inbox-undo-action");
+    rt.frame(0.2);
+    let undo = next_page_rpc(&rx, "inbox.reopen");
+    assert_eq!(
+        undo["params"]["input"]["ids"],
+        json!([pr_item["id"], issue_item["id"]])
+    );
+    reply(&mut rt, &undo, json!({"items": [pr_item.clone(), issue_item.clone()], "missing": []}));
+    let relist = next_page_rpc(&rx, "inbox.list");
+    reply(
+        &mut rt,
+        &relist,
+        json!({
+            "items": [pr_item, issue_item, third_item],
+            "unread": 2,
+            "counts": {"active": 3, "snoozed": 0, "done": 0},
+            "next": null,
+            "sources": []
+        }),
+    );
+    assert!(shows(&rt, "Tighten sidebar spacing"));
+    assert!(rt.find("inbox-undo-banner").is_none());
+}
