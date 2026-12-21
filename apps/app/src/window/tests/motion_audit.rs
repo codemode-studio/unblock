@@ -989,3 +989,82 @@ fn cross_app_elevation_geometry_and_composer_mask_invariants() {
         );
     }
 }
+
+#[test]
+fn working_sidebar_updated_at_ticks_skip_shell_and_thread_redraws() {
+    let (mut rt, rx) = live_runtime();
+    let row = |updated_at: &str, title: &str| {
+        json!({
+            "threadId": "t",
+            "projectId": "p",
+            "title": title,
+            "section": "working",
+            "orderKey": "a0",
+            "needsYou": null,
+            "unread": false,
+            "woke": false,
+            "working": true,
+            "workingSince": "2026-04-16T09:59:55Z",
+            "updatedAt": updated_at,
+            "wakesAt": null,
+            "settledAt": null,
+            "branch": null,
+            "worktreePath": "/work/unblock",
+            "modelSelection": {"instanceId": "codex", "model": "gpt-5.4"},
+            "providerInstanceId": "codex",
+            "runtimeMode": "auto-accept-edits",
+            "group": null,
+        })
+    };
+    let sidebar = chunk(
+        "1",
+        json!({
+            "kind": "snapshot",
+            "rows": [row("2026-04-16T10:00:00Z", "Working task")],
+            "projects": [{"id": "p", "title": "Unblock", "workspaceRoot": "/work/unblock"}],
+            "olderSettled": [],
+        }),
+    );
+    rt.update(|s, _| s.thread_frame(sidebar).unwrap());
+    rt.frame(0.2);
+    let _ = rx.try_iter().count();
+
+    let shell_before = rt.state.shell.drawn();
+    let rows_before = rt.state.rows.drawn();
+    for second in 1..=10 {
+        let tick = chunk(
+            "1",
+            json!({
+                "kind": "row.updated",
+                "row": row(&format!("2026-04-16T10:00:{second:02}Z"), "Working task"),
+            }),
+        );
+        rt.update(|s, _| s.thread_frame(tick).unwrap());
+        rt.frame(1. / 60.);
+    }
+    assert_eq!(
+        rt.state.shell.drawn() - shell_before,
+        0,
+        "updatedAt-only row.updated on a working thread must not redraw shell"
+    );
+    assert_eq!(
+        rt.state.rows.drawn() - rows_before,
+        0,
+        "updatedAt-only row.updated on a working thread must not redraw thread slots"
+    );
+
+    let renamed = chunk(
+        "1",
+        json!({
+            "kind": "row.updated",
+            "row": row("2026-04-16T10:00:11Z", "Renamed task"),
+        }),
+    );
+    rt.update(|s, _| s.thread_frame(renamed).unwrap());
+    rt.frame(0.2);
+    assert!(
+        rt.state.shell.drawn() > shell_before,
+        "real sidebar row change must still redraw shell"
+    );
+    assert!(shows(&rt, "Renamed task"));
+}

@@ -28,6 +28,9 @@ module.exports = function session({ threadId, cwd, tab, startIfEmpty }, call, in
   let list = invoke("list");
   let sessions = [];
   let opening;
+  let pendingScript = tab.scriptId && tab.terminalId == null ? tab.scriptId : null;
+  let pendingPreview = pendingScript ? (tab.previewUrl ?? null) : null;
+  let runningScript;
   let current;
   let error;
   let readError;
@@ -39,14 +42,15 @@ module.exports = function session({ threadId, cwd, tab, startIfEmpty }, call, in
     readError = null;
   }
 
-  function watch(info, requestInput = false) {
+  function watch(info, requestInput = false, allowAutoClaim = true) {
     if (detached || (!requestInput && current?.pty.session.terminalId === info.terminalId)) return;
     detach();
     error = null;
     readError = null;
     const { terminalId } = info;
     if (tab.terminalId !== terminalId) open({ kind: "terminal", id: tab.id, terminalId });
-    const claimIfFree = info.status === "running" && (requestInput || info.openedBy === "person");
+    const claimIfFree =
+      info.status === "running" && (requestInput || (allowAutoClaim && info.openedBy === "person"));
     let stream = call("stream.subscribe", "terminal.output", {
       threadId,
       terminalId,
@@ -260,7 +264,7 @@ module.exports = function session({ threadId, cwd, tab, startIfEmpty }, call, in
         list = null;
         if (!frame.error) {
           sessions = frame.result.terminals;
-          if (!current) {
+          if (!current && !pendingScript) {
             const running = sessions.filter((s) => s.status === "running");
             const selected =
               tab.terminalId != null
@@ -272,26 +276,47 @@ module.exports = function session({ threadId, cwd, tab, startIfEmpty }, call, in
       } else if (frame.id === opening) {
         opening = null;
         if (!frame.error) {
-          if (current) open({ kind: "terminal", terminalId: frame.result.terminalId });
+          if (pendingScript) {
+            const scriptId = pendingScript;
+            const previewUrl = pendingPreview;
+            pendingScript = null;
+            pendingPreview = null;
+            sessions.push(frame.result);
+            watch(frame.result, false, false);
+            runningScript = invoke("runScript", {
+              scriptId,
+              terminalId: frame.result.terminalId,
+              timeoutSeconds: 300,
+            });
+            if (previewUrl) open({ kind: "browser", url: previewUrl });
+          } else if (current) open({ kind: "terminal", terminalId: frame.result.terminalId });
           else {
             sessions.push(frame.result);
             watch(frame.result);
           }
         }
+      } else if (frame.id === runningScript) {
+        runningScript = null;
+        if (frame.error) error = rpc.reason(frame.error, "Could not run the script.");
+        else if (current?.pty.session.status === "running" && current.pty.access === "observer")
+          current.pty.use();
+        return true;
       } else return current?.pty.receive(frame);
       if (frame.error) error = rpc.reason(frame.error, "Could not open the terminal.");
       return true;
     },
     render(input) {
       const create = () => {
-        if (detached || opening || list) return;
+        if (detached || opening || (list && !pendingScript)) return;
         error = null;
         opening = invoke("open", {
           cols: Math.min(1000, Math.max(1, Math.floor((input.width - 28) / 8))),
           rows: Math.min(500, Math.max(1, Math.floor((input.height - 90) / 21))),
         });
       };
-      if (startIfEmpty && !list) {
+      if (pendingScript && !opening && !current && !error) {
+        create();
+      } else if (startIfEmpty && !list) {
         startIfEmpty = false;
         if (!error && !sessions.length) create();
       }

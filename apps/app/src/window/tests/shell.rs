@@ -1531,3 +1531,134 @@ fn opening_a_group_menu_keeps_the_hovered_title_width() {
         "the title widened when its menu opened"
     );
 }
+
+#[test]
+fn native_notifications_gate_on_focus_post_dismiss_and_select_thread_on_click() {
+    let sink = Rc::new(crate::notifications::RecordingSink::default());
+    let (mut rt, rx) = live_runtime();
+    rt.state.notifications = sink.clone();
+
+    let sidebar = chunk(
+        "1",
+        json!({
+            "kind": "snapshot",
+            "rows": [
+                {
+                    "threadId": "t", "projectId": "p", "title": "First thread",
+                    "section": "active", "orderKey": "a", "updatedAt": "2026-12-15T10:10:00Z",
+                    "providerInstanceId": "scripted", "modelSelection": {"instanceId": "scripted", "model": "scripted-model"}
+                },
+                {
+                    "threadId": "t2", "projectId": "p", "title": "Second thread",
+                    "section": "active", "orderKey": "b", "updatedAt": "2026-12-15T10:10:01Z",
+                    "providerInstanceId": "scripted", "modelSelection": {"instanceId": "scripted", "model": "scripted-model"}
+                }
+            ],
+            "projects": [{"id": "p", "workspaceRoot": "/repo", "title": "Project"}],
+            "olderSettled": []
+        }),
+    );
+    rt.update(|s, _| s.thread_frame(sidebar).unwrap());
+    rt.frame(0.1);
+
+    let preferences = rx
+        .try_iter()
+        .find(|f| f["method"] == "stream.subscribe" && f["params"]["id"] == "settings.changes")
+        .expect("subscribe settings.changes");
+    deliver(
+        &mut rt,
+        preferences["id"].as_str().unwrap(),
+        json!({"_tag":"Snapshot","settings":[]}),
+    );
+    let ext_watch = rx
+        .try_iter()
+        .find(|f| f["method"] == "extension.watch")
+        .expect("subscribe extension.watch");
+    receive(
+        &mut rt,
+        Data::from_json(&json!({"id":ext_watch["id"],"chunk":true,"result":[
+            {"_tag":"Snapshot","extensions":[{"id":"threads","state":"active"}]}
+        ]})),
+    );
+    rt.frame(0.1);
+
+    let notify_stream = rx
+        .try_iter()
+        .find(|f| f["method"] == "stream.subscribe" && f["params"]["id"] == "threads.notifications")
+        .expect("shell must subscribe to threads.notifications once threads is active")["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // While focused, onlyWhenUnfocused notifications are suppressed.
+    rt.window_focus(true);
+    rt.frame(0.1);
+    deliver(
+        &mut rt,
+        &notify_stream,
+        json!({
+            "kind":"notify","id":"approval:t2","category":"approval","threadId":"t2",
+            "title":"Second thread","body":"Waiting for your approval",
+            "urgency":"time-sensitive","sound":true,"onlyWhenUnfocused":true
+        }),
+    );
+    rt.frame(0.1);
+    assert!(
+        sink.posted.borrow().is_empty(),
+        "focused window must suppress onlyWhenUnfocused alerts"
+    );
+
+    // Unfocusing allows notifications through to the OS sink.
+    rt.window_focus(false);
+    rt.frame(0.1);
+    deliver(
+        &mut rt,
+        &notify_stream,
+        json!({
+            "kind":"notify","id":"approval:t2","category":"approval","threadId":"t2",
+            "title":"Second thread","body":"Waiting for your approval",
+            "urgency":"time-sensitive","sound":true,"onlyWhenUnfocused":true
+        }),
+    );
+    rt.frame(0.1);
+    assert_eq!(sink.posted.borrow().len(), 1);
+    assert_eq!(sink.posted.borrow()[0].id, "approval:t2");
+    assert_eq!(sink.posted.borrow()[0].thread_id, "t2");
+    assert!(sink.posted.borrow()[0].time_sensitive);
+
+    // Dismiss removes the notification from the OS sink.
+    deliver(
+        &mut rt,
+        &notify_stream,
+        json!({"kind":"dismiss","id":"approval:t2","threadId":"t2"}),
+    );
+    rt.frame(0.1);
+    assert_eq!(sink.dismissed.borrow().as_slice(), &["approval:t2"]);
+
+    // Regaining window focus immediately drains dismissGroup for the active thread on that frame.
+    sink.dismissed_groups.borrow_mut().clear();
+    rt.window_focus(true);
+    rt.frame(0.1);
+    assert_eq!(
+        sink.dismissed_groups.borrow().as_slice(),
+        &["t"],
+        "regaining focus must immediately drain dismissGroup for the active thread"
+    );
+
+    // Clicking a notification focuses the window, selects its thread, and drains dismissGroup.
+    sink.dismissed_groups.borrow_mut().clear();
+    sink.push_click("t2");
+    rt.frame(0.1);
+    let subscribed_t2 = rx
+        .try_iter()
+        .any(|f| f["method"] == "stream.subscribe" && f["params"]["input"]["threadId"] == "t2");
+    assert!(
+        subscribed_t2,
+        "clicking a native notification must select its thread"
+    );
+    assert_eq!(
+        sink.dismissed_groups.borrow().as_slice(),
+        &["t2"],
+        "clicking a notification while focused must immediately dismiss that thread's group"
+    );
+}

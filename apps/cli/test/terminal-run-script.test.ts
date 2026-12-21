@@ -7,6 +7,7 @@ import * as KernelClient from "@unblock/client";
 import type { Caller } from "@unblock/contracts/caller";
 import type { CommandEntry } from "@unblock/contracts/command";
 import type { ExtensionStatus } from "@unblock/contracts/extension";
+import * as Run from "../../../extensions/terminal/src/run.ts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -840,6 +841,124 @@ describe("terminal.runScript", () => {
       expect(autoCross.text).toContain("can reach only its own thread's terminals");
       expect(lowOwn.isError).toBe(true);
       expect(lowOwn.text).toContain("needs the auto level");
+    },
+  );
+
+  it("formats POSIX and fish command lines safely and parses OSC 6973 markers", () => {
+    const posix = Run.commandLine(
+      "/bin/bash",
+      "abc123",
+      "printf 'a' && echo \"$HOME\"",
+      "/tmp/a'b",
+    );
+    expect(posix).toContain("(cd '/tmp/a'\\''b' && eval 'printf '\\''a'\\'' && echo \"$HOME\"')");
+    expect(posix).toContain("printf '\\033]6973;end;%s;%s\\007' abc123 \"$?\"");
+
+    const fish = Run.commandLine("/usr/bin/fish", "abc123", "echo 'hi\\there'", "/tmp/a\\b'c");
+    expect(fish).toContain(
+      "fish -c 'cd \"$argv[1]\"; and eval \"$argv[2]\"' '/tmp/a\\\\b\\'c' 'echo \\'hi\\\\there\\''",
+    );
+    expect(fish).toContain("printf '\\033]6973;end;%s;%s\\007' abc123 $status");
+
+    const follow = Run.follower("abc123");
+    expect(follow.push("noise\x1b]6973;start;")).toBeUndefined();
+    expect(follow.push("abc123\x07\n\x1b[32mok\x1b[0m\r\n")).toBeUndefined();
+    expect(follow.sofar()).toEqual({ output: "ok\n", truncated: false });
+    expect(follow.push("\x1b]6973;end;abc123;7\x07trailing")).toEqual({
+      exitCode: 7,
+      output: "ok\n",
+      truncated: false,
+    });
+  });
+
+  it(
+    "runs saved scripts with quoting, cwd isolation, non-zero exits, and immediate fresh-terminal attach across every installed shell",
+    SLOW,
+    async () => {
+      const candidates = [
+        "/bin/sh",
+        "/usr/bin/sh",
+        "/bin/dash",
+        "/usr/bin/dash",
+        "/bin/bash",
+        "/usr/bin/bash",
+        "/bin/zsh",
+        "/usr/bin/zsh",
+        "/usr/bin/fish",
+        "/opt/homebrew/bin/fish",
+      ];
+      const seen = new Set<string>();
+      const shells: Array<string> = [];
+      for (const candidate of candidates) {
+        if (!NodeFS.existsSync(candidate)) continue;
+        const resolved = NodeFS.realpathSync(candidate);
+        if (seen.has(resolved)) continue;
+        seen.add(resolved);
+        shells.push(candidate);
+      }
+      expect(shells.length).toBeGreaterThan(0);
+
+      const repo = repository(at("unblock-shells"));
+      const subDir = NodePath.join(repo, "sub");
+      NodeFS.mkdirSync(subDir, { recursive: true });
+      const { project } = await kernel.run(
+        invoke<{ project: Project }>("projects.add", { folder: repo }),
+      );
+      await kernel.run(
+        invoke("projects.update", {
+          projectId: project.id,
+          scripts: [
+            script("quote", "Quote check", "cd sub && printf 'single' && printf \" double\\n\""),
+            script("fail", "Non-zero exit", "printf 'boom\\n'; exit 9"),
+          ],
+        }),
+      );
+      const { threadId } = await kernel.run(
+        invoke<{ threadId: string }>("threads.create", {
+          folder: repo,
+          modelSelection: scripted,
+          accessMode: "full-access",
+          workspace: { type: "folder" },
+        }),
+      );
+
+      try {
+        for (const shell of shells) {
+          await kernel.run(invoke("settings.set", { id: "terminal.shell", value: shell }));
+          const opened = await kernel.run(
+            invoke<Terminal>("terminal.open", { threadId, cols: 100, rows: 30 }),
+          );
+          try {
+            const first = await kernel.run(
+              invoke<RanScript>("terminal.runScript", {
+                threadId,
+                scriptId: "quote",
+                terminalId: opened.terminalId,
+              }),
+            );
+            expect(first.exitCode, `${shell} quote`).toBe(0);
+            expect(first.output.trim(), `${shell} quote output`).toBe("single double");
+
+            const second = await kernel.run(
+              invoke<RanScript>("terminal.runScript", {
+                threadId,
+                scriptId: "fail",
+                terminalId: opened.terminalId,
+              }),
+            );
+            expect(second.exitCode, `${shell} exit code`).toBe(9);
+            expect(second.output.trim(), `${shell} fail output`).toBe("boom");
+          } finally {
+            await kernel.run(
+              invoke("terminal.close", { threadId, terminalId: opened.terminalId }).pipe(
+                Effect.ignore,
+              ),
+            );
+          }
+        }
+      } finally {
+        await kernel.run(invoke("settings.set", { id: "terminal.shell", value: SYSTEM_SHELL }));
+      }
     },
   );
 });

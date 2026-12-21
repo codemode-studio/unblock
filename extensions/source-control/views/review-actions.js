@@ -98,7 +98,9 @@ module.exports = (input, state, issue) => {
       )
     : (input.review.linked ?? primary) && input.review.unlink
       ? action("unlink", "link", "Unlink from this thread", input.review.unlink)
-      : null;
+      : !(input.review.linked ?? primary) && input.review.link
+        ? action("relink", "link", "Link to this thread", input.review.link)
+        : null;
   const checkoutAction =
     !issue && input.review.checkout && !state.wide
       ? action("checkout", "branch", "Check out branch", () => {

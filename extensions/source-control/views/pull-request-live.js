@@ -312,6 +312,10 @@ function session({ threadId, cwd, tab }, call, interrupt) {
       canComment: !viaIssue && !!request && permissions?.comment !== false,
       canResolve: !viaIssue && permissions?.resolve !== false,
       refresh: viaIssue ? retry : () => act("refresh", "source-control.refresh", { force: true }),
+      link:
+        !linked && !viaIssue && threadId && request?.url
+          ? () => act("link", "threads.linkPullRequest", { threadId, pullRequest: request.url })
+          : null,
       unlink: linked
         ? () =>
             act(

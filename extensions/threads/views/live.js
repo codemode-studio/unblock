@@ -67,6 +67,7 @@ const QUEUE_COMMANDS = new Set([
 ]);
 let pending;
 let awaitingRun;
+let buildingIssue = null;
 let loadError;
 const commandErrors = new Map();
 const unknownOutcome = "Connection lost. Check the thread before trying again.";
@@ -632,6 +633,42 @@ function settleDiff(state) {
   state.showTurn = false;
 }
 
+function startIssueThread(project, issueDetail) {
+  if (!project || !issueDetail || buildingIssue) return;
+  const resolved = resolveNewThreadModelSelection({
+    defaultSelection: project.defaultModelSelection ?? null,
+    explicitSelection: selectedThread?.modelSelection ?? null,
+    fallbackSelection: null,
+    providers,
+  });
+  const modelSelection =
+    resolved.selection ??
+    (() => {
+      const first = providers.find((p) => p.available !== false && p.models?.some((m) => m?.slug));
+      const slug = first?.models?.find((m) => m?.slug)?.slug;
+      return first && slug ? { instanceId: first.id, model: slug } : null;
+    })();
+  if (!modelSelection) return;
+  const accessMode = selectedThread?.runtimeMode ?? "auto-accept-edits";
+  const workspace = project.noProject
+    ? undefined
+    : { type: project.defaultThreadEnvMode === "local" ? "folder" : "worktree" };
+  const title = (issueDetail.displayKey + " · " + issueDetail.title).slice(0, 120);
+  buildingIssue = {
+    key: call("command.invoke", "threads.create", {
+      folder: project.noProject ? null : project.workspaceRoot,
+      modelSelection,
+      accessMode,
+      title,
+      ...(workspace ? { workspace } : {}),
+    }),
+    issue: issueDetail,
+    title,
+    linkKey: null,
+    threadId: null,
+  };
+}
+
 function panel(view, input) {
   const { threadId, cwd: folder, connected } = input;
   if (
@@ -690,7 +727,21 @@ function panel(view, input) {
     reader = null;
     if (input.tab.kind === "issue") {
       issue ??= issueView.session(input, call, interrupt);
-      return motion({ w: "full", grow: 1, minH: 0 }, [issue.render({ ...input, thread }, open)]);
+      const canBuild =
+        Array.isArray(input.projects) &&
+        input.projects.length > 0 &&
+        providers.some((p) => p.models?.length > 0);
+      return motion({ w: "full", grow: 1, minH: 0 }, [
+        issue.render(
+          {
+            ...input,
+            thread,
+            comments: timeline.comments(threadId),
+            ...(canBuild ? { buildIssue: startIssueThread } : {}),
+          },
+          open,
+        ),
+      ]);
     }
     if (linked?.threadId !== threadId) {
       linked = linkedView.session({ threadId, cwd: folder }, call, open);
@@ -733,7 +784,7 @@ function panel(view, input) {
       pullRequest = pullRequestSession(input, call, interrupt);
     }
     return motion({ w: "full", grow: 1, minH: 0 }, [
-      pullRequest.render({ ...input, thread }, open),
+      pullRequest.render({ ...input, thread, comments: timeline.comments(threadId) }, open),
     ]);
   }
   if (pullRequest) {
@@ -1033,6 +1084,62 @@ function receive(frame) {
       return restoreDraft(threadId, send);
     }
   }
+  if (buildingIssue?.key && frame.id === buildingIssue.key) {
+    const build = buildingIssue;
+    build.key = null;
+    if (frame.error || !frame.result?.threadId) {
+      buildingIssue = null;
+      if (active && frame.error) {
+        commandErrors.set(active, {
+          reason: rpc.reason(frame.error, "Could not start a thread for this issue."),
+          text: null,
+        });
+      }
+      return;
+    }
+    const newThreadId = frame.result.threadId;
+    build.threadId = newThreadId;
+    build.linkKey = call("command.invoke", "threads.linkIssue", {
+      threadId: newThreadId,
+      issue: build.issue.url || build.issue.key,
+    });
+    timeline.patch(active ?? newThreadId, { openThread: newThreadId });
+    return {
+      restoreDraft: newThreadId,
+      text: "Build " + build.title + "\n" + build.issue.url,
+    };
+  }
+  if (buildingIssue?.linkKey && frame.id === buildingIssue.linkKey) {
+    const build = buildingIssue;
+    buildingIssue = null;
+    if (frame.error && build.threadId) {
+      const targetThreadId = build.threadId;
+      const issueRef = build.issue.url || build.issue.key;
+      commandErrors.set(targetThreadId, {
+        reason: rpc.reason(frame.error, "Created the thread, but could not link the issue."),
+        text: null,
+        action: {
+          key: "retry-link-issue",
+          title: "Retry link",
+          onPress() {
+            if (buildingIssue) return;
+            commandErrors.delete(targetThreadId);
+            buildingIssue = {
+              key: null,
+              issue: build.issue,
+              title: build.title,
+              threadId: targetThreadId,
+              linkKey: call("command.invoke", "threads.linkIssue", {
+                threadId: targetThreadId,
+                issue: issueRef,
+              }),
+            };
+          },
+        },
+      });
+    }
+    return;
+  }
   if (deletion?.key && frame.id === deletion.key) return checkedDeletion(frame);
   if (ctxDeletion?.key && frame.id === ctxDeletion.key) {
     ctxDeletion = parseDeletion(ctxDeletion, frame);
@@ -1316,6 +1423,7 @@ function offline() {
     send.checkOnReconnect = !!send.clientId;
   }
   pending = null;
+  buildingIssue = null;
   created = null;
   if (!submission?.messageId) submission = null;
   else submission.reconnected = true;
@@ -1595,6 +1703,7 @@ function commandErrorFor(threadId) {
     reason: failure.reason,
     dismiss,
     copy: failure.text ? copySubmission(failure.text, dismiss) : null,
+    action: failure.action ?? null,
   };
 }
 
@@ -2053,6 +2162,7 @@ module.exports = {
     const check = deletion;
     return header(view, { ...input, project }, machine, {
       details,
+      scripts: input.terminal !== false && project?.scripts?.length ? project.scripts : [],
       notice: headerFeedback(threadId, connected),
       context: ready ? meter?.usage : null,
       canDelete: idle && !check?.deleted,

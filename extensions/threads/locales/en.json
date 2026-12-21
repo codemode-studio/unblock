@@ -75,5 +75,14 @@
   "setting.writer.label": "Model",
   "setting.writer.hint": "Used for commit messages, pull requests and branch names.",
   "setting.writer.searchTitle": "Text generation model",
-  "section.worktrees": "Worktrees"
+  "section.worktrees": "Worktrees",
+  "section.notifications": "Notifications",
+  "setting.notifyEnabled.label": "Desktop notifications",
+  "setting.notifyEnabled.hint": "Alert you when a thread needs approval, finishes, or fails.",
+  "setting.notifyApprovals.label": "Approvals and questions",
+  "setting.notifyCompleted.label": "Completed runs",
+  "setting.notifyFailed.label": "Failed runs",
+  "setting.notifySound.label": "Play notification sound",
+  "setting.notifyOnlyWhenUnfocused.label": "Only when window is unfocused",
+  "setting.notifyOnlyWhenUnfocused.hint": "Skip desktop alerts while you are actively viewing Unblock."
 }

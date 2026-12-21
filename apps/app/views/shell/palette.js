@@ -119,6 +119,7 @@ function trailing(item) {
     item.status === "working" ? icon("working", "text-interactive", 11) : null,
     item.age ? label(item.age, "meta", { tabular: true }) : null,
     item.shortcut ? label(item.shortcut, "reference") : null,
+    item.submenu ? icon("right", "text-weaker", 12) : null,
   ];
 }
 
@@ -131,7 +132,7 @@ function hint(keys, action) {
 
 const footerHeight = 41;
 
-function footer() {
+function footer(inSubmenu) {
   return row(
     {
       key: "palette-footer",
@@ -142,7 +143,11 @@ function footer() {
       align: "center",
       shrink: false,
     },
-    [hint(["↑", "↓"], "Navigate"), hint(["Enter"], "Select"), hint(["Esc"], "Close")],
+    [
+      hint(["↑", "↓"], "Navigate"),
+      hint(["Enter"], "Select"),
+      hint(["Esc"], inSubmenu ? "Back" : "Close"),
+    ],
   );
 }
 
@@ -154,6 +159,7 @@ module.exports = function createPalette({
   selectThread,
   openProject,
   pageActions,
+  contextActions,
   extensionIcon,
 }) {
   const state = {
@@ -170,7 +176,49 @@ module.exports = function createPalette({
     searchError: null,
     submitWhenSearched: false,
     highlighted: null,
+    submenu: null,
   };
+
+  function contextInput() {
+    const values = {};
+    const thread = ctx.activeThread;
+    if (thread?.threadId) {
+      values.threadId = thread.threadId;
+      const project = !thread.noProject
+        ? (ctx.projects?.get(thread.projectId) ?? ctx.projectById.get(thread.projectId))
+        : null;
+      if (!thread.noProject && thread.projectId) values.projectId = thread.projectId;
+      const folder = thread.worktreePath ?? project?.workspaceRoot;
+      if (folder) {
+        values.folder = folder;
+        values.cwd = folder;
+      }
+    }
+    return values;
+  }
+
+  function openSubmenu(submenu) {
+    state.submenu = submenu;
+    state.query = "";
+    state.highlighted = null;
+    state.error = null;
+    state.searchKey = null;
+    state.submitWhenSearched = false;
+    state.revision++;
+  }
+
+  function exitSubmenu() {
+    state.submenu = null;
+    state.query = "";
+    state.highlighted = null;
+    state.error = null;
+    state.revision++;
+  }
+
+  function invokeKernel(id, input) {
+    state.error = null;
+    state.runKey = invoke(id, input);
+  }
 
   function search(text) {
     state.searchError = null;
@@ -185,13 +233,14 @@ module.exports = function createPalette({
     state.query = text;
     state.highlighted = null;
     state.submitWhenSearched = false;
-    search(text);
+    if (!state.submenu) search(text);
   }
 
   function open(available) {
     state.available = new Set(available);
     state.error = null;
     state.searched = null;
+    state.submenu = null;
     setQuery("");
     state.revision++;
     if (!ctx.connected || state.listKey) return;
@@ -203,12 +252,7 @@ module.exports = function createPalette({
       state.listKey = null;
       if (!frame.error)
         state.kernel = frame.result
-          .filter(
-            (entry) =>
-              entry.expose.includes("palette") &&
-              entry.access !== "read" &&
-              !entry.input?.required?.length,
-          )
+          .filter((entry) => entry.expose.includes("palette") && entry.access !== "read")
           .toSorted((left, right) => left.title.localeCompare(right.title));
       return true;
     }
@@ -238,6 +282,7 @@ module.exports = function createPalette({
   function closed() {
     state.searchKey = null;
     state.submitWhenSearched = false;
+    state.submenu = null;
   }
 
   function disconnect() {
@@ -248,7 +293,7 @@ module.exports = function createPalette({
     state.runKey = null;
   }
 
-  function actions() {
+  function actions(searching) {
     const local = keymap
       .snapshot()
       .commands.filter(
@@ -264,18 +309,70 @@ module.exports = function createPalette({
     const pages = pageActions().map((page) =>
       Object.assign(page, { key: "palette-page-" + page.id }),
     );
-    const kernel = state.kernel.map(({ id, title, extensionId }) => ({
-      key: "palette-" + id,
-      id,
-      title,
-      symbol: extensionIcon(extensionId) ?? "extensions",
-      run() {
-        state.error = null;
-        state.runKey = invoke(id, {});
-      },
-    }));
+    const contextual = (contextActions?.(invokeKernel, openSubmenu) ?? [])
+      .filter((item) => searching || !item.searchOnly)
+      .map((item) => Object.assign(item, { key: "palette-" + item.id }));
+    const covered = new Set([...local, ...pages, ...contextual].map((item) => item.id));
+    const bound = contextInput();
+    const kernel = state.kernel
+      .filter((entry) => {
+        if (covered.has(entry.id)) return false;
+        const required = entry.input?.required ?? [];
+        return required.every((field) => bound[field] !== undefined);
+      })
+      .map((entry) => {
+        const { id, title, description, extensionId, access } = entry;
+        const required = entry.input?.required ?? [];
+        const properties = entry.input?.properties ?? {};
+        const input = Object.fromEntries(required.map((field) => [field, bound[field]]));
+        if (
+          Object.hasOwn(properties, "threadId") &&
+          input.threadId === undefined &&
+          bound.threadId !== undefined
+        ) {
+          input.threadId = bound.threadId;
+        }
+        const dangerous = access === "destructive" || access === "admin";
+        return {
+          key: "palette-" + id,
+          id,
+          title,
+          description,
+          extensionId,
+          symbol: extensionIcon(extensionId) ?? "extensions",
+          run() {
+            if (dangerous) {
+              openSubmenu({
+                title: "Confirm: " + title,
+                placeholder: "Type to filter or press Enter to confirm",
+                confirm: true,
+                items: [
+                  {
+                    key: "palette-confirm-" + id,
+                    title,
+                    detail: description ?? "This action cannot be undone.",
+                    symbol: "attention",
+                    danger: true,
+                    run: () => invokeKernel(id, input),
+                  },
+                  {
+                    key: "palette-cancel-" + id,
+                    title: "Cancel",
+                    symbol: "close",
+                    stayOpen: true,
+                    run: exitSubmenu,
+                  },
+                ],
+              });
+              return;
+            }
+            invokeKernel(id, input);
+          },
+        };
+      });
     return [
       ...[...local, ...pages].toSorted((left, right) => place(left) - place(right)),
+      ...contextual,
       ...kernel,
     ].map((item) => Object.assign(item, { shortcut: keymap.label(item.id) }));
   }
@@ -349,10 +446,17 @@ module.exports = function createPalette({
   }
 
   function groups() {
+    if (state.submenu) {
+      const query = fold(state.query.trim());
+      const subItems = query
+        ? ranked(state.submenu.items, query, (item) => [item.detail])
+        : state.submenu.items;
+      return [{ id: "submenu", label: state.submenu.title, items: subItems }];
+    }
     const actionsOnly = state.query.startsWith(">");
     const query = fold((actionsOnly ? state.query.slice(1) : state.query).trim());
     if (!query) {
-      const all = actions();
+      const all = actions(false);
       if (actionsOnly) return [{ id: "actions", label: "Actions", items: all }];
       return [
         { id: "actions", label: "Actions", items: all.slice(0, SUGGESTED) },
@@ -361,10 +465,23 @@ module.exports = function createPalette({
       ];
     }
     const found = [
-      { id: "actions", label: "Actions", items: ranked(actions(), query, (item) => [item.id]) },
+      {
+        id: "actions",
+        label: "Actions",
+        items: ranked(actions(true), query, (item) => [
+          item.id,
+          item.detail,
+          item.description,
+          item.extensionId,
+        ]),
+      },
     ];
     if (!actionsOnly) {
-      const projects = [...ctx.projectById.values()].map((project) => ({
+      const allProjects = new Map(ctx.projectById);
+      if (ctx.projects) {
+        for (const [id, project] of ctx.projects) allProjects.set(id, project);
+      }
+      const projects = [...allProjects.values()].map((project) => ({
         key: "palette-project-" + project.id,
         title: project.title,
         detail: project.workspaceRoot,
@@ -402,8 +519,9 @@ module.exports = function createPalette({
 
   function run(item) {
     if (!item || state.runKey) return;
+    const beforeSubmenu = state.submenu;
     item.run();
-    if (!state.runKey) close();
+    if (!state.runKey && !item.stayOpen && state.submenu === beforeSubmenu) close();
   }
 
   function waitingForSearch() {
@@ -460,11 +578,17 @@ module.exports = function createPalette({
                     ? tile(item.project, 18)
                     : item.symbol
                       ? row({ w: 18, h: 18, center: true, shrink: false }, [
-                          icon(item.symbol, "text-weak", 15, "extensions"),
+                          icon(
+                            item.symbol,
+                            item.danger ? "status-danger" : "text-weak",
+                            15,
+                            "extensions",
+                          ),
                         ])
                       : undefined,
                   title: item.title,
                   detail: item.detail,
+                  danger: item.danger,
                   trailing: trailing(item),
                   active: item === active,
                   disabled: !!state.runKey,
@@ -501,13 +625,31 @@ module.exports = function createPalette({
         shortcuts({ key: "palette-keys", commands: [...OPENERS], onPress: close, w: "full" }, [
           col({ w: "full", radius: radius.panel, clip: true }, [
             row(
-              { key: "palette-header", w: "full", h: 48, px: 16, align: "center", shrink: false },
+              {
+                key: "palette-header",
+                w: "full",
+                h: 48,
+                px: 16,
+                gap: 8,
+                align: "center",
+                shrink: false,
+              },
               [
+                state.submenu
+                  ? button({
+                      key: "palette-back",
+                      title: "Back",
+                      symbol: "left",
+                      compact: true,
+                      onPress: exitSubmenu,
+                    })
+                  : null,
                 searchField(
                   {
                     id: "palette-query",
                     focusRequest: state.revision,
-                    placeholder: "Search commands, projects, and threads",
+                    placeholder:
+                      state.submenu?.placeholder ?? "Search commands, projects, and threads",
                     autoFocus: true,
                     value: state.query,
                     valueVersion: state.revision,
@@ -516,7 +658,7 @@ module.exports = function createPalette({
                     onHistory: ({ step }) => move(step),
                     onSubmit: submit,
                     onSubmitBlank: submit,
-                    onEscape: close,
+                    onEscape: state.submenu ? exitSubmenu : close,
                   },
                   state.query
                     ? () => {
@@ -550,7 +692,7 @@ module.exports = function createPalette({
               : null,
             active ? reveal({ target: active.key }, [results]) : results,
             divider(),
-            footer(),
+            footer(Boolean(state.submenu)),
           ]),
         ]),
       ],

@@ -121,7 +121,7 @@ function pullRequest(pr, threadId) {
   });
 }
 
-function projectScripts(threadId, scripts) {
+function projectScripts(threadId, scripts, live, browser) {
   return menu(
     { key: "details-script-menu", width: 214, label: "Project scripts" },
     scripts.map((script) =>
@@ -132,7 +132,16 @@ function projectScripts(threadId, scripts) {
         detail: script.command,
         onPress: act(() =>
           patch(threadId, {
-            openPanel: { kind: "terminal", title: script.name, command: script.command },
+            openPanel: live
+              ? {
+                  kind: "terminal",
+                  title: script.name,
+                  scriptId: script.id,
+                  ...(browser !== false && script.autoOpenPreview && script.previewUrl
+                    ? { previewUrl: script.previewUrl }
+                    : {}),
+                }
+              : { kind: "terminal", title: script.name, command: script.command },
           }),
         ),
       }),
@@ -140,7 +149,7 @@ function projectScripts(threadId, scripts) {
   );
 }
 
-function detailsMenu(machine, threadId, live) {
+function detailsMenu(machine, threadId, live, hasScripts) {
   const repo = live ? live.repo : git(threadId);
   const changes = repo?.base && (repo.additions || repo.deletions);
   const option = menuItems(sub, (key) => (sub = key));
@@ -164,15 +173,15 @@ function detailsMenu(machine, threadId, live) {
           onPress: act(() => patch(threadId, { openPanel: "files" })),
         })
       : null,
-    live
-      ? null
-      : option({
+    hasScripts
+      ? option({
           key: "details-script",
           symbol: "terminal",
           title: "Run project script",
           height: 34,
           submenu: "script",
-        }),
+        })
+      : null,
     repo?.branch || changes || live?.gitError ? menuDivider() : null,
     live?.gitError
       ? label(live.gitError, "control", {
@@ -675,7 +684,7 @@ function contextMeter(context) {
 
 module.exports = function header(
   view,
-  { thread, project, projects, compact, panel, connected },
+  { thread, project, projects, compact, panel, connected, browser },
   machine,
   {
     now,
@@ -782,10 +791,10 @@ module.exports = function header(
             gap: 6,
             onDismiss: close,
           },
-          [detailsMenu(machine, thread.threadId, details)],
+          [detailsMenu(machine, thread.threadId, details, Boolean(scripts?.length))],
         )
       : null,
-    open === "details" && sub === "script"
+    open === "details" && sub === "script" && scripts?.length
       ? anchored(
           {
             key: "project-scripts",
@@ -797,7 +806,7 @@ module.exports = function header(
             align: "start",
             gap: 4,
           },
-          [projectScripts(thread.threadId, scripts)],
+          [projectScripts(thread.threadId, scripts, Boolean(invoke), browser)],
         )
       : null,
   ]);

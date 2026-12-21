@@ -5,6 +5,7 @@ mod images;
 mod kernel;
 mod keymap;
 mod markdown;
+pub mod notifications;
 mod persistent;
 mod theme;
 mod view;

@@ -167,8 +167,17 @@ function patchesSince(since) {
   while (unacknowledged.length && unacknowledged[0].version <= since) unacknowledged.shift();
   if (!unacknowledged.length) return null;
   const dirty = {};
-  for (const { threadId, fields } of unacknowledged)
-    dirty[threadId] = { ...dirty[threadId], ...fields };
+  for (const { threadId, fields } of unacknowledged) {
+    const prev = dirty[threadId];
+    if (prev?.openPanel && fields.openPanel) {
+      const openPanel = Array.isArray(prev.openPanel)
+        ? [...prev.openPanel, fields.openPanel]
+        : [prev.openPanel, fields.openPanel];
+      dirty[threadId] = { ...prev, ...fields, openPanel };
+    } else {
+      dirty[threadId] = { ...prev, ...fields };
+    }
+  }
   return { version: patched, patches: dirty };
 }
 
@@ -2396,23 +2405,113 @@ function composerFrame(
   ]);
 }
 
-function answerDrawn(entry, index, count, detail) {
-  const { message } = entry;
-  if (!message) return null;
-  const run = lookupRun(detail, message.runId);
-  const record = lookupMessage(detail, message.messageId);
-  return [
-    message,
-    message.text?.length,
-    message.streaming,
-    message.status,
-    index === 0,
-    index === count - 1,
-    run?.status,
-    run?.completedAt,
-    record?.updatedAt,
-    record?.createdAt,
-  ];
+function rowDrawn(entry, index, count, detail) {
+  const first = index === 0;
+  const last = index === count - 1;
+  if (entry.message) {
+    const { message } = entry;
+    const run = lookupRun(detail, message.runId);
+    const record = lookupMessage(detail, message.messageId);
+    return [
+      "message",
+      message,
+      message.text?.length,
+      message.streaming,
+      message.status,
+      first,
+      last,
+      run?.status,
+      run?.completedAt,
+      record?.updatedAt,
+      record?.createdAt,
+      copiedTimers.has("copy-msg-" + message.id),
+      previewedHtml.get(message.id)?.index ?? null,
+    ];
+  }
+  if (entry.user) {
+    const { user } = entry;
+    const msgKey = user.id ?? entry.key;
+    const record = lookupMessage(detail, user.messageId);
+    return [
+      "user",
+      user,
+      user.text,
+      user.status,
+      user.id,
+      user.messageId,
+      user.runId,
+      user.attachments?.length ?? 0,
+      record?.createdAt,
+      record?.attachments?.length ?? 0,
+      copiedTimers.has("copy-user-" + msgKey),
+      copiedTimers.has("copy-link-user-" + msgKey),
+      first,
+      last,
+    ];
+  }
+  if (entry.working) {
+    return [
+      "working",
+      entry.working.id,
+      entry.working.startedAt ?? entry.working.requestedAt,
+      first,
+      last,
+    ];
+  }
+  if (entry.checkpointRunId) {
+    const cp = detail?.checkpoints?.byRunId.get(entry.checkpointRunId);
+    return [
+      "checkpoint",
+      entry.checkpointRunId,
+      cp?.fileCount ?? 0,
+      cp?.additions ?? 0,
+      cp?.deletions ?? 0,
+      first,
+      last,
+    ];
+  }
+  if (entry.plan) {
+    return [
+      "plan",
+      entry.plan,
+      entry.plan.markdown?.length,
+      entry.plan.streaming,
+      entry.plan.title,
+      collapsedPlans.has(entry.plan.id),
+      first,
+      last,
+    ];
+  }
+  if (entry.surface) {
+    return [
+      "surface",
+      entry.surface.item,
+      entry.surface.spec.html,
+      entry.surface.spec.src,
+      first,
+      last,
+    ];
+  }
+  if (entry.fold) {
+    if (opened.has(entry.key) || entry.fold.some(botToolName)) return null;
+    return ["fold", entry.worked, entry.fold.length, first, last];
+  }
+  if (entry.tools && !entry.notice) {
+    if (opened.has(entry.key) || entry.tools.some(botToolName)) return null;
+    const current = entry.tools.find((item) => item.tracking);
+    return [
+      "tools",
+      entry.tools.length,
+      current?.id ?? null,
+      current?.startedAt ?? null,
+      first,
+      last,
+    ];
+  }
+  if (!entry.notice && !entry.activity) {
+    return ["worked", entry.worked, first, last];
+  }
+  return null;
 }
 
 function keepsRows(previous, rows, find, edits) {
@@ -2449,7 +2548,7 @@ function derive(threadId, find) {
   const edits = state.version - state.received;
   const kept = keepsRows(previous, rows, find, edits) ? previous : null;
   const keptAt = kept && new Map(kept.rows.map((entry, index) => [entry.key, index]));
-  const drawnAnswers = rows.map((entry, index) => answerDrawn(entry, index, rows.length, detail));
+  const drawnRowsSnapshot = rows.map((entry, index) => rowDrawn(entry, index, rows.length, detail));
   state.derived = {
     hit: find?.hit,
     history: !!find?.history,
@@ -2457,12 +2556,12 @@ function derive(threadId, find) {
     edits,
     list: kept ? kept.list : (previous?.list ?? 0) + 1,
     rows,
-    drawnAnswers,
+    drawnAnswers: drawnRowsSnapshot,
     rowVersions: rows.map((entry, index) => {
-      const drawn = drawnAnswers[index];
+      const drawn = drawnRowsSnapshot[index];
       const was = drawn ? keptAt?.get(entry.key) : undefined;
       const before = was === undefined ? null : kept.drawnAnswers[was];
-      return before?.every((value, at) => value === drawn[at])
+      return before?.length === drawn?.length && before?.every((value, at) => value === drawn[at])
         ? kept.rowVersions[was]
         : ++drawnRows;
     }),
@@ -2486,7 +2585,7 @@ function appendText(threadId, ids) {
     const span = derived.streams.get(id);
     if (span.rowIndex >= 0 && span.rowIndex < derived.rowVersions.length) {
       derived.rowVersions[span.rowIndex] = ++drawnRows;
-      derived.drawnAnswers[span.rowIndex] = answerDrawn(
+      derived.drawnAnswers[span.rowIndex] = rowDrawn(
         derived.rows[span.rowIndex],
         span.rowIndex,
         derived.rows.length,
@@ -2952,7 +3051,13 @@ function commentChips(threadId, attachments, removeAttachment) {
   const comments = attachments ?? stateOf(threadId).comments;
   if (!comments.length) return null;
   return col(
-    { key: "review-comments", w: "full", maxH: 108, scrollY: true, gap: 4 },
+    {
+      key: attachments ? "composer-attachments" : "review-comments",
+      w: "full",
+      maxH: 108,
+      scrollY: true,
+      gap: 4,
+    },
     comments.map(({ path, number, text: note, title, symbol, name }, index) =>
       row(
         {
@@ -3339,6 +3444,7 @@ function composerDock(threadId, actions, failure) {
             copy: commandError.copy,
             copyKey: "copy-unsent",
             copyTitle: "Copy submitted text",
+            action: commandError.action,
             dismiss: commandError.dismiss,
           })
         : null,
@@ -3419,7 +3525,16 @@ function composer(thread, request, providers, actions, draftControls, failure, i
     const reply = state.replyTo;
     if (reply) state.replyTo = null;
     const quoted = formatReplyPrefix(reply);
-    const outgoing = quoted ? (message.trim() ? quoted + "\n\n" + message : quoted) : message;
+    const attachedNotes = actions
+      ? state.comments.map(({ path, number, side, source, text: note, title, url }) =>
+          title
+            ? title + " · " + url + "\n" + note
+            : path + ":" + number + " (" + side + ", " + source + ") — " + note,
+        )
+      : [];
+    if (actions && attachedNotes.length) state.comments.length = 0;
+    const body = [message, ...attachedNotes].filter(Boolean).join("\n\n");
+    const outgoing = quoted ? (body.trim() ? quoted + "\n\n" + body : quoted) : body;
     if (bot) {
       state.mentions = [];
       state.mentionOpen = false;
@@ -3534,7 +3649,8 @@ function composer(thread, request, providers, actions, draftControls, failure, i
   return composerFrame(
     [
       bot ? composerMentions(state) : null,
-      commentChips(threadId, actions?.attachments, actions?.removeAttachment),
+      commentChips(threadId),
+      actions ? commentChips(threadId, actions.attachments, actions.removeAttachment) : null,
       textField({
         id: field,
         focusId: bot ? composerId : actions?.draftId ? "composer-new" : undefined,
@@ -3596,7 +3712,7 @@ function composer(thread, request, providers, actions, draftControls, failure, i
         maxLines: 8,
         onSubmit: canSubmit ? submit : undefined,
         onSubmitBlank:
-          canSubmit && (hasFiles || (!actions && state.comments.length))
+          canSubmit && (hasFiles || state.comments.length > 0)
             ? ({ primary }) => submit({ text: "", primary })
             : undefined,
       }),
@@ -3852,8 +3968,16 @@ module.exports = {
           },
           [box({ h: itemGap, shrink: false })],
           actions?.drawing
-            ? view.Memo("thread-composer", actions.drawing, () =>
-                col({ w: "full", shrink: false }, [drawComposer()]),
+            ? view.Memo(
+                "thread-composer",
+                state.comments.length
+                  ? actions.drawing +
+                      "\0" +
+                      state.comments
+                        .map((c) => (c.url ?? c.path + ":" + c.number) + "=" + c.text)
+                        .join("\0")
+                  : actions.drawing,
+                () => col({ w: "full", shrink: false }, [drawComposer()]),
               )
             : drawComposer(),
         );

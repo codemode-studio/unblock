@@ -57,6 +57,7 @@ fn main() {
         eprintln!("{reason}");
         std::process::exit(2);
     });
+    unblock_app::notifications::register();
     unblock_app::window::app(launch, checkout())
         .args(args)
         .run();

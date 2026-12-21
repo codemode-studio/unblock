@@ -103,14 +103,14 @@ fn the_palette_lists_what_can_run_now_filters_and_runs_it() {
         &listing,
         json!([
             entry("inbox.refresh", "Refresh the inbox", "write", json!([])),
-            entry("threads.send", "Send a message", "write", json!(["threadId"])),
+            entry("threads.send", "Send a message", "write", json!(["threadId", "text"])),
             entry("settings.list", "List settings", "read", json!([])),
         ]),
     );
     assert!(rt.find("palette-inbox.refresh").is_some());
     assert!(
         rt.find("palette-threads.send").is_none() && rt.find("palette-settings.list").is_none(),
-        "only actions that need no input are listed"
+        "only actions whose inputs are satisfied are listed"
     );
     assert!(rt.find("palette-commandPalette.toggle").is_none());
     assert!(rt.find("palette-projectSearch.toggle").is_none());
@@ -177,6 +177,153 @@ fn the_palette_lists_what_can_run_now_filters_and_runs_it() {
     let again = next_page_rpc(&rx, "inbox.refresh");
     reply(&mut rt, &again, json!({}));
     assert!(rt.find("page-palette").is_none());
+}
+
+#[test]
+fn palette_binds_active_thread_context_confirms_destructive_commands_and_opens_submenus() {
+    let (mut rt, rx) = live_header();
+    chord(&mut rt, 'k', rune::Mods::default());
+    let listing = rx.try_recv().expect("list kernel commands");
+    let entry = |id: &str, title: &str, access: &str, required: Value, properties: Value| {
+        json!({
+            "id": id, "extensionId": "threads", "title": title, "access": access,
+            "expose": ["palette", "cli"],
+            "input": {"type": "object", "properties": properties, "required": required}
+        })
+    };
+    reply(
+        &mut rt,
+        &listing,
+        json!([
+            entry("threads.adopt", "Adopt moved thread", "write", json!(["threadId"]), json!({"threadId": {"type": "string"}})),
+            entry("threads.startQueued", "Send a queued message now", "write", json!([]), json!({"threadId": {"type": "string"}})),
+            entry("threads.cleanup", "Clean up storage", "destructive", json!(["threadId"]), json!({"threadId": {"type": "string"}})),
+            entry("threads.send", "Send a message", "write", json!(["threadId", "text"]), json!({"threadId": {"type": "string"}, "text": {"type": "string"}})),
+        ]),
+    );
+
+    assert!(
+        rt.find("palette-threads.adopt").is_some(),
+        "thread-scoped command must be listed when a thread is active"
+    );
+    assert!(
+        rt.find("palette-threads.pin").is_some(),
+        "contextual Pin thread action must be listed"
+    );
+    assert!(rt.find("palette-threads.send").is_none());
+
+    // Clicking a context-bound write command injects threadId automatically.
+    rt.paste(">adopt");
+    rt.frame(0.2);
+    rt.click("palette-threads.adopt");
+    rt.frame(0.2);
+    let adopt = next_page_rpc(&rx, "threads.adopt");
+    assert_eq!(adopt["params"]["input"], json!({"threadId": "t"}));
+    reply(&mut rt, &adopt, json!({}));
+    assert!(rt.find("page-palette").is_none());
+
+    // Destructive commands open an inline confirmation step first; Cancel returns to root.
+    chord(&mut rt, 'k', rune::Mods::default());
+    let _ = rx.try_recv();
+    rt.paste(">clean");
+    rt.frame(0.2);
+    rt.click("palette-threads.cleanup");
+    rt.frame(0.2);
+    assert!(
+        rx.try_recv().is_err(),
+        "destructive command must not invoke before confirmation"
+    );
+    assert!(rt.find("palette-confirm-threads.cleanup").is_some());
+    rt.click("palette-cancel-threads.cleanup");
+    rt.frame(0.2);
+    assert!(rt.find("page-palette").is_some());
+    assert!(rt.find("palette-confirm-threads.cleanup").is_none());
+
+    // Confirming invokes the destructive command with bound context.
+    rt.paste(">clean");
+    rt.frame(0.2);
+    rt.click("palette-threads.cleanup");
+    rt.frame(0.2);
+    rt.click("palette-confirm-threads.cleanup");
+    rt.frame(0.2);
+    let cleanup = next_page_rpc(&rx, "threads.cleanup");
+    assert_eq!(cleanup["params"]["input"], json!({"threadId": "t"}));
+    reply(&mut rt, &cleanup, json!({}));
+    assert!(rt.find("page-palette").is_none());
+
+    // 2-step submenu: Snooze thread -> For 1 hour invokes threads.snooze with threadId and until.
+    chord(&mut rt, 'k', rune::Mods::default());
+    let _ = rx.try_recv();
+    rt.paste(">snooze");
+    rt.frame(0.2);
+    rt.click("palette-threads.snooze");
+    rt.frame(0.2);
+    assert!(rt.find("palette-snooze-1h").is_some());
+    rt.click("palette-snooze-1h");
+    rt.frame(0.2);
+    let snooze = next_page_rpc(&rx, "threads.snooze");
+    assert_eq!(snooze["params"]["input"]["threadId"], "t");
+    assert!(snooze["params"]["input"]["until"].is_string());
+    reply(&mut rt, &snooze, json!({}));
+    assert!(rt.find("page-palette").is_none());
+
+    // Optional threadId properties (OwnThreadId) also receive active threadId from the desktop caller.
+    chord(&mut rt, 'k', rune::Mods::default());
+    let _ = rx.try_recv();
+    rt.paste(">queued");
+    rt.frame(0.2);
+    rt.click("palette-threads.startQueued");
+    rt.frame(0.2);
+    let queued = next_page_rpc(&rx, "threads.startQueued");
+    assert_eq!(queued["params"]["input"], json!({"threadId": "t"}));
+    reply(&mut rt, &queued, json!({}));
+    assert!(rt.find("page-palette").is_none());
+
+    // Switch appearance writes themes.selected with scheme preserved alongside light/dark.
+    chord(&mut rt, 'k', rune::Mods::default());
+    let _ = rx.try_recv();
+    rt.paste(">appearance");
+    rt.frame(0.2);
+    rt.click("palette-themes.appearance");
+    rt.frame(0.2);
+    rt.click("palette-appearance-dark");
+    rt.frame(0.2);
+    let appearance = next_page_rpc(&rx, "settings.set");
+    assert_eq!(appearance["params"]["input"]["id"], "themes.selected");
+    assert_eq!(appearance["params"]["input"]["value"]["scheme"], "dark");
+    assert_eq!(appearance["params"]["input"]["value"]["light"], "themes.unblock");
+    assert_eq!(appearance["params"]["input"]["value"]["dark"], "themes.unblock");
+    reply(&mut rt, &appearance, json!({}));
+    assert!(rt.find("page-palette").is_none());
+
+    // Pinned, settled, and snoozed sidebar sections expose real unpin/unsettle/unsnooze commands.
+    for (section, filter, expected_cmd) in [
+        ("pinned", ">unpin", "threads.unpin"),
+        ("settled", ">reopen", "threads.unsettle"),
+        ("snoozed", ">wake", "threads.unsnooze"),
+    ] {
+        sidebar_change(
+            &mut rt,
+            json!({"kind":"row.updated","row":{
+                "threadId":"t","projectId":"p","title":"Live","section":section,
+                "orderKey":"a","updatedAt":"2026-12-15T10:12:00Z"
+            }}),
+        );
+        chord(&mut rt, 'k', rune::Mods::default());
+        let _ = rx.try_recv();
+        rt.paste(filter);
+        rt.frame(0.2);
+        let key = format!("palette-{expected_cmd}");
+        assert!(
+            rt.find(&key).is_some(),
+            "section {section} must offer {expected_cmd}"
+        );
+        rt.click(&key);
+        rt.frame(0.2);
+        let call = next_page_rpc(&rx, expected_cmd);
+        assert_eq!(call["params"]["input"], json!({"threadId": "t"}));
+        reply(&mut rt, &call, json!({}));
+    }
 }
 
 #[test]

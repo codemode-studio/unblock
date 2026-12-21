@@ -155,7 +155,15 @@ function entryRow(entry, rowKey, context) {
           size: 24,
           onPress: () => context.unlink(entry),
         })
-      : null,
+      : context.link && !entry.linked
+        ? iconButton({
+            key: "linked-link-" + prefix + "-" + rowKey,
+            symbol: "link",
+            title: pull ? "Link pull request" : "Link issue",
+            size: 24,
+            onPress: () => context.link(entry),
+          })
+        : null,
   ];
   return item(
     "linked-" + prefix + "-" + rowKey,
@@ -350,6 +358,7 @@ function liveSession({ threadId, cwd: initialCwd }, call, open) {
   const issueReads = new Map();
   const pullReads = new Map();
   const unlinks = new Set();
+  const links = new Set();
   const state = { sort: "updated", sortOpen: false };
   let linking = false;
   let linkDraft = "";
@@ -562,6 +571,24 @@ function liveSession({ threadId, cwd: initialCwd }, call, open) {
     attempt(0, null);
   }
 
+  function linkEntry(entry) {
+    const identity = entry.identity;
+    if (links.has(identity)) return;
+    links.add(identity);
+    actionError = null;
+    const issue = entry.kind === "issue";
+    invoke(
+      issue ? "threads.linkIssue" : "threads.linkPullRequest",
+      issue
+        ? { threadId, issue: entry.url || entry.key }
+        : { threadId, pullRequest: entry.url || String(entry.number) },
+      (_, error) => {
+        links.delete(identity);
+        if (error) actionError = rpc.reason(error, "Could not link item.");
+      },
+    );
+  }
+
   function unlink(entry) {
     const identity = entry.identity;
     if (unlinks.has(identity)) return;
@@ -705,6 +732,7 @@ function liveSession({ threadId, cwd: initialCwd }, call, open) {
         now,
         width: input.width ?? 520,
         open,
+        link: (entry) => linkEntry(entry),
         unlink: (entry) => unlink(entry),
       };
       return col({ key: "linked-view", w: "full", grow: 1, minH: 0 }, [

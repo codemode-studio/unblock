@@ -1,0 +1,298 @@
+use std::sync::{Mutex, OnceLock};
+
+use rune_notify::{Identity, Notification, Permission, Urgency};
+use rune_psychoscript::Data;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PostedNotification {
+    pub id: String,
+    pub thread_id: String,
+    pub title: String,
+    pub body: String,
+    pub time_sensitive: bool,
+    pub sound: bool,
+}
+
+pub trait NotificationSink {
+    fn post(&self, notification: &PostedNotification);
+    fn dismiss(&self, id: &str);
+    fn dismiss_group(&self, thread_id: &str);
+    fn poll_clicks(&self) -> Vec<String>;
+}
+
+#[derive(Default)]
+struct PendingState {
+    probe_done: bool,
+    queue: Vec<PostedNotification>,
+}
+
+fn clicks() -> &'static Mutex<Vec<String>> {
+    static QUEUE: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
+    QUEUE.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+fn waker() -> &'static Mutex<Option<rune::Waker>> {
+    static WAKER: OnceLock<Mutex<Option<rune::Waker>>> = OnceLock::new();
+    WAKER.get_or_init(|| Mutex::new(None))
+}
+
+fn pending() -> &'static Mutex<PendingState> {
+    static PENDING: OnceLock<Mutex<PendingState>> = OnceLock::new();
+    PENDING.get_or_init(|| Mutex::new(PendingState::default()))
+}
+
+pub fn set_waker(next: rune::Waker) {
+    if let Ok(mut guard) = waker().lock() {
+        *guard = Some(next);
+    }
+}
+
+fn push_click(thread_id: &str) {
+    if thread_id.is_empty() {
+        return;
+    }
+    if let Ok(mut queue) = clicks().lock() {
+        queue.push(thread_id.to_owned());
+    }
+    if let Ok(guard) = waker().lock()
+        && let Some(wake) = guard.as_ref()
+    {
+        wake();
+    }
+}
+
+fn build_notification(item: &PostedNotification) -> Notification {
+    let urgency = if item.time_sensitive {
+        Urgency::TimeSensitive
+    } else {
+        Urgency::Normal
+    };
+    Notification::new(&item.id, &item.title)
+        .body(&item.body)
+        .info("threadId", &item.thread_id)
+        .group(&item.thread_id)
+        .sound(item.sound)
+        .urgency(urgency)
+}
+
+fn post_now(item: &PostedNotification) -> bool {
+    rune_notify::post(&build_notification(item))
+}
+
+fn upsert_pending(queue: &mut Vec<PostedNotification>, item: PostedNotification) {
+    if let Some(existing) = queue.iter_mut().find(|entry| entry.id == item.id) {
+        *existing = item;
+    } else {
+        queue.push(item);
+    }
+}
+
+fn flush_pending() {
+    let queued = {
+        let mut state = pending().lock().unwrap_or_else(|e| e.into_inner());
+        std::mem::take(&mut state.queue)
+    };
+    for item in queued {
+        let _ = post_now(&item);
+    }
+}
+
+fn handle_readiness(permission: Permission) {
+    let queued = {
+        let mut state = pending().lock().unwrap_or_else(|e| e.into_inner());
+        state.probe_done = true;
+        std::mem::take(&mut state.queue)
+    };
+    if permission.is_allowed() {
+        for item in queued {
+            let _ = post_now(&item);
+        }
+    }
+}
+
+pub fn register() {
+    let _ = rune_notify::register(&Identity::new("unblock", "Unblock"));
+    rune_notify::on_click(|click| {
+        if let Some(thread_id) = click.get("threadId") {
+            push_click(thread_id);
+        }
+    });
+    rune_notify::on_permission_change(handle_readiness);
+    rune_notify::permission(handle_readiness);
+    rune_notify::prepare();
+}
+
+#[derive(Default)]
+pub struct OsNotificationSink;
+
+impl NotificationSink for OsNotificationSink {
+    fn post(&self, item: &PostedNotification) {
+        if post_now(item) {
+            return;
+        }
+        let queued = {
+            let mut state = pending().lock().unwrap_or_else(|e| e.into_inner());
+            if !state.probe_done {
+                upsert_pending(&mut state.queue, item.clone());
+                true
+            } else {
+                false
+            }
+        };
+        if queued {
+            if rune_notify::available() {
+                flush_pending();
+            }
+        } else {
+            let _ = post_now(item);
+        }
+    }
+
+    fn dismiss(&self, id: &str) {
+        if let Ok(mut state) = pending().lock() {
+            state.queue.retain(|entry| entry.id != id);
+        }
+        rune_notify::remove(&[id]);
+    }
+
+    fn dismiss_group(&self, thread_id: &str) {
+        if let Ok(mut state) = pending().lock() {
+            state.queue.retain(|entry| entry.thread_id != thread_id);
+        }
+        rune_notify::remove_group(thread_id);
+    }
+
+    fn poll_clicks(&self) -> Vec<String> {
+        clicks()
+            .lock()
+            .map(|mut queue| std::mem::take(&mut *queue))
+            .unwrap_or_default()
+    }
+}
+
+pub fn apply(sink: &dyn NotificationSink, actions: Data) {
+    let Data::List(items) = actions else {
+        return;
+    };
+    for entry in items {
+        let Some(kind) = entry.get("kind").as_str() else {
+            continue;
+        };
+        match kind {
+            "post" => {
+                let (Some(id), Some(thread_id), Some(title), Some(body)) = (
+                    entry.get("id").as_str(),
+                    entry.get("threadId").as_str(),
+                    entry.get("title").as_str(),
+                    entry.get("body").as_str(),
+                ) else {
+                    continue;
+                };
+                let time_sensitive = entry
+                    .get("urgency")
+                    .as_str()
+                    .is_some_and(|u| u == "time-sensitive");
+                let sound = entry.get("sound").as_bool().unwrap_or(true);
+                sink.post(&PostedNotification {
+                    id: id.to_owned(),
+                    thread_id: thread_id.to_owned(),
+                    title: title.to_owned(),
+                    body: body.to_owned(),
+                    time_sensitive,
+                    sound,
+                });
+            }
+            "dismiss" => {
+                if let Some(id) = entry.get("id").as_str() {
+                    sink.dismiss(id);
+                }
+            }
+            "dismissGroup" => {
+                if let Some(thread_id) = entry.get("threadId").as_str() {
+                    sink.dismiss_group(thread_id);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+#[derive(Default)]
+pub struct RecordingSink {
+    pub posted: std::cell::RefCell<Vec<PostedNotification>>,
+    pub dismissed: std::cell::RefCell<Vec<String>>,
+    pub dismissed_groups: std::cell::RefCell<Vec<String>>,
+    clicks: std::cell::RefCell<Vec<String>>,
+}
+
+#[cfg(test)]
+impl RecordingSink {
+    pub fn push_click(&self, thread_id: impl Into<String>) {
+        self.clicks.borrow_mut().push(thread_id.into());
+    }
+}
+
+#[cfg(test)]
+impl NotificationSink for RecordingSink {
+    fn post(&self, notification: &PostedNotification) {
+        self.posted.borrow_mut().push(notification.clone());
+    }
+
+    fn dismiss(&self, id: &str) {
+        self.dismissed.borrow_mut().push(id.to_owned());
+    }
+
+    fn dismiss_group(&self, thread_id: &str) {
+        self.dismissed_groups
+            .borrow_mut()
+            .push(thread_id.to_owned());
+    }
+
+    fn poll_clicks(&self) -> Vec<String> {
+        std::mem::take(&mut *self.clicks.borrow_mut())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn push_click_enqueues_thread_and_invokes_registered_waker() {
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let counter = wakes.clone();
+        set_waker(Arc::new(move || {
+            counter.fetch_add(1, Ordering::SeqCst);
+        }));
+        let _ = OsNotificationSink.poll_clicks();
+        push_click("thread-wake-test");
+        assert_eq!(wakes.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            OsNotificationSink.poll_clicks(),
+            vec!["thread-wake-test".to_owned()]
+        );
+    }
+
+    #[test]
+    fn upsert_pending_replaces_same_id_and_preserves_order() {
+        let mut queue = Vec::new();
+        let sample = |id: &str, body: &str| PostedNotification {
+            id: id.to_owned(),
+            thread_id: "t1".to_owned(),
+            title: "T".to_owned(),
+            body: body.to_owned(),
+            time_sensitive: false,
+            sound: true,
+        };
+        upsert_pending(&mut queue, sample("a", "one"));
+        upsert_pending(&mut queue, sample("b", "two"));
+        upsert_pending(&mut queue, sample("a", "updated"));
+        assert_eq!(queue.len(), 2);
+        assert_eq!(queue[0].id, "a");
+        assert_eq!(queue[0].body, "updated");
+        assert_eq!(queue[1].id, "b");
+    }
+}

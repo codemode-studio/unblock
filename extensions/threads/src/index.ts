@@ -59,6 +59,7 @@ import * as Groups from "./groups.ts";
 import * as IssueLinks from "./issue-links.ts";
 import * as PullRequestLinks from "./pull-request-links.ts";
 import * as Lifecycle from "./lifecycle.ts";
+import * as Notifications from "./notifications.ts";
 import * as Pickers from "./pickers.ts";
 import * as Presets from "./presets.ts";
 import * as Projects from "./projects.ts";
@@ -672,6 +673,7 @@ export default Extension.make({
     yield* Setting.declare(LinkFolders);
     yield* Setting.declare(CloneFolder);
     yield* Setting.declare(Writing.WriterSetting);
+    yield* Notifications.declareSettings;
     const settings = yield* Setting.Settings;
     const registry = yield* Registry;
     const { path: folder } = yield* DataDirectory;
@@ -796,5 +798,8 @@ export default Extension.make({
     yield* Stream.handle(Thread, (input, { after }) => ThreadStream.subscribe(input, after)).pipe(
       Effect.provideContext(services),
     );
+    yield* Stream.handle(Notifications.NotificationsStream, () =>
+      Notifications.subscribe(machine, settings),
+    ).pipe(Effect.provideContext(services));
   }),
 });

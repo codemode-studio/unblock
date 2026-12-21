@@ -457,8 +457,19 @@ const paletteView = require("./palette")({
   selectThread: activateThread,
   openProject,
   pageActions,
+  contextActions,
   extensionIcon: (id) => extensionIcons.get(id),
 });
+
+function openSettingsSection(group, initialProjectId = null) {
+  currentDialog = "settings";
+  settings.editingId = null;
+  settings.initialProjectId = initialProjectId;
+  settings.group = initialProjectId ? "projects" : group;
+  settingsView.onOpen();
+  selectMachine(ctx.localMachine ?? undefined);
+  fetchSettings();
+}
 
 function pageAction(id, title, symbol, extension = id) {
   return (
@@ -469,6 +480,21 @@ function pageAction(id, title, symbol, extension = id) {
       run() {
         close();
         open(id);
+      },
+    }
+  );
+}
+
+function settingsAction(id, title, symbol, group, extension = "settings") {
+  return (
+    enabled(extension) && {
+      id,
+      title,
+      symbol,
+      detail: "Settings",
+      run() {
+        close();
+        openSettingsSection(group);
       },
     }
   );
@@ -492,7 +518,317 @@ function pageActions() {
     pageAction("new-space", "New space", "plus", "spaces"),
     pageAction("spaces", "Manage spaces", "group"),
     pageAction("setup", "Open setup", "book"),
+    settingsAction("settings-providers", "Open providers", "cpu", "providers"),
+    settingsAction("settings-appearance", "Open appearance", "palette", "themes"),
+    settingsAction("settings-shortcuts", "Open keyboard shortcuts", "keyboard", "shortcuts"),
+    settingsAction("settings-threads", "Open thread settings", "chat", "threads"),
+    settingsAction("settings-projects", "Open project settings", "folder", "projects"),
+    enabled("bots") && {
+      id: "bots",
+      title: "Open bots",
+      symbol: "bot",
+      run() {
+        close();
+        open("bots");
+      },
+    },
   ].filter(Boolean);
+}
+
+function snoozeChoices(threadId, runCommand) {
+  const hour = 60 * 60 * 1000;
+  const tomorrow = new Date(ctx.now + 24 * hour);
+  tomorrow.setHours(9, 0, 0, 0);
+  const nextWeek = new Date(ctx.now + 7 * 24 * hour);
+  nextWeek.setHours(9, 0, 0, 0);
+  return [
+    { key: "snooze-1h", title: "For 1 hour", until: new Date(ctx.now + hour).toISOString() },
+    { key: "snooze-3h", title: "For 3 hours", until: new Date(ctx.now + 3 * hour).toISOString() },
+    { key: "snooze-tomorrow", title: "Until tomorrow morning", until: tomorrow.toISOString() },
+    { key: "snooze-week", title: "Until next week", until: nextWeek.toISOString() },
+  ].map(({ key, title, until }) => ({
+    key: "palette-" + key,
+    title,
+    symbol: "snooze",
+    run: () => runCommand("threads.snooze", { threadId, until }),
+  }));
+}
+
+function contextActions(runCommand, openSubmenu) {
+  const actions = [];
+  const thread = activeThread;
+  const project =
+    thread && !thread.noProject
+      ? (ctx.projects.get(thread.projectId) ?? ctx.projectById.get(thread.projectId) ?? null)
+      : null;
+
+  if (thread && ctx.connected) {
+    const threadId = thread.threadId;
+    if (thread.working) {
+      actions.push({
+        id: "threads.interrupt",
+        title: "Stop current run",
+        detail: thread.title,
+        symbol: "stop",
+        run: () => runCommand("threads.interrupt", { threadId }),
+      });
+    }
+    actions.push(
+      thread.section === "pinned"
+        ? {
+            id: "threads.unpin",
+            title: "Unpin thread",
+            detail: thread.title,
+            symbol: "pin",
+            run: () => runCommand("threads.unpin", { threadId }),
+          }
+        : {
+            id: "threads.pin",
+            title: "Pin thread",
+            detail: thread.title,
+            symbol: "pin",
+            run: () => runCommand("threads.pin", { threadId }),
+          },
+    );
+    actions.push(
+      thread.section === "settled"
+        ? {
+            id: "threads.unsettle",
+            title: "Reopen thread",
+            detail: thread.title,
+            symbol: "check",
+            run: () => runCommand("threads.unsettle", { threadId }),
+          }
+        : {
+            id: "threads.settle",
+            title: "Settle thread",
+            detail: thread.title,
+            symbol: "check",
+            run: () => runCommand("threads.settle", { threadId }),
+          },
+    );
+    actions.push(
+      thread.section === "snoozed"
+        ? {
+            id: "threads.unsnooze",
+            title: "Wake thread",
+            detail: thread.title,
+            symbol: "snooze",
+            run: () => runCommand("threads.unsnooze", { threadId }),
+          }
+        : {
+            id: "threads.snooze",
+            title: "Snooze thread",
+            detail: thread.title,
+            symbol: "snooze",
+            submenu: true,
+            run: () =>
+              openSubmenu({
+                title: "Snooze thread",
+                placeholder: "Choose when to wake this thread",
+                items: snoozeChoices(threadId, runCommand),
+              }),
+          },
+    );
+    if (!thread.unread) {
+      actions.push({
+        id: "threads.markUnread",
+        title: "Mark thread unread",
+        detail: thread.title,
+        symbol: "chat",
+        run: () => runCommand("threads.markUnread", { threadId }),
+      });
+    }
+    if (ctx.renameThread) {
+      actions.push({
+        id: "threads.rename",
+        title: "Rename thread",
+        detail: thread.title,
+        symbol: "edit",
+        run() {
+          close();
+          ctx.renameThread();
+        },
+      });
+    }
+    if (enabled("machines")) {
+      actions.push({
+        id: "threads.handoff",
+        title: "Move thread to another machine",
+        detail: thread.title,
+        symbol: "handoff",
+        run() {
+          close();
+          open("handoff");
+        },
+      });
+    }
+    if (ctx.openPanel) {
+      if (!thread.noProject) {
+        actions.push({
+          id: "panel.files",
+          title: "Open files",
+          symbol: "folder",
+          run() {
+            close();
+            ctx.openPanel("files");
+          },
+        });
+      }
+      if (enabled("browser")) {
+        actions.push({
+          id: "panel.browser",
+          title: "Open browser",
+          symbol: "globe",
+          run() {
+            close();
+            ctx.openPanel("browser");
+          },
+        });
+      }
+      if (ctx.hasPullRequest) {
+        actions.push({
+          id: "panel.pullRequest",
+          title: "Open pull request",
+          symbol: "pull-request",
+          run() {
+            close();
+            ctx.openPanel("pull-request");
+          },
+        });
+      }
+      if (ctx.hasLinkedItems) {
+        actions.push({
+          id: "panel.linked",
+          title: "Open linked items",
+          symbol: "link",
+          run() {
+            close();
+            ctx.openPanel("linked");
+          },
+        });
+      }
+    }
+    const scripts = enabled("terminal") && ctx.openPanel ? (project?.scripts ?? []) : [];
+    if (scripts.length) {
+      const runScript = (script) => {
+        close();
+        ctx.openPanel({
+          kind: "terminal",
+          title: script.name,
+          scriptId: script.id,
+          ...(enabled("browser") && script.autoOpenPreview && script.previewUrl
+            ? { previewUrl: script.previewUrl }
+            : {}),
+        });
+      };
+      actions.push({
+        id: "project.runScript",
+        title: "Run project script",
+        detail: project.title,
+        symbol: "terminal",
+        submenu: true,
+        run: () =>
+          openSubmenu({
+            title: "Run project script",
+            placeholder: "Search scripts in " + project.title,
+            items: scripts.map((script) => ({
+              key: "palette-script-" + script.id,
+              title: script.name,
+              detail: script.command,
+              symbol: script.icon === "lint" ? "check" : (script.icon ?? "terminal"),
+              run: () => runScript(script),
+            })),
+          }),
+      });
+      for (const script of scripts) {
+        actions.push({
+          id: "project.script." + script.id,
+          title: "Run script: " + script.name,
+          detail: script.command,
+          symbol: script.icon === "lint" ? "check" : (script.icon ?? "terminal"),
+          searchOnly: true,
+          run: () => runScript(script),
+        });
+      }
+    }
+    if (project) {
+      actions.push({
+        id: "project.settings",
+        title: "Project settings: " + project.title,
+        symbol: "settings",
+        searchOnly: true,
+        run() {
+          close();
+          openSettingsSection("projects", project.id);
+        },
+      });
+    }
+  }
+
+  if (ctx.connected && enabled("themes")) {
+    actions.push({
+      id: "themes.appearance",
+      title: "Switch appearance",
+      symbol: "palette",
+      submenu: true,
+      run: () =>
+        openSubmenu({
+          title: "Switch appearance",
+          placeholder: "Choose appearance",
+          items: [
+            { key: "palette-appearance-system", title: "System", value: "system" },
+            { key: "palette-appearance-dark", title: "Dark", value: "dark" },
+            { key: "palette-appearance-light", title: "Light", value: "light" },
+          ].map(({ key, title, value }) => ({
+            key,
+            title,
+            symbol: "palette",
+            run() {
+              const current = localSetting("themes.selected")?.value ?? {};
+              runCommand("settings.set", {
+                id: "themes.selected",
+                value: {
+                  ...current,
+                  light: current.light ?? "themes.unblock",
+                  dark: current.dark ?? "themes.unblock",
+                  scheme: value,
+                },
+              });
+            },
+          })),
+        }),
+    });
+  }
+
+  const switchableSpaces = (ctx.spaces?.spaces ?? []).filter(
+    (space) => !space.current && (space.running || ctx.canStartSpaces),
+  );
+  if (switchableSpaces.length > 0) {
+    actions.push({
+      id: "spaces.switch",
+      title: "Switch space",
+      symbol: "group",
+      submenu: true,
+      run: () =>
+        openSubmenu({
+          title: "Switch space",
+          placeholder: "Choose a space",
+          items: switchableSpaces.map((space) => ({
+            key: "palette-space-" + space.id,
+            title: space.name,
+            detail: space.running ? undefined : "Stopped",
+            symbol: "group",
+            run() {
+              close();
+              spaceManager.switchTo(space.id);
+            },
+          })),
+        }),
+    });
+  }
+
+  return actions;
 }
 
 function pickModel(projectId) {
@@ -2263,6 +2599,11 @@ function sync(snapshot, usageOpen) {
   ctx.addSidebarProject = snapshot?.live?.addProject;
   ctx.openAddProject = snapshot?.live?.addProjectFromPage;
   ctx.projectsChanged = snapshot?.live?.projectsChanged;
+  ctx.openPanel = snapshot?.live?.openPanel;
+  ctx.hasPullRequest = Boolean(snapshot?.live?.hasPullRequest);
+  ctx.hasLinkedItems = Boolean(snapshot?.live?.hasLinkedItems);
+  ctx.renameThread = snapshot?.live?.renameThread;
+  ctx.spaces = snapshot?.spaces ?? null;
   ctx.threads = snapshot?.threads ?? new Map();
   ctx.now = snapshot?.now ?? Date.now();
 }

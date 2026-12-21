@@ -316,12 +316,15 @@ pub struct Window {
     dispatch_region: rune::RetainedRegion,
     has_retained_slots: bool,
     system_dark: std::cell::Cell<Option<bool>>,
+    window_focused: std::cell::Cell<bool>,
+    notifications: Rc<dyn crate::notifications::NotificationSink>,
     pending_fonts: Option<(String, String)>,
     quit_requested: bool,
     developer_tools: Option<bool>,
     keymap: Keymap,
     shortcuts: Data,
     asked_shell_at: u64,
+    notifications_drained_at: std::cell::Cell<u64>,
     telemetry: std::cell::RefCell<DevTelemetry>,
     fixture: Option<Fixture>,
     edits: Option<crate::views::Watch>,
@@ -619,6 +622,11 @@ struct RetainedSlot {
     revision: u64,
 }
 
+struct StreamCache {
+    vm_id: Option<u64>,
+    drawing: String,
+}
+
 fn slot_node(
     rows: Rc<View>,
     resolve: impl Fn(&str, &str, &[Data], &View) -> Result<El, String> + 'static,
@@ -676,6 +684,11 @@ fn slot_node(
             let name = name.to_owned();
             let key = key.to_owned();
             let resolve = resolve.clone();
+            let last_stream: Rc<std::cell::RefCell<Option<StreamCache>>> =
+                Rc::new(std::cell::RefCell::new(None));
+            let can_reuse_stream = streams
+                && !matches!(input.get("draft"), Data::Bool(true))
+                && !matches!(input.get("thread"), Data::Nil);
             return Ok(
                 container.retained(&slot.region, move |window: &Window, cx| {
                     let structure = window.rows.structure();
@@ -697,11 +710,32 @@ fn slot_node(
                             reduced,
                         ),
                         || {
-                            let mut args = vec![input.clone()];
-                            if streams {
-                                args.push(Data::String(format!(
-                                    "{asked}:{structure}:{motion}:{reduced}"
-                                )));
+                            let mut args = if streams {
+                                let drawing = format!("{asked}:{structure}:{motion}:{reduced}");
+                                let vm_id = window.rows.script.vm_id();
+                                let reuse = can_reuse_stream
+                                    && last_stream
+                                        .borrow()
+                                        .as_ref()
+                                        .is_some_and(|prev| {
+                                            prev.vm_id == vm_id && prev.drawing == drawing
+                                        });
+                                if reuse {
+                                    vec![Data::Nil, Data::String(drawing)]
+                                } else {
+                                    *last_stream.borrow_mut() = can_reuse_stream.then(|| {
+                                        StreamCache {
+                                            vm_id,
+                                            drawing: drawing.clone(),
+                                        }
+                                    });
+                                    vec![input.clone(), Data::String(drawing)]
+                                }
+                            } else {
+                                vec![input.clone()]
+                            };
+                            if !streams {
+                                args.truncate(1);
                             }
                             let child = resolve(&name, &key, &args, &window.rows)
                                 .unwrap_or_else(|_| rune::el());
@@ -927,12 +961,18 @@ impl Window {
             dispatch_region: rune::RetainedRegion::new(),
             has_retained_slots: false,
             system_dark: Default::default(),
+            window_focused: std::cell::Cell::new(true),
+            #[cfg(test)]
+            notifications: Rc::new(crate::notifications::RecordingSink::default()),
+            #[cfg(not(test))]
+            notifications: Rc::new(crate::notifications::OsNotificationSink),
             pending_fonts: None,
             quit_requested: false,
             developer_tools: None,
             keymap: Keymap::default(),
             shortcuts: Data::default(),
             asked_shell_at: u64::MAX,
+            notifications_drained_at: std::cell::Cell::new(u64::MAX),
             telemetry: std::cell::RefCell::default(),
             fixture: None,
             edits: None,
@@ -1128,7 +1168,17 @@ fn connected_window(kernel: Kernel, checkout: Option<Arc<Path>>) -> Window {
 }
 
 impl Window {
+    fn drain_notifications(&self) {
+        let shell_ver = self.shell.script.version();
+        if self.notifications_drained_at.replace(shell_ver) != shell_ver
+            && let Some(Ok(actions)) = self.shell.eval("drainNotifications", &[])
+        {
+            crate::notifications::apply(self.notifications.as_ref(), actions);
+        }
+    }
+
     pub(crate) fn dispatch(&self) {
+        self.drain_notifications();
         let Some(kernel) = &self.kernel else {
             return;
         };
@@ -1371,6 +1421,10 @@ impl Window {
     }
 
     fn thread_frame(&mut self, frame: Data) -> Result<(), rune_psychoscript::ScriptError> {
+        self.apply_thread_frame(frame).map(drop)
+    }
+
+    fn apply_thread_frame(&mut self, frame: Data) -> Result<bool, rune_psychoscript::ScriptError> {
         if self.developer_tools_enabled() {
             self.telemetry.get_mut().record_incoming(&frame);
         }
@@ -1381,10 +1435,16 @@ impl Window {
             {
                 self.set_shortcuts(&latest["item"]);
             }
-            return Ok(());
+            return Ok(true);
         }
         if id.is_none_or(is_sidebar) {
-            return self.shell.script.call("sidebar", [frame]);
+            self.shell.structure();
+            let result = self.shell.script.query("sidebar", [frame])?;
+            if matches!(result.get("sameStructure"), Data::Bool(true)) {
+                self.shell.keep_structure();
+                return Ok(false);
+            }
+            return Ok(true);
         }
         if id.is_some_and(|id| {
             id.starts_with("shell:")
@@ -1454,14 +1514,16 @@ impl Window {
             {
                 self.shell.script.call("spaceOpenFailed", [])?;
             }
-            return self.update_composer(result);
+            self.update_composer(result)?;
+            return Ok(true);
         }
         self.rows.structure();
         let result = self.rows.script.query("receive", [frame])?;
         if matches!(result.get("sameStructure"), Data::Bool(true)) {
             self.rows.keep_structure();
         }
-        self.update_composer(result)
+        self.update_composer(result)?;
+        Ok(true)
     }
 
     fn offline(&mut self) -> Result<(), rune_psychoscript::ScriptError> {
@@ -1688,27 +1750,41 @@ impl Window {
         }
         while let Some(event) = self.kernel.as_ref().and_then(Kernel::next) {
             let kernel = self.kernel.as_mut().unwrap();
-            changed = true;
             let result = match event {
                 Event::Workspace(target, session) => {
+                    changed = true;
                     kernel.ready(target);
                     self.restore_session(*session)
                 }
                 Event::Offline => {
+                    changed = true;
                     kernel.writer = None;
                     kernel.hello = None;
                     kernel.connected_at = None;
                     self.offline()
                 }
                 Event::Rejected(reason) => {
+                    changed = true;
                     kernel.writer = None;
                     kernel.hello = None;
                     kernel.connected_at = None;
                     self.telemetry.borrow_mut().clear_connection();
                     self.shell.script.call("rejected", [Data::String(reason)])
                 }
-                Event::Connected(writer, hello) => self.connected(writer, hello),
-                Event::Message(frame) => self.thread_frame(Data::from_json(&frame)),
+                Event::Connected(writer, hello) => {
+                    changed = true;
+                    self.connected(writer, hello)
+                }
+                Event::Message(frame) => match self.apply_thread_frame(Data::from_json(&frame)) {
+                    Ok(visible) => {
+                        changed |= visible;
+                        Ok(())
+                    }
+                    Err(err) => {
+                        changed = true;
+                        Err(err)
+                    }
+                },
             };
             if let Err(error) = result {
                 eprintln!("kernel: {}", error.message);
@@ -1943,6 +2019,13 @@ fn view(state: &Window, cx: &mut Cx<Window>) -> El {
             .script
             .call("systemAppearance", [Data::String(appearance.into())]);
     }
+    let focused = cx.window_focused();
+    if state.kernel.is_some() && state.window_focused.replace(focused) != focused {
+        let _ = state
+            .shell
+            .script
+            .call("windowFocused", [Data::Bool(focused)]);
+    }
     state.patch_sidebar();
     let mut rebuilt = false;
     let menu_rev = state.telemetry.borrow().menu_rev;
@@ -1955,7 +2038,7 @@ fn view(state: &Window, cx: &mut Cx<Window>) -> El {
         "window",
         (
             state.space_generation,
-            state.shell.script.version(),
+            state.shell.structure(),
             rows_memo_key,
             reduced,
             inset.to_bits(),
@@ -2252,6 +2335,14 @@ pub fn spec() -> AppSpec<Window> {
         let waiting_for_workspace = s.session.is_none();
         let reloaded = s.edits.as_ref().is_some_and(|edits| edits.rang()) && s.load_edits();
         let (received, switched) = s.receive();
+        let mut clicked_notification = false;
+        for thread_id in s.notifications.poll_clicks() {
+            tx.focus_window("main");
+            if s.shell.script.call("select", [Data::String(thread_id)]).is_ok() {
+                clicked_notification = true;
+            }
+        }
+        s.drain_notifications();
         if switched {
             tx.cancel_wake(MENU_WAKE);
         } else if let Some(deadline) = s.pending_switch.as_ref().and_then(|p| p.deadline) {
@@ -2260,8 +2351,14 @@ pub fn spec() -> AppSpec<Window> {
                 deadline.saturating_duration_since(std::time::Instant::now()),
             );
         }
-        let other_changed =
-            received | s.run_requested(tx) | due | rested.is_some() | moved | polled | reloaded;
+        let other_changed = received
+            | clicked_notification
+            | s.run_requested(tx)
+            | due
+            | rested.is_some()
+            | moved
+            | polled
+            | reloaded;
         if std::mem::take(&mut s.quit_requested) {
             tx.quit();
         }
@@ -2324,6 +2421,7 @@ pub fn spec() -> AppSpec<Window> {
         s.shell.script.set_waker(w.clone());
         s.rows.script.set_waker(w.clone());
         crate::images::set_waker(w.clone());
+        crate::notifications::set_waker(w.clone());
         crate::web_surface::set_waker(w);
     });
     spec

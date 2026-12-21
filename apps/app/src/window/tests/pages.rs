@@ -1016,6 +1016,50 @@ fn bot_inspector_settings_routines_memory_and_chat_bubbles_work_end_to_end() {
         "bots.startThread should render a clickable thread card"
     );
 
+    // A running bots.startThread card must update to the clickable thread card once it completes.
+    deliver(
+        &mut rt,
+        subscription["id"].as_str().unwrap(),
+        json!({
+            "kind": "event",
+            "event": {
+                "type": "turn-item.updated",
+                "payload": {
+                    "id": "m3",
+                    "type": "mcp_tool_call",
+                    "runId": "r2",
+                    "toolName": "unblock_bots_startThread",
+                    "status": "running",
+                    "input": {"title": "Follow-up thread"}
+                }
+            }
+        }),
+    );
+    assert!(rt.find("bot-thread-m3").is_some());
+    deliver(
+        &mut rt,
+        subscription["id"].as_str().unwrap(),
+        json!({
+            "kind": "event",
+            "event": {
+                "type": "turn-item.updated",
+                "payload": {
+                    "id": "m3",
+                    "type": "mcp_tool_call",
+                    "runId": "r2",
+                    "toolName": "unblock_bots_startThread",
+                    "status": "completed",
+                    "input": {"title": "Follow-up thread"},
+                    "output": {"threadId": "t-followup"}
+                }
+            }
+        }),
+    );
+    assert!(
+        rt.find("bot-thread-t-followup").is_some(),
+        "completing bots.startThread must invalidate the cached tool row and render the clickable thread card"
+    );
+
     // Inspector routines: toggle + add + run
     assert!(shows(&rt, "Dependency sweep"));
     assert!(shows(&rt, "Mondays 08:00"));

@@ -695,6 +695,7 @@ export const make = (options: {
           return yield* fail(`Terminal ${terminal.terminalId}'s shell has exited.`);
         }
         const process = yield* find(input.threadId, terminal.terminalId);
+        const waitForReady = openedHere || process.output_tail === 0;
         const shell = shellOf(process);
         const nonce = NodeCrypto.randomBytes(8).toString("hex");
         const attachmentId = `run-${nonce}`;
@@ -706,7 +707,7 @@ export const make = (options: {
           Effect.gen(function* () {
             const { attached, events } = yield* daemon
               .subscribe(terminal.terminalId, {
-                offset: openedHere ? process.output_head : process.output_tail,
+                offset: waitForReady ? process.output_head : process.output_tail,
                 attachmentId,
               })
               .pipe(Effect.mapError(explain));
@@ -714,7 +715,7 @@ export const make = (options: {
             let printed = attached.replay_base64 !== "";
             let held = false;
             const typeWhenReady = Effect.gen(function* () {
-              if (openedHere) {
+              if (waitForReady) {
                 if (!printed) return;
                 if (DAEMON_KNOWS_FOREGROUND && foreground !== shell) {
                   const current = yield* find(input.threadId, terminal.terminalId);

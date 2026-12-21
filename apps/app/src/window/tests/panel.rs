@@ -552,6 +552,238 @@ fn terminal_new_tab_restores_each_shell_and_close_requires_focus() {
     activate(&mut rt, 23);
 }
 
+#[test]
+fn live_project_script_runs_in_a_new_terminal_tab_and_claims_control_when_done() {
+    web_surface::fake::install();
+    let (mut rt, rx) = live_runtime();
+    let stream = connect_thread(&mut rt, &rx);
+    let first = rx.try_recv().expect("project list");
+    let projects = if first["params"]["id"] == "bots.list" {
+        reply(&mut rt, &first, json!({"bots":[]}));
+        let preferences = rx.try_recv().expect("watch preferences");
+        assert_eq!(preferences["params"]["id"], "settings.changes");
+        rx.try_recv().expect("project list after settings")
+    } else {
+        first
+    };
+    assert_eq!(projects["params"], json!({"id":"projects.list","input":{}}));
+    reply(
+        &mut rt,
+        &projects,
+        json!({"projects":[{
+            "id":"p",
+            "title":"Project",
+            "workspaceRoot":"/repo",
+            "scripts":[
+                {"id":"dev","name":"Dev server","command":"vp run dev","icon":"play"},
+                {
+                    "id":"preview","name":"Preview server","command":"vp run dev","icon":"play",
+                    "autoOpenPreview":true,"previewUrl":"http://127.0.0.1:5173"
+                }
+            ]
+        }]}),
+    );
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","projection":{"runs":[],"visibleTurnItems":[]}}),
+    );
+    rt.frame(0.2);
+
+    rt.click("thread-details");
+    rt.frame(0.2);
+    assert!(
+        rt.find("details-script").is_some(),
+        "saved project scripts must appear in live Thread Details"
+    );
+    rt.click("details-script");
+    rt.frame(0.2);
+    rt.click("script-dev");
+    rt.frame(0.2);
+
+    let mut list = None;
+    let mut open = None;
+    for msg in rx.try_iter() {
+        match msg["params"]["id"].as_str() {
+            Some("terminal.list") => list = Some(msg),
+            Some("terminal.open") => open = Some(msg),
+            _ => {}
+        }
+    }
+    let open = open.expect("running a project script must open a dedicated terminal");
+    if let Some(list) = list {
+        reply(&mut rt, &list, json!({"terminals":[]}));
+    }
+    let started = json!({
+        "threadId":"t","terminalId":41,"title":"sh","cwd":"/repo","cols":80,"rows":24,
+        "status":"running","openedBy":"person","busy":false,"exitCode":null
+    });
+    reply(&mut rt, &open, started.clone());
+
+    let mut watch = None;
+    let mut run_script = None;
+    for msg in rx.try_iter() {
+        if msg["method"] == "stream.subscribe" && msg["params"]["id"] == "terminal.output" {
+            watch = Some(msg);
+        } else if msg["params"]["id"] == "terminal.runScript" {
+            run_script = Some(msg);
+        }
+    }
+    let watch = watch.expect("subscribe to terminal.output immediately");
+    assert_eq!(watch["params"]["input"]["terminalId"], 41);
+    assert!(
+        watch["params"]["input"].get("claimIfFree").is_none(),
+        "script terminal must not preempt runScript control while starting"
+    );
+    let run_script = run_script.expect("invoke terminal.runScript with scriptId");
+    assert_eq!(run_script["params"]["input"]["threadId"], "t");
+    assert_eq!(run_script["params"]["input"]["scriptId"], "dev");
+    assert_eq!(run_script["params"]["input"]["terminalId"], 41);
+    assert!(
+        run_script["params"]["input"].get("command").is_none(),
+        "live views must pass scriptId, never a raw command"
+    );
+
+    deliver(
+        &mut rt,
+        watch["id"].as_str().unwrap(),
+        json!({"type":"snapshot","terminal":started,"attachmentId":"obs-1","role":"observer","screen":""}),
+    );
+    let read = rx
+        .try_iter()
+        .find(|m| m["params"]["id"] == "terminal.read")
+        .expect("read live script output");
+    reply(
+        &mut rt,
+        &read,
+        json!({"terminal":started,"text":"listening on 5173\n"}),
+    );
+    assert!(shows(&rt, "listening on 5173"));
+
+    reply(
+        &mut rt,
+        &run_script,
+        json!({
+            "terminalId":41,"scriptId":"dev","scriptName":"Dev server",
+            "exitCode":0,"output":"listening on 5173\n","truncated":false,"timedOut":false,"controlTaken":false
+        }),
+    );
+    let claim = rx
+        .try_iter()
+        .find(|m| m["method"] == "stream.subscribe" && m["params"]["id"] == "terminal.output")
+        .expect("re-claim control after script completes");
+    assert_eq!(claim["params"]["input"]["claimIfFree"], true);
+
+    // Switching to another tab and back must reattach to terminal 41 without re-running the script.
+    rt.click("thread-details");
+    rt.frame(0.2);
+    rt.click("details-folder");
+    rt.frame(0.3);
+    assert!(rt.find("panel-tab-files").is_some());
+    rt.click("panel-tab-terminal-1");
+    rt.frame(0.3);
+    let mut reopen_list = None;
+    let mut extra_open = false;
+    let mut extra_script = false;
+    for msg in rx.try_iter() {
+        match msg["params"]["id"].as_str() {
+            Some("terminal.list") => reopen_list = Some(msg),
+            Some("terminal.open") => extra_open = true,
+            Some("terminal.runScript") => extra_script = true,
+            _ => {}
+        }
+    }
+    assert!(!extra_open, "returning to a script tab must not open a second terminal");
+    assert!(!extra_script, "returning to a script tab must not re-run the script");
+    if let Some(reopen_list) = reopen_list {
+        reply(&mut rt, &reopen_list, json!({"terminals":[started]}));
+    }
+    for msg in rx.try_iter() {
+        assert_ne!(
+            msg["params"]["id"], "terminal.runScript",
+            "reattaching after terminal.list must not re-run the script"
+        );
+    }
+
+    // Running a script with autoOpenPreview opens both the terminal and browser tabs without
+    // losing the terminal binding when returning to the terminal tab.
+    rt.click("thread-details");
+    rt.frame(0.2);
+    rt.click("details-script");
+    rt.frame(0.2);
+    rt.click("script-preview");
+    rt.frame(0.2);
+    let mut preview_open = None;
+    for msg in rx.try_iter() {
+        if msg["params"]["id"] == "terminal.open" {
+            preview_open = Some(msg);
+        }
+    }
+    let preview_open = preview_open.expect("open terminal for preview script");
+    let preview_term = json!({
+        "threadId":"t","terminalId":42,"title":"sh","cwd":"/repo","cols":80,"rows":24,
+        "status":"running","openedBy":"person","busy":false,"exitCode":null
+    });
+    reply(&mut rt, &preview_open, preview_term.clone());
+    rt.frame(0.2);
+    let mut preview_script_runs = 0;
+    for msg in rx.try_iter() {
+        if msg["params"]["id"] == "terminal.runScript" {
+            preview_script_runs += 1;
+        }
+    }
+    assert_eq!(preview_script_runs, 1);
+    let browser_tabs_before = rt
+        .elements()
+        .iter()
+        .filter(|el| {
+            !el.exiting
+                && el
+                    .key
+                    .as_deref()
+                    .is_some_and(|k| k.starts_with("panel-tab-browser-"))
+        })
+        .count();
+    assert_eq!(
+        browser_tabs_before, 1,
+        "autoOpenPreview must open a browser tab"
+    );
+    rt.click("panel-tab-terminal-2");
+    rt.frame(0.3);
+    let mut back_list = None;
+    for msg in rx.try_iter() {
+        assert_ne!(
+            msg["params"]["id"], "terminal.open",
+            "returning to an autoOpenPreview script tab must not open a second terminal"
+        );
+        assert_ne!(
+            msg["params"]["id"], "terminal.runScript",
+            "returning to an autoOpenPreview script tab must not re-run the script"
+        );
+        if msg["params"]["id"] == "terminal.list" {
+            back_list = Some(msg);
+        }
+    }
+    if let Some(back_list) = back_list {
+        reply(&mut rt, &back_list, json!({"terminals":[started, preview_term]}));
+    }
+    let browser_tabs_after = rt
+        .elements()
+        .iter()
+        .filter(|el| {
+            !el.exiting
+                && el
+                    .key
+                    .as_deref()
+                    .is_some_and(|k| k.starts_with("panel-tab-browser-"))
+        })
+        .count();
+    assert_eq!(
+        browser_tabs_after, 1,
+        "returning to an autoOpenPreview script tab must not open a second browser tab"
+    );
+}
+
 fn browser_tab(url: &str, revision: u32, status: &str, title: &str) -> Value {
     json!({
         "tabId":"tab-1","threadId":"t","url":url,"title":title,"status":status,"error":null,
@@ -1501,5 +1733,357 @@ fn branch_only_pull_request_enables_pull_request_but_keeps_linked_items_disabled
     assert!(
         !element(&rt, "surface-link").focusable,
         "branch-only PR without explicit links or issues must keep Linked items disabled"
+    );
+}
+
+#[test]
+fn panel_strips_picker_on_direct_open_expands_on_narrow_window_and_persists_tabs() {
+    let (mut rt, rx) = live_runtime();
+    let stream = connect(&mut rt, &rx);
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","projection":{"runs":[],"visibleTurnItems":[]}}),
+    );
+    rt.frame(0.2);
+
+    // Open the empty picker, then open Files via Thread Details — picker tab must be stripped.
+    rt.click("right-panel");
+    rt.frame(0.3);
+    assert!(rt.find("panel-tab-picker").is_some());
+    rt.click("thread-details");
+    rt.frame(0.2);
+    rt.click("details-folder");
+    rt.frame(0.3);
+    assert!(
+        rt.find("panel-tab-picker").is_none(),
+        "opening a surface directly must not leave a stale picker tab behind"
+    );
+    assert!(rt.find("panel-tab-files").is_some());
+
+    // Resize below 756px split threshold: panel expands cleanly instead of crushing below 340px.
+    rt.set_viewport((640., 800.), 1.);
+    rt.frame(0.3);
+    let panel_rect = rect(&rt, "panel");
+    assert!(
+        panel_rect[2] >= 600.,
+        "narrow window must expand panel instead of crushing below 340px (got {})",
+        panel_rect[2]
+    );
+    assert!(rt.find("panel-resize").is_none());
+
+    // Session JSON captures open panel tabs and restores them cleanly into a fresh window.
+    let Some(Ok(Data::String(saved_json))) = rt.state.shell.eval("session", &[]) else {
+        panic!("expected session JSON");
+    };
+    let saved: Value = serde_json::from_str(&saved_json).unwrap();
+    assert_eq!(saved["panels"]["t"]["visible"], true);
+    assert_eq!(saved["panels"]["t"]["activeId"], "files");
+    assert_eq!(saved["panels"]["t"]["tabs"][0]["kind"], "files");
+
+    let (mut restored, rx2) = live_runtime();
+    restored
+        .state
+        .shell
+        .script
+        .call("restore", [Data::from_json(&saved)])
+        .unwrap();
+    let stream2 = connect_thread(&mut restored, &rx2);
+    deliver(
+        &mut restored,
+        &stream2,
+        json!({"kind":"snapshot","projection":{"runs":[],"visibleTurnItems":[]}}),
+    );
+    restored.frame(0.3);
+    assert!(
+        restored.find("panel-tab-files").is_some(),
+        "restoring a desktop session must reopen the thread's saved panel tabs"
+    );
+
+    // At 1080px with a 400px sidebar, split layout auto-hides the sidebar instead of overflowing.
+    let mut wide_sidebar = saved.clone();
+    wide_sidebar["sidebarWidth"] = json!(400);
+    wide_sidebar["showSidebar"] = json!(true);
+    let (mut narrow_split, rx_narrow) = live_runtime();
+    narrow_split.set_viewport((1600., 800.), 1.);
+    narrow_split
+        .state
+        .shell
+        .script
+        .call("restore", [Data::from_json(&wide_sidebar)])
+        .unwrap();
+    let stream_narrow = connect_thread(&mut narrow_split, &rx_narrow);
+    deliver(
+        &mut narrow_split,
+        &stream_narrow,
+        json!({"kind":"snapshot","projection":{"runs":[],"visibleTurnItems":[]}}),
+    );
+    narrow_split.set_viewport((1080., 800.), 1.);
+    narrow_split.frame(0.3);
+    let p_rect = rect(&narrow_split, "panel");
+    assert!(
+        p_rect[0] + p_rect[2] <= 1080.,
+        "panel must not overflow 1080px viewport when sidebar is 400px (rect: {p_rect:?})"
+    );
+
+    // Restoring a single browser-3 tab must advance serial past 3 so the next browser tab does not overwrite it.
+    let browser_saved = json!({
+        "showSidebar": true,
+        "preferredWidth": 520,
+        "sidebarWidth": 280,
+        "panels": {
+            "t": {
+                "visible": true,
+                "full": false,
+                "activeId": "browser-3",
+                "tabs": [{
+                    "id": "browser-3",
+                    "kind": "browser",
+                    "title": "example.com",
+                    "symbol": "globe",
+                    "url": "https://example.com"
+                }]
+            }
+        }
+    });
+    let (mut browser_rt, rx_browser) = live_runtime();
+    browser_rt
+        .state
+        .shell
+        .script
+        .call("restore", [Data::from_json(&browser_saved)])
+        .unwrap();
+    let stream_b = connect_thread(&mut browser_rt, &rx_browser);
+    deliver(
+        &mut browser_rt,
+        &stream_b,
+        json!({"kind":"snapshot","projection":{"runs":[],"visibleTurnItems":[]}}),
+    );
+    browser_rt.frame(0.2);
+    browser_rt.update(|s, _| {
+        s.shell
+            .script
+            .call(
+                "patch",
+                [Data::from_json(
+                    &json!({"t":{"openPanel":{"kind":"browser","url":"https://unblock.dev"}}}),
+                )],
+            )
+            .unwrap();
+    });
+    browser_rt.frame(0.2);
+    assert!(
+        browser_rt.find("panel-tab-browser-3").is_some()
+            && browser_rt.find("panel-tab-browser-4").is_some(),
+        "opening a new browser tab after restoring browser-3 must allocate browser-4"
+    );
+
+    // Visiting 25 empty threads must not evict thread t's open panel from session().
+    let mut rows = vec![json!({
+        "threadId":"t","projectId":"p","title":"First","section":"active","orderKey":"a",
+        "updatedAt":"2026-12-15T10:10:00Z"
+    })];
+    for idx in 0..25 {
+        rows.push(json!({
+            "threadId": format!("empty-{idx}"),
+            "projectId": "p",
+            "title": format!("Empty {idx}"),
+            "section": "active",
+            "orderKey": format!("b-{idx:02}"),
+            "updatedAt": "2026-12-15T10:00:00Z"
+        }));
+    }
+    sidebar_change(
+        &mut browser_rt,
+        json!({"kind":"snapshot","rows":rows,"projects":[{"id":"p","title":"Project","workspaceRoot":"/repo"}],"olderSettled":[]}),
+    );
+    for idx in 0..25 {
+        let tid = format!("empty-{idx}");
+        browser_rt.update(|s, _| {
+            let _ = s.shell.script.call("select", [Data::String(tid.clone())]);
+        });
+        browser_rt.frame(0.05);
+    }
+    let Some(Ok(Data::String(after_empty_json))) = browser_rt.state.shell.eval("session", &[]) else {
+        panic!("expected session JSON");
+    };
+    let after_empty: Value = serde_json::from_str(&after_empty_json).unwrap();
+    assert!(
+        after_empty["panels"]["t"].is_object(),
+        "visiting 25 empty threads must not evict a thread's saved panel"
+    );
+}
+
+#[test]
+fn live_linked_items_one_click_link_composer_attach_and_start_thread() {
+    let (mut rt, rx) = live_runtime();
+    let stream = connect(&mut rt, &rx);
+    let issue = json!({
+        "tracker":"github","host":"github.com","scope":"donnes/monodrive","key":"12",
+        "url":LINKED_ISSUE,"displayKey":"#12",
+        "title":"Handle a full disk","source":"manual","linkedAt":"2026-12-18T10:00:00.000Z"
+    });
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","projection":{"thread":linked_thread(json!([issue]), json!([])),"runs":[],"visibleTurnItems":[]}}),
+    );
+    reply(&mut rt, &menu_check(&rx, "t"), json!({"allowed":true}));
+    open_surface(&mut rt, "surface-link");
+    let read = next_call(&rx, "source-control.issue");
+    let related_pr_url = "https://github.com/donnes/monodrive/pull/77";
+    reply(
+        &mut rt,
+        &read,
+        json!({
+            "url":LINKED_ISSUE,
+            "title":"Handle a full disk during sync",
+            "state":{"name":"Open","category":"open"},
+            "body":"Sync pauses cleanly when disk is full.",
+            "assignees":[],
+            "comments":[],
+            "commentCount":0,
+            "linkedPullRequests":[{
+                "url":related_pr_url,
+                "number":77,
+                "repository":"donnes/monodrive",
+                "title":"Guard disk full writes",
+                "state":"open",
+                "isDraft":false
+            }]
+        }),
+    );
+
+    // 1. Issue-discovered related PR exposes a one-click Link button that invokes threads.linkPullRequest.
+    let related_row = rect(&rt, "linked-pr-77");
+    rt.pointer_move(related_row[0] + 20., related_row[1] + 20.);
+    rt.frame(0.2);
+    assert!(
+        rt.find("linked-link-pr-77").is_some(),
+        "unlinked issue-discovered PR must expose a one-click Link button"
+    );
+    rt.click("linked-link-pr-77");
+    rt.frame(0.1);
+    let link_call = next_call(&rx, "threads.linkPullRequest");
+    assert_eq!(
+        link_call["params"]["input"],
+        json!({"threadId":"t","pullRequest":related_pr_url})
+    );
+    reply(
+        &mut rt,
+        &link_call,
+        json!({"pullRequest":{"host":"github.com","repository":"donnes/monodrive","number":77,"url":related_pr_url},"alreadyLinked":false}),
+    );
+
+    // 2. Open the issue detail panel -> attach to composer via "Ask a question" -> submit sends the note.
+    rt.click("linked-issue-12");
+    rt.frame(0.3);
+    assert!(rt.find("issue-actions").is_some());
+    rt.click("issue-actions");
+    rt.frame(0.2);
+    assert!(
+        rt.find("issue-ask").is_some(),
+        "live issue panel must expose composer attachment actions"
+    );
+    rt.click("issue-ask");
+    rt.frame(0.2);
+    assert!(
+        rt.find("review-comments").is_some(),
+        "attaching an issue in live mode must display the review-comments chip in the composer"
+    );
+    rt.click("composer-t");
+    rt.frame(0.1);
+    press(&mut rt, rune::Key::Enter);
+    rt.frame(0.1);
+    let send_call = next_call(&rx, "threads.send");
+    let sent_text = send_call["params"]["input"]["text"].as_str().unwrap_or("");
+    assert!(
+        sent_text.contains("#12") && sent_text.contains(LINKED_ISSUE),
+        "live threads.send must include attached review comment: {sent_text:?}"
+    );
+    assert!(
+        rt.find("review-comments").is_none(),
+        "submitting must clear attached review comments"
+    );
+    reply(
+        &mut rt,
+        &send_call,
+        json!({"delivery":"started","runId":"r-att","messageId":"m-att"}),
+    );
+
+    // 3. Issue detail panel exposes "Start thread" in live mode, creating and linking a thread.
+    assert!(
+        rt.find("issue-build-12").is_some(),
+        "live issue panel must expose Start thread"
+    );
+    rt.click("issue-build-12");
+    rt.frame(0.2);
+    rt.click("build-in-p");
+    rt.frame(0.2);
+    let create_call = next_call(&rx, "threads.create");
+    assert_eq!(create_call["params"]["input"]["folder"], "/repo");
+    sidebar_change(
+        &mut rt,
+        json!({"kind":"row.updated","row":{
+            "threadId":"t-built","projectId":"p","title":"#12 · Handle a full disk during sync",
+            "section":"active","orderKey":"a0","updatedAt":"2026-12-15T10:12:00Z"
+        }}),
+    );
+    reply(&mut rt, &create_call, json!({"threadId":"t-built"}));
+    rt.frame(0.2);
+    rt.frame(0.2);
+    let mut link_issue_call = None;
+    let mut built_stream = None;
+    for msg in rx.try_iter() {
+        if msg["params"]["id"] == "threads.linkIssue" {
+            link_issue_call = Some(msg);
+        } else if msg["method"] == "stream.subscribe" && msg["params"]["id"] == "threads.thread" {
+            built_stream = Some(msg);
+        }
+    }
+    let link_issue_call = link_issue_call.expect("invoke threads.linkIssue");
+    assert_eq!(
+        link_issue_call["params"]["input"],
+        json!({"threadId":"t-built","issue":LINKED_ISSUE})
+    );
+    let built_stream = built_stream.expect("subscribe to new thread stream");
+    deliver(
+        &mut rt,
+        built_stream["id"].as_str().unwrap(),
+        json!({"kind":"snapshot","projection":{"thread":{"id":"t-built","title":"#12"},"runs":[],"visibleTurnItems":[]}}),
+    );
+    // Surface a link failure on the new thread with a retry action that re-invokes threads.linkIssue.
+    receive(
+        &mut rt,
+        Data::from_json(
+            &json!({"id":link_issue_call["id"],"error":{"message":"Issue link failed temporarily."}}),
+        ),
+    );
+    rt.frame(0.2);
+    assert!(
+        shows(&rt, "Issue link failed temporarily"),
+        "failed issue link must surface an error banner on the created thread"
+    );
+    assert!(
+        rt.find("retry-link-issue").is_some(),
+        "failed issue link must offer a retry button"
+    );
+    rt.click("retry-link-issue");
+    rt.frame(0.2);
+    let retry_link_call = next_call(&rx, "threads.linkIssue");
+    assert_eq!(
+        retry_link_call["params"]["input"],
+        json!({"threadId":"t-built","issue":LINKED_ISSUE})
+    );
+    reply(&mut rt, &retry_link_call, json!({"alreadyLinked":false}));
+    let draft_text = rt
+        .state
+        .text_fields
+        .get("composer-t-built")
+        .map(|edit| edit.text.as_str())
+        .unwrap_or("");
+    assert!(
+        draft_text.contains("#12") && draft_text.contains(LINKED_ISSUE),
+        "Start thread must populate the new thread composer draft: {draft_text:?}"
     );
 }

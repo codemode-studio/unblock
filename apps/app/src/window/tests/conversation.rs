@@ -3512,6 +3512,230 @@ fn scroll_to_bottom_button_appears_above_composer_right_edge_when_scrolled_up_an
 }
 
 #[test]
+fn scroll_to_bottom_mid_stream_hides_button_and_resumes_following_without_bouncing() {
+    let (mut rt, _rx, stream) = active_thread();
+    let update = |rt: &mut Runtime<Window>, count: usize| {
+        let text = (1..=count)
+            .map(|n| format!("Paragraph {n}. {}", "Streaming details arrive continuously. ".repeat(5)))
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        deliver(
+            rt,
+            &stream,
+            json!({"kind":"event","event":{"type":"turn-item.updated","payload":{
+                "id":"reply","runId":"run","type":"assistant_message","text":text,"streaming":true,"status":"running"
+            }}}),
+        );
+    };
+    for i in 1..=25 {
+        update(&mut rt, i);
+    }
+    for _ in 0..10 {
+        rt.frame(0.04);
+    }
+    rt.wheel(800., 400., 800.);
+    for _ in 0..10 {
+        rt.frame(0.04);
+    }
+    assert!(
+        element(&rt, "scroll-to-bottom").opacity > 0.99,
+        "scroll-to-bottom must be shown while scrolled up"
+    );
+
+    let btn_rect = rect(&rt, "scroll-to-bottom");
+    let (bx, by) = (btn_rect[0] + btn_rect[2] * 0.5, btn_rect[1] + btn_rect[3] * 0.5);
+    rt.pointer_down(bx, by);
+    rt.pointer_up(bx, by);
+    // Stream chunks arriving every ~112 ms at real 60 Hz frame steps (without click()'s synthetic settle).
+    let mut paragraphs = 25;
+    let mut max_dip = 0.0_f32;
+    let mut max_btn = 0.0_f32;
+    for step in 0..15 {
+        paragraphs += 3;
+        let text = (1..=paragraphs)
+            .map(|n| format!("Paragraph {n}. {}", "Streaming details arrive continuously. ".repeat(5)))
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        let event = chunk(
+            &stream,
+            json!({"kind":"event","event":{"type":"turn-item.updated","payload":{
+                "id":"reply","runId":"run","type":"assistant_message","text":text,"streaming":true,"status":"running"
+            }}}),
+        );
+        rt.update(|s, _| s.thread_frame(event).unwrap());
+        for _ in 0..7 {
+            rt.frame(0.016);
+            if step >= 4 {
+                let composer = rect(&rt, "composer");
+                let working = element(&rt, "working-indicator");
+                let dip = (working.rect[1] + working.rect[3]) - composer[1];
+                max_dip = max_dip.max(dip);
+                max_btn = max_btn.max(element(&rt, "scroll-to-bottom").opacity);
+            }
+        }
+    }
+    assert!(
+        max_dip < 4.0,
+        "viewport bounced {max_dip:.1}px behind the composer during streaming after Jump to bottom"
+    );
+    assert!(
+        max_btn < 0.05,
+        "scroll-to-bottom button flickered back on (max opacity {max_btn:.2}) after Jump to bottom"
+    );
+
+    // Scrolling up mid-glide must cancel the return and leave the reader where they scrolled.
+    rt.wheel(800., 400., 900.);
+    rt.frame(0.05);
+    rt.frame(0.5);
+    assert!(element(&rt, "scroll-to-bottom").opacity > 0.99);
+    let btn_rect = rect(&rt, "scroll-to-bottom");
+    let (bx, by) = (btn_rect[0] + btn_rect[2] * 0.5, btn_rect[1] + btn_rect[3] * 0.5);
+    rt.pointer_down(bx, by);
+    rt.pointer_up(bx, by);
+    rt.frame(0.016);
+    rt.wheel(800., 400., 600.);
+    for _ in 0..20 {
+        rt.frame(0.04);
+    }
+    assert!(
+        element(&rt, "scroll-to-bottom").opacity > 0.99,
+        "wheeling up mid-glide must cancel the jump and keep scroll-to-bottom visible"
+    );
+}
+
+#[test]
+fn switching_away_from_a_following_thread_and_returning_stays_at_the_bottom() {
+    let (mut rt, rx) = live_runtime();
+    let sidebar = chunk(
+        "1",
+        json!({
+            "kind": "snapshot",
+            "rows": [
+                {
+                    "threadId": "t", "projectId": "p", "title": "First",
+                    "section": "active", "orderKey": "a", "updatedAt": "2026-12-15T10:10:00Z",
+                    "providerInstanceId": "scripted", "modelSelection": {"instanceId": "scripted", "model": "scripted-model"}
+                },
+                {
+                    "threadId": "t2", "projectId": "p", "title": "Second",
+                    "section": "active", "orderKey": "b", "updatedAt": "2026-12-15T10:10:01Z",
+                    "providerInstanceId": "scripted", "modelSelection": {"instanceId": "scripted", "model": "scripted-model"}
+                }
+            ],
+            "projects": [{"id": "p", "workspaceRoot": "/repo", "title": "Project"}],
+            "olderSettled": []
+        }),
+    );
+    rt.update(|s, _| s.thread_frame(sidebar).unwrap());
+    rt.frame(0.2);
+    let stream1 = rx
+        .try_iter()
+        .find(|f| f["method"] == "stream.subscribe" && f["params"]["input"]["threadId"] == "t")
+        .expect("subscribe t")["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let make_items = |count: usize| -> Vec<Value> {
+        (0..count)
+            .flat_map(|i| {
+                [
+                    json!({"item":{"id":format!("u{i}"),"messageId":format!("mu{i}"),"type":"user_message","runId":format!("r{i}"),"text":format!("Question {i}")}}),
+                    json!({"item":{"id":format!("a{i}"),"messageId":format!("ma{i}"),"type":"assistant_message","phase":"final_answer","runId":format!("r{i}"),"text":format!("Answer {i}.\n\nMore detail for answer {i}."), "status":"completed","streaming":false}}),
+                ]
+            })
+            .collect()
+    };
+    deliver(
+        &mut rt,
+        &stream1,
+        json!({"kind":"snapshot","projection":{"thread":{"id":"t"},"runs":[],"visibleTurnItems":make_items(20)}}),
+    );
+    rt.frame(0.3);
+    // Scroll up and return to the bottom so on_scroll_offset has recorded a nonzero offset.
+    rt.wheel(800., 400., 400.);
+    rt.frame(0.1);
+    rt.wheel(800., 400., -800.);
+    rt.frame(0.05);
+    rt.frame(0.5);
+    assert!(element(&rt, "scroll-to-bottom").opacity < 0.01);
+    assert!(shows(&rt, "Answer 19."));
+
+    // Switch to t2 so t's virtual list unmounts and Motion::tick runs.
+    rt.click("t2");
+    rt.frame(0.1);
+    rt.frame(0.1);
+    let stream2 = rx
+        .try_iter()
+        .find(|f| f["method"] == "stream.subscribe" && f["params"]["input"]["threadId"] == "t2")
+        .expect("subscribe t2")["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    deliver(
+        &mut rt,
+        &stream2,
+        json!({"kind":"snapshot","projection":{"thread":{"id":"t2"},"runs":[],"visibleTurnItems":[]}}),
+    );
+    rt.frame(0.1);
+
+    // Return to t, which now has 10 more turns that arrived while away.
+    rt.click("t");
+    rt.frame(0.1);
+    let stream1_again = rx
+        .try_iter()
+        .find(|f| f["method"] == "stream.subscribe" && f["params"]["input"]["threadId"] == "t")
+        .expect("resubscribe t")["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    deliver(
+        &mut rt,
+        &stream1_again,
+        json!({"kind":"snapshot","projection":{"thread":{"id":"t"},"runs":[],"visibleTurnItems":make_items(30)}}),
+    );
+    rt.frame(0.3);
+    assert!(
+        shows(&rt, "Answer 29."),
+        "returning to a thread that was following the bottom must show the newest message"
+    );
+    assert!(
+        element(&rt, "scroll-to-bottom").opacity < 0.01,
+        "returning to a following thread must stay at the bottom"
+    );
+
+    // Converse: if the user scrolled up in t, switching to t2 and back must preserve that offset.
+    rt.wheel(800., 400., 900.);
+    rt.frame(0.05);
+    rt.frame(0.5);
+    let scrolled_y = element(&rt, "transcript-t-viewport").scrolled[1];
+    assert!(element(&rt, "scroll-to-bottom").opacity > 0.99);
+    rt.click("t2");
+    rt.frame(0.1);
+    rt.frame(0.1);
+    rt.click("t");
+    rt.frame(0.1);
+    let stream1_third = rx
+        .try_iter()
+        .find(|f| f["method"] == "stream.subscribe" && f["params"]["input"]["threadId"] == "t")
+        .expect("third subscribe t")["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    deliver(
+        &mut rt,
+        &stream1_third,
+        json!({"kind":"snapshot","projection":{"thread":{"id":"t"},"runs":[],"visibleTurnItems":make_items(30)}}),
+    );
+    rt.frame(0.3);
+    let restored_y = element(&rt, "transcript-t-viewport").scrolled[1];
+    assert!(
+        (restored_y - scrolled_y).abs() < 4.,
+        "returning to a scrolled-up thread must preserve its offset (was {scrolled_y}, got {restored_y})"
+    );
+}
+
+#[test]
 fn composer_shift_enter_turns_a_plain_fence_into_an_editable_code_block() {
     let (mut rt, rx) = live_runtime();
     let stream = connect(&mut rt, &rx);

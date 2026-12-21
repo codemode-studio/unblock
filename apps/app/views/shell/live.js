@@ -64,6 +64,9 @@ let projectsList;
 let projectsReady = false;
 let browserWatch = null;
 const browserRevealSeq = new Map();
+let notificationsWatch = null;
+let windowFocused = true;
+const notificationQueue = [];
 let addingFrom = null;
 const projectEdits = new Map();
 const groupEdits = new Map();
@@ -93,6 +96,7 @@ function listedProjects(frame) {
       pinnedAt: project.pinnedAt,
       defaultThreadEnvMode: project.defaultThreadEnvMode,
       defaultModelSelection: project.defaultModelSelection,
+      scripts: project.scripts,
     });
   }
   if (restoringProject) {
@@ -128,9 +132,46 @@ function watchBrowser() {
   });
 }
 
+function watchNotifications() {
+  if (!connected || notificationsWatch || !pages.running("threads")) return;
+  notificationsWatch = "shell:" + ++serial;
+  outgoing.push({
+    id: notificationsWatch,
+    method: "stream.subscribe",
+    params: { id: "threads.notifications", input: {} },
+  });
+}
+
 function receive(frame) {
   if (frame.id.startsWith("devtools:")) return developer?.receive?.(frame) ?? false;
   if (frame.id.startsWith("project-picker:")) return picker.receive(frame);
+  if (notificationsWatch && frame.id === notificationsWatch) {
+    if (!frame.chunk) {
+      notificationsWatch = null;
+      return true;
+    }
+    for (const { item } of frame.result) {
+      if (item.kind === "notify") {
+        const suppressed = item.onlyWhenUnfocused
+          ? windowFocused
+          : windowFocused && selection === item.threadId;
+        if (!suppressed) {
+          notificationQueue.push({
+            kind: "post",
+            id: item.id,
+            threadId: item.threadId,
+            title: item.title,
+            body: item.body,
+            urgency: item.urgency,
+            sound: item.sound,
+          });
+        }
+      } else if (item.kind === "dismiss") {
+        notificationQueue.push({ kind: "dismiss", id: item.id });
+      }
+    }
+    return true;
+  }
   if (browserWatch && frame.id === browserWatch) {
     if (!frame.chunk) {
       browserWatch = null;
@@ -165,6 +206,7 @@ function receive(frame) {
     const before = pages.preferences();
     let result = pages.receive(frame);
     watchBrowser();
+    watchNotifications();
     if (before !== pages.preferences()) {
       const next = Object.fromEntries(pages.preferences().map((entry) => [entry.id, entry.value]));
       const grouping = next["threads.sidebarGrouping"];
@@ -432,6 +474,7 @@ function disconnect() {
   projectsReady = false;
   browserWatch = null;
   browserRevealSeq.clear();
+  notificationsWatch = null;
   linkedSurfaces.clear();
   for (const edits of [projectEdits, groupEdits, threadEdits]) {
     const message =
@@ -458,6 +501,9 @@ function disconnect() {
 
 function select(id, project, member) {
   pages.showThread();
+  if (windowFocused && id && id !== "new") {
+    notificationQueue.push({ kind: "dismissGroup", threadId: id });
+  }
   selectThread(id, project, member);
 }
 
@@ -477,6 +523,32 @@ function selectThread(id, project, member) {
     existenceCheck = null;
   }
   selection = id;
+}
+
+function sameValue(a, b) {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  if (Array.isArray(a)) {
+    return a.length === b.length && a.every((item, i) => sameValue(item, b[i]));
+  }
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) return false;
+  for (const key of keysA) {
+    if (!Object.prototype.hasOwnProperty.call(b, key) || !sameValue(a[key], b[key])) return false;
+  }
+  return true;
+}
+
+function sameRowExceptUpdatedAt(a, b) {
+  if (!a || !b) return false;
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
+  for (const key of keys) {
+    if (key === "updatedAt") continue;
+    if (!sameValue(a[key], b[key])) return false;
+  }
+  return true;
 }
 
 function update(entries, key, id, item) {
@@ -566,6 +638,15 @@ function toasts(draft, chrome, panel) {
 module.exports = {
   setTypography: require("./view").setTypography,
   systemAppearance: pages.systemAppearance,
+  windowFocused(focused) {
+    windowFocused = Boolean(focused);
+    if (windowFocused && selection && selection !== "new") {
+      notificationQueue.push({ kind: "dismissGroup", threadId: selection });
+    }
+  },
+  drainNotifications() {
+    return notificationQueue.splice(0);
+  },
   restore(saved) {
     restoring = saved ?? {};
     panels.restore(saved);
@@ -633,8 +714,10 @@ module.exports = {
     if (patches[selection]?.openHandoff && connected) pages.open("handoff");
     if (patches[selection]?.panelTitle) panels.title(selection, patches[selection].panelTitle);
     const target = patches[selection]?.openPanel;
-    if (target && connected && (snapshot.threads.has(selection) || offPage))
-      panels.open(selection, target);
+    if (target && connected && (snapshot.threads.has(selection) || offPage)) {
+      const requests = Array.isArray(target) ? target : [target];
+      for (const request of requests) panels.open(selection, request);
+    }
   },
   spaceOpenFailed() {
     pages.spaceManager.openFailed();
@@ -669,9 +752,11 @@ module.exports = {
     }
     let changedProjects = false;
     let checkSelection = false;
+    let visibleChange = false;
     for (const { item } of frame.result) {
       switch (item.kind) {
         case "snapshot": {
+          visibleChange = true;
           data = item;
           checkSelection = true;
           error = null;
@@ -692,6 +777,19 @@ module.exports = {
           break;
         }
         case "row.updated": {
+          const prev = data.rows.find((entry) => entry.threadId === item.row.threadId);
+          if (
+            prev &&
+            prev.working &&
+            item.row.working &&
+            sameRowExceptUpdatedAt(prev, item.row) &&
+            !deleteErrors.has(item.row.threadId) &&
+            !restoring
+          ) {
+            prev.updatedAt = item.row.updatedAt;
+            break;
+          }
+          visibleChange = true;
           if (selection !== item.row.threadId) linkedSurfaces.delete(item.row.threadId);
           update(data.rows, "threadId", item.row.threadId, item.row);
           const failure = deleteErrors.get(item.row.threadId);
@@ -699,6 +797,7 @@ module.exports = {
           break;
         }
         case "row.removed":
+          visibleChange = true;
           linkedSurfaces.delete(item.threadId);
           update(data.rows, "threadId", item.threadId);
           if (selection !== item.threadId) panels.remove(item.threadId);
@@ -706,18 +805,22 @@ module.exports = {
           if (selection === item.threadId) checkSelection = true;
           break;
         case "project.updated":
+          visibleChange = true;
           changedProjects = true;
           update(data.projects, "id", item.project.id, item.project);
           break;
         case "project.removed":
+          visibleChange = true;
           changedProjects = true;
           update(data.projects, "id", item.projectId);
           break;
         case "olderSettled":
+          visibleChange = true;
           data.olderSettled = item.olderSettled;
           break;
       }
     }
+    if (!visibleChange && !restoring) return { sameStructure: true };
     if (selection === "new" && draftMember) {
       const member = data.rows.find((item) => item.group?.id === draftMember.group.id);
       if (member && member.group.name !== draftMember.group.name)
@@ -775,7 +878,10 @@ module.exports = {
     const draft = selection === "new";
     const thread =
       known ?? (selection && !draft ? { threadId: selection, title: "New thread" } : null);
-    const project = snapshot.projectById.get(thread?.projectId) ?? offPage?.project;
+    const project =
+      projects?.get(thread?.projectId) ??
+      snapshot.projectById.get(thread?.projectId) ??
+      offPage?.project;
     const draftInput = draft
       ? {
           draftVersion,
@@ -826,6 +932,10 @@ module.exports = {
       testKernel: chrome.testKernel,
       projects,
       projectsReady,
+      openPanel: known ? (panelTarget) => panels.open(known.threadId, panelTarget) : undefined,
+      hasPullRequest,
+      hasLinkedItems,
+      renameThread: known ? () => sidebar.startRenameThread(known.threadId) : undefined,
       notice: feedback("project-error", projectValidation, {
         title: "Add project",
         dismiss: () => {
@@ -926,6 +1036,36 @@ module.exports = {
       select,
       known,
     );
+    const headerThread = known
+      ? {
+          threadId: known.threadId,
+          projectId: known.projectId,
+          noProject: known.noProject,
+          title: known.title,
+          section: known.section,
+          needsYou: known.needsYou,
+          unread: known.unread,
+          working: known.working,
+          branch: known.branch,
+          worktreePath: known.worktreePath,
+          move: known.move,
+        }
+      : null;
+    const contentThread = thread
+      ? {
+          threadId: thread.threadId,
+          projectId: thread.projectId,
+          noProject: thread.noProject,
+          title: thread.title,
+          branch: thread.branch,
+          worktreePath: thread.worktreePath,
+          modelSelection: thread.modelSelection,
+          providerInstanceId: thread.providerInstanceId,
+          runtimeMode: thread.runtimeMode,
+          settledAt: thread.settledAt,
+          move: thread.move,
+        }
+      : null;
     return panels.frame(
       panel,
       left,
@@ -950,10 +1090,12 @@ module.exports = {
                         name: "thread.header",
                         id: "header-" + selection,
                         input: {
-                          thread: known ?? null,
+                          thread: headerThread,
                           selected: selection,
                           panel: panel.active,
                           project,
+                          terminal: pages.enabled("terminal"),
+                          browser: pages.enabled("browser"),
                           ...draftInput,
                           compact: panel.compact || chrome.width - panel.sidebarSize - 16 < 520,
                           connected,
@@ -975,7 +1117,7 @@ module.exports = {
                     name: "thread.content",
                     id: "thread-" + selection,
                     input: {
-                      thread: thread ?? null,
+                      thread: contentThread,
                       connected,
                       panel: panel.active,
                       cwd: thread?.worktreePath ?? project?.workspaceRoot,

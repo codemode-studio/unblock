@@ -68,6 +68,8 @@ pub(crate) struct Motion {
     offsets: RefCell<HashMap<String, f32>>,
     row_heights: RefCell<HashMap<String, Rc<RowHeights>>>,
     scroll_away: RefCell<HashMap<String, rune::Live<f32>>>,
+    scroll_max: RefCell<HashMap<String, Rc<Cell<f32>>>>,
+    scroll_returning: RefCell<HashMap<String, Rc<Cell<Option<f32>>>>>,
     widths: RefCell<HashMap<String, rune::Live<f32>>>,
     height: Cell<f32>,
     now: Cell<f64>,
@@ -137,11 +139,20 @@ fn shimmer(label: El, width: f32, center: f32, base: rune::Color, peak: rune::Co
     label.text_gradient(rune::Gradient::linear_deg(90., stops))
 }
 
+enum ElapsedKind {
+    Live {
+        text: rune::LiveText,
+        mounted: Weak<()>,
+    },
+    Shimmer {
+        region: rune::RetainedRegion,
+    },
+}
+
 struct Elapsed {
-    shimmer: bool,
     start: f64,
     shown: Rc<Cell<u64>>,
-    region: rune::RetainedRegion,
+    kind: ElapsedKind,
 }
 
 fn duration_label(seconds: u64) -> String {
@@ -159,7 +170,7 @@ fn duration_label(seconds: u64) -> String {
 
 fn elapsed(motion: Rc<Motion>) -> HostNode {
     HostNode::new("elapsed", move |args| {
-        let child = args.children.pop().ok_or("Expected a label")?;
+        let mut child = args.children.pop().ok_or("Expected a label")?;
         let prefix = args.children.pop();
         let animate = prefix.is_some() && !args.reduced_motion();
         let colors = args.palette("text-weak").zip(args.palette("text-strong"));
@@ -180,6 +191,29 @@ fn elapsed(motion: Rc<Motion>) -> HostNode {
         let start = since - epoch;
         let shown = (now - start) as u64;
         let value = Rc::new(Cell::new(shown));
+        if !animate {
+            let initial = duration_label(shown);
+            child.set_content(initial.clone());
+            let live = rune::LiveText::new(initial);
+            let mounted = Arc::new(());
+            motion.timers.borrow_mut().push(Elapsed {
+                start,
+                shown: value,
+                kind: ElapsedKind::Live {
+                    text: live.clone(),
+                    mounted: Arc::downgrade(&mounted),
+                },
+            });
+            let label = child.live_text_reflow(&live).data(mounted);
+            let node = match prefix {
+                Some(prefix) => rune::row().gap(6.).children([prefix, label]),
+                None => label,
+            };
+            return Ok(node.on_mount(move |_: &mut Window, tx| {
+                tx.wake_at(start + shown as f64 + 1.);
+                tx.live_only();
+            }));
+        }
         let region = rune::RetainedRegion::new();
         let display = value.clone();
         let node = rune::row().retained(&region, move |_: &Window, cx| {
@@ -189,8 +223,7 @@ fn elapsed(motion: Rc<Motion>) -> HostNode {
                 return label;
             };
             const GAP: f32 = 6.;
-            if animate
-                && let Some((base, peak)) = colors
+            if let Some((base, peak)) = colors
                 && let Some([prefix_width, _]) =
                     prefix.key_ref().and_then(|key| cx.layout_size(key))
                 && let Some([time_width, _]) = label.key_ref().and_then(|key| cx.layout_size(key))
@@ -204,15 +237,12 @@ fn elapsed(motion: Rc<Motion>) -> HostNode {
             rune::row().gap(GAP).children([prefix, label])
         });
         motion.timers.borrow_mut().push(Elapsed {
-            shimmer: animate,
             start,
             shown: value,
-            region,
+            kind: ElapsedKind::Shimmer { region },
         });
         Ok(node.on_mount(move |_: &mut Window, tx| {
-            if animate {
-                tx.wake_after(Duration::from_secs_f64(1. / MOTION_FPS));
-            }
+            tx.wake_after(Duration::from_secs_f64(1. / MOTION_FPS));
             tx.wake_at(start + shown as f64 + 1.);
             tx.live_only();
         }))
@@ -230,6 +260,7 @@ struct ListState {
     heights: Rc<RowHeights>,
     known: Rc<HashMap<String, f32>>,
     offset: Rc<Cell<f32>>,
+    at_bottom: Rc<Cell<bool>>,
     footer_rect: rune::Live<[f32; 4]>,
     footer_h: Rc<Cell<f32>>,
     footer_reserve: Rc<rune::RetainedRegion>,
@@ -284,6 +315,22 @@ impl Motion {
             .clone()
     }
 
+    fn scroll_max(&self, id: &str) -> Rc<Cell<f32>> {
+        self.scroll_max
+            .borrow_mut()
+            .entry(id.to_owned())
+            .or_insert_with(|| Rc::new(Cell::new(0.0)))
+            .clone()
+    }
+
+    fn scroll_returning(&self, id: &str) -> Rc<Cell<Option<f32>>> {
+        self.scroll_returning
+            .borrow_mut()
+            .entry(id.to_owned())
+            .or_insert_with(|| Rc::new(Cell::new(None)))
+            .clone()
+    }
+
     fn width(&self, id: &str, width: f32) -> rune::Live<f32> {
         self.widths
             .borrow_mut()
@@ -330,13 +377,25 @@ impl Motion {
         let advance = self.tick.replace(tick) != tick && !self.reduced.get();
         let mut animating = false;
         self.timers.borrow_mut().retain(|timer| {
-            if !timer.region.is_mounted() {
-                return false;
-            }
             let seconds = (now - timer.start) as u64;
-            animating |= timer.shimmer;
-            if seconds != timer.shown.replace(seconds) || (advance && timer.shimmer) {
-                tx.invalidate_region(timer.region.token());
+            match &timer.kind {
+                ElapsedKind::Live { text, mounted } => {
+                    if mounted.strong_count() == 0 {
+                        return false;
+                    }
+                    if seconds != timer.shown.replace(seconds) {
+                        text.set_instant(duration_label(seconds));
+                    }
+                }
+                ElapsedKind::Shimmer { region } => {
+                    if !region.is_mounted() {
+                        return false;
+                    }
+                    animating = true;
+                    if seconds != timer.shown.replace(seconds) || advance {
+                        tx.invalidate_region(region.token());
+                    }
+                }
             }
             tx.wake_at(timer.start + seconds as f64 + 1.);
             true
@@ -346,9 +405,15 @@ impl Motion {
         }
         self.lists.borrow_mut().retain(|id, state| {
             if state.mounted.strong_count() == 0 {
-                self.offsets
-                    .borrow_mut()
-                    .insert(id.clone(), state.offset.get());
+                self.scroll_max.borrow_mut().remove(id);
+                self.scroll_returning.borrow_mut().remove(id);
+                if !state.at_bottom.get() && state.offset.get() > 0. {
+                    self.offsets
+                        .borrow_mut()
+                        .insert(id.clone(), state.offset.get());
+                } else {
+                    self.offsets.borrow_mut().remove(id);
+                }
                 let mut remembered = self.row_heights.borrow_mut();
                 if remembered.len() >= 32 {
                     remembered.clear();
@@ -394,6 +459,10 @@ impl Motion {
             .as_ref()
             .map(|s| s.offset.clone())
             .unwrap_or_default();
+        let at_bottom = previous
+            .as_ref()
+            .map(|s| s.at_bottom.clone())
+            .unwrap_or_else(|| Rc::new(Cell::new(true)));
         let (heights, known) = match &previous {
             Some(s) => (s.heights.clone(), s.known.clone()),
             None => {
@@ -442,6 +511,7 @@ impl Motion {
                 heights,
                 known,
                 offset,
+                at_bottom,
                 footer_rect,
                 footer_h,
                 footer_reserve,
@@ -568,14 +638,13 @@ fn virtual_rows(motion: Rc<Motion>) -> HostNode {
             None
         };
         let mut list = children.pop().ok_or("Expected a virtual list")?;
+        let stick_bottom = args.flag("stickBottom");
         let mut viewport = rune::col()
             .w_full()
             .grow(1.)
             .min_h(0.)
             .shrink()
-            .scroll(rune::ScrollSpec {
-                stick_bottom: args.flag("stickBottom"),
-            })
+            .scroll(rune::ScrollSpec { stick_bottom })
             .on_wheel(|window: &mut Window, _, tx| {
                 window.dismiss_preview(tx);
                 tx.release_wheel_owner();
@@ -615,19 +684,50 @@ fn virtual_rows(motion: Rc<Motion>) -> HostNode {
                 ));
             }
             let offset = state.offset.clone();
+            let at_bottom = state.at_bottom.clone();
             let away = motion.scroll_away(id);
-            viewport = viewport.key(&key).on_scroll_offset(move |p| {
-                offset.set(p.offset[1]);
-                let dist = (p.max[1] - p.offset[1]).max(0.0);
-                let next = if p.max[1] > 1.0 && dist > 48.0 {
-                    1.0
-                } else if dist <= 16.0 || p.max[1] <= 1.0 {
-                    0.0
-                } else {
-                    away.get()
-                };
-                away.set(next);
-            });
+            let max_seen = motion.scroll_max(id);
+            let returning = motion.scroll_returning(id);
+            let viewport_key = key.clone();
+            viewport =
+                viewport
+                    .key(&key)
+                    .on_scroll_offset_handler(move |_, p, tx| {
+                        offset.set(p.offset[1]);
+                        max_seen.set(p.max[1]);
+                        let dist = (p.max[1] - p.offset[1]).max(0.0);
+                        if !matches!(
+                            p.source,
+                            rune::ScrollSource::Programmatic | rune::ScrollSource::None
+                        ) {
+                            returning.set(None);
+                        }
+                        if let Some(target_max) = returning.get() {
+                            away.set(0.0);
+                            at_bottom.set(stick_bottom);
+                            if p.max[1] <= 1.0 {
+                                returning.set(None);
+                            } else if dist <= 16.0
+                                || (target_max > 0.0 && p.offset[1] >= target_max - 16.0)
+                            {
+                                returning.set(None);
+                                if stick_bottom {
+                                    tx.scroll_to_bottom_instant(viewport_key.clone());
+                                }
+                            }
+                        } else {
+                            at_bottom.set(stick_bottom && (p.max[1] <= 1.0 || dist <= 16.0));
+                            let next = if p.max[1] > 1.0 && dist > 48.0 {
+                                1.0
+                            } else if dist <= 16.0 || p.max[1] <= 1.0 {
+                                0.0
+                            } else {
+                                away.get()
+                            };
+                            away.set(next);
+                        }
+                        tx.live_only();
+                    });
             if let Some(saved) = motion.offsets.borrow_mut().remove(id).filter(|y| *y > 0.) {
                 let restore = Cell::new(true);
                 viewport = viewport.on_layout_tx(move |_: &mut Window, _, tx| {
@@ -1488,12 +1588,16 @@ fn scroll_to_bottom(motion: Rc<Motion>) -> HostNode {
         let id = args.string("list").ok_or("Missing list id")?;
         let viewport = format!("{id}-viewport");
         let away = motion.scroll_away(id);
+        let max_seen = motion.scroll_max(id);
+        let returning = motion.scroll_returning(id);
         let child = if args.reduced_motion() {
             child.live_opacity(&away)
         } else {
             child.live_opacity(away.smooth(Spring::new(0.16, 0.0)))
         };
         Ok(child.on_press(move |_: &mut Window, tx: &mut rune::Tx| {
+            returning.set(Some(max_seen.get()));
+            away.set(0.0);
             tx.scroll_to_bottom(viewport.clone());
         }))
     })
@@ -3296,6 +3400,8 @@ impl View {
                 state.lists.borrow_mut().clear();
                 state.offsets.borrow_mut().clear();
                 state.scroll_away.borrow_mut().clear();
+                state.scroll_max.borrow_mut().clear();
+                state.scroll_returning.borrow_mut().clear();
                 state.widths.borrow_mut().clear();
                 let state = state.clone();
                 let prepare = host.ctx().new_local_fn("prepareRows", move |ctx, args| {

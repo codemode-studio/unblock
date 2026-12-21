@@ -37,16 +37,22 @@ kinds.set("issue", { title: "Issue", symbol: "issue" });
 kinds.set("code", { title: "Code", symbol: "file" });
 
 function state(id) {
-  if (!panels.has(id))
-    panels.set(id, {
-      visible: false,
-      full: false,
-      tabs: [],
-      active: null,
-      serial: 0,
-      terminals: 0,
-    });
-  return panels.get(id);
+  const existing = panels.get(id);
+  if (existing) {
+    panels.delete(id);
+    panels.set(id, existing);
+    return existing;
+  }
+  const created = {
+    visible: false,
+    full: false,
+    tabs: [],
+    active: null,
+    serial: 0,
+    terminals: 0,
+  };
+  panels.set(id, created);
+  return created;
 }
 
 function select(panel, tab) {
@@ -60,6 +66,7 @@ function activate(panel, target) {
   const { kind, path } = request;
   const info = kinds.get(kind);
   if (!info) return;
+  if (kind !== "picker") panel.tabs = panel.tabs.filter((item) => item.kind !== "picker");
   const serial = ++panel.serial;
   const session = kind === "terminal" && !request.id ? ++panel.terminals : 0;
   const id =
@@ -84,6 +91,10 @@ function activate(panel, target) {
   if (kind === "pull-request" && tab.link && !tab.link.viaIssue && request.link?.viaIssue)
     Object.assign(tab, request, { serial, link: tab.link });
   else Object.assign(tab, request, { serial });
+  if (kind === "terminal" && request.terminalId != null && request.scriptId == null) {
+    delete tab.scriptId;
+    delete tab.previewUrl;
+  }
   select(panel, tab);
 }
 
@@ -354,28 +365,42 @@ function layout(
   terminalRequest = null;
   const visible = !!panel?.visible;
   const full = visible && panel.full;
-  const sidebar = showSidebar !== false && (!visible || (!full && chrome.width >= 1080));
+  let sidebar = showSidebar !== false && (!visible || (!full && chrome.width >= 1080));
   const toggleLeft = chrome.titlebarInset ? chrome.titlebarInset + 8 : 14;
   function toggleSidebar() {
-    if (visible && chrome.width < 1080) toggle(panel);
+    if (visible && (chrome.width < 1080 || chrome.width - sidebarWidth - 16 - 408 < 340))
+      toggle(panel);
     showSidebar = !sidebar;
   }
-  const sidebarSize = sidebar ? sidebarWidth : 8;
-  const max = chrome.width - sidebarSize - 16 - 400;
-  const width = Math.min(max, preferredWidth);
+  let sidebarSize = sidebar ? sidebarWidth : 8;
+  let available = Math.max(0, chrome.width - sidebarSize - 16);
+  let splitMax = available - 400 - 8;
+  if (visible && !full && sidebar && splitMax < 340) {
+    sidebar = false;
+    sidebarSize = 8;
+    available = Math.max(0, chrome.width - sidebarSize - 16);
+    splitMax = available - 400 - 8;
+  }
+  const expanded = full || (visible && splitMax < 340);
+  if (expanded) {
+    sidebar = false;
+    sidebarSize = 8;
+  }
+  const max = Math.max(340, splitMax);
+  const width = Math.max(340, Math.min(max, preferredWidth));
   const resizing = dragStart !== undefined;
   const motion = { moveFrame: true, slide: true, resizing };
   const divider =
-    visible && !full
+    visible && !expanded
       ? ui.dragHandle(
           {
             horizontal: true,
             pitch: 1,
             onMove({ phase, steps, keyboard }) {
               dragStart ??= width;
-              preferredWidth = Math.min(
-                max,
-                Math.max(340, dragStart - steps * (keyboard ? 16 : 1)),
+              preferredWidth = Math.max(
+                340,
+                Math.min(max, dragStart - steps * (keyboard ? 16 : 1)),
               );
               if (phase !== "move") dragStart = undefined;
             },
@@ -392,9 +417,9 @@ function layout(
           ],
         )
       : null;
-  const panelWidth = full ? chrome.width - 16 : width;
-  const panelHeight = chrome.height - 65;
-  const inset = full ? chrome.titlebarInset + 8 : 8;
+  const panelWidth = expanded ? Math.max(0, chrome.width - 16) : width;
+  const panelHeight = Math.max(0, chrome.height - 65);
+  const inset = expanded ? chrome.titlebarInset + 8 : 8;
   const active = visible ? panel.active : null;
   const sourceItem =
     active?.kind === "linked" || active?.kind === "issue" || active?.kind === "pull-request";
@@ -557,10 +582,10 @@ function layout(
   return {
     visible,
     active: visible ? panel.active.kind : null,
-    full,
+    full: expanded,
     sidebar,
     headerInset: sidebar ? 20 : toggleLeft + ui.toolbarLayout.size,
-    sidebarToggle: full
+    sidebarToggle: expanded
       ? null
       : row({ pin: { left: toggleLeft, top: 18 } }, [
           ui.shortcuts({ commands: ["sidebar.toggle"], onPress: toggleSidebar }, [
@@ -572,7 +597,7 @@ function layout(
             }),
           ]),
         ]),
-    compact: visible && chrome.width - sidebarSize - 16 - width < 520,
+    compact: visible && !expanded && available - width - 8 < 520,
     sidebarWidth,
     sidebarSize,
     sidebarResizing: sidebarDrag !== undefined,
@@ -684,10 +709,44 @@ module.exports = {
     if (tab) tab.title = title;
   },
   session() {
+    const savedEntries = [];
+    for (const [id, panel] of panels.entries()) {
+      const savedTabs = [];
+      for (const tab of panel.tabs) {
+        if (tab.kind === "picker" || !kinds.has(tab.kind)) continue;
+        const saved = {
+          id: tab.id,
+          kind: tab.kind,
+          title: tab.title,
+          symbol: tab.symbol,
+        };
+        if (tab.path) saved.path = tab.path;
+        if (tab.url) saved.url = tab.url;
+        if (tab.browserTabId != null) saved.browserTabId = tab.browserTabId;
+        if (tab.terminalId != null) saved.terminalId = tab.terminalId;
+        if (tab.link) saved.link = tab.link;
+        savedTabs.push(saved);
+      }
+      if (!savedTabs.length) continue;
+      const activeId = savedTabs.some((t) => t.id === panel.active?.id)
+        ? panel.active.id
+        : savedTabs[0].id;
+      savedEntries.push([
+        id,
+        {
+          visible: Boolean(panel.visible),
+          full: Boolean(panel.full),
+          activeId,
+          tabs: savedTabs,
+        },
+      ]);
+    }
+    const savedPanels = Object.fromEntries(savedEntries.slice(-24));
     return {
       showSidebar: showSidebar !== false,
       preferredWidth: Math.round(dragStart ?? preferredWidth),
       sidebarWidth: Math.round(sidebarDrag ?? sidebarWidth),
+      ...(Object.keys(savedPanels).length ? { panels: savedPanels } : {}),
     };
   },
   restore(saved) {
@@ -700,6 +759,44 @@ module.exports = {
       saved.sidebarWidth <= sidebarRange.max
     )
       sidebarWidth = saved.sidebarWidth;
+    if (saved?.panels && typeof saved.panels === "object") {
+      for (const [id, entry] of Object.entries(saved.panels)) {
+        if (panels.has(id) || !Array.isArray(entry?.tabs)) continue;
+        const restoredTabs = [];
+        let maxTerminal = 0;
+        let maxBrowser = 0;
+        for (const raw of entry.tabs) {
+          const info = kinds.get(raw?.kind);
+          if (!info || raw.kind === "picker" || typeof raw.id !== "string") continue;
+          const terminalMatch = /^terminal-(\d+)$/.exec(raw.id);
+          if (terminalMatch) maxTerminal = Math.max(maxTerminal, Number(terminalMatch[1]));
+          const browserMatch = /^browser-(\d+)$/.exec(raw.id);
+          if (browserMatch) maxBrowser = Math.max(maxBrowser, Number(browserMatch[1]));
+          restoredTabs.push({
+            id: raw.id,
+            kind: raw.kind,
+            title: typeof raw.title === "string" ? raw.title : info.title,
+            symbol: typeof raw.symbol === "string" ? raw.symbol : info.symbol,
+            serial: 1,
+            ...(typeof raw.path === "string" ? { path: raw.path } : {}),
+            ...(typeof raw.url === "string" ? { url: raw.url } : {}),
+            ...(typeof raw.browserTabId === "string" ? { browserTabId: raw.browserTabId } : {}),
+            ...(Number.isInteger(raw.terminalId) ? { terminalId: raw.terminalId } : {}),
+            ...(raw.link && typeof raw.link === "object" ? { link: raw.link } : {}),
+          });
+        }
+        if (!restoredTabs.length) continue;
+        const active = restoredTabs.find((tab) => tab.id === entry.activeId) ?? restoredTabs[0];
+        panels.set(id, {
+          visible: Boolean(entry.visible),
+          full: Boolean(entry.full),
+          tabs: restoredTabs,
+          active,
+          serial: Math.max(restoredTabs.length, maxBrowser),
+          terminals: maxTerminal,
+        });
+      }
+    }
   },
   setSidebar(visible) {
     showSidebar = visible;
