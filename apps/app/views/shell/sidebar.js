@@ -25,6 +25,7 @@ const {
   badge,
   disclosure,
   hideOnHover,
+  afterFrame,
   lead,
   shortcuts,
   slot,
@@ -233,6 +234,7 @@ let footerMenu;
 let projectMenu = null;
 let groupMenu = null;
 let groupSub = null;
+let settlingHeader = null;
 let renamingGroup = null;
 let renamingThread = null;
 let rowSnoozeMenu = null;
@@ -243,6 +245,8 @@ const pinnedProjects = new Set();
 const snoozedFrom = new Map();
 
 function closeMenu() {
+  const closed = groupMenu?.key ?? projectMenu;
+  if (closed) settlingHeader = closed;
   projectMenu = null;
   groupMenu = null;
   groupSub = null;
@@ -526,16 +530,14 @@ function rowSnoozePopover(thread, now, live, edit) {
 
 function hoverActions(status, actions, held) {
   return row({ minW: 22, h: 22, shrink: false, align: "center", justify: "end" }, [
-    held
-      ? row({ align: "center", gap: 6, opacity: 0 }, status)
-      : hideOnHover([row({ align: "center", gap: 6 }, status)]),
+    hideOnHover([row({ align: "center", gap: 6, opacity: held ? 0 : undefined }, status)]),
     row(
       {
         pin: { left: 0, right: 0, top: 0, bottom: 0 },
         align: "center",
         justify: "end",
         gap: 4,
-        hoverTransition: 0.075,
+        hoverTransition: 0,
         revealOnHover: !held,
       },
       actions(held),
@@ -1346,11 +1348,13 @@ function rowVersion(model, index, selection, live) {
       ? "pm"
       : groupMenu && model.keyIndex.get(groupMenu.key) === index
         ? "gm:" + groupMenu.key
-        : rowSnoozeMenu && model.keyIndex.get(rowSnoozeMenu) === index
-          ? "sm:" + rowSnoozeMenu
-          : threadMenu && model.keyIndex.get(threadMenu.threadId) === index
-            ? "tm:" + threadMenu.threadId
-            : "";
+        : settlingHeader && model.keyIndex.get(settlingHeader) === index
+          ? "sh:" + settlingHeader
+          : rowSnoozeMenu && model.keyIndex.get(rowSnoozeMenu) === index
+            ? "sm:" + rowSnoozeMenu
+            : threadMenu && model.keyIndex.get(threadMenu.threadId) === index
+              ? "tm:" + threadMenu.threadId
+              : "";
   const rename =
     renamingGroup && model.keyIndex.get(renamingGroup.key) === index
       ? "rn:" + renamingGroup.key
@@ -1477,6 +1481,7 @@ function render(
     : [];
   const touched = [
     projectMenu ?? groupMenu?.key ?? "",
+    settlingHeader ?? "",
     renamingGroup?.key ?? "",
     rowSnoozeMenu ?? "",
     hoveredThread ?? "",
@@ -1680,6 +1685,7 @@ function render(
         );
       }
       const menuOpen = groupMenu?.key === key;
+      const held = menuOpen || settlingHeader === key;
       const age = ageOf(first, snapshot.now);
       return item(
         key,
@@ -1693,26 +1699,39 @@ function render(
             [urgent ?? (age ? label(age, "meta") : null), label(String(members.length), "meta")],
             actions(menuOpen, () => {
               renamingGroup = null;
-              groupMenu = groupMenu?.key === key ? null : { key, members };
+              if (groupMenu?.key === key) {
+                settlingHeader = key;
+                groupMenu = null;
+              } else {
+                settlingHeader = null;
+                groupMenu = { key, members };
+              }
               projectMenu = null;
             }),
-            menuOpen,
+            held,
           ),
           row({ w: 10, h: 10, center: true, rotate: open ? 90 : 0, shrink: false }, [
             icon("right", "icon-weak", 10),
           ]),
         ],
-        { ...options, active: menuOpen },
+        { ...options, active: held, hoverTransition: 0 },
       );
     }
     const menuOpen = projectMenu === key;
+    const held = menuOpen || settlingHeader === key;
     const trailing = hoverActions(
       [urgent, label(String(members.length), "meta")],
       actions(menuOpen, () => {
-        projectMenu = projectMenu === key ? null : key;
+        if (projectMenu === key) {
+          settlingHeader = key;
+          projectMenu = null;
+        } else {
+          settlingHeader = null;
+          projectMenu = key;
+        }
         groupMenu = null;
       }),
-      menuOpen,
+      held,
     );
     return item(
       key,
@@ -1728,7 +1747,7 @@ function render(
         }),
         trailing,
       ],
-      { ...options, active: menuOpen },
+      { ...options, active: held, hoverTransition: 0 },
     );
   }
 
@@ -1813,6 +1832,14 @@ function render(
       col({ grow: 1, minH: 0, mx: -1 }, [body]),
       live?.notice,
       footer(snapshot.spaces, layout, setLayout, live, snapshot.devtools),
+      settlingHeader
+        ? afterFrame({
+            key: "settle-header-" + settlingHeader,
+            onFrame: () => {
+              settlingHeader = null;
+            },
+          })
+        : null,
       projectMenu && layout === "by-project" && snapshot.projectById.has(projectMenu)
         ? projectOptions(snapshot.projectById.get(projectMenu), select, live)
         : null,

@@ -1662,3 +1662,161 @@ fn native_notifications_gate_on_focus_post_dismiss_and_select_thread_on_click() 
         "clicking a notification while focused must immediately dismiss that thread's group"
     );
 }
+
+#[test]
+fn sidebar_bot_avatar_does_not_jump_when_navigating_between_pages() {
+    let (mut rt, rx) = live_header();
+    rt.click("Bots");
+    rt.frame(0.2);
+    rt.click("Bots");
+    rt.frame(0.2);
+    let bots_list = rx
+        .try_iter()
+        .find(|f| f["params"]["id"] == "bots.list")
+        .unwrap();
+    reply(
+        &mut rt,
+        &bots_list,
+        json!({
+            "bots": [
+                {"id": "b1", "name": "Sentinel", "accessMode": "auto", "avatar": {"color": "green"}}
+            ]
+        }),
+    );
+    rt.frame(0.5);
+
+    let avatar_x = |rt: &Runtime<Window>| -> f32 {
+        let row = rect(rt, "b1");
+        rt.elements()
+            .into_iter()
+            .find(|e| {
+                !e.exiting
+                    && e.text.as_deref() == Some("S")
+                    && e.rect[1] >= row[1] - 4.
+                    && e.rect[1] + e.rect[3] <= row[1] + row[3] + 4.
+            })
+            .expect("Missing bot avatar letter inside b1 row")
+            .rect[0]
+    };
+
+    let rest_x = avatar_x(&rt);
+
+    for target in ["b1", "Inbox", "b1", "Machines", "b1", "Inbox"] {
+        rt.click(target);
+        for step in 0..18 {
+            rt.frame(1. / 60.);
+            let x = avatar_x(&rt);
+            assert!(
+                (x - rest_x).abs() < 1.0,
+                "Bot avatar jumped on step {step} after clicking {target}: expected ~{rest_x}, got {x}"
+            );
+        }
+        rt.frame(0.5);
+    }
+}
+
+#[test]
+fn sidebar_group_options_dismiss_does_not_flash_rest_metadata() {
+    let (mut rt, _rx) = live_header();
+    sidebar_change(
+        &mut rt,
+        json!({
+            "kind": "snapshot",
+            "rows": [
+                {
+                    "threadId": "t1",
+                    "projectId": "p",
+                    "title": "Thread in group",
+                    "section": "active",
+                    "orderKey": "a",
+                    "updatedAt": "2026-12-15T10:10:00Z",
+                    "group": {"id": "g1", "name": "Automate Real Estate"},
+                    "providerInstanceId": "scripted"
+                }
+            ],
+            "projects": [{"id": "p", "workspaceRoot": "/repo", "title": "Project"}],
+            "olderSettled": []
+        }),
+    );
+    rt.frame(0.5);
+
+    let group_key = "active-group-g1";
+    let btn_key = format!("options-{group_key}");
+    let [gx, gy, gw, gh] = rect(&rt, group_key);
+    rt.pointer_move(gx + gw * 0.5, gy + gh * 0.5);
+    rt.frame(0.2);
+
+    // Click the ... button to open the group options menu.
+    let [bx, by, bw, bh] = rect(&rt, &btn_key);
+    rt.pointer_move(bx + bw * 0.5, by + bh * 0.5);
+    rt.frame(0.1);
+    rt.click(&btn_key);
+    rt.frame(0.2);
+    assert!(
+        rt.find("group-options-menu").is_some(),
+        "clicking ... must open group options menu"
+    );
+
+    // Click the ... button again while hovering it: menu closes without flashing the hidden age/count text.
+    rt.pointer_down(bx + bw * 0.5, by + bh * 0.5);
+    rt.pointer_up(bx + bw * 0.5, by + bh * 0.5);
+    let mut trace = Vec::new();
+    for step in 0..10 {
+        rt.frame(1. / 60.);
+        let [rx, ry, rw, rh] = rect(&rt, group_key);
+        let one_op = rt
+            .elements()
+            .into_iter()
+            .find(|e| {
+                !e.exiting
+                    && e.text.as_deref() == Some("1")
+                    && e.rect[0] >= rx
+                    && e.rect[0] + e.rect[2] <= rx + rw
+                    && e.rect[1] >= ry - 2.
+                    && e.rect[1] + e.rect[3] <= ry + rh + 2.
+            })
+            .map(|e| e.opacity);
+        let btn_op = rt
+            .elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some(btn_key.as_str()))
+            .map(|e| e.opacity);
+        trace.push((step, one_op, btn_op));
+    }
+    assert!(
+        trace
+            .iter()
+            .all(|(_, one, btn)| one.unwrap_or(0.) <= 0.05 && btn.unwrap_or(0.) >= 0.95),
+        "Group metadata flashed or ... button dipped after dismissing ... menu: {trace:?}"
+    );
+
+    // Reopen and dismiss by clicking outside the row: metadata restores cleanly and ... hides.
+    rt.click(&btn_key);
+    rt.frame(0.2);
+    assert!(rt.find("group-options-menu").is_some());
+    rt.pointer_move(gx + gw + 120., gy + gh + 120.);
+    rt.pointer_down(gx + gw + 120., gy + gh + 120.);
+    rt.pointer_up(gx + gw + 120., gy + gh + 120.);
+    rt.frame(1. / 60.);
+    rt.frame(1. / 60.);
+    rt.frame(0.2);
+    assert!(rt.find("group-options-menu").is_none());
+    let [rx, ry, rw, rh] = rect(&rt, group_key);
+    let restored_one = rt
+        .elements()
+        .into_iter()
+        .find(|e| {
+            !e.exiting
+                && e.text.as_deref() == Some("1")
+                && e.rect[0] >= rx
+                && e.rect[0] + e.rect[2] <= rx + rw
+                && e.rect[1] >= ry - 2.
+                && e.rect[1] + e.rect[3] <= ry + rh + 2.
+        })
+        .map(|e| e.opacity);
+    assert_eq!(
+        restored_one,
+        Some(1.0),
+        "Dismissing outside the row must restore the group count metadata"
+    );
+}

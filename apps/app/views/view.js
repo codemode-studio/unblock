@@ -68,7 +68,7 @@ function elapsed(key, since, style = "meta", { shimmer = null, ...props } = {}) 
   return ui.elapsed({ since: ms }, shimmer ? [shimmer, time] : [time]);
 }
 
-function face(key, pin, corner, fill, raised = true, active = false) {
+function face(key, pin, corner, fill, raised = true, active = false, hoverTransition = 0.075) {
   return [
     fill
       ? ui.box({
@@ -80,13 +80,17 @@ function face(key, pin, corner, fill, raised = true, active = false) {
           enter: "none",
           exit: "none",
         })
-      : null,
+      : ui.box({
+          pin,
+          enter: "none",
+          exit: "none",
+        }),
     ui.box({
       key: "highlight-" + key,
       pin,
       radius: corner,
       fill: "surface-hover",
-      ...(active ? {} : { revealOnHover: true, hoverTransition: 0.075 }),
+      ...(active ? {} : { revealOnHover: true, hoverTransition }),
     }),
   ];
 }
@@ -98,6 +102,7 @@ function item(key, title, selected, onPress, children, options = {}) {
     pad = sidebarLayout.inner,
     selectedFill = "surface-1",
     active = false,
+    hoverTransition = 0.075,
     preview,
     onHover,
     onContextMenu,
@@ -115,7 +120,7 @@ function item(key, title, selected, onPress, children, options = {}) {
       focusable: true,
       radius: corner,
       hoverGroup: true,
-      hoverTransition: 0.075,
+      hoverTransition,
       label: title,
       role: "button",
       onPress,
@@ -139,6 +144,7 @@ function item(key, title, selected, onPress, children, options = {}) {
         selected && selectedFill,
         inset === 0,
         active,
+        hoverTransition,
       ),
       ...children,
     ],
@@ -2222,4 +2228,5 @@ module.exports = {
   slideWidth: ui.slideWidth,
   tooltip: ui.tooltip,
   hideOnHover: ui.hideOnHover,
+  afterFrame: ui.afterFrame,
 };

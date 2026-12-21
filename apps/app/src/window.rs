@@ -304,6 +304,7 @@ pub struct Window {
     rows: Rc<View>,
     hover: Hover,
     menu_hover: Option<MenuHover>,
+    deferred_frames: Vec<(u8, rune_psychoscript::Press)>,
     focused_row: Option<String>,
     pub(crate) primary: bool,
     pub(crate) text_fields: std::collections::HashMap<String, rune::TextEdit>,
@@ -439,6 +440,15 @@ impl Window {
         if self.menu_hover.take().is_some() {
             tx.cancel_wake(MENU_WAKE);
         }
+    }
+
+    pub(crate) fn defer_after_frame(
+        &mut self,
+        press: rune_psychoscript::Press,
+        tx: &mut rune::Tx,
+    ) {
+        self.deferred_frames.push((1, press));
+        tx.wake_at(tx.clock() + 1. / 120.);
     }
 
     pub(crate) fn row_focused(&mut self, tx: &mut rune::Tx) {
@@ -949,6 +959,7 @@ impl Window {
             rows,
             hover: Hover::default(),
             menu_hover: None,
+            deferred_frames: Vec::new(),
             focused_row: None,
             primary: false,
             text_fields: Default::default(),
@@ -2272,6 +2283,19 @@ pub fn spec() -> AppSpec<Window> {
         if let Some(rest) = &rested {
             rest.press.run(s, tx, vec![]);
         }
+        let mut fired_deferred = false;
+        if !s.deferred_frames.is_empty() {
+            let pending = std::mem::take(&mut s.deferred_frames);
+            for (remaining, press) in pending {
+                if remaining == 0 {
+                    press.run(s, tx, vec![]);
+                    fired_deferred = true;
+                } else {
+                    s.deferred_frames.push((remaining - 1, press));
+                    tx.wake_at(t + 1. / 120.);
+                }
+            }
+        }
         let mut moved = false;
         let mut polled = false;
         web_surface::close_unshown(tx);
@@ -2356,6 +2380,7 @@ pub fn spec() -> AppSpec<Window> {
             | s.run_requested(tx)
             | due
             | rested.is_some()
+            | fired_deferred
             | moved
             | polled
             | reloaded;

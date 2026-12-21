@@ -1631,6 +1631,20 @@ fn hide_on_hover() -> HostNode {
     })
 }
 
+fn after_frame() -> HostNode {
+    HostNode::new("afterFrame", |args| {
+        let on_frame = args.press_later("onFrame");
+        let mut node = el().size(0., 0.);
+        if let Some(cb) = on_frame {
+            node = node.on_mount(move |window: &mut Window, tx: &mut rune::Tx| {
+                window.defer_after_frame(cb.clone(), tx);
+            });
+        }
+        Ok(node)
+    })
+    .props(|p| p == "onFrame")
+}
+
 #[derive(Clone)]
 pub(crate) enum ShortcutAction {
     Fire(Press, usize),
@@ -3508,6 +3522,7 @@ impl View {
             .node(scroll_to_bottom(animations.clone()))
             .node(slide_width(animations.clone()))
             .node(hide_on_hover())
+            .node(after_frame())
             .node(text_field(
                 fields.clone(),
                 released.clone(),
