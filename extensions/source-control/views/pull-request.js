@@ -326,29 +326,31 @@ function tabBar(input, state, request) {
       ]),
       box({ grow: 1 }),
       checks.length
-        ? row(
-            {
-              key: "request-checks-summary",
-              role: "button",
-              label: checksLabel,
-              focusable: true,
-              align: "center",
-              gap: 6,
-              h: 28,
-              px: 6,
-              shrink: false,
-              radius: radius.lg,
-              hover: "surface-hover",
-              onPress: () => {
-                state.tab = "summary";
-                state.checksOpen = true;
+        ? ui.tooltip({ text: checksLabel }, [
+            row(
+              {
+                key: "request-checks-summary",
+                role: "button",
+                label: checksLabel,
+                focusable: true,
+                align: "center",
+                gap: 6,
+                h: 28,
+                px: 6,
+                shrink: false,
+                radius: radius.lg,
+                hover: "surface-hover",
+                onPress: () => {
+                  state.tab = "summary";
+                  state.checksOpen = true;
+                },
               },
-            },
-            [
-              icon(symbol, tone, 14),
-              narrow ? null : label(checksLabel, "meta", { color: "text-weak" }),
-            ],
-          )
+              [
+                icon(symbol, tone, 14),
+                narrow ? null : label(checksLabel, "meta", { color: "text-weak" }),
+              ],
+            ),
+          ])
         : null,
     ],
   );

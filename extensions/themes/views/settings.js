@@ -13,6 +13,7 @@ const {
   row,
   searchField,
   settingRow,
+  tooltip,
 } = require("./view");
 const rpc = require("./rpc");
 const fontFamilies = require("@unblock/fontFamilies");
@@ -250,29 +251,32 @@ module.exports = function createThemesSettings(host) {
         const next = size + delta;
         const disabled = state.disabled || Math.abs(base - next) > 2;
         const action = delta < 0 ? "decrease" : "increase";
-        return row(
-          {
-            key: key + "-" + action,
-            role: "button",
-            label: (delta < 0 ? "Decrease " : "Increase ") + title.toLowerCase() + " size",
-            center: true,
-            w: 28,
-            h: 28,
-            radius: radius.lg,
-            disabled,
-            focusable: !disabled,
-            hover: disabled ? undefined : "surface-hover",
-            press: "surface-press",
-            onPress: disabled
-              ? undefined
-              : () => write({ [sizeKey]: next === base ? undefined : next }),
-          },
-          [
-            label(delta < 0 ? "−" : "+", "body", {
-              color: disabled ? "text-weaker" : "text-strong",
-            }),
-          ],
-        );
+        const tip = (delta < 0 ? "Decrease " : "Increase ") + title.toLowerCase() + " size";
+        return tooltip({ text: tip }, [
+          row(
+            {
+              key: key + "-" + action,
+              role: "button",
+              label: tip,
+              center: true,
+              w: 28,
+              h: 28,
+              radius: radius.lg,
+              disabled,
+              focusable: !disabled,
+              hover: disabled ? undefined : "surface-hover",
+              press: "surface-press",
+              onPress: disabled
+                ? undefined
+                : () => write({ [sizeKey]: next === base ? undefined : next }),
+            },
+            [
+              label(delta < 0 ? "−" : "+", "body", {
+                color: disabled ? "text-weaker" : "text-strong",
+              }),
+            ],
+          ),
+        ]);
       }
       return settingRow({ title }, [
         revert(key + "-reset", title.toLowerCase(), { [slot]: undefined, [sizeKey]: undefined }),

@@ -745,6 +745,7 @@ fn small_action(
         .key(key)
         .role("button")
         .label(label_text)
+        .help(label_text)
         .focusable(true)
         .h(22.0)
         .px(7.0)

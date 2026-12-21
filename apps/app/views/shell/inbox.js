@@ -25,6 +25,7 @@ const {
   tile,
   toolbarActions,
   toolbarLayout,
+  tooltip,
   track,
   windowDrag,
 } = require("./view");
@@ -552,39 +553,41 @@ function createView({
   }
 
   function headerButton({ key, title, symbol, menu: name, count }) {
-    return row(
-      {
-        key,
-        role: "button",
-        label: title,
-        focusable: true,
-        onPress: () => {
-          filterSub = null;
-          openMenu = openMenu === name ? null : name;
+    return tooltip({ text: title, side: "bottom" }, [
+      row(
+        {
+          key,
+          role: "button",
+          label: title,
+          focusable: true,
+          onPress: () => {
+            filterSub = null;
+            openMenu = openMenu === name ? null : name;
+          },
+          ...control,
+          h: toolbarH,
+          px: 10,
+          gap: 6,
+          shrink: false,
+          fill: openMenu === name ? "surface-press" : "surface-hover",
+          hover: "surface-2",
+          press: "surface-press",
         },
-        ...control,
-        h: toolbarH,
-        px: 10,
-        gap: 6,
-        shrink: false,
-        fill: openMenu === name ? "surface-press" : "surface-hover",
-        hover: "surface-2",
-        press: "surface-press",
-      },
-      [
-        icon(symbol, "icon-base", 13),
-        label(title, "control", { color: "text-strong", weight: 500 }),
-        count
-          ? label(String(count), "meta", {
-              key: key + "-count",
-              size: 11,
-              lineHeight: 14,
-              color: "text-weaker",
-              tabular: true,
-            })
-          : null,
-      ],
-    );
+        [
+          icon(symbol, "icon-base", 13),
+          label(title, "control", { color: "text-strong", weight: 500 }),
+          count
+            ? label(String(count), "meta", {
+                key: key + "-count",
+                size: 11,
+                lineHeight: 14,
+                color: "text-weaker",
+                tabular: true,
+              })
+            : null,
+        ],
+      ),
+    ]);
   }
 
   function sortMenu() {
@@ -757,7 +760,9 @@ function createView({
         },
       },
       [
-        box({ pt: 1, shrink: false }, [icon(sourceGlyph(item), "icon-strong", 16)]),
+        tooltip({ text: sourceTitle(item) }, [
+          box({ pt: 1, shrink: false }, [icon(sourceGlyph(item), "icon-strong", 16)]),
+        ]),
         col({ grow: 1, minW: 0, gap: 3 }, [
           row({ w: "full", align: "center", gap: 8 }, [
             label(sourceLine, "reference", {
@@ -811,15 +816,26 @@ function createView({
               : null,
           ]),
         ]),
-        box({
-          key: "inbox-item-unread-" + index,
-          w: 6,
-          h: 6,
-          mt: 6,
-          radius: 3,
-          fill: unseen ? "text-interactive" : undefined,
-          shrink: false,
-        }),
+        unseen
+          ? tooltip({ text: "Unread" }, [
+              box({
+                key: "inbox-item-unread-" + index,
+                w: 6,
+                h: 6,
+                mt: 6,
+                radius: 3,
+                fill: "text-interactive",
+                shrink: false,
+              }),
+            ])
+          : box({
+              key: "inbox-item-unread-" + index,
+              w: 6,
+              h: 6,
+              mt: 6,
+              radius: 3,
+              shrink: false,
+            }),
       ],
     );
   }
@@ -844,59 +860,63 @@ function createView({
         shadow: primary ? "primary" : control.shadow,
       },
       [
-        row(
-          {
-            key: "inbox-start-thread",
-            role: "button",
-            label: "Start thread",
-            ...(canStart
-              ? {
-                  onPress: () => startThread(selected, model),
-                  focusable: true,
-                  hoverTransition: 0.1,
-                }
-              : { disabled: true }),
-            h: toolbarH,
-            px: 10,
-            gap: 6,
-            align: "center",
-            radius: control.radius,
-            hover: canStart ? hoverFill : undefined,
-            press: canStart ? pressFill : undefined,
-          },
-          [
-            icon("comment", mainInk, 13),
-            label("Start thread", "control", { weight: 500, color: mainInk }),
-          ],
-        ),
+        tooltip({ text: "Start thread", side: "bottom" }, [
+          row(
+            {
+              key: "inbox-start-thread",
+              role: "button",
+              label: "Start thread",
+              ...(canStart
+                ? {
+                    onPress: () => startThread(selected, model),
+                    focusable: true,
+                    hoverTransition: 0.1,
+                  }
+                : { disabled: true }),
+              h: toolbarH,
+              px: 10,
+              gap: 6,
+              align: "center",
+              radius: control.radius,
+              hover: canStart ? hoverFill : undefined,
+              press: canStart ? pressFill : undefined,
+            },
+            [
+              icon("comment", mainInk, 13),
+              label("Start thread", "control", { weight: 500, color: mainInk }),
+            ],
+          ),
+        ]),
         box({
           w: 1,
           h: 14,
           shrink: false,
           fill: primary ? "surface-inverse-hover" : "border-base",
         }),
-        row(
-          {
-            key: "inbox-start-thread-menu",
-            role: "button",
-            label: "Start thread options",
-            selected: splitMenuOpen,
-            focusable: true,
-            w: 22,
-            h: toolbarH,
-            center: true,
-            shrink: false,
-            radius: control.radius,
-            fill: splitMenuOpen ? pressFill : undefined,
-            hover: hoverFill,
-            press: pressFill,
-            hoverTransition: 0.1,
-            onPress: () => {
-              openMenu = splitMenuOpen ? null : "start";
+        tooltip({ text: "Start thread options", side: "bottom" }, [
+          row(
+            {
+              key: "inbox-start-thread-menu",
+              role: "button",
+              label: "Start thread options",
+              selected: splitMenuOpen,
+              focusable: true,
+              w: 22,
+              h: toolbarH,
+              center: true,
+              shrink: false,
+              radius: control.radius,
+              fill: splitMenuOpen ? pressFill : undefined,
+              hover: hoverFill,
+              press: pressFill,
+              hoverTransition: 0.1,
+              onPress: () => {
+                openMenu = splitMenuOpen ? null : "start";
+              },
             },
-          },
-          [icon("down", menuInk, 12)],
-        ),
+            [icon("down", menuInk, 12)],
+          ),
+        ]),
       ],
     );
   }
@@ -1192,7 +1212,9 @@ function createView({
         shrink: false,
       },
       [
-        icon(sourceGlyph(selected), "icon-strong", 14),
+        tooltip({ text: sourceTitle(selected), side: "bottom" }, [
+          icon(sourceGlyph(selected), "icon-strong", 14),
+        ]),
         row({ align: "center", gap: 4, minW: 0, shrink: true }, [
           label(selected.repository || selected.ref, "reference", {
             color: "text-weak",

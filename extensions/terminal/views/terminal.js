@@ -432,34 +432,36 @@ module.exports = (input) => {
             ]),
           ]
         : [
-            row(
-              {
-                key: "terminal-menu",
-                role: "button",
-                label: "Terminal sessions",
-                focusable: true,
-                px: 8,
-                gap: 6,
-                h: ui.toolbarLayout.size,
-                align: "center",
-                radius: ui.radius.lg,
-                hover: "surface-hover",
-                fill: state.menu ? "surface-press" : undefined,
-                onPress: () => {
-                  state.menu = !state.menu;
-                  if (state.menu) live?.refreshSessions();
+            ui.tooltip({ text: "Terminal sessions", side: "bottom" }, [
+              row(
+                {
+                  key: "terminal-menu",
+                  role: "button",
+                  label: "Terminal sessions",
+                  focusable: true,
+                  px: 8,
+                  gap: 6,
+                  h: ui.toolbarLayout.size,
+                  align: "center",
+                  radius: ui.radius.lg,
+                  hover: "surface-hover",
+                  fill: state.menu ? "surface-press" : undefined,
+                  onPress: () => {
+                    state.menu = !state.menu;
+                    if (state.menu) live?.refreshSessions();
+                  },
                 },
-              },
-              [
-                icon("folder", "icon-base", 14),
-                label(project?.title ?? session.cwd, "control", {
-                  color: "text-strong",
-                  truncate: true,
-                  maxW: 100,
-                }),
-                icon("down", "icon-base", 12),
-              ],
-            ),
+                [
+                  icon("folder", "icon-base", 14),
+                  label(project?.title ?? session.cwd, "control", {
+                    color: "text-strong",
+                    truncate: true,
+                    maxW: 100,
+                  }),
+                  icon("down", "icon-base", 12),
+                ],
+              ),
+            ]),
             branch && width >= 400
               ? row({ key: "terminal-branch", gap: 6, align: "center", minW: 0, grow: 1 }, [
                   icon("branch", "icon-weak", 14),

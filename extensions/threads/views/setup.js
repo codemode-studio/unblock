@@ -17,6 +17,7 @@ const {
   selection,
   settingsSwitch,
   spaceTile,
+  tooltip,
 } = require("./view");
 
 const STEP_META = {
@@ -355,7 +356,9 @@ module.exports = function createSetup({
       },
       [
         row({ w: "full", h: 64, px: 9, align: "center", shrink: false }, [
-          compact ? icon("settings") : label("Setup", "card"),
+          compact
+            ? tooltip({ text: "Setup", side: "right" }, [icon("settings")])
+            : label("Setup", "card"),
         ]),
         col(
           { w: "full", gap: 2 },
@@ -407,7 +410,10 @@ module.exports = function createSetup({
                     }),
               ],
             );
-            return active ? layer(-1, stepNode) : stepNode;
+            const wrapped = compact
+              ? tooltip({ text: meta.label, side: "right" }, [stepNode])
+              : stepNode;
+            return active ? layer(-1, wrapped) : wrapped;
           }),
         ),
       ],

@@ -1,5 +1,5 @@
 const ui = require("./view");
-const { box, col, row, label, icon, iconButton, radius } = ui;
+const { box, col, row, label, icon, iconButton, radius, tooltip } = ui;
 const toggleInset = 12 + ui.toolbarLayout.size + ui.toolbarLayout.gap;
 const actionsWidth = toggleInset + ui.toolbarLayout.size + ui.toolbarLayout.groupGap;
 const panels = new Map();
@@ -274,32 +274,34 @@ function tabButton(panel, tab, maxW, onClose) {
     },
     [
       ui.selection("panel-tabs", active),
-      row(
-        {
-          key: "panel-tab-" + id,
-          role: "button",
-          label: tab.path ?? title,
-          selected: active,
-          focusable: true,
-          h: ui.tabSize,
-          maxW: maxW - 24,
-          minW: 0,
-          pl: 10,
-          pr: 4,
-          gap: 6,
-          align: "center",
-          onPress: () => select(panel, tab),
-        },
-        [
-          icon(symbol, color, 14),
-          label(title, "control", {
-            truncate: true,
+      tooltip({ text: tab.path ?? title, side: "bottom" }, [
+        row(
+          {
+            key: "panel-tab-" + id,
+            role: "button",
+            label: tab.path ?? title,
+            selected: active,
+            focusable: true,
+            h: ui.tabSize,
+            maxW: maxW - 24,
             minW: 0,
-            maxW: maxW - 58,
-            color: active ? "text-strong" : "text-weak",
-          }),
-        ],
-      ),
+            pl: 10,
+            pr: 4,
+            gap: 6,
+            align: "center",
+            onPress: () => select(panel, tab),
+          },
+          [
+            icon(symbol, color, 14),
+            label(title, "control", {
+              truncate: true,
+              minW: 0,
+              maxW: maxW - 58,
+              color: active ? "text-strong" : "text-weak",
+            }),
+          ],
+        ),
+      ]),
       iconButton({
         key: "panel-close-" + id,
         title: "Close " + title,

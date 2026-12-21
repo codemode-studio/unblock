@@ -1820,3 +1820,57 @@ fn sidebar_group_options_dismiss_does_not_flash_rest_metadata() {
         "Dismissing outside the row must restore the group count metadata"
     );
 }
+
+#[test]
+fn tooltips_use_shadcn_look_auto_flip_and_cover_composer_and_header_buttons() {
+    let (mut rt, _rx) = live_header();
+    let palette = crate::theme::Theme::fixture().palette();
+    let look = crate::theme::help_look(&palette);
+    assert_eq!(look.fill, palette["surface-inverse"]);
+    assert_eq!(look.ink, palette["text-on-inverse"]);
+    assert_eq!(look.radius, crate::theme::radius::MD);
+    assert_eq!(look.side, rune::Side::Top);
+    assert!(look.arrow > 0.);
+    assert!(look.skip > 0.);
+
+    // Composer icon-only buttons show their tooltip above the trigger (shadcn default Side::Top).
+    let [ax, ay, aw, ah] = rect(&rt, "access");
+    rt.pointer_move(ax + aw / 2., ay + ah / 2.);
+    rt.frame(0.);
+    rt.frame(0.4);
+    let (access_text, access_tip) = rt
+        .help_tooltip()
+        .expect("composer access button must show tooltip");
+    assert!(access_text.starts_with("Access: "), "got {access_text}");
+    assert!(
+        access_tip[1] + access_tip[3] <= ay,
+        "composer tooltip should open above the trigger ({access_tip:?} vs y={ay})"
+    );
+
+    // Moving to Send within skip_delay shows its tooltip immediately.
+    let [sx, sy, sw, sh] = rect(&rt, "send");
+    rt.pointer_move(sx + sw / 2., sy + sh / 2.);
+    rt.frame(0.05);
+    let (send_text, send_tip) = rt
+        .help_tooltip()
+        .expect("composer send button must show tooltip");
+    assert_eq!(send_text, "Send");
+    assert!(
+        send_tip[1] + send_tip[3] <= sy,
+        "send tooltip should open above the trigger ({send_tip:?} vs y={sy})"
+    );
+
+    // Titlebar buttons near the top edge auto-flip below the trigger instead of clipping off-screen.
+    let [nx, ny, nw, nh] = rect(&rt, "new-thread");
+    rt.pointer_move(nx + nw / 2., ny + nh / 2.);
+    rt.frame(0.05);
+    let (new_text, new_tip) = rt
+        .help_tooltip()
+        .expect("titlebar new-thread button must show tooltip");
+    assert_eq!(new_text, "New thread");
+    assert!(
+        new_tip[1] >= ny + nh,
+        "titlebar tooltip near top edge must auto-flip below ({new_tip:?} vs bottom={})",
+        ny + nh
+    );
+}

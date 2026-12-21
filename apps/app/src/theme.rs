@@ -1,4 +1,4 @@
-use rune::Color;
+use rune::{Color, HelpKey, HelpLook, Shadow, Side, TextStyle};
 use serde::Deserialize;
 use std::{collections::HashMap, sync::LazyLock};
 
@@ -9,8 +9,47 @@ pub(crate) const FONTS: &[&[u8]; 2] = &[
 
 pub(crate) mod radius {
     pub(crate) const SM: f32 = 4.;
+    pub(crate) const MD: f32 = 6.;
     pub(crate) const LG: f32 = 8.;
     pub(crate) const PANEL: f32 = 12.;
+}
+
+pub(crate) fn help_look(palette: &HashMap<String, Color>) -> HelpLook {
+    let light = palette["bg-base"].luminance() > palette["text-strong"].luminance();
+    let fill = palette["surface-inverse"];
+    let ink = palette["text-on-inverse"];
+    HelpLook::system(!light)
+        .fill(fill)
+        .ink(ink)
+        .ring(0., Color::TRANSPARENT)
+        .radius(radius::MD)
+        .padding(10., 5.)
+        .font(TextStyle::new(12., 500.).lh(16.))
+        .max_width(Some(280.))
+        .gap(4.)
+        .margin(8.)
+        .delay(0.35)
+        .skip_delay(0.3)
+        .on_focus(true)
+        .fade(0.12, 0.08, 0.95)
+        .side(Side::Top)
+        .arrow(4.5)
+        .keycaps(
+            ink.alpha(0.14),
+            ink.alpha(0.85),
+            TextStyle::new(11., 500.).lh(11.),
+            false,
+        )
+        .keycap_shape(16., 4., 3., 2., 6.)
+        .keycap_icon(HelpKey::modifier_icon)
+        .shadows([Shadow {
+            x: 0.,
+            y: 2.,
+            blur: 8.,
+            spread: 0.,
+            color: Color::BLACK.alpha(if light { 0.14 } else { 0.32 }),
+            inset: false,
+        }])
 }
 
 pub(crate) type Colors = std::rc::Rc<std::cell::RefCell<HashMap<String, Color>>>;

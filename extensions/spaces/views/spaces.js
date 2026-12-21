@@ -15,6 +15,7 @@ const {
   settingsControlGap,
   spaceTile,
   tile,
+  tooltip,
 } = require("./view");
 const rpc = require("./rpc");
 
@@ -314,7 +315,9 @@ module.exports = function spaces({ ctx, invoke, open }) {
                           : undefined,
                     })
                   : null,
-                s.current ? icon("check", "text-interactive", 14) : null,
+                s.current
+                  ? tooltip({ text: "Current space" }, [icon("check", "text-interactive", 14)])
+                  : null,
               ],
             ),
       ),

@@ -255,10 +255,23 @@ function relatedRow(issue, pull, index, open) {
         ),
     },
     [
-      icon(
-        pull.state === "merged" ? "merge" : "pull-request",
-        pullColor(pull.state, pull.isDraft),
-        14,
+      ui.tooltip(
+        {
+          text: pull.isDraft
+            ? "Draft pull request"
+            : pull.state === "merged"
+              ? "Merged pull request"
+              : pull.state === "closed"
+                ? "Closed pull request"
+                : "Open pull request",
+        },
+        [
+          icon(
+            pull.state === "merged" ? "merge" : "pull-request",
+            pullColor(pull.state, pull.isDraft),
+            14,
+          ),
+        ],
       ),
       label(pull.title, "control", { color: "text-strong", grow: 1, minW: 0, truncate: true }),
       pull.closesIssue ? label("Closes this issue", "meta", { shrink: false }) : null,

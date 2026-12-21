@@ -1,4 +1,13 @@
-const { button, dialog: modalDialog, fieldError, icon, label, radius, row } = require("./view");
+const {
+  button,
+  dialog: modalDialog,
+  fieldError,
+  icon,
+  label,
+  radius,
+  row,
+  tooltip,
+} = require("./view");
 
 const gone = new Set(["rolled_back", "cancelled", "queued"]);
 
@@ -92,33 +101,41 @@ function derive({ thread, runs, store }) {
 function turnChanges({ runId, checkpoint, onOpenDiff }) {
   const files =
     checkpoint.fileCount === 1 ? "1 file changed" : checkpoint.fileCount + " files changed";
-  return row(
-    {
-      key: "checkpoint-diff-" + runId,
-      role: "button",
-      label: "View Turn " + checkpoint.turn + " diff",
-      focusable: !!onOpenDiff,
-      disabled: !onOpenDiff,
-      h: 24,
-      px: 6,
-      ml: -6,
-      gap: 6,
-      align: "center",
-      radius: radius.lg,
-      hover: onOpenDiff ? "surface-hover" : undefined,
-      onPress: onOpenDiff ? () => onOpenDiff(checkpoint.turn) : undefined,
-    },
-    [
-      icon("diff", "icon-base", 13),
-      label(files, "meta", { color: "text-weak", weight: 500 }),
-      checkpoint.additions > 0
-        ? label("+" + checkpoint.additions, "reference", { color: "status-success", tabular: true })
-        : null,
-      checkpoint.deletions > 0
-        ? label("−" + checkpoint.deletions, "reference", { color: "status-danger", tabular: true })
-        : null,
-    ],
-  );
+  return tooltip({ text: "View Turn " + checkpoint.turn + " diff" }, [
+    row(
+      {
+        key: "checkpoint-diff-" + runId,
+        role: "button",
+        label: "View Turn " + checkpoint.turn + " diff",
+        focusable: !!onOpenDiff,
+        disabled: !onOpenDiff,
+        h: 24,
+        px: 6,
+        ml: -6,
+        gap: 6,
+        align: "center",
+        radius: radius.lg,
+        hover: onOpenDiff ? "surface-hover" : undefined,
+        onPress: onOpenDiff ? () => onOpenDiff(checkpoint.turn) : undefined,
+      },
+      [
+        icon("diff", "icon-base", 13),
+        label(files, "meta", { color: "text-weak", weight: 500 }),
+        checkpoint.additions > 0
+          ? label("+" + checkpoint.additions, "reference", {
+              color: "status-success",
+              tabular: true,
+            })
+          : null,
+        checkpoint.deletions > 0
+          ? label("−" + checkpoint.deletions, "reference", {
+              color: "status-danger",
+              tabular: true,
+            })
+          : null,
+      ],
+    ),
+  ]);
 }
 
 function dialogMessage(dialog) {

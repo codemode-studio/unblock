@@ -30,6 +30,7 @@ const {
   settingsControlGap,
   shortcuts,
   textField,
+  tooltip,
 } = require("./view");
 
 const access = [
@@ -507,7 +508,8 @@ function railButton(key, child, selected, title) {
     },
     [selection("model-rail", selected), child],
   );
-  return selected ? layer(-1, node) : node;
+  const wrapped = tooltip({ text: title, side: "right" }, [node]);
+  return selected ? layer(-1, wrapped) : wrapped;
 }
 
 function optionSelect(key, title, value, symbols = [], width = optionWidth) {
@@ -979,7 +981,7 @@ function select(key, title, props, children, state = null) {
     },
     [...children, chevron()],
   );
-  return menuRow({ id: key, onOpen }, [trigger]);
+  return menuRow({ id: key, onOpen }, [tooltip({ text: title }, [trigger])]);
 }
 
 function makePresetStore(actions, presetProviders) {
@@ -1185,22 +1187,24 @@ function editPresetRow({
           onMove: disabled ? undefined : (gesture) => onMove(chosen.id, gesture),
         },
         [
-          row(
-            {
-              key: base + "-grip",
-              role: "button",
-              label: "Reorder " + name,
-              focusable: !disabled,
-              disabled,
-              w: 20,
-              h: 28,
-              center: true,
-              shrink: false,
-              radius: radius.lg,
-              hover: disabled ? undefined : "surface-hover",
-            },
-            [icon("grip", "text-weaker", 15)],
-          ),
+          tooltip({ text: "Reorder " + name }, [
+            row(
+              {
+                key: base + "-grip",
+                role: "button",
+                label: "Reorder " + name,
+                focusable: !disabled,
+                disabled,
+                w: 20,
+                h: 28,
+                center: true,
+                shrink: false,
+                radius: radius.lg,
+                hover: disabled ? undefined : "surface-hover",
+              },
+              [icon("grip", "text-weaker", 15)],
+            ),
+          ]),
         ],
       ),
       row({ w: 44, shrink: false }, [
@@ -1447,22 +1451,24 @@ function controls(thread, providers, actions) {
     toggle("model");
   }
   return {
-    access: row(
-      {
-        key: "access",
-        role: "button",
-        label: "Access: " + level.title,
-        focusable: canSetAccess,
-        onPress: canSetAccess ? () => toggle("access") : undefined,
-        w: 28,
-        h: 28,
-        center: true,
-        radius: radius.lg,
-        fill: open === "access" ? "surface-press" : undefined,
-        hover: canSetAccess ? "surface-hover" : undefined,
-      },
-      [icon(level.symbol, level.warning ? "status-warning" : "text-weak", 16)],
-    ),
+    access: tooltip({ text: "Access: " + level.title }, [
+      row(
+        {
+          key: "access",
+          role: "button",
+          label: "Access: " + level.title,
+          focusable: canSetAccess,
+          onPress: canSetAccess ? () => toggle("access") : undefined,
+          w: 28,
+          h: 28,
+          center: true,
+          radius: radius.lg,
+          fill: open === "access" ? "surface-press" : undefined,
+          hover: canSetAccess ? "surface-hover" : undefined,
+        },
+        [icon(level.symbol, level.warning ? "status-warning" : "text-weak", 16)],
+      ),
+    ]),
     model: shortcuts(
       {
         commands: [
@@ -1480,51 +1486,53 @@ function controls(thread, providers, actions) {
         },
       },
       [
-        row(
-          {
-            key: "model",
-            role: "button",
-            label: "Model: " + (summary ? name + ", " + summary : name),
-            focusable: canPick,
-            onPress: canPick ? togglePicker : undefined,
-            minW: 0,
-            h: 28,
-            px: 8,
-            gap: 6,
-            radius: radius.lg,
-            align: "center",
-            fill: picking ? "surface-press" : undefined,
-            hover: canPick ? "surface-hover" : undefined,
-          },
-          [
-            agentIcon(
-              provider?.driver === "acpRegistry"
-                ? pick.provider
-                : (provider?.driver ?? pick.provider),
-              16,
-              null,
-              provider?.accentColor,
-            ),
-            label(name, "control", { truncate: true, minW: 0 }),
-            effort
-              ? label(effort, "control", {
-                  key: "model-effort",
-                  color: "text-weaker",
-                  shrink: false,
-                })
-              : null,
-            ...symbols.map((symbol) =>
-              box(
-                {
-                  key: "model-mode-" + (symbol === "mode" ? "standard" : symbol),
-                  shrink: false,
-                  center: true,
-                },
-                [icon(symbol, "icon-base", 14)],
+        tooltip({ text: "Model: " + (summary ? name + ", " + summary : name) }, [
+          row(
+            {
+              key: "model",
+              role: "button",
+              label: "Model: " + (summary ? name + ", " + summary : name),
+              focusable: canPick,
+              onPress: canPick ? togglePicker : undefined,
+              minW: 0,
+              h: 28,
+              px: 8,
+              gap: 6,
+              radius: radius.lg,
+              align: "center",
+              fill: picking ? "surface-press" : undefined,
+              hover: canPick ? "surface-hover" : undefined,
+            },
+            [
+              agentIcon(
+                provider?.driver === "acpRegistry"
+                  ? pick.provider
+                  : (provider?.driver ?? pick.provider),
+                16,
+                null,
+                provider?.accentColor,
               ),
-            ),
-          ],
-        ),
+              label(name, "control", { truncate: true, minW: 0 }),
+              effort
+                ? label(effort, "control", {
+                    key: "model-effort",
+                    color: "text-weaker",
+                    shrink: false,
+                  })
+                : null,
+              ...symbols.map((symbol) =>
+                box(
+                  {
+                    key: "model-mode-" + (symbol === "mode" ? "standard" : symbol),
+                    shrink: false,
+                    center: true,
+                  },
+                  [icon(symbol, "icon-base", 14)],
+                ),
+              ),
+            ],
+          ),
+        ]),
       ],
     ),
     overlay:
@@ -1621,69 +1629,72 @@ function settingsModelPicker({
   }
   const traits = writer ? { effort: "", symbols: [], summary: "" } : traitsOf(model, pick.options);
   const detail = traits.summary;
-  const trigger = row(
-    {
-      key,
-      ...control,
-      role: "button",
-      label:
-        (labelPrefix ?? (writer ? "Text generation model: " : "Default model: ")) +
-        (mixed
-          ? "Mixed"
-          : (value?.model ? agent + ", " : "") + display + (detail ? ", " + detail : "")),
-      selected: isOpen,
-      disabled,
-      focusable: !disabled,
-      onPress: disabled
-        ? undefined
-        : () => {
-            if (isOpen) return onDismiss();
-            close();
-            tab = usablePresets.length ? "presets" : agentId;
-            onOpen();
-            refresh();
-          },
-      hoverTransition: 0.1,
-      fill: isOpen ? "surface-press" : "surface-hover",
-      hover: disabled ? undefined : "surface-2",
-      press: "surface-press",
-    },
-    [
-      !mixed && agentId
-        ? agentIcon(
-            provider?.driver === "acpRegistry" ? agentId : (provider?.driver ?? agentId),
-            16,
-            null,
-            provider?.accentColor,
-          )
-        : null,
-      label(mixed ? "Mixed" : display, "control", {
-        color: disabled ? "text-weaker" : "text-strong",
-        maxW: detail && !mixed ? 160 : 240,
-        truncate: true,
-      }),
-      !mixed && traits.effort
-        ? label(traits.effort, "control", {
-            key: key + "-effort",
-            color: "text-weak",
-            shrink: false,
-          })
-        : null,
-      ...(mixed
-        ? []
-        : traits.symbols.map((symbol) =>
-            box(
-              {
-                key: key + "-mode-" + (symbol === "mode" ? "standard" : symbol),
-                shrink: false,
-                center: true,
-              },
-              [icon(symbol, disabled ? "icon-weaker" : "icon-base", 14)],
-            ),
-          )),
-      icon("down", disabled ? "icon-weaker" : "icon-base", 12),
-    ],
-  );
+  const triggerLabel =
+    (labelPrefix ?? (writer ? "Text generation model: " : "Default model: ")) +
+    (mixed
+      ? "Mixed"
+      : (value?.model ? agent + ", " : "") + display + (detail ? ", " + detail : ""));
+  const trigger = tooltip({ text: triggerLabel }, [
+    row(
+      {
+        key,
+        ...control,
+        role: "button",
+        label: triggerLabel,
+        selected: isOpen,
+        disabled,
+        focusable: !disabled,
+        onPress: disabled
+          ? undefined
+          : () => {
+              if (isOpen) return onDismiss();
+              close();
+              tab = usablePresets.length ? "presets" : agentId;
+              onOpen();
+              refresh();
+            },
+        hoverTransition: 0.1,
+        fill: isOpen ? "surface-press" : "surface-hover",
+        hover: disabled ? undefined : "surface-2",
+        press: "surface-press",
+      },
+      [
+        !mixed && agentId
+          ? agentIcon(
+              provider?.driver === "acpRegistry" ? agentId : (provider?.driver ?? agentId),
+              16,
+              null,
+              provider?.accentColor,
+            )
+          : null,
+        label(mixed ? "Mixed" : display, "control", {
+          color: disabled ? "text-weaker" : "text-strong",
+          maxW: detail && !mixed ? 160 : 240,
+          truncate: true,
+        }),
+        !mixed && traits.effort
+          ? label(traits.effort, "control", {
+              key: key + "-effort",
+              color: "text-weak",
+              shrink: false,
+            })
+          : null,
+        ...(mixed
+          ? []
+          : traits.symbols.map((symbol) =>
+              box(
+                {
+                  key: key + "-mode-" + (symbol === "mode" ? "standard" : symbol),
+                  shrink: false,
+                  center: true,
+                },
+                [icon(symbol, disabled ? "icon-weaker" : "icon-base", 14)],
+              ),
+            )),
+        icon("down", disabled ? "icon-weaker" : "icon-base", 12),
+      ],
+    ),
+  ]);
   if (!isOpen) return { trigger, overlay: null };
 
   const available = writer

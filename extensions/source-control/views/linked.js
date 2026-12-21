@@ -16,6 +16,7 @@ const {
   menuItem,
   row,
   toolbarLayout,
+  tooltip,
 } = require("./view");
 const { empty, divider, folderFor, itemTab } = require("./review-items");
 const issueView = require("./issue");
@@ -171,7 +172,22 @@ function entryRow(entry, rowKey, context) {
     false,
     () => context.open(context.target?.(entry) ?? tabOf(entry)),
     [
-      col({ w: 16, h: 36, pt: 2, shrink: false }, [icon(symbol, color, 15, "info")]),
+      col({ w: 16, h: 36, pt: 2, shrink: false }, [
+        tooltip(
+          {
+            text: pull
+              ? entry.isDraft
+                ? "Draft pull request"
+                : entry.state === "merged"
+                  ? "Merged pull request"
+                  : entry.state === "closed"
+                    ? "Closed pull request"
+                    : "Open pull request"
+              : (entry.state?.name ?? "Issue"),
+          },
+          [icon(symbol, color, 15, "info")],
+        ),
+      ]),
       col({ grow: 1, minW: 0, gap: 3 }, [
         row({ w: "full", gap: 6, align: "center", minW: 0 }, [
           label(reference, "reference", { shrink: false }),
@@ -180,7 +196,19 @@ function entryRow(entry, rowKey, context) {
         row({ w: "full", gap: 6, align: "center", minW: 0 }, [
           entry.author ? avatar(entry.author, "violet", 14) : null,
           entry.author ? label(entry.author, "meta", { color: "text-weak", shrink: false }) : null,
-          pull ? null : icon(trackerIcon(entry.tracker), "icon-weak", 12),
+          pull
+            ? null
+            : tooltip(
+                {
+                  text:
+                    entry.tracker === "linear"
+                      ? "Linear"
+                      : entry.tracker === "jira"
+                        ? "Jira"
+                        : "GitHub",
+                },
+                [icon(trackerIcon(entry.tracker), "icon-weak", 12)],
+              ),
           label(pull ? entry.repository : entry.scope, pull ? "reference" : "meta", {
             minW: 0,
             truncate: true,

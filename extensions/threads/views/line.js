@@ -1,12 +1,24 @@
-const { row, elapsed, tile, icon, label, lead, providerIcon, hideOnHover } = require("./view");
+const {
+  row,
+  elapsed,
+  tile,
+  icon,
+  label,
+  lead,
+  providerIcon,
+  hideOnHover,
+  tooltip,
+} = require("./view");
 
 module.exports = function render(
   view,
   { thread, project, selected, live, age, byProject, driver, actionsOpen },
 ) {
   const trailing = thread.needsYou
-    ? row({ key: "needs-you-" + thread.threadId, shrink: false }, [
-        icon("attention", "status-warning", 13),
+    ? tooltip({ text: "Needs attention", side: "right" }, [
+        row({ key: "needs-you-" + thread.threadId, shrink: false }, [
+          icon("attention", "status-warning", 13),
+        ]),
       ])
     : live && thread.working && thread.workingSince
       ? elapsed("elapsed-" + thread.threadId, thread.workingSince, "meta", {
@@ -19,8 +31,12 @@ module.exports = function render(
             color: thread.working ? "text-interactive" : "text-weaker",
           })
         : null;
+  const leadTip = byProject
+    ? (thread.providerName ?? thread.provider ?? driver ?? null)
+    : (project?.title ?? null);
+  const leadGlyph = byProject ? providerIcon(thread, driver, 14) : tile(project, 20);
   return row({ key: "content-" + thread.threadId, minW: 0, grow: 1, gap: 10, align: "center" }, [
-    lead(byProject ? providerIcon(thread, driver, 14) : tile(project, 20)),
+    lead(leadTip ? tooltip({ text: leadTip, side: "right" }, [leadGlyph]) : leadGlyph),
     label(thread.title, "body", {
       grow: 1,
       truncate: true,

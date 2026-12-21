@@ -2721,22 +2721,24 @@ function movedNotice(thread) {
 }
 
 function primaryButton(name, child, props) {
-  return row(
-    {
-      key: "send",
-      role: "button",
-      label: name,
-      focusable: true,
-      pressScale: 0.94,
-      w: 28,
-      h: 28,
-      center: true,
-      radius: radius.lg,
-      shadow: "primary",
-      ...props,
-    },
-    [child],
-  );
+  return tooltip({ text: name }, [
+    row(
+      {
+        key: "send",
+        role: "button",
+        label: name,
+        focusable: true,
+        pressScale: 0.94,
+        w: 28,
+        h: 28,
+        center: true,
+        radius: radius.lg,
+        shadow: "primary",
+        ...props,
+      },
+      [child],
+    ),
+  ]);
 }
 
 function stopButton(onPress) {
@@ -2797,23 +2799,25 @@ function composerAction(field, actions, canSubmit, filled) {
 }
 
 function toolbarButton(key, title, leading, onPress) {
-  return row(
-    {
-      key,
-      role: "button",
-      label: title,
-      focusable: !!onPress,
-      onPress,
-      h: 28,
-      px: 8,
-      gap: 6,
-      align: "center",
-      radius: radius.lg,
-      fill: drafting.open === key ? "surface-press" : undefined,
-      hover: "surface-hover",
-    },
-    [leading, label(title, "control", { color: "text-weak" }), icon("down", "text-weaker", 12)],
-  );
+  return tooltip({ text: title }, [
+    row(
+      {
+        key,
+        role: "button",
+        label: title,
+        focusable: !!onPress,
+        onPress,
+        h: 28,
+        px: 8,
+        gap: 6,
+        align: "center",
+        radius: radius.lg,
+        fill: drafting.open === key ? "surface-press" : undefined,
+        hover: "surface-hover",
+      },
+      [leading, label(title, "control", { color: "text-weak" }), icon("down", "text-weaker", 12)],
+    ),
+  ]);
 }
 
 function startThread(project, title, selection, { group = null, worktree = true, draft: initial }) {
@@ -3548,30 +3552,32 @@ function composer(thread, request, providers, actions, draftControls, failure, i
   };
 
   const mentionButton = bot
-    ? row(
-        {
-          key: "bot-mention-trigger",
-          role: "button",
-          label: "Mention bot, routine, or thread",
-          focusable: true,
-          w: toolbarLayout.size,
-          h: toolbarLayout.size,
-          center: true,
-          radius: radius.lg,
-          fill: state.mentionOpen ? "surface-2" : undefined,
-          hover: "surface-hover",
-          onPress: () => {
-            state.mentionOpen = !state.mentionOpen;
-            if (state.mentionOpen) state.mentionQuery = "";
+    ? tooltip({ text: "Mention bot, routine, or thread" }, [
+        row(
+          {
+            key: "bot-mention-trigger",
+            role: "button",
+            label: "Mention bot, routine, or thread",
+            focusable: true,
+            w: toolbarLayout.size,
+            h: toolbarLayout.size,
+            center: true,
+            radius: radius.lg,
+            fill: state.mentionOpen ? "surface-2" : undefined,
+            hover: "surface-hover",
+            onPress: () => {
+              state.mentionOpen = !state.mentionOpen;
+              if (state.mentionOpen) state.mentionQuery = "";
+            },
           },
-        },
-        [
-          label("@", "control", {
-            color: state.mentionOpen ? "text-strong" : "text-weak",
-            weight: 500,
-          }),
-        ],
-      )
+          [
+            label("@", "control", {
+              color: state.mentionOpen ? "text-strong" : "text-weak",
+              weight: 500,
+            }),
+          ],
+        ),
+      ])
     : null;
 
   const mentionPopover =

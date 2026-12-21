@@ -33,6 +33,7 @@ const {
   motion,
   openUrl,
   providerAccentColors,
+  tooltip,
   radius,
   row,
   settingsControlGap,
@@ -254,24 +255,27 @@ function accentSwatches({ prefix, selected, disabled, onPick }) {
   return row({ align: "center", gap: 6, shrink: false }, [
     ...providerAccentColors.map((color) => {
       const chosen = selected === color;
-      return row(
-        {
-          key: prefix + "-" + color,
-          role: "radio",
-          label: "Accent " + color,
-          selected: chosen,
-          focusable: !disabled,
-          disabled,
-          onPress: disabled ? undefined : () => onPick(chosen ? "" : color),
-          w: 20,
-          h: 20,
-          radius: 10,
-          center: true,
-          border: chosen ? "border-focus" : undefined,
-          borderWidth: chosen ? 2 : 0,
-        },
-        [box({ w: 14, h: 14, radius: 7, fill: "avatar-" + color })],
-      );
+      const tip = color[0].toUpperCase() + color.slice(1);
+      return tooltip({ text: tip }, [
+        row(
+          {
+            key: prefix + "-" + color,
+            role: "radio",
+            label: "Accent " + color,
+            selected: chosen,
+            focusable: !disabled,
+            disabled,
+            onPress: disabled ? undefined : () => onPick(chosen ? "" : color),
+            w: 20,
+            h: 20,
+            radius: 10,
+            center: true,
+            border: chosen ? "border-focus" : undefined,
+            borderWidth: chosen ? 2 : 0,
+          },
+          [box({ w: 14, h: 14, radius: 7, fill: "avatar-" + color })],
+        ),
+      ]);
     }),
     selected
       ? iconButton({
@@ -2546,22 +2550,24 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
                     ),
             },
             [
-              row(
-                {
-                  key: "provider-model-grip-" + model.slug,
-                  role: "button",
-                  label: "Reorder " + model.name,
-                  focusable: !offline(),
-                  disabled: offline(),
-                  w: 20,
-                  h: 28,
-                  center: true,
-                  shrink: false,
-                  radius: radius.lg,
-                  hover: offline() ? undefined : "surface-hover",
-                },
-                [icon("grip", "text-weaker", 15)],
-              ),
+              tooltip({ text: "Reorder " + model.name }, [
+                row(
+                  {
+                    key: "provider-model-grip-" + model.slug,
+                    role: "button",
+                    label: "Reorder " + model.name,
+                    focusable: !offline(),
+                    disabled: offline(),
+                    w: 20,
+                    h: 28,
+                    center: true,
+                    shrink: false,
+                    radius: radius.lg,
+                    hover: offline() ? undefined : "surface-hover",
+                  },
+                  [icon("grip", "text-weaker", 15)],
+                ),
+              ]),
             ],
           ),
           label(model.name, "body", {

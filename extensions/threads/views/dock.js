@@ -9,6 +9,7 @@ const {
   row,
   toolbarActions,
   toolbarLayout,
+  tooltip,
 } = require("./view");
 
 const inset = 20;
@@ -56,7 +57,10 @@ function action({ key, title, raised = false, disabled = false, onPress, copy })
       }),
     ],
   );
-  return copy && !disabled ? copyText({ text: copy.text, onCopied: copy.onCopied }, [node]) : node;
+  const wrapped = tooltip({ text: title }, [node]);
+  return copy && !disabled
+    ? copyText({ text: copy.text, onCopied: copy.onCopied }, [wrapped])
+    : wrapped;
 }
 
 function item({

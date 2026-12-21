@@ -1,5 +1,5 @@
 const ui = require("./view");
-const { label, col, row, box, icon, iconButton, radius } = ui;
+const { label, col, row, box, icon, iconButton, radius, tooltip } = ui;
 const tabs = new Map();
 
 function addressBar(state, url, go, normalizeLocally) {
@@ -51,39 +51,43 @@ function addressBar(state, url, go, normalizeLocally) {
       onSubmitBlank: cancel,
       onEscape: cancel,
     });
-  return row(
-    {
-      ...size,
-      key: "browser-address",
-      focusable: true,
-      role: "button",
-      label: "Edit address",
-      onPress: edit,
-    },
-    [
-      icon(url?.startsWith("https://") ? "lock" : "globe", "icon-weak", 13),
-      label(url ? url.replace(/^https?:\/\//, "").replace(/\/$/, "") : "Enter URL", "reference", {
-        grow: 1,
-        minW: 0,
-        truncate: true,
-        color: url ? "text-weak" : "text-weaker",
-      }),
-    ],
-  );
+  return tooltip({ text: url || "Edit address", side: "bottom" }, [
+    row(
+      {
+        ...size,
+        key: "browser-address",
+        focusable: true,
+        role: "button",
+        label: "Edit address",
+        onPress: edit,
+      },
+      [
+        icon(url?.startsWith("https://") ? "lock" : "globe", "icon-weak", 13),
+        label(url ? url.replace(/^https?:\/\//, "").replace(/\/$/, "") : "Enter URL", "reference", {
+          grow: 1,
+          minW: 0,
+          truncate: true,
+          color: url ? "text-weak" : "text-weaker",
+        }),
+      ],
+    ),
+  ]);
 }
 
 function agentBadge() {
-  return row(
-    {
-      key: "browser-agent",
-      label: "Opened by the agent",
-      w: ui.toolbarLayout.size,
-      h: ui.toolbarLayout.size,
-      shrink: false,
-      center: true,
-    },
-    [icon("agent", "text-interactive", 15)],
-  );
+  return tooltip({ text: "Opened by the agent", side: "bottom" }, [
+    row(
+      {
+        key: "browser-agent",
+        label: "Opened by the agent",
+        w: ui.toolbarLayout.size,
+        h: ui.toolbarLayout.size,
+        shrink: false,
+        center: true,
+      },
+      [icon("agent", "text-interactive", 15)],
+    ),
+  ]);
 }
 
 function renderLive(input) {

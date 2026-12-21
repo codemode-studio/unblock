@@ -20,6 +20,7 @@ const {
   row,
   searchField,
   tile,
+  tooltip,
 } = require("./view");
 
 const RECENT_THREAD_LIMIT = 12;
@@ -115,8 +116,12 @@ function strong(group) {
 
 function trailing(item) {
   return [
-    item.status === "attention" ? icon("attention", "status-warning", 13) : null,
-    item.status === "working" ? icon("working", "text-interactive", 11) : null,
+    item.status === "attention"
+      ? tooltip({ text: "Needs attention" }, [icon("attention", "status-warning", 13)])
+      : null,
+    item.status === "working"
+      ? tooltip({ text: "Working" }, [icon("working", "text-interactive", 11)])
+      : null,
     item.age ? label(item.age, "meta", { tabular: true }) : null,
     item.shortcut ? label(item.shortcut, "reference") : null,
     item.submenu ? icon("right", "text-weaker", 12) : null,

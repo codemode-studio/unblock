@@ -22,6 +22,7 @@ const {
   dialogActions,
   settingsSwitch,
   textarea,
+  tooltip,
 } = require("./view");
 
 const AVATAR_COLORS = ["orange", "yellow", "cyan", "green", "red", "pink", "blue", "purple"];
@@ -568,24 +569,27 @@ module.exports = function createBotInspector({
               { w: "full", justify: "center", align: "center", gap: 6 },
               AVATAR_COLORS.map((color) => {
                 const selected = identityColor === color;
-                return row(
-                  {
-                    key: "bot-identity-color-" + color,
-                    role: "button",
-                    label: color,
-                    focusable: true,
-                    w: 22,
-                    h: 22,
-                    center: true,
-                    radius: 11,
-                    border: selected ? "border-focus" : undefined,
-                    borderWidth: selected ? 1.5 : 0,
-                    onPress: () => {
-                      identityColor = color;
+                const tip = color[0].toUpperCase() + color.slice(1);
+                return tooltip({ text: tip }, [
+                  row(
+                    {
+                      key: "bot-identity-color-" + color,
+                      role: "button",
+                      label: color,
+                      focusable: true,
+                      w: 22,
+                      h: 22,
+                      center: true,
+                      radius: 11,
+                      border: selected ? "border-focus" : undefined,
+                      borderWidth: selected ? 1.5 : 0,
+                      onPress: () => {
+                        identityColor = color;
+                      },
                     },
-                  },
-                  [box({ w: 14, h: 14, radius: 7, fill: "avatar-" + color })],
-                );
+                    [box({ w: 14, h: 14, radius: 7, fill: "avatar-" + color })],
+                  ),
+                ]);
               }),
             ),
             input({

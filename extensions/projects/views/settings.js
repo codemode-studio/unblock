@@ -701,7 +701,7 @@ module.exports = function createProjectSettingsViews(host) {
             [
               tile(p),
               label(p.title, "body", { ...body, grow: 1, weight: 500 }),
-              pinned ? icon("pin", "icon-base", 14) : null,
+              pinned ? tooltip({ text: "Pinned" }, [icon("pin", "icon-base", 14)]) : null,
               state.allMachines
                 ? row(
                     { align: "center", gap: 4, shrink: false },
@@ -911,21 +911,24 @@ module.exports = function createProjectSettingsViews(host) {
       update({ projectIcon }, state);
     }
     function choice(name, value) {
-      return row(
-        {
-          key: key + "-" + name,
-          role: "button",
-          label: name,
-          h: 32,
-          w: 32,
-          center: true,
-          hover: "surface-hover",
-          radius: radius.lg,
-          focusable: true,
-          onPress: () => choose(value),
-        },
-        [tile({ ...project, projectIcon: value }, 24)],
-      );
+      const tip = name[0].toUpperCase() + name.slice(1);
+      return tooltip({ text: tip }, [
+        row(
+          {
+            key: key + "-" + name,
+            role: "button",
+            label: name,
+            h: 32,
+            w: 32,
+            center: true,
+            hover: "surface-hover",
+            radius: radius.lg,
+            focusable: true,
+            onPress: () => choose(value),
+          },
+          [tile({ ...project, projectIcon: value }, 24)],
+        ),
+      ]);
     }
     const currentId = project.id;
     const fileBtn = button({

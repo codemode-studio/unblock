@@ -448,6 +448,21 @@ function buttonFace({ title, compact = true, disabled = false }) {
   );
 }
 
+function withTooltip(node, text, { side, keys, delay, open, anchor } = {}) {
+  if (!text) return node;
+  return ui.tooltip(
+    {
+      text,
+      ...(side ? { side } : {}),
+      ...(keys?.length ? { keys } : {}),
+      ...(delay !== undefined ? { delay } : {}),
+      ...(open ? { open: true } : {}),
+      ...(anchor ? { anchor } : {}),
+    },
+    [node],
+  );
+}
+
 function button({
   showTitle = false,
   key,
@@ -461,6 +476,9 @@ function button({
   danger = false,
   disabled = false,
   minW,
+  tooltip: tip,
+  tooltipSide,
+  tooltipKeys,
   onPress,
 }) {
   const ghost = quiet || danger;
@@ -474,7 +492,7 @@ function button({
           ? "text-weak"
           : "text-strong";
   const size = compact ? 28 : control.h;
-  return ui.row(
+  const node = ui.row(
     {
       key,
       role: "button",
@@ -505,6 +523,8 @@ function button({
       trailingSymbol ? icon(trailingSymbol, ink, 12) : null,
     ],
   );
+  const tipText = tip === false ? null : (tip ?? title);
+  return withTooltip(node, tipText, { side: tooltipSide, keys: tooltipKeys });
 }
 
 function privateText({
@@ -517,11 +537,12 @@ function privateText({
   grow = false,
   wrap = false,
 }) {
-  return ui.row(
+  const actionLabel = (revealed ? "Hide " : "Reveal ") + title;
+  const node = ui.row(
     {
       key,
       role: "button",
-      label: (revealed ? "Hide " : "Reveal ") + title,
+      label: actionLabel,
       ...action(onPress),
       align: "center",
       minW: 0,
@@ -539,6 +560,7 @@ function privateText({
         : ui.redacted({}),
     ],
   );
+  return withTooltip(node, actionLabel);
 }
 
 function iconButton({
@@ -557,6 +579,9 @@ function iconButton({
   border,
   borderWidth,
   focusable = true,
+  tooltip: tip,
+  tooltipSide,
+  tooltipKeys,
 }) {
   const node = ui.row(
     {
@@ -578,7 +603,8 @@ function iconButton({
     },
     [icon(symbol, color, iconSize)],
   );
-  return title ? ui.tooltip({ text: title }, [node]) : node;
+  const tipText = tip === false ? null : (tip ?? title);
+  return withTooltip(node, tipText, { side: tooltipSide, keys: tooltipKeys });
 }
 
 function feedback(key, message, { dismiss, action: controlButton, inline, title } = {}) {
@@ -1755,8 +1781,8 @@ function segments(options, value, onChange, group, compact = false) {
           count ? label(String(count), "meta", { size: 11, lineHeight: 14, tabular: true }) : null,
         ],
       );
-      if (compact && symbol && !selected) return ui.tooltip({ text: title }, [tab]);
-      return selected ? layer(-1, tab) : tab;
+      const wrapped = withTooltip(tab, title);
+      return selected ? layer(-1, wrapped) : wrapped;
     }),
   );
 }
@@ -1772,9 +1798,11 @@ function selectTrigger({
   open,
   compact = false,
   disabled,
+  tooltip: tip,
+  tooltipSide,
   onPress,
 }) {
-  return ui.row(
+  const node = ui.row(
     {
       key,
       role: "button",
@@ -1805,6 +1833,8 @@ function selectTrigger({
       icon("down", disabled ? "icon-weaker" : "icon-base", 12),
     ],
   );
+  const tipText = tip === false ? null : (tip ?? (title ? title + ": " + valueText : valueText));
+  return withTooltip(node, tipText, { side: tooltipSide });
 }
 
 function badge(value) {

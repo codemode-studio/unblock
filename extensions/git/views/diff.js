@@ -154,27 +154,29 @@ function toolbar(state, refresh) {
     state.menu = false;
   };
   return row({ w: "full", pl: 8, pr: 12, h: 44, gap: 10, align: "center", shrink: false }, [
-    row(
-      {
-        ...ui.control,
-        h: ui.toolbarLayout.size,
-        px: 10,
-        key: "diff-scope",
-        role: "button",
-        label: source.title,
-        focusable: true,
-        fill: "surface-hover",
-        hover: "surface-2",
-        onPress: () => {
-          state.menu = !state.menu;
+    ui.tooltip({ text: source.title, side: "bottom" }, [
+      row(
+        {
+          ...ui.control,
+          h: ui.toolbarLayout.size,
+          px: 10,
+          key: "diff-scope",
+          role: "button",
+          label: source.title,
+          focusable: true,
+          fill: "surface-hover",
+          hover: "surface-2",
+          onPress: () => {
+            state.menu = !state.menu;
+          },
         },
-      },
-      [
-        icon(source.kind === "commit" ? "commit" : "branch", "text-weak", 14),
-        label(source.title, "control", { color: "text-strong", truncate: true, maxW: 160 }),
-        icon("down", "text-weak", 12),
-      ],
-    ),
+        [
+          icon(source.kind === "commit" ? "commit" : "branch", "text-weak", 14),
+          label(source.title, "control", { color: "text-strong", truncate: true, maxW: 160 }),
+          icon("down", "text-weak", 12),
+        ],
+      ),
+    ]),
     box({ grow: 1 }),
     label(source.parsed.length + (source.parsed.length === 1 ? " file" : " files"), "meta"),
     counts(source.totals),

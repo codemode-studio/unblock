@@ -130,9 +130,11 @@ function quietStatus(glyph, text, mono) {
 function botStatus(state) {
   switch (state.kind) {
     case "working":
-      return icon("working", "text-interactive", 14);
+      return tooltip({ text: "Working", side: "right" }, [icon("working", "text-interactive", 14)]);
     case "needsYou":
-      return icon("attention", "status-warning", 14);
+      return tooltip({ text: "Needs attention", side: "right" }, [
+        icon("attention", "status-warning", 14),
+      ]);
     case "watching":
       return quietStatus(icon("eye", "icon-weak", 14), state.subject, true);
     case "scheduled":
@@ -450,46 +452,48 @@ function threadQuickActions(thread, live, edit, held) {
               rowSnoozeMenu = rowSnoozeMenu === threadId ? null : threadId;
             },
       }),
-      row(
-        {
-          key: "thread-settle-" + threadId,
-          role: "button",
-          label: settled ? "Reopen" : "Settle",
-          ...(canSettle
-            ? {
-                hoverGroup: true,
-                hoverTransition: 0.075,
-                onPress: () => {
-                  closeMenu();
-                  if (live)
-                    live.invokeThread(threadId, settled ? "threads.unsettle" : "threads.settle");
-                  else edit({ [threadId]: { section: settled ? "active" : "settled" } });
-                },
-              }
-            : { disabled: true }),
-          h: 22,
-          gap: 4,
-          align: "center",
-          shrink: false,
-        },
-        [
-          canSettle
-            ? box({
-                pin: { left: -4, right: -4, top: 0, bottom: 0 },
-                radius: radius.lg,
-                fill: "surface-hover",
-                revealOnHover: true,
-                hoverTransition: 0.075,
-              })
-            : null,
-          icon("done", canSettle ? "icon-weak" : "icon-weaker", 12),
-          label(settled ? "Reopen" : "Settle", "meta", {
+      tooltip({ text: settled ? "Reopen thread" : "Settle thread" }, [
+        row(
+          {
+            key: "thread-settle-" + threadId,
+            role: "button",
+            label: settled ? "Reopen" : "Settle",
+            ...(canSettle
+              ? {
+                  hoverGroup: true,
+                  hoverTransition: 0.075,
+                  onPress: () => {
+                    closeMenu();
+                    if (live)
+                      live.invokeThread(threadId, settled ? "threads.unsettle" : "threads.settle");
+                    else edit({ [threadId]: { section: settled ? "active" : "settled" } });
+                  },
+                }
+              : { disabled: true }),
+            h: 22,
+            gap: 4,
+            align: "center",
             shrink: false,
-            weight: 450,
-            color: canSettle ? "text-weak" : "text-weaker",
-          }),
-        ],
-      ),
+          },
+          [
+            canSettle
+              ? box({
+                  pin: { left: -4, right: -4, top: 0, bottom: 0 },
+                  radius: radius.lg,
+                  fill: "surface-hover",
+                  revealOnHover: true,
+                  hoverTransition: 0.075,
+                })
+              : null,
+            icon("done", canSettle ? "icon-weak" : "icon-weaker", 12),
+            label(settled ? "Reopen" : "Settle", "meta", {
+              shrink: false,
+              weight: 450,
+              color: canSettle ? "text-weak" : "text-weaker",
+            }),
+          ],
+        ),
+      ]),
     ],
   );
 }
@@ -781,7 +785,7 @@ function footer(workspace, layout, setLayout, live, devtools) {
       mt: footerGap,
     },
     [
-      selected ? tooltip({ text: selected.name }, [switcher]) : switcher,
+      tooltip({ text: selected ? selected.name : "Workspace" }, [switcher]),
       iconButton({
         key: "usage",
         title: "Usage",
@@ -1628,9 +1632,11 @@ function render(
     }
     const selected = !open && members.some((t) => t.threadId === selection);
     const urgent = needsYou
-      ? icon("attention", "status-warning", 13)
+      ? tooltip({ text: "Needs attention", side: "right" }, [
+          icon("attention", "status-warning", 13),
+        ])
       : working
-        ? icon("working", "text-interactive", 11)
+        ? tooltip({ text: "Working", side: "right" }, [icon("working", "text-interactive", 11)])
         : null;
     const actions = (menuOpen, toggleMenu) => (held) =>
       live && (!live.connected || (project && !project.noProject && !live.listed(project)))

@@ -20,6 +20,7 @@ const {
   selection,
   settingsSwitch,
   textarea,
+  tooltip,
 } = require("./view");
 
 const BOT_COLORS = ["orange", "yellow", "cyan", "green", "red", "pink", "blue", "purple"];
@@ -222,29 +223,32 @@ module.exports = function createNewBotModal({ invoke, onCreated }) {
           { align: "center", gap: 6, shrink: false },
           BOT_COLORS.map((swatch) => {
             const chosen = color === swatch;
-            return row(
-              {
-                key: "bot-create-color-" + swatch,
-                role: "radio",
-                label: "Avatar color " + swatch,
-                selected: chosen,
-                focusable: !createKey,
-                disabled: !!createKey,
-                onPress: createKey
-                  ? undefined
-                  : () => {
-                      color = swatch;
-                      colorPicked = true;
-                    },
-                w: 20,
-                h: 20,
-                radius: 10,
-                center: true,
-                border: chosen ? "border-focus" : undefined,
-                borderWidth: chosen ? 1.5 : 0,
-              },
-              [box({ w: 12, h: 12, radius: 6, fill: "avatar-" + swatch })],
-            );
+            const tip = swatch[0].toUpperCase() + swatch.slice(1);
+            return tooltip({ text: tip }, [
+              row(
+                {
+                  key: "bot-create-color-" + swatch,
+                  role: "radio",
+                  label: "Avatar color " + swatch,
+                  selected: chosen,
+                  focusable: !createKey,
+                  disabled: !!createKey,
+                  onPress: createKey
+                    ? undefined
+                    : () => {
+                        color = swatch;
+                        colorPicked = true;
+                      },
+                  w: 20,
+                  h: 20,
+                  radius: 10,
+                  center: true,
+                  border: chosen ? "border-focus" : undefined,
+                  borderWidth: chosen ? 1.5 : 0,
+                },
+                [box({ w: 12, h: 12, radius: 6, fill: "avatar-" + swatch })],
+              ),
+            ]);
           }),
         ),
         textInput({
@@ -444,7 +448,9 @@ module.exports = function createNewBotModal({ invoke, onCreated }) {
       },
       [
         row({ w: "full", h: 56, px: 9, align: "center", shrink: false }, [
-          compact ? icon("settings") : label("New bot", "control", { weight: 500 }),
+          compact
+            ? tooltip({ text: "New bot", side: "right" }, [icon("settings")])
+            : label("New bot", "control", { weight: 500 }),
         ]),
         col(
           { w: "full", gap: 2 },
@@ -480,7 +486,10 @@ module.exports = function createNewBotModal({ invoke, onCreated }) {
                     }),
               ],
             );
-            return active ? layer(-1, navRow) : navRow;
+            const wrapped = compact
+              ? tooltip({ text: item.title, side: "right" }, [navRow])
+              : navRow;
+            return active ? layer(-1, wrapped) : wrapped;
           }),
         ),
       ],

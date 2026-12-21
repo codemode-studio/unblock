@@ -1923,9 +1923,40 @@ fn tooltip() -> HostNode {
         let Some(text) = args.string("text").filter(|s| !s.is_empty()) else {
             return Ok(child);
         };
-        Ok(child.help(text).help_delay(0.35))
+        let mut el = child.help(text);
+        if let Some(side) = args.string("side") {
+            match side {
+                "top" => el = el.help_side(Side::Top),
+                "bottom" => el = el.help_side(Side::Bottom),
+                "left" => el = el.help_side(Side::Left),
+                "right" => el = el.help_side(Side::Right),
+                _ => {}
+            }
+        }
+        if let Some(Data::List(items)) = args.data("keys") {
+            let keys: Vec<String> = items
+                .into_iter()
+                .filter_map(|item| match item {
+                    Data::String(s) if !s.is_empty() => Some(s),
+                    _ => None,
+                })
+                .collect();
+            if !keys.is_empty() {
+                el = el.help_keys(keys);
+            }
+        }
+        if let Some(delay_ms) = args.number("delay") {
+            el = el.help_delay((delay_ms / 1000.).max(0.));
+        }
+        if args.flag("open") {
+            el = el.help_open(true);
+        }
+        if let Some(anchor) = args.string("anchor").filter(|s| !s.is_empty()) {
+            el = el.help_anchor(anchor);
+        }
+        Ok(el)
     })
-    .props(|p| p == "text")
+    .props(|p| matches!(p, "text" | "side" | "keys" | "delay" | "open" | "anchor"))
 }
 
 fn copy_text() -> HostNode {

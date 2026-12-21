@@ -2009,6 +2009,7 @@ fn view(state: &Window, cx: &mut Cx<Window>) -> El {
         .then(std::time::Instant::now);
     cx.press_on_return();
     cx.focus_ring(1.5, -1., state.lightbox_palette["border-focus"]);
+    cx.help_look(crate::theme::help_look(&state.lightbox_palette));
     let reduced = cx.is_reduced_motion();
     let opaque = cx.system_reduced_transparency();
     let inset = cx.titlebar_inset();

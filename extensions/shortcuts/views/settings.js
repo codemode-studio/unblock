@@ -13,6 +13,7 @@ const {
   row,
   settingsControlGap,
   sectionHeading,
+  tooltip,
 } = require("./view");
 
 const empty = { bindings: [], commands: [], groups: [], issues: [] };
@@ -105,28 +106,30 @@ module.exports = function createShortcutsSettingsViews(host) {
           }),
       },
       [
-        row(
-          {
-            key: id + "-recorder",
-            role: "button",
-            label: "Recording a key",
-            focusable: true,
-            onPress: stop,
-            h: 32,
-            pl: 12,
-            pr: 5,
-            gap: 9,
-            align: "center",
-            radius: radius.lg,
-            fill: "surface-hover",
-            shadow: "button",
-          },
-          [
-            box({ w: 8, h: 8, radius: 4, fill: "status-danger", opacity: 0.72 }),
-            label("Record key", "control", { weight: 500, color: "text-strong" }),
-            keycap("Esc", 22),
-          ],
-        ),
+        tooltip({ text: "Cancel recording (Esc)" }, [
+          row(
+            {
+              key: id + "-recorder",
+              role: "button",
+              label: "Recording a key",
+              focusable: true,
+              onPress: stop,
+              h: 32,
+              pl: 12,
+              pr: 5,
+              gap: 9,
+              align: "center",
+              radius: radius.lg,
+              fill: "surface-hover",
+              shadow: "button",
+            },
+            [
+              box({ w: 8, h: 8, radius: 4, fill: "status-danger", opacity: 0.72 }),
+              label("Record key", "control", { weight: 500, color: "text-strong" }),
+              keycap("Esc", 22),
+            ],
+          ),
+        ]),
       ],
     );
   }
@@ -157,24 +160,26 @@ module.exports = function createShortcutsSettingsViews(host) {
         recording === id
           ? recorder(state, command.id, keys, id)
           : chords.length
-            ? row(
-                {
-                  key: id + "-keys",
-                  role: "button",
-                  label: command.title + ": " + chords.map((caps) => caps.join(" ")).join(", "),
-                  focusable: !!start,
-                  onPress: start,
-                  h: 32,
-                  gap: 12,
-                  align: "center",
-                },
-                chords.map((caps) =>
-                  row(
-                    { gap: 4, align: "center" },
-                    caps.map((text) => keycap(text)),
+            ? tooltip({ text: "Change shortcut" }, [
+                row(
+                  {
+                    key: id + "-keys",
+                    role: "button",
+                    label: command.title + ": " + chords.map((caps) => caps.join(" ")).join(", "),
+                    focusable: !!start,
+                    onPress: start,
+                    h: 32,
+                    gap: 12,
+                    align: "center",
+                  },
+                  chords.map((caps) =>
+                    row(
+                      { gap: 4, align: "center" },
+                      caps.map((text) => keycap(text)),
+                    ),
                   ),
                 ),
-              )
+              ])
             : button({ key: id + "-keys", title: "Set shortcut", showTitle: true, onPress: start }),
       ],
     );

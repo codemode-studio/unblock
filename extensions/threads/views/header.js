@@ -21,6 +21,7 @@ const {
   shortcuts,
   textField,
   tile,
+  tooltip,
 } = require("./view");
 const { snoozeTimes } = require("./time");
 const { git, patch, usage } = require("./thread");
@@ -627,10 +628,12 @@ function heading(id, project, compact, children) {
       !project
         ? null
         : compact
-          ? row({ key: "header-project-tile", label: project.title, shrink: false }, [
-              tile(project, 16),
+          ? tooltip({ text: project.title, side: "bottom" }, [
+              row({ key: "header-project-tile", label: project.title, shrink: false }, [
+                tile(project, 16),
+              ]),
             ])
-          : tile(project, 16),
+          : tooltip({ text: project.title, side: "bottom" }, [tile(project, 16)]),
       !project || compact
         ? null
         : label(project.title, "body", {
@@ -656,28 +659,36 @@ function contextMeter(context) {
     maxTokens <= 0
   )
     return null;
-  return row(
+  return tooltip(
     {
-      key: "context",
-      role: "meter",
-      label: "Context used: " + usedTokens + " of " + maxTokens + " tokens",
-      h: 28,
-      px: 8,
-      gap: 6,
-      align: "center",
-      shrink: false,
-      enter: "none",
-      exit: "none",
+      text: "Context used: " + tokens(usedTokens) + " / " + tokens(maxTokens) + " tokens",
+      side: "bottom",
     },
     [
-      progressRing({
-        key: "context-ring",
-        fraction: Math.min(1, usedTokens / maxTokens),
-        w: 14,
-        h: 14,
-        shrink: false,
-      }),
-      label(tokens(usedTokens), "reference"),
+      row(
+        {
+          key: "context",
+          role: "meter",
+          label: "Context used: " + usedTokens + " of " + maxTokens + " tokens",
+          h: 28,
+          px: 8,
+          gap: 6,
+          align: "center",
+          shrink: false,
+          enter: "none",
+          exit: "none",
+        },
+        [
+          progressRing({
+            key: "context-ring",
+            fraction: Math.min(1, usedTokens / maxTokens),
+            w: 14,
+            h: 14,
+            shrink: false,
+          }),
+          label(tokens(usedTokens), "reference"),
+        ],
+      ),
     ],
   );
 }
