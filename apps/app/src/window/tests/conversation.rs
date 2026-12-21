@@ -893,6 +893,84 @@ fn live_presets_follow_settings_and_save_pick_reorder_and_remove_through_command
 }
 
 #[test]
+fn hiding_models_updates_composer_picker_and_presets_editor_model_dropdown_in_real_time() {
+    let (mut rt, rx) = live_runtime();
+    let stream = connect_thread(&mut rt, &rx);
+    let mut prefs = None;
+    for call in rx.try_iter().collect::<Vec<_>>() {
+        match call["params"]["id"].as_str() {
+            Some("bots.list") => reply(&mut rt, &call, json!({"bots":[]})),
+            Some("projects.list") => reply(
+                &mut rt,
+                &call,
+                json!({"projects":[{"id":"p","title":"Project","workspaceRoot":"/repo"}]}),
+            ),
+            Some("settings.changes") => prefs = call["id"].as_str().map(str::to_owned),
+            _ => {}
+        }
+    }
+    let prefs = prefs.expect("settings.changes subscription");
+    let deep = json!({"id":"deep","name":"Deep","instanceId":"agent","model":"demo"});
+    deliver(
+        &mut rt,
+        &prefs,
+        json!({"_tag":"Snapshot","settings":[
+            {"id":"threads.modelPresets","value":[deep]},
+            {"id":"threads.hiddenModels","value":{}}
+        ]}),
+    );
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","projection":{"runs":[],"visibleTurnItems":[]}}),
+    );
+    let catalog = json!([{
+        "id":"agent","name":"Demo","driver":"codex","available":true,
+        "models":[
+            {"slug":"demo","name":"Demo model"},
+            {"slug":"hidden-one","name":"Hidden model"}
+        ]
+    }]);
+
+    rt.click("model");
+    rt.frame(0.2);
+    let refresh = rx
+        .try_iter()
+        .find(|f| f["params"]["id"] == "threads.providers")
+        .expect("refresh providers");
+    reply(&mut rt, &refresh, catalog);
+    rt.click("rail-agent");
+    rt.frame(0.2);
+    assert!(rt.find("model-demo").is_some());
+    assert!(rt.find("model-hidden-one").is_some());
+
+    // Live settings update hides hidden-one immediately while the picker is open.
+    deliver(
+        &mut rt,
+        &prefs,
+        json!({"_tag":"Changed","setting":{"id":"threads.hiddenModels","value":{"agent":["hidden-one"]},"layer":"space"}}),
+    );
+    assert!(rt.find("model-demo").is_some());
+    assert!(
+        rt.find("model-hidden-one").is_none(),
+        "hiding a model updates the open composer model picker immediately"
+    );
+
+    // Preset row model selector in Edit presets also shows only visible models.
+    rt.click("rail-presets");
+    rt.frame(0.2);
+    rt.click("presets-edit");
+    rt.frame(0.2);
+    rt.click("deep-model");
+    rt.frame(0.2);
+    assert!(rt.find("deep-model-demo").is_some());
+    assert!(
+        rt.find("deep-model-hidden-one").is_none(),
+        "preset row model dropdown omits hidden models"
+    );
+}
+
+#[test]
 fn send_recovery_clears_confirmed_ids_outside_bounded_history_without_flicker() {
     let (mut rt, rx) = live_runtime();
     let stream = connect(&mut rt, &rx);

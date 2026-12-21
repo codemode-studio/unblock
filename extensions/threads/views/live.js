@@ -17,7 +17,7 @@ const linkedView = require("./linked");
 const issueView = require("./issue");
 const edits = new Map();
 const attachments = require("./attachments");
-const { orderProviders } = require("./pickers");
+const { orderProviders, visibleProviders } = require("./pickers");
 const { resolveNewThreadModelSelection } = require("./usage-limits");
 let serial = 1;
 const outgoing = [];
@@ -1521,22 +1521,6 @@ function presetActionsFor({ connected, hasSpacePresets }, currentPresets) {
   };
 }
 
-function visibleProviders(list, hiddenModels, currentSelection) {
-  if (!hiddenModels || typeof hiddenModels !== "object") return list;
-  return list
-    .map((provider) => {
-      const hidden = hiddenModels[provider.id];
-      if (!Array.isArray(hidden) || hidden.length === 0) return provider;
-      const models = (provider.models ?? []).filter(
-        (m) =>
-          !hidden.includes(m.slug) ||
-          (currentSelection?.instanceId === provider.id && currentSelection?.model === m.slug),
-      );
-      return { ...provider, models };
-    })
-    .filter((provider) => (provider.models?.length ?? 0) > 0);
-}
-
 function draftChoiceKey(projectId, groupId) {
   if (groupId) return "new-group@" + JSON.stringify([projectId ?? null, groupId]);
   return projectId ? "new@" + projectId : "new";
@@ -1599,11 +1583,7 @@ function draftComposer(view, input) {
     base.group?.id,
   );
   const orderedProviders = orderProviders(providers, input.modelOrder);
-  const shownProviders = visibleProviders(
-    orderedProviders,
-    input.hiddenModels,
-    draftChoices.get(activeChoiceKey)?.modelSelection,
-  );
+  const shownProviders = visibleProviders(orderedProviders, input.hiddenModels);
   const currentPresets = resolvePresets(input);
   let activeFallback = null;
   return timeline.draft(view, base, shownProviders, {
@@ -1796,7 +1776,7 @@ function content(view, input, drawing) {
     !submission &&
     !recovery?.preview;
   const orderedProviders = orderProviders(providers, input.modelOrder);
-  const shownProviders = visibleProviders(orderedProviders, input.hiddenModels, modelSelection);
+  const shownProviders = visibleProviders(orderedProviders, input.hiddenModels);
   const currentPresets = resolvePresets(input);
   const rewindBusy = unavailable || !!pending || !!running || !!rewinding;
   const shown = { thread: { ...current, modelSelection }, cwd };

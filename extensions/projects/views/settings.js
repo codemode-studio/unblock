@@ -1132,6 +1132,8 @@ module.exports = function createProjectSettingsViews(host) {
       inherited: !modelMixed && !project.defaultModelSelection,
       value: project.defaultModelSelection ?? state.byId.get("threads.defaultModel")?.value,
       presets: state.byId.get("threads.modelPresets")?.value,
+      hiddenModels: state.byId.get("threads.hiddenModels")?.value,
+      modelOrder: state.byId.get("threads.modelOrder")?.value,
       providers,
       error: providerError,
       disabled,

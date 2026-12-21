@@ -116,6 +116,23 @@ function orderProviders(providers, modelOrder) {
   });
 }
 
+function visibleProviders(list, hiddenModels, currentSelection) {
+  if (!Array.isArray(list)) return list;
+  if (!hiddenModels || typeof hiddenModels !== "object") return list;
+  return list
+    .map((provider) => {
+      const hidden = hiddenModels[provider.id];
+      if (!Array.isArray(hidden) || hidden.length === 0) return provider;
+      const models = (provider.models ?? []).filter(
+        (m) =>
+          !hidden.includes(m.slug) ||
+          (currentSelection?.instanceId === provider.id && currentSelection?.model === m.slug),
+      );
+      return { ...provider, models };
+    })
+    .filter((provider) => (provider.models?.length ?? 0) > 0);
+}
+
 let initial = [];
 let presets = [];
 
@@ -1062,6 +1079,7 @@ function editPresetRow({
   chosen,
   index,
   providers,
+  selectableProviders = providers,
   keyPrefix = "",
   activeSub,
   onToggleSub,
@@ -1091,9 +1109,11 @@ function editPresetRow({
     onOpen: onOpenSub,
     disabled,
   };
-  const selectableProviders = providers.filter((provider) => provider.models?.length);
-  if (!disabled && activeSub === keys.model && selectableProviders.length) {
-    const dropdownKeys = modelKeys(selectableProviders, keys.model + "-");
+  const menuProviders = (selectableProviders ?? providers).filter(
+    (provider) => provider.models?.length,
+  );
+  if (!disabled && activeSub === keys.model && menuProviders.length) {
+    const dropdownKeys = modelKeys(menuProviders, keys.model + "-");
     onFloating(
       dropdown(
         keys.model,
@@ -1101,7 +1121,7 @@ function editPresetRow({
         "start",
         menu(
           { key: keys.model + "-menu", width: 240, label: "Model" },
-          selectableProviders.flatMap((provider, i) => [
+          menuProviders.flatMap((provider, i) => [
             i ? menuDivider() : null,
             ...provider.models.map((model) =>
               menuItem({
@@ -1270,9 +1290,13 @@ function editPresetRow({
   );
 }
 
-function presetsEditor(pick, providers, presetStore) {
+function presetsEditor(pick, providers, presetStore, selectable = providers) {
   const defaultEntry =
-    entryOf(providers, pick.provider, pick.slug) ?? entriesOf(providers)[0] ?? null;
+    entryOf(selectable, pick.provider, pick.slug) ??
+    entriesOf(selectable)[0] ??
+    entryOf(providers, pick.provider, pick.slug) ??
+    entriesOf(providers)[0] ??
+    null;
   const canAdd = presetStore.canAdd && !!defaultEntry;
   return sharedPopover(
     {
@@ -1305,6 +1329,7 @@ function presetsEditor(pick, providers, presetStore) {
                   chosen,
                   index,
                   providers,
+                  selectableProviders: selectable,
                   activeSub: sub,
                   onToggleSub: toggleSub,
                   onOpenSub: (key) => {
@@ -1332,7 +1357,7 @@ function presetsEditor(pick, providers, presetStore) {
           title: "Add preset",
           onPress: canAdd
             ? () => {
-                const adding = entryOf(providers, pick.provider, pick.slug)
+                const adding = entryOf(selectable, pick.provider, pick.slug)
                   ? { provider: pick.provider, slug: pick.slug, options: { ...pick.options } }
                   : {
                       provider: defaultEntry.provider.id,
@@ -1399,7 +1424,8 @@ function controls(thread, providers, actions) {
   }
   floating = null;
   const pick = pickOf(thread, providers, actions);
-  const provider = providers.find((p) => p.id === pick.provider);
+  const allCatalog = actions?.allProviders ?? providers;
+  const provider = allCatalog.find((p) => p.id === pick.provider);
   const available = actions
     ? providers.filter(
         (p) =>
@@ -1544,7 +1570,12 @@ function controls(thread, providers, actions) {
             modelMenu(pick, available, change, actions, close, presetStore),
           )
         : open === "presets"
-          ? popover("model", "end", field, presetsEditor(pick, presetProviders, presetStore))
+          ? popover(
+              "model",
+              "end",
+              field,
+              presetsEditor(pick, presetProviders, presetStore, available),
+            )
           : open === "access"
             ? popover("access", "start", field, accessMenu(pick, levels, actions?.access))
             : null,
@@ -1563,6 +1594,7 @@ function settingsModelPicker({
   placeholder,
   labelPrefix,
   providers,
+  hiddenModels,
   modelOrder,
   presets: saved,
   disabled,
@@ -1575,7 +1607,9 @@ function settingsModelPicker({
   error,
 }) {
   const ordered = orderProviders(providers, modelOrder);
-  const offered = (ordered ?? []).filter((p) => p.available !== false && p.models?.length);
+  const allOffered = (ordered ?? []).filter((p) => p.available !== false && p.models?.length);
+  const visibleOrdered = visibleProviders(ordered, hiddenModels);
+  const offered = (visibleOrdered ?? []).filter((p) => p.available !== false && p.models?.length);
   const key = customKey ?? (writer ? "setting-writer" : "setting-model");
   const agentId = writer ? value.agent : value?.instanceId;
   const provider = ordered?.find((p) => p.id === agentId);
@@ -1609,10 +1643,10 @@ function settingsModelPicker({
   const presetList =
     writer || !Array.isArray(saved) ? [] : saved.map(fromKernelPreset).filter(Boolean);
   const usablePresets = presetList.filter((chosen) =>
-    entryOf(offered, chosen.provider, chosen.slug),
+    entryOf(allOffered, chosen.provider, chosen.slug),
   );
   const choosePreset = (chosen) => {
-    apply(pick, chosen, offered);
+    apply(pick, chosen, allOffered);
     onChange(selectionOf(pick).modelSelection);
     onDismiss();
   };
@@ -1620,7 +1654,7 @@ function settingsModelPicker({
     floating = null;
     const content = modelMenu(
       pick,
-      ordered,
+      visibleOrdered,
       () => onChange(selectionOf(pick).modelSelection),
       { inline, hidePresets: true },
       dismissDropdown,
@@ -1698,7 +1732,7 @@ function settingsModelPicker({
   if (!isOpen) return { trigger, overlay: null };
 
   const available = writer
-    ? (ordered ?? [])
+    ? (visibleOrdered ?? [])
         .filter(
           (p) =>
             p.available &&
@@ -1735,7 +1769,7 @@ function settingsModelPicker({
   floating = null;
   const pickerMenu = modelMenu(pick, available, change, actions, onDismiss, {
     editable: false,
-    providers: available,
+    providers: writer ? available : allOffered,
     list: presetList,
   });
   const overlay = anchored(
@@ -1749,7 +1783,8 @@ function settingsModelPicker({
               context: { modelPickerOpen: true },
               onPress: ({ index }) => {
                 const chosen = presetList[index];
-                if (chosen && entryOf(offered, chosen.provider, chosen.slug)) choosePreset(chosen);
+                if (chosen && entryOf(allOffered, chosen.provider, chosen.slug))
+                  choosePreset(chosen);
               },
             },
             [pickerMenu],
@@ -1771,4 +1806,5 @@ module.exports = {
   settingsModelPicker,
   sortModels,
   toKernelPreset,
+  visibleProviders,
 };

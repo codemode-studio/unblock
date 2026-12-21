@@ -1500,6 +1500,13 @@ function applyMachineDefault(setting, target = settings.target) {
     } else if (settings.userLocal) {
       settings.userLocal = updateSetting(settings.userLocal, setting);
       if (settings.scope?.space === null) settings.scope.items = settings.userLocal;
+      if (!settings.local.some((entry) => entry.id === setting.id && entry.layer === "space")) {
+        settings.local = updateSetting(settings.local, setting);
+      }
+    } else if (
+      !settings.local.some((entry) => entry.id === setting.id && entry.layer === "space")
+    ) {
+      settings.local = updateSetting(settings.local, setting);
     }
     return;
   }
@@ -1514,6 +1521,23 @@ function applyMachineDefault(setting, target = settings.target) {
   } else if (settings.scope?.space === null) {
     ensureUserLocal(true);
     if (settings.scope) settings.scope.listKey = settings.userListKey;
+  }
+}
+
+function applyLocalSetting(setting, target = settings.target, originSpaceId = null) {
+  if (!ctx.connected || !setting || target?.remote) return;
+  if (originSpaceId && originSpaceId !== ctx.space?.id) {
+    const cached = settings.spaceCache.get(originSpaceId);
+    if (cached?.items) cached.items = updateSetting(cached.items, setting);
+    return;
+  }
+  if (settings.scope?.space) {
+    if (settings.scope.items) settings.scope.items = updateSetting(settings.scope.items, setting);
+    return;
+  }
+  settings.local = updateSetting(settings.local, setting);
+  if (setting.layer !== "space" && settings.userLocal) {
+    settings.userLocal = updateSetting(settings.userLocal, setting);
   }
 }
 
@@ -2793,6 +2817,7 @@ const settingsView = require("./settings")({
   selectSettingsSpace,
   switchSettingsPage,
   applyMachineDefault,
+  applyLocalSetting,
   close,
 });
 
@@ -3057,7 +3082,13 @@ module.exports = {
     externalLink() ??
     botRoutineModal.render(ctx.connected) ??
     botMemoryModal.render(ctx.connected) ??
-    newBotModal.render(chrome, ctx.connected, ctx.preferences["threads.modelPresets"]),
+    newBotModal.render(
+      chrome,
+      ctx.connected,
+      ctx.preferences["threads.modelPresets"],
+      ctx.preferences["threads.hiddenModels"],
+      ctx.preferences["threads.modelOrder"],
+    ),
   receive,
   disconnect,
   drain: () => outgoing.splice(0),

@@ -7,6 +7,7 @@ const {
   settingsModelPicker,
   sortModels,
   toKernelPreset,
+  visibleProviders,
 } = require("./pickers");
 const { currentUsageWindow, formatResetTime, readyProvider: ready } = require("./usage-limits");
 const {
@@ -361,6 +362,9 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
   let connectingId = null;
   let pendingEnabled;
   let pendingHidden;
+  let seenHidden;
+  let hiddenCall = null;
+  let queuedHidden;
   let pendingInstances = {};
   let pendingCustomAcp;
   let pendingPresets;
@@ -908,6 +912,10 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
     pendingRefresh = false;
     pendingProbes.clear();
     saving = null;
+    hiddenCall = null;
+    queuedHidden = undefined;
+    seenHidden = undefined;
+    pendingHidden = undefined;
     error = null;
     savedModels.clear();
     savedWriter = undefined;
@@ -1053,6 +1061,40 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
       }
       return true;
     }
+    if (hiddenCall && frame.id === hiddenCall.key) {
+      const {
+        target: saveTarget,
+        machineDefaults: saveDefaults,
+        spaceLayer: saveLayer,
+        spaceId: saveSpaceId,
+      } = hiddenCall;
+      hiddenCall = null;
+      if (frame.error || !frame.result) {
+        if (queuedHidden !== undefined) {
+          const next = queuedHidden;
+          queuedHidden = undefined;
+          sendHidden(next);
+        } else {
+          pendingHidden = undefined;
+          error = "Couldn’t save the setting. Try again.";
+        }
+      } else {
+        const masked = saveLayer === "user" && frame.result.layer === "space";
+        if (saveDefaults) host?.applyMachineDefault?.(frame.result, saveTarget);
+        else host?.applyLocalSetting?.(frame.result, saveTarget, saveSpaceId);
+        if (queuedHidden !== undefined) {
+          const next = queuedHidden;
+          queuedHidden = undefined;
+          sendHidden(next);
+        } else if (masked) {
+          pendingHidden = undefined;
+        } else {
+          pendingHidden = frame.result.value;
+        }
+      }
+      if (pendingProbes.size || pendingRefresh) refresh();
+      return true;
+    }
     if (!saving || frame.id !== saving.key) return false;
     const {
       id,
@@ -1075,7 +1117,8 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
     if (frame.error || !frame.result) error = "Couldn’t save the setting. Try again.";
     else {
       const masked = saveLayer === "user" && frame.result.layer === "space";
-      if (saveDefaults) host.applyMachineDefault(frame.result, saveTarget);
+      if (saveDefaults) host?.applyMachineDefault?.(frame.result, saveTarget);
+      else host?.applyLocalSetting?.(frame.result, saveTarget, ctx.spaceId ?? null);
       if (!masked && (id === defaultModel || id === fallbackModel))
         savedModels.set(id, { before, after: frame.result });
       if (id === writerKey) savedWriter = masked ? undefined : frame.result.value;
@@ -1087,13 +1130,16 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
   }
 
   function disconnect() {
-    if (saving) error = "Connection lost. Check the setting before trying again.";
+    if (saving || hiddenCall) error = "Connection lost. Check the setting before trying again.";
     pendingSelectId = null;
     request = null;
     catalogEpoch++;
     pendingRefresh = false;
     pendingProbes.clear();
     saving = null;
+    hiddenCall = null;
+    queuedHidden = undefined;
+    seenHidden = undefined;
     connectingId = null;
     pendingEnabled = undefined;
     pendingHidden = undefined;
@@ -2329,8 +2375,25 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
   }
 
   function hiddenMap() {
-    const raw = pendingHidden ?? ctx.preferences?.[hiddenModelsKey];
-    return raw && typeof raw === "object" ? raw : {};
+    const raw = ctx.preferences?.[hiddenModelsKey];
+    if (raw !== seenHidden) {
+      seenHidden = raw;
+      if (!hiddenCall && queuedHidden === undefined) pendingHidden = undefined;
+    }
+    const current = pendingHidden ?? raw;
+    return current && typeof current === "object" ? current : {};
+  }
+
+  function sendHidden(value) {
+    const layerName = ctx.spaceLayer ?? "user";
+    const key = invoke("settings.set", { id: hiddenModelsKey, layer: layerName, value });
+    hiddenCall = {
+      key,
+      target: ctx.target ?? null,
+      machineDefaults: !!ctx.machineDefaults,
+      spaceLayer: ctx.spaceLayer,
+      spaceId: ctx.spaceId ?? null,
+    };
   }
 
   function modelOrderMap() {
@@ -2480,13 +2543,20 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
   }
 
   function toggleModelVisibility(providerId, slug) {
+    if (offline()) return;
+    error = null;
     const current = hiddenMap();
     const list = Array.isArray(current[providerId]) ? current[providerId] : [];
     const nextList = list.includes(slug) ? list.filter((s) => s !== slug) : [...list, slug];
     const next = { ...current };
     if (nextList.length) next[providerId] = nextList;
     else delete next[providerId];
-    save(hiddenModelsKey, next);
+    pendingHidden = next;
+    if (hiddenCall) {
+      queuedHidden = next;
+    } else {
+      sendHidden(next);
+    }
   }
 
   function details(p, width) {
@@ -2794,12 +2864,14 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
 
   function suggestedModel() {
     const readyProviders = readyCatalog();
+    const visibleReady = visibleProviders(readyProviders, hiddenMap());
+    const pool = visibleReady?.length ? visibleReady : readyProviders;
     const current = modelValue();
-    const valid = readyProviders.some(
+    const valid = pool.some(
       (p) => p.id === current?.instanceId && p.models?.some((m) => m.slug === current.model),
     );
     if (valid) return current;
-    const candidate = defaultPresetCandidate(readyProviders);
+    const candidate = defaultPresetCandidate(pool);
     return candidate ? { instanceId: candidate.provider, model: candidate.slug } : null;
   }
 
@@ -2829,6 +2901,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
   function modelRows({ defaultValue = modelValue(), writer = false, mt = 12 } = {}) {
     const shared = {
       providers: providers ? readyCatalog() : null,
+      hiddenModels: hiddenMap(),
       modelOrder: modelOrderMap(),
       presets: presetDrag ? presetDrag.current : savedPresets(),
       error,
@@ -2908,8 +2981,11 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
     const listWidth = width < 680 ? 172 : 222;
     const p = active();
     const readyProviders = readyCatalog();
+    const visibleReadyProviders = visibleProviders(readyProviders, hiddenMap());
     const presetList = presetDrag ? presetDrag.current : savedPresets();
-    const presetCandidate = defaultPresetCandidate(readyProviders);
+    const presetCandidate = defaultPresetCandidate(
+      visibleReadyProviders?.length ? visibleReadyProviders : readyProviders,
+    );
     let presetFloating = null;
     const remaining = page.entries.filter(
       ({ setting }) =>
@@ -3092,6 +3168,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
                     chosen,
                     index,
                     providers: readyProviders,
+                    selectableProviders: visibleReadyProviders,
                     keyPrefix: "provider-preset-",
                     activeSub: presetSub,
                     onToggleSub: (key) => {
@@ -3205,6 +3282,7 @@ module.exports.settings = function providerSettings(host) {
       ctx.defaultsPending = !!state.busy || !!state.disabled;
       ctx.connected = state.connected;
       ctx.spaceLayer = state.spaceLayer;
+      ctx.spaceId = state.spaceId ?? null;
       ctx.target = state.target ?? null;
       ctx.byId = state.byId;
       ctx.preferences = Object.fromEntries(state.settings.map(({ id, value }) => [id, value]));
@@ -3254,6 +3332,7 @@ module.exports.settings = function providerSettings(host) {
       ctx.defaultsPending = !!state.busy || !!state.disabled;
       ctx.connected = state.connected;
       ctx.spaceLayer = state.spaceLayer;
+      ctx.spaceId = state.spaceId ?? null;
       ctx.target = state.target ?? null;
       ctx.byId = state.byId;
       ctx.preferences = Object.fromEntries(state.settings.map(({ id, value }) => [id, value]));

@@ -535,6 +535,7 @@ module.exports = function createView({
   selectSettingsSpace,
   switchSettingsPage,
   applyMachineDefault,
+  applyLocalSetting,
 }) {
   let openSelect = null;
   let filterVersion = 0;
@@ -804,6 +805,7 @@ module.exports = function createView({
       trackInvoke(invokeOnMachine(target, command, input), target),
     unwrapForMachine: (frame, target) => unwrap(frame, target ?? null),
     applyMachineDefault,
+    applyLocalSetting,
     invokeLocal: (command, input) => trackInvoke(invoke(command, input, { app: true }), null),
     subscribe: (id, input) => subscribe?.(id, input),
     unsubscribe: (requestId) => unsubscribe?.(requestId),

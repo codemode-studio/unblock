@@ -890,6 +890,17 @@ fn providers_hide_account_details_again_when_selection_changes_and_use_the_live_
     rt.wheel(x + 500., y + 300., -6000.);
     rt.frame(0.2);
     assert!(rt.find("provider-preset-local-model").is_some());
+    setup_click(&mut rt, "provider-preset-local-model");
+    assert!(
+        rt.find("provider-preset-local-model-mini").is_none(),
+        "hidden models do not show in preset row model dropdown"
+    );
+    assert!(
+        rt.find("provider-preset-local-model-large").is_some(),
+        "visible models show in preset row model dropdown"
+    );
+    press(&mut rt, rune::Key::Escape);
+    rt.frame(0.2);
     setup_click(&mut rt, "provider-presets-reset");
     let reset_presets = next_page_rpc(&rx, "threads.resetPresets");
     assert_eq!(reset_presets["params"]["input"], json!({"layer":"space"}));
@@ -902,21 +913,57 @@ fn providers_hide_account_details_again_when_selection_changes_and_use_the_live_
         setup_catalog(),
     );
     assert!(rt.find("rail-claudeAgent").is_none());
-    setup_click(&mut rt, "model-mini");
+    assert!(
+        rt.find("model-mini").is_none(),
+        "hidden model is immediately absent from settings model picker"
+    );
+    setup_click(&mut rt, "model-large");
     let save = next_page_rpc(&rx, "settings.set");
     assert_eq!(
         save["params"]["input"],
         json!({
-            "id":"threads.defaultModel","layer":"space","value":{"instanceId":"codex","model":"mini"}
+            "id":"threads.defaultModel","layer":"space","value":{"instanceId":"codex","model":"large","options":[{"id":"effort","value":"low"}]}
         })
     );
     reply(
         &mut rt,
         &save,
-        json!({"id":"threads.defaultModel","layer":"space","value":{"instanceId":"codex","model":"mini"}}),
+        json!({"id":"threads.defaultModel","layer":"space","value":save["params"]["input"]["value"]}),
     );
     press(&mut rt, rune::Key::Escape);
     rt.frame(0.2);
+    // Scroll back up, unhide Mini, and confirm the picker reflects it immediately before reply.
+    rt.wheel(x + 500., y + 300., 6000.);
+    rt.frame(0.2);
+    setup_click(&mut rt, "provider-model-toggle-mini");
+    let unhide = next_page_rpc(&rx, "settings.set");
+    assert_eq!(
+        unhide["params"]["input"],
+        json!({
+            "id": "threads.hiddenModels",
+            "layer": "space",
+            "value": {"opencode":["base"]}
+        })
+    );
+    rt.wheel(x + 500., y + 300., -6000.);
+    rt.frame(0.2);
+    setup_click(&mut rt, "setting-model");
+    assert!(
+        rt.find("model-mini").is_some(),
+        "unhidden model reappears immediately in settings model picker"
+    );
+    reply(
+        &mut rt,
+        &next_page_rpc(&rx, "threads.providers"),
+        setup_catalog(),
+    );
+    press(&mut rt, rune::Key::Escape);
+    rt.frame(0.2);
+    reply(
+        &mut rt,
+        &unhide,
+        json!({"id":"threads.hiddenModels","layer":"space","value":unhide["params"]["input"]["value"]}),
+    );
     setup_click(&mut rt, "provider-reset-model");
     let reset = next_page_rpc(&rx, "settings.reset");
     assert_eq!(

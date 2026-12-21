@@ -92,6 +92,8 @@ function makePickerView(host, settingId, { writer = false, fallback } = {}) {
         inherited: !!fallback && !setting.value,
         value: setting.value ?? state.byId.get(fallback)?.value,
         presets: state.byId.get("threads.modelPresets")?.value,
+        hiddenModels: state.byId.get("threads.hiddenModels")?.value,
+        modelOrder: state.byId.get("threads.modelOrder")?.value,
         providers: catalog,
         error: catalogError,
         disabled,

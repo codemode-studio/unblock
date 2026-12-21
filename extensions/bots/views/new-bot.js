@@ -190,10 +190,12 @@ module.exports = function createNewBotModal({ invoke, onCreated }) {
     createKey = invoke("bots.create", input);
   }
 
-  function renderGeneral(connected, presets) {
+  function renderGeneral(connected, presets, hiddenModels, modelOrder) {
     const model = settingsModelPicker({
       key: "bot-create-model",
       providers,
+      hiddenModels,
+      modelOrder,
       value: modelSelection,
       presets,
       open: openMenu === "model",
@@ -428,7 +430,7 @@ module.exports = function createNewBotModal({ invoke, onCreated }) {
     ]);
   }
 
-  function render(chrome, connected, presets) {
+  function render(chrome, connected, presets, hiddenModels, modelOrder) {
     if (!open) return null;
     const width = Math.min(800, chrome.width - 32);
     const height = Math.min(540, chrome.height - 48);
@@ -500,7 +502,7 @@ module.exports = function createNewBotModal({ invoke, onCreated }) {
         ? renderInstructions()
         : tab === "memory"
           ? renderMemory(connected)
-          : renderGeneral(connected, presets);
+          : renderGeneral(connected, presets, hiddenModels, modelOrder);
 
     return dialog(
       {
