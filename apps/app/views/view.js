@@ -784,7 +784,7 @@ function card(
 }
 
 const chipTones = {
-  neutral: { fill: "surface-2", color: "text-weak" },
+  neutral: { fill: "surface-press", color: "text-weak" },
   subtle: { fill: "surface-hover", color: "text-weak" },
   accent: { fill: "surface-2", color: "text-interactive" },
   success: { fill: "status-success-bg", color: "status-success" },

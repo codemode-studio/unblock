@@ -42,6 +42,14 @@ const status = (overrides: Record<string, unknown> = {}) =>
         UserID: 9,
         OS: "linux",
       },
+      "nodekey:f": {
+        ID: "n5",
+        HostName: "phone",
+        TailscaleIPs: ["100.101.1.6"],
+        Online: true,
+        UserID: 7,
+        OS: "iOS",
+      },
     },
     ...overrides,
   });
@@ -53,7 +61,7 @@ const parsed = (text: string) => {
 };
 
 describe("reading Tailscale's state", () => {
-  it("lists each peer with addresses once, by its MagicDNS name first, and says whose it is", () => {
+  it("lists each peer that can run a kernel once, by its MagicDNS name first, and says whose it is", () => {
     expect(Tailnet.candidatesOf(parsed(status()), 7300)).toEqual([
       {
         name: "vorea",

@@ -162,9 +162,13 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
     if (!accessKey) accessKey = subscribe("machines.access", {});
   }
 
-  function start() {
+  function start(target) {
     tab = "machines-list";
     refresh();
+    if (target?.link) {
+      select("machines-add");
+      panel.name = target.link;
+    }
   }
 
   function disconnect() {
@@ -408,7 +412,11 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
 
   function shareDialog(chrome) {
     const adding = panel.anchor === "machines-add";
-    const title = adding ? "Add machine" : "Share " + machine.name;
+    const title = !adding
+      ? "Share " + machine.name
+      : panel.name
+        ? "Link " + panel.name
+        : "Add machine";
     const busy = !!pending || !!panel.enabling || !ctx.connected;
     const close = () => {
       if (!pending) dismiss();
@@ -428,7 +436,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
     const tail = current.id === "tail" || current.id === "dns";
     const settingId = tail ? "tailscale.expose" : "machines.listen";
     const config = ctx.localSetting(settingId)?.value;
-    const routeStatus = machine.routes?.find((r) => r.id === "tailscale")?.status;
+    const routeStatus = machine?.routes?.find((r) => r.id === "tailscale")?.status;
     const canEnable =
       config && (!config.enabled || (current.id === "lan" && config.host === "127.0.0.1"));
     const enableTitle = tail

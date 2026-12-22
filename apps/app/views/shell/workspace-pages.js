@@ -1636,7 +1636,7 @@ function fetchHandoff(threadId) {
   handoff.optionsKey = invoke("threads.handoffOptions", { threadId });
 }
 
-function open(page, initialProjectId) {
+function open(page, target) {
   if (!enabled(page)) return;
   if (currentDialog === "settings") clearSettingsScope();
   setupCheck = null;
@@ -1674,7 +1674,7 @@ function open(page, initialProjectId) {
           },
         }),
       );
-    pages.get(page).start();
+    pages.get(page).start(target);
     return;
   }
   if (page === "inbox") {
@@ -1686,8 +1686,8 @@ function open(page, initialProjectId) {
   if (page === "settings" || page === "providers") {
     currentDialog = "settings";
     settings.editingId = null;
-    settings.initialProjectId = initialProjectId;
-    const pageId = initialProjectId ? "projects" : page === "providers" ? page : "general";
+    settings.initialProjectId = target;
+    const pageId = target ? "projects" : page === "providers" ? page : "general";
     settings.group = pageId;
     resetSettingsSession();
     settingsView.onOpen();

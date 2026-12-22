@@ -307,20 +307,24 @@ export const exposureOf = (tailnet: Tailnet, port: number, shielded: boolean): R
   return { status, binds: tailnet.addresses.map((host) => ({ host, port })) };
 };
 
+const KERNELLESS = new Set(["iOS", "android", "tvOS"]);
+
 /** The peers that might run a kernel, each with the URLs to probe on `port`. */
 export const candidatesOf = (tailnet: Tailnet, port: number): ReadonlyArray<Route.Candidate> =>
-  tailnet.peers.map((peer) => {
-    const hint = peer.sameUser
-      ? "your Tailscale account"
-      : peer.tags.length > 0
-        ? `tagged ${peer.tags.join(", ")}`
-        : peer.os;
-    return {
-      name: peer.name,
-      ...(peer.dnsName === undefined ? {} : { dnsName: peer.dnsName }),
-      addresses: dialable(peer.dnsName, tailnet.magicDns, peer.addresses, port),
-      online: peer.online,
-      ...(peer.lastSeen === undefined ? {} : { lastSeen: peer.lastSeen }),
-      ...(hint === undefined ? {} : { hint }),
-    };
-  });
+  tailnet.peers
+    .filter(({ os }) => os === undefined || !KERNELLESS.has(os))
+    .map((peer) => {
+      const hint = peer.sameUser
+        ? "your Tailscale account"
+        : peer.tags.length > 0
+          ? `tagged ${peer.tags.join(", ")}`
+          : peer.os;
+      return {
+        name: peer.name,
+        ...(peer.dnsName === undefined ? {} : { dnsName: peer.dnsName }),
+        addresses: dialable(peer.dnsName, tailnet.magicDns, peer.addresses, port),
+        online: peer.online,
+        ...(peer.lastSeen === undefined ? {} : { lastSeen: peer.lastSeen }),
+        ...(hint === undefined ? {} : { hint }),
+      };
+    });

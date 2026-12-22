@@ -34,6 +34,16 @@ fn setup_only_advances_after_saves_and_only_offers_optional_extensions() {
         json!({"space":{"id":"default","name":"Lab"}}),
     );
     reply(&mut rt, &machine, json!({"name":"Studio"}));
+    reply(
+        &mut rt,
+        &next_page_rpc(&rx, "machines.nearby"),
+        json!({"routes":[],"machines":[]}),
+    );
+    reply(
+        &mut rt,
+        &next_page_rpc(&rx, "machines.links"),
+        json!({"links":[]}),
+    );
     assert!(
         shows(&rt, "Studio"),
         "Setup should display the local machine name plainly per Paper"
@@ -263,7 +273,8 @@ fn setup_only_advances_after_saves_and_only_offers_optional_extensions() {
     setup_click(&mut rt, "setup-back");
     assert!(rt.find("page-setup").is_none());
     assert!(
-        rx.try_recv().is_err(),
+        rx.try_iter()
+            .all(|rpc| rpc["params"]["id"] != "extensions.completeSetup"),
         "cancel must not mark setup complete"
     );
 }
@@ -286,6 +297,8 @@ fn advance_to_providers(
         json!({"space":{"id":"default","name":"Lab"}}),
     );
     reply(&mut rt, &machine, json!({"name":"Studio"}));
+    next_page_rpc(&rx, "machines.nearby");
+    next_page_rpc(&rx, "machines.links");
     setup_click(&mut rt, "setup-continue");
     reply(
         &mut rt,
@@ -300,6 +313,64 @@ fn advance_to_providers(
     setup_click(&mut rt, "setup-continue");
     reply(&mut rt, &next_page_rpc(&rx, "threads.providers"), catalog);
     (rt, rx)
+}
+
+#[test]
+fn setup_offers_to_link_only_other_machines_that_run_unblock() {
+    let (mut rt, rx) = live_header();
+    workspace_action(&mut rt, "open-setup");
+    rt.frame(0.2);
+    let space = next_page_rpc(&rx, "spaces.current");
+    let machine = next_page_rpc(&rx, "machines.status");
+    let nearby = next_page_rpc(&rx, "machines.nearby");
+    let links = next_page_rpc(&rx, "machines.links");
+    reply(
+        &mut rt,
+        &space,
+        json!({"space":{"id":"default","name":"Lab"}}),
+    );
+    reply(&mut rt, &machine, json!({"name":"Studio"}));
+    assert!(rt.find("setup-nearby").is_none());
+    let peer = |name: &str, answers: &str| {
+        json!({"route":"tailscale","name":name,"answers":answers,
+               "addresses":[format!("ws://{name}:7300/ws")]})
+    };
+    reply(
+        &mut rt,
+        &nearby,
+        json!({"routes":[{"id":"tailscale","title":"Tailscale","order":20,"status":{"_tag":"Off"}}],
+               "machines":[peer("fsearch","none"), peer("sleeping","offline"), peer("vorea","unblock"), peer("bot-box","unblock")]}),
+    );
+    reply(
+        &mut rt,
+        &links,
+        json!({"links":[{"machine":"b","name":"box","label":"bot-box","level":"read-only",
+                         "addresses":[{"route":"direct","url":"ws://bot-box:7300/ws"}]}]}),
+    );
+    rt.frame(0.2);
+
+    let chip = rect(&rt, "setup-this-machine");
+    let name = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.text.as_deref() == Some("Studio"))
+        .unwrap()
+        .rect;
+    assert_eq!(chip[1] + chip[3] / 2., name[1] + name[3] / 2.);
+    assert!(shows(&rt, "bot-box") && shows(&rt, "Linked"));
+    assert!(shows(&rt, "fsearch") && shows(&rt, "Unblock not found"));
+    assert!(!shows(&rt, "sleeping"));
+    let offered: Vec<_> = rt
+        .elements()
+        .into_iter()
+        .filter_map(|e| e.key.filter(|key| key.starts_with("setup-link-")))
+        .collect();
+    assert_eq!(offered, ["setup-link-0"]);
+
+    setup_click(&mut rt, "setup-link-0");
+    assert!(rt.find("page-setup").is_none());
+    assert!(shows(&rt, "Link vorea"));
+    assert!(rt.find("machine-invite").is_some());
 }
 
 #[test]

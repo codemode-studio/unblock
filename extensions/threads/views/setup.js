@@ -4,6 +4,7 @@ const {
   agentIcon,
   box,
   button,
+  chip,
   col,
   copyText,
   dialog,
@@ -101,6 +102,10 @@ module.exports = function createSetup({
   let name;
   let spaceKey;
   let machineKey;
+  let nearby;
+  let nearbyKey;
+  let links = [];
+  let linksKey;
   let renameKey;
   let importSources;
   let importSourcesKey;
@@ -137,6 +142,10 @@ module.exports = function createSetup({
     if (!space) spaceKey = invoke("spaces.current", {});
     if (available("machines") && !machine && !machineKey)
       machineKey = invoke("machines.status", {});
+    if (available("machines") && !nearbyKey && !linksKey) {
+      nearbyKey = invoke("machines.nearby", {});
+      linksKey = invoke("machines.links", {});
+    }
   }
 
   function start() {
@@ -145,7 +154,7 @@ module.exports = function createSetup({
     space = ctx.space;
     machine = ctx.localMachine;
     name = space?.name;
-    spaceKey = machineKey = renameKey = listKey = toggleKey = null;
+    spaceKey = machineKey = nearbyKey = linksKey = renameKey = listKey = toggleKey = null;
     importSources = null;
     importSourcesKey = null;
     importPreviews = {};
@@ -232,6 +241,12 @@ module.exports = function createSetup({
     } else if (frame.id === machineKey) {
       machineKey = null;
       if (!frame.error) machine = ctx.localMachine = frame.result;
+    } else if (frame.id === nearbyKey) {
+      nearbyKey = null;
+      if (!frame.error) nearby = frame.result;
+    } else if (frame.id === linksKey) {
+      linksKey = null;
+      if (!frame.error) links = frame.result.links;
     } else if (frame.id === importSourcesKey) {
       importSourcesKey = null;
       if (frame.error) importError = "Couldn’t read import sources.";
@@ -289,7 +304,7 @@ module.exports = function createSetup({
   }
 
   function disconnect() {
-    spaceKey = machineKey = renameKey = listKey = toggleKey = null;
+    spaceKey = machineKey = nearbyKey = linksKey = renameKey = listKey = toggleKey = null;
     importSourcesKey = importPreviewKey = importRunKey = importSyncsKey = importSyncKey = null;
     providers.disconnect();
     error = "Connection lost. Reopen Setup to check your changes.";
@@ -420,8 +435,45 @@ module.exports = function createSetup({
     );
   }
 
+  function otherMachines() {
+    const linked = new Set(
+      links
+        .filter((link) => link.status !== "expired")
+        .flatMap((link) => (link.addresses ?? []).map(({ url }) => url)),
+    );
+    const found = (nearby?.machines ?? [])
+      .filter((other) => other.answers !== "offline")
+      .map((other) => ({
+        ...other,
+        state: other.addresses.some((url) => linked.has(url)) ? "linked" : other.answers,
+      }));
+    return ["unblock", "linked"]
+      .flatMap((state) => found.filter((other) => other.state === state))
+      .concat(found.filter(({ state }) => state !== "unblock" && state !== "linked"));
+  }
+
+  function nearbyRow(other, index) {
+    const route = nearby.routes.find(({ id }) => id === other.route)?.title ?? other.route;
+    return row({ h: 36, w: "full", align: "center", gap: 10, shrink: false }, [
+      tooltip({ text: "On " + route }, [icon("machines")]),
+      label(other.name, "card", { grow: 1, minW: 0, color: "text-strong", truncate: true }),
+      other.state !== "unblock"
+        ? label(other.state === "linked" ? "Linked" : "Unblock not found", "meta", {
+            shrink: false,
+          })
+        : button({
+            key: "setup-link-" + index,
+            title: "Link",
+            compact: true,
+            disabled: busy(),
+            onPress: () => open("machines", { link: other.name }),
+          }),
+    ]);
+  }
+
   function spaceStep() {
-    return col({ w: "full", gap: 8, shrink: false }, [
+    const others = otherMachines();
+    return col({ w: "full", gap: 8, pb: 12, shrink: false }, [
       label(
         "Agents work in threads. You can close Unblock and they’ll keep working as long as this machine stays awake.",
         "control",
@@ -465,19 +517,18 @@ module.exports = function createSetup({
               label("Machines", "control", { weight: 500 }),
             ]),
             row({ h: 36, w: "full", align: "center", gap: 10 }, [
-              icon("machines"),
+              tooltip({ text: "This machine" }, [icon("machines")]),
               machine?.name
                 ? label(machine.name, "card", { color: "text-strong", truncate: true })
                 : null,
-              label("This machine", "meta", { grow: 1, truncate: true, color: "text-weak" }),
-              button({
-                key: "setup-link-machine",
-                title: "Link a machine",
-                compact: true,
-                disabled: busy(),
-                onPress: () => open("machines"),
-              }),
+              chip({ key: "setup-this-machine", text: "This" }),
             ]),
+            others.length
+              ? col(
+                  { key: "setup-nearby", w: "full", maxH: 198, scrollY: true },
+                  others.map(nearbyRow),
+                )
+              : null,
           ])
         : null,
     ]);
