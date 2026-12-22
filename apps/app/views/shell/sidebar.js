@@ -24,6 +24,7 @@ const {
   menuItems,
   badge,
   disclosure,
+  disclosureTitle,
   hideOnHover,
   afterFrame,
   lead,
@@ -1680,7 +1681,10 @@ function render(
         () => toggle(key, open),
         [
           lead(icon("group", "icon-base", 14)),
-          label(title, "body", { grow: 1, color: "text-strong", weight: 500, truncate: true }),
+          disclosureTitle(
+            label(title, "body", { color: "text-strong", weight: 500, truncate: true }),
+            open,
+          ),
           hoverActions(
             [urgent ?? (age ? label(age, "meta") : null), label(String(members.length), "meta")],
             actions(menuOpen, () => {
@@ -1695,11 +1699,6 @@ function render(
               projectMenu = null;
             }),
             held,
-          ),
-          trail(
-            row({ w: 10, h: 10, center: true, rotate: open ? 90 : 0, shrink: false }, [
-              icon("right", "icon-weak", 10),
-            ]),
           ),
         ],
         { ...options, active: held, hoverTransition: 0 },
@@ -1728,11 +1727,13 @@ function render(
       () => toggle(key, open),
       [
         lead(tile(project, sidebarLayout.lead)),
-        label(project.title, "body", {
-          grow: 1,
-          truncate: true,
-          color: open ? "text-strong" : "text-weak",
-        }),
+        disclosureTitle(
+          label(project.title, "body", {
+            truncate: true,
+            color: open ? "text-strong" : "text-weak",
+          }),
+          members.length ? open : undefined,
+        ),
         trailing,
       ],
       { ...options, active: held, hoverTransition: 0 },

@@ -6466,9 +6466,7 @@ mod tests {
                     let prefix = format!("{}/", row.path);
                     let title = elements
                         .iter()
-                        .find(|e| {
-                            e.path.starts_with(&prefix) && e.text == row.label && e.rect[2] > 22.
-                        })
+                        .rfind(|e| e.path.starts_with(&prefix) && e.text == row.label)
                         .unwrap();
                     let section = row
                         .key
@@ -7082,7 +7080,11 @@ mod tests {
                     let trailing = inside
                         .iter()
                         .filter(|e| e.rect[0] > title_end + 4. && e.rect[2] > 0.)
-                        .filter(|e| e.text.is_some() || e.role == "icon" || e.fill.a > 0.)
+                        .filter(|e| {
+                            e.text.is_some()
+                                || matches!(e.role, "icon" | "button")
+                                || e.fill.a > 0.
+                        })
                         .max_by(|a, b| {
                             (a.rect[0] + a.rect[2]).total_cmp(&(b.rect[0] + b.rect[2]))
                         });

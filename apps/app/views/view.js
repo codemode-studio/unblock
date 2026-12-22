@@ -1682,6 +1682,17 @@ function findBar(key, find, lines, dismiss) {
   ]);
 }
 
+function disclosureTitle(title, open) {
+  return ui.row({ grow: 1, minW: 0, align: "center", gap: toolbarLayout.gap }, [
+    title,
+    open === undefined
+      ? null
+      : ui.row({ w: 10, h: 10, center: true, shrink: false, rotate: open ? 90 : 0 }, [
+          icon("right", "icon-weak", 10),
+        ]),
+  ]);
+}
+
 function sidebarHeading({ title, open, leading, trailing, end }, props = {}) {
   return ui.row(
     {
@@ -1696,14 +1707,7 @@ function sidebarHeading({ title, open, leading, trailing, end }, props = {}) {
     },
     [
       leading ? lead(leading) : null,
-      ui.row({ grow: 1, minW: 0, align: "center", gap: toolbarLayout.gap }, [
-        label(title, "section", { truncate: true }),
-        open === undefined
-          ? null
-          : ui.row({ w: 10, h: 10, center: true, shrink: false, rotate: open ? 90 : 0 }, [
-              icon("right", "icon-weak", 10),
-            ]),
-      ]),
+      disclosureTitle(label(title, "section", { truncate: true }), open),
       trailing,
       end,
     ],
@@ -2203,6 +2207,7 @@ module.exports = {
   icon,
   item,
   disclosure,
+  disclosureTitle,
   sidebarHeading,
   trail,
   tile,
