@@ -26,7 +26,6 @@ const TO_FIX: &[&str] = &[
     "/request-heading/",
     "/issue-intro/",
     "/check-log-",
-    "/machine-popover/",
 ];
 
 /// Drawings of something else: a letter on an avatar, an emoji, a theme's thumbnail, a web page.

@@ -556,7 +556,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
           [
             icon(symbol, address ? "icon-base" : "icon-weak", 14),
             label(name, "meta", { color: address ? "text-strong" : "text-weaker", shrink: false }),
-            label(hint, "meta", { grow: 1, minW: 0, truncate: true, size: 11 }),
+            label(hint, "meta", { grow: 1, minW: 0, truncate: true }),
             current.id === id ? icon("check", "icon-strong", 13) : null,
           ],
         ),
@@ -579,7 +579,6 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
                 grow: 1,
                 minW: 0,
                 truncate: true,
-                size: 11,
               }),
               link
                 ? toolbarActions([
