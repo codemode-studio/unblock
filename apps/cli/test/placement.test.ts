@@ -46,11 +46,11 @@ const machine = async (name: string) => {
 type Machine = Awaited<ReturnType<typeof machine>>;
 
 /** Links `from` to `to` at `level`, as a person at `from` would. */
-const link = async (from: Machine, to: Machine, level = "full-access") => {
+const link = async (from: Machine, to: Machine, level = "full-access", name = to.name) => {
   const { link: invitation } = (await to.run(invoke("machines.pair", { level, kind: "link" }))) as {
     link: string;
   };
-  await from.run(invoke("machines.link", { link: invitation, name: to.name }));
+  await from.run(invoke("machines.link", { link: invitation, name }));
 };
 
 const call = (name: string, command: string, input: object) =>
@@ -199,6 +199,32 @@ describe("placing a new thread", () => {
           })
         ).machine,
       ).toBe("here");
+    },
+  );
+
+  it(
+    "sends a retried request only to the machine it went to, not to another linked since under its name",
+    SLOW,
+    async () => {
+      const [here, b, other] = await Promise.all([machine("here"), machine("b"), machine("other")]);
+      await link(here, b);
+      const request = {
+        folder: here.repo,
+        modelSelection: scripted,
+        accessMode: "auto-accept-edits",
+        requestId: "renamed",
+        machine: "b",
+      };
+      const first = (await here.run(invoke("threads.place", request))) as { machine: string };
+      expect(first.machine).toBe("b");
+      await here.run(invoke("machines.unlink", { name: "b" }));
+      await link(here, other, "full-access", "b");
+      const again = await here.run(why(invoke("threads.place", request)));
+      expect(again).toContain("This request went to b, which is no longer linked here");
+      const onOther = (await other.run(invoke("threads.list"))) as {
+        threads: ReadonlyArray<unknown>;
+      };
+      expect(onOther.threads).toHaveLength(0);
     },
   );
 });

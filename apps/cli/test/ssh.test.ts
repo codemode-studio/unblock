@@ -32,18 +32,36 @@ const head = NodeChildProcess.execFileSync("git", ["rev-parse", "HEAD"], {
   encoding: "utf8",
 }).trim();
 
+/** Where this checkout's pnpm keeps packages, so an install there needs the registry only for pnpm itself. */
+const store = NodePath.dirname(
+  /"storeDir": "([^"]+)"/.exec(
+    NodeFS.readFileSync(NodePath.join(REPO, "node_modules/.modules.yaml"), "utf8"),
+  )?.[1] ?? "",
+);
+
 /**
- * A machine reached as `name` that already holds this checkout's release and a
- * Node, as after a first setup, so nothing is downloaded.
+ * A machine reached as `name` that holds a Node, as after a first setup, so nothing is downloaded
+ * from nodejs.org, and this checkout's release unless `release` is false. `node` stands in for
+ * that Node.
  */
-const host = (name: string) => {
+const host = (name: string, { release = true, node = process.execPath } = {}) => {
   const home = NodePath.join(hosts, name);
   const root = NodePath.join(home, ".local/share/unblock/provisioned");
   NodeFS.mkdirSync(NodePath.join(root, "releases"), { recursive: true });
-  NodeFS.symlinkSync(REPO.replace(/\/$/, ""), NodePath.join(root, "releases", head));
-  NodeFS.writeFileSync(NodePath.join(root, "releases", `${head}.complete`), "");
-  NodeFS.mkdirSync(NodePath.join(root, "node/24.24.0/bin"), { recursive: true });
-  NodeFS.symlinkSync(process.execPath, NodePath.join(root, "node/24.24.0/bin/node"));
+  if (release) {
+    NodeFS.symlinkSync(REPO.replace(/\/$/, ""), NodePath.join(root, "releases", head));
+    NodeFS.writeFileSync(NodePath.join(root, "releases", `${head}.complete`), "");
+  } else {
+    NodeFS.mkdirSync(NodePath.join(root, "cache"), { recursive: true });
+    NodeFS.symlinkSync(store, NodePath.join(root, "cache/pnpm"));
+  }
+  const bin = NodePath.join(root, "node/24.24.0/bin");
+  NodeFS.mkdirSync(bin, { recursive: true });
+  NodeFS.symlinkSync(node, NodePath.join(bin, "node"));
+  NodeFS.symlinkSync(
+    NodePath.join(NodePath.dirname(process.execPath), "npx"),
+    NodePath.join(bin, "npx"),
+  );
   NodeFS.writeFileSync(NodePath.join(root, "node/24.24.0.complete"), "");
   return { home, root, kernelHome: NodePath.join(home, ".un") };
 };
@@ -66,14 +84,16 @@ const why = <A, E extends { readonly message: string }, R>(effect: Effect.Effect
 interface Woken {
   readonly host: string;
   readonly step?: string;
+  readonly problem?: object;
   readonly updatedAt: number;
 }
 
-/** The host vps, with no step in progress, written since `since`: its kernel answers again. */
+/** The host vps, written since `since` with no step in progress and no problem: its kernel answers again. */
 const awake = (since: number) => (record: Woken | undefined) =>
   record !== undefined &&
   record.host === "vps" &&
   record.step === undefined &&
+  record.problem === undefined &&
   record.updatedAt >= since;
 
 interface Provisioned {
@@ -285,5 +305,60 @@ describe("setting up a machine over SSH", () => {
     expect(await here.run(why(invoke("ssh.remove", { host: "locked" })))).toContain(
       "locked wasn't set up from this machine.",
     );
+  });
+
+  it(
+    "installs this checkout's release on a machine that has only Node, from its archive and the packages it lists",
+    { timeout: 300_000 },
+    async () => {
+      const bare = host("bare", { release: false });
+      started.push(bare.home);
+      const here = await startKernel("installing");
+      const done = (await here.run(
+        invoke("ssh.provision", { host: "bare", level: "full-access" }),
+      )) as Provisioned;
+      expect(done).toMatchObject({ installed: true, linked: true });
+      const release = NodePath.join(bare.root, "releases", head);
+      expect(NodeFS.lstatSync(release).isSymbolicLink()).toBe(false);
+      expect(NodeFS.existsSync(NodePath.join(release, "node_modules/.modules.yaml"))).toBe(true);
+      expect(NodeFS.readlinkSync(NodePath.join(bare.root, "current"))).toBe(`releases/${head}`);
+      await here.run(invoke("ssh.remove", { host: "bare", data: true }));
+    },
+  );
+
+  it(
+    "removes nothing from a machine an alias now reaches in place of the one set up from here",
+    SLOW,
+    async () => {
+      const first = host("first");
+      const second = host("second");
+      started.push(first.home, second.home);
+      const here = await startKernel("aliases");
+      await here.run(invoke("ssh.provision", { host: "first", level: "full-access" }));
+      await here.run(invoke("ssh.provision", { host: "second", level: "full-access" }));
+      expect(unThere(first.home, "stop").status).toBe(0);
+      expect(unThere(second.home, "stop").status).toBe(0);
+      const aside = NodePath.join(hosts, "aside");
+      NodeFS.renameSync(first.home, aside);
+      NodeFS.renameSync(second.home, first.home);
+      NodeFS.renameSync(aside, second.home);
+      const refused = await here.run(why(invoke("ssh.remove", { host: "first", data: true })));
+      expect(refused).toContain("first now reaches another machine than the one set up from here");
+      expect(NodeFS.existsSync(first.kernelHome)).toBe(true);
+      expect(NodeFS.existsSync(first.root)).toBe(true);
+      expect(unThere(first.home, "status").status).not.toBe(0);
+    },
+  );
+
+  it("removes what a first setup installed before it reached the kernel there", SLOW, async () => {
+    const half = host("half", { node: "/bin/false" });
+    const here = await startKernel("half-done");
+    const refused = await here.run(
+      why(invoke("ssh.provision", { host: "half", level: "full-access" })),
+    );
+    expect(refused).toContain("half didn't start its kernel");
+    expect(NodeFS.existsSync(half.root)).toBe(true);
+    await here.run(invoke("ssh.remove", { host: "half" }));
+    expect(NodeFS.existsSync(half.root)).toBe(false);
   });
 });

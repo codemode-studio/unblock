@@ -3,6 +3,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { type AccessLevel, type Caller, LINK_FENCED_MOST, rank } from "@unblock/contracts/caller";
+import * as KeyedLock from "@unblock/orchestration-shared/KeyedLock";
 import * as RepositoryIdentityResolver from "@unblock/orchestration/project/RepositoryIdentityResolver";
 import { Collection, Command, Machine, Setting, Store } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
@@ -97,6 +98,8 @@ const Place = Command.make("threads.place", {
 const Placement = Schema.Struct({
   id: Schema.String,
   machine: Schema.String,
+  /** The key of the machine it went to, so a retry never follows its name to another one. */
+  key: Schema.optional(Schema.String),
   /** The folder there it was sent with, so a retry sends the same input. */
   folder: Schema.NullOr(Schema.String),
   requestId: Schema.String,
@@ -113,7 +116,8 @@ interface Wanted {
   readonly model: Model;
   readonly accessMode?: AccessLevel | undefined;
 }
-const ASK_DEADLINE = "3 seconds";
+/** As long as a dial waits for a machine that took the connection, such as one whose kernel SSH starts, and its answer. */
+const ASK_DEADLINE = "12 seconds";
 const decodeTargets = Schema.decodeUnknownEffect(TargetsOutput);
 const decodeCreated = Schema.decodeUnknownEffect(CreateOutput);
 
@@ -153,6 +157,7 @@ export const register = Effect.fnUntraced(function* (drive: Drive) {
   const links = yield* Machine.Links;
   const identities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
   const placements = yield* Store.collection(Placements);
+  const placing = yield* KeyedLock.make<string>();
   const weights = Setting.get(Weights).pipe(Effect.orElseSucceed(() => ({})));
 
   const here = (folder: string | null, model: Model) =>
@@ -192,7 +197,12 @@ export const register = Effect.fnUntraced(function* (drive: Drive) {
 
   const there = (
     caller: Caller,
-    link: { readonly name: string; readonly label: string; readonly level: AccessLevel },
+    link: {
+      readonly name: string;
+      readonly label: string;
+      readonly level: AccessLevel;
+      readonly machine: string;
+    },
     weight: Weight,
     asked: { readonly repository: string; readonly folderInRepository: string } | null,
     wanted: Wanted,
@@ -201,6 +211,7 @@ export const register = Effect.fnUntraced(function* (drive: Drive) {
       const no = (reason: string) => ({
         candidate: { machine: link.name, label: link.label, weight, eligible: false, reason },
         folder: null,
+        key: link.machine,
       });
       const level = rank(caller.level) < rank(link.level) ? caller.level : link.level;
       const granted =
@@ -252,6 +263,7 @@ export const register = Effect.fnUntraced(function* (drive: Drive) {
           ...(cpus === undefined ? {} : { cpus }),
         },
         folder: target?.folder ?? null,
+        key: link.machine,
       };
     });
 
@@ -324,27 +336,59 @@ export const register = Effect.fnUntraced(function* (drive: Drive) {
           "Work that came through a link starts threads with threads.create: placement doesn't send it on to a third machine.",
         );
       }
+      const named = machine === undefined || machine === "auto" ? undefined : machine;
+      if (caller.device !== undefined && named !== undefined && named !== HERE) {
+        return yield* refuse(
+          `A paired device starts threads on the machine it is paired with, so nothing was started on ${named}. Pair with ${named} to start one there.`,
+        );
+      }
       const id = digest(ownerOf(caller), requestId);
+      return yield* placing.withLock(id, place(id, named, rest, caller));
+    }),
+  );
+
+  const place = (
+    id: string,
+    named: string | undefined,
+    rest: typeof CreateInput.Type,
+    caller: Caller,
+  ) =>
+    Effect.gen(function* () {
       const kept = Option.getOrUndefined(yield* Effect.orDie(placements.get(id)));
       if (kept !== undefined) {
-        const created = yield* send({ ...rest, requestId: kept.requestId }, caller, kept).pipe(
-          Effect.mapError(explain(kept.machine)),
-        );
-        return { ...created, machine: kept.machine, reason: kept.reason };
+        const now =
+          kept.key === undefined
+            ? kept.machine
+            : (yield* links.list.pipe(Effect.orElseSucceed(() => []))).find(
+                (link) => link.machine === kept.key,
+              )?.name;
+        if (now === undefined) {
+          return yield* refuse(
+            `This request went to ${kept.machine}, which is no longer linked here, so it wasn't sent again. Link it again to read the thread there, or start one with a new requestId.`,
+          );
+        }
+        const created = yield* send({ ...rest, requestId: kept.requestId }, caller, {
+          machine: now,
+          folder: kept.folder,
+        }).pipe(Effect.mapError(explain(now)));
+        return { ...created, machine: now, reason: kept.reason };
       }
-      const named = machine === undefined || machine === "auto" ? undefined : machine;
       const wanted = {
         folder: rest.folder,
         model: rest.modelSelection,
         accessMode: rest.accessMode,
       };
       const downstream = `place:${id}`;
-      const attempt = (pick: { candidate: Candidate; folder: string | null }, reason: string) =>
+      const attempt = (
+        pick: { candidate: Candidate; folder: string | null; key?: string | undefined },
+        reason: string,
+      ) =>
         Effect.gen(function* () {
           yield* Effect.orDie(
             placements.put({
               id,
               machine: pick.candidate.machine,
+              ...(pick.key === undefined ? {} : { key: pick.key }),
               folder: pick.folder,
               requestId: downstream,
               reason,
@@ -394,6 +438,5 @@ export const register = Effect.fnUntraced(function* (drive: Drive) {
             ),
         ].join("; ")}.`,
       );
-    }),
-  );
+    });
 });

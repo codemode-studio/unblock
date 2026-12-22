@@ -52,16 +52,20 @@ const decodeProbe = Schema.decodeUnknownEffect(Schema.fromJsonString(Probe));
 const refused = (host: string, reason: string, message: string) =>
   new Ssh.SshFailed({ host, problem: "refused", reason, message });
 
+/** Puts this version of the script there. */
+export const upload = (host: Ssh.Host) =>
+  Ssh.run(
+    host,
+    remote(
+      'mkdir -p "$d" && cat > "$d/provision.sh.new" && mv "$d/provision.sh.new" "$d/provision.sh"',
+    ),
+    NodeFS.readFileSync(SCRIPT),
+  );
+
 /** Puts this version of the script there, then reads what the machine is and holds. */
 export const probe = (host: Ssh.Host) =>
   Effect.gen(function* () {
-    yield* Ssh.run(
-      host,
-      remote(
-        'mkdir -p "$d" && cat > "$d/provision.sh.new" && mv "$d/provision.sh.new" "$d/provision.sh"',
-      ),
-      NodeFS.readFileSync(SCRIPT),
-    );
+    yield* upload(host);
     const found = yield* decodeProbe(lastJson(yield* step(host, ["probe"]))).pipe(
       Effect.mapError(() =>
         refused(host, "old-shell", `${host} answered the check in a way this can't read.`),
@@ -165,5 +169,21 @@ export const pair = (host: Ssh.Host, level: string, device: string) =>
     ),
   );
 
-export const remove = (host: Ssh.Host, data: boolean) =>
-  step(host, data ? ["remove", "data"] : ["remove"]);
+/** Notes there which kernel this install runs, for a later removal to check. */
+export const claim = (host: Ssh.Host, machine: string) => step(host, ["claim", machine]);
+
+const Owner = Schema.Struct({ machine: Schema.String });
+const decodeOwner = Schema.decodeUnknownEffect(Schema.fromJsonString(Owner));
+
+/** Which kernel the install there runs, as its setup recorded it, without starting it: "none" before it had one. */
+export const owner = (host: Ssh.Host) =>
+  Effect.flatMap(step(host, ["owner"]), (stdout) =>
+    decodeOwner(lastJson(stdout)).pipe(
+      Effect.map(({ machine }) => machine),
+      Effect.mapError(() => refused(host, "owner", `${host} answered in a way this can't read.`)),
+    ),
+  );
+
+/** Removes what the setup installed there when it runs `machine` ("none" before it had one). */
+export const remove = (host: Ssh.Host, machine: string, data: boolean) =>
+  step(host, data ? ["remove", machine, "data"] : ["remove", machine]);

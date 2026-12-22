@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -46,7 +47,7 @@ const controlDirectory = () => {
   return directory;
 };
 
-const options = (control: string) => [
+const options = (control: string, host: Host) => [
   "-o",
   "BatchMode=yes",
   "-o",
@@ -66,14 +67,18 @@ const options = (control: string) => [
   "-o",
   "ControlMaster=auto",
   "-o",
-  `ControlPath=${NodePath.join(control, "ssh-%C")}`,
+  /**
+   * One shared connection per alias and address: an alias naming another's address still has its
+   * host key checked, and one repointed elsewhere doesn't reuse the old connection.
+   */
+  `ControlPath=${NodePath.join(control, "ssh-" + NodeCrypto.createHash("sha256").update(host).digest("hex").slice(0, 12) + "-%C")}`,
   "-o",
   "ControlPersist=600",
 ];
 
 /** The arguments that run `command` on `host`; `-W` forwards for a dial instead. */
 export const args = (host: Host, command: ReadonlyArray<string>) => [
-  ...options(controlDirectory()),
+  ...options(controlDirectory(), host),
   ...command,
   host,
 ];

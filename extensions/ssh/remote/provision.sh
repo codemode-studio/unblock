@@ -84,16 +84,22 @@ serve() {
   PATH="${found:+$found:}$PATH" un serve --detach >"$ROOT/serve.log" 2>&1
 }
 
-# Stops the kernel this setup runs and waits for its process to end, so nothing writes to its home after.
+# Stops the kernel this setup runs and waits for its process to end, so nothing writes to its home
+# after. Fails when it still runs after ten seconds.
 stop_kernel() {
   pid=$(un status 2>/dev/null | sed -n 's/.*: pid \([0-9][0-9]*\),.*/\1/p')
   un stop >/dev/null 2>&1 || true
   [ -n "$pid" ] || return 0
   tries=0
-  while kill -0 "$pid" 2>/dev/null && [ "$tries" -lt 100 ]; do
+  while kill -0 "$pid" 2>/dev/null; do
+    [ "$tries" -lt 100 ] || return 1
     sleep 0.1
     tries=$((tries + 1))
   done
+}
+
+still_running() {
+  refuse running "still runs the kernel this setup started after it was asked to stop. Stop it there with \`un stop\`, then try again."
 }
 
 log_of() { echo "Its log is $KERNEL_HOME/logs/kernel.log there."; }
@@ -218,7 +224,7 @@ start() {
     printf '{"started":false,"commit":"%s"}\n' "$commit"
     return 0
   fi
-  if [ -n "$before" ] && running; then stop_kernel; fi
+  if [ -n "$before" ] && running; then stop_kernel || still_running; fi
   point "$commit" "$before"
   if serve && running; then
     prune "$commit" "$before"
@@ -246,20 +252,44 @@ ensure() {
   un run machines.status
 }
 
+# claim MACHINE: records which kernel this install runs, so removing it can check it is that one.
+claim() {
+  [ -e "$ROOT/install.json" ] || refuse missing "has no Unblock installed by a setup."
+  printf '%s\n' "$1" >"$ROOT/machine"
+  printf '{"claimed":true}\n'
+}
+
 # pair LEVEL DEVICE: a link code only DEVICE may redeem, on stdout.
 pair() {
   un run machines.pair --input "{\"level\":\"$1\",\"kind\":\"link\",\"forDevice\":\"$2\"}"
 }
 
-# remove [data]: stops the kernel this installed and deletes what it installed; ~/.un too with data.
+# owner: which kernel this install runs, as the setup recorded it, or "none".
+owner() {
+  printf '{"machine":"%s"}\n' "$(cat "$ROOT/machine" 2>/dev/null || echo none)"
+}
+
+# remove MACHINE [data]: stops the kernel this installed and deletes what it installed, ~/.un too
+# with data, when that kernel is MACHINE. MACHINE "none" removes a setup that never got as far
+# as its kernel, and never its data.
 remove() {
   lock
-  [ -e "$ROOT/install.json" ] || refuse missing "has no Unblock installed by a setup."
-  if running; then stop_kernel; fi
+  if [ ! -e "$ROOT/install.json" ]; then
+    [ "$1" = none ] || refuse missing "has no Unblock installed by a setup."
+    rm -rf "$ROOT.removing"
+    mv "$ROOT" "$ROOT.removing"
+    rm -rf "$ROOT.removing"
+    printf '{"removed":true}\n'
+    return 0
+  fi
+  claimed=$(cat "$ROOT/machine" 2>/dev/null || echo none)
+  [ "$claimed" = "$1" ] ||
+    refuse other "runs another machine's Unblock than the one set up from here, so nothing was removed. Point the host back at that machine, or forget it here with machines.unlink."
+  if running; then stop_kernel || still_running; fi
   rm -rf "$ROOT.removing"
   mv "$ROOT" "$ROOT.removing"
   rm -rf "$ROOT.removing"
-  if [ "${1:-}" = data ]; then rm -rf "$KERNEL_HOME"; fi
+  if [ "${2:-}" = data ] && [ "$1" != none ]; then rm -rf "$KERNEL_HOME"; fi
   printf '{"removed":true}\n'
 }
 
@@ -269,6 +299,8 @@ case "${1:-}" in
   start) start "$2" ;;
   ensure) ensure ;;
   pair) pair "$2" "$3" ;;
-  remove) remove "${2:-}" ;;
+  claim) claim "$2" ;;
+  owner) owner ;;
+  remove) remove "$2" "${3:-}" ;;
   *) refuse usage "was asked for a step it doesn't know: ${1:-none}." ;;
 esac

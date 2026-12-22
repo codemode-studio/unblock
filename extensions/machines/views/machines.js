@@ -886,7 +886,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
         : form.error
           ? (change === "update" ? "Update " : "Set up ") + form.host
           : "Set up over SSH";
-    const final = record?.problem && /runs .* Unblock runs on/.test(record.problem.message);
+    const final = record?.problem?.reason === "platform";
     const steps = started
       ? col(
           { key: "machines-ssh-steps", w: "full", shrink: false },
@@ -1216,7 +1216,8 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
 
   /** Whether Auto may start new threads on the machine linked as `name`. */
   function placementItems(name) {
-    const weights = ctx.localSetting("threads.placement")?.value;
+    const setting = ctx.localSetting("threads.placement");
+    const weights = setting?.value;
     if (!weights) return [];
     const current = weights[name] ?? "chosen";
     return [
@@ -1238,7 +1239,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
               id: invoke("settings.set", {
                 id: "threads.placement",
                 value: { ...weights, [name]: weight },
-                layer: "user",
+                layer: setting.layer === "space" ? "space" : "user",
               }),
               action: "placement",
             };

@@ -49,7 +49,7 @@ export const serve = (options: {
         open.add(entry);
         socket.on("data", (chunk: Buffer) => {
           if (!answered) early.push(chunk);
-          child?.stdin?.write(chunk);
+          if (child?.stdin?.write(chunk) === false) socket.pause();
         });
         socket.on("error", () => entry.end());
         socket.on("close", () => {
@@ -57,6 +57,7 @@ export const serve = (options: {
           child?.kill();
         });
         const dial = (again: boolean) => {
+          socket.resume();
           const current = spawn(
             "ssh",
             Ssh.args(options.host, ["-W", `127.0.0.1:${options.remotePort}`]),
@@ -70,8 +71,10 @@ export const serve = (options: {
           current.stdout.on("data", (chunk: Buffer) => {
             answered = true;
             early.length = 0;
-            socket.write(chunk);
+            if (!socket.write(chunk)) current.stdout.pause();
           });
+          socket.on("drain", () => current.stdout.resume());
+          current.stdin.on("drain", () => socket.resume());
           current.stdin.on("error", () => {});
           for (const chunk of early) current.stdin.write(chunk);
           current.on("error", () => socket.destroy());

@@ -58,7 +58,14 @@ export const HostRecord = Schema.Struct({
   /** What the latest setup did: a first install, an update from another release, or nothing to send. */
   change: Schema.optional(Schema.Literals(["fresh", "update", "current"])),
   /** Why the last setup or removal stopped, and at which step. */
-  problem: Schema.optional(Schema.Struct({ step: StepName, message: Schema.String })),
+  problem: Schema.optional(
+    Schema.Struct({
+      step: StepName,
+      message: Schema.String,
+      /** What the other machine refused, such as "platform" when Unblock can't run there at all. */
+      reason: Schema.optional(Schema.String),
+    }),
+  ),
   updatedAt: Schema.Int,
 });
 export type HostRecord = typeof HostRecord.Type;
@@ -329,6 +336,7 @@ export default Extension.make({
               reason: `${host} is the same machine as ${twin.host}, which is already set up from here. Use ${twin.host}.`,
             });
           }
+          yield* Remote.claim(host, there.machine);
           yield* finish(`Listening on 127.0.0.1:${there.port} there`, "link");
           const localPort =
             record.machine === there.machine && record.localPort !== undefined
@@ -382,7 +390,11 @@ export default Extension.make({
               const message = said(failure);
               const stopped = record.step ?? "check";
               yield* finish();
-              yield* save({ ...record, problem: { step: stopped, message } });
+              const reason = failure._tag === "SshFailed" ? failure.reason : undefined;
+              yield* save({
+                ...record,
+                problem: { step: stopped, message, ...(reason === undefined ? {} : { reason }) },
+              });
               return yield* new Command.Failure({ reason: message });
             }),
           ),
@@ -403,29 +415,45 @@ export default Extension.make({
             reason: `${host} is being set up. Wait for it to end.`,
           });
         }
-        const twin = (yield* Effect.orDie(hosts.query())).some(
-          (each) => each.host !== host && each.machine === record.machine,
-        );
-        if ((record.machine === undefined && record.commit === undefined) || twin) {
+        const twin =
+          record.machine !== undefined &&
+          (yield* Effect.orDie(hosts.query())).some(
+            (each) => each.host !== host && each.machine === record.machine,
+          );
+        if (twin) {
           yield* Effect.orDie(hosts.delete(host));
           return { host, data: false };
         }
+        const sent =
+          record.machine !== undefined || (record.run ?? []).some((each) => each.step === "send");
+        const forget = Effect.as(Effect.orDie(hosts.delete(host)), { host, data: false });
         busy.add(host);
         return yield* Effect.gen(function* () {
-          yield* Remote.probe(host);
-          const there = yield* Remote.ensure(host);
-          if (there.machine !== record.machine) {
+          const answered = yield* Remote.upload(host).pipe(
+            Effect.as(true),
+            Effect.catch((failure) => (sent ? Effect.fail(failure) : Effect.succeed(false))),
+          );
+          if (!answered) return yield* forget;
+          const expected = record.machine ?? "none";
+          const claimed = yield* Remote.owner(host);
+          if (claimed !== expected) {
+            const others = yield* Effect.orDie(hosts.query());
+            if (record.machine === undefined && others.some((each) => each.machine === claimed)) {
+              return yield* forget;
+            }
             return yield* new Command.Failure({
               reason: `${host} now reaches another machine than the one set up from here, so nothing was removed. Point ${host} back at it, or forget it here with machines.unlink.`,
             });
           }
           const linked = (yield* links.list).find((each) => each.machine === record.machine);
-          if (linked !== undefined) yield* links.unlink(linked.name, caller);
-          yield* Remote.remove(host, data === true);
+          if (record.machine !== undefined && linked !== undefined) {
+            yield* links.unlink(linked.name, caller);
+          }
+          yield* Remote.remove(host, expected, data === true);
           yield* stopForward(host);
           yield* Ssh.closeShared(host);
           yield* Effect.orDie(hosts.delete(host));
-          return { host, data: data === true };
+          return { host, data: data === true && expected !== "none" };
         }).pipe(
           Effect.catch((failure) =>
             Effect.gen(function* () {
