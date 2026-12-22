@@ -22,6 +22,7 @@ import { MachineIdentity } from "./machine-identity.ts";
 import type { RemoteConnection } from "./remote-listener.ts";
 import * as Rpc from "./rpc.ts";
 import { Start } from "./start.ts";
+import * as StreamWindow from "./stream-window.ts";
 import { Streams } from "./streams.ts";
 
 const decodeOpen = Schema.decodeUnknownExit(Schema.fromJsonString(Open));
@@ -119,9 +120,11 @@ export const accept = Effect.fnUntraced(function* (connection: RemoteConnection)
   yield* Rpc.serve(ceilingOf(device)).pipe(
     Effect.provide(
       Layer.fresh(
-        RpcServer.layerProtocolSocketServer.pipe(
-          Layer.provide(serialization),
-          Layer.provide(oneSocket(socket, finished)),
+        StreamWindow.layerWindowed(
+          RpcServer.layerProtocolSocketServer.pipe(
+            Layer.provide(serialization),
+            Layer.provide(oneSocket(socket, finished)),
+          ),
         ),
       ),
     ),

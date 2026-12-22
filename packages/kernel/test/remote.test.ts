@@ -141,6 +141,13 @@ const shared = SdkStream.make("echo.shared", {
   acceptsLinks: true,
 });
 
+const counted = SdkStream.make("echo.counted", {
+  title: "Counted",
+  input: Schema.Struct({}),
+  item: Schema.Number,
+  access: "read",
+});
+
 const danger = SdkStream.make("echo.danger", {
   title: "Danger",
   input: Schema.Struct({}),
@@ -169,6 +176,13 @@ const registerEcho = Effect.gen(function* () {
       Stream.concat(Stream.succeed({ sequence: 1, item: 1 }), Stream.never),
     );
     yield* SdkStream.handle(shared, () => Stream.never);
+    yield* SdkStream.handle(counted, () =>
+      Stream.range(1, 40).pipe(
+        Stream.rechunk(1),
+        Stream.map((item) => ({ sequence: item, item })),
+        Stream.concat(Stream.never),
+      ),
+    );
     yield* SdkStream.handle(danger, () => Stream.never);
   }).pipe(
     Effect.provideService(ExtensionContext, { id: echo, manifest: { name: "echo", version: "1" } }),
@@ -259,6 +273,8 @@ const connect = (open: Open | string, key = newKey()) =>
       key,
       served,
       reply,
+      write: (message: unknown) =>
+        Effect.sync(() => void clientSide.write(`${JSON.stringify(message)}\n`)),
       client,
       leave: Effect.sync(() => {
         clientSide.destroy();
@@ -763,7 +779,7 @@ describe("Remote", () => {
       }),
     );
 
-    const all = ["echo.danger", "echo.shared", "echo.ticks"];
+    const all = ["echo.counted", "echo.danger", "echo.shared", "echo.ticks"];
     expect(ids(result.readOnly)).toEqual(all);
     expect(result.readOnly.commands.toSorted()).toEqual(["echo.caller", "echo.hold", "echo.write"]);
     expect(ids(result.full)).toEqual(all);
@@ -872,6 +888,41 @@ describe("Remote", () => {
 
     const busy = "This connection already has 32 streams open. Close one before opening another.";
     expect(result).toEqual({ stream: busy, watch: busy, reopened: "Some" });
+  });
+
+  it("sends a stream's next chunks without waiting for each Ack, and holds at eight unacknowledged", async () => {
+    const result = await run(
+      Effect.gen(function* () {
+        const laptop = yield* redeemAt("read-only");
+        yield* laptop.reply();
+        const frame = Effect.map(
+          laptop.reply(),
+          (line) => line as { readonly id: string; readonly chunk?: boolean },
+        );
+        const request = (id: string, method: string, params: unknown) =>
+          laptop.write({ jsonrpc: "2.0", id, method, params });
+        yield* request("stream", "stream.subscribe", { id: "echo.counted", input: {} });
+        const early = yield* Effect.replicateEffect(frame, 8);
+        yield* request("held", "kernel.hello", {});
+        const held = yield* frame;
+        yield* laptop.write({
+          jsonrpc: "2.0",
+          method: "@effect/rpc/Ack",
+          params: { requestId: "stream" },
+        });
+        const released = yield* frame;
+        yield* request("held again", "kernel.hello", {});
+        const heldAgain = yield* frame;
+        yield* laptop.leave;
+        return [...early, held, released, heldAgain].map((each) => each.id);
+      }),
+    );
+    expect(result).toEqual([
+      ...Array.from({ length: 8 }, () => "stream"),
+      "held",
+      "stream",
+      "held again",
+    ]);
   });
 
   it("ends a device's subscribed stream and its connection when it is forgotten", async () => {
