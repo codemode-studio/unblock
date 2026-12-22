@@ -5,7 +5,7 @@ fn project_settings(
     project_settings_for_remote(count, default_model, "gitlab.com")
 }
 
-fn projects_page(default_model: Value) -> (Runtime<Window>, Receiver<Value>, [Value; 2]) {
+fn projects_page(default_model: Value) -> (Runtime<Window>, Receiver<Value>, Value) {
     let (mut rt, rx) = live_header();
     workspace_action(&mut rt, "open-settings");
     rt.frame(0.2);
@@ -35,16 +35,14 @@ fn projects_page(default_model: Value) -> (Runtime<Window>, Receiver<Value>, [Va
         json!([{"id":"threads.defaultModel","extensionId":"threads","title":"Default model","ui":{"page":"providers","hidden":true},"value": default_model}]),
     );
     setup_click(&mut rt, "settings-nav-projects");
-    let lists = [(); 2].map(|_| next_page_rpc(&rx, "projects.list"));
-    (rt, rx, lists)
+    let projects = next_page_rpc(&rx, "projects.list");
+    (rt, rx, projects)
 }
 
 #[test]
 fn projects_page_without_projects_offers_to_add_one_and_hides_search() {
-    let (mut rt, _rx, [active, archived]) = projects_page(Value::Null);
-    for list in [&archived, &active] {
-        reply(&mut rt, list, json!({"projects":[]}));
-    }
+    let (mut rt, _rx, list) = projects_page(Value::Null);
+    reply(&mut rt, &list, json!({"projects":[]}));
     assert!(shows(&rt, "No projects yet"));
     assert!(rt.find("projects-add").is_some());
     assert!(rt.find("project-settings-search-search").is_none());
@@ -55,11 +53,9 @@ fn project_settings_for_remote(
     default_model: Value,
     host: &str,
 ) -> (Runtime<Window>, Receiver<Value>, Value) {
-    let (mut rt, rx, [active, archived]) = projects_page(default_model);
+    let (mut rt, rx, list) = projects_page(default_model);
     let project = json!({"id":"p","title":"unblock","workspaceRoot":"/repo","scripts":[]});
-    assert_eq!(archived["params"]["input"], json!({"archived":true}));
-    reply(&mut rt, &archived, json!({"projects":[]}));
-    reply(&mut rt, &active, json!({"projects":[project]}));
+    reply(&mut rt, &list, json!({"projects":[project]}));
     assert_eq!(rect(&rt, "project-settings-0"), [470., 208., 722., 46.]);
     setup_click(&mut rt, "project-settings-0");
     assert!(!element(&rt, "project-remove").focusable);
@@ -318,7 +314,6 @@ fn sidebar_project_settings_open_the_local_project_with_linked_machines() {
     reply(&mut rt, &list, json!([]));
     reply(&mut rt, &status, json!({"machine":"local","name":"Studio"}));
     next_page_rpc(&rx, "projects.list");
-    next_page_rpc(&rx, "projects.list");
     assert_eq!(
         next_page_rpc(&rx, "projects.get")["params"]["input"],
         json!({"projectId":"p"})
@@ -359,12 +354,9 @@ fn project_settings_all_machines_shows_machine_icons_filters_by_machine_and_show
     }
 
     setup_click(&mut rt, "settings-nav-projects");
-    let local_active = next_page_rpc(&rx, "projects.list");
-    let local_archived = next_page_rpc(&rx, "projects.list");
-    let remote_active = next_page_rpc(&rx, "machines.call");
-    let remote_archived = next_page_rpc(&rx, "machines.call");
-    assert_eq!(remote_active["params"]["input"]["command"], "projects.list");
-    assert_eq!(remote_archived["params"]["input"]["command"], "projects.list");
+    let local_projects = next_page_rpc(&rx, "projects.list");
+    let remote_projects = next_page_rpc(&rx, "machines.call");
+    assert_eq!(remote_projects["params"]["input"]["command"], "projects.list");
 
     let local_project = json!({
         "id": "p-local",
@@ -390,10 +382,8 @@ fn project_settings_all_machines_shows_machine_icons_filters_by_machine_and_show
         "scripts": []
     });
 
-    reply(&mut rt, &local_archived, json!({"projects":[]}));
-    reply(&mut rt, &local_active, json!({"projects":[local_project.clone()]}));
-    reply(&mut rt, &remote_archived, json!({"machine":"remote","output":{"projects":[]}}));
-    reply(&mut rt, &remote_active, json!({"machine":"remote","output":{"projects":[remote_project.clone(), remote_only.clone()]}}));
+    reply(&mut rt, &local_projects, json!({"projects":[local_project.clone()]}));
+    reply(&mut rt, &remote_projects, json!({"machine":"remote","output":{"projects":[remote_project.clone(), remote_only.clone()]}}));
 
     // All machines shows both projects and renders machine icons on rows (without redundant heading).
     assert!(shows(&rt, "All machines"));
@@ -537,12 +527,10 @@ fn project_settings_back_remote_failure_local_folders_late_reply_and_space_switc
     reply(&mut rt, &list, json!([]));
     reply(&mut rt, &status, json!({"machine":"local","name":"Studio"}));
 
-    let local_active = next_page_rpc(&rx, "projects.list");
-    let local_archived = next_page_rpc(&rx, "projects.list");
+    let local_projects = next_page_rpc(&rx, "projects.list");
     let initial_get = next_page_rpc(&rx, "projects.get");
     let providers = next_page_rpc(&rx, "threads.providers");
-    let remote_active = next_page_rpc(&rx, "machines.call");
-    let remote_archived = next_page_rpc(&rx, "machines.call");
+    let remote_projects = next_page_rpc(&rx, "machines.call");
 
     let local_project = json!({
         "id": "p",
@@ -560,12 +548,10 @@ fn project_settings_back_remote_failure_local_folders_late_reply_and_space_switc
         "trackedFolders": [{"name":"mac-only","path":"/Users/donnes/mac-only"}],
         "scripts": []
     });
-    reply(&mut rt, &local_archived, json!({"projects":[]}));
-    reply(&mut rt, &local_active, json!({"projects":[local_project.clone()]}));
+    reply(&mut rt, &local_projects, json!({"projects":[local_project.clone()]}));
     reply(&mut rt, &providers, project_catalog());
-    // Fail remote project lists once and confirm subsequent renders do not retry in a loop (A8).
-    fail_page_rpc(&mut rt, &remote_active, "Remote unavailable");
-    fail_page_rpc(&mut rt, &remote_archived, "Remote unavailable");
+    // Fail the remote project list once and confirm subsequent renders do not retry in a loop (A8).
+    fail_page_rpc(&mut rt, &remote_projects, "Remote unavailable");
     reply(
         &mut rt,
         &initial_get,
@@ -618,9 +604,7 @@ fn project_settings_back_remote_failure_local_folders_late_reply_and_space_switc
     }
     setup_click(&mut rt2, "settings-nav-projects");
     reply(&mut rt2, &next_page_rpc(&rx2, "projects.list"), json!({"projects":[local_project.clone()]}));
-    reply(&mut rt2, &next_page_rpc(&rx2, "projects.list"), json!({"projects":[]}));
     reply(&mut rt2, &next_page_rpc(&rx2, "machines.call"), json!({"machine":"remote","output":{"projects":[remote_project]}}));
-    reply(&mut rt2, &next_page_rpc(&rx2, "machines.call"), json!({"machine":"remote","output":{"projects":[]}}));
 
     setup_click(&mut rt2, "project-settings-0");
     reply(

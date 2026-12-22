@@ -39,7 +39,6 @@ export interface ProjectChanges {
   readonly trackedFolders?: ReadonlyArray<ProjectTrackedFolder>;
   readonly scripts?: ReadonlyArray<ProjectScript>;
   readonly pinned?: boolean;
-  readonly archived?: boolean;
 }
 
 const refused = (message: string, cause?: unknown) =>

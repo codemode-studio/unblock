@@ -1,6 +1,6 @@
+import { OrchestrationProjectShell } from "@unblock/orchestration-contracts";
 import type {
   ModelSelection,
-  OrchestrationProjectShell,
   ProjectIconOverride,
   ProjectId,
   ProjectScript,
@@ -12,6 +12,11 @@ import type * as Folders from "@unblock/extension-git/folders";
 import { ExtensionPoint } from "@unblock/sdk";
 import type * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import * as Struct from "effect/Struct";
+
+/** Upstream's project without its archive date: Unblock's projects are kept or removed. */
+export const Project = OrchestrationProjectShell.mapFields(Struct.omit(["archivedAt"]));
+export type Project = typeof Project.Type;
 
 /** The extension that keeps the project records, such as threads. */
 export const Descriptor = Schema.Struct({ title: Schema.String });
@@ -30,15 +35,12 @@ export interface Changes {
   readonly trackedFolders?: ReadonlyArray<ProjectTrackedFolder>;
   readonly scripts?: ReadonlyArray<ProjectScript>;
   readonly pinned?: boolean;
-  readonly archived?: boolean;
 }
 
 export interface Implementation {
-  /** Every project that is not deleted, archived ones included. */
-  readonly list: Effect.Effect<ReadonlyArray<OrchestrationProjectShell>, Refused>;
-  readonly get: (
-    projectId: ProjectId,
-  ) => Effect.Effect<OrchestrationProjectShell | undefined, Refused>;
+  /** Every project of the user that is not deleted. */
+  readonly list: Effect.Effect<ReadonlyArray<Project>, Refused>;
+  readonly get: (projectId: ProjectId) => Effect.Effect<Project | undefined, Refused>;
   /** The project of `folder`, a real absolute folder, made once; the one threads started there use. */
   readonly add: (folder: string) => Effect.Effect<ProjectId, Refused>;
   readonly usage: (projectId: ProjectId) => Effect.Effect<

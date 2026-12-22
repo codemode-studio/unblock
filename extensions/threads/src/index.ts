@@ -752,6 +752,7 @@ export default Extension.make({
       Effect.provideService(Setting.Settings, settings),
       Effect.orElseSucceed(() => []),
     );
+    const isListedProject = Projects.listedBeside(folder);
     const moves = yield* Handoff.moves({ folder, environmentId: machine }).pipe(
       Effect.provideContext(services),
     );
@@ -765,7 +766,9 @@ export default Extension.make({
     yield* PullRequestLinks.register(drive).pipe(Effect.provideContext(services));
     yield* Attachments.register.pipe(Effect.provideContext(services));
     yield* Composer.register(drive, agents.list).pipe(Effect.provideContext(services));
-    yield* Pickers.register(drive, linkFolders).pipe(Effect.provideContext(services));
+    yield* Pickers.register(drive, linkFolders, isListedProject).pipe(
+      Effect.provideContext(services),
+    );
     yield* Presets.register;
     yield* Queue.register(drive).pipe(Effect.provideContext(services));
     yield* Search.register(drive).pipe(Effect.provideContext(services));
@@ -774,7 +777,7 @@ export default Extension.make({
     yield* Fork.register(drive).pipe(Effect.provideContext(services));
     const folders = yield* GitFolders.register.pipe(Effect.provideContext(services));
     yield* offerWorkspaces(machine, secrets.keepOut).pipe(Effect.provideContext(services));
-    yield* Projects.register(folders).pipe(Effect.provideContext(services));
+    yield* Projects.register(folders, isListedProject).pipe(Effect.provideContext(services));
     yield* Handoff.register({
       drive,
       agents,

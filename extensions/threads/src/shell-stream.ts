@@ -1,6 +1,7 @@
 import {
   clampedPositiveInt,
   type EnvironmentId,
+  type OrchestrationProjectShell,
   OrchestrationV2OlderSettledCursor,
   OrchestrationV2SubscribeShellInput,
   type OrchestrationV2ShellStreamItem,
@@ -58,6 +59,9 @@ const sequenced = (
   return "sequence" in item ? [{ sequence: item.sequence, item }] : [];
 };
 
+/** Upstream can archive a project. Unblock can't, so one archived before is like any other. */
+const withoutArchive = ({ archivedAt: _, ...project }: OrchestrationProjectShell) => project;
+
 /** The active threads, the projects, and per project how many older settled threads it leaves out. */
 const boundedSnapshot = Effect.fnUntraced(function* (window: Sidebar.Input = {}) {
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
@@ -71,7 +75,7 @@ const boundedSnapshot = Effect.fnUntraced(function* (window: Sidebar.Input = {})
       }),
     listProjects: (yield* ProjectStore.ProjectStoreV2)
       .listShells()
-      .pipe(Effect.map((all) => all.filter(isUserProject))),
+      .pipe(Effect.map((all) => all.filter(isUserProject).map(withoutArchive))),
     latestSequence: (yield* OrchestrationEventStore.OrchestrationEventStore)
       .latestApplicationSequence,
     options: { omitIdleSubagents: false, omitOlderSettled: true, ...window },
@@ -125,7 +129,7 @@ const shellItems = <CaughtUp = never>(
                 onSome: (value) => ({
                   kind: "project.updated" as const,
                   sequence: stored.sequence,
-                  project: value,
+                  project: withoutArchive(value),
                 }),
               }),
             );

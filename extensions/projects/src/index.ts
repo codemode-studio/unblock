@@ -3,7 +3,6 @@ import * as NodePath from "node:path";
 
 import {
   ModelSelection,
-  OrchestrationProjectShell,
   PROJECT_TRACKED_FOLDERS_MAX,
   ProjectAddedFolders,
   ProjectFaviconPath,
@@ -32,12 +31,12 @@ const Folder = TrimmedNonEmptyString.annotate({ description: "An absolute path."
 const List = Command.make("projects.list", {
   title: "List projects",
   description:
-    "The projects threads work in, pinned ones first; archived ones only with archived. threads.shell streams them and each change.",
+    "The projects threads work in, pinned ones first. threads.shell streams them and each change.",
   access: "read",
   expose: ["palette", "cli"],
   acceptsAutomations: true,
-  input: Schema.Struct({ archived: Schema.optional(Schema.Boolean) }),
-  output: Schema.Struct({ projects: Schema.Array(OrchestrationProjectShell) }),
+  input: Schema.Struct({}),
+  output: Schema.Struct({ projects: Schema.Array(Store.Project) }),
 });
 
 const Get = Command.make("projects.get", {
@@ -48,7 +47,7 @@ const Get = Command.make("projects.get", {
   expose: ["palette", "cli"],
   input: Schema.Struct({ projectId: ProjectId }),
   output: Schema.Struct({
-    project: OrchestrationProjectShell,
+    project: Store.Project,
     threadCount: Schema.Int,
     checkouts: Schema.Array(
       Schema.Struct({ path: Schema.String, branch: Schema.optional(Schema.String) }),
@@ -66,7 +65,7 @@ const Add = Command.make("projects.add", {
   access: "write",
   expose: ["palette", "cli"],
   input: Schema.Struct({ folder: Folder, title: Schema.optional(TrimmedNonEmptyString) }),
-  output: Schema.Struct({ project: OrchestrationProjectShell }),
+  output: Schema.Struct({ project: Store.Project }),
 });
 
 const Create = Command.make("projects.create", {
@@ -77,7 +76,7 @@ const Create = Command.make("projects.create", {
   expose: ["palette", "cli"],
   input: Schema.Struct({ folder: Folder, title: Schema.optional(TrimmedNonEmptyString) }),
   output: Schema.Struct({
-    project: OrchestrationProjectShell,
+    project: Store.Project,
     commitError: Schema.optional(Schema.String),
   }),
 });
@@ -85,7 +84,7 @@ const Create = Command.make("projects.create", {
 const Update = Command.make("projects.update", {
   title: "Change a project",
   description:
-    "Changes a project's title, icon, default model, where new threads work (local folder or worktree), added folders, scripts, pin or archive. What is left out stays as it is.",
+    "Changes a project's title, icon, default model, where new threads work (local folder or worktree), added folders, scripts or pin. What is left out stays as it is.",
   access: "write",
   expose: ["palette", "cli"],
   input: Schema.Struct({
@@ -98,9 +97,8 @@ const Update = Command.make("projects.update", {
     addedFolders: Schema.optionalKey(ProjectAddedFolders),
     scripts: Schema.optionalKey(Schema.Array(ProjectScript)),
     pinned: Schema.optionalKey(Schema.Boolean),
-    archived: Schema.optionalKey(Schema.Boolean),
   }),
-  output: Schema.Struct({ project: OrchestrationProjectShell }),
+  output: Schema.Struct({ project: Store.Project }),
 });
 
 const Remove = Command.make("projects.remove", {
@@ -344,13 +342,13 @@ export default Extension.make({
     /** The entry path of the kernel's home inside `root`, left out of what a caller below full access sees. */
     const hiddenIn = (reached: Reached, caller: Caller) =>
       keepsHome(caller, reached) ? Files.entryPathOf(reached.root, home) : undefined;
-    yield* Command.handle(List, ({ archived = false }) =>
+    yield* Command.handle(List, () =>
       Effect.gen(function* () {
         const keeper = yield* store;
         const all = yield* keeper.list.pipe(Effect.mapError(explain));
-        const shown = all
-          .filter((project) => (project.archivedAt != null) === archived)
-          .toSorted((a, b) => (a.pinnedAt == null ? 1 : 0) - (b.pinnedAt == null ? 1 : 0));
+        const shown = all.toSorted(
+          (a, b) => (a.pinnedAt == null ? 1 : 0) - (b.pinnedAt == null ? 1 : 0),
+        );
         const projects = yield* Effect.forEach(
           shown,
           (project) =>

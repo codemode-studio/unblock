@@ -121,22 +121,13 @@ const makeThreads = (calls: Calls.Calls["Service"]): Engine.Threads => {
           },
           Created,
         );
-        // Hide the bot's internal memory-folder project from active projects and inbox.
         const projectId = yield* call(
           bot.accessMode,
           "threads.get",
           { threadId: created.threadId },
           ThreadDetail,
         ).pipe(
-          Effect.flatMap(({ projection }) =>
-            calls
-              .run(
-                "projects.update",
-                { projectId: projection.thread.projectId, archived: true },
-                { who: "bot", level: "auto-accept-edits" },
-              )
-              .pipe(Effect.as(projection.thread.projectId)),
-          ),
+          Effect.map(({ projection }) => projection.thread.projectId),
           Effect.orElseSucceed(() => null),
         );
         return { threadId: created.threadId, projectId };
@@ -149,13 +140,6 @@ const makeThreads = (calls: Calls.Calls["Service"]): Engine.Threads => {
           { folder: bot.memoryPath, title: bot.name },
           AddedProject,
         );
-        yield* calls
-          .run(
-            "projects.update",
-            { projectId: added.project.id, archived: true },
-            { who: "bot", level: "auto-accept-edits" },
-          )
-          .pipe(Effect.ignore);
         return added.project.id;
       }),
     moveMemoryRoutines: (bot, previousProjectId, projectId) =>

@@ -257,24 +257,21 @@ function receive(frame) {
       if (!edit.key || edit.key !== frame.id) continue;
       const project = edits === projectEdits;
       const thread = edits === threadEdits;
-      const archived = project && id === null && frame.result?.project?.archivedAt;
-      if (frame.error || archived) {
-        const message = archived
-          ? "This project is archived."
-          : rpc.interrupted(frame.error)
-            ? project
-              ? lostProjectEdit
-              : thread
-                ? lostThreadEdit
-                : lostGroupEdit
-            : rpc.reason(
-                frame.error,
-                project
-                  ? "Unable to change the project."
-                  : thread
-                    ? "Unable to update the thread."
-                    : "Unable to change the group.",
-              );
+      if (frame.error) {
+        const message = rpc.interrupted(frame.error)
+          ? project
+            ? lostProjectEdit
+            : thread
+              ? lostThreadEdit
+              : lostGroupEdit
+          : rpc.reason(
+              frame.error,
+              project
+                ? "Unable to change the project."
+                : thread
+                  ? "Unable to update the thread."
+                  : "Unable to change the group.",
+            );
         if (edit.from === "settings" && pages.projectAddError(message)) edits.delete(id);
         else edits.set(id, { title: edit.title, error: message });
       } else {

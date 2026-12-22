@@ -296,7 +296,7 @@ Copy the artboard "Sidebar · one line" on the Components page, then mark the op
 
 ## Words
 
-- **The vocabulary:** thread, run, bot, machine, space, extension, settled. Not session, environment, profile or archived. A thread is settled or deleted; there is no archive.
+- **The vocabulary:** thread, run, bot, machine, space, extension, settled. Not session, environment, profile or archived. A thread is settled or deleted, and a project is kept or removed; neither has an archive.
 - A control is named for what it does: "Copy link", "Start thread", "Add machine", "Reset to default".
 - Before adding helper text, a subtitle, a tooltip or a toast, change the UI until the labels say it. Explanatory text is for a cost the user cannot undo, a step they must do first, or a format an input requires.
 - No counter in front of a heading or a label. Number only the steps of a process.

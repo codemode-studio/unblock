@@ -7,13 +7,13 @@ import { ProjectId, TrimmedNonEmptyString } from "@unblock/orchestration-contrac
 import * as ThreadWorkspaces from "@unblock/orchestration/host/thread-workspaces";
 import * as ProjectStore from "@unblock/orchestration/orchestration/ProjectStore";
 import * as ThreadManagementService from "@unblock/orchestration/orchestration/ThreadManagementService";
-import { isUserProject } from "@unblock/orchestration/project/ManagedProjectFolders";
 import { Command } from "@unblock/sdk";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import { type Drive, insideAny, realFolder, realOrNothing } from "./commands.ts";
+import type * as Projects from "./projects.ts";
 
 export const BRANCHES_MAX = 100;
 export const BROWSE_MAX = 500;
@@ -108,6 +108,7 @@ const subfolders = (folder: string, followLinks: boolean) =>
 export const register = Effect.fnUntraced(function* (
   { linkFolder, linkRepository }: Drive,
   linkFolders: Effect.Effect<ReadonlyArray<string>>,
+  isListed: ReturnType<typeof Projects.listedBeside>,
 ) {
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const workspaces = yield* ThreadWorkspaces.ThreadWorkspaces;
@@ -127,10 +128,7 @@ export const register = Effect.fnUntraced(function* (
       const recent = (yield* projects.listShells().pipe(Effect.orElseSucceed(() => [])))
         .filter(
           (project) =>
-            isUserProject(project) &&
-            lastUsed.has(project.id) &&
-            (project.archivedAt ?? null) === null &&
-            allowed(project.workspaceRoot),
+            isListed(project) && lastUsed.has(project.id) && allowed(project.workspaceRoot),
         )
         .toSorted((left, right) => (lastUsed.get(right.id) ?? 0) - (lastUsed.get(left.id) ?? 0))
         .slice(0, RECENT_MAX);

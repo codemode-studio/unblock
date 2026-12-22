@@ -1,6 +1,7 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
+import { DatabaseSync } from "node:sqlite";
 
 import * as KernelClient from "@unblock/client";
 import * as Context from "effect/Context";
@@ -36,18 +37,15 @@ afterAll(async () => {
   NodeFS.rmSync(work(), { recursive: true, force: true });
 });
 
-const list = (archived?: boolean) =>
+const list = () =>
   Effect.map(
-    invoke<{ projects: ReadonlyArray<Project> }>(
-      "projects.list",
-      archived === undefined ? {} : { archived },
-    ),
+    invoke<{ projects: ReadonlyArray<Project> }>("projects.list", {}),
     ({ projects }) => projects,
   );
 
 describe("projects", () => {
   it(
-    "adds a folder once, shares it with threads started there, and changes, pins, archives and removes it",
+    "adds a folder once, shares it with threads started there, and changes, pins and removes it",
     SLOW,
     async () => {
       const result = await kernel.run(
@@ -80,9 +78,6 @@ describe("projects", () => {
             defaultThreadEnvMode: "worktree",
           });
           const ordered = yield* list();
-          yield* invoke("projects.update", { projectId: other.project.id, archived: true });
-          const withoutArchived = yield* list();
-          const archived = yield* list(true);
           yield* invoke("threads.settle", { threadId: thread.threadId });
           const details = yield* invoke<{
             threadCount: number;
@@ -105,8 +100,6 @@ describe("projects", () => {
             projectOfThread: read.projection.thread.projectId,
             pinned,
             ordered,
-            withoutArchived,
-            archived,
             keptWhileThreads,
             details,
             removed,
@@ -134,18 +127,69 @@ describe("projects", () => {
         result.other.project.id,
         result.added.project.id,
       ]);
-      expect(result.withoutArchived.map((project) => project.id)).toEqual([
-        result.added.project.id,
-      ]);
-      expect(result.archived.map((project) => project.id)).toEqual([result.other.project.id]);
       expect(result.keptWhileThreads).toContain("threads.delete");
       expect(NodeFS.existsSync(result.folder)).toBe(true);
       expect(result.removed.removed).toBe(true);
-      expect(result.afterRemoval).toEqual([]);
+      expect(result.afterRemoval.map((project) => project.id)).toEqual([result.other.project.id]);
       expect(result.notAFolder).toContain("There is no folder");
       expect(result.relative).toContain("absolute path");
     },
   );
+
+  it("lists a project an earlier version archived like any other", SLOW, async () => {
+    const result = await kernel.run(
+      Effect.gen(function* () {
+        const folder = repository(at("archived-before"));
+        const { project } = yield* invoke<{ project: Project }>("projects.add", { folder });
+        yield* invoke("threads.create", {
+          folder,
+          modelSelection: scripted,
+          accessMode: "full-access",
+          workspace: { type: "folder" },
+        });
+        const when = "2026-12-01T00:00:00.000Z";
+        const db = new DatabaseSync(
+          NodePath.join(
+            kernel.home,
+            "spaces",
+            "default",
+            "data",
+            "threads",
+            "userdata",
+            "statev2.sqlite",
+          ),
+        );
+        db.prepare("UPDATE projection_projects SET archived_at = ? WHERE project_id = ?").run(
+          when,
+          project.id,
+        );
+        const stored = () =>
+          db
+            .prepare("SELECT archived_at FROM projection_projects WHERE project_id = ?")
+            .get(project.id);
+        const listed = (yield* list()).find((each) => each.id === project.id);
+        const recent = yield* invoke<{ recent: ReadonlyArray<{ projectId: string }> }>(
+          "threads.browse",
+          {},
+        );
+        const pinned = yield* invoke<{ project: Project }>("projects.update", {
+          projectId: project.id,
+          pinned: true,
+        });
+        const kept = stored();
+        db.close();
+        return { project, listed, recent, pinned, kept, when };
+      }),
+    );
+    expect(result.kept).toEqual({ archived_at: result.when });
+    expect(result.listed).toMatchObject({
+      title: result.project.title,
+      workspaceRoot: result.project.workspaceRoot,
+    });
+    expect(result.listed).not.toHaveProperty("archivedAt");
+    expect(result.pinned.project.pinnedAt).toEqual(expect.any(String));
+    expect(result.recent.recent.map((each) => each.projectId)).toContain(result.project.id);
+  });
 
   it("creates a folder with a repository, and refuses a folder that has files", SLOW, async () => {
     const result = await kernel.run(

@@ -143,7 +143,6 @@ const BROADCAST_FIELDS = new Set([
   "defaultModelSelection",
   "defaultThreadEnvMode",
   "pinned",
-  "archived",
 ]);
 
 function workspaceLabel(value) {
@@ -236,33 +235,17 @@ module.exports = function createProjectSettingsViews(host) {
     const key = machineCacheKey(target, state);
     let bucket = machineProjects.get(key);
     if (!bucket) {
-      bucket = {
-        target,
-        active: null,
-        archived: null,
-        activeKey: null,
-        archivedKey: null,
-        activeFailed: false,
-        archivedFailed: false,
-      };
+      bucket = { target, projects: null, key: null, failed: false };
       machineProjects.set(key, bucket);
     } else {
       bucket.target = target;
     }
-    if (force || (bucket.active === null && !bucket.activeKey && !bucket.activeFailed)) {
+    if (force || (bucket.projects === null && !bucket.key && !bucket.failed)) {
       const id = invokeFor(target, "projects.list", {});
       if (id) {
-        bucket.activeKey = id;
-        bucket.activeFailed = false;
-        pendingLists.set(id, { key, target, kind: "active" });
-      }
-    }
-    if (force || (bucket.archived === null && !bucket.archivedKey && !bucket.archivedFailed)) {
-      const id = invokeFor(target, "projects.list", { archived: true });
-      if (id) {
-        bucket.archivedKey = id;
-        bucket.archivedFailed = false;
-        pendingLists.set(id, { key, target, kind: "archived" });
+        bucket.key = id;
+        bucket.failed = false;
+        pendingLists.set(id, { key, target });
       }
     }
   }
@@ -295,8 +278,7 @@ module.exports = function createProjectSettingsViews(host) {
     const machines = targetMachines(state);
     for (const m of machines) {
       const bucket = machineProjects.get(machineCacheKey(m, state));
-      const found =
-        bucket?.active?.find((p) => p.id === id) ?? bucket?.archived?.find((p) => p.id === id);
+      const found = bucket?.projects?.find((p) => p.id === id);
       if (found) return { project: found, target: m };
     }
     return null;
@@ -337,9 +319,9 @@ module.exports = function createProjectSettingsViews(host) {
       ensureProvidersForSelection(state);
       return;
     }
-    const grouped = buildGroupedRows(state, "active")
-      .concat(buildGroupedRows(state, "archived"))
-      .find((g) => g.instances.some((inst) => inst.project.id === id));
+    const grouped = buildGroupedRows(state).find((g) =>
+      g.instances.some((inst) => inst.project.id === id),
+    );
     selectGroup(
       grouped ?? {
         key: found.project.id,
@@ -364,7 +346,6 @@ module.exports = function createProjectSettingsViews(host) {
       target: originTarget,
       spaceKey: originSpaceKey,
       cacheKey: originCacheKey,
-      archivedAt: project.archivedAt,
       pinnedAt: project.pinnedAt,
     };
     const sharedChanges = {};
@@ -389,7 +370,6 @@ module.exports = function createProjectSettingsViews(host) {
             spaceKey: originSpaceKey,
             cacheKey: machineCacheKey(inst.target, state),
             projectId: inst.project.id,
-            archivedAt: inst.project.archivedAt,
             pinnedAt: inst.project.pinnedAt,
           });
         }
@@ -400,10 +380,8 @@ module.exports = function createProjectSettingsViews(host) {
   function invalidateBucket(cacheKey) {
     const bucket = machineProjects.get(cacheKey);
     if (bucket) {
-      bucket.active = null;
-      bucket.archived = null;
-      bucket.activeFailed = false;
-      bucket.archivedFailed = false;
+      bucket.projects = null;
+      bucket.failed = false;
     }
   }
 
@@ -416,11 +394,8 @@ module.exports = function createProjectSettingsViews(host) {
     const buckets = bucket ? [bucket] : [...machineProjects.values()];
     for (const entry of buckets) {
       if (!bucket && !sameTarget(entry.target, target)) continue;
-      if (entry.active) {
-        entry.active = entry.active.map((p) => (p.id === updated.id ? merge(p) : p));
-      }
-      if (entry.archived) {
-        entry.archived = entry.archived.map((p) => (p.id === updated.id ? merge(p) : p));
+      if (entry.projects) {
+        entry.projects = entry.projects.map((p) => (p.id === updated.id ? merge(p) : p));
       }
     }
     if (projectGroup && (target?.remote || (spaceKey && projectSpaceKey === spaceKey))) {
@@ -447,29 +422,15 @@ module.exports = function createProjectSettingsViews(host) {
       const bucket = machineProjects.get(req.key);
       const result = host.unwrapForMachine(frame, req.target ?? null);
       if (bucket) {
-        if (req.kind === "active") {
-          if (bucket.activeKey === id) bucket.activeKey = null;
-          if (Array.isArray(result?.projects)) {
-            bucket.active = result.projects;
-            bucket.activeFailed = false;
-          } else {
-            bucket.activeFailed = true;
-            if (!req.target?.remote) {
-              bucket.active = bucket.active ?? [];
-              error = rpc.reason(frame.error, "Couldn’t read projects.");
-            }
-          }
+        if (bucket.key === id) bucket.key = null;
+        if (Array.isArray(result?.projects)) {
+          bucket.projects = result.projects;
+          bucket.failed = false;
         } else {
-          if (bucket.archivedKey === id) bucket.archivedKey = null;
-          if (Array.isArray(result?.projects)) {
-            bucket.archived = result.projects;
-            bucket.archivedFailed = false;
-          } else {
-            bucket.archivedFailed = true;
-            if (!req.target?.remote) {
-              bucket.archived = bucket.archived ?? [];
-              error = rpc.reason(frame.error, "Couldn’t read projects.");
-            }
+          bucket.failed = true;
+          if (!req.target?.remote) {
+            bucket.projects = bucket.projects ?? [];
+            error = rpc.reason(frame.error, "Couldn’t read projects.");
           }
         }
       }
@@ -485,10 +446,7 @@ module.exports = function createProjectSettingsViews(host) {
           (req.target?.name ?? "remote machine") +
           ": " +
           rpc.reason(frame.error, "Unable to update project.");
-      } else if (
-        result.project.archivedAt !== req.archivedAt ||
-        result.project.pinnedAt !== req.pinnedAt
-      ) {
+      } else if (result.project.pinnedAt !== req.pinnedAt) {
         invalidateBucket(req.cacheKey);
       } else {
         replaceProjectInCache(result.project, req.target, req.cacheKey, req.spaceKey);
@@ -557,7 +515,7 @@ module.exports = function createProjectSettingsViews(host) {
           }
           if (script) closeDialog();
         }
-        if (updated.archivedAt !== req.archivedAt || updated.pinnedAt !== req.pinnedAt) {
+        if (updated.pinnedAt !== req.pinnedAt) {
           invalidateBucket(req.cacheKey);
         } else {
           replaceProjectInCache(updated, req.target, req.cacheKey, req.spaceKey);
@@ -568,13 +526,11 @@ module.exports = function createProjectSettingsViews(host) {
     return false;
   }
 
-  function ambiguousCanonicalKeys(machines, state, kind) {
+  function ambiguousCanonicalKeys(machines, state) {
     const ambiguous = new Set();
     for (const m of machines) {
       const bucket = machineProjects.get(machineCacheKey(m, state));
-      const list = kind
-        ? (bucket?.[kind] ?? [])
-        : [...(bucket?.active ?? []), ...(bucket?.archived ?? [])];
+      const list = bucket?.projects ?? [];
       const seen = new Set();
       for (const p of list) {
         const key = p.repositoryIdentity?.canonicalKey;
@@ -586,15 +542,15 @@ module.exports = function createProjectSettingsViews(host) {
     return ambiguous;
   }
 
-  function buildGroupedRows(state, kind) {
+  function buildGroupedRows(state) {
     const machines = targetMachines(state);
     const canGroup = state.allMachines && machines.length > 1;
-    const ambiguous = canGroup ? ambiguousCanonicalKeys(machines, state, kind) : null;
+    const ambiguous = canGroup ? ambiguousCanonicalKeys(machines, state) : null;
     const groups = [];
     const byCanonical = new Map();
     for (const m of machines) {
       const bucket = machineProjects.get(machineCacheKey(m, state));
-      const list = bucket?.[kind] ?? [];
+      const list = bucket?.projects ?? [];
       for (const p of list) {
         const rawCanonical = canGroup ? p.repositoryIdentity?.canonicalKey : null;
         const canonical = rawCanonical && !ambiguous.has(rawCanonical) ? rawCanonical : null;
@@ -669,15 +625,12 @@ module.exports = function createProjectSettingsViews(host) {
   function isLoaded(state) {
     return targetMachines(state).some((m) => {
       const bucket = machineProjects.get(machineCacheKey(m, state));
-      return bucket && bucket.active !== null && bucket.archived !== null;
+      return !!bucket && bucket.projects !== null;
     });
   }
 
   function hasNoProjects(state) {
-    return (
-      isLoaded(state) &&
-      ["active", "archived"].every((kind) => !buildGroupedRows(state, kind).length)
-    );
+    return isLoaded(state) && !buildGroupedRows(state).length;
   }
 
   function header(state) {
@@ -685,81 +638,74 @@ module.exports = function createProjectSettingsViews(host) {
     return hasNoProjects(state) ? null : addButton(state);
   }
 
+  function projectRow(state, g, i) {
+    const p = g.primary;
+    const pinned = g.instances.some((inst) => inst.project.pinnedAt);
+    return row(
+      {
+        ...line,
+        key: "project-settings-" + i,
+        role: "button",
+        label: p.title,
+        h: 46,
+        px: 10,
+        hover: "surface-hover",
+        press: "surface-press",
+        radius: radius.lg,
+        focusable: !state.disabled,
+        onPress: state.disabled ? undefined : () => selectGroup(g, state),
+      },
+      [
+        tile(p),
+        label(p.title, "setting", { ...body, grow: 1, weight: 500 }),
+        pinned ? tooltip({ text: "Pinned" }, [icon("pin", "icon-base", 14)]) : null,
+        state.allMachines
+          ? row(
+              { align: "center", gap: 4, shrink: false },
+              g.instances.map((inst, idx) =>
+                tooltip(
+                  {
+                    key: "project-machine-" + i + "-" + idx,
+                    text: inst.target.name,
+                  },
+                  [
+                    row(
+                      {
+                        w: 20,
+                        h: 20,
+                        center: true,
+                        shrink: false,
+                      },
+                      [icon("machines", "icon-base", 14)],
+                    ),
+                  ],
+                ),
+              ),
+            )
+          : null,
+        icon("right", "icon-base", 14),
+      ],
+    );
+  }
+
   function projectIndex(state) {
     const needle = query.trim().toLowerCase();
-    function entries(groups, groupTitle, prefix = "") {
-      const matches = groups.filter((g) =>
-        g.instances.some(({ project: p }) =>
-          [
-            p.title,
-            p.workspaceRoot,
-            p.repositoryIdentity?.displayName,
-            p.repositoryIdentity?.name,
-          ].some((text) => text?.toLowerCase().includes(needle)),
-        ),
+    const matches = (group) =>
+      group.instances.some(({ project: p }) =>
+        [
+          p.title,
+          p.workspaceRoot,
+          p.repositoryIdentity?.displayName,
+          p.repositoryIdentity?.name,
+        ].some((text) => text?.toLowerCase().includes(needle)),
       );
-      if (!matches.length && prefix) return [];
-      return [
-        groupTitle ? heading(groupTitle) : null,
-        ...matches.map((g, i) => {
-          const p = g.primary;
-          const pinned = g.instances.some((inst) => inst.project.pinnedAt);
-          return row(
-            {
-              ...line,
-              key: "project-settings-" + prefix + i,
-              role: "button",
-              label: p.title,
-              h: 46,
-              px: 10,
-              hover: "surface-hover",
-              press: "surface-press",
-              radius: radius.lg,
-              focusable: !state.disabled,
-              onPress: state.disabled ? undefined : () => selectGroup(g, state),
-            },
-            [
-              tile(p),
-              label(p.title, "setting", { ...body, grow: 1, weight: 500 }),
-              pinned ? tooltip({ text: "Pinned" }, [icon("pin", "icon-base", 14)]) : null,
-              state.allMachines
-                ? row(
-                    { align: "center", gap: 4, shrink: false },
-                    g.instances.map((inst, idx) =>
-                      tooltip(
-                        {
-                          key: "project-machine-" + prefix + i + "-" + idx,
-                          text: inst.target.name,
-                        },
-                        [
-                          row(
-                            {
-                              w: 20,
-                              h: 20,
-                              center: true,
-                              shrink: false,
-                            },
-                            [icon("machines", "icon-base", 14)],
-                          ),
-                        ],
-                      ),
-                    ),
-                  )
-                : null,
-              icon("right", "icon-base", 14),
-            ],
-          );
-        }),
-      ].filter(Boolean);
-    }
     function clear() {
       query = "";
       revision++;
     }
-    const activeGroups = buildGroupedRows(state, "active");
-    const archivedGroups = buildGroupedRows(state, "archived");
-    const activeRows = entries(activeGroups, null);
-    const archivedRows = entries(archivedGroups, "Archived projects", "archived-");
+    const rows = buildGroupedRows(state)
+      .filter(matches)
+      .map((group, index) => projectRow(state, group, index));
     const loaded = isLoaded(state);
     const clone = state.byId.get("threads.cloneFolder");
     const none = hasNoProjects(state);
@@ -783,9 +729,8 @@ module.exports = function createProjectSettingsViews(host) {
             ),
           ]),
       none ? null : box({ key: "projects-search-gap", h: 10, shrink: false }),
-      ...activeRows,
-      ...archivedRows,
-      loaded && activeRows.length === 0 && archivedRows.length === 0 && !error
+      ...rows,
+      loaded && rows.length === 0 && !error
         ? needle
           ? emptyState({
               key: "projects-empty",
@@ -1186,7 +1131,6 @@ module.exports = function createProjectSettingsViews(host) {
       ? null
       : (project.defaultThreadEnvMode ?? inheritedWorkspace);
     const count = detail?.threadCount;
-    const archive = !project.archivedAt;
     return [
       heading("Identity"),
       setting("Name", [nameField(disabled, state)]),
@@ -1261,19 +1205,6 @@ module.exports = function createProjectSettingsViews(host) {
       accounts ? accounts.render(state) : null,
       box({ w: "full", pt: 24, pb: 16, shrink: false }, [divider()]),
       setting(
-        archive ? "Hide from project pickers" : "Show in project pickers",
-        [
-          button({
-            key: "project-archive",
-            title: archive ? "Archive project" : "Restore project",
-            disabled,
-            onPress: () => update({ archived: archive }, state),
-          }),
-        ],
-        archive ? "Keeps threads and files." : null,
-        56,
-      ),
-      setting(
         "Remove from Unblock",
         [
           button({
@@ -1313,7 +1244,6 @@ module.exports = function createProjectSettingsViews(host) {
                   target: projectTarget,
                   spaceKey: localSpaceKey(state),
                   cacheKey: machineCacheKey(projectTarget, state),
-                  archivedAt: project.archivedAt,
                   pinnedAt: project.pinnedAt,
                 };
               }
@@ -1668,7 +1598,7 @@ module.exports = function createProjectSettingsViews(host) {
     const canonical =
       project.repositoryIdentity?.canonicalKey ?? detail?.repository?.canonicalKey ?? null;
     const ambiguous =
-      canonical && allTargets.length > 1 ? ambiguousCanonicalKeys(allTargets, state, null) : null;
+      canonical && allTargets.length > 1 ? ambiguousCanonicalKeys(allTargets, state) : null;
     const canMatchCanonical = !!canonical && allTargets.length > 1 && !ambiguous?.has(canonical);
     const instances = [];
     const seenMachines = new Set();
@@ -1678,12 +1608,10 @@ module.exports = function createProjectSettingsViews(host) {
       seenMachines.add(mKey);
       instances.push({ project: p, target: t });
     };
-    const kind = project.archivedAt ? "archived" : "active";
-    const otherKind = kind === "active" ? "archived" : "active";
     if (canMatchCanonical) {
       for (const m of allTargets) {
         const bucket = machineProjects.get(machineCacheKey(m, state));
-        const list = [...(bucket?.[kind] ?? []), ...(bucket?.[otherKind] ?? [])];
+        const list = bucket?.projects ?? [];
         const match = sameTarget(m, resolvedTarget)
           ? (list.find((p) => p.id === project.id) ?? null)
           : (list.find((p) => p.repositoryIdentity?.canonicalKey === canonical) ?? null);
@@ -1715,17 +1643,11 @@ module.exports = function createProjectSettingsViews(host) {
     const remoteTargets = state.allMachines ? targetMachines(state).filter((m) => m.remote) : [];
     const remotesLoading = remoteTargets.some((m) => {
       const bucket = machineProjects.get(machineCacheKey(m, state));
-      return (
-        !bucket ||
-        !!bucket.activeKey ||
-        !!bucket.archivedKey ||
-        (bucket.active === null && !bucket.activeFailed) ||
-        (bucket.archived === null && !bucket.archivedFailed)
-      );
+      return !bucket || !!bucket.key || (bucket.projects === null && !bucket.failed);
     });
     const failedRemotes = remoteTargets.filter((m) => {
       const bucket = machineProjects.get(machineCacheKey(m, state));
-      return !!bucket?.activeFailed || !!bucket?.archivedFailed;
+      return !!bucket?.failed;
     });
     const disabled = state.disabled || !!writeKey || !detail || !!detailKey || remotesLoading;
     const remoteNotice =
@@ -1841,8 +1763,7 @@ module.exports = function createProjectSettingsViews(host) {
       projectsChanged(id) {
         for (const bucket of machineProjects.values()) {
           if (!bucket.target?.remote) {
-            bucket.active = null;
-            bucket.archived = null;
+            bucket.projects = null;
           }
         }
         if (id) {

@@ -2328,10 +2328,8 @@ fn github_settings_account_picker_honors_space_all_spaces_other_space_and_projec
     setup_click(&mut rt, "settings-space-personal");
     setup_click(&mut rt, "settings-nav-projects");
     let project = json!({"id":"p","title":"unblock","workspaceRoot":"/repo","scripts":[]});
-    let active_projects = next_page_rpc(&rx, "projects.list");
-    let archived_projects = next_page_rpc(&rx, "projects.list");
-    reply(&mut rt, &archived_projects, json!({"projects":[]}));
-    reply(&mut rt, &active_projects, json!({"projects":[project.clone()]}));
+    let projects = next_page_rpc(&rx, "projects.list");
+    reply(&mut rt, &projects, json!({"projects":[project.clone()]}));
     setup_click(&mut rt, "settings-space");
     let spaces_list4 = next_page_rpc(&rx, "spaces.list");
     reply(

@@ -292,25 +292,16 @@ export default Extension.make({
             .pipe(Effect.mapError(sourceError));
 
           const warnings = [...payload.warnings];
-          const listProjects = (archived: boolean) =>
-            calls
-              .run("projects.list", { archived }, { who: "automation", level: "read-only" })
-              .pipe(
-                Effect.flatMap(Schema.decodeUnknownEffect(ListedProjects)),
-                Effect.map((list) => list.projects),
-                Effect.mapError((error) =>
-                  refuse(`Could not list existing projects before importing: ${error.message}`),
-                ),
-              );
-          const [activeProjects, archivedProjects] = yield* Effect.all(
-            [listProjects(false), listProjects(true)],
-            { concurrency: "unbounded" },
-          );
+          const { projects } = yield* calls
+            .run("projects.list", {}, { who: "automation", level: "read-only" })
+            .pipe(
+              Effect.flatMap(Schema.decodeUnknownEffect(ListedProjects)),
+              Effect.mapError((error) =>
+                refuse(`Could not list existing projects before importing: ${error.message}`),
+              ),
+            );
           const existingProjects = new Map(
-            [...activeProjects, ...archivedProjects].map((p) => [
-              canonicalFolder(p.workspaceRoot),
-              p.id,
-            ]),
+            projects.map((p) => [canonicalFolder(p.workspaceRoot), p.id]),
           );
 
           const providers = yield* calls

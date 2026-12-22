@@ -1,4 +1,7 @@
-import type * as Folders from "@unblock/extension-git/folders";
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+
+import * as Folders from "@unblock/extension-git/folders";
 import * as Store from "@unblock/extension-projects/store";
 import * as ProjectRecords from "@unblock/orchestration/host/project-records";
 import * as ThreadWorkspaces from "@unblock/orchestration/host/thread-workspaces";
@@ -8,6 +11,7 @@ import {
   isUserProject,
   scratchProjectId,
 } from "@unblock/orchestration/project/ManagedProjectFolders";
+import type { ProjectId } from "@unblock/orchestration-contracts";
 import * as RepositoryIdentityResolver from "@unblock/orchestration/project/RepositoryIdentityResolver";
 import { ExtensionPoint } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
@@ -17,8 +21,24 @@ import * as SqlClient from "effect/sql/SqlClient";
 const refused = (error: { readonly message: string }) =>
   new Store.Refused({ message: error.message });
 
+/**
+ * Whether a project is the user's, given the folder this extension keeps its data in. A folder
+ * another extension keeps its data in, such as a bot's memory, gets a project only for its threads.
+ */
+export const listedBeside = (folder: string) => {
+  const own = NodeFS.realpathSync(folder);
+  const others = NodePath.dirname(own);
+  return (project: { readonly id: ProjectId; readonly workspaceRoot: string }) =>
+    isUserProject(project) &&
+    (!Folders.isWithin(project.workspaceRoot, others) ||
+      Folders.isWithin(project.workspaceRoot, own));
+};
+
 /** Keeps the projects' records for the `projects` extension, in the orchestrator threads run on. */
-export const register = Effect.fnUntraced(function* (folders: Folders.Keeper) {
+export const register = Effect.fnUntraced(function* (
+  folders: Folders.Keeper,
+  isListed: ReturnType<typeof listedBeside>,
+) {
   const context = yield* Effect.context<
     | ProjectStore.ProjectStoreV2
     | ThreadWorkspaces.ThreadWorkspaces
@@ -33,7 +53,7 @@ export const register = Effect.fnUntraced(function* (folders: Folders.Keeper) {
     descriptor: { title: "Threads" },
     implementation: {
       list: projects.listShells().pipe(
-        Effect.map((all) => all.filter(isUserProject)),
+        Effect.map((all) => all.filter(isListed)),
         Effect.mapError(refused),
       ),
       get: (projectId) =>

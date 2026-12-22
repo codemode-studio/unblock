@@ -232,6 +232,10 @@ describe("bots", () => {
             "threads.list",
             {},
           );
+          const { recent } = yield* invoke<{ recent: ReadonlyArray<{ path: string }> }>(
+            "threads.browse",
+            {},
+          );
           const { projects } = yield* invoke<{
             projects: ReadonlyArray<{ id: string; workspaceRoot: string }>;
           }>("projects.list", {});
@@ -287,6 +291,7 @@ describe("bots", () => {
             routineTurn: routineTurn.text,
             botInThreads: threads.some((each) => each.threadId === sent.threadId),
             botFolderInProjects: projects.some((each) => each.workspaceRoot === bot.memoryPath),
+            botFolderInRecent: recent.some((each) => each.path === bot.memoryPath),
             codingInThreads: afterCoding.threads.some((each) => each.threadId === coding.threadId),
             codingTurn: codingTurn.text,
             memory,
@@ -302,6 +307,7 @@ describe("bots", () => {
       expect(result.routineTurn).toContain("Run daily check-in");
       expect(result.botInThreads).toBe(false);
       expect(result.botFolderInProjects).toBe(false);
+      expect(result.botFolderInRecent).toBe(false);
       expect(result.codingInThreads).toBe(true);
       expect(result.codingTurn).toBe("Audit the sidebar count.");
       expect(result.memory).toMatchObject({
