@@ -934,6 +934,7 @@ export const register = Effect.fnUntraced(function* (
             commandId: CommandId.make(newId("command")),
             threadId,
             runId: run.id,
+            followRestart: true,
           });
         }
         if (active.length > 0) return true;

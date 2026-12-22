@@ -980,9 +980,11 @@ describe("the inbox across restarts and failures", () => {
       });
       const asked = github.requests.length;
       const first = await kernel.run(read);
-      const firstRequests = github.requests
+      const firstSearches = github.requests
         .slice(asked)
-        .filter((request) => request.token === PERSONAL).length;
+        .filter((request) => request.token === PERSONAL)
+        .flatMap((request) => request.operations)
+        .filter((operation) => operation.includes("Search"));
       await kernel.stop();
       github.pull(seen[1]!, {
         title: "Rank exact names first",
@@ -995,7 +997,11 @@ describe("the inbox across restarts and failures", () => {
       await kernel.stop();
 
       expect(first.titles).toEqual(["Colour profiles drift"]);
-      expect(firstRequests).toBe(8);
+      expect(firstSearches.toSorted()).toEqual([
+        ...Array.from({ length: 3 }, () => "IssueSearchWithStatus"),
+        "PullRequestSearchMoved",
+        ...Array.from({ length: 4 }, () => "PullRequestSearchWithStacks"),
+      ]);
       expect(second.titles).toEqual(["Colour profiles drift", "Rank exact names first"]);
       expect(second.sources).toMatchObject([
         {
