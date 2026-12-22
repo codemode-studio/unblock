@@ -810,6 +810,7 @@ function createView({
             detachSession();
           }
           inbox.selectedId = item.id;
+          if (!item.seenAt && ctx.connected) invoke("inbox.markSeen", { ids: [item.id] });
           reading = true;
           inbox.pendingLink = null;
           inbox.error = null;

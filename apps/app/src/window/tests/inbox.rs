@@ -306,6 +306,7 @@ fn live_inbox_lists_marks_refreshes_and_starts_linked_threads() {
     assert!(rt.find("inbox-open-thread").is_some());
     rt.click("inbox-item-0");
     rt.frame(0.2);
+    next_page_rpc(&rx, "inbox.markSeen");
     let pr_stream = next_page_stream(&rx, "source-control.pullRequest");
 
     rt.click("inbox-refresh");
@@ -810,6 +811,7 @@ fn a_window_too_narrow_for_two_panes_shows_the_inbox_list_then_one_item() {
 
     rt.click("inbox-item-0");
     rt.frame(0.2);
+    next_page_rpc(&rx, "inbox.markSeen");
     next_page_stream(&rx, "source-control.pullRequest");
     assert!(rt.find("inbox-list").is_none());
     assert!(inside(&rt, "inbox-detail") && inside(&rt, "inbox-more"));
@@ -933,6 +935,7 @@ fn inbox_renders_rich_pull_request_detail_and_keeps_same_number_repos_separate()
     rt.click("inbox-item-1");
     rt.frame(0.2);
     next_interrupt(&rx, first_stream["id"].as_str().unwrap());
+    next_page_rpc(&rx, "inbox.markSeen");
     let second_stream = next_page_stream(&rx, "source-control.pullRequest");
     assert_eq!(
         second_stream["params"]["input"],
@@ -1303,6 +1306,7 @@ fn inbox_skeleton_cached_revisit_search_pagination_bulk_undo_and_unread() {
     );
     rt.click("inbox-item-0");
     rt.frame(0.2);
+    next_page_rpc(&rx, "inbox.markSeen");
     let resub = next_page_stream(&rx, "source-control.pullRequest");
     assert!(
         shows(&rt, "Cached PR body"),
@@ -1420,4 +1424,34 @@ fn inbox_lists_again_for_changes_that_arrive_while_it_lists_and_marks_all_that_m
         .find(|frame| frame["params"]["id"] == "inbox.markAllSeen")
         .expect("Mark all read marks more than the loaded items");
     assert_eq!(marked["params"]["input"], json!({}));
+}
+
+#[test]
+fn opening_an_inbox_item_marks_it_read_once() {
+    let (mut rt, rx) = live_header();
+    let unread = |number| {
+        let mut item = inbox_issue_in(number, "donnes/unblock", "p", "Unread");
+        item["seenAt"] = Value::Null;
+        item
+    };
+    let read = inbox_issue_in(3, "donnes/unblock", "p", "Read");
+    open_inbox(&mut rt, &rx, json!([unread(1), unread(2), read]));
+    let marked = |rx: &Receiver<Value>| -> Vec<Value> {
+        rx.try_iter()
+            .filter(|call| call["params"]["id"] == "inbox.markSeen")
+            .map(|call| call["params"]["input"]["ids"].clone())
+            .collect()
+    };
+    assert_eq!(
+        marked(&rx),
+        Vec::<Value>::new(),
+        "the item shown when the inbox opens stays unread"
+    );
+    rt.click("inbox-item-1");
+    rt.frame(0.1);
+    rt.click("inbox-item-0");
+    rt.frame(0.1);
+    rt.click("inbox-item-2");
+    rt.frame(0.1);
+    assert_eq!(marked(&rx), vec![json!([unread(2)["id"]]), json!([unread(1)["id"]])]);
 }
