@@ -61,14 +61,10 @@ jobs:
       matrix:
         arch: [x86_64, arm64]
         suite:
-          - { name: cli 1, vcpus: 32, tests: "@unblock/cli#test --shard=1/2" }
-          - { name: cli 2, vcpus: 32, tests: "@unblock/cli#test --shard=2/2" }
-          - {
-              name: packages,
-              vcpus: 16,
-              tests: "--filter !@unblock/cli --filter !@unblock/monorepo test",
-            }
-    runs-on: blacksmith-${{ matrix.suite.vcpus }}vcpu-ubuntu-2404${{ matrix.arch == 'arm64' && '-arm' || '' }}
+          - { name: cli 1, tests: "@unblock/cli#test --shard=1/2" }
+          - { name: cli 2, tests: "@unblock/cli#test --shard=2/2" }
+          - { name: packages, tests: "--filter !@unblock/cli --filter !@unblock/monorepo test" }
+    runs-on: blacksmith-32vcpu-ubuntu-2404${{ matrix.arch == 'arm64' && '-arm' || '' }}
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
@@ -108,23 +104,29 @@ jobs:
       - name: Tests
         run: cargo test --locked --all-targets
 
-  # A Linux runner starts at once and a macOS one queues for minutes, so Linux restores the results
-  # of the last macOS run that passed and asks whether every test would replay from them.
+  # A Linux runner starts at once and a macOS one queues for minutes, so Linux takes the results of
+  # the last macOS run that passed and asks whether every test would replay from them. They travel
+  # as an artifact because Blacksmith's macOS and Linux runners don't share a cache.
   macos-changes:
     name: macOS changes
     runs-on: blacksmith-4vcpu-ubuntu-2404
+    permissions:
+      actions: read
+      contents: read
     outputs:
       tests: ${{ steps.compare.outputs.tests }}
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
-      - uses: actions/cache/restore@v4
-        with:
-          path: |
-            node_modules/.vite/task-cache
-            node_modules/.vitest-cache/compile
-          key: tasks-macos-macOS-ARM64-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.run_id }}
-          restore-keys: tasks-macos-macOS-ARM64-${{ hashFiles('pnpm-lock.yaml') }}-
+      - name: Download the last macOS results
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=macos-tasks" \
+            --jq 'first(.artifacts[] | select(.expired | not)).workflow_run.id // empty')
+          if [ -n "$run" ]; then
+            gh run download "$run" --name macos-tasks --dir node_modules/.vite/task-cache
+          fi
       - name: Compare with the last macOS run
         id: compare
         env:
@@ -150,6 +152,14 @@ jobs:
           task-cache: macos
       - name: Tests
         run: vp run test
+      - name: Upload the results for the next comparison
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-tasks
+          path: node_modules/.vite/task-cache
+          include-hidden-files: true
+          overwrite: true
+          retention-days: 14
       - name: Port-only tests
         env:
           PORT_TESTS_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
