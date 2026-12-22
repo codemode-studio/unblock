@@ -420,9 +420,9 @@ describe("git", () => {
       );
     const { cut, rest } = await kernel.run(
       Effect.gen(function* () {
-        const cut = (yield* read({})).find((source) => source.kind === "working-tree");
-        const left = (cut?.files ?? []).filter(
-          ({ path }) => !cut?.diff.includes(`${path} line 1499 `),
+        const whole = (yield* read({})).find((source) => source.kind === "working-tree");
+        const left = (whole?.files ?? []).filter(
+          ({ path }) => !whole?.diff.includes(`${path} line 1499 `),
         );
         const files = left.map(({ path, previousPath, changeType }) => ({
           path,
@@ -430,7 +430,7 @@ describe("git", () => {
           sourceKind: "working-tree",
           ...(changeType === undefined ? {} : { changeType }),
         }));
-        return { cut, rest: yield* read({ files }) };
+        return { cut: whole, rest: yield* read({ files }) };
       }),
     );
     expect(cut?.truncated).toBe(true);

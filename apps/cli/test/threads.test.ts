@@ -3033,18 +3033,18 @@ describe("a thread in a Git repository", () => {
     SLOW,
     async () => {
       const scratch = scratchRepository("create-again");
+      const create = (requestId: string) =>
+        invoke<{ threadId: string; worktreePath: string; branch: string; sequence: number }>(
+          "threads.create",
+          {
+            folder: scratch.repo,
+            modelSelection: { instanceId: "scripted", model: "scripted-model" },
+            accessMode: "full-access",
+            requestId,
+          },
+        );
       const result = await run(
         Effect.gen(function* () {
-          const create = (requestId: string) =>
-            invoke<{ threadId: string; worktreePath: string; branch: string; sequence: number }>(
-              "threads.create",
-              {
-                folder: scratch.repo,
-                modelSelection: { instanceId: "scripted", model: "scripted-model" },
-                accessMode: "full-access",
-                requestId,
-              },
-            );
           const together = yield* Effect.all([create("draft-1"), create("draft-1")], {
             concurrency: 2,
           });

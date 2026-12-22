@@ -545,6 +545,22 @@ const serving = (providers: ReadonlyArray<Provided>) => {
   };
 };
 
+const summaryOf = (found: ChangeRequest): Summary => ({
+  number: found.number,
+  title: found.title,
+  url: found.url,
+  state: found.state,
+  isDraft: found.isDraft ?? false,
+  headBranch: found.headRefName,
+  baseBranch: found.baseRefName,
+});
+
+const readDetail = (reader: ActionReads.PullRequestReader) =>
+  Effect.all([reader.detail, reader.activity], { concurrency: 2 }).pipe(
+    Effect.map(([detail, activity]) => detailOf(detail, activity)),
+    Effect.mapError(explain),
+  );
+
 export default Extension.make({
   activate: Effect.gen(function* () {
     yield* Setting.declarePage({
@@ -934,16 +950,6 @@ export default Extension.make({
       return output.stdout.trim();
     });
 
-    const summaryOf = (found: ChangeRequest): Summary => ({
-      number: found.number,
-      title: found.title,
-      url: found.url,
-      state: found.state,
-      isDraft: found.isDraft ?? false,
-      headBranch: found.headRefName,
-      baseBranch: found.baseRefName,
-    });
-
     const findFor = Effect.fnUntraced(function* (repository: Repository, branch: string) {
       const list = (state: "open" | "all", limit: number) =>
         repository.connection.sourceControl
@@ -1057,12 +1063,6 @@ export default Extension.make({
     });
     const readerOf = (repository: Repository, number: number) =>
       actionReads.of(followKey(repository, number), directly(repository, number));
-
-    const readDetail = (reader: ActionReads.PullRequestReader) =>
-      Effect.all([reader.detail, reader.activity], { concurrency: 2 }).pipe(
-        Effect.map(([detail, activity]) => detailOf(detail, activity)),
-        Effect.mapError(explain),
-      );
 
     const listRepositories = (input: { readonly host?: string; readonly query?: string }) =>
       Effect.gen(function* () {
@@ -1723,7 +1723,7 @@ export default Extension.make({
           });
         }
         const bodyFile = NodePath.join(dataFolder, `body-${NodeCrypto.randomUUID()}.md`);
-        const opened = yield* Effect.acquireUseRelease(
+        const answer = yield* Effect.acquireUseRelease(
           Effect.tryPromise({
             try: () => NodeFS.writeFile(bodyFile, body ?? "", { mode: 0o600 }),
             catch: () =>
@@ -1744,7 +1744,7 @@ export default Extension.make({
           () => Effect.promise(() => NodeFS.rm(bodyFile, { force: true })),
         );
         const created =
-          opened === undefined ? yield* findFor(repository, branch) : summaryOf(opened);
+          answer === undefined ? yield* findFor(repository, branch) : summaryOf(answer);
         if (created === null) {
           return yield* new Command.Failure({
             reason: `${repository.host} accepted the pull request from ${branch}, but does not list it yet. Find it with source-control.find in a moment.`,
