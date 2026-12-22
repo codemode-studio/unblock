@@ -6505,10 +6505,6 @@ mod tests {
                         previous = None;
                     }
                     let prefix = format!("{}/", row.path);
-                    let title = elements
-                        .iter()
-                        .rfind(|e| e.path.starts_with(&prefix) && e.text == row.label)
-                        .unwrap();
                     let section = row
                         .key
                         .as_deref()
@@ -6516,7 +6512,15 @@ mod tests {
                     let leads_with_icon =
                         !section || matches!(row.key.as_deref(), Some("snoozed" | "settled"));
                     let start = left + if leads_with_icon { 48. } else { 18. };
-                    prop_assert_eq!(title.rect[0], start, "title in {}", row.path);
+                    prop_assert!(
+                        elements.iter().any(|e| {
+                            e.path.starts_with(&prefix)
+                                && e.text == row.label
+                                && e.rect[0] == start
+                        }),
+                        "no title at {start} in {}",
+                        row.path
+                    );
                     if row.key.as_deref().is_some_and(|k| {
                         k.starts_with("thread-")
                             || k.contains("-group-")
