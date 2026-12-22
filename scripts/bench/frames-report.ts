@@ -12,6 +12,13 @@ export const FRAME_SCENARIOS = [
   "long-reply",
   "panels",
   "typing",
+  "inbox-open",
+  "inbox-scroll",
+  "inbox-select",
+  "inbox-search",
+  "inbox-filter",
+  "inbox-sort",
+  "inbox-diff",
 ] as const;
 
 export type FrameScenarioName = (typeof FRAME_SCENARIOS)[number];
@@ -112,6 +119,8 @@ export interface FrameBenchMeta {
 export interface FrameBenchRun {
   readonly machine: MachineState;
   readonly scenarios: Readonly<Record<string, ScenarioSummary>>;
+  /** The requests each inbox scenario sent to GitHub. */
+  readonly githubRequests?: Readonly<Record<string, number>>;
   readonly metrics: Readonly<Record<string, number>>;
 }
 
@@ -300,6 +309,12 @@ export const formatRunSummary = (file: FrameBenchFile): string => {
       lines.push(
         `| ${scenario} | ${st("view")} | ${st("commit")} | ${st("layout")} | ${st("text")} | ${st("glyphAtlas")} | ${st("paint")} | ${st("apply")} | ${st("upload")} | ${st("encode")} | ${st("present")} | ${s.cache.memoHits}/${s.cache.memoMisses} | ${s.cache.paintHits}/${s.cache.paintMisses} |`,
       );
+    }
+  }
+  if (latest?.githubRequests && Object.keys(latest.githubRequests).length > 0) {
+    lines.push("", "GitHub requests (last run):");
+    for (const [scenario, count] of Object.entries(latest.githubRequests)) {
+      lines.push(`- ${scenario}: ${count}`);
     }
   }
   return lines.join("\n");

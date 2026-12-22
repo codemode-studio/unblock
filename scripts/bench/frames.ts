@@ -26,6 +26,7 @@ import {
   summarizeScenario,
   TARGET_HZ,
 } from "./frames-report.ts";
+import { fillInbox } from "./inbox-fixture.ts";
 import { RUN_MARKER, watchMachine } from "./machine.ts";
 import { loadWarnings, round } from "./report.ts";
 import { indexes, inSequence } from "./scenarios.ts";
@@ -217,6 +218,8 @@ const runSingle = async (
   };
 
   let savedLogPath: string | null = null;
+  let inbox: Awaited<ReturnType<typeof fillInbox>> | undefined;
+  const githubRequests: Record<string, number> = {};
   const watcher = watchMachine(id);
 
   try {
@@ -283,6 +286,10 @@ const runSingle = async (
 
     const windows: ScenarioWindow[] = [];
     const want = new Set(selected);
+    if (selected.some((scenario) => scenario.startsWith("inbox-"))) {
+      inbox = await fillInbox(folder, home, env, invoke);
+      console.error(`  the inbox holds ${inbox.items} items`);
+    }
 
     const appEnv: NodeJS.ProcessEnv = {
       ...process.env,
@@ -306,9 +313,13 @@ const runSingle = async (
         if (!want.has(scenario)) return;
         console.error(`  ${scenario}`);
         await settle();
+        const requested = inbox?.github.requests.length ?? 0;
         const startEpochMs = Date.now();
         await action();
         const endEpochMs = Date.now();
+        if (inbox && scenario.startsWith("inbox-")) {
+          githubRequests[scenario] = inbox.github.requests.length - requested;
+        }
         windows.push({ name: scenario, startEpochMs, endEpochMs });
         await sleep(120);
       };
@@ -475,6 +486,71 @@ const runSingle = async (
         await sleep(120);
       });
 
+      if (inbox) {
+        const wheel = (dy: number) =>
+          inSequence(indexes(40), async () => {
+            await input([{ type: "wheel", x: 500, y: 600, dy, precise: true }]);
+          });
+        const openInbox = async () => {
+          await tap("Inbox");
+          await wait({ key: "inbox-item-0", idle: true });
+          await wait({ text: "Description" });
+        };
+        await measure("inbox-open", async () => {
+          await openInbox();
+          await sleep(300);
+        });
+        if (!want.has("inbox-open")) await openInbox();
+
+        await measure("inbox-scroll", async () => {
+          await input([{ type: "move", key: "inbox-item-3" }]);
+          await wheel(-120);
+          await wheel(120);
+          await sleep(200);
+        });
+
+        await measure("inbox-select", async () => {
+          await inSequence(indexes(6), async (n) => {
+            await tap(`inbox-item-${n}`);
+            await sleep(250);
+          });
+        });
+
+        await measure("inbox-search", async () => {
+          await tap("inbox-search");
+          await inSequence([..."batch vorea"], async (text) => {
+            await input([{ type: "type", text, every: 0 }]);
+          });
+          await sleep(300);
+          await tap("inbox-search-clear");
+          await sleep(300);
+        });
+
+        await measure("inbox-filter", async () => {
+          await tap("inbox-filters");
+          await tap("inbox-filter-kind");
+          await tap("inbox-filter-kind-pull_request");
+          await sleep(300);
+        });
+
+        await measure("inbox-sort", async () => {
+          await tap("inbox-sort");
+          await tap("inbox-sort-readiness");
+          await sleep(300);
+        });
+
+        await measure("inbox-diff", async () => {
+          await tap("inbox-item-1");
+          await tap("pr-tab-code");
+          await wait({ key: "pr-line-0-5" });
+          await input([{ type: "move", key: "pr-file-toggle-0" }]);
+          await inSequence(indexes(40), async () => {
+            await input([{ type: "wheel", x: 1100, y: 700, dy: -160, precise: true }]);
+          });
+          await sleep(200);
+        });
+      }
+
       await sleep(150);
     };
 
@@ -504,6 +580,7 @@ const runSingle = async (
       run: {
         machine,
         scenarios,
+        githubRequests,
         metrics: flattenMetrics(scenarios),
       },
       refreshHz,
@@ -511,6 +588,7 @@ const runSingle = async (
     };
   } finally {
     watcher.stop();
+    await inbox?.github.close();
     if (fs.existsSync(path.join(folder, "scratch.json"))) {
       await scratch("down", name);
     } else if (fs.existsSync(folder)) {
