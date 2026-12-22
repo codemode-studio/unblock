@@ -1039,6 +1039,22 @@ export const makeFakeGitHub = async () => {
       return json(response, 201, {
         number: pull.number,
         html_url: `https://github.com/${repository.owner}/${repository.name}/pull/${pull.number}`,
+        title: pull.title,
+        state: "open",
+        draft: pull.isDraft,
+        merged_at: null,
+        closed_at: null,
+        updated_at: now,
+        base: { ref: pull.base, repo: { full_name: `${repository.owner}/${repository.name}` } },
+        head: {
+          ref: pull.head,
+          sha: pull.headSha,
+          repo: {
+            full_name: `${repository.owner}/${repository.name}`,
+            name: repository.name,
+            owner: { login: repository.owner, type: "User" },
+          },
+        },
       });
     }
     if (method === "POST" && below === "/issues") {

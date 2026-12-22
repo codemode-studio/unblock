@@ -858,8 +858,15 @@ describe("source control", () => {
         ),
       ).toContain("only from its own thread's branch");
 
+      const opening = github.requests.length;
       const created = await kernel.run(
         invoke("source-control.create", open, { ...thread, level: "auto" }),
+      );
+      const sent = github.requests.slice(opening);
+      const posted = sent.findIndex((each) => each.method === "POST" && each.path.endsWith("/pulls"));
+      expect(posted).toBeGreaterThan(-1);
+      expect(sent.slice(posted + 1).flatMap((each) => each.operations)).not.toContain(
+        "PullRequestsByHead",
       );
       expect(created).toMatchObject({
         created: true,
@@ -2925,6 +2932,7 @@ describe("pull requests on threads", () => {
     );
     await second.logged(readFresh, from);
     from = second.log.length;
+    const merging = github.requests.length;
     await second.run(
       invoke("source-control.merge", {
         folder: work,
@@ -2933,6 +2941,9 @@ describe("pull requests on threads", () => {
       }),
     );
     await second.logged(readFresh, from);
+    const readsAfterMerge = github.requests
+      .slice(merging)
+      .filter((each) => each.operations.includes("PullRequestCore")).length;
     other.state = "MERGED";
     other.mergedBy = "donnes-work";
     other.updatedAt = new Date().toISOString();
@@ -2972,6 +2983,7 @@ describe("pull requests on threads", () => {
       { number: pull.number, watching: false },
       { number: other.number, watching: false },
     ]);
+    expect(readsAfterMerge).toBe(1);
     expect(
       filesHolding(first.home, [PERSONAL, WORK], [NodePath.join(first.home, "fake-gh", "tokens")]),
     ).toEqual([]);

@@ -11,6 +11,7 @@ import {
   type PullRequestReviewCommentDraft,
   PullRequestReviewVerdict,
   TrimmedNonEmptyString,
+  type ChangeRequest,
 } from "@unblock/orchestration-contracts";
 import { reviewPositionsInPatch } from "@unblock/orchestration/pullRequest/pullRequestReviewPosition";
 import { sourceControlDefinitions } from "@unblock/orchestration/sourceControl/sourceControlDefinitions";
@@ -52,13 +53,16 @@ import * as Semaphore from "effect/Semaphore";
 import * as EffectStream from "effect/Stream";
 
 import * as Accounts from "./accounts.ts";
+import * as ActionReads from "./action-reads.ts";
 import * as AgentDeadline from "./agent-deadline.ts";
 import * as Follower from "./follower.ts";
 import * as Inbox from "./inbox.ts";
 import * as Issues from "./issues.ts";
 import * as Provider from "./provider.ts";
 import * as PullRequestReads from "./pull-request-reads.ts";
+import * as Schedule from "./schedule.ts";
 import { Detail, detailOf, Entry, entryOf } from "./schemas.ts";
+import * as WatchGlances from "./watch-glances.ts";
 
 const Folder = TrimmedNonEmptyString.annotate({
   description: "An absolute path: a project folder, a thread's worktree, or a folder inside one.",
@@ -473,12 +477,9 @@ const PullRequest = Stream.make("source-control.pullRequest", {
   access: "read",
 });
 
-interface Watched {
+interface Watched extends Schedule.Read {
   readonly number: number;
   readonly readAt: number;
-  readonly state: "open" | "closed" | "merged";
-  readonly updatedAt: string;
-  readonly closedAt: string | null;
   readonly read: PullRequests.WatchRead;
 }
 
@@ -933,6 +934,16 @@ export default Extension.make({
       return output.stdout.trim();
     });
 
+    const summaryOf = (found: ChangeRequest): Summary => ({
+      number: found.number,
+      title: found.title,
+      url: found.url,
+      state: found.state,
+      isDraft: found.isDraft ?? false,
+      headBranch: found.headRefName,
+      baseBranch: found.baseRefName,
+    });
+
     const findFor = Effect.fnUntraced(function* (repository: Repository, branch: string) {
       const list = (state: "open" | "all", limit: number) =>
         repository.connection.sourceControl
@@ -947,16 +958,7 @@ export default Extension.make({
           .pipe(Effect.mapError(explain));
       const open = yield* list("open", 1);
       const found = open[0] ?? (yield* list("all", 20)).toSorted((a, b) => b.number - a.number)[0];
-      if (found === undefined) return null;
-      return {
-        number: found.number,
-        title: found.title,
-        url: found.url,
-        state: found.state,
-        isDraft: found.isDraft ?? false,
-        headBranch: found.headRefName,
-        baseBranch: found.baseRefName,
-      } satisfies Summary;
+      return found === undefined ? null : summaryOf(found);
     });
 
     const numberFor = Effect.fnUntraced(function* (
@@ -1042,17 +1044,22 @@ export default Extension.make({
       };
     });
 
-    const readDetail = (repository: Repository, number: number) =>
-      Effect.all(
-        [
-          repository.connection.pullRequests.getChangeRequest({ ...ref(repository), number }),
-          repository.connection.pullRequests.getChangeRequestActivity({
-            ...ref(repository),
-            number,
-          }),
-        ],
-        { concurrency: 2 },
-      ).pipe(
+    const followKey = (repository: Repository, number: number) =>
+      `${repository.host}/${repository.repository}#${number}\u0000${repository.account.login}`;
+
+    const actionReads = ActionReads.make();
+    const directly = (repository: Repository, number: number): ActionReads.PullRequestReader => ({
+      detail: repository.connection.pullRequests.getChangeRequest({ ...ref(repository), number }),
+      activity: repository.connection.pullRequests.getChangeRequestActivity({
+        ...ref(repository),
+        number,
+      }),
+    });
+    const readerOf = (repository: Repository, number: number) =>
+      actionReads.of(followKey(repository, number), directly(repository, number));
+
+    const readDetail = (reader: ActionReads.PullRequestReader) =>
+      Effect.all([reader.detail, reader.activity], { concurrency: 2 }).pipe(
         Effect.map(([detail, activity]) => detailOf(detail, activity)),
         Effect.mapError(explain),
       );
@@ -1183,16 +1190,15 @@ export default Extension.make({
           number,
           account: accountOf(repository),
           fresh,
-          read: repository.connection.pullRequests
-            .getChangeRequest({ ...ref(repository), number })
-            .pipe(
-              Effect.map((read) => pullRequestOf(repository, read)),
-              Effect.mapError((error) => ({
-                reason: error.reason,
-                message: explain(error).reason,
-                retryAt: error.retryAt,
-              })),
-            ),
+          read: readerOf(repository, number).pipe(
+            Effect.flatMap((reader) => reader.detail),
+            Effect.map((read) => pullRequestOf(repository, read)),
+            Effect.mapError((error) => ({
+              reason: error.reason,
+              message: explain(error).reason,
+              retryAt: error.retryAt,
+            })),
+          ),
         })
         .pipe(Effect.mapError((unread) => new Command.Failure({ reason: unread.reason })));
 
@@ -1309,17 +1315,11 @@ export default Extension.make({
         ),
     );
 
-    const readWatched = (repository: Repository, number: number) =>
-      Effect.all(
-        [
-          repository.connection.pullRequests.getChangeRequest({ ...ref(repository), number }),
-          repository.connection.pullRequests.getChangeRequestActivity({
-            ...ref(repository),
-            number,
-          }),
-        ],
-        { concurrency: 2 },
-      ).pipe(
+    const readWatchedFully = (repository: Repository, number: number) =>
+      readerOf(repository, number).pipe(
+        Effect.flatMap((reader) =>
+          Effect.all([reader.detail, reader.activity], { concurrency: 2 }),
+        ),
         Effect.tap(([detail]) =>
           reads.remember(repository.key, accountOf(repository), pullRequestOf(repository, detail)),
         ),
@@ -1374,6 +1374,31 @@ export default Extension.make({
           retryAt: error.retryAt,
         })),
       );
+
+    const glances = WatchGlances.make<{
+      readonly open: boolean;
+      readonly running: boolean;
+      readonly watched: Watched;
+    }>();
+
+    const readWatched = (repository: Repository, number: number, fresh: boolean) =>
+      Effect.gen(function* () {
+        const ask = repository.connection.pullRequests.getChangeRequestWatchFingerprint;
+        if (ask === undefined) return yield* readWatchedFully(repository, number);
+        const { read, glanced } = yield* glances.read({
+          key: followKey(repository, number),
+          fresh,
+          fingerprint: ask({ ...ref(repository), number }).pipe(Effect.orElseSucceed(() => null)),
+          full: Effect.map(readWatchedFully(repository, number), (watched) => ({
+            open: watched.state === "open",
+            running: watched.read.detail.checks.some((check) => check.status === "pending"),
+            watched,
+          })),
+        });
+        const readAt = yield* Clock.currentTimeMillis;
+        const { watched } = read;
+        return { ...watched, glanced, readAt, read: { ...watched.read, readAt } };
+      });
 
     yield* ExtensionPoint.contribute(PullRequests.point, {
       descriptor: { title: "Code host pull requests" },
@@ -1447,7 +1472,7 @@ export default Extension.make({
                 number,
                 account: accountOf(repository),
                 fresh,
-                read: readWatched(repository, number),
+                read: readWatched(repository, number, fresh),
               })
               .pipe(
                 Effect.mapError(
@@ -1586,7 +1611,7 @@ export default Extension.make({
     yield* Command.handle(Read, (input, caller) =>
       Effect.gen(function* () {
         const { repository, number } = yield* readablePull(input, caller);
-        return yield* readDetail(repository, number);
+        return yield* readDetail(directly(repository, number));
       }),
     );
 
@@ -1698,7 +1723,7 @@ export default Extension.make({
           });
         }
         const bodyFile = NodePath.join(dataFolder, `body-${NodeCrypto.randomUUID()}.md`);
-        yield* Effect.acquireUseRelease(
+        const opened = yield* Effect.acquireUseRelease(
           Effect.tryPromise({
             try: () => NodeFS.writeFile(bodyFile, body ?? "", { mode: 0o600 }),
             catch: () =>
@@ -1718,7 +1743,8 @@ export default Extension.make({
               .pipe(Effect.mapError(explain)),
           () => Effect.promise(() => NodeFS.rm(bodyFile, { force: true })),
         );
-        const created = yield* findFor(repository, branch);
+        const created =
+          opened === undefined ? yield* findFor(repository, branch) : summaryOf(opened);
         if (created === null) {
           return yield* new Command.Failure({
             reason: `${repository.host} accepted the pull request from ${branch}, but does not list it yet. Find it with source-control.find in a moment.`,
@@ -1858,11 +1884,9 @@ export default Extension.make({
       }),
     );
 
-    const followKey = (repository: Repository, number: number) =>
-      `${repository.host}/${repository.repository}#${number}\u0000${repository.account.login}`;
-
     const acted = (repository: Repository, number: number) =>
-      repository.connection.pullRequests.getChangeRequest({ ...ref(repository), number }).pipe(
+      actionReads.after(followKey(repository, number), directly(repository, number)).pipe(
+        Effect.flatMap((reader) => reader.detail),
         Effect.flatMap((read) =>
           reads.remember(repository.key, accountOf(repository), pullRequestOf(repository, read)),
         ),
@@ -2155,6 +2179,7 @@ export default Extension.make({
             reason: `${repository.account.login} has read its share of pull requests for now. Refresh it again in a minute.`,
           });
         }
+        yield* actionReads.forget(followKey(repository, number));
         yield* follower.refresh(
           followKey(repository, number),
           force === true ? { force: true } : undefined,
@@ -2218,7 +2243,8 @@ export default Extension.make({
               owner: repository.provider.implementation,
               stopped: `The ${repository.provider.extensionId} extension that reaches ${repository.host} was turned off or reloaded, so Unblock stopped following this pull request. Subscribe again once it is on.`,
               read: connectionFor(repository.provider, repository.account).pipe(
-                Effect.flatMap((connection) => readDetail({ ...repository, connection }, number)),
+                Effect.flatMap((connection) => readerOf({ ...repository, connection }, number)),
+                Effect.flatMap(readDetail),
                 Effect.provideService(Registry, registry),
               ),
             })

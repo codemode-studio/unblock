@@ -12,12 +12,14 @@ export interface Read {
   readonly state: "open" | "closed" | "merged";
   readonly updatedAt: string;
   readonly closedAt: string | null;
+  /** Whether one small request can tell that nothing changed since. */
+  readonly glanced?: boolean;
 }
 
 /**
  * How long to wait before reading a pull request again, or null to stop: an
- * open one someone updated in the last half hour each minute, a quiet one
- * every five, a closed one every fifteen, and never a merged one or one
+ * open one someone updated in the last half hour, or one a glance can check,
+ * each minute, another quiet one every five, a closed one every fifteen, and never a merged one or one
  * closed a day ago.
  */
 export const nextRead = (read: Read, now: number): number | null => {
@@ -28,6 +30,7 @@ export const nextRead = (read: Read, now: number): number | null => {
       ? null
       : SLOW_SYNC_INTERVAL_MS;
   }
+  if (read.glanced === true) return SWEEP_MS;
   const updatedAt = Date.parse(read.updatedAt);
   return Number.isFinite(updatedAt) && now - updatedAt >= QUIET_AFTER_MS
     ? QUIET_SYNC_INTERVAL_MS
