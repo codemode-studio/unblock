@@ -254,7 +254,7 @@ fn live_inbox_lists_marks_refreshes_and_starts_linked_threads() {
     assert_eq!(detail_pane[2], 1152. - 440. - handle[2]);
 
     let row0 = rect(&rt, "inbox-item-0");
-    let unread0 = rect(&rt, "inbox-item-unread-0");
+    let unread0 = rect(&rt, "inbox-item-unread-gh:donnes/unblock:pr:48");
     assert_eq!(row0[0], list_pane[0] + 10.);
     assert_eq!(row0[2], 420.);
     assert_eq!(unread0[2..], [6., 6.]);
@@ -1279,7 +1279,7 @@ fn inbox_skeleton_cached_revisit_search_pagination_bulk_undo_and_unread() {
         json!({"_tag": "pullRequest", "pullRequest": pull_request_detail(pr_url, 48, "Tighten sidebar gaps", "Cached PR body")}),
     );
     assert!(
-        element(&rt, "inbox-item-0").label.as_deref() == Some("unblock#48 Tighten sidebar gaps"),
+        rt.elements().iter().any(|e| e.label.as_deref() == Some("unblock#48 Tighten sidebar gaps")),
         "an edited pull request's row takes its new title"
     );
 
@@ -1326,9 +1326,9 @@ fn inbox_skeleton_cached_revisit_search_pagination_bulk_undo_and_unread() {
     assert!(shows(&rt, "Third paged item"));
 
     // Bulk select and mark done shows Undo banner that calls inbox.reopen.
-    rt.click("inbox-select-0");
+    rt.click("inbox-select-gh:donnes/unblock:pr:48");
     rt.frame(0.1);
-    rt.click("inbox-select-1");
+    rt.click("inbox-select-source-control:github.com/donnes:issue:donnes/unblock#53");
     rt.frame(0.1);
     assert!(rt.find("inbox-bulk-bar").is_some());
     rt.click("inbox-bulk-done");
@@ -1580,6 +1580,40 @@ fn load_more_reached_while_a_search_runs_works_once_the_answer_is_in() {
     rt.click("inbox-load-more");
     let more = sent_list().expect("Load more lists a page more");
     assert_eq!(more["params"]["input"]["limit"], 100);
+}
+
+#[test]
+fn items_that_stay_in_the_list_keep_their_rows_when_others_leave_it() {
+    let (mut rt, rx) = live_header();
+    let mut items: Vec<_> =
+        (1..=8).map(|number| inbox_issue_in(number, "donnes/unblock", "p", "Kept")).collect();
+    items.iter_mut().for_each(|item| item["seenAt"] = Value::Null);
+    open_inbox(&mut rt, &rx, json!(items));
+    rt.click("inbox-item-5");
+    rt.frame(0.2);
+    rx.try_iter().for_each(drop);
+
+    let mut rows_reused = |items: &[Value]| {
+        rt.click("inbox-search");
+        rt.paste("k");
+        rt.frame(0.1);
+        let search = rx.try_iter().find(|call| call["params"]["id"] == "inbox.list").unwrap();
+        reply(&mut rt, &search, json!({"items": items, "unread": 0, "sources": []}));
+        rt.frame_cache_counts().memo_hits
+    };
+    let all_changed: Vec<_> =
+        (1..=8).map(|number| inbox_issue_in(number, "donnes/unblock", "p", "Changed")).collect();
+    let none = rows_reused(&all_changed);
+    rows_reused(&items);
+    let after_the_first_left = rows_reused(&items[1..]);
+    let after_the_second_left = rows_reused(&items[2..]);
+    let kept_unless_the_minute_turned = after_the_first_left.max(after_the_second_left);
+    assert!(kept_unless_the_minute_turned >= none + 6, "rows that stayed were drawn again");
+
+    rt.click("inbox-item-0");
+    rt.frame(0.2);
+    let seen = next_page_rpc(&rx, "inbox.markSeen");
+    assert_eq!(seen["params"]["input"]["ids"], json!(["gh:donnes/unblock:issue:3"]));
 }
 
 #[test]

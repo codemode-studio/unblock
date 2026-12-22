@@ -303,8 +303,8 @@ function createView({
   function versionsFor(items) {
     if (versioned.items === items) return versioned.versions;
     const versions = new Map();
-    items.forEach((entry, index) => {
-      const signature = JSON.stringify([index, entry]);
+    items.forEach((entry) => {
+      const signature = JSON.stringify(entry);
       const last = versioned.versions.get(entry.id);
       versions.set(
         entry.id,
@@ -782,7 +782,7 @@ function createView({
     );
   }
 
-  function inboxRow(item, index, selected) {
+  function inboxRow(item, selected) {
     const kindLabel = item.kind === "pull_request" ? "Pull request" : "Issue";
     const sourceLine = kindLabel + " · " + itemReference(item);
     const reason = reasonLabels[item.reason] ?? item.reason;
@@ -795,7 +795,6 @@ function createView({
 
     return row(
       {
-        key: "inbox-item-" + index,
         role: "button",
         label: item.ref + " " + item.title,
         selected,
@@ -829,7 +828,7 @@ function createView({
         tooltip({ text: checked ? "Deselect" : "Select for bulk actions" }, [
           row(
             {
-              key: "inbox-select-" + index,
+              key: "inbox-select-" + item.id,
               role: "checkbox",
               label: (checked ? "Deselect " : "Select ") + item.ref,
               selected: checked,
@@ -911,7 +910,7 @@ function createView({
         unseen
           ? tooltip({ text: "Unread" }, [
               box({
-                key: "inbox-item-unread-" + index,
+                key: "inbox-item-unread-" + item.id,
                 w: 6,
                 h: 6,
                 mt: 6,
@@ -921,7 +920,7 @@ function createView({
               }),
             ])
           : box({
-              key: "inbox-item-unread-" + index,
+              key: "inbox-item-unread-" + item.id,
               w: 6,
               h: 6,
               mt: 6,
@@ -1759,6 +1758,10 @@ function createView({
     const filterCount = Object.keys(chosenFilters(inbox)).length;
     const hasQuery = !!inbox.query?.trim();
     const versions = versionsFor(visibleItems);
+    const itemVersion = (id) =>
+      versions.get(id).version +
+      (id === selected?.id ? 2 : 0) +
+      (inbox.selectedIds.has(id) ? 1 : 0);
     const selectedBulkIds = [...(inbox.selectedIds ?? [])];
     const registered = inbox.choices?.sources;
     const empty =
@@ -2054,22 +2057,23 @@ function createView({
                             version: [minute, ...visibleItems.map(({ id }) => id)],
                             rowKey: (index) => visibleItems[index]?.id ?? "load-more",
                             rowVersions: [
-                              ...visibleItems.map(
-                                ({ id }) =>
-                                  versions.get(id).version +
-                                  (id === selected?.id ? 2 : 0) +
-                                  (inbox.selectedIds.has(id) ? 1 : 0),
-                              ),
+                              ...visibleItems.map(({ id }) => itemVersion(id)),
                               ...(inbox.more ? [canLoadMore ? 1 : 0] : []),
                             ],
                             renderRow: (index) =>
                               index < visibleItems.length
                                 ? box({ w: "full", px: 10, py: 1, shrink: false }, [
-                                    inboxRow(
-                                      visibleItems[index],
-                                      index,
-                                      visibleItems[index].id === selected?.id,
-                                    ),
+                                    row({ key: "inbox-item-" + index, w: "full" }, [
+                                      chrome.memo(
+                                        "inbox-row-" + visibleItems[index].id,
+                                        [minute, itemVersion(visibleItems[index].id)],
+                                        () =>
+                                          inboxRow(
+                                            visibleItems[index],
+                                            visibleItems[index].id === selected?.id,
+                                          ),
+                                      ),
+                                    ]),
                                   ])
                                 : row({ w: "full", py: 8, justify: "center", shrink: false }, [
                                     button({
