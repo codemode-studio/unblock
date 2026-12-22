@@ -163,7 +163,7 @@ The CLI supplies the host with required extensions and built-in dependencies. Sp
 
 During startup, serve hello, status, stop and extension discovery immediately. Hold command, stream and MCP requests until loading finishes, then check authority. Bound waiting requests and fail them if the kernel stops.
 
-Run `un stop` against the kernel's own home. The [local socket adapter](apps/cli/src/local-socket-server.ts) borrows Effect's connection handling (see [license](apps/cli/LICENSE-EFFECT)) because `NodeSocketServer.make` keeps the listener and live sockets private. Drop stalled connections before the protocol waits for writes. Stop listening before disconnecting the remaining clients, so `un stop` can safely check the socket. [Lifecycle tests](apps/cli/test/lifecycle.test.ts) cover both cases. Unload extensions in reverse load order. A second termination signal or 60 seconds forces a failed exit with diagnostics.
+Run `un stop` against the kernel's own home. The [local socket adapter](apps/cli/src/local-socket-server.ts) borrows Effect's connection handling (see [license](apps/cli/LICENSE-EFFECT)) because `NodeSocketServer.make` keeps the listener and live sockets private. Drop stalled connections before the protocol waits for writes. Stop listening before disconnecting the remaining clients, so `un stop` can safely check the socket. The [stop](apps/cli/test/kernel-stop.test.ts) and [lifecycle](apps/cli/test/lifecycle.test.ts) tests cover these cases. Unload extensions in reverse load order. A second termination signal or 60 seconds forces a failed exit with diagnostics.
 
 ## Dependencies and guardrails
 
