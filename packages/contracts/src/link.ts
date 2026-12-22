@@ -20,7 +20,7 @@ export const Link = Schema.Struct({
   name: LinkName,
   /** Its kernel's key, which every call is pinned to. */
   machine: MachineId,
-  /** Its `machines.name` when it was linked, or its address's host when that was unreadable. */
+  /** What it called itself when it was linked, or its address's host when it didn't say. */
   label: DeviceName,
   /** What it granted this machine. */
   level: AccessLevel,

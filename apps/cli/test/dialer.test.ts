@@ -11,11 +11,14 @@ import type { LinksFile } from "@unblock/contracts/link";
 import { MachineId } from "@unblock/contracts/machine";
 import * as Kernel from "@unblock/kernel";
 import { Command, ExtensionContext, Registry as SdkRegistry } from "@unblock/sdk";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { capLines } from "../src/channel/lines.ts";
@@ -23,6 +26,7 @@ import * as FileSecretStore from "../src/file-secret-store.ts";
 import * as Identity from "../src/identity.ts";
 import * as NodeRemoteDialer from "../src/node-remote-dialer.ts";
 import * as NodeRemoteListener from "../src/node-remote-listener.ts";
+import * as Remote from "../src/remote.ts";
 
 const SCRATCH = NodeURL.fileURLToPath(new URL("../../../.scratch/tmp/", import.meta.url));
 const { ANSWER_LIMIT } = Kernel.RemoteDialer;
@@ -350,7 +354,7 @@ describe("the dialer", () => {
     expect(result).toEqual({ refused: "stopping", ran: 0 });
   });
 
-  it("moves to the next address only when one can't be reached", async () => {
+  it("moves past an address it can't reach or where another machine answers, and past none that refuses it", async () => {
     const result = await run(
       Effect.gen(function* () {
         const kernel = yield* start(kernelAt("kernel.key"));
@@ -367,7 +371,8 @@ describe("the dialer", () => {
             ),
           );
         const pastClosed = yield* dial([yield* closedPort, kernel.url]);
-        const wrong = yield* dial([other.url, probe.url]);
+        const pastOther = yield* dial([other.url, kernel.url]);
+        const nowhere = yield* dial([other.url, yield* closedPort]);
         const refused = yield* Effect.flatMap(dialer("stranger.key"), (each) =>
           each.dial({
             urls: [kernel.url, probe.url],
@@ -378,15 +383,92 @@ describe("the dialer", () => {
           Effect.flip,
           Effect.map((failure) => `${failure.reason} ${failure.refusal}`),
         );
-        return { pastClosed, wrong, refused, probed: probe.connections };
+        return { pastClosed, pastOther, nowhere, refused, probed: probe.connections };
       }),
     );
 
     expect(result).toEqual({
       pastClosed: "reached",
-      wrong: "wrong-machine",
+      pastOther: "reached",
+      nowhere: "cant-reach",
       refused: "refused unpaired",
       probed: 0,
     });
+  });
+
+  it("tries the next address once the first has said nothing for a quarter second, and drops the first when that one answers", async () => {
+    const result = await run(
+      Effect.gen(function* () {
+        const kernel = yield* start(kernelAt("kernel.key"));
+        yield* linked(kernel);
+        const taken = yield* Deferred.make<void>();
+        const dropped = yield* Deferred.make<void>();
+        const silent = yield* Effect.acquireRelease(
+          Effect.promise(async () => {
+            const server = NodeNet.createServer((socket) => {
+              socket.on("error", () => undefined);
+              socket.on("close", () => Deferred.doneUnsafe(dropped, Effect.void));
+              socket.resume();
+              Deferred.doneUnsafe(taken, Effect.void);
+            });
+            server.listen(0, "127.0.0.1");
+            await once(server, "listening");
+            return server;
+          }),
+          (server) => Effect.sync(() => server.close()),
+        );
+        const { port } = silent.address() as NodeNet.AddressInfo;
+        return yield* Effect.gen(function* () {
+          const dialing = yield* Effect.forkScoped(
+            Effect.flatMap(dialer(), (each) =>
+              each.dial({
+                urls: [`ws://127.0.0.1:${port}/ws`, kernel.url],
+                pin: { _tag: "Key", id: kernel.id },
+                open: { _tag: "Connect" },
+              }),
+            ),
+          );
+          yield* Deferred.await(taken);
+          yield* TestClock.adjust(Remote.HEAD_START);
+          const { url } = yield* Fiber.join(dialing);
+          yield* Deferred.await(dropped);
+          return url === kernel.url;
+        }).pipe(Effect.provide(TestClock.layer()));
+      }),
+    );
+
+    expect(result).toBe(true);
+  });
+
+  it("lets only the first address to prove its key write an opening, and waits for its answer however another ends", async () => {
+    const result = await run(
+      Effect.gen(function* () {
+        const wrote: Array<string> = [];
+        const proven = yield* Deferred.make<void>();
+        const dialing = yield* Effect.forkScoped(
+          Remote.firstOf(
+            ["ws://first", "ws://second"],
+            (url, { claim }) =>
+              Effect.gen(function* () {
+                if (url === "ws://first") yield* Deferred.await(proven);
+                if (!claim()) {
+                  yield* Effect.sleep("10 seconds");
+                  return yield* new Remote.NoAnswer({ url });
+                }
+                wrote.push(url);
+                yield* Deferred.succeed(proven, undefined);
+                yield* Effect.sleep("1 minute");
+                return url;
+              }),
+            () => false,
+          ),
+        );
+        yield* TestClock.adjust(Remote.HEAD_START);
+        yield* TestClock.adjust("1 minute");
+        return { wrote, reached: (yield* Fiber.join(dialing))._tag };
+      }).pipe(Effect.provide(TestClock.layer())),
+    );
+
+    expect(result).toEqual({ wrote: ["ws://second"], reached: "Reached" });
   });
 });

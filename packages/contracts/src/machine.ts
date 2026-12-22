@@ -83,6 +83,26 @@ export type PairingPhrase = typeof PairingPhrase.Type;
 export const PHRASE_LABEL = "EXPORTER-unblock-pairing-phrase";
 export const PHRASE_BYTES = 8;
 
+const PAIRING_LINK = /^unblock:\/\/pair\?(url=[^&#\s]+(?:&url=[^&#\s]+)*)#([a-z0-9-]+)$/;
+
+/** One invitation as a person copies or scans it: where to dial, best first, and the one-use code. */
+export const pairingLink = (urls: ReadonlyArray<string>, code: string) =>
+  `unblock://pair?${urls.map((url) => `url=${encodeURIComponent(url)}`).join("&")}#${code}`;
+
+/** Whether `text` is meant as a pairing link, so its code must stay out of a command line. */
+export const isPairingLink = (text: string) => text.trim().startsWith("unblock://pair");
+
+/** What a pairing link holds, or undefined when `text` isn't a whole one. */
+export const readPairingLink = (text: string) => {
+  const [, query = "", code = ""] = PAIRING_LINK.exec(text.trim()) ?? [];
+  if (code === "") return undefined;
+  try {
+    return { urls: query.split("&").map((each) => decodeURIComponent(each.slice(4))), code };
+  } catch {
+    return undefined;
+  }
+};
+
 /** The phrase a person compares on both screens, from one side's exporter output. */
 export const phraseOf = (binding: Uint8Array): PairingPhrase => {
   const letters = base32(binding.subarray(0, PHRASE_BYTES)).toUpperCase();

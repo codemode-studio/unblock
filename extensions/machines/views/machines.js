@@ -32,11 +32,13 @@ const {
   windowDrag,
   control,
 } = require("./view");
+const rpc = require("./rpc");
 const { ago } = require("./time");
 
 const levels = Object.fromEntries(
   Object.entries(accessLevels).map(([level, option]) => [level, option.title]),
 );
+const SHARED_ADDRESSES = 4;
 const errors = {
   pair: "Couldn’t generate a pairing code.",
   approve: "Couldn’t approve the request.",
@@ -302,7 +304,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
       if (panel === target && !target?.item && target) {
         target.error =
           action === "link"
-            ? "Couldn’t connect. Check the address and ask for a fresh link."
+            ? rpc.reason(frame.error, "Couldn’t connect. Ask for a fresh link and try again.")
             : action === "revokeInvitation"
               ? "Couldn’t revoke the link."
               : errors[action];
@@ -494,34 +496,23 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
         panel: form,
       };
     }
+    const others =
+      current.id === "host"
+        ? []
+        : entries.filter((r) => r.address && r.id !== "host" && r.id !== current.id);
+    const urls = [endpoint, ...others.map((r) => r.address.url)].slice(0, SHARED_ADDRESSES);
     const link =
       valid && !changed && endpoint
-        ? "unblock://pair?url=" + encodeURIComponent(endpoint) + "#" + invitation.code
+        ? "unblock://pair?" +
+          urls.map((url) => "url=" + encodeURIComponent(url)).join("&") +
+          "#" +
+          invitation.code
         : null;
     const until = valid ? new Date(invitation.expiresAt) : null;
     const waiting = endpoint && !link && !form.error && !form.stopped;
     function connect() {
       if (busy) return;
-      const value = (form.text ?? "").trim();
-      if (value.startsWith("unblock://pair?") && value.includes("#un1-")) {
-        form.error =
-          "This invitation can’t link machines. Create a link with a different access level.";
-        return;
-      }
-      const parsed = /^unblock:\/\/pair\?url=([^#]+)#((?:ui1|ul1)-[a-z2-7]{26}-[a-z2-7]{16})$/.exec(
-        value,
-      );
-      let url;
-      try {
-        url = parsed && decodeURIComponent(parsed[1]);
-      } catch {
-        url = null;
-      }
-      if (!parsed || !/^wss?:\/\/(?:\[[\da-fA-F:.]+\]|[\w.-]+):\d{1,5}\/ws$/.test(url)) {
-        form.error = "Paste a machine link from Share.";
-        return;
-      }
-      run("link", { candidates: [{ url, route: "direct" }], code: parsed[2] });
+      run("link", { link: (form.text ?? "").trim() });
     }
     const copy = (id, name, text, symbol) =>
       copyText({ text }, [

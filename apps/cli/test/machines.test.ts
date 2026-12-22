@@ -9,7 +9,7 @@ import * as NodeURL from "node:url";
 
 import * as KernelClient from "@unblock/client";
 import type { ExtensionStatus } from "@unblock/contracts/extension";
-import { Reply } from "@unblock/contracts/machine";
+import { pairingLink, Reply } from "@unblock/contracts/machine";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -668,6 +668,8 @@ describe("the un command as a remote client", () => {
       pairing: [
         expect.stringMatching(/^Pairs one device at auto until \d\d:\d\d:\d\d\.$/),
         `On the device: un connect ${url}`,
+        "Or run `un connect -` there and paste this link:",
+        pairingLink([url], code),
         "",
       ],
       pairingNote:

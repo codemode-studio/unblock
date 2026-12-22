@@ -17,8 +17,12 @@ import {
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import * as Socket from "effect/socket/Socket";
 import { createWebSocketStream, WebSocket } from "ws";
 
@@ -221,7 +225,8 @@ const DEADLINE = "10 seconds";
  * a client for its protocol, all for as long as the scope stays open. The
  * machine has `DEADLINE` to answer, and `reachWithin`, when given, to take
  * the WebSocket; only the wait for a person's decision after `Waiting` is longer.
- * With `answerLimit`, an answer line longer than that ends the connection,
+ * With `claim`, nothing is written, and no answer comes, unless it says this is
+ * the connection to use. With `answerLimit`, an answer line longer than that ends the connection,
  * and `cut` says so afterwards.
  */
 export const connect = Effect.fnUntraced(function* (options: {
@@ -230,6 +235,7 @@ export const connect = Effect.fnUntraced(function* (options: {
   readonly pin: Pin;
   readonly open: Open | ((kernel: KeyId) => Open | undefined);
   readonly reachWithin?: Duration.Input | undefined;
+  readonly claim?: () => boolean;
   readonly waiting?: (phrase: PairingPhrase) => Effect.Effect<void>;
   readonly answerLimit?: number | undefined;
 }) {
@@ -254,6 +260,7 @@ export const connect = Effect.fnUntraced(function* (options: {
     const channel = yield* secure(url, context, options.pin, () => {
       reached = true;
     });
+    if (options.claim?.() === false) return yield* Effect.never;
     const chosen = typeof options.open === "function" ? options.open(channel.kernel) : options.open;
     if (chosen === undefined) {
       channel.tls.destroy();
@@ -303,28 +310,94 @@ export const connect = Effect.fnUntraced(function* (options: {
 
 /** How long each address but the last gets to take the WebSocket when several are tried. */
 export const REACH_EACH = "3 seconds";
+/** How long an address has to prove its key before the next one is tried beside it. */
+export const HEAD_START = "250 millis";
+
+/** What `firstOf` gives each attempt, for `connect`. */
+export interface Turn {
+  readonly reachWithin: Duration.Input | undefined;
+  /** Whether this attempt is the one that may write its opening: only the first to ask is. */
+  readonly claim: () => boolean;
+}
 
 /**
- * Tries `urls` in order, giving each but the last `REACH_EACH` to answer,
- * and moves past a failure only when `moveOn` accepts it. Gives the first
- * success with the failures passed on the way, or every failure.
+ * Tries `urls` in order, starting the next when one fails in a way `moveOn`
+ * accepts or takes longer than `HEAD_START`. The first to prove its key claims
+ * the turn, and it alone writes an opening, so a code or a call goes to one
+ * address however many were dialed. Gives the first success with the failures
+ * passed on the way, or every failure. Only the attempt that succeeded stays open.
  */
 export const firstOf = <A, E, R>(
   urls: ReadonlyArray<string>,
-  attempt: (url: string, reachWithin: Duration.Input | undefined) => Effect.Effect<A, E, R>,
+  attempt: (url: string, turn: Turn) => Effect.Effect<A, E, R>,
   moveOn: (error: E) => boolean,
 ) =>
   Effect.gen(function* () {
-    const passed: Array<{ readonly url: string; readonly error: E }> = [];
-    for (const [index, url] of urls.entries()) {
-      const result = yield* Effect.result(
-        attempt(url, index < urls.length - 1 ? REACH_EACH : undefined),
+    const outer = yield* Effect.scope;
+    const ended = yield* Queue.unbounded<{
+      readonly index: number;
+      readonly scope: Scope.Closeable;
+      readonly exit: Exit.Exit<A, E>;
+    }>();
+    const open = new Set<Scope.Closeable>();
+    const failures: Array<{ readonly url: string; readonly error: E } | undefined> = urls.map(
+      () => undefined,
+    );
+    const passed = () => failures.filter((failure) => failure !== undefined);
+    let claimed: number | undefined;
+    let started = 0;
+
+    const start = Effect.gen(function* () {
+      const index = started++;
+      const scope = yield* Scope.fork(outer);
+      open.add(scope);
+      yield* attempt(urls[index]!, {
+        reachWithin: index < urls.length - 1 ? REACH_EACH : undefined,
+        claim: () => {
+          claimed ??= index;
+          return claimed === index;
+        },
+      }).pipe(
+        Scope.provide(scope),
+        Effect.exit,
+        Effect.flatMap((exit) => Queue.offer(ended, { index, scope, exit })),
+        Effect.forkIn(scope),
       );
-      if (result._tag === "Success") {
-        return { _tag: "Reached" as const, url, value: result.success, passed };
+    });
+    const close = (scope: Scope.Closeable) =>
+      Effect.andThen(
+        Effect.sync(() => open.delete(scope)),
+        Scope.close(scope, Exit.void),
+      );
+
+    while (open.size > 0 || started < urls.length) {
+      if (open.size === 0) yield* start;
+      const next =
+        claimed === undefined && started < urls.length
+          ? yield* Queue.take(ended).pipe(Effect.timeoutOption(HEAD_START))
+          : Option.some(yield* Queue.take(ended));
+      if (Option.isNone(next)) {
+        if (claimed === undefined) yield* start;
+        continue;
       }
-      if (!moveOn(result.failure)) return yield* Effect.fail(result.failure);
-      passed.push({ url, error: result.failure });
+      const { index, scope, exit } = next.value;
+      const url = urls[index]!;
+      if (Exit.isSuccess(exit)) {
+        open.delete(scope);
+        yield* Effect.forEach([...open], close, { discard: true });
+        return { _tag: "Reached" as const, url, value: exit.value, passed: passed() };
+      }
+      const failure = Exit.findErrorOption(exit);
+      if (
+        Option.isNone(failure) ||
+        claimed === index ||
+        (claimed === undefined && !moveOn(failure.value))
+      ) {
+        yield* Effect.forEach([...open], close, { discard: true });
+        return yield* Effect.failCause(exit.cause);
+      }
+      failures[index] = { url, error: failure.value };
+      yield* close(scope);
     }
-    return { _tag: "Unreached" as const, passed };
+    return { _tag: "Unreached" as const, passed: passed() };
   });

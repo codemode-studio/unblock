@@ -60,6 +60,8 @@ export interface Dialed {
   readonly machine: MachineId;
   readonly accepted: Accepted;
   readonly url: string;
+  /** What the other machine calls itself, or undefined when it doesn't say. */
+  readonly name: Effect.Effect<string | undefined>;
   /** Writes one command's request and waits for its answer. */
   readonly invoke: (
     id: string,
@@ -79,9 +81,9 @@ export class RemoteDialer extends Context.Service<
   RemoteDialer,
   {
     /**
-     * Tries `urls` in order, moving past one only when it can't be reached,
-     * and sends `open` to the first whose key matches `pin`. The scope owns
-     * the connection.
+     * Tries `urls` best first, moving past one that is slow, can't be reached
+     * or proves another key, and sends `open` to the first whose key matches
+     * `pin`, and to no other. The scope owns the connection.
      */
     readonly dial: (options: {
       readonly urls: ReadonlyArray<string>;

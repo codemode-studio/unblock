@@ -101,13 +101,24 @@ export const givenCode = Effect.suspend(() => {
   return pipedCode(process.stdin);
 });
 
+/** What is typed at a prompt that does not echo, when stdin is a terminal. */
+const typed = (question: string) =>
+  Effect.suspend(() =>
+    process.stdin.isTTY
+      ? asked(question).pipe(
+          Effect.flatMap((text) =>
+            text === "" ? Effect.fail(new CodeNotGiven()) : Effect.succeed(text),
+          ),
+        )
+      : Effect.fail(new CodeNotGiven()),
+  );
+
 /** The pairing code typed at a prompt that does not echo, when stdin is a terminal. */
-export const typedCode = Effect.suspend(() =>
-  process.stdin.isTTY
-    ? asked("Pairing code from `un pair` on the machine: ").pipe(
-        Effect.flatMap((code) =>
-          code === "" ? Effect.fail(new CodeNotGiven()) : Effect.succeed(code),
-        ),
-      )
-    : Effect.fail(new CodeNotGiven()),
+export const typedCode = typed("Pairing code from `un pair` on the machine: ");
+
+/** The pairing link given as `givenCode` takes a code, or typed at a prompt that does not echo. */
+export const pairingLinkText = Effect.flatMap(givenCode, (given) =>
+  given === undefined
+    ? typed("Pairing link from Share or `un pair` on the machine: ")
+    : Effect.succeed(given),
 );

@@ -53,7 +53,7 @@ const CANDIDATES_LIMIT = 8;
 /** From writing a request to its answer: `threads.wait`'s 300 seconds fit. */
 export const CALL_DEADLINE = "330 seconds";
 const LEAVE_DEADLINE = "10 seconds";
-const STATUS_DEADLINE = "10 seconds";
+const NAME_DEADLINE = "10 seconds";
 
 export class LinksConfig extends Context.Service<
   LinksConfig,
@@ -84,7 +84,6 @@ export class Links extends Context.Service<
 
 const ADDRESS = /^wss?:\/\/(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]+):[0-9]{1,5}\/ws$/;
 const decodeFile = Schema.decodeUnknownEffect(Schema.fromJsonString(LinksFile));
-const decodeStatus = Schema.decodeUnknownOption(Schema.Struct({ name: DeviceName }));
 const isLinkName = Schema.is(LinkName);
 const isDeviceName = Schema.is(DeviceName);
 const isInviteCode = Schema.is(InviteCode);
@@ -107,6 +106,15 @@ const nameFrom = (label: string) => {
     .replace(/^-+|-+$/g, "")
     .slice(0, 63);
   return isLinkName(slug) ? slug : "machine";
+};
+
+/** `wanted`, or with the first number after it that no other machine's link is named. */
+const freeName = (wanted: LinkName, others: ReadonlyArray<Link>) => {
+  const taken = new Set<string>(others.map((link) => link.name));
+  if (!taken.has(wanted)) return wanted;
+  let number = 2;
+  while (taken.has(`${wanted.slice(0, 60)}-${number}`)) number += 1;
+  return `${wanted.slice(0, 60)}-${number}`;
 };
 
 const hostOf = (url: string) => {
@@ -436,19 +444,13 @@ const make = Effect.gen(function* () {
           return yield* notSent("refused", "that is this machine. A machine can't link to itself.");
         }
         if (dialed.accepted.kind !== "link") return yield* notSent("old-kernel", "");
-        const status = yield* dialed
-          .invoke("machines.status", {}, { level: dialed.accepted.level })
-          .pipe(
-            Effect.timeoutOption(STATUS_DEADLINE),
-            Effect.map(Option.flatMap(decodeStatus)),
-            Effect.orElseSucceed(() => Option.none()),
-          );
-        const label = Option.match(status, {
-          onNone: () => hostOf(dialed.url),
-          onSome: ({ name }) => name,
-        });
+        const label = yield* dialed.name.pipe(
+          Effect.timeoutOption(NAME_DEADLINE),
+          Effect.map(Option.filter(isDeviceName)),
+          Effect.map(Option.getOrElse(() => hostOf(dialed.url))),
+        );
         const before = records.find((each) => each.machine === dialed.machine);
-        const name = options.name ?? before?.name ?? nameFrom(label);
+        const name = options.name ?? before?.name ?? freeName(nameFrom(label), records);
         const now = yield* Clock.currentTimeMillis;
         const answered = candidates.find((candidate) => candidate.url === dialed.url);
         const ordered = [

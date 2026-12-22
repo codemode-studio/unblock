@@ -15,8 +15,10 @@ import {
   MachineId,
   NearbyMachine,
   PairingCode,
+  pairingLink,
   PendingRequest,
   type ProbeResult,
+  readPairingLink,
   RequestId,
   RouteAddress,
   RouteId,
@@ -159,6 +161,8 @@ const Pair = Command.make("machines.pair", {
     kinds: Schema.optional(Schema.Array(DeviceKind)),
     url: Schema.optional(Schema.String),
     addresses: Schema.optional(Schema.Array(RouteAddress)),
+    /** The code with every address another machine can dial, for `machines.link` or `un connect -`. */
+    link: Schema.optional(Schema.String),
   }),
 });
 
@@ -235,12 +239,15 @@ const Call = Command.make("machines.call", {
 const Link = Command.make("machines.link", {
   title: "Link to a machine",
   description:
-    "Links this machine to another with a code from `un pair --level <level>` there, dialing candidates in order. Every agent here can then run commands there through machines.call. Only a person at this machine can link.",
+    "Links this machine to another with a pairing link from Share or `un pair --level <level>` there, or with its code and the candidates to dial, best first. Every agent here can then run commands there through machines.call. Only a person at this machine can link.",
   access: "admin",
   expose: ["palette", "cli"],
   input: Schema.Struct({
-    candidates: Schema.Array(Schema.Struct({ url: Schema.String, route: Schema.String })),
-    code: Schema.Union([InviteCode, LinkCode]),
+    link: Schema.optional(Schema.String),
+    candidates: Schema.optional(
+      Schema.Array(Schema.Struct({ url: Schema.String, route: Schema.String })),
+    ),
+    code: Schema.optional(Schema.Union([InviteCode, LinkCode])),
     name: Schema.optional(LinkName),
   }),
   output: Schema.Struct({
@@ -289,6 +296,8 @@ const withoutApproverFields = ({
 
 const DISCOVER_DEADLINE = "10 seconds";
 const NEARBY_PER_ROUTE = 256;
+/** As many addresses as a link keeps. */
+const LINK_ADDRESSES = 8;
 const decodeCandidate = Schema.decodeUnknownOption(Route.Candidate);
 const decodeProblem = Schema.decodeUnknownOption(
   Schema.Struct({ reason: RouteProblem, message: Schema.String }),
@@ -501,6 +510,8 @@ export default Extension.make({
         yield* follow;
         const listen = yield* listeners.listenStatus;
         const addresses = yield* listeners.addresses(by.device !== undefined);
+        const remote = addresses.filter(({ url }) => !Listeners.isLoopback(url));
+        const dialable = (remote.length > 0 ? remote : addresses).map(({ url }) => url);
         const kinds: ReadonlyArray<DeviceKind> = Schema.is(InviteCode)(pairing.code)
           ? ["client", "link"]
           : Schema.is(LinkCode)(pairing.code)
@@ -509,6 +520,9 @@ export default Extension.make({
         return {
           ...pairing,
           kinds,
+          ...(dialable.length === 0
+            ? {}
+            : { link: pairingLink(dialable.slice(0, LINK_ADDRESSES), pairing.code) }),
           ...(listen._tag === "Listening" ? { url: listen.url } : {}),
           addresses,
         };
@@ -566,8 +580,41 @@ export default Extension.make({
         return { machine: link.machine, output };
       }).pipe(Effect.mapError(failure)),
     );
-    yield* Command.handle(Link, ({ candidates, code, name }, by) =>
+    const invited = ({ link, candidates, code }: typeof Link.input.Type) =>
       Effect.gen(function* () {
+        if (link === undefined) {
+          return candidates === undefined || code === undefined
+            ? yield* new Command.Failure({
+                reason: "Pass link, or code with the candidates to dial.",
+              })
+            : { candidates, code };
+        }
+        const read = readPairingLink(link);
+        if (read === undefined) {
+          return yield* new Command.Failure({
+            reason:
+              "That isn't a whole pairing link. Copy it again from Share on the other machine.",
+          });
+        }
+        if (Schema.is(PairingCode)(read.code)) {
+          return yield* new Command.Failure({
+            reason:
+              "That link pairs a device only. Share the other machine again with an access level that can link machines.",
+          });
+        }
+        if (!Schema.is(InviteCode)(read.code) && !Schema.is(LinkCode)(read.code)) {
+          return yield* new Command.Failure({
+            reason: "That link has no pairing code. Copy it again from Share on the other machine.",
+          });
+        }
+        return {
+          candidates: read.urls.map((url) => ({ url, route: "given" })),
+          code: read.code,
+        };
+      });
+    yield* Command.handle(Link, ({ name, ...invitation }, by) =>
+      Effect.gen(function* () {
+        const { candidates, code } = yield* invited(invitation);
         const as = yield* Setting.get(Name);
         return yield* links.link({ candidates, code, name, as, by });
       }).pipe(Effect.mapError(failure)),

@@ -188,13 +188,13 @@ const connectTo = (target: string, space?: string) =>
     const urls = KnownMachines.addressesOf(machine).map((address) => address.url);
     const found = yield* Remote.firstOf(
       urls,
-      (url, reachWithin) =>
+      (url, turn) =>
         Remote.connect({
           url,
           key,
           pin: { _tag: "Key", id: machine.id },
           open: { _tag: "Connect" },
-          reachWithin,
+          ...turn,
         }),
       (error) => error._tag === "CantReach" || error._tag === "WrongMachine",
     ).pipe(

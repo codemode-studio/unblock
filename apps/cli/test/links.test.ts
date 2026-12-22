@@ -1,14 +1,18 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
+import * as NodeNet from "node:net";
 import * as NodePath from "node:path";
 import * as NodeReadline from "node:readline";
 import * as NodeURL from "node:url";
 
 import * as KernelClient from "@unblock/client";
+import { CREDENTIAL_HEADER } from "@unblock/contracts/kernel";
 import type { ExtensionStatus } from "@unblock/contracts/extension";
+import { pairingLink } from "@unblock/contracts/machine";
 import type { SettingsUiSnapshot } from "@unblock/contracts/setting";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -24,6 +28,7 @@ import "./fake-codex.ts";
 import "./fake-tailscale.ts";
 import { connect } from "./http-mcp.ts";
 import { forwarding } from "./relay.ts";
+import { steadyPort } from "./steady-port.ts";
 import { runOptions } from "./test-signal.ts";
 
 const REPO = NodeURL.fileURLToPath(new URL("../../../", import.meta.url));
@@ -120,11 +125,15 @@ const installExtensions = (home: string) => {
 
 /**
  * A kernel on a new home named `name`, logging at debug, with the scripted
- * agent, listening on 127.0.0.1 at a free port and calling itself `name`.
+ * agent, listening on 127.0.0.1 at `port` and calling itself `name`. With
+ * `home`, it runs again there with the settings that home has.
  */
-const startKernel = async (name: string) => {
-  const home = newHome(name);
-  installExtensions(home);
+const startKernel = async (
+  name: string,
+  { home = newHome(name), port = 0 }: { readonly home?: string; readonly port?: number } = {},
+) => {
+  const again = NodeFS.existsSync(NodePath.join(home, "project"));
+  if (!again) installExtensions(home);
   const child = NodeChildProcess.spawn(process.execPath, [MAIN, "serve", "--log-level", "debug"], {
     env: { ...process.env, UNBLOCK_HOME: home },
     stdio: ["ignore", "pipe", "inherit"],
@@ -168,18 +177,20 @@ const startKernel = async (name: string) => {
   const url = await run(
     Effect.gen(function* () {
       yield* active(["threads", "scripted", "machines", "notes"]);
-      yield* invoke("settings.set", { id: "machines.name", value: name });
-      yield* invoke("settings.set", {
-        id: "machines.listen",
-        value: { enabled: true, host: "127.0.0.1", port: 0 },
-      });
+      if (!again) {
+        yield* invoke("settings.set", { id: "machines.name", value: name });
+        yield* invoke("settings.set", {
+          id: "machines.listen",
+          value: { enabled: true, host: "127.0.0.1", port },
+        });
+      }
       const { listen } = yield* invoke<{ listen: { url?: string } }>("machines.status");
       return listen.url ?? "";
     }),
   );
   const { machine } = await run(invoke<{ machine: string }>("machines.status"));
   const folder = NodePath.join(home, "project");
-  NodeFS.mkdirSync(folder);
+  NodeFS.mkdirSync(folder, { recursive: true });
   return { name, home, url, machine, folder, process: child, log, logged, run };
 };
 
@@ -336,26 +347,33 @@ const readThread = (answer: { readonly text: string }) =>
 const admitted = (kernel: Kernel) =>
   kernel.log.filter((line) => line.includes('message="Remote connection admitted"')).length;
 
+/** The protocol client of a new device, or a new link, paired with `kernel` at `level`. */
+const pairedClient = (kernel: Kernel, kind: "client" | "link", level: string) =>
+  Effect.gen(function* () {
+    const { code } = yield* invoke<{ code: string }>("machines.pair", { kind, level });
+    const key = yield* Effect.orDie(
+      Identity.load(NodePath.join(kernel.home, "readers", `${kind}-${level}.key`)),
+    );
+    const reached = yield* Effect.orDie(
+      Remote.connect({
+        url: kernel.url,
+        key,
+        pin: { _tag: "Code", fingerprint: code.split("-")[1] ?? "" },
+        open: { _tag: "Redeem", code, name: `reader-${kind}` },
+      }),
+    );
+    return Context.get(reached.client, KernelClient.KernelClient);
+  });
+
 /** What `machines.links` on `kernel` shows a new client device, or a new full-access link, paired there. */
 const linksSeenBy = (kernel: Kernel, kind: "client" | "link") =>
   kernel.run(
     Effect.gen(function* () {
-      const { code } = yield* invoke<{ code: string }>("machines.pair", {
-        ...(kind === "link" ? { kind } : {}),
-        level: kind === "link" ? "full-access" : "read-only",
-      });
-      const key = yield* Effect.orDie(
-        Identity.load(NodePath.join(kernel.home, "readers", `${kind}.key`)),
+      const remote = yield* pairedClient(
+        kernel,
+        kind,
+        kind === "link" ? "full-access" : "read-only",
       );
-      const reached = yield* Effect.orDie(
-        Remote.connect({
-          url: kernel.url,
-          key,
-          pin: { _tag: "Code", fingerprint: code.split("-")[1] ?? "" },
-          open: { _tag: "Redeem", code, name: `reader-${kind}` },
-        }),
-      );
-      const remote = Context.get(reached.client, KernelClient.KernelClient);
       // machines.links declares this output's Schema on the kernel's side.
       return (yield* remote["command.invoke"]({ id: "machines.links", input: {} })) as {
         links: ReadonlyArray<object>;
@@ -459,6 +477,8 @@ describe("links between kernels", () => {
           `On the other machine: un link ${b.url}`,
           "Its agents will run commands here at up to auto-accept-edits, on threads it starts in folders listed in threads.linkFolders.",
           "Below full access, a person here approves each shell command those agents run.",
+          "Or run `un link -` there and paste this link:",
+          pairingLink([b.url], code),
           "",
         ],
         onCommandLine: [1, `\nERROR\n  Unexpected positional argument: "${code}"\n`],
@@ -466,7 +486,7 @@ describe("links between kernels", () => {
           "Linked to bot-box at auto-accept-edits.\nEvery agent on this machine can now run commands on bot-box, up to the lower of its own level and auto-accept-edits.\n",
         there: [{ id: a.machine, name: "fsearch", kind: "link" }],
         listed: [
-          { name: "bot-box", machine: b.machine, label: "127.0.0.1", level: "auto-accept-edits" },
+          { name: "bot-box", machine: b.machine, label: "bot-box", level: "auto-accept-edits" },
         ],
         links: true,
         created: b.machine,
@@ -486,7 +506,7 @@ describe("links between kernels", () => {
       const byLink = await linksSeenBy(a, "link");
       const summary = {
         name: "bot-box",
-        label: "127.0.0.1",
+        label: "bot-box",
         level: "auto-accept-edits",
         ended: false,
       };
@@ -587,6 +607,8 @@ describe("links between kernels", () => {
           "Its agents will run commands here at up to full-access, in any folder.",
           "At full-access those agents run shell commands here without asking, and a shell reaches Unblock and its home folder as you:",
           "link at full-access only a machine you trust as you trust this one.",
+          "Or run `un link -` there and paste this link:",
+          pairingLink([c.url], pairing.stdout.split("\n")[0] ?? ""),
           "",
         ],
         read: person,
@@ -1194,6 +1216,71 @@ describe("a link's life", () => {
     });
   });
 
+  it("lists to a link only commands it may call", SLOW, async () => {
+    for (const level of ["read-only", "auto-accept-edits", "full-access"]) {
+      const commands = await b.run(
+        Effect.flatMap(pairedClient(b, "link", level), (client) => client["command.list"]()),
+      );
+      expect(commands.map(({ id }) => id as string)).toContain("threads.list");
+      expect(
+        commands.filter(({ expose }) => !expose.includes("agent") && !expose.includes("link")),
+      ).toEqual([]);
+    }
+  });
+
+  it(
+    "ends what the agent of a thread the link started is watching when the link is narrowed, and again when it is forgotten",
+    SLOW,
+    async () => {
+      const repo = repository(b, "watched");
+      await link(a, b, "auto-accept-edits");
+      const threadId = await a.run(
+        Effect.gen(function* () {
+          const created = yield* call<{ threadId: string }>("bot-box", "threads.create", {
+            folder: repo,
+            modelSelection: scripted,
+            accessMode: "auto-accept-edits",
+          });
+          yield* call("bot-box", "threads.send", { threadId: created.threadId, text: "Watch" });
+          return created.threadId;
+        }),
+      );
+      const ended = await b.run(
+        Effect.gen(function* () {
+          const turn = yield* nextTurn(threadId);
+          const token = turn.mcp!.authorization.slice("Bearer ".length);
+          const client = yield* KernelClient.KernelClient;
+          const watching = Effect.gen(function* () {
+            const first = yield* Deferred.make<void>();
+            const watch = yield* Effect.forkScoped(
+              client["stream.subscribe"](
+                { id: "threads.shell", input: {} },
+                { headers: { [CREDENTIAL_HEADER]: token } },
+              ).pipe(
+                Stream.runForEach(() => Deferred.succeed(first, undefined)),
+                why,
+              ),
+            );
+            yield* Deferred.await(first);
+            return watch;
+          });
+          const beforeNarrowing = yield* watching;
+          yield* invoke("machines.narrow", { device: a.machine, level: "read-only" });
+          const narrowed = yield* Fiber.join(beforeNarrowing);
+          const beforeForgetting = yield* watching;
+          yield* invoke("machines.forget", { device: a.machine });
+          return { narrowed, forgotten: yield* Fiber.join(beforeForgetting) };
+        }),
+      );
+
+      expect(ended).toEqual({
+        narrowed:
+          "threads.shell ended because the access of the link behind it changed. Subscribe again.",
+        forgotten: "The link from fsearch that started this work was removed.",
+      });
+    },
+  );
+
   it(
     "says a call may have run when its connection ends while it is out, then that nothing was sent, and unlinks here alone once the other machine stops",
     SLOW,
@@ -1243,6 +1330,137 @@ describe("a link's life", () => {
         unlinked:
           "Unlinked bot-box here. It didn't answer, so it lists fsearch until that link expires after thirty days unused, or until its owner forgets it there.\n",
         here: [],
+      });
+    },
+  );
+});
+
+describe("one pairing link", () => {
+  it(
+    "pairs a device or links a machine from one paste, past an address another machine has now, and keeps every address so a call takes the next when one goes",
+    SLOW,
+    async () => {
+      const [a, b, other] = await Promise.all([
+        startKernel("fsearch"),
+        startKernel("bot-box"),
+        startKernel("monodrive"),
+      ]);
+      const device = newHome("device");
+      const relay = await forwarding(b.url);
+      const shared = async (level: string, ...urls: ReadonlyArray<string>) => {
+        const said = (await un(b.home, ["pair", "--level", level])).stdout.split("\n");
+        expect(said.at(-2)).toBe(pairingLink([b.url], said[0]!));
+        return pairingLink([...urls, b.url], said[0]!);
+      };
+
+      const invitation = await shared("read-only", other.url, relay.url);
+      const linked = await un(a.home, ["link", "-"], `${invitation}\n`);
+      const { links } = await unRun<{
+        links: ReadonlyArray<{ name: string; addresses: ReadonlyArray<{ url: string }> }>;
+      }>(a.home, "machines.links");
+      await relay.close();
+      const afterRelay = await a.run(
+        call<{ threads: ReadonlyArray<unknown> }>("bot-box", "threads.list"),
+      );
+      const used = await un(device, ["connect", "-"], `${invitation}\n`);
+      const connected = await un(
+        device,
+        ["connect", "-"],
+        `${await shared("full-access", other.url)}\n`,
+      );
+      const ran = await un(device, ["run", "--machine", "bot-box", "machines.status"]);
+      const onCommandLine = await un(device, ["connect", invitation]);
+      const cut = await un(a.home, ["link", "-"], `${invitation.split("#")[0]}\n`);
+      const { link: deviceOnly } = await b.run(
+        invoke<{ link: string }>("machines.pair", { kind: "client", level: "read-only" }),
+      );
+      const refused = await a.run(why(invoke("machines.link", { link: deviceOnly })));
+
+      expect({
+        linked: linked.stdout.split("\n")[0],
+        saved: links.map(({ name, addresses }) => [
+          name,
+          addresses.map(({ url }) => url).toSorted(),
+        ]),
+        afterRelay: Array.isArray(afterRelay.threads),
+        used,
+        connected: connected.stdout,
+        ran: ran.code,
+        onCommandLine,
+        cut: cut.stderr,
+        refused,
+      }).toEqual({
+        linked: "Linked to bot-box at read-only.",
+        saved: [["bot-box", [other.url, relay.url, b.url].toSorted()]],
+        afterRelay: true,
+        used: {
+          code: 1,
+          stdout: "",
+          stderr: "This pairing code isn't valid. Make a new one with `un pair` on the machine.\n",
+        },
+        connected:
+          "Paired with bot-box as bot-box, at full-access. Use it with --machine bot-box.\n",
+        ran: 0,
+        onCommandLine: {
+          code: 1,
+          stdout: "",
+          stderr:
+            "A pairing link holds a one-use code, and other programs can read a command line. Put - in its place, and paste the link when asked or pipe it in.\n",
+        },
+        cut: "That isn't a whole pairing link. Copy it again from Share or `un pair` on the machine.\n",
+        refused:
+          "machines.link failed: That link pairs a device only. Share the other machine again with an access level that can link machines.",
+      });
+    },
+  );
+});
+
+describe("a machine that stops and comes back", () => {
+  it(
+    "keeps its links and devices, and listens again once the program that took its port meanwhile lets go",
+    SLOW,
+    async () => {
+      const port = await steadyPort(23_000);
+      const [a, b] = await Promise.all([startKernel("fsearch"), startKernel("bot-box", { port })]);
+      await link(a, b, "auto-accept-edits");
+      const device = newHome("device");
+      const { link: invitation } = await b.run(
+        invoke<{ link: string }>("machines.pair", { level: "read-only" }),
+      );
+      expect((await un(device, ["connect", "-"], `${invitation}\n`)).code).toBe(0);
+
+      await un(b.home, ["stop"]);
+      const offline = await a.run(why(call("bot-box", "threads.list")));
+      const taking = NodeNet.createServer((socket) => socket.destroy());
+      await new Promise<void>((resolve) => taking.listen(port, "127.0.0.1", resolve));
+      const back = await startKernel("bot-box", { home: b.home });
+      const listen = () =>
+        back.run(
+          Effect.map(
+            invoke<{ listen: { _tag: string } }>("machines.status"),
+            (status) => status.listen._tag,
+          ),
+        );
+      const whileTaken = await listen();
+      await new Promise((resolve) => taking.close(resolve));
+      const freed = await listen();
+      const listed = await a.run(
+        call<{ threads: ReadonlyArray<unknown> }>("bot-box", "threads.list"),
+      );
+      const fromDevice = await un(device, ["run", "--machine", "bot-box", "threads.list"]);
+
+      expect({
+        offline,
+        whileTaken,
+        freed,
+        listed: Array.isArray(listed.threads),
+        fromDevice: fromDevice.code,
+      }).toEqual({
+        offline: `machines.call failed: Nothing was sent to bot-box: it didn't answer at ${b.url}. If it moved, link it again with a new code: \`un link <new address>\`.`,
+        whileTaken: "Failed",
+        freed: "Listening",
+        listed: true,
+        fromDevice: 0,
       });
     },
   );

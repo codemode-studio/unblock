@@ -1,4 +1,5 @@
 import * as KernelClient from "@unblock/client";
+import { PROTOCOL_VERSION } from "@unblock/contracts/kernel";
 import { RemoteDialer } from "@unblock/kernel";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -43,10 +44,13 @@ const failed = (urls: ReadonlyArray<string>, error: Failure) => {
   });
 };
 
+/** An address nothing was written to, since nothing answered there or another machine did. */
+const elsewhere = (error: Failure) => error._tag === "CantReach" || error._tag === "WrongMachine";
+
 /**
  * Dials other kernels with this kernel's `key`: `Remote.connect` at each
- * address in turn, moving past one only when it can't be reached, with every
- * answer line cut at `ANSWER_LIMIT`.
+ * address, moving past one that can't be reached or where another machine
+ * answers, with every answer line cut at `ANSWER_LIMIT`.
  */
 export const layer = (key: KeyPair) =>
   Layer.succeed(RemoteDialer.RemoteDialer, {
@@ -55,7 +59,7 @@ export const layer = (key: KeyPair) =>
         let openingAt: string | undefined;
         const found = yield* Remote.firstOf(
           urls,
-          (url, reachWithin) =>
+          (url, turn) =>
             Remote.connect({
               url,
               key,
@@ -64,10 +68,10 @@ export const layer = (key: KeyPair) =>
                 openingAt = url;
                 return open;
               },
-              reachWithin,
+              ...turn,
               answerLimit: ANSWER_LIMIT,
             }),
-          (error) => error._tag === "CantReach",
+          elsewhere,
         ).pipe(
           Effect.mapError((error) => failed(urls, error)),
           Effect.timeoutOrElse({
@@ -87,7 +91,9 @@ export const layer = (key: KeyPair) =>
         if (found._tag === "Unreached") {
           return yield* failed(
             urls,
-            found.passed.at(-1)?.error ?? new Remote.CantReach({ url: urls.join(", ") }),
+            found.passed.find(({ error }) => error._tag === "CantReach")?.error ??
+              found.passed.at(-1)?.error ??
+              new Remote.CantReach({ url: urls.join(", ") }),
           );
         }
         const { url, value } = found;
@@ -96,6 +102,10 @@ export const layer = (key: KeyPair) =>
           machine: value.kernel,
           accepted: value.accepted,
           url,
+          name: client["kernel.hello"]({ protocol: PROTOCOL_VERSION }).pipe(
+            Effect.map(({ machine }) => machine.name),
+            Effect.orElseSucceed(() => undefined),
+          ),
           invoke: (id, input, caller) =>
             client["command.invoke"]({ id, input, caller }).pipe(
               Effect.catchTag("RpcClientError", () =>
@@ -108,15 +118,15 @@ export const layer = (key: KeyPair) =>
     leave: (urls, id) =>
       Remote.firstOf(
         urls,
-        (url, reachWithin) =>
+        (url, turn) =>
           Remote.connect({
             url,
             key,
             pin: { _tag: "Key", id },
             open: { _tag: "Leave" },
-            reachWithin,
+            ...turn,
           }),
-        (error) => error._tag === "CantReach",
+        elsewhere,
       ).pipe(
         Effect.scoped,
         Effect.map(() => "unreachable" as const),

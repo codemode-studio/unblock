@@ -9,6 +9,7 @@ import {
   DeviceName,
   DeviceState,
   InviteCode,
+  isPairingLink,
   type KeyId,
   LinkCode,
   ListenAddress,
@@ -18,12 +19,12 @@ import {
   PendingRequest,
   RouteAddress,
   RouteState,
+  readPairingLink,
 } from "@unblock/contracts/machine";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Cause from "effect/Cause";
 import * as Console from "effect/Console";
-import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -41,10 +42,10 @@ import { chosenMachine, kernelClient, lost } from "./kernel.ts";
 import * as KnownMachines from "./known-machines.ts";
 import * as Lifecycle from "./lifecycle.ts";
 import { chosenLevel, LEVELS } from "./log-file.ts";
-import { givenCode, typedCode } from "./pairing-code.ts";
+import { givenCode, pairingLinkText, typedCode } from "./pairing-code.ts";
 import { resolvePaths } from "./paths.ts";
 import { oneLine, printable } from "./printable.ts";
-import type { Declined } from "./remote.ts";
+import type { Declined, Turn } from "./remote.ts";
 import { VERSION } from "./version.ts";
 
 /** How long a pipe on stdin gets to give a code once the machine proved a key this home paired with. */
@@ -399,6 +400,7 @@ const Pairing = Schema.Struct({
   kinds: Schema.optional(Schema.Array(DeviceKind)),
   url: Schema.optional(Schema.String),
   addresses: Schema.optional(Schema.Array(RouteAddress)),
+  link: Schema.optional(Schema.String),
 });
 const ConnectCode = Schema.Union([PairingCode, InviteCode]);
 const LinkableCode = Schema.Union([InviteCode, LinkCode]);
@@ -409,6 +411,31 @@ const isLoopback = (url: string) => {
 };
 
 const Listening = Schema.Struct({ value: ListenAddress });
+
+/** Where a command takes a pairing link on stdin or at its prompt, in place of an address. */
+const FROM_LINK = "-";
+
+/** `text` as an address, refused when it is a pairing link: its code would show in the process list. */
+const addressOf = (text: string) =>
+  isPairingLink(text)
+    ? Effect.fail(
+        usage(
+          "A pairing link holds a one-use code, and other programs can read a command line. Put - in its place, and paste the link when asked or pipe it in.",
+        ),
+      )
+    : Effect.succeed(text);
+
+/** The pairing link a person gives for `-`. */
+const givenLink = Effect.flatMap(pairingLinkText, (text) => {
+  const read = readPairingLink(text);
+  return read === undefined
+    ? Effect.fail(
+        usage(
+          "That isn't a whole pairing link. Copy it again from Share or `un pair` on the machine.",
+        ),
+      )
+    : Effect.succeed(read);
+});
 
 /** Where the other side should dial this machine, or undefined when it isn't listening. */
 const reachableAt = (pairing: typeof Pairing.Type) => {
@@ -507,6 +534,13 @@ const pairCommand = Command.make("pair", {
         }
       } else {
         yield* Console.log(`On the device: un connect ${reached.at}`);
+      }
+      if (pairing.link !== undefined) {
+        const paste = [
+          ...(linkOnly ? [] : ["`un connect -`"]),
+          ...(linkOnly || shared ? ["`un link -`"] : []),
+        ].join(" or ");
+        yield* Console.log(`Or run ${paste} there and paste this link:\n${oneLine(pairing.link)}`);
       }
       if (!reached.direct) return;
       const setting = yield* Effect.option(
@@ -762,7 +796,7 @@ const waiting = (phrase: string) =>
 const connectCommand = Command.make("connect", {
   address: Argument.String("address").pipe(
     Argument.withDescription(
-      "The machine: host:port, ws://host:port/ws, or a name a route sees. Without it, list the machines the routes see.",
+      "The machine: host:port, ws://host:port/ws, or a name a route sees, or - to paste a pairing link. Without it, list the machines the routes see.",
     ),
     Argument.optional,
   ),
@@ -802,7 +836,10 @@ const connectCommand = Command.make("connect", {
             ),
           ),
       });
-      const { urls, route } = yield* urlsFor(address.value);
+      const invitation = address.value === FROM_LINK ? yield* givenLink : undefined;
+      const { urls, route } = invitation
+        ? { urls: invitation.urls, route: "given" }
+        : yield* Effect.flatMap(addressOf(address.value), urlsFor);
       const paths = resolvePaths();
       if (!isSpaceId(paths.space)) return yield* new InvalidSpaceId({ space: paths.space });
       const withCheckedSpace = <A, E, R>(body: Effect.Effect<A, E, R>) => {
@@ -839,10 +876,10 @@ const connectCommand = Command.make("connect", {
       );
       const knownAs = (kernel: string) => known.find((machine) => machine.id === kernel);
       const asking: Open = { _tag: "Request", name: device };
-      const reading = request ? undefined : yield* Effect.forkScoped(givenCode);
+      const reading = request || invitation ? undefined : yield* Effect.forkScoped(givenCode);
       let refused = false;
 
-      const attempt = (url: string, reachWithin: Duration.Input | undefined) => {
+      const attempt = (url: string, turn: Turn) => {
         let proven: KeyId | undefined;
         return Remote.connect({
           url,
@@ -859,7 +896,7 @@ const connectCommand = Command.make("connect", {
               ? { _tag: "Connect" }
               : undefined;
           },
-          reachWithin,
+          ...turn,
           waiting,
         }).pipe(
           Effect.map((connected) => ({ ...connected, url })),
@@ -876,15 +913,20 @@ const connectCommand = Command.make("connect", {
           ),
         );
       };
-      const found = yield* Remote.firstOf(
-        urls,
-        attempt,
-        (error) => error._tag === "CantReach",
-      ).pipe(Effect.catchTag("Declined", (declined) => Effect.succeed(declined)));
-      if (found._tag === "Unreached") {
-        return yield* found.passed.at(-1)?.error ?? new Remote.CantReach({ url: urls[0] ?? "" });
-      }
-      const redeem = (url: string, code: string) =>
+      const reach = Effect.gen(function* () {
+        const found = yield* Remote.firstOf(
+          urls,
+          attempt,
+          (error) => error._tag === "CantReach",
+        ).pipe(Effect.catchTag("Declined", (declined) => Effect.succeed(declined)));
+        if (found._tag === "Unreached") {
+          return yield* found.passed.at(-1)?.error ?? new Remote.CantReach({ url: urls[0] ?? "" });
+        }
+        return found._tag === "Reached"
+          ? found.value
+          : { ...(yield* afterDeclined(found)), url: found.url };
+      });
+      const redeem = (at: ReadonlyArray<string>, code: string) =>
         Schema.decodeUnknownEffect(ConnectCode)(code).pipe(
           Effect.mapError(() =>
             usage(
@@ -894,17 +936,30 @@ const connectCommand = Command.make("connect", {
             ),
           ),
           Effect.flatMap((valid) =>
-            Remote.connect({
-              url,
-              key,
-              pin: { _tag: "Code", fingerprint: valid.split("-")[1] ?? "" },
-              open: {
-                _tag: "Redeem",
-                code: valid,
-                name: device,
-                ...(Schema.is(InviteCode)(valid) ? { kind: "client" as const } : {}),
-              },
-            }),
+            Remote.firstOf(
+              at,
+              (url, turn) =>
+                Remote.connect({
+                  url,
+                  key,
+                  pin: { _tag: "Code", fingerprint: valid.split("-")[1] ?? "" },
+                  open: {
+                    _tag: "Redeem",
+                    code: valid,
+                    name: device,
+                    ...(Schema.is(InviteCode)(valid) ? { kind: "client" as const } : {}),
+                  },
+                  ...turn,
+                }),
+              (error) => error._tag === "CantReach" || error._tag === "WrongMachine",
+            ),
+          ),
+          Effect.flatMap((found) =>
+            found._tag === "Reached"
+              ? Effect.succeed({ ...found.value, url: found.url })
+              : Effect.fail(
+                  found.passed.at(-1)?.error ?? new Remote.CantReach({ url: at.join(", ") }),
+                ),
           ),
         );
       const afterDeclined = Effect.fnUntraced(function* ({ url, kernel }: Declined) {
@@ -919,14 +974,11 @@ const connectCommand = Command.make("connect", {
               Effect.orElseSucceed(() => undefined),
             )
           : yield* Fiber.join(reading);
-        if (code !== undefined) return yield* redeem(url, code);
+        if (code !== undefined) return yield* redeem([url], code);
         if (paired) return yield* pinned({ _tag: "Connect" });
-        return yield* Effect.flatMap(typedCode, (entered) => redeem(url, entered));
+        return yield* Effect.flatMap(typedCode, (entered) => redeem([url], entered));
       });
-      const connected =
-        found._tag === "Reached"
-          ? found.value
-          : { ...(yield* afterDeclined(found)), url: found.url };
+      const connected = yield* invitation ? redeem(urls, invitation.code) : reach;
 
       const status = yield* invoke("machines.status", {}, Status).pipe(
         Effect.provide(Layer.succeedContext(connected.client)),
@@ -982,7 +1034,7 @@ const Named = Schema.Struct({ name: Schema.String });
 const linkCommand = Command.make("link", {
   target: Argument.String("address").pipe(
     Argument.withDescription(
-      "The machine to link to: host:port, ws://host:port/ws, or a name a route sees.",
+      "The machine to link to: host:port, ws://host:port/ws, or a name a route sees, or - to paste a pairing link.",
     ),
   ),
   name: Flag.String("as").pipe(
@@ -1004,8 +1056,10 @@ const linkCommand = Command.make("link", {
             ),
           ),
       });
-      const there = oneLine(chosen ?? target);
-      const given = (yield* givenCode) ?? (yield* typedCode);
+      const invitation = target === FROM_LINK ? yield* givenLink : undefined;
+      const there = oneLine(chosen ?? (invitation ? "the other machine" : target));
+      const address = yield* addressOf(target);
+      const given = invitation?.code ?? (yield* givenCode) ?? (yield* typedCode);
       if (Schema.is(PairingCode)(given)) {
         return yield* usage(
           `That's a code for pairing a device only. On ${there}, make a code with \`un pair --level <level>\` (at auto-accept-edits or lower, or full-access).`,
@@ -1016,7 +1070,9 @@ const linkCommand = Command.make("link", {
           usage("That isn't a pairing or link code. Copy it whole from `un pair` on the machine."),
         ),
       );
-      const { urls, route } = yield* urlsFor(target);
+      const { urls, route } = invitation
+        ? { urls: invitation.urls, route: "given" }
+        : yield* urlsFor(address);
       const { link, again, was, replacedDevice } = yield* invoke(
         "machines.link",
         {

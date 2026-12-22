@@ -119,6 +119,7 @@ class LinksApp {
       machine: BOT_BOX,
       accepted,
       url,
+      name: Effect.undefined,
       invoke: (_, input) =>
         Effect.gen({ self: this }, function* () {
           const { id, mode } = input as { id: number; mode: Mode };

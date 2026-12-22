@@ -8,7 +8,7 @@ import * as NodeURL from "node:url";
 
 import * as KernelClient from "@unblock/client";
 import type { ExtensionStatus } from "@unblock/contracts/extension";
-import { Reply } from "@unblock/contracts/machine";
+import { pairingLink, Reply } from "@unblock/contracts/machine";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -708,7 +708,15 @@ describe("the un command on a tailnet", () => {
         (shown) => Object.keys(shown).toSorted(),
       ),
     }).toEqual({
-      pairing: { said: [`On the device: un connect ${url}`, ""], note: "" },
+      pairing: {
+        said: [
+          `On the device: un connect ${url}`,
+          "Or run `un connect -` there and paste this link:",
+          pairingLink([url], pairing.stdout.split("\n")[0] ?? ""),
+          "",
+        ],
+        note: "",
+      },
       listed: {
         code: 0,
         stdout: [

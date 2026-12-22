@@ -458,22 +458,65 @@ fn management_sharing_starts_read_only_and_approval_requires_a_revealed_phrase()
 }
 
 #[test]
-fn management_machines_add_uses_the_address_and_code_from_the_same_invitation() {
+fn management_machines_share_offers_every_address_another_machine_can_dial() {
+    let (mut rt, rx, _) = management_machines_with(json!({
+        "name":"private-sample-local","machine":"private-sample-id",
+        "listen":{"_tag":"Listening","url":"ws://0.0.0.0:7300/ws"},
+        "addresses":[
+            {"route":"direct","url":"ws://127.0.0.1:7300/ws"},
+            {"route":"direct","url":"ws://192.168.1.20:7300/ws"},
+            {"route":"tailscale","url":"ws://unblock.example.ts.net:7300/ws"}
+        ]
+    }));
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    rt.click("machines-pair");
+    rt.frame(0.2);
+    let pair = next_page_rpc(&rx, "machines.pair");
+    reply(
+        &mut rt,
+        &pair,
+        json!({"level":"read-only","code":"sample-code","invitationId":"sample-id","expiresAt":4102444800000_i64}),
+    );
+    rt.frame(0.2);
+    let copied = |rt: &mut Runtime<Window>, route: &str| {
+        rt.click(&format!("machines-route-{route}"));
+        rt.frame(0.2);
+        rt.click("machines-copy-link");
+        rt.frame(0.2);
+        clipboard.content().unwrap().text().to_owned()
+    };
+    let lan = "url=ws%3A%2F%2F192.168.1.20%3A7300%2Fws";
+    let name = "url=ws%3A%2F%2Funblock.example.ts.net%3A7300%2Fws";
+    assert_eq!(copied(&mut rt, "lan"), format!("unblock://pair?{lan}&{name}#sample-code"));
+    assert_eq!(copied(&mut rt, "dns"), format!("unblock://pair?{name}&{lan}#sample-code"));
+    assert_eq!(
+        copied(&mut rt, "host"),
+        "unblock://pair?url=ws%3A%2F%2F127.0.0.1%3A7300%2Fws#sample-code"
+    );
+}
+
+#[test]
+fn management_machines_add_sends_the_pasted_link_and_shows_why_it_was_refused() {
     let (mut rt, rx, _) = management_machines();
     rt.click("machines-add");
     rt.frame(0.2);
     rt.click("machine-invite");
-    let code = "ui1-abcdefghijklmnopqrstuvwxyz-abcdefghijklmnop";
-    rt.paste(format!(
-        "unblock://pair?url=ws%3A%2F%2F127.0.0.1%3A7311%2Fws#{code}"
-    ));
+    let pasted = "unblock://pair?url=ws%3A%2F%2F127.0.0.1%3A7311%2Fws#ui1-abcdefghijklmnopqrstuvwxyz-abcdefghijklmnop";
+    rt.paste(pasted);
     rt.frame(0.2);
     rt.click("machines-connect");
     let link = next_page_rpc(&rx, "machines.link");
-    assert_eq!(
-        link["params"]["input"],
-        json!({"candidates":[{"route":"direct","url":"ws://127.0.0.1:7311/ws"}],"code":code})
+    assert_eq!(link["params"]["input"], json!({"link":pasted}));
+    let reason = "Nothing was sent to 127.0.0.1: This pairing code isn't valid. Make a new one with `un pair` on the machine.";
+    receive(
+        &mut rt,
+        Data::from_json(&json!({"id":link["id"],"error":{"data":[{"_tag":"Fail","error":{
+            "_tag":"CommandFailed","reason":reason
+        }}]}})),
     );
+    rt.frame(0.2);
+    assert!(shows(&rt, reason));
 }
 
 #[test]

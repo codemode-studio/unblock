@@ -74,6 +74,7 @@ class FakeDialer {
   }> = [];
   invoked: Array<{ readonly id: string; readonly input: unknown; readonly caller: Caller }> = [];
   left: Array<MachineId> = [];
+  name: string | undefined = "bot-box";
   leaveWith: "left" | "unpaired" | "unreachable" = "left";
   answer: (
     urls: ReadonlyArray<string>,
@@ -89,6 +90,7 @@ class FakeDialer {
     return {
       machine,
       url,
+      name: Effect.succeed(this.name),
       accepted: {
         _tag: "Accepted",
         machine,
@@ -588,15 +590,7 @@ describe("linking", () => {
 
   it("dials only the addresses it was given in their exact form, saves the one that answered first, and nothing the other machine says about itself but its name", async () => {
     const dialer = new FakeDialer();
-    dialer.answer = (urls) =>
-      Effect.succeed(
-        dialer.reached(urls[1]!, () =>
-          Effect.succeed({
-            name: "bot-box",
-            addresses: [{ route: "direct", url: "ws://evil.example:1/ws", order: 0 }],
-          }),
-        ),
-      );
+    dialer.answer = (urls) => Effect.succeed(dialer.reached(urls[1]!, () => Effect.succeed("ok")));
     const code = codeFor(BOT_BOX);
     const files = new Map<string, string>();
     const result = await run(
@@ -616,9 +610,7 @@ describe("linking", () => {
         open: { _tag: "Redeem", code, name: "fsearch" },
       },
     ]);
-    expect(dialer.invoked).toEqual([
-      { id: "machines.status", input: {}, caller: { level: "auto-accept-edits" } },
-    ]);
+    expect(dialer.invoked).toEqual([]);
     const saved = {
       name: "bot-box",
       machine: BOT_BOX,
@@ -668,18 +660,19 @@ describe("linking", () => {
     expect({ dials: dialer.dials, left: dialer.left }).toEqual({ dials: [], left: [] });
   });
 
-  it("keeps a relinked machine's name, refuses a name another machine holds, and refuses this machine itself", async () => {
+  it("keeps a relinked machine's name, refuses a chosen name another machine holds, numbers a namesake, and refuses this machine itself", async () => {
     const dialer = new FakeDialer();
     let answering = BOT_BOX;
     dialer.answer = (urls) =>
       Effect.succeed(
         dialer.reached(
           urls[0]!,
-          () => Effect.succeed({ name: "monodrive" }),
+          () => Effect.succeed("ok"),
           { level: "auto", replaced: "client" },
           answering,
         ),
       );
+    dialer.name = "monodrive";
     const result = await run(
       Effect.gen(function* () {
         const service = yield* links;
@@ -703,9 +696,12 @@ describe("linking", () => {
         answering = MONODRIVE;
         yield* service.link({ candidates: ws, code: codeFor(MONODRIVE), as: "fsearch", by: owner });
         answering = Schema.decodeSync(MachineId)(newKey());
-        const derivedTaken = yield* outcome(
-          service.link({ candidates: ws, code: codeFor(answering), as: "fsearch", by: owner }),
-        );
+        const namesake = yield* service.link({
+          candidates: ws,
+          code: codeFor(answering),
+          as: "fsearch",
+          by: owner,
+        });
         const self = yield* outcome(
           service.link({ candidates: ws, code: codeFor(SELF), as: "fsearch", by: owner }),
         );
@@ -713,7 +709,7 @@ describe("linking", () => {
           relinked: [relinked.link.name, relinked.again, relinked.was, relinked.replacedDevice],
           taken,
           dialsThen,
-          derivedTaken,
+          namesake: namesake.link.name,
           left: dialer.left.length,
           self,
           names: (yield* service.list).map((each) => [each.name, each.label]),
@@ -729,10 +725,8 @@ describe("linking", () => {
         error: "A link named bot-box already goes to another machine. Name this one with --as.",
       },
       dialsThen: 1,
-      derivedTaken: {
-        error: "A link named monodrive already goes to another machine. Name this one with --as.",
-      },
-      left: 1,
+      namesake: "monodrive-2",
+      left: 0,
       self: {
         error:
           "Nothing was sent to 127.0.0.1: that is this machine. A machine can't link to itself.",
@@ -740,6 +734,7 @@ describe("linking", () => {
       names: [
         ["bot-box", "monodrive"],
         ["monodrive", "monodrive"],
+        ["monodrive-2", "monodrive"],
       ],
     });
     expect(dialer.dials).toHaveLength(3);
