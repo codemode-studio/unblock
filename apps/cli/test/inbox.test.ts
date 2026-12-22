@@ -529,6 +529,27 @@ describe("the inbox", () => {
     expect(change.document.seenAt).not.toBeNull();
   });
 
+  it("starts a follower that only wants changes with an empty snapshot", SLOW, async () => {
+    const { snapshot, change, first } = await kernel.run(
+      Effect.gen(function* () {
+        const client = yield* KernelClient.KernelClient;
+        const top = (yield* listed()).items[0]!;
+        const received = yield* Queue.unbounded<{ readonly item: unknown }>();
+        yield* client["stream.subscribe"]({ id: "inbox.all", input: { changesOnly: true } }).pipe(
+          Stream.runForEach((each) => Queue.offer(received, each)),
+          Effect.forkScoped,
+        );
+        const opened = (yield* Queue.take(received)).item;
+        yield* invoke("inbox.markUnread", { ids: [top.id] });
+        const put = (yield* Queue.take(received)).item as { _tag: string; document: InboxItem };
+        return { snapshot: opened, change: put, first: top };
+      }),
+    );
+
+    expect(snapshot).toEqual({ _tag: "Snapshot", documents: [] });
+    expect(change).toMatchObject({ _tag: "Put", document: { id: first.id, seenAt: null } });
+  });
+
   it(
     "lets people list at any level and mark from auto-accept-edits, an automation and an agent acting for a person mark and refresh, and a thread's agent only list its own project's repositories",
     SLOW,

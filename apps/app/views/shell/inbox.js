@@ -32,6 +32,7 @@ const {
   windowDrag,
   emptyState,
 } = require("./view");
+const onlyPage = require("@unblock/onlyPage");
 const { snoozeTimes } = require("./time");
 const issueView = require("./issue");
 const pullRequestSession = require("./pull-request-live");
@@ -292,6 +293,7 @@ function createView({
   let reading = false;
   let detailSession = null;
   let detailItemId = null;
+  let detached = 0;
   let detailStack = [];
   let cachedProjectsKey = null;
   let cachedProjects = [];
@@ -325,8 +327,10 @@ function createView({
   }
 
   function detachSession() {
-    detailSession?.session.detach();
+    if (!detailSession) return;
+    detailSession.session.detach();
     detailSession = null;
+    detached++;
   }
 
   function activeIssueSession() {
@@ -485,6 +489,7 @@ function createView({
     openMenu = null;
     filterSub = null;
     listInbox();
+    onlyPage();
   }
 
   function workspaceFor(item) {
@@ -617,6 +622,7 @@ function createView({
           onPress: () => {
             filterSub = null;
             openMenu = openMenu === name ? null : name;
+            onlyPage();
           },
           ...control,
           h: toolbarH,
@@ -686,7 +692,10 @@ function createView({
     if (openMenu !== "filters") return null;
     const filters = inbox.choices?.filters ?? [];
     const chosen = chosenFilters(inbox);
-    const option = menuItems(filterSub, (next) => (filterSub = next));
+    const option = menuItems(filterSub, (next) => {
+      filterSub = next;
+      onlyPage();
+    });
     const rows = [];
     filters.forEach((filter, index) => {
       if (index > 0 && filter.default === undefined && filters[index - 1].default !== undefined) {
@@ -1779,6 +1788,7 @@ function createView({
     const detailWidth = onePane ? paneWidth : paneWidth - listWidth - SPLIT_HANDLE_WIDTH;
     const detailHeight = Math.max(240, (chrome?.height || 900) - 64);
     const compactDetail = detailWidth < 460;
+    const minute = Math.floor(Date.now() / 60_000);
 
     const header = windowDrag([
       row(
@@ -1943,6 +1953,7 @@ function createView({
                             value: inbox.query ?? "",
                             valueVersion: inbox.queryVersion ?? 0,
                             transient: true,
+                            quiet: true,
                             onChange: ({ text }) => {
                               inbox.query = text;
                               listInbox();
@@ -2039,6 +2050,7 @@ function createView({
                             shrink: false,
                             count: visibleItems.length + (inbox.more ? 1 : 0),
                             estimatedRowHeight: 88,
+                            version: [minute, ...visibleItems.map(({ id }) => id)],
                             rowKey: (index) => visibleItems[index]?.id ?? "load-more",
                             rowVersions: [
                               ...visibleItems.map(
@@ -2129,7 +2141,23 @@ function createView({
                   ],
                 ),
             showDetail
-              ? renderDetail(selected, model, busy, compactDetail, detailWidth, detailHeight)
+              ? chrome.memo(
+                  "inbox-detail-around-list",
+                  [
+                    chrome.aroundPage,
+                    minute,
+                    JSON.stringify(selected),
+                    openMenu ?? "",
+                    !!inbox.pendingLink,
+                    detached,
+                    detailWidth,
+                    detailHeight,
+                  ],
+                  () =>
+                    row({ grow: 1, minW: 0, h: "full" }, [
+                      renderDetail(selected, model, busy, compactDetail, detailWidth, detailHeight),
+                    ]),
+                )
               : null,
           ]),
     ]);

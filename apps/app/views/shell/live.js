@@ -14,6 +14,7 @@ const {
   windowDrag,
   emptyState,
   box,
+  col,
 } = require("./view");
 const picker = require("./add-project");
 const developer = require("./developer");
@@ -1032,21 +1033,36 @@ module.exports = {
         },
       };
     } else snapshot.devtools = null;
-    const left = sidebar.render(
-      snapshot,
-      panel.sidebar,
-      layout,
-      inline ? null : selection,
-      select,
-      chrome.height - 16,
-      view.reducedMotion,
-      setLayout,
-      undefined,
-      panel.sidebarWidth,
+    const left = view.Memo(
+      "sidebar-around-page",
+      [
+        chrome.aroundPage,
+        chrome.width,
+        chrome.height,
+        panel.sidebar,
+        panel.sidebarWidth,
+        pages.inboxUnread(),
+      ],
+      () =>
+        col({ h: "full", shrink: false }, [
+          sidebar.render(
+            snapshot,
+            panel.sidebar,
+            layout,
+            inline ? null : selection,
+            select,
+            chrome.height - 16,
+            view.reducedMotion,
+            setLayout,
+            undefined,
+            panel.sidebarWidth,
+          ),
+        ]),
     );
     const page = pages.render(
       {
         ...chrome,
+        memo: view.Memo,
         headerInset: panel.headerInset,
         pageWidth: chrome.width - panel.sidebarSize - 8,
       },

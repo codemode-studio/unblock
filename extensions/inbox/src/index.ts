@@ -241,7 +241,11 @@ const All = Stream.make("inbox.all", {
   title: "Inbox",
   description:
     "Every inbox item, done and snoozed ones too: a snapshot, then each change. Following it reads the sources every two minutes.",
-  input: Schema.Struct({}),
+  input: Schema.Struct({
+    changesOnly: Schema.optional(
+      Schema.Boolean.annotate({ description: "Start with an empty snapshot." }),
+    ),
+  }),
   item: Collection.Change(Item),
   access: "read",
 });
@@ -562,7 +566,7 @@ export default Extension.make({
         : engine.unreadCount.pipe(EffectStream.mapError(storeFailure)),
     );
 
-    yield* Stream.handle(All, (_input, { after, caller }) =>
+    yield* Stream.handle(All, ({ changesOnly }, { after, caller }) =>
       threadAgent(caller)
         ? EffectStream.fail(refuse(NOT_FOLLOWED))
         : engine.followed(
@@ -570,7 +574,14 @@ export default Extension.make({
               Effect.map(Store.collection(Items), (stored) =>
                 stored.watch(after === undefined ? {} : { after }),
               ),
-            ).pipe(EffectStream.mapError(storeFailure)),
+            ).pipe(
+              EffectStream.map((change) =>
+                changesOnly && change.item._tag === "Snapshot"
+                  ? { ...change, item: { ...change.item, documents: [] } }
+                  : change,
+              ),
+              EffectStream.mapError(storeFailure),
+            ),
           ),
     );
   }),

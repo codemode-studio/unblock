@@ -39,6 +39,8 @@ pub struct View {
     max_draw_us: Cell<u64>,
     total_draw_us: Cell<u64>,
     structure: Cell<(u64, u64)>,
+    around_page: Cell<u64>,
+    only_page: Rc<Cell<bool>>,
     slot_hits: Cell<u64>,
     slot_misses: Cell<u64>,
 }
@@ -2760,6 +2762,7 @@ struct TextField {
     follow: Option<String>,
     on_submit: Option<Press>,
     on_change: Option<Press>,
+    quiet: bool,
     on_blank: Option<Press>,
     on_escape: Option<Press>,
     on_history: Option<Press>,
@@ -2824,7 +2827,7 @@ fn submit(fields: &TextFields, id: &str, primary: bool, window: &mut Window, tx:
 
 fn changed(fields: &TextFields, id: &str, window: &mut Window, tx: &mut rune::Tx) {
     window.draft_changed(id);
-    let on_change = {
+    let (on_change, quiet) = {
         let fields = fields.borrow();
         let Some(field) = fields.get(id) else {
             return;
@@ -2838,14 +2841,25 @@ fn changed(fields: &TextFields, id: &str, window: &mut Window, tx: &mut rune::Tx
         let Some(handler) = field.on_change.clone() else {
             return tx.retained_only(field.region.token());
         };
-        handler
+        (handler, field.quiet.then(|| field.region.token()))
     };
     let text = window
         .text_fields
         .get(id)
         .map(|edit| edit.text.clone())
         .unwrap_or_default();
+    let Some(region) = quiet else {
+        return on_change.run(window, tx, vec![("text", Data::String(text))]);
+    };
+    for view in window.views() {
+        view.structure();
+    }
     on_change.run(window, tx, vec![("text", Data::String(text))]);
+    for view in window.views() {
+        view.keep_structure();
+    }
+    window.dispatch();
+    tx.retained_only(region);
 }
 
 #[derive(Clone)]
@@ -3087,6 +3101,7 @@ fn text_field(
         field.follow = args.string("follow").map(str::to_owned);
         field.on_submit = args.press_later("onSubmit");
         field.on_change = args.press_later("onChange");
+        field.quiet = args.flag("quiet");
         field.on_blank = args.press_later("onSubmitBlank");
         field.on_escape = args.press_later("onEscape");
         field.on_history = args.press_later("onHistory");
@@ -3366,6 +3381,7 @@ fn text_field(
                 | "mono"
                 | "markdown"
                 | "onChange"
+                | "quiet"
                 | "onEscape"
                 | "autoFocus"
                 | "focusRequest"
@@ -3459,6 +3475,8 @@ impl View {
         let modals = Mounted::default();
         let picker = crate::files::Picker::default();
         let reader = picker.clone();
+        let only_page = Rc::new(Cell::new(false));
+        let page_changed = only_page.clone();
         let mut options = ScriptOptions::new()
             .setup(move |host| {
                 state.lists.borrow_mut().clear();
@@ -3472,6 +3490,12 @@ impl View {
                     state.prepare(ctx, args.get(0), args.get(1).as_bool().unwrap_or_default())
                 });
                 host.register_module("@unblock/prepareRows", prepare);
+                let page_changed = page_changed.clone();
+                let only_page = host.ctx().new_local_fn("onlyPage", move |_, _| {
+                    page_changed.set(true);
+                    Ok(Val::UNDEFINED)
+                });
+                host.register_module("@unblock/onlyPage", only_page);
                 let fonts = host.ctx().new_local_fn("fontFamilies", |ctx, args| {
                     let mono = args.get(0).as_bool().unwrap_or_default();
                     static FAMILIES: std::sync::LazyLock<[Vec<String>; 2]> =
@@ -3652,6 +3676,8 @@ impl View {
             max_draw_us: Cell::default(),
             total_draw_us: Cell::default(),
             structure: Cell::default(),
+            around_page: Cell::default(),
+            only_page,
             slot_hits: Cell::default(),
             slot_misses: Cell::default(),
         }
@@ -3677,7 +3703,18 @@ impl View {
         }
         let revision = revision.wrapping_add(1);
         self.structure.set((version, revision));
+        let only_page = self.only_page.take() && version == seen.wrapping_add(1);
+        if !only_page {
+            self.around_page.set(self.around_page.get().wrapping_add(1));
+        }
         revision
+    }
+
+    /// Counts `structure`'s changes, except a lone one whose script called `onlyPage`: what is
+    /// drawn around the open page is as it was.
+    pub(crate) fn around_page(&self) -> u64 {
+        self.structure();
+        self.around_page.get()
     }
 
     /// Passes over the script's changes since `structure` was last read: they changed nothing a
@@ -3685,6 +3722,7 @@ impl View {
     pub(crate) fn keep_structure(&self) {
         let (_, revision) = self.structure.get();
         self.structure.set((self.script.version(), revision));
+        self.only_page.set(false);
     }
 
     pub(crate) fn drawn(&self) -> u64 {

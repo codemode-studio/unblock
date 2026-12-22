@@ -781,7 +781,7 @@ fn slot_node(
 }
 
 impl Window {
-    fn views(&self) -> [&View; 2] {
+    pub(crate) fn views(&self) -> [&View; 2] {
         [&self.shell, &*self.rows]
     }
 
@@ -1465,7 +1465,13 @@ impl Window {
                 || id.starts_with("pages:")
                 || id.starts_with("devtools:")
         }) {
+            self.shell.structure();
             let result = self.shell.script.query("receive", [frame])?;
+            if matches!(result.get("sameStructure"), Data::Bool(true)) {
+                self.shell.keep_structure();
+                self.dispatch();
+                return Ok(false);
+            }
             if matches!(result.get("quit"), Data::Bool(true)) {
                 self.quit_requested = true;
             }
@@ -2066,7 +2072,13 @@ fn view(state: &Window, cx: &mut Cx<Window>) -> El {
         ),
         || {
             rebuilt = true;
+            let around_page = format!(
+                "{}:{}:{menu_rev}",
+                state.shell.around_page(),
+                state.shell.motion.revision()
+            );
             let mut chrome_map = std::collections::BTreeMap::from([
+                ("aroundPage".to_owned(), Data::String(around_page)),
                 ("height".to_owned(), Data::Number(f64::from(height))),
                 ("titlebarInset".to_owned(), Data::Number(f64::from(inset))),
                 ("width".to_owned(), Data::Number(f64::from(width))),

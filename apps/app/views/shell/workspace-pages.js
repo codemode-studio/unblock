@@ -1,4 +1,5 @@
 const rpc = require("./rpc");
+const onlyPage = require("@unblock/onlyPage");
 const inboxView = require("./inbox");
 
 function inboxItemStatus(entry) {
@@ -434,7 +435,7 @@ function followInboxAll() {
   const want = currentPage === "inbox" && extensionStates.get("inbox") === "active";
   if (want && !inbox.allStream) {
     inbox.allStreamSynced = false;
-    inbox.allStream = subscribe("inbox.all", {});
+    inbox.allStream = subscribe("inbox.all", { changesOnly: true });
   }
   if (!want && inbox.allStream) {
     unsubscribe(inbox.allStream);
@@ -1824,6 +1825,7 @@ function receive(frame) {
   if (frame.id === inbox.unreadStream) {
     if (frame.chunk && Array.isArray(frame.result)) {
       const latest = frame.result.at(-1)?.item;
+      if (latest?.count === inbox.unread) return { sameStructure: true };
       if (typeof latest?.count === "number") inbox.unread = latest.count;
     } else if (frame.done || frame.error) {
       inbox.unreadStream = null;
@@ -1839,6 +1841,7 @@ function receive(frame) {
         else if (inbox.allStreamSynced && (tag === "Put" || tag === "Deleted")) inbox.stale = true;
       }
       listChangedInbox();
+      return { sameStructure: true };
     } else if (frame.done || frame.error) {
       inbox.allStream = null;
       inbox.allStreamSynced = false;
@@ -1899,6 +1902,7 @@ function receive(frame) {
       }
     }
     listChangedInbox();
+    onlyPage();
     return true;
   }
 

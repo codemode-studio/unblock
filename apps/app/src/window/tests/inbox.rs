@@ -1455,3 +1455,128 @@ fn opening_an_inbox_item_marks_it_read_once() {
     rt.frame(0.1);
     assert_eq!(marked(&rx), vec![json!([unread(2)["id"]]), json!([unread(1)["id"]])]);
 }
+
+#[test]
+fn inbox_draws_only_what_a_change_shows() {
+    let (mut rt, rx) = empty_workspace_with(json!([{"id":"inbox","state":"active"}]));
+    rx.try_iter().for_each(drop);
+    rt.click("Inbox");
+    rt.frame(0.2);
+    let opened: Vec<_> = rx.try_iter().collect();
+    let sent = |calls: &[Value], id: &str| {
+        calls
+            .iter()
+            .find(|call| call["params"]["id"] == id)
+            .unwrap_or_else(|| panic!("expected {id}"))
+            .clone()
+    };
+    let changes = sent(&opened, "inbox.all");
+    assert_eq!(
+        changes["params"]["input"],
+        json!({"changesOnly": true}),
+        "the list comes from inbox.list, not the stream's snapshot"
+    );
+    let changes = changes["id"].as_str().unwrap();
+    let items: Vec<_> =
+        (1..=8).map(|number| inbox_issue_in(number, "donnes/unblock", "p", "Stale entry")).collect();
+    let page = json!({"items": items, "unread": 0, "sources": []});
+    reply(&mut rt, &sent(&opened, "inbox.filters"), inbox_choices(&[], json!([])));
+    reply(&mut rt, &sent(&opened, "inbox.list"), page.clone());
+    deliver(&mut rt, changes, json!({"_tag":"Snapshot","documents":[]}));
+
+    let mut open_sort = || {
+        rt.click("inbox-sort");
+        let redrawn = rt.frame_cache_counts().memo_misses;
+        assert!(rt.find("inbox-sort-menu").is_some());
+        press(&mut rt, rune::Key::Escape);
+        rt.frame(0.2);
+        redrawn
+    };
+    let redrawn_unless_the_minute_turned = open_sort().min(open_sort());
+    assert!(
+        redrawn_unless_the_minute_turned < items.len() as u32,
+        "opening a menu drew every row again"
+    );
+
+    rt.click("inbox-search");
+    rt.frame(0.2);
+    rx.try_iter().for_each(drop);
+    let drawn = rt.state.shell.drawn();
+    rt.paste("stale");
+    rt.frame(0.1);
+    let calls: Vec<_> = rx.try_iter().collect();
+    let search = sent(&calls, "inbox.list");
+    assert_eq!(search["params"]["input"]["query"], "stale");
+    assert_eq!(rt.state.shell.drawn(), drawn, "the field draws its own text");
+    reply(&mut rt, &search, page);
+    assert!(rt.find("inbox-search-clear").is_some());
+
+    let drawn = rt.state.shell.drawn();
+    deliver(&mut rt, changes, json!({"_tag":"Put","document":{}}));
+    let calls: Vec<_> = rx.try_iter().collect();
+    sent(&calls, "inbox.list");
+    assert_eq!(rt.state.shell.drawn(), drawn, "a change shows once the list is read again");
+}
+
+#[test]
+fn an_item_you_are_reading_stays_put_when_another_arrives_above_it() {
+    let (mut rt, rx) = live_header();
+    let mut items: Vec<_> =
+        (1..=50).map(|number| inbox_issue_in(number, "donnes/unblock", "p", "Older")).collect();
+    let page = |items: &[Value]| json!({"items": items, "unread": 0, "next": "more", "sources": []});
+    let list = open_inbox(&mut rt, &rx, json!([]));
+    assert_eq!(list["params"]["input"], json!({"limit": 50}));
+    let refresh = |rt: &mut Runtime<Window>, items: &[Value]| {
+        rt.click("inbox-refresh");
+        let sent = |id: &str| {
+            rx.try_iter().find(|call| call["params"]["id"] == id).unwrap_or_else(|| panic!("expected {id}"))
+        };
+        let read = sent("inbox.refresh");
+        reply(rt, &read, json!({"read": true, "sources": []}));
+        let list = sent("inbox.list");
+        reply(rt, &list, page(items));
+    };
+    refresh(&mut rt, &items);
+    let at = |rt: &Runtime<Window>, label: &str| {
+        rt.elements().iter().find(|e| e.label.as_deref() == Some(label)).map(|e| e.rect[1])
+    };
+    let [x, y, ..] = rect(&rt, "inbox-item-0");
+    rt.wheel(x + 200., y + 200., -1600.);
+    rt.frame(1.);
+    let reading = "unblock#22 Older";
+    let before = at(&rt, reading).expect("the item is on screen");
+
+    items.insert(0, inbox_issue_in(51, "donnes/unblock", "p", "Newer"));
+    items.pop();
+    refresh(&mut rt, &items);
+    rt.frame(1.);
+    assert_eq!(at(&rt, reading), Some(before));
+}
+
+#[test]
+fn inbox_menus_and_answers_redraw_the_page_and_nothing_around_it() {
+    let (mut rt, rx) = live_header();
+    let items = json!([
+        inbox_issue_in(1, "donnes/unblock", "p", "First"),
+        inbox_issue_in(2, "donnes/unblock", "p", "Second")
+    ]);
+    open_inbox(&mut rt, &rx, items);
+    rx.try_iter().for_each(drop);
+    let around = |rt: &Runtime<Window>| rt.state.shell.around_page();
+    let drawn = |rt: &Runtime<Window>| rt.state.shell.drawn();
+
+    let (before, draws) = (around(&rt), drawn(&rt));
+    rt.click("inbox-filters");
+    rt.click("inbox-filter-kind");
+    rt.click("inbox-filter-kind-issue");
+    let list = next_page_rpc(&rx, "inbox.list");
+    let first = json!([inbox_issue_in(1, "donnes/unblock", "p", "Renamed")]);
+    reply(&mut rt, &list, json!({"items": first, "unread": 0, "sources": []}));
+    assert!(shows(&rt, "Renamed") && !shows(&rt, "Second"));
+    assert!(drawn(&rt) > draws);
+    assert_eq!(around(&rt), before);
+
+    rt.click("inbox-more");
+    assert!(rt.find("inbox-more-menu").is_some());
+    assert_ne!(around(&rt), before, "any other change draws the whole window");
+}
