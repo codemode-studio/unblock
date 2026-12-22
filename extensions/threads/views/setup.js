@@ -473,7 +473,7 @@ module.exports = function createSetup({
 
   function spaceStep() {
     const others = otherMachines();
-    return col({ w: "full", gap: 8, pb: 12, shrink: false }, [
+    return col({ w: "full", gap: 8, shrink: false }, [
       label(
         "Agents work in threads. You can close Unblock and they’ll keep working as long as this machine stays awake.",
         "control",
@@ -849,7 +849,7 @@ module.exports = function createSetup({
         ],
       },
       [
-        col({ grow: 1, minW: 0, px: 18 }, [
+        col({ grow: 1, minW: 0, px: 18, pb: 18 }, [
           failure
             ? label(failure, "control", {
                 key: "setup-error",
