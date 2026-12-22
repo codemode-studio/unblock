@@ -1,5 +1,7 @@
 const ui = require("./view");
 const { box, col, row, label, icon, iconButton, radius, tooltip } = ui;
+const { edge, inner, lead } = ui.sidebarLayout;
+const toggleRest = edge + inner + (lead - ui.toolbarLayout.size) / 2;
 const toggleInset = 12 + ui.toolbarLayout.size + ui.toolbarLayout.gap;
 const actionsWidth = toggleInset + ui.toolbarLayout.size + ui.toolbarLayout.groupGap;
 const panels = new Map();
@@ -368,7 +370,7 @@ function layout(
   const visible = !!panel?.visible;
   const full = visible && panel.full;
   let sidebar = showSidebar !== false && (!visible || (!full && chrome.width >= 1080));
-  const toggleLeft = chrome.titlebarInset ? chrome.titlebarInset + 8 : 14;
+  const toggleLeft = chrome.titlebarInset ? chrome.titlebarInset + 8 : toggleRest;
   function toggleSidebar() {
     if (visible && (chrome.width < 1080 || chrome.width - sidebarWidth - 16 - 408 < 340))
       toggle(panel);

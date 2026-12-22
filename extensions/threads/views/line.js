@@ -5,6 +5,8 @@ const {
   icon,
   label,
   lead,
+  sidebarLayout,
+  trail,
   providerIcon,
   hideOnHover,
   tooltip,
@@ -15,11 +17,13 @@ module.exports = function render(
   { thread, project, selected, live, age, byProject, driver, actionsOpen },
 ) {
   const trailing = thread.needsYou
-    ? tooltip({ text: "Needs attention", side: "right" }, [
-        row({ key: "needs-you-" + thread.threadId, shrink: false }, [
-          icon("attention", "status-warning", 13),
+    ? trail(
+        tooltip({ text: "Needs attention", side: "right" }, [
+          row({ key: "needs-you-" + thread.threadId, shrink: false }, [
+            icon("attention", "status-warning", 13),
+          ]),
         ]),
-      ])
+      )
     : live && thread.working && thread.workingSince
       ? elapsed("elapsed-" + thread.threadId, thread.workingSince, "meta", {
           color: "text-interactive",
@@ -34,14 +38,25 @@ module.exports = function render(
   const leadTip = byProject
     ? (thread.providerName ?? thread.provider ?? driver ?? null)
     : (project?.title ?? null);
-  const leadGlyph = byProject ? providerIcon(thread, driver, 14) : tile(project, 20);
-  return row({ key: "content-" + thread.threadId, minW: 0, grow: 1, gap: 10, align: "center" }, [
-    lead(leadTip ? tooltip({ text: leadTip, side: "right" }, [leadGlyph]) : leadGlyph),
-    label(thread.title, "body", {
+  const leadGlyph = byProject
+    ? providerIcon(thread, driver, 14)
+    : tile(project, sidebarLayout.lead);
+  return row(
+    {
+      key: "content-" + thread.threadId,
+      minW: 0,
       grow: 1,
-      truncate: true,
-      color: selected ? "text-strong" : "text-weak",
-    }),
-    trailing && !actionsOpen ? hideOnHover([trailing]) : null,
-  ]);
+      gap: sidebarLayout.inner,
+      align: "center",
+    },
+    [
+      lead(leadTip ? tooltip({ text: leadTip, side: "right" }, [leadGlyph]) : leadGlyph),
+      label(thread.title, "body", {
+        grow: 1,
+        truncate: true,
+        color: selected ? "text-strong" : "text-weak",
+      }),
+      trailing && !actionsOpen ? hideOnHover([trailing]) : null,
+    ],
+  );
 };

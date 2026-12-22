@@ -14,7 +14,7 @@ const type = {
 };
 
 const sidebarCard = { pad: 2, radius: radius.xl };
-const inner = 10;
+const inner = 8;
 const control = { h: 32, radius: radius.lg, shadow: "button", px: 12, gap: 6, align: "center" };
 const track = { pad: 2, fill: "bg-weak", radius: control.radius, shadow: "track" };
 const tabSize = control.h - 2 * track.pad;
@@ -26,6 +26,8 @@ const menuLayout = { pad: menuPad, rowPad: 6, rowRadius: radius.panel - menuPad 
 const sidebarLayout = {
   edge: 10,
   inner,
+  lead: 22,
+  axis: toolbarLayout.size / 2,
   rowPad: 1,
   card: sidebarCard,
   groupCard: { radius: sidebarCard.radius - sidebarCard.pad, pad: inner - sidebarCard.pad },
@@ -102,6 +104,7 @@ function item(key, title, selected, onPress, children, options = {}) {
     pad = sidebarLayout.inner,
     selectedFill = "surface-1",
     active = false,
+    gap = sidebarLayout.inner,
     hoverTransition = 0.075,
     preview,
     onHover,
@@ -133,7 +136,7 @@ function item(key, title, selected, onPress, children, options = {}) {
       shrink: false,
       pl: pad,
       pr: end === "outer" ? 0 : pad,
-      gap: 10,
+      gap,
       align: "center",
     },
     [
@@ -1679,15 +1682,37 @@ function findBar(key, find, lines, dismiss) {
   ]);
 }
 
-function disclosureEnd(count, open) {
-  return ui.row({ align: "center", gap: 6, shrink: false }, [
-    label(String(count), "meta", { tabular: true }),
-    ui.row({ w: 10, h: 10, center: true, rotate: open ? 90 : 0 }, [icon("right", "icon-weak", 10)]),
-  ]);
+function sidebarHeading({ title, open, leading, trailing, end }, props = {}) {
+  return ui.row(
+    {
+      w: "full",
+      h: 26,
+      shrink: false,
+      align: "center",
+      gap: sidebarLayout.inner,
+      pl: sidebarLayout.inner,
+      pr: end ? sidebarLayout.axis - sidebarLayout.lead / 2 : sidebarLayout.inner,
+      ...props,
+    },
+    [
+      leading ? lead(leading) : null,
+      ui.row({ grow: 1, minW: 0, align: "center", gap: toolbarLayout.gap }, [
+        label(title, "section", { truncate: true }),
+        open === undefined
+          ? null
+          : ui.row({ w: 10, h: 10, center: true, shrink: false, rotate: open ? 90 : 0 }, [
+              icon("right", "icon-weak", 10),
+            ]),
+      ]),
+      trailing,
+      end,
+    ],
+  );
 }
 
 function disclosure(key, title, count, open, leading) {
-  return ui.row(
+  return sidebarHeading(
+    { title, open, leading, trailing: label(String(count), "meta", { tabular: true }) },
     {
       key,
       enter: "none",
@@ -1696,14 +1721,7 @@ function disclosure(key, title, count, open, leading) {
       role: "button",
       label: title,
       radius: radius.lg,
-      w: "full",
-      h: 26,
-      shrink: false,
-      px: sidebarLayout.inner,
-      gap: 6,
-      align: "center",
     },
-    [leading, label(title, "section", { grow: 1, truncate: true }), disclosureEnd(count, open)],
   );
 }
 
@@ -2129,7 +2147,12 @@ function withStatus(content, size, corner, { working = false, needsYou = false, 
 }
 
 function lead(child) {
-  return ui.row({ w: 22, center: true, shrink: false }, [child]);
+  return ui.row({ w: sidebarLayout.lead, center: true, shrink: false }, [child]);
+}
+
+function trail(child) {
+  const w = 2 * (sidebarLayout.axis - sidebarLayout.inner);
+  return ui.row({ w, center: true, shrink: false }, [child]);
 }
 
 function virtualRows(props, source, before = [], footer) {
@@ -2180,7 +2203,8 @@ module.exports = {
   icon,
   item,
   disclosure,
-  disclosureEnd,
+  sidebarHeading,
+  trail,
   tile,
   noProject,
   spaceTile,

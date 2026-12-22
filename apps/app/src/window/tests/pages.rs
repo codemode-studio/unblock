@@ -778,8 +778,20 @@ fn live_handoff_inspects_targets_moves_cancels_and_never_replays_on_disconnect()
 }
 
 #[test]
-fn sidebar_plus_buttons_align_and_match_size() {
+fn sidebar_icons_share_a_line_down_each_side() {
     let (mut rt, _rx) = live_header();
+    let center = |[x, _, w, _]: [f32; 4]| x + w / 2.;
+    let row = rect(&rt, "Inbox");
+    let (icon, title) = icon_and_title(&rt.elements(), &element(&rt, "Inbox"));
+    let half_slot = 11.;
+    assert_eq!(center(rect(&rt, "toggle")), icon);
+    assert_eq!(
+        title - icon - half_slot,
+        icon - half_slot - row[0],
+        "the gap after a row's icon must match the row's left padding"
+    );
+    assert_eq!(rect(&rt, "spaces")[0], row[0]);
+    assert_eq!(center(rect(&rt, "update")), center(rect(&rt, "new-thread")));
     workspace_action(&mut rt, "by-project");
     rt.frame(0.2);
     let compose = rect(&rt, "new-thread");

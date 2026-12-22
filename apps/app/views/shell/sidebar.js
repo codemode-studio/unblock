@@ -28,12 +28,14 @@ const {
   afterFrame,
   lead,
   shortcuts,
+  sidebarHeading,
   slot,
   textField,
   radius,
   sidebarLayout,
   toolbarLayout,
   tooltip,
+  trail,
   titlebar: titlebarRow,
 } = require("./view");
 const developer = require("./developer");
@@ -130,11 +132,15 @@ function quietStatus(glyph, text, mono) {
 function botStatus(state) {
   switch (state.kind) {
     case "working":
-      return tooltip({ text: "Working", side: "right" }, [icon("working", "text-interactive", 14)]);
+      return trail(
+        tooltip({ text: "Working", side: "right" }, [icon("working", "text-interactive", 14)]),
+      );
     case "needsYou":
-      return tooltip({ text: "Needs attention", side: "right" }, [
-        icon("attention", "status-warning", 14),
-      ]);
+      return trail(
+        tooltip({ text: "Needs attention", side: "right" }, [
+          icon("attention", "status-warning", 14),
+        ]),
+      );
     case "watching":
       return quietStatus(icon("eye", "icon-weak", 14), state.subject, true);
     case "scheduled":
@@ -144,7 +150,7 @@ function botStatus(state) {
   }
 }
 
-const botSize = 22;
+const botSize = sidebarLayout.lead;
 const botStep = 18;
 
 function botAvatar(bot, index, selected, onPress) {
@@ -213,23 +219,12 @@ function botStack(bots, drawBot) {
 }
 
 function botsHeading({ open, working }, action = null) {
-  return row(
-    {
-      w: "full",
-      h: 26,
-      shrink: false,
-      align: "center",
-      gap: 6,
-      pl: sidebarLayout.inner,
-      pr: action ? sectionActionInset : sidebarLayout.inner,
-    },
-    [
-      row({ w: 10, h: 10, center: true, rotate: open ? 90 : 0 }, [icon("right", "icon-weak", 10)]),
-      label("Bots", "section", { grow: 1 }),
-      !open && working ? label(working + " working", "meta", { tabular: true }) : null,
-      action,
-    ],
-  );
+  return sidebarHeading({
+    title: "Bots",
+    open,
+    trailing: !open && working ? label(working + " working", "meta", { tabular: true }) : null,
+    end: action,
+  });
 }
 
 let footerMenu;
@@ -737,34 +732,33 @@ function footer(workspace, layout, setLayout, live, devtools) {
       focusable: true,
       onPress: () => toggleFooter("spaces"),
       fill: footerMenu === "spaces" ? "surface-press" : undefined,
-      h: 30,
+      h: toolbarLayout.size,
       shrink: false,
       radius: radius.lg,
       hover: "surface-hover",
       press: "surface-press",
       align: "center",
-      gap: 5,
+      gap: sidebarLayout.inner,
       pl: sidebarLayout.inner,
       pr: 6,
     },
     [
       selected
-        ? spaceTile(selected, 18, { needsYou: selected.needsYou })
-        : icon("grid", "icon-base", 18),
+        ? spaceTile(selected, sidebarLayout.lead, { needsYou: selected.needsYou })
+        : lead(icon("grid", "icon-base", 18)),
       row({ w: 12, h: 12, center: true }, [icon("up", "icon-weak", 12)]),
     ],
   );
-  const update = box({ w: 30, h: 30, shrink: false }, [
+  const update = box({ w: toolbarLayout.size, h: toolbarLayout.size, shrink: false }, [
     iconButton({
       key: "update",
       title: updateTitle ?? "Updates",
       symbol: "update",
-      size: 30,
       onPress: runUpdate,
     }),
     updateReady
       ? box({
-          pin: { right: 3, top: 3 },
+          pin: { right: 2, top: 2 },
           w: 11,
           h: 11,
           radius: 5.5,
@@ -778,7 +772,7 @@ function footer(workspace, layout, setLayout, live, devtools) {
     {
       key: "footer",
       w: "full",
-      h: 30,
+      h: toolbarLayout.size,
       shrink: false,
       align: "center",
       gap: toolbarLayout.gap,
@@ -790,7 +784,6 @@ function footer(workspace, layout, setLayout, live, devtools) {
         key: "usage",
         title: "Usage",
         symbol: "usage",
-        size: 30,
         pressed: footerMenu === "usage",
         onPress: live?.pages
           ? () => {
@@ -823,8 +816,6 @@ function addProjectButton(live) {
     color: live && !live.addProject ? "icon-weak" : "icon-base",
   });
 }
-
-const sectionActionInset = (toolbarLayout.size - 22) / 2;
 
 function rowList(model, drawRow, drawBot, switching, expanding, live) {
   const connected = live?.connected;
@@ -933,18 +924,7 @@ function rowList(model, drawRow, drawBot, switching, expanding, live) {
         const heading = entry.bots
           ? botsHeading(entry)
           : key === "projects"
-            ? row(
-                {
-                  w: "full",
-                  h: 26,
-                  shrink: false,
-                  align: "center",
-                  gap: 6,
-                  pl: sidebarLayout.inner,
-                  pr: sectionActionInset,
-                },
-                [label("Projects", "section", { grow: 1 }), addProjectButton(live)],
-              )
+            ? sidebarHeading({ title: "Projects", end: addProjectButton(live) })
             : disclosure(key, key[0].toUpperCase() + key.slice(1), count, open, leading);
         return fold(
           {
@@ -1413,7 +1393,7 @@ function render(
     ? "1:" + botRows.map((bot) => bot.id + ":" + bot.name + ":" + bot.state.kind).join(",")
     : "0";
   const height = Math.floor(
-    sidebarHeight - 48 - 12 - footerGap - 30 - footerPad - navigationHeight,
+    sidebarHeight - 48 - 12 - footerGap - toolbarLayout.size - footerPad - navigationHeight,
   );
   const projects = snapshot.projectById;
   let model = snapshot.list;
@@ -1552,11 +1532,11 @@ function render(
             h: 32,
             shrink: false,
             align: "center",
-            gap: 10,
+            gap: sidebarLayout.inner,
             px: options.pad ?? sidebarLayout.inner,
           },
           [
-            lead(tile(projectInfo, 20)),
+            lead(tile(projectInfo, sidebarLayout.lead)),
             col({ key: "thread-editor", grow: 1, minW: 0 }, [
               textField({
                 id: "rename-" + key,
@@ -1665,7 +1645,7 @@ function render(
             h: 32,
             shrink: false,
             align: "center",
-            gap: 10,
+            gap: sidebarLayout.inner,
             px: options.pad ?? sidebarLayout.inner,
           },
           [
@@ -1716,9 +1696,11 @@ function render(
             }),
             held,
           ),
-          row({ w: 10, h: 10, center: true, rotate: open ? 90 : 0, shrink: false }, [
-            icon("right", "icon-weak", 10),
-          ]),
+          trail(
+            row({ w: 10, h: 10, center: true, rotate: open ? 90 : 0, shrink: false }, [
+              icon("right", "icon-weak", 10),
+            ]),
+          ),
         ],
         { ...options, active: held, hoverTransition: 0 },
       );
@@ -1745,7 +1727,7 @@ function render(
       selected,
       () => toggle(key, open),
       [
-        lead(tile(project, 22)),
+        lead(tile(project, sidebarLayout.lead)),
         label(project.title, "body", {
           grow: 1,
           truncate: true,

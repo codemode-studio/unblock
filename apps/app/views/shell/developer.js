@@ -253,7 +253,6 @@ function trigger(pressed, onPress, testKernel) {
     title: testKernel ? "Developer tools · Test kernel" : "Developer tools",
     color: testKernel ? "status-warning" : undefined,
     symbol: "code",
-    size: 30,
     pressed,
     onPress,
   });

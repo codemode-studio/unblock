@@ -220,7 +220,7 @@ function entryRow(entry, rowKey, context) {
       ]),
       hover(status, actions),
     ],
-    { height: 40 },
+    { height: 40, pad: 10, gap: 10 },
   );
 }
 

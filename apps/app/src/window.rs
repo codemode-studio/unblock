@@ -2763,14 +2763,14 @@ mod tests {
         for key in ["footer", "spaces", "usage", "update"] {
             assert!(rt.find(key).is_some(), "missing {key}");
         }
-        assert_eq!(rect(&rt, "footer")[3], 30.);
+        assert_eq!(rect(&rt, "footer")[3], 28.);
         assert!(
             !rt.elements()
                 .iter()
                 .any(|e| e.text.as_deref() == Some("Connected"))
         );
         let [x, y, width, _] = rect(&rt, "spaces");
-        let next = [x + width + 4., y, 30., 30.];
+        let next = [x + width + 4., y, 28., 28.];
         assert_eq!(rect(&rt, "usage"), next);
         assert!(rt.find("developer").is_none());
         {
@@ -5953,7 +5953,7 @@ mod tests {
             assert_eq!(sy - other[1] - other[3], 2.);
             assert_eq!(
                 icon_and_title(&rt.elements(), &element(&rt, "t")),
-                (31., 52.)
+                (29., 48.)
             );
         }
     }
@@ -6474,17 +6474,10 @@ mod tests {
                         .key
                         .as_deref()
                         .is_some_and(|k| SECTIONS.contains(&k) || k == "bots");
-                    let first = elements
-                        .iter()
-                        .filter(|e| e.path.starts_with(&prefix) && e.rect[2] > 0.)
-                        .filter(|e| e.text.is_some() || e.role == "icon" || e.fill.a > 0.)
-                        .map(|e| e.rect[0])
-                        .fold(f32::INFINITY, f32::min);
-                    if section {
-                        prop_assert_eq!(first, left + 20., "section start in {}", row.path);
-                    } else {
-                        prop_assert_eq!(title.rect[0], left + 52., "title in {}", row.path);
-                    }
+                    let leads_with_icon =
+                        !section || matches!(row.key.as_deref(), Some("snoozed" | "settled"));
+                    let start = left + if leads_with_icon { 48. } else { 18. };
+                    prop_assert_eq!(title.rect[0], start, "title in {}", row.path);
                     if row.key.as_deref().is_some_and(|k| {
                         k.starts_with("thread-")
                             || k.contains("-group-")
@@ -6492,7 +6485,7 @@ mod tests {
                     }) {
                         prop_assert_eq!(
                             icon_and_title(&elements, row),
-                            (left + 31., left + 52.),
+                            (left + 29., left + 48.),
                             "columns in {}",
                             row.path
                         );
@@ -7054,11 +7047,12 @@ mod tests {
                     "{layout}: the titlebar's last button ends off the rows' edge"
                 );
                 let outer = right("sidebar-rows").unwrap();
-                let inner = outer - 10.;
+                let inner = outer - 8.;
+                let axis = outer - 14.;
                 prop_assert_eq!(
                     right("inbox-count"),
                     Some(inner),
-                    "{layout}: the Inbox count must align with the inner 10px row edge"
+                    "{layout}: the Inbox count must end on the rows' text edge"
                 );
                 let in_group_card = |e: &rune::ElementInfo| {
                     cards.iter().any(|g| {
@@ -7087,14 +7081,17 @@ mod tests {
                     let title_end = title.rect[0] + title.rect[2];
                     let trailing = inside
                         .iter()
-                        .filter(|e| e.rect[0] >= title_end && e.rect[2] > 0.)
+                        .filter(|e| e.rect[0] > title_end + 4. && e.rect[2] > 0.)
                         .filter(|e| e.text.is_some() || e.role == "icon" || e.fill.a > 0.)
-                        .map(|e| e.rect[0] + e.rect[2])
-                        .fold(f32::NEG_INFINITY, f32::max);
-                    if trailing.is_finite() {
+                        .max_by(|a, b| {
+                            (a.rect[0] + a.rect[2]).total_cmp(&(b.rect[0] + b.rect[2]))
+                        });
+                    if let Some(last) = trailing {
+                        let end = last.rect[0] + last.rect[2];
+                        let center = last.rect[0] + last.rect[2] / 2.;
                         prop_assert!(
-                            (trailing - inner).abs() < 0.01,
-                            "{layout}: {}'s trailing items end at {trailing}, off {inner}",
+                            (end - inner).abs() < 0.01 || (center - axis).abs() < 0.01,
+                            "{layout}: {} ends at {end} and centers on {center}, off {inner} and {axis}",
                             row.path
                         );
                     }
