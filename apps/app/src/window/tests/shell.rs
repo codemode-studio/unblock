@@ -920,6 +920,46 @@ fn sidebar_thread_right_click_opens_exact_header_thread_options_menu() {
 }
 
 #[test]
+fn deleting_from_the_sidebar_hides_the_row_at_once_and_a_refusal_brings_it_back_with_the_reason() {
+    for refused in [true, false] {
+        let (mut rt, rx) = live_header();
+        sidebar_change(
+            &mut rt,
+            json!({"kind":"row.updated","row":{"threadId":"other","projectId":"p","title":"Other","section":"active","orderKey":"b","updatedAt":"2026-12-15T10:10:00Z"}}),
+        );
+        right_click(&mut rt, "other");
+        let check = menu_check(&rx, "other");
+        reply(&mut rt, &check, json!({"allowed":true}));
+        rt.click("options-delete");
+        rt.frame(0.3);
+        rt.click("delete-confirmed");
+        rt.frame(0.5);
+        let request = rx
+            .try_iter()
+            .find(|call| call["params"]["id"] == "threads.delete")
+            .unwrap();
+        assert!(rt.find("other").is_none() && rt.find("delete-confirm").is_none());
+        assert!(rt.find("t").is_some() && rt.find("header-t").is_some());
+        sidebar_change(
+            &mut rt,
+            json!({"kind":"row.updated","row":{"threadId":"other","projectId":"p","title":"Other","section":"active","orderKey":"b","updatedAt":"2026-12-15T10:11:00Z"}}),
+        );
+        assert!(rt.find("other").is_none());
+        if refused {
+            refuse_shell_command(&mut rt, &request, "Still dirty.");
+            rt.frame(0.5);
+            assert!(rt.find("other").is_some() && rt.find("thread-options-menu").is_none());
+            assert!(rt.find("delete-error").is_some() && shows(&rt, "Still dirty."));
+        } else {
+            reply(&mut rt, &request, json!({"threadId":"other"}));
+            assert!(rt.find("other").is_none());
+            sidebar_change(&mut rt, json!({"kind":"row.removed","threadId":"other"}));
+            assert!(rt.find("other").is_none() && rt.find("delete-error").is_none());
+        }
+    }
+}
+
+#[test]
 fn sidebar_project_card_header_and_rows_have_symmetrical_left_and_right_padding() {
     let (mut rt, rx) = live_header();
     sidebar_change(

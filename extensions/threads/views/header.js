@@ -828,6 +828,10 @@ module.exports.reset = function reset() {
   renaming = null;
 };
 
+module.exports.confirmingDelete = function confirmingDelete() {
+  return open === "delete";
+};
+
 module.exports.closeContext = function closeContext() {
   if (ctx) ctx = { ...ctx, open: null, sub: null };
 };

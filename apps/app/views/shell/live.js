@@ -53,6 +53,7 @@ let draftMember;
 let draftDetached = false;
 let draftVersion = 0;
 const deleteErrors = new Map();
+const deleting = new Set();
 const linkedSurfaces = new Map();
 let stream = "1";
 let settledLimit = 0;
@@ -318,13 +319,17 @@ function reindex() {
           item.section === "working" ? { ...item, section: "active" } : item,
         )
       : data.rows;
+  const [leaving, staying] = [true, false].map((left) =>
+    visibleRows.filter((item) => deleting.has(item.threadId) === left),
+  );
   snapshot = sidebar.indexSidebar(
-    { ...data, rows: visibleRows },
+    { ...data, rows: staying },
     [],
     null,
     null,
     new Date().toISOString(),
   );
+  for (const item of leaving) snapshot.threads.set(item.threadId, item);
   if (layout !== "by-project" || !projects) return;
   const rows = new Map();
   for (const project of projects.values()) {
@@ -496,6 +501,10 @@ function disconnect() {
   listError = null;
   projectValidation = null;
   sidebar.closeGroup();
+  if (deleting.size) {
+    deleting.clear();
+    reindex();
+  }
   for (const [id, entry] of deleteErrors) {
     if (!entry.active && !entry.folder) deleteErrors.delete(id);
   }
@@ -587,7 +596,8 @@ function toasts(draft, chrome, panel) {
   }
   let deleteIndex = 0;
   for (const [id, failure] of deleteErrors) {
-    if (!failure.active || (!failure.folder && snapshot.threads.has(id))) continue;
+    if (!failure.active || (!failure.folder && !failure.refused && snapshot.threads.has(id)))
+      continue;
     const { branch, folder } = failure;
     const key = deleteIndex === 0 ? "delete-error" : "delete-error-" + id;
     const openKey = deleteIndex === 0 ? "delete-open-folder" : "delete-open-folder-" + id;
@@ -697,8 +707,14 @@ module.exports = {
       if (patch.closeThreadMenu !== undefined) sidebar.closeThreadMenu(patch.closeThreadMenu);
       if (patch.renameThread) sidebar.startRenameThread(id);
       if (patch.linkedSurfaces) linkedSurfaces.set(id, patch.linkedSurfaces);
+      if (patch.deleting !== undefined) {
+        if (patch.deleting) deleting.add(id);
+        else deleting.delete(id);
+        reindex();
+      }
       if (patch.deleteError) {
-        deleteErrors.set(id, { ...patch.deleteError, active: !snapshot.threads.has(id) });
+        const active = patch.deleteError.refused || !snapshot.threads.has(id);
+        deleteErrors.set(id, { ...patch.deleteError, active });
       } else if (patch.deleteError === null && !deleteErrors.get(id)?.active) {
         deleteErrors.delete(id);
       }
@@ -801,6 +817,7 @@ module.exports = {
         }
         case "row.removed":
           visibleChange = true;
+          deleting.delete(item.threadId);
           linkedSurfaces.delete(item.threadId);
           update(data.rows, "threadId", item.threadId);
           if (selection !== item.threadId) panels.remove(item.threadId);

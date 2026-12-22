@@ -1111,8 +1111,19 @@ function finishEdit(threadId, edit, error, interrupted = false) {
       const removalFailed = error.startsWith(
         `Thread ${threadId} is deleted, but Could not remove the worktree of thread ${threadId}.`,
       );
+      const refused =
+        !edit.deletion.deleted &&
+        !interrupted &&
+        !(threadId === active && header.confirmingDelete());
       timeline.patch(threadId, {
-        deleteError: { title, error, branch, folder: removalFailed ? edit.worktreePath : null },
+        ...(!edit.deletion.deleted && { deleting: false }),
+        deleteError: {
+          title,
+          error,
+          branch,
+          folder: removalFailed ? edit.worktreePath : null,
+          refused,
+        },
       });
     }
   }
@@ -2295,7 +2306,7 @@ module.exports = {
           const { discardWorktree } = check;
           if ((!check.allowed && !discardWorktree) || fields?.discardWorktree !== discardWorktree)
             return;
-          timeline.patch(threadId, { deleteError: null });
+          timeline.patch(threadId, { deleteError: null, deleting: true });
           check.allowed = false;
           const params = discardWorktree ? { threadId, discardWorktree } : { threadId };
           edits.set(threadId, {
@@ -2395,7 +2406,7 @@ module.exports = {
             const { discardWorktree } = check;
             if ((!check.allowed && !discardWorktree) || fields?.discardWorktree !== discardWorktree)
               return;
-            timeline.patch(threadId, { deleteError: null });
+            timeline.patch(threadId, { deleteError: null, deleting: true });
             check.allowed = false;
             const params = discardWorktree ? { threadId, discardWorktree } : { threadId };
             edits.set(threadId, {
@@ -2403,6 +2414,8 @@ module.exports = {
               deletion: check,
               worktreePath: thread.worktreePath,
             });
+            header.closeContext();
+            timeline.patch(threadId, { closeThreadMenu: input.token });
           } else {
             if (id === "threads.setAutoSettle" && ctxMeta?.threadId === threadId)
               ctxMeta.autoSettle = fields?.enabled ?? ctxMeta.autoSettle;

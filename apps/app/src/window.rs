@@ -9699,7 +9699,7 @@ diff --git a/unresolved "b/\377"
             json!({"id":"threads.delete","input":{"threadId":"t"}})
         );
         assert!(!element(&rt, "thread-options").focusable);
-        assert!(rt.find("t").is_some() && rx.try_recv().is_err());
+        assert!(rt.find("t").is_none() && rx.try_recv().is_err());
         offline(&mut rt);
         connect(&mut rt, &rx);
         reply(&mut rt, &request, json!({"threadId":"t"}));
@@ -9743,10 +9743,11 @@ diff --git a/unresolved "b/\377"
         rt.frame(0.3);
         rt.click("other");
         rt.frame(0.3);
-        assert!(rt.find("header-other").is_some());
+        assert!(rt.find("header-other").is_some() && rt.find("t").is_none());
         let composer = rect(&rt, "composer");
         receive(&mut rt, fail(&next, "Cleanup failed."));
-        assert!(!shows(&rt, "Cleanup failed."));
+        rt.frame(0.3);
+        assert!(rt.find("t").is_some() && shows(&rt, "Cleanup failed."));
         sidebar_change(&mut rt, json!({"kind":"row.removed","threadId":"t"}));
         assert!(shows(&rt, "Cleanup failed.") && rt.find("kernel-error").is_none());
         assert!(element(&rt, "delete-error").label.unwrap().contains("Live"));
