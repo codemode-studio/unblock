@@ -816,28 +816,43 @@ function chip({ key, text, symbol, tone = "neutral", mono = false }) {
   );
 }
 
-function emptyState({
-  key,
-  symbol,
-  title,
-  detail,
-  action: controlNode,
-  compact = false,
-  grow = 1,
-}) {
+function emptyStateMedia(symbol) {
+  const plate = { radius: radius.lg, fill: "surface-2", shadow: "raised" };
+  const behind = (side) => ({
+    ...plate,
+    w: 30,
+    h: 30,
+    pin: { [side]: 0, bottom: 2 },
+    rotate: side === "left" ? -10 : 10,
+  });
+  return ui.box({ w: 50, h: 38, shrink: false }, [
+    ui.box(behind("left")),
+    ui.box(behind("right")),
+    ui.row({ ...plate, w: 36, h: 36, center: true, pin: { left: 7, top: 0 } }, [
+      icon(symbol, "icon-strong", 18),
+    ]),
+  ]);
+}
+
+function emptyState({ key, symbol, title, detail, action: controlNode, grow = 1 }) {
   return ui.col(
     {
       ...(key ? { key } : {}),
       w: "full",
       ...(grow ? { grow, minH: 0 } : {}),
-      pad: compact ? 12 : 24,
+      pad: 24,
       center: true,
-      gap: 8,
+      gap: 16,
+      shrink: !!grow,
     },
     [
-      symbol ? icon(symbol, "icon-weak", 20) : null,
-      title ? label(title, detail ? "body" : "control", { color: "text-weak", wrap: true }) : null,
-      detail ? label(detail, "meta", { color: "text-weaker", wrap: true }) : null,
+      emptyStateMedia(symbol),
+      ui.col({ align: "center", gap: 4, maxW: 384 }, [
+        label(title, "card", { color: "text-strong", wrap: true, textAlign: "center" }),
+        detail
+          ? label(detail, "control", { color: "text-weak", wrap: true, textAlign: "center" })
+          : null,
+      ]),
       ...(Array.isArray(controlNode) ? controlNode : controlNode ? [controlNode] : []),
     ],
   );

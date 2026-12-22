@@ -3,7 +3,6 @@ const {
   col,
   confirmDialog,
   copyText,
-  dialogActions,
   feedback,
   icon,
   iconButton,
@@ -15,6 +14,7 @@ const {
   settingsControlGap,
   spaceTile,
   tile,
+  toolbarActions,
   tooltip,
 } = require("./view");
 const rpc = require("./rpc");
@@ -171,12 +171,25 @@ module.exports = function spaces({ ctx, invoke, open }) {
 
   function form() {
     const target = editor;
-    return col({ key: "space-editor", w: "full", gap: 10, py: 8, shrink: false }, [
-      col({ w: "full", gap: 6 }, [
-        label("Name", "control", { weight: 500 }),
+    return row(
+      {
+        key: "space-editor",
+        w: "full",
+        h: 54,
+        px: 12,
+        gap: settingsControlGap,
+        align: "center",
+        shrink: false,
+      },
+      [
+        target.space ? spaceTile(target.space, 20) : null,
         input({
           id: "space-name",
-          name: "Name",
+          name: "Space name",
+          placeholder: "Space name",
+          w: 240,
+          minW: 0,
+          shrink: true,
           value: target.name,
           valueVersion: version,
           keepText: true,
@@ -187,27 +200,25 @@ module.exports = function spaces({ ctx, invoke, open }) {
           },
           onSubmit: save,
         }),
-      ]),
-      dialogActions([
-        button({
-          key: "space-cancel",
-          title: "Cancel",
-          compact: true,
-          disabled: !!write,
-          onPress: () => {
-            editor = error = null;
-          },
-        }),
-        button({
-          key: "space-save",
-          title: target.space ? "Save" : "Create space",
-          primary: true,
-          compact: true,
-          disabled: !valid(),
-          onPress: save,
-        }),
-      ]),
-    ]);
+        toolbarActions([
+          button({
+            key: "space-cancel",
+            title: "Cancel",
+            disabled: !!write,
+            onPress: () => {
+              editor = error = null;
+            },
+          }),
+          button({
+            key: "space-save",
+            title: target.space ? "Save" : "Create space",
+            primary: true,
+            disabled: !valid(),
+            onPress: save,
+          }),
+        ]),
+      ],
+    );
   }
 
   function switcher() {

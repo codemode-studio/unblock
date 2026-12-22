@@ -55,6 +55,12 @@ fn spaces_preserve_edits_and_keep_the_current_window_on_the_original_thread() {
     rt.frame(0.2);
     rt.click("space-edit-lab");
     rt.frame(0.2);
+    let [field, cancel, save] =
+        ["space-name-box", "space-cancel", "space-save"].map(|key| rect(&rt, key));
+    assert_eq!([field[1], field[3]], [cancel[1], cancel[3]]);
+    assert_eq!([field[1], field[3]], [save[1], save[3]]);
+    assert_eq!(field[2], 240.);
+    assert_eq!(rect(&rt, "space-editor")[3], 54.);
     rt.click("space-name");
     assert!(!element(&rt, "space-save").focusable);
     rt.paste(" two");

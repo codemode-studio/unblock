@@ -656,7 +656,7 @@ fn live_settings_matches_paper_geometry_and_handles_real_settings() {
     assert_eq!(poll_select[3], 32.);
     assert_eq!(poll_select[0] + poll_select[2], 1192.);
     let poll_reset = rect(&rt, "setting-reset-inbox.pollInterval");
-    assert_eq!([poll_reset[2], poll_reset[3]], [24., 24.]);
+    assert_eq!([poll_reset[2], poll_reset[3]], [32., 32.]);
     assert_eq!(poll_reset[0] + poll_reset[2] + 8., poll_select[0]);
 
     rt.click("setting-select-inbox.pollInterval");

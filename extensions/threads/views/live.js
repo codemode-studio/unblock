@@ -1,5 +1,5 @@
 const rpc = require("./rpc");
-const { button, col, feedback, row, label, keymap, motion, noProject } = require("./view");
+const { button, col, feedback, keymap, motion, noProject, emptyState } = require("./view");
 const timeline = require("./thread");
 const checkpoints = require("./checkpoints");
 const queue = require("./queue");
@@ -751,7 +751,7 @@ function panel(view, input) {
   if (!folder && !(input.tab.kind === "pull-request" && input.tab.link?.projectId)) {
     comparison = null;
     reader = null;
-    return notice("No checkout for this thread.");
+    return emptyState({ symbol: "folder", title: "No checkout for this thread" });
   }
   if (input.tab.kind === "terminal") {
     pullRequest?.detach();
@@ -1437,10 +1437,6 @@ function offline() {
   outgoing.length = 0;
   resetThread(active);
   return restore;
-}
-
-function notice(message) {
-  return row({ w: "full", px: 24, py: 12, center: true }, [label(message, "body", { wrap: true })]);
 }
 
 function listAgents(list) {

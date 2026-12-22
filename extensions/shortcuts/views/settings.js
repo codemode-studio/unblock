@@ -14,6 +14,7 @@ const {
   settingsControlGap,
   sectionHeading,
   tooltip,
+  control,
 } = require("./view");
 
 const empty = { bindings: [], commands: [], groups: [], issues: [] };
@@ -152,6 +153,7 @@ module.exports = function createShortcutsSettingsViews(host) {
               key: id + "-reset",
               title: "Reset to default",
               symbol: "revert",
+              size: control.h,
               onPress: state.disabled
                 ? undefined
                 : () => save(state, "shortcuts.reset", { command: command.id }),

@@ -46,6 +46,8 @@ const {
   selection,
   textField,
   toolbarActions,
+  emptyState,
+  control,
 } = require("./view");
 
 const defaultModel = "threads.defaultModel";
@@ -1524,7 +1526,6 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
           key: "provider-remove-identity",
           title: "Remove provider",
           symbol: "delete",
-          size: 32,
           color: "status-danger",
           onPress: offline() || saving || activeFlow ? undefined : () => removeIdentity(p),
         })
@@ -2891,6 +2892,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
         ? iconButton({
             ...reset,
             symbol: "revert",
+            size: control.h,
             onPress: offline() ? undefined : reset.onPress,
           })
         : null,
@@ -3112,7 +3114,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
             p
               ? details(p, width - listWidth)
               : providers
-                ? row({ grow: 1, center: true }, [label("No providers found", "control")])
+                ? emptyState({ symbol: "agent", title: "No providers found" })
                 : null,
           ]),
         ],

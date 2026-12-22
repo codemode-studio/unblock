@@ -239,7 +239,7 @@ function fields({ projects }) {
           .map((p) => strip([ui.tile(p), label(p.title)])),
         projects.some((p) => p.title.toLowerCase().includes(filter.trim().toLowerCase()))
           ? null
-          : ui.emptyState({ title: "No projects found", compact: true, grow: 0 }),
+          : ui.emptyState({ symbol: "find", title: "No matching projects", grow: 0 }),
       ]),
     ]),
     section("Multiline textarea", [

@@ -558,7 +558,7 @@ await withApp(
     assert.deepEqual(
       track.map((s) => [s.y, s.spread]),
       [
-        [-0.5, 0],
+        [0.5, 0],
         [0, 0.5],
       ],
     );
@@ -570,7 +570,7 @@ await withApp(
         layers.map((s) => [s.y, s.blur, s.spread]),
         [
           [1, 2, 0],
-          [-0.5, 0, 0],
+          [0.5, 0, 0],
           [0, 0, 0.5],
         ],
       );

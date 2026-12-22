@@ -14,6 +14,7 @@ const {
   searchField,
   settingRow,
   tooltip,
+  control,
 } = require("./view");
 const rpc = require("./rpc");
 const fontFamilies = require("@unblock/fontFamilies");
@@ -236,7 +237,7 @@ module.exports = function createThemesSettings(host) {
         key,
         title: "Reset " + title,
         symbol: "revert",
-        size: 24,
+        size: control.h,
         iconSize: 14,
         onPress: state.disabled ? undefined : () => write(changes),
       });
@@ -259,8 +260,8 @@ module.exports = function createThemesSettings(host) {
               role: "button",
               label: tip,
               center: true,
-              w: 28,
-              h: 28,
+              w: control.h,
+              h: control.h,
               radius: radius.lg,
               disabled,
               focusable: !disabled,

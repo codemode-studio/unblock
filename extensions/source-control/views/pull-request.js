@@ -534,7 +534,7 @@ function checkRow(input, state, check, index) {
           focusable: true,
           grow: 1,
           minW: 0,
-          h: 30,
+          h: 28,
           px: 4,
           gap: 8,
           align: "center",
@@ -1567,7 +1567,10 @@ function code(input, state, request) {
     ]),
     files.length
       ? null
-      : label(needle ? "No files match." : "No changes", "body", { color: "text-weaker" }),
+      : ui.emptyState({
+          symbol: needle ? "find" : "diff",
+          title: needle ? "No matching files" : "No changes",
+        }),
     ...cards,
     entry.error
       ? ui.feedback("pr-diff-error", entry.error, {
@@ -1795,13 +1798,11 @@ function artifacts(input, request) {
 
   if (!sections.length) {
     return [
-      col(
-        { key: "request-artifacts-empty", w: "full", gap: 8, pt: 24, center: true, shrink: false },
-        [
-          icon("globe", "icon-weak", 20),
-          label("No CI artifacts, deployments or previews", "body", { color: "text-weaker" }),
-        ],
-      ),
+      ui.emptyState({
+        key: "request-artifacts-empty",
+        symbol: "globe",
+        title: "No CI artifacts, deployments or previews",
+      }),
     ];
   }
   return sections;
@@ -1878,7 +1879,6 @@ function composer(input, state, request, modes) {
           key: "pr-composer-close",
           title: "Close",
           symbol: "close",
-          size: 24,
           onPress: close,
         }),
       ]),
@@ -2010,7 +2010,6 @@ function composeButton(state, modes) {
           key: "pr-compose",
           title: "Review (" + count + ")",
           symbol: "comment",
-          compact: true,
           primary: true,
           onPress: () => {
             state.composer.mode = "review";

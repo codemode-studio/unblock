@@ -27,6 +27,7 @@ const {
   tabRadius,
   tabSize,
   track,
+  emptyState,
 } = require("./view");
 const createSettingsViews = require("./settings-views");
 
@@ -637,7 +638,7 @@ module.exports = function createView({
       key,
       title: "Values differ across machines",
       symbol: "machines",
-      size: 24,
+      size: control.h,
       iconSize: 14,
       color: "icon-base",
       pressed: isOpen,
@@ -713,7 +714,7 @@ module.exports = function createView({
           key: "setting-reset-" + setting.id,
           title: setting.layer === "space" ? "Inherit from All spaces" : "Reset to default",
           symbol: "revert",
-          size: 24,
+          size: control.h,
           iconSize: 14,
           color: "icon-base",
           onPress: disabled ? undefined : () => resetSetting(setting),
@@ -1040,13 +1041,11 @@ module.exports = function createView({
       button({
         key: "setting-cancel-" + setting.id,
         title: "Cancel",
-        compact: true,
         onPress: cancelEdit,
       }),
       button({
         key: "setting-save-" + setting.id,
         title: "Save",
-        compact: true,
         primary: true,
         disabled: !ctx.connected || busy,
         onPress: () => saveFields(setting, meta),
@@ -1123,7 +1122,6 @@ module.exports = function createView({
         button({
           key: "setting-edit-" + setting.id,
           title: setting.mixed ? "Mixed" : sensitive ? "Edit" : summary || "Configure",
-          compact: true,
           disabled: disabled || isStructuredEdit,
           onPress: () => beginEdit(setting, meta),
         }),
@@ -1238,7 +1236,6 @@ module.exports = function createView({
           button({
             key: "setting-edit-" + setting.id,
             title: "Edit",
-            compact: true,
             disabled,
             onPress: () => beginEdit(setting, meta),
           }),
@@ -1461,12 +1458,12 @@ module.exports = function createView({
 
     if (matches.length === 0) {
       return [
-        row({ h: 35, w: "full", align: "center", shrink: false }, [
-          label("No matching settings.", "meta", {
-            key: "settings-empty",
-            color: "text-weak",
-          }),
-        ]),
+        emptyState({
+          key: "settings-empty",
+          symbol: "find",
+          title: "No matching settings",
+          grow: 0,
+        }),
       ];
     }
 

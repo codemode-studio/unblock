@@ -87,8 +87,7 @@ function visibleSnapshot(state, workspace) {
   const resolvedDataVersion = workspace.live ? workspace.revision : dataVersion;
   const tail = [];
   if (result.error) tail.push({ kind: "error", error: result.error, retry: result.retry });
-  else if (!result.loading && !result.entries.length)
-    tail.push({ kind: "empty", text: trimmed ? "No matching files" : "No files" });
+  else if (!result.loading && !result.entries.length) tail.push({ kind: "empty" });
   if (result.truncated)
     tail.push({ kind: "truncated", text: "Refine your search to see more files." });
   const next = {
@@ -293,31 +292,37 @@ function files({ threadId, tab, workspace, open }) {
         }),
       ]),
     ]),
-    ui.virtualRows(
-      { instantHeight: true },
-      {
-        key: "file-tree-" + threadId,
-        scrollY: false,
-        shrink: false,
-        count: totalCount,
-        estimatedRowHeight: 32,
-        version: [threadId, snapshot.id, state.selected ?? ""],
-        ...(scrollToIndex >= 0 ? { scrollToIndex } : {}),
-        rowKey: (i) =>
-          i < entries.length
-            ? "file-row-" + entries[i].path
-            : "file-tail-" + tail[i - entries.length].kind,
-        renderRow(i) {
-          const isLast = i === totalCount - 1;
-          const inner =
-            i < entries.length
-              ? entryRow(entries[i], state, modified, choose)
-              : tailRow(tail[i - entries.length]);
-          return box({ w: "full", px: 8, pb: isLast ? 10 : 0, shrink: false }, [inner]);
-        },
-      },
-      [box({ h: 4, shrink: false })],
-    ),
+    tail[0]?.kind === "empty"
+      ? ui.emptyState({
+          key: "files-empty",
+          symbol: snapshot.query ? "find" : "folder",
+          title: snapshot.query ? "No matching files" : "No files",
+        })
+      : ui.virtualRows(
+          { instantHeight: true },
+          {
+            key: "file-tree-" + threadId,
+            scrollY: false,
+            shrink: false,
+            count: totalCount,
+            estimatedRowHeight: 32,
+            version: [threadId, snapshot.id, state.selected ?? ""],
+            ...(scrollToIndex >= 0 ? { scrollToIndex } : {}),
+            rowKey: (i) =>
+              i < entries.length
+                ? "file-row-" + entries[i].path
+                : "file-tail-" + tail[i - entries.length].kind,
+            renderRow(i) {
+              const isLast = i === totalCount - 1;
+              const inner =
+                i < entries.length
+                  ? entryRow(entries[i], state, modified, choose)
+                  : tailRow(tail[i - entries.length]);
+              return box({ w: "full", px: 8, pb: isLast ? 10 : 0, shrink: false }, [inner]);
+            },
+          },
+          [box({ h: 4, shrink: false })],
+        ),
   ]);
 }
 

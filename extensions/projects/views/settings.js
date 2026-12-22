@@ -35,6 +35,8 @@ const {
   textarea,
   tile,
   tooltip,
+  emptyState,
+  control,
 } = require("./view");
 
 const tabs = [
@@ -653,8 +655,7 @@ module.exports = function createProjectSettingsViews(host) {
     ]);
   }
 
-  function header(state) {
-    if (project) return null;
+  function addButton(state) {
     if (state.otherSpace || state.target?.remote) return null;
     return iconTextButton({
       key: "projects-add",
@@ -663,6 +664,25 @@ module.exports = function createProjectSettingsViews(host) {
       disabled: state.disabled,
       onPress: host.addProject,
     });
+  }
+
+  function isLoaded(state) {
+    return targetMachines(state).some((m) => {
+      const bucket = machineProjects.get(machineCacheKey(m, state));
+      return bucket && bucket.active !== null && bucket.archived !== null;
+    });
+  }
+
+  function hasNoProjects(state) {
+    return (
+      isLoaded(state) &&
+      ["active", "archived"].every((kind) => !buildGroupedRows(state, kind).length)
+    );
+  }
+
+  function header(state) {
+    if (project) return null;
+    return hasNoProjects(state) ? null : addButton(state);
   }
 
   function projectIndex(state) {
@@ -740,36 +760,49 @@ module.exports = function createProjectSettingsViews(host) {
     const archivedGroups = buildGroupedRows(state, "archived");
     const activeRows = entries(activeGroups, null);
     const archivedRows = entries(archivedGroups, "Archived projects", "archived-");
-    const machines = targetMachines(state);
-    const loaded = machines.some((m) => {
-      const bucket = machineProjects.get(machineCacheKey(m, state));
-      return bucket && bucket.active !== null && bucket.archived !== null;
-    });
+    const loaded = isLoaded(state);
     const clone = state.byId.get("threads.cloneFolder");
+    const none = hasNoProjects(state);
     return [
-      row({ w: "full", h: 32, shrink: false }, [
-        searchField(
-          {
-            id: "project-settings-search",
-            placeholder: "Find a project or repository",
-            keepText: true,
-            value: query,
-            valueVersion: revision,
-            onChange: ({ text }) => {
-              query = text;
-            },
-            onEscape: clear,
-          },
-          query ? clear : null,
-        ),
-      ]),
-      box({ h: 10, shrink: false }),
+      none
+        ? null
+        : row({ key: "projects-search-row", w: "full", h: 32, shrink: false }, [
+            searchField(
+              {
+                id: "project-settings-search",
+                placeholder: "Find a project or repository",
+                keepText: true,
+                value: query,
+                valueVersion: revision,
+                onChange: ({ text }) => {
+                  query = text;
+                },
+                onEscape: clear,
+              },
+              query ? clear : null,
+            ),
+          ]),
+      none ? null : box({ key: "projects-search-gap", h: 10, shrink: false }),
       ...activeRows,
       ...archivedRows,
       loaded && activeRows.length === 0 && archivedRows.length === 0 && !error
-        ? label(needle ? "No matching projects" : "No projects", "control")
+        ? needle
+          ? emptyState({
+              key: "projects-empty",
+              symbol: "find",
+              title: "No matching projects",
+              grow: 0,
+            })
+          : emptyState({
+              key: "projects-empty",
+              symbol: "folder",
+              title: "No projects yet",
+              detail: "Add a project to manage its name, icon, checkouts and actions.",
+              action: addButton(state),
+              grow: 0,
+            })
         : null,
-      clone ? box({ h: 12, shrink: false }) : null,
+      clone ? box({ key: "projects-clone-gap", h: 12, shrink: false }) : null,
       clone ? heading("New projects") : null,
       clone ? host.settingRow(clone, { inputWidth: 254 }) : null,
     ];
@@ -780,7 +813,7 @@ module.exports = function createProjectSettingsViews(host) {
       key,
       title,
       symbol: "revert",
-      size: 24,
+      size: control.h,
       onPress: disabled ? undefined : () => update(changes, state),
     });
   }
@@ -793,7 +826,7 @@ module.exports = function createProjectSettingsViews(host) {
         key,
         title: "Values differ across machines",
         symbol: "machines",
-        size: 24,
+        size: control.h,
         iconSize: 14,
         color: "icon-base",
         pressed: open,

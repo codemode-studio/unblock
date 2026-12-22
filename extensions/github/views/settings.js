@@ -15,6 +15,7 @@ const {
   privateText,
   row,
   settingsControlGap,
+  control,
 } = require("./view");
 
 function knownLogins(entry, pinnedLogin) {
@@ -425,7 +426,7 @@ module.exports = function createGithubSettingsViews(host, folder) {
           key: "github-accounts-refresh",
           title: "Refresh GitHub accounts",
           symbol: "reload",
-          size: 28,
+          size: control.h,
           iconSize: 14,
           color: "icon-base",
           onPress:
@@ -440,7 +441,7 @@ module.exports = function createGithubSettingsViews(host, folder) {
               key: "github-account-reset",
               title: isSpaceScope ? "Inherit from All spaces" : "Use automatic GitHub account",
               symbol: "revert",
-              size: 28,
+              size: control.h,
               iconSize: 14,
               color: "icon-base",
               onPress: busy
@@ -481,7 +482,6 @@ module.exports = function createGithubSettingsViews(host, folder) {
               button({
                 key: "github-copy-login",
                 title: entry.copied ? "Copied" : "Copy gh auth login",
-                compact: true,
                 onPress: () => {},
               }),
             ],

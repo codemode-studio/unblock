@@ -34,6 +34,7 @@ const {
   popover,
   radius,
   row,
+  emptyState,
 } = require("./view");
 
 const lostThread = "Connection lost. Check the thread before trying again.";
@@ -2831,9 +2832,11 @@ function renderPairChat(chrome, pair) {
           ? null
           : rows.length
             ? col({ w: "full", gap: 18 }, rows)
-            : row({ w: "full", justify: "center", py: 24 }, [
-                label("No messages between these bots yet.", "meta", { color: "text-weaker" }),
-              ]),
+            : emptyState({
+                symbol: "comment",
+                title: "No messages between these bots yet",
+                grow: 0,
+              }),
       ]),
     ]),
     row({ w: "full", justify: "center", py: 14, shrink: false }, [

@@ -278,7 +278,6 @@ function buildRows(state, source, threadId) {
   const rows = [];
   const rowIndexByComment = new Map();
   if (source.truncated) rows.push({ kind: "truncated", rowKey: "diff-truncated" });
-  if (!source.parsed.length) rows.push({ kind: "empty", rowKey: "diff-empty-row" });
   const totalFiles = source.parsed.length;
   for (let index = 0; index < totalFiles; index++) {
     const file = source.parsed[index];
@@ -380,10 +379,6 @@ function renderDiffRow(state, entry, input) {
   if (entry.kind === "truncated")
     return col({ w: "full", px: 12, pb: 12, shrink: false }, [
       label("This diff was truncated.", "control", { color: "status-warning" }),
-    ]);
-  if (entry.kind === "empty")
-    return col({ w: "full", px: 12, pb: 16, shrink: false }, [
-      label("No changes", "body", { key: "diff-empty", pt: 24 }),
     ]);
   if (entry.kind === "header") {
     const { file, index, foldId, folded, isLastFile } = entry;
@@ -574,8 +569,13 @@ module.exports = {
     }
     state.serial = input.tab.serial;
     const source = state.source;
-    if (!source) return col({ grow: 1, w: "full", center: true }, [label("No changes", "body")]);
+    if (!source) return ui.emptyState({ symbol: "diff", title: "No changes" });
     if (!source.parsed) parse(source);
+    if (!source.parsed.length && !source.truncated)
+      return col({ key: "diff-view", w: "full", grow: 1, minH: 0 }, [
+        toolbar(state, refresh),
+        ui.emptyState({ key: "diff-empty", symbol: "diff", title: "No changes" }),
+      ]);
     const cache = buildRows(state, source, threadId);
     if (cache.editing !== state.editing) {
       const prev = cache.editing ? cache.rowIndexByComment.get(cache.editing) : undefined;

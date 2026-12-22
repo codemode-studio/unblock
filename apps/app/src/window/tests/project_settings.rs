@@ -5,11 +5,7 @@ fn project_settings(
     project_settings_for_remote(count, default_model, "gitlab.com")
 }
 
-fn project_settings_for_remote(
-    count: usize,
-    default_model: Value,
-    host: &str,
-) -> (Runtime<Window>, Receiver<Value>, Value) {
+fn projects_page(default_model: Value) -> (Runtime<Window>, Receiver<Value>, [Value; 2]) {
     let (mut rt, rx) = live_header();
     workspace_action(&mut rt, "open-settings");
     rt.frame(0.2);
@@ -39,9 +35,28 @@ fn project_settings_for_remote(
         json!([{"id":"threads.defaultModel","extensionId":"threads","title":"Default model","ui":{"page":"providers","hidden":true},"value": default_model}]),
     );
     setup_click(&mut rt, "settings-nav-projects");
+    let lists = [(); 2].map(|_| next_page_rpc(&rx, "projects.list"));
+    (rt, rx, lists)
+}
+
+#[test]
+fn projects_page_without_projects_offers_to_add_one_and_hides_search() {
+    let (mut rt, _rx, [active, archived]) = projects_page(Value::Null);
+    for list in [&archived, &active] {
+        reply(&mut rt, list, json!({"projects":[]}));
+    }
+    assert!(shows(&rt, "No projects yet"));
+    assert!(rt.find("projects-add").is_some());
+    assert!(rt.find("project-settings-search-search").is_none());
+}
+
+fn project_settings_for_remote(
+    count: usize,
+    default_model: Value,
+    host: &str,
+) -> (Runtime<Window>, Receiver<Value>, Value) {
+    let (mut rt, rx, [active, archived]) = projects_page(default_model);
     let project = json!({"id":"p","title":"unblock","workspaceRoot":"/repo","scripts":[]});
-    let active = next_page_rpc(&rx, "projects.list");
-    let archived = next_page_rpc(&rx, "projects.list");
     assert_eq!(archived["params"]["input"], json!({"archived":true}));
     reply(&mut rt, &archived, json!({"projects":[]}));
     reply(&mut rt, &active, json!({"projects":[project]}));

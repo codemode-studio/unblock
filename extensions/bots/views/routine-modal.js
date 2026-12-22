@@ -22,6 +22,7 @@ const {
   settingsSwitch,
   tabRadius,
   textarea,
+  emptyState,
 } = require("./view");
 
 const DAY_LABELS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -1571,20 +1572,11 @@ module.exports = function createRoutineModal({ invoke, onSaved, onDeleted, onOpe
                   ),
                 ],
               )
-            : row(
-                {
-                  w: "full",
-                  pad: 16,
-                  radius: radius.panel,
-                  fill: "surface-1",
-                  shadow: "raised",
-                },
-                [
-                  label("No runs recorded yet. Click Run now to test this routine.", "meta", {
-                    color: "text-weaker",
-                  }),
-                ],
-              ),
+            : emptyState({
+                symbol: "clock",
+                title: "No runs yet",
+                detail: "Run now tests this routine.",
+              }),
         ]),
       ],
     );

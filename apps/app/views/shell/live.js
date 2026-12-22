@@ -12,6 +12,8 @@ const {
   noProject,
   slot,
   windowDrag,
+  emptyState,
+  box,
 } = require("./view");
 const picker = require("./add-project");
 const developer = require("./developer");
@@ -1135,9 +1137,9 @@ module.exports = {
                     },
                   }),
                 ])
-              : row({ grow: 1, w: "full", center: true }, [
-                  connected ? label("No threads", "body") : null,
-                ]),
+              : connected
+                ? emptyState({ symbol: "comment", title: "No threads yet" })
+                : box({ grow: 1 }),
           ],
       pages.overlay(chrome),
       pages.dialog(chrome),

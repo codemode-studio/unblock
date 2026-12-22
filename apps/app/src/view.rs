@@ -3509,9 +3509,17 @@ impl View {
                 };
                 let edge = colors["border-strong"];
                 let rim = edge.alpha(opacity(0.10, 0.13));
-                let mut layers = vec![shadow(0., 0., 0.5, rim)];
+                let inset = matches!(name, "button" | "primary" | "track" | "input");
+                let mut layers = vec![Shadow {
+                    inset,
+                    ..shadow(0., 0., 0.5, rim)
+                }];
                 if !light && name != "ring" {
-                    layers.push(shadow(-0.5, 0., 0., colors["surface-hover"]));
+                    let y = if inset { 0.5 } else { -0.5 };
+                    layers.push(Shadow {
+                        inset,
+                        ..shadow(y, 0., 0., colors["surface-hover"])
+                    });
                 }
                 let drop = |y, blur, alpha| shadow(y, blur, 0., rune::Color::BLACK.alpha(alpha));
                 match name {

@@ -30,6 +30,7 @@ const {
   track,
   virtualRows,
   windowDrag,
+  emptyState,
 } = require("./view");
 const { snoozeTimes } = require("./time");
 const issueView = require("./issue");
@@ -1279,9 +1280,7 @@ function createView({
   function renderDetail(selected, model, busy, compactDetail, detailWidth, detailHeight) {
     if (!selected) {
       detachSession();
-      return row({ key: "inbox-detail", grow: 1, minW: 0, h: "full", center: true }, [
-        inbox.loaded ? label("No inbox items.", "meta") : null,
-      ]);
+      return row({ key: "inbox-detail", grow: 1, minW: 0, h: "full" }, []);
     }
 
     const state = stateInfo(selected);
@@ -1332,8 +1331,6 @@ function createView({
                 key: "inbox-copy-url",
                 title: "Copy link",
                 symbol: "copy",
-                size: 22,
-                iconSize: 12,
                 color: "icon-weak",
                 onPress: () => {},
               }),
@@ -1889,8 +1886,6 @@ function createView({
                 key: "inbox-undo-dismiss",
                 symbol: "close",
                 title: "Dismiss",
-                size: 22,
-                iconSize: 11,
                 onPress: () => {
                   inbox.undo = null;
                 },
@@ -1899,16 +1894,15 @@ function createView({
           )
         : null,
       empty
-        ? col({ key: "inbox-empty", w: "full", grow: 1, minH: 0, center: true, gap: 12 }, [
-            icon(empty.symbol, "icon-weak", 24),
-            col({ center: true, gap: 4 }, [
-              label(empty.title, "card"),
-              label(empty.detail, "meta", { color: "text-weak" }),
-            ]),
-            emptyAction
-              ? button({ key: empty.key, title: empty.button, compact: true, onPress: emptyAction })
+        ? emptyState({
+            key: "inbox-empty",
+            symbol: empty.symbol,
+            title: empty.title,
+            detail: empty.detail,
+            action: emptyAction
+              ? button({ key: empty.key, title: empty.button, onPress: emptyAction })
               : null,
-          ])
+          })
         : row({ key: "inbox-split", w: "full", grow: 1, minH: 0 }, [
             col(
               {
@@ -1942,27 +1936,26 @@ function createView({
                           inbox.query = text;
                           listInbox();
                         },
+                        trailing: hasQuery
+                          ? iconButton({
+                              key: "inbox-search-clear",
+                              symbol: "close",
+                              title: "Clear search",
+                              size: 24,
+                              iconSize: 12,
+                              onPress: () => {
+                                inbox.query = "";
+                                inbox.queryVersion = (inbox.queryVersion ?? 0) + 1;
+                                listInbox();
+                              },
+                            })
+                          : null,
                       }),
                     ]),
-                    hasQuery
-                      ? iconButton({
-                          key: "inbox-search-clear",
-                          symbol: "close",
-                          title: "Clear search",
-                          size: 26,
-                          iconSize: 12,
-                          onPress: () => {
-                            inbox.query = "";
-                            inbox.queryVersion = (inbox.queryVersion ?? 0) + 1;
-                            listInbox();
-                          },
-                        })
-                      : null,
                     unseenVisibleIds.length > 1 && selectedBulkIds.length === 0
                       ? button({
                           key: "inbox-mark-all-read",
                           title: "Mark all read",
-                          compact: true,
                           quiet: true,
                           disabled: !ctx.connected || busy,
                           onPress: () =>
@@ -2019,8 +2012,6 @@ function createView({
                           key: "inbox-bulk-clear",
                           symbol: "close",
                           title: "Clear selection",
-                          size: 22,
-                          iconSize: 11,
                           onPress: () => inbox.selectedIds.clear(),
                         }),
                       ],
@@ -2083,18 +2074,15 @@ function createView({
                         w: "full",
                         grow: 1,
                         minH: 0,
-                        pad: 16,
-                        gap: 8,
                       },
                       inbox.loaded
                         ? filterCount > 0 || hasQuery
-                          ? [
-                              label("No matching items.", "meta"),
-                              button({
+                          ? emptyState({
+                              symbol: "find",
+                              title: "No matching items",
+                              action: button({
                                 key: "inbox-clear-filters",
                                 title: "Clear filters",
-                                compact: true,
-                                quiet: true,
                                 onPress: () => {
                                   inbox.query = "";
                                   inbox.queryVersion = (inbox.queryVersion ?? 0) + 1;
@@ -2105,8 +2093,8 @@ function createView({
                                   listInbox();
                                 },
                               }),
-                            ]
-                          : [label("All clear.", "meta")]
+                            })
+                          : emptyState({ symbol: "inbox", title: "All clear" })
                         : [],
                     ),
               ],

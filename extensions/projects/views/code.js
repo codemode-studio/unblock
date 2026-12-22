@@ -159,21 +159,26 @@ function content(input, doc, file, line, find) {
     const isImage = /\.(png|jpe?g|gif|webp|svg|bmp|ico|avif)$/i.test(rel);
     const maxW = Math.max(240, panelW - 32);
     const maxH = Math.max(220, panelH - 64);
+    if (!isImage)
+      return ui.emptyState({
+        key: "binary-preview",
+        symbol: "file",
+        title: "Binary file",
+        detail: file.byteLength + " bytes",
+      });
     return col({ key: "binary-preview", w: "full", grow: 1, minH: 0, center: true, gap: 16 }, [
-      isImage
-        ? ui.image(
-            {
-              src: rel,
-              cwd: root,
-              maxW,
-              maxH,
-              radius: radius.lg,
-              zoomable: true,
-              alt: rel,
-            },
-            [label("No preview for this file", "body")],
-          )
-        : label("Binary file", "body"),
+      ui.image(
+        {
+          src: rel,
+          cwd: root,
+          maxW,
+          maxH,
+          radius: radius.lg,
+          zoomable: true,
+          alt: rel,
+        },
+        [label("No preview for this file", "body")],
+      ),
       label(file.byteLength + " bytes", "meta"),
     ]);
   }
