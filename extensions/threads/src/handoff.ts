@@ -1,4 +1,5 @@
 import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import {
@@ -74,6 +75,8 @@ export const TargetsInput = Schema.Struct({
 
 export const TargetsOutput = Schema.Struct({
   targets: Schema.Array(Target),
+  /** How many threads have a run in progress there, and its CPUs. A kernel from before it didn't say. */
+  load: Schema.optional(Schema.Struct({ runs: Schema.Int, cpus: Schema.Int })),
   agent: Schema.Struct({
     available: Schema.Boolean,
     reason: Schema.optional(Schema.String),
@@ -499,7 +502,9 @@ export const register = Effect.fnUntraced(function* (options: {
       const agent = (yield* agents.list).find(
         (descriptor) => descriptor.id === input.agent && descriptor.available,
       );
+      const runs = yield* drive.runningCount.pipe(Effect.orElseSucceed(() => 0));
       return {
+        load: { runs, cpus: NodeOS.availableParallelism() },
         targets: found.map(({ folder, projectId }) => ({
           projectId,
           folder,

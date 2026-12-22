@@ -113,7 +113,37 @@ export const OwnThreadId = Schema.optional(
   ThreadId.annotate({ description: "Omit threadId for this thread." }),
 );
 
-const ClientId = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9._:-]{1,128}$/));
+export const ClientId = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9._:-]{1,128}$/));
+
+export const CreateInput = Schema.Struct({
+  folder: Schema.NullOr(TrimmedNonEmptyString),
+  modelSelection: AgentModelSelection,
+  accessMode: ThreadCreate.runtimeMode,
+  title: Schema.optional(ThreadCreate.title),
+  groupId: Schema.optional(
+    ThreadGroup.fields.id.annotate({ description: "Join an existing group from threads.list." }),
+  ),
+  workspace: Schema.optional(ThreadWorkspaces.Workspace),
+  owner: Schema.optional(
+    ThreadRead.ThreadOwner.annotate({
+      description: "Only for an extension's own runs: the thread is a step, kept out of the lists.",
+    }),
+  ),
+  requestId: Schema.optional(
+    ClientId.annotate({
+      description: "Retry with the same id and input to get the same thread.",
+    }),
+  ),
+});
+
+export const CreateOutput = Schema.Struct({
+  threadId: ThreadId,
+  sequence: OrchestrationV2DispatchCommandResult.fields.sequence,
+  worktreePath: Schema.NullOr(Schema.String),
+  branch: Schema.NullOr(Schema.String),
+  agentFolder: Schema.String,
+  submodules: Schema.NullOr(ThreadWorkspaces.SubmodulesOutcome),
+});
 
 const Create = Command.make("threads.create", {
   title: "Start a thread",
@@ -123,35 +153,8 @@ const Create = Command.make("threads.create", {
   expose: ["palette", "cli", "agent"],
   acceptsLinks: true,
   listedToAgents: true,
-  input: Schema.Struct({
-    folder: Schema.NullOr(TrimmedNonEmptyString),
-    modelSelection: AgentModelSelection,
-    accessMode: ThreadCreate.runtimeMode,
-    title: Schema.optional(ThreadCreate.title),
-    groupId: Schema.optional(
-      ThreadGroup.fields.id.annotate({ description: "Join an existing group from threads.list." }),
-    ),
-    workspace: Schema.optional(ThreadWorkspaces.Workspace),
-    owner: Schema.optional(
-      ThreadRead.ThreadOwner.annotate({
-        description:
-          "Only for an extension's own runs: the thread is a step, kept out of the lists.",
-      }),
-    ),
-    requestId: Schema.optional(
-      ClientId.annotate({
-        description: "Retry with the same id and input to get the same thread.",
-      }),
-    ),
-  }),
-  output: Schema.Struct({
-    threadId: ThreadId,
-    sequence: OrchestrationV2DispatchCommandResult.fields.sequence,
-    worktreePath: Schema.NullOr(Schema.String),
-    branch: Schema.NullOr(Schema.String),
-    agentFolder: Schema.String,
-    submodules: Schema.NullOr(ThreadWorkspaces.SubmodulesOutcome),
-  }),
+  input: CreateInput,
+  output: CreateOutput,
 });
 
 const Diff = Command.make("threads.diff", {
@@ -1133,7 +1136,8 @@ export const register = Effect.fnUntraced(function* (
       };
     }).pipe(Effect.scoped, withoutHooksFor(caller));
 
-  yield* Command.handle(Create, (input, caller) => {
+  /** Starts a thread here as `caller`; the same requestId and input give the same thread. */
+  const startThread = (input: typeof CreateInput.Type, caller: Caller) => {
     const { requestId, ...asked } = input;
     if (requestId === undefined) {
       return create(input, caller, {
@@ -1161,7 +1165,18 @@ export const register = Effect.fnUntraced(function* (
         return yield* create(input, caller, ids);
       }),
     );
-  });
+  };
+  yield* Command.handle(Create, startThread);
+
+  /** How many threads here have a run in progress. */
+  const runningCount = threads.getShellSnapshot().pipe(
+    Effect.mapError(failure),
+    Effect.map(
+      (snapshot) =>
+        snapshot.threads.filter((shell) => IN_PROGRESS.has(ThreadRead.listItem(shell).status))
+          .length,
+    ),
+  );
 
   const recorded = (threadId: ThreadId, messageId: MessageId) =>
     threads.getMessagesById(threadId, [messageId]).pipe(
@@ -1948,6 +1963,8 @@ export const register = Effect.fnUntraced(function* (
 
   return {
     agents,
+    startThread,
+    runningCount,
     tasksBelow,
     threadRecord,
     mayDrive,

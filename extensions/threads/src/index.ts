@@ -58,6 +58,7 @@ import * as GitFolders from "./git-folders.ts";
 import * as Handoff from "./handoff.ts";
 import * as Groups from "./groups.ts";
 import * as IssueLinks from "./issue-links.ts";
+import * as Placement from "./placement.ts";
 import * as PullRequestLinks from "./pull-request-links.ts";
 import * as Lifecycle from "./lifecycle.ts";
 import * as Media from "./media.ts";
@@ -788,6 +789,7 @@ export default Extension.make({
       ),
       folder,
     }).pipe(Effect.provideContext(services));
+    yield* Placement.register(drive).pipe(Effect.provideContext(services));
     yield* Clone.register({
       cloneFolder: Setting.get(CloneFolder).pipe(
         Effect.provideService(Setting.Settings, settings),

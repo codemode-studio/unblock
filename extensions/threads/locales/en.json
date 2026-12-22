@@ -64,6 +64,7 @@
   "setting.pruneEventHistory.label": "Clear old thread events",
   "setting.pruneEventHistory.hint": "Deletes events older than a day. Your conversations stay intact.",
   "setting.linkFolders.label": "Folders for new threads",
+  "setting.placement.label": "Where Auto starts new threads",
   "setting.linkFolders.hint": "With limited access, devices can only start threads in Git repositories under these paths.",
   "setting.linkFolders.empty": "None",
   "setting.linkFolders.count.one": "{{count}} folder",

@@ -1,0 +1,204 @@
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
+
+import * as Effect from "effect/Effect";
+import { describe, expect, it } from "vite-plus/test";
+
+import { invoke, newHome, startKernel, un } from "./machines-kernel.ts";
+
+const SCRIPTED = NodeURL.fileURLToPath(new URL("./fixtures/scripted", import.meta.url));
+const SLOW = { timeout: 180_000 };
+const scripted = { instanceId: "scripted", model: "scripted-model" };
+
+const why = <A, E extends { readonly message: string }, R>(effect: Effect.Effect<A, E, R>) =>
+  Effect.map(Effect.flip(effect), (error) => error.message);
+
+/** A kernel with the scripted agent, listening on loopback, and a checkout of one shared repository. */
+const machine = async (name: string) => {
+  const home = newHome(`place-${name}`);
+  NodeFS.cpSync(SCRIPTED, NodePath.join(home, "spaces", "default", "extensions", "scripted"), {
+    recursive: true,
+  });
+  const kernel = await startKernel(name, home);
+  const repo = NodePath.join(home, "repos", "demo");
+  NodeFS.mkdirSync(repo, { recursive: true });
+  const git = (...args: Array<string>) =>
+    NodeChildProcess.execFileSync("git", args, { cwd: repo, encoding: "utf8" });
+  git("init", "-q");
+  git("remote", "add", "origin", "https://github.com/example/demo.git");
+  NodeFS.writeFileSync(NodePath.join(repo, "README.md"), "# demo\n");
+  git("add", ".");
+  git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "-m", "first");
+  await kernel.run(
+    invoke("settings.set", { id: "threads.linkFolders", value: [NodePath.join(home, "repos")] }),
+  );
+  await kernel.run(
+    invoke("settings.set", {
+      id: "machines.listen",
+      value: { enabled: true, host: "127.0.0.1", port: 0 },
+    }),
+  );
+  return { ...kernel, name, repo };
+};
+
+type Machine = Awaited<ReturnType<typeof machine>>;
+
+/** Links `from` to `to` at `level`, as a person at `from` would. */
+const link = async (from: Machine, to: Machine, level = "full-access") => {
+  const { link: invitation } = (await to.run(invoke("machines.pair", { level, kind: "link" }))) as {
+    link: string;
+  };
+  await from.run(invoke("machines.link", { link: invitation, name: to.name }));
+};
+
+const call = (machine: string, command: string, input: object) =>
+  Effect.map(
+    invoke("machines.call", { machine, command, input }),
+    (answer) => (answer as { output: unknown }).output,
+  );
+
+/** A thread with a run in progress, so the machine counts as one run busier. */
+const busy = (folder: string) =>
+  Effect.gen(function* () {
+    const { threadId } = (yield* invoke("threads.create", {
+      folder,
+      modelSelection: scripted,
+      accessMode: "full-access",
+    })) as { threadId: string };
+    yield* invoke("threads.send", { threadId, text: "Keep going" });
+  });
+
+interface Options {
+  readonly auto: string | null;
+  readonly candidates: ReadonlyArray<{ machine: string; eligible: boolean; reason: string }>;
+}
+
+describe("placing a new thread", () => {
+  it(
+    "starts it where there is most room among the machines Auto may use, where it's named when it is, on the same machine again for the same request, and never on one that doesn't answer",
+    SLOW,
+    async () => {
+      const [here, b, c] = await Promise.all([machine("here"), machine("b"), machine("c")]);
+      await link(here, b);
+      await link(here, c);
+      const options = () =>
+        here.run(
+          invoke("threads.placeOptions", { folder: here.repo, modelSelection: scripted }),
+        ) as Promise<Options>;
+
+      const untouched = await options();
+      expect(untouched.candidates.map(({ reason }) => reason).join(" | ")).not.toContain(
+        "checkout",
+      );
+      expect(untouched.auto).toBe("here");
+      expect(untouched.candidates.map(({ machine: name, eligible }) => [name, eligible])).toEqual([
+        ["here", true],
+        ["b", true],
+        ["c", true],
+      ]);
+
+      await here.run(
+        invoke("settings.set", { id: "threads.placement", value: { b: "normal", c: "normal" } }),
+      );
+      await here.run(busy(here.repo));
+      await b.run(busy(b.repo));
+      const place = (requestId: string, chosen?: string) =>
+        here.run(
+          invoke("threads.place", {
+            folder: here.repo,
+            modelSelection: scripted,
+            accessMode: "auto-accept-edits",
+            requestId,
+            ...(chosen === undefined ? {} : { machine: chosen }),
+          }),
+        ) as Promise<{ threadId: string; machine: string; reason: string }>;
+
+      const auto = await place("first");
+      expect(auto.machine).toBe("c");
+      expect(auto.reason).toMatch(/^chosen by Auto: 0 of \d+ busy$/);
+      const onC = (await c.run(invoke("threads.list"))) as {
+        threads: ReadonlyArray<{ threadId: string }>;
+      };
+      expect(onC.threads.map((thread) => thread.threadId)).toContain(auto.threadId);
+
+      const named = await place("second", "b");
+      expect(named).toMatchObject({ machine: "b", reason: "chosen by name" });
+
+      await here.run(invoke("settings.set", { id: "threads.placement", value: { c: "chosen" } }));
+      const again = await place("first");
+      expect(again).toMatchObject({ machine: "c", threadId: auto.threadId });
+      const onCAgain = (await c.run(invoke("threads.list"))) as { threads: ReadonlyArray<unknown> };
+      expect(onCAgain.threads).toHaveLength(onC.threads.length);
+
+      await here.run(
+        invoke("settings.set", { id: "threads.placement", value: { b: "normal", c: "normal" } }),
+      );
+      expect((await un(c.home, "stop")).code).toBe(0);
+      const withoutC = await options();
+      expect(withoutC.candidates.find((each) => each.machine === "c")).toMatchObject({
+        eligible: false,
+        reason: "not answering",
+      });
+      expect(withoutC.auto).not.toBe("c");
+
+      await link(b, here);
+      const fromLink = await b.run(
+        why(
+          call("here", "threads.place", {
+            folder: here.repo,
+            modelSelection: scripted,
+            accessMode: "auto-accept-edits",
+            requestId: "through-a-link",
+          }),
+        ),
+      );
+      expect(fromLink).toContain("placement doesn't send it on to a third machine");
+    },
+  );
+
+  it(
+    "leaves to Auto only machines that can take the thread: not one linked below the access asked for, nor another for a group only this machine has",
+    SLOW,
+    async () => {
+      const [here, b] = await Promise.all([machine("here"), machine("b")]);
+      await link(here, b, "auto-accept-edits");
+      await here.run(invoke("settings.set", { id: "threads.placement", value: { b: "prefer" } }));
+      await here.run(busy(here.repo));
+      const place = (input: object) =>
+        here.run(
+          invoke("threads.place", {
+            folder: here.repo,
+            modelSelection: scripted,
+            ...input,
+          }),
+        ) as Promise<{ threadId: string; machine: string }>;
+
+      expect((await place({ accessMode: "auto-accept-edits", requestId: "edits" })).machine).toBe(
+        "b",
+      );
+      expect((await place({ accessMode: "full-access", requestId: "full" })).machine).toBe("here");
+
+      const { threadId } = (await here.run(
+        invoke("threads.create", {
+          folder: here.repo,
+          modelSelection: scripted,
+          accessMode: "auto-accept-edits",
+        }),
+      )) as { threadId: string };
+      const { group } = (await here.run(
+        invoke("threads.group", { threadId, group: { name: "Release" } }),
+      )) as { group: { id: string } };
+      expect(
+        (
+          await place({
+            accessMode: "auto-accept-edits",
+            requestId: "grouped",
+            groupId: group.id,
+          })
+        ).machine,
+      ).toBe("here");
+    },
+  );
+});
