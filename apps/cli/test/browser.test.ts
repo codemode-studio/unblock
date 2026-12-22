@@ -745,7 +745,7 @@ describe("browser extension", () => {
         expect(recoveredSnap.title).toBe("Demo App");
         expect(recoveredSnap.tab.status).toBe("ready");
 
-        // Concurrent click + snapshot preserves /done without reverting to Demo App.
+        // A snapshot racing a click reads the page before or after it and never undoes the click.
         const [concClick, concSnap] = await Promise.all([
           kernel.run(
             invoke("browser.act", {
@@ -761,8 +761,15 @@ describe("browser extension", () => {
           }>,
         ]);
         expect(concClick.url).toBe(`${baseUrl}/done`);
-        expect(concSnap.url).toBe(`${baseUrl}/done`);
-        expect(concSnap.title).toBe("Done Page");
+        expect([
+          { url: `${baseUrl}/#section`, title: "Demo App" },
+          { url: `${baseUrl}/done`, title: "Done Page" },
+        ]).toContainEqual({ url: concSnap.url, title: concSnap.title });
+        const afterBoth = (await kernel.run(
+          invoke("browser.snapshot", { threadId: first.threadId, tabId }),
+        )) as { url: string; title: string };
+        expect(afterBoth.url).toBe(`${baseUrl}/done`);
+        expect(afterBoth.title).toBe("Done Page");
         await kernel.run(
           invoke("browser.act", { threadId: first.threadId, tabId, action: "back" }),
         );
