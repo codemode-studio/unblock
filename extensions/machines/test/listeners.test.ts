@@ -255,4 +255,37 @@ describe("the listeners machines keeps for routes", () => {
       },
     });
   });
+
+  it("opens a listener whose port was taken or whose network was down once that passes, with nothing asking", async () => {
+    const failing = new Map<string, ListenFailure>([
+      ["192.168.1.20:7300", "no-address"],
+      ["127.0.0.1:7400", "in-use"],
+    ]);
+    const machine = machineWith(failing);
+    const result = await run(
+      Effect.gen(function* () {
+        const { listeners, exposure, setDirect } = yield* listenersOn(machine.service);
+        yield* setDirect({ enabled: true, host: "192.168.1.20", port: 7300 });
+        yield* SubscriptionRef.set(exposure, ready([{ host: "127.0.0.1", port: 7400 }]));
+        const route = yield* routeWhen(listeners, (status) => status._tag === "Unavailable");
+        const direct = yield* listeners.listenStatus;
+        yield* TestClock.adjust("5 seconds");
+        const still = yield* listeners.listenStatus;
+        failing.clear();
+        yield* TestClock.adjust("5 seconds");
+        yield* routeWhen(listeners, (status) => status._tag === "Ready");
+        return {
+          before: [direct._tag, route._tag],
+          still: still._tag,
+          after: yield* listeners.listenStatus,
+        };
+      }).pipe(Effect.provide(TestClock.layer())),
+    );
+
+    expect(result).toEqual({
+      before: ["Failed", "Unavailable"],
+      still: "Failed",
+      after: { _tag: "Listening", url: "ws://192.168.1.20:7300/ws" },
+    });
+  });
 });

@@ -54,14 +54,18 @@ interface Wanted {
 }
 
 interface Listener extends Wanted {
-  readonly scope: Scope.Closeable;
-  readonly opened: Opened;
+  scope: Scope.Closeable;
+  opened: Opened;
 }
 
 const DIRECT = "direct";
 const EXPLAIN_DEADLINE = "15 seconds";
 const HINT_DEADLINE = "5 seconds";
 const HINT_LENGTH = 200;
+/** How often a failed bind is tried again: a port frees up, and a network comes up after the kernel. */
+const RETRY_INTERVAL = "5 seconds";
+/** Bridges to containers and virtual machines on this computer, which no other machine can dial. */
+const VIRTUAL_INTERFACE = /^(?:docker|br-|virbr|veth|podman|cni|vmnet|vmenet|bridge1\d\d)/;
 
 const decodeDescriptor = Schema.decodeUnknownOption(Route.Descriptor);
 const decodeExposure = Schema.decodeUnknownOption(Route.Exposure);
@@ -162,14 +166,16 @@ const open = (machine: Machine.Machine["Service"], bind: Wanted, scope: Scope.Sc
           reason: error._tag === "ListenFailed" ? error.reason : "other",
           message: error.message,
         };
-        return Effect.as(
-          bind.owners.has(DIRECT)
-            ? Effect.logError(error.message)
-            : Effect.logWarning(`${bind.label}: ${error.message}`),
-          failed,
-        );
+        return Effect.succeed(failed);
       }),
     );
+
+const logFailure = (bind: Wanted, opened: Opened) =>
+  opened._tag === "Listening"
+    ? Effect.void
+    : bind.owners.has(DIRECT)
+      ? Effect.logError(opened.message)
+      : Effect.logWarning(`${bind.label}: ${opened.message}`);
 
 /**
  * Every listener `machines` keeps: one for `machines.listen` when it is on,
@@ -178,7 +184,7 @@ const open = (machine: Machine.Machine["Service"], bind: Wanted, scope: Scope.Sc
  * listener; identical binds share one listener, named after its first owner,
  * so `machines.listen`'s keeps its label and stays open as routes come and go. A
  * route's listeners close when it withdraws its contribution, and a failed
- * bind is tried again on the route's next exposure.
+ * bind is tried again on the route's next exposure and every `RETRY_INTERVAL`.
  */
 export const make = (
   machine: Machine.Machine["Service"],
@@ -263,9 +269,29 @@ export const make = (
         for (const [key, next] of want) {
           if (listeners.has(key)) continue;
           const scope = yield* Scope.fork(outer);
-          listeners.set(key, { ...next, scope, opened: yield* open(machine, next, scope) });
+          const opened = yield* open(machine, next, scope);
+          yield* logFailure(next, opened);
+          listeners.set(key, { ...next, scope, opened });
         }
       });
+
+    /** Tries every failed bind again, logging one that now fails differently. */
+    const retryFailed = Effect.gen(function* () {
+      for (const listener of listeners.values()) {
+        const before = listener.opened;
+        if (before._tag === "Listening") continue;
+        const scope = yield* Scope.fork(outer);
+        const opened = yield* open(machine, listener, scope);
+        if (opened._tag === "Failed" && opened.reason === before.reason) {
+          yield* Scope.close(scope, Exit.void);
+          continue;
+        }
+        yield* logFailure(listener, opened);
+        yield* Scope.close(listener.scope, Exit.void);
+        listener.scope = scope;
+        listener.opened = opened;
+      }
+    });
 
     const outcomes = (entry: RouteEntry, exposure: Route.Exposure) =>
       exposure.binds.map((bind) => {
@@ -473,7 +499,7 @@ export const make = (
       Effect.gen(function* () {
         const chosen = yield* Effect.result(readDirect);
         const key = chosen._tag === "Success" ? JSON.stringify(chosen.success) : "";
-        if (key === direct.key && key !== "") return;
+        if (key === direct.key && key !== "") return yield* retryFailed;
         direct =
           chosen._tag === "Success"
             ? { key, value: chosen.success, failure: undefined }
@@ -499,18 +525,31 @@ export const make = (
       return setting === undefined ? { id, title, status } : { id, title, setting, status };
     };
 
-    /** Where a client can dial this machine, best first; `remote` leaves out this computer's own. */
+    yield* Effect.sleep(RETRY_INTERVAL).pipe(
+      Effect.andThen(
+        Effect.suspend(() =>
+          [...listeners.values()].some(({ opened }) => opened._tag === "Failed")
+            ? withLock(retryFailed)
+            : Effect.void,
+        ),
+      ),
+      Effect.forever,
+      Effect.forkScoped,
+    );
+
+    /** Where a client can dial this machine, best first; `remote` leaves out loopback ones. */
     const addresses = (remote: boolean) => {
       const listen = listenStatus();
       const own: Array<RouteAddress> = [];
       if (listen._tag === "Listening") {
         const host = direct.value?.host ?? "";
-        if (isWildcard(host) && !remote) {
+        if (isWildcard(host)) {
           const port = directListener()?.opened;
           if (port?._tag === "Listening") {
             const loopback = host === "::" ? "[::1]" : "127.0.0.1";
             const localAddresses = new Set([loopback]);
-            for (const interfaces of Object.values(NodeOS.networkInterfaces())) {
+            for (const [name, interfaces] of Object.entries(NodeOS.networkInterfaces())) {
+              if (VIRTUAL_INTERFACE.test(name)) continue;
               for (const entry of interfaces ?? []) {
                 if (
                   host === "0.0.0.0" &&
@@ -539,14 +578,13 @@ export const make = (
           own.push({ route: DIRECT, url: listen.url, order: isLoopback(listen.url) ? 0 : 10 });
         }
       }
-      const all = [
+      return [
         ...own,
         ...ordered().flatMap((entry) => {
           const status = statusOf(entry);
           return status._tag === "Ready" ? status.addresses : [];
         }),
-      ];
-      return all
+      ]
         .filter((address) => !(remote && isLoopback(address.url)))
         .toSorted((a, b) => a.order - b.order);
     };
