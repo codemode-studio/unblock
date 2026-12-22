@@ -147,28 +147,28 @@ const describe = (route: Route.Descriptor, bind: Route.Bind, opened: Opened | un
   }
 };
 
-const open = (machine: Machine.Machine["Service"], bind: Wanted, scope: Scope.Scope) =>
-  machine
-    .listen(
-      { enabled: true, host: bind.host, port: bind.port },
-      bind.label === DIRECT ? undefined : { route: bind.label },
-    )
-    .pipe(
-      Scope.provide(scope),
-      Effect.map(({ url }): Opened => ({
-        _tag: "Listening",
-        url,
-        port: Number(new URL(url).port),
-      })),
-      Effect.catch((error) => {
-        const failed: Opened = {
-          _tag: "Failed",
-          reason: error._tag === "ListenFailed" ? error.reason : "other",
-          message: error.message,
-        };
-        return Effect.succeed(failed);
-      }),
-    );
+const open = (
+  machine: Machine.Machine["Service"],
+  bind: Wanted,
+  route: string | ((reached: string) => string),
+  scope: Scope.Scope,
+) =>
+  machine.listen({ enabled: true, host: bind.host, port: bind.port }, { route }).pipe(
+    Scope.provide(scope),
+    Effect.map(({ url }): Opened => ({
+      _tag: "Listening",
+      url,
+      port: Number(new URL(url).port),
+    })),
+    Effect.catch((error) => {
+      const failed: Opened = {
+        _tag: "Failed",
+        reason: error._tag === "ListenFailed" ? error.reason : "other",
+        message: error.message,
+      };
+      return Effect.succeed(failed);
+    }),
+  );
 
 const logFailure = (bind: Wanted, opened: Opened) =>
   opened._tag === "Listening"
@@ -183,6 +183,7 @@ const logFailure = (bind: Wanted, opened: Opened) =>
  * on the port of a wildcard `machines.listen` of its family is served by that
  * listener; identical binds share one listener, named after its first owner,
  * so `machines.listen`'s keeps its label and stays open as routes come and go. A
+ * wildcard one names each connection's route from the address it reached. A
  * route's listeners close when it withdraws its contribution, and a failed
  * bind is tried again on the route's next exposure and every `RETRY_INTERVAL`.
  */
@@ -218,6 +219,17 @@ export const make = (
         (listen.host === "::" || isIPv4(bind.host))
       );
     };
+
+    /** The route a connection came by: on a wildcard listener, the one whose address it reached. */
+    const routeOn = (bind: Wanted) =>
+      bind.label === DIRECT && isWildcard(bind.host)
+        ? (reached: string) =>
+            ordered().find((entry) =>
+              exposed(entry)?.binds.some(
+                (each) => covered(each) && routeHost(each.host) === reached,
+              ),
+            )?.descriptor.id ?? DIRECT
+        : bind.label;
 
     const directListener = () =>
       direct.value?.enabled === true
@@ -269,7 +281,7 @@ export const make = (
         for (const [key, next] of want) {
           if (listeners.has(key)) continue;
           const scope = yield* Scope.fork(outer);
-          const opened = yield* open(machine, next, scope);
+          const opened = yield* open(machine, next, routeOn(next), scope);
           yield* logFailure(next, opened);
           listeners.set(key, { ...next, scope, opened });
         }
@@ -281,7 +293,7 @@ export const make = (
         const before = listener.opened;
         if (before._tag === "Listening") continue;
         const scope = yield* Scope.fork(outer);
-        const opened = yield* open(machine, listener, scope);
+        const opened = yield* open(machine, listener, routeOn(listener), scope);
         if (opened._tag === "Failed" && opened.reason === before.reason) {
           yield* Scope.close(scope, Exit.void);
           continue;

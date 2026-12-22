@@ -28,13 +28,16 @@ import * as Route from "../src/route.ts";
 const machineWith = (failing: ReadonlyMap<string, ListenFailure> = new Map()) => {
   const opened: Array<string> = [];
   const closed: Array<string> = [];
+  const routeAt: Array<(reached: string) => string> = [];
   const unused = Effect.die("not used by listeners");
   const service: Machine.Machine["Service"] = {
     id: Schema.decodeSync(MachineId)(`ed25519:${"A".repeat(43)}`),
     listen: (address, options) =>
       Effect.gen(function* () {
         const where = `${address.host}:${address.port}`;
-        const label = `${where} ${options?.route ?? "direct"}`;
+        const route = options?.route ?? "direct";
+        if (typeof route === "function") routeAt.push(route);
+        const label = `${where} ${typeof route === "function" ? route(address.host) : route}`;
         opened.push(label);
         const failure = failing.get(where);
         if (failure !== undefined) {
@@ -54,7 +57,7 @@ const machineWith = (failing: ReadonlyMap<string, ListenFailure> = new Map()) =>
     narrow: () => unused,
     forget: () => unused,
   };
-  return { service, opened, closed };
+  return { service, opened, closed, routeAt };
 };
 
 const OFF: Route.Exposure = { status: { _tag: "Off" }, binds: [] };
@@ -134,6 +137,28 @@ describe("the listeners machines keeps for routes", () => {
     expect(
       remote.some((entry) => entry.url.includes("127.0.0.1") || entry.url.includes("0.0.0.0")),
     ).toBe(false);
+  });
+
+  it("names a connection to the wildcard listener after the route whose address it reached, and direct otherwise", async () => {
+    const machine = machineWith();
+    const named = await run(
+      Effect.gen(function* () {
+        const { listeners, exposure, setDirect } = yield* listenersOn(machine.service);
+        yield* setDirect({ enabled: true, host: "0.0.0.0", port: 7300 });
+        yield* SubscriptionRef.set(exposure, ready([{ host: "100.101.1.1", port: 7300 }]));
+        yield* routeWhen(listeners, (status) => status._tag === "Ready");
+        const routeOf = (reached: string) => machine.routeAt[0]?.(reached);
+        const on = [routeOf("100.101.1.1"), routeOf("192.168.1.13")];
+        yield* SubscriptionRef.set(exposure, OFF);
+        yield* routeWhen(listeners, (status) => status._tag === "Off");
+        return { on, off: routeOf("100.101.1.1") };
+      }),
+    );
+    expect({ ...named, opened: machine.opened }).toEqual({
+      on: ["vorea", "direct"],
+      off: "direct",
+      opened: ["0.0.0.0:7300 direct"],
+    });
   });
 
   it("never listens everywhere for a route, nor on a name: such a bind is refused and the route says why", async () => {

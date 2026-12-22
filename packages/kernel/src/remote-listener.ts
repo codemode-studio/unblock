@@ -44,8 +44,8 @@ export interface RemoteConnection {
 /**
  * Accepts remote connections on an address and hands each to `accept`, which
  * owns it until its scope closes. Closing the listener's scope closes every
- * connection it accepted. Each connection's `route` is `options.route`, or
- * "direct".
+ * connection it accepted. Each connection's `route` is `options.route`, given
+ * the address of this machine it reached, or "direct".
  */
 export class RemoteListener extends Context.Service<
   RemoteListener,
@@ -53,7 +53,7 @@ export class RemoteListener extends Context.Service<
     readonly listen: (
       address: ListenAddress,
       accept: (connection: RemoteConnection) => Effect.Effect<void, never, Scope.Scope>,
-      options?: { readonly route?: string },
+      options?: { readonly route?: string | ((reached: string) => string) },
     ) => Effect.Effect<{ readonly url: string }, ListenFailed, Scope.Scope>;
   }
 >()("unblock/kernel/RemoteListener") {}

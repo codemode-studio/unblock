@@ -293,6 +293,41 @@ describe("the tailscale route", () => {
     expect(port).toBeGreaterThan(0);
   });
 
+  it("says a device asking at the Tailscale address came by Tailscale, and whose it is, while one listener serves every network", async () => {
+    const a = await startKernel("a");
+    tailnet(a.home, {
+      "status.json": status(),
+      "whois/127.0.0.1.json": {
+        Node: { Name: "fsearch.example.ts.net.", ComputedName: "fsearch" },
+        UserProfile: { ID: USER, LoginName: "owner@example.com" },
+      },
+    });
+    const port = await steadyPort(22_000);
+    const requests = await a.run(
+      Effect.gen(function* () {
+        yield* invoke("settings.set", {
+          id: "machines.listen",
+          value: { enabled: true, host: "0.0.0.0", port },
+        });
+        yield* expose(port);
+        yield* routeWhen((route) => route._tag === "Ready");
+        const asking = yield* Effect.orDie(
+          dial(`ws://127.0.0.1:${port}/ws`, keyOf(a.home, "asking")),
+        );
+        yield* asking.send('{"_tag":"Request","name":"vorea"}\n');
+        yield* Effect.orDie(asking.reply);
+        const listed = (yield* invoke("machines.devices")) as {
+          requests: ReadonlyArray<{ route: string; address?: string; hint?: string }>;
+        };
+        asking.ws.terminate();
+        return listed.requests.map(({ route, address, hint }) => ({ route, address, hint }));
+      }),
+    );
+    expect(requests).toEqual([
+      { route: "tailscale", address: "127.0.0.1", hint: "fsearch, your Tailscale account" },
+    ]);
+  });
+
   it("says why it can't listen in each state Tailscale can be in, and listens nowhere then", async () => {
     const a = await startKernel("a");
     const NOT_RUNNING = "failed to connect to local tailscaled; it doesn't appear to be running";

@@ -118,6 +118,7 @@ export const layer = (key: KeyPair) =>
       listen: (address, accept, options) =>
         Effect.gen(function* () {
           const label = `${address.host}:${address.port}`;
+          const { route = "direct" } = options ?? {};
           const context = yield* Tls.secureContext(key).pipe(
             Effect.mapError(
               (error) =>
@@ -172,6 +173,7 @@ export const layer = (key: KeyPair) =>
                 else ws.terminate();
               };
               yield* Effect.addFinalizer(() => Effect.sync(teardown));
+              const reached = unmapped(request.socket.localAddress ?? "");
 
               const opened = yield* Effect.gen(function* () {
                 yield* Effect.forkScoped(
@@ -222,7 +224,7 @@ export const layer = (key: KeyPair) =>
               yield* accept({
                 peer: opened.peer,
                 binding: opened.binding,
-                route: options?.route ?? "direct",
+                route: typeof route === "string" ? route : route(reached),
                 address: from,
                 opening: opened.opening,
                 reply: (line) => Effect.sync(() => void secure.write(`${line}\n`)),

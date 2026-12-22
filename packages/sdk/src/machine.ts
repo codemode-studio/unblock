@@ -84,11 +84,12 @@ export class Machine extends Context.Service<
      * Listens for devices on `address` until the scope closes, which also
      * ends every connection it accepted. Port 0 picks a free port; the URL
      * says which. `route` names how connections arrive, such as "tailscale",
-     * for display and `Device.lastRoute`; it is "direct" when left out.
+     * for display and `Device.lastRoute`; it is "direct" when left out. A
+     * listener on every address may name it from the one a connection reached.
      */
     readonly listen: (
       address: ListenAddress,
-      options?: { readonly route?: string },
+      options?: { readonly route?: string | ((reached: string) => string) },
     ) => Effect.Effect<{ readonly url: string }, MachineNotAllowed | ListenFailed, Scope.Scope>;
     /**
      * Tells the kernel how to read this machine's name, which `kernel.hello`
