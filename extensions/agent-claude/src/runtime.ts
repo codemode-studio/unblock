@@ -8,6 +8,7 @@ import * as HostProcess from "@unblock/orchestration-shared/HostProcess";
 import * as ClaudeUsage from "@unblock/orchestration/host/claude-usage";
 import * as TextWriter from "@unblock/orchestration/host/text-writer";
 import * as ClaudeAdapterV2 from "@unblock/orchestration/orchestration/Adapters/ClaudeAdapterV2";
+import type { ClaudeModelCatalog } from "@unblock/orchestration/provider/ClaudeModelCatalog";
 import {
   type ClaudeScopedLimitNames,
   makeClaudeScopedLimitNames,
@@ -191,6 +192,7 @@ export const adapterFor = (
   onUsageLimits: (report: ProviderUsageLimitsReport) => Effect.Effect<void>,
   identity: Identity = DEFAULT_IDENTITY,
   scopedLimitNames?: Ref.Ref<ClaudeScopedLimitNames>,
+  modelCatalog?: Effect.Effect<ClaudeModelCatalog>,
 ) =>
   Effect.gen(function* () {
     const { environment: hostEnvironment, homePath } = yield* claudeHostEnvironment(
@@ -204,7 +206,11 @@ export const adapterFor = (
         enabled: true,
         config: { ...settings, homePath },
       },
-      { onUsageLimits, ...(scopedLimitNames === undefined ? {} : { scopedLimitNames }) },
+      {
+        onUsageLimits,
+        ...(scopedLimitNames === undefined ? {} : { scopedLimitNames }),
+        ...(modelCatalog === undefined ? {} : { modelCatalog }),
+      },
     ).pipe(
       Effect.provideService(HostProcess.Environment, hostEnvironment),
       Effect.provide(ClaudeAdapterV2.layerQueryRunner),
@@ -219,6 +225,7 @@ const smallModel = (identity: Identity): ModelSelection => ({
 export const textGenerationFor = (
   settings: ClaudeSettings,
   identity: Identity = DEFAULT_IDENTITY,
+  modelCatalog?: Effect.Effect<ClaudeModelCatalog>,
 ) =>
   Effect.gen(function* () {
     const { environment: hostEnvironment, homePath } = yield* claudeHostEnvironment(
@@ -234,6 +241,7 @@ export const textGenerationFor = (
     const claude = yield* makeClaudeTextGeneration(
       { ...resolvedSettings, binaryPath },
       environment,
+      modelCatalog,
     );
     return TextWriter.withDefaultModel(claude, smallModel(identity));
   });

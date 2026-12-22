@@ -13,7 +13,7 @@ import * as Stream from "effect/Stream";
 
 import { makeCodexAuth } from "../src/auth.ts";
 import {
-  catalogModels,
+  BUNDLED,
   DEFAULT_IDENTITY,
   descriptorFor,
   probe,
@@ -65,7 +65,7 @@ describe("the availability probe", () => {
         descriptor.reason,
         "Codex (`codex`) is not on PATH. Install it, or set agent-codex.program to where it is.",
       );
-      assert.deepStrictEqual(descriptor.models, catalogModels);
+      assert.deepStrictEqual(descriptor.models, BUNDLED.models);
     }),
   );
 
@@ -88,7 +88,7 @@ describe("the availability probe", () => {
 
   it("applies custom instance identity fields to the provider descriptor", () => {
     const descriptor = descriptorFor(
-      { version: "0.200.0", installed: true, models: catalogModels },
+      { version: "0.200.0", installed: true, models: BUNDLED.models },
       {
         id: Schema.decodeSync(ProviderInstanceId)("codex-work"),
         name: "Codex (Work)",

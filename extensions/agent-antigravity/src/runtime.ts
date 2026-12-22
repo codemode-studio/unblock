@@ -23,6 +23,7 @@ import { probeAcpRegistryConfiguration } from "@unblock/provider-acp-registry/se
 import { AcpRegistrySettings } from "@unblock/provider-acp-registry/settings";
 import * as ProviderEventLoggers from "@unblock/provider-core/server/ProviderEventLoggers";
 import * as ProviderHost from "@unblock/provider-core/server/ProviderHost";
+import * as ModelCatalog from "@unblock/provider-core/server/ModelCatalog";
 import { expandHomePath } from "@unblock/provider-core/server/pathExpansion";
 import {
   isCommandMissingCause,
@@ -43,7 +44,8 @@ import * as Schema from "effect/Schema";
 
 import {
   capabilities,
-  catalogModels,
+  BUNDLED,
+  type Catalog,
   type Chosen,
   classifyAntigravityPromptFailure,
   DEFAULT_IDENTITY,
@@ -115,6 +117,7 @@ export const probe = Effect.fn("agent-antigravity.probe")(function* (
   chosen: Chosen,
   folder: string,
   identity: Identity = DEFAULT_IDENTITY,
+  known: Catalog = BUNDLED,
 ) {
   const userHome = yield* HostProcess.HomeDirectory;
   const program = resolveProgram(chosen.program, userHome);
@@ -133,7 +136,7 @@ export const probe = Effect.fn("agent-antigravity.probe")(function* (
     const missing = isCommandMissingCause(versionRes.failure);
     return {
       version: null,
-      models: catalogModels,
+      models: known.models,
       installed: !missing,
       reason: missing
         ? program === "agy"
@@ -145,7 +148,7 @@ export const probe = Effect.fn("agent-antigravity.probe")(function* (
   if (Option.isNone(versionRes.success)) {
     return {
       version: null,
-      models: catalogModels,
+      models: known.models,
       installed: true,
       reason: `${program} --version did not finish within ${PROBE_TIMEOUT}.`,
     } satisfies Probed;
@@ -155,7 +158,7 @@ export const probe = Effect.fn("agent-antigravity.probe")(function* (
     const detail = firstLine(ranVersion.stderr) || firstLine(ranVersion.stdout);
     return {
       version: null,
-      models: catalogModels,
+      models: known.models,
       installed: true,
       reason: `${program} --version failed with exit code ${ranVersion.code}${detail ? `: ${detail}` : "."}`,
     } satisfies Probed;
@@ -171,7 +174,7 @@ export const probe = Effect.fn("agent-antigravity.probe")(function* (
   }).pipe(Effect.scoped, Effect.provide(catalogOver(probeHost(folder))), Effect.result);
 
   let auth: ServerProviderAuth = { status: "unknown" };
-  let models: ReadonlyArray<ServerProviderModel> = catalogModels;
+  let models: ReadonlyArray<ServerProviderModel> = known.models;
 
   if (Result.isFailure(acpProbe)) {
     if (isAuthError(acpProbe.failure)) {
@@ -199,7 +202,7 @@ export const probe = Effect.fn("agent-antigravity.probe")(function* (
   const checkedAt = DateTime.formatIso(yield* DateTime.now);
   auth = { status: "authenticated", label: "Google" };
   if (acpProbe.success.probe.models.length > 0) {
-    models = buildCheckedAcpRegistrySnapshot({
+    const { models: offered } = buildCheckedAcpRegistrySnapshot({
       instanceId: identity.id,
       displayName: identity.name,
       accentColor: identity.accentColor,
@@ -214,7 +217,8 @@ export const probe = Effect.fn("agent-antigravity.probe")(function* (
         launchIdentity: `${program} ${profile.acpArgs.join(" ")}`,
       },
       probe: acpProbe.success,
-    }).models;
+    });
+    models = ModelCatalog.classifyCatalogModels(offered, known.catalog);
   }
 
   const usageRes = yield* Effect.scoped(

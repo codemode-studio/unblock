@@ -193,6 +193,7 @@ export default defineConfig({
       PATH: `${FAKE_ACP}${path.delimiter}${process.env.PATH ?? ""}`,
       CLAUDE_CODE_TASK_LIST_ID: "",
       UNBLOCK_THREAD_CREDENTIAL: "",
+      UNBLOCK_MODEL_LIST_URL: "",
       ...TEST_HOME_ENV,
       ...GIT_ENV,
       // `vp test` reports Vitest's cache folder as tool-managed, so a compile cache there is no

@@ -928,7 +928,8 @@ fn hiding_models_updates_composer_picker_and_presets_editor_model_dropdown_in_re
         "id":"agent","name":"Demo","driver":"codex","available":true,
         "models":[
             {"slug":"demo","name":"Demo model"},
-            {"slug":"hidden-one","name":"Hidden model"}
+            {"slug":"hidden-one","name":"Hidden model"},
+            {"slug":"old-one","name":"Old model","isLegacy":true}
         ]
     }]);
 
@@ -943,17 +944,25 @@ fn hiding_models_updates_composer_picker_and_presets_editor_model_dropdown_in_re
     rt.frame(0.2);
     assert!(rt.find("model-demo").is_some());
     assert!(rt.find("model-hidden-one").is_some());
+    assert!(
+        rt.find("model-old-one").is_none(),
+        "legacy models start hidden"
+    );
 
     // Live settings update hides hidden-one immediately while the picker is open.
     deliver(
         &mut rt,
         &prefs,
-        json!({"_tag":"Changed","setting":{"id":"threads.hiddenModels","value":{"agent":["hidden-one"]},"layer":"space"}}),
+        json!({"_tag":"Changed","setting":{"id":"threads.hiddenModels","value":{"agent":["hidden-one","+old-one"]},"layer":"space"}}),
     );
     assert!(rt.find("model-demo").is_some());
     assert!(
         rt.find("model-hidden-one").is_none(),
         "hiding a model updates the open composer model picker immediately"
+    );
+    assert!(
+        rt.find("model-old-one").is_some(),
+        "showing a legacy model updates the open composer model picker immediately"
     );
 
     // Preset row model selector in Edit presets also shows only visible models.

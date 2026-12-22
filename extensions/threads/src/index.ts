@@ -59,6 +59,7 @@ import * as Groups from "./groups.ts";
 import * as IssueLinks from "./issue-links.ts";
 import * as PullRequestLinks from "./pull-request-links.ts";
 import * as Lifecycle from "./lifecycle.ts";
+import * as ModelManifestOffer from "./model-manifest-offer.ts";
 import * as Notifications from "./notifications.ts";
 import * as Pickers from "./pickers.ts";
 import * as Presets from "./presets.ts";
@@ -166,7 +167,8 @@ const FallbackModel = Setting.make("threads.fallbackModel", {
 });
 const HiddenModels = Setting.make("threads.hiddenModels", {
   title: "Hidden models",
-  description: "Models hidden from the model picker, grouped by provider id.",
+  description:
+    "Models hidden from the model picker, grouped by provider id. Older models start hidden; `+` before one's id shows it.",
   schema: Schema.Record(Schema.String, Schema.Array(Schema.String)),
   default: {},
   ui: {
@@ -680,6 +682,7 @@ export default Extension.make({
     const { path: kernelHome } = yield* KernelHome;
     const credentials = yield* Credentials.Credentials;
     const scope = yield* Effect.scope;
+    yield* ModelManifestOffer.register(folder);
     const agents = yield* Providers.make;
     const machine = yield* machineIn(folder);
     const secrets = makeSecrets();

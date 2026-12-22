@@ -188,6 +188,7 @@ const up = (
   const env = {
     UNBLOCK_HOME: home,
     UNBLOCK_TEST_KERNEL: "1",
+    UNBLOCK_MODEL_LIST_URL: "",
     PATH: [...fakes, process.env.PATH ?? ""].join(path.delimiter),
     ...COMPILE_CACHE_ENV,
     ...agentEnv,

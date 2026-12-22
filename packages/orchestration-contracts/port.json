@@ -237,7 +237,7 @@
     {
       "upstream": "packages/contracts/src/model.ts",
       "local": "src/model.ts",
-      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
+      "commit": "b77f904a644d08192d12d47a5887e8b34b8da6c6"
     },
     {
       "upstream": "packages/contracts/src/modelSelection.ts",

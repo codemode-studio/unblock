@@ -13,6 +13,7 @@ import {
 } from "@unblock/orchestration-contracts";
 import {
   BUNDLED_MODEL_MANIFEST,
+  type ModelManifestData,
   resolveProviderCatalog,
 } from "@unblock/orchestration/provider/ModelManifest";
 import { AcpProviderCapabilitiesV2 } from "@unblock/provider-acp/server/adapter";
@@ -74,14 +75,20 @@ export const capabilities: OrchestrationV2ProviderCapabilities = {
   },
 };
 
-export const catalog = resolveProviderCatalog(BUNDLED_MODEL_MANIFEST, DRIVER);
+/** The catalog a list of models gives, and those to offer when the program cannot be asked. */
+export const catalogIn = (manifest: ModelManifestData) => {
+  const catalog = resolveProviderCatalog(manifest, DRIVER) ?? undefined;
+  const models: ReadonlyArray<ServerProviderModel> =
+    catalog === undefined
+      ? []
+      : catalog.models
+          .filter((entry) => entry.status === "current")
+          .map((entry) => ModelCatalog.catalogServerModel(catalog, entry));
+  return { catalog, models };
+};
+export type Catalog = ReturnType<typeof catalogIn>;
 
-export const catalogModels: ReadonlyArray<ServerProviderModel> =
-  catalog === null
-    ? []
-    : catalog.models
-        .filter((entry) => entry.status === "current")
-        .map((entry) => ModelCatalog.catalogServerModel(catalog, entry));
+export const BUNDLED = catalogIn(BUNDLED_MODEL_MANIFEST);
 
 export const splitLaunchArguments = (raw: string): ReadonlyArray<string> => {
   const args: string[] = [];
@@ -272,16 +279,21 @@ export const descriptorFor = (
   canAuthenticate: true,
   canLogout: true,
   authMethods: AUTH_METHODS,
-  models: probed.models.length > 0 ? probed.models : catalogModels,
+  models: probed.models,
   configPaths: [".gemini/"],
   environment: ["AGY_", "GEMINI_"],
 });
 
 const runtime = Effect.promise(() => import("./runtime.ts"));
 
-export const probe = (chosen: Chosen, folder: string, identity: Identity = DEFAULT_IDENTITY) =>
+export const probe = (
+  chosen: Chosen,
+  folder: string,
+  identity: Identity = DEFAULT_IDENTITY,
+  known?: Catalog,
+) =>
   Effect.flatMap(runtime, (loaded) =>
-    Effect.map(loaded.probe(chosen, folder, identity), (result): Probed => result),
+    Effect.map(loaded.probe(chosen, folder, identity, known), (result): Probed => result),
   );
 
 export const adapterFor = (chosen: Chosen, identity: Identity = DEFAULT_IDENTITY) =>

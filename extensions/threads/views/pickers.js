@@ -116,16 +116,28 @@ function orderProviders(providers, modelOrder) {
   });
 }
 
+function modelHidden(model, hidden) {
+  const entries = Array.isArray(hidden) ? hidden : [];
+  return model.isLegacy ? !entries.includes("+" + model.slug) : entries.includes(model.slug);
+}
+
+function withModelHidden(model, hidden, hide) {
+  const entries = (Array.isArray(hidden) ? hidden : []).filter(
+    (entry) => entry !== model.slug && entry !== "+" + model.slug,
+  );
+  if (model.isLegacy) return hide ? entries : [...entries, "+" + model.slug];
+  return hide ? [...entries, model.slug] : entries;
+}
+
 function visibleProviders(list, hiddenModels, currentSelection) {
   if (!Array.isArray(list)) return list;
-  if (!hiddenModels || typeof hiddenModels !== "object") return list;
   return list
     .map((provider) => {
-      const hidden = hiddenModels[provider.id];
-      if (!Array.isArray(hidden) || hidden.length === 0) return provider;
-      const models = (provider.models ?? []).filter(
+      const hidden = hiddenModels?.[provider.id];
+      if (!provider.models?.some((m) => modelHidden(m, hidden))) return provider;
+      const models = provider.models.filter(
         (m) =>
-          !hidden.includes(m.slug) ||
+          !modelHidden(m, hidden) ||
           (currentSelection?.instanceId === provider.id && currentSelection?.model === m.slug),
       );
       return { ...provider, models };
@@ -1806,5 +1818,7 @@ module.exports = {
   settingsModelPicker,
   sortModels,
   toKernelPreset,
+  modelHidden,
   visibleProviders,
+  withModelHidden,
 };

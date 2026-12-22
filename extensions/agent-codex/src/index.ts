@@ -1,6 +1,8 @@
+import * as ModelManifest from "@unblock/extension-threads/model-manifest";
 import * as Provider from "@unblock/extension-threads/provider";
 import {
   type CodexSettings,
+  type ServerProviderModel,
   type ServerProviderUsageLimits,
 } from "@unblock/orchestration-contracts";
 import { Command, Extension, ExtensionPoint, Extensions, Setting } from "@unblock/sdk";
@@ -13,7 +15,8 @@ import * as Stream from "effect/Stream";
 
 import {
   adapterFor,
-  catalogModels,
+  BUNDLED,
+  catalogIn,
   descriptorFor,
   type Identity,
   probe,
@@ -101,11 +104,11 @@ const Refresh = Command.make("agent-codex.refresh", {
   output: Provider.Descriptor,
 });
 
-const placeholder = (identity: Identity) =>
+const placeholder = (identity: Identity, models: ReadonlyArray<ServerProviderModel>) =>
   descriptorFor(
     {
       version: null,
-      models: catalogModels,
+      models,
       reason: `Checking whether ${identity.name} can run.`,
     },
     identity,
@@ -144,6 +147,7 @@ export default Extension.make({
       (list) => list.map(({ identity, chosen }) => ({ identity, settings: settingsFor(chosen) })),
     );
 
+    let known = BUNDLED;
     let triggerRefresh: Effect.Effect<void> = Effect.void;
     const offer = (
       descriptor: Provider.Descriptor,
@@ -202,7 +206,7 @@ export default Extension.make({
           probed,
           usage,
         });
-        const models = Effect.succeed(descriptor.models ?? catalogModels);
+        const models = Effect.succeed(descriptor.models ?? known.models);
         yield* ExtensionPoint.contribute(Provider.point, {
           descriptor,
           implementation: {
@@ -234,7 +238,9 @@ export default Extension.make({
           yield* withdrawRemoved(new Set(configured.map((entry) => entry.identity.id)));
           for (const { identity, settings } of configured) {
             if (!offered.has(identity.id)) {
-              yield* offer(placeholder(identity), settings, identity, { probed: false });
+              yield* offer(placeholder(identity, known.models), settings, identity, {
+                probed: false,
+              });
             }
           }
           const results = yield* Effect.forEach(
@@ -255,7 +261,7 @@ export default Extension.make({
                     { probed: true, keepUsage: true },
                   );
                 }
-                const probed = yield* probe(settings).pipe(Scope.provide(outer));
+                const probed = yield* probe(settings, known).pipe(Scope.provide(outer));
                 return yield* offer(descriptorFor(probed, identity), settings, identity, {
                   initialUsageLimits: probed.usageLimits,
                   probed: true,
@@ -270,10 +276,20 @@ export default Extension.make({
 
     const initial = yield* entries;
     for (const { identity, settings } of initial) {
-      yield* offer(placeholder(identity), settings, identity, { probed: false });
+      yield* offer(placeholder(identity, known.models), settings, identity, { probed: false });
     }
     const { started } = yield* Extensions.Extensions;
-    yield* Effect.andThen(started, refresher.all).pipe(Effect.ignore, Effect.forkScoped);
+    yield* started.pipe(
+      Effect.andThen(
+        ModelManifest.changes.pipe(
+          Stream.runForEach((manifest) => {
+            known = catalogIn(manifest);
+            return Effect.ignore(refresher.all);
+          }),
+        ),
+      ),
+      Effect.forkScoped,
+    );
     yield* Command.handle(Refresh, (input, caller) =>
       (input.onlyChanged === true ? refresher.changed : refresher.full).pipe(
         Effect.map(Provider.descriptorFor(caller)),

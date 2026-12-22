@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/provider/ClaudeModelCatalog.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit b77f904a644d08192d12d47a5887e8b34b8da6c6.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import {
@@ -196,6 +196,15 @@ export function claudeReportedModels(
     ),
   );
   const known = new Set([...catalogIds, ...customIds]);
+  // A family row's target can also be listed on its own with a modelPicker label.
+  const labels = new Map<string, string>();
+  for (const info of reported) {
+    const value = info.value.trim();
+    const id = stripClaudeContextWindowSuffix(value).toLowerCase();
+    const label = info.displayName.trim();
+    if (CLAUDE_CODE_FAMILY_ALIASES.has(id) || !label || label === value || labels.has(id)) continue;
+    labels.set(id, label);
+  }
   let hasNonCatalogModels = false;
   const models: Array<ServerProviderModel> = [];
   for (const info of reported) {
@@ -231,7 +240,7 @@ export function claudeReportedModels(
     const efforts = info.supportsEffort ? (info.supportedEffortLevels ?? []) : [];
     models.push({
       slug: routedModel ?? slug,
-      name: routedModel ?? (info.displayName.trim() || slug),
+      name: routedModel ? (labels.get(resolvedId) ?? routedModel) : info.displayName.trim() || slug,
       isCustom: false,
       capabilities: {
         optionDescriptors: efforts.length

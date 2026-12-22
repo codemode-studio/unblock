@@ -1,3 +1,4 @@
+import * as ModelManifest from "@unblock/extension-threads/model-manifest";
 import * as Provider from "@unblock/extension-threads/provider";
 import {
   type ClaudeSettings,
@@ -7,6 +8,7 @@ import {
   type ClaudeScopedLimitNames,
   makeClaudeScopedLimitNames,
 } from "@unblock/orchestration/provider/claudeUsageLimits";
+import { BUNDLED_CLAUDE_MODEL_CATALOG } from "@unblock/orchestration/provider/ClaudeModelCatalog";
 import { Command, Extension, ExtensionPoint, Extensions, Setting } from "@unblock/sdk";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -18,6 +20,7 @@ import * as Stream from "effect/Stream";
 
 import {
   adapterFor,
+  catalogIn,
   descriptorFor,
   type Identity,
   probe,
@@ -142,6 +145,8 @@ export default Extension.make({
       (list) => list.map(({ identity, chosen }) => ({ identity, settings: settingsFor(chosen) })),
     );
 
+    let catalog = BUNDLED_CLAUDE_MODEL_CATALOG;
+    const modelCatalog = Effect.sync(() => catalog);
     let triggerRefresh: Effect.Effect<void> = Effect.void;
     const offer = (
       descriptor: Provider.Descriptor,
@@ -212,8 +217,8 @@ export default Extension.make({
         yield* ExtensionPoint.contribute(Provider.point, {
           descriptor,
           implementation: {
-            adapter: adapterFor(settings, usage.onUsageLimits, identity, names),
-            textGeneration: textGenerationFor(settings, identity),
+            adapter: adapterFor(settings, usage.onUsageLimits, identity, names, modelCatalog),
+            textGeneration: textGenerationFor(settings, identity, modelCatalog),
             usageLimits: usage.usageLimits,
             usageChanges: usage.usageChanges,
             auth,
@@ -263,7 +268,7 @@ export default Extension.make({
                 }
                 const names = yield* makeClaudeScopedLimitNames;
                 const probed = yield* probe(settings, names);
-                return yield* offer(descriptorFor(probed, identity), settings, identity, {
+                return yield* offer(descriptorFor(probed, identity, catalog), settings, identity, {
                   scopedLimitNames: names,
                   initialUsageLimits: probed.usageLimits,
                   probed: true,
@@ -281,7 +286,17 @@ export default Extension.make({
       yield* offer(placeholder(identity), settings, identity, { probed: false });
     }
     const { started } = yield* Extensions.Extensions;
-    yield* Effect.andThen(started, refresher.all).pipe(Effect.ignore, Effect.forkScoped);
+    yield* started.pipe(
+      Effect.andThen(
+        ModelManifest.changes.pipe(
+          Stream.runForEach((manifest) => {
+            catalog = catalogIn(manifest);
+            return Effect.ignore(refresher.all);
+          }),
+        ),
+      ),
+      Effect.forkScoped,
+    );
     yield* Command.handle(Refresh, (input, caller) =>
       (input.onlyChanged === true ? refresher.changed : refresher.full).pipe(
         Effect.map(Provider.descriptorFor(caller)),

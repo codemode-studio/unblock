@@ -1,7 +1,11 @@
 import * as NodeFS from "node:fs";
 
+import * as ModelManifest from "@unblock/extension-threads/model-manifest";
 import * as Provider from "@unblock/extension-threads/provider";
-import type { ServerProviderUsageLimits } from "@unblock/orchestration-contracts";
+import type {
+  ServerProviderModel,
+  ServerProviderUsageLimits,
+} from "@unblock/orchestration-contracts";
 import {
   Command,
   DataDirectory,
@@ -19,7 +23,8 @@ import * as Stream from "effect/Stream";
 
 import {
   adapterFor,
-  catalogModels,
+  BUNDLED,
+  catalogIn,
   type Chosen,
   descriptorFor,
   type Identity,
@@ -106,11 +111,11 @@ const Refresh = Command.make("agent-antigravity.refresh", {
   output: Provider.Descriptor,
 });
 
-const placeholder = (identity: Identity) =>
+const placeholder = (identity: Identity, models: ReadonlyArray<ServerProviderModel>) =>
   descriptorFor(
     {
       version: null,
-      models: catalogModels,
+      models,
       reason: `Checking whether ${identity.name} can run.`,
     },
     identity,
@@ -148,6 +153,7 @@ export default Extension.make({
       instances: Instances,
     });
 
+    let known = BUNDLED;
     let triggerRefresh: Effect.Effect<void> = Effect.void;
     const offer = (
       descriptor: Provider.Descriptor,
@@ -236,7 +242,9 @@ export default Extension.make({
           yield* withdrawRemoved(new Set(configured.map((entry) => entry.identity.id)));
           for (const { identity, chosen } of configured) {
             if (!offered.has(identity.id)) {
-              yield* offer(placeholder(identity), chosen, identity, { probed: false });
+              yield* offer(placeholder(identity, known.models), chosen, identity, {
+                probed: false,
+              });
             }
           }
           const results = yield* Effect.forEach(
@@ -257,7 +265,7 @@ export default Extension.make({
                     { probed: true, keepUsage: true },
                   );
                 }
-                const probed = yield* probe(chosen, folder, identity);
+                const probed = yield* probe(chosen, folder, identity, known);
                 return yield* offer(descriptorFor(probed, identity), chosen, identity, {
                   initialUsageLimits: probed.usageLimits,
                   probed: true,
@@ -272,10 +280,20 @@ export default Extension.make({
 
     const initial = yield* entries;
     for (const { identity, chosen } of initial) {
-      yield* offer(placeholder(identity), chosen, identity, { probed: false });
+      yield* offer(placeholder(identity, known.models), chosen, identity, { probed: false });
     }
     const { started } = yield* Extensions.Extensions;
-    yield* Effect.andThen(started, refresher.all).pipe(Effect.ignore, Effect.forkScoped);
+    yield* started.pipe(
+      Effect.andThen(
+        ModelManifest.changes.pipe(
+          Stream.runForEach((manifest) => {
+            known = catalogIn(manifest);
+            return Effect.ignore(refresher.all);
+          }),
+        ),
+      ),
+      Effect.forkScoped,
+    );
     yield* Command.handle(Refresh, (input, caller) =>
       (input.onlyChanged === true ? refresher.changed : refresher.full).pipe(
         Effect.map(Provider.descriptorFor(caller)),

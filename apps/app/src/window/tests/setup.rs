@@ -13,7 +13,7 @@ fn setup_catalog() -> Value {
          "models":[{"slug":"mini","name":"Mini"},{"slug":"large","name":"Large","capabilities":{"optionDescriptors":[
              {"id":"effort","type":"select","label":"Effort","options":[{"id":"low","label":"Low"},{"id":"high","label":"High"}]},
              {"id":"fastMode","type":"boolean","label":"Fast"}
-         ]}}]},
+         ]}},{"slug":"old","name":"Old","isLegacy":true}]},
         {"id":"claudeAgent","name":"Claude Code","driver":"claudeAgent","available":false,
          "installed":true,"auth":{"status":"unauthenticated"},"models":[]}
     ])
@@ -920,7 +920,7 @@ fn providers_hide_account_details_again_when_selection_changes_and_use_the_live_
     let reorder = next_page_rpc(&rx, "threads.reorderModels");
     assert_eq!(
         reorder["params"]["input"],
-        json!({"instanceId":"codex","modelOrder":["large","mini"]})
+        json!({"instanceId":"codex","modelOrder":["large","mini","old"]})
     );
     assert!(
         rect(&rt, "provider-model-grip-large")[1] < rect(&rt, "provider-model-grip-mini")[1],
@@ -929,7 +929,7 @@ fn providers_hide_account_details_again_when_selection_changes_and_use_the_live_
     reply(
         &mut rt,
         &reorder,
-        json!({"instanceId":"codex","modelOrder":["large","mini"]}),
+        json!({"instanceId":"codex","modelOrder":["large","mini","old"]}),
     );
     setup_click(&mut rt, "provider-model-toggle-mini");
     let hide = next_page_rpc(&rx, "settings.set");
@@ -950,6 +950,24 @@ fn providers_hide_account_details_again_when_selection_changes_and_use_the_live_
         &hide,
         json!({"id":"threads.hiddenModels","layer":"space","value":hide["params"]["input"]["value"]}),
     );
+    assert_eq!(
+        element(&rt, "provider-model-toggle-old").label.as_deref(),
+        Some("Show Old in picker"),
+        "legacy models start hidden"
+    );
+    for value in [
+        json!({"opencode":["base"], "codex": ["mini", "+old"]}),
+        json!({"opencode":["base"], "codex": ["mini"]}),
+    ] {
+        setup_click(&mut rt, "provider-model-toggle-old");
+        let toggle = next_page_rpc(&rx, "settings.set");
+        assert_eq!(toggle["params"]["input"]["value"], value);
+        reply(
+            &mut rt,
+            &toggle,
+            json!({"id":"threads.hiddenModels","layer":"space","value":value}),
+        );
+    }
     let email = "private@example.test";
     assert!(!shows(&rt, email));
     setup_click(&mut rt, "provider-reveal-account");

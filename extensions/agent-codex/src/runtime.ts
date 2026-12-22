@@ -17,7 +17,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 
-import { catalog, catalogModels, DEFAULT_IDENTITY, type Identity, type Probed } from "./codex.ts";
+import { BUNDLED, type Catalog, DEFAULT_IDENTITY, type Identity, type Probed } from "./codex.ts";
 import { codexHostEnvironment } from "./environment.ts";
 
 const missing = (program: string) =>
@@ -33,7 +33,10 @@ const signIn = (settings: CodexSettings) => {
   return `Codex is not signed in. Run \`${login}\` in a terminal, then agent-codex.refresh.`;
 };
 
-export const probe = Effect.fn("agent-codex.probe")(function* (settings: CodexSettings) {
+export const probe = Effect.fn("agent-codex.probe")(function* (
+  settings: CodexSettings,
+  known: Catalog = BUNDLED,
+) {
   const home = yield* HostProcess.HomeDirectory;
   const fileSystem = yield* FileSystem.FileSystem;
   const { environment, homePath } = yield* codexHostEnvironment(settings.homePath);
@@ -43,8 +46,8 @@ export const probe = Effect.fn("agent-codex.probe")(function* (settings: CodexSe
     homePath,
   };
   const draft = yield* checkCodexProviderStatus(resolved, undefined, environment);
-  const discovered = applyCodexModelCatalog(draft, catalog ?? undefined).models;
-  const models = discovered.length > 0 ? discovered : catalogModels;
+  const discovered = applyCodexModelCatalog(draft, known.catalog).models;
+  const models = discovered.length > 0 ? discovered : known.models;
   const checked: Probed = {
     version: draft.version,
     models,

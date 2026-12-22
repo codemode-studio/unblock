@@ -1,5 +1,7 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
+import * as NodeHttp from "node:http";
+import type { AddressInfo } from "node:net";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeReadline from "node:readline";
@@ -10,6 +12,7 @@ import type { AccessLevel } from "@unblock/contracts/caller";
 import { THREAD_CREDENTIAL_ENV } from "@unblock/contracts/kernel";
 import type { ExtensionStatus } from "@unblock/contracts/extension";
 import type { StreamItem } from "@unblock/contracts/stream";
+import { BUNDLED_MODEL_MANIFEST } from "@unblock/orchestration/provider/ModelManifest";
 import { SERVER_FAILURE_INTERRUPT_NOTE } from "@unblock/orchestration/orchestration/RestartBackgroundNote";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import * as Deferred from "effect/Deferred";
@@ -2209,6 +2212,82 @@ describe("the threads extension", () => {
         off: "none",
         on: "available",
       });
+    },
+  );
+
+  it(
+    "offers a model as soon as the model list names it, also after a list it cannot read",
+    SLOW,
+    async () => {
+      const bundled = BUNDLED_MODEL_MANIFEST.providers!.claudeAgent!;
+      const listing = (name: string, updatedAt: string) =>
+        JSON.stringify({
+          ...BUNDLED_MODEL_MANIFEST,
+          updatedAt,
+          providers: {
+            ...BUNDLED_MODEL_MANIFEST.providers,
+            claudeAgent: {
+              ...bundled,
+              models: [{ slug: name, name, status: "current" }, ...bundled.models],
+            },
+          },
+        });
+      const lists: Record<string, string> = {
+        "/first": listing("claude-first", "2999-01-01T00:00:00Z"),
+        "/broken": "{}",
+        "/second": listing("claude-second", "2999-01-02T00:00:00Z"),
+      };
+      const asked: Array<string | undefined> = [];
+      const server = NodeHttp.createServer((request, response) => {
+        asked.push(request.url);
+        response.end(lists[request.url ?? ""]);
+      });
+      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+      const at = (path: string) =>
+        invoke("settings.set", {
+          id: "threads.modelListUrl",
+          layer: "user",
+          value: `http://127.0.0.1:${(server.address() as AddressInfo).port}${path}`,
+        });
+      interface Agent {
+        readonly id: string;
+        readonly models?: ReadonlyArray<{ readonly slug: string }>;
+      }
+      const offering = (slug: string) =>
+        Effect.gen(function* () {
+          const client = yield* KernelClient.KernelClient;
+          const seen = yield* client["stream.subscribe"]({
+            id: "threads.providerChanges",
+            input: {},
+          }).pipe(
+            Stream.map(({ item }) =>
+              // The stream's Schema decided this shape on the kernel's side.
+              (item as ReadonlyArray<Agent>).find((agent) => agent.id === "claudeAgent"),
+            ),
+            Stream.filter((agent) => agent?.models?.[0]?.slug === slug),
+            Stream.runHead,
+          );
+          return seen._tag;
+        });
+      try {
+        const result = await run(
+          Effect.gen(function* () {
+            yield* at("/first");
+            const first = yield* offering("claude-first");
+            yield* at("/broken");
+            yield* at("/second");
+            const second = yield* offering("claude-second");
+            return { first, second };
+          }).pipe(
+            Effect.ensuring(Effect.orDie(invoke("settings.reset", { id: "threads.modelListUrl" }))),
+          ),
+        );
+        expect(result).toEqual({ first: "Some", second: "Some" });
+        expect(asked).toEqual(["/first", "/broken", "/second"]);
+      } finally {
+        server.closeAllConnections();
+        await new Promise((resolve) => server.close(resolve));
+      }
     },
   );
 

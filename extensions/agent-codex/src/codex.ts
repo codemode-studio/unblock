@@ -12,6 +12,7 @@ import {
 } from "@unblock/orchestration-contracts";
 import {
   BUNDLED_MODEL_MANIFEST,
+  type ModelManifestData,
   resolveProviderCatalog,
 } from "@unblock/orchestration/provider/ModelManifest";
 import * as ModelCatalog from "@unblock/provider-core/server/ModelCatalog";
@@ -142,15 +143,20 @@ const capabilities: OrchestrationV2ProviderCapabilities = {
   },
 };
 
-export const catalog = resolveProviderCatalog(BUNDLED_MODEL_MANIFEST, DRIVER);
+/** The catalog a list of models gives, and those to offer when the program cannot be asked. */
+export const catalogIn = (manifest: ModelManifestData) => {
+  const catalog = resolveProviderCatalog(manifest, DRIVER) ?? undefined;
+  const models: ReadonlyArray<ServerProviderModel> =
+    catalog === undefined
+      ? []
+      : catalog.models
+          .filter((entry) => entry.status === "current")
+          .map((entry) => ModelCatalog.catalogServerModel(catalog, entry));
+  return { catalog, models };
+};
+export type Catalog = ReturnType<typeof catalogIn>;
 
-/** The models Codex is known to run, for when the program cannot be asked. */
-export const catalogModels: ReadonlyArray<ServerProviderModel> =
-  catalog === null
-    ? []
-    : catalog.models
-        .filter((entry) => entry.status === "current")
-        .map((entry) => ModelCatalog.catalogServerModel(catalog, entry));
+export const BUNDLED = catalogIn(BUNDLED_MODEL_MANIFEST);
 
 export interface Identity {
   readonly id: ProviderInstanceId;
@@ -193,8 +199,8 @@ export const descriptorFor = (
 
 const runtime = Effect.promise(() => import("./runtime.ts"));
 
-export const probe = (settings: CodexSettings) =>
-  Effect.flatMap(runtime, (loaded) => loaded.probe(settings));
+export const probe = (settings: CodexSettings, known?: Catalog) =>
+  Effect.flatMap(runtime, (loaded) => loaded.probe(settings, known));
 
 export const adapterFor = (
   settings: CodexSettings,

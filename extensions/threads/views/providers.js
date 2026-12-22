@@ -7,7 +7,9 @@ const {
   settingsModelPicker,
   sortModels,
   toKernelPreset,
+  modelHidden,
   visibleProviders,
+  withModelHidden,
 } = require("./pickers");
 const { currentUsageWindow, formatResetTime, readyProvider: ready } = require("./usage-limits");
 const {
@@ -2542,12 +2544,12 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
     pendingModelOrder = { ...pendingModelOrder, [providerId]: nextOrder };
   }
 
-  function toggleModelVisibility(providerId, slug) {
+  function toggleModelVisibility(providerId, model) {
     if (offline()) return;
     error = null;
     const current = hiddenMap();
-    const list = Array.isArray(current[providerId]) ? current[providerId] : [];
-    const nextList = list.includes(slug) ? list.filter((s) => s !== slug) : [...list, slug];
+    const list = current[providerId];
+    const nextList = withModelHidden(model, list, !modelHidden(model, list));
     const next = { ...current };
     if (nextList.length) next[providerId] = nextList;
     else delete next[providerId];
@@ -2567,11 +2569,11 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
     const isAcp = acp(p);
     const customCfg = instanceConfigFor(p);
     const isCustomInstance = (info && !info.defaultInstance) || (isAcp && !!customCfg);
-    const hidden = Array.isArray(hiddenMap()[p.id]) ? hiddenMap()[p.id] : [];
+    const hidden = hiddenMap()[p.id];
     const orderMap = modelOrderMap();
     const sortedModels = sortModels(p.models ?? [], orderMap[p.id]);
-    const baseShown = sortedModels.filter((m) => !hidden.includes(m.slug));
-    const baseHidden = sortedModels.filter((m) => hidden.includes(m.slug));
+    const baseShown = sortedModels.filter((m) => !modelHidden(m, hidden));
+    const baseHidden = sortedModels.filter((m) => modelHidden(m, hidden));
     const applyDrag = (group, list) => {
       if (modelDrag?.providerId !== p.id || modelDrag.group !== group) return list;
       const bySlug = new Map(list.map((m) => [m.slug, m]));
@@ -2651,7 +2653,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
             title: (shown ? "Hide " : "Show ") + model.name + " in picker",
             checked: shown,
             disabled: offline(),
-            onPress: () => toggleModelVisibility(p.id, model.slug),
+            onPress: () => toggleModelVisibility(p.id, model),
           }),
         ],
       );

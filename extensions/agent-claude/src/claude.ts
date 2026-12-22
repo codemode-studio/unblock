@@ -13,8 +13,14 @@ import type { ClaudeScopedLimitNames } from "@unblock/orchestration/provider/cla
 import * as Ref from "effect/Ref";
 import {
   BUNDLED_CLAUDE_MODEL_CATALOG,
+  type ClaudeModelCatalog,
+  resolveClaudeModelCatalog,
   resolveClaudeModelsForVersion,
 } from "@unblock/orchestration/provider/ClaudeModelCatalog";
+import {
+  type ModelManifestData,
+  resolveProviderCatalog,
+} from "@unblock/orchestration/provider/ModelManifest";
 import type { ProviderUsageLimitsReport } from "@unblock/provider-core/server/snapshot";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -42,6 +48,9 @@ export interface Probed {
 
 const DRIVER = ProviderDriverKind.make("claudeAgent");
 const INSTANCE = defaultInstanceIdForDriver(DRIVER);
+
+export const catalogIn = (manifest: ModelManifestData) =>
+  resolveClaudeModelCatalog(resolveProviderCatalog(manifest, DRIVER) ?? undefined);
 
 /** ClaudeAdapterV2's capabilities, kept here so offering Claude does not load the adapter. */
 const capabilities: OrchestrationV2ProviderCapabilities = {
@@ -178,6 +187,7 @@ export const AUTH_METHODS: ReadonlyArray<ProviderAuthMethod> = [
 export const descriptorFor = (
   probed: Probed,
   identity: Identity = DEFAULT_IDENTITY,
+  catalog: ClaudeModelCatalog = BUNDLED_CLAUDE_MODEL_CATALOG,
 ): Provider.Descriptor => ({
   id: identity.id,
   name: identity.name,
@@ -192,7 +202,7 @@ export const descriptorFor = (
   canAuthenticate: true,
   canLogout: true,
   authMethods: AUTH_METHODS,
-  models: resolveClaudeModelsForVersion(BUNDLED_CLAUDE_MODEL_CATALOG, probed.version),
+  models: resolveClaudeModelsForVersion(catalog, probed.version),
   textGeneration: true,
   textFromCode: true,
   configPaths: [".claude/", ".mcp.json"],
@@ -214,12 +224,15 @@ export const adapterFor = (
   onUsageLimits: (report: ProviderUsageLimitsReport) => Effect.Effect<void>,
   identity: Identity = DEFAULT_IDENTITY,
   scopedLimitNames?: Ref.Ref<ClaudeScopedLimitNames>,
+  modelCatalog?: Effect.Effect<ClaudeModelCatalog>,
 ) =>
   Effect.flatMap(runtime, (loaded) =>
-    loaded.adapterFor(settings, onUsageLimits, identity, scopedLimitNames),
+    loaded.adapterFor(settings, onUsageLimits, identity, scopedLimitNames, modelCatalog),
   );
 
 export const textGenerationFor = (
   settings: ClaudeSettings,
   identity: Identity = DEFAULT_IDENTITY,
-) => Effect.flatMap(runtime, (loaded) => loaded.textGenerationFor(settings, identity));
+  modelCatalog?: Effect.Effect<ClaudeModelCatalog>,
+) =>
+  Effect.flatMap(runtime, (loaded) => loaded.textGenerationFor(settings, identity, modelCatalog));
