@@ -103,19 +103,21 @@ function missing(source) {
   return source.files.filter(({ path }) => !source.whole.has(path)).slice(0, FILES_PER_READ);
 }
 
-/** `source` with the patches of the `asked` files, or marked partial when they could not be read. */
-function grown(source, asked, answers) {
-  if (!answers?.length) return { ...source, partial: true };
+/** `source` with the `asked` files that `answers` holds, or marked partial when it holds none. */
+function grown(source, asked, answers = []) {
   const kept = source.parsed.filter((file) => source.whole.has(file.path));
   const added = answers.flatMap((answer) => parse({ ...answer, files: source.files }));
   const parsed = [...kept, ...added];
-  const whole = new Set([...source.whole, ...asked.map(({ path }) => path)]);
+  const read = new Set(added.map(({ path }) => path));
+  const whole = new Set(source.whole);
+  for (const { path } of asked) if (read.has(path)) whole.add(path);
+  if (whole.size === source.whole.size) return { ...source, partial: true };
   const totals = { additions: 0, deletions: 0 };
   for (const { additions, deletions } of source.files) {
     totals.additions += additions;
     totals.deletions += deletions;
   }
-  const cut = answers.some((answer) => answer.truncated) || added.length < asked.length;
+  const cut = answers.some((answer) => answer.truncated);
   return {
     ...source,
     parsed,

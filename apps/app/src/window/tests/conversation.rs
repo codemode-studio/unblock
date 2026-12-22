@@ -4731,6 +4731,7 @@ fn a_diff_cut_at_its_limit_loads_the_files_it_left_out() {
         "diff":patch("a.ts", "first") + &patch("b.ts", "sec"),
         "files":[file("a.ts"),file("b.ts"),file("c.ts")]
     }]});
+    let source = |path: &str, text: &str| json!({"id":path,"kind":"working-tree","title":"Uncommitted","truncated":false,"diff":patch(path, text)});
     for answered in [true, false] {
         let (mut rt, rx) = live_header();
         open_surface(&mut rt, "surface-diff");
@@ -4747,11 +4748,21 @@ fn a_diff_cut_at_its_limit_loads_the_files_it_left_out() {
             ])
         );
         if answered {
-            let source = |path: &str, text: &str| json!({"id":path,"kind":"working-tree","title":"Uncommitted","truncated":false,"diff":patch(path, text)});
             reply(
                 &mut rt,
                 &rest,
-                json!({"sources":[source("b.ts", "second"),source("c.ts", "third")]}),
+                json!({"sources":[source("b.ts", "second")]}),
+            );
+            rt.frame(0.3);
+            let last = rx.try_recv().expect("ask again for the file that did not fit");
+            assert_eq!(
+                last["params"]["input"]["files"],
+                json!([{"path":"c.ts","previousPath":null,"sourceKind":"working-tree","changeType":"change"}])
+            );
+            reply(
+                &mut rt,
+                &last,
+                json!({"sources":[source("c.ts", "third")]}),
             );
         } else {
             receive(
