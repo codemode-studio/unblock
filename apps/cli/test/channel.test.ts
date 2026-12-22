@@ -613,6 +613,7 @@ describe("the listener", () => {
         machine: keyAt("kernel.key").id,
         device: keyAt("client.key").id,
         level: "read-only",
+        pairedAt: expect.any(Number),
         kind: "client",
       },
       posed: "unpaired",

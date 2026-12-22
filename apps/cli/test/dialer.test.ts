@@ -7,16 +7,18 @@ import * as NodeURL from "node:url";
 
 import type { Caller } from "@unblock/contracts/caller";
 import { ExtensionId } from "@unblock/contracts/extension";
-import type { LinksFile } from "@unblock/contracts/link";
-import { MachineId } from "@unblock/contracts/machine";
+import { LinksFile } from "@unblock/contracts/link";
+import { LinkCode, MachineId } from "@unblock/contracts/machine";
 import * as Kernel from "@unblock/kernel";
 import { Command, ExtensionContext, Registry as SdkRegistry } from "@unblock/sdk";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
-import type * as Scope from "effect/Scope";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
@@ -27,6 +29,7 @@ import * as Identity from "../src/identity.ts";
 import * as NodeRemoteDialer from "../src/node-remote-dialer.ts";
 import * as NodeRemoteListener from "../src/node-remote-listener.ts";
 import * as Remote from "../src/remote.ts";
+import { steadyPort } from "./steady-port.ts";
 
 const SCRATCH = NodeURL.fileURLToPath(new URL("../../../.scratch/tmp/", import.meta.url));
 const { ANSWER_LIMIT } = Kernel.RemoteDialer;
@@ -107,8 +110,8 @@ const kernelAt = (name: string, { started = true } = {}) => {
 
 type Running = Effect.Success<ReturnType<typeof start>>;
 
-/** Starts `kernel` until the scope closes: it listens on a free port and answers `echo.sized`. */
-const start = (kernel: ReturnType<typeof kernelAt>) =>
+/** Starts `kernel` until the scope closes: it listens on `port`, or a free one, and answers `echo.sized`. */
+const start = (kernel: ReturnType<typeof kernelAt>, port = 0) =>
   Effect.gen(function* () {
     const context = yield* Layer.build(kernel.layer);
     const devices = (yield* Kernel.Devices.Devices.pipe(
@@ -131,7 +134,7 @@ const start = (kernel: ReturnType<typeof kernelAt>) =>
       }),
       Effect.provideService(SdkRegistry, Kernel.Registry.forExtension(kernelRegistry, echo)),
     );
-    const { url } = yield* devices.listen({ enabled: true, host: "127.0.0.1", port: 0 });
+    const { url } = yield* devices.listen({ enabled: true, host: "127.0.0.1", port });
     const linkCode = devices
       .pair({ level: "full-access", by: owner, kind: "link" })
       .pipe(Effect.map(({ code }) => code));
@@ -470,5 +473,219 @@ describe("the dialer", () => {
     );
 
     expect(result).toEqual({ wrote: ["ws://second"], reached: "Reached" });
+  });
+});
+
+const DAY = 24 * 60 * 60_000;
+const linksFile = () => NodePath.join(home, "links.json");
+const decodeLinks = Schema.decodeUnknownSync(Schema.fromJsonString(LinksFile));
+const savedLinks = () => decodeLinks(NodeFS.readFileSync(linksFile(), "utf8"));
+
+/** The links service on this home until the scope closes, and each file it writes, in order. */
+const linksHere = Effect.gen(function* () {
+  const written = yield* Queue.unbounded<LinksFile>();
+  const context = yield* Layer.build(
+    Layer.fresh(Kernel.Links.layer).pipe(
+      Layer.provide(
+        Layer.sync(Kernel.MachineIdentity.MachineIdentity, () => ({
+          id: Schema.decodeSync(MachineId)(keyAt("client.key").id),
+        })),
+      ),
+      Layer.provide(Layer.succeed(Kernel.Links.LinksConfig, { file: linksFile() })),
+      Layer.provide(NodeRemoteDialer.layer(keyAt("client.key"))),
+      Layer.provide(
+        Layer.effect(
+          Kernel.Settings.SecretStore,
+          Effect.map(Kernel.Settings.SecretStore, (store) => ({
+            ...store,
+            write: (path: string, value: string) =>
+              Effect.tap(store.write(path, value), () => Queue.offer(written, decodeLinks(value))),
+          })),
+        ).pipe(Layer.provide(FileSecretStore.layer)),
+      ),
+    ),
+  );
+  const service = (yield* Kernel.Links.Links.pipe(Effect.provideContext(context))).forExtension({
+    id: Schema.decodeSync(ExtensionId)("machines"),
+    manifest: { name: "machines", version: "1", capabilities: ["links"] },
+  });
+  /** The next file written with no unlink pending. */
+  const settled = Effect.gen(function* () {
+    let file = yield* Queue.take(written);
+    while ((file.unlinking ?? []).length > 0) file = yield* Queue.take(written);
+    return file;
+  });
+  return { service, written, settled };
+});
+
+/** Links this home to `kernel` as `fsearch`. */
+const linkTo = (service: Effect.Success<typeof linksHere>["service"], kernel: Running) =>
+  Effect.flatMap(kernel.linkCode, (code) =>
+    service.link({
+      candidates: [{ url: kernel.url, route: "direct" }],
+      code: Schema.decodeUnknownSync(LinkCode)(code),
+      name: "fsearch",
+      as: "bot-box",
+      by: owner,
+    }),
+  );
+
+const devicesOf = (kernel: Running) =>
+  Effect.map(kernel.devices.devices, (all) => all.map(({ id }) => id));
+
+/** A kernel on a port of its own that `stop` turns off and `back` turns on again with what it saved. */
+const comesAndGoes = Effect.gen(function* () {
+  const outer = yield* Effect.scope;
+  const port = yield* Effect.promise(() => steadyPort(24_000));
+  const kernel = kernelAt("kernel.key");
+  const on = Effect.gen(function* () {
+    const scope = yield* Scope.fork(outer);
+    const running = yield* start({ ...kernel, layer: Layer.fresh(kernel.layer) }, port).pipe(
+      Scope.provide(scope),
+    );
+    return { ...running, off: Scope.close(scope, Exit.void) };
+  });
+  return { first: yield* on, back: on };
+});
+
+describe("an unlink the other machine missed", () => {
+  it("is sent once that machine is back, and then no more", async () => {
+    const now = Date.now();
+    const result = await run(
+      Effect.gen(function* () {
+        const { first, back } = yield* comesAndGoes;
+        return yield* Effect.gen(function* () {
+          yield* TestClock.setTime(now);
+          const { service, written, settled } = yield* linksHere;
+          yield* linkTo(service, first);
+          yield* first.off;
+          const unlinked = yield* service.unlink("fsearch", owner);
+          const pending = savedLinks().unlinking?.length;
+          const again = yield* back;
+          const before = (yield* devicesOf(again)).length;
+          yield* Queue.clear(written);
+          yield* TestClock.adjust(Kernel.Links.UNLINK_RETRY);
+          const file = yield* settled;
+          return { unlinked, pending, before, file, after: (yield* devicesOf(again)).length };
+        }).pipe(Effect.provide(TestClock.layer()));
+      }),
+    );
+
+    expect(result).toEqual({
+      unlinked: { there: "unreachable", retryUntil: now + 30 * DAY },
+      pending: 1,
+      before: 1,
+      file: { version: 1, links: [] },
+      after: 0,
+    });
+  });
+
+  it("outlives a restart of this kernel, which sends it when it starts", async () => {
+    const result = await run(
+      Effect.gen(function* () {
+        const { first, back } = yield* comesAndGoes;
+        yield* Effect.gen(function* () {
+          const { service } = yield* linksHere;
+          yield* linkTo(service, first);
+          yield* first.off;
+          yield* service.unlink("fsearch", owner);
+        }).pipe(Effect.scoped);
+        const again = yield* back;
+        const before = (yield* devicesOf(again)).length;
+        const { settled } = yield* linksHere;
+        yield* settled;
+        return { before, after: (yield* devicesOf(again)).length };
+      }),
+    );
+
+    expect(result).toEqual({ before: 1, after: 0 });
+  });
+
+  it("never ends a link made again since, whether it was dropped by the new link or arrives late", async () => {
+    const result = await run(
+      Effect.gen(function* () {
+        const { first, back } = yield* comesAndGoes;
+        const { missed, again } = yield* Effect.gen(function* () {
+          const { service } = yield* linksHere;
+          yield* linkTo(service, first);
+          yield* first.off;
+          yield* service.unlink("fsearch", owner);
+          const { unlinking = [] } = savedLinks();
+          const running = yield* back;
+          yield* linkTo(service, running);
+          return { missed: unlinking, again: running };
+        }).pipe(Effect.scoped);
+        const dropped = savedLinks().unlinking;
+        const late = yield* (yield* dialer()).leave([again.url], again.id, missed[0]?.pairedAt);
+        const relinked = savedLinks();
+        NodeFS.writeFileSync(
+          linksFile(),
+          JSON.stringify({ ...relinked, unlinking: missed } satisfies LinksFile),
+          { mode: 0o600 },
+        );
+        const { service, settled } = yield* linksHere;
+        const file = yield* settled;
+        const answer = yield* service.call("fsearch", {
+          command: "echo.sized",
+          input: { bytes: 2 },
+          caller: owner,
+        });
+        return {
+          missed: missed.length,
+          dropped,
+          late,
+          kept: file.links.length,
+          answer,
+          devices: (yield* devicesOf(again)).length,
+        };
+      }),
+    );
+
+    expect(result).toEqual({
+      missed: 1,
+      dropped: undefined,
+      late: "unpaired",
+      kept: 1,
+      answer: "xx",
+      devices: 1,
+    });
+  });
+
+  it("is given up thirty days after the unlink, without asking", async () => {
+    const result = await run(
+      Effect.gen(function* () {
+        const { first, back } = yield* comesAndGoes;
+        yield* Effect.gen(function* () {
+          const { service } = yield* linksHere;
+          yield* linkTo(service, first);
+          yield* first.off;
+          yield* service.unlink("fsearch", owner);
+        }).pipe(Effect.scoped);
+        const again = yield* back;
+        const probe = yield* counting;
+        const { unlinking = [] } = savedLinks();
+        const since = unlinking[0]?.unlinkedAt ?? 0;
+        NodeFS.writeFileSync(
+          linksFile(),
+          JSON.stringify({
+            version: 1,
+            links: [],
+            unlinking: unlinking.map((each) => ({
+              ...each,
+              addresses: [{ url: probe.url, route: "direct", order: 0 }, ...each.addresses],
+            })),
+          } satisfies LinksFile),
+          { mode: 0o600 },
+        );
+        const file = yield* Effect.gen(function* () {
+          yield* TestClock.setTime(since + 30 * DAY + 1);
+          const { settled } = yield* linksHere;
+          return yield* settled;
+        }).pipe(Effect.provide(TestClock.layer()));
+        return { file, asked: probe.connections, devices: (yield* devicesOf(again)).length };
+      }),
+    );
+
+    expect(result).toEqual({ file: { version: 1, links: [] }, asked: 0, devices: 1 });
   });
 });

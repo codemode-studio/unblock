@@ -27,6 +27,8 @@ export const Link = Schema.Struct({
   /** The address that answered first, then the other candidates this machine was given. */
   addresses: Schema.Array(LinkAddress),
   linkedAt: Schema.Int,
+  /** The pairing this link holds there, by that machine's clock. A kernel from before it didn't say. */
+  pairedAt: Schema.optional(Schema.Int),
   linkedBy: DeviceGranter,
   lastReachedAt: Schema.Int,
   ended: Schema.optional(
@@ -35,7 +37,20 @@ export const Link = Schema.Struct({
 });
 export type Link = typeof Link.Type;
 
-export const LinksFile = Schema.Struct({ version: Schema.Literal(1), links: Schema.Array(Link) });
+/** A pairing the user ended here while its machine was away, which that machine is still to be told. */
+export const PendingUnlink = Schema.Struct({
+  machine: MachineId,
+  pairedAt: Schema.Int,
+  addresses: Schema.Array(LinkAddress),
+  unlinkedAt: Schema.Int,
+});
+export type PendingUnlink = typeof PendingUnlink.Type;
+
+export const LinksFile = Schema.Struct({
+  version: Schema.Literal(1),
+  links: Schema.Array(Link),
+  unlinking: Schema.optional(Schema.Array(PendingUnlink)),
+});
 export type LinksFile = typeof LinksFile.Type;
 
 export const LinkStatus = Schema.Literals(["reachable", "unreachable", "expired"]);

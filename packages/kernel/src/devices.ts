@@ -139,8 +139,11 @@ export class Devices extends Context.Service<
       open: Entry,
       waiting: (reply: Waiting) => Effect.Effect<void>,
     ) => Effect.Effect<Admitted, Refused, Scope.Scope>;
-    /** Unpairs the peer's key, whatever its kind, and ends every connection it has. */
-    readonly leave: (peer: Peer) => Effect.Effect<Left, Refused>;
+    /**
+     * Unpairs the peer's key, whatever its kind, and ends every connection it has. With
+     * `pairedAt`, a key paired again since is left alone.
+     */
+    readonly leave: (peer: Peer, pairedAt?: number) => Effect.Effect<Left, Refused>;
     /** This machine's name, as the extension that provides it reads it now. */
     readonly name: Effect.Effect<string | undefined>;
     /** A linked machine's level now, or undefined once it is no longer a link or has expired. */
@@ -589,12 +592,20 @@ const make = Effect.gen(function* () {
       yield* publish({ _tag: "DeviceRemoved", id });
     });
 
-  const leave = (peer: Peer) =>
+  const leave = (peer: Peer, pairedAt?: number) =>
     Effect.gen(function* () {
       if (broken !== undefined) return yield* Effect.fail(refused("unavailable"));
       if (peer.key === `${machine}`) return yield* Effect.fail(refused("self"));
-      if (!records.has(peer.key)) return yield* Effect.fail(refused("unpaired"));
-      yield* remove(peer.key).pipe(Effect.mapError(() => refused("unavailable")));
+      const paired = (current: ReadonlyMap<DeviceId, Device>) => {
+        const device = current.get(peer.key);
+        return device === undefined || (pairedAt !== undefined && device.pairedAt !== pairedAt)
+          ? Effect.fail(refused("unpaired"))
+          : Effect.void;
+      };
+      yield* paired(records);
+      yield* remove(peer.key, paired).pipe(
+        Effect.catchTag("DevicesUnavailable", () => Effect.fail(refused("unavailable"))),
+      );
       return { _tag: "Left" } satisfies Left;
     });
 

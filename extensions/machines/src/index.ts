@@ -261,11 +261,14 @@ const Link = Command.make("machines.link", {
 const Unlink = Command.make("machines.unlink", {
   title: "Unlink a machine",
   description:
-    "Removes a link here, ends its calls in flight, and asks the other machine to forget this one. Only a person at this machine can unlink.",
+    "Removes a link here, ends its calls in flight, and asks the other machine to forget this one. One that is away is asked again until retryUntil. Only a person at this machine can unlink.",
   access: "admin",
   expose: ["palette", "cli"],
   input: Schema.Struct({ name: Schema.String }),
-  output: Schema.Struct({ there: Schema.Literals(["left", "already-gone", "unreachable"]) }),
+  output: Schema.Struct({
+    there: Schema.Literals(["left", "already-gone", "unreachable"]),
+    retryUntil: Schema.optional(Schema.Int),
+  }),
 });
 
 const Access = Stream.make("machines.access", {

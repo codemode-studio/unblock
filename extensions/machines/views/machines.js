@@ -333,7 +333,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
       if (action === "unlink") {
         linksKey = null;
         links = links.filter((l) => l.name !== input.name);
-        if (frame.result.there === "unreachable")
+        if (frame.result.there === "unreachable" && !frame.result.retryUntil)
           error = {
             message: "Link removed here. Forget this machine on the other computer too.",
           };

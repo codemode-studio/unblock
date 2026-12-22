@@ -410,6 +410,7 @@ describe("Remote", () => {
       machine: MACHINE,
       device: result.key,
       level: "full-access",
+      pairedAt: expect.any(Number),
       kind: "client",
     });
     expect(result.callers).toEqual([

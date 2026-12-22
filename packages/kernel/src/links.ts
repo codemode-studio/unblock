@@ -16,6 +16,7 @@ import {
   LinksUnavailable,
   type LinkState,
   type NotSentReason,
+  type PendingUnlink,
 } from "@unblock/contracts/link";
 import {
   codeFingerprint,
@@ -39,7 +40,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
 import { MachineIdentity } from "./machine-identity.ts";
-import { type DialFailed, RemoteDialer } from "./remote-dialer.ts";
+import { type Accepted, type DialFailed, RemoteDialer } from "./remote-dialer.ts";
 import { SecretStore } from "./settings.ts";
 
 const HOUR = 60 * 60_000;
@@ -53,6 +54,8 @@ const CANDIDATES_LIMIT = 8;
 /** From writing a request to its answer: `threads.wait`'s 300 seconds fit. */
 export const CALL_DEADLINE = "330 seconds";
 const LEAVE_DEADLINE = "10 seconds";
+/** How often a machine that was away when it was unlinked is asked again to forget this one. */
+export const UNLINK_RETRY = "5 minutes";
 const NAME_DEADLINE = "10 seconds";
 
 export class LinksConfig extends Context.Service<
@@ -187,25 +190,40 @@ const make = Effect.gen(function* () {
   }
   const ready = broken === undefined ? Effect.void : Effect.fail(broken);
   let records: ReadonlyArray<Link> = Result.isSuccess(loaded) ? loaded.success.links : [];
+  let unlinking: ReadonlyArray<PendingUnlink> = Result.isSuccess(loaded)
+    ? (loaded.success.unlinking ?? [])
+    : [];
 
   /** Each link's calls in flight, by its key: what tells each one its link was removed. */
   const calls = new Map<MachineId, Set<Deferred.Deferred<void>>>();
 
-  /** Writes the links `change` makes, one change at a time; `check` sees them under the same lock. */
+  /**
+   * Writes the links and pending unlinks the changes make, one change at a
+   * time; `check` sees the links under the same lock.
+   */
   const save = <E = never>(
     change: (links: ReadonlyArray<Link>) => ReadonlyArray<Link>,
-    check?: (current: ReadonlyArray<Link>) => Effect.Effect<void, E>,
+    options: {
+      readonly check?: (current: ReadonlyArray<Link>) => Effect.Effect<void, E>;
+      readonly unlinking?: (pending: ReadonlyArray<PendingUnlink>) => ReadonlyArray<PendingUnlink>;
+    } = {},
   ) =>
     writing.withPermit(
       Effect.gen(function* () {
         yield* ready;
-        if (check !== undefined) yield* check(records);
+        if (options.check !== undefined) yield* options.check(records);
         const next = change(records);
-        const contents: LinksFile = { version: 1, links: next };
+        const pending = options.unlinking?.(unlinking) ?? unlinking;
+        const contents: LinksFile = {
+          version: 1,
+          links: next,
+          ...(pending.length === 0 ? {} : { unlinking: pending }),
+        };
         yield* store
           .write(file, `${JSON.stringify(contents, null, 2)}\n`)
           .pipe(Effect.mapError((error) => unavailable(error.reason)));
         records = next;
+        unlinking = pending;
       }),
     );
 
@@ -275,16 +293,18 @@ const make = Effect.gen(function* () {
     });
   };
 
-  const reached = (link: Link, level: Link["level"]) =>
+  const reached = (link: Link, { level, pairedAt }: Accepted) =>
     Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis;
-      if (level === link.level && now - link.lastReachedAt < HOUR) return;
+      if (level === link.level && pairedAt === link.pairedAt && now - link.lastReachedAt < HOUR)
+        return;
       yield* update(link.machine, (current) =>
         current.linkedAt !== link.linkedAt || current.ended
           ? current
           : {
               ...current,
               level: rank(level) < rank(current.level) ? level : current.level,
+              ...(pairedAt === undefined ? {} : { pairedAt }),
               lastReachedAt: Math.max(now, current.lastReachedAt),
             },
       );
@@ -301,7 +321,7 @@ const make = Effect.gen(function* () {
         .pipe(Effect.catch((failure) => notDialed(current.name, failure, current)));
       if (dialed.accepted.kind !== "link")
         return yield* new CallNotSent({ machine: current.name, reason: "old-kernel", detail: "" });
-      yield* reached(current, dialed.accepted.level);
+      yield* reached(current, dialed.accepted);
       return dialed;
     });
 
@@ -468,6 +488,7 @@ const make = Effect.gen(function* () {
             order,
           })),
           linkedAt: now,
+          ...(dialed.accepted.pairedAt === undefined ? {} : { pairedAt: dialed.accepted.pairedAt }),
           linkedBy: options.by.who === undefined ? {} : { who: options.by.who },
           lastReachedAt: now,
         };
@@ -476,13 +497,16 @@ const make = Effect.gen(function* () {
             links.some((each) => each.machine === record.machine)
               ? links.map((each) => (each.machine === record.machine ? record : each))
               : [...links, record],
-          (current) => room(current, (each) => each.machine === record.machine, name),
+          {
+            check: (current) => room(current, (each) => each.machine === record.machine, name),
+            unlinking: (pending) => pending.filter((each) => each.machine !== record.machine),
+          },
         ).pipe(
           Effect.tapError(() =>
             records.some((each) => each.machine === record.machine)
               ? Effect.void
               : dialer
-                  .leave([dialed.url], dialed.machine)
+                  .leave([dialed.url], dialed.machine, dialed.accepted.pairedAt)
                   .pipe(Effect.timeoutOption(LEAVE_DEADLINE)),
           ),
         );
@@ -495,30 +519,80 @@ const make = Effect.gen(function* () {
       }).pipe(Effect.scoped);
     });
 
+  const leave = ({
+    machine,
+    addresses,
+    pairedAt,
+  }: Pick<Link, "machine" | "addresses" | "pairedAt">) =>
+    dialer
+      .leave(
+        addresses.map((address) => address.url),
+        machine,
+        pairedAt,
+      )
+      .pipe(
+        Effect.timeoutOrElse({
+          duration: LEAVE_DEADLINE,
+          orElse: () => Effect.succeed("unreachable" as const),
+        }),
+      );
+
+  /** Stops asking about `pending`. */
+  const told = ({ machine, pairedAt }: PendingUnlink) =>
+    save((links) => links, {
+      unlinking: (all) =>
+        all.filter((each) => each.machine !== machine || each.pairedAt !== pairedAt),
+    }).pipe(Effect.catch((error) => Effect.logWarning(error.message)));
+
+  /**
+   * Asks each machine that was away when it was unlinked to forget this one,
+   * until it answers or its side expires. It names the pairing that ended, so
+   * a link made again since is never the one removed.
+   */
+  const retryUnlinks = Effect.suspend(() =>
+    Effect.forEach(
+      unlinking,
+      (pending) =>
+        Effect.gen(function* () {
+          const now = yield* Clock.currentTimeMillis;
+          if (now - pending.unlinkedAt <= UNUSED_LIMIT && (yield* leave(pending)) === "unreachable")
+            return;
+          yield* told(pending);
+        }),
+      { concurrency: 4, discard: true },
+    ),
+  );
+  yield* Effect.forkScoped(
+    Effect.forever(Effect.andThen(retryUnlinks, Effect.sleep(UNLINK_RETRY))),
+  );
+
   const unlink: Machine.Links["Service"]["unlink"] = (name, by) =>
     Effect.gen(function* () {
       if (!localPerson(by)) return yield* new LinkNeedsPerson({ action: "unlink" });
       yield* ready;
       const found = find(name);
       if (found === undefined) return yield* new LinkNotFound({ name });
-      yield* save((links) => links.filter((each) => each.machine !== found.machine));
+      const unlinkedAt = yield* Clock.currentTimeMillis;
+      const { machine, addresses, pairedAt } = found;
+      const pending =
+        pairedAt === undefined ? undefined : { machine, pairedAt, addresses, unlinkedAt };
+      yield* save((links) => links.filter((each) => each.machine !== machine), {
+        unlinking: (all) => [
+          ...all.filter((each) => each.machine !== machine),
+          ...(pending === undefined ? [] : [pending]),
+        ],
+      });
       for (const removed of calls.get(found.machine) ?? []) {
         Deferred.doneUnsafe(removed, Effect.void);
       }
-      const there = yield* dialer
-        .leave(
-          found.addresses.map((address) => address.url),
-          found.machine,
-        )
-        .pipe(
-          Effect.timeoutOrElse({
-            duration: LEAVE_DEADLINE,
-            orElse: () => Effect.succeed("unreachable" as const),
-          }),
-        );
-      return {
-        there: there === "left" ? "left" : there === "unpaired" ? "already-gone" : "unreachable",
-      } as const;
+      const there = yield* leave({ machine, addresses, pairedAt });
+      if (there !== "unreachable") {
+        if (pending !== undefined) yield* told(pending);
+        return { there: there === "left" ? "left" : "already-gone" } as const;
+      }
+      return pending === undefined
+        ? ({ there } as const)
+        : ({ there, retryUntil: unlinkedAt + UNUSED_LIMIT } as const);
     });
 
   const list = Effect.andThen(ready, Clock.currentTimeMillis).pipe(

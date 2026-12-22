@@ -237,12 +237,18 @@ export class Links extends Context.Service<
       | CallOutcomeUnknown
       | AnswerTooLarge
     >;
-    /** Removes the link here, ends its calls in flight, and asks the other machine to forget it. */
+    /**
+     * Removes the link here, ends its calls in flight, and asks the other machine to forget it.
+     * With `retryUntil`, a machine that didn't answer is asked again until then.
+     */
     readonly unlink: (
       name: string,
       by: Caller,
     ) => Effect.Effect<
-      { readonly there: "left" | "already-gone" | "unreachable" },
+      {
+        readonly there: "left" | "already-gone" | "unreachable";
+        readonly retryUntil?: number;
+      },
       MachineNotAllowed | LinksUnavailable | LinkNotFound | LinkNeedsPerson
     >;
   }

@@ -16,6 +16,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
@@ -1328,7 +1329,7 @@ describe("a link's life", () => {
         next: `machines.call failed: Nothing was sent to bot-box: it didn't answer at ${relay.url}. If it moved, link it again with a new code: \`un link <new address>\`.`,
         tooLarge: "machines.call failed: Nothing was sent to bot-box: the input is over 256 KiB.",
         unlinked:
-          "Unlinked bot-box here. It didn't answer, so it lists fsearch until that link expires after thirty days unused, or until its owner forgets it there.\n",
+          "Unlinked bot-box here. It didn't answer, so fsearch asks it again every few minutes, for thirty days.\n",
         here: [],
       });
     },
@@ -1461,6 +1462,44 @@ describe("a machine that stops and comes back", () => {
         freed: "Listening",
         listed: true,
         fromDevice: 0,
+      });
+    },
+  );
+
+  it(
+    "forgets this one when it returns, though this one restarted since unlinking it",
+    SLOW,
+    async () => {
+      const port = await steadyPort(25_000);
+      const [a, b] = await Promise.all([startKernel("fsearch"), startKernel("bot-box", { port })]);
+      await link(a, b, "read-only");
+      await un(b.home, ["stop"]);
+      const unlinked = await unRun<{ there: string }>(a.home, "machines.unlink", {
+        name: "bot-box",
+      });
+      await un(a.home, ["stop"]);
+      const back = await startKernel("bot-box", { home: b.home });
+      const removed = await back.run(
+        Effect.gen(function* () {
+          const client = yield* KernelClient.KernelClient;
+          const listed = yield* Deferred.make<void>();
+          const events = yield* Effect.forkScoped(
+            client["stream.subscribe"]({ id: "machines.access", input: {} }).pipe(
+              Stream.map(({ item }) => item as { _tag: string; id?: string }),
+              Stream.tap(() => Deferred.succeed(listed, undefined)),
+              Stream.filter(({ _tag }) => _tag === "DeviceRemoved"),
+              Stream.runHead,
+            ),
+          );
+          yield* Deferred.await(listed);
+          yield* Effect.promise(() => startKernel("fsearch", { home: a.home }));
+          return Option.getOrThrow(yield* Fiber.join(events)).id;
+        }),
+      );
+
+      expect({ there: unlinked.there, removed }).toEqual({
+        there: "unreachable",
+        removed: a.machine,
       });
     },
   );

@@ -84,7 +84,7 @@ export const accept = Effect.fnUntraced(function* (connection: RemoteConnection)
   };
   const opened = open.value;
   if (opened._tag === "Leave") {
-    const left = yield* Effect.result(devices.leave(peer));
+    const left = yield* Effect.result(devices.leave(peer, opened.pairedAt));
     yield* Effect.logDebug("Remote connection asked to leave").pipe(
       Effect.annotateLogs({ outcome: Result.isSuccess(left) ? "left" : left.failure.reason }),
     );
@@ -113,6 +113,7 @@ export const accept = Effect.fnUntraced(function* (connection: RemoteConnection)
     machine,
     device: device.id,
     level: device.level,
+    pairedAt: device.pairedAt,
     kind: device.kind ?? "client",
     ...(replaced === undefined ? {} : { replaced }),
   });

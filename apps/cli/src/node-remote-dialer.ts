@@ -115,7 +115,7 @@ export const layer = (key: KeyPair) =>
             ),
         };
       }),
-    leave: (urls, id) =>
+    leave: (urls, id, pairedAt) =>
       Remote.firstOf(
         urls,
         (url, turn) =>
@@ -123,7 +123,7 @@ export const layer = (key: KeyPair) =>
             url,
             key,
             pin: { _tag: "Key", id },
-            open: { _tag: "Leave" },
+            open: { _tag: "Leave", ...(pairedAt === undefined ? {} : { pairedAt }) },
             ...turn,
           }),
         elsewhere,

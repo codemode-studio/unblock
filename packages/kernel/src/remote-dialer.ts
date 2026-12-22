@@ -90,10 +90,14 @@ export class RemoteDialer extends Context.Service<
       readonly pin: Pin;
       readonly open: Open;
     }) => Effect.Effect<Dialed, DialFailed, Scope.Scope>;
-    /** Asks the kernel with key `id`, at the first of `urls` that answers, to unpair this machine. */
+    /**
+     * Asks the kernel with key `id`, at the first of `urls` that answers, to unpair this machine,
+     * only from the pairing made at `pairedAt` when that is given.
+     */
     readonly leave: (
       urls: ReadonlyArray<string>,
       id: MachineId,
+      pairedAt?: number,
     ) => Effect.Effect<"left" | "unpaired" | "unreachable">;
   }
 >()("unblock/kernel/RemoteDialer") {}

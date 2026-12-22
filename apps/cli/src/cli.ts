@@ -1028,7 +1028,10 @@ const Linked = Schema.Struct({
   replacedDevice: Schema.Boolean,
 });
 const Links = Schema.Struct({ links: Schema.Array(LinkState) });
-const Unlinked = Schema.Struct({ there: Schema.Literals(["left", "already-gone", "unreachable"]) });
+const Unlinked = Schema.Struct({
+  there: Schema.Literals(["left", "already-gone", "unreachable"]),
+  retryUntil: Schema.optional(Schema.Int),
+});
 const Named = Schema.Struct({ name: Schema.String });
 
 const linkCommand = Command.make("link", {
@@ -1136,7 +1139,7 @@ const unlinkCommand = Command.make("unlink", {
   ),
   Command.withHandler(({ name }) =>
     Effect.gen(function* () {
-      const { there } = yield* invoke("machines.unlink", { name }, Unlinked);
+      const { there, retryUntil } = yield* invoke("machines.unlink", { name }, Unlinked);
       const shown = oneLine(name);
       if (there !== "unreachable") return yield* Console.log(`Unlinked ${shown} here and there.`);
       const self = yield* Effect.option(invoke("machines.status", {}, Named));
@@ -1146,7 +1149,9 @@ const unlinkCommand = Command.make("unlink", {
       });
       yield* Console.log(
         oneLine(
-          `Unlinked ${shown} here. It didn't answer, so it lists ${here} until that link expires after thirty days unused, or until its owner forgets it there.`,
+          retryUntil === undefined
+            ? `Unlinked ${shown} here. It didn't answer, so it lists ${here} until that link expires after thirty days unused, or until its owner forgets it there.`
+            : `Unlinked ${shown} here. It didn't answer, so ${here} asks it again every few minutes, for thirty days.`,
         ),
       );
     }).pipe(onKernel(Option.none()), reported),

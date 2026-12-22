@@ -294,8 +294,8 @@ export const Open = Schema.Union([
     kind: Schema.optional(DeviceKind),
   }),
   Schema.TaggedStruct("Request", { name: DeviceName }),
-  /** Unpairs the key that opened, whatever its kind. */
-  Schema.TaggedStruct("Leave", {}),
+  /** Unpairs the key that opened, whatever its kind. With `pairedAt`, only from that pairing, not a later one. */
+  Schema.TaggedStruct("Leave", { pairedAt: Schema.optional(Schema.Int) }),
 ]);
 export type Open = typeof Open.Type;
 
@@ -322,6 +322,8 @@ export const Reply = Schema.Union([
     machine: MachineId,
     device: DeviceId,
     level: AccessLevel,
+    /** When this machine paired the key, by its own clock: which pairing let the connection in. */
+    pairedAt: Schema.optional(Schema.Int),
     kind: Schema.optional(DeviceKind),
     /** The kind of the pairing of this key that a code just replaced. */
     replaced: Schema.optional(DeviceKind),
