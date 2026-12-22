@@ -1,3 +1,4 @@
+import * as NodeChildProcess from "node:child_process";
 import { once } from "node:events";
 import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";
@@ -236,6 +237,34 @@ const callFsearch = Effect.gen(function* () {
   return refused._tag === "CallNotSent" ? refused.reason : refused._tag;
 }).pipe(Effect.provide(links));
 
+/** The URL of a port that says nothing to a connection: its owner is stopped with its queue full. */
+const neverAccepts = Effect.acquireRelease(
+  Effect.promise(async () => {
+    const holder = NodeChildProcess.spawn(
+      process.execPath,
+      [
+        "-e",
+        `const server = require("node:net").createServer();
+        server.listen({ port: 0, host: "127.0.0.1", backlog: 1 }, () => {
+          process.stdout.write(String(server.address().port), () => process.kill(process.pid, "SIGSTOP"));
+        });`,
+      ],
+      { stdio: ["ignore", "pipe", "inherit"] },
+    );
+    const [port] = await once(holder.stdout, "data");
+    const waiting = Array.from({ length: 4 }, () =>
+      NodeNet.connect(Number(port), "127.0.0.1").on("error", () => undefined),
+    );
+    await Promise.all(waiting.slice(0, 2).map((socket) => once(socket, "connect")));
+    return { holder, port: Number(port), waiting };
+  }),
+  ({ holder, waiting }) =>
+    Effect.sync(() => {
+      for (const socket of waiting) socket.destroy();
+      holder.kill("SIGKILL");
+    }),
+).pipe(Effect.map(({ port }) => `ws://127.0.0.1:${port}/ws`));
+
 describe("the dialer", () => {
   it("links with a code, runs a command as the caller it is given, and leaves, which ends the key's other connection", async () => {
     const result = await run(
@@ -444,54 +473,83 @@ describe("the dialer", () => {
     expect(result).toBe(true);
   });
 
-  it("gives up on a machine that is off once each of its addresses has had three seconds, the last one too", async () => {
+  it.runIf(process.platform === "linux")(
+    "gives up on a machine that is off once each of its addresses has had three seconds to take the connection, the last one too",
+    async () => {
+      const result = await run(
+        Effect.gen(function* () {
+          const silent = yield* Effect.forEach([1, 2], () => neverAccepts);
+          return yield* Effect.gen(function* () {
+            const dialing = yield* Effect.forkScoped(
+              Effect.flatMap(dialer(), (each) =>
+                each.dial({
+                  urls: silent,
+                  pin: { _tag: "Code", fingerprint: "none" },
+                  open: { _tag: "Connect" },
+                }),
+              ).pipe(
+                Effect.flip,
+                Effect.flatMap(({ reason }) =>
+                  Effect.map(Clock.currentTimeMillis, (after) => ({ reason, after })),
+                ),
+              ),
+            );
+            yield* TestClock.adjust(Remote.HEAD_START);
+            yield* TestClock.adjust(Remote.REACH_EACH);
+            yield* TestClock.adjust("10 seconds");
+            return yield* Fiber.join(dialing);
+          }).pipe(Effect.provide(TestClock.layer()));
+        }),
+      );
+
+      expect(result).toEqual({ reason: "cant-reach", after: 3_250 });
+    },
+  );
+
+  it("waits for an address that took the connection while the kernel behind it starts", async () => {
     const result = await run(
       Effect.gen(function* () {
-        const taken = yield* Queue.unbounded<void>();
-        const silent = yield* Effect.forEach([1, 2], () =>
-          Effect.map(
-            Effect.acquireRelease(
-              Effect.promise(async () => {
-                const server = NodeNet.createServer((socket) => {
-                  socket.on("error", () => undefined);
-                  socket.resume();
-                  Queue.offerUnsafe(taken, undefined);
-                });
-                server.listen(0, "127.0.0.1");
-                await once(server, "listening");
-                return server;
-              }),
-              (server) => Effect.sync(() => server.close()),
-            ),
-            (server) => `ws://127.0.0.1:${(server.address() as NodeNet.AddressInfo).port}/ws`,
-          ),
+        const kernel = yield* start(kernelAt("kernel.key"));
+        yield* linked(kernel);
+        const taken = yield* Deferred.make<void>();
+        const started = Promise.withResolvers<void>();
+        const waking = yield* Effect.acquireRelease(
+          Effect.promise(async () => {
+            const server = NodeNet.createServer(async (socket) => {
+              socket.on("error", () => undefined);
+              socket.pause();
+              Deferred.doneUnsafe(taken, Effect.void);
+              await started.promise;
+              const through = NodeNet.connect(Number(new URL(kernel.url).port), "127.0.0.1");
+              through.on("error", () => undefined);
+              socket.pipe(through).pipe(socket);
+            });
+            server.listen(0, "127.0.0.1");
+            await once(server, "listening");
+            return server;
+          }),
+          (server) => Effect.sync(() => server.close()),
         );
+        const { port } = waking.address() as NodeNet.AddressInfo;
         return yield* Effect.gen(function* () {
           const dialing = yield* Effect.forkScoped(
             Effect.flatMap(dialer(), (each) =>
               each.dial({
-                urls: silent,
-                pin: { _tag: "Code", fingerprint: "none" },
+                urls: [`ws://127.0.0.1:${port}/ws`],
+                pin: { _tag: "Key", id: kernel.id },
                 open: { _tag: "Connect" },
               }),
-            ).pipe(
-              Effect.flip,
-              Effect.flatMap(({ reason }) =>
-                Effect.map(Clock.currentTimeMillis, (after) => ({ reason, after })),
-              ),
-            ),
+            ).pipe(Effect.match({ onSuccess: () => "reached", onFailure: ({ reason }) => reason })),
           );
-          yield* Queue.take(taken);
-          yield* TestClock.adjust(Remote.HEAD_START);
-          yield* Queue.take(taken);
-          yield* TestClock.adjust(Remote.REACH_EACH);
-          yield* TestClock.adjust("10 seconds");
+          yield* Deferred.await(taken);
+          yield* TestClock.adjust("6 seconds");
+          started.resolve();
           return yield* Fiber.join(dialing);
         }).pipe(Effect.provide(TestClock.layer()));
       }),
     );
 
-    expect(result).toEqual({ reason: "cant-reach", after: 3_250 });
+    expect(result).toBe("reached");
   });
 
   it("lets only the first address to prove its key write an opening, and waits for its answer however another ends", async () => {

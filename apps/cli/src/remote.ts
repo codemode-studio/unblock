@@ -139,16 +139,28 @@ type Unsecured = CantReach | WrongMachine | KeyExchangeRefused | HandshakeFailed
 
 /**
  * A WebSocket to `url` with TLS inside, whose kernel key matched `pin` before
- * this side wrote anything, calling `reached` once the WebSocket opens.
+ * this side wrote anything, calling `taken` once the address takes the
+ * connection and `reached` once the WebSocket opens.
  * Closing the scope closes both, and interrupting it gives up at once.
  */
-const secure = (url: string, context: SecureContext, pin: Pin, reached: () => void) =>
+const secure = (
+  url: string,
+  context: SecureContext,
+  pin: Pin,
+  taken: () => void,
+  reached: () => void,
+) =>
   Effect.acquireRelease(
     Effect.callback<
       { readonly tls: TLSSocket; readonly kernel: KeyId; readonly ws: WebSocket },
       Unsecured
     >((resume) => {
-      const ws = new WebSocket(url, CHANNEL_SUBPROTOCOL);
+      const ws = new WebSocket(url, CHANNEL_SUBPROTOCOL, {
+        finishRequest: (request) => {
+          request.once("socket", (socket) => socket.once("connect", taken));
+          request.end();
+        },
+      });
       let tls: TLSSocket | undefined;
       let failed: "alert" | "here" | undefined;
       let settled = false;
@@ -212,7 +224,10 @@ const decodeReply = Schema.decodeUnknownEffect(Schema.fromJsonString(Reply));
 
 export type Accepted = Extract<Reply, { readonly _tag: "Accepted" }>;
 
-/** How long an address has to take the WebSocket, since one that is off may say nothing at all. */
+/**
+ * How long an address has to take the connection, since a machine that is off may say nothing at
+ * all. One that takes it has `DEADLINE`, as the kernel behind a tunnel may still be starting.
+ */
 export const REACH_EACH = "3 seconds";
 /** How long a machine has to take the connection, prove its key and answer the opening. */
 const DEADLINE = "10 seconds";
@@ -224,7 +239,7 @@ const DEADLINE = "10 seconds";
  * key, and choosing none closes the channel with nothing written, as
  * `Declined`. Gives the kernel's proven key, the opening sent, its answer and
  * a client for its protocol, all for as long as the scope stays open. The
- * machine has `REACH_EACH` to take the WebSocket and `DEADLINE` to answer; only
+ * machine has `REACH_EACH` to take the connection and `DEADLINE` to answer; only
  * the wait for a person's decision after `Waiting` is longer.
  * With `claim`, nothing is written, and no answer comes, unless it says this is
  * the connection to use. With `answerLimit`, an answer line longer than that ends the connection,
@@ -247,16 +262,25 @@ export const connect = Effect.fnUntraced(function* (options: {
       Effect.flatMap(decodeReply),
       Effect.mapError(() => lost),
     );
+  let taken = false;
   let reached = false;
   const unreached = Effect.sleep(REACH_EACH).pipe(
     Effect.andThen(
-      Effect.suspend(() => (reached ? Effect.never : Effect.fail(new CantReach({ url })))),
+      Effect.suspend(() => (taken ? Effect.never : Effect.fail(new CantReach({ url })))),
     ),
   );
   const { tls, kernel, opened, first } = yield* Effect.gen(function* () {
-    const channel = yield* secure(url, context, options.pin, () => {
-      reached = true;
-    });
+    const channel = yield* secure(
+      url,
+      context,
+      options.pin,
+      () => {
+        taken = true;
+      },
+      () => {
+        reached = true;
+      },
+    );
     if (options.claim?.() === false) return yield* Effect.never;
     const chosen = typeof options.open === "function" ? options.open(channel.kernel) : options.open;
     if (chosen === undefined) {
@@ -270,7 +294,7 @@ export const connect = Effect.fnUntraced(function* (options: {
     Effect.raceFirst(unreached),
     Effect.timeoutOrElse({
       duration: DEADLINE,
-      orElse: () => Effect.fail(new NoAnswer({ url })),
+      orElse: () => Effect.fail(reached ? new NoAnswer({ url }) : new CantReach({ url })),
     }),
   );
   const phrase = phraseOf(Tls.binding(tls));
