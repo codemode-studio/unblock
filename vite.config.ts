@@ -1,5 +1,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { ignoreInput, ignoreOutput } from "@voidzero-dev/vite-task-client";
 import { defineConfig } from "vite-plus";
 
 import { GIT_ENV, SCRATCH, TEST_HOME_ENV, writeGitConfig } from "./scripts/git-isolation.ts";
@@ -10,6 +11,10 @@ fs.mkdirSync(TEST_TMP, { recursive: true });
 const COMPILE_CACHE = path.join(import.meta.dirname, "node_modules", ".vitest-cache", "compile");
 const FAKE_ACP = path.join(import.meta.dirname, "apps/cli/test/fixtures/fake-acp");
 writeGitConfig();
+
+// Tests make their scratch homes and never read an earlier run's, so `vp run` caches without them.
+ignoreInput(SCRATCH);
+ignoreOutput(SCRATCH);
 
 const IGNORED = [
   "refs/**",
@@ -50,6 +55,13 @@ const TEST_WORKERS =
   (process.env.CI ? undefined : PORT_TESTS ? 6 : 4);
 
 export default defineConfig({
+  // Tests list the other packages' folders, so a cache in each would be an input of theirs.
+  cacheDir: path.join(
+    import.meta.dirname,
+    "node_modules",
+    ".vitest-cache",
+    path.basename(process.cwd()),
+  ),
   fmt: {
     ignorePatterns: [...IGNORED, ...PORTED, "packages/*/port.json"],
     sortPackageJson: {},

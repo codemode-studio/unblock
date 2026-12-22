@@ -71,19 +71,21 @@ const fake = (name: string) => {
   };
   const pids = (word: string) =>
     log().flatMap((line) => (line.startsWith(`${word} `) ? [Number(line.split(" ").at(-1))] : []));
+  const waiting = new Set<() => void>();
+  // macOS drops what happens just after a watch begins, so it begins before the server can start.
+  NodeFS.watch(folder, { persistent: false }, () => {
+    for (const check of waiting) check();
+  });
   /** Resolves once `done` holds, checked as the folder reports changes. */
   const when = (done: () => boolean) =>
     new Promise<void>((resolve) => {
-      const watcher = NodeFS.watch(folder, () => {
-        if (done()) {
-          watcher.close();
-          resolve();
-        }
-      });
-      if (done()) {
-        watcher.close();
+      const check = () => {
+        if (!done()) return;
+        waiting.delete(check);
         resolve();
-      }
+      };
+      waiting.add(check);
+      check();
     });
   return {
     folder,

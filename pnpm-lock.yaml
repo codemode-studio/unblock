@@ -213,6 +213,9 @@ catalogs:
     '@types/ws':
       specifier: 8.18.2
       version: 8.18.2
+    '@voidzero-dev/vite-task-client':
+      specifier: 0.2.0
+      version: 0.2.0
     diff:
       specifier: 8.0.3
       version: 8.0.3
@@ -321,6 +324,9 @@ importers:
       '@types/node':
         specifier: 'catalog:'
         version: 24.12.4
+      '@voidzero-dev/vite-task-client':
+        specifier: 'catalog:'
+        version: 0.2.0
       typescript:
         specifier: 'catalog:'
         version: 7.0.2
@@ -2832,6 +2838,10 @@ packages:
     cpu: [x64]
     os: [win32]
 
+  '@voidzero-dev/vite-task-client@0.2.0':
+    resolution: {integrity: sha512-y932hw4I0qrdlqbDhOC4VS7mtLad+MtXToSVJIZ79Cd7Ib6p4bRuoTRrx6OeedhdPm2yf9+r8ndlhJjn8LbsxQ==}
+    engines: {node: '>=18'}
+
   '@yuku-toolchain/darwin-arm64@0.29.0':
     resolution: {integrity: sha512-/K9IaF2LUmB2czLZcWuq6qKnADbKddhHb5Bsxh2JUExPO+E7lAdRDoN4TwBUuwHMfgashiQcn9eH2DXWCZzRHw==}
     cpu: [arm64]
@@ -4603,6 +4613,8 @@ snapshots:
 
   '@voidzero-dev/vite-plus-win32-x64-msvc@1.9.0':
     optional: true
+
+  '@voidzero-dev/vite-task-client@0.2.0': {}
 
   '@yuku-toolchain/darwin-arm64@0.29.0':
     optional: true

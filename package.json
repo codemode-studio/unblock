@@ -25,6 +25,7 @@
   "devDependencies": {
     "@anomaly/tear": "catalog:",
     "@types/node": "catalog:",
+    "@voidzero-dev/vite-task-client": "catalog:",
     "typescript": "catalog:",
     "vite-plus": "catalog:"
   },
