@@ -65,13 +65,17 @@ const QUEUE_COMMANDS = new Set([
   "threads.startQueued",
   "threads.steerQueued",
 ]);
-let pending;
+const pendings = new Map();
 let awaitingRun;
 let buildingIssue = null;
 let loadError;
 const commandErrors = new Map();
 const unknownOutcome = "Connection lost. Check the thread before trying again.";
 const recoveries = new Map();
+const RESENDS_MOST = 2;
+const kept = new Map();
+const KEPT_THREADS_MOST = 8;
+let sequence;
 const fallbackDismissed = new Set();
 const ACCESS_MODES = new Set(["approval-required", "auto-accept-edits", "auto", "full-access"]);
 const draftChoices = new Map();
@@ -80,7 +84,7 @@ let draftFallbackVersion;
 let draftFallbackKey;
 let modelChoice;
 let created;
-let submission;
+const submissions = new Map();
 let activeDraft;
 let draftGroup;
 let persistent = false;
@@ -94,24 +98,24 @@ const presetCalls = new Map();
 let pendingPresets = null;
 let seenModelPresets = null;
 
-function call(method, id, input) {
+function call(method, id, input, after) {
   const key = String(++serial);
-  outgoing.push({ id: key, method, params: { id, input } });
+  outgoing.push({ id: key, method, params: { id, input, ...(after != null && { after }) } });
   return key;
 }
 
 function command(id, input, text, rollback) {
-  if (pending) return;
   const threadId = input.threadId ?? input.bot ?? "new";
+  if (pendings.has(threadId)) return;
   commandErrors.delete(threadId);
-  pending = {
+  pendings.set(threadId, {
     key: call("command.invoke", id, input),
     id,
-    threadId,
+    input,
     text,
     model: input.modelSelection,
     rollback,
-  };
+  });
 }
 
 function sameModel(a, b) {
@@ -126,15 +130,58 @@ function sameModel(a, b) {
 
 function chooseModel(modelSelection) {
   modelChoice = modelSelection;
-  if (!pending) command("threads.setModel", { threadId: active, modelSelection });
+  command("threads.setModel", { threadId: active, modelSelection });
+}
+
+function keepThread() {
+  if (!active || !loaded || sequence == null) return;
+  kept.delete(active);
+  kept.set(active, {
+    sequence,
+    items,
+    older,
+    run,
+    meter,
+    selectedThread,
+    decisions: [...decisions],
+    runtimeRequests: [...runtimeRequests],
+    messages: [...messages],
+    providerSessions: [...providerSessions],
+    runs: [...runs],
+    checkpointScopes: [...checkpointStore.scopes.values()],
+    checkpoints: [...checkpointStore.checkpoints.values()],
+  });
+  if (kept.size > KEPT_THREADS_MOST) kept.delete(kept.keys().next().value);
+}
+
+function restoreThread(threadId) {
+  const thread = kept.get(threadId);
+  if (!thread) return null;
+  kept.delete(threadId);
+  for (const [map, entries] of [
+    [decisions, thread.decisions],
+    [runtimeRequests, thread.runtimeRequests],
+    [messages, thread.messages],
+    [providerSessions, thread.providerSessions],
+    [runs, thread.runs],
+  ])
+    for (const [id, value] of entries) map.set(id, value);
+  checkpointStore.loadSnapshot(thread);
+  ({ sequence, items, older, run, meter, selectedThread } = thread);
+  if (older) older.key = null;
+  loaded = true;
+  announceThread();
+  refresh();
+  return sequence;
 }
 
 function resetThread(threadId) {
   find = null;
   const resume = threadId && threadId === active;
   if (!resume) {
+    keepThread();
+    items = new Map();
     older = null;
-    items.clear();
     decisions.clear();
     runtimeRequests.clear();
     messages.clear();
@@ -147,6 +194,7 @@ function resetThread(threadId) {
     requestedTurnDiff = null;
   } else if (older) older.key = null;
   stream = null;
+  sequence = null;
   active = threadId;
   meter = null;
   selectedThread = null;
@@ -167,13 +215,19 @@ function interrupt(requestId) {
 function subscribe(threadId) {
   if (stream) interrupt(stream);
   resetThread(threadId);
-  if (threadId)
-    stream = call("stream.subscribe", "threads.thread", {
+  if (!threadId) return;
+  const after = restoreThread(threadId);
+  stream = call(
+    "stream.subscribe",
+    "threads.thread",
+    {
       threadId,
       acceptBoundedSnapshot: true,
       acceptTextDeltas: true,
       acceptLiveText: true,
-    });
+    },
+    after,
+  );
 }
 
 function recordDecision(request) {
@@ -243,6 +297,37 @@ function syncLinkedSurfaces(thread) {
   timeline.patch(thread.id, { linkedSurfaces: { hasPullRequest, hasLinkedItems } });
 }
 
+function announceThread() {
+  syncLinkedSurfaces(selectedThread);
+  if (selectedThread?.title) {
+    const {
+      title,
+      projectId,
+      modelSelection,
+      providerInstanceId,
+      runtimeMode,
+      branch,
+      worktreePath,
+      settledAt,
+    } = selectedThread;
+    timeline.patch(active, {
+      opened: {
+        threadId: active,
+        title,
+        projectId,
+        modelSelection,
+        providerInstanceId,
+        runtimeMode,
+        branch,
+        worktreePath,
+        settledAt,
+        section: settledAt ? "settled" : "active",
+        working: !!activeRun(),
+      },
+    });
+  }
+}
+
 function apply(item) {
   if (item.kind === "snapshot") {
     loadError = null;
@@ -270,34 +355,7 @@ function apply(item) {
     run = resolveRun();
     meter = context(item.projection, runs);
     selectedThread = item.projection.thread;
-    syncLinkedSurfaces(selectedThread);
-    if (selectedThread?.title) {
-      const {
-        title,
-        projectId,
-        modelSelection,
-        providerInstanceId,
-        runtimeMode,
-        branch,
-        worktreePath,
-        settledAt,
-      } = selectedThread;
-      timeline.patch(active, {
-        opened: {
-          threadId: active,
-          title,
-          projectId,
-          modelSelection,
-          providerInstanceId,
-          runtimeMode,
-          branch,
-          worktreePath,
-          settledAt,
-          section: settledAt ? "settled" : "active",
-          working: !!activeRun(),
-        },
-      });
-    }
+    announceThread();
     loaded = true;
     if (active) {
       const hasContent =
@@ -393,11 +451,11 @@ function updatesWork(item) {
   return isWork(next) && (!known || isWork(known));
 }
 
-function recover(reason, interrupted) {
+function recover(submission, reason, interrupted) {
   const preview = interrupted && submission.clientId ? submission : null;
   const { threadId, clientId, text, reply, attachments: files } = submission;
   const key = submission.draftId ?? threadId;
-  submission = null;
+  submissions.delete(threadId);
   const send = {
     text,
     reason,
@@ -501,12 +559,13 @@ function refresh() {
     (previewResolved(recovery.canonical) || (outsideHistory && !!recovery.recorded));
   const list = Array.from(items.values());
   let preview = received ? null : recovery?.preview;
-  if (submission?.threadId === current) {
+  const submission = submissions.get(current);
+  if (submission) {
     if (
       submission.messageId &&
       (previewResolved(submission.messageId) || (outsideHistory && submission.reconnected))
     )
-      submission = null;
+      submissions.delete(current);
     else {
       if (
         !submission.messageId &&
@@ -534,38 +593,57 @@ function refresh() {
   }
 }
 
-function sendSubmitted(queued) {
+function sendSubmitted(submission, queued) {
   const { threadId, text, attachments: files } = submission;
   submission.clientId = crypto.randomUUID();
-  command(
-    "threads.send",
-    {
-      threadId,
-      messageId: submission.clientId,
-      text,
-      ...(queued ? { mode: "queue" } : {}),
-      ...(files?.length ? { attachments: files.map((file) => file.id) } : {}),
-    },
+  submission.input = {
+    threadId,
+    messageId: submission.clientId,
     text,
-  );
+    ...(queued ? { mode: "queue" } : {}),
+    ...(files?.length ? { attachments: files.map((file) => file.id) } : {}),
+  };
+  command("threads.send", submission.input, text);
+}
+
+function resend(send) {
+  const { preview } = send;
+  if (!preview?.input || (preview.resends ?? 0) >= RESENDS_MOST) return false;
+  preview.resends = (preview.resends ?? 0) + 1;
+  send.key = call("command.invoke", "threads.send", preview.input);
+  return true;
+}
+
+function reconnected() {
+  for (const [threadId, send] of recoveries) {
+    if (!send.checkOnReconnect) continue;
+    send.checkOnReconnect = false;
+    send.key = call("command.invoke", "threads.checkSend", { threadId, messageId: send.clientId });
+  }
+  const creating = pendings.get("new");
+  if (creating?.lost) {
+    creating.lost = false;
+    creating.key = call("command.invoke", creating.id, creating.input);
+  }
 }
 
 function submit(threadId, text, primary, reply) {
-  if (pending) return;
+  if (pendings.has(threadId)) return;
   const key = threadId === "new" ? draftId : threadId;
   if (!recoveries.get(key)?.edited) recoveries.delete(key);
   if (rollbackNotice?.threadId === threadId) rollbackNotice = null;
   find = null;
   const before = new Set();
   for (const item of items.values()) if (item.type === "user_message") before.add(item.id);
-  submission = { threadId, text, reply, before, attachments: attachments.take(key) };
+  const submission = { threadId, text, reply, before, attachments: attachments.take(key) };
+  submissions.set(threadId, submission);
   if (threadId === "new") {
     submission.draftVersion = activeDraft;
     submission.draftId = key;
     submission.choiceKey = created.choiceKey;
     command("threads.create", created.input, text);
   } else {
-    sendSubmitted(primary && activeRun());
+    sendSubmitted(submission, primary && activeRun());
   }
   refresh();
 }
@@ -1066,9 +1144,13 @@ function receive(frame) {
       if (!send.key || send.key !== frame.id) continue;
       send.key = null;
       if (frame.error && rpc.interrupted(frame.error)) return;
-      if (!frame.error && nonblank(frame.result?.messageId)) {
+      if (frame.error) send.reason = rpc.reason(frame.error, send.reason);
+      else if (nonblank(frame.result?.messageId)) {
+        const { delivery, runId } = frame.result;
         send.canonical = frame.result.messageId;
-        if (frame.result.recorded === true) {
+        if (delivery) markOccupied(threadId);
+        if (delivery === "started" && active === threadId) awaitingRun = runId;
+        if (delivery || frame.result.recorded === true) {
           send.clientId = null;
           send.recorded = true;
           if (!send.preview) return confirmed(threadId);
@@ -1076,6 +1158,7 @@ function receive(frame) {
           return;
         }
         if (threadId === active && previewResolved(send.canonical)) return refresh();
+        if (resend(send)) return;
       }
       if (!send.preview) return;
       send.preview = null;
@@ -1254,8 +1337,9 @@ function receive(frame) {
     let full = false;
     let deltas = null;
     let sameStructure = true;
-    for (const { item } of frame.result) {
+    for (const { item, sequence: at } of frame.result) {
       if (frame.id !== stream) break;
+      if (at != null) sequence = at;
       if (
         item.kind === "event" &&
         item.event.type === "thread.deleted" &&
@@ -1294,14 +1378,14 @@ function receive(frame) {
     }
     if (!loaded) return;
     if (full) {
-      const sending = submission;
+      const sending = submissions.get(active);
       const awaited = awaitingRun;
       const result = refresh();
       if (
         result ||
         !sameStructure ||
         frame.id !== stream ||
-        submission !== sending ||
+        submissions.get(active) !== sending ||
         awaitingRun !== awaited
       )
         return result;
@@ -1309,16 +1393,19 @@ function receive(frame) {
     }
     if (deltas && !timeline.appendText(active, deltas)) return refresh();
     if (sameStructure && frame.id === stream) return { sameStructure };
-  } else if (pending && frame.id === pending.key) {
-    const { id, text, model, threadId: owner, rollback } = pending;
-    pending = null;
+  } else {
+    const owner = [...pendings.keys()].find((each) => pendings.get(each).key === frame.id);
+    if (owner === undefined) return;
+    const { id, text, model, rollback } = pendings.get(owner);
+    pendings.delete(owner);
+    const submission = submissions.get(owner);
     if (frame.error) {
       const interrupted = rpc.interrupted(frame.error);
       const reason = interrupted
         ? unknownOutcome
         : rpc.reason(frame.error, "Command failed. Check the thread before trying again.");
       if (id === "threads.create" || id === "threads.send") {
-        const restore = recover(reason, interrupted);
+        const restore = recover(submission, reason, interrupted);
         if (id === "threads.create") created = null;
         return restore;
       }
@@ -1360,10 +1447,12 @@ function receive(frame) {
       recoveries.delete(source);
       if (choiceKey) draftChoices.delete(choiceKey);
       created.threadId = threadId;
+      submissions.delete(owner);
+      submissions.set(threadId, submission);
       submission.threadId = threadId;
       submission.draftId = null;
       submission.choiceKey = null;
-      sendSubmitted(false);
+      sendSubmitted(submission, false);
       if (!active && activeDraft === submission.draftVersion && source === draftId)
         return { createdThread: threadId, source };
     } else if (id === "threads.fork") {
@@ -1378,7 +1467,7 @@ function receive(frame) {
       if (delivery === "started" && active === submission.threadId) awaitingRun = runId;
       if (messageId && delivery !== "queued") {
         submission.messageId = messageId;
-      } else submission = null;
+      } else submissions.delete(owner);
       refresh();
     }
   }
@@ -1409,24 +1498,32 @@ function offline() {
     if (edit.key) finishEdit(id, edit, unknownOutcome, true);
   }
   let restore;
-  if (pending?.id === "threads.send" || pending?.id === "threads.create")
-    restore = recover(unknownOutcome, true);
-  else if (pending?.id === "threads.rollback" && rollbackDialog?.pending) {
-    rollbackDialog = { ...rollbackDialog, pending: false, error: unknownOutcome };
-  } else if (pending && QUEUE_COMMANDS.has(pending.id)) {
-    queue.recordResult(pending.threadId, pending.id, unknownOutcome, pending.text);
-  } else if (pending) {
-    commandErrors.set(pending.threadId, { reason: unknownOutcome, text: pending.text });
+  for (const [threadId, pending] of pendings) {
+    const { id, text } = pending;
+    if (id === "threads.create" && (pending.retries ?? 0) < RESENDS_MOST) {
+      pending.retries = (pending.retries ?? 0) + 1;
+      pending.lost = true;
+      pending.key = null;
+      continue;
+    }
+    pendings.delete(threadId);
+    if (id === "threads.send" || id === "threads.create")
+      restore = recover(submissions.get(threadId), unknownOutcome, true);
+    else if (id === "threads.rollback" && rollbackDialog?.pending) {
+      rollbackDialog = { ...rollbackDialog, pending: false, error: unknownOutcome };
+    } else if (QUEUE_COMMANDS.has(id)) queue.recordResult(threadId, id, unknownOutcome, text);
+    else commandErrors.set(threadId, { reason: unknownOutcome, text });
   }
   for (const send of recoveries.values()) {
     send.key = null;
     send.checkOnReconnect = !!send.clientId;
   }
-  pending = null;
   buildingIssue = null;
-  created = null;
-  if (!submission?.messageId) submission = null;
-  else submission.reconnected = true;
+  if (!pendings.has("new")) created = null;
+  for (const [threadId, submission] of submissions) {
+    if (submission.messageId) submission.reconnected = true;
+    else if (!pendings.has(threadId)) submissions.delete(threadId);
+  }
   catalog = null;
   agentChanges = null;
   catalogPending = false;
@@ -1599,7 +1696,7 @@ function draftComposer(view, input) {
         recoveries.delete(draftId);
     },
     draftId,
-    ...attachments.controls(draftId, call, !!pending || !projectReady),
+    ...attachments.controls(draftId, call, pendings.has("new") || !projectReady),
     template(selected) {
       const key = draftChoiceKey(selected.id, base.group?.id);
       activeChoiceKey = key;
@@ -1648,7 +1745,7 @@ function draftComposer(view, input) {
         selected.noProject || worktree === undefined
           ? undefined
           : { type: worktree ? "worktree" : "folder" };
-      if (pending || !projectReady || !base.projects.includes(selected)) return;
+      if (pendings.has("new") || !projectReady || !base.projects.includes(selected)) return;
       created = {
         threadId: "new",
         modelSelection,
@@ -1657,6 +1754,7 @@ function draftComposer(view, input) {
         choiceKey: draftChoiceKey(selected.id, base.group?.id),
         input: {
           folder: selected.noProject ? null : selected.workspaceRoot,
+          requestId: crypto.randomUUID(),
           ...(groupId && { groupId }),
           modelSelection,
           accessMode: runtimeMode,
@@ -1700,10 +1798,12 @@ function steeringCapability(provider) {
 
 function content(view, input, drawing) {
   const { thread, connected, draft, cwd } = input;
-  if (draft && !(pending?.id === "threads.create" && activeDraft === submission?.draftVersion))
+  if (draft && !(pendings.has("new") && activeDraft === submissions.get("new")?.draftVersion))
     return draftComposer(view, input);
   const bot = input.bot;
   const threadId = thread?.threadId ?? bot?.id ?? "new";
+  const pending = pendings.get(threadId) ?? (bot && pendings.get(bot.id));
+  const submission = submissions.get(threadId);
   const unavailable = !connected || (!loaded && !!thread);
   const running = unavailable ? null : activeRun();
   const current =
@@ -2027,7 +2127,8 @@ module.exports = {
         preview: !!send.preview,
       });
     }
-    if (submission && !submission.messageId) {
+    for (const submission of submissions.values()) {
+      if (submission.messageId) continue;
       sends.push({
         key: submission.draftId ?? submission.threadId,
         text: submission.text,
@@ -2131,7 +2232,7 @@ module.exports = {
       !input.thread.working &&
       !activeRun() &&
       !awaitingRun &&
-      pending?.id !== "threads.send";
+      pendings.get(threadId)?.id !== "threads.send";
     if (!idle || deletion?.folder !== folder || deletion?.branch !== input.thread.branch)
       deletion = null;
     if (idle && !deletion && !edits.get(threadId)?.key) checkDelete(input.thread, folder, true);
@@ -2186,7 +2287,11 @@ module.exports = {
     const isActive = active === threadId;
     const current = isActive && loaded && selectedThread?.id === threadId;
     const idle = isActive
-      ? current && !thread.working && !activeRun() && !awaitingRun && pending?.id !== "threads.send"
+      ? current &&
+        !thread.working &&
+        !activeRun() &&
+        !awaitingRun &&
+        pendings.get(threadId)?.id !== "threads.send"
       : !thread.working;
     let check;
     if (isActive) {
@@ -2353,14 +2458,7 @@ module.exports = {
       refreshDetails();
     }
     if (!draft) timeline.resetDraft();
-    const recovery = recoveries.get(thread?.threadId);
-    if (connected && recovery?.checkOnReconnect) {
-      recovery.checkOnReconnect = false;
-      recovery.key = call("command.invoke", "threads.checkSend", {
-        threadId: thread.threadId,
-        messageId: recovery.clientId,
-      });
-    }
+    if (connected) reconnected();
     return col(frame, [content(view, input, drawing)]);
   },
 };

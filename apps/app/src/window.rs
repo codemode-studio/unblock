@@ -2705,6 +2705,29 @@ mod tests {
         );
     }
 
+    fn assert_create(call: &Value, mut input: Value) {
+        assert_eq!(call["params"]["id"], "threads.create");
+        let id = call["params"]["input"]["requestId"].as_str().unwrap();
+        assert!(!id.is_empty());
+        input["requestId"] = json!(id);
+        assert_eq!(call["params"]["input"], input);
+    }
+
+    /// The same send again, which the kernel refuses.
+    fn refuse_resend(rt: &mut Runtime<Window>, rx: &Receiver<Value>, send: &Value) {
+        let again = rx.try_recv().expect("the send goes out again");
+        assert_eq!(again["params"], send["params"]);
+        assert_ne!(again["id"], send["id"]);
+        receive(
+            rt,
+            Data::from_json(
+                &json!({"id":again["id"],"error":{"data":[{"_tag":"Fail","error":{
+                    "_tag":"CommandFailed","reason":"Send refused again"
+                }}]}}),
+            ),
+        );
+    }
+
     fn assert_send(call: &Value, mut input: Value) {
         assert_eq!(call["params"]["id"], "threads.send");
         let id = call["params"]["input"]["messageId"].as_str().unwrap();
@@ -3350,9 +3373,9 @@ mod tests {
             .try_iter()
             .find(|f| f["params"]["id"] == "threads.create")
             .unwrap();
-        assert_eq!(
-            create["params"]["input"],
-            json!({"folder":null,"accessMode":"approval-required","modelSelection":{"instanceId":"agent","model":"demo"}})
+        assert_create(
+            &create,
+            json!({"folder":null,"accessMode":"approval-required","modelSelection":{"instanceId":"agent","model":"demo"}}),
         );
     }
 
@@ -3388,9 +3411,9 @@ mod tests {
         assert!(rt.find("draft-workspace").is_none());
         rt.click("send");
         rt.frame(0.1);
-        assert_eq!(
-            rx.try_recv().unwrap()["params"]["input"],
-            json!({"folder":null,"accessMode":"approval-required","modelSelection":{"instanceId":"scripted","model":"scripted-model"}})
+        assert_create(
+            &rx.try_recv().unwrap(),
+            json!({"folder":null,"accessMode":"approval-required","modelSelection":{"instanceId":"scripted","model":"scripted-model"}}),
         );
     }
 
@@ -4489,14 +4512,15 @@ mod tests {
             &check,
             json!({"recorded":false,"messageId":"sent:original"}),
         );
+        assert!(rt.find("user-pending").is_some() && rt.find("send-warning").is_none());
+        refuse_resend(&mut rt, &rx, &send);
         let [x, y, w, h] = rect(&rt, "send-warning");
         let composer = rect(&rt, "composer");
         assert_eq!([x, w], [composer[0] + 20., composer[2] - 40.]);
         assert!((y + 30. - composer[1]).abs() <= 1. && h >= 30.);
         assert!(rt.find("kernel-error").is_none() && rt.find("copy-unsent").is_some());
         assert!(rt.find("user-pending").is_none());
-        assert_local_feedback(&rt, "send-warning", "Connection lost");
-        assert_local_feedback(&rt, "send-warning", "Check the thread before trying again");
+        assert_local_feedback(&rt, "send-warning", "Send refused again");
         deliver(&mut rt, &restored, message("sent:original"));
         assert!(rt.find("send-warning").is_none());
         assert!(shows(&rt, "Separate edit"));
@@ -4544,10 +4568,10 @@ mod tests {
                 send["params"]["input"]["messageId"]
             );
             pending(rt);
-            (stream, check)
+            (stream, check, send)
         };
 
-        let (stream, first) = lost_send(&mut rt);
+        let (stream, first, _) = lost_send(&mut rt);
         reply(
             &mut rt,
             &first,
@@ -4562,7 +4586,7 @@ mod tests {
         deliver(&mut rt, &stream, recorded("sent:first"));
         assert!(rt.find("user-pending").is_none() && rt.find("user-m").is_some());
         deliver(&mut rt, &stream, snapshot.clone());
-        let (stream, second) = lost_send(&mut rt);
+        let (stream, second, _) = lost_send(&mut rt);
         assert_ne!(
             first["params"]["input"]["messageId"],
             second["params"]["input"]["messageId"]
@@ -4594,7 +4618,7 @@ mod tests {
         assert!(shows(&rt, "New draft") && rt.find("user-m").is_some());
         deliver(&mut rt, &stream, snapshot.clone());
         rt.update(|s, _| s.text_fields.get_mut("composer-t").unwrap().clear());
-        let (_, third) = lost_send(&mut rt);
+        let (_, third, _) = lost_send(&mut rt);
         rt.click("composer-t");
         rt.paste("Copy this instead");
         rt.frame(0.05);
@@ -4632,12 +4656,14 @@ mod tests {
 
         assert!(shows(&rt, "Newer draft"));
         rt.update(|s, _| s.text_fields.get_mut("composer-t").unwrap().clear());
-        let (_, unrecorded) = lost_send(&mut rt);
+        let (_, unrecorded, send) = lost_send(&mut rt);
         reply(
             &mut rt,
             &unrecorded,
             json!({"messageId":"sent:missing","recorded":false}),
         );
+        pending(&rt);
+        refuse_resend(&mut rt, &rx, &send);
         rt.click("composer-t");
         rt.update(|s, _| {
             s.text_fields
@@ -5045,12 +5071,16 @@ mod tests {
                 .find(|v| v["method"] == "stream.subscribe")
                 .unwrap();
             let pending = provider(&mut rt);
-            assert!(!element(&rt, "send-disabled").focusable);
+            assert_eq!(sub["params"]["after"].is_number(), saved);
+            assert_eq!(rt.find("send").is_some(), saved);
             assert_eq!(shows(&rt, "   Saved draft"), saved);
             assert!(!shows(&rt, "New draft"));
             rt.click("composer-other");
-            press(&mut rt, rune::Key::Enter);
-            assert!(!rx.try_iter().any(|v| v["params"]["id"] == "threads.send"));
+            if !saved {
+                assert!(!element(&rt, "send-disabled").focusable);
+                press(&mut rt, rune::Key::Enter);
+                assert!(!rx.try_iter().any(|v| v["params"]["id"] == "threads.send"));
+            }
             deliver(
                 &mut rt,
                 sub["id"].as_str().unwrap(),
@@ -5672,12 +5702,12 @@ mod tests {
         rt.click("send");
         rt.frame(0.2);
         let create = rx.try_recv().unwrap();
-        assert_eq!(
-            create["params"],
-            json!({"id":"threads.create","input":{
+        assert_create(
+            &create,
+            json!({
                 "folder":"/other","workspace":{"type":"folder"},"accessMode":"approval-required",
                 "modelSelection":{"instanceId":"agent","model":"demo"},"groupId":"g"
-            }})
+            }),
         );
         receive(
             &mut rt,
@@ -9802,6 +9832,7 @@ diff --git a/unresolved "b/\377"
         );
         assert!(rt.find("active").is_some());
         header_action(&mut rt, "options-pin");
+        menu_check(&rx, "t");
         let pin = rx.try_recv().unwrap();
         assert!(!shows(&rt, "A message is queued"));
         assert!(!element(&rt, "thread-options").focusable);

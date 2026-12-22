@@ -4129,6 +4129,7 @@ fn uncertain_upload_blocks_send_until_explicitly_dismissed() {
         &receipt,
         json!({"recorded":false,"messageId":"sent:one"}),
     );
+    refuse_resend(&mut rt, &rx, &send);
     assert!(shows(&rt, "Read this file"));
     rt.click("composer-t");
     press(&mut rt, rune::Key::Enter);
@@ -4545,4 +4546,174 @@ fn the_effort_menu_names_the_models_default() {
         .collect();
     assert_eq!(tagged.len(), 1);
     assert!(tagged[0].contains("/effort-medium/"), "{tagged:?}");
+}
+
+fn other_thread(rt: &mut Runtime<Window>) {
+    sidebar_change(
+        rt,
+        json!({"kind":"row.updated","row":{"threadId":"other","projectId":"p","title":"Other",
+          "section":"active","orderKey":"b","modelSelection":{"instanceId":"agent","model":"demo"},
+          "updatedAt":"2026-12-15T10:10:00Z"}}),
+    );
+}
+
+fn transcript(items: Value) -> Value {
+    json!({"kind":"snapshot","projection":{"runs":[],"visibleTurnItems":items}})
+}
+
+#[test]
+fn a_send_lost_with_the_connection_goes_out_again_and_shows_once() {
+    let (mut rt, rx) = live_runtime();
+    let mut stream = connect(&mut rt, &rx);
+    deliver(&mut rt, &stream, transcript(json!([])));
+    rt.click("composer-t");
+    rt.paste("Run the tests");
+    press(&mut rt, rune::Key::Enter);
+    let send = rx.try_recv().unwrap();
+    for _ in 0..2 {
+        offline(&mut rt);
+        stream = connect_thread(&mut rt, &rx);
+        let check = rx.try_recv().expect("ask whether the send arrived");
+        answer_projects(&mut rt, &rx);
+        deliver(&mut rt, &stream, transcript(json!([])));
+        reply(
+            &mut rt,
+            &check,
+            json!({"recorded":false,"messageId":"sent:tests"}),
+        );
+        let again = rx.try_recv().expect("the send goes out again");
+        assert_eq!(again["params"], send["params"]);
+        assert!(rt.find("user-pending").is_some() && rt.find("send-warning").is_none());
+    }
+    offline(&mut rt);
+    stream = connect_thread(&mut rt, &rx);
+    let check = rx.try_recv().unwrap();
+    answer_projects(&mut rt, &rx);
+    deliver(&mut rt, &stream, transcript(json!([])));
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"event","event":{"type":"turn-item.updated","payload":{
+            "type":"user_message","id":"u","messageId":"sent:tests","text":"Run the tests"
+        }}}),
+    );
+    reply(
+        &mut rt,
+        &check,
+        json!({"recorded":true,"messageId":"sent:tests"}),
+    );
+    assert!(rt.find("user-pending").is_none() && rt.find("send-warning").is_none());
+    assert_eq!(
+        rt.elements()
+            .iter()
+            .filter(|e| !e.exiting && e.text.as_deref() == Some("Run the tests"))
+            .count(),
+        1
+    );
+    assert!(rx.try_recv().is_err());
+}
+
+#[test]
+fn a_send_waiting_in_one_thread_leaves_the_others_free() {
+    let (mut rt, rx) = live_runtime();
+    let stream = connect(&mut rt, &rx);
+    deliver(&mut rt, &stream, transcript(json!([])));
+    other_thread(&mut rt);
+    rt.click("composer-t");
+    rt.paste("Slow one");
+    press(&mut rt, rune::Key::Enter);
+    let slow = rx.try_recv().unwrap();
+    assert_send(&slow, json!({"threadId":"t","text":"Slow one"}));
+    rt.click("other");
+    rt.frame(0.3);
+    let subscribed = rx
+        .try_iter()
+        .find(|frame| frame["params"]["id"] == "threads.thread")
+        .unwrap();
+    deliver(
+        &mut rt,
+        subscribed["id"].as_str().unwrap(),
+        transcript(json!([])),
+    );
+    rx.try_iter().for_each(drop);
+    rt.click("composer-other");
+    rt.paste("Quick one");
+    press(&mut rt, rune::Key::Enter);
+    let quick = rx.try_recv().expect("the other thread sends at once");
+    assert_send(&quick, json!({"threadId":"other","text":"Quick one"}));
+    receive(
+        &mut rt,
+        Data::from_json(
+            &json!({"id":slow["id"],"error":{"data":[{"_tag":"Fail","error":{
+                "_tag":"CommandFailed","reason":"Slow one refused"
+            }}]}}),
+        ),
+    );
+    assert!(rt.find("user-pending").is_some() && !shows(&rt, "Slow one refused"));
+    rt.click("t");
+    rt.frame(0.3);
+    assert!(shows(&rt, "Slow one refused") && shows(&rt, "Slow one"));
+}
+
+#[test]
+fn returning_to_a_thread_shows_it_at_once_and_resumes_after_its_last_event() {
+    let (mut rt, rx) = live_runtime();
+    let stream = connect(&mut rt, &rx);
+    other_thread(&mut rt);
+    let reply_item =
+        |text: &str| json!({"id":"a","type":"assistant_message","runId":"r","text":text});
+    receive(
+        &mut rt,
+        Data::from_json(&json!({"id":stream,"chunk":true,"result":[
+            {"sequence":7,"item":transcript(json!([{"item":reply_item("First answer")}]))},
+            {"sequence":9,"item":{"kind":"event","event":{"type":"turn-item.updated","payload":reply_item("Second answer")}}}
+        ]})),
+    );
+    assert!(shows(&rt, "Second answer"));
+    let subscription = |rt: &mut Runtime<Window>, thread: &str| {
+        rx.try_iter().for_each(drop);
+        rt.click(thread);
+        rt.frame(0.3);
+        rx.try_iter()
+            .find(|frame| frame["params"]["id"] == "threads.thread")
+            .unwrap()
+    };
+    let other = subscription(&mut rt, "other");
+    assert!(other["params"]["after"].is_null());
+    assert!(!shows(&rt, "Second answer"));
+    let resumed = subscription(&mut rt, "t");
+    assert_eq!(resumed["params"]["after"], 9);
+    assert!(shows(&rt, "Second answer"));
+    receive(
+        &mut rt,
+        Data::from_json(&json!({"id":resumed["id"],"chunk":true,"result":[
+            {"sequence":10,"item":{"kind":"event","event":{"type":"turn-item.updated","payload":reply_item("Third answer")}}}
+        ]})),
+    );
+    assert!(shows(&rt, "Third answer") && !shows(&rt, "Second answer"));
+}
+
+#[test]
+fn a_thread_started_as_the_connection_drops_is_asked_for_again_by_the_same_request() {
+    let (mut rt, rx) = live_draft();
+    rt.click("composer-new");
+    rt.paste("Start here");
+    rx.try_iter().for_each(drop);
+    press(&mut rt, rune::Key::Enter);
+    let create = rx.try_recv().unwrap();
+    assert_eq!(create["params"]["id"], "threads.create");
+    offline(&mut rt);
+    assert!(shows(&rt, "Start here") && rt.find("send-warning").is_none());
+    restore_sidebar(&mut rt);
+    let again = rx
+        .try_iter()
+        .find(|frame| frame["params"]["id"] == "threads.create")
+        .expect("ask for the same thread");
+    assert_eq!(again["params"], create["params"]);
+    reply(&mut rt, &again, json!({"threadId":"made"}));
+    let send = rx
+        .try_iter()
+        .find(|frame| frame["params"]["id"] == "threads.send")
+        .unwrap();
+    assert_send(&send, json!({"threadId":"made","text":"Start here"}));
 }
