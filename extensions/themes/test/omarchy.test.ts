@@ -3,7 +3,7 @@ import { Theme } from "@unblock/sdk";
 import * as Result from "effect/Result";
 import { describe, expect, it } from "vite-plus/test";
 
-import { ratio } from "../src/contrast.ts";
+import { mix, ratio } from "../src/contrast.ts";
 import { dark } from "../src/dark.ts";
 import * as Omarchy from "../src/omarchy.ts";
 
@@ -85,11 +85,28 @@ describe("the Omarchy theme", () => {
       pairs.filter(([text, surface]) => ratio(theme[text], theme[surface]) < 4.5),
       "text below 4.5:1",
     ).toEqual([]);
+    expect(
+      (["status-success", "status-warning", "status-danger"] as const).filter((status) => {
+        const tint = theme[`${status}-bg`];
+        const strength = Number.parseInt(tint.slice(7), 16) / 255;
+        return ratio(theme[status], mix(theme["surface-1"], tint, strength)) < 4.5;
+      }),
+      "status text below 4.5:1 on its own tint",
+    ).toEqual([]);
     expect([theme["bg-base"], theme["bg-weak"], theme.accent]).toEqual([
       colors.background,
       colors.dark_background,
       colors.accent,
     ]);
+  });
+
+  it("links in the accent, or in blue when the accent would pass for text", () => {
+    const link = (accent: string) =>
+      resolved({ ...paleAccent, accent }).colors["text-interactive"].toLowerCase();
+
+    expect(link("#ff9f67")).toBe("#ff9f67");
+    expect(link(paleAccent.foreground)).toBe(paleAccent.blue);
+    expect(link("#dde8f5")).toBe(paleAccent.blue);
   });
 
   it("draws the applied variant whatever the window's appearance is", () => {

@@ -3,6 +3,9 @@ import * as Schema from "effect/Schema";
 
 const theme = Schema.decodeUnknownSync(Theme);
 
+/** How strongly a status tints the surface behind it, as a color's two alpha digits. */
+export const TINT = "20";
+
 export function variant(
   [canvas, sidebar, card, control, track]: [string, string, string, string, string],
   [ink, muted, quiet]: [string, string, string],
@@ -39,10 +42,10 @@ export function variant(
       "status-warning": warning,
       "status-danger": danger,
       "status-info": link,
-      "status-success-bg": success + "20",
-      "status-danger-bg": danger + "20",
-      "status-warning-bg": warning + "20",
-      "status-info-bg": link + "20",
+      "status-success-bg": success + TINT,
+      "status-danger-bg": danger + TINT,
+      "status-warning-bg": warning + TINT,
+      "status-info-bg": link + TINT,
       "markdown-code": code,
     },
   };

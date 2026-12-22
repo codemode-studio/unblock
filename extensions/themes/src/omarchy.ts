@@ -15,7 +15,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as Contrast from "./contrast.ts";
-import { variant } from "./palettes.ts";
+import { TINT, variant } from "./palettes.ts";
 
 const Hex = Schema.String.check(Schema.isPattern(/^#[0-9a-fA-F]{6}$/));
 
@@ -62,12 +62,17 @@ const colorsOf = (colors: Colors) => {
   const { background, dark_background: sidebar, foreground } = colors;
   const raised = (amount: number) => Contrast.mix(background, foreground, amount);
   const card = raised(0.06);
-  const readable = (color: string) => Contrast.readable(color, [card, sidebar], foreground);
+  const tint = Number.parseInt(TINT, 16) / 255;
+  const readable = (color: string) => Contrast.readable(color, () => [card, sidebar], foreground);
+  const status = (color: string) =>
+    Contrast.readable(color, (at) => [card, sidebar, Contrast.mix(card, at, tint)], foreground);
+  const accent = readable(colors.accent);
+  const link = Contrast.distinct(accent, foreground) ? accent : readable(colors.blue);
   return variant(
     [background, sidebar, card, raised(0.1), raised(0.16)],
     [foreground, readable(raised(0.72)), readable(raised(0.55))],
-    [colors.accent, readable(colors.blue), readable(colors.magenta)],
-    [readable(colors.green), readable(colors.yellow), readable(colors.red)],
+    [colors.accent, link, readable(colors.magenta)],
+    [status(colors.green), status(colors.yellow), status(colors.red)],
     Contrast.inkOn(colors.accent, [background, foreground]),
   );
 };

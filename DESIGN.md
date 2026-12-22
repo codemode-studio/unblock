@@ -9,7 +9,7 @@ Every rule here is written so it can be checked against a screenshot. When you a
 - **Covered:** the desktop and web app's window, every view an extension draws in it, the Paper screens, and prototypes of them.
 - **Not covered:** the phone app, which has its own screens (the tokens, icons and words below still apply to it); the app icon, which has its own projects and script in `assets/app-icons/`; the Cover and Showcase pages in Paper, which are announcements; documents and reports about the project.
 - **Each built-in theme pairs light and dark palettes.** Unblock is the default for both appearances. Choosing a theme in System sets both variants. Light and Dark change only their respective theme. Changing the scheme alone preserves both choices. Resolve colors through tokens across the whole window.
-- **Omarchy is a theme only on a machine that runs it.** It takes the desktop’s colors, its one font for both faces and its window corners, and follows each switch while the window is open. Background, sidebar and accent are Omarchy’s own. Text and status colors move toward the foreground only until they read at 4.5:1.
+- **Omarchy is a theme only on a machine that runs it.** It takes the desktop’s colors, its one font for both faces and its window corners, and follows each switch while the window is open. Background, sidebar and accent are Omarchy’s own. Links take the accent, or Omarchy’s blue when the accent is the color of text. Text and status colors move toward the foreground only until they read at 4.5:1, status colors on their own tint too.
 
 ## Who uses it, and for what
 

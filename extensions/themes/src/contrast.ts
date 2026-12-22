@@ -1,5 +1,6 @@
 const MINIMUM = 4.5;
 const STEP = 0.05;
+const DISTINCT = 40;
 
 const channels = (hex: string) => [1, 3, 5].map((at) => Number.parseInt(hex.slice(at, at + 2), 16));
 
@@ -30,13 +31,26 @@ export const ratio = (a: string, b: string) => {
 
 const legible = (color: string, surface: string) => ratio(color, surface) >= MINIMUM;
 
-/** `color`, moved toward `ink` only as far as small text needs to be read on every surface. */
-export const readable = (color: string, surfaces: ReadonlyArray<string>, ink: string) => {
+/**
+ * `color`, moved toward `ink` only as far as small text needs to be read on every surface, some of
+ * which may be tinted with the color itself.
+ */
+export const readable = (
+  color: string,
+  surfaces: (color: string) => ReadonlyArray<string>,
+  ink: string,
+) => {
   for (let amount = 0; amount < 1; amount += STEP) {
     const candidate = mix(color, ink, amount);
-    if (surfaces.every((surface) => legible(candidate, surface))) return candidate;
+    if (surfaces(candidate).every((surface) => legible(candidate, surface))) return candidate;
   }
   return ink;
+};
+
+/** Whether two colors are far enough apart to tell a word in one from the words around it. */
+export const distinct = (a: string, b: string) => {
+  const other = channels(b);
+  return Math.hypot(...channels(a).map((value, i) => value - (other[i] ?? value))) > DISTINCT;
 };
 
 /** The first of `inks` that reads on `fill`, else black or white, one of which always does. */

@@ -235,6 +235,75 @@ fn an_edited_theme_moves_every_corner_font_and_color_of_an_open_window() {
 }
 
 #[test]
+fn a_diff_in_a_reply_tints_its_card_as_lightly_as_the_theme_says() {
+    let (mut rt, rx) = live_runtime();
+    let stream = connect_thread(&mut rt, &rx);
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","projection":{
+            "runs":[{"id":"r","ordinal":1,"status":"completed","startedAt":"2026-01-01T00:00:00.000Z"}],
+            "visibleTurnItems":[
+                {"item":{"id":"u","runId":"r","type":"user_message","text":"Show me"}},
+                {"item":{"id":"a","messageId":"m","runId":"r","type":"assistant_message","text":"```diff\n-old\n+new\n```"}}
+            ]
+        }}),
+    );
+    let settings = rx
+        .try_iter()
+        .find(|call| call["params"]["id"] == "settings.changes")
+        .expect("the window follows settings");
+    deliver(
+        &mut rt,
+        settings["id"].as_str().unwrap(),
+        json!({"_tag":"Snapshot","settings":[{
+            "id":"themes.selected","value":{"dark":"local.paper","light":"local.paper","scheme":"light"}
+        }]}),
+    );
+    let theme = next_theme(&rx);
+    for [card, ink, added, removed] in [
+        ["#F4F8FD", "#142439", "#377221", "#B52D4F"],
+        ["#28282B", "#E1EBF7", "#CEF058", "#FA6D80"],
+    ] {
+        deliver_theme(
+            &mut rt,
+            &theme,
+            json!({"colors":{
+                "bg-base":card,"surface-1":card,"text-strong":ink,
+                "status-success":added,"status-success-bg":format!("{added}20"),
+                "status-danger":removed,"status-danger-bg":format!("{removed}20")
+            }}),
+        );
+        rt.frame(0.3);
+        for (line, color) in [("+new", added), ("-old", removed)] {
+            let elements = rt.elements();
+            let text = elements
+                .iter()
+                .find(|e| !e.exiting && e.text.as_deref() == Some(line))
+                .unwrap();
+            let row = elements
+                .iter()
+                .filter(|e| e.fill.a > 0. && text.path.starts_with(&format!("{}/", e.path)))
+                .max_by_key(|e| e.path.len())
+                .unwrap();
+            let [card, color] = [card, color].map(|c| rune::color::hex(c).unwrap());
+            let expected = card.mix(color, 32. / 255.);
+            assert!(
+                [
+                    row.fill.r - expected.r,
+                    row.fill.g - expected.g,
+                    row.fill.b - expected.b
+                ]
+                .iter()
+                .all(|off| off.abs() < 0.01),
+                "{line} on {card:?}: {:?} is not {expected:?}",
+                row.fill
+            );
+        }
+    }
+}
+
+#[test]
 fn bundled_fonts_resolve_in_the_native_text_system() {
     let app = spec();
     let text = rune::text::TextSystem::for_window(app.fonts, app.families);
