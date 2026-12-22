@@ -13,7 +13,7 @@ const isOpenable = (entry) =>
   entry.kind === "video" || entry.kind === "audio" || /\.pdf$/i.test(entry.path);
 const openTitle = (entry) =>
   entry.kind === "video" ? "Open video" : entry.kind === "audio" ? "Open audio" : "Open PDF";
-const symbols = { image: "image", video: "play", audio: "play", html: "globe", model: "grid" };
+const symbols = { image: "image", video: "play", audio: "audio", html: "globe", model: "grid" };
 const symbolOf = (entry) => symbols[entry.kind] ?? "file";
 const folderOf = (path) => path.slice(0, Math.max(1, path.lastIndexOf("/")));
 
@@ -159,6 +159,35 @@ function list(input, state, entries) {
   return left < 0 ? drawn : focusOnOpen("gallery-" + state.left, drawn);
 }
 
+const opener = (entry) =>
+  ui.emptyState({
+    symbol: symbolOf(entry),
+    title: entry.name,
+    action: isOpenable(entry)
+      ? ui.openMedia({ path: entry.path }, [
+          ui.button({ key: "gallery-open", title: openTitle(entry) }),
+        ])
+      : ui.openFolder({ folder: folderOf(entry.path) }, [
+          ui.button({ key: "gallery-folder", title: "Open folder" }),
+        ]),
+  });
+
+const audioTime = (key) => label("0:00", "meta", { key, shrink: false, tabular: true });
+const audioButton = (symbol, title) =>
+  ui.button({ key: "audio-toggle", title, symbol, tooltip: false });
+
+function player(entry) {
+  return box({ w: "full", maxW: 560 }, [
+    ui.audioPlayer({ path: entry.path, revision: entry.modifiedAt ?? 0 }, [
+      audioButton("play", "Play"),
+      audioButton("pause", "Pause"),
+      audioTime("audio-elapsed"),
+      audioTime("audio-length"),
+      opener(entry),
+    ]),
+  ]);
+}
+
 function content(input, entry, width, height) {
   const cwd = folderOf(entry.path);
   if (entry.sizeBytes == null)
@@ -195,19 +224,11 @@ function content(input, entry, width, height) {
         revision: entry.modifiedAt,
       }),
     ]);
+  if (entry.kind === "audio")
+    return col({ w: "full", grow: 1, minH: 0, center: true, px: 24 }, [player(entry)]);
   const text = isText(entry) ? input.readText?.(entry, { width, height }) : null;
   if (text) return text;
-  return ui.emptyState({
-    symbol: symbolOf(entry),
-    title: entry.name,
-    action: isOpenable(entry)
-      ? ui.openMedia({ path: entry.path }, [
-          ui.button({ key: "gallery-open", title: openTitle(entry) }),
-        ])
-      : ui.openFolder({ folder: cwd }, [
-          ui.button({ key: "gallery-folder", title: "Open folder" }),
-        ]),
-  });
+  return opener(entry);
 }
 
 function preview(input, state, entries, entry) {
@@ -241,43 +262,45 @@ function preview(input, state, entries, entry) {
     [
       focusOnOpen(
         "gallery-preview",
-        col({ key: "gallery-preview", focusable: true, w: "full", h: panelHeight }, [
-          ui.toolbar([
-            iconButton({
-              key: "gallery-back",
-              title: "Back to gallery",
-              symbol: "left",
-              onPress: back,
-            }),
-            box({ grow: 1 }),
-            ui.toolbarActions([
-              step(-1, "Previous", "gallery-previous"),
-              step(1, "Next", "gallery-next"),
-            ]),
-          ]),
-          col({ key: "gallery-content", w: "full", grow: 1, minH: 0 }, [
-            content(input, entry, width, height),
-          ]),
-          ui.divider(),
-          row({ w: "full", h: footerHeight, px: inset, gap: 8, align: "center", shrink: false }, [
-            col({ grow: 1, minW: 0 }, [
-              label(entry.name, "control", { weight: 500, truncate: true }),
-              label(detail(entry, input.now), "meta", { truncate: true }),
-            ]),
-            ui.toolbarActions([
-              ui.button({
-                key: "gallery-show",
-                title: "Show in thread",
-                ...(width < 420 ? { symbol: "comment" } : {}),
-                onPress: () => input.show(entry.itemId),
+        ui.audioKeys({}, [
+          col({ key: "gallery-preview", focusable: true, w: "full", h: panelHeight }, [
+            ui.toolbar([
+              iconButton({
+                key: "gallery-back",
+                title: "Back to gallery",
+                symbol: "left",
+                onPress: back,
               }),
-              ui.copyText({ text: entry.path }, [
+              box({ grow: 1 }),
+              ui.toolbarActions([
+                step(-1, "Previous", "gallery-previous"),
+                step(1, "Next", "gallery-next"),
+              ]),
+            ]),
+            col({ key: "gallery-content", w: "full", grow: 1, minH: 0 }, [
+              content(input, entry, width, height),
+            ]),
+            ui.divider(),
+            row({ w: "full", h: footerHeight, px: inset, gap: 8, align: "center", shrink: false }, [
+              col({ grow: 1, minW: 0 }, [
+                label(entry.name, "control", { weight: 500, truncate: true }),
+                label(detail(entry, input.now), "meta", { truncate: true }),
+              ]),
+              ui.toolbarActions([
                 ui.button({
-                  key: "gallery-copy",
-                  title: "Copy path",
-                  ...(width < 420 ? { symbol: "copy" } : {}),
-                  onPress: () => {},
+                  key: "gallery-show",
+                  title: "Show in thread",
+                  ...(width < 420 ? { symbol: "comment" } : {}),
+                  onPress: () => input.show(entry.itemId),
                 }),
+                ui.copyText({ text: entry.path }, [
+                  ui.button({
+                    key: "gallery-copy",
+                    title: "Copy path",
+                    ...(width < 420 ? { symbol: "copy" } : {}),
+                    onPress: () => {},
+                  }),
+                ]),
               ]),
             ]),
           ]),

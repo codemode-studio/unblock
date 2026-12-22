@@ -2341,6 +2341,82 @@ fn gallery_browses_a_threads_files_and_follows_new_ones() {
     );
 }
 
+fn recording(name: &str, seconds: u32) -> std::path::PathBuf {
+    const RATE: u32 = 8000;
+    let samples = seconds * RATE;
+    let mut wav = Vec::from(*b"RIFF");
+    wav.extend((36 + samples).to_le_bytes());
+    wav.extend(b"WAVEfmt ");
+    wav.extend(16_u32.to_le_bytes());
+    wav.extend([1_u16, 1].map(u16::to_le_bytes).concat());
+    wav.extend([RATE, RATE].map(u32::to_le_bytes).concat());
+    wav.extend([1_u16, 8].map(u16::to_le_bytes).concat());
+    wav.extend(b"data");
+    wav.extend(samples.to_le_bytes());
+    wav.extend((0..samples).map(|at| if at % 40 < 20 { 90 } else { 166 }));
+    let path = std::env::temp_dir().join(format!("unblock-{}-{name}", std::process::id()));
+    std::fs::write(&path, wav).unwrap();
+    path
+}
+
+#[test]
+fn gallery_plays_a_recording_in_place_and_stops_it_when_left() {
+    let (mut rt, rx) = live_runtime();
+    let stream = connect(&mut rt, &rx);
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","projection":{"thread":{"id":"t"},"runs":[],"visibleTurnItems":[]}}),
+    );
+    let path = recording("tone.wav", 20);
+    let mut entry = shown_file("tone.wav", "audio", "i1", json!(160_044));
+    entry["path"] = json!(path);
+    open_gallery(&mut rt, &rx, json!([entry]));
+    let tile = format!("gallery-{}", path.display());
+    let text = |rt: &Runtime<Window>, key: &str| element(rt, key).text.unwrap_or_default();
+    let button = |rt: &Runtime<Window>| element(rt, "audio-toggle").label.unwrap_or_default();
+
+    rt.click(&tile);
+    rt.frame(0.3);
+    assert_eq!(text(&rt, "audio-length"), "0:20");
+    rt.click("audio-seek");
+    rt.frame(0.3);
+    assert_eq!(text(&rt, "audio-elapsed"), "0:10");
+    press(&mut rt, rune::Key::Right);
+    rt.frame(0.3);
+    assert_eq!(text(&rt, "audio-elapsed"), "0:15");
+    press(&mut rt, rune::Key::Left);
+    rt.frame(0.3);
+    assert_eq!(text(&rt, "audio-elapsed"), "0:10");
+    rt.click("audio-toggle");
+    rt.frame(0.3);
+    assert_eq!(button(&rt), "Pause");
+    assert!(element(&rt, "audio-toggle").focused);
+
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"event","event":{"type":"thread.updated","payload":{"id":"t","title":"Renamed"}}}),
+    );
+    rt.frame(0.3);
+    assert_eq!(button(&rt), "Pause", "a change in the thread must not stop it");
+
+    for leave in ["gallery-back", "right-panel"] {
+        rt.click(leave);
+        rt.frame(0.6);
+        rt.click(if leave == "gallery-back" { tile.as_str() } else { leave });
+        rt.frame(0.6);
+        rt.frame(0.1);
+        assert_eq!(button(&rt), "Play", "{leave} must stop it");
+        assert_eq!(text(&rt, "audio-elapsed"), "0:00");
+        assert_eq!(text(&rt, "audio-length"), "0:20");
+        rt.click("audio-toggle");
+        rt.frame(0.3);
+        assert_eq!(button(&rt), "Pause");
+    }
+    std::fs::remove_file(path).unwrap();
+}
+
 fn open_gallery(rt: &mut Runtime<Window>, rx: &Receiver<Value>, listed: Value) {
     open_surface(rt, "surface-image");
     let call = media_call(rx).unwrap();

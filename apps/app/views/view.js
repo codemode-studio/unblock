@@ -2336,6 +2336,8 @@ module.exports = {
   pickFolder: ui.pickFolder,
   openFolder: ui.openFolder,
   openMedia: ui.openMedia,
+  audioPlayer: ui.audioPlayer,
+  audioKeys: ui.audioKeys,
   openUrl: ui.openUrl,
   shortcuts: ui.shortcuts,
   recordShortcut: ui.recordShortcut,

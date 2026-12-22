@@ -2307,6 +2307,7 @@ pub fn spec() -> AppSpec<Window> {
         let mut polled = false;
         web_surface::close_unshown(tx);
         polled |= web_surface::poll(s, tx);
+        crate::audio::poll(tx);
         let img_rev = crate::images::revision();
         let ws_rev = crate::web_surface::revision();
         if img_rev != s.image_revision || ws_rev != s.web_surface_revision {

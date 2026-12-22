@@ -3600,6 +3600,8 @@ impl View {
             .node(crate::files::open_folder())
             .node(crate::files::open_media())
             .node(crate::files::open_url())
+            .node(crate::audio::player())
+            .node(crate::audio::keys())
             .node(markdown::node(
                 current.clone(),
                 animations.clone(),

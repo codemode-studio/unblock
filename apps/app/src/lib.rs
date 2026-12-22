@@ -1,3 +1,4 @@
+mod audio;
 mod files;
 mod frame_log;
 mod icons;
