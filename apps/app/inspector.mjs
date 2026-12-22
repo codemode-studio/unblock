@@ -87,7 +87,9 @@ export async function headlessDisplay(env = process.env) {
   const config = join(runtime, "config");
   writeFileSync(config, "xwayland disable\noutput HEADLESS-1 resolution 1600x1200\n");
   const watcher = watch(runtime);
-  const sway = spawn("sway", ["-c", config], {
+  // Arch lets sway take realtime scheduling, and Linux kills a realtime process that outruns the
+  // RLIMIT_RTTIME it inherits, which Electron apps set to 200 ms. Without new privileges it can't.
+  const sway = spawn("setpriv", ["--no-new-privs", "sway", "-c", config], {
     env: {
       ...env,
       XDG_RUNTIME_DIR: runtime,
