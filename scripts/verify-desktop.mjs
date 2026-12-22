@@ -455,9 +455,6 @@ await verify(async (socket) => {
       const reply = "I left the local settings unread.";
       await finish(created, "new-thread", reply);
       await wait({ text: reply, key: created.threadId });
-      assert.ok(!(await capture("folded")).some((e) => e.text === "Declined"));
-      await tap("fold-" + created.runId);
-      await wait({ text: "Declined" });
       const draft = await capture("created");
       assert.deepEqual(draft.find((e) => e.key === "header-project")?.rect, breadcrumb.rect);
       assert.ok(draft.some((e) => e.key === "thread-options"));

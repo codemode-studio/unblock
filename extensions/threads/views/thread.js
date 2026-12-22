@@ -899,10 +899,18 @@ function toolRow(item, links, onToggle) {
 const acceptedVerbs = { command: "Ran", "file-read": "Read", "file-change": "Edited" };
 const requestSymbols = { command: "terminal", "file-read": "file", "file-change": "rename" };
 
+function isDeclined(item) {
+  return (
+    item.toolNonExecutionKind === "declined" ||
+    answers.get(item.requestId ?? item.approval?.requestId)?.decision === "decline"
+  );
+}
+
 function workRow(item) {
-  const resolution = answers.get(item.requestId);
+  const command = item.requestId ? null : (item.input ?? item.title ?? item.toolName);
+  const resolution = answers.get(item.requestId ?? item.approval?.requestId);
   const asked = item.type === "user_input_request";
-  const stopped = stoppedLabel(item.status, resolution?.decision);
+  const stopped = stoppedLabel(item.status, isDeclined(item) ? "decline" : resolution?.decision);
   const failed = item.status === "failed";
   const verb =
     stopped ??
@@ -915,12 +923,16 @@ function workRow(item) {
           : (acceptedVerbs[item.requestKind] ?? "Allowed"));
   const text = asked
     ? (item.questions[0]?.question ?? item.title ?? "Question")
-    : (item.prompt?.match(/`([^`]+)`/)?.[1] ?? item.prompt ?? item.title ?? "Approval");
-  const mono = !asked && !!item.prompt?.includes("`");
+    : typeof command === "string"
+      ? command
+      : (item.prompt?.match(/`([^`]+)`/)?.[1] ?? item.prompt ?? item.title ?? "Approval");
+  const mono = item.type === "command_execution" || (!asked && !!item.prompt?.includes("`"));
   const reply =
     resolution?.note ??
     (asked ? formatAnswers(item.questionAnswer?.answers ?? resolution?.answers) : null);
-  const symbol = asked ? "comment" : (requestSymbols[item.requestKind] ?? "lock");
+  const symbol = asked
+    ? "comment"
+    : (requestSymbols[item.requestKind] ?? workWords[workKind(item)]?.symbol ?? "lock");
   const line = workLine({ key: "work-" + item.id }, symbol, [
     label(verb, "control", {
       key: "work-verb-" + item.id,
@@ -986,7 +998,7 @@ function interruptDivider(item) {
 }
 
 function workLog(item) {
-  return item.type === "approval_request" || item.type === "user_input_request";
+  return item.type === "approval_request" || item.type === "user_input_request" || isDeclined(item);
 }
 
 function noticeRow(items, links, onToggle) {
@@ -1443,7 +1455,7 @@ function workBlocks(items) {
     } else if (item.type === "dynamic_tool" && inlineSurfaceForTool(item)) {
       flush();
       blocks.push({ surface: { item, spec: inlineSurfaceForTool(item) } });
-    } else if (item.requestId || item.type === "run_interrupt_result") {
+    } else if (item.requestId || item.type === "run_interrupt_result" || isDeclined(item)) {
       flush();
       const last = blocks.at(-1);
       if (workLog(item) && last?.notice && workLog(last.tools[0])) last.tools.push(item);
@@ -1551,7 +1563,8 @@ function timeline(detail, messages, request) {
       const rawWork = foldWork ? rest.slice(0, answerAt) : [];
       const work = [];
       for (const item of rawWork) {
-        if (item.type === "proposed_plan" || inlineSurfaceForTool(item)) surfaced.push(item);
+        if (item.type === "proposed_plan" || inlineSurfaceForTool(item) || isDeclined(item))
+          surfaced.push(item);
         else work.push(item);
       }
       const timed = rawWork.filter((item) => item.startedAt);

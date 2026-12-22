@@ -4449,7 +4449,7 @@ fn a_finished_run_folds_its_work_and_shows_thoughts_outside_tool_cards() {
         &stream,
         json!({"kind":"snapshot","projection":{
             "runs":[{"id":"r","status":"completed","startedAt":"2026-12-21T10:00:00Z","completedAt":"2026-12-21T10:00:17Z"}],
-            "runtimeRequests":[{"id":"q","decision":"decline"}],
+            "runtimeRequests":[{"id":"q","decision":"decline"},{"id":"q3","decision":"decline"}],
             "visibleTurnItems":[
                 item("ask","user_message",json!({"text":"Explain this project"})),
                 item("t1","reasoning",json!({"title":"Thinking","text":"Read the docs first."})),
@@ -4458,6 +4458,8 @@ fn a_finished_run_folds_its_work_and_shows_thoughts_outside_tool_cards() {
                 item("c2","dynamic_tool",json!({"title":"Read ARCHITECTURE.md","input":{"file_path":"ARCHITECTURE.md"}})),
                 item("n1","system_notice",json!({"message":"Reconnected to the server."})),
                 item("no","approval_request",json!({"requestId":"q","requestKind":"command","prompt":"Run `rm -rf dist`?"})),
+                item("c3","command_execution",json!({"input":"rm -rf build","providerTurnId":"turn","nativeItemRef":{"driver":"claude","nativeId":"c3","strength":"strong"}})),
+                item("a3","approval_request",json!({"requestId":"q3","requestKind":"command","prompt":"Run `rm -rf build`?","providerTurnId":"turn","nativeItemRef":{"driver":"claude","nativeId":"c3","strength":"strong"}})),
                 item("t2","reasoning",json!({"title":"Thinking","text":"Keep it brief.\n\nThen mention the phone app."})),
                 item("m2","assistant_message",json!({"text":"Unblock is a development environment."}))
             ]
@@ -4467,6 +4469,17 @@ fn a_finished_run_folds_its_work_and_shows_thoughts_outside_tool_cards() {
     assert!(shows(&rt, "Worked for 17s"));
     assert!(shows(&rt, "Unblock is a development environment."));
     assert!(!shows(&rt, "Reading the main docs."));
+    for (id, command) in [("no", "rm -rf dist"), ("c3", "rm -rf build")] {
+        assert_eq!(
+            element(&rt, &format!("work-verb-{id}")).text.as_deref(),
+            Some("Declined"),
+            "a declined command stays in view when its run folds"
+        );
+        assert_eq!(
+            element(&rt, &format!("work-text-{id}")).text.as_deref(),
+            Some(command)
+        );
+    }
     let closed = rect(&rt, "m2-0");
 
     rt.click("fold-r");
