@@ -892,6 +892,7 @@ fn fold(motion: Rc<Motion>) -> HostNode {
             None
         };
         let fade_contents = args.flag("fadeContents");
+        let instant = args.flag("instant");
         let reduced = args.reduced_motion();
         let contents = children.split_off(1);
         let toggle = args.on_press(children.remove(0), "onPress");
@@ -916,10 +917,11 @@ fn fold(motion: Rc<Motion>) -> HostNode {
         let row = if contents.is_empty() {
             row
         } else {
-            row.child(
-                rune::col()
-                    .key("contents")
-                    .w_full()
+            let holder = rune::col().key("contents").w_full();
+            let holder = if instant {
+                holder.transition(Transition::none())
+            } else {
+                holder
                     .growth(rune::GrowthSpec {
                         spring: FOLD_SPRING,
                         ..Default::default()
@@ -938,15 +940,15 @@ fn fold(motion: Rc<Motion>) -> HostNode {
                             FOLD_SPRING
                         },
                     )
-                    .children(contents.into_iter().map(|row| {
-                        let row = row.instant_changes();
-                        if reduced {
-                            row
-                        } else {
-                            row.fold_glide(FOLD_SPRING).fold_feather(0.)
-                        }
-                    })),
-            )
+            };
+            row.child(holder.children(contents.into_iter().map(|row| {
+                let row = row.instant_changes();
+                if reduced || instant {
+                    row
+                } else {
+                    row.fold_glide(FOLD_SPRING).fold_feather(0.)
+                }
+            })))
         };
         let row = match edge {
             Some(edge) => row.child(edge.instant_changes()),
@@ -1003,6 +1005,7 @@ fn fold(motion: Rc<Motion>) -> HostNode {
                 | "focusReturn"
                 | "edge"
                 | "fadeContents"
+                | "instant"
                 | "list"
                 | "glide"
         )

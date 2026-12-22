@@ -2468,11 +2468,19 @@ flowchart LR
     // Toggle Wrap and Copy on the code block
     rt.click("a1-wrap-0");
     rt.frame(0.1);
-    assert!(shows(&rt, "Wrapped"));
+    assert_eq!(
+        element(&rt, "a1-wrap-0").label.as_deref(),
+        Some("Wrapped")
+    );
+    assert_eq!(rect(&rt, "a1-wrap-0"), wrap);
 
     rt.click("a1-copy-code-0");
     rt.frame(0.1);
-    assert!(shows(&rt, "Copied"));
+    assert_eq!(
+        element(&rt, "a1-copy-code-0").label.as_deref(),
+        Some("Copied")
+    );
+    assert_eq!(rect(&rt, "a1-copy-code-0"), copy);
 
     // Proposed Plan card surfaces directly in the main timeline (never hidden inside Work fold)
     assert!(
@@ -4421,4 +4429,85 @@ fn a_turn_shows_its_changes_and_edit_from_here_confirms_before_rewinding() {
         element(&rt, "rollback-notice").label.as_deref(),
         Some("Put back the files from before the rewind")
     );
+}
+
+#[test]
+fn a_finished_run_folds_its_work_and_shows_thoughts_outside_tool_cards() {
+    let (mut rt, rx) = live_runtime();
+    let stream = connect_thread(&mut rt, &rx);
+    let item = |id: &str, kind: &str, more: Value| {
+        let mut item = json!({"id":id,"type":kind,"runId":"r","status":"completed"});
+        item.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        json!({"item":item})
+    };
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","projection":{
+            "runs":[{"id":"r","status":"completed","startedAt":"2026-12-21T10:00:00Z","completedAt":"2026-12-21T10:00:17Z"}],
+            "visibleTurnItems":[
+                item("ask","user_message",json!({"text":"Explain this project"})),
+                item("t1","reasoning",json!({"title":"Thinking","text":"Read the docs first."})),
+                item("m1","assistant_message",json!({"text":"Reading the main docs."})),
+                item("c1","command_execution",json!({"input":"cat README.md","output":"# Unblock"})),
+                item("c2","dynamic_tool",json!({"title":"Read ARCHITECTURE.md","input":{"file_path":"ARCHITECTURE.md"}})),
+                item("t2","reasoning",json!({"title":"Thinking","text":"Keep it brief.\n\nThen mention the phone app."})),
+                item("m2","assistant_message",json!({"text":"Unblock is a development environment."}))
+            ]
+        }}),
+    );
+    rt.frame(0.5);
+    assert!(shows(&rt, "Worked for 17s"));
+    assert!(shows(&rt, "Unblock is a development environment."));
+    assert!(!shows(&rt, "Reading the main docs."));
+    let closed = rect(&rt, "m2-0");
+
+    rt.click("fold-r");
+    rt.frame(0.5);
+    assert!(shows(&rt, "Reading the main docs."));
+    assert!(
+        rt.elements()
+            .iter()
+            .all(|e| !e.path.contains("/tool-card-") || !e.path.contains("thought-")),
+        "a thought sits outside the tool card"
+    );
+    assert!(rt.find("tool-c1").is_some() && rt.find("tool-c2").is_some());
+    assert!(shows(&rt, "Read the docs first."));
+    assert!(!shows(&rt, "Then mention the phone app."));
+    rt.click("thought-t2");
+    rt.frame(0.5);
+    assert!(shows(&rt, "Then mention the phone app."));
+
+    rt.click("fold-r");
+    rt.frame(1. / 60.);
+    assert_eq!(rect(&rt, "m2-0"), closed);
+    let ghosts: Vec<_> = rt
+        .elements()
+        .into_iter()
+        .filter(|e| e.path.contains("/row-fold-r/") && e.path.contains("/contents/"))
+        .filter(|e| e.text.is_some() && e.opacity > 0.01 && e.visible[3] > 0.)
+        .filter_map(|e| e.text)
+        .collect();
+    assert!(ghosts.is_empty(), "closed work covers the answer: {ghosts:?}");
+}
+
+#[test]
+fn the_effort_menu_names_the_models_default() {
+    let mut rt = desktop_runtime();
+    rt.click("new-thread");
+    rt.frame(0.3);
+    rt.click("model");
+    rt.frame(0.3);
+    rt.click("effort");
+    rt.frame(0.3);
+    let tagged: Vec<_> = rt
+        .elements()
+        .into_iter()
+        .filter(|e| e.text.as_deref() == Some("Default") && e.path.contains("/effort-menu/"))
+        .map(|e| e.path)
+        .collect();
+    assert_eq!(tagged.len(), 1);
+    assert!(tagged[0].contains("/effort-medium/"), "{tagged:?}");
 }

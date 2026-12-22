@@ -462,8 +462,6 @@ function hasToolDetail(item) {
       return !!(item.query || item.results?.length);
     case "todo_list":
       return !!item.steps?.length;
-    case "reasoning":
-      return !!item.text?.trim();
     case "dynamic_tool":
       return !!(item.input != null || item.output != null || item.viewedImagePath);
     default:
@@ -662,13 +660,6 @@ function toolDetail(item, links) {
         }),
       ]);
     }
-    case "reasoning": {
-      const thought = item.text?.trim();
-      if (!thought) return null;
-      return col({ w: "full", px: 14, pb: 12 }, [
-        renderMarkdown("tool-reason-" + item.id, thought, links, item.streaming, column - 32),
-      ]);
-    }
     case "dynamic_tool": {
       const blocks = [];
       if (item.viewedImagePath) {
@@ -747,20 +738,17 @@ function toolRow(item, links, onToggle) {
     ) ??
     (linked && stoppedLabel(linked.status, answers.get(linked.requestId)?.decision));
   const waiting = waitsOn(item) || (linked && waitsOn(linked));
-  const glyph =
-    item.type === "reasoning"
-      ? icon("details", "text-weaker", 14)
-      : stopped
-        ? icon("close", "text-weaker", 14)
-        : resolution
-          ? icon("done", "status-success", 14)
-          : waiting
-            ? icon("attention", "status-warning", 14)
-            : running
-              ? icon("working", "text-interactive", 14)
-              : failed
-                ? icon("failed", "status-danger", 14)
-                : icon("done", "status-success", 14);
+  const glyph = stopped
+    ? icon("close", "text-weaker", 14)
+    : resolution
+      ? icon("done", "status-success", 14)
+      : waiting
+        ? icon("attention", "status-warning", 14)
+        : running
+          ? icon("working", "text-interactive", 14)
+          : failed
+            ? icon("failed", "status-danger", 14)
+            : icon("done", "status-success", 14);
   let title = item.title;
   let meta = null;
   let reply = null;
@@ -785,9 +773,6 @@ function toolRow(item, links, onToggle) {
       meta = done + " of " + item.steps.length;
       break;
     }
-    case "reasoning":
-      title ??= "Thought";
-      break;
     case "dynamic_tool":
       title ??= item.viewedImagePath
         ? "Viewed " + item.viewedImagePath.split("/").pop()
@@ -1012,6 +997,54 @@ function noticeRow(items, links, onToggle) {
   if (!workLog(item)) return toolCard(items, links, onToggle);
   if (items.length === 1) return workRow(item);
   return col({ key: "work-log-" + item.id, w: "full", gap: 4 }, items.map(workRow));
+}
+
+function thoughtRow(item, links, onToggle) {
+  const thinking = item.streaming || item.status === "running";
+  const text = item.text.trim();
+  const expanded = openedTools.has(item.id);
+  const took = item.startedAt && item.completedAt ? seconds(item.startedAt, item.completedAt) : 0;
+  const title = thinking ? "Thinking" : "Thought";
+  const line = text
+    .split("\n", 1)[0]
+    .replaceAll(/[*_`#]/g, "")
+    .trim();
+  return col({ key: "thought-block-" + item.id, w: "full", gap: 8, shrink: false }, [
+    row(
+      {
+        key: "thought-" + item.id,
+        role: "button",
+        focusable: true,
+        label: expanded ? "Hide thought" : "Show thought",
+        w: "full",
+        h: 22,
+        gap: 6,
+        align: "center",
+        onPress: () => {
+          if (expanded) openedTools.delete(item.id);
+          else openedTools.add(item.id);
+          onToggle();
+        },
+      },
+      [
+        icon("thought", "text-weaker", 14),
+        label(expanded ? title : line, "control", {
+          color: "text-weak",
+          minW: 0,
+          truncate: true,
+        }),
+        expanded && took ? label(duration(took), "reference", { shrink: false }) : null,
+        row({ w: 12, h: 12, center: true, shrink: false, rotate: expanded ? 90 : 0 }, [
+          icon("right", "text-weaker", 11),
+        ]),
+      ],
+    ),
+    expanded
+      ? col({ w: "full", pl: 20 }, [
+          renderMarkdown("thought-text-" + item.id, text, links, item.streaming, column - 20),
+        ])
+      : null,
+  ]);
 }
 
 function toolCard(items, links, onToggle) {
@@ -1304,8 +1337,11 @@ function workBlocks(items) {
   };
   for (const item of items) {
     if (item.requestId && waitsOn(item)) continue;
-    if (item.type === "reasoning" && !item.text?.trim()) continue;
-    if (item.type === "assistant_message") {
+    if (item.type === "reasoning") {
+      if (!item.text?.trim()) continue;
+      flush();
+      blocks.push({ thought: item });
+    } else if (item.type === "assistant_message") {
       flush();
       blocks.push({ message: item });
     } else if (item.type === "proposed_plan") {
@@ -1328,6 +1364,7 @@ function workBlocks(items) {
 function drawBlock(block, links, onToggle) {
   if (block.notice) return noticeRow(block.tools, links, onToggle);
   if (block.tools) return toolCard(block.tools, links, onToggle);
+  if (block.thought) return thoughtRow(block.thought, links, onToggle);
   if (block.plan) return planCard(block.plan, links, onToggle);
   if (block.surface) {
     return webSurface({
@@ -1363,6 +1400,18 @@ function isBackgroundCompaction(item, detail) {
   const createdBy = item.createdBy ?? msg?.createdBy;
   const creationSource = item.creationSource ?? msg?.creationSource;
   return createdBy === "agent" && creationSource === "server";
+}
+
+function isMessage(item) {
+  return item?.type === "assistant_message";
+}
+
+function answerIndex(items, completed) {
+  const marked = items.findLastIndex((item) => isMessage(item) && item.phase === "final_answer");
+  if (marked >= 0 || !completed) return marked;
+  let at = items.findLastIndex(isMessage);
+  while (isMessage(items[at - 1])) at--;
+  return at;
 }
 
 function timeline(detail, messages, request) {
@@ -1401,9 +1450,7 @@ function timeline(detail, messages, request) {
     const summary = detail.runs?.get(run.runId);
     const last = lastByRun.get(run.runId) === run;
     const completed = last && summary?.status === "completed";
-    const answerAt = rest.findLastIndex(
-      (item) => item.type === "assistant_message" && item.phase === "final_answer",
-    );
+    const answerAt = answerIndex(rest, completed);
     const live = (detail.working && detail.working.id === run.runId) || rest.some(isLive);
     const foldWork = last && !live && answerAt >= 0;
     const surfaced = [];
@@ -1434,6 +1481,8 @@ function timeline(detail, messages, request) {
         working = null;
       }
       if (block.tools) rows.push({ key: "tools-" + block.tools[0].id, ...block });
+      else if (block.thought)
+        rows.push({ key: "thought-row-" + block.thought.id, thought: block.thought });
       else if (block.surface) {
         rows.push({ key: "surface-" + block.surface.item.id, surface: block.surface });
       } else if (block.plan) {
@@ -1442,7 +1491,8 @@ function timeline(detail, messages, request) {
         if (block.plan.streaming) streams.set(block.plan.id, { item: block.plan, rowIndex });
       } else {
         const rowIndex = rows.length;
-        rows.push({ key: "msg-" + block.message.id, message: block.message });
+        const interim = live || (answerAt >= 0 && rest.indexOf(block.message) < answerAt);
+        rows.push({ key: "msg-" + block.message.id, message: block.message, interim });
         if (block.message.streaming) {
           streams.set(block.message.id, { item: block.message, rowIndex });
         }
@@ -2124,75 +2174,76 @@ function drawRow(entry, first, last, threadId, links) {
         entry.message.updatedAt ??
         entry.message.startedAt,
     );
-    const assistantFooter = isStreaming
-      ? null
-      : row(
-          {
-            key: "assistant-footer-" + entry.message.id,
-            w: "full",
-            h: 24,
-            shrink: false,
-            justify: "start",
-            align: "center",
-            gap: 4,
-            mt: 6,
-            ...(msgCopied ? {} : { revealOnHover: true, hoverTransition: 0.1 }),
-          },
-          [
-            copyText(
-              {
-                text: entry.message.text ?? "",
-                onCopied: () => markCopied(copyMsgKey, bumpRow),
-              },
-              [
-                iconButton({
-                  key: copyMsgKey,
-                  title: msgCopied ? "Copied" : "Copy message",
-                  symbol: msgCopied ? "check" : "copy",
-                  size: 24,
-                  iconSize: 13,
-                  color: msgCopied ? "status-success" : "icon-weak",
-                  onPress: () => {},
-                }),
-              ],
-            ),
-            canFork
-              ? iconButton({
-                  key: "fork-msg-" + entry.message.id,
-                  title: "Fork from this response",
-                  symbol: "branch",
-                  size: 24,
-                  iconSize: 13,
-                  color: links.forking || links.unavailable ? "icon-weaker" : "icon-weak",
-                  onPress:
-                    links.forking || links.unavailable
-                      ? undefined
-                      : () => links.fork(entry.message.runId),
-                })
-              : null,
-            iconButton({
-              key: "reply-msg-" + entry.message.id,
-              title: "Reply to this response",
-              symbol: "revert",
-              size: 24,
-              iconSize: 13,
-              color: "icon-weak",
-              onPress: () => {
-                const state = stateOf(threadId);
-                state.replyTo = makeReplyTarget(entry.message);
-                state.replyFocus = (state.replyFocus ?? 0) + 1;
-              },
-            }),
-            assistantTime
-              ? label(assistantTime, "meta", {
-                  key: "msg-time-" + entry.message.id,
-                  color: "text-weaker",
-                  tabular: true,
-                  pl: 2,
-                })
-              : null,
-          ],
-        );
+    const assistantFooter =
+      isStreaming || entry.interim
+        ? null
+        : row(
+            {
+              key: "assistant-footer-" + entry.message.id,
+              w: "full",
+              h: 24,
+              shrink: false,
+              justify: "start",
+              align: "center",
+              gap: 4,
+              mt: 6,
+              ...(msgCopied ? {} : { revealOnHover: true, hoverTransition: 0.1 }),
+            },
+            [
+              copyText(
+                {
+                  text: entry.message.text ?? "",
+                  onCopied: () => markCopied(copyMsgKey, bumpRow),
+                },
+                [
+                  iconButton({
+                    key: copyMsgKey,
+                    title: msgCopied ? "Copied" : "Copy message",
+                    symbol: msgCopied ? "check" : "copy",
+                    size: 24,
+                    iconSize: 13,
+                    color: msgCopied ? "status-success" : "icon-weak",
+                    onPress: () => {},
+                  }),
+                ],
+              ),
+              canFork
+                ? iconButton({
+                    key: "fork-msg-" + entry.message.id,
+                    title: "Fork from this response",
+                    symbol: "branch",
+                    size: 24,
+                    iconSize: 13,
+                    color: links.forking || links.unavailable ? "icon-weaker" : "icon-weak",
+                    onPress:
+                      links.forking || links.unavailable
+                        ? undefined
+                        : () => links.fork(entry.message.runId),
+                  })
+                : null,
+              iconButton({
+                key: "reply-msg-" + entry.message.id,
+                title: "Reply to this response",
+                symbol: "revert",
+                size: 24,
+                iconSize: 13,
+                color: "icon-weak",
+                onPress: () => {
+                  const state = stateOf(threadId);
+                  state.replyTo = makeReplyTarget(entry.message);
+                  state.replyFocus = (state.replyFocus ?? 0) + 1;
+                },
+              }),
+              assistantTime
+                ? label(assistantTime, "meta", {
+                    key: "msg-time-" + entry.message.id,
+                    color: "text-weaker",
+                    tabular: true,
+                    pl: 2,
+                  })
+                : null,
+            ],
+          );
     if (links.bot) {
       return fold(frame, [
         centered(
@@ -2262,6 +2313,8 @@ function drawRow(entry, first, last, threadId, links) {
       ),
     ]);
   }
+  if (entry.thought)
+    return links.bot ? null : fold(frame, [centered(thoughtRow(entry.thought, links, bumpRow))]);
   if (links.bot) {
     const artifacts = botArtifacts(entry.tools ?? entry.fold);
     const rendered = renderBotArtifacts(artifacts, threadId);
@@ -2283,6 +2336,7 @@ function drawRow(entry, first, last, threadId, links) {
   return fold(
     {
       ...frame,
+      instant: true,
       keepOnScreen: entry.key,
       list: entry.tools ? undefined : "transcript-" + threadId,
       onPress() {
@@ -2314,7 +2368,7 @@ function drawRow(entry, first, last, threadId, links) {
         ? [
             centered(
               col(
-                { w: "full", gap: itemGap, pt: 12 },
+                { w: "full", gap: 12, pt: 12 },
                 entry.tools
                   ? [toolCard(entry.tools, links, bumpRow)]
                   : workBlocks(entry.fold).map((b) => drawBlock(b, links, bumpRow)),
@@ -2418,6 +2472,7 @@ function rowDrawn(entry, index, count, detail) {
       message.text?.length,
       message.streaming,
       message.status,
+      entry.interim,
       first,
       last,
       run?.status,
@@ -2507,6 +2562,10 @@ function rowDrawn(entry, index, count, detail) {
       first,
       last,
     ];
+  }
+  if (entry.thought) {
+    const { thought } = entry;
+    return ["thought", thought, thought.text.length, openedTools.has(thought.id), first, last];
   }
   if (!entry.notice && !entry.activity) {
     return ["worked", entry.worked, first, last];
@@ -3841,7 +3900,7 @@ module.exports = {
         !entry.message &&
         !entry.plan &&
         !entry.surface &&
-        botArtifacts(entry.tools ?? entry.fold).length === 0
+        botArtifacts(entry.tools ?? entry.fold ?? []).length === 0
       ) {
         continue;
       }

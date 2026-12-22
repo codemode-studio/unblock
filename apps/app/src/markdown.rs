@@ -345,18 +345,17 @@ fn markdown_style(p: &Palette, max_width: Option<f32>, (sans, mono): (f32, f32))
 #[allow(clippy::too_many_arguments)]
 fn header_button(
     key: String,
-    label_text: &str,
+    (title, state): (&str, &str),
     icon_name: &str,
     icon_color: Color,
     text_color: Color,
     (hover_fill, active_fill): (Color, Option<Color>),
-    min_w: Option<f32>,
 ) -> El {
     let mut r = row()
         .key(key)
         .role("button")
-        .label(label_text)
-        .help(label_text)
+        .label(state)
+        .help(state)
         .focusable(true)
         .h(22.0)
         .px(7.0)
@@ -365,9 +364,6 @@ fn header_button(
         .radius(radius::LG)
         .cursor(Cursor::Pointer)
         .hover_fill(hover_fill);
-    if let Some(w) = min_w {
-        r = r.min_w(w).center();
-    }
     if let Some(fill) = active_fill {
         r = r.fill(fill);
     }
@@ -375,7 +371,7 @@ fn header_button(
         r = r.child(glyph);
     }
     r.child(
-        text(label_text)
+        text(title)
             .font(TextStyle::new(11.5, 500.0).lh(14.0))
             .color(text_color),
     )
@@ -755,12 +751,11 @@ pub fn node(
                 let idx = frame.index;
                 let btn = header_button(
                     format!("{code_doc_id}-preview-{idx}"),
-                    "Preview",
+                    ("Preview", "Preview"),
                     "eye",
                     palette.text_interactive,
                     palette.text_interactive,
                     (palette.surface_hover, None),
-                    None,
                 )
                 .on_press(move |window: &mut Window, tx: &mut rune::Tx| {
                     preview_cb.run(
@@ -782,7 +777,7 @@ pub fn node(
                 let wk = wrap_key.clone();
                 let btn = header_button(
                     format!("{code_doc_id}-wrap-{}", frame.index),
-                    if is_wrapped { "Wrapped" } else { "Wrap" },
+                    ("Wrap", if is_wrapped { "Wrapped" } else { "Wrap" }),
                     "details",
                     if is_wrapped {
                         palette.text_strong
@@ -798,7 +793,6 @@ pub fn node(
                         palette.surface_hover,
                         is_wrapped.then_some(palette.surface_2),
                     ),
-                    Some(82.0),
                 )
                 .on_press(move |_: &mut Window, tx: &mut rune::Tx| {
                     st.toggle_wrap(wk.clone());
@@ -815,7 +809,7 @@ pub fn node(
                 let source = frame.source.to_owned();
                 let btn = header_button(
                     format!("{code_doc_id}-copy-code-{}", frame.index),
-                    if is_copied { "Copied" } else { "Copy" },
+                    ("Copy", if is_copied { "Copied" } else { "Copy" }),
                     if is_copied { "check" } else { "copy" },
                     if is_copied {
                         palette.status_success
@@ -828,7 +822,6 @@ pub fn node(
                         palette.text_weak
                     },
                     (palette.surface_hover, None),
-                    Some(72.0),
                 )
                 .on_press(move |_: &mut Window, tx: &mut rune::Tx| {
                     tx.copy(source.clone());
@@ -861,7 +854,7 @@ pub fn node(
             let source = frame.source.to_owned();
             let copy_btn = header_button(
                 format!("{diff_doc_id}-copy-diff-{}", frame.index),
-                if is_copied { "Copied" } else { "Copy" },
+                ("Copy", if is_copied { "Copied" } else { "Copy" }),
                 if is_copied { "check" } else { "copy" },
                 if is_copied {
                     palette.status_success
@@ -874,7 +867,6 @@ pub fn node(
                     palette.text_weak
                 },
                 (palette.surface_hover, None),
-                Some(72.0),
             )
             .on_press(move |_: &mut Window, tx: &mut rune::Tx| {
                 tx.copy(source.clone());
@@ -906,7 +898,7 @@ pub fn node(
                 let source = frame.source.to_owned();
                 let copy_btn = header_button(
                     format!("{diag_doc_id}-copy-diagram-{}", frame.index),
-                    if is_copied { "Copied" } else { "Copy" },
+                    ("Copy", if is_copied { "Copied" } else { "Copy" }),
                     if is_copied { "check" } else { "copy" },
                     if is_copied {
                         palette.status_success
@@ -919,7 +911,6 @@ pub fn node(
                         palette.text_weak
                     },
                     (palette.surface_hover, None),
-                    Some(72.0),
                 )
                 .on_press(move |_: &mut Window, tx: &mut rune::Tx| {
                     tx.copy(source.clone());
@@ -1047,12 +1038,11 @@ pub fn render_lightbox(
         actions = actions.child(
             header_button(
                 "lightbox-open".into(),
-                "Open",
+                ("Open", "Open"),
                 "open-file",
                 p.text_weak,
                 p.text_weak,
                 (p.surface_hover, None),
-                None,
             )
             .on_press(move |_: &mut Window, tx: &mut rune::Tx| {
                 let _ = tx.open_path(&path);

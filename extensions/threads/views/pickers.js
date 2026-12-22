@@ -561,6 +561,10 @@ function effortMenu(key, effort, options, width, change, onClose = dismissDropdo
         key: key + "-" + choice.id,
         title: effortLabel(choice),
         marked: effort.selected?.id === choice.id,
+        trailing:
+          choice.isDefault && choice.id !== "default"
+            ? [label("Default", "meta", { color: "text-weaker", shrink: false })]
+            : null,
         onPress() {
           options[effort.id] = choice.id;
           change?.();
