@@ -145,6 +145,8 @@ export class Devices extends Context.Service<
     readonly name: Effect.Effect<string | undefined>;
     /** A linked machine's level now, or undefined once it is no longer a link or has expired. */
     readonly linkLevelOf: (id: DeviceId) => Effect.Effect<AccessLevel | undefined>;
+    /** Gives what completes when a device's grant next changes or ends, watching from now. */
+    readonly grantChanged: (id: DeviceId) => Effect.Effect<Effect.Effect<void>>;
     /**
      * Sets what serves the connections `Machine.listen` accepts. Until it is
      * set, they wait.
@@ -256,6 +258,7 @@ const make = Effect.gen(function* () {
   );
 
   const live = new Map<DeviceId, Set<Deferred.Deferred<void>>>();
+  const grants = new Map<DeviceId, Deferred.Deferred<void>>();
   const slots = new Map<DeviceId, number>();
   let connections = 0;
   const codes = new Set<Code>();
@@ -323,6 +326,16 @@ const make = Effect.gen(function* () {
   const revoke = (id: DeviceId) =>
     Effect.sync(() => {
       for (const ended of live.get(id) ?? []) Deferred.doneUnsafe(ended, Effect.void);
+      const grant = grants.get(id);
+      grants.delete(id);
+      if (grant !== undefined) Deferred.doneUnsafe(grant, Effect.void);
+    });
+
+  const grantChanged = (id: DeviceId) =>
+    Effect.sync(() => {
+      const grant = grants.get(id) ?? Deferred.makeUnsafe<void>();
+      grants.set(id, grant);
+      return Deferred.await(grant);
     });
 
   /** Records `device`, ending any connection it had at its previous grant. */
@@ -863,6 +876,7 @@ const make = Effect.gen(function* () {
     admit,
     leave,
     linkLevelOf,
+    grantChanged,
     serveWith: (accept) => Effect.asVoid(Deferred.succeed(acceptor, accept)),
     forExtension: (extension) => (allows(extension) ? service : forbidden(extension)),
     forTrial: (extension) =>

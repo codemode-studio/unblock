@@ -520,7 +520,7 @@ describe("Remote", () => {
     const kernelAnswers = [[], undefined, status];
     expect(result.kernelAtFull).toEqual(kernelAnswers);
     expect(result.kernelForDevice).toEqual(kernelAnswers);
-    expect(result.listedAtFull).toEqual(["echo.caller", "echo.hold", "echo.write"]);
+    expect(result.listedAtFull).toEqual(["echo.caller"]);
     expect(result.listedSentNarrower).toEqual([]);
     expect(result.asAgent).toEqual({ who: "agent", level: "full-access", device: result.agentKey });
     expect(result.agentWriting).toBe("CommandNotExposed");

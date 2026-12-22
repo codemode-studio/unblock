@@ -21,6 +21,8 @@ export class Streams extends Context.Service<
   {
     /** The streams `caller` may see, listed as `Commands.listFor` lists commands. */
     readonly listFor: (caller: Caller) => Effect.Effect<ReadonlyArray<StreamDescriptor>>;
+    /** `caller` at its link's level now, or the refusal of stream `id` once that link is gone. */
+    readonly callerNow: (id: string, caller: Caller) => Effect.Effect<Caller, StreamNotAllowed>;
     readonly subscribe: (
       subscription: StreamSubscription,
       caller: Caller,
@@ -58,26 +60,27 @@ export const layer = Layer.effect(
 
     const list = Effect.map(index, (current) => current.descriptors);
 
+    const callerNow = (id: string, sent: Caller) =>
+      capped(devices.linkLevelOf, sent).pipe(
+        Effect.mapError(
+          (gone) =>
+            new StreamNotAllowed({
+              id,
+              level: sent.level,
+              needs: sent.level,
+              link: gone.link,
+              because: "link-gone",
+            }),
+        ),
+      );
+
     return Streams.of({
+      callerNow,
       listFor: (sent) => listedFor(devices.linkLevelOf, sent, list),
       subscribe: ({ id, input, after }, sent) =>
         EffectStream.unwrap(
           Effect.gen(function* () {
-            const caller =
-              sent.origin === undefined
-                ? sent
-                : yield* capped(devices.linkLevelOf, sent).pipe(
-                    Effect.mapError(
-                      (gone) =>
-                        new StreamNotAllowed({
-                          id,
-                          level: sent.level,
-                          needs: sent.level,
-                          link: gone.link,
-                          because: "link-gone",
-                        }),
-                    ),
-                  );
+            const caller = yield* callerNow(id, sent);
             const stream = (yield* index).byId.get(id);
             if (stream === undefined) return yield* new StreamNotFound({ id });
             const needed = needs[stream.descriptor.access];

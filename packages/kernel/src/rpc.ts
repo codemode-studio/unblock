@@ -10,7 +10,7 @@ import {
   StopRefused,
 } from "@unblock/contracts/kernel";
 import { KernelRpcs, type ListedSchemas } from "@unblock/contracts/rpc";
-import type { StreamDescriptor } from "@unblock/contracts/stream";
+import { type StreamDescriptor, StreamEnded } from "@unblock/contracts/stream";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import type * as Headers from "effect/http/Headers";
@@ -234,6 +234,35 @@ const handlersFor = (transport: Caller, limits?: Limits) =>
       const ceilingNow = (headers: Headers.Headers) =>
         Effect.flatMap(ceilingOf(headers), (ceiling) => capped(devices.linkLevelOf, ceiling));
 
+      /**
+       * `stream`, ended once the credential its request presented is revoked, or once `check`
+       * fails after a change to the grant of the link its caller came through. A stream on a
+       * device's own connection ends with that connection.
+       */
+      const whileGranted = <A, E, R, E2>(
+        headers: Headers.Headers,
+        ceiling: Caller,
+        check: Effect.Effect<unknown, E2>,
+        stream: Stream.Stream<A, E, R>,
+      ): Stream.Stream<A, E | E2 | CredentialInvalid, R> => {
+        const token = headers[CREDENTIAL_HEADER];
+        if (token === undefined) return stream;
+        const { origin } = ceiling;
+        const revoked = Effect.andThen(
+          credentials.revoked(token),
+          Effect.fail(new CredentialInvalid()),
+        );
+        const refused =
+          origin === undefined
+            ? Effect.never
+            : Effect.forever(
+                Effect.flatMap(devices.grantChanged(origin.link), (changed) =>
+                  Effect.andThen(check, changed),
+                ),
+              );
+        return stream.pipe(Stream.interruptWhen(Effect.raceFirst(revoked, refused)));
+      };
+
       return KernelRpcs.of({
         "kernel.hello": ({ protocol, caller }, { headers }) =>
           Effect.gen(function* () {
@@ -282,10 +311,19 @@ const handlersFor = (transport: Caller, limits?: Limits) =>
             ),
           ),
         "stream.subscribe": ({ caller, ...subscription }, { headers, client }) => {
+          const { id } = subscription;
           const stream = Stream.unwrap(
-            Effect.map(ceilingOf(headers), (ceiling) =>
-              streams.subscribe(subscription, narrowed(ceiling, caller)),
-            ),
+            Effect.gen(function* () {
+              const ceiling = yield* ceilingOf(headers);
+              const sent = narrowed(ceiling, caller);
+              const { level } = yield* streams.callerNow(id, sent);
+              const check = Effect.flatMap(streams.callerNow(id, sent), (now) =>
+                now.level === level
+                  ? Effect.void
+                  : Effect.fail(new StreamEnded({ id, because: "access-changed" })),
+              );
+              return whileGranted(headers, ceiling, check, streams.subscribe(subscription, sent));
+            }),
           );
           return start.gateStream(
             limits ?? client,
@@ -298,16 +336,25 @@ const handlersFor = (transport: Caller, limits?: Limits) =>
               ? Effect.fail(new CommandFenced({ id: "extension.list", link: ceiling.origin.label }))
               : host.list,
           ),
-        "extension.watch": (_, { headers }) =>
-          Stream.unwrap(
-            Effect.flatMap(ceilingNow(headers), (ceiling) =>
-              fenced(ceiling)
-                ? Effect.fail(
-                    new CommandFenced({ id: "extension.watch", link: ceiling.origin.label }),
-                  )
-                : Effect.succeed(limits === undefined ? host.watch : opened(limits, host.watch)),
+        "extension.watch": (_, { headers }) => {
+          const unfenced = Effect.flatMap(ceilingNow(headers), (ceiling) =>
+            fenced(ceiling)
+              ? Effect.fail(
+                  new CommandFenced({ id: "extension.watch", link: ceiling.origin.label }),
+                )
+              : Effect.succeed(ceiling),
+          );
+          return Stream.unwrap(
+            Effect.map(unfenced, (ceiling) =>
+              whileGranted(
+                headers,
+                ceiling,
+                unfenced,
+                limits === undefined ? host.watch : opened(limits, host.watch),
+              ),
             ),
-          ),
+          );
+        },
         "kernel.status": (_, { headers }) => Effect.andThen(ceilingNow(headers), process.info),
         "kernel.stop": ({ caller }, { headers }) =>
           Effect.flatMap(ceilingOf(headers), (ceiling) => {

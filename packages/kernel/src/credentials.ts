@@ -2,6 +2,7 @@ import type { Caller } from "@unblock/contracts/caller";
 import type { ExtensionId, ExtensionManifest } from "@unblock/contracts/extension";
 import { Credentials as Sdk } from "@unblock/sdk";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Exit from "effect/Exit";
@@ -14,6 +15,7 @@ type Bearer = Caller | Effect.Effect<Caller, unknown>;
 interface Issued {
   readonly secret: Uint8Array;
   readonly bearer: Bearer;
+  readonly revoked: Deferred.Deferred<void>;
 }
 
 const encoder = new TextEncoder();
@@ -36,6 +38,8 @@ export class Credentials extends Context.Service<
     readonly issue: Sdk.Credentials["Service"]["issue"];
     /** Who the bearer of `token` is, or undefined when no live credential has it. */
     readonly resolve: (token: string) => Effect.Effect<Caller | undefined>;
+    /** Completes once no live credential has `token`, at once when none has it now. */
+    readonly revoked: (token: string) => Effect.Effect<void>;
     /** The SDK service one extension gets: it issues only with the `credentials` capability. */
     readonly forExtension: (extension: {
       readonly id: ExtensionId;
@@ -65,8 +69,15 @@ export const make = (url: string, socket: string) => {
   const issue: Sdk.Credentials["Service"]["issue"] = (bearer) =>
     Effect.gen(function* () {
       const token = newToken();
-      const entry = { secret: encoder.encode(token), bearer };
-      const revoke = Effect.sync(() => void issued.delete(entry));
+      const entry = {
+        secret: encoder.encode(token),
+        bearer,
+        revoked: Deferred.makeUnsafe<void>(),
+      };
+      const revoke = Effect.sync(() => {
+        issued.delete(entry);
+        Deferred.doneUnsafe(entry.revoked, Effect.void);
+      });
       yield* Effect.acquireRelease(
         Effect.sync(() => void issued.add(entry)),
         () => revoke,
@@ -74,13 +85,24 @@ export const make = (url: string, socket: string) => {
       return { token, url, socket, revoke };
     });
 
+  const find = (token: string) => {
+    const given = encoder.encode(token);
+    let found: Issued | undefined;
+    for (const entry of issued) {
+      if (sameSecret(entry.secret, given)) found = entry;
+    }
+    return found;
+  };
+
+  const revoked = (token: string) =>
+    Effect.suspend(() => {
+      const found = find(token);
+      return found === undefined ? Effect.void : Deferred.await(found.revoked);
+    });
+
   const resolve = (token: string) =>
     Effect.suspend(() => {
-      const given = encoder.encode(token);
-      let found: Issued | undefined;
-      for (const entry of issued) {
-        if (sameSecret(entry.secret, given)) found = entry;
-      }
+      const found = find(token);
       if (found === undefined) return Effect.undefined;
       if (!Effect.isEffect(found.bearer)) return Effect.succeed(found.bearer);
       return found.bearer.pipe(
@@ -93,6 +115,7 @@ export const make = (url: string, socket: string) => {
     url,
     issue,
     resolve,
+    revoked,
     forExtension: (extension) => allowed(extension, issue),
     forTrial: (extension) =>
       allowed(extension, () =>

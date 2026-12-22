@@ -87,12 +87,15 @@ export class StreamFailed extends Schema.TaggedError<StreamFailed>()("StreamFail
   }
 }
 
-/** The extension behind the stream was reloaded or removed. A new subscription gets the new one. */
+/** The extension behind the stream stopped, or its link's access changed. A new subscription gets what holds now. */
 export class StreamEnded extends Schema.TaggedError<StreamEnded>()("StreamEnded", {
   id: Schema.String,
+  because: Schema.optional(Schema.Literals(["access-changed"])),
 }) {
   override get message() {
-    return `${this.id} ended because its extension was reloaded or removed. Subscribe again.`;
+    return this.because === "access-changed"
+      ? `${this.id} ended because the access of the link behind it changed. Subscribe again.`
+      : `${this.id} ended because its extension was reloaded or removed, or the kernel is stopping. Subscribe again.`;
   }
 }
 

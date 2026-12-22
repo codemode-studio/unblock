@@ -13,8 +13,10 @@ import { SettingsEvent, SettingState } from "@unblock/contracts/setting";
 import type { StreamItem } from "@unblock/contracts/stream";
 import { ThemeToken } from "@unblock/contracts/theme";
 import { KernelRpcs, serialization } from "@unblock/contracts/rpc";
+import { CREDENTIAL_HEADER } from "@unblock/contracts/kernel";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import * as NodeSocketServer from "@effect/platform-node/NodeSocketServer";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -1561,8 +1563,22 @@ const writeIssuer = (id: string, capabilities: ReadonlyArray<string>) => {
   );
 };
 
+/** Follows `stream` from its first item on, giving how it fails. */
+const watching = <A, E>(stream: Stream.Stream<A, E>) =>
+  Effect.gen(function* () {
+    const first = yield* Deferred.make<void>();
+    const fiber = yield* Effect.forkScoped(
+      stream.pipe(
+        Stream.runForEach(() => Deferred.succeed(first, undefined)),
+        Effect.flip,
+      ),
+    );
+    yield* Deferred.await(first);
+    return fiber;
+  });
+
 describe("MCP over HTTP", () => {
-  it("serves agent commands to the bearer of a credential at its level, and refuses everyone else", async () => {
+  it("serves agent commands to the bearer of a credential at its level until it is revoked, which ends what they watch, and refuses everyone else", async () => {
     await run(accessCommands);
     writeIssuer("keys", ["credentials"]);
     writeIssuer("nokeys", []);
@@ -1635,6 +1651,19 @@ describe("MCP over HTTP", () => {
       }),
     );
     const revoked = await status({ authorization: bearer });
+    const watcher = await issue("keys", { who: "agent", level: "read-only" });
+    const watchEnded = await run(
+      Effect.gen(function* () {
+        const client = yield* KernelClient.KernelClient;
+        const options = { headers: { [CREDENTIAL_HEADER]: watcher.token } };
+        const extensionsWatch = yield* watching(client["extension.watch"](undefined, options));
+        const settingsWatch = yield* watching(
+          client["stream.subscribe"]({ id: "settings.changes", input: {} }, options),
+        );
+        yield* client["command.invoke"]({ id: "keys.revoke", input: { token: watcher.token } });
+        return [(yield* Fiber.join(extensionsWatch))._tag, (yield* Fiber.join(settingsWatch))._tag];
+      }),
+    );
 
     expect({
       url: new URL(url).hostname,
@@ -1650,6 +1679,7 @@ describe("MCP over HTTP", () => {
       refusedWithout: refusedWithout._tag === "CommandFailed" ? refusedWithout.reason : "",
       before,
       revoked,
+      watchEnded,
     }).toEqual({
       url: "127.0.0.1",
       tools: ["access_admin", "access_destructive", "access_read", "access_write"],
@@ -1687,6 +1717,7 @@ describe("MCP over HTTP", () => {
         'nokeys cannot issue credentials. Add "credentials" to the capabilities in its extension.json.',
       before: { missing: 401, wrong: 401, foreignOrigin: 403 },
       revoked: 401,
+      watchEnded: ["CredentialInvalid", "CredentialInvalid"],
     });
   });
 });
