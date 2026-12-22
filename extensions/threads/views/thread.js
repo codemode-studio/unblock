@@ -795,7 +795,7 @@ function toolRow(item, links, onToggle) {
       break;
     }
     default:
-      title ??= item.type.replaceAll("_", " ");
+      title ??= noteText(item);
   }
   const took = item.startedAt && item.completedAt ? seconds(item.startedAt, item.completedAt) : 0;
   if (stopped && !resolution?.note) meta = stopped === title ? null : stopped;
@@ -920,10 +920,8 @@ function workRow(item) {
   const reply =
     resolution?.note ??
     (asked ? formatAnswers(item.questionAnswer?.answers ?? resolution?.answers) : null);
-  const line = row({ key: "work-" + item.id, w: "full", minH: 24, gap: 6, align: "center" }, [
-    row({ w: 24, h: 24, center: true, shrink: false }, [
-      icon(asked ? "comment" : (requestSymbols[item.requestKind] ?? "lock"), "icon-weak", 14),
-    ]),
+  const symbol = asked ? "comment" : (requestSymbols[item.requestKind] ?? "lock");
+  const line = workLine({ key: "work-" + item.id }, symbol, [
     label(verb, "control", {
       key: "work-verb-" + item.id,
       color: failed ? "status-danger" : "text-weaker",
@@ -940,7 +938,7 @@ function workRow(item) {
   if (!reply) return line;
   return col({ key: "answered-" + item.id, w: "full", gap: 2 }, [
     line,
-    label(reply, "control", { color: "text-strong", wrap: true, pl: 30 }),
+    label(reply, "control", { color: "text-strong", wrap: true, pl: 20 }),
   ]);
 }
 
@@ -999,6 +997,107 @@ function noticeRow(items, links, onToggle) {
   return col({ key: "work-log-" + item.id, w: "full", gap: 4 }, items.map(workRow));
 }
 
+const workWords = {
+  command: { symbol: "terminal", verb: "ran", noun: "command" },
+  read: { symbol: "file", verb: "read", noun: "file" },
+  edit: { symbol: "rename", verb: "edited", noun: "file" },
+  search: { symbol: "find", title: "searched files" },
+  web: { symbol: "globe", title: "searched the web" },
+  plan: { symbol: "details", title: "updated the plan" },
+  agent: { symbol: "agent", verb: "started", noun: "agent" },
+  thread: { symbol: "comment", verb: "created", noun: "thread" },
+  tool: { symbol: "hammer", verb: "used", noun: "tool" },
+};
+const workKinds = {
+  command_execution: "command",
+  file_change: "edit",
+  file_search: "search",
+  web_search: "web",
+  todo_list: "plan",
+  subagent: "agent",
+  thread_created: "thread",
+};
+
+function workKind(item) {
+  if (item.type !== "dynamic_tool") return workKinds[item.type];
+  const name = item.toolName ?? item.title ?? "";
+  if (item.viewedImagePath || /^read\b/i.test(name)) return "read";
+  return /^(grep|glob)\b/i.test(name) ? "search" : "tool";
+}
+
+function noteText(item) {
+  const text = item.title ?? item.message ?? item.summary ?? item.type.replaceAll("_", " ");
+  return text.split("\n", 1)[0];
+}
+
+function summarizeWork(all) {
+  const items = all.filter(workKind);
+  if (!items.length) return { symbol: "info", text: noteText(all.at(-1)) };
+  const running = items.findLast((item) => item.tracking || item.status === "running");
+  if (running) {
+    const name = running.title ?? running.input ?? running.toolName;
+    return {
+      symbol: workWords[workKind(running)].symbol,
+      text: typeof name === "string" ? "Running · " + name.split("\n", 1)[0] : "Running",
+    };
+  }
+  const counts = new Map();
+  for (const item of items) counts.set(workKind(item), (counts.get(workKind(item)) ?? 0) + 1);
+  const parts = Array.from(counts, ([kind, count]) => {
+    const { title, verb, noun } = workWords[kind];
+    return title ?? verb + " " + count + " " + noun + (count === 1 ? "" : "s");
+  });
+  const last = parts.pop();
+  const text = parts.length ? parts.join(", ") + " and " + last : last;
+  return {
+    symbol: counts.size === 1 ? workWords[counts.keys().next().value].symbol : "hammer",
+    text: text[0].toUpperCase() + text.slice(1),
+  };
+}
+
+function workLine(props, symbol, children, expanded) {
+  return row({ w: "full", h: 22, gap: 6, align: "center", shrink: false, ...props }, [
+    icon(symbol, "text-weaker", 14),
+    ...children,
+    expanded === undefined
+      ? null
+      : row({ w: 12, h: 12, center: true, shrink: false, rotate: expanded ? 90 : 0 }, [
+          icon("right", "text-weaker", 11),
+        ]),
+  ]);
+}
+
+function toolsLine(items, open, props) {
+  const { symbol, text } = summarizeWork(items);
+  return workLine(
+    { label: text, ...props },
+    symbol,
+    [
+      label(text, "control", { color: "text-weak", minW: 0, truncate: true }),
+      toolTime(items.find((item) => item.tracking)),
+    ],
+    open,
+  );
+}
+
+function toolGroup(items, links, onToggle) {
+  const key = "tools-" + items[0].id;
+  const open = opened.has(key);
+  return col({ key: "group-" + items[0].id, w: "full", gap: 8, shrink: false }, [
+    toolsLine(items, open, {
+      key,
+      role: "button",
+      focusable: true,
+      onPress: () => {
+        if (open) opened.delete(key);
+        else opened.add(key);
+        onToggle();
+      },
+    }),
+    open ? toolCard(items, links, onToggle) : null,
+  ]);
+}
+
 function thoughtRow(item, links, onToggle) {
   const thinking = item.streaming || item.status === "running";
   const text = item.text.trim();
@@ -1010,34 +1109,28 @@ function thoughtRow(item, links, onToggle) {
     .replaceAll(/[*_`#]/g, "")
     .trim();
   return col({ key: "thought-block-" + item.id, w: "full", gap: 8, shrink: false }, [
-    row(
+    workLine(
       {
         key: "thought-" + item.id,
         role: "button",
         focusable: true,
         label: expanded ? "Hide thought" : "Show thought",
-        w: "full",
-        h: 22,
-        gap: 6,
-        align: "center",
         onPress: () => {
           if (expanded) openedTools.delete(item.id);
           else openedTools.add(item.id);
           onToggle();
         },
       },
+      "thought",
       [
-        icon("thought", "text-weaker", 14),
         label(expanded ? title : line, "control", {
           color: "text-weak",
           minW: 0,
           truncate: true,
         }),
         expanded && took ? label(duration(took), "reference", { shrink: false }) : null,
-        row({ w: 12, h: 12, center: true, shrink: false, rotate: expanded ? 90 : 0 }, [
-          icon("right", "text-weaker", 11),
-        ]),
       ],
+      expanded,
     ),
     expanded
       ? col({ w: "full", pl: 20 }, [
@@ -1363,7 +1456,7 @@ function workBlocks(items) {
 
 function drawBlock(block, links, onToggle) {
   if (block.notice) return noticeRow(block.tools, links, onToggle);
-  if (block.tools) return toolCard(block.tools, links, onToggle);
+  if (block.tools) return toolGroup(block.tools, links, onToggle);
   if (block.thought) return thoughtRow(block.thought, links, onToggle);
   if (block.plan) return planCard(block.plan, links, onToggle);
   if (block.surface) {
@@ -2322,10 +2415,8 @@ function drawRow(entry, first, last, threadId, links) {
   }
   if (entry.notice) return fold(frame, [centered(noticeRow(entry.tools, links, bumpRow))]);
   const open = opened.has(entry.key);
-  const count = entry.tools?.length;
-  const current = entry.tools?.find((item) => item.tracking);
-  const title = count
-    ? count + (count === 1 ? " tool call" : " tool calls")
+  const title = entry.tools
+    ? summarizeWork(entry.tools).text
     : entry.worked
       ? "Worked for " + entry.worked
       : "Work";
@@ -2347,28 +2438,21 @@ function drawRow(entry, first, last, threadId, links) {
     },
     [
       centered(
-        row(
-          {
-            gap: 4,
-            h: 22,
-            align: "center",
-            shrink: false,
-          },
-          [
-            label(title, "control", { color: "text-weaker" }),
-            open ? null : toolTime(current),
-            row({ w: 12, h: 12, center: true, rotate: open ? 90 : 0 }, [
-              icon("right", "text-weaker", 12),
+        entry.tools
+          ? toolsLine(entry.tools, open)
+          : row({ gap: 4, h: 22, align: "center", shrink: false }, [
+              label(title, "control", { color: "text-weaker" }),
+              row({ w: 12, h: 12, center: true, rotate: open ? 90 : 0 }, [
+                icon("right", "text-weaker", 12),
+              ]),
             ]),
-          ],
-        ),
         { key: entry.key, role: "button", focusable: true, label: title },
       ),
       ...(open
         ? [
             centered(
               col(
-                { w: "full", gap: 12, pt: 12 },
+                { w: "full", gap: 12, pt: entry.tools ? 8 : 12 },
                 entry.tools
                   ? [toolCard(entry.tools, links, bumpRow)]
                   : workBlocks(entry.fold).map((b) => drawBlock(b, links, bumpRow)),
@@ -2556,7 +2640,7 @@ function rowDrawn(entry, index, count, detail) {
     const current = entry.tools.find((item) => item.tracking);
     return [
       "tools",
-      entry.tools.length,
+      summarizeWork(entry.tools).text,
       current?.id ?? null,
       current?.startedAt ?? null,
       first,

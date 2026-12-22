@@ -5456,6 +5456,8 @@ mod tests {
         assert!(rt.find("tool-c").is_none());
         rt.click("fold-r");
         rt.frame(0.5);
+        rt.click("tools-c");
+        rt.frame(0.5);
         assert!(shows(&rt, "Approved"));
         assert!(shows(&rt, "5s"));
         assert_eq!(

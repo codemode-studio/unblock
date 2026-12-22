@@ -2502,6 +2502,8 @@ flowchart LR
     rt.frame(0.3);
 
     // Expand command_execution and todo_list rows
+    rt.click("tools-cmd1");
+    rt.frame(0.3);
     rt.click("tool-cmd1");
     rt.frame(0.4);
     assert!(
@@ -4447,12 +4449,15 @@ fn a_finished_run_folds_its_work_and_shows_thoughts_outside_tool_cards() {
         &stream,
         json!({"kind":"snapshot","projection":{
             "runs":[{"id":"r","status":"completed","startedAt":"2026-12-21T10:00:00Z","completedAt":"2026-12-21T10:00:17Z"}],
+            "runtimeRequests":[{"id":"q","decision":"decline"}],
             "visibleTurnItems":[
                 item("ask","user_message",json!({"text":"Explain this project"})),
                 item("t1","reasoning",json!({"title":"Thinking","text":"Read the docs first."})),
                 item("m1","assistant_message",json!({"text":"Reading the main docs."})),
                 item("c1","command_execution",json!({"input":"cat README.md","output":"# Unblock"})),
                 item("c2","dynamic_tool",json!({"title":"Read ARCHITECTURE.md","input":{"file_path":"ARCHITECTURE.md"}})),
+                item("n1","system_notice",json!({"message":"Reconnected to the server."})),
+                item("no","approval_request",json!({"requestId":"q","requestKind":"command","prompt":"Run `rm -rf dist`?"})),
                 item("t2","reasoning",json!({"title":"Thinking","text":"Keep it brief.\n\nThen mention the phone app."})),
                 item("m2","assistant_message",json!({"text":"Unblock is a development environment."}))
             ]
@@ -4473,8 +4478,25 @@ fn a_finished_run_folds_its_work_and_shows_thoughts_outside_tool_cards() {
             .all(|e| !e.path.contains("/tool-card-") || !e.path.contains("thought-")),
         "a thought sits outside the tool card"
     );
-    assert!(rt.find("tool-c1").is_some() && rt.find("tool-c2").is_some());
+    assert!(shows(&rt, "Ran 1 command and read 1 file"));
     assert!(shows(&rt, "Read the docs first."));
+    let icon_and_text = |row: &str| {
+        let inside = format!("/{row}/");
+        let mut parts: Vec<_> = rt
+            .elements()
+            .into_iter()
+            .filter(|e| e.path.contains(&inside) && (e.role == "icon" || e.text.is_some()))
+            .map(|e| (e.rect[0], e.rect[2]))
+            .collect();
+        parts.sort_by(|a, b| a.0.total_cmp(&b.0));
+        (parts[0].0, parts[1].0 - parts[0].0 - parts[0].1)
+    };
+    for line in ["work-no", "tools-c1"] {
+        assert_eq!(icon_and_text(line), icon_and_text("thought-t1"), "{line}");
+    }
+    rt.click("tools-c1");
+    rt.frame(0.5);
+    assert!(rt.find("tool-c1").is_some() && rt.find("tool-c2").is_some());
     assert!(!shows(&rt, "Then mention the phone app."));
     rt.click("thought-t2");
     rt.frame(0.5);

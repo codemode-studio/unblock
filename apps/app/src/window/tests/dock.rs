@@ -210,7 +210,7 @@ fn resolved_approvals_are_work_rows_and_an_interrupt_is_a_divider() {
             "{id} must not be a card"
         );
         assert!(rt.find(&format!("tool-card-{id}")).is_none());
-        assert_eq!(row.rect[3], 24.);
+        assert_eq!(row.rect[3], 22.);
     }
     assert!(!shows(&rt, "Approved") && !shows(&rt, "Interrupted"));
     let ran = rect(&rt, "work-ran");
