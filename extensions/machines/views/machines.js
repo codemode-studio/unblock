@@ -30,6 +30,7 @@ const {
   toolbarLayout,
   segments,
   windowDrag,
+  control,
 } = require("./view");
 const { ago } = require("./time");
 
@@ -146,6 +147,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
   let panel = null;
   let options = null;
   let removing = null;
+  let renewal;
 
   function dismiss() {
     panel = null;
@@ -223,6 +225,12 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
   }
 
   function receive(frame) {
+    const handled = apply(frame);
+    if (handled) shareLink();
+    return handled;
+  }
+
+  function apply(frame) {
     if (frame.id === routesKey && routesKey) {
       if (!frame.chunk) routesKey = null;
       else if (machine) {
@@ -307,12 +315,15 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
       if (panel === target) {
         panel.pairing = frame.result;
         panel.copied = null;
+        clearTimeout(renewal);
+        renewal = setTimeout(shareLink, Math.max(0, frame.result.expiresAt - Date.now()));
       }
     } else if (action === "revokeInvitation") {
       shared = null;
       if (panel === target) {
         panel.pairing = null;
         if (panel.replace) run("pair", { level: panel.level });
+        else panel.stopped = true;
       }
     } else if (action === "link") {
       refresh();
@@ -338,6 +349,31 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
       panel.pairing = shared;
       panel.level = shared.level;
     }
+    shareLink();
+  }
+
+  function shareRoute() {
+    const entries = routeOptions();
+    return (
+      entries.find((r) => r.id === panel.route) ??
+      entries.find((r) => r.address && r.id !== "host") ??
+      entries.find((r) => r.address) ??
+      entries[0]
+    );
+  }
+
+  function shareLink() {
+    if (panel?.anchor !== "machines-pair" || panel.stopped || panel.error) return;
+    if (pending || !ctx.connected || !shareRoute().address) return;
+    const invitation = panel.pairing;
+    if (!(invitation?.expiresAt > Date.now())) return run("pair", { level: panel.level });
+    if (invitation.level === panel.level) return;
+    if (!invitation.invitationId) {
+      panel.error = "This kernel can’t revoke links. Wait for the current link to expire.";
+      return;
+    }
+    panel.replace = true;
+    run("revokeInvitation", { invitationId: invitation.invitationId });
   }
 
   function panelSecret(key, title, text, style = "reference", wrap = false) {
@@ -369,7 +405,12 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
         choices,
         panel.level,
         (level) => {
-          if (!pending) panel.level = level;
+          if (panel.anchor === "machines-pair") {
+            panel.level = level;
+            panel.error = null;
+            panel.stopped = false;
+            shareLink();
+          } else if (!pending) panel.level = level;
         },
         "machines-level",
         true,
@@ -427,11 +468,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
     const valid = invitation && invitation.expiresAt > Date.now();
     const changed = valid && invitation.level !== panel.level;
     const entries = routeOptions();
-    const current =
-      entries.find((r) => r.id === panel.route) ??
-      entries.find((r) => r.address && r.id !== "host") ??
-      entries.find((r) => r.address) ??
-      entries[0];
+    const current = shareRoute();
     const endpoint = current.address?.url;
     const tail = current.id === "tail" || current.id === "dns";
     const settingId = tail ? "tailscale.expose" : "machines.listen";
@@ -462,17 +499,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
         ? "unblock://pair?url=" + encodeURIComponent(endpoint) + "#" + invitation.code
         : null;
     const until = valid ? new Date(invitation.expiresAt) : null;
-    function generate() {
-      if (busy || !endpoint) return;
-      if (valid && !invitation.invitationId) {
-        form.error = "This kernel can’t revoke links. Wait for the current link to expire.";
-        return;
-      }
-      if (valid && invitation.invitationId) {
-        form.replace = true;
-        run("revokeInvitation", { invitationId: invitation.invitationId });
-      } else run("pair", { level: form.level });
-    }
+    const waiting = endpoint && !link && !form.error && !form.stopped;
     function connect() {
       if (busy) return;
       const value = (form.text ?? "").trim();
@@ -544,7 +571,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
         ),
       ),
       box({ h: 2 }),
-      link
+      link || waiting
         ? row(
             {
               w: "full",
@@ -563,53 +590,45 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
                 truncate: true,
                 size: 11,
               }),
-              toolbarActions([
-                copy("link", "Copy link", link, "copy"),
-                copy("code", "Copy code", invitation.code),
-              ]),
+              link
+                ? toolbarActions([
+                    copy("link", "Copy link", link, "copy"),
+                    copy("code", "Copy code", invitation.code),
+                  ])
+                : null,
             ],
           )
         : row({ w: "full", align: "center", gap: toolbarLayout.groupGap }, [
             label(
-              changed && endpoint
-                ? "The old link will stop working."
-                : !endpoint
-                  ? canEnable
-                    ? current.id === "lan"
-                      ? "Listen on all network interfaces."
-                      : "Sharing is off."
-                    : tail && routeStatus?._tag === "Unavailable"
-                      ? routeStatus.message
-                      : tail && routeStatus?._tag === "Off" && routesKey
-                        ? "Starting Tailscale…"
-                        : "No address available."
-                  : invitation
-                    ? "Link expired."
-                    : "One use · 5 minutes",
+              !endpoint
+                ? canEnable
+                  ? current.id === "lan"
+                    ? "Listen on all network interfaces."
+                    : "Sharing is off."
+                  : tail && routeStatus?._tag === "Unavailable"
+                    ? routeStatus.message
+                    : tail && routeStatus?._tag === "Off" && routesKey
+                      ? "Starting Tailscale…"
+                      : "No address available."
+                : "One use · 5 minutes",
               "meta",
               { grow: 1, minW: 0, wrap: true },
             ),
             toolbarActions([
-              changed
-                ? button({
-                    key: "machines-discard",
-                    title: "Discard",
-                    compact: true,
-                    onPress: () => {
-                      form.level = invitation.level;
-                    },
-                  })
-                : null,
               endpoint
                 ? button({
                     key: "machines-generate",
-                    title: changed ? "Replace link" : "Create link",
+                    title: "Create link",
                     symbol: "link",
                     showTitle: true,
                     primary: true,
                     compact: true,
                     disabled: busy,
-                    onPress: generate,
+                    onPress: () => {
+                      form.error = null;
+                      form.stopped = false;
+                      shareLink();
+                    },
                   })
                 : button({
                     key: "machines-network-settings",
@@ -641,7 +660,9 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
       [
         link
           ? image({ src: "qr:" + link, size, radius: radius.lg }, [icon("link")])
-          : icon("lock", "icon-weak", 22),
+          : waiting
+            ? null
+            : icon("lock", "icon-weak", 22),
       ],
     );
     return dialog(
@@ -873,7 +894,6 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
                 symbol: "close",
                 title: "Close",
                 onPress: dismiss,
-                size: 22,
               }),
             ]),
         col(
@@ -1350,7 +1370,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
                     key: "machines-refresh",
                     title: "Check linked machines",
                     symbol: "reload",
-                    size: 28,
+                    size: control.h,
                     disabled: !!linksKey || !!pending || !ctx.connected,
                     onPress: () => {
                       dismiss();

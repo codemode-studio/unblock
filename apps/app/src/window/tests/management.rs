@@ -375,23 +375,12 @@ fn management_sharing_starts_read_only_and_approval_requires_a_revealed_phrase()
     rt.frame(0.2);
     assert!(rt.find("pair-kind").is_none());
     assert!(rt.find("machines-level-auto").is_none());
-    for level in [
-        "read-only",
-        "approval-required",
-        "auto-accept-edits",
-        "full-access",
-    ] {
-        let key = format!("machines-level-{level}");
-        assert!(element(&rt, &key).focusable);
-        rt.click(&key);
-        rt.frame(0.2);
-    }
-    rt.click("machines-level-read-only");
-    rt.frame(0.2);
-    assert!(rx.try_recv().is_err());
-    rt.click("machines-generate");
     let pair = next_page_rpc(&rx, "machines.pair");
     assert_eq!(pair["params"]["input"], json!({"level":"read-only"}));
+    assert!(
+        rt.find("machines-generate").is_none(),
+        "Share makes its link without being asked"
+    );
     reply(
         &mut rt,
         &pair,
@@ -406,8 +395,19 @@ fn management_sharing_starts_read_only_and_approval_requires_a_revealed_phrase()
     rt.click("machines-level-full-access");
     rt.frame(0.2);
     assert!(rt.find("machines-copy-link").is_none());
-    rt.click("machines-discard");
-    rt.frame(0.2);
+    let replaced = next_page_rpc(&rx, "machines.revokeInvitation");
+    assert_eq!(
+        replaced["params"]["input"],
+        json!({"invitationId":"sample-id"})
+    );
+    reply(&mut rt, &replaced, json!({"revoked":true}));
+    let pair = next_page_rpc(&rx, "machines.pair");
+    assert_eq!(pair["params"]["input"], json!({"level":"full-access"}));
+    reply(
+        &mut rt,
+        &pair,
+        json!({"level":"full-access","code":"second-pairing-code","invitationId":"second-id","expiresAt":4102444800000_i64,"url":"https://tailnet.example"}),
+    );
     assert!(rt.find("machines-copy-link").is_some());
     rt.click("machine-close");
     rt.frame(0.2);
@@ -417,11 +417,13 @@ fn management_sharing_starts_read_only_and_approval_requires_a_revealed_phrase()
     let revoke = next_page_rpc(&rx, "machines.revokeInvitation");
     assert_eq!(
         revoke["params"]["input"],
-        json!({"invitationId":"sample-id"})
+        json!({"invitationId":"second-id"})
     );
     reply(&mut rt, &revoke, json!({"revoked":true}));
     rt.frame(0.2);
     assert!(rt.find("machines-copy-code").is_none());
+    assert!(rx.try_recv().is_err(), "a revoked link stays revoked");
+    assert!(rt.find("machines-generate").is_some());
     rt.click("machine-close");
     rt.frame(0.2);
     deliver(
