@@ -117,21 +117,17 @@ describe("setting up a machine over SSH", () => {
     },
   );
 
-  it(
-    "switches a machine set up with an older release to this one",
-    SLOW,
-    async () => {
-      const older = host("older");
-      started.push(older.home);
-      NodeFS.mkdirSync(NodePath.join(older.root, "releases", "0ld"));
-      NodeFS.writeFileSync(NodePath.join(older.root, "releases", "0ld.complete"), "");
-      NodeFS.symlinkSync("releases/0ld", NodePath.join(older.root, "current"));
-      NodeFS.writeFileSync(NodePath.join(older.root, "install.json"), "{}");
-      const here = await startKernel("updating");
-      await here.run(invoke("ssh.provision", { host: "older", level: "full-access" }));
-      expect(NodeFS.readlinkSync(NodePath.join(older.root, "current"))).toBe(`releases/${head}`);
-    },
-  );
+  it("switches a machine set up with an older release to this one", SLOW, async () => {
+    const older = host("older");
+    started.push(older.home);
+    NodeFS.mkdirSync(NodePath.join(older.root, "releases", "0ld"));
+    NodeFS.writeFileSync(NodePath.join(older.root, "releases", "0ld.complete"), "");
+    NodeFS.symlinkSync("releases/0ld", NodePath.join(older.root, "current"));
+    NodeFS.writeFileSync(NodePath.join(older.root, "install.json"), "{}");
+    const here = await startKernel("updating");
+    await here.run(invoke("ssh.provision", { host: "older", level: "full-access" }));
+    expect(NodeFS.readlinkSync(NodePath.join(older.root, "current"))).toBe(`releases/${head}`);
+  });
 
   it(
     "refuses an agent, a paired device and a linked machine before it runs ssh",
