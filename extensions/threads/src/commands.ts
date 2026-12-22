@@ -139,7 +139,9 @@ const Create = Command.make("threads.create", {
       }),
     ),
     requestId: Schema.optional(
-      ClientId.annotate({ description: "Retry with the same id to get the same thread." }),
+      ClientId.annotate({
+        description: "Retry with the same id and input to get the same thread.",
+      }),
     ),
   }),
   output: Schema.Struct({
@@ -1131,7 +1133,7 @@ export const register = Effect.fnUntraced(function* (
     }).pipe(Effect.scoped, withoutHooksFor(caller));
 
   yield* Command.handle(Create, (input, caller) => {
-    const { requestId } = input;
+    const { requestId, ...asked } = input;
     if (requestId === undefined) {
       return create(input, caller, {
         threadId: ThreadId.make(newId("thread")),
@@ -1141,13 +1143,22 @@ export const register = Effect.fnUntraced(function* (
     const id = digest("create", ownerOf(caller), requestId);
     const ids = {
       threadId: ThreadId.make(`thread:${id}`),
-      commandId: CommandId.make(`create:${id}`),
+      commandId: CommandId.make(`create:${id}:${digest(JSON.stringify(asked))}`),
     };
     return creating.withLock(
       ids.threadId,
-      Effect.flatMap(threads.hasReceipt(ids.commandId), (made) =>
-        made ? alreadyCreated(ids.threadId, ids.commandId, caller) : create(input, caller, ids),
-      ),
+      Effect.gen(function* () {
+        if (yield* threads.hasReceipt(ids.commandId)) {
+          return yield* alreadyCreated(ids.threadId, ids.commandId, caller);
+        }
+        const other = yield* threads.getThreadShell(ids.threadId).pipe(Effect.mapError(failure));
+        if (other !== null) {
+          return yield* refuse(
+            "This requestId already started a thread from different input. Use a new requestId for another thread.",
+          );
+        }
+        return yield* create(input, caller, ids);
+      }),
     );
   });
 

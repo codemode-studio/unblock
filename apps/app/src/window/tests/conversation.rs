@@ -4778,3 +4778,69 @@ fn a_diff_cut_at_its_limit_loads_the_files_it_left_out() {
         assert!(rx.try_recv().is_err());
     }
 }
+
+#[test]
+fn a_lost_message_refused_after_a_newer_one_was_sent_keeps_its_text() {
+    let (mut rt, rx) = live_runtime();
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    let empty = json!({"kind":"snapshot","projection":{"runs":[],"visibleTurnItems":[]}});
+    let stream = connect(&mut rt, &rx);
+    deliver(&mut rt, &stream, empty.clone());
+    rt.click("composer-t");
+    rt.paste("First message");
+    press(&mut rt, rune::Key::Enter);
+    let first = rx.try_recv().unwrap();
+    offline(&mut rt);
+    let stream = connect_thread(&mut rt, &rx);
+    deliver(&mut rt, &stream, empty.clone());
+    let check = rx.try_recv().unwrap();
+    answer_projects(&mut rt, &rx);
+    reply(
+        &mut rt,
+        &check,
+        json!({"messageId":"sent:first","recorded":false}),
+    );
+    let again = rx.try_recv().expect("the first message goes out again");
+    assert_eq!(again["params"], first["params"]);
+
+    rt.click("composer-t");
+    rt.paste("Second message");
+    rt.frame(0.05);
+    press(&mut rt, rune::Key::Enter);
+    let second = rx.try_recv().expect("the second message goes out too");
+    assert_eq!(second["params"]["input"]["text"], "Second message");
+    offline(&mut rt);
+    let stream = connect_thread(&mut rt, &rx);
+    deliver(&mut rt, &stream, empty);
+    let checks: Vec<Value> = rx
+        .try_iter()
+        .filter(|call| call["params"]["id"] == "threads.checkSend")
+        .collect();
+    assert_eq!(checks.len(), 2, "both lost messages are looked for");
+    let check_of = |send: &Value| {
+        checks
+            .iter()
+            .find(|check| {
+                check["params"]["input"]["messageId"] == send["params"]["input"]["messageId"]
+            })
+            .unwrap()
+    };
+    reply(
+        &mut rt,
+        check_of(&second),
+        json!({"messageId":"sent:second","recorded":true}),
+    );
+    reply(
+        &mut rt,
+        check_of(&first),
+        json!({"messageId":"sent:first","recorded":false}),
+    );
+    refuse_resend(&mut rt, &rx, &first);
+    rt.frame(0.1);
+    assert_local_feedback(&rt, "send-warning", "Send refused again");
+    rt.click("copy-unsent");
+    rt.frame(0.1);
+    assert_eq!(clipboard.content().unwrap().text(), "First message");
+    assert!(rt.find("send-warning").is_none());
+}

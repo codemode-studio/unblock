@@ -3038,7 +3038,7 @@ describe("a thread in a Git repository", () => {
     SLOW,
     async () => {
       const scratch = scratchRepository("create-again");
-      const create = (requestId: string) =>
+      const create = (requestId: string, changed: object = {}) =>
         invoke<{ threadId: string; worktreePath: string; branch: string; sequence: number }>(
           "threads.create",
           {
@@ -3046,6 +3046,7 @@ describe("a thread in a Git repository", () => {
             modelSelection: { instanceId: "scripted", model: "scripted-model" },
             accessMode: "full-access",
             requestId,
+            ...changed,
           },
         );
       const result = await run(
@@ -3055,9 +3056,13 @@ describe("a thread in a Git repository", () => {
           });
           const later = yield* create("draft-1");
           const other = yield* create("draft-2");
+          const reused = yield* Effect.forEach(
+            [{ folder: null }, { modelSelection: { instanceId: "scripted", model: "another" } }],
+            (changed) => refusalOf(create("draft-1", changed)),
+          );
           yield* deleteThread(later.threadId);
           const deleted = yield* refusalOf(create("draft-1"));
-          return { all: [...together, later], other, deleted };
+          return { all: [...together, later], other, reused, deleted };
         }),
       );
       const [made] = result.all;
@@ -3070,6 +3075,11 @@ describe("a thread in a Git repository", () => {
       expect(result.all.map(same)).toEqual(result.all.map(() => same(made!)));
       expect(result.other.threadId).not.toBe(made?.threadId);
       expect(result.other.worktreePath).not.toBe(made?.worktreePath);
+      for (const reused of result.reused) {
+        expect(reused).toContain(
+          "This requestId already started a thread from different input. Use a new requestId for another thread.",
+        );
+      }
       expect(result.deleted).toContain("The thread this request started no longer exists.");
     },
   );

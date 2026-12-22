@@ -72,6 +72,8 @@ let loadError;
 const commandErrors = new Map();
 const unknownOutcome = "Connection lost. Check the thread before trying again.";
 const recoveries = new Map();
+/** Lost sends still being settled, or refused, that a newer send took the recovery's place of. */
+const overtaken = [];
 const RESENDS_MOST = 2;
 const kept = new Map();
 const KEPT_THREADS_MOST = 8;
@@ -508,9 +510,40 @@ function confirmed(threadId) {
   }
 }
 
+function overtake(threadId) {
+  const send = recoveries.get(threadId);
+  recoveries.delete(threadId);
+  if (send?.preview && !send.recorded) overtaken.push({ ...send, threadId, id: send.clientId });
+}
+
+function dropOvertaken(send) {
+  overtaken.splice(overtaken.indexOf(send), 1);
+}
+
+function settleOvertaken(send, frame) {
+  send.key = null;
+  if (frame.error && rpc.interrupted(frame.error)) return;
+  if (!frame.error && (frame.result?.recorded || frame.result?.delivery)) {
+    if (frame.result.delivery) markOccupied(send.threadId);
+    return dropOvertaken(send);
+  }
+  if (!frame.error && resend(send)) return;
+  send.reason = rpc.reason(frame.error, send.reason);
+  send.clientId = send.preview = null;
+  if (send.threadId === active) refresh();
+}
+
 function recoveryFor(threadId) {
   const send = recoveries.get(threadId);
-  if (!send || send.preview) return;
+  if (!send || send.preview) {
+    const refused = overtaken.find((each) => each.threadId === threadId && !each.clientId);
+    if (!refused) return;
+    return {
+      reason: refused.reason + (refused.reattach?.length ? " Attach the files again." : ""),
+      checking: false,
+      copy: copySubmission(refused.text, () => dropOvertaken(refused)),
+    };
+  }
   return {
     reason:
       send.edited && send.reattach?.length ? send.reason + " Attach the files again." : send.reason,
@@ -620,6 +653,12 @@ function reconnected() {
     send.checkOnReconnect = false;
     send.key = call("command.invoke", "threads.checkSend", { threadId, messageId: send.clientId });
   }
+  for (const send of overtaken) {
+    if (!send.checkOnReconnect) continue;
+    send.checkOnReconnect = false;
+    const { threadId, clientId: messageId } = send;
+    send.key = call("command.invoke", "threads.checkSend", { threadId, messageId });
+  }
   const creating = pendings.get("new");
   if (creating?.lost) {
     creating.lost = false;
@@ -630,7 +669,7 @@ function reconnected() {
 function submit(threadId, text, primary, reply) {
   if (pendings.has(threadId)) return;
   const key = threadId === "new" ? draftId : threadId;
-  if (!recoveries.get(key)?.edited) recoveries.delete(key);
+  if (!recoveries.get(key)?.edited) overtake(key);
   if (rollbackNotice?.threadId === threadId) rollbackNotice = null;
   find = null;
   const before = new Set();
@@ -1183,6 +1222,8 @@ function checkedDeletion(frame) {
 }
 
 function receive(frame) {
+  const settled = !frame.chunk && overtaken.find((send) => send.key && send.key === frame.id);
+  if (settled) return settleOvertaken(settled, frame);
   if (!frame.chunk && recoveries.size) {
     for (const [threadId, send] of recoveries) {
       if (!send.key || send.key !== frame.id) continue;
@@ -1559,7 +1600,7 @@ function offline() {
     } else if (QUEUE_COMMANDS.has(id)) queue.recordResult(threadId, id, unknownOutcome, text);
     else commandErrors.set(threadId, { reason: unknownOutcome, text });
   }
-  for (const send of recoveries.values()) {
+  for (const send of [...recoveries.values(), ...overtaken]) {
     send.key = null;
     send.checkOnReconnect = !!send.clientId;
   }
@@ -2173,6 +2214,8 @@ module.exports = {
         preview: !!send.preview,
       });
     }
+    for (const { threadId, id, text, clientId, reattach } of overtaken)
+      sends.push({ key: threadId + "#" + id, threadId, id, text, clientId, reattach });
     for (const submission of submissions.values()) {
       if (submission.messageId) continue;
       sends.push({
@@ -2221,6 +2264,21 @@ module.exports = {
         : send.reattach === true
           ? [""]
           : [];
+      if (typeof send.threadId === "string" && typeof send.id === "string") {
+        const { threadId, id } = send;
+        const preview = clientId ? { text, threadId, clientId } : null;
+        overtaken.push({
+          threadId,
+          id,
+          text,
+          clientId,
+          preview,
+          reattach,
+          checkOnReconnect: !!clientId,
+          reason: unknownOutcome,
+        });
+        continue;
+      }
       if (send.preview && !clientId) {
         if (reattach.length) attachments.requireFiles(key, reattach);
         restore.push(restoreDraft(key, { text, reply }));
