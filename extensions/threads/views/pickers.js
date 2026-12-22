@@ -655,6 +655,7 @@ function modelSearch(first, inline) {
       col({ grow: 1, minW: 0 }, [
         textField({
           id: inline ? "setup-model-search" : "model-search-" + searches,
+          maxLines: 1,
           autoFocus: true,
           transient: true,
           downTo: first,

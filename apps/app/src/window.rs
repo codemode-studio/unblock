@@ -9167,7 +9167,10 @@ diff --git a/unresolved "b/\377"
         header_action(&mut rt, "options-rename");
         menu_check(&rx, "t");
         assert_eq!(focused(&rt).as_deref(), Some("rename-t"));
-        rt.paste("Discard this");
+        let line = rect(&rt, "rename-t")[3];
+        rt.paste("Discard this ".repeat(12));
+        rt.frame(0.2);
+        assert_eq!(rect(&rt, "rename-t")[3], line, "a long title stays on one line");
         press(&mut rt, rune::Key::Escape);
         rt.frame(0.3);
         assert!(rx.try_recv().is_err());

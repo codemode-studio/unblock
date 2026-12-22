@@ -579,6 +579,7 @@ function threadTitle(thread, invoke) {
   return col({ key: "rename-" + threadId + "-frame", grow: 1, minW: 0, maxW: 420 }, [
     textField({
       id: "rename-" + threadId,
+      maxLines: 1,
       placeholder: thread.title,
       initial: thread.title,
       selectAll: true,

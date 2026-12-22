@@ -1546,6 +1546,7 @@ function render(
             col({ key: "thread-editor", grow: 1, minW: 0 }, [
               textField({
                 id: "rename-" + key,
+                maxLines: 1,
                 placeholder: thread.title,
                 initial: thread.title,
                 selectAll: true,
@@ -1659,6 +1660,7 @@ function render(
             col({ key: "group-editor", grow: 1, minW: 0 }, [
               textField({
                 id: "rename-" + key,
+                maxLines: 1,
                 placeholder: title,
                 initial: title,
                 selectAll: true,

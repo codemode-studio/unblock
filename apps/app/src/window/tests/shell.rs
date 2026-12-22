@@ -906,6 +906,11 @@ fn sidebar_thread_right_click_opens_exact_header_thread_options_menu() {
     rt.click("options-rename");
     rt.frame(0.2);
     assert_eq!(focused(&rt).as_deref(), Some("rename-other"));
+    let line = rect(&rt, "rename-other")[3];
+    rt.paste("A long title ".repeat(12));
+    rt.frame(0.2);
+    assert_eq!(rect(&rt, "rename-other")[3], line, "a long title stays on one line");
+    chord(&mut rt, 'a', rune::Mods::default());
     rt.paste("Renamed from menu");
     press(&mut rt, rune::Key::Enter);
     rt.frame(0.2);
