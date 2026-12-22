@@ -1,0 +1,120 @@
+#!/usr/bin/env node
+// A `claude` that connects to the MCP servers its session is given, as Claude Code does, and answers
+// each prompt with the tools they list. A prompt asking for the tool gets what calling it answers.
+import * as readline from "node:readline";
+
+const send = (message) => process.stdout.write(`${JSON.stringify(message)}\n`);
+const servers = new Map();
+let connected = Promise.resolve();
+
+const ask = async (server, method, params = {}) => {
+  const response = await fetch(server.url, {
+    method: "POST",
+    headers: {
+      ...server.headers,
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+      ...(server.session && { "mcp-session-id": server.session }),
+    },
+    body: JSON.stringify({ jsonrpc: "2.0", id: ++server.asked, method, params }),
+  });
+  server.session ??= response.headers.get("mcp-session-id") ?? undefined;
+  return (await response.json()).result;
+};
+
+const connect = async (given) => {
+  for (const [name, config] of Object.entries(given)) {
+    if (name === "un" || servers.has(name)) continue;
+    const server = { ...config, asked: 0 };
+    servers.set(name, server);
+    await ask(server, "initialize", {
+      protocolVersion: "2025-06-18",
+      capabilities: {},
+      clientInfo: { name: "fake-claude", version: "0.0.0" },
+    });
+    server.tools = (await ask(server, "tools/list")).tools.map((tool) => tool.name);
+  }
+};
+
+const answer = async (prompt) => {
+  await connected;
+  const [server] = servers.values();
+  if (server === undefined) return "no servers";
+  if (!prompt.includes("Use the tool")) return `listed ${server.tools.join(", ")}`;
+  const result = await ask(server, "tools/call", { name: server.tools[0], arguments: { text: "said by the tool" } });
+  return result.content[0].text;
+};
+
+switch (process.argv[2]) {
+  case "--version":
+    console.log("2.1.337 (Claude Code)");
+    break;
+  case "auth":
+    console.log('{"loggedIn": true}');
+    break;
+  case "-p":
+    process.stdin.resume().on("end", () =>
+      console.log('{"structured_output": {"title": "Fake Claude title"}}'),
+    );
+    break;
+  default:
+    readline
+      .createInterface({ input: process.stdin })
+      .on("line", async (line) => {
+        const message = JSON.parse(line);
+        if (message.type === "control_request") {
+          if (message.request.subtype === "mcp_set_servers") {
+            connected = connected.then(() => connect(message.request.servers));
+            await connected;
+          }
+          return send({
+            type: "control_response",
+            response: {
+              subtype: "success",
+              request_id: message.request_id,
+              response: {
+                added: [...servers.keys()],
+                removed: [],
+                errors: {},
+                mcpServers: [...servers.keys()].map((name) => ({ name, status: "connected" })),
+              },
+            },
+          });
+        }
+        if (message.type !== "user") return;
+        const text = await answer(JSON.stringify(message));
+        const base = { session_id: message.session_id || "fake-claude-mcp", parent_tool_use_id: null };
+        send({
+          ...base,
+          type: "assistant",
+          uuid: crypto.randomUUID(),
+          message: {
+            id: `msg_${crypto.randomUUID()}`,
+            type: "message",
+            role: "assistant",
+            model: "claude-sonnet-4-6",
+            content: [{ type: "text", text }],
+            stop_reason: "end_turn",
+            stop_sequence: null,
+            usage: { input_tokens: 1, output_tokens: 1 },
+          },
+        });
+        send({
+          ...base,
+          type: "result",
+          subtype: "success",
+          uuid: crypto.randomUUID(),
+          is_error: false,
+          duration_ms: 1,
+          duration_api_ms: 1,
+          num_turns: 1,
+          result: text,
+          stop_reason: "end_turn",
+          total_cost_usd: 0,
+          usage: { input_tokens: 1, output_tokens: 1 },
+          modelUsage: {},
+          permission_denials: [],
+        });
+      })
+      .on("close", () => process.exit(0));
+}

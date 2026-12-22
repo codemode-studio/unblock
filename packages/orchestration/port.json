@@ -241,7 +241,7 @@
       "upstream": "apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts",
       "local": "src/orchestration/Adapters/ClaudeAdapter.ts",
       "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b",
-      "patch": "Drops the un_background_wait and send_to_user blocks and the pull-request linking text from Claude's system prompt: this build serves none of those tools. Adds the MCP session's agentDeviceEnvironment to the environment Claude Code starts with, so its shell commands carry the thread's credential for un. Pre-approves in a read-only sandbox the session's readOnlyTools, the kernel's tools a read-only caller may run, in place of upstream's list of its own tools. Formats real Claude stderr excerpts directly in startup/process exit errors and keeps stderr capture active mid-turn and on Windows, but never logs the stderr tail, where upstream logs it for an exit before the first answer: the process holds the thread's credential and the configured secrets from its start, and later output can hold what the agent's commands printed. Logs a failed query stream by the tags down its cause chain alone, since the errors' messages quote that stderr."
+      "patch": "Drops the un_background_wait and send_to_user blocks and the pull-request linking text from Claude's system prompt: this build serves none of those tools. Adds the MCP session's agentDeviceEnvironment to the environment Claude Code starts with, so its shell commands carry the thread's credential for un. Pre-approves in a read-only sandbox the session's readOnlyTools, the kernel's tools a read-only caller may run, in place of upstream's list of its own tools. Formats real Claude stderr excerpts directly in startup/process exit errors and keeps stderr capture active mid-turn and on Windows, but never logs the stderr tail, where upstream logs it for an exit before the first answer: the process holds the thread's credential and the configured secrets from its start, and later output can hold what the agent's commands printed. Logs a failed query stream by the tags down its cause chain alone, since the errors' messages quote that stderr. Points the routes of servers that start on first use at the gateway's own loopback listener, where upstream serves them beside its MCP endpoint."
     },
     {
       "upstream": "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterSupport.ts",
@@ -256,7 +256,8 @@
     {
       "upstream": "apps/server/src/orchestration-v2/Adapters/ClaudeStdio.ts",
       "local": "src/orchestration/Adapters/ClaudeStdio.ts",
-      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
+      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b",
+      "patch": "Leaves the thread's credential out of what a saved tool list is keyed by: it is new in every session, so no later session would find the list."
     },
     {
       "upstream": "apps/server/src/orchestration-v2/Adapters/ClaudeTaskOutputTail.ts",
@@ -1755,7 +1756,8 @@
     {
       "upstream": "apps/server/src/process/launchedChild.ts",
       "local": "src/process/launchedChild.ts",
-      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
+      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0",
+      "patch": "Allows 20 listeners on one event: a Claude session with servers that start on first use attaches 11 for its exit, and Node warns of a leak past 10."
     },
     {
       "upstream": "apps/server/src/processRunner.ts",

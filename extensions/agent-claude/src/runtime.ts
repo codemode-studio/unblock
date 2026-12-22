@@ -1,5 +1,6 @@
 import {
   type ClaudeSettings,
+  DEFAULT_SERVER_SETTINGS,
   DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER,
   type ModelSelection,
   type ServerProviderAuth,
@@ -17,6 +18,7 @@ import {
   makeClaudeEnvironment,
   mergeClaudeProcessEnvironment,
 } from "@unblock/orchestration/provider/Drivers/ClaudeHome";
+import * as ServerSettings from "@unblock/orchestration/serverSettings";
 import { makeClaudeTextGeneration } from "@unblock/orchestration/textGeneration/ClaudeTextGeneration";
 import { expandHomePath } from "@unblock/provider-core/server/pathExpansion";
 import type { ProviderUsageLimitsReport } from "@unblock/provider-core/server/snapshot";
@@ -27,11 +29,13 @@ import {
   spawnAndCollect,
 } from "@unblock/provider-core/server/snapshotProbe";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 
 import { DEFAULT_IDENTITY, type Identity, type Probed } from "./claude.ts";
 import { claudeHostEnvironment } from "./environment.ts";
@@ -193,11 +197,21 @@ export const adapterFor = (
   identity: Identity = DEFAULT_IDENTITY,
   scopedLimitNames?: Ref.Ref<ClaudeScopedLimitNames>,
   modelCatalog?: Effect.Effect<ClaudeModelCatalog>,
+  mcpOnFirstUse: Effect.Effect<boolean> = Effect.succeed(false),
 ) =>
   Effect.gen(function* () {
     const { environment: hostEnvironment, homePath } = yield* claudeHostEnvironment(
       settings.homePath,
     );
+    const layerQuerySettings = Layer.succeed(ServerSettings.ServerSettingsService, {
+      getSettings: Effect.map(mcpOnFirstUse, (mcpGatewayEnabled) => ({
+        ...DEFAULT_SERVER_SETTINGS,
+        mcpGatewayEnabled,
+      })),
+      updateSettings: ServerSettings.refuseUpdate,
+      streamChanges: Stream.empty,
+      subscribeChanges: Effect.succeed(Stream.empty),
+    });
     return yield* ClaudeAdapter.createClaudeAdapter(
       {
         instanceId: identity.id,
@@ -213,7 +227,7 @@ export const adapterFor = (
       },
     ).pipe(
       Effect.provideService(HostProcess.Environment, hostEnvironment),
-      Effect.provide(ClaudeAdapter.layerQueryRunner),
+      Effect.provide(ClaudeAdapter.layerQueryRunner.pipe(Layer.provide(layerQuerySettings))),
     );
   });
 

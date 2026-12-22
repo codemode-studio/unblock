@@ -98,6 +98,22 @@ const Instances = Setting.make("agent-claude.instances", {
   },
 });
 
+const McpOnFirstUse = Setting.make("agent-claude.mcpOnFirstUse", {
+  title: "Start Claude's MCP servers on first use",
+  description:
+    "New sessions start a program that Claude Code's own config names as an MCP server when Claude first calls one of its tools, once its tools are known. Off starts each one with every session. Servers added in Unblock always start on first use.",
+  schema: Schema.Boolean,
+  default: true,
+  ui: {
+    page: "providers",
+    sectionKey: "section.claude",
+    sectionOrder: 10,
+    order: 35,
+    scopes: ["user", "space", "machine"],
+    labelKey: "setting.mcpOnFirstUse.label",
+  },
+});
+
 const Refresh = Command.make("agent-claude.refresh", {
   title: "Check Claude Code again",
   description:
@@ -116,6 +132,7 @@ export default Extension.make({
     yield* Setting.declare(Program);
     yield* Setting.declare(LaunchArguments);
     yield* Setting.declare(Home);
+    yield* Setting.declare(McpOnFirstUse);
     yield* Setting.declare(Instances);
 
     const context = yield* Effect.context<Extension.Services>();
@@ -147,6 +164,10 @@ export default Extension.make({
 
     let catalog = BUNDLED_CLAUDE_MODEL_CATALOG;
     const modelCatalog = Effect.sync(() => catalog);
+    const mcpOnFirstUse = Setting.get(McpOnFirstUse).pipe(
+      Effect.provideContext(context),
+      Effect.orElseSucceed(() => false),
+    );
     let triggerRefresh: Effect.Effect<void> = Effect.void;
     const offer = (
       descriptor: Provider.Descriptor,
@@ -217,7 +238,14 @@ export default Extension.make({
         yield* ExtensionPoint.contribute(Provider.point, {
           descriptor,
           implementation: {
-            adapter: adapterFor(settings, usage.onUsageLimits, identity, names, modelCatalog),
+            adapter: adapterFor(
+              settings,
+              usage.onUsageLimits,
+              identity,
+              names,
+              modelCatalog,
+              mcpOnFirstUse,
+            ),
             textGeneration: textGenerationFor(settings, identity, modelCatalog),
             usageLimits: usage.usageLimits,
             usageChanges: usage.usageChanges,

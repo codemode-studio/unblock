@@ -9,5 +9,6 @@
   "setting.home.label": "Home folder",
   "setting.home.hint": "Sets CLAUDE_CONFIG_DIR for new sessions.",
   "setting.home.placeholder": "~/.claude",
-  "setting.home.sensitive": "Hidden path"
+  "setting.home.sensitive": "Hidden path",
+  "setting.mcpOnFirstUse.label": "Start MCP servers on first use"
 }

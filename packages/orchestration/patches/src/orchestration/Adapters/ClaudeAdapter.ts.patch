@@ -63,7 +63,22 @@
            return child;
          });
        let spawnedProcess: ClaudeSpawnedProcess | undefined;
-@@ -2185,19 +2205,15 @@ export const makeClaudeQueryRunner = (
+@@ -1965,10 +1985,12 @@ export const makeClaudeQueryRunner = (
+         routes &&
+         settings &&
+         (yield* settings.getSettings.pipe(Effect.orElseSucceed(() => undefined)));
++      const gatewayEndpoint =
++        gateway && current?.mcpGatewayEnabled ? yield* gateway.endpoint : undefined;
+       const stdio =
+-        routes && session && catalogDirectory && current?.mcpGatewayEnabled && originalServers
++        routes && session && catalogDirectory && current && gatewayEndpoint && originalServers
+           ? yield* prepareClaudeStdio({
+-              session,
++              session: { ...session, endpoint: gatewayEndpoint },
+               options: { ...queryOptions, mcpServers: originalServers },
+               cliMarker: platform !== "win32" ? cliId : undefined,
+               routes,
+@@ -2185,19 +2207,15 @@ export const makeClaudeQueryRunner = (
            Stream.catch((cause) =>
              Stream.fromEffect(
                Effect.gen(function* () {
@@ -89,7 +104,7 @@
                    });
                  }
                  return yield* queryRunnerError(
-@@ -2206,9 +2222,9 @@ export const makeClaudeQueryRunner = (
+@@ -2206,9 +2224,9 @@ export const makeClaudeQueryRunner = (
                      : conversationMissing ||
                          (!answered && stderrTail.includes(CLAUDE_CONVERSATION_NOT_FOUND))
                        ? new ClaudeConversationNotFoundError({ cause })
@@ -101,7 +116,7 @@
                              guidance: providerProcessExitGuidance(stderrTail),
                              cause,
                            })
-@@ -2813,23 +2829,6 @@ function splitClaudeSleepTimerSteps(tail: string): string[] | undefined {
+@@ -2813,23 +2831,6 @@ function splitClaudeSleepTimerSteps(tail: string): string[] | undefined {
  
  const LISTED_BACKGROUND_TASK_IDS_MAX = 256;
  
@@ -125,7 +140,7 @@
  // Claude reads a CLAUDE.md that names a missing browser CLI as the user asking for it, and installs it.
  const CLAUDE_BROWSER_INSTRUCTIONS = `${UNBLOCK_BROWSER_TOOL_INSTRUCTIONS.trim()} A browser tool that project docs name but that is not installed is no reason to switch: use preview, and do not install it.`;
  
-@@ -3037,15 +3036,12 @@ export function makeClaudeQueryOptions(input: {
+@@ -3037,15 +3038,12 @@ export function makeClaudeQueryOptions(input: {
          buildRuntimeInstructions({
            harness: "Claude Code",
            agentFeedback,
@@ -143,7 +158,7 @@
                (browserInstructions ? `\n${CLAUDE_BROWSER_INSTRUCTIONS}\n` : "") +
                (deviceInstructions
                  ? `\n${UNBLOCK_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH}\n`
-@@ -3136,30 +3132,6 @@ const readClaudeAppendSystemPromptFile = Effect.fnUntraced(function* (input: {
+@@ -3136,30 +3134,6 @@ const readClaudeAppendSystemPromptFile = Effect.fnUntraced(function* (input: {
  
  export const CLAUDE_UNBLOCK_MCP_TOOL_WILDCARD = "mcp__un__*";
  
@@ -174,7 +189,7 @@
  // The name this adapter registers Unblock's MCP server under, and so the one Claude gives for it.
  const CLAUDE_UNBLOCK_MCP_SERVER = "un";
  
-@@ -3184,7 +3156,7 @@ export function claudeMcpQueryOverrides(input: {
+@@ -3184,7 +3158,7 @@ export function claudeMcpQueryOverrides(input: {
    }
    const tools = session.tools ?? McpProviderSession.EMPTY_MCP_PROVIDER_SESSION_TOOLS;
    const mcpAllowedTools = input.readOnlySandbox
@@ -183,7 +198,7 @@
      : [CLAUDE_UNBLOCK_MCP_TOOL_WILDCARD];
    // The user's servers are not pre-approved: full access already skips the
    // prompt, so an allow rule would only bypass the modes that ask to approve.
-@@ -12080,7 +12052,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
+@@ -12080,7 +12054,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                providerSessionId: input.providerSessionId,
                providerThreadId: context.input.providerThread.id,
                providerTurnId: context.providerTurnId,
@@ -192,7 +207,7 @@
              });
            }
          });
-@@ -16072,16 +16044,19 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
+@@ -16072,16 +16046,19 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
              settings: adapterOptions.settings,
              promptSuggestions,
              ...(sdkSettings === undefined ? {} : { sdkSettings }),

@@ -225,9 +225,17 @@ export const adapterFor = (
   identity: Identity = DEFAULT_IDENTITY,
   scopedLimitNames?: Ref.Ref<ClaudeScopedLimitNames>,
   modelCatalog?: Effect.Effect<ClaudeModelCatalog>,
+  mcpOnFirstUse?: Effect.Effect<boolean>,
 ) =>
   Effect.flatMap(runtime, (loaded) =>
-    loaded.adapterFor(settings, onUsageLimits, identity, scopedLimitNames, modelCatalog),
+    loaded.adapterFor(
+      settings,
+      onUsageLimits,
+      identity,
+      scopedLimitNames,
+      modelCatalog,
+      mcpOnFirstUse,
+    ),
   );
 
 export const textGenerationFor = (

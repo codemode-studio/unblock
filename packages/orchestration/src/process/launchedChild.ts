@@ -46,6 +46,7 @@ class LaunchedChild extends NodeEvents.EventEmitter {
 
   constructor(stdio: LaunchOptions["stdio"]) {
     super();
+    this.setMaxListeners(20);
     this.stdio = stdio.map((mode) => (mode === "pipe" ? new NodeStream.PassThrough() : null));
   }
 

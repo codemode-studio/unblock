@@ -1985,10 +1985,12 @@ export const makeClaudeQueryRunner = (
         routes &&
         settings &&
         (yield* settings.getSettings.pipe(Effect.orElseSucceed(() => undefined)));
+      const gatewayEndpoint =
+        gateway && current?.mcpGatewayEnabled ? yield* gateway.endpoint : undefined;
       const stdio =
-        routes && session && catalogDirectory && current?.mcpGatewayEnabled && originalServers
+        routes && session && catalogDirectory && current && gatewayEndpoint && originalServers
           ? yield* prepareClaudeStdio({
-              session,
+              session: { ...session, endpoint: gatewayEndpoint },
               options: { ...queryOptions, mcpServers: originalServers },
               cliMarker: platform !== "win32" ? cliId : undefined,
               routes,

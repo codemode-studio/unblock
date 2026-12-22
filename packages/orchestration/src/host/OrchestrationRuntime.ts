@@ -34,6 +34,7 @@ import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
+import * as McpGateway from "../mcp/McpGateway.ts";
 import * as BackgroundCompactionService from "../orchestration/BackgroundCompactionService.ts";
 import * as CheckpointCaptureService from "../orchestration/CheckpointCaptureService.ts";
 import * as CheckpointRollbackService from "../orchestration/CheckpointRollbackService.ts";
@@ -121,6 +122,7 @@ export type AdapterHost =
   | Path.Path
   | SecureRandom.SecureRandom
   | IdAllocator.IdAllocatorV2
+  | McpGateway.McpGateway
   | McpProviderSessions.McpProviderSessions
   | ProviderInstallationGate.ProviderInstallationGate
   | ProviderEventLoggers.ProviderEventLoggers
@@ -453,6 +455,7 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
   const layerAdapterHost = Layer.mergeAll(
     layerContinuationRequests,
     IdAllocator.layer,
+    McpGateway.layer,
     McpProviderSessions.layer,
     ProviderInstallationGate.layer,
     Layer.succeed(
@@ -624,6 +627,7 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
         ProviderInstallationGate.layer,
         ThreadCommandExecutor.layer,
         ThreadViewers.layer,
+        McpGateway.layer,
         McpProviderSessions.layer,
         McpSessionRegistry.layer(options.mcp).pipe(
           Layer.provide(Layer.merge(ProjectionStore.layer, ProjectStore.layer)),
