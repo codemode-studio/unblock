@@ -4,8 +4,9 @@ name: Bench
 # lands on main, or whenever two commits need comparing. Pick the branch or
 # tag to measure in the "Run workflow" menu, or pass it to
 # `gh workflow run bench.yml --ref <branch>`. It runs for no push and no pull
-# request. A runner is a virtual machine on a shared host, so compare runs
-# from the same runner type only, and never with numbers from a laptop.
+# request. Each group of scenarios has a runner of its own, which measures both
+# commits. A runner is a virtual machine on a shared host, so compare runs from
+# the same runner type only, and never with numbers from a laptop.
 on:
   workflow_dispatch:
     inputs:
@@ -30,9 +31,13 @@ concurrency:
 
 jobs:
   bench:
-    name: Benchmarks
+    name: Benchmarks (${{ matrix.scenarios }})
+    strategy:
+      fail-fast: false
+      matrix:
+        scenarios: ${{ fromJSON(inputs.only && format('["{0}"]', inputs.only) || '["dispatch stream extensions store startup rpc cli mcp threads turn", "streaming", "fleet idle", "remote"]') }}
     runs-on: blacksmith-8vcpu-ubuntu-2404
-    timeout-minutes: 120
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
@@ -42,7 +47,7 @@ jobs:
         env:
           AGAINST: ${{ inputs.against }}
           PROFILE: ${{ inputs.profile }}
-          ONLY: ${{ inputs.only }}
+          ONLY: ${{ matrix.scenarios }}
         run: |
           against=${AGAINST:-$(git rev-parse HEAD^)}
           args=""
@@ -52,7 +57,7 @@ jobs:
           status=0
           vp run bench ab .scratch/bench/base . $args | tee "$RUNNER_TEMP/ab.txt" || status=$?
           {
-            echo "### $(git rev-parse --short HEAD) against $(git rev-parse --short "$against") ($PROFILE)"
+            echo "### $(git rev-parse --short HEAD) against $(git rev-parse --short "$against") ($PROFILE): $ONLY"
             echo
             grep '^|' "$RUNNER_TEMP/ab.txt" || echo "No table: see the log."
             echo
@@ -62,7 +67,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: bench-${{ github.sha }}
+          name: bench-${{ github.sha }}-${{ strategy.job-index }}
           path: .scratch/bench/ab-*/*.json
           include-hidden-files: true
           if-no-files-found: ignore

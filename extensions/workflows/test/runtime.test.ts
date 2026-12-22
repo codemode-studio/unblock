@@ -3,6 +3,7 @@ import * as NodePath from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import * as NodeURL from "node:url";
 
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -36,7 +37,7 @@ const noCalls = {
   watch: () => Stream.die("no stream here"),
 };
 
-const definedAs = (resumeAfter: ReadonlyArray<string>): Runtime.Defined => ({
+const definedAs = (resumeAfter: ReadonlyArray<Duration.Input>): Runtime.Defined => ({
   descriptor: {
     name: "naps",
     version: 1,

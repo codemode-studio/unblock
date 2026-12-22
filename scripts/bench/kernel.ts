@@ -21,7 +21,7 @@ import {
   inSequence,
   LOOP_FILE_ENV,
   type Measured,
-  SAMPLER_STOP_SIGNAL,
+  SAMPLER_SIGNAL,
   type Sizes,
 } from "./scenarios.ts";
 
@@ -253,10 +253,11 @@ const textWrites = (target: Kernel, threadId: string) => {
 
 /**
  * V8's memory reducer collects a process's heap in full about 30 and 39 seconds after it starts,
- * whatever the process does (a plain Node script shows the same), so a kernel is read as idle
- * only once those have passed.
+ * whatever the process does (a plain Node script shows the same). The bench's kernels run without
+ * it, and the idle scenario asks for that collection instead of waiting for it.
  */
-const SETTLED_AFTER_START_MS = 45_000;
+const KERNEL_FLAGS = ["--no-memory-reducer"];
+const SETTLE_MS = 1_000;
 
 /**
  * The loop delay is read over one window with the loop sampler on; then the sampler is stopped,
@@ -295,10 +296,8 @@ async function idle(target: Kernel, seconds: number): Promise<Measured> {
   };
   const sample = async () =>
     process.platform === "linux" ? { rssMB: rssMB(), cpu: cpuSeconds() } : psSample();
-  const sinceStart = performance.now() - target.spawnedAt;
-  await new Promise((resolve) =>
-    setTimeout(resolve, Math.max(1_000, SETTLED_AFTER_START_MS - sinceStart)),
-  );
+  if (fs.existsSync(target.loopFile)) await samplerSays(target, "collectedAt");
+  await new Promise((resolve) => setTimeout(resolve, SETTLE_MS));
   const windowStart = Date.now();
   await new Promise((resolve) => setTimeout(resolve, seconds * 1_000));
   const windowEnd = Date.now();
@@ -316,7 +315,7 @@ async function idle(target: Kernel, seconds: number): Promise<Measured> {
       ? [parsed.value.p99Ms]
       : [];
   });
-  if (fs.existsSync(target.loopFile)) await samplerStopped(target);
+  if (fs.existsSync(target.loopFile)) await samplerSays(target, "stoppedAt");
   const before = await sample();
   const startedAt = performance.now();
   await new Promise((resolve) => setTimeout(resolve, seconds * 1_000));
@@ -329,24 +328,24 @@ async function idle(target: Kernel, seconds: number): Promise<Measured> {
   };
 }
 
-/** Stops the kernel's loop sampler and resolves once it says it stopped. */
-const samplerStopped = (target: Kernel) =>
+/** Signals the kernel's loop sampler and resolves once it says it did what the signal asks for. */
+const samplerSays = (target: Kernel, answer: "collectedAt" | "stoppedAt") =>
   new Promise<void>((resolve, reject) => {
-    const stopped = () => fs.readFileSync(target.loopFile, "utf8").includes('"stoppedAt"');
+    const answered = () => fs.readFileSync(target.loopFile, "utf8").includes(`"${answer}"`);
     const watcher = fs.watch(target.loopFile, () => {
-      if (stopped()) finish();
+      if (answered()) finish();
     });
     const timer = setTimeout(() => {
       watcher.close();
-      reject(new Error("The kernel's loop sampler did not stop."));
+      reject(new Error(`The kernel's loop sampler never said "${answer}".`));
     }, 10_000);
     const finish = () => {
       watcher.close();
       clearTimeout(timer);
       resolve();
     };
-    process.kill(target.pid, SAMPLER_STOP_SIGNAL);
-    if (stopped()) finish();
+    process.kill(target.pid, SAMPLER_SIGNAL);
+    if (answered()) finish();
   });
 
 const kernelEnv = (checkout: string, folder: string, home: string): Record<string, string> => {
@@ -420,10 +419,11 @@ export const launchKernel = async (options: {
   const env = kernelEnv(checkout, folder, home);
   const loopFile = path.join(folder, "loop.ndjson");
   const spawnedAt = performance.now();
-  const started = await unOn(checkout, { env: { ...env, ...options.env?.(folder) } }, [
-    "serve",
-    "--detach",
-  ]);
+  const started = await ran(
+    process.execPath,
+    [...KERNEL_FLAGS, path.join(checkout, "apps", "cli", "src", "main.ts"), "serve", "--detach"],
+    { env: { ...env, ...options.env?.(folder) } },
+  );
   const readyMs = performance.now() - spawnedAt;
   if (started.status !== 0) throw new Error(`The kernel did not start: ${started.stderr.trim()}`);
   const line = started.stdout.trim().split("\n").at(-1) ?? "";
@@ -449,7 +449,7 @@ export const runOnKernel = async (context: Context) => {
       folder: path.join(work, name),
       scripted,
       env: (folder) => ({
-        NODE_OPTIONS: `--import=${SAMPLER}`,
+        NODE_OPTIONS: `--expose-gc --import=${SAMPLER}`,
         [LOOP_FILE_ENV]: path.join(folder, "loop.ndjson"),
       }),
     });

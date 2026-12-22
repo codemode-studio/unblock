@@ -15,8 +15,8 @@ concurrency:
 jobs:
   # macOS is a required check, so the workflow can't use paths-ignore: a
   # workflow that never starts leaves the check pending. A job skipped by its
-  # `if` passes instead. Linux runs for every change, since the format check
-  # reads Markdown too.
+  # `if` passes instead. The other jobs run for every change: the format check
+  # reads Markdown too, and unaffected tests replay from the task cache.
   changes:
     name: Changed files
     if: github.event_name == 'pull_request'
@@ -40,37 +40,30 @@ jobs:
             core.info(`${files.length} files, code changed: ${code}`);
             core.setOutput("code", code);
 
-  linux:
-    name: Linux (${{ matrix.arch }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: x86_64
-            runner: blacksmith-8vcpu-ubuntu-2404
-          - arch: arm64
-            runner: blacksmith-8vcpu-ubuntu-2404-arm
-    runs-on: ${{ matrix.runner }}
+  # These read the source and give the same answer on every platform, so they run on one.
+  checks:
+    name: Checks
+    runs-on: blacksmith-8vcpu-ubuntu-2404
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
       - uses: ./.github/actions/setup
+        with:
+          task-cache: "true"
       - name: Upstream commits
         id: upstream
-        if: matrix.arch == 'x86_64'
         run: |
           commits=$(grep -h '"commit"' packages/*/port.json | grep -o '[0-9a-f]\{40\}' | sort -u | tr '\n' ' ')
           echo "commits=$commits" >>"$GITHUB_OUTPUT"
           echo "key=upstream-$(printf '%s' "$commits" | sha256sum | cut -c1-16)" >>"$GITHUB_OUTPUT"
       - name: Restore upstream clone
         id: clone
-        if: matrix.arch == 'x86_64'
         uses: actions/cache@v4
         with:
           path: refs/src/t3code
           key: ${{ steps.upstream.outputs.key }}
       - name: Fetch upstream clone
-        if: matrix.arch == 'x86_64' && steps.clone.outputs.cache-hit != 'true'
+        if: steps.clone.outputs.cache-hit != 'true'
         env:
           COMMITS: ${{ steps.upstream.outputs.commits }}
         run: |
@@ -80,7 +73,30 @@ jobs:
       - name: Format and lint
         run: vp check
       - name: Typecheck
-        run: vp run typecheck
+        run: vp run --cache typecheck
+      - name: Tear
+        run: vp run tear
+      - name: Port verify
+        env:
+          PORT_SKIP_MISSING_CLONE: "0"
+        run: vp run port verify
+
+  linux:
+    name: Linux (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: blacksmith-32vcpu-ubuntu-2404
+          - arch: arm64
+            runner: blacksmith-32vcpu-ubuntu-2404-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+        with:
+          task-cache: "true"
       - name: Tests
         run: vp run test
       - name: Port-only tests
@@ -89,16 +105,10 @@ jobs:
         run: |
           git fetch -q --no-tags --depth=1 origin "$PORT_TESTS_BASE" || true
           node scripts/port-tests.ts
-      - name: Tear
-        run: vp run tear
-      - name: Port verify
-        env:
-          PORT_SKIP_MISSING_CLONE: ${{ matrix.arch == 'x86_64' && '0' || '1' }}
-        run: vp run port verify
 
   desktop:
     name: Desktop (Rust)
-    runs-on: blacksmith-8vcpu-ubuntu-2404
+    runs-on: blacksmith-16vcpu-ubuntu-2404
     timeout-minutes: 45
     defaults:
       run:
@@ -125,15 +135,12 @@ jobs:
     needs: changes
     # Pushes to main skip `changes` and always run.
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
-    runs-on: blacksmith-6vcpu-macos-27
+    runs-on: blacksmith-12vcpu-macos-27
     steps:
       - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
       - uses: ./.github/actions/setup
-      - name: Format and lint
-        run: vp check
-      - name: Typecheck
-        run: vp run typecheck
+        with:
+          task-cache: "true"
       - name: Tests
         run: vp run test
       - name: Port-only tests
@@ -142,9 +149,3 @@ jobs:
         run: |
           git fetch -q --no-tags --depth=1 origin "$PORT_TESTS_BASE" || true
           node scripts/port-tests.ts
-      - name: Tear
-        run: vp run tear
-      - name: Port verify
-        env:
-          PORT_SKIP_MISSING_CLONE: "1"
-        run: vp run port verify

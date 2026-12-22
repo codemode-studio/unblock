@@ -1,8 +1,11 @@
 import type { Profile } from "./report.ts";
 
 export const LOOP_FILE_ENV = "UNBLOCK_BENCH_LOOP_FILE";
-/** Stops the loop sampler in a kernel, so the idle CPU window does not count its wakeups. */
-export const SAMPLER_STOP_SIGNAL = "SIGUSR2";
+/**
+ * The first one a kernel gets collects its heap in full; the second stops the loop sampler, so
+ * the idle CPU window does not count its wakeups.
+ */
+export const SAMPLER_SIGNAL = "SIGUSR2";
 
 export type Measured = Readonly<Record<string, number>>;
 
@@ -81,7 +84,7 @@ export const PROFILES: Record<Profile, { readonly runs: number; readonly sizes: 
       fleetThreads: 300,
       fleetTurns: 100,
       fleetReads: 20,
-      idleSeconds: 5,
+      idleSeconds: 3,
       remoteCalls: 2_000,
       machinesCalls: 50,
     },
