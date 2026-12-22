@@ -43,7 +43,7 @@ case "$#:$*" in
     case "$3" in *[!0-9a-fA-F.:]* | "") forbidden "$@" ;; esac
     failing whois
     if [ ! -f "$state/whois/$3.json" ]; then
-      echo "no match for IP:port" >&2
+      echo "$(date '+%Y/%m/%d %H:%M:%S') peer not found" >&2
       exit 1
     fi
     cat "$state/whois/$3.json"
