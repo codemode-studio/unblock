@@ -1987,7 +1987,7 @@
       "upstream": "apps/server/src/vcs/CheckoutCloner.ts",
       "local": "src/vcs/CheckoutCloner.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169",
-      "patch": "No native dependency: drops the macOS clonefile branch through ffi-rs, so there is no cloner and the copy-on-write worktree cache stays off."
+      "patch": "No native dependency: macOS clones a folder through the system's Perl, whose syscall reaches clonefileat(2), instead of ffi-rs."
     },
     {
       "upstream": "apps/server/src/vcs/GitVcsDriver.ts",
@@ -2064,9 +2064,15 @@
       "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
     },
     {
+      "upstream": "apps/server/src/vcs/worktreeCheckoutCache.test.ts",
+      "local": "src/vcs/worktreeCheckoutCache.test.ts",
+      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
+    },
+    {
       "upstream": "apps/server/src/vcs/worktreeCheckoutCache.ts",
       "local": "src/vcs/worktreeCheckoutCache.ts",
-      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
+      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b",
+      "patch": "Clones four top-level entries at once, since each clone starts a process here: 20,000 files took about 0.55 s on an M-series Mac instead of 0.75 s, and sixteen at once was slower."
     },
     {
       "upstream": "apps/server/src/vcs/worktreeContentsWorker.ts",

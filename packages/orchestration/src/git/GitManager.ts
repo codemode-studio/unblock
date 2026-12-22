@@ -1,11 +1,11 @@
 // Stand-in for T3 Code's apps/server/src/git/GitManager.ts at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
-// Worktrees: creation in the worktrees folder the settings name, without the copy-on-write cache or a
-// code host to tell the base branch to. Submodules follow the settings' worktreeSubmodules alone, never a
-// project's unblock.json, and stay empty when it is unset. Status follows upstream's local and remote reads
-// and their one-second caches; a branch's pull request is what the host's PullRequestHost finds, and
-// none without one, and no pull request is known to have been checked out by the user. The stacked action
-// commits with the message it is given and pushes; it writes no message, makes no feature branch, opens
-// no pull request and reports no progress.
+// Worktrees: creation in the worktrees folder the settings name, from the copy-on-write cache where the
+// platform has one, without a code host to tell the base branch to. Submodules follow the settings'
+// worktreeSubmodules alone, never a project's unblock.json, and stay empty when it is unset. Status
+// follows upstream's local and remote reads and their one-second caches; a branch's pull request is what
+// the host's PullRequestHost finds, and none without one, and no pull request is known to have been
+// checked out by the user. The stacked action commits with the message it is given and pushes; it writes
+// no message, makes no feature branch, opens no pull request and reports no progress.
 
 import {
   GitManagerError,
@@ -395,7 +395,7 @@ export const layer = Layer.effect(
         return yield* git.createWorktree(input, {
           worktreesDirectory: yield* worktreesDirectory,
           ...options,
-          fastCheckout: false,
+          fastCheckout: true,
           submodules: options?.submodules ?? (yield* submodules),
         });
       }),

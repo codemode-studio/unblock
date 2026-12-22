@@ -1,0 +1,11 @@
+--- a/src/vcs/worktreeCheckoutCache.ts
++++ b/src/vcs/worktreeCheckoutCache.ts
+@@ -574,7 +574,7 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
+       yield* Effect.forEach(
+         yield* fileSystem.readDirectory(files),
+         (name) => clone(path.join(files, name), path.join(worktreePath, name)),
+-        { discard: true },
++        { discard: true, concurrency: 4 },
+       );
+       // Checked again: a file added during the clone would otherwise come along unnoticed.
+       if (!(yield* directoriesUnchanged(base))) return yield* reject(base);

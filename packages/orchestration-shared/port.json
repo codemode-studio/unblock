@@ -595,6 +595,11 @@
       "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
     },
     {
+      "upstream": "packages/shared/src/testing/symlinks.ts",
+      "local": "src/testing/symlinks.ts",
+      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
+    },
+    {
       "upstream": "packages/shared/src/themePalettes.ts",
       "local": "src/themePalettes.ts",
       "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
