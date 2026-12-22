@@ -176,10 +176,10 @@ function renderLive(input) {
               open: true,
               onState: (report) => browser.reportState(current, report),
             })
-          : col({ w: "full", grow: 1, minH: 0, center: true, gap: 12 }, [
-              icon("globe", "icon-weak", 24),
-              label("Open a preview URL", "card"),
-              ui.button({
+          : ui.emptyState({
+              symbol: "globe",
+              title: "Open a preview URL",
+              action: ui.button({
                 key: "browser-open",
                 title: "Enter URL",
                 compact: true,
@@ -187,7 +187,7 @@ function renderLive(input) {
                   state.editing = true;
                 },
               }),
-            ]),
+            }),
       ],
     ),
   ]);
@@ -269,11 +269,11 @@ module.exports = (input) => {
       },
       [
         page ||
-          col({ w: "full", grow: 1, minH: 0, center: true, gap: 12 }, [
-            icon("globe", "icon-weak", 24),
-            label(url ? "Preview unavailable" : "Open a preview URL", "card"),
-            url ? label(url, "reference", { wrap: true, px: 16, selectable: true }) : null,
-            ui.button({
+          ui.emptyState({
+            symbol: "globe",
+            title: url ? "Preview unavailable" : "Open a preview URL",
+            detail: url,
+            action: ui.button({
               key: "browser-open",
               title: url ? "Change URL" : "Enter URL",
               compact: true,
@@ -281,7 +281,7 @@ module.exports = (input) => {
                 state.editing = true;
               },
             }),
-          ]),
+          }),
       ],
     ),
   ]);

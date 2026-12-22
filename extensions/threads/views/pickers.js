@@ -483,7 +483,7 @@ function presetRow(chosen, index, pick, providers, change, dismiss = close) {
       label(title, "control", { color: "text-strong", weight: selected ? 500 : 400 }),
       meta ? label(meta, "meta", { truncate: true }) : null,
     ],
-    trailing: [label(shortcutLabel(index), "reference", { size: 11, lineHeight: 14 })],
+    trailing: [label(shortcutLabel(index), "count", { mono: true })],
   });
 }
 
@@ -1243,9 +1243,7 @@ function editPresetRow({
           ]),
         ],
       ),
-      row({ w: 44, shrink: false }, [
-        label(shortcutLabel(index), "reference", { size: 11, lineHeight: 14 }),
-      ]),
+      row({ w: 44, shrink: false }, [label(shortcutLabel(index), "count", { mono: true })]),
       select(
         keys.model,
         "Model: " + name,

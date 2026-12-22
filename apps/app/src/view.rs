@@ -2086,7 +2086,7 @@ impl ComposerMarkdownTheme {
             strong: get("markdown-strong", text_strong),
             quote: get("markdown-quote", text_weak),
             code: get("markdown-code", text_interactive),
-            inline_code_bg: surface_2.alpha(0.85),
+            inline_code_bg: get("surface-press", surface_2),
             floating: get("surface-floating", bg_base),
             border: get("border-weak", text_weak.alpha(0.2)),
             hover: get("surface-hover", surface_2),
@@ -2947,7 +2947,7 @@ fn code_editor(
         .child(icons::render("file", 12., theme.fence_lang).unwrap())
         .child(
             rune::text(label)
-                .font(rune::TextStyle::new(12., 400.))
+                .font(rune::TextStyle::new(12., 400.).lh(16.))
                 .color(theme.fence_lang),
         )
         .child(icons::render("down", 10., theme.fence_lang).unwrap());
@@ -2987,7 +2987,7 @@ fn code_editor(
                 .child(
                     rune::text(option.label)
                         .grow(1.)
-                        .font(rune::TextStyle::new(13., 400.))
+                        .font(rune::TextStyle::new(13., 400.).lh(16.))
                         .color(theme.strong),
                 );
             if option.selected {
@@ -3274,7 +3274,9 @@ fn text_field(
                     });
                 if let Some(decorations) = decorations {
                     if !decorations.spans.is_empty() {
-                        input = input.spans(decorations.spans.clone());
+                        input = input
+                            .spans(decorations.spans.clone())
+                            .span_radius(md_theme.radius.sm);
                     }
                     if let Some(block) = block {
                         // Rune merges adjacent hidden ranges. A display-only zero-width stop keeps

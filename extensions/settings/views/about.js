@@ -19,12 +19,10 @@ function item(title, detail, action, version, detailColor) {
     [
       col({ grow: 1, minW: 0, gap: 2 }, [
         row({ align: "center", gap: 8 }, [
-          label(title, "body", { color: "text-strong", size: 14, lineHeight: 20 }),
+          label(title, "setting"),
           version ? label(version, "reference", { mono: true, color: "text-weak" }) : null,
         ]),
-        detail
-          ? label(detail, "meta", { size: 12, lineHeight: 17, wrap: true, color: detailColor })
-          : null,
+        detail ? label(detail, "hint", { wrap: true, color: detailColor }) : null,
       ]),
       action,
     ],

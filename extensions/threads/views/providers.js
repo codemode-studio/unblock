@@ -2227,8 +2227,8 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
                           row({ w: "full", align: "center", gap: 6 }, [
                             label(item.name, "card", { truncate: true }),
                             item.version
-                              ? label(item.version, "reference", {
-                                  size: 11,
+                              ? label(item.version, "count", {
+                                  mono: true,
                                   color: "text-weaker",
                                   shrink: false,
                                 })
@@ -2718,9 +2718,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
         ...runtimeRows,
         p.models?.length
           ? row({ w: "full", h: 32, align: "center", shrink: false }, [
-              label("Models", "control", {
-                size: 13,
-                lineHeight: 18,
+              label("Models", "settingGroup", {
                 weight: 500,
                 color: "text-weak",
                 grow: 1,
@@ -3062,10 +3060,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
                           row({ w: "full", align: "center", gap: 6 }, [
                             label(item.name, "card", { grow: 1, truncate: true }),
                             item.version && width >= 680
-                              ? label("v" + item.version, "reference", {
-                                  size: 11,
-                                  truncate: true,
-                                })
+                              ? label("v" + item.version, "count", { mono: true, truncate: true })
                               : null,
                           ]),
                           !ctx.machineDefaults && !item.pending
@@ -3130,9 +3125,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
           shrink: false,
         },
         [
-          label("Presets", "control", {
-            size: 13,
-            lineHeight: 18,
+          label("Presets", "settingGroup", {
             weight: 500,
             color: "text-weak",
             grow: 1,
@@ -3197,7 +3190,7 @@ module.exports = function createProviders({ invoke, subscribe, unsubscribe, ctx,
                   }),
                 ),
               )
-            : row({ key: "provider-presets-empty", w: "full", h: 36, px: 4, align: "center" }, [
+            : row({ key: "provider-presets-empty", w: "full", h: 36, align: "center" }, [
                 label("No presets saved", "meta", { color: "text-weaker" }),
               ]),
         ],

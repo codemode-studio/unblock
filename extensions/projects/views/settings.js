@@ -54,7 +54,7 @@ const scriptIcons = {
 };
 const ICON_FILE_EXTENSIONS = "png,jpg,jpeg,gif,webp,svg,ico,icns,avif";
 const line = { w: "full", gap: 10, align: "center", shrink: false };
-const body = { lineHeight: 20, color: "text-strong", truncate: true, minW: 0 };
+const body = { truncate: true, minW: 0 };
 
 function heading(title, action) {
   return sectionHeading({ title, action, variant: "settings" });
@@ -720,7 +720,7 @@ module.exports = function createProjectSettingsViews(host) {
             },
             [
               tile(p),
-              label(p.title, "body", { ...body, grow: 1, weight: 500 }),
+              label(p.title, "setting", { ...body, grow: 1, weight: 500 }),
               pinned ? tooltip({ text: "Pinned" }, [icon("pin", "icon-base", 14)]) : null,
               state.allMachines
                 ? row(
@@ -1096,6 +1096,7 @@ module.exports = function createProjectSettingsViews(host) {
                   return menuItem({
                     key: "project-space-option-" + (choice.id ?? choice.name),
                     title: choice.name,
+                    lead: 18,
                     leading: spaceTile(choice, 18),
                     marked: isOwner,
                     disabled: !isOwner,
@@ -1106,6 +1107,7 @@ module.exports = function createProjectSettingsViews(host) {
                 choices.length ? menuDivider() : null,
                 menuItem({
                   key: "project-space-manage",
+                  lead: 18,
                   symbol: "grid",
                   title: "Manage spaces",
                   onPress: () => {
@@ -1379,7 +1381,7 @@ module.exports = function createProjectSettingsViews(host) {
       return row({ ...line, h: 56, key }, [
         icon(index === 0 ? "machines" : "folder"),
         col({ minW: 0, grow: 1, gap: 3 }, [
-          label(name, "body", body),
+          label(name, "setting", body),
           pathText(key + "-path", path),
         ]),
         settingsControls([
@@ -1403,7 +1405,7 @@ module.exports = function createProjectSettingsViews(host) {
       return row({ ...line, key, h: 56 }, [
         icon("branch"),
         col({ minW: 0, grow: 1, gap: 3 }, [
-          label(name, "body", body),
+          label(name, "setting", body),
           pathText(key + "-path", path),
         ]),
         trailing,
@@ -1605,7 +1607,7 @@ module.exports = function createProjectSettingsViews(host) {
     return row({ ...line, key, h: 62 }, [
       icon(scriptIcons[entry.icon] ?? "terminal"),
       col({ grow: 1, minW: 0, gap: 4 }, [
-        label(entry.name, "body", body),
+        label(entry.name, "setting", body),
         hidden(key + "-command", "command", entry.command),
       ]),
       when ? label(when, "control", { shrink: false }) : null,

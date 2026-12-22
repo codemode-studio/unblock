@@ -1,3 +1,4 @@
+use rune::color::{extended_srgb_decode, extended_srgb_encode};
 use rune::{Color, HelpKey, HelpLook, Shadow, Side, TextStyle};
 use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, sync::LazyLock};
@@ -22,6 +23,20 @@ pub(crate) struct Radius {
 pub(crate) struct Palette {
     pub(crate) colors: HashMap<String, Color>,
     pub(crate) radius: Radius,
+}
+
+/// `tint` drawn on `surface` as the window blends it, for a renderer that blends in linear light.
+pub(crate) fn over(tint: Color, surface: Color) -> Color {
+    let blend = |top, bottom| {
+        let [top, bottom] = [top, bottom].map(extended_srgb_encode);
+        extended_srgb_decode(bottom + (top - bottom) * tint.a)
+    };
+    Color {
+        r: blend(tint.r, surface.r),
+        g: blend(tint.g, surface.g),
+        b: blend(tint.b, surface.b),
+        a: surface.a,
+    }
 }
 
 impl std::ops::Deref for Palette {

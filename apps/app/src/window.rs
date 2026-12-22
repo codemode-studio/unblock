@@ -2460,10 +2460,13 @@ pub fn spec() -> AppSpec<Window> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rune::{Env, Runtime};
+    use rune::Env;
+
+    use design::Runtime;
     use tear_pbt::prelude::*;
 
     mod conversation;
+    mod design;
     mod dock;
     mod motion_audit;
     mod native;

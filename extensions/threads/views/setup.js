@@ -476,8 +476,8 @@ module.exports = function createSetup({
     return col({ w: "full", gap: 8, shrink: false }, [
       label(
         "Agents work in threads. You can close Unblock and they’ll keep working as long as this machine stays awake.",
-        "control",
-        { lineHeight: 19, wrap: true },
+        "prose",
+        { wrap: true },
       ),
       col({ w: "full" }, [
         row({ w: "full", h: 34, align: "center" }, [
@@ -504,11 +504,10 @@ module.exports = function createSetup({
         space && !validName()
           ? "Use 1 to 80 characters."
           : "Each space has its own threads, settings and accounts.",
-        "meta",
+        "hint",
         {
           color: space && !validName() ? "status-warning" : "text-weak",
           wrap: true,
-          lineHeight: 17,
         },
       ),
       available("machines")
@@ -539,8 +538,8 @@ module.exports = function createSetup({
     return col({ key: "setup-import-pane", w: "full", gap: 10, shrink: false }, [
       label(
         "Bring projects, conversations and schedules from other tools into this space without modifying their files.",
-        "control",
-        { lineHeight: 18, wrap: true },
+        "prose",
+        { wrap: true },
       ),
       importError ? label(importError, "meta", { color: "status-danger", wrap: true }) : null,
       sources.length

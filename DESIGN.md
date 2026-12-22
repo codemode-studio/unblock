@@ -74,7 +74,7 @@ A view names a token and never a literal color. A token is a string such as `"su
 | `status-warning`                                                                   | `#F2CF76`                                  | Needs you, Full access, Modified, an expired link                                                                          |
 | `status-danger`                                                                    | `#F17471`                                  | Failed, Delete                                                                                                             |
 | `status-info`                                                                      | `#7698FD`                                  | Not used on any screen yet; ask before giving it a meaning                                                                 |
-| `status-success-bg`, `-warning-bg`, `-danger-bg`, `-info-bg`                       | `#14361D`, `#4B4025`, `#461516`, `#021945` | A tinted background behind a status message                                                                                |
+| `status-success-bg`, `-warning-bg`, `-danger-bg`, `-info-bg`                       | `#14361D`, `#4B4025`, `#461516`, `#021945` | Behind an added or removed line in a diff. A status itself tints its icon and text, never its background                   |
 | `avatar-orange`, `-yellow`, `-cyan`, `-green`, `-red`, `-pink`, `-blue`, `-purple` | in `dark.ts`                               | The tile of a project, a bot or a space                                                                                    |
 | `avatar-gray`                                                                      | `#5C5C5C`                                  | A gray tile                                                                                                                |
 | `avatar-text`                                                                      | `#FFFFFF`                                  | The letter on a tile                                                                                                       |
@@ -94,18 +94,24 @@ A view names a token and never a literal color. A token is a string such as `"su
 
 Use Geist for interface text and Geist Mono for references, branches, paths, commands and code. Apply the mono face only to the reference itself. Appearance lets users override both families and sizes.
 
-| Role                   | Size / line  | Weight                    | Color                                                             |
-| ---------------------- | ------------ | ------------------------- | ----------------------------------------------------------------- |
-| Browse title           | 26 / 32      | 600                       | `text-strong`, one phrase in `text-interactive`; tracking -0.02em |
-| Detail title           | 19 / 25      | 600                       | `text-strong`; tracking -0.01em                                   |
-| Page title, card title | 14 / 18      | 500                       | `text-strong`                                                     |
-| Body, thread row       | 14 / 22      | 400                       | `text-strong`                                                     |
-| Controls, menus        | 13 / 16      | 400, a button's label 500 | `text-strong`                                                     |
-| Section label          | 12 / 16      | 500                       | `text-weaker`                                                     |
-| Meta                   | 12 / 16      | 400                       | `text-weak`                                                       |
-| References, code       | 12 / 16 mono | 400                       | `text-weak`                                                       |
+| Role                           | Size / line  | Weight                          | Color                                                             |
+| ------------------------------ | ------------ | ------------------------------- | ----------------------------------------------------------------- |
+| Browse title                   | 26 / 32      | 600                             | `text-strong`, one phrase in `text-interactive`; tracking -0.02em |
+| Detail title                   | 19 / 25      | 600                             | `text-strong`; tracking -0.01em                                   |
+| Page title, card title         | 14 / 18      | 500                             | `text-strong`                                                     |
+| Body, thread row               | 14 / 22      | 400                             | `text-strong`                                                     |
+| Setting                        | 14 / 20      | 400                             | `text-strong`                                                     |
+| Code                           | 13 / 21 mono | 400                             | `text-strong`                                                     |
+| Explanation in a dialog        | 13 / 19      | 400                             | `text-weak`                                                       |
+| Settings group, its navigation | 13 / 18      | 500, a page that isn’t open 400 | `text-weak`                                                       |
+| Controls, menus                | 13 / 16      | 400, a button's label 500       | `text-strong`                                                     |
+| Hint under a setting           | 12 / 17      | 400                             | `text-weak`                                                       |
+| Section label                  | 12 / 16      | 500                             | `text-weaker`                                                     |
+| Meta                           | 12 / 16      | 400                             | `text-weak`                                                       |
+| References                     | 12 / 16 mono | 400                             | `text-weak`                                                       |
+| Count, shortcut in a menu      | 11 / 14      | 400, on a badge 600             | `text-weaker`                                                     |
 
-- These are the only sizes, plus 11 / 14 for a count inside a tab. Nothing is smaller than 11, except the letter on a tile, which is part of the mark and not text to read: 10 / 12 at 700 on a project tile, 10 / 12 at 600 on a bot avatar.
+- These are the only sizes, plus the headings of a reply (20 / 28, 17 / 24, 15 / 22 and 14 / 20 at 600) and its table (13 / 20). `label` in `apps/app/views/view.js` names each one, so a view names a style and never writes a size, and every window test checks the frames it draws against this list. Nothing is smaller than 11, except the letter on a tile, which is part of the mark and not text to read: 10 / 12 at 700 on a project tile, 10 / 12 at 600 on a bot avatar.
 - Everything is sentence case, section labels included. No all-caps labels.
 - A title that does not fit is cut with an ellipsis on one line. It never wraps a row to two lines and never shrinks.
 
@@ -216,7 +222,7 @@ Copy the artboard "Sidebar · one line" on the Components page, then mark the op
 
 - Dropdowns and submenus have 4px of outer padding. Give each row 6px of horizontal padding so content sits 10px from the menu edge. Search fields and headings in a menu share that edge. In the model picker, measure from the divider beside the provider rail.
 - A menu is grouped by what its items act on, with a divider between groups: finding in the thread; its attention (pin, unread, snooze, settle); its name and place; where it goes (another machine, copy); delete last, in `status-danger`.
-- Every item leads with its 15 icon, and a label names the thing it acts on: "Pin thread", "Rename title". Delete is just "Delete".
+- Every item leads with its 15 icon in a slot as wide as the menu’s widest one (16, or 18 beside space tiles), so titles share one line, and a label names the thing it acts on: "Pin thread", "Rename title". Delete is just "Delete".
 - No label ends with "…". An item that opens a submenu ends with a chevron; a shortcut sits at the right in mono.
 - A submenu opens to the right of its item on click, Right or a brief hover. The item stays highlighted as the pointer moves diagonally into the submenu. Left or Escape closes just the submenu and returns focus to its item.
 - A snooze time shows when it wakes at the right.
@@ -279,7 +285,7 @@ Copy the artboard "Sidebar · one line" on the Components page, then mark the op
 - Prefer an icon to status text: the agent's logo for a model, a status icon for a state.
 - **Status** uses a static 7px `text-interactive` dot for working, an eye for watching and a clock for scheduled. Needs you uses an exclamation mark inside a filled `status-warning` circle. Passed and failed use a circled check in `status-success` and a circled exclamation mark in `status-danger`, respectively.
 - **Meaning is fixed:** the sparkle is an agent action (in `text-interactive` inside a describe box, plain elsewhere); the lightning bolt is Automations and nothing else; the moon is Snooze; the clock is a schedule.
-- A brand or an agent is its real file from `assets/`. Never draw a stand-in, and never recolor one.
+- A brand or an agent is its real file from `assets/`. Never draw a stand-in, and never recolor one. A mark that is only black or white paints with `currentColor`, so it shows on light and dark.
 
 ## Words
 

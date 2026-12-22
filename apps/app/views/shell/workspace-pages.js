@@ -939,7 +939,7 @@ function providerUsage(provider) {
   const windows = usageRows(limits, "usage-" + provider.id + "-");
   const problem = limits?.needsUsageAccess ? "Usage access required" : limits?.unavailable?.message;
   return col({ key: "usage-" + provider.id, w: "full", gap: 8, px: 6, py: 6, shrink: false }, [
-    row({ w: "full", h: 20, align: "center", gap: 8 }, [
+    row({ w: "full", h: 20, align: "center", gap: 10 }, [
       agentIcon(provider.driver, 16, provider.id, provider.accentColor),
       label(provider.name ?? provider.id, "control", {
         color: "text-strong",

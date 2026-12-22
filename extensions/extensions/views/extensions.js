@@ -98,7 +98,6 @@ function diffLines(diff) {
   const lines = diff.trimEnd().split("\n");
   const shown = lines.slice(0, DIFF_LINES).map((line) =>
     label(line || " ", "reference", {
-      lineHeight: 18,
       wrap: true,
       exit: "none",
       color:

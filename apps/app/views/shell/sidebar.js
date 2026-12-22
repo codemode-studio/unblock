@@ -486,7 +486,6 @@ function threadQuickActions(thread, live, edit, held) {
             icon("done", canSettle ? "icon-weak" : "icon-weaker", 12),
             label(settled ? "Reopen" : "Settle", "meta", {
               shrink: false,
-              weight: 450,
               color: canSettle ? "text-weak" : "text-weaker",
             }),
           ],
@@ -624,6 +623,7 @@ function spacesMenu({ spaces, selected }, layout, setLayout, live) {
       key,
       title,
       symbol,
+      lead: 18,
       marked: layout === key,
       onPress: () => {
         closeFooter();
@@ -636,6 +636,7 @@ function spacesMenu({ spaces, selected }, layout, setLayout, live) {
       key: "open-" + page,
       title,
       symbol,
+      lead: 18,
       disabled: !live.connected,
       onPress: () => {
         closeFooter();
@@ -647,6 +648,7 @@ function spacesMenu({ spaces, selected }, layout, setLayout, live) {
       menuItem({
         key: "space-" + (pages ? index : space.id),
         title: space.name,
+        lead: 18,
         leading: spaceTile(space, 18),
         detail: pages
           ? space === selected
@@ -691,6 +693,7 @@ function spacesMenu({ spaces, selected }, layout, setLayout, live) {
           key: "open-settings",
           title: "Settings",
           symbol: "settings",
+          lead: 18,
           disabled: !live.connected,
           onPress: () => {
             closeFooter();

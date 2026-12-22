@@ -35,17 +35,13 @@ function setting(key, title, issue, controls) {
     },
     [
       col({ grow: 1, minW: 0, gap: 2 }, [
-        label(title, "body", {
-          size: 14,
-          lineHeight: 20,
+        label(title, "setting", {
           weight: 400,
           color: "text-strong",
           truncate: true,
           minW: 0,
         }),
-        issue
-          ? label(issue, "meta", { size: 12, lineHeight: 17, color: "status-warning", wrap: true })
-          : null,
+        issue ? label(issue, "hint", { color: "status-warning", wrap: true }) : null,
       ]),
       row({ align: "center", gap: settingsControlGap, shrink: false }, controls),
     ],

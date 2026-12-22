@@ -11,6 +11,12 @@ const type = {
   body: { size: 14, lineHeight: 22, weight: 400, color: "text-weak" },
   section: { size: 12, lineHeight: 16, weight: 500, color: "text-weaker" },
   meta: { size: 12, lineHeight: 16, weight: 400, color: "text-weaker" },
+  count: { size: 11, lineHeight: 14, weight: 400, color: "text-weaker" },
+  code: { size: 13, lineHeight: 21, weight: 400, mono: true, color: "text-strong" },
+  setting: { size: 14, lineHeight: 20, weight: 400, color: "text-strong" },
+  settingGroup: { size: 13, lineHeight: 18, weight: 500, color: "text-weak" },
+  hint: { size: 12, lineHeight: 17, weight: 400, color: "text-weak" },
+  prose: { size: 13, lineHeight: 19, weight: 400, color: "text-weak" },
 };
 
 const sidebarCard = {
@@ -47,6 +53,8 @@ const menuPad = 4;
 const menuLayout = {
   pad: menuPad,
   rowPad: 6,
+  lead: 16,
+  gap: 10,
   get rowRadius() {
     return inside(radius.panel, menuPad);
   },
@@ -85,7 +93,10 @@ function sized(props) {
 }
 
 function label(content, style = "body", props = {}) {
-  return ui.text(content, sized({ ...type[style], ...props }));
+  return ui.text(
+    content,
+    sized({ ...type[style], ...props, color: props.color ?? type[style].color }),
+  );
 }
 
 let extensionIcons = new Map();
@@ -229,14 +240,7 @@ function keycap(text, height = 25) {
       shadow: "button",
       center: true,
     },
-    [
-      label(text, "control", {
-        size: 12,
-        lineHeight: height === 25 ? 17 : 16,
-        weight: 500,
-        color: "text-strong",
-      }),
-    ],
+    [label(text, height === 25 ? "hint" : "meta", { weight: 500, color: "text-strong" })],
   );
 }
 
@@ -341,6 +345,7 @@ function menuItem({
   autoFocus,
   active,
   height = 32,
+  lead: leadWidth = menuLayout.lead,
   onPress,
 }) {
   const inert = disabled || readOnly || !onPress;
@@ -350,7 +355,9 @@ function menuItem({
   const glyph =
     leading ??
     (symbol
-      ? icon(symbol, tone ?? (marked ? "text-strong" : muted ? "text-weaker" : "text-weak"), 15)
+      ? ui.row({ pl: Math.floor((leadWidth - 15) / 2) }, [
+          icon(symbol, tone ?? (marked ? "text-strong" : muted ? "text-weaker" : "text-weak"), 15),
+        ])
       : null);
   const menuEntry = ui.row(
     {
@@ -363,7 +370,7 @@ function menuItem({
       ...(detail ? { py: 7 } : { h: height }),
       shrink: false,
       px: menuLayout.rowPad,
-      gap: 10,
+      gap: menuLayout.gap,
       align: "center",
       radius: menuLayout.rowRadius,
       hoverGroup: !inert,
@@ -379,7 +386,7 @@ function menuItem({
             active ? "surface-hover" : false,
             false,
           )),
-      glyph,
+      glyph && ui.row({ minW: leadWidth, shrink: false }, [glyph]),
       detail
         ? ui.col({ grow: 1, minW: 0, gap: 2 }, [
             label(title, titleStyle, { truncate: true, color: ink, weight: marked ? 500 : 400 }),
@@ -830,10 +837,10 @@ const chipTones = {
   neutral: { fill: "surface-press", color: "text-weak" },
   subtle: { fill: "surface-hover", color: "text-weak" },
   accent: { fill: "surface-2", color: "text-interactive" },
-  success: { fill: "status-success-bg", color: "status-success" },
-  warning: { fill: "status-warning-bg", color: "status-warning" },
-  danger: { fill: "status-danger-bg", color: "status-danger" },
-  info: { fill: "status-info-bg", color: "status-info" },
+  success: { fill: "surface-hover", color: "status-success" },
+  warning: { fill: "surface-hover", color: "status-warning" },
+  danger: { fill: "surface-hover", color: "status-danger" },
+  info: { fill: "surface-hover", color: "status-info" },
 };
 
 function chip({ key, text, symbol, tone = "neutral", mono = false }) {
@@ -913,12 +920,7 @@ function sectionHeading({ key, title, detail, action: trailing, variant = "defau
       shrink: false,
     },
     [
-      label(title, settings ? "control" : "section", {
-        grow: 1,
-        minW: 0,
-        truncate: true,
-        ...(settings ? { weight: 500, lineHeight: 18, color: "text-weak" } : {}),
-      }),
+      label(title, settings ? "settingGroup" : "section", { grow: 1, minW: 0, truncate: true }),
       detail ? label(detail, "meta", { shrink: false }) : null,
       ...(Array.isArray(trailing) ? trailing : trailing ? [trailing] : []),
     ],
@@ -1258,9 +1260,9 @@ function formRow({ key, title, detail, hint, vertical = false }, children) {
     },
     [
       ui.col({ grow: 1, minW: 0, gap: 2 }, [
-        title ? label(title, "body", { color: "text-strong", truncate: true }) : null,
-        detail ? label(detail, "meta", { color: "text-weak", wrap: true }) : null,
-        hint ? label(hint, "meta", { color: "text-weaker", wrap: true }) : null,
+        title ? label(title, "setting", { truncate: true }) : null,
+        detail ? label(detail, "hint", { wrap: true }) : null,
+        hint ? label(hint, "hint", { color: "text-weaker", wrap: true }) : null,
       ]),
       settingsControls(list),
     ],
@@ -1282,9 +1284,9 @@ function settingRow({ key, title, detail, hint, leading }, children) {
     [
       leading ?? null,
       ui.col({ grow: 1, minW: 0, gap: 2 }, [
-        title ? label(title, "body", { color: "text-strong", truncate: true }) : null,
-        detail ? label(detail, "meta", { color: "text-weak", wrap: true }) : null,
-        hint ? label(hint, "meta", { color: "text-weaker", wrap: true }) : null,
+        title ? label(title, "setting", { truncate: true }) : null,
+        detail ? label(detail, "hint", { wrap: true }) : null,
+        hint ? label(hint, "hint", { color: "text-weaker", wrap: true }) : null,
       ]),
       settingsControls(list),
     ],
@@ -1855,7 +1857,7 @@ function segments(options, value, onChange, group, compact = false) {
                 color: tone,
                 weight: 500,
               }),
-          count ? label(String(count), "meta", { size: 11, lineHeight: 14, tabular: true }) : null,
+          count ? label(String(count), "count", { tabular: true }) : null,
         ],
       );
       const wrapped = withTooltip(tab, title);
@@ -1916,7 +1918,7 @@ function selectTrigger({
 
 function badge(value) {
   return ui.row({ minW: 18, h: 18, px: 5, center: true, fill: "accent", radius: 9 }, [
-    label(String(value), "meta", { color: "text-on-accent", weight: 600, tabular: true }),
+    label(String(value), "count", { color: "text-on-accent", weight: 600, tabular: true }),
   ]);
 }
 

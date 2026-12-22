@@ -182,6 +182,7 @@ module.exports = function createThemesSettings(host) {
     const system = scheme === "system";
     const active = system ? state.appearance : scheme;
     const width = (state.width - 22) / 2;
+    const valueWidth = Math.max(72, Math.min(172, state.width - 295));
     const fallback = catalog.find((t) => t.id === "themes.unblock");
     const selected = (mode) => catalog.find((t) => t.id === value[mode]) ?? fallback;
     const light = selected("light");
@@ -204,7 +205,7 @@ module.exports = function createThemesSettings(host) {
           key,
           title,
           valueText: name,
-          valueNode: row({ w: 172, gap: 8, align: "center" }, [
+          valueNode: row({ w: valueWidth, gap: 8, align: "center" }, [
             leading,
             label(name, "control", { color: "text-strong", truncate: true, minW: 0 }),
           ]),

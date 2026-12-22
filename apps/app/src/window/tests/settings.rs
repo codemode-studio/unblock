@@ -99,6 +99,45 @@ fn live_settings_opens_and_closes_with_motion() {
     );
 }
 
+#[test]
+fn a_narrow_settings_window_shows_each_page_title_whole() {
+    let mut spec = spec();
+    spec.size = (700., 900.);
+    let mut rt = runtime_with_spec(live("unused.sock".into()), spec);
+    let (tx, rx) = channel();
+    rt.update(|window, _| {
+        let kernel = window.kernel.as_mut().unwrap();
+        kernel.writer = Some(tx);
+        kernel.hello = Some(Default::default());
+    });
+    rt.frame(0.);
+    deliver(
+        &mut rt,
+        "1",
+        json!({"kind":"snapshot","rows":[],"projects":[],"olderSettled":[]}),
+    );
+    workspace_action(&mut rt, "open-settings");
+    rt.frame(0.2);
+    for _ in 0..3 {
+        for request in rx.try_iter().collect::<Vec<_>>() {
+            let answer = match request["params"]["id"].as_str() {
+                Some("settings.list") => json!([]),
+                Some("settings.ui") => standard_settings_ui(),
+                Some("machines.status") => json!({"name":"Studio"}),
+                Some("spaces.current") => json!({"space":{"id":"personal","name":"Personal"}}),
+                Some("machines.links") => json!({"links":[]}),
+                _ => continue,
+            };
+            reply(&mut rt, &request, answer);
+        }
+    }
+    assert!(rt.find("settings-space").is_some());
+    for page in ["general", "providers"] {
+        setup_click(&mut rt, &format!("settings-nav-{page}"));
+        assert!(!element(&rt, "page-settings-title").text_cut, "{page}");
+    }
+}
+
 fn machines_listen_setting() -> Value {
     json!({
         "id": "machines.listen",
@@ -1930,7 +1969,16 @@ fn about_says_why_an_update_cannot_be_installed() {
     );
     rt.click("update");
     rt.frame(0.2);
-    assert!(shows(&rt, "This kernel didn’t start from the stable checkout."));
+    let reason = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.text.as_deref() == Some("This kernel didn’t start from the stable checkout."))
+        .unwrap();
+    assert_eq!(
+        reason.text_color,
+        rune::color::hex(&Theme::fixture().colors["text-weak"]),
+        "a line with no color of its own takes its style's"
+    );
     assert!(rt.find("about-update").is_none());
     deliver(
         &mut rt,

@@ -286,19 +286,18 @@ fn a_diff_in_a_reply_tints_its_card_as_lightly_as_the_theme_says() {
                 .filter(|e| e.fill.a > 0. && text.path.starts_with(&format!("{}/", e.path)))
                 .max_by_key(|e| e.path.len())
                 .unwrap();
-            let [card, color] = [card, color].map(|c| rune::color::hex(c).unwrap());
-            let expected = card.mix(color, 32. / 255.);
-            assert!(
-                [
-                    row.fill.r - expected.r,
-                    row.fill.g - expected.g,
-                    row.fill.b - expected.b
-                ]
-                .iter()
-                .all(|off| off.abs() < 0.01),
-                "{line} on {card:?}: {:?} is not {expected:?}",
-                row.fill
-            );
+            let channels = |hex: &str| {
+                [1, 3, 5].map(|at| f32::from(u8::from_str_radix(&hex[at..at + 2], 16).unwrap()))
+            };
+            let (drawn, card, color) = (channels(&row.fill.hex()), channels(card), channels(color));
+            for ((drawn, card), color) in drawn.into_iter().zip(card).zip(color) {
+                let expected = card + (color - card) * 32. / 255.;
+                assert!(
+                    (drawn - expected).abs() <= 1.,
+                    "{line} is drawn {:?}, not at the theme's strength",
+                    row.fill
+                );
+            }
         }
     }
 }

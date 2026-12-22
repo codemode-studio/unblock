@@ -271,61 +271,58 @@ module.exports = function createNewBotModal({ invoke, onCreated }) {
           onSubmit: () => submit(connected),
         }),
       ]),
-      col({ w: "full", gap: 8, shrink: false }, [
-        label("Model", "control", { weight: 500, color: "text-weak" }),
-        card({}, [
-          col({ w: "full", radius: radius.panel, clip: true }, [
-            row({ w: "full", px: 14, py: 12, gap: 12, align: "center", shrink: false }, [
-              col({ grow: 1, minW: 0, gap: 2 }, [
-                label("Model", "card"),
-                label("What it thinks and replies with.", "meta", { color: "text-weaker" }),
-              ]),
-              model.trigger,
-              model.overlay,
-              model.options,
+      card({}, [
+        col({ w: "full", radius: radius.panel, clip: true }, [
+          row({ w: "full", px: 14, py: 12, gap: 12, align: "center", shrink: false }, [
+            col({ grow: 1, minW: 0, gap: 2 }, [
+              label("Model", "card"),
+              label("What it thinks and replies with.", "meta", { color: "text-weaker" }),
             ]),
-            divider(),
-            row({ w: "full", px: 14, py: 12, gap: 12, align: "center", shrink: false }, [
-              col({ grow: 1, minW: 0, gap: 2 }, [
-                label("Permissions", "card"),
-                label("What it may do without asking.", "meta", { color: "text-weaker" }),
-              ]),
-              select({
-                key: "bot-create-access",
-                menuKey: "bot-create-access-menu",
-                title: "Permissions",
-                symbol: accessInfo.symbol,
-                symbolColor: accessInfo.warning ? "status-warning" : "icon-base",
-                valueText: accessInfo.title,
-                valueColor: accessInfo.warning ? "status-warning" : "text-strong",
-                open: accessOpen,
-                disabled: accessDisabled,
-                width: 204,
-                value: accessMode,
-                options: BOT_ACCESS_ORDER.map((id) => {
-                  const entry = accessLevels[id];
-                  return {
-                    id,
-                    key: "bot-create-access-" + id,
-                    title: entry.title,
-                    symbol: entry.symbol,
-                    warning: !!entry.warning,
-                  };
-                }),
-                onOpen: () => {
-                  openMenu = "access";
-                },
-                onDismiss: () => {
-                  if (openMenu === "access") openMenu = null;
-                },
-                onSelect: (id) => {
-                  accessMode = id;
-                  if (id === "approval-required") dailyMemory = false;
-                  openMenu = null;
-                  error = null;
-                },
+            model.trigger,
+            model.overlay,
+            model.options,
+          ]),
+          divider(),
+          row({ w: "full", px: 14, py: 12, gap: 12, align: "center", shrink: false }, [
+            col({ grow: 1, minW: 0, gap: 2 }, [
+              label("Permissions", "card"),
+              label("What it may do without asking.", "meta", { color: "text-weaker" }),
+            ]),
+            select({
+              key: "bot-create-access",
+              menuKey: "bot-create-access-menu",
+              title: "Permissions",
+              symbol: accessInfo.symbol,
+              symbolColor: accessInfo.warning ? "status-warning" : "icon-base",
+              valueText: accessInfo.title,
+              valueColor: accessInfo.warning ? "status-warning" : "text-strong",
+              open: accessOpen,
+              disabled: accessDisabled,
+              width: 204,
+              value: accessMode,
+              options: BOT_ACCESS_ORDER.map((id) => {
+                const entry = accessLevels[id];
+                return {
+                  id,
+                  key: "bot-create-access-" + id,
+                  title: entry.title,
+                  symbol: entry.symbol,
+                  warning: !!entry.warning,
+                };
               }),
-            ]),
+              onOpen: () => {
+                openMenu = "access";
+              },
+              onDismiss: () => {
+                if (openMenu === "access") openMenu = null;
+              },
+              onSelect: (id) => {
+                accessMode = id;
+                if (id === "approval-required") dailyMemory = false;
+                openMenu = null;
+                error = null;
+              },
+            }),
           ]),
         ]),
       ]),
@@ -536,7 +533,7 @@ module.exports = function createNewBotModal({ invoke, onCreated }) {
       },
       [
         error
-          ? box({ key: "bot-create-error-wrap", w: "full", px: 24, pb: 8, shrink: false }, [
+          ? box({ key: "bot-create-error-wrap", w: "full", px: 20, pb: 8, shrink: false }, [
               feedback("bot-create-error", error, {
                 dismiss: () => {
                   error = null;
@@ -549,9 +546,9 @@ module.exports = function createNewBotModal({ invoke, onCreated }) {
             key: "new-bot-scroll",
             grow: 1,
             minH: 0,
-            px: 24,
+            px: 20,
             pt: 4,
-            pb: 24,
+            pb: 20,
             scrollY: true,
             enter: "none",
             exit: "none",

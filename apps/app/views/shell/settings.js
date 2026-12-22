@@ -365,10 +365,8 @@ function settingsNavItem({ key, title, symbol, active, onPress }) {
     },
     [
       icon(symbol, active ? "text-strong" : "icon-base", 15),
-      label(title, "control", {
-        size: 13,
-        lineHeight: 18,
-        weight: 500,
+      label(title, "settingGroup", {
+        weight: active ? 500 : 400,
         color: active ? "text-strong" : "text-weak",
         grow: 1,
         minW: 0,
@@ -734,21 +732,13 @@ module.exports = function createView({
   }) {
     const diff = renderMachineDiffControl(setting, meta ?? settingMeta(setting), disabled);
     const titleCol = col({ grow: 1, minW: 0, gap: 2 }, [
-      label(title, "body", {
-        size: 14,
-        lineHeight: 20,
-        weight: 400,
-        color: "text-strong",
+      label(title, "setting", {
         truncate: true,
         minW: 0,
       }),
-      hint && !issue
-        ? label(hint, "meta", { color: "text-weak", size: 12, lineHeight: 17, wrap: true })
-        : null,
+      hint && !issue ? label(hint, "hint", { wrap: true }) : null,
       issue
-        ? label(issue, "meta", {
-            size: 12,
-            lineHeight: 17,
+        ? label(issue, "hint", {
             color: "status-warning",
             wrap: true,
           })
@@ -1470,12 +1460,7 @@ module.exports = function createView({
     return [
       col({ key: "settings-group-search", w: "full", shrink: false }, [
         row({ h: 35, w: "full", align: "center", gap: 10, shrink: false }, [
-          label("In settings", "control", {
-            size: 13,
-            lineHeight: 18,
-            weight: 500,
-            color: "text-weak",
-          }),
+          label("In settings", "settingGroup"),
         ]),
         ...matches.map(({ key, title, page }) =>
           row(
@@ -1498,23 +1483,13 @@ module.exports = function createView({
             },
             [
               icon(page.symbol, "icon-base", 16),
-              label(title, "body", {
-                size: 14,
-                lineHeight: 20,
-                weight: 400,
-                color: "text-strong",
+              label(title, "setting", {
                 grow: 1,
                 minW: 0,
                 truncate: true,
               }),
               row({ align: "center", gap: 6, shrink: false }, [
-                title === page.title
-                  ? null
-                  : label(page.title, "control", {
-                      size: 13,
-                      lineHeight: 18,
-                      color: "text-weak",
-                    }),
+                title === page.title ? null : label(page.title, "settingGroup", { weight: 400 }),
                 icon("right", "icon-base", 12),
               ]),
             ],
@@ -1600,14 +1575,7 @@ module.exports = function createView({
                   py: 7,
                   shrink: false,
                 },
-                [
-                  label(entry.section.description, "meta", {
-                    color: "text-weak",
-                    size: 12,
-                    lineHeight: 17,
-                    wrap: true,
-                  }),
-                ],
+                [label(entry.section.description, "hint", { wrap: true })],
               )
             : null;
           const node = contributedView(entry.section, fallback);
@@ -1626,14 +1594,7 @@ module.exports = function createView({
               gap: 10,
               shrink: false,
             },
-            [
-              label(group.label, "control", {
-                size: 13,
-                lineHeight: 18,
-                weight: 500,
-                color: "text-weak",
-              }),
-            ],
+            [label(group.label, "settingGroup")],
           ),
           ...children,
         ]),
@@ -1682,66 +1643,22 @@ module.exports = function createView({
       selectMachine(target);
     };
     const machineMenu = openSelect === "machine";
-    const machineRow = (target, index, inMenu = false) => {
-      const slot = !target ? "all" : !target.remote ? "local" : String(index);
-      const key = (inMenu ? "settings-machine-" : "settings-target-") + slot;
-      const marked =
-        inMenu &&
-        (!target
+    const machineRow = (target, index) =>
+      menuItem({
+        key: "settings-machine-" + (!target ? "all" : !target.remote ? "local" : index),
+        symbol: "machines",
+        title: target?.name ?? "All machines",
+        detail: target?.disabled
+          ? "Requires full access"
+          : target && !target.remote
+            ? "This machine"
+            : undefined,
+        marked: !target
           ? settings.target === null
-          : !!currentMachine && target.machine === currentMachine.machine);
-      const disabled = locked || target?.disabled;
-      if (!target) {
-        return menuItem({
-          key,
-          symbol: "machines",
-          title: "All machines",
-          marked,
-          disabled,
-          onPress: () => pickMachine(null),
-        });
-      }
-      const detail = target.disabled
-        ? "Requires full access"
-        : !target.remote
-          ? "This machine"
-          : undefined;
-      return row(
-        {
-          key,
-          role: inMenu ? "menuitem" : "button",
-          label: target.name,
-          selected: marked,
-          focusable: !disabled,
-          disabled,
-          onPress: disabled ? undefined : () => pickMachine(target),
-          w: "full",
-          px: 8,
-          gap: 8,
-          align: "center",
-          shrink: false,
-          radius: radius.lg,
-          hover: disabled ? undefined : "surface-hover",
-          press: "surface-press",
-          ...(detail ? { py: 6 } : { h: 34 }),
-        },
-        [
-          icon("machines", disabled ? "text-weaker" : "icon-base", 15),
-          col({ grow: 1, minW: 0, gap: 2 }, [
-            label(target.name, "control", {
-              color: disabled ? "text-weaker" : "text-strong",
-              truncate: true,
-            }),
-            detail ? label(detail, "meta", { truncate: true }) : null,
-          ]),
-          marked
-            ? icon("check", "text-interactive", 13)
-            : !inMenu && !disabled
-              ? icon("right", "icon-base", 12)
-              : null,
-        ],
-      );
-    };
+          : !!currentMachine && target.machine === currentMachine.machine,
+        disabled: locked || target?.disabled,
+        onPress: () => pickMachine(target),
+      });
     const currentMachine = settings.target === undefined ? null : settings.target;
     const selectedMachineLabel =
       currentMachine === null
@@ -1767,8 +1684,9 @@ module.exports = function createView({
     const spaceMenu = openSelect === "space";
     const canPickSpace = !!ctx.space?.id && !remote && !spaces && !appOnly;
     const spaceName = space?.name ?? "All spaces";
-    const nameWidth = Math.max(52, Math.min(152, (dialogW - 630) / 2));
+    const nameWidth = Math.min(152, (dialogW - 630) / 2);
     const headerName = (name) =>
+      nameWidth >= 52 &&
       label(name, "control", {
         color: locked ? "text-weaker" : "text-strong",
         maxW: nameWidth,
@@ -1838,14 +1756,7 @@ module.exports = function createView({
               align: "center",
               shrink: false,
             },
-            [
-              label(groupName, "section", {
-                size: 12,
-                lineHeight: 17,
-                weight: 500,
-                color: "text-weak",
-              }),
-            ],
+            [label(groupName, "hint", { weight: 500 })],
           ),
         );
       }
@@ -1896,11 +1807,8 @@ module.exports = function createView({
                   onPress: clearFilter,
                 })
               : row({ w: 20, h: 20, center: true, shrink: false }, [
-                  label("/", "meta", {
+                  label("/", "hint", {
                     key: "settings-filter-hint",
-                    size: 12,
-                    lineHeight: 17,
-                    color: "text-weak",
                     shrink: false,
                   }),
                 ]),
@@ -1959,10 +1867,6 @@ module.exports = function createView({
         customTitle ??
           label(pageTitle, "title", {
             key: "page-settings-title",
-            size: 19,
-            lineHeight: 27,
-            weight: 600,
-            color: "text-strong",
             truncate: true,
             minW: 0,
           }),
@@ -2027,6 +1931,7 @@ module.exports = function createView({
                 menu({ key: "settings-space-menu", width: 240, label: "Space" }, [
                   menuItem({
                     key: "settings-machine-defaults",
+                    lead: 18,
                     symbol: "settings",
                     title: "All spaces",
                     marked: !space,
@@ -2039,6 +1944,7 @@ module.exports = function createView({
                     return menuItem({
                       key: "settings-space-" + choice.id,
                       title: choice.name,
+                      lead: 18,
                       leading: spaceTile(choice, 18),
                       marked: choice.id === space?.id,
                       disabled: stopped && !ctx.canStartSpaces,
@@ -2069,9 +1975,9 @@ module.exports = function createView({
               [
                 menu({ key: "settings-machine-menu", width: 240, label: "Machine" }, [
                   ...(machines.length && activePage?.id !== "machines"
-                    ? [machineRow(null, 0, true), menuDivider()]
+                    ? [machineRow(null, 0), menuDivider()]
                     : []),
-                  ...machines.map((target, index) => machineRow(target, index, true)),
+                  ...machines.map(machineRow),
                 ]),
               ],
             )

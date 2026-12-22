@@ -282,7 +282,7 @@ function kernelStatusBadge(live) {
       gap: 6,
       align: "center",
       radius: radius.sm,
-      fill: live.connected ? "status-success-bg" : live.error ? "status-danger-bg" : "surface-1",
+      fill: "surface-hover",
       shrink: false,
     },
     [dot(dotColor), label(visibleText, "meta", { color: textColor, weight: 500, shrink: false })],

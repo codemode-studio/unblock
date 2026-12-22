@@ -502,7 +502,7 @@ pub fn render_surface_card(
         .fill(surface_2)
         .child(
             text(spec.kind.badge())
-                .font(TextStyle::new(10.5, 500.0).mono().lh(12.0))
+                .font(TextStyle::new(11.0, 500.0).mono().lh(14.0))
                 .color(text_interactive),
         );
 
@@ -657,7 +657,7 @@ pub fn render_surface_card(
                     )
                     .child(
                         text(err)
-                            .font(TextStyle::new(12.0, 400.0).lh(18.0))
+                            .font(TextStyle::new(12.0, 400.0).lh(16.0))
                             .color(text_weak)
                             .wrap(),
                     ),
@@ -766,7 +766,7 @@ fn small_action(
     }
     r.child(
         text(label_text)
-            .font(TextStyle::new(11.5, 500.0).lh(14.0))
+            .font(TextStyle::new(12.0, 500.0).lh(16.0))
             .color(color),
     )
 }

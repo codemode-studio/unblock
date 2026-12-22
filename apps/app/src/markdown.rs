@@ -160,6 +160,7 @@ struct Palette {
     surface_3: Color,
     surface_4: Color,
     surface_hover: Color,
+    surface_press: Color,
     text_strong: Color,
     text_weak: Color,
     text_weaker: Color,
@@ -197,6 +198,7 @@ impl Palette {
         let surface_3 = get("surface-3", hex("#3A3A3A"));
         let surface_4 = get("surface-4", hex("#5C5C5C"));
         let surface_hover = get("surface-hover", Color::WHITE.alpha(0.06));
+        let surface_press = get("surface-press", Color::WHITE.alpha(0.1));
         let border_strong = get("border-strong", Color::WHITE.alpha(0.2));
         let border_base = get("border-base", Color::WHITE.alpha(0.1));
         let border_weak = get("border-weak", Color::WHITE.alpha(0.08));
@@ -215,6 +217,7 @@ impl Palette {
             surface_3,
             surface_4,
             surface_hover,
+            surface_press,
             text_strong,
             text_weak,
             text_weaker,
@@ -273,7 +276,7 @@ fn markdown_style(p: &Palette, max_width: Option<f32>, (sans, mono): (f32, f32))
     let h2 = TextStyle::new(sans + 3., 600.0).lh(24.0);
     let h3 = TextStyle::new(sans + 1., 600.0).lh(22.0);
     let h4 = TextStyle::new(sans, 600.0).lh(20.0);
-    let code = TextStyle::new(mono - 0.5, 400.0).mono().lh(19.0);
+    let code = TextStyle::new(mono, 400.0).mono().lh(21.0);
     let table_font = TextStyle::new(sans - 1., 400.0).lh(20.0);
 
     let mut style = MarkdownStyle::neutral(p.is_dark())
@@ -282,7 +285,7 @@ fn markdown_style(p: &Palette, max_width: Option<f32>, (sans, mono): (f32, f32))
         .link(p.text_interactive)
         .link_underline(p.text_interactive.alpha(0.38))
         .link_hover(p.text_interactive)
-        .inline_code_bg(p.surface_2)
+        .inline_code_bg(p.surface_press)
         .inline_code_text(p.md_code)
         .inline_code_font(0.9, 400.0)
         .inline_code_pad(4.0)
@@ -311,6 +314,7 @@ fn markdown_style(p: &Palette, max_width: Option<f32>, (sans, mono): (f32, f32))
         .heading_margin(4, 12.0, 4.0)
         .image_margin(10.0, 10.0)
         .code_margin(8.0, 10.0)
+        .table_radius(p.radius.md)
         .table_margin(10.0, 12.0)
         .table(p.border_weak, p.surface_1)
         .table_outline(Some(p.border_base))
@@ -324,7 +328,10 @@ fn markdown_style(p: &Palette, max_width: Option<f32>, (sans, mono): (f32, f32))
         .table_cell_padding(12.0, 8.0)
         .table_scroll_bar(p.surface_3, p.surface_4)
         .table_shrink(TableShrink::Proportional)
-        .diff(p.status_success_bg, p.status_danger_bg)
+        .diff(
+            theme::over(p.status_success_bg, p.surface_1),
+            theme::over(p.status_danger_bg, p.surface_1),
+        )
         .diff_text(p.status_success, p.status_danger)
         .diff_hunk(p.text_interactive)
         .syntax_theme(syntax_theme(p))
@@ -338,7 +345,7 @@ fn markdown_style(p: &Palette, max_width: Option<f32>, (sans, mono): (f32, f32))
         .diagram(p.surface_1, p.border_strong, p.text_weak)
         .diagram_note(p.surface_2, p.border_base)
         .diagram_hover(p.text_interactive, true)
-        .diagram_font(TextStyle::new(12.5, 400.0).lh(18.0))
+        .diagram_font(TextStyle::new(12.0, 400.0).lh(16.0))
         .diagram_max_width(max_width.unwrap_or(720.0).max(240.0));
 
     if let Some(w) = max_width.filter(|w| w.is_finite() && *w > 120.0) {
@@ -378,7 +385,7 @@ fn header_button(
     }
     r.child(
         text(title)
-            .font(TextStyle::new(11.5, 500.0).lh(14.0))
+            .font(TextStyle::new(12.0, 500.0).lh(16.0))
             .color(text_color),
     )
 }
@@ -386,7 +393,7 @@ fn header_button(
 fn frame_card(key: String, title: &str, p: Palette, actions: Vec<El>, body: El) -> El {
     let header = row().w_full().h(32.0).px(12.0).gap(8.0).center_y().child(
         text(title)
-            .font(TextStyle::new(11.5, 500.0).mono().lh(14.0))
+            .font(TextStyle::new(12.0, 400.0).mono().lh(16.0))
             .color(p.text_weaker)
             .grow(1.0),
     );
@@ -958,7 +965,7 @@ pub fn node(
                 quote
             } else {
                 text(rest.to_owned())
-                    .font(TextStyle::new(13.5, 400.0).lh(21.0))
+                    .font(TextStyle::new(14.0, 400.0).lh(22.0))
                     .color(palette.text_strong)
                     .wrap()
             };

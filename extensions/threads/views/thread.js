@@ -3773,13 +3773,15 @@ function composer(thread, request, providers, actions, draftControls, failure, i
                     onPress: () => selectMention(item),
                   },
                   [
-                    item.mention.kind === "bot"
-                      ? avatar(item.title, item.color || "blue", 18)
-                      : icon(
-                          item.symbol || "comment",
-                          item.mention.kind === "routine" ? "text-interactive" : "text-weak",
-                          15,
-                        ),
+                    row({ w: 18, center: true, shrink: false }, [
+                      item.mention.kind === "bot"
+                        ? avatar(item.title, item.color || "blue", 18)
+                        : icon(
+                            item.symbol || "comment",
+                            item.mention.kind === "routine" ? "text-interactive" : "text-weak",
+                            15,
+                          ),
+                    ]),
                     label(item.title, "control", {
                       grow: 1,
                       minW: 0,

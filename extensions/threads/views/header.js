@@ -278,7 +278,7 @@ function options(thread, invoke, find, panelSearch, autoSettle, canDelete, delet
       title: "Find in thread",
       trailing: panelSearch
         ? undefined
-        : [label(keymap.label("chat.find"), "reference", { size: 11, lineHeight: 14 })],
+        : [label(keymap.label("chat.find"), "count", { mono: true })],
     }),
     item(
       "pin",

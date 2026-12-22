@@ -187,7 +187,7 @@ function prompt(state, id, live, prefix) {
               shrink: false,
             })
           : null
-        : label("$", "reference", { color: "status-success", size: 13, lineHeight: 21 }),
+        : label("$", "code", { color: "status-success" }),
       col({ key: "terminal-input", grow: 1, minW: 0 }, [
         ui.textField({
           id: "prompt-" + id + "-" + state.revision,
