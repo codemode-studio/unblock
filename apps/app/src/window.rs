@@ -2014,7 +2014,7 @@ fn view(state: &Window, cx: &mut Cx<Window>) -> El {
     cx.focus_ring(1.5, -1., state.lightbox_palette["border-focus"]);
     cx.help_look(crate::theme::help_look(&state.lightbox_palette));
     let reduced = cx.is_reduced_motion();
-    let opaque = cx.system_reduced_transparency();
+    let opaque = cx.system_reduced_transparency() || !cx.blur_allowed();
     let inset = cx.titlebar_inset();
     let (width, height) = cx.window_size();
     let scale = cx.env().scale;
@@ -2235,6 +2235,7 @@ pub fn app(launch: Launch, checkout: Option<PathBuf>) -> rune::App<Window> {
         rune::App::new(spec())
             .chrome(CHROME)
             .prewarm_effects(true)
+            .blur_policy(rune::BlurPolicy::Auto)
             .on_modifiers(modifiers)
             .on_quit(|_, _| web_surface::shutdown()),
     );
@@ -5222,6 +5223,13 @@ mod tests {
         let solid = sample(&mut rt);
         assert!(solid.iter().all(|pixel| *pixel == solid[0]));
         assert_eq!(rect(&rt, "composer"), composer);
+        rt.set_system_reduced_transparency(false);
+        rt.frame(0.3);
+        assert!(element(&rt, "composer").backdrop_blur > 0.);
+        rt.set_blur_policy(rune::BlurPolicy::Disabled);
+        rt.frame(0.3);
+        rt.frame(0.3);
+        assert_eq!(sample(&mut rt), solid, "glass without blur stays readable");
     }
 
     #[test]
