@@ -4,11 +4,15 @@ use std::{
     collections::BTreeMap,
     env, fs,
     io::{self, Write},
-    os::unix::fs::OpenOptionsExt,
+    os::unix::{
+        fs::{MetadataExt, OpenOptionsExt},
+        net::UnixStream,
+    },
     path::{Path, PathBuf},
     process::Command,
     sync::mpsc,
     thread,
+    time::{Duration, Instant},
 };
 
 #[derive(Clone, serde::Deserialize)]
@@ -47,6 +51,9 @@ impl Workspace {
             }
         }
         let sibling = env::current_exe()?.with_file_name("un");
+        if let Some(running) = Self::running(home, space, sibling.is_file()) {
+            return Ok(running);
+        }
         let mut cmd = if sibling.is_file() {
             Command::new(sibling)
         } else {
@@ -83,6 +90,51 @@ impl Workspace {
             return Err(io::Error::other(reason.trim().to_owned()));
         }
         Ok(serde_json::from_slice(&output.stdout)?)
+    }
+
+    /// The kernel already serving this home and space, found where `un serve` puts its socket.
+    /// None leaves the CLI to start one, or to say what is wrong.
+    fn running(home: Option<&Path>, space: Option<&str>, installed: bool) -> Option<Self> {
+        let home = match home {
+            Some(home) => home.to_owned(),
+            None => match env::var_os("UNBLOCK_HOME") {
+                Some(home) if home.is_empty() => return None,
+                Some(home) => home.into(),
+                None if installed => PathBuf::from(env::var_os("HOME")?).join(".un"),
+                None => Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.scratch/home"),
+            },
+        };
+        let space = space
+            .map(str::to_owned)
+            .or_else(|| env::var("UNBLOCK_SPACE").ok())
+            .filter(|space| !space.is_empty())
+            .unwrap_or_else(|| "default".into());
+        let set = |name| env::var_os(name).filter(|value| !value.is_empty());
+        if let Some(runtime) = set("XDG_RUNTIME_DIR") {
+            return Self::serving(home, space, Path::new(&runtime));
+        }
+        let temporary = ["TMPDIR", "TMP", "TEMP"].into_iter().find_map(set)?;
+        Self::serving(home, space, Path::new(&temporary))
+    }
+
+    /// The kernel answering for `home` and `space` in `runtime`, in a folder only this user reaches.
+    fn serving(home: PathBuf, space: String, runtime: &Path) -> Option<Self> {
+        let uid = unsafe { libc::getuid() };
+        let folder = runtime.join(format!("un-{uid}"));
+        let owner = fs::symlink_metadata(&folder).ok()?;
+        if !owner.is_dir() || owner.uid() != uid || owner.mode() & 0o777 != 0o700 {
+            return None;
+        }
+        let socket = folder.join(crate::kernel::socket_name(
+            &home.canonicalize().ok()?,
+            &space,
+        ));
+        UnixStream::connect(&socket).ok()?;
+        Some(Self {
+            home,
+            space,
+            socket,
+        })
     }
 
     pub fn session(&self) -> Session {
@@ -160,11 +212,29 @@ impl Drafts {
     }
 }
 
+/// Typing pauses this long before drafts are written, and waits no longer than `UNSAVED_MOST`.
+const SETTLE: Duration = Duration::from_millis(200);
+const UNSAVED_MOST: Duration = Duration::from_secs(1);
+
 enum Update {
     Navigation(Vec<u8>),
     Drafts(Drafts),
     Edit(String, String),
     Dispatch(Box<dyn FnOnce() + Send>),
+}
+
+/// `first` and what follows it until the window pauses, closes or has something to send.
+fn settled(rx: &mpsc::Receiver<Update>, first: Update) -> Vec<Update> {
+    let latest = Instant::now() + UNSAVED_MOST;
+    let mut updates = vec![first];
+    while !matches!(updates.last(), Some(Update::Dispatch(_))) {
+        let wait = SETTLE.min(latest.saturating_duration_since(Instant::now()));
+        match rx.recv_timeout(wait) {
+            Ok(update) => updates.push(update),
+            Err(_) => break,
+        }
+    }
+    updates
 }
 
 pub(crate) struct Session {
@@ -201,7 +271,7 @@ impl Session {
                 let mut navigation = None;
                 let mut changed = false;
                 let mut forward = None;
-                for update in std::iter::once(first).chain(rx.try_iter()) {
+                for update in settled(&rx, first) {
                     match update {
                         Update::Navigation(bytes) => navigation = Some(bytes),
                         Update::Drafts(snapshot) => {
@@ -212,10 +282,7 @@ impl Session {
                             state.edit(id, text);
                             changed = true;
                         }
-                        Update::Dispatch(send) => {
-                            forward = Some(send);
-                            break;
-                        }
+                        Update::Dispatch(send) => forward = Some(send),
                     }
                 }
                 if changed {
@@ -359,6 +426,56 @@ fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_kernel_is_found_by_its_socket_only_while_it_answers_in_a_private_folder() {
+        use std::os::unix::{fs::PermissionsExt, net::UnixListener};
+        let home = crate::scratch_path("serving-home");
+        let runtime = env::temp_dir().join(format!("un-serving-{}", std::process::id()));
+        let folder = runtime.join(format!("un-{}", unsafe { libc::getuid() }));
+        fs::create_dir_all(&home).unwrap();
+        fs::create_dir_all(&folder).unwrap();
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
+        let find = |space: &str| Workspace::serving(home.clone(), space.into(), &runtime);
+        assert!(find("lab").is_none(), "nothing listens yet");
+        let socket = folder.join(crate::kernel::socket_name(
+            &home.canonicalize().unwrap(),
+            "lab",
+        ));
+        let listener = UnixListener::bind(&socket).unwrap();
+        let found = find("lab").unwrap();
+        assert_eq!(
+            (found.home, found.space.as_str(), found.socket),
+            (home.clone(), "lab", socket)
+        );
+        assert!(find("default").is_none(), "another space's kernel");
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(find("lab").is_none(), "others can reach the folder");
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
+        drop(listener);
+        assert!(find("lab").is_none(), "a dead kernel's socket");
+        let _ = fs::remove_dir_all(&runtime);
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_burst_of_edits_is_one_save_and_a_send_ends_the_wait() {
+        let (tx, rx) = mpsc::channel();
+        for text in ["R", "Ru", "Run"] {
+            tx.send(Update::Edit("composer-t".into(), text.into()))
+                .unwrap();
+        }
+        tx.send(Update::Dispatch(Box::new(|| {}))).unwrap();
+        tx.send(Update::Edit("composer-t".into(), String::new()))
+            .unwrap();
+        let first = rx.recv().unwrap();
+        let batch = settled(&rx, first);
+        assert_eq!(batch.len(), 4);
+        assert!(matches!(batch.last(), Some(Update::Dispatch(_))));
+        drop(tx);
+        let after = rx.recv().unwrap();
+        assert_eq!(settled(&rx, after).len(), 1);
+    }
 
     #[test]
     fn session_for_space_resolves_only_per_space_session_files() {

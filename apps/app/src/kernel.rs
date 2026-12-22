@@ -745,7 +745,7 @@ fn rejection(reply: &Value) -> Option<String> {
     None
 }
 
-fn socket_name(home: &std::path::Path, space: &str) -> String {
+pub(crate) fn socket_name(home: &std::path::Path, space: &str) -> String {
     use sha2::{Digest, Sha256};
     let mut digest = Sha256::new();
     digest.update(home.as_os_str().as_encoded_bytes());
