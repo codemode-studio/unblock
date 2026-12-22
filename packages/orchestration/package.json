@@ -23,13 +23,11 @@
     "@unblock/source-control-definitions": "workspace:*",
     "diff": "catalog:",
     "effect": "catalog:",
-    "proper-lockfile": "catalog:",
     "yaml": "catalog:"
   },
   "devDependencies": {
     "@effect/vitest": "catalog:",
     "@types/node": "catalog:",
-    "@types/proper-lockfile": "catalog:",
     "@unblock/provider-acp-registry": "workspace:*",
     "@unblock/provider-fx": "workspace:*",
     "@unblock/provider-kiro": "workspace:*",

@@ -1924,11 +1924,6 @@
       "commit": "b77f904a644d08192d12d47a5887e8b34b8da6c6"
     },
     {
-      "upstream": "apps/server/src/provider/providerMaintenanceCommandCoordinator.ts",
-      "local": "src/provider/providerMaintenanceCommandCoordinator.ts",
-      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
-    },
-    {
       "upstream": "apps/server/src/pullRequest/linkedThreads.ts",
       "local": "src/pullRequest/linkedThreads.ts",
       "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
@@ -2330,6 +2325,11 @@
       "upstream": "apps/server/src/provider/providerCompatibility.ts",
       "local": "src/provider/providerCompatibility.ts",
       "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+    },
+    {
+      "upstream": "apps/server/src/provider/providerMaintenanceCommandCoordinator.ts",
+      "local": "src/provider/providerMaintenanceCommandCoordinator.ts",
+      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
     },
     {
       "upstream": "apps/server/src/pullRequest/PullRequestService.ts",
