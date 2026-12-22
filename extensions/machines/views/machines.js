@@ -133,6 +133,89 @@ function removalOf({ type, data }) {
       : null;
 }
 
+function seconds(ms) {
+  const s = Math.max(0, ms) / 1000;
+  return (s < 10 ? s.toFixed(1) : String(Math.round(s))) + "s";
+}
+
+function levelFact(level, key) {
+  const option = accessLevels[level];
+  if (!option) return null;
+  const tone = option.warning ? "status-warning" : "text-weaker";
+  return row({ key, align: "center", gap: 5, minW: 0 }, [
+    icon(option.symbol, tone, 12),
+    label(option.title, "meta", { color: tone, shrink: false }),
+    label("via SSH", "meta", { truncate: true }),
+  ]);
+}
+
+function stepRow(id, name, doing, entry, state, record, form) {
+  const failed = state === "failed";
+  const glyph =
+    state === "done"
+      ? icon("check", entry?.skipped ? "text-weaker" : "status-success", 14)
+      : failed
+        ? icon("failed", "status-danger", 14)
+        : state === "doing"
+          ? box({ w: 7, h: 7, radius: 3.5, fill: "text-interactive", exit: "none" })
+          : box({ w: 10, h: 10, radius: 5, border: "surface-3", borderWidth: 1, exit: "none" });
+  const found =
+    state !== "done"
+      ? null
+      : id === "link"
+        ? levelFact(record.level, "machines-ssh-fact-" + id)
+        : entry?.fact
+          ? label(entry.fact, "meta", { key: "machines-ssh-fact-" + id, truncate: true })
+          : null;
+  const ended = entry?.endedAt;
+  return col({ key: "machines-ssh-step-" + id, w: "full", py: 7, gap: 3, shrink: false }, [
+    row({ w: "full", align: "center", gap: 10 }, [
+      box(
+        {
+          key: "machines-ssh-glyph-" + id + "-" + state,
+          w: 16,
+          h: 16,
+          center: true,
+          shrink: false,
+        },
+        [glyph],
+      ),
+      label(state === "doing" ? doing : name, "control", {
+        grow: 1,
+        minW: 0,
+        truncate: true,
+        color: failed
+          ? "status-danger"
+          : state === "doing"
+            ? "text-interactive"
+            : state === "todo"
+              ? "text-weaker"
+              : "text-strong",
+      }),
+      entry && (state === "done" || failed)
+        ? label(
+            entry?.skipped ? "0s" : seconds((ended ?? entry.startedAt) - entry.startedAt),
+            "meta",
+            {
+              shrink: false,
+            },
+          )
+        : null,
+    ]),
+    found ? row({ w: "full", pl: 26, minW: 0 }, [found]) : null,
+    failed
+      ? row({ w: "full", pl: 26, pt: 3 }, [
+          label(record.problem?.message ?? form.error ?? "", "control", {
+            key: "machines-ssh-error",
+            wrap: true,
+            grow: 1,
+            minW: 0,
+          }),
+        ])
+      : null,
+  ]);
+}
+
 module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
   let machine = null;
   let links = [];
@@ -142,6 +225,8 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
   let linksKey = null;
   let accessKey = null;
   let routesKey = null;
+  let hostsKey = null;
+  const hosts = new Map();
   let pending = null;
   let shared = null;
   let error = null;
@@ -177,7 +262,8 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
 
   function disconnect() {
     dismiss();
-    statusKey = linksKey = accessKey = routesKey = pending = null;
+    statusKey = linksKey = accessKey = routesKey = hostsKey = pending = null;
+    hosts.clear();
     machine = null;
     shared = null;
     links = [];
@@ -277,6 +363,18 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
       }
       return true;
     }
+    if (frame.id === hostsKey) {
+      if (!frame.chunk) hostsKey = null;
+      else
+        for (const { item } of frame.result) {
+          if (item._tag === "Snapshot") {
+            hosts.clear();
+            for (const document of item.documents) hosts.set(document.host, document);
+          } else if (item._tag === "Put") hosts.set(item.document.host, item.document);
+          else hosts.delete(item.key);
+        }
+      return true;
+    }
     if (frame.id === accessKey) {
       if (frame.chunk) {
         for (const { item } of frame.result) access(item);
@@ -301,16 +399,27 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
       return true;
     }
     if (frame.error) {
-      if (panel === target && !target?.item && target) {
-        target.error =
-          action === "link"
-            ? rpc.reason(frame.error, "Couldn’t connect. Ask for a fresh link and try again.")
-            : action === "revokeInvitation"
-              ? "Couldn’t revoke the link."
-              : errors[action];
+      if (action === "placement") {
+        error = { message: "Couldn’t change where Auto starts threads." };
         return true;
       }
-      error = { message: errors[action] };
+      if (panel === target && !target?.item && target) {
+        target.error =
+          action === "provision"
+            ? rpc.reason(frame.error, "Couldn’t set up that machine.")
+            : action === "link"
+              ? rpc.reason(frame.error, "Couldn’t connect. Ask for a fresh link and try again.")
+              : action === "revokeInvitation"
+                ? "Couldn’t revoke the link."
+                : errors[action];
+        return true;
+      }
+      error = {
+        message:
+          action === "provision"
+            ? rpc.reason(frame.error, "Couldn’t set up that machine.")
+            : errors[action],
+      };
       dismiss();
     } else if (action === "pair") {
       shared = frame.result;
@@ -329,6 +438,9 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
       }
     } else if (action === "link") {
       refresh();
+    } else if (action === "provision") {
+      if (panel === target) panel.done = frame.result;
+      linksKey = invoke("machines.links", {});
     } else {
       if (action === "unlink") {
         linksKey = null;
@@ -347,6 +459,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
     options = null;
     panel =
       panel?.anchor === anchor ? null : { anchor, item, level: "read-only", visible: new Set() };
+    if (panel && anchor === "machines-ssh") panel.level = "full-access";
     if (panel && anchor === "machines-pair" && shared?.expiresAt > Date.now()) {
       panel.pairing = shared;
       panel.level = shared.level;
@@ -733,6 +846,140 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
     );
   }
 
+  const SETUP_STEPS = [
+    ["check", "Check", "Checking"],
+    ["send", "Send Unblock", "Sending Unblock"],
+    ["start", "Start", "Starting Unblock"],
+    ["link", "Link", "Linking"],
+  ];
+  const DONE_WORD = { fresh: "is linked", update: "is updated", current: "is current" };
+
+  function sshDialog(chrome) {
+    const form = panel;
+    const host = (form.text ?? "").trim();
+    const running = !!pending && pending.panel === form;
+    const busy = running || !ctx.connected;
+    const latest = form.host ? hosts.get(form.host) : undefined;
+    const record = latest && latest.updatedAt >= (form.startedAt ?? 0) ? latest : undefined;
+    function setUp() {
+      if (busy || !host || pending) return;
+      form.host = host;
+      form.done = null;
+      form.error = null;
+      form.startedAt = Date.now();
+      if (!hostsKey) hostsKey = subscribe("ssh.hosts", {});
+      pending = {
+        id: invoke("ssh.provision", { host, level: form.level }),
+        action: "provision",
+        panel: form,
+      };
+    }
+    const started = running || form.done || form.error;
+    const ran = record?.run ?? [];
+    const failedStep =
+      !running && !form.done ? (record?.problem?.step ?? (form.error ? "check" : null)) : null;
+    const change = record?.change;
+    const title = form.done
+      ? form.host + " " + (DONE_WORD[change] ?? "is linked")
+      : running
+        ? (change === "update" ? "Updating " : "Setting up ") + form.host
+        : form.error
+          ? (change === "update" ? "Update " : "Set up ") + form.host
+          : "Set up over SSH";
+    const final = record?.problem && /runs .* Unblock runs on/.test(record.problem.message);
+    const steps = started
+      ? col(
+          { key: "machines-ssh-steps", w: "full", shrink: false },
+          SETUP_STEPS.map(([id, name, doing]) => {
+            const entry = ran.find((each) => each.step === id);
+            const state =
+              failedStep === id
+                ? "failed"
+                : entry?.endedAt !== undefined
+                  ? "done"
+                  : entry
+                    ? running
+                      ? "doing"
+                      : "todo"
+                    : running && !record && id === "check"
+                      ? "doing"
+                      : "todo";
+            return stepRow(id, name, doing, entry, state, record ?? { level: form.level }, form);
+          }),
+        )
+      : null;
+    return dialog(
+      {
+        modalKey: "machines-ssh",
+        key: "machine-popover",
+        title,
+        leadingHeader: form.done ? icon("passed", "status-success", 14) : undefined,
+        width: Math.min(460, chrome.width - 40),
+        maxH: chrome.height - 40,
+        focusReturn: form.anchor,
+        closeKey: "machine-close",
+        onDismiss: dismiss,
+        scrollY: true,
+        footer: [
+          form.done
+            ? button({
+                key: "machines-ssh-done",
+                title: "Done",
+                primary: true,
+                compact: true,
+                onPress: dismiss,
+              })
+            : running
+              ? button({
+                  key: "machines-ssh-close",
+                  title: "Close",
+                  compact: true,
+                  onPress: dismiss,
+                })
+              : final
+                ? button({
+                    key: "machines-ssh-close",
+                    title: "Close",
+                    compact: true,
+                    onPress: dismiss,
+                  })
+                : button({
+                    key: "machines-ssh-start",
+                    title: form.error ? "Try again" : "Set up",
+                    primary: true,
+                    compact: true,
+                    disabled: busy || !host,
+                    onPress: setUp,
+                  }),
+        ],
+      },
+      [
+        started
+          ? running
+            ? row({ w: "full", pb: 4 }, [levelFact(form.level, "machines-ssh-level")])
+            : null
+          : textInput({
+              id: "machines-ssh-host",
+              name: "SSH host",
+              placeholder: "A host from your SSH config, or user@address",
+              transient: true,
+              value: form.text ?? "",
+              autoFocus: true,
+              keepText: true,
+              onChange: ({ text }) => {
+                form.text = text;
+                form.error = null;
+              },
+              onSubmit: setUp,
+              onEscape: dismiss,
+            }),
+        started ? null : accessFact(undefined, true),
+        steps,
+        !started ? fieldError("machines-ssh-error", form.error) : null,
+      ],
+    );
+  }
+
   function requestContent(request) {
     const route = routeName(request.route);
     return [
@@ -852,7 +1099,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
     const height = chrome.height;
     if (!panel) return null;
     const { anchor, item } = panel;
-    if (!item) return shareDialog(chrome);
+    if (!item) return anchor === "machines-ssh" ? sshDialog(chrome) : shareDialog(chrome);
     const request = item.type === "request";
     const title = request
       ? "Pairing request"
@@ -961,6 +1208,46 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
     });
   }
 
+  const WEIGHTS = [
+    ["prefer", "Prefer"],
+    ["normal", "Normal"],
+    ["chosen", "Only when chosen"],
+  ];
+
+  /** Whether Auto may start new threads on the machine linked as `name`. */
+  function placementItems(name) {
+    const weights = ctx.localSetting("threads.placement")?.value;
+    if (!weights) return [];
+    const current = weights[name] ?? "chosen";
+    return [
+      menuDivider(),
+      row({ key: "machine-menu-auto", px: 8, h: 24, align: "center" }, [
+        label("Auto placement", "meta"),
+      ]),
+      ...WEIGHTS.map(([weight, title]) =>
+        menuItem({
+          key: "machine-menu-weight-" + weight,
+          title,
+          marked: current === weight,
+          height: 28,
+          disabled: !!pending || !ctx.connected,
+          onPress: () => {
+            options = null;
+            if (pending || current === weight) return;
+            pending = {
+              id: invoke("settings.set", {
+                id: "threads.placement",
+                value: { ...weights, [name]: weight },
+                layer: "user",
+              }),
+              action: "placement",
+            };
+          },
+        }),
+      ),
+    ];
+  }
+
   function optionsMenu(item) {
     const key = item.key + "-options";
     if (options !== key) return null;
@@ -985,6 +1272,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
             height: 28,
             onPress: () => select(key, item),
           }),
+          ...(item.type === "link" ? placementItems(item.data.name) : []),
           remove ? menuDivider() : null,
           remove
             ? menuItem({
@@ -1369,6 +1657,14 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
                     },
                   })
                 : null,
+              button({
+                key: "machines-ssh",
+                title: "Set up over SSH",
+                symbol: "terminal",
+                showTitle: !compact,
+                disabled: !!pending || !ctx.connected,
+                onPress: () => select("machines-ssh"),
+              }),
               iconTextButton({
                 key: "machines-pair",
                 title: "Share",

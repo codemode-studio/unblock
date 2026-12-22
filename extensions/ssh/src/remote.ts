@@ -104,9 +104,18 @@ export const probe = (host: Ssh.Host) =>
     return found;
   });
 
-/** Sends a release there and installs it beside the one in use. */
+const Received = Schema.Struct({ node: Schema.String, kb: Schema.Number });
+const decodeReceived = Schema.decodeUnknownEffect(Schema.fromJsonString(Received));
+
+/** Sends a release there and installs it beside the one in use: which Node runs it, and the space it all takes. */
 export const send = (host: Ssh.Host, commit: string, sha256: string, archive: Uint8Array) =>
-  step(host, ["receive", commit, sha256], archive);
+  Effect.flatMap(step(host, ["receive", commit, sha256], archive), (stdout) =>
+    decodeReceived(lastJson(stdout)).pipe(
+      Effect.mapError(() =>
+        refused(host, "receive", `${host} answered the install in a way this can't read.`),
+      ),
+    ),
+  );
 
 export const start = (host: Ssh.Host, commit: string) => step(host, ["start", commit]);
 

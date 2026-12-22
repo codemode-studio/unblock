@@ -28,6 +28,17 @@ const LinkLevel = Schema.Literals([
 
 const StepName = Schema.Literals(["check", "send", "start", "link", "remove"]);
 
+/** One step of the latest setup: when it ran and what it found. */
+const StepRun = Schema.Struct({
+  step: StepName,
+  startedAt: Schema.Int,
+  endedAt: Schema.optional(Schema.Int),
+  fact: Schema.optional(Schema.String),
+  /** The step had nothing to do, such as sending a release that is already there. */
+  skipped: Schema.optional(Schema.Boolean),
+});
+type StepRun = typeof StepRun.Type;
+
 export const HostRecord = Schema.Struct({
   host: Ssh.Host,
   /** The link's name here. */
@@ -42,6 +53,10 @@ export const HostRecord = Schema.Struct({
   remotePort: Schema.optional(Schema.Int),
   /** The step in progress. */
   step: Schema.optional(StepName),
+  /** The latest setup's steps, in order. */
+  run: Schema.optional(Schema.Array(StepRun)),
+  /** What the latest setup did: a first install, an update from another release, or nothing to send. */
+  change: Schema.optional(Schema.Literals(["fresh", "update", "current"])),
   /** Why the last setup or removal stopped, and at which step. */
   problem: Schema.optional(Schema.Struct({ step: StepName, message: Schema.String })),
   updatedAt: Schema.Int,
@@ -148,6 +163,12 @@ const personOnly = (caller: Parameters<typeof localPerson>[0], doing: string) =>
 
 const said = (failure: { readonly message: string }) => failure.message;
 
+/** Kilobytes as a person reads disk space. */
+const size = (kb: number) =>
+  kb >= 1024 * 1024
+    ? `${(kb / 1024 / 1024).toFixed(kb >= 10 * 1024 * 1024 ? 0 : 1)} GB`
+    : `${Math.round(kb / 1024)} MB`;
+
 export default Extension.make({
   activate: Effect.gen(function* () {
     const machine = yield* Machine.Machine;
@@ -160,20 +181,29 @@ export default Extension.make({
     const now = Effect.sync(() => Date.now());
 
     /** Starts the kernel there for a dial that found it down, keeping why it couldn't. */
+    /**
+     * Starts the kernel there for a dial that found it down. The record says it is starting, then
+     * that it answers or why it couldn't. A dial that waits longer than a machine is given to answer
+     * fails, and the next one reaches the kernel this started.
+     */
     const wake = (host: Ssh.Host) =>
-      Remote.ensure(host).pipe(
-        Effect.tapError((failure) =>
+      Effect.gen(function* () {
+        const mark = (change: (record: HostRecord) => HostRecord) =>
           Effect.gen(function* () {
             const current = Option.getOrUndefined(yield* Effect.orDie(hosts.get(host)));
-            if (current === undefined) return;
-            yield* save({
+            if (current !== undefined) yield* save({ ...change(current), updatedAt: yield* now });
+          });
+        yield* mark(({ problem: _problem, ...current }) => ({ ...current, step: "start" }));
+        yield* Remote.ensure(host).pipe(
+          Effect.tapError((failure) =>
+            mark(({ step: _step, ...current }) => ({
               ...current,
               problem: { step: "start", message: said(failure) },
-              updatedAt: yield* now,
-            });
-          }),
-        ),
-      );
+            })),
+          ),
+        );
+        yield* mark(({ step: _step, ...current }) => current);
+      });
 
     const stopForward = (host: string) =>
       Effect.gen(function* () {
@@ -225,31 +255,70 @@ export default Extension.make({
         }
         busy.add(host);
         const before = Option.getOrUndefined(yield* Effect.orDie(hosts.get(host)));
-        const { problem: _problem, ...kept } = before ?? {};
+        const { problem: _problem, change: _change, ...kept } = before ?? {};
+        const started = yield* now;
         let record: HostRecord = {
           ...kept,
           host,
           name: name ?? before?.name ?? nameFor(host),
           level,
           step: "check",
-          updatedAt: yield* now,
+          run: [{ step: "check", startedAt: started }],
+          updatedAt: started,
         };
-        const at = (step: HostRecord["step"]) =>
+        /** Ends the step in progress with what it found, and starts `step` when given. */
+        const finish = (fact?: string, next?: StepRun["step"], skipped = false) =>
           Effect.gen(function* () {
-            record = { ...record, step, updatedAt: yield* now };
+            const at = yield* now;
+            const steps = (record.run ?? []).map((each, index, all) =>
+              index === all.length - 1 && each.endedAt === undefined
+                ? {
+                    ...each,
+                    endedAt: at,
+                    ...(fact === undefined ? {} : { fact }),
+                    ...(skipped ? { skipped } : {}),
+                  }
+                : each,
+            );
+            const { step: _ended, ...rest } = record;
+            record =
+              next === undefined
+                ? { ...rest, run: steps, updatedAt: at }
+                : {
+                    ...rest,
+                    step: next,
+                    run: [...steps, { step: next, startedAt: at }],
+                    updatedAt: at,
+                  };
             yield* save(record);
           });
         yield* save(record);
         return yield* Effect.gen(function* () {
           const found = yield* Remote.probe(host);
           const { commit, archive, sha256 } = yield* release;
+          const short = commit.slice(0, 8);
+          const change =
+            found.commit === "" ? "fresh" : found.commit === commit ? "current" : "update";
+          record = { ...record, change };
+          yield* finish(
+            change === "fresh"
+              ? `${found.system} · ${size(found.freeKb)} free`
+              : `${found.system} · has ${found.commit.slice(0, 8)}`,
+            "send",
+          );
           let installed = false;
-          if (found.commit !== commit) {
-            yield* at("send");
-            yield* Remote.send(host, commit, sha256, archive);
+          if (change === "current") {
+            yield* finish(`Already on ${short}`, "start", true);
+          } else {
+            const sent = yield* Remote.send(host, commit, sha256, archive);
             installed = true;
+            yield* finish(
+              change === "update"
+                ? `${found.commit.slice(0, 8)} → ${short}`
+                : `${short} and Node ${sent.node} · ${size(sent.kb)}`,
+              "start",
+            );
           }
-          yield* at("start");
           yield* Remote.start(host, commit);
           const there = yield* Remote.ensure(host);
           const twin = (yield* Effect.orDie(hosts.query())).find(
@@ -260,7 +329,7 @@ export default Extension.make({
               reason: `${host} is the same machine as ${twin.host}, which is already set up from here. Use ${twin.host}.`,
             });
           }
-          yield* at("link");
+          yield* finish(`Listening on 127.0.0.1:${there.port} there`, "link");
           const localPort =
             record.machine === there.machine && record.localPort !== undefined
               ? record.localPort
@@ -296,9 +365,8 @@ export default Extension.make({
             });
           }
           const linkName = current?.name ?? record.name;
-          const { step: _done, ...settled } = record;
-          record = { ...settled, name: linkName, updatedAt: yield* now };
-          yield* save(record);
+          record = { ...record, name: linkName };
+          yield* finish();
           return {
             host,
             link: linkName,
@@ -312,12 +380,9 @@ export default Extension.make({
           Effect.catch((failure) =>
             Effect.gen(function* () {
               const message = said(failure);
-              const { step: _step, ...rest } = record;
-              yield* save({
-                ...rest,
-                problem: { step: record.step ?? "check", message },
-                updatedAt: yield* now,
-              });
+              const stopped = record.step ?? "check";
+              yield* finish();
+              yield* save({ ...record, problem: { step: stopped, message } });
               return yield* new Command.Failure({ reason: message });
             }),
           ),

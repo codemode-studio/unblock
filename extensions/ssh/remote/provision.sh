@@ -148,7 +148,7 @@ receive() {
   release="$ROOT/releases/$commit"
   if [ -e "$release.complete" ]; then
     cat >/dev/null
-    printf '{"received":false}\n'
+    printf '{"received":false,"node":"%s","kb":%s}\n' "$NODE_VERSION" "$(du -sk "$ROOT" | cut -f1)"
     return 0
   fi
   foreign && refuse foreign "already has an Unblock in ~/.un that this setup didn't install. Link to it with Share there instead, or move ~/.un aside there and try again."
@@ -187,7 +187,7 @@ receive() {
   touch "$release.complete"
   rm -rf "$STAGING"
   STAGING=""
-  printf '{"received":true}\n'
+  printf '{"received":true,"node":"%s","kb":%s}\n' "$NODE_VERSION" "$(du -sk "$ROOT" | cut -f1)"
 }
 
 # prune KEEP...: deletes every release but the ones named.

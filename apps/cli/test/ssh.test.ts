@@ -3,7 +3,10 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
+import * as KernelClient from "@unblock/client";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
 import { afterAll, describe, expect, it } from "vite-plus/test";
 
 import { connect } from "./http-mcp.ts";
@@ -60,6 +63,19 @@ afterAll(() => {
 const why = <A, E extends { readonly message: string }, R>(effect: Effect.Effect<A, E, R>) =>
   Effect.map(Effect.flip(effect), (error) => error.message);
 
+interface Woken {
+  readonly host: string;
+  readonly step?: string;
+  readonly updatedAt: number;
+}
+
+/** The host vps, with no step in progress, written since `since`: its kernel answers again. */
+const awake = (since: number) => (record: Woken | undefined) =>
+  record !== undefined &&
+  record.host === "vps" &&
+  record.step === undefined &&
+  record.updatedAt >= since;
+
 interface Provisioned {
   readonly link: string;
   readonly machine: string;
@@ -80,6 +96,27 @@ describe("setting up a machine over SSH", () => {
         invoke("ssh.provision", { host: "vps", level: "full-access" }),
       )) as Provisioned;
       expect(first).toMatchObject({ link: "vps", linked: true });
+      const seen = await here.run(
+        Effect.gen(function* () {
+          const client = yield* KernelClient.KernelClient;
+          return yield* client["stream.subscribe"]({ id: "ssh.hosts", input: {} }).pipe(
+            Stream.runHead,
+          );
+        }),
+      );
+      const { item: snapshot } = Option.getOrThrow(seen) as {
+        item: {
+          documents: ReadonlyArray<{ host: string; change: string; run: ReadonlyArray<object> }>;
+        };
+      };
+      const record = snapshot.documents.find((each) => each.host === "vps");
+      expect(record?.change).toBe("fresh");
+      expect(record?.run.map((step) => Object.keys(step).toSorted())).toEqual([
+        ["endedAt", "fact", "startedAt", "step"],
+        ["endedAt", "fact", "startedAt", "step"],
+        ["endedAt", "fact", "startedAt", "step"],
+        ["endedAt", "startedAt", "step"],
+      ]);
 
       const there = (await here.run(
         invoke("machines.call", { machine: "vps", command: "machines.status", input: {} }),
@@ -93,6 +130,32 @@ describe("setting up a machine over SSH", () => {
       expect(again).toMatchObject({ machine: first.machine, installed: false, linked: false });
 
       expect(unThere(vps.home, "stop").stdout).toContain("Stopped the kernel");
+      const asked = Date.now();
+      await here.run(
+        Effect.ignore(
+          invoke("machines.call", { machine: "vps", command: "machines.status", input: {} }),
+        ),
+      );
+      await here.run(
+        Effect.gen(function* () {
+          const client = yield* KernelClient.KernelClient;
+          yield* client["stream.subscribe"]({ id: "ssh.hosts", input: {} }).pipe(
+            Stream.filter(({ item }) =>
+              (
+                item as {
+                  _tag: string;
+                  documents?: ReadonlyArray<Woken>;
+                  document?: Woken;
+                }
+              )._tag === "Snapshot"
+                ? ((item as { documents: ReadonlyArray<Woken> }).documents.some(awake(asked)) ??
+                  false)
+                : awake(asked)((item as { document?: Woken }).document),
+            ),
+            Stream.runHead,
+          );
+        }),
+      );
       const woken = (await here.run(
         invoke("machines.call", { machine: "vps", command: "machines.status", input: {} }),
       )) as { output: { machine: string } };
