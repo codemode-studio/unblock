@@ -29,6 +29,7 @@ export const dark = Schema.decodeUnknownSync(Theme)({
       "border-weak": "#FFFFFF14",
       "border-focus": "#A2BCFF",
       accent: "#3B5CF6",
+      "switch-knob": "#FFFFFF",
       "status-success": "#6BD586",
       "status-warning": "#F2CF76",
       "status-danger": "#F17471",

@@ -35,6 +35,7 @@
     "border-weak": "#FFFFFF14",
     "border-focus": "#A2BCFF",
     "accent": "#3B5CF6",
+    "switch-knob": "#FFFFFF",
     "accent-hover": "#3B5CF6",
     "accent-subtle": "#FFFFFF1A",
     "status-success": "#6BD586",

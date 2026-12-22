@@ -315,3 +315,39 @@ fn bundled_fonts_resolve_in_the_native_text_system() {
         Some("Geist Mono")
     );
 }
+
+#[test]
+fn a_switch_is_gray_when_off_and_light_when_on_even_where_the_accent_takes_black_text() {
+    let (mut rt, rx) = live_runtime();
+    connect_thread(&mut rt, &rx);
+    let settings = rx
+        .try_iter()
+        .find(|call| call["params"]["id"] == "settings.changes")
+        .expect("the window follows settings");
+    deliver(
+        &mut rt,
+        settings["id"].as_str().unwrap(),
+        json!({"_tag":"Snapshot","settings":[
+            {"id":"themes.selected","value":{"dark":"themes.unblock","light":"themes.unblock","scheme":"dark"}},
+            {"id":"settings.developerTools","value":true}
+        ]}),
+    );
+    deliver_theme(
+        &mut rt,
+        &next_theme(&rx),
+        json!({"colors":{"text-on-accent":"#000000","surface-4":"#888F9A","switch-knob":"#F0F0F0"}}),
+    );
+    rt.click("developer");
+    rt.frame(0.3);
+    let knob = |rt: &Runtime<Window>| {
+        let switch = element(rt, "dev-perf-hud").path + "/";
+        rt.elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.path.starts_with(&switch))
+            .map(|e| e.fill)
+    };
+    assert_eq!(knob(&rt), rune::color::hex("#888F9A"), "off");
+    rt.click("dev-perf-hud");
+    rt.frame(0.3);
+    assert_eq!(knob(&rt), rune::color::hex("#F0F0F0"), "on");
+}

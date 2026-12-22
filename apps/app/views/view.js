@@ -463,6 +463,7 @@ function settingsSwitch({ key, title, checked, disabled, onPress, compact }) {
       justify: checked ? "end" : "start",
       radius: h / 2,
       fill: checked ? "accent" : "surface-3",
+      opacity: disabled ? 0.5 : 1,
       shrink: false,
     },
     [
@@ -470,7 +471,7 @@ function settingsSwitch({ key, title, checked, disabled, onPress, compact }) {
         w: knob,
         h: knob,
         radius: knob / 2,
-        fill: disabled ? "text-weak" : "text-on-accent",
+        fill: checked ? "switch-knob" : "surface-4",
         shrink: false,
       }),
     ],

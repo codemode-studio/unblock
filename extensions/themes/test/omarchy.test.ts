@@ -109,6 +109,14 @@ describe("the Omarchy theme", () => {
     expect(link("#dde8f5")).toBe(paleAccent.blue);
   });
 
+  it("keeps a switch's knob white until the accent is too pale to show it", () => {
+    const knob = (accent: string) => resolved({ ...paleAccent, accent }).colors["switch-knob"];
+
+    expect(knob("#7aa2f7")).toBe("#FFFFFF");
+    expect(knob(paleAccent.accent)).toBe(paleAccent.background);
+    expect(knob("#cef058")).toBe(paleAccent.background);
+  });
+
   it("draws the applied variant whatever the window's appearance is", () => {
     expect(resolved(paleAccent, 0, "light").colors).toEqual(resolved(paleAccent, 0, "dark").colors);
   });

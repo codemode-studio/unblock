@@ -1,7 +1,7 @@
 // The color token names and their meanings come from opencode-rune's view contract 1.19,
 // crates/opencode-plugin-spec/src/generated/tokens.rs, under the MIT License:
-// Copyright (c) 2026 Anomaly. `surface-floating`, `surface-inverse-hover`, `text-on-inverse` and
-// `scrim` are Unblock's.
+// Copyright (c) 2026 Anomaly. `surface-floating`, `surface-inverse-hover`, `text-on-inverse`,
+// `switch-knob` and `scrim` are Unblock's.
 
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
@@ -86,6 +86,8 @@ export const ThemeColors = Schema.Struct({
   "border-focus": color,
   /** The brand accent: primary buttons and switches that are on. */
   accent: color,
+  /** The knob of a switch that is on, over `accent`. One that is off is `surface-4`. Unblock's. */
+  "switch-knob": color,
   /** An `accent` fill under the pointer. */
   "accent-hover": color,
   /** A quiet accent tint, such as a selected chip's fill. */

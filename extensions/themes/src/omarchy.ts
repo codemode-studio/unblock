@@ -58,6 +58,10 @@ const radii = (corners: number) => {
   };
 };
 
+const KNOB = "#FFFFFF";
+/** Below this a white knob disappears into a pale accent. */
+const KNOB_CONTRAST = 1.75;
+
 const colorsOf = (colors: Colors) => {
   const { background, dark_background: sidebar, foreground } = colors;
   const raised = (amount: number) => Contrast.mix(background, foreground, amount);
@@ -68,13 +72,16 @@ const colorsOf = (colors: Colors) => {
     Contrast.readable(color, (at) => [card, sidebar, Contrast.mix(card, at, tint)], foreground);
   const accent = readable(colors.accent);
   const link = Contrast.distinct(accent, foreground) ? accent : readable(colors.blue);
-  return variant(
+  const onAccent = Contrast.inkOn(colors.accent, [background, foreground]);
+  const { colors: tokens } = variant(
     [background, sidebar, card, raised(0.1), raised(0.16)],
     [foreground, readable(raised(0.72)), readable(raised(0.55))],
     [colors.accent, link, readable(colors.magenta)],
     [status(colors.green), status(colors.yellow), status(colors.red)],
-    Contrast.inkOn(colors.accent, [background, foreground]),
+    onAccent,
   );
+  const knob = Contrast.ratio(KNOB, colors.accent) < KNOB_CONTRAST ? onAccent : KNOB;
+  return { colors: { ...tokens, "switch-knob": knob } };
 };
 
 export const themeOf = (desktop: {
