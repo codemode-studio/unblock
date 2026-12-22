@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/mcp/delegatedTaskModes.ts
-// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
+// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import {
@@ -14,6 +14,7 @@ import {
   type RuntimeMode,
 } from "@unblock/orchestration-contracts";
 import { ACP_SESSION_MODE_OPTION_ID } from "@unblock/provider-acp/server/sessionConfig";
+import { SLASH_COMMAND_PATTERN } from "@unblock/orchestration-shared/model";
 import * as Effect from "effect/Effect";
 
 /** How much a runtime mode allows, narrowest first. */
@@ -154,7 +155,10 @@ export const providerOptionDescriptors = (
 
 /** The task as its child receives it, with the role the caller asked for. */
 export function taskPrompt(input: OrchestratorMcpDelegateTaskInput): string {
-  return input.role === undefined || input.role === "general"
+  // Providers run a native slash command only when the prompt starts with one.
+  return input.role === undefined ||
+    input.role === "general" ||
+    SLASH_COMMAND_PATTERN.test(input.task.trimStart())
     ? input.task
     : `Act as the ${input.role} sub-agent for this task.\n\n${input.task}`;
 }

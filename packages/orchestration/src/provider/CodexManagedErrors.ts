@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/provider/CodexManagedErrors.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 const legacyFailures = {
@@ -81,6 +81,15 @@ function sharingCode(value: unknown) {
   const error = unwrapError(value);
   const code = typeof error === "object" && error !== null && "code" in error ? error.code : error;
   return isManagedCode(code) ? code : undefined;
+}
+
+/** Codex keeps a rejected audio input in its native thread, so every later turn there fails too. */
+export function isCodexRejectedAudioInput(failure: { code: string | null; message: string }) {
+  return (
+    (failure.code === "badRequest" && failure.message.includes("The audio input is too long")) ||
+    // Codex reports an oversized audio data URL with code "other".
+    failure.message.includes(".audio_url': string too long")
+  );
 }
 
 export function classifyCodexManagedError(value: unknown) {

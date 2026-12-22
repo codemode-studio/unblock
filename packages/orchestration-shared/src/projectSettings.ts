@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/shared/src/projectSettings.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
 
 import {
@@ -163,11 +163,14 @@ function resolveProjectOverrides(
       continue;
     }
     if (
-      (key === "textGenerationModelSelection" || key === "defaultModelSelection") &&
+      (key === "textGenerationModelSelection" ||
+        key === "sourceControlWriterModelSelection" ||
+        key === "reviewGuideModelSelection" ||
+        key === "defaultModelSelection") &&
       value !== undefined &&
       value !== null &&
       !(
-        key === "textGenerationModelSelection"
+        key === "textGenerationModelSelection" || key === "sourceControlWriterModelSelection"
           ? resolveTextGenerationSelectionEnabled
           : resolveProjectProviderInstanceEnabled
       )(settings, projectId, (value as ModelSelection).instanceId)

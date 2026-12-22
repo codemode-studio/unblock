@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/workflows/Workflows.ts
-// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
+// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import {
@@ -15,7 +15,6 @@ import {
 import * as Context from "effect/Context";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -262,7 +261,6 @@ export const disabled = Workflows.of({
   counts: Stream.concat(Stream.make({ needsYou: 0, active: 0, total: 0 }), Stream.never),
   sweep: Effect.void,
 });
-export const layerDisabled = Layer.succeed(Workflows, disabled);
 
 /** What `watch` sends, as the whole list every time: for a client that did not ask for changes. */
 export const wholeLists = (updates: Stream.Stream<WorkflowRunsUpdate>) =>

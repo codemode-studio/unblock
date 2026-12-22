@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/orchestration-v2/pullRequestWatch.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import type {
@@ -264,7 +264,7 @@ export function evaluatePullRequestWatch(
   if (watch.awaitingBaseline !== "all" && detail.rebaseRequired === true && !toldRebase) {
     changes.push({ kind: "needs-rebase" });
   }
-  const rebaseRequired = detail.rebaseRequired ?? watch.rebaseRequired;
+  const rebaseRequired = detail.rebaseRequired ?? (headMoved ? undefined : watch.rebaseRequired);
   // "unknown" is a host still computing after a push; only a clean answer clears a conflict.
   const conflicting =
     detail.mergeability === "unknown" ? toldConflict : detail.mergeability === "conflicting";
@@ -535,3 +535,11 @@ export function pullRequestWatchMessage(input: {
     },
   };
 }
+
+/**
+ * A cheap superset of active threads whose payload may hold a pull request `watch` key: in
+ * canonical JSON the key is the token `"watch"` or escapes one of its ASCII letters as `\u00XX`.
+ * Partial indexes reject json_each, so readers recheck links exactly and must spell this the same.
+ */
+export const PULL_REQUEST_WATCH_CANDIDATE_CONDITION = `deleted_at IS NULL AND archived_at IS NULL
+  AND (instr(payload_json, '"watch"') > 0 OR instr(payload_json, char(92) || 'u00') > 0)`;

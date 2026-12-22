@@ -110,7 +110,7 @@
     {
       "upstream": "packages/tailscale/src/tailscale.ts",
       "local": "src/tailscale.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282",
+      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b",
       "patch": "Export readTailscaleOutput and let it run whois, so the tailscale extension reads status, whois and prefs through one runner; run the program named by the TailscaleProgram reference when set, so the tailscale.program setting applies; collect at most 4 MiB of a command's output and fail as unreadable past it, so a tailscale that prints without end can't exhaust the kernel's memory."
     }
   ]

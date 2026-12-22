@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/orchestration-v2/ThreadCommandExecutor.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import type { ThreadId } from "@unblock/orchestration-contracts";
@@ -14,7 +14,8 @@ export class ThreadCommandExecutor extends Context.Service<
   KeyedLock.KeyedLock<ThreadId> & {
     /**
      * One thread deletion plans and commits at a time: each decides what its deleted fork
-     * sources keep for the forks still alive. Take it before any thread lock.
+     * sources keep for the forks still alive. A fork takes it too, as it can add to what is kept.
+     * Take it before any thread lock.
      */
     readonly withDeletionLock: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
   }

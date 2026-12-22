@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/vcs/VcsDriverRegistry.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import * as Cache from "effect/Cache";
@@ -16,6 +16,7 @@ import { VcsUnsupportedOperationError } from "@unblock/orchestration-contracts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
 import * as VcsProjectConfig from "./VcsProjectConfig.ts";
 import * as VcsDriver from "./VcsDriver.ts";
+import * as VcsProcess from "./VcsProcess.ts";
 
 const DETECTION_CACHE_CAPACITY = 2_048;
 // Cached hits still stat disk, so the TTL bounds only undetectable changes.
@@ -66,7 +67,7 @@ function parseDetectionCacheKey(key: string): {
   };
 }
 
-export const make = Effect.gen(function* () {
+const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const projectConfig = yield* VcsProjectConfig.VcsProjectConfig;
@@ -165,8 +166,15 @@ export const make = Effect.gen(function* () {
     "VcsDriverRegistry.detectReadable",
   )(function* (input) {
     const requestedKind = yield* projectConfig.resolveKind(input);
+    const kind = normalizeDetectionKind(requestedKind);
+    // Submit must never join a speculative probe, which can be cancelled at any time.
+    if (yield* VcsProcess.CheckpointPreparation) {
+      const driver = yield* get(kind);
+      const repository = yield* driver.detectRepository(input.cwd);
+      return repository ? ({ kind, repository, driver } satisfies VcsDriverHandle) : null;
+    }
     // Share cached Git probes across explicit checkpoint checks ("git") and project auto-detection.
-    const key = detectionCacheKey(input.cwd, normalizeDetectionKind(requestedKind));
+    const key = detectionCacheKey(input.cwd, kind);
     const cached = yield* Cache.get(detectionCache, key);
     if (cached.handle === null) {
       if (sameEntries(yield* readNoRepositoryState(input.cwd), cached.gitEntries)) return null;

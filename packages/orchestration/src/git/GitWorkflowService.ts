@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/git/GitWorkflowService.ts
-// at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
+// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import * as Context from "effect/Context";
@@ -34,6 +34,11 @@ import * as GitManager from "./GitManager.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import { withGitActionLease, withGitCheckoutLease } from "../workspace/workspaceLease.ts";
+
+export interface GitWorkflowCheckoutOptions {
+  /** Runs inside the checkout lease before changing HEAD. */
+  readonly beforeCheckout?: Effect.Effect<void, GitCommandError>;
+}
 
 export class GitWorkflowService extends Context.Service<
   GitWorkflowService,
@@ -150,9 +155,11 @@ export class GitWorkflowService extends Context.Service<
     ) => Effect.Effect<void, GitCommandError>;
     readonly createRef: (
       input: VcsCreateRefInput,
+      options?: GitWorkflowCheckoutOptions,
     ) => Effect.Effect<VcsCreateRefResult, GitCommandError>;
     readonly switchRef: (
       input: VcsSwitchRefInput,
+      options?: GitWorkflowCheckoutOptions,
     ) => Effect.Effect<VcsSwitchRefResult, GitCommandError>;
     readonly renameBranch: (input: {
       readonly exactName?: boolean;
@@ -459,7 +466,10 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
           "GitWorkflowService.autoPullDefaultBranch",
           cwd,
           Effect.gen(function* () {
-            const local = yield* git.statusDetailsLocal(cwd);
+            const local = yield* git.statusDetailsLocal(cwd, {
+              includeNumstat: false,
+              fullStatCheck: true,
+            });
             if (
               !local.isRepo ||
               local.branch !== expectedBranch ||
@@ -578,19 +588,27 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
         Effect.andThen(git.deleteLocalBranch(input)),
       );
     }),
-    createRef: Effect.fn("GitWorkflowService.createRef")(function (input) {
+    createRef: Effect.fn("GitWorkflowService.createRef")(function (input, options) {
       return ensureGitCommand("GitWorkflowService.createRef", input.cwd).pipe(
         Effect.flatMap((handle) =>
           input.switchRef
-            ? withCheckoutLease(handle.repository.rootPath, git.createRef(input))
+            ? withCheckoutLease(
+                handle.repository.rootPath,
+                (options?.beforeCheckout ?? Effect.void).pipe(Effect.andThen(git.createRef(input))),
+              )
             : git.createRef(input),
         ),
       );
     }),
-    switchRef: Effect.fn("GitWorkflowService.switchRef")(function (input) {
+    switchRef: Effect.fn("GitWorkflowService.switchRef")(function (input, options) {
       return ensureGitCommand("GitWorkflowService.switchRef", input.cwd).pipe(
         Effect.flatMap((handle) =>
-          withCheckoutLease(handle.repository.rootPath, Effect.scoped(git.switchRef(input))),
+          withCheckoutLease(
+            handle.repository.rootPath,
+            (options?.beforeCheckout ?? Effect.void).pipe(
+              Effect.andThen(Effect.scoped(git.switchRef(input))),
+            ),
+          ),
         ),
       );
     }),

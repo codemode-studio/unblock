@@ -1,14 +1,14 @@
 --- a/src/orchestration/ThreadStream.ts
 +++ b/src/orchestration/ThreadStream.ts
-@@ -19,6 +19,7 @@ import * as Effect from "effect/Effect";
- import * as Schema from "effect/Schema";
+@@ -18,6 +18,7 @@ import * as DateTime from "effect/DateTime";
+ import * as Effect from "effect/Effect";
  import * as Stream from "effect/Stream";
  
 +import type { LiveText, LiveTextFrame } from "../host/assistant-text-hub.ts";
  import { omitLocalVisibleTurnItems } from "@unblock/orchestration-shared/orchestrationV2BoundedSnapshot";
  import { dedupeSnapshotBodies } from "@unblock/orchestration-shared/orchestrationV2DedupedBodies";
  
-@@ -156,6 +157,7 @@ type StreamableProposedPlan = Extract<
+@@ -243,6 +244,7 @@ type StreamableProposedPlan = Extract<
    { readonly kind: "proposed_plan" }
  >;
  type ThreadEventStreamItem = Extract<OrchestrationV2ThreadStreamItem, { readonly kind: "event" }>;
@@ -16,7 +16,7 @@
  
  function rememberBounded<K, V>(memory: Map<K, V>, key: K, value: V): void {
    memory.delete(key);
-@@ -347,19 +349,125 @@ function matchPlanDelta(
+@@ -406,19 +408,125 @@ function matchPlanDelta(
    } as const;
  }
  
@@ -145,7 +145,7 @@
    const recordMessage = (message: OrchestrationV2ConversationMessage) => {
      if (message.streaming) rememberBounded(messages, message.id, message);
      else messages.delete(message.id);
-@@ -422,13 +530,41 @@ function makeLiveTextDeltaBatchEncoder(): (
+@@ -481,13 +589,41 @@ function makeLiveTextDeltaBatchEncoder(): (
      }
    };
  
@@ -187,7 +187,7 @@
          continue;
        }
        if (item.kind !== "event") {
-@@ -442,10 +578,17 @@ function makeLiveTextDeltaBatchEncoder(): (
+@@ -501,10 +637,17 @@ function makeLiveTextDeltaBatchEncoder(): (
          continue;
        }
        if (event.type === "message.updated") {
@@ -206,7 +206,7 @@
            continue;
          }
          const nextItem = items[index + 1];
-@@ -458,9 +601,13 @@ function makeLiveTextDeltaBatchEncoder(): (
+@@ -517,9 +660,13 @@ function makeLiveTextDeltaBatchEncoder(): (
            nextItem.event.payload.type === "assistant_message" &&
            nextItem.event.payload.messageId === event.payload.id
          ) {
@@ -222,7 +222,7 @@
            });
            if (
              mirror !== null &&
-@@ -468,8 +615,10 @@ function makeLiveTextDeltaBatchEncoder(): (
+@@ -527,8 +674,10 @@ function makeLiveTextDeltaBatchEncoder(): (
              mirror.chunk === matched.chunk &&
              mirror.done === matched.done
            ) {
@@ -235,7 +235,7 @@
              const occurredAt = mirror.occurredAt;
              const delta: OrchestrationV2ThreadTextDelta = {
                kind: "text-delta",
-@@ -493,7 +642,8 @@ function makeLiveTextDeltaBatchEncoder(): (
+@@ -552,7 +701,8 @@ function makeLiveTextDeltaBatchEncoder(): (
              continue;
            }
          }
@@ -245,7 +245,7 @@
          const delta: OrchestrationV2ThreadTextDelta = {
            kind: "text-delta",
            sequence: item.sequence,
-@@ -572,13 +722,27 @@ function makeLiveTextDeltaBatchEncoder(): (
+@@ -631,13 +781,27 @@ function makeLiveTextDeltaBatchEncoder(): (
          continue;
        }
        if (event.type === "turn-item.updated") {
@@ -275,7 +275,7 @@
          const delta: OrchestrationV2ThreadTextDelta = {
            kind: "text-delta",
            sequence: item.sequence,
-@@ -597,7 +761,9 @@ function makeLiveTextDeltaBatchEncoder(): (
+@@ -656,7 +820,9 @@ function makeLiveTextDeltaBatchEncoder(): (
        }
        out.push(item);
      }
@@ -286,7 +286,7 @@
    };
  }
  
-@@ -610,13 +776,19 @@ function isNonEmpty<A>(items: ReadonlyArray<A>): items is Arr.NonEmptyReadonlyAr
+@@ -669,13 +835,19 @@ function isNonEmpty<A>(items: ReadonlyArray<A>): items is Arr.NonEmptyReadonlyAr
   * compact `text-delta` items and fuses adjacent mirrored record+turn-item updates into one frame.
   */
  export function withLiveTextDeltas<E, R>(

@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/effect-acp/src/compat.ts
-// at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
+// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/effect-acp/LICENSE-T3CODE.
 
 import * as Schema from "effect/Schema";
@@ -70,6 +70,7 @@ export type ClientCapabilities = {
     readonly list?: Meta;
     readonly notices?: Meta;
     readonly compaction?: Meta;
+    readonly promptSuggestions?: Meta;
   } | null;
   readonly plan?: Meta;
   readonly auth?: { readonly terminal?: boolean };
@@ -372,6 +373,12 @@ export type SessionUpdate =
     }
   | { readonly sessionUpdate: "plan"; readonly entries: ReadonlyArray<V2.PlanEntry> }
   | { readonly sessionUpdate: "current_mode_update"; readonly currentModeId: string }
+  // Unstable and v1-only here: the v2 schema release we generate from predates it.
+  | {
+      readonly sessionUpdate: "prompt_suggestions_update";
+      readonly suggestions: ReadonlyArray<{ readonly prompt: ReadonlyArray<ContentBlock> }>;
+      readonly _meta?: Meta;
+    }
   | {
       readonly sessionUpdate: "notice";
       readonly severity: string;

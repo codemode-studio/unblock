@@ -1,4 +1,4 @@
-// Stand-in for T3 Code's apps/server/src/mcp/McpSessionRegistry.ts at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// Stand-in for T3 Code's apps/server/src/mcp/McpSessionRegistry.ts at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
 // Issues each provider session's credential for the MCP server the host supplies; Unblock's own server plugs in here.
 
 import type { ProviderInstanceId, ThreadId } from "@unblock/orchestration-contracts";

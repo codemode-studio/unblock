@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/source-control-core/src/server/SourceControlHost.ts
-// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
+// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/source-control-core/LICENSE-T3CODE.
 
 import type {
@@ -82,6 +82,7 @@ export class SourceControlHost extends Context.Service<
       /** For credentials the host obtains itself, such as a sign-in it refreshes. */
       readonly update: (
         patch: ServerSettingsPatch,
+        guard?: (current: ServerSettings) => boolean,
       ) => Effect.Effect<ServerSettings, ServerSettingsError>;
     };
     readonly process: {

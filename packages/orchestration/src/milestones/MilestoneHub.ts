@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/milestones/MilestoneHub.ts
-// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
+// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import {
@@ -131,6 +131,7 @@ const make = Effect.gen(function* () {
     const from = seqOf(options.cursor);
     const oldest = kept[0]?.seq ?? seq + 1;
     let entries = from === undefined ? kept : kept.filter((entry) => entry.seq > from);
+    entries = entries.filter((entry) => milestoneMatches(entry.event, options.filter));
     let truncated = from === undefined || from < oldest - 1;
     if (options.maxAgeMs !== undefined) {
       // Kept in publication order, which `occurredAt` need not follow, so each one is checked.
@@ -176,9 +177,8 @@ const make = Effect.gen(function* () {
 
   const read: MilestoneHub["Service"]["read"] = Effect.fn("MilestoneHub.read")(function* (options) {
     const from = after(options, yield* Clock.currentTimeMillis);
-    const matching = from.entries.filter((entry) => milestoneMatches(entry.event, options.filter));
-    const events = matching.slice(0, Math.max(1, options.limit));
-    const hasMore = events.length < matching.length;
+    const events = from.entries.slice(0, Math.max(1, options.limit));
+    const hasMore = events.length < from.entries.length;
     return {
       events: events.map(positioned),
       cursor: hasMore ? cursorAt(events.at(-1)!.seq) : cursorAt(seq),

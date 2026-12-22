@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/shared/src/image.ts
-// at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
+// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
 
 // Match PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES so unsupported images remain sendable as files.
@@ -39,6 +39,7 @@ export function imageMimeType(attachment: {
   readonly mimeType: string;
 }): string | null {
   const mimeType = attachment.mimeType.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+  if (mimeType === "image/jpg") return "image/jpeg";
   if (SUPPORTED_IMAGE_MIME_TYPES.has(mimeType)) return mimeType;
   if (mimeType.startsWith("image/")) return null;
   // Infer from filenames only for missing or generic MIME types; extensions must not override a definite type.

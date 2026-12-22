@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/source-control-github/src/server/githubStackRebase.ts
-// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
+// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/source-control-github/LICENSE-T3CODE.
 
 import * as Effect from "effect/Effect";
@@ -71,13 +71,16 @@ export const cascadeRebaseStack = Effect.fn("cascadeRebaseStack")(function* (inp
   const authorization = `AUTHORIZATION: basic ${Base64.encode(`x-access-token:${Redacted.value(token)}`)}`;
   const env = {
     GIT_TERMINAL_PROMPT: "0",
-    GIT_CONFIG_COUNT: "3",
+    GIT_CONFIG_COUNT: "4",
     GIT_CONFIG_KEY_0: `http.${remote}.extraheader`,
     GIT_CONFIG_VALUE_0: authorization,
     GIT_CONFIG_KEY_1: "user.name",
     GIT_CONFIG_VALUE_1: "Unblock",
     GIT_CONFIG_KEY_2: "user.email",
     GIT_CONFIG_VALUE_2: "noreply@unblock.invalid",
+    // Commits are made as Unblock, which the user's signing key cannot sign for.
+    GIT_CONFIG_KEY_3: "commit.gpgsign",
+    GIT_CONFIG_VALUE_3: "false",
   };
   const git = (args: ReadonlyArray<string>, allowNonZeroExit = false) =>
     process.run({
@@ -133,8 +136,17 @@ export const cascadeRebaseStack = Effect.fn("cascadeRebaseStack")(function* (inp
       Effect.mapError(failed("rebasing", layer.number, index)),
     );
     if (rebase.exitCode !== 0) {
+      const unmerged = yield* git(["ls-files", "--unmerged"], true).pipe(
+        Effect.map((result) => result.stdout.trim() !== ""),
+        Effect.orElseSucceed(() => false),
+      );
       yield* git(["rebase", "--abort"], true).pipe(Effect.ignore);
-      return yield* new GitHubStackRebaseConflictError({ number: layer.number, completed: index });
+      if (unmerged)
+        return yield* new GitHubStackRebaseConflictError({
+          number: layer.number,
+          completed: index,
+        });
+      return yield* failed("rebasing", layer.number, index)(rebase);
     }
     const rebased = (yield* git(["rev-parse", "HEAD"]).pipe(
       Effect.mapError(failed("rebasing", layer.number, index)),

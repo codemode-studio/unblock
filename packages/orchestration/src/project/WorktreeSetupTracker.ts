@@ -1,7 +1,8 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/project/WorktreeSetupTracker.ts
-// at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
+// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
+import { graphemePrefix } from "@unblock/orchestration-shared/graphemes";
 import type {
   ThreadId,
   WorktreeSetupSnapshot,
@@ -17,7 +18,6 @@ import {
   WORKTREE_SETUP_STAGE_ORDER,
   WORKTREE_SETUP_TAIL_LINE_MAX_LENGTH,
 } from "@unblock/orchestration-contracts";
-import { splitsSurrogatePair } from "@unblock/orchestration-shared/assistantCitations";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -99,31 +99,9 @@ export class WorktreeSetupTracker extends Context.Service<
 
 const TAIL_LINE_LIMIT = 4;
 
-const textGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
-const MARK = /^\p{M}/u;
-const MAX_GRAPHEME_UNITS = 32;
-
-// Cuts at a grapheme boundary, segmenting only near the cut since output lines can be huge.
-// Segmenter splits some dependent vowel signs (Myanmar ါ) off their letter, so a cut never
-// lands before a mark. A cluster longer than MAX_GRAPHEME_UNITS falls back to a surrogate-safe cut.
-export function cutGraphemes(value: string, maxLength: number): string {
-  if (value.length <= maxLength) return value;
-  const probe = value.slice(0, maxLength + MAX_GRAPHEME_UNITS);
-  let cut = 0;
-  for (const { index, segment } of textGraphemes.segment(probe)) {
-    const end = index + segment.length;
-    if (end > maxLength) break;
-    if (!MARK.test(probe.slice(end, end + 2))) cut = end;
-  }
-  if (maxLength - cut > MAX_GRAPHEME_UNITS) {
-    return value.slice(0, splitsSurrogatePair(value, maxLength) ? maxLength - 1 : maxLength);
-  }
-  return value.slice(0, cut);
-}
-
 function clampText(text: string, maxLength: number): string {
   if (text.length <= maxLength) return text;
-  return `${cutGraphemes(text, maxLength - 1)}…`;
+  return `${graphemePrefix(text, maxLength - 1)}…`;
 }
 
 const clampDetail = (detail: string | null): string | null =>

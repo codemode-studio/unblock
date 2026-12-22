@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/contracts/src/acpRegistry.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-contracts/LICENSE-T3CODE.
 
 import * as Effect from "effect/Effect";
@@ -301,7 +301,7 @@ export const AcpRegistryProbeResult = Schema.Struct({
   icon: Schema.NullOr(AcpRegistryUrl),
   agentVersion: Schema.optionalKey(AcpRegistryProbeText),
   authMethods: Schema.Array(AcpRegistryProbeAuthMethod).check(Schema.isMaxLength(32)),
-  models: Schema.Array(AcpRegistryProbeModel).check(Schema.isMaxLength(256)),
+  models: Schema.Array(AcpRegistryProbeModel),
   currentModelId: Schema.NullOr(AcpRegistryProbeText),
   configOptions: Schema.Array(ProviderOptionDescriptor).check(Schema.isMaxLength(16)),
   // configOptions ids that describe only the current model (ACP thought_level / model_config).

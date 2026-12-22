@@ -568,7 +568,7 @@ export const make = Effect.fnUntraced(function* (options: UploadsOptions) {
     for (const candidate of input.folders) {
       const allowed = yield* input.allow(candidate);
       if (allowed === null) continue;
-      const identity = yield* identities.resolve(allowed);
+      const identity = yield* identities.resolve(allowed).pipe(Effect.orElseSucceed(() => null));
       if (identity?.canonicalKey !== input.repository || identity.rootPath === undefined) continue;
       const root = yield* realOrNull(identity.rootPath);
       if (root === null || roots.has(root) || (yield* input.allow(root)) === null) continue;
@@ -872,7 +872,7 @@ export const make = Effect.fnUntraced(function* (options: UploadsOptions) {
                   messages,
                   continuationPrompt,
                   ...(attachments.length === 0 ? {} : { continuationAttachments: attachments }),
-                  workspace: workspaceFor(arrival, admitted, bundlePath),
+                  workspace: () => workspaceFor(arrival, admitted, bundlePath),
                 })
                 .pipe(Effect.mapError(toRefusal)),
           );

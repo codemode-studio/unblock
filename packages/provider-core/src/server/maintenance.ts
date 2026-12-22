@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/provider-core/src/server/maintenance.ts
-// at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
+// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/provider-core/LICENSE-T3CODE.
 
 import type { ProviderDriverKind } from "@unblock/orchestration-contracts";
@@ -31,6 +31,8 @@ export interface ProviderMaintenanceCapabilities {
   readonly compareVersions?: (current: string, latest: string) => number;
   /** Resolved executable path for advisories when no update command is proven. */
   readonly installPath?: string;
+  /** Names the installation the launched command runs, alike across Unblock servers and versions. */
+  readonly commandPath?: string;
   /** Displayed for manual updates; never executed by Unblock. */
   readonly manualCommand?: string;
   /** Updates a runtime Unblock installed itself, used when there is no `update` command. */

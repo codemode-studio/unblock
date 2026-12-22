@@ -16,7 +16,7 @@ import {
   type ModelManifestData,
   resolveProviderCatalog,
 } from "@unblock/orchestration/provider/ModelManifest";
-import { AcpProviderCapabilitiesV2 } from "@unblock/provider-acp/server/adapter";
+import { AcpProviderCapabilities } from "@unblock/provider-acp/server/adapter";
 import { makeProviderFailure } from "@unblock/provider-core/server/failure";
 import * as ModelCatalog from "@unblock/provider-core/server/ModelCatalog";
 import { clampPercent, makeUsageLimits } from "@unblock/provider-core/server/usageLimits";
@@ -55,21 +55,21 @@ export const DEFAULT_IDENTITY: Identity = {
 };
 
 export const capabilities: OrchestrationV2ProviderCapabilities = {
-  ...AcpProviderCapabilitiesV2,
+  ...AcpProviderCapabilities,
   sessions: {
-    ...AcpProviderCapabilitiesV2.sessions,
+    ...AcpProviderCapabilities.sessions,
     supportsModelSwitchInSession: true,
   },
   turns: {
-    ...AcpProviderCapabilitiesV2.turns,
+    ...AcpProviderCapabilities.turns,
     supportsActiveSteering: true,
   },
   tools: {
-    ...AcpProviderCapabilitiesV2.tools,
+    ...AcpProviderCapabilities.tools,
     supportsMcpTools: true,
   },
   subagents: {
-    ...AcpProviderCapabilitiesV2.subagents,
+    ...AcpProviderCapabilities.subagents,
     supportsSubagents: true,
     emitsSubagentLifecycle: true,
   },

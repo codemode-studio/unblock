@@ -1,10 +1,16 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/contracts/src/workspaceFolders.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-contracts/LICENSE-T3CODE.
 
 import * as Schema from "effect/Schema";
 
-import { NonBlankString, ProjectId, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import {
+  GitRefName,
+  NonBlankString,
+  ProjectId,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "./baseSchemas.ts";
 
 /** `git` folders are repositories with their own history; `plain` folders are only files. */
 export const WorkspaceFolderState = Schema.Literals(["git", "plain", "missing"]);
@@ -85,6 +91,8 @@ export const TaskFolder = Schema.Struct({
   /** False when the project folder is not a repository: `projectPath` then links to its files. */
   projectIsWorktree: Schema.Boolean,
   repositories: Schema.Array(TaskFolderRepository),
+  /** The base branch the thread was started from, when one was chosen. */
+  baseBranch: Schema.optional(GitRefName),
 });
 export type TaskFolder = typeof TaskFolder.Type;
 

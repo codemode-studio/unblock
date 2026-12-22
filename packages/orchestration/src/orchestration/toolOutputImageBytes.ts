@@ -1,8 +1,9 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/orchestration-v2/toolOutputImageBytes.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import type { OrchestrationV2TurnItem } from "@unblock/orchestration-contracts";
+import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@unblock/orchestration-shared/mcpApp";
 import { viewedImagePreviewPath } from "@unblock/orchestration-shared/mediaPreview";
 import {
   MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH,
@@ -15,6 +16,7 @@ const IMAGE_BODY_KEYS = new Set(["data", "blob", "base64"]);
 const MAX_DEPTH = 32;
 const MIN_BODY_LENGTH = 64;
 const BASE64_BODY = /^[A-Za-z0-9+/_-]+={0,2}$/;
+const IMAGE_DATA_URL_PREFIX = /^data:image\/[\w.+-]{1,64};base64,/i;
 
 type UnknownRecord = Record<string, unknown>;
 
@@ -39,6 +41,15 @@ function isBase64Body(value: unknown): value is string {
   return typeof value === "string" && value.length >= MIN_BODY_LENGTH && BASE64_BODY.test(value);
 }
 
+// With viewedImagePath previewing the file, a data:image URL anywhere repeats its bytes.
+function imageDataUrlBody(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const prefix = IMAGE_DATA_URL_PREFIX.exec(value);
+  if (prefix === null) return undefined;
+  const body = value.slice(prefix[0].length);
+  return isBase64Body(body) ? body : undefined;
+}
+
 function base64DecodedLength(encoded: string): number {
   let length = encoded.length;
   while (length > 0 && encoded.charCodeAt(length - 1) === 0x3d) {
@@ -47,8 +58,18 @@ function base64DecodedLength(encoded: string): number {
   return Math.floor((length * 3) / 4);
 }
 
+// An MCP app receives `result` as its tool result, so those images are served too.
+function servedImageSource(output: object): unknown {
+  return "result" in output &&
+    MCP_APP_OUTPUT_KEY in output &&
+    readMcpAppReference(output[MCP_APP_OUTPUT_KEY]) !== undefined
+    ? output.result
+    : output;
+}
+
 interface StripContext {
   readonly output: unknown;
+  readonly stripDataUrls: boolean;
   served: ReadonlyArray<unknown> | undefined;
 }
 
@@ -94,6 +115,13 @@ function strip(
       removedBody = entry;
       continue;
     }
+    const dataUrlBody = context.stripDataUrls ? imageDataUrlBody(entry) : undefined;
+    if (dataUrlBody !== undefined) {
+      next ??= { ...record };
+      delete next[entryKey];
+      removedBody = dataUrlBody;
+      continue;
+    }
     const stripped = strip(entry, entryKey, context, depth + 1);
     if (stripped !== entry) {
       next ??= { ...record };
@@ -115,6 +143,11 @@ export function stripUnservedToolOutputImageBytes(
     return item;
   }
   const served = viewedImagePreviewPath(item.viewedImagePath) === undefined ? undefined : [];
-  const output = strip(item.output, undefined, { output: item.output, served }, 0);
+  const output = strip(
+    item.output,
+    undefined,
+    { output: servedImageSource(item.output), stripDataUrls: served !== undefined, served },
+    0,
+  );
   return output === item.output ? item : { ...item, output };
 }

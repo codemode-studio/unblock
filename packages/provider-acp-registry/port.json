@@ -113,24 +113,24 @@
     {
       "upstream": "packages/provider-acp-registry/src/server/AcpRegistryRuntimeCoordinator.ts",
       "local": "src/server/AcpRegistryRuntimeCoordinator.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
     },
     {
       "upstream": "packages/provider-acp-registry/src/server/AcpRegistrySupport.ts",
       "local": "src/server/AcpRegistrySupport.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282",
+      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b",
       "patch": "Import sha256 from @noble/hashes/sha2.js, the subpath version 2 exports; upstream pins 1.8."
     },
     {
       "upstream": "packages/provider-acp-registry/src/server/adapter.ts",
       "local": "src/server/adapter.ts",
-      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0",
+      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b",
       "patch": "Exports acpRegistryCapabilities, the capabilities the adapter declares from its settings alone, so an agent's listing carries them without starting its program."
     },
     {
       "upstream": "packages/provider-acp-registry/src/server/auth.ts",
       "local": "src/server/auth.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
     },
     {
       "upstream": "packages/provider-acp-registry/src/server/authenticationState.ts",
@@ -140,32 +140,32 @@
     {
       "upstream": "packages/provider-acp-registry/src/server/claudeAcp.ts",
       "local": "src/server/claudeAcp.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
     },
     {
       "upstream": "packages/provider-acp-registry/src/server/copilotAcp.ts",
       "local": "src/server/copilotAcp.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
     },
     {
       "upstream": "packages/provider-acp-registry/src/server/devinAcp.ts",
       "local": "src/server/devinAcp.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
     },
     {
       "upstream": "packages/provider-acp-registry/src/server/driver.ts",
       "local": "src/server/driver.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
     },
     {
       "upstream": "packages/provider-acp-registry/src/server/droidAcp.ts",
       "local": "src/server/droidAcp.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
     },
     {
       "upstream": "packages/provider-acp-registry/src/server/kimiAcp.ts",
       "local": "src/server/kimiAcp.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
     },
     {
       "upstream": "packages/provider-acp-registry/src/server/learnedModelOptions.ts",
@@ -180,17 +180,17 @@
     {
       "upstream": "packages/provider-acp-registry/src/server/ompAcp.ts",
       "local": "src/server/ompAcp.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
     },
     {
       "upstream": "packages/provider-acp-registry/src/server/opencodeAcp.ts",
       "local": "src/server/opencodeAcp.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
     },
     {
       "upstream": "packages/provider-acp-registry/src/server/probe.ts",
       "local": "src/server/probe.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
     },
     {
       "upstream": "packages/provider-acp-registry/src/server/sessionPages.ts",

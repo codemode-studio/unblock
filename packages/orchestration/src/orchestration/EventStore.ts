@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/orchestration-v2/EventStore.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import {
@@ -52,6 +52,9 @@ export const EventStoreV2Error = Schema.Union([
 export type EventStoreV2Error = typeof EventStoreV2Error.Type;
 
 export interface EventStoreV2Shape {
+  readonly prepareProgressInsert?: NonNullable<
+    OrchestrationEventStore.OrchestrationEventStore["Service"]["prepareProgressInsert"]
+  >;
   readonly append: (input: {
     readonly commandId?: CommandId;
     readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
@@ -111,6 +114,9 @@ const layerBase: Layer.Layer<EventStoreV2, never, OrchestrationEventStore.Orches
           );
 
       return EventStoreV2.of({
+        ...(applicationEvents.prepareProgressInsert && {
+          prepareProgressInsert: applicationEvents.prepareProgressInsert,
+        }),
         append: Effect.fn("EventStoreV2.append")(function (input) {
           return applicationEvents.appendAgentEvents(input).pipe(
             Effect.mapError(

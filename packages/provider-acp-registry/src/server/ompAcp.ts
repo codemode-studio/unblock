@@ -1,9 +1,9 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/provider-acp-registry/src/server/ompAcp.ts
-// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
+// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/provider-acp-registry/LICENSE-T3CODE.
 
 import { type OrchestrationV2UserInputQuestion, TrimmedNonEmptyString } from "@unblock/orchestration-contracts";
-import type { AcpAdapterV2Flavor } from "@unblock/provider-acp/server/adapter";
+import type { AcpAdapterFlavor } from "@unblock/provider-acp/server/adapter";
 import * as Schema from "effect/Schema";
 
 const isForm = Schema.is(
@@ -27,9 +27,9 @@ const isCompanion = Schema.is(
 );
 
 /** OMP askDialog pairs qN choices with qN__other and puts the question in title. */
-export const extractOmpElicitationForm: NonNullable<
-  AcpAdapterV2Flavor["extractElicitationForm"]
-> = (request) => {
+export const extractOmpElicitationForm: NonNullable<AcpAdapterFlavor["extractElicitationForm"]> = (
+  request,
+) => {
   if (request.mode !== "form" || !isForm(request.requestedSchema)) return undefined;
   const { properties } = request.requestedSchema;
   const questions: OrchestrationV2UserInputQuestion[] = [];

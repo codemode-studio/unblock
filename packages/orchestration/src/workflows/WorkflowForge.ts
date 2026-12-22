@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/workflows/WorkflowForge.ts
-// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
+// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 // Issues and pull requests for workflows: the same trackers and hosts the app's own Issues and
@@ -27,6 +27,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import {
   normalizeThreadPullRequestKey,
@@ -148,10 +149,17 @@ export interface PullRequestQuery {
   readonly limit?: number | undefined;
 }
 
+/** One slice of an issue listing, and whether any tracker scope could not be read. */
+export interface IssuePage {
+  readonly entries: ReadonlyArray<Issue>;
+  readonly incomplete: boolean;
+}
+
 /** One slice of a listing, and where the next one starts; no `cursors` when there is none. */
 export interface PullRequestPage {
   readonly entries: ReadonlyArray<PullRequest>;
   readonly cursors: PullRequestListCursors | undefined;
+  readonly incomplete: boolean;
 }
 
 type PullRequestSeen = Parameters<typeof pullRequestReference>[1];
@@ -292,6 +300,7 @@ export class WorkflowForge extends Context.Service<
   {
     readonly issues: {
       readonly list: (query: IssueQuery) => Effect.Effect<ReadonlyArray<Issue>, WorkflowForgeError>;
+      readonly listPage: (query: IssueQuery) => Effect.Effect<IssuePage, WorkflowForgeError>;
       readonly read: (issue: IssueAddress) => Effect.Effect<IssueDetail, WorkflowForgeError>;
       readonly comment: (
         issue: IssueAddress,
@@ -342,6 +351,7 @@ const missing = (what: string) => () =>
 export const unavailable = WorkflowForge.of({
   issues: {
     list: missing("Issues"),
+    listPage: missing("Issues"),
     read: missing("Issues"),
     comment: missing("Issues"),
     setState: missing("Issues"),
@@ -356,3 +366,28 @@ export const unavailable = WorkflowForge.of({
   },
 });
 
+/** Runs a call with the server's plain numbers, whatever the engine fiber it is made from reads. */
+export const plain =
+  <Args extends ReadonlyArray<unknown>, A, E>(call: (...args: Args) => Effect.Effect<A, E>) =>
+  (...args: Args) =>
+    call(...args).pipe(Effect.provideService(SqlClient.SafeIntegers, false));
+
+/** The forge for the engine and the bodies it runs: the engine reads its own tables as BigInts. */
+export const plainForge = (trackers: WorkflowForge["Service"]) =>
+  WorkflowForge.of({
+    issues: {
+      list: plain(trackers.issues.list),
+      listPage: plain(trackers.issues.listPage),
+      read: plain(trackers.issues.read),
+      comment: plain(trackers.issues.comment),
+      setState: plain(trackers.issues.setState),
+      create: plain(trackers.issues.create),
+    },
+    pullRequests: {
+      list: plain(trackers.pullRequests.list),
+      listPage: plain(trackers.pullRequests.listPage),
+      read: plain(trackers.pullRequests.read),
+      comment: plain(trackers.pullRequests.comment),
+      act: plain(trackers.pullRequests.act),
+    },
+  });

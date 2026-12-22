@@ -1,9 +1,9 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/contracts/src/sourceControl.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-contracts/LICENSE-T3CODE.
 
 import * as Schema from "effect/Schema";
-import { GitRefName, PositiveInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { GitRefName, NonBlankString, PositiveInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { VcsDriverKind } from "./vcs.ts";
 
 /** Accept unknown hosts so clients can fall back to generic presentation. */
@@ -66,7 +66,7 @@ export type SourceControlRepositoryInfo = typeof SourceControlRepositoryInfo.Typ
 export const SourceControlRepositoryLookupInput = Schema.Struct({
   provider: SourceControlProviderKind,
   repository: TrimmedNonEmptyString,
-  cwd: Schema.optional(TrimmedNonEmptyString),
+  cwd: Schema.optional(NonBlankString),
 });
 export type SourceControlRepositoryLookupInput = typeof SourceControlRepositoryLookupInput.Type;
 
@@ -87,14 +87,26 @@ export const SourceControlCloneRepositoryResult = Schema.Struct({
 export type SourceControlCloneRepositoryResult = typeof SourceControlCloneRepositoryResult.Type;
 
 export const SourceControlPublishRepositoryInput = Schema.Struct({
-  cwd: TrimmedNonEmptyString,
+  cwd: NonBlankString,
   provider: SourceControlProviderKind,
   repository: TrimmedNonEmptyString,
   visibility: SourceControlRepositoryVisibility,
+  expectedHost: Schema.optionalKey(TrimmedNonEmptyString),
   remoteName: Schema.optional(TrimmedNonEmptyString),
   protocol: Schema.optional(SourceControlCloneProtocol),
 });
 export type SourceControlPublishRepositoryInput = typeof SourceControlPublishRepositoryInput.Type;
+
+export const SourceControlPublishHostInput = Schema.Struct({
+  cwd: NonBlankString,
+  provider: SourceControlProviderKind,
+});
+export type SourceControlPublishHostInput = typeof SourceControlPublishHostInput.Type;
+
+export const SourceControlPublishHostResult = Schema.Struct({
+  host: Schema.NullOr(TrimmedNonEmptyString),
+});
+export type SourceControlPublishHostResult = typeof SourceControlPublishHostResult.Type;
 
 export const SourceControlPublishStatus = Schema.Literals(["pushed", "remote_added"]);
 export type SourceControlPublishStatus = typeof SourceControlPublishStatus.Type;

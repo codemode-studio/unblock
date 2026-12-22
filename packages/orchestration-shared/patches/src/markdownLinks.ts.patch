@@ -1,0 +1,10 @@
+--- a/src/markdownLinks.ts
++++ b/src/markdownLinks.ts
+@@ -8,6 +8,7 @@
+ 
+ import type { ElementContent } from "hast";
+ import type { PhrasingContent } from "mdast";
++import type { InlineMath as _InlineMath } from "mdast-util-math";
+ import { decodeString } from "micromark-util-decode-string";
+ import type { mediaKindFromPath } from "./mediaPreview.ts";
+ import {

@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/source-control-core/src/server/diffFileRevisions.ts
-// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
+// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/source-control-core/LICENSE-T3CODE.
 
 import { cutLineNote } from "@unblock/orchestration-shared/diffCutLines";
@@ -160,6 +160,16 @@ export function diffFileSection(patch: string, path: string): string | null {
 
 /** Cuts hunk lines past `maxLength` and says how much was cut; headers stay whole. */
 export function truncateLongDiffLines(patch: string, maxLength: number): string {
+  // Jump across groups of short lines without allocating a string per line.
+  if (Number.isSafeInteger(maxLength) && maxLength >= 0) {
+    let start = 0;
+    while (start + maxLength + 1 < patch.length) {
+      const newline = patch.lastIndexOf("\n", start + maxLength + 1);
+      if (newline < start) break;
+      start = newline + 1;
+    }
+    if (patch.length - start <= maxLength + 1) return patch;
+  }
   let inBody = false;
   return patch
     .split("\n")

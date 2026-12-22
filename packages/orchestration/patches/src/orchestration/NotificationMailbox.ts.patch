@@ -1,0 +1,13 @@
+--- a/src/orchestration/NotificationMailbox.ts
++++ b/src/orchestration/NotificationMailbox.ts
+@@ -15,8 +15,8 @@ import type { ProviderAdapterSessionRuntime } from "@unblock/provider-core/serve
+ 
+ export function delegatedCompletionText(taskIds: ReadonlyArray<string>): string {
+   return taskIds.length === 1
+-    ? `Delegated task finished. Read the result with task_status ${JSON.stringify({ taskId: taskIds[0] })}`
+-    : `Delegated tasks finished. Call task_status once per taskId in ${JSON.stringify(taskIds)}`;
++    ? `Delegated task finished. Read the result with threads_taskStatus ${JSON.stringify({ taskId: taskIds[0] })}`
++    : `Delegated tasks finished. Call threads_taskStatus once per taskId in ${JSON.stringify(taskIds)}`;
+ }
+ 
+ type PromptMessage =

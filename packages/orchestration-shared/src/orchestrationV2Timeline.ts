@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/shared/src/orchestrationV2Timeline.ts
-// at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
+// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
 
 import type {
@@ -76,20 +76,17 @@ export function isOrchestrationV2TurnItemVisible(input: {
   readonly items: ReadonlyArray<TimelineTurnItem>;
 }): boolean {
   const { item } = input;
-  if (
-    item.runId !== null &&
-    input.runs.some((run) => run.id === item.runId && run.status === "rolled_back")
-  ) {
-    return false;
-  }
+  // Runs are in ordinal order, so a streaming item's run is usually the last one.
+  const run = item.runId === null ? undefined : input.runs.findLast(({ id }) => id === item.runId);
+  if (run?.status === "rolled_back") return false;
 
   // A steer can return to the queue before delivery. Keep its retained item out
   // of conversation history until its run starts; cancelled undelivered inputs stay hidden.
   if (
     item.type === "user_message" &&
     item.inputIntent === "queued_turn" &&
-    item.runId !== null &&
-    input.runs.some((run) => run.id === item.runId && isHeldRun(run))
+    run !== undefined &&
+    isHeldRun(run)
   ) {
     return false;
   }

@@ -1,14 +1,6 @@
 --- a/src/orchestration/ThreadSearch.ts
 +++ b/src/orchestration/ThreadSearch.ts
-@@ -6,7 +6,6 @@ import {
-   IsoDateTime,
-   MessageId,
-   OrchestrationThreadSearchSource,
--  OrchestrationV2AppThreadJson,
-   OrchestrationV2ThreadOpens,
-   ThreadLinkedPullRequest,
-   ThreadIssueLink,
-@@ -37,6 +36,7 @@ import {
+@@ -39,6 +39,7 @@ import {
    rankSearchItems,
    messageMatcher,
    scoreThreadSearch,
@@ -16,19 +8,7 @@
    type ThreadSearchSubject,
  } from "@unblock/orchestration-shared/paletteSearch";
  import { threadSearchPullRequests } from "@unblock/orchestration-shared/threadPullRequests";
-@@ -484,11 +484,6 @@ export const messageHitsQuery = (
-     LIMIT ${hitLimit}
-   `;
- 
--const TitleCandidateRow = Schema.Struct({
--  thread: Schema.fromJsonString(OrchestrationV2AppThreadJson),
--  projectTitle: Schema.String,
--});
--
- const LatestUserMessageRow = Schema.Struct({
-   threadId: ThreadId,
-   latestUserMessageAt: Schema.NullOr(IsoDateTime),
-@@ -502,6 +497,9 @@ export interface ThreadSearchHit {
+@@ -639,6 +640,9 @@ export interface ThreadSearchHit {
    readonly source: "title" | OrchestrationThreadSearchSource;
    readonly snippet?: string;
    readonly messageCreatedAt?: string | null;
@@ -38,103 +18,20 @@
  }
  
  export class ThreadSearch extends Context.Service<
-@@ -555,6 +553,12 @@ const OlderSettledTitleRow = Schema.Struct({
-   projectTitle: Schema.String,
- });
- 
-+const TitleCandidateRow = Schema.Struct({
-+  ...OlderSettledTitleRow.fields,
-+  projectId: ProjectId,
-+  settledOverride: Schema.NullOr(Schema.String),
-+});
-+
- const isUntouchedAutomated = (
-   createdBy: string | null | undefined,
-   latestUserMessageAt: string | null,
-@@ -612,7 +616,19 @@ export const make = Effect.gen(function* () {
-     Result: TitleCandidateRow,
-     execute: ({ projectId }) => sql`
-       SELECT
--        threads.payload_json AS thread,
-+        threads.thread_id AS id,
-+        threads.project_id AS "projectId",
-+        json_extract(threads.payload_json, '$.title') AS title,
-+        json_extract(threads.payload_json, '$.branch') AS branch,
-+        json_extract(threads.payload_json, '$.pullRequests') AS "pullRequests",
-+        json_extract(threads.payload_json, '$.linkedPullRequest') AS "linkedPullRequest",
-+        json_extract(threads.payload_json, '$.branchPullRequest') AS "branchPullRequest",
-+        json_extract(threads.payload_json, '$.issues') AS issues,
-+        json_extract(threads.payload_json, '$.opens') AS opens,
-+        json_extract(threads.payload_json, '$.createdAt') AS "createdAt",
-+        json_extract(threads.payload_json, '$.createdBy') AS "createdBy",
-+        json_extract(threads.payload_json, '$.settledOverride') AS "settledOverride",
-+        json_extract(threads.payload_json, '$.pinnedAt') AS "pinnedAt",
-         projects.title AS "projectTitle"
-       FROM orchestration_v2_projection_threads AS threads
-       INNER JOIN projection_projects AS projects
-@@ -853,32 +869,34 @@ export const make = Effect.gen(function* () {
-     // Agents call this rarely, and a project has hundreds of threads, not
-     // millions, so ranking every active thread in memory stays cheap.
-     const candidates = yield* read(titleCandidates({ projectId: input.projectId ?? null }));
--    const titleById = new Map(candidates.map((row) => [row.thread.id, row.thread.title] as const));
-+    const titleById = new Map(candidates.map((row) => [row.id, row.title] as const));
-     const titleRanked = yield* rankTitles({
-       candidates,
--      idOf: (row) => row.thread.id,
-+      idOf: (row) => row.id,
-       subjectOf: (row, latest) => {
--        const opens = row.thread.opens ?? null;
-+        const opens = Option.getOrNull(decodeThreadOpens(row.opens));
-         return {
--          id: row.thread.id,
--          title: row.thread.title,
--          branch: row.thread.branch,
-+          id: row.id,
-+          title: row.title,
-+          branch: row.branch,
-           projectTitle: row.projectTitle,
--          pullRequests: threadSearchPullRequests(row.thread),
--          ...(row.thread.issues ? { issues: row.thread.issues } : {}),
-+          pullRequests: threadSearchPullRequests({
-+            pullRequests: row.pullRequests ?? undefined,
-+            linkedPullRequest: row.linkedPullRequest,
-+            branchPullRequest: row.branchPullRequest,
-+          }),
-+          ...(row.issues ? { issues: row.issues } : {}),
-           // Like the clients: what the user last wrote, else when the thread began.
--          activityAt: Date.parse(
--            latest.latestUserMessageAt ?? DateTime.formatIso(row.thread.createdAt),
--          ),
-+          activityAt: Date.parse(latest.latestUserMessageAt ?? row.createdAt),
-           opens,
-           untouchedAutomated: isUntouchedAutomated(
--            row.thread.createdBy,
-+            row.createdBy,
-             latest.latestUserMessageAt,
-             latest.hasAnyUserRoleMessage,
-             opens,
-           ),
--          settled: row.thread.settledOverride === "settled",
--          pinned: row.thread.pinnedAt != null,
-+          settled: row.settledOverride === "settled",
-+          pinned: row.pinnedAt !== null,
-         };
-       },
-       normalizedQuery,
-@@ -886,15 +904,19 @@ export const make = Effect.gen(function* () {
+@@ -1181,12 +1185,16 @@ export const make = Effect.gen(function* () {
        // An agent's search has no use for the user's palette picks.
        picks: false,
      });
 -    const titleHits: ThreadSearchHit[] = titleRanked.slice(0, limit).map(({ item }) => ({
--      threadId: item.thread.id,
--      projectId: item.thread.projectId,
--      title: item.thread.title,
+-      threadId: item.base.id,
+-      projectId: item.projectId,
+-      title: item.title,
 -      source: "title",
 -    }));
 +    const titleHits: ThreadSearchHit[] = titleRanked.slice(0, limit).map(({ item, match }) => {
 +      const hint = match.explain?.();
 +      return {
-+        threadId: item.id,
++        threadId: item.base.id,
 +        projectId: item.projectId,
 +        title: item.title,
 +        source: "title",
@@ -143,12 +40,8 @@
 +    });
      // The message slots are for threads the titles miss: a weaker title match
      // found again by its messages would push out a better one.
--    const shown = new Set(titleRanked.map(({ item }) => item.thread.id));
-+    const shown = new Set(titleRanked.map(({ item }) => item.id));
-     const { matches } = yield* searchMessages({
-       query: input.query,
-       limit: 50,
-@@ -904,7 +926,7 @@ export const make = Effect.gen(function* () {
+     const shown = new Set(titleRanked.map(({ item }) => item.base.id));
+@@ -1199,7 +1207,7 @@ export const make = Effect.gen(function* () {
      });
      const messageHits = matches
        .filter((match) => titleById.has(match.threadId))

@@ -18,7 +18,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as Provider from "./provider.ts";
 
-type Adapter = ProviderAdapter.ProviderAdapterV2["Service"];
+type Adapter = ProviderAdapter.ProviderAdapter["Service"];
 type Contribution = ExtensionPoint.Contribution<Provider.Descriptor, Provider.Implementation>;
 
 type Auth = NonNullable<Provider.Implementation["auth"]>;

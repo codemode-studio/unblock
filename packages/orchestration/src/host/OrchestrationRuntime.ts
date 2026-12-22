@@ -43,6 +43,7 @@ import * as CommandPolicy from "../orchestration/CommandPolicy.ts";
 import * as CommandReceiptStore from "../orchestration/CommandReceiptStore.ts";
 import * as ContextHandoffService from "../orchestration/ContextHandoffService.ts";
 import * as EffectOutbox from "../orchestration/EffectOutbox.ts";
+import * as DelegateLaunches from "../orchestration/DelegateLaunches.ts";
 import * as DelegatedTaskQuestionReactor from "../orchestration/DelegatedTaskQuestionReactor.ts";
 import * as EffectWorker from "../orchestration/EffectWorker.ts";
 import * as EventSink from "../orchestration/EventSink.ts";
@@ -96,6 +97,7 @@ import * as PullRequestSyncReactor from "../orchestration/PullRequestSyncReactor
 import * as PullRequestWatchReactor from "../orchestration/PullRequestWatchReactor.ts";
 import * as ThreadPullRequestService from "../orchestration/ThreadPullRequestService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as AgentSourceControlEnvironment from "../sourceControl/AgentSourceControlEnvironment.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
 import * as AttachmentCleanup from "./attachment-cleanup.ts";
 import * as AssistantTextHub from "./assistant-text-hub.ts";
@@ -126,9 +128,9 @@ export type AdapterHost =
   | ServerConfig.ServerConfig
   | Scope.Scope;
 
-type Adapter = ProviderAdapter.ProviderAdapterV2["Service"];
-type SessionRuntime = ProviderAdapter.ProviderAdapterV2SessionRuntime;
-type RuntimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy;
+type Adapter = ProviderAdapter.ProviderAdapter["Service"];
+type SessionRuntime = ProviderAdapter.ProviderAdapterSessionRuntime;
+type RuntimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy;
 
 export type { TextWriter, TitleInput } from "./text-writer.ts";
 
@@ -327,6 +329,11 @@ const sessionMembers = {
   compactionThreshold: "kept",
   discardPreparedCompaction: "kept",
   supportsRestartSteerReceipts: "kept",
+  isUsageLoginCurrent: "kept",
+  onTurnItemDelivered: "kept",
+  prefersMessageReferences: "kept",
+  reportsSteerAcceptance: "kept",
+  isThreadArchived: "kept",
 } as const satisfies { readonly [K in keyof SessionRuntime]-?: "kept" | "moved" };
 
 type MovedMember = {
@@ -336,7 +343,7 @@ type MovedMember = {
 }[keyof typeof sessionMembers];
 
 const keepingSecretsOut = (adapter: Adapter, secrets: () => ReadonlyArray<string>): Adapter => {
-  const events = <E>(stream: Stream.Stream<ProviderAdapter.ProviderAdapterV2Event, E>) =>
+  const events = <E>(stream: Stream.Stream<ProviderAdapter.ProviderAdapterEvent, E>) =>
     Stream.map(stream, (event) => SecretValues.redact(event, secrets()));
   const session = (runtime: SessionRuntime): SessionRuntime => {
     const { subscribeEvents } = runtime;
@@ -481,7 +488,12 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
         Stream.filter(Option.isSome),
         Stream.map((settings) => settings.value),
       );
-      return { getSettings, streamChanges: changes, subscribeChanges: Effect.succeed(changes) };
+      return {
+        getSettings,
+        updateSettings: ServerSettings.refuseUpdate,
+        streamChanges: changes,
+        subscribeChanges: Effect.succeed(changes),
+      };
     }),
   ).pipe(Layer.provide(layerLiveAdapters));
 
@@ -577,6 +589,7 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
   ).pipe(
     Layer.provide(RuntimePolicy.layerEnforcingCeiling),
     Layer.provide(RuntimePolicy.layerFromProjectStore),
+    Layer.provide(AgentSourceControlEnvironment.layerNone),
     Layer.provide(Layer.mergeAll(layerWorkspaceFolders, ProjectStore.layer, layerLiveAdapters)),
   );
   const layerProviderEventIngestor = ProviderEventIngestor.layer.pipe(
@@ -610,6 +623,7 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
         ProjectionStore.layer,
         ProviderInstallationGate.layer,
         ThreadCommandExecutor.layer,
+        ThreadViewers.layer,
         McpProviderSessions.layer,
         McpSessionRegistry.layer(options.mcp).pipe(
           Layer.provide(Layer.merge(ProjectionStore.layer, ProjectStore.layer)),
@@ -621,6 +635,8 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
     Layer.provide(
       Layer.mergeAll(
         AssistantTextHub.layer,
+        DelegateLaunches.layer,
+        ThreadViewers.layer,
         McpAppModelContext.layer,
         PreviewAgentActivity.layer,
         layerCheckpointService,
@@ -636,6 +652,7 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
     Layer.provide(
       Layer.mergeAll(
         BackgroundCompactionService.layer,
+        DelegateLaunches.layer,
         layerContextHandoffService,
         layerEventSink,
         IdAllocator.layer,
@@ -696,6 +713,7 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
     Layer.provide(
       Layer.mergeAll(
         AssistantTextHub.layer,
+        BackgroundCompactionService.layer,
         layerCheckpointService,
         CommandPolicy.layer,
         layerStores,
@@ -718,6 +736,7 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
     Layer.provide(
       Layer.mergeAll(
         layerOrchestrator,
+        layerCommandOutputHub,
         layerCommandReceiptStore,
         layerProviderSessionManager,
         layerWorktreeRestore,
@@ -758,7 +777,13 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
   );
   const layerRecovery = ProviderRuntimeRecoveryService.layer.pipe(
     Layer.provide(
-      Layer.mergeAll(layerEffectWorker, layerStores, layerEventSink, IdAllocator.layer),
+      Layer.mergeAll(
+        DelegateLaunches.layer,
+        layerEffectWorker,
+        layerStores,
+        layerEventSink,
+        IdAllocator.layer,
+      ),
     ),
   );
   const layerHandoff = Layer.mergeAll(
@@ -827,6 +852,7 @@ export const layer = <E>(options: OrchestrationRuntimeOptions<E>) => {
   );
   const layerServices = Layer.mergeAll(
     AssistantTextHub.layer,
+    ThreadViewers.layer,
     layerWriters,
     layerThreadWorkspaces,
     layerHandoff,

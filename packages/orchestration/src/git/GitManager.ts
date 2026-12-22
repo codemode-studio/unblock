@@ -68,6 +68,7 @@ export type GitBranchPullRequest = NonNullable<VcsStatusResult["pr"]> & {
 export class GitManager extends Context.Service<
   GitManager,
   {
+    readonly readNonDefaultBranch: GitVcsDriver.GitVcsDriver["Service"]["readNonDefaultBranch"];
     readonly createWorktree: (
       input: VcsCreateWorktreeInput,
       options?: GitVcsDriver.CreateWorktreeOptions,
@@ -389,6 +390,7 @@ export const layer = Layer.effect(
     );
 
     return GitManager.of({
+      readNonDefaultBranch: git.readNonDefaultBranch,
       createWorktree: Effect.fn("GitManager.createWorktree")(function* (input, options) {
         return yield* git.createWorktree(input, {
           worktreesDirectory: yield* worktreesDirectory,

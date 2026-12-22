@@ -1,4 +1,4 @@
-// Stand-in for T3 Code's apps/server/src/preview/PortScanner.ts at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
+// Stand-in for T3 Code's apps/server/src/preview/PortScanner.ts at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
 // Local server discovery belongs to browser preview, which is not in this build: no agent server is seen.
 
 import type { ThreadId } from "@unblock/orchestration-contracts";
@@ -8,6 +8,7 @@ import * as Layer from "effect/Layer";
 import type * as Scope from "effect/Scope";
 
 export const AGENT_THREAD_ENV = "UNBLOCK_THREAD_ID";
+export const AGENT_MCP_SERVER_ENV = "UNBLOCK_MCP_SERVER";
 
 export class PortDiscovery extends Context.Service<
   PortDiscovery,

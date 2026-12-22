@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/provider-core/src/server/usage.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/provider-core/LICENSE-T3CODE.
 
 import type {
@@ -140,6 +140,8 @@ export type ProviderUsageReader<Config, R> =
       ) => Effect.Effect<
         ReadonlyArray<{
           readonly dir: string;
+          /** Transcript roots sharing the source identity in `dir`; the first is required. Defaults to `[dir]`. */
+          readonly transcriptDirs?: readonly string[];
           readonly fileName?: string;
           readonly refreshing?: true;
         }>,

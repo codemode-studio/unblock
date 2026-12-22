@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/orchestration-v2/modelSwitch.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import {
@@ -43,11 +43,10 @@ export function modelSwitchSince(
   to: ModelSelection,
   baseline?: ModelSelection,
 ): Pick<Extract<OrchestrationV2TurnItem, { type: "user_message" }>, "modelSwitch"> {
-  const shown = new Set(
-    projection.turnItems.flatMap((item) =>
-      item.type === "user_message" && isShownUserMessageItem(item) ? [item.messageId] : [],
-    ),
-  );
+  const shown = new Set<string>();
+  for (const item of projection.turnItems) {
+    if (item.type === "user_message" && isShownUserMessageItem(item)) shown.add(item.messageId);
+  }
   let previous: ModelSwitchRun | undefined;
   for (const run of projection.runs) {
     // A wake shows as a notification, but its context handoff row still shows the swap.

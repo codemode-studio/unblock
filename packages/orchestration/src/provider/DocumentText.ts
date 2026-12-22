@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/provider/DocumentText.ts
-// at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
+// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 // oxlint-disable effecttsgo/node-builtin-import -- the isolated parser process is an external runtime boundary.
@@ -16,11 +16,9 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import type { ChatAttachment } from "@unblock/orchestration-contracts";
 import * as HostProcess from "@unblock/orchestration-shared/HostProcess";
-import { extractedTextPath } from "../attachmentPaths.ts";
+import { extractedTextPath, hasVersionedText } from "../attachmentPaths.ts";
 import { attachmentFileExtension, resolveAttachmentPath } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
-
-const extensions = new Set(["docx", "xlsx", "pptx", "odt", "ods", "odp", "rtf", "epub", "ipynb"]);
 
 class DocumentTextError extends Schema.TaggedError<DocumentTextError>()("DocumentTextError", {
   operation: Schema.Literal("extract"),
@@ -35,8 +33,7 @@ class DocumentTextError extends Schema.TaggedError<DocumentTextError>()("Documen
 
 export const resolveExtractedTextPath = Effect.fn("DocumentText.resolveExtractedTextPath")(
   function* (path: string) {
-    const extension = path.split(".").at(-1)?.toLowerCase();
-    if (!extension || !extensions.has(extension)) return;
+    if (!hasVersionedText(attachmentFileExtension(path))) return;
     const fs = yield* FileSystem.FileSystem;
     const sidecar = extractedTextPath(path);
     return yield* fs.exists(sidecar).pipe(
@@ -53,7 +50,7 @@ export class DocumentText extends Context.Service<
   }
 >()("un/provider/DocumentText") {}
 
-export const makeRtfAttachmentPreparer = Effect.fn("DocumentText.makeRtfAttachmentPreparer")(
+export const makeAttachmentTextPreparer = Effect.fn("DocumentText.makeAttachmentTextPreparer")(
   function* () {
     const storage = yield* Effect.all({
       config: Effect.serviceOption(ServerConfig.ServerConfig),
@@ -65,7 +62,10 @@ export const makeRtfAttachmentPreparer = Effect.fn("DocumentText.makeRtfAttachme
       return Effect.forEach(
         attachments,
         (attachment) => {
-          if (attachment.type !== "file" || attachmentFileExtension(attachment.name) !== ".rtf") {
+          if (
+            attachment.type !== "file" ||
+            !hasVersionedText(attachmentFileExtension(attachment.name))
+          ) {
             return Effect.void;
           }
           const path = resolveAttachmentPath({ attachmentsDir: config.attachmentsDir, attachment });
@@ -146,8 +146,7 @@ const make = Effect.gen(function* () {
   const extracting = yield* Cache.make({ capacity: Infinity, timeToLive: 0, lookup: extract });
   const ensure = Effect.fn("DocumentText.ensure")(
     function* (path: string) {
-      const extension = path.split(".").at(-1)?.toLowerCase();
-      if (!extension || !extensions.has(extension)) return;
+      if (!hasVersionedText(attachmentFileExtension(path))) return;
       const sidecar = extractedTextPath(path);
       if (yield* fs.exists(sidecar)) return sidecar;
       return yield* Cache.get(extracting, path);

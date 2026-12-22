@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/workflows/workflow.ts
-// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
+// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 // The author-facing primitives. A workflow body is replayed after a restart, so anything that
@@ -38,6 +38,7 @@ import type { WorkflowAgents } from "./WorkflowAgents.ts";
 import {
   type SubjectInput,
   subjectReference,
+  plainForge,
   unavailable,
   WorkflowForge,
 } from "./WorkflowForge.ts";
@@ -1121,7 +1122,10 @@ export const layerDefinition = (definition: WorkflowDefinition, engine: EngineWo
       const store = yield* WorkflowStore.WorkflowStore;
       const keyValues = yield* KeyValues;
       const link = yield* EngineLink;
-      const forge = Option.getOrElse(yield* Effect.serviceOption(WorkflowForge), () => unavailable);
+      // The body runs on the engine's fiber, which reads BigInts; its forge calls must not.
+      const forge = plainForge(
+        Option.getOrElse(yield* Effect.serviceOption(WorkflowForge), () => unavailable),
+      );
       yield* Activity.make({
         name: "run/begin",
         execute: store.runStarted({
@@ -1191,6 +1195,7 @@ export const layerDefinition = (definition: WorkflowDefinition, engine: EngineWo
                 }),
               ),
         ),
+        Effect.provideService(WorkflowForge, forge),
         Effect.provideService(
           RunContext,
           RunContext.of({

@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/pullRequest/linkedThreads.ts
-// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
+// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import {
@@ -63,15 +63,17 @@ export const listLinkedPullRequestThreads = Effect.fn("listLinkedPullRequestThre
         END
       ORDER BY "updatedAt" DESC, id ASC
     `.pipe(NodeSqliteClient.readOnly);
-    const threads = rows
-      .filter((row) => threadPullRequestKeysEqual(row, key))
-      .map(({ id, projectId, title, archivedAt, settled }) => ({
-        id,
-        projectId,
-        title,
-        archivedAt,
-        settled: settled === 1,
-      }));
+    // Links stored before a forge's key canonicalization widened can name one pull request twice.
+    const matching = new Map(
+      rows.filter((row) => threadPullRequestKeysEqual(row, key)).map((row) => [row.id, row]),
+    );
+    const threads = [...matching.values()].map(({ id, projectId, title, archivedAt, settled }) => ({
+      id,
+      projectId,
+      title,
+      archivedAt,
+      settled: settled === 1,
+    }));
     return yield* decodeLinkedThreads({ threads });
   },
   Effect.mapError(

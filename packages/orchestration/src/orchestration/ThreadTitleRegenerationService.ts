@@ -1,7 +1,8 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/orchestration-v2/ThreadTitleRegenerationService.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
+import { graphemePrefix } from "@unblock/orchestration-shared/graphemes";
 import { resolveProjectSettings } from "@unblock/orchestration-shared/projectSettings";
 import { isAttachmentOnlyBootstrapPrompt } from "@unblock/orchestration-shared/composerContextReferences";
 import {
@@ -33,6 +34,7 @@ import { forkInheritedRunOrdinals, ProjectionStoreThreadNotFoundError } from "./
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 
 import { formatThreadTitleContext } from "@unblock/provider-core/server/threadTitleContext";
+import { timeoutResponse } from "@unblock/provider-core/server/textGenerationOperations";
 
 export class ThreadTitleRegenerationService extends Context.Service<
   ThreadTitleRegenerationService,
@@ -59,6 +61,8 @@ type Outcome =
   | { readonly status: "failed"; readonly message: string };
 
 const MAX_FAILURE_MESSAGE_LENGTH = 300;
+// Bounds all initial-title attempts; runners otherwise wait minutes each, keeping the shimmer on.
+const INITIAL_TITLE_TIMEOUT = "45 seconds";
 const isTextGenerationError = Schema.is(TextGenerationError);
 const isProjectionStoreThreadNotFoundError = Schema.is(ProjectionStoreThreadNotFoundError);
 // An auth, permission or quota refusal fails the same way on every attempt.
@@ -69,19 +73,11 @@ const isRetryableFailure = (error: unknown) =>
 
 function failureMessage(cause: Cause.Cause<unknown>): string {
   const error = Cause.squash(cause);
-  const lines = isTextGenerationError(error)
-    ? error.detail
-        .split("\n")
-        .map((line) => line.trim())
-        .filter((line) => line.length > 0)
-    : [];
-  const detail = lines.at(-1);
-  if (detail === undefined) return "Title generation failed.";
+  const output = isTextGenerationError(error) ? error.detail.trimEnd() : "";
+  if (output.length === 0) return "Title generation failed.";
+  const detail = output.slice(output.lastIndexOf("\n") + 1).trimStart();
   if (detail.length <= MAX_FAILURE_MESSAGE_LENGTH) return detail;
-  const keep = MAX_FAILURE_MESSAGE_LENGTH - 1;
-  const last = detail.charCodeAt(keep - 1);
-  const end = keep - (last >= 0xd800 && last <= 0xdbff ? 1 : 0);
-  return `${detail.slice(0, end)}…`;
+  return `${graphemePrefix(detail, MAX_FAILURE_MESSAGE_LENGTH - 1)}…`;
 }
 
 const make = Effect.gen(function* () {
@@ -249,6 +245,10 @@ const make = Effect.gen(function* () {
         times: input.kind.type === "initial" ? 2 : 0,
         schedule: Schedule.exponential("2 seconds"),
         while: isRetryableFailure,
+      }),
+      timeoutResponse({
+        operation: "generateThreadTitle",
+        responseTimeout: input.kind.type === "initial" ? INITIAL_TITLE_TIMEOUT : undefined,
       }),
       Effect.catchCause((cause) =>
         Cause.hasInterruptsOnly(cause)

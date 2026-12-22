@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/pullRequest/pullRequestReviewGuideNormalize.ts
-// at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
+// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import type { PullRequestReviewGuideExcerpt, PullRequestReviewGuideStop } from "@unblock/orchestration-contracts";
@@ -42,13 +42,17 @@ export function headerPath(line: string, prefix: string): string | null {
   return path.startsWith(prefix) ? path.slice(prefix.length) : null;
 }
 
+const HEADER_CANDIDATE = /(?:^|\n)((?:diff --git |--- |\+\+\+ |@@)[^\n]*?)(?=\r?\n|$)/g;
+
 export function parseReviewGuideChange(nameOnly: string, patch: string): ReviewGuideChange {
   const hunks = new Map<string, FileHunks>();
   let oldPath: string | null = null;
   let current: FileHunks | null = null;
   // Inside a file's hunks a `--- ` or `+++ ` line is a removed or added source line, not a header.
   let inHunks = false;
-  for (const line of patch.split(/\r?\n/)) {
+  // Only header candidates matter, so skip splitting (and allocating) every other patch line.
+  for (const match of patch.matchAll(HEADER_CANDIDATE)) {
+    const line = match[1]!;
     if (line.startsWith("diff --git ")) {
       oldPath = null;
       current = null;
@@ -162,9 +166,18 @@ export function normalizeReviewGuide(
 
   const placed = new Set(shaped.flatMap((stop) => stop.excerpts.map((excerpt) => excerpt.path)));
   const stops = shaped.map((stop) => {
-    const files = stop.files.filter((file) => !placed.has(file.path));
-    for (const file of files) placed.add(file.path);
-    return { ...stop, files };
+    const files = new Map<string, (typeof stop.files)[number]>();
+    for (const file of stop.files) {
+      const kept = files.get(file.path);
+      if (kept !== undefined) {
+        // A repeat keeps the first row's place but can supply its missing note.
+        if (kept.note === undefined && file.note !== undefined) files.set(file.path, file);
+      } else if (!placed.has(file.path)) {
+        placed.add(file.path);
+        files.set(file.path, file);
+      }
+    }
+    return { ...stop, files: [...files.values()] };
   });
   const unplaced = change.files.filter((path) => !placed.has(path));
   if (unplaced.length > 0) {

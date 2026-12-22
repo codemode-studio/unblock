@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/provider-kiro/src/server/acpSupport.ts
-// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
+// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/provider-kiro/LICENSE-T3CODE.
 
 import type * as EffectAcpSchema from "@unblock/effect-acp/compat";
@@ -48,21 +48,7 @@ export const KIRO_MODEL_CONFIG_ID = "model";
  */
 export const KIRO_EFFORT_CONFIG_ID = "effortLevel";
 
-/**
- * Kiro's agent session option. Kiro V3 offers its agents (the bundled ones,
- * `~/.kiro/agents`, and the workspace's `.kiro/agents`) as the choices of its
- * `mode` select, and the thread's choice is stored under the same id.
- */
-export const KIRO_AGENT_CONFIG_ID = "mode";
-
-/**
- * Kiro offers two permission postures, Supervised and Autopilot, which Unblock's
- * Supervised and Full access select. Any other mode runs Supervised.
- */
-export const KIRO_SUPPORTED_RUNTIME_MODES = [
-  "approval-required",
-  "full-access",
-] as const satisfies ReadonlyArray<RuntimeMode>;
+export { KIRO_AGENT_CONFIG_ID, KIRO_SUPPORTED_RUNTIME_MODES } from "./constants.ts";
 
 /**
  * Autopilot is on only for an unrestricted Full access thread. An explicit

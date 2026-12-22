@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/shared/src/databaseMigrationLog.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
 
 // The server logs these around pending migrations; the desktop reads them from its output tail,
@@ -9,6 +9,13 @@ import type { DatabaseMigrationProgress } from "@unblock/orchestration-contracts
 export const DATABASE_MIGRATIONS_STARTED_MESSAGE = "Running database migrations";
 export const DATABASE_MIGRATION_PROGRESS_MESSAGE = "Upgrading database";
 export const DATABASE_MIGRATIONS_FINISHED_MESSAGE = "Migrations ran successfully";
+
+const LONG_STEP_SUFFIX = ", long step";
+
+export function formatDatabaseMigrationProgress(progress: DatabaseMigrationProgress): string {
+  const suffix = progress.long ? LONG_STEP_SUFFIX : "";
+  return `${DATABASE_MIGRATION_PROGRESS_MESSAGE} (${progress.current} of ${progress.total}${suffix})`;
+}
 
 export function isRunningDatabaseMigrations(output: string): boolean {
   return (
@@ -32,7 +39,7 @@ export function databaseMigrationProgress(
   const end = output.indexOf("\n", step);
   const line = output.slice(step, end === -1 ? undefined : end);
   const match =
-    /^Upgrading database \((\d+) of (\d+)\)/.exec(line) ??
+    /^Upgrading database \((\d+) of (\d+)(, long step)?\)/.exec(line) ??
     /(?:progress=|"progress"\s*:\s*)"(\d+) of (\d+)"/.exec(line);
   if (!match) return previous;
   const current = Number(match[1]);
@@ -41,6 +48,6 @@ export function databaseMigrationProgress(
     Number.isSafeInteger(total) &&
     current > 0 &&
     current <= total
-    ? { current, total }
+    ? { current, total, ...(match[3] === LONG_STEP_SUFFIX ? { long: true } : {}) }
     : previous;
 }

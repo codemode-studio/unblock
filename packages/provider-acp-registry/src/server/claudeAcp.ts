@@ -1,11 +1,11 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/provider-acp-registry/src/server/claudeAcp.ts
-// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
+// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/provider-acp-registry/LICENSE-T3CODE.
 
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { AcpToolCallState } from "@unblock/provider-acp/server/runtimeModel";
-import type { AcpAdapterV2SubagentUpdate } from "@unblock/provider-acp/server/adapter";
+import type { AcpAdapterSubagentUpdate } from "@unblock/provider-acp/server/adapter";
 
 const decodeAgentInput = Schema.decodeUnknownOption(
   Schema.Struct({
@@ -32,7 +32,7 @@ export function isClaudeProvisionalSubagentTool(tool: AcpToolCallState): boolean
 
 export function extractClaudeSubagentUpdate(
   tool: AcpToolCallState,
-): AcpAdapterV2SubagentUpdate | undefined {
+): AcpAdapterSubagentUpdate | undefined {
   if (tool.data.name !== "Agent" && tool.data.name !== "Task") return;
   const input = decodeAgentInput(tool.data.rawInput);
   if (Option.isNone(input)) return;

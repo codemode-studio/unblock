@@ -1,6 +1,8 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/provider-core/src/server/failure.ts
-// at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
+// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/provider-core/LICENSE-T3CODE.
+
+import { graphemePrefix } from "@unblock/orchestration-shared/graphemes";
 
 import {
   GoogleAccountVerificationUrl,
@@ -385,18 +387,10 @@ function redactProviderFailureText(value: string): string {
     .trim();
 }
 
-const graphemeSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
-
 function boundedText(value: string, maxLength: number): string {
   const redacted = redactProviderFailureText(value);
   if (redacted.length <= maxLength) return redacted;
-  const limit = Math.max(0, maxLength - 1);
-  let prefix = "";
-  for (const { segment } of graphemeSegmenter.segment(redacted)) {
-    if (prefix.length + segment.length > limit) break;
-    prefix += segment;
-  }
-  return `${prefix}…`;
+  return `${graphemePrefix(redacted, maxLength - 1)}…`;
 }
 
 const decodeVerificationUrl = Schema.decodeUnknownOption(GoogleAccountVerificationUrl);

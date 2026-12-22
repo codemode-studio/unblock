@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/source-control-github/src/shared/gitHubMedia.ts
-// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
+// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/source-control-github/LICENSE-T3CODE.
 
 import type { SourceControlMediaUrl } from "@unblock/source-control-core/shared/definition";
@@ -64,11 +64,11 @@ export function gitHubMediaUrl(url: URL): SourceControlMediaUrl | null {
   if (host === RAW_HOST) return rawFile(`https://${host}${url.pathname}${url.search}`);
   if (host === LFS_HOST) return media(`https://${host}${url.pathname}${url.search}`);
   if (!WEB_HOSTS.has(host)) return null;
-  if (ATTACHMENT_PATH_PATTERN.test(url.pathname)) {
+  if (
+    ATTACHMENT_PATH_PATTERN.test(url.pathname) ||
+    LEGACY_ATTACHMENT_PATH_PATTERN.test(url.pathname)
+  ) {
     return media(`https://github.com${url.pathname}`, { kind: "unknown", immutable: true });
-  }
-  if (LEGACY_ATTACHMENT_PATH_PATTERN.test(url.pathname)) {
-    return media(`https://github.com${url.pathname}`, { immutable: true });
   }
   const repositoryFile = REPOSITORY_FILE_PATTERN.exec(url.pathname);
   return repositoryFile

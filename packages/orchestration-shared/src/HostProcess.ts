@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/shared/src/HostProcess.ts
-// at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
+// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
 
 import * as Context from "effect/Context";
@@ -150,6 +150,45 @@ export const Addresses = Context.Reference<Effect.Effect<ReadonlySet<string>>>(
       );
       return new Set([...interfaces, ...resolved]);
     }),
+  },
+);
+
+/**
+ * Addresses on interfaces with no link-layer address: VPN and other tunnels
+ * (macOS utun, WireGuard, tun), which no LAN peer reaches.
+ */
+export const TunnelAddresses = Context.Reference<Effect.Effect<ReadonlySet<string>>>(
+  "@unblock/orchestration-shared/HostProcess/TunnelAddresses",
+  {
+    defaultValue: () =>
+      Effect.sync(
+        () =>
+          new Set(
+            Object.values(NodeOS.networkInterfaces())
+              .flat()
+              .flatMap((entry) =>
+                entry && entry.mac === "00:00:00:00:00:00" ? [entry.address] : [],
+              ),
+          ),
+      ),
+  },
+);
+
+export const NetworkInterfaces = Context.Reference<
+  () => ReturnType<typeof NodeOS.networkInterfaces>
+>("@unblock/orchestration-shared/HostProcess/NetworkInterfaces", {
+  defaultValue: () => NodeOS.networkInterfaces,
+});
+
+export const AvailableMemoryBytes = Context.Reference<() => number>(
+  "@unblock/orchestration-shared/HostProcess/AvailableMemoryBytes",
+  { defaultValue: () => process.availableMemory },
+);
+
+export const TotalMemoryBytes = Context.Reference<() => number>(
+  "@unblock/orchestration-shared/HostProcess/TotalMemoryBytes",
+  {
+    defaultValue: () => NodeOS.totalmem,
   },
 );
 

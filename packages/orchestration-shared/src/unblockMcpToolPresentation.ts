@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/shared/src/t3McpToolPresentation.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
 
 export type UnblockMcpToolLogo = "un";
@@ -61,6 +61,9 @@ export type UnblockMcpToolSummaryAction =
   | "environment-update"
   | "theme-read"
   | "theme-set"
+  | "widget-set"
+  | "widget-list"
+  | "widget-delete"
   | "mcp-server-list"
   | "mcp-server-update"
   | "mcp-server-remove"
@@ -96,7 +99,9 @@ export type UnblockMcpToolSummaryAction =
   | "device"
   | "html-preview"
   | "html-render"
-  | "send-to-user";
+  | "send-to-user"
+  | "feedback"
+  | "tool-search";
 
 export interface UnblockMcpToolDefinition {
   readonly displayName: string;
@@ -135,7 +140,7 @@ const PULL_REQUEST_SEARCH = tool(
   "pull-request",
 );
 
-const UNBLOCK_MCP_TOOLS: Readonly<Record<string, UnblockMcpToolDefinition>> = {
+const UNBLOCK_MCP_TOOL_DEFINITIONS = {
   link_pull_request: tool(
     ["Link", "Linking", "Linked", "a pull request"],
     "link-pr",
@@ -261,6 +266,10 @@ const UNBLOCK_MCP_TOOLS: Readonly<Record<string, UnblockMcpToolDefinition>> = {
     "background-wait",
   ),
   un_thread_interrupt: tool(
+    ["Interrupt", "Interrupting", "Requested an interrupt of", "an Unblock thread"],
+    "thread-interrupt",
+  ),
+  un_thread_force_stop: tool(
     ["Interrupt", "Interrupting", "Requested an interrupt of", "an Unblock thread"],
     "thread-interrupt",
   ),
@@ -416,6 +425,7 @@ const UNBLOCK_MCP_TOOLS: Readonly<Record<string, UnblockMcpToolDefinition>> = {
   un_thread_search: tool(["Search", "Searching", "Searched", "thread content"], "thread-search"),
   un_thread_transfers: tool(["Read", "Reading", "Read", "thread transfers"], "thread-transfers"),
   un_thread_organize: tool(["Organize", "Organizing", "Organized", "a thread"], "thread-organize"),
+  un_thread_group: tool(["Organize", "Organizing", "Organized", "a thread"], "thread-organize"),
   un_thread_update: tool(["Update", "Updating", "Updated", "Unblock thread metadata"], "thread-update"),
   un_worktree_list: tool(["List", "Listing", "Listed", "workspace branches"], "worktree-list"),
   un_preview_list: tool(["List", "Listing", "Listed", "preview tabs"], "browser", "browser"),
@@ -446,6 +456,12 @@ const UNBLOCK_MCP_TOOLS: Readonly<Record<string, UnblockMcpToolDefinition>> = {
   ),
   un_theme_read: tool(["Read", "Reading", "Read", "themes"], "theme-read"),
   un_theme_set: tool(["Set", "Setting", "Set", "the theme"], "theme-set"),
+  un_widget_set: tool(["Set", "Setting", "Set", "a Home Screen widget"], "widget-set"),
+  un_widget_list: tool(["List", "Listing", "Listed", "Home Screen widgets"], "widget-list"),
+  un_widget_delete: tool(
+    ["Delete", "Deleting", "Deleted", "a Home Screen widget"],
+    "widget-delete",
+  ),
   un_mcp_servers_read: tool(["List", "Listing", "Listed", "MCP servers"], "mcp-server-list"),
   un_mcp_server_update: tool(
     ["Set up", "Setting up", "Set up", "an MCP server"],
@@ -474,7 +490,14 @@ const UNBLOCK_MCP_TOOLS: Readonly<Record<string, UnblockMcpToolDefinition>> = {
   html_preview: tool(["Preview", "Previewing", "Previewed", "an HTML page"], "html-preview"),
   html_render: tool(["Render", "Rendering", "Rendered", "an HTML page"], "html-render"),
   send_to_user: tool(["Send", "Sending", "Sent", "a message"], "send-to-user"),
-};
+  un_feedback: tool(["Write", "Writing", "Wrote", "Unblock feedback"], "feedback"),
+  tool_search: tool(["Search", "Searching", "Searched", "Unblock tools"], "tool-search"),
+} satisfies Record<string, UnblockMcpToolDefinition>;
+
+/** Every Unblock MCP tool with row and summary copy; the server type-checks its toolkits against it. */
+export type UnblockMcpToolId = keyof typeof UNBLOCK_MCP_TOOL_DEFINITIONS;
+
+const UNBLOCK_MCP_TOOLS: Readonly<Record<string, UnblockMcpToolDefinition>> = UNBLOCK_MCP_TOOL_DEFINITIONS;
 
 export const UNBLOCK_MCP_TOOL_NAMES: ReadonlySet<string> = new Set(Object.keys(UNBLOCK_MCP_TOOLS));
 
@@ -530,6 +553,10 @@ function parseUnblockMcpToolName(value: string): string | null {
     if (label.endsWith(`_${tool}`) && tool.length > (longest?.length ?? 0)) longest = tool;
   }
   return longest;
+}
+
+export function isUnblockMcpServerName(server: string): boolean {
+  return UNBLOCK_MCP_SERVER_ALIASES.has(server.toLowerCase());
 }
 
 export function resolveUnblockMcpToolId(toolName: string | null | undefined): string | null {

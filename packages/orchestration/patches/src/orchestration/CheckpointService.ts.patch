@@ -1,6 +1,6 @@
 --- a/src/orchestration/CheckpointService.ts
 +++ b/src/orchestration/CheckpointService.ts
-@@ -298,6 +298,9 @@ const scopeRef = Effect.fnUntraced(function* (scopeId: CheckpointScopeId, name:
+@@ -306,6 +306,9 @@ const scopeRef = Effect.fnUntraced(function* (scopeId: CheckpointScopeId, name:
    return CheckpointRef.make(`${CHECKPOINT_REFS_PREFIX}/${Base64Url.encode(scopeKey)}/${name}`);
  });
  
@@ -10,7 +10,7 @@
  export const checkpointRefForScopeOrdinal = Effect.fn("checkpointRefForScopeOrdinal")(
    (input: { readonly scopeId: CheckpointScopeId; readonly ordinalWithinScope: number }) =>
      scopeRef(input.scopeId, `ordinal/${input.ordinalWithinScope}`),
-@@ -911,6 +914,7 @@ export const layer: Layer.Layer<
+@@ -998,6 +1001,7 @@ export const layer: Layer.Layer<
          const snapshots: Array<Omit<CheckpointStore.RestoreCheckpointInput, "fallbackToHead">> = [];
          // A snapshot that could not be put back is the only copy of the folder's pre-rewind state.
          const unrecovered = new Set<string>();
@@ -18,8 +18,8 @@
          yield* Effect.forEach(
            input.targets,
            (target) =>
-@@ -937,6 +941,12 @@ export const layer: Layer.Layer<
-                   });
+@@ -1035,6 +1039,12 @@ export const layer: Layer.Layer<
+                   yield* Cache.invalidate(preparationAttempts, folder.cwd);
                  }
                  snapshots.push({ ...folder, checkpointRef: preRewindRef });
 +                beforeRollbackRefs.set(
@@ -31,7 +31,7 @@
                  // What this process knew of the folder no longer holds.
                  repositoryStates.delete(target.scope.id);
                  const restored = yield* checkpointStore.restoreCheckpoint({
-@@ -949,6 +959,29 @@ export const layer: Layer.Layer<
+@@ -1047,6 +1057,29 @@ export const layer: Layer.Layer<
              ).pipe(Effect.catch((cause) => Effect.flip(failed(target, cause)))),
            { discard: true },
          ).pipe(

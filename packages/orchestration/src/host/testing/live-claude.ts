@@ -23,7 +23,7 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
-import * as ClaudeAdapterV2 from "../../orchestration/Adapters/ClaudeAdapterV2.ts";
+import * as ClaudeAdapter from "../../orchestration/Adapters/ClaudeAdapter.ts";
 import * as Orchestrator from "../../orchestration/Orchestrator.ts";
 import * as OrchestrationRuntime from "../OrchestrationRuntime.ts";
 import { unservedMcp } from "./unserved-mcp.ts";
@@ -41,7 +41,7 @@ const environment: NodeJS.ProcessEnv = {
 
 const threadId = ThreadId.make("thread:live-claude");
 const modelSelection = {
-  instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+  instanceId: ClaudeAdapter.CLAUDE_DEFAULT_INSTANCE_ID,
   model: "claude-haiku-5-5",
 };
 
@@ -69,9 +69,9 @@ const brief = (event: Event) => {
 
 const TERMINAL_RUN = new Set(["completed", "failed", "interrupted", "cancelled"]);
 
-const adapters = ClaudeAdapterV2.createClaudeAdapterV2(
+const adapters = ClaudeAdapter.createClaudeAdapter(
   {
-    instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+    instanceId: ClaudeAdapter.CLAUDE_DEFAULT_INSTANCE_ID,
     displayName: undefined,
     environment: [],
     enabled: true,
@@ -82,7 +82,7 @@ const adapters = ClaudeAdapterV2.createClaudeAdapterV2(
   {},
 ).pipe(
   Effect.map((adapter) => [adapter]),
-  Effect.provide(ClaudeAdapterV2.layerQueryRunner),
+  Effect.provide(ClaudeAdapter.layerQueryRunner),
 );
 
 const environmentId = EnvironmentId.make("environment:live-claude");

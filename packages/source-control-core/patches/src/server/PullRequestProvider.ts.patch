@@ -1,6 +1,6 @@
 --- a/src/server/PullRequestProvider.ts
 +++ b/src/server/PullRequestProvider.ts
-@@ -437,6 +437,8 @@ export interface PullRequestProviderApi {
+@@ -474,6 +474,8 @@ export interface PullRequestProviderApi {
      readonly query?: string | undefined;
      readonly cursor?: ProviderAcrossListCursor | undefined;
      readonly filters?: PullRequestListFilters | undefined;
@@ -8,8 +8,8 @@
 +    readonly rowsOnly?: boolean | undefined;
    }) => Effect.Effect<ProviderBatchedChangeRequestPage, PullRequestProviderError>;
  
-   readonly listChangeRequestStats?: (input: {
-@@ -610,6 +612,8 @@ export interface PullRequestProviderApi {
+   /**
+@@ -676,6 +678,8 @@ export interface PullRequestProviderApi {
        readonly number: number;
        readonly title?: string | undefined;
        readonly body?: string | undefined;

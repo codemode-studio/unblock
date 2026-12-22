@@ -1,19 +1,14 @@
 --- a/src/provider/CodexDeveloperInstructions.ts
 +++ b/src/provider/CodexDeveloperInstructions.ts
-@@ -52,12 +52,10 @@ export function buildCodexAdditionalContext(
+@@ -53,10 +53,7 @@ export function buildCodexAdditionalContext(
    // Split values to fit per-entry caps; number keys because Codex emits them in key order.
    return {
      ...Object.fromEntries(
--      unblockOrchestrationSections(availability.nativeSubagents, { themeRouting: true }).map(
--        (section, index) => [
--          `un_orchestration_${String(index + 1).padStart(2, "0")}`,
--          { kind: "application" as const, value: section },
--        ],
--      ),
+-      unblockOrchestrationSections(availability.nativeSubagents, {
+-        themeRouting: true,
+-        widgetRouting: availability.homeWidgets === true,
+-      }).map((section, index) => [
 +      unblockOrchestrationSections().map((section, index) => [
-+        `un_orchestration_${String(index + 1).padStart(2, "0")}`,
-+        { kind: "application" as const, value: section },
-+      ]),
-     ),
-     un_runtime: {
-       kind: "application",
+         `un_orchestration_${String(index + 1).padStart(2, "0")}`,
+         { kind: "application" as const, value: section },
+       ]),

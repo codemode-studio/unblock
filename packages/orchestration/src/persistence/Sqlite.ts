@@ -1,4 +1,4 @@
-// Stand-in for T3 Code's apps/server/src/persistence/Sqlite.ts at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
+// Stand-in for T3 Code's apps/server/src/persistence/Sqlite.ts at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
 // Opens the SQLite client with upstream's pragmas and migrations, without server ownership or the V1 import.
 
 import * as NodeCrypto from "node:crypto";
@@ -19,9 +19,9 @@ export const migrationFingerprint = (rows: ReadonlyArray<readonly [id: number, n
     .update(rows.map(([id, name]) => `${id}:${name}`).join("\n"))
     .digest("hex");
 
-// Checked against Migrations.migrationManifest in Sqlite.test.ts so warm boots skip importing 136 migration files.
+// Checked against Migrations.migrationManifest in Sqlite.test.ts so warm boots skip importing every migration file.
 export const CURRENT_MIGRATIONS_FINGERPRINT =
-  "78d6c2f2d37146746f7382919697189c52779a0fe88cf8083a94e64fe8e14435";
+  "ac140fdb08d8ce63e957446495b6b395b3dfdbc180a0fac3f7619f19290919a4";
 
 const isSchemaCurrent = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -51,14 +51,16 @@ const layerSetup = Layer.effectDiscard(
     yield* sql`PRAGMA journal_mode = WAL;`;
     yield* sql`PRAGMA synchronous = NORMAL;`;
     yield* sql`PRAGMA checkpoint_fullfsync = ON;`;
-    yield* sql`PRAGMA temp_store = MEMORY;`;
     yield* sql.unsafe(`PRAGMA journal_size_limit = ${WAL_SIZE_LIMIT_BYTES};`);
     if (yield* isSchemaCurrent) {
       yield* Effect.logDebug("Database schema is current");
     } else {
       const { runMigrations } = yield* Effect.promise(() => import("./Migrations.ts"));
+      // Index builds sort the whole history, which can spill to disk instead of filling memory.
+      yield* sql`PRAGMA temp_store = FILE;`;
       yield* runMigrations();
     }
+    yield* sql`PRAGMA temp_store = MEMORY;`;
     yield* ensureThreadListIndex;
     const statTables = yield* sql`SELECT 1 FROM sqlite_schema WHERE name = 'sqlite_stat1'`;
     if (statTables.length > 0) {

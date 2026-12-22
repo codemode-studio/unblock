@@ -112,13 +112,18 @@
     {
       "upstream": "packages/provider-acp/src/server/AcpSessionRuntime.ts",
       "local": "src/server/AcpSessionRuntime.ts",
-      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
+      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
     },
     {
       "upstream": "packages/provider-acp/src/server/adapter.ts",
       "local": "src/server/adapter.ts",
-      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0",
+      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b",
       "patch": "The ACP agent's process environment carries the session's agent device variables (agentDeviceVariables), as the Claude adapter's does, so its shell acts as its thread; upstream applies them only for Claude."
+    },
+    {
+      "upstream": "packages/provider-acp/src/server/capabilities.ts",
+      "local": "src/server/capabilities.ts",
+      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
     },
     {
       "upstream": "packages/provider-acp/src/server/clientPolicy.ts",
@@ -128,17 +133,17 @@
     {
       "upstream": "packages/provider-acp/src/server/clientTerminals.ts",
       "local": "src/server/clientTerminals.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
     },
     {
       "upstream": "packages/provider-acp/src/server/elicitationForm.ts",
       "local": "src/server/elicitationForm.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
     },
     {
       "upstream": "packages/provider-acp/src/server/mcpOverAcpBridge.ts",
       "local": "src/server/mcpOverAcpBridge.ts",
-      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
+      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
     },
     {
       "upstream": "packages/provider-acp/src/server/nativeLogging.ts",
@@ -146,14 +151,19 @@
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
     },
     {
+      "upstream": "packages/provider-acp/src/server/posixProcessTree.ts",
+      "local": "src/server/posixProcessTree.ts",
+      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
+    },
+    {
       "upstream": "packages/provider-acp/src/server/runtimeModel.ts",
       "local": "src/server/runtimeModel.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
     },
     {
       "upstream": "packages/provider-acp/src/server/sessionConfig.ts",
       "local": "src/server/sessionConfig.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
     },
     {
       "upstream": "packages/provider-acp/src/server/stderr.ts",

@@ -7,7 +7,7 @@ import {
 import * as HostProcess from "@unblock/orchestration-shared/HostProcess";
 import * as ClaudeUsage from "@unblock/orchestration/host/claude-usage";
 import * as TextWriter from "@unblock/orchestration/host/text-writer";
-import * as ClaudeAdapterV2 from "@unblock/orchestration/orchestration/Adapters/ClaudeAdapterV2";
+import * as ClaudeAdapter from "@unblock/orchestration/orchestration/Adapters/ClaudeAdapter";
 import type { ClaudeModelCatalog } from "@unblock/orchestration/provider/ClaudeModelCatalog";
 import {
   type ClaudeScopedLimitNames,
@@ -198,7 +198,7 @@ export const adapterFor = (
     const { environment: hostEnvironment, homePath } = yield* claudeHostEnvironment(
       settings.homePath,
     );
-    return yield* ClaudeAdapterV2.createClaudeAdapterV2(
+    return yield* ClaudeAdapter.createClaudeAdapter(
       {
         instanceId: identity.id,
         displayName: identity.id === DEFAULT_IDENTITY.id ? undefined : identity.name,
@@ -213,13 +213,13 @@ export const adapterFor = (
       },
     ).pipe(
       Effect.provideService(HostProcess.Environment, hostEnvironment),
-      Effect.provide(ClaudeAdapterV2.layerQueryRunner),
+      Effect.provide(ClaudeAdapter.layerQueryRunner),
     );
   });
 
 const smallModel = (identity: Identity): ModelSelection => ({
   instanceId: identity.id,
-  model: DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER[ClaudeAdapterV2.CLAUDE_PROVIDER] ?? "haiku",
+  model: DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER[ClaudeAdapter.CLAUDE_PROVIDER] ?? "haiku",
 });
 
 export const textGenerationFor = (

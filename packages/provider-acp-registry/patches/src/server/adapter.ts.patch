@@ -4,25 +4,25 @@
      });
  }
  
-+const isCopilotAgent = (settings: AcpRegistryAdapterV2Options["settings"]) =>
++const isCopilotAgent = (settings: AcpRegistryAdapterOptions["settings"]) =>
 +  settings.source === "local"
 +    ? /^copilot(\.exe|\.cmd)?$/i.test(settings.commandPath.split(/[\\/]/).pop() ?? "")
 +    : settings.agentId === "github-copilot-cli";
 +
 +/** What an agent's adapter declares, from its settings alone. */
-+export const acpRegistryCapabilities = (settings: AcpRegistryAdapterV2Options["settings"]) =>
++export const acpRegistryCapabilities = (settings: AcpRegistryAdapterOptions["settings"]) =>
 +  // Cancelling a Copilot prompt also kills the background agents it started.
 +  isCopilotAgent(settings)
 +    ? {
-+        ...AcpProviderCapabilitiesV2,
-+        turns: { ...AcpProviderCapabilitiesV2.turns, supportsSteeringByInterruptRestart: false },
++        ...AcpProviderCapabilities,
++        turns: { ...AcpProviderCapabilities.turns, supportsSteeringByInterruptRestart: false },
 +      }
-+    : AcpProviderCapabilitiesV2;
++    : AcpProviderCapabilities;
 +
  const isHermes = (
    initializeResult: AcpSessionRuntime.AcpSessionRuntimeStartResult["initializeResult"],
  ) => initializeResult.agentInfo?.name === "hermes-agent";
-@@ -216,10 +231,7 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
+@@ -216,10 +231,7 @@ export const makeAcpRegistryAdapter = Effect.fn("makeAcpRegistryAdapter")(functi
          options.settings.commandPath.split(/[\\/]/).pop() ?? "",
        ));
    // Local installs launch the `copilot` binary directly with no registry id.
@@ -34,17 +34,17 @@
    const isKimi =
      registryAgentId === "kimi-code" ||
      (options.settings.source === "local" &&
-@@ -269,13 +281,7 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
+@@ -263,13 +275,7 @@ export const makeAcpRegistryAdapter = Effect.fn("makeAcpRegistryAdapter")(functi
      copilotRouting !== undefined || prefersHttpMcpTransport(options.settings);
-   const flavor: AcpAdapterV2Flavor = {
+   const flavor: AcpAdapterFlavor = {
      driver: ACP_REGISTRY_PROVIDER,
 -    // Cancelling a Copilot prompt also kills the background agents it started.
 -    capabilities: isCopilot
 -      ? {
--          ...AcpProviderCapabilitiesV2,
--          turns: { ...AcpProviderCapabilitiesV2.turns, supportsSteeringByInterruptRestart: false },
+-          ...AcpProviderCapabilities,
+-          turns: { ...AcpProviderCapabilities.turns, supportsSteeringByInterruptRestart: false },
 -        }
--      : AcpProviderCapabilitiesV2,
+-      : AcpProviderCapabilities,
 +    capabilities: acpRegistryCapabilities(options.settings),
      customModels: readCustomModelEntries(options.settings.customModels).map((entry) => entry.slug),
      compactViaAdvertisedCommand: true,

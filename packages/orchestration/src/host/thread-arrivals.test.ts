@@ -22,7 +22,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import { resolveAttachmentPath, resolveAttachmentPathById } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
-import { CodexProviderCapabilitiesV2 } from "../orchestration/Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "../orchestration/Adapters/CodexAdapterSupport.ts";
 import * as ThreadImportService from "../orchestration/ThreadImportService.ts";
 import * as ThreadManagementService from "../orchestration/ThreadManagementService.ts";
 import * as HandoffGit from "../peer/handoff/HandoffGit.ts";
@@ -430,7 +430,7 @@ const withArrivals = <A, E>(
       const provider = yield* ScriptedProvider.make({
         instanceId,
         driver: ProviderDriverKind.make("scripted"),
-        capabilities: CodexProviderCapabilitiesV2,
+        capabilities: CodexProviderCapabilities,
       });
       const layer = OrchestrationRuntime.layer({
         baseDir: NodePath.join(root, "base"),

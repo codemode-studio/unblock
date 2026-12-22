@@ -1,10 +1,11 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/provider-acp-registry/src/server/kimiAcp.ts
-// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
+// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/provider-acp-registry/LICENSE-T3CODE.
 
 import type { OrchestrationV2ProviderFailure } from "@unblock/orchestration-contracts";
 import { makeProviderFailure } from "@unblock/provider-core/server/failure";
 import * as HostProcess from "@unblock/orchestration-shared/HostProcess";
+import { directoryCandidateNames } from "@unblock/orchestration-shared/directoryEntries";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -73,7 +74,8 @@ export const makeKimiPromptOutcomeWatch = Effect.fn("KimiTurnOutcome.make")(func
     if (!NATIVE_SESSION_ID.test(sessionId)) return noOutcome;
     const wirePath = (workspace: string) =>
       path.join(sessionsDirectory, workspace, sessionId, "agents", "main", "wire.jsonl");
-    const findWire = fileSystem.readDirectory(sessionsDirectory).pipe(
+    const findWire = fileSystem.readDirectoryEntries(sessionsDirectory).pipe(
+      Effect.map(directoryCandidateNames),
       Effect.flatMap((workspaces) =>
         Effect.findFirst(workspaces, (workspace) => fileSystem.exists(wirePath(workspace))),
       ),

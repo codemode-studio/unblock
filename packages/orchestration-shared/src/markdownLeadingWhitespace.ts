@@ -1,11 +1,11 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/shared/src/markdownLeadingWhitespace.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
 
 import type { Root } from "mdast";
 import type { Transformer } from "unified";
 
-import { GITHUB_ALERT_MARKER } from "./markdownGithubAlerts.ts";
+import { GITHUB_ALERT_MARKER, githubAlertMarkerWrittenAt } from "./markdownGithubAlerts.ts";
 
 interface MarkdownPoint {
   readonly line: number;
@@ -314,9 +314,16 @@ function restoreParagraph(
 }
 
 // The alert plugin reads the marker from the first text, and drops the marker's line.
-function startsWithAlertMarker(paragraph: MarkdownNode): boolean {
+function startsWithAlertMarker(source: Source, paragraph: MarkdownNode): boolean {
   const first = paragraph.children?.[0];
-  return first?.type === "text" && GITHUB_ALERT_MARKER.test(first.value ?? "");
+  const match = first?.type === "text" ? GITHUB_ALERT_MARKER.exec(first.value ?? "") : null;
+  return (
+    match !== null &&
+    githubAlertMarkerWrittenAt(source.text, first?.position?.start.offset) &&
+    (/[\r\n]$/.test(match[0]) ||
+      paragraph.children?.length === 1 ||
+      paragraph.children?.[1]?.type === "break")
+  );
 }
 
 function visit(
@@ -326,7 +333,7 @@ function visit(
   firstInQuote: boolean,
 ): void {
   if (node.type === "paragraph") {
-    restoreParagraph(source, node, chain, firstInQuote && startsWithAlertMarker(node));
+    restoreParagraph(source, node, chain, firstInQuote && startsWithAlertMarker(source, node));
     return;
   }
   // Other containers, such as footnote definitions, keep CommonMark's reading.

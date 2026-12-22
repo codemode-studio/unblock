@@ -217,7 +217,9 @@ export const make = Effect.fnUntraced(function* (options: {
   /** The repository's key when `path` is the root of a checkout of `url`'s repository. */
   const sameRepository = (path: string, url: string) =>
     Effect.gen(function* () {
-      const identity = yield* identities.resolve(path, { refresh: true });
+      const identity = yield* identities
+        .resolve(path, { refresh: true })
+        .pipe(Effect.orElseSucceed(() => null));
       if (identity === null || identity.rootPath === undefined) return null;
       const root = yield* Effect.sync(() => NodeFS.realpathSync.native(identity.rootPath!)).pipe(
         Effect.orElseSucceed(() => identity.rootPath),
@@ -333,7 +335,9 @@ export const make = Effect.fnUntraced(function* (options: {
         try: () => NodeFS.renameSync(temporary, path),
         catch: () => `Git cloned it, but it could not be put at ${path}.`,
       });
-      const identity = yield* identities.resolve(path, { refresh: true });
+      const identity = yield* identities
+        .resolve(path, { refresh: true })
+        .pipe(Effect.orElseSucceed(() => null));
       const recorded = yield* options.known(path).pipe(
         Effect.match({
           onSuccess: () => ({}),

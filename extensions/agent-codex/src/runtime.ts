@@ -7,7 +7,9 @@ import type {
 import { DEFAULT_TEXT_GENERATION_MODEL } from "@unblock/orchestration-contracts";
 import * as HostProcess from "@unblock/orchestration-shared/HostProcess";
 import * as TextWriter from "@unblock/orchestration/host/text-writer";
-import * as CodexAdapterV2 from "@unblock/orchestration/orchestration/Adapters/CodexAdapterV2";
+import * as CodexAdapter from "@unblock/orchestration/orchestration/Adapters/CodexAdapter";
+import { layerAppServerClientFactory } from "@unblock/orchestration/orchestration/Adapters/CodexAdapterSupport";
+import * as ServerSettings from "@unblock/orchestration/serverSettings";
 import { expandHomePath } from "@unblock/provider-core/server/pathExpansion";
 import type { ProviderUsageLimitsReport } from "@unblock/provider-core/server/snapshot";
 import { applyCodexModelCatalog } from "@unblock/orchestration/provider/codexModelCatalog";
@@ -87,7 +89,7 @@ export const adapterFor = (
 ) =>
   Effect.gen(function* () {
     const { environment, homePath } = yield* codexHostEnvironment(settings.homePath);
-    return yield* CodexAdapterV2.createCodexAdapterV2(
+    return yield* CodexAdapter.createCodexAdapter(
       {
         instanceId: identity.id,
         displayName: identity.id === DEFAULT_IDENTITY.id ? undefined : identity.name,
@@ -99,7 +101,7 @@ export const adapterFor = (
     ).pipe(
       Effect.provideService(HostProcess.Environment, environment),
       Effect.provide(
-        Layer.mergeAll(CodexAdapterV2.layerAppServerClientFactory, NodeCrypto.layerDigest),
+        Layer.mergeAll(layerAppServerClientFactory, NodeCrypto.layerDigest, ServerSettings.layer),
       ),
     );
   });

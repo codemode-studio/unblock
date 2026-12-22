@@ -1,6 +1,6 @@
 --- a/src/vcs/GitVcsDriver.ts
 +++ b/src/vcs/GitVcsDriver.ts
-@@ -14,6 +14,7 @@ import * as FileSystem from "effect/FileSystem";
+@@ -15,6 +15,7 @@ import * as FileSystem from "effect/FileSystem";
  import * as Layer from "effect/Layer";
  import * as Option from "effect/Option";
  import * as Path from "effect/Path";
@@ -8,7 +8,7 @@
  import * as Schema from "effect/Schema";
  import { ChildProcessSpawner } from "effect/process";
  
-@@ -21,6 +22,7 @@ import {
+@@ -22,6 +23,7 @@ import {
    GitCommandError,
    VcsCheckpointStorageError,
    VcsProcessExitError,
@@ -16,23 +16,23 @@
    VcsRepositoryDetectionError,
    VcsUnsupportedOperationError,
    type VcsSwitchRefInput,
-@@ -45,7 +47,6 @@ import {
+@@ -46,7 +48,6 @@ import {
    type VcsStatusResult,
    type WorktreeSubmodules,
  } from "@unblock/orchestration-contracts";
 -import { isMissingExecutable } from "@unblock/source-control-core/server/discovery";
  import * as HostProcess from "@unblock/orchestration-shared/HostProcess";
- import { quoteGitPatchPath } from "@unblock/orchestration-shared/gitPatchPath";
- import {
-@@ -596,6 +597,7 @@ export class GitVcsDriver extends Context.Service<
+ import { quoteGitPatchPath, unquoteGitPatchPath } from "@unblock/orchestration-shared/gitPatchPath";
+ import { parseGitfileTarget } from "../project/worktreeContainer.ts";
+@@ -614,6 +615,7 @@ export class GitVcsDriver extends Context.Service<
      ) => Effect.Effect<void, GitCommandError>;
      readonly pruneWorktrees: (input: {
        readonly cwd: string;
 +      readonly worktreePath: string;
      }) => Effect.Effect<void, GitCommandError>;
-     readonly listWorktreePaths: (cwd: string) => Effect.Effect<string[], GitCommandError>;
-     readonly deleteLocalBranch: (
-@@ -715,6 +717,15 @@ const hasStderrLine = (stderr: string, prefixes: ReadonlyArray<string>) =>
+     /** `include` skips registrations before their per-worktree Git probe. */
+     readonly listWorktreePaths: (
+@@ -738,6 +740,15 @@ const hasStderrLine = (stderr: string, prefixes: ReadonlyArray<string>) =>
  /** Operation of the error raised when Git cannot say whether a cwd is a work tree. */
  export const WORK_TREE_PROBE_OPERATION = "GitVcsDriver.probeWorkTree";
  
@@ -48,7 +48,7 @@
  const gitCommand = Effect.fn("GitVcsDriver.gitCommand")(
    (
      process: VcsProcess.VcsProcess["Service"],
-@@ -1273,9 +1284,9 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
+@@ -1310,9 +1321,9 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
  
    const checkpointIdentity: NodeJS.ProcessEnv = {
      GIT_AUTHOR_NAME: "Unblock",
@@ -59,8 +59,8 @@
 +    GIT_COMMITTER_EMAIL: "unblock@localhost",
    };
  
-   // Index files known to hold no assume-unchanged or skip-worktree entry, by their stat. Setting
-@@ -1506,9 +1517,9 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
+   const captureIndexes = CheckpointCaptureIndex.make(execute, fileSystem, path);
+@@ -1665,9 +1676,9 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
            ? quotedObjects
            : `"${quotedObjects}"`,
          GIT_AUTHOR_NAME: "Unblock",

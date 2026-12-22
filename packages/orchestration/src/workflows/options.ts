@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/workflows/options.ts
-// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
+// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import * as Duration from "effect/Duration";
@@ -25,6 +25,9 @@ export const checkOptions = (
   allowed: ReadonlyArray<string>,
 ) => {
   if (options === undefined || options === null) return;
+  if (typeof options !== "object" || Array.isArray(options)) {
+    throw new Error(`${what}'s options must be an object.`);
+  }
   const unknown = Object.keys(options).filter((key) => !allowed.includes(key));
   if (unknown.length === 0) return;
   const listed = (keys: ReadonlyArray<string>) => keys.map((key) => `\`${key}\``).join(", ");

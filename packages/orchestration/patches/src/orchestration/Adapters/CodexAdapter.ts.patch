@@ -1,0 +1,23 @@
+--- a/src/orchestration/Adapters/CodexAdapter.ts
++++ b/src/orchestration/Adapters/CodexAdapter.ts
+@@ -1962,7 +1962,7 @@ function codexThreadRuntimeParams(input: {
+             ...unblockServer,
+             http_headers: {
+               ...unblockServer.http_headers,
+-              [McpProviderSession.MCP_DIRECT_TOOLS_HEADER]: "1",
++              [McpProviderSession.MCP_DIRECT_TOOLS_HEADER]: CODEX_DIRECT_ONLY_UNBLOCK_TOOLS.join(","),
+             },
+             enabled_tools: CODEX_DIRECT_ONLY_UNBLOCK_TOOLS,
+             omit_tools_from: ["code_mode", "deferred"],
+@@ -1986,6 +1986,11 @@ function codexThreadRuntimeParams(input: {
+         ? {}
+         : {
+             [`shell_environment_policy.set.${PortScanner.AGENT_THREAD_ENV}`]: threadId,
++            ...Object.fromEntries(
++              Object.entries(McpProviderSession.agentDeviceVariables(mcpSession)).map(
++                ([name, value]) => [`shell_environment_policy.set.${name}`, value],
++              ),
++            ),
+             // The workspace's own variables, such as the GitHub login for its repository. Protocol
+             // logging redacts keys that end in a secret's name, as `GH_TOKEN` does.
+             ...Object.fromEntries(

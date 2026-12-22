@@ -12,7 +12,7 @@ import {
   PullRequestReviewVerdict,
   TrimmedNonEmptyString,
 } from "@unblock/orchestration-contracts";
-import { reviewPositionInPatch } from "@unblock/orchestration/pullRequest/pullRequestReviewPosition";
+import { reviewPositionsInPatch } from "@unblock/orchestration/pullRequest/pullRequestReviewPosition";
 import { sourceControlDefinitions } from "@unblock/orchestration/sourceControl/sourceControlDefinitions";
 import type {
   ProviderChangeRequestActivity,
@@ -714,7 +714,14 @@ export default Extension.make({
     });
 
     const remoteAt = Effect.fnUntraced(function* (root: string) {
-      const identity = yield* (yield* services).identity(root);
+      const identity = yield* (yield* services).identity(root).pipe(
+        Effect.mapError(
+          () =>
+            new Command.Failure({
+              reason: `Git did not answer in ${root}. Try again in a moment.`,
+            }),
+        ),
+      );
       const resolved =
         identity === null ? null : parseGitRemoteHost(`https://${identity.canonicalKey}`);
       if (identity === null || resolved === null) return null;
@@ -1992,13 +1999,14 @@ export default Extension.make({
         const diff = yield* repository.connection.pullRequests
           .getDiff({ ...ref(repository), number, ...(cursor === undefined ? {} : { cursor }) })
           .pipe(Effect.mapError(explain));
+        const positionOf = reviewPositionsInPatch(diff.patch, unplaced());
         for (const comment of unplaced()) {
           const side = comment.side ?? "new";
-          const end = reviewPositionInPatch(diff.patch, comment.path, comment.line, side);
+          const end = positionOf(comment.path, comment.line, side);
           const start =
             comment.startLine === undefined
               ? undefined
-              : reviewPositionInPatch(diff.patch, comment.path, comment.startLine, side);
+              : positionOf(comment.path, comment.startLine, side);
           if (end === null || start === null) continue;
           drafts.set(comment, {
             path: comment.path,

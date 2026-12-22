@@ -1,4 +1,4 @@
-// Stand-in for T3 Code's apps/server/src/provider/ProviderAuthService.ts at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// Stand-in for T3 Code's apps/server/src/provider/ProviderAuthService.ts at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
 // Provider sign-in is not in this build, so no prompt is handled as a sign-in command.
 
 import type { ProviderInstanceId, ProviderSetupError } from "@unblock/orchestration-contracts";

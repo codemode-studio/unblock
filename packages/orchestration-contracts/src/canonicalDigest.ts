@@ -1,10 +1,6 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/contracts/src/canonicalDigest.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-contracts/LICENSE-T3CODE.
-
-const FNV1A_64_OFFSET_BASIS = 0xcbf29ce484222325n;
-const FNV1A_64_PRIME = 0x100000001b3n;
-const FNV1A_64_MASK = 0xffffffffffffffffn;
 
 function canonicalizeJson(value: unknown): string {
   if (value === null || typeof value !== "object") {
@@ -23,13 +19,16 @@ function canonicalizeJson(value: unknown): string {
 /** Deterministic 64-bit FNV-1a hex digest of canonical JSON, safe across Node, web, and Hermes. */
 export function canonicalJsonDigest(value: unknown): string {
   const canonical = canonicalizeJson(value);
-  let hash = FNV1A_64_OFFSET_BASIS;
-  for (let index = 0; index < canonical.length; index += 1) {
-    const code = canonical.charCodeAt(index);
-    hash ^= BigInt(code & 0xff);
-    hash = (hash * FNV1A_64_PRIME) & FNV1A_64_MASK;
-    hash ^= BigInt((code >>> 8) & 0xff);
-    hash = (hash * FNV1A_64_PRIME) & FNV1A_64_MASK;
+  // 64-bit state as two uint32 halves: BigInt math is several times slower, worst on Hermes, and
+  // whole ServerConfig snapshots are hashed on every reconnect. Prime is 2^40 + 0x1b3.
+  let hi = 0xcbf29ce4;
+  let lo = 0x84222325;
+  for (let index = 0; index < canonical.length * 2; index += 1) {
+    const code = canonical.charCodeAt(index >>> 1);
+    lo = (lo ^ ((index & 1) === 0 ? code & 0xff : code >>> 8)) >>> 0;
+    const low = lo * 0x1b3;
+    hi = (Math.imul(hi, 0x1b3) + Math.floor(low / 0x1_0000_0000) + (lo << 8)) >>> 0;
+    lo = low >>> 0;
   }
-  return hash.toString(16).padStart(16, "0");
+  return hi.toString(16).padStart(8, "0") + lo.toString(16).padStart(8, "0");
 }

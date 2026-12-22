@@ -1,6 +1,14 @@
 --- a/src/orchestration/pullRequestWatch.ts
 +++ b/src/orchestration/pullRequestWatch.ts
-@@ -16,7 +16,6 @@ export const PULL_REQUEST_WATCH_WAKE_LIMIT = 10;
+@@ -2,7 +2,6 @@
+ // at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
+ // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
+ 
+-import { graphemePrefix } from "@unblock/orchestration-shared/graphemes";
+ import type {
+   OrchestrationV2Notification,
+   PullRequestCheck,
+@@ -17,7 +16,6 @@ export const PULL_REQUEST_WATCH_WAKE_LIMIT = 10;
  /** How long a head may go without any check before the agent is told none reported. */
  export const PULL_REQUEST_WATCH_NO_CHECKS_MS = 15 * 60_000;
  const LISTED_ITEMS = 10;
@@ -8,7 +16,7 @@
  
  export type PullRequestWatchChange =
    | { readonly kind: "checks-failed"; readonly failed: ReadonlyArray<PullRequestCheck> }
-@@ -320,92 +319,56 @@ export function evaluatePullRequestWatch(
+@@ -321,89 +319,56 @@ export function evaluatePullRequestWatch(
    };
  }
  
@@ -112,10 +120,7 @@
 -    .replaceAll(/\s+/g, " ")
 -    .trim();
 -  if (text.length <= SNIPPET_LENGTH) return text;
--  // Half an emoji serializes to a lone surrogate escape, which provider JSON parsers reject.
--  const last = text.charCodeAt(SNIPPET_LENGTH - 4);
--  const end = last >= 0xd800 && last <= 0xdbff ? SNIPPET_LENGTH - 4 : SNIPPET_LENGTH - 3;
--  return `${text.slice(0, end)}...`;
+-  return `${graphemePrefix(text, SNIPPET_LENGTH - 3)}...`;
 +function remarkLines(remarks: ReadonlyArray<PullRequestComment>): Array<string> {
 +  const groups = new Map<string, Array<PullRequestComment>>();
 +  for (const remark of remarks) {
@@ -146,7 +151,7 @@
  }
  
  function listed<T>(items: ReadonlyArray<T>, line: (item: T) => string): Array<string> {
-@@ -415,7 +378,7 @@ function listed<T>(items: ReadonlyArray<T>, line: (item: T) => string): Array<st
+@@ -413,7 +378,7 @@ function listed<T>(items: ReadonlyArray<T>, line: (item: T) => string): Array<st
  }
  
  const failedCheckLine = (check: PullRequestCheck) =>
@@ -155,7 +160,7 @@
  
  function changeLines(
    change: PullRequestWatchChange,
-@@ -432,22 +395,14 @@ function changeLines(
+@@ -430,22 +395,14 @@ function changeLines(
      case "checks-awaiting-approval":
        return [
          `- Checks are waiting for approval or action from a maintainer${context.commit}:`,
@@ -180,7 +185,7 @@
      case "no-checks":
        return [
          `- No checks have reported${context.commit} after ${change.minutes} minutes. None may be configured to run on this change.`,
-@@ -457,9 +412,7 @@ function changeLines(
+@@ -455,9 +412,7 @@ function changeLines(
      case "conflicting":
        return [`- The branch now conflicts with ${context.baseBranch}.`];
      case "merge-queue-removed":
@@ -191,7 +196,7 @@
    }
  }
  
-@@ -476,9 +429,9 @@ const SUMMARY: Record<PullRequestWatchChange["kind"], string> = {
+@@ -474,9 +429,9 @@ const SUMMARY: Record<PullRequestWatchChange["kind"], string> = {
  };
  
  const WATCHING_CLOSING =
@@ -203,7 +208,7 @@
  
  export interface PullRequestWatchWake {
    readonly text: string;
-@@ -529,7 +482,7 @@ export function pullRequestWatchEndMessage(input: {
+@@ -527,7 +482,7 @@ export function pullRequestWatchEndMessage(input: {
    return {
      text: [
        `Pull request #${input.number} (${input.url}) ${how}, so Unblock stopped watching it.`,
@@ -212,7 +217,7 @@
      ].join(" "),
      notification: {
        source: { kind: "monitor" },
-@@ -556,7 +509,7 @@ export function pullRequestWatchMessage(input: {
+@@ -554,7 +509,7 @@ export function pullRequestWatchMessage(input: {
      ...changes.flatMap((change) => changeLines(change, context)),
      "",
      exhausted

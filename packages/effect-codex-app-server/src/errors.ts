@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/effect-codex-app-server/src/errors.ts
-// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
+// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/effect-codex-app-server/LICENSE-T3CODE.
 
 import * as Schema from "effect/Schema";
@@ -142,6 +142,7 @@ export class CodexAppServerProcessExitedError extends Schema.TaggedError<CodexAp
   "CodexAppServerProcessExitedError",
   {
     code: Schema.optional(Schema.Number),
+    signal: Schema.optionalKey(Schema.String),
     pid: Schema.optionalKey(Schema.Int),
     stderr: Schema.optionalKey(Schema.String),
     cause: Schema.optional(Schema.Defect()),
@@ -149,9 +150,11 @@ export class CodexAppServerProcessExitedError extends Schema.TaggedError<CodexAp
 ) {
   override get message() {
     const base =
-      this.code === undefined
-        ? "Codex App Server process exited"
-        : `Codex App Server process exited with code ${this.code}`;
+      this.signal !== undefined
+        ? `Codex App Server process exited after signal ${this.signal}`
+        : this.code === undefined
+          ? "Codex App Server process exited"
+          : `Codex App Server process exited with code ${this.code}`;
     return this.stderr ? `${base}: ${this.stderr}` : base;
   }
 }

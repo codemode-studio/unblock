@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/provider-core/src/server/McpProviderSessions.ts
-// at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
+// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/provider-core/LICENSE-T3CODE.
 
 // oxlint-disable effecttsgo/node-builtin-import -- Pure synchronous hashing keeps page matching bounded without a runtime dependency.
@@ -256,13 +256,14 @@ const matchingToolResultIndex = (
 };
 
 /**
- * Drops the oldest results until the thread fits. Every result kept for the same call input goes
- * with it, so an input-only lookup can never hand the dropped call's sibling output to another call.
+ * Drops the oldest results until the thread fits the count and byte limits. Every result kept for
+ * the same call input goes with it, so an input-only lookup can never hand the dropped call's
+ * sibling output to another call.
  */
-const withinByteLimit = (kept: ReadonlyArray<KeptToolResult>): ReadonlyArray<KeptToolResult> => {
+const withinLimits = (kept: ReadonlyArray<KeptToolResult>): ReadonlyArray<KeptToolResult> => {
   let rest = kept;
   let bytes = rest.reduce((total, entry) => total + entry.outputJson.length, 0);
-  while (bytes > MAX_KEPT_TOOL_RESULT_BYTES && rest.length > 0) {
+  while (rest.length > MAX_KEPT_TOOL_RESULTS || bytes > MAX_KEPT_TOOL_RESULT_BYTES) {
     const oldest = rest[0]!;
     const dropped = rest.filter(
       (entry) => entry.toolName === oldest.toolName && entry.inputHash === oldest.inputHash,
@@ -322,6 +323,7 @@ const make = Effect.gen(function* () {
       function* (threadId, instanceId, name, status) {
         if (status === null && (yield* SubscriptionRef.get(failures)).length === 0) return;
         const session = (yield* Ref.get(store)).sessions.get(threadId);
+        if (session?.subagent) return;
         const supplied = session?.tools?.servers.some((server) => server.name === name);
         const definedBy = !supplied
           ? "agent"
@@ -461,12 +463,7 @@ const make = Effect.gen(function* () {
             return current;
           }
           const entries = new Map(state.entries);
-          entries.set(
-            threadId,
-            withinByteLimit(
-              [...(entries.get(threadId) ?? []), entry].slice(-MAX_KEPT_TOOL_RESULTS),
-            ),
-          );
+          entries.set(threadId, withinLimits([...(entries.get(threadId) ?? []), entry]));
           return { ...current, toolResultState: { ...state, entries } };
         });
       },

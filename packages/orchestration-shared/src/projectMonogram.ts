@@ -1,6 +1,8 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/shared/src/projectMonogram.ts
-// at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
+// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
+
+import { countGraphemes } from "unicode-segmenter/grapheme";
 
 // One ideograph or syllable block already reads as a compact mark; two look bulky.
 const SINGLE_GLYPH_SCRIPT = /^[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{scx=Hangul}]/u;
@@ -55,17 +57,14 @@ const EXCLUDED_SPACING_MARKS =
   /[\u102B\u102C\u1038\u1062-\u1064\u1067-\u106D\u1083\u1087-\u108C\u108F\u109A-\u109C\u1A61\u1A63\u1A64\uAA7B\uAA7D\u{11720}\u{11721}]/gu;
 
 // ICU splits some conjuncts (Kannada, Gurmukhi, Sinhala, older Tai Tham) across graphemes.
-export function countProjectMonogramGraphemes(text: string, segmenter: Intl.Segmenter): number {
-  return Array.from(
-    segmenter.segment(
-      text
-        .replace(taiThamStack, "$1")
-        .replace(CONJUNCT_CLUSTER, "$1")
-        .replace(EXCLUDED_SPACING_MARKS, "")
-        // NFKC spells Thai ำ and Lao ຳ as nikhahit plus aa, still one vowel of the letter.
-        .replace(/(?<=[\u0E4D\u0ECD])[\u0E32\u0EB2]/gu, ""),
-    ),
-  ).length;
+export function countProjectMonogramGraphemes(text: string, segmenter?: Intl.Segmenter): number {
+  const normalized = text
+    .replace(taiThamStack, "$1")
+    .replace(CONJUNCT_CLUSTER, "$1")
+    .replace(EXCLUDED_SPACING_MARKS, "")
+    // NFKC spells Thai ำ and Lao ຳ as nikhahit plus aa, still one vowel of the letter.
+    .replace(/(?<=[\u0E4D\u0ECD])[\u0E32\u0EB2]/gu, "");
+  return segmenter ? Array.from(segmenter.segment(normalized)).length : countGraphemes(normalized);
 }
 
 function splitGlyphs(value: string) {

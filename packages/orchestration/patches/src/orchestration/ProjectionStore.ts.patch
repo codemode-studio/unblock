@@ -1,10 +1,10 @@
 --- a/src/orchestration/ProjectionStore.ts
 +++ b/src/orchestration/ProjectionStore.ts
-@@ -11024,6 +11024,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
-               AND json_extract(t.payload_json, '$.settledOverride') IS NULL
-               AND json_extract(t.payload_json, '$.pinnedAt') IS NULL
+@@ -12921,6 +12921,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
+               )
+               AND ${indexedField("$.pinnedAt")} IS NULL
                AND json_extract(t.payload_json, '$.autoSettleDisabledAt') IS NULL
 +              AND json_extract(t.payload_json, '$.handoff.state') IS NOT 'departing'
                AND (
-                 json_extract(t.payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent'
+                 ${indexedField("$.lineage.relationshipToParent")} IS NOT 'subagent'
                  OR NOT EXISTS (

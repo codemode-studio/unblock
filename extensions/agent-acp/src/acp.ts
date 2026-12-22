@@ -15,24 +15,18 @@ import { makeAcpNativeLoggerFactory } from "@unblock/provider-acp/server/nativeL
 import {
   ACP_REGISTRY_PROVIDER,
   acpRegistryCapabilities,
-  makeAcpRegistryAdapterV2,
+  makeAcpRegistryAdapter,
 } from "@unblock/provider-acp-registry/server/adapter";
 import * as AcpRegistrySupport from "@unblock/provider-acp-registry/server/AcpRegistrySupport";
 import { buildCheckedAcpRegistrySnapshot } from "@unblock/provider-acp-registry/server/driver";
 import { probeAcpRegistryConfiguration } from "@unblock/provider-acp-registry/server/probe";
 import { AcpRegistrySettings } from "@unblock/provider-acp-registry/settings";
-import {
-  FX_DRIVER_KIND,
-  FxProviderCapabilitiesV2,
-  makeFxAdapterV2,
-} from "@unblock/provider-fx/server/adapter";
+import { makeFxAdapter } from "@unblock/provider-fx/server/adapter";
+import { FX_DRIVER_KIND, FxProviderCapabilities } from "@unblock/provider-fx/server/constants";
 import { checkFxProviderStatus, readFxDefaultChoice } from "@unblock/provider-fx/server/status";
 import { FxSettings } from "@unblock/provider-fx/settings";
-import {
-  KIRO_PROVIDER,
-  KiroProviderCapabilitiesV2,
-  makeKiroAdapterV2,
-} from "@unblock/provider-kiro/server/adapter";
+import { KIRO_PROVIDER, makeKiroAdapter } from "@unblock/provider-kiro/server/adapter";
+import { KiroProviderCapabilities } from "@unblock/provider-kiro/server/constants";
 import { checkKiroProviderStatus, kiroDefaultModelId } from "@unblock/provider-kiro/server/status";
 import { KiroSettings } from "@unblock/provider-kiro/settings";
 import * as ProviderHost from "@unblock/provider-core/server/ProviderHost";
@@ -69,9 +63,9 @@ const fxSettingsFor = (agent: Agent) =>
 const driverOf = (agent: Agent) => {
   switch (agent.driver) {
     case "kiro":
-      return { driver: KIRO_PROVIDER, capabilities: KiroProviderCapabilitiesV2 };
+      return { driver: KIRO_PROVIDER, capabilities: KiroProviderCapabilities };
     case "fx":
-      return { driver: FX_DRIVER_KIND, capabilities: FxProviderCapabilitiesV2 };
+      return { driver: FX_DRIVER_KIND, capabilities: FxProviderCapabilities };
     default:
       return {
         driver: ACP_REGISTRY_PROVIDER,
@@ -247,7 +241,7 @@ export const adapterFor = (agent: Agent, descriptor: Provider.Descriptor) =>
     };
     switch (resolved.driver) {
       case "kiro":
-        return yield* makeKiroAdapterV2({
+        return yield* makeKiroAdapter({
           ...common,
           settings: kiroSettingsFor(resolved),
           defaultModel: Effect.succeed(kiroDefaultModelId(descriptor.models ?? [])),
@@ -255,7 +249,7 @@ export const adapterFor = (agent: Agent, descriptor: Provider.Descriptor) =>
       case "fx": {
         const settings = fxSettingsFor(resolved);
         const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-        return yield* makeFxAdapterV2({
+        return yield* makeFxAdapter({
           ...common,
           settings,
           defaultChoice: (cwd) =>
@@ -265,6 +259,6 @@ export const adapterFor = (agent: Agent, descriptor: Provider.Descriptor) =>
         });
       }
       default:
-        return yield* makeAcpRegistryAdapterV2({ ...common, settings: settingsFor(resolved) });
+        return yield* makeAcpRegistryAdapter({ ...common, settings: settingsFor(resolved) });
     }
   }).pipe(Effect.provide(catalogOver(ProviderHostFromConfig.layer)));

@@ -1,6 +1,6 @@
 --- a/src/workspace/restoreMissingWorktree.ts
 +++ b/src/workspace/restoreMissingWorktree.ts
-@@ -182,9 +182,7 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
+@@ -238,9 +238,7 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
      cwd: string,
      remoteName: string | null,
    ) {
@@ -10,8 +10,8 @@
 +    const currentBranch = yield* gitWorkflow.currentBranch(cwd);
      if (currentBranch !== null) {
        const refName = `refs/heads/${currentBranch}`;
-       return { refName, baseRefName: refName };
-@@ -210,7 +208,7 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
+       if (yield* gitWorkflow.hasCommit({ cwd, refName })) {
+@@ -268,7 +266,7 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
      createWorktreeOptions: GitVcsDriver.CreateWorktreeOptions,
    ) {
      const { cwd, worktreePath, branch } = input;

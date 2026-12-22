@@ -1,6 +1,6 @@
-// Stand-in for T3 Code's apps/server/src/speech/synthesisTimings.ts at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
+// Stand-in for T3 Code's apps/server/src/speech/synthesisTimings.ts at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
-// Only mp3FrameAt, which CodexAudio reads: speech synthesis is not in this build, and the rest
+// Only mp3FrameAt and mp3Duration, which CodexAudio reads: speech synthesis is not in this build, and the rest
 // imports the read-aloud markdown pipeline.
 
 const MPEG1_LAYER3_KBPS = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320];
@@ -49,4 +49,50 @@ export function mp3FrameAt(bytes: Uint8Array, seconds: number) {
     at += frame.length;
   }
   return undefined;
+}
+
+/**
+ * Counts the playing time of an MP3 stream from its frame headers as chunks arrive. Word timings
+ * of later synthesis pieces start where the earlier pieces' audio ends.
+ */
+export function mp3Duration() {
+  let carry = new Uint8Array(0);
+  let skip = 0;
+  let started = false;
+  let seconds = 0;
+  return {
+    push(chunk: Uint8Array) {
+      let bytes = new Uint8Array(carry.length + chunk.length);
+      bytes.set(carry);
+      bytes.set(chunk, carry.length);
+      if (!started) {
+        if (bytes.length < 10) {
+          carry = bytes;
+          return;
+        }
+        started = true;
+        // An ID3v2 tag holds metadata, not audio; its size is four 7-bit bytes.
+        if (bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33)
+          skip = 10 + ((bytes[6]! << 21) | (bytes[7]! << 14) | (bytes[8]! << 7) | bytes[9]!);
+      }
+      const skipped = Math.min(skip, bytes.length);
+      skip -= skipped;
+      bytes = bytes.subarray(skipped);
+      let at = 0;
+      while (at + 4 <= bytes.length) {
+        const frame = frameAt(bytes, at);
+        if (!frame) {
+          at++;
+          continue;
+        }
+        if (at + frame.length > bytes.length) break;
+        seconds += frame.seconds;
+        at += frame.length;
+      }
+      carry = bytes.slice(at);
+    },
+    get seconds() {
+      return seconds;
+    },
+  };
 }

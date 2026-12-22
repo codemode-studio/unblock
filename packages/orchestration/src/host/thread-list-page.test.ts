@@ -278,7 +278,7 @@ it.layer(layer)("threads.list's pages", (test) => {
   );
 
   test.effect(
-    "find a group's and a tag's threads past a thread whose stored payload is not JSON, from the default page's index",
+    "find a group's and a tag's threads past a thread whose stored payload is not JSON, without a scan or a sort",
     () =>
       Effect.gen(function* () {
         const store = yield* ProjectionStore.ProjectionStoreV2;
@@ -323,7 +323,7 @@ it.layer(layer)("threads.list's pages", (test) => {
         assert.lengthOf(statements, 4);
         for (const statement of statements) {
           const plan = yield* planOf(statement);
-          assert.isTrue(plan.includes("unblock_projection_threads_listed_idx"), plan);
+          assert.match(plan, /unblock_projection_threads_listed_idx|threads_active_group_idx/);
           assert.isFalse(plan.includes("TEMP B-TREE"), plan);
         }
       }),

@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/shared/src/backgroundActivitySettings.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
 
 import {
@@ -129,24 +129,16 @@ export function normalizeBackgroundActivitySettings(
     };
   }
 
+  const baseProfile = getBackgroundActivityBaseProfile(backgroundActivity);
   const resolved = resolveBackgroundActivitySettings(backgroundActivity);
-  const profiles: ReadonlyArray<BackgroundActivityProfile> = [
-    getBackgroundActivityBaseProfile(backgroundActivity),
-    "balanced",
-    "performance",
-    "battery-saver",
-  ];
-  for (const profile of profiles) {
-    if (resolvedSettingsEqual(resolved, PRESET_SETTINGS[profile])) {
-      return {
-        schemaVersion: 1,
-        profile,
-        overrides: {},
-      };
-    }
+  if (resolvedSettingsEqual(resolved, PRESET_SETTINGS[baseProfile])) {
+    return {
+      schemaVersion: 1,
+      profile: baseProfile,
+      overrides: {},
+    };
   }
 
-  const baseProfile = getBackgroundActivityBaseProfile(backgroundActivity);
   const preset = PRESET_SETTINGS[baseProfile];
   const overrides: BackgroundActivitySettings["overrides"] = {
     ...(!durationsEqual(resolved.automaticGitFetchInterval, preset.automaticGitFetchInterval)

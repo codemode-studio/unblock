@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/processRunner.ts
-// at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
+// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import * as Context from "effect/Context";
@@ -12,10 +12,12 @@ import * as Option from "effect/Option";
 import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import type * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import { resolveSpawnCommand } from "@unblock/orchestration-shared/shell";
+import * as HostProcess from "@unblock/orchestration-shared/HostProcess";
+import { resolveSpawnCommand, runsGitWithoutConsole } from "@unblock/orchestration-shared/shell";
 import {
   collectUint8StreamText,
   decodeUtf8,
@@ -33,6 +35,8 @@ export interface ProcessRunInput {
   readonly cwd?: string | undefined;
   readonly spawnCwd?: string | undefined;
   readonly timeout?: Duration.Input | undefined;
+  /** Waiting for the preceding poll counts against this call's timeout. */
+  readonly pollSemaphore?: Semaphore.Semaphore | undefined;
   readonly env?: NodeJS.ProcessEnv | undefined;
   readonly stdin?: string | undefined;
   /** Receives every stdout chunk, including bytes beyond the buffered output limit. */
@@ -250,7 +254,7 @@ function finalizeRunProcess<R>(
       const exit = yield* restore(
         effect.pipe(Scope.provide(scope), Effect.timeoutOption(timeout)),
       ).pipe(Effect.exit);
-      if (Exit.isSuccess(exit) && Option.isNone(exit.value)) {
+      if (Exit.hasInterrupts(exit) || (Exit.isSuccess(exit) && Option.isNone(exit.value))) {
         // A child in uninterruptible sleep (macOS `U`, Linux `D`) survives SIGKILL and never
         // reports exit, so the release's kill may never finish; stop waiting for it.
         const release = yield* Scope.close(scope, exit).pipe(Effect.forkDetach);
@@ -299,6 +303,9 @@ const runProcessCore = Effect.fn("processRunner.runProcessCore")(function* (
   input: ProcessRunInput,
 ): Effect.fn.Return<ProcessRunOutput, ProcessRunError, Scope.Scope> {
   yield* Effect.annotateCurrentSpan("process.command", commandName(input.command));
+  // Register first so reverse-order cleanup holds the permit until the child exits,
+  // even if the caller has already timed out and detached cleanup.
+  if (input.pollSemaphore) yield* input.pollSemaphore.takeScoped(1);
   const maxOutputBytes = input.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
   const outputMode = input.outputMode ?? "error";
   const truncatedMarker = input.truncatedMarker ?? "";
@@ -321,6 +328,7 @@ const runProcessCore = Effect.fn("processRunner.runProcessCore")(function* (
       cause,
     });
 
+  const hostPlatform = yield* HostProcess.Platform;
   const options = {
     ...((input.spawnCwd ?? input.cwd) ? { cwd: input.spawnCwd ?? input.cwd } : {}),
     ...(input.env !== undefined
@@ -338,6 +346,10 @@ const runProcessCore = Effect.fn("processRunner.runProcessCore")(function* (
         : ChildProcess.make(spawnCommand.command, spawnCommand.args, {
             ...options,
             shell: spawnCommand.shell,
+            ...(!spawnCommand.shell &&
+            runsGitWithoutConsole(hostPlatform, spawnCommand.command, spawnCommand.args)
+              ? { detached: true, windowsHide: true }
+              : {}),
           }),
     )
     .pipe(
@@ -368,6 +380,16 @@ const runProcessCore = Effect.fn("processRunner.runProcessCore")(function* (
                 stdinBytes: Buffer.byteLength(stdin),
                 cause,
               }),
+          ),
+          // A child that exits before reading all of stdin breaks the pipe. Its exit code and
+          // stderr say why, so the write only fails the run when the child cannot report.
+          Effect.catch((error) =>
+            child.exitCode.pipe(
+              Effect.matchEffect({
+                onFailure: () => Effect.fail(error),
+                onSuccess: () => Effect.void,
+              }),
+            ),
           ),
         );
 

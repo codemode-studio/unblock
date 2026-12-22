@@ -62,7 +62,7 @@ export const register = Effect.fnUntraced(function* (folders: Folders.Keeper) {
           Effect.mapError(refused),
           Effect.provideContext(context),
         ),
-      identity: (folder) => identities.resolve(folder),
+      identity: (folder) => identities.resolve(folder).pipe(Effect.orElseSucceed(() => null)),
       folders,
     },
   });

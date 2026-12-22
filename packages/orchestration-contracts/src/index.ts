@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/contracts/src/index.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-contracts/LICENSE-T3CODE.
 
 export * from "./baseSchemas.ts";
@@ -52,6 +52,7 @@ export * from "./unblockProjectFile.ts";
 export * from "./editor.ts";
 export * from "./project.ts";
 export * from "./workspaceFolders.ts";
+export * from "./assets.ts";
 export * from "./review.ts";
 export * from "./browserImport.ts";
 export * from "./browserProfile.ts";

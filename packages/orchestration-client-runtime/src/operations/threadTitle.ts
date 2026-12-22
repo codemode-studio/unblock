@@ -1,20 +1,23 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/client-runtime/src/operations/threadTitle.ts
-// at commit c3c0c17bf48d490379badcf65b8960048fc29136.
+// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-client-runtime/LICENSE-T3CODE.
 
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import type { ChatAttachment } from "@unblock/orchestration-contracts";
 import { assistantCitationsToPlainText } from "@unblock/orchestration-shared/assistantCitations";
 import { replaceComposerContextReferences } from "@unblock/orchestration-shared/composerContextReferences";
 import { composerFileLinksToPlainText } from "@unblock/orchestration-shared/composerInlineTokens";
+import { voiceMessageDuration } from "@unblock/orchestration-shared/speech";
 import { truncate } from "@unblock/orchestration-shared/String";
 
 import { collectComposerModelMentions } from "../composerModelMentions.ts";
 
 export interface ThreadTitleSeedInput {
   readonly text: string;
-  readonly attachments: ReadonlyArray<Pick<ChatAttachment, "type" | "name">>;
+  readonly attachments: ReadonlyArray<
+    Pick<ChatAttachment, "type" | "name" | "sizeBytes" | "mimeType">
+  >;
   readonly fallbackLabels?: ReadonlyArray<string | null | undefined>;
 }
 
@@ -37,7 +40,7 @@ function attachedImagesTitle(count: number, resolve: M): string {
   return count === 1 ? resolve(msg("Attached image")) : resolve(msg("Attached images"));
 }
 
-export function threadTitleTextFromPrompt(value: string, resolve: M = mFallback): string {
+export function threadTitleTextFromPrompt(value: string, resolve: M = mSource): string {
   const imageIds = new Set<string>();
   const prose = replaceComposerContextReferences(value, (reference) => {
     if (reference.kind === "image") {
@@ -52,7 +55,7 @@ export function threadTitleTextFromPrompt(value: string, resolve: M = mFallback)
   );
 }
 
-export function deriveThreadTitleSeed(input: ThreadTitleSeedInput, resolve: M = mFallback): string {
+export function deriveThreadTitleSeed(input: ThreadTitleSeedInput, resolve: M = mSource): string {
   const text = threadTitleTextFromPrompt(input.text, resolve);
   if (text.length > 0) {
     return truncate(text);
@@ -63,7 +66,9 @@ export function deriveThreadTitleSeed(input: ThreadTitleSeedInput, resolve: M = 
     return attachedImagesTitle(images.length, resolve);
   }
 
-  const attachmentName = normalizeTitleSeed(input.attachments[0]?.name ?? "");
+  const first = input.attachments[0];
+  if (first && voiceMessageDuration(first) !== null) return resolve(msg("Voice"));
+  const attachmentName = normalizeTitleSeed(first?.name ?? "");
   if (attachmentName.length > 0) {
     return truncate(resolve(msg`File: ${{ name: attachmentName }}`));
   }

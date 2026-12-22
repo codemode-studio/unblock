@@ -1,17 +1,34 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/shared/src/toolActivity.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
 
-import type { OrchestrationV2Notification, ToolLifecycleItemType } from "@unblock/orchestration-contracts";
+import type {
+  OrchestrationV2Notification,
+  OrchestrationV2TurnItem,
+  ToolLifecycleItemType,
+} from "@unblock/orchestration-contracts";
+
+const MULTI_COMMAND_NOTIFICATION_JOINER =
+  /"(?: (?:finished|failed|was stopped|updated))?(?: \(exit -?\d+\))?(?: and command "|, command(?: "|(?: (?:finished|failed|was stopped|updated))?(?: \(exit -?\d+\))? and command "))/u;
+
+// The single-command summary written by backgroundWorkNotification, including optional exit code.
+export function commandNotificationLabel(
+  notification: Pick<OrchestrationV2Notification, "source" | "summary">,
+) {
+  if (notification.source.kind !== "command") return undefined;
+  const match =
+    /^(Command "(.+))(" (?:finished|failed|was stopped|updated)(?: \(exit -?\d+\))?)$/u.exec(
+      notification.summary,
+    );
+  if (!match || MULTI_COMMAND_NOTIFICATION_JOINER.test(match[2]!)) return undefined;
+  return { label: match[1]!, command: match[2]!, suffix: match[3]! };
+}
 
 export function truncatedCommandNotificationPrefix(
   notification: Pick<OrchestrationV2Notification, "source" | "summary">,
 ): string | undefined {
-  if (notification.source.kind !== "command") return undefined;
-  // Match the single-command summary written by backgroundWorkNotification.
-  return /^Command "(.+)…" (?:finished|failed|was stopped|updated)(?: \(exit -?\d+\))?$/u.exec(
-    notification.summary,
-  )?.[1];
+  const command = commandNotificationLabel(notification)?.command;
+  return command?.endsWith("…") && command.length > 1 ? command.slice(0, -1) : undefined;
 }
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
@@ -20,12 +37,41 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
     : undefined;
 }
 
+export function commandDescription(input: unknown) {
+  const description = asRecord(input)?.description;
+  return typeof description === "string" && description.trim() ? { description } : {};
+}
+
 function asTrimmedString(value: unknown): string | undefined {
   if (typeof value !== "string") {
     return undefined;
   }
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : undefined;
+}
+
+export function fileChangeOperation(
+  item: Extract<OrchestrationV2TurnItem, { type: "file_change" }>,
+) {
+  if (!item.changes?.length) return item.operation;
+  if (item.changes.length !== 1) return undefined;
+  const change = item.changes[0]!;
+  switch (change.operation) {
+    case "add":
+    case "added":
+    case "create":
+      return "create";
+    case "modify":
+    case "modified":
+    case "update":
+    case "edit":
+      return change.oldPath && change.oldPath !== change.path ? "move" : "edit";
+    case "delete":
+    case "deleted":
+      return "delete";
+    case "move":
+      return "move";
+  }
 }
 
 export function claudeSkillInvocation(

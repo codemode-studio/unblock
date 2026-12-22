@@ -60,7 +60,7 @@ export interface AssistantTextHubShape {
    */
   readonly deliver: (input: {
     readonly attemptId: RunAttemptId;
-    readonly event: ProviderAdapter.ProviderAdapterV2Event;
+    readonly event: ProviderAdapter.ProviderAdapterEvent;
     readonly occurredAt: DateTime.Utc;
   }) => Effect.Effect<LiveText | undefined>;
   /**
@@ -87,7 +87,7 @@ export interface AssistantTextHubShape {
     record: R,
   ) => R;
   /** Whether the event is streaming text for an item that was closed. */
-  readonly refuses: (event: ProviderAdapter.ProviderAdapterV2Event) => boolean;
+  readonly refuses: (event: ProviderAdapter.ProviderAdapterEvent) => boolean;
   /** The item's latest text, or its final text for a while after it settled. */
   readonly latest: (
     threadId: ThreadId,
@@ -139,7 +139,7 @@ const recordKeyOf = (
       : undefined;
 
 const textOf = (
-  event: ProviderAdapter.ProviderAdapterV2Event,
+  event: ProviderAdapter.ProviderAdapterEvent,
 ): { readonly key: string; readonly streaming: boolean; readonly text: string } | undefined => {
   if (event.type === "message.updated" && event.message.role === "assistant") {
     const { message } = event;
@@ -176,9 +176,9 @@ export const makeLedger = () => {
   const delivered = new Map<string, string>();
   const unstored = new Map<
     string,
-    { readonly event: ProviderAdapter.ProviderAdapterV2Event; readonly dueAt: number }
+    { readonly event: ProviderAdapter.ProviderAdapterEvent; readonly dueAt: number }
   >();
-  const heldText = (event: ProviderAdapter.ProviderAdapterV2Event) => {
+  const heldText = (event: ProviderAdapter.ProviderAdapterEvent) => {
     const text = textOf(event);
     if (text === undefined || !text.streaming) return undefined;
     const previous = delivered.get(text.key);
@@ -186,7 +186,7 @@ export const makeLedger = () => {
   };
   return {
     /** Whether the delivered event only reaches the hub, which it then waits to be stored. */
-    holds: (event: ProviderAdapter.ProviderAdapterV2Event, now: number) => {
+    holds: (event: ProviderAdapter.ProviderAdapterEvent, now: number) => {
       const text = heldText(event);
       if (text === undefined) return false;
       const dueAt = unstored.get(text.key)?.dueAt ?? now + STORE_DELIVERED_TEXT_WITHIN_MILLIS;
@@ -195,8 +195,8 @@ export const makeLedger = () => {
       return true;
     },
     /** Whether a delivery of the event would only reach the hub. */
-    wouldHold: (event: ProviderAdapter.ProviderAdapterV2Event) => heldText(event) !== undefined,
-    stored: (event: ProviderAdapter.ProviderAdapterV2Event) => {
+    wouldHold: (event: ProviderAdapter.ProviderAdapterEvent) => heldText(event) !== undefined,
+    stored: (event: ProviderAdapter.ProviderAdapterEvent) => {
       const text = textOf(event);
       if (text === undefined) return;
       unstored.delete(text.key);
@@ -214,8 +214,8 @@ export const makeLedger = () => {
       return next;
     },
     /** Takes the events due by `now`, or every one. */
-    takeDue: (now = Infinity): ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event> => {
-      const due: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
+    takeDue: (now = Infinity): ReadonlyArray<ProviderAdapter.ProviderAdapterEvent> => {
+      const due: Array<ProviderAdapter.ProviderAdapterEvent> = [];
       for (const [key, { event, dueAt }] of unstored) {
         if (dueAt > now) continue;
         unstored.delete(key);
@@ -227,7 +227,7 @@ export const makeLedger = () => {
 };
 
 const liveTextOf = (
-  event: ProviderAdapter.ProviderAdapterV2Event,
+  event: ProviderAdapter.ProviderAdapterEvent,
   occurredAt: DateTime.Utc,
 ): { readonly text: LiveTextOf; readonly streaming: boolean } | undefined => {
   if (event.type === "message.updated" && event.message.role === "assistant") {

@@ -11,11 +11,12 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ProjectionStore from "../orchestration/ProjectionStore.ts";
-import { runMigrations } from "../persistence/Migrations.ts";
+import { migrationManifest, runMigrations } from "../persistence/Migrations.ts";
 
-const SCHEMA_BEFORE_FC9D1B57 = 135;
+const SCHEMA_BEFORE_2623DBD0 = 136;
 const at = DateTime.makeUnsafe(Date.UTC(2026, 11, 1));
 const providerInstanceId = ProviderInstanceId.make("claude");
 
@@ -80,42 +81,78 @@ const message = (threadId: ThreadId, text: string) =>
     },
   }) as const;
 
-const layer = ProjectionStore.layer.pipe(
+const layerStore = ProjectionStore.layer.pipe(
   Layer.provide(NodeCrypto.layerDigest),
   Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
 );
 
-it.layer(layer)("a database from before fc9d1b57", (layered) => {
-  layered.effect("migrates forward and still reads the same threads and messages", () =>
+const SEEDED_TABLES = [
+  "orchestration_v2_projection_threads",
+  "orchestration_v2_projection_messages",
+];
+
+const readAll = Effect.gen(function* () {
+  const store = yield* ProjectionStore.ProjectionStoreV2;
+  const shell = yield* store.getShellSnapshot();
+  const records = [];
+  for (const thread of threads) {
+    const messageId = MessageId.make(`message:${thread.id}`);
+    records.push({
+      thread: (yield* store.getThreadProjection(thread.id)).thread,
+      message: (yield* store.getMessagesById(thread.id, [messageId])).get(messageId),
+    });
+  }
+  return { threads: shell.threads.map((thread) => thread.id).toSorted(), records };
+});
+
+const seeded = Effect.gen(function* () {
+  yield* runMigrations();
+  const sql = yield* SqlClient.SqlClient;
+  const store = yield* ProjectionStore.ProjectionStoreV2;
+  for (const thread of threads) {
+    yield* store.apply(created(thread.id));
+    yield* store.apply(message(thread.id, thread.text));
+  }
+  const tables = [];
+  for (const table of SEEDED_TABLES) {
+    const rows = yield* sql<Record<string, unknown>>`SELECT * FROM ${sql(table)}`;
+    tables.push({ table, rows });
+  }
+  return { tables, read: yield* readAll };
+}).pipe(Effect.provide(layerStore));
+
+it.effect(
+  "a database from before 2623dbd0 migrates forward with the same threads and messages",
+  () =>
     Effect.gen(function* () {
-      yield* runMigrations({ toMigrationInclusive: SCHEMA_BEFORE_FC9D1B57 });
-      const store = yield* ProjectionStore.ProjectionStoreV2;
-      for (const thread of threads) {
-        yield* store.apply(created(thread.id));
-        yield* store.apply(message(thread.id, thread.text));
-      }
-      const read = Effect.gen(function* () {
-        const shell = yield* store.getShellSnapshot();
-        const records = [];
-        for (const thread of threads) {
-          const messageId = MessageId.make(`message:${thread.id}`);
-          records.push({
-            thread: (yield* store.getThreadProjection(thread.id)).thread,
-            message: (yield* store.getMessagesById(thread.id, [messageId])).get(messageId),
-          });
-        }
-        return { threads: shell.threads.map((thread) => thread.id).toSorted(), records };
-      });
-      const before = yield* read;
-      assert.deepStrictEqual(before.threads, threads.map((thread) => thread.id).toSorted());
+      const expected = yield* seeded;
       assert.deepStrictEqual(
-        before.records.map((record) => record.message?.text),
+        expected.read.records.map((record) => record.message?.text),
         threads.map((thread) => thread.text),
       );
+      yield* Effect.gen(function* () {
+        yield* runMigrations({ toMigrationInclusive: SCHEMA_BEFORE_2623DBD0 });
+        const sql = yield* SqlClient.SqlClient;
+        for (const { table, rows } of expected.tables) {
+          const columns = new Set(
+            (yield* sql<{ readonly name: string }>`
+            SELECT name FROM pragma_table_info(${table})
+          `).map((column) => column.name),
+          );
+          for (const row of rows) {
+            const kept = Object.fromEntries(
+              Object.entries(row).filter(([name]) => columns.has(name)),
+            );
+            yield* sql`INSERT INTO ${sql(table)} ${sql.insert(kept)}`;
+          }
+        }
 
-      assert.deepStrictEqual(yield* runMigrations(), [[136, "DropUnusedNodeAndTurnItemIndexes"]]);
-
-      assert.deepStrictEqual(yield* read, before);
+        const applied = yield* runMigrations();
+        assert.deepStrictEqual(
+          applied,
+          migrationManifest.filter(([id]) => id > SCHEMA_BEFORE_2623DBD0),
+        );
+        assert.deepStrictEqual(yield* readAll, expected.read);
+      }).pipe(Effect.provide(layerStore));
     }),
-  );
-});
+);

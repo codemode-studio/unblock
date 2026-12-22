@@ -8,10 +8,7 @@ import { resolveSpawnCommand } from "@unblock/orchestration-shared/shell";
 import * as ProviderHostFromConfig from "@unblock/orchestration/host/provider-host-from-config";
 import * as EffectAcpErrors from "@unblock/effect-acp/errors";
 import * as AcpSessionRuntime from "@unblock/provider-acp/server/AcpSessionRuntime";
-import {
-  makeAcpAdapterV2,
-  type AcpAdapterV2RuntimeInput,
-} from "@unblock/provider-acp/server/adapter";
+import { makeAcpAdapter, type AcpAdapterRuntimeInput } from "@unblock/provider-acp/server/adapter";
 import { makeAcpNativeLoggerFactory } from "@unblock/provider-acp/server/nativeLogging";
 import * as AcpRegistrySupport from "@unblock/provider-acp-registry/server/AcpRegistrySupport";
 import { buildCheckedAcpRegistrySnapshot } from "@unblock/provider-acp-registry/server/driver";
@@ -254,7 +251,7 @@ export const adapterFor = (chosen: Chosen, identity: Identity = DEFAULT_IDENTITY
     const makeNativeLogger = yield* makeAcpNativeLoggerFactory();
     const selfInvocation = yield* resolveSelfInvocation();
 
-    const makeRuntime = (input: AcpAdapterV2RuntimeInput) =>
+    const makeRuntime = (input: AcpAdapterRuntimeInput) =>
       Effect.gen(function* () {
         const { processEnvironment, ...runtimeInput } = input;
         const env =
@@ -284,7 +281,7 @@ export const adapterFor = (chosen: Chosen, identity: Identity = DEFAULT_IDENTITY
         );
       });
 
-    return yield* makeAcpAdapterV2({
+    return yield* makeAcpAdapter({
       instanceId: identity.id,
       selfInvocation,
       nativeLogging: (threadId) =>

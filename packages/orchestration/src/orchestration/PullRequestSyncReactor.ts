@@ -225,7 +225,7 @@ export const make = Effect.gen(function* () {
   const start: PullRequestSyncReactor["Service"]["start"] = () =>
     Effect.gen(function* () {
       yield* forkParked(
-        Stream.runForEach(orchestrator.streamDomainEvents, (event) =>
+        Stream.runForEach(orchestrator.streamReactorEvents("lifecycle"), (event) =>
           processEvent(event).pipe(logged("pull request link failed")),
         ),
       );

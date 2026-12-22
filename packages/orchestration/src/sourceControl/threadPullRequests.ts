@@ -1,4 +1,4 @@
-// Stand-in for T3 Code's apps/server/src/sourceControl/threadPullRequests.ts at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// Stand-in for T3 Code's apps/server/src/sourceControl/threadPullRequests.ts at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
 // Thread pull request keys with no code host registered: no link URL is recognized, so keys come from the stored fields.
 
 import type {
@@ -7,8 +7,14 @@ import type {
   ThreadPullRequestKey,
   ThreadPullRequestLink,
 } from "@unblock/orchestration-contracts";
+import { makeSourceControlDefinitionRegistry } from "@unblock/source-control-core/shared/definition";
+import { makeThreadPullRequests } from "@unblock/source-control-core/shared/threadPullRequests";
 
 export { visibleThreadPullRequests } from "@unblock/orchestration-shared/threadPullRequests";
+
+export const { resolveThreadPullRequestChains } = makeThreadPullRequests(
+  makeSourceControlDefinitionRegistry([]),
+);
 
 type ThreadPullRequestKeySource = ThreadPullRequestKey & {
   readonly authority?: string;

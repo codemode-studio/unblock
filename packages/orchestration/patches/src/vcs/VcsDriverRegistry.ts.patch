@@ -1,6 +1,6 @@
 --- a/src/vcs/VcsDriverRegistry.ts
 +++ b/src/vcs/VcsDriverRegistry.ts
-@@ -20,6 +20,7 @@ import * as VcsDriver from "./VcsDriver.ts";
+@@ -21,6 +21,7 @@ import * as VcsProcess from "./VcsProcess.ts";
  const DETECTION_CACHE_CAPACITY = 2_048;
  // Cached hits still stat disk, so the TTL bounds only undetectable changes.
  const DETECTION_CACHE_TTL = Duration.minutes(5);
@@ -8,7 +8,7 @@
  
  export interface VcsDriverResolveInput {
    readonly cwd: string;
-@@ -39,6 +40,9 @@ export class VcsDriverRegistry extends Context.Service<
+@@ -40,6 +41,9 @@ export class VcsDriverRegistry extends Context.Service<
      readonly detect: (
        input: VcsDriverResolveInput,
      ) => Effect.Effect<VcsDriverHandle | null, VcsError>;
@@ -18,7 +18,7 @@
      readonly resolve: (input: VcsDriverResolveInput) => Effect.Effect<VcsDriverHandle, VcsError>;
    }
  >()("un/vcs/VcsDriverRegistry") {}
-@@ -85,31 +89,6 @@ export const make = Effect.gen(function* () {
+@@ -86,31 +90,6 @@ const make = Effect.gen(function* () {
      return Effect.succeed(driver);
    };
  
@@ -50,7 +50,7 @@
    // Symlinks can put cwd outside root; then inspect cwd alone.
    const foldersBelowRoot = (cwd: string, rootPath: string) => {
      const relative = path.relative(path.resolve(rootPath), path.resolve(cwd));
-@@ -134,48 +113,84 @@ export const make = Effect.gen(function* () {
+@@ -135,53 +114,91 @@ const make = Effect.gen(function* () {
        ).pipe(Effect.map((results) => results.every(Boolean))),
      }).pipe(Effect.orElseSucceed(() => null));
  
@@ -105,8 +105,13 @@
 -  const detect: VcsDriverRegistry["Service"]["detect"] = Effect.fn("VcsDriverRegistry.detect")(
 -    function* (input) {
 -      const requestedKind = yield* projectConfig.resolveKind(input);
+-      const kind = normalizeDetectionKind(requestedKind);
+-      // Submit must never join a speculative probe, which can be cancelled at any time.
+-      if (yield* VcsProcess.CheckpointPreparation) {
+-        return yield* detectWithDriver(kind, yield* get(kind), input.cwd);
+-      }
 -      // Share cached Git probes across explicit checkpoint checks ("git") and project auto-detection.
--      const key = detectionCacheKey(input.cwd, normalizeDetectionKind(requestedKind));
+-      const key = detectionCacheKey(input.cwd, kind);
 -      const cached = yield* Cache.get(detectionCache, key);
 -      if (cached === null) return null;
 +  const sameEntries = (a: ReadonlyArray<boolean> | null, b: ReadonlyArray<boolean> | null) =>
@@ -119,8 +124,15 @@
 +    "VcsDriverRegistry.detectReadable",
 +  )(function* (input) {
 +    const requestedKind = yield* projectConfig.resolveKind(input);
++    const kind = normalizeDetectionKind(requestedKind);
++    // Submit must never join a speculative probe, which can be cancelled at any time.
++    if (yield* VcsProcess.CheckpointPreparation) {
++      const driver = yield* get(kind);
++      const repository = yield* driver.detectRepository(input.cwd);
++      return repository ? ({ kind, repository, driver } satisfies VcsDriverHandle) : null;
++    }
 +    // Share cached Git probes across explicit checkpoint checks ("git") and project auto-detection.
-+    const key = detectionCacheKey(input.cwd, normalizeDetectionKind(requestedKind));
++    const key = detectionCacheKey(input.cwd, kind);
 +    const cached = yield* Cache.get(detectionCache, key);
 +    if (cached.handle === null) {
 +      if (sameEntries(yield* readNoRepositoryState(input.cwd), cached.gitEntries)) return null;
@@ -157,7 +169,7 @@
  
    // Like an unreadable one, a work tree Git redirects elsewhere reads as none; resolve says why.
    const detectOrNone: VcsDriverRegistry["Service"]["detect"] = (input) =>
-@@ -205,6 +220,7 @@ export const make = Effect.gen(function* () {
+@@ -211,6 +228,7 @@ const make = Effect.gen(function* () {
    return VcsDriverRegistry.of({
      get,
      detect: detectOrNone,

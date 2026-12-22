@@ -6,7 +6,7 @@ packages:
 
 catalog:
   "@anomaly/tear": 0.3.0
-  "@anthropic-ai/claude-agent-sdk": 0.3.321
+  "@anthropic-ai/claude-agent-sdk": 0.3.326
   "@effect/platform-node": 4.2.1
   "@effect/sql-sqlite-node": 4.2.1
   "@effect/vitest": 4.2.1
@@ -14,20 +14,24 @@ catalog:
   "@types/hast": 3.0.5
   "@types/mdast": 4.0.4
   "@types/node": 24.12.4
+  "@types/proper-lockfile": 4.1.4
   "@types/ws": 8.18.2
   diff: 8.0.3
   effect: 4.2.1
   get-east-asian-width: 1.6.0
-  gt-i18n: 2.0.0-samsara.15
+  gt-i18n: 12.0.0-samsara.21
   hast-util-sanitize: 5.0.2
   hast-util-to-html: 9.0.5
+  koffi: 3.3.6
   mdast-util-directive: 3.1.0
+  mdast-util-math: 3.0.0
   mdast-util-to-hast: 13.2.1
   micromark-extension-directive: 4.0.0
   micromark-util-character: 2.1.1
   micromark-util-decode-string: 2.0.1
   micromark-util-types: 2.0.2
   property-information: 7.2.0
+  proper-lockfile: 4.1.2
   rehype-raw: 7.0.0
   rehype-sanitize: 6.0.0
   remark-breaks: 4.0.0
@@ -37,10 +41,15 @@ catalog:
   remark-parse: 11.0.0
   remark-rehype: 11.1.2
   typescript: 7.0.2
+  unicode-segmenter: 0.17.3
   unified: 11.0.5
   vite-plus: 1.9.0
   ws: 8.23.1
   yaml: 2.9.0
+
+# koffi ships prebuilt binaries; only its types and Windows calls are used.
+allowBuilds:
+  koffi: false
 
 overrides:
   vite: npm:@voidzero-dev/vite-plus-core@8.4.0

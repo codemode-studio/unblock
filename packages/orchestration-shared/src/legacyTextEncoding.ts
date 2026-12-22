@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/shared/src/legacyTextEncoding.ts
-// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
+// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
 
 export type LegacyTextEncoding = "gb18030" | "euc-kr";
@@ -39,11 +39,14 @@ export function createLegacyTextEncodingDetector() {
       }
       for (let index = 0; index < text.length; index++) {
         const code = text.charCodeAt(index);
+        if (code < 0x80) continue;
         if (hangulSet.has(text[index]!)) hangul++;
         // Hanja, which Korean text rarely holds and most Chinese text decodes to.
         else if ((code >= 0x4e00 && code <= 0x9fff) || (code >= 0xf900 && code <= 0xfaff)) hanzi++;
       }
-      for (const char of chinese.decode(bytes, { stream: true })) if (hanziSet.has(char)) hanzi++;
+      for (const char of chinese.decode(bytes, { stream: true })) {
+        if (char.charCodeAt(0) >= 0x80 && hanziSet.has(char)) hanzi++;
+      }
     },
     encoding(): LegacyTextEncoding {
       return korean && hangul > 1 && hangul > hanzi ? "euc-kr" : "gb18030";

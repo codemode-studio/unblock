@@ -1,32 +1,16 @@
 --- a/src/orchestration/runOutput.ts
 +++ b/src/orchestration/runOutput.ts
-@@ -13,24 +13,34 @@ import * as SchemaRepresentation from "effect/SchemaRepresentation";
- type OutputSchema = Readonly<Record<string, Schema.Json>>;
+@@ -81,16 +81,24 @@ const compile = (schema: OutputSchema) =>
+     return compiled;
+   });
  
- // A schema built from JSON Schema needs no services, which its `Schema.Top` type cannot say.
-+// It is run once, since a `$ref` cycle compiles and then overflows the stack on every value.
- const compile = (schema: OutputSchema) =>
--  Result.try(
--    () =>
--      SchemaRepresentation.fromJsonSchemaDocument(
--        JsonSchema.fromSchemaDraft2020_12(schema),
--      ) as Schema.Codec<unknown>,
--  );
-+  Result.try(() => {
-+    const compiled = SchemaRepresentation.fromJsonSchemaDocument(
-+      JsonSchema.fromSchemaDraft2020_12(schema),
-+    ) as Schema.Codec<unknown>;
-+    Schema.decodeUnknownExit(compiled)(null);
-+    return compiled;
-+  });
-+
 +const PATTERNS_REFUSED = "Patterns may block validation";
 +
 +const unusable = (cause: unknown) =>
 +  cause instanceof Error && cause.message.startsWith(PATTERNS_REFUSED)
 +    ? "The output schema is not usable: `pattern` is not supported, since a pattern can make checking a result hang."
 +    : "The output schema is not a usable JSON Schema.";
- 
++
  // The schema travels with the run to every client, and into the prompt of every turn that owes it.
  const MAX_SCHEMA_CHARS = 32_000;
  
@@ -47,7 +31,7 @@
  
  /** Whether a message is a command its provider runs itself, which takes no appended instructions. */
  export const isProviderCommand = (message: {
-@@ -54,7 +64,7 @@ export const outputRequestProblem = (
+@@ -118,7 +126,7 @@ export const outputRequestProblem = (
  export const outputInstructions = (schema: OutputSchema): string =>
    [
      "A program reads the result of this turn, not a person.",
@@ -56,7 +40,7 @@
      JSON.stringify(schema),
      "If you could not finish, still submit, with the fields that say so. A rejected submission names what did not fit: correct it and submit again.",
    ].join("\n");
-@@ -87,15 +97,23 @@ export const checkOutput = Effect.fn("runOutput.checkOutput")(function* (
+@@ -151,15 +159,23 @@ export const checkOutput = Effect.fn("runOutput.checkOutput")(function* (
    }
    const compiled = compile(schema);
    if (Result.isFailure(compiled)) {

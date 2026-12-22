@@ -11,7 +11,7 @@ import {
   type ServerProviderUsageWindow,
 } from "@unblock/orchestration-contracts";
 import { createModelCapabilities } from "@unblock/orchestration-shared/model";
-import { AcpProviderCapabilitiesV2 } from "@unblock/provider-acp/server/adapter";
+import { AcpProviderCapabilities } from "@unblock/provider-acp/server/adapter";
 import { makeProviderFailure } from "@unblock/provider-core/server/failure";
 import { clampPercent, makeUsageLimits } from "@unblock/provider-core/server/usageLimits";
 import * as DateTime from "effect/DateTime";
@@ -50,21 +50,21 @@ export const DEFAULT_IDENTITY: Identity = {
 const EMPTY_CAPABILITIES = createModelCapabilities({ optionDescriptors: [] });
 
 export const capabilities: OrchestrationV2ProviderCapabilities = {
-  ...AcpProviderCapabilitiesV2,
+  ...AcpProviderCapabilities,
   sessions: {
-    ...AcpProviderCapabilitiesV2.sessions,
+    ...AcpProviderCapabilities.sessions,
     supportsModelSwitchInSession: true,
   },
   turns: {
-    ...AcpProviderCapabilitiesV2.turns,
+    ...AcpProviderCapabilities.turns,
     supportsActiveSteering: true,
   },
   tools: {
-    ...AcpProviderCapabilitiesV2.tools,
+    ...AcpProviderCapabilities.tools,
     supportsMcpTools: true,
   },
   subagents: {
-    ...AcpProviderCapabilitiesV2.subagents,
+    ...AcpProviderCapabilities.subagents,
     supportsSubagents: true,
     emitsSubagentLifecycle: true,
   },

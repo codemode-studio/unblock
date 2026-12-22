@@ -52,7 +52,7 @@ const INSTANCE = defaultInstanceIdForDriver(DRIVER);
 export const catalogIn = (manifest: ModelManifestData) =>
   resolveClaudeModelCatalog(resolveProviderCatalog(manifest, DRIVER) ?? undefined);
 
-/** ClaudeAdapterV2's capabilities, kept here so offering Claude does not load the adapter. */
+/** ClaudeAdapter's capabilities, kept here so offering Claude does not load the adapter. */
 const capabilities: OrchestrationV2ProviderCapabilities = {
   sessions: {
     supportsMultipleProviderThreadsPerSession: false,

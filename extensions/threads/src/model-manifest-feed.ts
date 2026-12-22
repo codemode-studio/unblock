@@ -25,6 +25,7 @@ const settings = (url: Effect.Effect<string>) =>
       ...DEFAULT_SERVER_SETTINGS,
       enableProviderUpdateChecks: address !== "",
     })),
+    updateSettings: ServerSettings.refuseUpdate,
     streamChanges: Stream.empty,
     subscribeChanges: Effect.succeed(Stream.empty),
   });

@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/orchestration-v2/workflowAgentTranscript.ts
-// at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
+// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 // oxlint-disable effecttsgo/node-builtin-import -- joins the transcript path for workflowFileRead, which takes native paths
@@ -54,7 +54,8 @@ function parseWorkflowAgentTranscriptLines(contents: string): ReadonlyArray<unkn
   });
 }
 
-/** Reads the complete lines written since `cursor`, and the cursor after them. */
+/** Reads the complete lines written since `cursor`, and the cursor after them.
+ * `startOffset` is below the cursor's when a replaced or shortened file was read again from zero. */
 export const readWorkflowAgentTranscript = Effect.fn("orchestration.readWorkflowAgentTranscript")(
   function* (input: {
     readonly transcriptDir: string;
@@ -84,6 +85,7 @@ export const readWorkflowAgentTranscript = Effect.fn("orchestration.readWorkflow
     });
     return {
       lines,
+      startOffset: file.startOffset,
       cursor: { offset: file.endOffset, identity: file.identity },
       truncated: file.truncated,
     };

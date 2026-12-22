@@ -1,13 +1,10 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/persistence/reconcileV2PreviewMigration.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import * as Effect from "effect/Effect";
 import * as Migrator from "effect/sql/Migrator";
 import * as SqlClient from "effect/sql/SqlClient";
-
-import PullRequestFilesViewed from "./Migrations/053_PullRequestFilesViewed.ts";
-import AutoSettleDisabledAt from "./Migrations/054_ProjectionThreadsAutoSettleDisabledAt.ts";
 
 type MigrationRow = { readonly id: number; readonly name: string };
 
@@ -69,10 +66,16 @@ export const reconcileV2PreviewMigration = Effect.fn("reconcileV2PreviewMigratio
       }
       const executed: Array<readonly [number, string]> = [];
       if (previewId === 53) {
-        yield* PullRequestFilesViewed;
+        const pullRequestFilesViewed = yield* Effect.promise(
+          () => import("./Migrations/053_PullRequestFilesViewed.ts"),
+        );
+        yield* pullRequestFilesViewed.default;
         executed.push([53, "PullRequestFilesViewed"]);
       }
-      yield* AutoSettleDisabledAt;
+      const autoSettleDisabledAt = yield* Effect.promise(
+        () => import("./Migrations/054_ProjectionThreadsAutoSettleDisabledAt.ts"),
+      );
+      yield* autoSettleDisabledAt.default;
       executed.push([54, "ProjectionThreadsAutoSettleDisabledAt"]);
       // Move the later entry first to avoid a primary-key collision.
       yield* sql`UPDATE effect_sql_migrations SET migration_id = 56 WHERE migration_id = 55 AND name = 'RemoveRedundantProjectionIndexes'`;

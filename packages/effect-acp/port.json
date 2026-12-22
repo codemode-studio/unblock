@@ -106,17 +106,17 @@
     {
       "upstream": "packages/effect-acp/src/_generated/schema-v1.gen.ts",
       "local": "src/_generated/schema-v1.gen.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
     },
     {
       "upstream": "packages/effect-acp/src/_generated/schema.gen.ts",
       "local": "src/_generated/schema.gen.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
     },
     {
       "upstream": "packages/effect-acp/src/_internal/shared.ts",
       "local": "src/_internal/shared.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
     },
     {
       "upstream": "packages/effect-acp/src/_internal/stdio.ts",
@@ -126,22 +126,22 @@
     {
       "upstream": "packages/effect-acp/src/client.ts",
       "local": "src/client.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
     },
     {
       "upstream": "packages/effect-acp/src/compat.ts",
       "local": "src/compat.ts",
-      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
+      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
     },
     {
       "upstream": "packages/effect-acp/src/errors.ts",
       "local": "src/errors.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
     },
     {
       "upstream": "packages/effect-acp/src/protocol.ts",
       "local": "src/protocol.ts",
-      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
+      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
     },
     {
       "upstream": "packages/effect-acp/src/rpc.ts",

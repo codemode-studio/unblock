@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/provider-core/src/server/attachmentPrompt.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/provider-core/LICENSE-T3CODE.
 
 import {
@@ -159,6 +159,18 @@ export function isProviderNativeImageAttachment(attachment: ChatAttachment): boo
   return (
     attachment.type === "image" && isProviderSendTurnSupportedImageMimeType(attachment.mimeType)
   );
+}
+
+export function hasWavHeader(bytes: Buffer, size: number): boolean {
+  if (
+    size <= 44 ||
+    bytes.toString("latin1", 0, 4) !== "RIFF" ||
+    bytes.toString("latin1", 8, 12) !== "WAVE"
+  )
+    return false;
+  // Streaming encoders can leave the RIFF length unknown.
+  const length = bytes.readUInt32LE(4);
+  return length === 0xffffffff || length + 8 <= size;
 }
 
 export const providerMessageTextWithAttachmentPaths = Effect.fn(

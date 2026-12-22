@@ -33,7 +33,7 @@ export const layer = Layer.effectDiscard(
 
     const signal = Queue.offer(wake, undefined).pipe(Effect.asVoid);
 
-    yield* Stream.runForEach(orchestrator.streamDomainEvents, (event) =>
+    yield* Stream.runForEach(orchestrator.streamReactorEvents("withTurnItems"), (event) =>
       affectsLimitRecovery(event) ? signal : Effect.void,
     ).pipe(
       Effect.catchCause(() => Effect.void),

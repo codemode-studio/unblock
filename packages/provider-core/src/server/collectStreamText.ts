@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/provider-core/src/server/collectStreamText.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/provider-core/LICENSE-T3CODE.
 
 import * as Effect from "effect/Effect";
@@ -43,7 +43,7 @@ export const collectUint8StreamChunks = <E>(input: CollectUint8StreamInput<E>) =
       }),
       (state, chunk): CollectState => {
         // Keep draining after truncation; killing a child on Windows can invoke expensive taskkill.
-        if (state.truncated) {
+        if (state.truncated || chunk.byteLength === 0) {
           return state;
         }
 
@@ -71,12 +71,25 @@ export const collectUint8StreamChunks = <E>(input: CollectUint8StreamInput<E>) =
   );
 };
 
+// A byte cap can cut the last character; drop that valid incomplete tail, but still flag corrupt bytes.
+const decodeTruncatedUtf8 = (
+  bytes: Uint8Array,
+): Pick<CollectedUint8StreamText, "text" | "invalidUtf8"> => {
+  try {
+    const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+    return { text: decoder.decode(bytes, { stream: true }), invalidUtf8: false };
+  } catch {
+    return decodeUtf8(bytes);
+  }
+};
+
 export const collectUint8StreamText = <E>(
   input: CollectUint8StreamInput<E> & { readonly truncatedMarker?: string | null | undefined },
 ): Effect.Effect<CollectedUint8StreamText, E> =>
   collectUint8StreamChunks(input).pipe(
     Effect.map(({ chunks, bytes, truncated }) => {
-      const decoded = decodeUtf8(Buffer.concat(chunks, bytes));
+      const collected = Buffer.concat(chunks, bytes);
+      const decoded = truncated ? decodeTruncatedUtf8(collected) : decodeUtf8(collected);
       const marker = input.truncatedMarker ?? "";
       return {
         text: truncated ? decoded.text + marker : decoded.text,

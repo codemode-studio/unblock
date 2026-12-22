@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/orchestration-v2/RunMetrics.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 import type {
@@ -31,6 +31,12 @@ const OUTCOMES: ReadonlySet<OrchestrationV2Run["status"]> = new Set([
   "cancelled",
   "interrupted",
 ]);
+
+// Provider and server timestamps can disagree. Keep the outcome, not an impossible latency.
+const elapsed = (start: DateTime.Utc | null, end: DateTime.Utc | null) =>
+  start === null || end === null || DateTime.toEpochMillis(end) < DateTime.toEpochMillis(start)
+    ? undefined
+    : DateTime.distance(start, end);
 
 export interface RunOutcome {
   readonly runId: RunId;
@@ -74,12 +80,8 @@ export const makeRunOutcomeRecorder = <E>(
           outcome: run.status,
           delegated,
         }),
-        queueWait:
-          run.startedAt === null ? undefined : DateTime.distance(run.requestedAt, run.startedAt),
-        duration:
-          run.startedAt === null || run.completedAt === null
-            ? undefined
-            : DateTime.distance(run.startedAt, run.completedAt),
+        queueWait: elapsed(run.requestedAt, run.startedAt),
+        duration: elapsed(run.startedAt, run.completedAt),
       });
     }
     return outcomes;

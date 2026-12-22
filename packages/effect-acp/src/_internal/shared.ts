@@ -1,10 +1,11 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/effect-acp/src/_internal/shared.ts
-// at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
+// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/effect-acp/LICENSE-T3CODE.
 
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import * as SchemaAST from "effect/SchemaAST";
 import { RpcClientError } from "effect/rpc";
 
 import * as AcpSchema from "../_generated/schema.gen.ts";
@@ -130,3 +131,29 @@ export const encodeJsonl = <A, I>(schema: Schema.Codec<A, I>, value: A) =>
   Effect.map(Schema.encodeEffect(Schema.fromJsonString(schema))(value), (encoded) =>
     encoder.encode(`${encoded}\n`),
   );
+
+// The `sessionUpdate` literal every input a variant accepts carries, if there is one.
+const sessionUpdateKind = (ast: SchemaAST.AST): string | undefined => {
+  if (SchemaAST.isObjects(ast)) {
+    const kind = ast.propertySignatures.find((property) => property.name === "sessionUpdate")?.type;
+    return kind && SchemaAST.isLiteral(kind) && typeof kind.literal === "string"
+      ? kind.literal
+      : undefined;
+  }
+  if (!SchemaAST.isUnion(ast) || ast.types.length === 0) return undefined;
+  const kinds = new Set(ast.types.map(sessionUpdateKind));
+  const [kind] = kinds;
+  return kinds.size === 1 ? kind : undefined;
+};
+
+export const groupV2SessionUpdateVariants = () => {
+  const byKind = new Map<string, Array<SchemaAST.AST>>();
+  const catchAll: Array<SchemaAST.AST> = [];
+  const sessionUpdate = AcpSchema.SessionUpdate.ast.thunk();
+  for (const variant of SchemaAST.isUnion(sessionUpdate) ? sessionUpdate.types : [sessionUpdate]) {
+    const kind = sessionUpdateKind(variant);
+    if (kind === undefined) catchAll.push(variant);
+    else byKind.set(kind, [...(byKind.get(kind) ?? []), variant]);
+  }
+  return { byKind, catchAll };
+};

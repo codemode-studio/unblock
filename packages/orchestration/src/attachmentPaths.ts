@@ -1,19 +1,48 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), apps/server/src/attachmentPaths.ts
-// at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
+// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration/LICENSE-T3CODE.
 
 // oxlint-disable effecttsgo/node-builtin-import -- pure synchronous path containment helpers with no Effect context to yield Path from
 import * as NodePath from "node:path";
 
+// Bump only the formats whose extracted text changed. The original .txt sidecar has no version suffix.
+const TEXT_VERSIONS = new Map([
+  [".docx", 34],
+  [".epub", 27],
+  [".ipynb", 12],
+  [".odp", 12],
+  [".ods", 7],
+  [".odt", 24],
+  [".pptx", 27],
+  [".rtf", 19],
+  [".xlsx", 8],
+]);
+
+export function hasVersionedText(extension: string) {
+  return TEXT_VERSIONS.has(extension);
+}
+
+function textCache(path: string) {
+  const extension = NodePath.extname(path).toLowerCase();
+  const version = TEXT_VERSIONS.get(extension);
+  return version === undefined
+    ? undefined
+    : { base: path.slice(0, -extension.length) + extension, version };
+}
+
 export function extractedTextPath(path: string) {
-  // Keep the sidecar under <attachment id>.<extension>.txt for the pending-upload sweep.
-  return /\.rtf$/i.test(path) ? `${path.slice(0, -4)}.rtf-v2.txt` : `${path}.txt`;
+  const cache = textCache(path);
+  return cache ? `${cache.base}-v${cache.version}.txt` : `${path}.txt`;
 }
 
 export function attachmentStoragePaths(path: string) {
-  const legacyText = `${path}.txt`;
-  const currentText = extractedTextPath(path);
-  return legacyText === currentText ? [path, currentText] : [path, currentText, legacyText];
+  const paths = [path];
+  const cache = textCache(path);
+  if (cache) {
+    for (let v = cache.version; v >= 2; v--) paths.push(`${cache.base}-v${v}.txt`);
+  }
+  paths.push(`${path}.txt`);
+  return paths;
 }
 
 export function normalizeAttachmentRelativePath(rawRelativePath: string): string | null {

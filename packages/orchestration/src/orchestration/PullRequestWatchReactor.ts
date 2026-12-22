@@ -325,7 +325,7 @@ export const make = Effect.gen(function* () {
         }).pipe(Effect.ensuring(Deferred.succeed(restored, undefined))),
       );
       yield* forkParked(
-        Stream.runForEach(orchestrator.streamDomainEvents, (event) => {
+        Stream.runForEach(orchestrator.streamReactorEvents("lifecycle"), (event) => {
           if (event.type !== "thread.pull-request-synced") return Effect.void;
           const unread = visibleThreadPullRequests(event.payload.pullRequests ?? []).flatMap(
             (link) =>

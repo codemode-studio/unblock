@@ -26,8 +26,8 @@ import * as Stream from "effect/Stream";
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
 import * as ServerConfig from "../../config.ts";
 
-type TurnInput = ProviderAdapter.ProviderAdapterV2TurnInput;
-type AdapterEvent = ProviderAdapter.ProviderAdapterV2Event;
+type TurnInput = ProviderAdapter.ProviderAdapterTurnInput;
+type AdapterEvent = ProviderAdapter.ProviderAdapterEvent;
 type ItemBaseField =
   | "id"
   | "threadId"
@@ -99,13 +99,13 @@ export interface ScriptedTurn {
 
 export interface ScriptedProvider {
   readonly adapter: Effect.Effect<
-    ProviderAdapter.ProviderAdapterV2["Service"],
+    ProviderAdapter.ProviderAdapter["Service"],
     never,
     McpProviderSessions.McpProviderSessions | ServerConfig.ServerConfig
   >;
   readonly turns: Queue.Dequeue<ScriptedTurn>;
-  readonly steers: Queue.Dequeue<ProviderAdapter.ProviderAdapterV2SteerInput>;
-  readonly responses: Queue.Dequeue<ProviderAdapter.ProviderAdapterV2RuntimeRequestResponseInput>;
+  readonly steers: Queue.Dequeue<ProviderAdapter.ProviderAdapterSteerInput>;
+  readonly responses: Queue.Dequeue<ProviderAdapter.ProviderAdapterRuntimeRequestResponseInput>;
 }
 
 export const make = Effect.fn("ScriptedProvider.make")(function* (options: {
@@ -117,16 +117,16 @@ export const make = Effect.fn("ScriptedProvider.make")(function* (options: {
 }) {
   const { instanceId, driver, capabilities } = options;
   const turns = options.turns ?? (yield* Queue.unbounded<ScriptedTurn>());
-  const steers = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2SteerInput>();
+  const steers = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterSteerInput>();
   const responses =
-    yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2RuntimeRequestResponseInput>();
+    yield* Queue.unbounded<ProviderAdapter.ProviderAdapterRuntimeRequestResponseInput>();
   const nativeRef = (nativeId: string) => ({ driver, nativeId, strength: "strong" as const });
 
   const openSession =
     (
       mcpSessions: McpProviderSessions.McpProviderSessions["Service"],
       attachmentsDir: string,
-    ): ProviderAdapter.ProviderAdapterV2["Service"]["openSession"] =>
+    ): ProviderAdapter.ProviderAdapter["Service"]["openSession"] =>
     (input) =>
       Effect.gen(function* () {
         const events = yield* Queue.unbounded<
@@ -472,7 +472,7 @@ export const make = Effect.fn("ScriptedProvider.make")(function* (options: {
                 ...(providerTurnId === undefined ? {} : { providerTurnId }),
               },
             }),
-        } satisfies ProviderAdapter.ProviderAdapterV2SessionRuntime;
+        } satisfies ProviderAdapter.ProviderAdapterSessionRuntime;
       });
 
   return {

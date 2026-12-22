@@ -92,6 +92,7 @@ export default defineConfig({
           "eslint/no-shadow": "off",
           "eslint/no-underscore-dangle": "off",
           "eslint/no-unmodified-loop-condition": "off",
+          "unicorn/no-new-array": "off",
           "oxc/no-map-spread": "off",
           "oxc/no-this-in-exported-function": "off",
           "typescript/no-explicit-any": "off",
@@ -104,6 +105,8 @@ export default defineConfig({
       {
         files: PORTED.filter((file) => file.startsWith("packages/orchestration-client-runtime/")),
         rules: {
+          "eslint/no-control-regex": "off",
+          "unicorn/no-new-array": "off",
           "eslint/no-shadow": "off",
           "unicorn/consistent-function-scoping": "off",
           "unicorn/no-array-sort": "off",
@@ -154,6 +157,7 @@ export default defineConfig({
           "typescript/no-explicit-any": "off",
           "unicorn/consistent-function-scoping": "off",
           "unicorn/no-array-reverse": "off",
+          "unicorn/no-array-sort": "off",
         },
       },
       {

@@ -12,7 +12,7 @@
    type GitRunStackedActionInput,
    type GitRunStackedActionResult,
    type VcsStatusInput,
-@@ -92,12 +88,6 @@ export class GitWorkflowService extends Context.Service<
+@@ -97,13 +93,6 @@ export class GitWorkflowService extends Context.Service<
        input: GitRunStackedActionInput,
        options?: GitManager.GitRunStackedActionOptions,
      ) => Effect.Effect<GitRunStackedActionResult, GitManagerServiceError>;
@@ -21,11 +21,12 @@
 -    ) => Effect.Effect<GitResolvePullRequestResult, GitManagerServiceError>;
 -    readonly preparePullRequestThread: (
 -      input: GitPreparePullRequestThreadInput,
+-      options?: GitWorkflowCheckoutOptions,
 -    ) => Effect.Effect<GitPreparePullRequestThreadResult, GitManagerServiceError>;
      readonly listRefs: (
        input: VcsListRefsInput,
      ) => Effect.Effect<VcsListRefsResult, GitCommandError>;
-@@ -153,6 +143,7 @@ export class GitWorkflowService extends Context.Service<
+@@ -159,6 +148,7 @@ export class GitWorkflowService extends Context.Service<
      readonly removeWorktree: GitVcsDriver.GitVcsDriver["Service"]["removeWorktree"];
      readonly pruneWorktrees: (input: {
        readonly cwd: string;
@@ -33,7 +34,7 @@
      }) => Effect.Effect<void, GitCommandError>;
      readonly deleteLocalBranch: (
        input: GitVcsDriver.GitDeleteLocalBranchInput,
-@@ -219,8 +210,6 @@ type GitWorkflowManager = Pick<
+@@ -227,8 +217,6 @@ type GitWorkflowManager = Pick<
    | "invalidateLocalStatus"
    | "invalidateRemoteStatus"
    | "invalidateStatus"
@@ -42,7 +43,7 @@
    | "runStackedAction"
    | "createWorktree"
    | "updateWorktreeSubmodules"
-@@ -328,14 +317,6 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
+@@ -336,14 +324,6 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
      return true;
    });
  
@@ -57,7 +58,7 @@
    return GitWorkflowService.of({
      repositoryRoot: Effect.fn("GitWorkflowService.repositoryRoot")(function (cwd) {
        return registry.detect({ cwd }).pipe(
-@@ -504,24 +485,6 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
+@@ -515,26 +495,6 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
          ),
        );
      }),
@@ -66,13 +67,15 @@
 -      gitManager.resolvePullRequest,
 -    ),
 -    preparePullRequestThread: Effect.fn("GitWorkflowService.preparePullRequestThread")(
--      function (input) {
+-      function (input, options) {
 -        return ensureGit("GitWorkflowService.preparePullRequestThread", input.cwd).pipe(
 -          Effect.flatMap((handle) =>
 -            input.mode === "local"
 -              ? withCheckoutLease(
 -                  handle.repository.rootPath,
--                  gitManager.preparePullRequestThread(input),
+-                  (options?.beforeCheckout ?? Effect.void).pipe(
+-                    Effect.andThen(gitManager.preparePullRequestThread(input)),
+-                  ),
 -                )
 -              : gitManager.preparePullRequestThread(input),
 -          ),
@@ -82,7 +85,7 @@
      listRefs: Effect.fn("GitWorkflowService.listRefs")(function (input) {
        return detectGitRepositoryForCommand("GitWorkflowService.listRefs", input.cwd).pipe(
          Effect.flatMap((isGitRepository) =>
-@@ -663,8 +626,6 @@ export const layerGitOnly = Layer.effect(
+@@ -684,8 +644,6 @@ export const layerGitOnly = Layer.effect(
        invalidateLocalStatus: () => Effect.void,
        invalidateRemoteStatus: () => Effect.void,
        invalidateStatus: () => Effect.void,

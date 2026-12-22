@@ -15,6 +15,7 @@
     "gt-i18n": "catalog:",
     "hast-util-sanitize": "catalog:",
     "mdast-util-directive": "catalog:",
+    "mdast-util-math": "catalog:",
     "mdast-util-to-hast": "catalog:",
     "micromark-extension-directive": "catalog:",
     "micromark-util-character": "catalog:",
@@ -28,6 +29,7 @@
     "remark-gfm": "catalog:",
     "remark-parse": "catalog:",
     "remark-rehype": "catalog:",
+    "unicode-segmenter": "catalog:",
     "unified": "catalog:"
   },
   "devDependencies": {
@@ -37,6 +39,7 @@
     "@types/mdast": "catalog:",
     "@types/node": "catalog:",
     "hast-util-to-html": "catalog:",
+    "koffi": "catalog:",
     "micromark-util-types": "catalog:",
     "typescript": "catalog:",
     "vite-plus": "catalog:"

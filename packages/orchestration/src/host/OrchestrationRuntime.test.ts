@@ -34,7 +34,7 @@ import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
 import * as Tracer from "effect/Tracer";
 
-import { CodexProviderCapabilitiesV2 } from "../orchestration/Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "../orchestration/Adapters/CodexAdapterSupport.ts";
 import * as Orchestrator from "../orchestration/Orchestrator.ts";
 import { withLiveTextDeltas } from "../orchestration/ThreadStream.ts";
 import { threadStreamEventItem } from "../orchestration/WireProjection.ts";
@@ -129,12 +129,12 @@ const withRuntime = <A, E>(
     const provider = yield* ScriptedProvider.make({
       instanceId,
       driver: ProviderDriverKind.make("scripted"),
-      capabilities: CodexProviderCapabilitiesV2,
+      capabilities: CodexProviderCapabilities,
     });
     const helper = yield* ScriptedProvider.make({
       instanceId: helperId,
       driver: ProviderDriverKind.make("helper"),
-      capabilities: CodexProviderCapabilitiesV2,
+      capabilities: CodexProviderCapabilities,
     });
     const layer = OrchestrationRuntime.layer({
       baseDir,

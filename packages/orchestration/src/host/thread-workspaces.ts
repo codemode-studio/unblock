@@ -22,7 +22,7 @@ import {
 import * as HostProcess from "@unblock/orchestration-shared/HostProcess";
 import { isSameOrInsideProjectPath } from "@unblock/orchestration-shared/path";
 import * as IdAllocator from "@unblock/provider-core/server/IdAllocator";
-import type { ProviderAdapterV2RuntimePolicy } from "@unblock/provider-core/server/ProviderAdapter";
+import type { ProviderAdapterRuntimePolicy } from "@unblock/provider-core/server/ProviderAdapter";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -238,8 +238,8 @@ export class ThreadWorkspaces extends Context.Service<
      */
     readonly inAgentFolder: (
       threadIds: ReadonlyArray<ThreadId>,
-      policy: ProviderAdapterV2RuntimePolicy,
-    ) => Effect.Effect<ProviderAdapterV2RuntimePolicy>;
+      policy: ProviderAdapterRuntimePolicy,
+    ) => Effect.Effect<ProviderAdapterRuntimePolicy>;
     /** Checks every refusal of removing a thread's own worktree and branch, changing nothing. */
     readonly planRemoval: (input: {
       readonly threadId: ThreadId;

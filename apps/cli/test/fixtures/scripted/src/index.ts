@@ -4,7 +4,7 @@ import * as NodePath from "node:path";
 
 import * as ThreadIssues from "@unblock/extension-threads/issues";
 import * as Provider from "@unblock/extension-threads/provider";
-import { CodexProviderCapabilitiesV2 } from "@unblock/orchestration/orchestration/Adapters/CodexAdapterV2";
+import { CodexProviderCapabilities } from "@unblock/orchestration/orchestration/Adapters/CodexAdapterSupport";
 import * as TextWriter from "@unblock/orchestration/host/text-writer";
 import * as ScriptedProvider from "@unblock/orchestration/host/testing/scripted-provider";
 import {
@@ -106,10 +106,10 @@ export default Extension.make({
     const driver = ProviderDriverKind.make("scripted");
     let modeSwitchInSession = true;
     const capabilities = {
-      ...CodexProviderCapabilitiesV2,
+      ...CodexProviderCapabilities,
       get sessions() {
         return {
-          ...CodexProviderCapabilitiesV2.sessions,
+          ...CodexProviderCapabilities.sessions,
           supportsRuntimeModeSwitchInSession: modeSwitchInSession,
         };
       },

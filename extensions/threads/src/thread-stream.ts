@@ -8,6 +8,7 @@ import {
   coalesceLiveUpdatedEvents,
   coalesceThreadLiveStream,
 } from "@unblock/orchestration/orchestration/ThreadLiveEventCoalescer";
+import * as ThreadViewers from "@unblock/orchestration/orchestration/ThreadViewers";
 import * as ThreadManagementService from "@unblock/orchestration/orchestration/ThreadManagementService";
 import {
   THREAD_HISTORY_PAGE_POLICY,
@@ -63,6 +64,7 @@ export const subscribe = (input: Input, after: number | undefined) =>
       const threadManagement = yield* ThreadManagementService.ThreadManagementService;
       const applicationEvents = yield* OrchestrationEventStore.OrchestrationEventStore;
       const assistantText = yield* AssistantTextHub.AssistantTextHub;
+      yield* (yield* ThreadViewers.ThreadViewers).view(input.threadId);
       const dedupeBodies = input.acceptDedupedBodies === true;
       const textDeltas = input.acceptTextDeltas === true;
       const liveText = textDeltas && input.acceptLiveText === true;

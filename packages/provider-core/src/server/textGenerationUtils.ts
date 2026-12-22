@@ -1,6 +1,8 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/provider-core/src/server/textGenerationUtils.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/provider-core/LICENSE-T3CODE.
+
+import { graphemePrefix } from "@unblock/orchestration-shared/graphemes";
 
 import { TextGenerationError } from "@unblock/orchestration-contracts";
 import * as Option from "effect/Option";
@@ -29,17 +31,6 @@ export function limitSection(value: string, maxChars: number): string {
   return `${truncated}\n\n[truncated]`;
 }
 
-const graphemeSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
-
-function sliceWholeGraphemes(value: string, maxUnits: number): string {
-  let result = "";
-  for (const { segment } of graphemeSegmenter.segment(value)) {
-    if (result.length + segment.length > maxUnits) break;
-    result += segment;
-  }
-  return result;
-}
-
 export function sanitizeCommitSubject(raw: string): string {
   const singleLine = raw.trim().split(/\r?\n/g)[0]?.trim() ?? "";
   const withoutTrailingPeriod = singleLine.replace(/[.]+$/g, "").trim();
@@ -50,7 +41,7 @@ export function sanitizeCommitSubject(raw: string): string {
   if (withoutTrailingPeriod.length <= 72) {
     return withoutTrailingPeriod;
   }
-  return sliceWholeGraphemes(withoutTrailingPeriod, 72).trimEnd() || "Update project files";
+  return graphemePrefix(withoutTrailingPeriod, 72).trimEnd() || "Update project files";
 }
 
 export function sanitizePrTitle(raw: string): string {
@@ -83,7 +74,7 @@ export function sanitizeThreadTitle(raw: string): string {
     return normalized;
   }
 
-  return `${sliceWholeGraphemes(normalized, MAX_THREAD_TITLE_CHARS - 3).trimEnd()}...`;
+  return `${graphemePrefix(normalized, MAX_THREAD_TITLE_CHARS - 3).trimEnd()}...`;
 }
 
 function cliLabel(cliName: string): string {

@@ -185,7 +185,7 @@ export interface Implementation {
    * `driver` are the descriptor's `id` and `driver`.
    */
   readonly adapter: Effect.Effect<
-    ProviderAdapter.ProviderAdapterV2["Service"],
+    ProviderAdapter.ProviderAdapter["Service"],
     unknown,
     OrchestrationRuntime.AdapterHost
   >;

@@ -45,7 +45,7 @@ export interface Probed {
 const DRIVER = ProviderDriverKind.make("codex");
 const INSTANCE = defaultInstanceIdForDriver(DRIVER);
 
-/** CodexAdapterV2's capabilities, kept here so offering Codex does not load the adapter. */
+/** CodexAdapter's capabilities, kept here so offering Codex does not load the adapter. */
 const capabilities: OrchestrationV2ProviderCapabilities = {
   sessions: {
     supportsMultipleProviderThreadsPerSession: true,

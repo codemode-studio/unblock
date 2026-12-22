@@ -8,7 +8,7 @@
    SingleRunner,
  } from "effect/cluster";
  import * as Digest from "effect/crypto/Digest";
-@@ -1297,6 +1298,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
+@@ -1322,6 +1323,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
          yield* store.mailDelete(options.id);
          return yield* notForQueue(late.name);
        }
@@ -16,7 +16,7 @@
        const schema = WorkflowStore.jsonValue(late.schema_json) as Record<string, Schema.Json>;
        // Kept for a wait it fits; this one, the oldest on the channel, is not it.
        const answered = stamped(late, value, sender) ?? woke;
-@@ -1591,6 +1593,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
+@@ -1622,6 +1624,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
          // One ordered list, so a page ends where the next begins. As in `un workflow list`, a
          // skipped run no other run invoked is listed only when asked for by status.
          const rows = yield* store.runsWhere({
@@ -24,7 +24,7 @@
            status: filter.status,
            tag: filter.tag,
            subject: filter.subject,
-@@ -1685,6 +1688,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
+@@ -1716,6 +1719,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
  export const layer = (
    definitions: ReadonlyArray<WorkflowDefinition>,
    store: typeof WorkflowStore.layer = WorkflowStore.layer,
@@ -32,12 +32,12 @@
  ) => {
    const registered = definitions.map(
      (definition) => [definition, engineWorkflow(definition)] as const,
-@@ -1702,7 +1706,7 @@ export const layer = (
-         ? WorkflowEngine.layerMemory
-         : ClusterWorkflowEngine.layer.pipe(
-             // Merged so the sweep can prune ended runs' journals from the same storage.
--            Layer.provideMerge(SingleRunner.layer({ runnerStorage: "sql" })),
-+            Layer.provideMerge(SingleRunner.layer({ runnerStorage: "sql", shardingConfig })),
+@@ -1735,7 +1739,7 @@ export const layer = (
+             // Merged so the sweep can prune ended runs' journals from the same storage. Shard locks
+             // stay in memory: the server ownership lock already keeps other processes off this
+             // database, and a slow SQL lock refresh would otherwise interrupt every running step.
+-            Layer.provideMerge(SingleRunner.layer({ runnerStorage: "memory" })),
++            Layer.provideMerge(SingleRunner.layer({ runnerStorage: "memory", shardingConfig })),
            ),
      ),
      Layer.provide(Layer.succeed(SqlClient.SafeIntegers, true)),

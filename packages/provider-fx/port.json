@@ -113,18 +113,22 @@
     {
       "upstream": "packages/provider-fx/src/server/acpSupport.ts",
       "local": "src/server/acpSupport.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
     },
     {
       "upstream": "packages/provider-fx/src/server/adapter.ts",
       "local": "src/server/adapter.ts",
-      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0",
-      "patch": "Export fx's capabilities, which agent-acp declares before it builds an adapter."
+      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
+    },
+    {
+      "upstream": "packages/provider-fx/src/server/constants.ts",
+      "local": "src/server/constants.ts",
+      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
     },
     {
       "upstream": "packages/provider-fx/src/server/status.ts",
       "local": "src/server/status.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
     },
     {
       "upstream": "packages/provider-fx/src/settings.ts",

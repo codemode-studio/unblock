@@ -1,4 +1,4 @@
-// Stand-in for T3 Code's apps/server/src/mcp/McpInvocationContext.ts at commit ecc3ba72778f1835c1d6df110f4080e387b8f282.
+// Stand-in for T3 Code's apps/server/src/mcp/McpInvocationContext.ts at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
 // What a session's MCP credential names: its thread and capabilities.
 
 import type { ProviderInstanceId, ThreadId } from "@unblock/orchestration-contracts";

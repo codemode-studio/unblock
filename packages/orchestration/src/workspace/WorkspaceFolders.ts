@@ -1,7 +1,11 @@
-// Stand-in for T3 Code's apps/server/src/workspace/WorkspaceFolders.ts at commit fc9d1b57cf517bac7375d82b9d6fffec1985aef0.
+// Stand-in for T3 Code's apps/server/src/workspace/WorkspaceFolders.ts at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
 // Tracked folders are not in this build: a thread reaches only its own cwd, with no submodules.
 
-import type { ProjectId, WorkspaceFoldersError } from "@unblock/orchestration-contracts";
+import type {
+  ProjectId,
+  ProjectTrackedFolder,
+  WorkspaceFoldersError,
+} from "@unblock/orchestration-contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -34,6 +38,10 @@ export class WorkspaceFolders extends Context.Service<
 >()("un/workspace/WorkspaceFolders") {}
 
 export const parseGitmodulesPaths = (_text: string): ReadonlyArray<string> => [];
+
+export const projectFolders = (_project: {
+  readonly workspaceRoot: string;
+}): Effect.Effect<ReadonlyArray<ProjectTrackedFolder>> => Effect.succeed([]);
 
 export const layer = Layer.succeed(WorkspaceFolders, {
   forThread: () => Effect.succeed({ folders: [], extraRoots: [] }),

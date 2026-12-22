@@ -105,7 +105,7 @@
     {
       "upstream": "packages/contracts/src/acpRegistry.ts",
       "local": "src/acpRegistry.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
     },
     {
       "upstream": "packages/contracts/src/agentFeedback.ts",
@@ -121,6 +121,11 @@
       "upstream": "packages/contracts/src/applicationEvent.ts",
       "local": "src/applicationEvent.ts",
       "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+    },
+    {
+      "upstream": "packages/contracts/src/assets.ts",
+      "local": "src/assets.ts",
+      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
     },
     {
       "upstream": "packages/contracts/src/assistantCitations.ts",
@@ -140,7 +145,7 @@
     {
       "upstream": "packages/contracts/src/baseSchemas.ts",
       "local": "src/baseSchemas.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
     },
     {
       "upstream": "packages/contracts/src/browserImport.ts",
@@ -155,17 +160,17 @@
     {
       "upstream": "packages/contracts/src/canonicalDigest.ts",
       "local": "src/canonicalDigest.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
     },
     {
       "upstream": "packages/contracts/src/chatAttachment.ts",
       "local": "src/chatAttachment.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
     },
     {
       "upstream": "packages/contracts/src/checkpointDiff.ts",
       "local": "src/checkpointDiff.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
     },
     {
       "upstream": "packages/contracts/src/composerContext.ts",
@@ -185,17 +190,17 @@
     {
       "upstream": "packages/contracts/src/editor.ts",
       "local": "src/editor.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
     },
     {
       "upstream": "packages/contracts/src/environment.ts",
       "local": "src/environment.ts",
-      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
+      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
     },
     {
       "upstream": "packages/contracts/src/git.ts",
       "local": "src/git.ts",
-      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
+      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
     },
     {
       "upstream": "packages/contracts/src/guestShare.ts",
@@ -206,22 +211,22 @@
     {
       "upstream": "packages/contracts/src/index.ts",
       "local": "src/index.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
     },
     {
       "upstream": "packages/contracts/src/ipc.ts",
       "local": "src/ipc.ts",
-      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
+      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
     },
     {
       "upstream": "packages/contracts/src/issue.ts",
       "local": "src/issue.ts",
-      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
+      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
     },
     {
       "upstream": "packages/contracts/src/keybindings.ts",
       "local": "src/keybindings.ts",
-      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
+      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
     },
     {
       "upstream": "packages/contracts/src/managedPolicy.ts",
@@ -252,7 +257,7 @@
     {
       "upstream": "packages/contracts/src/orchestrationV2.ts",
       "local": "src/orchestrationV2.ts",
-      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0",
+      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b",
       "patch": "Adds acceptLiveText to the thread subscription and an optional live marker to message and turn-item text-delta items, for text sent from Unblock's AssistantTextHub between stored events. thread.fork takes an optional workspace, the fork's own worktree and branch, so a fork is created with them instead of in its source's worktree."
     },
     {
@@ -263,12 +268,12 @@
     {
       "upstream": "packages/contracts/src/orchestrationV2ShellWire.ts",
       "local": "src/orchestrationV2ShellWire.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
     },
     {
       "upstream": "packages/contracts/src/orchestratorMcp.ts",
       "local": "src/orchestratorMcp.ts",
-      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0",
+      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b",
       "patch": "Unblock's agents reach threads through the threads_* commands, so the refusal of a send into a run that waits on a question names threads_read and threads_respond instead of upstream's pending-request tool. A moved thread carries its messages' attachments, so an imported message may name them."
     },
     {
@@ -284,7 +289,7 @@
     {
       "upstream": "packages/contracts/src/project.ts",
       "local": "src/project.ts",
-      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
+      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
     },
     {
       "upstream": "packages/contracts/src/projectClone.ts",
@@ -294,7 +299,7 @@
     {
       "upstream": "packages/contracts/src/provider.ts",
       "local": "src/provider.ts",
-      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
+      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
     },
     {
       "upstream": "packages/contracts/src/providerInstance.ts",
@@ -304,7 +309,7 @@
     {
       "upstream": "packages/contracts/src/providerPolicy.ts",
       "local": "src/providerPolicy.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
     },
     {
       "upstream": "packages/contracts/src/providerRuntime.ts",
@@ -314,7 +319,7 @@
     {
       "upstream": "packages/contracts/src/providerSetup.ts",
       "local": "src/providerSetup.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
     },
     {
       "upstream": "packages/contracts/src/providerUsageLimits.ts",
@@ -324,7 +329,7 @@
     {
       "upstream": "packages/contracts/src/pullRequest.ts",
       "local": "src/pullRequest.ts",
-      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
+      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
     },
     {
       "upstream": "packages/contracts/src/pullRequestReviewGuide.ts",
@@ -344,17 +349,17 @@
     {
       "upstream": "packages/contracts/src/resourceTelemetry.ts",
       "local": "src/resourceTelemetry.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
     },
     {
       "upstream": "packages/contracts/src/review.ts",
       "local": "src/review.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
     },
     {
       "upstream": "packages/contracts/src/scheduledTask.ts",
       "local": "src/scheduledTask.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
     },
     {
       "upstream": "packages/contracts/src/secretReference.ts",
@@ -364,17 +369,17 @@
     {
       "upstream": "packages/contracts/src/secretRequest.ts",
       "local": "src/secretRequest.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
     },
     {
       "upstream": "packages/contracts/src/server.ts",
       "local": "src/server.ts",
-      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0"
+      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
     },
     {
       "upstream": "packages/contracts/src/settings.ts",
       "local": "src/settings.ts",
-      "commit": "fc9d1b57cf517bac7375d82b9d6fffec1985aef0",
+      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b",
       "patch": "Allow first-class Grok Build provider instances to run instead of forcing driver === grok disabled"
     },
     {
@@ -385,7 +390,7 @@
     {
       "upstream": "packages/contracts/src/sourceControl.ts",
       "local": "src/sourceControl.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
     },
     {
       "upstream": "packages/contracts/src/speech.ts",
@@ -395,7 +400,7 @@
     {
       "upstream": "packages/contracts/src/terminal.ts",
       "local": "src/terminal.ts",
-      "commit": "ecc3ba72778f1835c1d6df110f4080e387b8f282"
+      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
     },
     {
       "upstream": "packages/contracts/src/threadMetadataMcp.ts",
@@ -405,7 +410,7 @@
     {
       "upstream": "packages/contracts/src/threadPullRequest.ts",
       "local": "src/threadPullRequest.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
     },
     {
       "upstream": "packages/contracts/src/threadSearch.ts",
@@ -430,7 +435,7 @@
     {
       "upstream": "packages/contracts/src/usage.ts",
       "local": "src/usage.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
     },
     {
       "upstream": "packages/contracts/src/usageLimitSourceId.ts",
@@ -450,7 +455,7 @@
     {
       "upstream": "packages/contracts/src/workspaceFolders.ts",
       "local": "src/workspaceFolders.ts",
-      "commit": "21ac11ad4208a8f314f0a03a0fb1349bc3569169"
+      "commit": "2623dbd0db00159e7a35cfc05083456140dd3a5b"
     },
     {
       "upstream": "packages/contracts/src/worktreeSetup.ts",

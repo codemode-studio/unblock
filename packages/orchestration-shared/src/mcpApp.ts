@@ -1,5 +1,5 @@
 // Ported from T3 Code (https://github.com/pingdotgg/t3code), packages/shared/src/mcpApp.ts
-// at commit 21ac11ad4208a8f314f0a03a0fb1349bc3569169.
+// at commit 2623dbd0db00159e7a35cfc05083456140dd3a5b.
 // Copyright (c) 2026 T3 Tools Inc. MIT License: see packages/orchestration-shared/LICENSE-T3CODE.
 
 import * as Predicate from "effect/Predicate";
@@ -288,7 +288,12 @@ port.onmessage=function(event){
   checkDocument(check);
   if(!confirmed){stop();return;}
   if("alive" in data)post({alive:data.alive});
-  else window.dispatchEvent(new MessageEvent("message",{data:data.message,origin:data.origin,source:host}));
+  else{
+    // Firefox rejects the opaque-origin frame's cross-origin parent in MessageEventInit.
+    var relayed=new MessageEvent("message",{data:data.message,origin:data.origin});
+    Object.defineProperty(relayed,"source",{value:host});
+    window.dispatchEvent(relayed);
+  }
 };
 host.postMessage({un:${JSON.stringify(MCP_APP_DOCUMENT_MESSAGE)},proof:${JSON.stringify(proof ?? null).replace(/</g, "\\u003c")}},"*",[channel.port2]);
 })();</script>`;
