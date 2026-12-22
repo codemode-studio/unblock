@@ -584,6 +584,7 @@ fn thread_sources(entry: Source) -> ViewSources {
         .with("thread.js", extension_view!("threads/views/thread.js"))
         .with("preview.js", extension_view!("threads/views/preview.js"))
         .with("header.js", extension_view!("threads/views/header.js"))
+        .with("gallery.js", extension_view!("threads/views/gallery.js"))
         .with("line.js", extension_view!("threads/views/line.js"))
         .with("request.js", extension_view!("threads/views/request.js"))
         .with("dock.js", extension_view!("threads/views/dock.js"))
@@ -855,6 +856,7 @@ impl Window {
             ),
             ("reviews", include_str!("../fixtures/source-control.json")),
             ("projects", include_str!("../fixtures/projects.files.json")),
+            ("media", include_str!("../fixtures/threads.media.json")),
             (
                 "revisions",
                 include_str!("../fixtures/git.fileContents.json"),
@@ -10569,7 +10571,7 @@ diff --git a/unresolved "b/\377"
         let [x, y, w, h] = rect(&rt, "surface-terminal");
         assert_eq!([w, h], [316., 28.]);
         assert_eq!(rect(&rt, "surface-folder"), [x, y + 30., w, h]);
-        assert_eq!(rect(&rt, "surface-diff"), [x, y + 60., w, h]);
+        assert_eq!(rect(&rt, "surface-diff"), [x, y + 90., w, h]);
         press(&mut rt, rune::Key::Enter);
         assert!(
             rt.find("surface-diff").is_some(),

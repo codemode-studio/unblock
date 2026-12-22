@@ -753,6 +753,15 @@ function contextActions(runCommand, openSubmenu) {
           },
         });
       }
+      actions.push({
+        id: "panel.gallery",
+        title: "Open gallery",
+        symbol: "image",
+        run() {
+          close();
+          ctx.openPanel("gallery");
+        },
+      });
       if (enabled("browser")) {
         actions.push({
           id: "panel.browser",

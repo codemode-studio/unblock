@@ -52,6 +52,7 @@ const ItemSpec = Schema.Union([
     kind: Schema.Literal("tool"),
     ...Titled,
     toolName: Schema.String,
+    viewedImagePath: Schema.optionalKey(Schema.String),
     input: Schema.Unknown,
     output: Schema.Unknown,
   }),
@@ -499,6 +500,9 @@ export default Extension.make({
             return {
               type: "dynamic_tool",
               toolName: spec.toolName,
+              ...(spec.viewedImagePath === undefined
+                ? {}
+                : { viewedImagePath: spec.viewedImagePath }),
               input: spec.input,
               output: spec.output,
             };

@@ -1,0 +1,213 @@
+import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+
+import * as KernelClient from "@unblock/client";
+import * as Effect from "effect/Effect";
+import * as Stream from "effect/Stream";
+import { afterAll, beforeAll, expect, it } from "vite-plus/test";
+
+import { invoke, repository, scripted, start, why } from "./scripted-kernel.ts";
+
+const SLOW = { timeout: 120_000 };
+
+let kernel: Awaited<ReturnType<typeof start>>;
+
+beforeAll(async () => {
+  kernel = await start("media-");
+}, SLOW.timeout);
+
+afterAll(async () => {
+  await kernel?.stop();
+});
+
+interface Media {
+  readonly media: ReadonlyArray<{
+    readonly name: string;
+    readonly kind: string;
+    readonly path: string;
+    readonly attachmentId?: string;
+    readonly from: string;
+    readonly itemId: string;
+    readonly sizeBytes: number | null;
+    readonly modifiedAt: number | null;
+  }>;
+  readonly hasMore: boolean;
+}
+
+const attach = (name: string, bytes: Buffer) =>
+  Effect.gen(function* () {
+    const { attachmentId } = yield* invoke<{ attachmentId: string }>("threads.attachmentBegin", {
+      name,
+      mimeType: "image/png",
+      size: bytes.length,
+      sha256: NodeCrypto.createHash("sha256").update(bytes).digest("hex"),
+    });
+    yield* invoke("threads.attachmentChunk", {
+      attachmentId,
+      index: 0,
+      data: bytes.toString("base64"),
+    });
+    yield* invoke("threads.attachmentFinish", { attachmentId });
+    return attachmentId;
+  });
+
+let items = 0;
+const said = (text: string) => ({
+  kind: "assistant",
+  itemId: `said-${++items}`,
+  text,
+  completed: true,
+});
+const viewed = (path: string) => ({
+  kind: "tool",
+  itemId: `viewed-${++items}`,
+  toolName: "Read",
+  viewedImagePath: path,
+  input: {},
+  output: "",
+});
+
+/** One finished turn in which the agent shows `shown`, and the run it was. */
+const turn = (
+  threadId: string,
+  shown: ReadonlyArray<object>,
+  attachments: ReadonlyArray<string> = [],
+) =>
+  Effect.gen(function* () {
+    const { sequence } = yield* invoke<{ sequence: number }>("threads.send", {
+      threadId,
+      text: "Go on",
+      attachments,
+    });
+    const next = yield* invoke<{ turn: number; runId: string }>("scripted.next-turn", { threadId });
+    yield* invoke("scripted.items", { turn: next.turn, items: shown });
+    yield* invoke("scripted.complete", { turn: next.turn });
+    yield* invoke("threads.wait", { threadId, afterSequence: sequence, timeoutSeconds: 60 });
+    return next.runId;
+  });
+
+const create = (folder: string, workspace: "folder" | "worktree") =>
+  invoke<{ threadId: string }>("threads.create", {
+    folder,
+    workspace: { type: workspace },
+    modelSelection: scripted,
+    accessMode: "full-access",
+  });
+
+const names = ({ media }: Media) => media.map(({ name }) => name);
+
+it(
+  "lists what was attached, linked, viewed or named, and leaves the project's own files and passing mentions of missing ones out",
+  SLOW,
+  async () => {
+    const repo = repository(NodePath.join(kernel.home, "vorea"), {
+      "icon.png": "icon",
+      "banner.png": "banner",
+      "README.md": "# repo\n",
+      "main.ts": "export {};\n",
+    });
+    const elsewhere = NodePath.join(kernel.home, "shots");
+    NodeFS.mkdirSync(elsewhere);
+    const shot = NodePath.join(elsewhere, "shot.png");
+    NodeFS.writeFileSync(shot, "first");
+    NodeFS.writeFileSync(NodePath.join(elsewhere, "report.html"), "<p>Done</p>");
+    NodeFS.writeFileSync(NodePath.join(repo, "sizes.csv"), "a,b\n");
+
+    const { all, two, missing } = await kernel.run(
+      Effect.gen(function* () {
+        const { threadId } = yield* create(repo, "folder");
+        const attachmentId = yield* attach("before.png", Buffer.from("png"));
+        yield* turn(threadId, [viewed(shot), viewed("icon.png")], [attachmentId]);
+        NodeFS.writeFileSync(shot, "second version");
+        yield* turn(threadId, [
+          said(
+            `See [the shot](${shot}), [the clip](${elsewhere}/gone.mp4), ![banner](banner.png), [notes](README.md) and [main](main.ts:1).`,
+          ),
+          said(
+            `Saved to ${elsewhere}/report.html with \`sizes.csv\`, not \`never.pdf\` or https://example.com/x.png.`,
+          ),
+        ]);
+        return {
+          all: yield* invoke<Media>("threads.media", { threadId }),
+          two: yield* invoke<Media>("threads.media", { threadId, limit: 2 }),
+          missing: yield* why(invoke("threads.media", { threadId: "thread:none" })),
+        };
+      }),
+    );
+
+    expect(names(all).toSorted()).toEqual([
+      "banner.png",
+      "before.png",
+      "gone.mp4",
+      "report.html",
+      "shot.png",
+      "sizes.csv",
+    ]);
+    const byName = new Map(all.media.map((entry) => [entry.name, entry]));
+    expect(byName.get("shot.png")).toMatchObject({
+      kind: "image",
+      path: shot,
+      from: "agent",
+      sizeBytes: "second version".length,
+    });
+    expect(byName.get("gone.mp4")).toMatchObject({
+      kind: "video",
+      sizeBytes: null,
+      modifiedAt: null,
+    });
+    expect(byName.get("sizes.csv")).toMatchObject({ kind: "file", from: "agent" });
+    expect(byName.get("before.png")).toMatchObject({ from: "user", sizeBytes: 3 });
+    expect(NodeFS.readFileSync(byName.get("before.png")!.path, "utf8")).toBe("png");
+    expect(all.media.at(-1)?.name).toBe("before.png");
+    expect(all.hasMore).toBe(false);
+    expect(two).toEqual({ media: all.media.slice(0, 2), hasMore: true });
+    expect(missing).toContain("There is no thread thread:none");
+  },
+);
+
+it(
+  "shows a fork the files of the runs it kept, and drops those of a run rolled back",
+  SLOW,
+  async () => {
+    const folder = repository(NodePath.join(kernel.home, "monodrive"));
+    const shot = (name: string) => {
+      const path = NodePath.join(kernel.home, name);
+      NodeFS.writeFileSync(path, name);
+      return viewed(path);
+    };
+    const result = await kernel.run(
+      Effect.gen(function* () {
+        const { threadId } = yield* create(folder, "worktree");
+        const first = yield* turn(threadId, [shot("first.png")]);
+        yield* turn(threadId, [shot("second.png")]);
+        const forked = yield* invoke<{ threadId: string }>("threads.fork", {
+          threadId,
+          runId: first,
+        });
+        yield* turn(forked.threadId, [shot("forked.png")]);
+        const inFork = yield* invoke<Media>("threads.media", { threadId: forked.threadId });
+        const { sequence } = yield* invoke<{ sequence: number }>("threads.rollback", {
+          threadId,
+          turn: 1,
+        });
+        const client = yield* KernelClient.KernelClient;
+        yield* client["stream.subscribe"]({
+          id: "threads.thread",
+          input: { threadId },
+          after: sequence,
+        }).pipe(
+          Stream.filter(({ item }) => {
+            // `threads.thread` declares its items' Schemas.
+            const { event } = item as { event?: { type: string; payload?: { status?: string } } };
+            return event?.type === "run.updated" && event.payload?.status === "rolled_back";
+          }),
+          Stream.runHead,
+        );
+        return { inFork, rolledBack: yield* invoke<Media>("threads.media", { threadId }) };
+      }),
+    );
+    expect(names(result.inFork)).toEqual(["forked.png", "first.png"]);
+    expect(names(result.rolledBack)).toEqual(["first.png"]);
+  },
+);

@@ -15,6 +15,7 @@ const pullRequestSession = require("./pull-request-live");
 const browserSession = require("./browser-session");
 const linkedView = require("./linked");
 const issueView = require("./issue");
+const galleryView = require("./gallery");
 const edits = new Map();
 const attachments = require("./attachments");
 const { orderProviders, visibleProviders } = require("./pickers");
@@ -38,6 +39,8 @@ let terminal;
 let pullRequest;
 let browser;
 let linked;
+let media = null;
+let jump = null;
 let issue;
 let stream;
 let streamRevision = 0;
@@ -75,6 +78,7 @@ const recoveries = new Map();
 /** Lost sends still being settled, or refused, that a newer send took the recovery's place of. */
 const overtaken = [];
 const RESENDS_MOST = 2;
+const MEDIA_MOST = 500;
 const kept = new Map();
 const KEPT_THREADS_MOST = 8;
 let sequence;
@@ -202,6 +206,8 @@ function resetThread(threadId) {
   selectedThread = null;
   deletion = null;
   header.reset();
+  media = null;
+  jump = null;
   modelChoice = null;
   awaitingRun = null;
   loaded = false;
@@ -590,6 +596,8 @@ function refresh() {
   const received =
     !!recovery?.canonical &&
     (previewResolved(recovery.canonical) || (outsideHistory && !!recovery.recorded));
+  if (jump?.drawn) jump = null;
+  if (loaded) locateImages();
   const list = Array.from(items.values());
   let preview = received ? null : recovery?.preview;
   const submission = submissions.get(current);
@@ -619,6 +627,7 @@ function refresh() {
     runtimeRequests,
     messages,
     checkpoints.derive({ thread: selectedThread, runs, store: checkpointStore }),
+    media?.files,
   );
   if (received) {
     markOccupied(current);
@@ -818,6 +827,93 @@ function startIssueThread(project, issueDetail) {
   };
 }
 
+function listMedia() {
+  if (media?.key) {
+    media.stale = true;
+    return;
+  }
+  media ??= { entries: null, version: 0, files: new Map(), open: false };
+  media.stale = false;
+  media.key = call("command.invoke", "threads.media", { threadId: active, limit: MEDIA_MOST });
+}
+
+function listedMedia({ result, error }) {
+  media.key = null;
+  media.version++;
+  if (error) media.error = rpc.reason(error, "Could not list this thread's media and files.");
+  else {
+    media.error = null;
+    media.entries = result.media;
+    media.hasMore = result.hasMore;
+    media.files = new Map(
+      result.media
+        .filter((entry) => entry.attachmentId && entry.sizeBytes != null)
+        .map((entry) => [entry.attachmentId, galleryView.sourceOf(entry)]),
+    );
+  }
+  if (media.stale) listMedia();
+  if (loaded) return refresh();
+}
+
+function locateImages() {
+  const images = new Set();
+  for (const list of [items, older?.items])
+    for (const item of list?.values() ?? [])
+      for (const file of item.attachments ?? []) if (file.type === "image") images.add(file.id);
+  if (images.values().every((id) => media?.asked?.has(id))) return;
+  listMedia();
+  media.asked = images;
+}
+
+function showsFile(item) {
+  if (item.kind !== "event") return false;
+  const { type, payload } = item.event;
+  if (type === "run.updated") return payload.status === "rolled_back";
+  if (type !== "turn-item.updated") return false;
+  return (
+    !!payload.viewedImagePath ||
+    ((payload.type === "assistant_message" || payload.type === "user_message") &&
+      !payload.streaming)
+  );
+}
+
+function jumpTo(itemId) {
+  jump = { itemId, hit: null };
+  if (find) find = null;
+  timeline.patch(active, { openPanel: { uncoverThread: true } });
+  resolveJump();
+}
+
+function resolveJump() {
+  if (!jump || jump.hit) return;
+  const item = findItem(jump.itemId);
+  if (item) jump.hit = { item, occurrence: 0, query: "", key: "jump-" + ++serial };
+  else if (older?.cursor && !older.error) older.load();
+  else jump = null;
+}
+
+function gallery(input) {
+  if (!media || (media.stale && !media.key)) listMedia();
+  media.open = true;
+  if (reader && !reader.gallery) reader = null;
+  return galleryView({
+    ...input,
+    media: { ...media, retry: listMedia },
+    show: jumpTo,
+    readText(entry, size) {
+      const slash = entry.path.lastIndexOf("/");
+      const id = entry.path + "?" + entry.modifiedAt;
+      const tab = { kind: "code", id, path: entry.path.slice(slash + 1) };
+      const cwd = entry.path.slice(0, slash) || "/";
+      if (reader?.id !== id)
+        reader = Object.assign(checkout({ threadId: input.threadId, cwd, tab }, call), {
+          gallery: true,
+        });
+      return reader.render({ ...input, ...size, tab, cwd, bare: true }, () => {});
+    },
+  });
+}
+
 function panel(view, input) {
   const { threadId, cwd: folder, connected } = input;
   if (
@@ -896,6 +992,15 @@ function panel(view, input) {
       linked = linkedView.session({ threadId, cwd: folder }, call, open);
     }
     return motion({ w: "full", grow: 1, minH: 0 }, [linked.render({ ...input, thread })]);
+  }
+  if (input.tab.kind === "gallery") {
+    pullRequest?.detach();
+    pullRequest = null;
+    terminal?.detach();
+    terminal = null;
+    comparison = null;
+    linked = null;
+    return motion({ w: "full", grow: 1, minH: 0 }, [gallery(input)]);
   }
   if (!folder && !(input.tab.kind === "pull-request" && input.tab.link?.projectId)) {
     comparison = null;
@@ -1004,6 +1109,7 @@ function prepend({ result, error }) {
   older.items = previous;
   older.error = null;
   older.cursor = result.hasMoreHistory ? result.nextCursor : null;
+  resolveJump();
   return refresh();
 }
 
@@ -1348,6 +1454,7 @@ function receive(frame) {
   if (issueView.receiveComment(frame, issue) || issue?.receive(frame) || linked?.receive(frame))
     return;
   if (reader?.receive(frame)) return;
+  if (media?.key && frame.id === media.key) return listedMedia(frame);
   if (pullRequestSession.receivePost(frame) || pullRequest?.receive(frame)) return;
   if (comparison?.turnKey && frame.id === comparison.turnKey) {
     comparison.turnKey = null;
@@ -1432,6 +1539,7 @@ function receive(frame) {
         item.event.payload.id === active
       )
         return { deletedThread: active };
+      if (media && showsFile(item)) media.stale = true;
       const usage = meter?.usage;
       const thread = selectedThread;
       const checkpointed = checkpointStore.version;
@@ -1456,6 +1564,7 @@ function receive(frame) {
       )
         sameStructure = false;
     }
+    if (media?.stale && media.open && !media.key) listMedia();
     if (full || deltas) streamRevision++;
     if (rewinding?.threadId === active && rewound(rewinding)) {
       const restore = finishRewind();
@@ -1574,6 +1683,7 @@ function offline() {
   browser = null;
   linked = null;
   reader = null;
+  if (media) Object.assign(media, { key: null, stale: true, asked: null });
   comparison = null;
   issue?.detach();
   issue = null;
@@ -1962,6 +2072,7 @@ function content(view, input, drawing) {
   const currentPresets = resolvePresets(input);
   const rewindBusy = unavailable || !!pending || !!running || !!rewinding;
   const shown = { thread: { ...current, modelSelection }, cwd };
+  if (jump?.hit) jump.drawn = true;
   const actions = {
     drawing,
     refreshModels,
@@ -1969,6 +2080,7 @@ function content(view, input, drawing) {
     presets: currentPresets,
     presetActions: presetActionsFor(input, currentPresets),
     find,
+    jump: jump?.hit ? jump : null,
     catalogPending,
     catalogError,
     bot,
@@ -2531,9 +2643,10 @@ module.exports = {
       (input.panel !== "linked" && input.panel !== "issue" && input.panel !== "pull-request")
     )
       linked = null;
+    if (media && input.panel !== "gallery") media.open = false;
     if (input.panel !== "diff" || comparison?.threadId !== thread?.threadId) comparison = null;
     if (
-      (input.panel !== "files" && input.panel !== "code") ||
+      (input.panel !== "files" && input.panel !== "code" && input.panel !== "gallery") ||
       reader?.threadId !== thread?.threadId
     )
       reader = null;

@@ -28,6 +28,7 @@ import * as ProjectionStore from "@unblock/orchestration/orchestration/Projectio
 import * as ProjectStore from "@unblock/orchestration/orchestration/ProjectStore";
 import * as ThreadSearch from "@unblock/orchestration/orchestration/ThreadSearch";
 import * as OrchestrationEventStore from "@unblock/orchestration/persistence/OrchestrationEventStore";
+import * as VcsProcess from "@unblock/orchestration/vcs/VcsProcess";
 import {
   Command,
   Credentials,
@@ -59,6 +60,7 @@ import * as Groups from "./groups.ts";
 import * as IssueLinks from "./issue-links.ts";
 import * as PullRequestLinks from "./pull-request-links.ts";
 import * as Lifecycle from "./lifecycle.ts";
+import * as Media from "./media.ts";
 import * as ModelManifestOffer from "./model-manifest-offer.ts";
 import * as Notifications from "./notifications.ts";
 import * as Pickers from "./pickers.ts";
@@ -742,6 +744,7 @@ export default Extension.make({
         ProjectionStore.layer,
         ThreadSearch.layer,
         AttachmentUploads.layer,
+        VcsProcess.layer,
       ).pipe(Layer.provideMerge(runtime)),
     );
 
@@ -766,6 +769,7 @@ export default Extension.make({
     yield* Presets.register;
     yield* Queue.register(drive).pipe(Effect.provideContext(services));
     yield* Search.register(drive).pipe(Effect.provideContext(services));
+    yield* Media.register(drive).pipe(Effect.provideContext(services));
     yield* Delegation.register(drive).pipe(Effect.provideContext(services));
     yield* Fork.register(drive).pipe(Effect.provideContext(services));
     const folders = yield* GitFolders.register.pipe(Effect.provideContext(services));

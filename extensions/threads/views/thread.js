@@ -1363,7 +1363,7 @@ function renderMarkdown(
     streaming: !!streaming,
     selectable: true,
     maxWidth,
-    ...(activeHit
+    ...(activeHit?.query
       ? {
           highlightQuery: activeHit.query,
           highlightOccurrence: activeHit.occurrence,
@@ -2004,9 +2004,10 @@ function drawRow(entry, first, last, threadId, links) {
     const imageAttachments = [];
     const fileAttachments = [];
     for (const a of userAttachments) {
-      const imgSrc = a.dataUrl ?? a.url ?? a.path ?? a.filePath ?? null;
+      const stored = links.detail?.files?.get(a.id);
+      const imgSrc = a.dataUrl ?? a.url ?? a.path ?? a.filePath ?? stored?.src ?? null;
       const isImg = a.type === "image" || isImagePath(imgSrc ?? a.name, a.mimeType ?? a.type);
-      if (isImg && imgSrc) imageAttachments.push({ ...a, imgSrc });
+      if (isImg && imgSrc) imageAttachments.push({ ...a, imgSrc, folder: stored?.folder });
       else fileAttachments.push({ ...a, isImg });
     }
     const imageGrid = imageAttachments.length
@@ -2033,7 +2034,7 @@ function drawRow(entry, first, last, threadId, links) {
                 image(
                   {
                     src: a.imgSrc,
-                    cwd: links.cwd,
+                    cwd: a.folder ?? links.cwd,
                     maxW: imageAttachments.length > 1 ? 168 : 260,
                     maxH: imageAttachments.length > 1 ? 132 : 180,
                     radius: radius.lg,
@@ -2595,6 +2596,9 @@ function rowDrawn(entry, index, count, detail) {
       user.attachments?.length ?? 0,
       record?.createdAt,
       record?.attachments?.length ?? 0,
+      (user.attachments?.length ? user.attachments : (record?.attachments ?? []))
+        .map(({ id }) => detail?.files?.get(id)?.src ?? "")
+        .join("\0"),
       copiedTimers.has("copy-user-" + msgKey),
       copiedTimers.has("copy-link-user-" + msgKey),
       first,
@@ -3950,6 +3954,7 @@ module.exports = {
     requests,
     conversationMessages,
     checkpointsData,
+    files,
   ) {
     if (submitted && (threadId === "new" || submitted.entrance)) {
       submitted.entrance ??= ++drafting.started;
@@ -3974,6 +3979,7 @@ module.exports = {
         runtimeRequests,
         messages: conversationMessages ?? null,
         checkpoints: checkpointsData ?? null,
+        files,
       },
     };
     const state = stateOf(threadId);
@@ -3986,7 +3992,7 @@ module.exports = {
     const threadId = thread.threadId;
     const find = actions?.find;
     const older = find?.result?.history ? null : actions?.older;
-    const derived = derive(threadId, find?.result);
+    const derived = derive(threadId, find?.result ?? actions?.jump);
     const { rows: allRows, live, request, hit, failure, rowVersions: allVersions } = derived;
     const rows = [];
     const rowVersions = [];
@@ -4037,7 +4043,7 @@ module.exports = {
             entry.message?.id === hit.item.id ||
             entry.plan?.id === hit.item.id ||
             entry.key === match.key ||
-            entry.fold?.some((item) => item.id === hit.item.id),
+            (entry.fold ?? entry.tools)?.some((item) => item.id === hit.item.id),
         )
       : -1;
     if (rows[selected]?.fold && !hit.revealed) {

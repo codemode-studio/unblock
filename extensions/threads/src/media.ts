@@ -1,0 +1,274 @@
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
+
+import {
+  ChatAttachment,
+  ChatAttachmentId,
+  NonNegativeInt,
+  PositiveInt,
+  ThreadId,
+  TurnItemId,
+} from "@unblock/orchestration-contracts";
+import {
+  absoluteFilePathMatches,
+  extractInlineCodeSpans,
+  extractMarkdownLinkHrefs,
+  resolveMarkdownFileLink,
+} from "@unblock/orchestration-shared/markdownLinks";
+import { mediaKindFromPath } from "@unblock/orchestration-shared/mediaPreview";
+import { resolveAttachmentPath } from "@unblock/orchestration/attachmentStore";
+import * as ServerConfig from "@unblock/orchestration/config";
+import * as ThreadWorkspaces from "@unblock/orchestration/host/thread-workspaces";
+import * as ThreadManagementService from "@unblock/orchestration/orchestration/ThreadManagementService";
+import * as VcsProcess from "@unblock/orchestration/vcs/VcsProcess";
+import { Command } from "@unblock/sdk";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
+
+import { type Drive, refuse, threadOf } from "./commands.ts";
+
+const DEFAULT_LIMIT = 50;
+const MAX_LIMIT = 500;
+
+const Kind = Schema.Literals(["image", "video", "audio", "html", "model", "file"]);
+
+const Entry = Schema.Struct({
+  name: Schema.String,
+  kind: Kind,
+  path: Schema.String,
+  attachmentId: Schema.optionalKey(ChatAttachmentId),
+  from: Schema.Literals(["user", "agent"]),
+  itemId: TurnItemId.annotate({ description: "The message or tool call that last showed it." }),
+  at: Schema.String,
+  sizeBytes: Schema.NullOr(NonNegativeInt).annotate({
+    description: "Its size now, or null when the file is no longer there.",
+  }),
+  modifiedAt: Schema.NullOr(NonNegativeInt),
+});
+type Entry = typeof Entry.Type;
+
+const List = Command.make("threads.media", {
+  title: "List a thread's media and files",
+  description: `The images, videos, pages and documents attached to a thread or shown in it by its agent, newest first, each once with the path it was shown from; at most limit (default ${DEFAULT_LIMIT}, max ${MAX_LIMIT}). A deleted file stays listed with sizeBytes null. Files Git tracks are left out unless they were attached or linked as media.`,
+  access: "read",
+  expose: ["cli", "agent"],
+  acceptsLinks: true,
+  input: Schema.Struct({
+    threadId: Schema.optional(ThreadId.annotate({ description: "Omit for your own thread." })),
+    limit: Schema.optional(PositiveInt.check(Schema.isLessThanOrEqualTo(MAX_LIMIT))),
+  }),
+  output: Schema.Struct({ media: Schema.Array(Entry), hasMore: Schema.Boolean }),
+});
+
+const DOCUMENT =
+  /\.(pdf|csv|tsv|xlsx?|docx?|pptx?|od[tsp]|rtf|epub|md|txt|zip|tar|gz|tgz|7z|patch|diff)$/i;
+
+const kindOf = (path: string): Entry["kind"] | null => {
+  if (/\.html?$/i.test(path)) return "html";
+  if (/\.(glb|gltf|stl|obj|blend)$/i.test(path)) return "model";
+  return mediaKindFromPath(path) ?? (DOCUMENT.test(path) ? "file" : null);
+};
+
+interface Row {
+  readonly itemId: string;
+  readonly type: "user_message" | "assistant_message" | "dynamic_tool";
+  readonly createdBy: string | null;
+  readonly text: string | null;
+  readonly attachments: string | null;
+  readonly viewed: string | null;
+  readonly at: string;
+}
+
+/**
+ * The items that can show a file, newest first: the thread's own, then those up to the run each
+ * thread it was forked from was forked at. Rolled-back runs and messages that never ran are out.
+ */
+const rowsOf = Effect.fnUntraced(function* (threadId: ThreadId) {
+  const sql = yield* SqlClient.SqlClient;
+  return yield* sql<Row>`
+    WITH RECURSIVE sources(thread_id, depth, through) AS (
+      SELECT ${threadId}, 0, NULL
+      UNION ALL
+      SELECT fork.thread_id, sources.depth + 1, fork.ordinal
+      FROM sources
+      JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = sources.thread_id
+      JOIN orchestration_v2_projection_runs AS fork
+        ON fork.run_id = json_extract(thread.payload_json, '$.forkedFrom.runId')
+      WHERE json_extract(thread.payload_json, '$.forkedFrom.type') = 'run' AND sources.depth < 64
+    )
+    SELECT
+      item.turn_item_id AS "itemId",
+      item.type AS type,
+      json_extract(item.payload_json, '$.createdBy') AS "createdBy",
+      CASE WHEN item.type = 'assistant_message'
+        THEN json_extract(item.payload_json, '$.text') END AS text,
+      json_extract(item.payload_json, '$.attachments') AS attachments,
+      json_extract(item.payload_json, '$.viewedImagePath') AS viewed,
+      COALESCE(json_extract(item.payload_json, '$.startedAt'), item.updated_at) AS at
+    FROM sources
+    JOIN orchestration_v2_projection_turn_items AS item ON item.thread_id = sources.thread_id
+    LEFT JOIN orchestration_v2_projection_runs AS run ON run.run_id = item.run_id
+    WHERE (
+        item.type IN ('user_message', 'assistant_message')
+        OR (item.type = 'dynamic_tool' AND item.payload_json LIKE '%"viewedImagePath"%')
+      )
+      AND (sources.through IS NULL OR run.ordinal <= sources.through)
+      AND COALESCE(run.status, '') <> 'rolled_back'
+      AND NOT (
+        item.type = 'user_message'
+        AND COALESCE(run.status, '') IN ('queued', 'cancelled')
+        AND json_extract(run.payload_json, '$.startedAt') IS NULL
+      )
+      AND COALESCE(json_extract(item.payload_json, '$.streaming'), 0) = 0
+    ORDER BY sources.depth, item.ordinal DESC
+  `;
+});
+
+const attachmentsOf = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Array(ChatAttachment)),
+);
+
+/** How a file came up, the most deliberate first. */
+const HOW = ["attached", "linked", "viewed", "mentioned"] as const;
+type How = (typeof HOW)[number];
+
+interface Shown extends Pick<Entry, "name" | "kind" | "path" | "attachmentId"> {
+  readonly how: How;
+}
+
+const named = (path: string | null, how: How): ReadonlyArray<Shown> => {
+  const kind = path === null ? null : kindOf(path);
+  return path === null || kind === null ? [] : [{ path, name: NodePath.basename(path), kind, how }];
+};
+
+const pathIn = (target: string, folder: string) => {
+  const found = resolveMarkdownFileLink(target, folder, folder, NodeOS.homedir());
+  return found === null ? null : NodePath.resolve(folder, found.position.path);
+};
+
+const viewedPath = (viewed: string, folder: string) => {
+  if (!viewed.startsWith("file:")) return NodePath.resolve(folder, viewed);
+  try {
+    return NodeURL.fileURLToPath(viewed);
+  } catch {
+    return null;
+  }
+};
+
+const shownBy = Effect.fnUntraced(function* (row: Row, folder: string, attachmentsDir: string) {
+  if (row.viewed !== null) return named(viewedPath(row.viewed, folder), "viewed");
+  const attachments =
+    row.attachments === null
+      ? []
+      : yield* attachmentsOf(row.attachments).pipe(Effect.orElseSucceed(() => []));
+  const text = row.text ?? "";
+  return [
+    ...attachments.flatMap((attachment): ReadonlyArray<Shown> => {
+      const path = resolveAttachmentPath({ attachmentsDir, attachment });
+      const kind = attachment.type === "image" ? "image" : (kindOf(attachment.name) ?? "file");
+      return path === null
+        ? []
+        : [{ path, name: attachment.name, kind, attachmentId: attachment.id, how: "attached" }];
+    }),
+    ...extractMarkdownLinkHrefs(text).flatMap((href) => named(pathIn(href, folder), "linked")),
+    ...extractInlineCodeSpans(text).flatMap((code) => named(pathIn(code, folder), "mentioned")),
+    ...absoluteFilePathMatches(text, false).flatMap(({ path }) =>
+      named(pathIn(path, folder), "mentioned"),
+    ),
+  ];
+});
+
+const statOf = (path: string) => Effect.promise(() => NodeFS.promises.stat(path).catch(() => null));
+
+export const register = Effect.fnUntraced(function* ({ failure }: Drive) {
+  const threads = yield* ThreadManagementService.ThreadManagementService;
+  const workspaces = yield* ThreadWorkspaces.ThreadWorkspaces;
+  const vcs = yield* VcsProcess.VcsProcess;
+  const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+  const sql = yield* SqlClient.SqlClient;
+
+  /** Which of `paths` Git tracks in the checkout at `folder`; none when it is not one. */
+  const trackedIn = (folder: string, paths: ReadonlyArray<string>) => {
+    const inside = paths.filter((path) => path.startsWith(folder + NodePath.sep));
+    return inside.length === 0
+      ? Effect.succeed(new Set<string>())
+      : vcs
+          .run({
+            operation: "threads.media",
+            command: "git",
+            cwd: folder,
+            args: ["--literal-pathspecs", "ls-files", "-z", "--", ...inside],
+          })
+          .pipe(
+            Effect.map(
+              ({ stdout }) =>
+                new Set(
+                  stdout
+                    .split("\0")
+                    .filter((path) => path !== "")
+                    .map((path) => NodePath.join(folder, path)),
+                ),
+            ),
+            Effect.orElseSucceed(() => new Set<string>()),
+          );
+  };
+
+  yield* Command.handle(List, (input, caller) =>
+    Effect.gen(function* () {
+      const threadId = yield* threadOf(caller, input.threadId);
+      const shell = yield* threads.getThreadShell(threadId).pipe(Effect.mapError(failure));
+      if (shell === null || shell.deletedAt !== null) {
+        return yield* refuse(`There is no thread ${threadId}.`);
+      }
+      const folder = yield* workspaces.agentFolder(shell).pipe(Effect.mapError(failure));
+      const rows = yield* rowsOf(threadId).pipe(
+        Effect.provideService(SqlClient.SqlClient, sql),
+        Effect.mapError(failure),
+      );
+      const found = new Map<string, Shown & Pick<Entry, "from" | "itemId" | "at">>();
+      for (const row of rows) {
+        for (const shown of yield* shownBy(row, folder, attachmentsDir)) {
+          const newer = found.get(shown.path);
+          if (newer === undefined) {
+            found.set(shown.path, {
+              ...shown,
+              from: row.createdBy === "user" ? "user" : "agent",
+              itemId: TurnItemId.make(row.itemId),
+              at: row.at,
+            });
+          } else if (HOW.indexOf(shown.how) < HOW.indexOf(newer.how)) {
+            found.set(shown.path, { ...newer, how: shown.how });
+          }
+        }
+      }
+      const tracked = yield* trackedIn(
+        folder,
+        [...found.values()]
+          .filter(({ how, kind }) => how !== "attached" && (how !== "linked" || kind === "file"))
+          .map(({ path }) => path),
+      );
+      const media = yield* Effect.forEach(
+        [...found.values()].filter(({ path }) => !tracked.has(path)),
+        ({ how, ...shown }) =>
+          Effect.map(statOf(shown.path), (stat): ReadonlyArray<Entry> => {
+            const there = stat?.isFile() === true;
+            return !there && (how === "mentioned" || stat !== null)
+              ? []
+              : [
+                  {
+                    ...shown,
+                    sizeBytes: there ? stat.size : null,
+                    modifiedAt: there ? Math.trunc(stat.mtimeMs) : null,
+                  },
+                ];
+          }),
+        { concurrency: 16 },
+      ).pipe(Effect.map((entries) => entries.flat()));
+      const limit = input.limit ?? DEFAULT_LIMIT;
+      return { media: media.slice(0, limit), hasMore: media.length > limit };
+    }),
+  );
+});

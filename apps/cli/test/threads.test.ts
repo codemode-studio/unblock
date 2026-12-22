@@ -1369,6 +1369,7 @@ describe("the threads extension", () => {
             "threads_linkPullRequest",
             "threads_list",
             "threads_listPresets",
+            "threads_media",
             "threads_mergeBack",
             "threads_moveQueued",
             "threads_olderSettled",
@@ -1828,7 +1829,7 @@ describe("the threads extension", () => {
           ),
         },
       }).toEqual({
-        tools: { threads: 63, search: [] },
+        tools: { threads: 64, search: [] },
         shortTools: [
           "callTool",
           "mcp-servers_tools",

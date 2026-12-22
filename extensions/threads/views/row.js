@@ -12,6 +12,7 @@ const surfaces = {
   browser: require("./browser"),
   terminal: require("./terminal"),
   files: require("./files"),
+  gallery: require("./gallery"),
   code: require("./code"),
   diff: review.render,
 };
@@ -57,6 +58,8 @@ module.exports = {
       page: (target) => page(target, snapshots.reviews),
       git,
       comments: threadView.comments(threadId),
+      media: { version: 0, entries: snapshots.media[threadId] ?? [] },
+      show: () => threadView.patch(threadId, { openPanel: { uncoverThread: true } }),
       buildIssue(project, issue) {
         const title = issue.displayKey + " · " + issue.title;
         const draft = "Build " + title + "\n" + issue.url;

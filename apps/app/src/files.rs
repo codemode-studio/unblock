@@ -29,6 +29,33 @@ pub fn open_folder() -> HostNode {
     .props(|p| p == "folder")
 }
 
+const OPENABLE: [&str; 20] = [
+    "aac", "aiff", "avi", "flac", "m2t", "m2ts", "m4a", "m4v", "mkv", "mov", "mp3", "mp4", "oga",
+    "ogg", "ogv", "opus", "pdf", "wav", "weba", "webm",
+];
+
+pub fn open_media() -> HostNode {
+    HostNode::new("openMedia", |args| {
+        let [child]: [El; 1] = std::mem::take(&mut args.children)
+            .try_into()
+            .map_err(|_| "Expected one child")?;
+        let path = PathBuf::from(args.string("path").ok_or("Missing path")?);
+        let openable = path
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .is_some_and(|extension| OPENABLE.contains(&extension.to_ascii_lowercase().as_str()));
+        if !path.is_absolute() || path.as_os_str().as_encoded_bytes().contains(&0) || !openable {
+            return Err("Expected the absolute path of a recording or PDF".into());
+        }
+        Ok(child.disabled(false).focusable(true).on_press(
+            move |_: &mut Window, tx: &mut rune::Tx| {
+                let _ = tx.open_path(&path);
+            },
+        ))
+    })
+    .props(|p| p == "path")
+}
+
 pub fn open_url() -> HostNode {
     HostNode::new("openUrl", |args| {
         let [child]: [El; 1] = std::mem::take(&mut args.children)

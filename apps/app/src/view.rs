@@ -1527,6 +1527,7 @@ fn image() -> HostNode {
         let max_h = args.number("maxH").map(|n| n as f32);
         let radius = args.number("radius").unwrap_or(0.) as f32;
         let zoomable = args.flag("zoomable");
+        let cover = args.flag("cover");
         let alt = args.string("alt").unwrap_or_default().to_owned();
         if let Some(size) = size
             && let Some(pixels) = images::get(src)
@@ -1543,6 +1544,8 @@ fn image() -> HostNode {
         }
         let (w, h) = if let Some(s) = size {
             (s, s)
+        } else if let (true, Some(w), Some(h)) = (cover, max_w, max_h) {
+            (w, h)
         } else {
             match img.size() {
                 Some([iw, ih]) if iw > 0 && ih > 0 => {
@@ -1556,7 +1559,12 @@ fn image() -> HostNode {
                 _ => (max_w.unwrap_or(160.0), max_h.unwrap_or(120.0)),
             }
         };
-        let mut node = el().size(w, h).radius(radius).pixels(img.pixels());
+        let frame = el().size(w, h).radius(radius);
+        let mut node = if cover {
+            frame.pixels_fit(img.pixels(), rune::SurfaceFit::Fill)
+        } else {
+            frame.pixels(img.pixels())
+        };
         if zoomable {
             let src_owned = src.to_owned();
             let img_owned = img.clone();
@@ -1578,7 +1586,7 @@ fn image() -> HostNode {
     .props(|p| {
         matches!(
             p,
-            "src" | "cwd" | "size" | "maxW" | "maxH" | "radius" | "zoomable" | "alt"
+            "src" | "cwd" | "size" | "maxW" | "maxH" | "radius" | "cover" | "zoomable" | "alt"
         )
     })
 }
@@ -3590,6 +3598,7 @@ impl View {
             .node(crate::files::pick_file())
             .node(crate::files::pick_folder())
             .node(crate::files::open_folder())
+            .node(crate::files::open_media())
             .node(crate::files::open_url())
             .node(markdown::node(
                 current.clone(),

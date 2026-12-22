@@ -186,7 +186,7 @@ Keep the gap when space runs out. Move actions to a second row before they clip.
 - A dark sidebar on `bg-weak`, 280 wide, beside one raised panel on `bg-base` with radius 12. A right panel, when open, is a second raised panel.
 - The sidebar's titlebar and a page's header are both 48 high and sit on one line.
 - A thread's column is at most 744 wide. A browse page's content is at most 980 wide, centered, 36 from the top. A list and detail page puts a 440 list on the left.
-- The right panel holds surfaces: Browser, Terminal, Files, Diff, Pull request, Linked items, Device, Side chat, Computer. Code changes are read there, never as a card in the thread.
+- The right panel holds surfaces: Browser, Terminal, Files, Gallery, Diff, Pull request, Linked items, Device, Side chat, Computer. Code changes are read there, never as a card in the thread.
 - With the sidebar hidden, its toggle shows at the left of the page header, after the traffic lights.
 
 ## Sidebar
@@ -271,6 +271,7 @@ Copy the artboard "Sidebar · one line" on the Components page, then mark the op
 - **Card:** radius 12, a 26 icon tile, a card title, a muted description of at most two lines, and a footer row with a rule above it.
 - **List row:** a bare 16 icon, a title, a second line, and a status line. The selected row is raised.
 - **Detail:** a detail title with its actions at the right, segmented tabs, then labelled groups of rows, each row a 16 icon, a name and its value at the right.
+- **Gallery** is a grid of a thread's media, newest first, with its other files listed under a second tab. A tile crops its image and names it in a tooltip. Anything without an image shows its icon and name. A deleted file keeps its tile and says “Unavailable”. An item opens in place of the grid, with Show in thread and Copy path in its footer.
 - **Linked items** groups issues and pull requests, including pull requests linked from issues. Keep the list tab open when a row opens a separate tab. Reuse an open tab for the same URL. Different repositories can have the same issue or pull request number.
 - **Inbox** keeps its source filters and list. Use the same issue and pull request details as Linked items in the selected item pane.
 - **Inbox** is a feed from integrations (issues, pull requests, mentions), never agents' questions, which stay on their threads. A row shows the source's icon, its reference, the title, a reason chip, and "In a thread" when it is being worked on.

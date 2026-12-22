@@ -243,6 +243,11 @@ module.exports = (input) => {
   const preview = canTogglePreview && !doc.source;
   const webPreview = (doc.html && !doc.source) || (isModel && (file?.binary || !doc.source));
   const line = find?.query ? find.matches[find.index] : doc.line;
+  if (input.bare)
+    return col({ key: "code-view", exit: "none", w: "full", grow: 1, minH: 0 }, [
+      file?.truncated ? label("Showing the first 1 MiB", "meta", { px: 14, pb: 8 }) : null,
+      file?.loading ? null : content(input, doc, file, line, null),
+    ]);
   return col({ key: "code-view", exit: "none", w: "full", grow: 1, minH: 0 }, [
     ui.toolbar([
       iconButton({

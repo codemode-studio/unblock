@@ -40,6 +40,7 @@ struct Loaded {
     waker: Arc<Mutex<Option<rune::Waker>>>,
     cache: ImageCache,
     handles: RefCell<HandleRing>,
+    file_revisions: RefCell<HashMap<PathBuf, String>>,
 }
 
 thread_local! {
@@ -61,6 +62,7 @@ thread_local! {
                 }
             })),
             handles: RefCell::default(),
+            file_revisions: RefCell::default(),
         }
     };
 }
@@ -172,7 +174,17 @@ pub fn resolve_image(src: &str, cwd: Option<&str>) -> Option<Image> {
                     .filter(|path| {
                         std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() > 0)
                     })
-                    .map(|path| cache.file(&path, 744.0, 2.0))
+                    .map(|path| {
+                        let revision = trimmed.split_once('?').map_or("", |(_, query)| query);
+                        let before = loaded
+                            .file_revisions
+                            .borrow_mut()
+                            .insert(path.clone(), revision.to_owned());
+                        if before.is_some_and(|before| before != revision) {
+                            cache.evict(cache.file(&path, 744.0, 2.0).id());
+                        }
+                        cache.file(&path, 744.0, 2.0)
+                    })
             },
         )
     })

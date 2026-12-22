@@ -2237,3 +2237,188 @@ fn live_linked_items_one_click_link_composer_attach_and_start_thread() {
         "Start thread must populate the new thread composer draft: {draft_text:?}"
     );
 }
+
+fn shown_file(name: &str, kind: &str, item: &str, size: Value) -> Value {
+    json!({"name":name,"kind":kind,"path":format!("/shots/{name}"),"from":"agent","itemId":item,
+        "at":"2026-12-18T10:00:00.000Z","sizeBytes":size,"modifiedAt":if size.is_null() { Value::Null } else { json!(1) }})
+}
+
+fn media_call(rx: &Receiver<Value>) -> Option<Value> {
+    rx.try_iter()
+        .find(|call| call["params"]["id"] == "threads.media")
+}
+
+#[test]
+fn gallery_browses_a_threads_files_and_follows_new_ones() {
+    let (mut rt, rx) = live_runtime();
+    let stream = connect(&mut rt, &rx);
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","projection":{"thread":{"id":"t"},"runs":[],"visibleTurnItems":[]}}),
+    );
+    open_surface(&mut rt, "surface-image");
+    let call = media_call(&rx).expect("opening the gallery lists the thread's files");
+    assert_eq!(call["params"]["input"]["threadId"], "t");
+    let listed = json!([
+        shown_file("clip.mp4", "video", "i3", json!(2048)),
+        shown_file("gone.png", "image", "i2", Value::Null),
+        shown_file("sizes.csv", "file", "i1", json!(12)),
+    ]);
+    reply(&mut rt, &call, json!({"media":listed,"hasMore":false}));
+    rt.frame(0.3);
+    assert!(shows(&rt, "Unavailable") && rt.find("gallery-/shots/sizes.csv").is_none());
+
+    rt.click("gallery-/shots/clip.mp4");
+    rt.frame(0.3);
+    assert!(rt.find("gallery-open").is_some());
+    rt.click("gallery-open");
+    assert_eq!(
+        rt.take_path_requests()[0].path,
+        std::path::Path::new("/shots/clip.mp4")
+    );
+    press(&mut rt, rune::Key::Right);
+    rt.frame(0.3);
+    assert!(rt.find("gallery-open").is_none() && shows(&rt, "gone.png"));
+    press(&mut rt, rune::Key::Escape);
+    rt.frame(0.3);
+    assert!(element(&rt, "gallery-/shots/gone.png").focused);
+    press(&mut rt, rune::Key::Enter);
+    rt.frame(0.3);
+    press(&mut rt, rune::Key::Escape);
+    rt.frame(0.3);
+
+    rt.click("files");
+    rt.frame(0.3);
+    rt.click("gallery-/shots/sizes.csv");
+    rt.frame(0.1);
+    let read = rx
+        .try_iter()
+        .find(|call| call["params"]["id"] == "projects.readFile")
+        .unwrap();
+    assert_eq!(
+        read["params"]["input"],
+        json!({"cwd":"/shots","relativePath":"sizes.csv"})
+    );
+    reply(
+        &mut rt,
+        &read,
+        json!({"relativePath":"sizes.csv","contents":"width,fits\n","byteLength":11,"truncated":false}),
+    );
+    rt.frame(0.3);
+    assert!(shows(&rt, "width,fits"));
+
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"event","event":{"type":"turn-item.updated","payload":{
+            "id":"i4","runId":"r","ordinal":4,"type":"dynamic_tool","toolName":"Read","status":"completed",
+            "viewedImagePath":"/shots/new.png","input":{}}}}),
+    );
+    rt.frame(0.3);
+    assert!(
+        media_call(&rx).is_some(),
+        "an image the agent views while the gallery is open must appear in it"
+    );
+}
+
+#[test]
+fn gallery_shows_the_message_of_an_item_in_older_history_and_uncovers_the_thread() {
+    let (mut rt, rx) = live_runtime();
+    let stream = connect(&mut rt, &rx);
+    let message = |id: &str, text: &str, ordinal: u32| {
+        json!({"position":ordinal,"visibility":"local","sourceThreadId":"t","sourceItemId":id,
+            "item":{"id":id,"type":"user_message","messageId":format!("m-{id}"),"text":text,"ordinal":ordinal,"attachments":[]}})
+    };
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","hasMoreHistory":true,"historyCursor":"c1","projection":{
+            "thread":{"id":"t"},"runs":[],"visibleTurnItems":[message("new","Newest message",9)]}}),
+    );
+    rt.set_viewport((700., 800.), 1.);
+    rt.frame(0.3);
+    open_surface(&mut rt, "surface-image");
+    let mut calls: Vec<Value> = rx.try_iter().collect();
+    let at = calls
+        .iter()
+        .position(|call| call["params"]["id"] == "threads.media")
+        .unwrap();
+    let call = calls.remove(at);
+    calls.retain(|call| call["params"]["id"] == "threads.history");
+    reply(
+        &mut rt,
+        &call,
+        json!({"media":[shown_file("gone.png", "image", "old", Value::Null)],"hasMore":false}),
+    );
+    rt.frame(0.3);
+    rt.click("gallery-/shots/gone.png");
+    rt.frame(0.3);
+    rt.click("gallery-show");
+    rt.frame(0.4);
+    assert!(
+        rt.find("panel").is_none(),
+        "a panel over the thread must give way"
+    );
+    calls.extend(
+        rx.try_iter()
+            .filter(|call| call["params"]["id"] == "threads.history"),
+    );
+    assert_eq!(calls.len(), 1);
+    reply(
+        &mut rt,
+        &calls[0],
+        json!({"items":[message("other","Another message",5)],"nextCursor":"c2","hasMoreHistory":true}),
+    );
+    rt.frame(0.1);
+    let next = rx
+        .try_iter()
+        .find(|call| call["params"]["id"] == "threads.history")
+        .expect("keeps reading until it reaches the message");
+    reply(
+        &mut rt,
+        &next,
+        json!({"items":[message("old","The old message",1)],"nextCursor":null,"hasMoreHistory":false}),
+    );
+    rt.frame(0.4);
+    assert!(shows(&rt, "The old message"));
+}
+
+#[test]
+fn an_attached_image_shows_in_its_message_once_the_kernel_says_where_it_is() {
+    let folder = crate::scratch_path("attached-image");
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("t-1-png.png");
+    std::fs::write(
+        &path,
+        include_bytes!("../../../fixtures/project-icons/unblock.png"),
+    )
+    .unwrap();
+    let (mut rt, rx) = live_runtime();
+    let stream = connect(&mut rt, &rx);
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","projection":{"thread":{"id":"t"},"runs":[],"visibleTurnItems":[
+            {"position":1,"visibility":"local","sourceThreadId":"t","sourceItemId":"u","item":{
+                "id":"u","type":"user_message","messageId":"m","text":"Look","ordinal":1,
+                "attachments":[{"type":"image","id":"t-1-png","name":"screen.png","mimeType":"image/png","sizeBytes":9}]}}]}}),
+    );
+    assert!(shows(&rt, "screen.png"));
+    let call = media_call(&rx).expect("an attached image asks where its file is");
+    reply(
+        &mut rt,
+        &call,
+        json!({"media":[{"name":"screen.png","kind":"image","path":path,"attachmentId":"t-1-png",
+            "from":"user","itemId":"u","at":"2026-12-18T10:00:00.000Z","sizeBytes":9,"modifiedAt":1}],"hasMore":false}),
+    );
+    let image = crate::images::resolve_image(&format!("{}?1", path.display()), folder.to_str())
+        .expect("an image source");
+    while !image.is_ready() {
+        std::thread::yield_now();
+    }
+    rt.frame(1. / 60.);
+    assert!(!shows(&rt, "screen.png"));
+    assert!(media_call(&rx).is_none(), "one listing answers for it");
+    std::fs::remove_dir_all(&folder).unwrap();
+}

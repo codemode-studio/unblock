@@ -1,0 +1,333 @@
+const ui = require("./view");
+const { ago } = require("./issue");
+const { box, col, row, icon, iconButton, label, radius } = ui;
+
+const inset = 12;
+const gap = 8;
+const toolbarHeight = 44;
+const footerHeight = 56;
+const states = new Map();
+const isMedia = (entry) => entry.kind !== "file";
+const isText = (entry) => /\.(md|txt|csv|tsv|patch|diff)$/i.test(entry.path);
+const isOpenable = (entry) =>
+  entry.kind === "video" || entry.kind === "audio" || /\.pdf$/i.test(entry.path);
+const openTitle = (entry) =>
+  entry.kind === "video" ? "Open video" : entry.kind === "audio" ? "Open audio" : "Open PDF";
+const symbols = { image: "image", video: "play", audio: "play", html: "globe", model: "grid" };
+const symbolOf = (entry) => symbols[entry.kind] ?? "file";
+const folderOf = (path) => path.slice(0, Math.max(1, path.lastIndexOf("/")));
+
+const source = (entry) =>
+  entry.path.replace(/[%?#]/g, encodeURIComponent) +
+  (entry.modifiedAt == null ? "" : "?" + entry.modifiedAt);
+
+function sizeOf(bytes) {
+  if (bytes < 1024) return bytes + " B";
+  if (bytes < 1024 * 1024) return Math.round(bytes / 1024) + " KB";
+  return (bytes / (1024 * 1024)).toFixed(1).replace(/\.0$/, "") + " MB";
+}
+
+function detail(entry, now) {
+  return [
+    entry.from === "user" ? "You" : "Agent",
+    ago(entry.at, now),
+    entry.sizeBytes == null ? null : sizeOf(entry.sizeBytes),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+const focusOnOpen = (key, child) => ui.shortcuts({ keys: [], focus: key, onPress() {} }, [child]);
+
+function stateOf(threadId) {
+  if (!states.has(threadId)) states.set(threadId, { tab: "media", path: null, left: null });
+  return states.get(threadId);
+}
+
+function named(entry, missing) {
+  return col({ w: "full", h: "full", center: true, gap: 4, px: 8 }, [
+    icon(symbolOf(entry), "icon-weaker", 16),
+    label(entry.name, "meta", { w: "full", truncate: true, textAlign: "center" }),
+    missing ? label("Unavailable", "meta", { color: "text-weaker" }) : null,
+  ]);
+}
+
+function tile(entry, width, height, choose) {
+  const missing = entry.sizeBytes == null;
+  return ui.tooltip({ text: entry.name }, [
+    row(
+      {
+        key: "gallery-" + entry.path,
+        role: "button",
+        label: missing ? entry.name + ", unavailable" : entry.name,
+        focusable: true,
+        onPress: () => choose(entry),
+        w: width,
+        h: height,
+        shrink: false,
+        center: true,
+        clip: true,
+        radius: radius.lg,
+        fill: "bg-weak",
+        border: "border-base",
+        borderWidth: 0.5,
+        hover: "surface-hover",
+      },
+      [
+        entry.kind === "image" && !missing
+          ? ui.image(
+              {
+                src: source(entry),
+                cwd: folderOf(entry.path),
+                maxW: width,
+                maxH: height,
+                radius: radius.lg,
+                cover: true,
+                alt: entry.name,
+              },
+              [named(entry, false)],
+            )
+          : named(entry, missing),
+      ],
+    ),
+  ]);
+}
+
+function fileRow(entry, now, choose) {
+  return row(
+    {
+      key: "gallery-" + entry.path,
+      role: "button",
+      label: entry.name,
+      focusable: true,
+      onPress: () => choose(entry),
+      w: "full",
+      h: 44,
+      px: 10,
+      gap: 10,
+      align: "center",
+      shrink: false,
+      radius: radius.lg,
+      hover: "surface-hover",
+      press: "surface-press",
+    },
+    [
+      icon(symbolOf(entry), "icon-base", 16),
+      col({ grow: 1, minW: 0 }, [
+        label(entry.name, "control", { truncate: true }),
+        label(detail(entry, now), "meta", { truncate: true }),
+      ]),
+    ],
+  );
+}
+
+function list(input, state, entries) {
+  const { threadId, now } = input;
+  const choose = (entry) => {
+    state.path = entry.path;
+  };
+  const files = state.tab === "files";
+  const available = Math.max(0, (input.width ?? 520) - 2 * inset);
+  const columns = files ? 1 : Math.max(2, Math.floor((available + gap) / (140 + gap)));
+  const width = Math.floor((available - (columns - 1) * gap) / columns);
+  const height = Math.round(width * 0.75);
+  const rows = Math.ceil(entries.length / columns);
+  const left = entries.findIndex(({ path }) => path === state.left);
+  const drawn = ui.virtualRows(
+    { instantHeight: true },
+    {
+      key: "gallery-" + state.tab + "-" + threadId,
+      scrollY: false,
+      shrink: false,
+      count: rows,
+      estimatedRowHeight: files ? 44 : height + gap,
+      version: [input.media.version, columns, width, files ? now : ""],
+      ...(left >= 0 ? { scrollToIndex: Math.floor(left / columns) } : {}),
+      rowKey: (index) => "gallery-row-" + entries[index * columns].path,
+      renderRow: (index) =>
+        files
+          ? box({ w: "full", px: 4, shrink: false }, [fileRow(entries[index], now, choose)])
+          : row(
+              { w: "full", px: inset, pb: index === rows - 1 ? inset : gap, gap, shrink: false },
+              entries
+                .slice(index * columns, (index + 1) * columns)
+                .map((entry) => tile(entry, width, height, choose)),
+            ),
+    },
+  );
+  return left < 0 ? drawn : focusOnOpen("gallery-" + state.left, drawn);
+}
+
+function content(input, entry, width, height) {
+  const cwd = folderOf(entry.path);
+  if (entry.sizeBytes == null)
+    return ui.emptyState({ symbol: symbolOf(entry), title: entry.name, detail: "Unavailable" });
+  if (entry.kind === "image")
+    return col({ w: "full", grow: 1, minH: 0, center: true }, [
+      row({ radius: radius.lg, border: "border-base", borderWidth: 0.5, clip: true }, [
+        ui.image(
+          {
+            src: source(entry),
+            cwd,
+            maxW: width - 2 * inset,
+            maxH: height - 2 * inset,
+            radius: radius.lg,
+            zoomable: true,
+            alt: entry.name,
+          },
+          [named(entry, false)],
+        ),
+      ]),
+    ]);
+  if (entry.kind === "html" || entry.kind === "model")
+    return box({ w: "full", grow: 1, minH: 0, clip: true }, [
+      ui.webSurface({
+        id: "gallery-" + input.threadId + "-" + entry.path,
+        kind: /\.blend$/i.test(entry.path) ? "blender" : entry.kind === "model" ? "3d" : "html",
+        title: entry.name,
+        src: entry.path.split("/").pop().replace(/[%?#]/g, encodeURIComponent),
+        cwd,
+        width,
+        height,
+        open: true,
+        chromeless: true,
+        revision: entry.modifiedAt,
+      }),
+    ]);
+  const text = isText(entry) ? input.readText?.(entry, { width, height }) : null;
+  if (text) return text;
+  return ui.emptyState({
+    symbol: symbolOf(entry),
+    title: entry.name,
+    action: isOpenable(entry)
+      ? ui.openMedia({ path: entry.path }, [
+          ui.button({ key: "gallery-open", title: openTitle(entry) }),
+        ])
+      : ui.openFolder({ folder: cwd }, [
+          ui.button({ key: "gallery-folder", title: "Open folder" }),
+        ]),
+  });
+}
+
+function preview(input, state, entries, entry) {
+  const index = entries.indexOf(entry);
+  const width = Math.max(240, Math.round(input.width ?? 520));
+  const panelHeight = Math.max(240, Math.round(input.height ?? 520));
+  const height = panelHeight - toolbarHeight - footerHeight - 1;
+  const go = (next) => {
+    if (next) state.path = next.path;
+  };
+  const back = () => {
+    state.left = entry.path;
+    state.path = null;
+  };
+  const step = (by, title, key) =>
+    iconButton({
+      key,
+      title,
+      symbol: "left",
+      rotate: by > 0 ? 180 : undefined,
+      color: entries[index + by] ? "icon-base" : "icon-weaker",
+      onPress: entries[index + by] ? () => go(entries[index + by]) : undefined,
+    });
+  return ui.shortcuts(
+    {
+      key: "gallery-keys",
+      keys: ["left", "right", "escape"],
+      within: "gallery-preview",
+      onPress: ({ index: key }) => (key === 2 ? back() : go(entries[index + (key ? 1 : -1)])),
+    },
+    [
+      focusOnOpen(
+        "gallery-preview",
+        col({ key: "gallery-preview", focusable: true, w: "full", h: panelHeight }, [
+          ui.toolbar([
+            iconButton({
+              key: "gallery-back",
+              title: "Back to gallery",
+              symbol: "left",
+              onPress: back,
+            }),
+            box({ grow: 1 }),
+            ui.toolbarActions([
+              step(-1, "Previous", "gallery-previous"),
+              step(1, "Next", "gallery-next"),
+            ]),
+          ]),
+          col({ key: "gallery-content", w: "full", grow: 1, minH: 0 }, [
+            content(input, entry, width, height),
+          ]),
+          ui.divider(),
+          row({ w: "full", h: footerHeight, px: inset, gap: 8, align: "center", shrink: false }, [
+            col({ grow: 1, minW: 0 }, [
+              label(entry.name, "control", { weight: 500, truncate: true }),
+              label(detail(entry, input.now), "meta", { truncate: true }),
+            ]),
+            ui.toolbarActions([
+              ui.button({
+                key: "gallery-show",
+                title: "Show in thread",
+                ...(width < 420 ? { symbol: "comment" } : {}),
+                onPress: () => input.show(entry.itemId),
+              }),
+              ui.copyText({ text: entry.path }, [
+                ui.button({
+                  key: "gallery-copy",
+                  title: "Copy path",
+                  ...(width < 420 ? { symbol: "copy" } : {}),
+                  onPress: () => {},
+                }),
+              ]),
+            ]),
+          ]),
+        ]),
+      ),
+    ],
+  );
+}
+
+module.exports = (input) => {
+  const { threadId, media } = input;
+  const state = stateOf(threadId);
+  if (media.error)
+    return col({ w: "full", pad: 16, gap: 10 }, [
+      label(media.error, "body", { key: "gallery-error", wrap: true, color: "status-danger" }),
+      ui.button({
+        key: "gallery-retry",
+        title: "Try again",
+        compact: true,
+        onPress: media.retry,
+      }),
+    ]);
+  if (!media.entries) return null;
+  const entries = media.entries.filter(state.tab === "files" ? (e) => !isMedia(e) : isMedia);
+  const chosen = state.path && entries.find(({ path }) => path === state.path);
+  if (chosen) return preview(input, state, entries, chosen);
+  if (!media.entries.length) return ui.emptyState({ symbol: "image", title: "No media or files" });
+  return col({ key: "gallery-view", exit: "none", w: "full", grow: 1, minH: 0 }, [
+    row({ w: "full", h: 48, px: inset, align: "center", shrink: false }, [
+      ui.segments(
+        [
+          { key: "media", title: "Media" },
+          { key: "files", title: "Files" },
+        ],
+        state.tab,
+        (tab) => {
+          state.tab = tab;
+          state.path = null;
+          state.left = null;
+        },
+      ),
+    ]),
+    entries.length
+      ? list(input, state, entries)
+      : ui.emptyState({
+          symbol: state.tab === "files" ? "file" : "image",
+          title: state.tab === "files" ? "No files" : "No media",
+        }),
+    media.hasMore
+      ? label("Showing the newest " + media.entries.length, "meta", { px: inset, py: 8 })
+      : null,
+  ]);
+};
+module.exports.sourceOf = (entry) => ({ src: source(entry), folder: folderOf(entry.path) });

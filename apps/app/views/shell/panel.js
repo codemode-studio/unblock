@@ -17,6 +17,7 @@ const surfaces = [
   { kind: "browser", title: "Browser", symbol: "globe", key: "B" },
   { kind: "terminal", title: "Terminal", symbol: "terminal", key: "T" },
   { kind: "files", title: "Files", symbol: "folder", key: "F" },
+  { kind: "gallery", title: "Gallery", symbol: "image", key: "G" },
   { kind: "diff", title: "Diff", symbol: "diff", key: "D" },
   { kind: "pull-request", title: "Pull request", symbol: "pull-request", key: "P" },
   { kind: "linked", title: "Linked items", symbol: "link", key: "L" },
@@ -28,6 +29,7 @@ const liveSurfaces = surfaces.filter(
     kind === "browser" ||
     kind === "terminal" ||
     kind === "files" ||
+    kind === "gallery" ||
     kind === "diff" ||
     kind === "linked" ||
     kind === "pull-request",
@@ -390,6 +392,7 @@ function layout(
     sidebar = false;
     sidebarSize = 8;
   }
+  if (panel) panel.covers = visible && splitMax < 340;
   const max = Math.max(340, splitMax);
   const width = Math.max(340, Math.min(max, preferredWidth));
   const resizing = dragStart !== undefined;
@@ -427,6 +430,7 @@ function layout(
   const active = visible ? panel.active : null;
   const sourceItem =
     active?.kind === "linked" || active?.kind === "issue" || active?.kind === "pull-request";
+  const gallery = active?.kind === "gallery";
   const codeNeedsSize =
     active?.kind === "code" &&
     /\.(md|html?|glb|gltf|stl|obj|blend|png|jpe?g|gif|webp|svg|bmp|ico|avif)$/i.test(
@@ -466,6 +470,7 @@ function layout(
           ...(active.kind === "browser" ||
           active.kind === "terminal" ||
           sourceItem ||
+          gallery ||
           codeNeedsSize ||
           (active.kind === "code" && panelWidth < 128)
             ? { width: panelWidth }
@@ -473,6 +478,7 @@ function layout(
           ...(active.kind === "browser" ||
           active.kind === "terminal" ||
           sourceItem ||
+          gallery ||
           codeNeedsSize ||
           (active.kind === "code" && panelHeight < 196)
             ? { height: panelHeight }
@@ -688,6 +694,11 @@ module.exports = {
   toggleInset,
   open(id, tab) {
     const panel = state(id);
+    if (tab.uncoverThread) {
+      panel.full = false;
+      if (panel.covers) panel.visible = false;
+      return;
+    }
     if (tab.close || tab.closeBrowserTab)
       return close(
         panel,
