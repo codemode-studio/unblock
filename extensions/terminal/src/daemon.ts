@@ -443,6 +443,8 @@ const followStderr = (
   stderr.once("end", () => take(pending));
 };
 
+const READY_CHECK_MS = 25;
+
 const registered = (
   directory: string,
   child: NodeChildProcess.ChildProcess,
@@ -450,9 +452,9 @@ const registered = (
 ) =>
   Effect.callback<void, DaemonError>((resume) => {
     const file = NodePath.join(directory, "service.json");
-    let watcher: NodeFSSync.FSWatcher | undefined;
+    let checking: ReturnType<typeof setInterval> | undefined;
     const finish = (effect: Effect.Effect<void, DaemonError>) => {
-      watcher?.close();
+      clearInterval(checking);
       child.off("close", closed);
       resume(effect);
     };
@@ -466,17 +468,11 @@ const registered = (
         ),
       );
     child.once("close", closed);
-    try {
-      watcher = NodeFSSync.watch(directory, () => {
-        if (NodeFSSync.existsSync(file)) finish(Effect.void);
-      });
-      watcher.on("error", (cause) => finish(Effect.fail(failure("spawn", cause))));
-    } catch (cause) {
-      finish(Effect.fail(failure("spawn", cause)));
-    }
-    if (NodeFSSync.existsSync(file)) finish(Effect.void);
+    checking = setInterval(() => {
+      if (NodeFSSync.existsSync(file)) finish(Effect.void);
+    }, READY_CHECK_MS);
     return Effect.sync(() => {
-      watcher?.close();
+      clearInterval(checking);
       child.off("close", closed);
     });
   });

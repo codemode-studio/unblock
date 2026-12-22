@@ -6,10 +6,13 @@ import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as FiberMap from "effect/FiberMap";
+import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 const QUIET = Duration.millis(200);
@@ -40,9 +43,25 @@ interface Layout {
   readonly refsDirectory: string;
 }
 
+type Kind = "working" | "git" | "refs";
+
 interface Event {
   readonly rescan: boolean;
 }
+
+/** Whether each folder is watched along with all it holds, as macOS does it, rather than on its own. */
+const WHOLE_TREES = process.platform === "darwin";
+
+/** The folders of `directories` that none of the others holds. */
+const outermost = (directories: ReadonlyMap<string, Kind>) =>
+  [...directories.keys()].filter((directory) => {
+    let parent = NodePath.dirname(directory);
+    while (parent !== NodePath.dirname(parent)) {
+      if (directories.has(parent)) return false;
+      parent = NodePath.dirname(parent);
+    }
+    return true;
+  });
 
 const subdirectories = (directory: string, limit: number): Array<string> => {
   const found: Array<string> = [];
@@ -125,6 +144,9 @@ export const watchCheckout = (
   return Effect.gen(function* () {
     const events = yield* Queue.unbounded<Event>();
     const watchers = new Map<string, NodeFS.FSWatcher>();
+    const fs = yield* FileSystem.FileSystem;
+    const trees = yield* FiberMap.make<string>();
+    let wanted = new Map<string, Kind>();
     const limited = new Set<string>();
     let warned = false;
     const warnOnce = (reason: string) =>
@@ -135,16 +157,31 @@ export const watchCheckout = (
           `Git status for ${cwd} is no longer watched in full: ${reason}. It may be out of date until it is refreshed.`,
         );
       });
-    const watch = (directory: string, kind: "working" | "git" | "refs") => {
+    const notice = (kind: Kind, file: string, renamed: boolean) => {
+      if (kind === "working" && file === ".git") return;
+      if (kind === "git" && !STATE_IN_GIT_DIRECTORY.has(file)) return;
+      if (kind === "refs" && file.endsWith(".lock")) return;
+      Queue.offerUnsafe(events, { rescan: renamed && kind !== "git" });
+    };
+    const watchTree = (tree: string) =>
+      fs.watch(tree, { recursive: true }).pipe(
+        Stream.runForEach((event) =>
+          Effect.sync(() => {
+            const path = NodePath.join(tree, event.path);
+            const kind = wanted.get(NodePath.dirname(path));
+            if (kind !== undefined) {
+              notice(kind, NodePath.basename(path), event._tag !== "Update");
+            }
+          }),
+        ),
+        Effect.ignore,
+      );
+    const watch = (directory: string, kind: Kind) => {
       if (watchers.has(directory)) return;
       try {
-        const watcher = NodeFS.watch(directory, { persistent: false }, (type, name) => {
-          const file = name?.toString() ?? "";
-          if (kind === "working" && file === ".git") return;
-          if (kind === "git" && !STATE_IN_GIT_DIRECTORY.has(file)) return;
-          if (kind === "refs" && file.endsWith(".lock")) return;
-          Queue.offerUnsafe(events, { rescan: type === "rename" && kind !== "git" });
-        });
+        const watcher = NodeFS.watch(directory, { persistent: false }, (type, name) =>
+          notice(kind, name?.toString() ?? "", type === "rename"),
+        );
         watcher.on("error", () => {
           watcher.close();
           watchers.delete(directory);
@@ -156,9 +193,10 @@ export const watchCheckout = (
         }
       }
     };
-    const closeAll = Effect.sync(() => {
+    const closeAll = Effect.suspend(() => {
       for (const watcher of watchers.values()) watcher.close();
       watchers.clear();
+      return FiberMap.clear(trees);
     });
     yield* Effect.addFinalizer(() => closeAll);
 
@@ -168,22 +206,31 @@ export const watchCheckout = (
         yield* closeAll;
         return yield* SubscriptionRef.set(coverage, "full");
       }
-      const wanted = new Map<string, "working" | "git" | "refs">();
+      const found = new Map<string, Kind>();
       const working = yield* workingDirectories(layout.root);
-      for (const directory of working.directories) wanted.set(directory, "working");
-      for (const directory of layout.gitDirectories) wanted.set(directory, "git");
+      for (const directory of working.directories) found.set(directory, "working");
+      for (const directory of layout.gitDirectories) found.set(directory, "git");
       for (const directory of subdirectories(layout.refsDirectory, MAX_DIRECTORIES)) {
-        wanted.set(directory, "refs");
+        found.set(directory, "refs");
       }
+      wanted = found;
       limited.clear();
-      yield* Effect.sync(() => {
+      if (WHOLE_TREES) {
+        const roots = outermost(wanted);
+        for (const [tree] of trees) {
+          if (!roots.includes(tree)) yield* FiberMap.remove(trees, tree);
+        }
+        for (const tree of roots) {
+          yield* FiberMap.run(trees, tree, watchTree(tree), { onlyIfMissing: true });
+        }
+      } else {
         for (const [directory, watcher] of watchers) {
           if (wanted.has(directory)) continue;
           watcher.close();
           watchers.delete(directory);
         }
         for (const [directory, kind] of wanted) watch(directory, kind);
-      });
+      }
       if (!working.all) {
         yield* warnOnce(`it has more than ${MAX_DIRECTORIES} folders, so only its top folder is`);
       }
@@ -194,7 +241,11 @@ export const watchCheckout = (
       }
       yield* SubscriptionRef.set(
         coverage,
-        watchers.size === 0 ? "none" : working.all && limited.size === 0 ? "full" : "partial",
+        watchers.size === 0 && !WHOLE_TREES
+          ? "none"
+          : working.all && limited.size === 0
+            ? "full"
+            : "partial",
       );
     });
 

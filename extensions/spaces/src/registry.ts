@@ -5,6 +5,7 @@ import * as NodePath from "node:path";
 import type { Collection, Stream as SdkStream } from "@unblock/sdk";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
@@ -420,41 +421,22 @@ export const make = Effect.fnUntraced(function* (options: {
     }
   }).pipe(Effect.forkScoped);
 
+  const fs = yield* FileSystem.FileSystem;
   const socketDir = NodePath.dirname(socketForSpace(options.home, options.currentSpace));
-  yield* Effect.acquireRelease(
-    Effect.sync(() => {
-      const watchers: Array<NodeFS.FSWatcher> = [];
-      try {
-        NodeFS.mkdirSync(options.home, { recursive: true, mode: 0o700 });
-        const homeWatcher = NodeFS.watch(
-          options.home,
-          { persistent: false },
-          (_event, filename) => {
-            if (filename !== null && filename !== "spaces.json") return;
-            Queue.offerUnsafe(refreshQueue, undefined);
-          },
-        );
-        homeWatcher.on("error", () => {});
-        watchers.push(homeWatcher);
-      } catch {}
-      try {
-        NodeFS.mkdirSync(socketDir, { recursive: true, mode: 0o700 });
-        const socketWatcher = NodeFS.watch(socketDir, { persistent: false }, (_event, filename) => {
-          if (filename !== null && !filename.endsWith(".sock")) return;
-          Queue.offerUnsafe(refreshQueue, undefined);
-        });
-        socketWatcher.on("error", () => {});
-        watchers.push(socketWatcher);
-      } catch {}
-      return watchers;
-    }),
-    (watchers) =>
-      Effect.sync(() => {
-        for (const watcher of watchers) {
-          watcher.close();
-        }
-      }),
-  );
+  const refreshOn = (directory: string, changed: (path: string) => boolean) =>
+    fs.makeDirectory(directory, { recursive: true, mode: 0o700 }).pipe(
+      Effect.andThen(
+        Stream.runForEach(fs.watch(directory), ({ path }) =>
+          Effect.sync(() => {
+            if (changed(path)) Queue.offerUnsafe(refreshQueue, undefined);
+          }),
+        ),
+      ),
+      Effect.ignore,
+      Effect.forkScoped,
+    );
+  yield* refreshOn(options.home, (path) => path === "spaces.json");
+  yield* refreshOn(socketDir, (path) => path.endsWith(".sock"));
 
   const watch: Stream.Stream<SdkStream.Sequenced<SpaceChange>, SpaceRefused> = Stream.unwrap(
     Effect.gen(function* () {

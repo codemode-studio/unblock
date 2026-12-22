@@ -17,7 +17,6 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
-import * as Queue from "effect/Queue";
 import * as References from "effect/References";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -192,27 +191,11 @@ const httpConnectionsClosed = (server: NodeHttp.Server) =>
 
 export { SpaceNotFound };
 
-const watchUserSettings = (home: string): Stream.Stream<SettingLayer> =>
-  Stream.callback<SettingLayer>((queue) =>
-    Effect.acquireRelease(
-      Effect.sync(() => {
-        try {
-          NodeFS.mkdirSync(home, { recursive: true, mode: 0o700 });
-          const watcher = NodeFS.watch(home, { persistent: false }, (_event, filename) => {
-            if (filename !== null && filename !== "settings.json") return;
-            Queue.offerUnsafe(queue, "user");
-          });
-          watcher.on("error", () => {});
-          return watcher;
-        } catch {
-          return undefined;
-        }
-      }),
-      (watcher) =>
-        Effect.sync(() => {
-          watcher?.close();
-        }),
-    ),
+const watchUserSettings = (fs: FileSystem.FileSystem, home: string): Stream.Stream<SettingLayer> =>
+  fs.watch(home).pipe(
+    Stream.filter(({ path }) => path === "settings.json"),
+    Stream.map(() => "user" as const),
+    Stream.catch(() => Stream.empty),
   );
 
 /**
@@ -251,9 +234,9 @@ export const serve = (options: {
     const startedAt = Date.now();
     const local = LocalSocketServer.make(paths.socket);
     const httpServer = NodeHttp.createServer();
-    const watcher =
+    const WorkerWatch =
       process.platform === "darwin"
-        ? (yield* Effect.promise(() => import("./worker-watch.ts"))).watch
+        ? yield* Effect.promise(() => import("./worker-watch.ts"))
         : undefined;
 
     const previousStall = StallWatchdog.readStallReport(paths.stallReport);
@@ -339,7 +322,12 @@ export const serve = (options: {
             home: paths.home,
             required: REQUIRED_EXTENSIONS,
             dependencies: BUILTIN_DEPENDENCIES,
-            ...(watcher === undefined ? {} : { watcher }),
+            ...(WorkerWatch === undefined
+              ? {}
+              : {
+                  watcher: (directory, wanted) =>
+                    WorkerWatch.watch(directory, { ...wanted, delivering: true }),
+                }),
             ...(watchdog === undefined ? {} : { stage: watchdog.stage }),
             ...(disableAtStart === undefined ? {} : { disableAtStart }),
           }),
@@ -364,7 +352,7 @@ export const serve = (options: {
                     ),
                   )
                 : effect,
-            externalChanges: watchUserSettings(paths.home),
+            externalChanges: watchUserSettings(fs, paths.home),
           }),
         ),
         Layer.provide(FileSecretStore.layer),

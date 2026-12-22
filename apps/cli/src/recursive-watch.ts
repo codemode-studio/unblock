@@ -3,7 +3,8 @@
  * handler when a watched folder is replaced by a file (ENOTDIR from `lstatSync`
  * in `internal/fs/recursive_watch`), which no listener can catch and which ends
  * the process. This backend watches each folder on its own instead, and turns
- * every error into a failure of the stream. Elsewhere Node's native recursive
+ * every error into a failure of the stream. On macOS every folder is watched
+ * in a worker, as `worker-watch.ts` explains. Elsewhere Node's native recursive
  * watcher reports its errors as events, so it is kept.
  */
 import * as NodeFS from "node:fs";
@@ -113,9 +114,20 @@ const watchTree = (root: string, options?: FileSystem.WatchOptions) =>
     }),
   );
 
+const inWorker = (path: string, options?: FileSystem.WatchOptions) =>
+  Stream.unwrap(
+    Effect.map(
+      Effect.promise(() => import("./worker-watch.ts")),
+      ({ watch }) => watch(path, options),
+    ),
+  );
+
 export const layer = Layer.succeed(FileSystem.WatchBackend, {
-  register: (path, stat, options) =>
-    process.platform === "linux" && stat.type === "Directory" && options?.recursive === true
+  register: (path, stat, options) => {
+    if (stat.type !== "Directory") return Option.none();
+    if (process.platform === "darwin") return Option.some(inWorker(path, options));
+    return process.platform === "linux" && options?.recursive === true
       ? Option.some(watchTree(path, options))
-      : Option.none(),
+      : Option.none();
+  },
 });

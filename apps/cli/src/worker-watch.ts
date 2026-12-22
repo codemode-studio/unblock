@@ -1,11 +1,14 @@
 /**
- * On macOS, Node's recursive `fs.watch` goes through FSEvents, and libuv keeps
- * one FSEvents stream per event loop, which it recreates whenever any watcher
+ * On macOS, Node's `fs.watch` of a folder goes through FSEvents. Closing one
+ * waits for the system's file event service, half a minute when that is busy,
+ * so no folder is watched on the kernel's own thread. libuv also keeps one
+ * FSEvents stream per event loop, which it recreates whenever any watcher
  * on that loop starts or stops; a write in that gap is never reported. A
  * worker thread has its own loop, so a watch held there loses nothing to the
  * other watchers in the kernel. FSEvents also starts that stream after
- * `fs.watch` returns, so the worker reports ready only once the stream delivers
- * the change it makes by setting the folder's mode to the mode it has.
+ * `fs.watch` returns, so a watch asked to be `delivering` reports ready only once
+ * the stream delivers the change it makes by setting the folder's mode to the
+ * mode it has. Any other is ready once it is open, however slow that service is.
  */
 import { Worker } from "node:worker_threads";
 
@@ -28,6 +31,8 @@ const watchInWorker = () => {
   const NodePath = process.getBuiltinModule("node:path");
   const { parentPort } = process.getBuiltinModule("node:worker_threads");
   const root = process.argv[2];
+  const recursive = process.argv.includes("recursive");
+  const delivering = process.argv.includes("delivering");
   if (root === undefined || parentPort === null) {
     throw new Error("The watch worker runs in a worker thread, given the folder to watch.");
   }
@@ -56,7 +61,7 @@ const watchInWorker = () => {
   try {
     const ino = folder();
     if (ino === undefined) throw new Error(`${root} is not a folder.`);
-    const watcher = NodeFS.watch(root, { recursive: true }, (event, name) => {
+    const watcher = NodeFS.watch(root, { recursive }, (event, name) => {
       try {
         if (folder() !== ino) throw new Error(`${root} was removed or replaced.`);
         if (probing !== undefined) return ready();
@@ -69,7 +74,7 @@ const watchInWorker = () => {
       }
     });
     watcher.on("error", fail);
-    if (process.platform !== "darwin") return ready();
+    if (!delivering || process.platform !== "darwin") return ready();
     probing = setInterval(probe, 100);
     probe();
   } catch (error) {
@@ -80,7 +85,10 @@ const watchInWorker = () => {
 /** Run from its text, the worker loads no module of ours, so never Node's TypeScript stripper, which doubles a worker's memory. */
 const workerSource = `(${String(watchInWorker)})();`;
 
-export const watch = (directory: string, options?: FileSystem.WatchOptions) =>
+export const watch = (
+  directory: string,
+  options?: FileSystem.WatchOptions & { readonly delivering?: boolean },
+) =>
   Stream.callback<FileSystem.WatchEvent, PlatformError.PlatformError>((queue) =>
     Effect.acquireRelease(
       Effect.sync(() => {
@@ -98,7 +106,14 @@ export const watch = (directory: string, options?: FileSystem.WatchOptions) =>
               }),
             ),
           );
-        const worker = new Worker(workerSource, { eval: true, argv: [directory] });
+        const worker = new Worker(workerSource, {
+          eval: true,
+          argv: [
+            directory,
+            ...(options?.recursive === true ? ["recursive"] : []),
+            ...(options?.delivering === true ? ["delivering"] : []),
+          ],
+        });
         worker.unref();
         worker.on("message", (message: WatchMessage) => {
           if (message._tag === "Ready") options?.onReady?.();

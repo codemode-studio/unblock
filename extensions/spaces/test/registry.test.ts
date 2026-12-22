@@ -3,14 +3,34 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
 import { SpaceId } from "../src/model.ts";
 import * as SpaceRegistry from "../src/registry.ts";
 import type { SocketState } from "../src/socket.ts";
+
+const files = FileSystem.layerNoop({
+  makeDirectory: (path) => Effect.sync(() => void NodeFS.mkdirSync(path, { recursive: true })),
+  watch: (path) =>
+    Stream.callback((queue) =>
+      Effect.acquireRelease(
+        Effect.sync(() =>
+          NodeFS.watch(path, (_event, name) => {
+            if (name !== null) Queue.offerUnsafe(queue, { _tag: "Update", path: name });
+          }),
+        ),
+        (watcher) => Effect.sync(() => watcher.close()),
+      ),
+    ),
+});
+
+const withFiles = <A, E>(effect: Effect.Effect<A, E, FileSystem.FileSystem | Scope.Scope>) =>
+  Effect.scoped(Effect.provide(effect, files));
 
 const temps: Array<string> = [];
 
@@ -31,7 +51,7 @@ describe("spaces registry", () => {
     const home = makeHome();
     const id = SpaceId.make("work");
     await Effect.runPromise(
-      Effect.scoped(
+      withFiles(
         Effect.gen(function* () {
           const probes = yield* Queue.unbounded<SocketState>();
           let state: SocketState = "stopped";
@@ -77,7 +97,7 @@ describe("spaces registry", () => {
     const states = new Map<string, SocketState>([["default", "listening"]]);
 
     const result = await Effect.runPromise(
-      Effect.scoped(
+      withFiles(
         Effect.gen(function* () {
           const registry = yield* SpaceRegistry.make({
             home,
@@ -154,7 +174,7 @@ describe("spaces registry", () => {
     const home = makeHome();
     NodeFS.mkdirSync(NodePath.join(home, "spaces", "design-lab"), { recursive: true });
     await Effect.runPromise(
-      Effect.scoped(
+      withFiles(
         Effect.gen(function* () {
           const registry = yield* SpaceRegistry.make({
             home,
@@ -186,7 +206,7 @@ describe("spaces registry", () => {
     const home = makeHome();
     NodeFS.mkdirSync(NodePath.join(home, "spaces", "work"), { recursive: true });
     const refused = await Effect.runPromise(
-      Effect.scoped(
+      withFiles(
         Effect.gen(function* () {
           const registry = yield* SpaceRegistry.make({
             home,
@@ -211,7 +231,7 @@ describe("spaces registry", () => {
     const home = makeHome();
     NodeFS.writeFileSync(NodePath.join(home, "spaces.json"), "{corrupt json");
     const err = await Effect.runPromise(
-      Effect.scoped(
+      withFiles(
         Effect.gen(function* () {
           const registry = yield* SpaceRegistry.make({
             home,
@@ -229,7 +249,7 @@ describe("spaces registry", () => {
   it("refuses removing a space while managed Git worktrees remain under data/threads/worktrees", async () => {
     const home = makeHome();
     const err = await Effect.runPromise(
-      Effect.scoped(
+      withFiles(
         Effect.gen(function* () {
           const registry = yield* SpaceRegistry.make({
             home,

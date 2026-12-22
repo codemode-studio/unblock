@@ -29,6 +29,7 @@ const watchUntilEnd = (afterReady: () => void) =>
       const ready = yield* Deferred.make<void>();
       const fiber = yield* WorkerWatch.watch(folder, {
         recursive: true,
+        delivering: true,
         onReady: () => Deferred.doneUnsafe(ready, Exit.void),
       }).pipe(Stream.runDrain, Effect.exit, Effect.forkChild);
       yield* Deferred.await(ready);
@@ -64,6 +65,7 @@ describe("WorkerWatch", () => {
         const ready = yield* Deferred.make<void>();
         const fiber = yield* WorkerWatch.watch(folder, {
           recursive: true,
+          delivering: true,
           onReady: () => Deferred.doneUnsafe(ready, Exit.void),
         }).pipe(
           Stream.filter((change) => change.path === path),
@@ -91,6 +93,7 @@ describe("WorkerWatch", () => {
         const ready = yield* Deferred.make<void>();
         const fiber = yield* WorkerWatch.watch(link, {
           recursive: true,
+          delivering: true,
           onReady: () => Deferred.doneUnsafe(ready, Exit.void),
         }).pipe(
           Stream.filter((change) => change.path === "extension.json"),
@@ -158,6 +161,7 @@ describe("WorkerWatch", () => {
           const ready = yield* Deferred.make<void>();
           yield* WorkerWatch.watch(folder, {
             recursive: true,
+            delivering: true,
             onReady: () => Deferred.doneUnsafe(ready, Exit.void),
           }).pipe(Stream.runDrain, Effect.forkScoped);
           yield* Deferred.await(ready);
