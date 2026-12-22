@@ -13,33 +13,6 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # macOS is a required check, so the workflow can't use paths-ignore: a
-  # workflow that never starts leaves the check pending. A job skipped by its
-  # `if` passes instead. The other jobs run for every change: the format check
-  # reads Markdown too, and unaffected tests replay from the task cache.
-  changes:
-    name: Changed files
-    if: github.event_name == 'pull_request'
-    runs-on: blacksmith-2vcpu-ubuntu-2404
-    permissions:
-      pull-requests: read
-    outputs:
-      code: ${{ steps.files.outputs.code }}
-    steps:
-      - id: files
-        uses: actions/github-script@v8
-        with:
-          script: |
-            const docs = /(\.md$|^assets\/|^\.agents\/|^\.claude\/|^LICENSE)/;
-            const files = await github.paginate(github.rest.pulls.listFiles, {
-              ...context.repo,
-              pull_number: context.payload.pull_request.number,
-              per_page: 100,
-            });
-            const code = files.some((file) => !docs.test(file.filename));
-            core.info(`${files.length} files, code changed: ${code}`);
-            core.setOutput("code", code);
-
   # These read the source and give the same answer on every platform, so they run on one.
   checks:
     name: Checks
@@ -49,7 +22,7 @@ jobs:
       - uses: oven-sh/setup-bun@v2
       - uses: ./.github/actions/setup
         with:
-          task-cache: "true"
+          task-cache: checks
       - name: Upstream commits
         id: upstream
         run: |
@@ -82,24 +55,29 @@ jobs:
         run: vp run port verify
 
   linux:
-    name: Linux (${{ matrix.arch }})
+    name: Linux (${{ matrix.arch }}, ${{ matrix.suite.name }})
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - arch: x86_64
-            runner: blacksmith-32vcpu-ubuntu-2404
-          - arch: arm64
-            runner: blacksmith-32vcpu-ubuntu-2404-arm
-    runs-on: ${{ matrix.runner }}
+        arch: [x86_64, arm64]
+        suite:
+          - { name: cli 1, vcpus: 32, tests: "@unblock/cli#test --shard=1/2" }
+          - { name: cli 2, vcpus: 32, tests: "@unblock/cli#test --shard=2/2" }
+          - {
+              name: packages,
+              vcpus: 16,
+              tests: "--filter !@unblock/cli --filter !@unblock/monorepo test",
+            }
+    runs-on: blacksmith-${{ matrix.suite.vcpus }}vcpu-ubuntu-2404${{ matrix.arch == 'arm64' && '-arm' || '' }}
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
         with:
-          task-cache: "true"
+          task-cache: ${{ matrix.suite.name }}
       - name: Tests
-        run: vp run test
+        run: vp run --cache --parallel --concurrency-limit 2 ${{ matrix.suite.tests }}
       - name: Port-only tests
+        if: matrix.suite.name == 'packages'
         env:
           PORT_TESTS_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
@@ -130,17 +108,46 @@ jobs:
       - name: Tests
         run: cargo test --locked --all-targets
 
+  # A Linux runner starts at once and a macOS one queues for minutes, so Linux restores the results
+  # of the last macOS run that passed and asks whether every test would replay from them.
+  macos-changes:
+    name: macOS changes
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    outputs:
+      tests: ${{ steps.compare.outputs.tests }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            node_modules/.vite/task-cache
+            node_modules/.vitest-cache/compile
+          key: tasks-macos-macOS-ARM64-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.run_id }}
+          restore-keys: tasks-macos-macOS-ARM64-${{ hashFiles('pnpm-lock.yaml') }}-
+      - name: Compare with the last macOS run
+        id: compare
+        env:
+          # A cached task's command holds the absolute path of the checkout it ran in.
+          MACOS_CHECKOUT: /Users/runner/_work/unblock/unblock
+        run: |
+          sudo mkdir -p "$MACOS_CHECKOUT"
+          sudo mount --bind "$GITHUB_WORKSPACE" "$MACOS_CHECKOUT"
+          cd "$MACOS_CHECKOUT"
+          vp run -r --cache --parallel --dry-run test
+          tests=$(vp run -r --cache --parallel --dry-run --json test | jq '[.plan[].steps[].cache.status | select(. != "hit")] | length')
+          echo "tests=$tests" >>"$GITHUB_OUTPUT"
+
   macos:
     name: macOS
-    needs: changes
-    # Pushes to main skip `changes` and always run.
-    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    needs: macos-changes
+    if: ${{ !cancelled() && needs.macos-changes.outputs.tests != '0' }}
     runs-on: blacksmith-12vcpu-macos-27
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
         with:
-          task-cache: "true"
+          task-cache: macos
       - name: Tests
         run: vp run test
       - name: Port-only tests
