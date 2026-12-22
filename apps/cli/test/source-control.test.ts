@@ -2162,20 +2162,12 @@ export default Extension.make({
     save("half-saved-2.zip.0b9c1f0e-6c1e-4b7e-9f3a-0d6f1a2b3c4d.tmp", 31);
     save("recent-3.zip", 29);
     save("my-notes.txt", 90);
-    save("still-open-4.zip", 90);
-    const reader = NodeFS.openSync(NodePath.join(folder, "still-open-4.zip"), "r");
     const logged = kernel.log.length;
     await kernel.run(turnOffGithub(kernel.home));
     await kernel.run(turnOnGithub(kernel.home));
     await kernel.logged("artifacts downloaded over thirty days ago", logged);
-    NodeFS.closeSync(reader);
     expect(NodeFS.readdirSync(folder).toSorted()).toEqual(
-      [
-        NodePath.basename(seen.saved.path),
-        "my-notes.txt",
-        "recent-3.zip",
-        "still-open-4.zip",
-      ].toSorted(),
+      [NodePath.basename(seen.saved.path), "my-notes.txt", "recent-3.zip"].toSorted(),
     );
   });
 

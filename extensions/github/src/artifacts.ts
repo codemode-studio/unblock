@@ -1,4 +1,3 @@
-import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs/promises";
 import * as NodePath from "node:path";
 
@@ -236,26 +235,7 @@ export const downloadArtifact = (
     };
   });
 
-/** Which of `paths` a program has open, or all of them when that cannot be told. */
-const openAmong = (paths: ReadonlyArray<string>) =>
-  new Promise<ReadonlyArray<string>>((resolve) => {
-    if (paths.length === 0) return resolve([]);
-    NodeChildProcess.execFile(
-      "lsof",
-      ["-w", "-Fn", "--", ...paths],
-      { timeout: 30_000 },
-      (error, stdout) => {
-        const told = error === null || error.code === 1;
-        const open = new Set(stdout.split("\n").map((line) => NodePath.basename(line)));
-        resolve(told ? paths.filter((path) => open.has(NodePath.basename(path))) : paths);
-      },
-    );
-  });
-
-/**
- * Deletes the archives under `folder` last downloaded or changed over thirty days ago, except
- * those a program has open.
- */
+/** Deletes the archives under `folder` last downloaded or changed over thirty days ago. */
 export const deleteOld = Effect.fnUntraced(function* (folder: string) {
   const before = (yield* Clock.currentTimeMillis) - KEPT_MS;
   const deleted = yield* Effect.tryPromise(async () => {
@@ -265,10 +245,8 @@ export const deleteOld = Effect.fnUntraced(function* (folder: string) {
       .map((entry) => NodePath.join(entry.parentPath, entry.name));
     const times = await Promise.all(saved.map((path) => NodeFS.stat(path)));
     const old = saved.filter((_, index) => (times[index]?.mtimeMs ?? before) < before);
-    const open = await openAmong(old);
-    const unused = old.filter((path) => !open.includes(path));
-    await Promise.all(unused.map((path) => NodeFS.rm(path, { force: true })));
-    return unused.length;
+    await Promise.all(old.map((path) => NodeFS.rm(path, { force: true })));
+    return old.length;
   }).pipe(Effect.orElseSucceed(() => 0));
   if (deleted > 0) {
     yield* Effect.logDebug(`Deleted ${deleted} artifacts downloaded over thirty days ago`);
