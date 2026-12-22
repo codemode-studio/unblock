@@ -2,7 +2,7 @@
 
 Read this before you draw anything that is Unblock's window or shows it: a view in an extension, a feature crate in the app, a screen in the Paper file "Unblock", or an HTML prototype of a screen. It holds the judgment and the decisions already made. Exact measurements live in Paper and token values live in code; this file says where, and what to do when they are silent.
 
-Every rule here is written so it can be checked against a screenshot. When you add one, write it the same way: "A thread row is one line" can be checked, "keep the sidebar clean" cannot.
+Write rules a screenshot or a short recording can prove. “A thread row is one line” and “Opening its menu keeps the title in place” both pass that test.
 
 ## Scope
 
@@ -119,17 +119,18 @@ Use Geist for interface text and Geist Mono for references, branches, paths, com
 - These are the only sizes, plus the headings of a reply (20 / 28, 17 / 24, 15 / 22 and 14 / 20 at 600) and its table (13 / 20). `label` in `apps/app/views/view.js` names each one, so a view names a style and never writes a size, and every window test checks the frames it draws against this list. Nothing is smaller than 11, except the letter on a tile, which is part of the mark and not text to read: 10 / 12 at 700 on a project tile, 10 / 12 at 600 on a bot avatar.
 - Everything is sentence case, section labels included. No all-caps labels.
 - A title that does not fit is cut with an ellipsis on one line. It never wraps a row to two lines and never shrinks.
+- In a detail view, wrap long paths and URLs within the value column. Allow a break inside a long segment so the end stays readable and the text clears the right padding. Copy returns the original value.
 
 ### Space, shape and elevation
 
 - **Space** is a 4px base: 4, 8, 12, 16, 24, 32. Inside a control, a row or a dialog, 2, 6, 10 and 20 fit too.
-- **Radius** tokens: `xs` 2, `sm` 4, `md` 6, `lg` 8, `xl` 10, `panel` 12. Every corner is a token or, for a circle or pill, half its height; no other value. These are the default theme’s. A theme can set its own while a window is open, so read a token as you draw and never keep one in a constant.
-  - `panel` 12: a panel, a card (tool, plan, code block, page card), the composer, a message bubble, and every floating surface (menu, popover, dialog, toast).
+- **Radius** starts with the current theme’s tokens. The defaults are `xs` 2, `sm` 4, `md` 6, `lg` 8, `xl` 10 and `panel` 12. Read them as you draw so a theme switch updates the open window. Circles and pills use half their height.
+  - `panel` 12: a panel, a card (tool, plan, code block, page card), the composer, a message bubble, a menu, a popover, a dialog or a toast.
   - `xl` 10: a card in the sidebar, and nothing else.
-  - `lg` 8: a button or icon button at any size, a select, an input, a tab track, a row, a menu row.
-  - `md` 6: a table in a reply, a segment or tab inside a track, a row inside a sidebar group card, a tile above 16.
+  - `lg` 8: a button or icon button at any size, a select, an input, a tab track, a standalone row.
+  - `md` 6: a table in a reply, a tooltip, a tile above 16.
   - `sm` 4: a tile at 16 and smaller, a keycap, a badge or chip, inline code in the composer.
-- **A shape inside another is concentric:** its inset is the same on every side, and its radius is the outer radius minus that inset. A row's hover shape inside a sidebar card is inset 2 at radius 8, a menu row inside a menu's 4 of padding is 8, and a tab inside a track's 3 is 5.
+- **Concentric corners** have an even inset. Derive the inner radius with `max(0, outer radius − inset)`. In the default theme a menu row uses 12 − 4 = 8 and a tab uses 8 − 3 = 5. A sidebar card’s row uses 10 − 2 = 8. Inside a nested group it uses 8 − 2 = 6.
 - **Elevation** uses a 0.5px edge at 10% opacity in light mode and 13% in dark mode. Controls (`button`, `primary`, `track`, `input`) draw it inside their box, so a control fills its exact height with or without a ring. Other surfaces draw it outside. Dark surfaces also have a top highlight of 0.5px. Keep clipping on inner content so the outer shadow can paint.
 
   | Shadow                        | Use                                       | Offset / blur | Light | Dark |
@@ -147,58 +148,77 @@ Use Geist for interface text and Geist Mono for references, branches, paths, com
 
 Measure horizontally from one click target to the next. Ignore rings, shadows and transparent pixels inside the target. Choose the gap by what the controls do together.
 
-| Gap | Use                                                                                            | Examples                                                                          |
-| --- | ---------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| 4px | Actions in a compact toolbar, hover row or dialog footer                                       | Inbox Sort, Filters and Refresh · Snooze and Settle · Cancel and Save             |
-| 8px | Independent controls in Settings, standalone page actions and the break between toolbar groups | Space and machine selectors · Account actions and Refresh · Share and Add machine |
+| Gap | Use                                                                                            | Examples                                                                             |
+| --- | ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| 4px | Actions in a compact toolbar, hover row or dialog footer                                       | Inbox Sort, Filters and Refresh · Snooze and Settle · Cancel and Save                |
+| 8px | Independent controls in Settings, standalone page actions and the break between toolbar groups | Space and machine selectors · Account actions and Refresh · Share and Set up machine |
 
 Use `toolbarActions` for each compact group and `toolbarLayout.groupGap` between groups. Native Markdown and preview headers use `view::toolbar_actions` for the same 4px gap. Keep the title 8px from the actions.
 
-Use `settingsControls` for adjacent controls in a settings row. Keep the row’s leading icon and text outside that group. Use `dialogActions` for a dialog footer, even inside Settings.
+Use `settingsControls` for adjacent controls in a settings row. Keep the row’s leading icon and text outside that group. Pass dialog actions to the shared footer, even inside Settings.
 
 Keep the gap when space runs out. Move actions to a second row before they clip. A button’s icon and label, a segmented track and the sidebar’s leading slot each have their own internal spacing.
 
-### Buttons
+### Controls
 
 - **Primary:** fill `surface-inverse`, label and icon `text-on-inverse`, with the `primary` shadow. It is the one creating action of a page ("Share", "Add extension") or of a box ("Create", "Build"). A header has at most one.
-- **Destructive:** use ghost buttons with `status-danger` icons and labels, including confirmations. Keep the background transparent and omit the ring at rest. On hover use `surface-hover`. Keep the trash button’s target 32px square. Reset stays neutral, with a plain `icon-base` arrow for inline resets.
+- **Destructive:** use ghost buttons with `status-danger` icons and labels, including confirmations. Keep the background transparent and omit the ring at rest. On hover use `surface-hover`. Reset stays neutral, with a plain `icon-base` arrow for inline resets.
 - **Neutral:** fill `surface-hover`, label `text-strong`, with the `button` shadow. Everything else that needs to look like a button.
 - **Icon button:** a square with no fill at rest and `surface-hover` under the pointer, the icon in `icon-base`.
-- Buttons, selects and fields side by side share one height, including icon buttons such as reset, refresh and dismiss: 32px in settings rows and page headers, 28px in toolbars and dialog footers. Only a control inside another, such as a tab’s close button or a field’s clear button, is smaller.
-- Use 32px buttons for page actions. Use small 28px buttons in dialogs. Fit each action to its content and align the footer actions to the right. Keep titlebar icons, thread toolbar actions and composer triggers at 28px. The space switcher, Usage, Update and Developer tools buttons fill the 28px sidebar footer.
-- **Empty state:** a page, pane or list with nothing in it shows `emptyState`: the symbol on a fanned tile, a title, and the action that fills it. Add a detail line only when the title doesn’t say what belongs there. Hide controls that need content, such as search. Menus, pickers and one-line sections keep a short text.
-- Keep the workspace and controls in place during reads. Retain the last valid values for the same selection and disable unsafe actions until checks pass. Never show spinners or loading text. Show the consequence of a destructive action as soon as its dialog opens.
-- Keep a refusal in its dialog. If the thread is already gone, show a dismissible toast over the conversation. Name the worktree and offer Open folder when its location is known.
+- Size the whole row together, including icon targets for reset, refresh, remove and dismiss. Use 32px for settings rows and page actions, 28px for toolbars, dialog actions, titlebar buttons, composer triggers and the sidebar footer. Text buttons fit their label. Icon targets are square. A control inside another, such as a tab’s close button, can be smaller.
+- A click anywhere inside a field focuses it, including the blank area below the last line of a textarea. Show read-only values as text. Keep an inline link’s target on the link.
+- Use the shared tooltip (`withTooltip`) on buttons and identifying icons. On hover or focus, name the action or identify the object, such as the machine behind a project’s machine icon. Use `surface-inverse`, `text-on-inverse` and an arrow. Open above the target by default and flip at the window edge.
 - Standalone buttons, selects, and tab tracks share a 32px height, 8px corners and the half-pixel ring. Neutral buttons and selects have 12px horizontal padding. Use the `track` shadow on the dark track and the `raised` shadow on the active tab.
-- The active tab is 26px high with 5px corners, inset 3px from the track so the dark track shows between their rings. Leave 2px between tab faces and keep their click targets touching. Vertical tabs use a 32px-wide track and 26px square faces. Use the vertical track for the model picker’s provider rail.
-- Panel tabs keep their width and scroll horizontally with a wheel or trackpad. Fade the clipped edges and hide the scrollbar. Keep the new tab, expand and collapse buttons fixed. Reveal the active tab and its close button on selection, rename and resize.
-- Issue and pull request headers keep one primary action (Start thread or View diff) beside the same trailing ellipsis menu, even at the minimum panel width. Put composer actions, tracker links and copy shortcuts in that menu.
-- A split button keeps its most likely action on the face and the rest in its menu ("Start thread" holds Current checkout and New worktree).
+- The active tab is 26px high with 5px corners in the default theme, inset 3px from the track so the dark track shows between their rings. Leave 2px between tab faces and keep their click targets touching. Vertical tabs use a 32px-wide track and 26px square faces. Use the vertical track for the model picker’s provider rail.
+- A labelled button that opens a menu ends in a chevron. A split button keeps its most likely action on the face and the rest behind the chevron (“Start thread” offers Current checkout and New worktree).
+
+### Empty, waiting and failed states
+
+- Use `emptyState` for an empty page, pane or list. Show a symbol on a fanned tile, a title and the action that fills it, if one exists. Hide search when there is nothing to search. Menus, pickers and one-line sections use a short label.
+- Show what’s missing. In Inbox, offer Browse extensions if there’s no source and Add project if there’s no project. If filters hide every result, keep the filters and offer Clear filters. Reserve “All clear” for a caught-up inbox.
+- Keep the workspace and controls in place during reads. Retain the last valid values for the same selection and disable unsafe actions until checks pass. Omit spinners and loading text. A refresh must never flash an empty state or replace the current selection with a late reply for another one.
+- Show the consequence of a destructive action as soon as its dialog opens. Keep a refusal in that dialog. If the thread is already gone, show a dismissible toast over the conversation. Name the worktree and offer Open folder when its location is known.
+
+### Dialogs
+
+- Use `dialog` for confirmations and forms alike. Center it over a scrim on `surface-floating` with one 14/18 medium title (19/25 in Setup), a close button and 20px side padding. Group header actions with Close and line up the close glyph with the right edge of the content.
+- Pass actions through `footerLeft` and `footer`, even with a custom header or a full-width body. Keep the 52px footer below a rule while the body scrolls. Leave space above the rule so the last field’s ring stays visible. The taller header and footer on Components › Pages › Settings dialogs are stale.
+- Align a separate destructive action with the left edge of the fields. Put Cancel and the confirming action on the right, 4px apart. A delete confirmation ends in Cancel and Delete. If two actions have the same outcome, keep one.
 
 ### Settings
 
+- The Settings container owns the 36px side insets and the 36px below the last item at the end of the scroll. Keep the first and last rows’ rings visible on every page.
+- The space and machine selectors in the header affect the current Settings page. Stay on that page and leave the workspace alone. “All spaces” edits shared values. “All machines” shows “Mixed” when values differ and lets the user inspect each machine’s value.
+- Show the reset arrow only when the selected scope has an override to clear. Reset restores inheritance and removes the arrow. An explicit choice of None can override an inherited fallback.
 - On a two-line row, align the avatar or logo with the first line. Keep the trailing action centered on the row.
 - Separate settings groups with the muted section labels used in Threads. Use 13/18 at weight 500 in `text-weak` for these labels.
 - Prefer one overview for settings that fit together. A project's page has three tabs: Overview, Folders and checkouts, and Scripts. Put Add checkout and Add script beside their section labels.
 - Keep single settings editable in place. Open a self-contained form with Save and Cancel in a dialog over the current page. On a project's page, use a 14/18 medium breadcrumb with a muted parent, a slash and the current project. The parent takes you back.
-- Every dialog is the shared `dialog`: centered over a scrim, on `surface-floating`, with one 14/18 medium title (19/25 in Setup), a close button and 20px side padding. Its 52px footer sits under a rule and stays visible. Align destructive actions with the left edge of the fields and Cancel and the primary action with the right, 4px apart. The taller header and footer on Components › Pages › Settings dialogs are stale.
 - Stack each script’s command below its name. Align the icon with the name and center the shortcut at the right. Add script and Edit script use a 536px dialog with a full-width command field.
 - Use the same recorder wherever people assign keyboard shortcuts. Show only the keycaps for an assigned shortcut and “Set shortcut” for an empty one. Activating either replaces it in place with a recording dot, “Record key” and an Esc keycap. Esc cancels and Backspace clears the binding. A command with several shortcuts shows each as its own keycap group, 12px apart, and the recorder sets or clears them all.
 - Use Components › Pages › Settings controls. Selects and dropdowns share the neutral button's fill, padding and ring. Text-only tabs and segmented controls share its height, radius and outer ring. Keep the dark track and raised selection.
 
 ## The window
 
-- The sidebar on `bg-weak`, 280 wide, beside one raised panel on `bg-base` with radius 12. A right panel, when open, is a second raised panel.
+- The sidebar on `bg-weak` starts 280 wide beside one raised panel on `bg-base` with radius 12. A right panel, when open, is a second raised panel.
 - The sidebar's titlebar and a page's header are both 48 high and sit on one line.
-- A thread's column is at most 744 wide. A browse page's content is at most 980 wide, centered, 36 from the top. A list and detail page puts a 440 list on the left.
+- A thread's column is at most 744 wide. A browse page's content is at most 980 wide, centered, 36 from the top. A list and detail page starts with a 440 list on the left. Drag the sidebar, Inbox split or right panel to its minimum width and keep the actions reachable.
+- Only animate the part that changed. Switching pages keeps the bot avatars still. Collapsing the sidebar keeps the header actions visible and the right panel’s ring intact throughout the move.
+
+### Right panel
+
 - The right panel holds surfaces: Browser, Terminal, Files, Gallery, Diff, Pull request and Linked items. **Paper only:** Device, Side chat and Computer. Code changes are read there, never as a card in the thread.
-- With the sidebar hidden, its toggle shows at the left of the page header, after the traffic lights.
+- Let a preview or player fill the pane. Keep it on the panel background and align the first toolbar target with the tabs above. Play supported media in place.
+- Panel tabs keep their width and scroll horizontally with a wheel or trackpad. Fade the clipped edges and hide the scrollbar. Keep the new tab, expand and collapse buttons fixed. Reveal the active tab and its close button on selection, rename and resize.
+- Disable Pull request and Linked items along with their shortcuts when the thread has no corresponding link. Keep the list tab open when a detail opens. Reuse an open tab for the same URL. Different repositories can have the same issue or pull request number.
+- Issue and pull request headers keep one primary action (Start thread or View diff) beside the same trailing ellipsis menu, even at the minimum panel width. Put composer actions, tracker links and copy shortcuts in that menu.
 
 ## Sidebar
 
 Copy the artboard "Sidebar · one line" on the Components page, then mark the open thread, bot or page as selected. Every screen shows the same sidebar.
 
 - **Titlebar:** traffic lights, the sidebar toggle, then Search and New thread on the right. Both are 28px icon buttons with no fill at rest. New thread uses the square-and-pen icon.
+- With the sidebar hidden, its toggle shows at the left of the page header, after the traffic lights.
 - **Navigation:** Inbox and Machines, each 30 high and 4 apart, with a count badge when it has one. **Paper only:** Automations sits between them.
 - **Bots:** rows when expanded (a 22 avatar, the name, a status icon), a stack of avatars when collapsed. Always visible. Collapsing flies each avatar from its row into the stack while the names fade and the block closes; expanding flies them back.
 - **Sections:** Pinned, Active, Working, Snoozed, Settled, in that order, each with a count. From Working down they sit at the bottom. Snoozed (moon) and Settled (check in a circle) collapse to one line at the bottom.
@@ -220,11 +240,12 @@ Copy the artboard "Sidebar · one line" on the Components page, then mark the op
 - **Bot avatars** are round with the same gradient as colored tiles. Keep the 22-pixel avatar and its 26-pixel working ring identical in the list and collapsed stack. The blue ring is 1 pixel wide with a 1-pixel gap. The row highlight shows selection.
 - **Needs you is an icon on the row.** It is never its own section.
 - **A thread group** is a faintly filled card with a header (stack icon, name, chevron, most urgent status, count) above one-line rows. Collapsed, it shows only the header. A thread stays in its group while it works. Keep the hover and selection fills 2 pixels inside the card, including below the last row. Inside an open project, an open group uses `surface-1` with a `border-weak` hairline at the project's row edges. The nested card has radius 8 and its rows use radius 6 and 6 pixels of horizontal padding to keep the project's columns aligned. A closed group inside a project is a plain row.
-- **Hovering a row** opens a floating card: title, repository, machine, branch, worktree, model, then linked pull requests.
+- **Hovering a thread row** opens a floating card with title, repository, machine, branch, worktree, model, then linked pull requests. Keep the title and leading icon in place when actions replace metadata. Opening the menu keeps the trigger highlighted. Clicking it again closes the menu without flashing it open.
 - **Footer.** Show only the current space’s 22-pixel tile and the chevron on the left. Show its name on hover. List all spaces in the menu, mark the current one and show attention dots beside spaces that need you. Usage follows the switcher. Update sits at the far right. When enabled, Developer tools sits 4px to its left. On a test kernel the code icon uses `status-warning`. Settings lives in the spaces menu.
 
 ## Menus
 
+- The command palette opens with actions for the current context, each with its icon, then recent threads and more actions. Keep Navigate, Select and Close visible below the scrolling results. In a submenu, the Esc hint changes to Back.
 - Dropdowns and submenus have 4px of outer padding. Give each row 6px of horizontal padding so content sits 10px from the menu edge. Search fields and headings in a menu share that edge. In the model picker, measure from the divider beside the provider rail.
 - A menu is grouped by what its items act on, with a divider between groups: finding in the thread; its attention (pin, unread, snooze, settle); its name and place; where it goes (another machine, copy); delete last, in `status-danger`.
 - Every item leads with its 15 icon in a slot as wide as the menu’s widest one (16, or 18 beside space tiles), so titles share one line, and a label names the thing it acts on: "Pin thread", "Rename thread". Delete is just "Delete". A submenu of times or choices has no icons.
@@ -235,7 +256,7 @@ Copy the artboard "Sidebar · one line" on the Components page, then mark the op
 - Delete asks first, in place of the menu, naming the thread and what goes with it; Cancel and Delete are its only actions.
 - **Paper only:** Move to project is a submenu of the projects, the current one checked.
 - Continue on another machine replaces the menu like Delete: the linked machines, one that can't take the thread greyed with the reason under its name, what moving sends, and Cancel and Move to <machine>. A moved thread's composer becomes one line naming where it continues.
-- The chosen item of a menu or dropdown carries a check at its right in `text-interactive`, never a dot before its icon.
+- Mark a menu or dropdown selection once, with a check on the right in `text-interactive`. Omit “Current” buttons and leading dots. A recommendation is separate. In Effort, “Default” stays beside the provider’s recommendation when the check moves.
 - Closing a composer's menu, by a choice or Escape, puts focus back in its field, so typing goes on.
 
 ## Thread
@@ -262,8 +283,9 @@ Copy the artboard "Sidebar · one line" on the Components page, then mark the op
 - Center the composer in an empty conversation. In New thread, center it together with the project and checkout controls below it. Omit checkout controls for No project. On Send, show the submitted message immediately and move the composer to the bottom. Keep it visible while the thread opens and disable repeat submission until the kernel replies.
 - When the selected thread is deleted, open New thread with No project selected. Preserve unsent text alongside any existing draft. A disconnect or a thread moving off the current sidebar page must keep the conversation open.
 - **Model picker:** the rail starts with Presets (a bookmark), followed by providers. A preset shows the provider icon, model, effort and mode. ⌘1 to ⌘9 select presets in list order. Cap the catalog at nine model rows (328px with search). Scroll longer lists and reveal the selected model on reopen. The footer shows only the options the model supports. Effort and Speed use equal-width 32px selects with 12px outer padding and a 10px gap. Keep the label on the left and the current value and chevron on the right. Open the menu 6px above its control with the current choice checked and focused. In the composer, keep the provider logo, model name and effort text. Show each active mode as its icon alone, without a separator. Keep mode names in the accessible label and picker.
+- **Model choices** use the same picker in Setup, Settings, bots and the composer. Show applicable presets, effort and speed on first open. Hiding a model removes it from new choices immediately, including in the preset editor. Keep an existing selection identifiable. Offer to save a preset only if the configuration is new.
 - **Providers:** keep the list on the left and the selected provider’s settings on the right. Both panes are 500px high. Scroll extra presets within their list so adding a preset keeps the provider panes and model defaults in place. Show the logo, name, version and plan or sign-in status once in the list. Start the scrolling pane with the Enabled switch, followed by account settings, Runtime and Models. Mask personal account details. Each model has a drag handle and a “Show in picker” switch. Hidden models stay in Settings. Reordering models leaves preset shortcuts unchanged.
-- **Presets** belong directly below the provider split. Reuse the model picker’s rows with a drag handle, shortcut, model, effort, mode and delete button. Dragging a preset changes its shortcut in both places. Keep Add preset in the section header. Show Use shared presets beside it when the space has its own list. Follow Presets with a New threads section containing separate Default model and Fallback model rows. Choose a space in the Settings header to override its values, or choose Machine defaults to edit the shared values. Resetting a space override restores inheritance. Choosing None as the fallback disables even an inherited fallback.
+- **Presets** belong directly below the provider split. Reuse the model picker’s rows with a drag handle, shortcut, model, effort, mode and delete button. Dragging a preset changes its shortcut in both places. Keep Add preset in the section header. Show Use shared presets beside it when the space has its own list. Follow Presets with New threads (Default model and Fallback model), then Text generation. Setup uses the same choices after connecting providers.
 - **Access picker:** Ask for approval, Accept edits, Approve for me, Full access. Full access is in `status-warning`.
 - **Turns rail** (**Paper only**): on the right edge of the transcript, one bar of the same size per message, the turns in view brighter with a thin accent line beside them.
 - **Rich content** renders in the thread: images, HTML previews, diagrams, tables, code and diffs.
@@ -278,11 +300,10 @@ Copy the artboard "Sidebar · one line" on the Components page, then mark the op
 - **List row:** a bare 16 icon, a title, a second line, and a status line. The selected row is raised.
 - **Detail:** a detail title with its actions at the right, segmented tabs, then labelled groups of rows, each row a 16 icon, a name and its value at the right.
 - **Gallery** is a grid of a thread's media, newest first, with its other files listed under a second tab. A tile crops its image and names it in a tooltip. Anything without an image shows its icon and name. A deleted file keeps its tile or row and says “Unavailable”. An item opens in place of the grid, with Show in thread and Copy path in its footer. A recording plays there: a neutral play button beside its waveform, which is also the seek bar, with the time played and the length below. Leaving it stops it.
-- **Linked items** groups issues and pull requests, including pull requests linked from issues. Keep the list tab open when a row opens a separate tab. Reuse an open tab for the same URL. Different repositories can have the same issue or pull request number.
-- **Inbox** keeps its source filters and list. Use the same issue and pull request details as Linked items in the selected item pane.
-- **Inbox** is a feed from integrations (issues, pull requests, mentions), never agents' questions, which stay on their threads. A row shows the source's icon, its reference, the title, a reason chip, and "In a thread" when it is being worked on.
+- **Linked items** groups issues and pull requests, including pull requests linked from issues. Reuse the same detail view in the right panel and the selected item pane in Inbox.
+- **Inbox** is a feed from integrations (issues, pull requests, mentions). Agents’ questions stay on their threads. Keep the list and filters in place when opening a detail. Offer only the sort and filter options the source supports. A row shows the source's icon, its reference, the title, a reason chip, and "In a thread" when it is being worked on.
 - **Automations** (**Paper only**; in the app a bot's inspector lists its routines): a row has a trigger icon, a name, a "when · where" line, the last run's status and a switch. Detail has Settings and Runs; Runs shows a red dot after a failure.
-- **Machines:** List and Map tabs and a "Share" button. Show access levels as compact icon tabs with the selected name. One invitation works without choosing a device type. Share opens with its link and QR code ready, makes them again when the access level changes or they expire, and asks for nothing unless the route has no address or the user revoked the link. Every machine card and device row has a "⋯" menu, so the list can do what the map does. A selection's details float in a card beside the selected machine or link, and the map fills the page. An expired link says so in `status-warning`.
+- **Machines:** List and Map tabs, Share and Set up machine. Set up machine offers a pairing link or SSH. A linked card shows the route that answered during pairing. Show access levels as compact icon tabs with the selected name. One invitation works without choosing a device type. Share opens with its link and QR code ready, makes them again when the access level changes or they expire, and asks for nothing unless the route has no address or the user revoked the link. Use the "⋯" menu for actions such as Routes, Relink and Unlink machine. A selection's details float in a card beside the selected machine or link, and the map fills the page. An expired link says so in `status-warning`.
 - **Extensions** opens in a modal. Add extension offers Local folder, Git URL and GitHub repository. Each opens a dialog for that source. Imports start disabled. Show compact cards, a name over a one-line description, in sections, with a switch or Install. Installed has three tiers: Always on (no switch), Built in (a switch), Added by you (a switch and a "⋯" menu with Check extension, Record change, Copy path and Remove). Remove asks first and is undone from Changes. A "Modified" state with "Reset to original" waits until the status reports a space copy shadowing a built-in.
 - **A bot** is managed from one screen: the chat and an inspector. There is no bot home page, no description, and the inspector does not show the model.
 
@@ -297,8 +318,8 @@ Copy the artboard "Sidebar · one line" on the Components page, then mark the op
 ## Words
 
 - **The vocabulary:** thread, run, bot, machine, space, extension, settled. Not session, environment, profile or archived. A thread is settled or deleted, and a project is kept or removed; neither has an archive.
-- A control is named for what it does: "Copy link", "Start thread", "Add machine", "Reset to default".
-- Before adding helper text, a subtitle, a tooltip or a toast, change the UI until the labels say it. Explanatory text is for a cost the user cannot undo, a step they must do first, or a format an input requires.
+- A control is named for what it does: "Copy link", "Start thread", "Set up machine", "Reset to default".
+- Before adding helper text, a subtitle or a toast, change the UI until the labels say it. Explanatory text is for a cost the user cannot undo, a step they must do first, or a format an input requires. Omit internal IDs and progress or completion messages that repeat a visible state.
 - No counter in front of a heading or a label. Number only the steps of a process.
 - Ages and durations are short: 12m, 2h, 1d, 1h 52m.
 - The command in copy is `un`.
@@ -337,8 +358,8 @@ Each was tried and rejected. When a design reaches for one, rework the part so i
 - **In Paper:** use the file's tokens as CSS variables, put a new component on the Components artboard for the place it lives, and copy an existing part before drawing one. Screens are 1440 by 900.
 - **In a prototype:** keep the surrounding app recognizable by building on the real sidebar and frame. Show labelled options side by side when the direction is not settled here.
 - **In the native catalog:** run `cargo run --locked --example components` from `apps/app`. Add each implemented component and its variants to [the standalone example](apps/app/examples/components/) using the same helpers as the app.
-- **In a view:** name tokens and node properties only. A need the contract lacks becomes a token, a slot or a reusable node in `packages/contracts`, and Paper gets the same token.
-- **Before handing back:** look at the result at full size. Check that a long title is cut and does not wrap, that icons and trailing items share a vertical line across rows, that every string you added is needed, and that nothing in "Refuse these" came back.
+- **In a view:** start with the component in `apps/app/views/view.js` or the owning extension. Give it content and actions. Let it own spacing, shape, focus and interaction. Add variants there and check for hand-built copies in other extensions. A missing primitive belongs in `packages/contracts`. Add new tokens to the theme and Paper too.
+- **Before handing back:** compare the affected screens at full size and minimum width, in light and dark. Use a long title and enough rows to scroll to both ends. Check all four edges, the first and last rings, icon columns and trailing actions. Try hover, keyboard focus, open, dismiss and reopen. Remove unnecessary copy and check “Refuse these”.
 - **Measure, don't eyeball.** Read the artboard's numbers from Paper (padding, gap, radius, size), draw the outer and inner edges over a snapshot of the app at 2x, and compare it with the artboard part by part. An edge, gap or radius that differs from Paper is a bug unless this file decided it. Something that opens, closes or moves is checked frame by frame, not only where it lands.
 - **A visual bug becomes a rule.** When a review finds one, the fix adds the rule here or on the Components page, and to the app's geometry test, so the same kind of bug fails a test next time.
 
