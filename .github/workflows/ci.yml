@@ -124,6 +124,7 @@ jobs:
         run: |
           run=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=macos-tasks" \
             --jq 'first(.artifacts[] | select(.expired | not)).workflow_run.id // empty')
+          echo "Last macOS results: ${run:-none}"
           if [ -n "$run" ]; then
             gh run download "$run" --name macos-tasks --dir node_modules/.vite/task-cache
           fi
