@@ -14,11 +14,12 @@ fn management_extensions_protect_required_entries_and_review_only_the_selected_c
     let list = next_page_rpc(&rx, "extensions.list");
     let changes = management_stream(&rx, "extensions.changes");
     no_loading_text(&rt, "opening extensions");
+    let folder = "/home/user/.un/spaces/default/extensions/averylongunbrokenextensionfoldername";
     let mut terminal = json!({"id":"terminal","source":"builtin","name":"Terminal","version":"1.0","path":"/private-sample/terminal","state":"active","enabled":true,"canDisable":true});
     let entries = json!([
         {"id":"threads","name":"Threads","source":"builtin","version":"1.0","path":"/private-sample/threads","state":"active","enabled":true,"canDisable":false},
         terminal,
-        {"id":"private-sample","name":"private-sample","source":"space","version":"1.0","path":"/private-sample/local","state":"active","enabled":true,"canDisable":true}
+        {"id":"private-sample","name":"private-sample","source":"space","version":"1.0","path":folder,"state":"active","enabled":true,"canDisable":true}
     ]);
     reply(&mut rt, &list, entries);
     let mut change = json!({"id":"private-sample-change","title":"private-sample-title","extension":"private-sample","added":8,"removed":1,"reviewed":false,"at":"2026-01-01T12:00:00Z"});
@@ -63,11 +64,18 @@ fn management_extensions_protect_required_entries_and_review_only_the_selected_c
     reply(
         &mut rt,
         &check,
-        json!({"problems":[{"file":"/private-sample/local/src/index.ts","line":14,"message":"private-sample-diagnostic"}]}),
+        json!({"problems":[{"file":format!("{folder}/src/index.ts"),"line":14,"message":"private-sample-diagnostic"}]}),
     );
     assert!(rt.find("extension-menu").is_none());
     assert_eq!(rect(&rt, "extension-details")[2], 320.);
-    assert!(shows(&rt, "/private-sample/local"));
+    let path = element(&rt, "extension-details-path");
+    assert_eq!(path.text.as_deref(), Some(folder));
+    let [width, height] = path.text_size.unwrap();
+    assert!(
+        !path.text_cut && width <= path.rect[2] && height <= path.rect[3],
+        "folder text {width}×{height} clipped in {:?}",
+        path.rect
+    );
     assert!(shows(&rt, "src/index.ts:14 · private-sample-diagnostic"));
     press(&mut rt, rune::Key::Escape);
     rt.frame(0.2);

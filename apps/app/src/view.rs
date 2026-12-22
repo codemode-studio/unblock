@@ -1972,6 +1972,15 @@ fn tooltip() -> HostNode {
     .props(|p| matches!(p, "text" | "side" | "keys" | "delay" | "open" | "anchor"))
 }
 
+fn wrap_anywhere() -> HostNode {
+    HostNode::new("wrapAnywhere", |args| {
+        let [child]: [El; 1] = std::mem::take(&mut args.children)
+            .try_into()
+            .map_err(|_| "Expected one text child")?;
+        Ok(child.wrap_anywhere())
+    })
+}
+
 fn copy_text() -> HostNode {
     HostNode::new("copyText", |args| {
         let [child]: [El; 1] = std::mem::take(&mut args.children)
@@ -3616,6 +3625,7 @@ impl View {
             .node(shortcuts(keys.clone()))
             .node(record_shortcut())
             .node(drag_handle())
+            .node(wrap_anywhere())
             .node(copy_text())
             .node(tooltip())
             .node(picker.node())

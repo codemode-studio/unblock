@@ -259,6 +259,10 @@ export const ViewOpenFolder = Schema.Struct({
 });
 export type ViewOpenFolder = typeof ViewOpenFolder.Type;
 
+/** Wraps a single text child, breaking inside a word only if it cannot fit on a line. */
+export const ViewWrapAnywhere = Schema.Struct({});
+export type ViewWrapAnywhere = typeof ViewWrapAnywhere.Type;
+
 /**
  * Copies `text` to the clipboard after the child's own press. The optional `onCopied` handler
  * runs only when the clipboard accepts the text.

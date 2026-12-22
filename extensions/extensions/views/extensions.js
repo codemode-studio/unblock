@@ -27,6 +27,7 @@ const {
   segments,
   settingsControls,
   settingsSwitch,
+  wrapAnywhere,
 } = require("./view");
 const rpc = require("./rpc");
 const { ago } = require("./time");
@@ -418,11 +419,12 @@ module.exports = function createPage({ invoke, subscribe, ctx, close }) {
             label(local ? "Added by you" : "Built in", "meta", { color: "text-strong" }),
           ]),
           fact("Folder", [
-            label(entry.path, "reference", {
-              key: "extension-details-path",
-              wrap: true,
-              color: "text-weak",
-            }),
+            wrapAnywhere({}, [
+              label(entry.path, "reference", {
+                key: "extension-details-path",
+                color: "text-weak",
+              }),
+            ]),
           ]),
           entry.error
             ? fact("Last error", [
