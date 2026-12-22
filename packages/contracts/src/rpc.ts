@@ -1,3 +1,4 @@
+import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Rpc from "effect/rpc/Rpc";
 import * as RpcGroup from "effect/rpc/RpcGroup";
@@ -86,5 +87,38 @@ export class KernelRpcs extends RpcGroup.make(
   }),
 ) {}
 
-/** Newline-delimited JSON-RPC 2.0, so a client needs no Effect to speak it. */
-export const serialization = RpcSerialization.layerNdJsonRpc();
+const ndJsonRpc = RpcSerialization.ndJsonRpc();
+/** The most text held for a line whose end has not come. */
+const LINE_LIMIT = 16 * 1024 * 1024;
+
+/**
+ * Newline-delimited JSON-RPC 2.0, so a client needs no Effect to speak it.
+ * Effect's decoder searches everything it holds again for each piece of a line
+ * that arrives, which takes seconds for one of several megabytes, so it gets
+ * only whole lines here.
+ */
+export const serialization = Layer.succeed(RpcSerialization.RpcSerialization, {
+  ...ndJsonRpc,
+  makeUnsafe: (options) => {
+    const parser = ndJsonRpc.makeUnsafe(options);
+    const decoder = new TextDecoder();
+    let held: Array<string> = [];
+    let length = 0;
+    return {
+      ...parser,
+      decode: (data) => {
+        const text = typeof data === "string" ? data : decoder.decode(data, { stream: true });
+        const end = text.lastIndexOf("\n") + 1;
+        if (end === 0 && length + text.length <= LINE_LIMIT) {
+          held.push(text);
+          length += text.length;
+          return [];
+        }
+        const lines = [...held, end === 0 ? text : text.slice(0, end)].join("");
+        held = end === 0 || end === text.length ? [] : [text.slice(end)];
+        length = held[0]?.length ?? 0;
+        return parser.decode(lines);
+      },
+    };
+  },
+});
