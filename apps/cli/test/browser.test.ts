@@ -417,6 +417,10 @@ describe("browser extension", () => {
           );
           return;
         }
+        if (req.url === "/favicon.ico") {
+          res.writeHead(404).end();
+          return;
+        }
         rootRequests += 1;
         res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
         res.end(`<!doctype html>
