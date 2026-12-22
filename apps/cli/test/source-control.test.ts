@@ -863,7 +863,9 @@ describe("source control", () => {
         invoke("source-control.create", open, { ...thread, level: "auto" }),
       );
       const sent = github.requests.slice(opening);
-      const posted = sent.findIndex((each) => each.method === "POST" && each.path.endsWith("/pulls"));
+      const posted = sent.findIndex(
+        (each) => each.method === "POST" && each.path.endsWith("/pulls"),
+      );
       expect(posted).toBeGreaterThan(-1);
       expect(sent.slice(posted + 1).flatMap((each) => each.operations)).not.toContain(
         "PullRequestsByHead",
