@@ -772,10 +772,10 @@ export default Extension.make({
     yield* Presets.register;
     yield* Queue.register(drive).pipe(Effect.provideContext(services));
     yield* Search.register(drive).pipe(Effect.provideContext(services));
-    yield* Media.register(drive).pipe(Effect.provideContext(services));
     yield* Delegation.register(drive).pipe(Effect.provideContext(services));
     yield* Fork.register(drive).pipe(Effect.provideContext(services));
     const folders = yield* GitFolders.register.pipe(Effect.provideContext(services));
+    yield* Media.register(drive, folders).pipe(Effect.provideContext(services));
     yield* offerWorkspaces(machine, secrets.keepOut).pipe(Effect.provideContext(services));
     yield* Projects.register(folders, isListedProject).pipe(Effect.provideContext(services));
     yield* Handoff.register({

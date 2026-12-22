@@ -866,7 +866,7 @@ function locateImages() {
 }
 
 function showsFile(item) {
-  if (item.kind !== "event") return false;
+  if (item.kind !== "event") return item.done === true;
   const { type, payload } = item.event;
   if (type === "run.updated") return payload.status === "rolled_back";
   if (type !== "turn-item.updated") return false;
@@ -893,7 +893,7 @@ function resolveJump() {
 }
 
 function gallery(input) {
-  if (!media || (media.stale && !media.key)) listMedia();
+  if (!media || ((media.stale || !media.open) && !media.key)) listMedia();
   media.open = true;
   if (reader && !reader.gallery) reader = null;
   return galleryView({
@@ -916,6 +916,7 @@ function gallery(input) {
 
 function panel(view, input) {
   const { threadId, cwd: folder, connected } = input;
+  if (media && input.tab.kind !== "gallery") media.open = false;
   if (
     issue &&
     (!connected ||

@@ -2322,6 +2322,86 @@ fn gallery_browses_a_threads_files_and_follows_new_ones() {
     );
 }
 
+fn open_gallery(rt: &mut Runtime<Window>, rx: &Receiver<Value>, listed: Value) {
+    open_surface(rt, "surface-image");
+    let call = media_call(rx).unwrap();
+    reply(rt, &call, json!({"media":listed,"hasMore":false}));
+    rt.frame(0.3);
+}
+
+#[test]
+fn gallery_lists_again_when_a_streamed_answer_ends_and_when_it_is_reopened() {
+    let (mut rt, rx) = live_runtime();
+    let stream = connect(&mut rt, &rx);
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","projection":{"thread":{"id":"t"},"runs":[],"visibleTurnItems":[
+            {"position":1,"visibility":"local","sourceThreadId":"t","sourceItemId":"a","item":{
+                "id":"a","type":"assistant_message","messageId":"m","text":"See ","ordinal":1,"streaming":true}}]}}),
+    );
+    open_gallery(&mut rt, &rx, json!([]));
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"text-delta","target":"turn-item","id":"a","offset":4,"chunk":"[it](/shots/a.png)","done":true}),
+    );
+    let call = media_call(&rx).expect("a finished answer can link a file");
+    reply(&mut rt, &call, json!({"media":[],"hasMore":false}));
+    rt.frame(0.3);
+
+    rt.click("panel-new");
+    rt.frame(0.3);
+    rt.click("surface-folder");
+    rt.frame(0.3);
+    assert!(media_call(&rx).is_none());
+    rt.click("panel-tab-gallery");
+    rt.frame(0.3);
+    assert!(
+        media_call(&rx).is_some(),
+        "a file can change while another surface shows"
+    );
+}
+
+#[test]
+fn gallery_goes_to_an_image_the_agent_only_viewed() {
+    let (mut rt, rx) = live_runtime();
+    let stream = connect(&mut rt, &rx);
+    let row = |ordinal: u32, mut item: Value| {
+        item["ordinal"] = json!(ordinal);
+        item["runId"] = json!("r");
+        item["status"] = json!("completed");
+        json!({"position":ordinal,"visibility":"local","sourceThreadId":"t","sourceItemId":item["id"],"item":item})
+    };
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","projection":{"thread":{"id":"t"},
+            "runs":[{"id":"r","ordinal":1,"status":"completed","startedAt":"2026-12-18T10:00:00.000Z","completedAt":"2026-12-18T10:00:05.000Z"}],
+            "visibleTurnItems":[
+                row(1, json!({"id":"u","type":"user_message","messageId":"mu","text":"Take a shot","attachments":[]})),
+                row(2, json!({"id":"v","type":"dynamic_tool","toolName":"Read","viewedImagePath":"/shots/gone.png","input":{}})),
+                row(3, json!({"id":"a","type":"assistant_message","messageId":"ma","text":"Taken.","phase":"final_answer"}))]}}),
+    );
+    open_gallery(
+        &mut rt,
+        &rx,
+        json!([shown_file("gone.png", "image", "v", Value::Null)]),
+    );
+    let read = |rt: &Runtime<Window>| {
+        rt.elements().iter().any(|e| {
+            e.path.contains("/transcript-t/")
+                && e.text.as_deref().is_some_and(|text| text.starts_with("Read"))
+        })
+    };
+    assert!(shows(&rt, "Taken.") && !read(&rt));
+    rt.click("gallery-/shots/gone.png");
+    rt.frame(0.3);
+    rt.click("gallery-show");
+    rt.frame(0.4);
+    assert!(read(&rt), "the folded work that viewed it must open");
+}
+
 #[test]
 fn gallery_shows_the_message_of_an_item_in_older_history_and_uncovers_the_thread() {
     let (mut rt, rx) = live_runtime();

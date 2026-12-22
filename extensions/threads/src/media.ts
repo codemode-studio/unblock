@@ -3,6 +3,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
+import * as Folders from "@unblock/extension-git/folders";
 import {
   ChatAttachment,
   ChatAttachmentId,
@@ -44,7 +45,7 @@ const Entry = Schema.Struct({
   itemId: TurnItemId.annotate({ description: "The message or tool call that last showed it." }),
   at: Schema.String,
   sizeBytes: Schema.NullOr(NonNegativeInt).annotate({
-    description: "Its size now, or null when the file is no longer there.",
+    description: "Its size now, or null when the file is gone or outside the folders you may read.",
   }),
   modifiedAt: Schema.NullOr(NonNegativeInt),
 });
@@ -181,9 +182,23 @@ const shownBy = Effect.fnUntraced(function* (row: Row, folder: string, attachmen
   ];
 });
 
-const statOf = (path: string) => Effect.promise(() => NodeFS.promises.stat(path).catch(() => null));
+/** The file at `path`, or null when there is none or its real path is outside `reached`. */
+const statIn = (path: string, reached: "any" | ReadonlyArray<string>) =>
+  Effect.promise(async () => {
+    try {
+      const real = await NodeFS.promises.realpath(path);
+      return reached === "any" || reached.some((folder) => Folders.isWithin(real, folder))
+        ? await NodeFS.promises.stat(real)
+        : null;
+    } catch {
+      return null;
+    }
+  });
 
-export const register = Effect.fnUntraced(function* ({ failure }: Drive) {
+export const register = Effect.fnUntraced(function* (
+  { failure }: Drive,
+  folders: Folders.Implementation,
+) {
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const workspaces = yield* ThreadWorkspaces.ThreadWorkspaces;
   const vcs = yield* VcsProcess.VcsProcess;
@@ -250,21 +265,25 @@ export const register = Effect.fnUntraced(function* ({ failure }: Drive) {
           .filter(({ how, kind }) => how !== "attached" && (how !== "linked" || kind === "file"))
           .map(({ path }) => path),
       );
+      const reached = yield* Folders.reachable(caller, [folders], "read");
       const media = yield* Effect.forEach(
         [...found.values()].filter(({ path }) => !tracked.has(path)),
         ({ how, ...shown }) =>
-          Effect.map(statOf(shown.path), (stat): ReadonlyArray<Entry> => {
-            const there = stat?.isFile() === true;
-            return !there && (how === "mentioned" || stat !== null)
-              ? []
-              : [
-                  {
-                    ...shown,
-                    sizeBytes: there ? stat.size : null,
-                    modifiedAt: there ? Math.trunc(stat.mtimeMs) : null,
-                  },
-                ];
-          }),
+          Effect.map(
+            statIn(shown.path, how === "attached" ? "any" : reached),
+            (stat): ReadonlyArray<Entry> => {
+              const there = stat?.isFile() === true;
+              return !there && (how === "mentioned" || stat !== null)
+                ? []
+                : [
+                    {
+                      ...shown,
+                      sizeBytes: there ? stat.size : null,
+                      modifiedAt: there ? Math.trunc(stat.mtimeMs) : null,
+                    },
+                  ];
+            },
+          ),
         { concurrency: 16 },
       ).pipe(Effect.map((entries) => entries.flat()));
       const limit = input.limit ?? DEFAULT_LIMIT;

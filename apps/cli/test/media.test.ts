@@ -7,7 +7,7 @@ import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { afterAll, beforeAll, expect, it } from "vite-plus/test";
 
-import { invoke, repository, scripted, start, why } from "./scripted-kernel.ts";
+import { invoke, invokeAs, repository, scripted, start, why } from "./scripted-kernel.ts";
 
 const SLOW = { timeout: 120_000 };
 
@@ -96,6 +96,8 @@ const create = (folder: string, workspace: "folder" | "worktree") =>
   });
 
 const names = ({ media }: Media) => media.map(({ name }) => name);
+const sizes = ({ media }: Media) =>
+  Object.fromEntries(media.map(({ name, sizeBytes }) => [name, sizeBytes]));
 
 it(
   "lists what was attached, linked, viewed or named, and leaves the project's own files and passing mentions of missing ones out",
@@ -209,5 +211,51 @@ it(
     );
     expect(names(result.inFork)).toEqual(["forked.png", "first.png"]);
     expect(names(result.rolledBack)).toEqual(["first.png"]);
+  },
+);
+
+it(
+  "tells an agent held to its folder nothing of files outside it, by path or through a link",
+  SLOW,
+  async () => {
+    const folder = repository(NodePath.join(kernel.home, "fsearch"));
+    const secret = NodePath.join(kernel.home, "secret.pdf");
+    NodeFS.writeFileSync(secret, "secret");
+    NodeFS.symlinkSync(secret, NodePath.join(folder, "link.pdf"));
+    NodeFS.writeFileSync(NodePath.join(folder, "own.pdf"), "own");
+    const absent = NodePath.join(kernel.home, "absent.pdf");
+    const { person, agent } = await kernel.run(
+      Effect.gen(function* () {
+        const { threadId } = yield* create(folder, "folder");
+        const attachmentId = yield* attach("given.png", Buffer.from("png"));
+        yield* turn(
+          threadId,
+          [said(`[a](${secret}) [b](${absent}) [c](link.pdf) [d](own.pdf)`), said(`\`${secret}\``)],
+          [attachmentId],
+        );
+        return {
+          person: yield* invoke<Media>("threads.media", { threadId }),
+          agent: yield* invokeAs<Media>(
+            { who: "agent", level: "approval-required", thread: threadId },
+            "threads.media",
+            {},
+          ),
+        };
+      }),
+    );
+    expect(sizes(person)).toEqual({
+      "secret.pdf": 6,
+      "absent.pdf": null,
+      "link.pdf": 6,
+      "own.pdf": 3,
+      "given.png": 3,
+    });
+    expect(sizes(agent)).toEqual({
+      "secret.pdf": null,
+      "absent.pdf": null,
+      "link.pdf": null,
+      "own.pdf": 3,
+      "given.png": 3,
+    });
   },
 );

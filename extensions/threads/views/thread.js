@@ -1303,7 +1303,7 @@ function locate(hit, cwd) {
     query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+"),
     "gi",
   );
-  const parts = user ? [item.text] : paragraphs(item.text ?? item.markdown);
+  const parts = user ? [item.text] : paragraphs(item.text ?? item.markdown ?? "");
   const key = (i) => (user ? "user-" + item.id : item.id + "-" + i);
   let remaining = hit.occurrence;
   for (const [i, part] of parts.entries()) {
