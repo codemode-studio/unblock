@@ -988,9 +988,10 @@ describe("the un command as a remote client", () => {
 
   it("connects to a machine it already paired with at its new address, sending no code and not waiting on a pipe left open, and saves the address", async () => {
     const { a, b } = await paired("read-only");
-    const devices = Effect.map(
-      invoke("machines.devices"),
-      (listed) => (listed as { devices: ReadonlyArray<{ id: string; pairedAt: number }> }).devices,
+    const devices = Effect.map(invoke("machines.devices"), (listed) =>
+      (listed as { devices: ReadonlyArray<{ id: string; pairedAt: number }> }).devices.map(
+        ({ id, pairedAt }) => ({ id, pairedAt }),
+      ),
     );
     const before = await a.run(devices);
     await a.run(listenOn(0, false));
