@@ -3029,6 +3029,47 @@ const leftoverIn = (repo: string, files: Readonly<Record<string, string>> = {}) 
 
 describe("a thread in a Git repository", () => {
   it(
+    "answers a create sent again with its requestId with the thread and worktree it already made, even while making them",
+    SLOW,
+    async () => {
+      const scratch = scratchRepository("create-again");
+      const result = await run(
+        Effect.gen(function* () {
+          const create = (requestId: string) =>
+            invoke<{ threadId: string; worktreePath: string; branch: string; sequence: number }>(
+              "threads.create",
+              {
+                folder: scratch.repo,
+                modelSelection: { instanceId: "scripted", model: "scripted-model" },
+                accessMode: "full-access",
+                requestId,
+              },
+            );
+          const together = yield* Effect.all([create("draft-1"), create("draft-1")], {
+            concurrency: 2,
+          });
+          const later = yield* create("draft-1");
+          const other = yield* create("draft-2");
+          yield* deleteThread(later.threadId);
+          const deleted = yield* refusalOf(create("draft-1"));
+          return { all: [...together, later], other, deleted };
+        }),
+      );
+      const [made] = result.all;
+      const same = ({ threadId, worktreePath, branch, sequence }: NonNullable<typeof made>) => ({
+        threadId,
+        worktreePath,
+        branch,
+        sequence,
+      });
+      expect(result.all.map(same)).toEqual(result.all.map(() => same(made!)));
+      expect(result.other.threadId).not.toBe(made?.threadId);
+      expect(result.other.worktreePath).not.toBe(made?.worktreePath);
+      expect(result.deleted).toContain("The thread this request started no longer exists.");
+    },
+  );
+
+  it(
     "works in its own worktree, checkpoints each turn without the repository's hooks, and reads, rolls back and deletes it with its branch and checkpoints",
     SLOW,
     async () => {

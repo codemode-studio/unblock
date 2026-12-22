@@ -49,6 +49,7 @@ import * as CheckpointDiffQuery from "@unblock/orchestration/checkpointing/Check
 import type * as ThreadMoves from "@unblock/orchestration/host/thread-moves";
 import * as TaskList from "@unblock/orchestration/host/task-list";
 import { listThreadPage } from "@unblock/orchestration/host/thread-list-page";
+import * as KeyedLock from "@unblock/orchestration-shared/KeyedLock";
 import * as ThreadWorkspaces from "@unblock/orchestration/host/thread-workspaces";
 import * as ProjectionStore from "@unblock/orchestration/orchestration/ProjectionStore";
 import * as ThreadManagementService from "@unblock/orchestration/orchestration/ThreadManagementService";
@@ -112,6 +113,8 @@ export const OwnThreadId = Schema.optional(
   ThreadId.annotate({ description: "Omit threadId for this thread." }),
 );
 
+const ClientId = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9._:-]{1,128}$/));
+
 const Create = Command.make("threads.create", {
   title: "Start a thread",
   description:
@@ -134,6 +137,9 @@ const Create = Command.make("threads.create", {
         description:
           "Only for an extension's own runs: the thread is a step, kept out of the lists.",
       }),
+    ),
+    requestId: Schema.optional(
+      ClientId.annotate({ description: "Retry with the same id to get the same thread." }),
     ),
   }),
   output: Schema.Struct({
@@ -256,15 +262,13 @@ const Delete = Command.make("threads.delete", {
   }),
 });
 
-const ClientMessageId = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9._:-]{1,128}$/));
-
 const CheckSend = Command.make("threads.checkSend", {
   title: "Check a send",
   description: "Check your threads.send messageId. An in-flight message may still arrive.",
   access: "read",
   expose: ["cli", "agent"],
   acceptsLinks: true,
-  input: Schema.Struct({ threadId: ThreadId, messageId: ClientMessageId }),
+  input: Schema.Struct({ threadId: ThreadId, messageId: ClientId }),
   output: Schema.Struct({ messageId: MessageId, recorded: Schema.Boolean }),
 });
 
@@ -287,7 +291,7 @@ const Send = Command.make("threads.send", {
         .annotate({ description: "Ids threads.attachmentFinish gave." }),
     ),
     messageId: Schema.optional(
-      ClientMessageId.annotate({
+      ClientId.annotate({
         description:
           "Choose a unique id per message. Reuse it to get the original result without resending. The returned id is scoped to the thread.",
       }),
@@ -1023,7 +1027,43 @@ export const register = Effect.fnUntraced(function* (
       Effect.mapError(failure),
     );
 
-  yield* Command.handle(Create, (input, caller) =>
+  const creating = yield* KeyedLock.make<ThreadId>();
+
+  /** What `threads.create` answered when it made this thread, for a caller that lost the reply. */
+  const alreadyCreated = (threadId: ThreadId, commandId: CommandId, caller: Caller) =>
+    Effect.gen(function* () {
+      const shell = yield* threads.getThreadShell(threadId).pipe(Effect.mapError(failure));
+      if (shell === null || shell.deletedAt !== null) {
+        return yield* refuse("The thread this request started no longer exists.");
+      }
+      const { sequence } = yield* dispatch({
+        type: "thread.create",
+        ...provenance(caller),
+        commandId,
+        threadId,
+        projectId: shell.projectId,
+        title: shell.title,
+        modelSelection: shell.modelSelection,
+        runtimeMode: shell.runtimeMode,
+        interactionMode: shell.interactionMode,
+        branch: shell.branch,
+        worktreePath: shell.worktreePath,
+      });
+      return {
+        threadId,
+        sequence,
+        worktreePath: shell.worktreePath,
+        branch: shell.branch,
+        agentFolder: yield* workspaces.agentFolder(shell).pipe(Effect.mapError(explain)),
+        submodules: null,
+      };
+    });
+
+  const create = (
+    input: typeof Create.input.Type,
+    caller: Caller,
+    ids: { readonly threadId: ThreadId; readonly commandId: CommandId },
+  ) =>
     Effect.gen(function* () {
       yield* atLeast(caller, input.accessMode, `Starting a thread at ${input.accessMode}`);
       const owner = yield* ownerFor(caller, input.owner);
@@ -1045,7 +1085,7 @@ export const register = Effect.fnUntraced(function* (
         if (owner) return yield* refuse("A step of a run cannot join a thread group.");
         yield* groups.forCreate(caller, groupId);
       }
-      const threadId = ThreadId.make(newId("thread"));
+      const { threadId, commandId } = ids;
       const prepared = yield* workspaces
         .prepare({ folder, workspace })
         .pipe(Effect.mapError(explain));
@@ -1054,7 +1094,7 @@ export const register = Effect.fnUntraced(function* (
           type: "thread.create",
           ...(group === undefined ? {} : { group }),
           ...provenance(caller),
-          commandId: CommandId.make(newId("command")),
+          commandId,
           threadId,
           projectId: prepared.projectId,
           title: input.title ?? TrimmedNonEmptyString.make("New thread"),
@@ -1088,8 +1128,28 @@ export const register = Effect.fnUntraced(function* (
         agentFolder: prepared.agentFolder,
         submodules: prepared.submodules,
       };
-    }).pipe(Effect.scoped, withoutHooksFor(caller)),
-  );
+    }).pipe(Effect.scoped, withoutHooksFor(caller));
+
+  yield* Command.handle(Create, (input, caller) => {
+    const { requestId } = input;
+    if (requestId === undefined) {
+      return create(input, caller, {
+        threadId: ThreadId.make(newId("thread")),
+        commandId: CommandId.make(newId("command")),
+      });
+    }
+    const id = digest("create", ownerOf(caller), requestId);
+    const ids = {
+      threadId: ThreadId.make(`thread:${id}`),
+      commandId: CommandId.make(`create:${id}`),
+    };
+    return creating.withLock(
+      ids.threadId,
+      Effect.flatMap(threads.hasReceipt(ids.commandId), (made) =>
+        made ? alreadyCreated(ids.threadId, ids.commandId, caller) : create(input, caller, ids),
+      ),
+    );
+  });
 
   const recorded = (threadId: ThreadId, messageId: MessageId) =>
     threads.getMessagesById(threadId, [messageId]).pipe(
