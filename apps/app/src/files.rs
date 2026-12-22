@@ -29,9 +29,9 @@ pub fn open_folder() -> HostNode {
     .props(|p| p == "folder")
 }
 
-const OPENABLE: [&str; 20] = [
+const OPENABLE: [&str; 21] = [
     "aac", "aiff", "avi", "flac", "m2t", "m2ts", "m4a", "m4v", "mkv", "mov", "mp3", "mp4", "oga",
-    "ogg", "ogv", "opus", "pdf", "wav", "weba", "webm",
+    "ogg", "ogv", "opus", "pdf", "wav", "weba", "webm", "webm-audio",
 ];
 
 pub fn open_media() -> HostNode {

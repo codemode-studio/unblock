@@ -94,11 +94,12 @@ function tile(entry, width, height, choose) {
 }
 
 function fileRow(entry, now, choose) {
+  const missing = entry.sizeBytes == null;
   return row(
     {
       key: "gallery-" + entry.path,
       role: "button",
-      label: entry.name,
+      label: missing ? entry.name + ", unavailable" : entry.name,
       focusable: true,
       onPress: () => choose(entry),
       w: "full",
@@ -112,10 +113,10 @@ function fileRow(entry, now, choose) {
       press: "surface-press",
     },
     [
-      icon(symbolOf(entry), "icon-base", 16),
+      icon(symbolOf(entry), missing ? "icon-weaker" : "icon-base", 16),
       col({ grow: 1, minW: 0 }, [
         label(entry.name, "control", { truncate: true }),
-        label(detail(entry, now), "meta", { truncate: true }),
+        label(detail(entry, now) + (missing ? " · Unavailable" : ""), "meta", { truncate: true }),
       ]),
     ],
   );

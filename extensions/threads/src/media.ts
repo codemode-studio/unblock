@@ -9,6 +9,7 @@ import {
   ChatAttachmentId,
   NonNegativeInt,
   PositiveInt,
+  type ProjectId,
   ThreadId,
   TurnItemId,
 } from "@unblock/orchestration-contracts";
@@ -81,11 +82,15 @@ interface Row {
   readonly attachments: string | null;
   readonly viewed: string | null;
   readonly at: string;
+  readonly threadId: ThreadId;
+  readonly projectId: ProjectId;
+  readonly worktreePath: string | null;
 }
 
 /**
- * The items that can show a file, newest first: the thread's own, then those up to the run each
- * thread it was forked from was forked at. Rolled-back runs and messages that never ran are out.
+ * The items that can show a file, newest first, with where their thread works: the thread's own,
+ * then those up to the run each thread it was forked from was forked at. Rolled-back runs and
+ * messages that never ran are out.
  */
 const rowsOf = Effect.fnUntraced(function* (threadId: ThreadId) {
   const sql = yield* SqlClient.SqlClient;
@@ -108,8 +113,12 @@ const rowsOf = Effect.fnUntraced(function* (threadId: ThreadId) {
         THEN json_extract(item.payload_json, '$.text') END AS text,
       json_extract(item.payload_json, '$.attachments') AS attachments,
       json_extract(item.payload_json, '$.viewedImagePath') AS viewed,
-      COALESCE(json_extract(item.payload_json, '$.startedAt'), item.updated_at) AS at
+      COALESCE(json_extract(item.payload_json, '$.startedAt'), item.updated_at) AS at,
+      sources.thread_id AS "threadId",
+      source.project_id AS "projectId",
+      json_extract(source.payload_json, '$.worktreePath') AS "worktreePath"
     FROM sources
+    JOIN orchestration_v2_projection_threads AS source ON source.thread_id = sources.thread_id
     JOIN orchestration_v2_projection_turn_items AS item ON item.thread_id = sources.thread_id
     LEFT JOIN orchestration_v2_projection_runs AS run ON run.run_id = item.run_id
     WHERE (
@@ -209,7 +218,7 @@ export const register = Effect.fnUntraced(function* (
   const trackedIn = (folder: string, paths: ReadonlyArray<string>) => {
     const inside = paths.filter((path) => path.startsWith(folder + NodePath.sep));
     return inside.length === 0
-      ? Effect.succeed(new Set<string>())
+      ? Effect.succeed([])
       : vcs
           .run({
             operation: "threads.media",
@@ -218,16 +227,13 @@ export const register = Effect.fnUntraced(function* (
             args: ["--literal-pathspecs", "ls-files", "-z", "--", ...inside],
           })
           .pipe(
-            Effect.map(
-              ({ stdout }) =>
-                new Set(
-                  stdout
-                    .split("\0")
-                    .filter((path) => path !== "")
-                    .map((path) => NodePath.join(folder, path)),
-                ),
+            Effect.map(({ stdout }) =>
+              stdout
+                .split("\0")
+                .filter((path) => path !== "")
+                .map((path) => NodePath.join(folder, path)),
             ),
-            Effect.orElseSucceed(() => new Set<string>()),
+            Effect.orElseSucceed(() => []),
           );
   };
 
@@ -243,9 +249,16 @@ export const register = Effect.fnUntraced(function* (
         Effect.provideService(SqlClient.SqlClient, sql),
         Effect.mapError(failure),
       );
+      const worksIn = new Map([[threadId, folder]]);
+      for (const row of rows) {
+        if (worksIn.has(row.threadId)) continue;
+        const itsOwn = yield* workspaces.agentFolder(row).pipe(Effect.orElseSucceed(() => folder));
+        worksIn.set(row.threadId, NodeFS.existsSync(itsOwn) ? itsOwn : folder);
+      }
       const found = new Map<string, Shown & Pick<Entry, "from" | "itemId" | "at">>();
       for (const row of rows) {
-        for (const shown of yield* shownBy(row, folder, attachmentsDir)) {
+        const base = worksIn.get(row.threadId) ?? folder;
+        for (const shown of yield* shownBy(row, base, attachmentsDir)) {
           const newer = found.get(shown.path);
           if (newer === undefined) {
             found.set(shown.path, {
@@ -259,11 +272,13 @@ export const register = Effect.fnUntraced(function* (
           }
         }
       }
-      const tracked = yield* trackedIn(
-        folder,
-        [...found.values()]
-          .filter(({ how, kind }) => how !== "attached" && (how !== "linked" || kind === "file"))
-          .map(({ path }) => path),
+      const droppable = [...found.values()]
+        .filter(({ how, kind }) => how !== "attached" && (how !== "linked" || kind === "file"))
+        .map(({ path }) => path);
+      const tracked = new Set(
+        (yield* Effect.forEach(new Set(worksIn.values()), (each) =>
+          trackedIn(each, droppable),
+        )).flat(),
       );
       const reached = yield* Folders.reachable(caller, [folders], "read");
       const media = yield* Effect.forEach(

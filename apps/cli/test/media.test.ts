@@ -96,6 +96,7 @@ const create = (folder: string, workspace: "folder" | "worktree") =>
   });
 
 const names = ({ media }: Media) => media.map(({ name }) => name);
+const pathsOf = ({ media }: Media) => media.map(({ path }) => path);
 const sizes = ({ media }: Media) =>
   Object.fromEntries(media.map(({ name, sizeBytes }) => [name, sizeBytes]));
 
@@ -211,6 +212,49 @@ it(
     );
     expect(names(result.inFork)).toEqual(["forked.png", "first.png"]);
     expect(names(result.rolledBack)).toEqual(["first.png"]);
+  },
+);
+
+it(
+  "finds the files a fork's earlier messages named where the thread it came from worked, or in the fork once that folder is gone",
+  SLOW,
+  async () => {
+    const project = repository(NodePath.join(kernel.home, "nitro"), { "README.md": "# nitro\n" });
+    const { source, fork, listed, after } = await kernel.run(
+      Effect.gen(function* () {
+        const made = yield* invoke<{ threadId: string; agentFolder: string }>("threads.create", {
+          folder: project,
+          workspace: { type: "worktree" },
+          modelSelection: scripted,
+          accessMode: "full-access",
+        });
+        NodeFS.writeFileSync(NodePath.join(made.agentFolder, "chart.png"), "before");
+        const runId = yield* turn(made.threadId, [
+          said("See [chart](chart.png) and [notes](README.md)."),
+        ]);
+        const forked = yield* invoke<{ threadId: string; agentFolder: string }>("threads.fork", {
+          threadId: made.threadId,
+          runId,
+        });
+        NodeFS.writeFileSync(NodePath.join(forked.agentFolder, "chart.png"), "the fork's");
+        const list = invoke<Media>("threads.media", { threadId: forked.threadId });
+        const inherited = yield* list;
+        yield* turn(forked.threadId, [said("Now [chart](chart.png).")]);
+        const both = yield* list;
+        NodeFS.rmSync(made.agentFolder, { recursive: true });
+        return {
+          source: made.agentFolder,
+          fork: forked.agentFolder,
+          listed: { inherited, both },
+          after: yield* list,
+        };
+      }),
+    );
+    const [before, own] = [source, fork].map((folder) => NodePath.join(folder, "chart.png"));
+    expect(pathsOf(listed.inherited)).toEqual([before]);
+    expect(sizes(listed.inherited)).toEqual({ "chart.png": "before".length });
+    expect(pathsOf(listed.both)).toEqual([own, before]);
+    expect(pathsOf(after)).toEqual([own]);
   },
 );
 

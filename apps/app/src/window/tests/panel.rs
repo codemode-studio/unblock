@@ -2261,13 +2261,25 @@ fn gallery_browses_a_threads_files_and_follows_new_ones() {
     let call = media_call(&rx).expect("opening the gallery lists the thread's files");
     assert_eq!(call["params"]["input"]["threadId"], "t");
     let listed = json!([
+        shown_file("memo.webm-audio", "audio", "i5", json!(64)),
         shown_file("clip.mp4", "video", "i3", json!(2048)),
         shown_file("gone.png", "image", "i2", Value::Null),
         shown_file("sizes.csv", "file", "i1", json!(12)),
+        shown_file("gone.pdf", "file", "i0", Value::Null),
     ]);
     reply(&mut rt, &call, json!({"media":listed,"hasMore":false}));
     rt.frame(0.3);
     assert!(shows(&rt, "Unavailable") && rt.find("gallery-/shots/sizes.csv").is_none());
+
+    rt.click("gallery-/shots/memo.webm-audio");
+    rt.frame(0.3);
+    rt.click("gallery-open");
+    assert_eq!(
+        rt.take_path_requests()[0].path,
+        std::path::Path::new("/shots/memo.webm-audio")
+    );
+    press(&mut rt, rune::Key::Escape);
+    rt.frame(0.3);
 
     rt.click("gallery-/shots/clip.mp4");
     rt.frame(0.3);
@@ -2290,6 +2302,13 @@ fn gallery_browses_a_threads_files_and_follows_new_ones() {
 
     rt.click("files");
     rt.frame(0.3);
+    assert!(
+        rt.elements().iter().any(|e| e
+            .text
+            .as_deref()
+            .is_some_and(|text| text.ends_with(" · Unavailable"))),
+        "a deleted document must say so in the list"
+    );
     rt.click("gallery-/shots/sizes.csv");
     rt.frame(0.1);
     let read = rx
