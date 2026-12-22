@@ -1306,6 +1306,7 @@ function dialog(
     key,
     modalKey,
     title,
+    titleStyle = "card",
     subtitle,
     label: ariaLabel,
     width = 460,
@@ -1376,7 +1377,9 @@ function dialog(
                 : []),
             title || subtitle
               ? ui.col({ grow: 1, minW: 0, gap: subtitle ? 4 : 0 }, [
-                  title ? label(title, "card", { truncate: !subtitle, wrap: !!subtitle }) : null,
+                  title
+                    ? label(title, titleStyle, { truncate: !subtitle, wrap: !!subtitle })
+                    : null,
                   subtitle ? label(subtitle, "control", { color: "text-weak", wrap: true }) : null,
                 ])
               : ui.box({ grow: 1 }),

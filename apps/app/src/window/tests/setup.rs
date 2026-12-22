@@ -48,6 +48,16 @@ fn setup_only_advances_after_saves_and_only_offers_optional_extensions() {
         shows(&rt, "Studio"),
         "Setup should display the local machine name plainly per Paper"
     );
+    let title = rt
+        .elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.text.as_deref() == Some("Welcome to Unblock"))
+        .and_then(|e| e.text_style)
+        .unwrap();
+    assert_eq!(
+        (title.size, title.line_height, title.weight),
+        (19., 25., 600.)
+    );
     assert_eq!(rect(&rt, "page-setup")[2], 712.);
     assert!(rect(&rt, "page-setup")[3] >= 384.);
     assert_eq!(rect(&rt, "setup-steps")[2], 176.);

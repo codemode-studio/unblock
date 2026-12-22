@@ -782,7 +782,7 @@ module.exports = function createSetup({
   function render(chrome) {
     const width = Math.min(712, chrome.width - 32);
     const compact = width < 650;
-    const contentWidth = width - (compact ? 52 : 176) - 48;
+    const contentWidth = width - (compact ? 52 : 176) - 40;
     const check = stepId === "provider" && !providers.canContinue();
     const failure =
       error || (stepId === "provider" || stepId === "model" ? providers.error() : null);
@@ -817,6 +817,7 @@ module.exports = function createSetup({
         rail: rail(compact),
         railDivider: false,
         title: STEP_META[stepId].title,
+        titleStyle: "title",
         hideClose: true,
         flush: true,
         footerLeft: check
@@ -848,7 +849,7 @@ module.exports = function createSetup({
         ],
       },
       [
-        col({ grow: 1, minW: 0, px: 18, pb: 18 }, [
+        col({ grow: 1, minW: 0, px: 14, pb: 18 }, [
           failure
             ? label(failure, "control", {
                 key: "setup-error",
