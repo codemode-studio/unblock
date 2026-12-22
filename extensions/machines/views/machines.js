@@ -621,20 +621,20 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
           "#" +
           invitation.code
         : null;
-    const until = valid ? new Date(invitation.expiresAt) : null;
     const waiting = endpoint && !link && !form.error && !form.stopped;
     function connect() {
       if (busy) return;
       run("link", { link: (form.text ?? "").trim() });
     }
-    const copy = (id, name, text, symbol) =>
+    const copy = (id, name, text, look) =>
       copyText({ text }, [
         button({
           key: "machines-copy-" + id,
           title: form.copied === id ? "Copied" : name,
           compact: true,
           showTitle: true,
-          symbol: form.copied === id ? "check" : symbol,
+          ...look,
+          ...(form.copied === id ? { symbol: "check" } : {}),
           onPress: () => {
             form.copied = id;
           },
@@ -695,8 +695,8 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
               }),
               link
                 ? toolbarActions([
-                    copy("link", "Copy link", link, "copy"),
-                    copy("code", "Copy code", invitation.code),
+                    copy("link", "Copy link", link, { symbol: "copy" }),
+                    copy("code", "Copy code", invitation.code, { quiet: true }),
                   ])
                 : null,
             ],
@@ -778,17 +778,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
         focusReturn: form.anchor,
         closeKey: "machine-close",
         onDismiss: close,
-        trailingHeader: [
-          valid
-            ? label(
-                "Expires at " +
-                  until.getHours() +
-                  ":" +
-                  String(until.getMinutes()).padStart(2, "0"),
-                "meta",
-                { shrink: false },
-              )
-            : null,
+        trailingHeader:
           valid && invitation.invitationId
             ? button({
                 key: "machines-revoke",
@@ -802,7 +792,6 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
                 },
               })
             : null,
-        ],
         scrollY: true,
         footer: adding
           ? [

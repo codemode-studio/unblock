@@ -129,7 +129,7 @@ Use Geist for interface text and Geist Mono for references, branches, paths, com
   - `lg` 8: a button or icon button at any size, a select, an input, a tab track, a row, a menu row.
   - `md` 6: a table in a reply, a segment or tab inside a track, a row inside a sidebar group card, a tile above 16.
   - `sm` 4: a tile at 16 and smaller, a keycap, a badge or chip, inline code in the composer.
-- **A shape inside another is concentric:** its inset is the same on every side, and its radius is the outer radius minus that inset. A row's hover shape inside a sidebar card is inset 2 at radius 8, a menu row inside a menu's 4 of padding is 8, and a tab inside a track's 2 is 6.
+- **A shape inside another is concentric:** its inset is the same on every side, and its radius is the outer radius minus that inset. A row's hover shape inside a sidebar card is inset 2 at radius 8, a menu row inside a menu's 4 of padding is 8, and a tab inside a track's 3 is 5.
 - **Elevation** uses a 0.5px edge at 10% opacity in light mode and 13% in dark mode. Controls (`button`, `primary`, `track`, `input`) draw it inside their box, so a control fills its exact height with or without a ring. Other surfaces draw it outside. Dark surfaces also have a top highlight of 0.5px. Keep clipping on inner content so the outer shadow can paint.
 
   | Shadow                        | Use                                       | Offset / blur | Light | Dark |
@@ -170,7 +170,7 @@ Keep the gap when space runs out. Move actions to a second row before they clip.
 - Keep the workspace and controls in place during reads. Retain the last valid values for the same selection and disable unsafe actions until checks pass. Never show spinners or loading text. Show the consequence of a destructive action as soon as its dialog opens.
 - Keep a refusal in its dialog. If the thread is already gone, show a dismissible toast over the conversation. Name the worktree and offer Open folder when its location is known.
 - Standalone buttons, selects, and tab tracks share a 32px height, 8px corners and the half-pixel ring. Neutral buttons and selects have 12px horizontal padding. Use the `track` shadow on the dark track and the `raised` shadow on the active tab.
-- The active tab is 28px high with 6px corners, inset 2px from the track. Leave 2px between tab faces and keep their click targets touching. Vertical tabs use a 32px-wide track and 28px square faces. Use the vertical track for the model picker’s provider rail.
+- The active tab is 26px high with 5px corners, inset 3px from the track so the dark track shows between their rings. Leave 2px between tab faces and keep their click targets touching. Vertical tabs use a 32px-wide track and 26px square faces. Use the vertical track for the model picker’s provider rail.
 - Panel tabs keep their width and scroll horizontally with a wheel or trackpad. Fade the clipped edges and hide the scrollbar. Keep the new tab, expand and collapse buttons fixed. Reveal the active tab and its close button on selection, rename and resize.
 - Issue and pull request headers keep one primary action (Start thread or View diff) beside the same trailing ellipsis menu, even at the minimum panel width. Put composer actions, tracker links and copy shortcuts in that menu.
 - A split button keeps its most likely action on the face and the rest in its menu ("Start thread" holds Current checkout and New worktree).

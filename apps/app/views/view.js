@@ -37,7 +37,7 @@ const control = {
   align: "center",
 };
 const track = {
-  pad: 2,
+  pad: 3,
   fill: "bg-weak",
   get radius() {
     return control.radius;
@@ -1339,6 +1339,7 @@ function dialog(
   const hasFooter = footerItems.length > 0 || !!footerLeft;
   const overlays = Array.isArray(overlay) ? overlay : overlay ? [overlay] : [];
 
+  const closeInset = (toolbarLayout.size - 16) / 2;
   const closeControl =
     !hideClose && onDismiss
       ? iconButton({
@@ -1359,13 +1360,14 @@ function dialog(
           {
             w: "full",
             ...(headerDivider
-              ? { h: 52, px: 20, align: "center" }
+              ? { h: 52, align: "center" }
               : {
-                  px: 20,
                   pt: 18,
                   pb: items.length ? 12 - scrollTopInset : 18,
                   align: subtitle ? "start" : "center",
                 }),
+            pl: 20,
+            pr: closeControl ? 20 - closeInset : 20,
             gap: 10,
             shrink: false,
           },
@@ -1383,12 +1385,12 @@ function dialog(
                   subtitle ? label(subtitle, "control", { color: "text-weak", wrap: true }) : null,
                 ])
               : ui.box({ grow: 1 }),
-            ...(Array.isArray(trailingHeader)
-              ? trailingHeader
-              : trailingHeader
-                ? [trailingHeader]
-                : []),
-            closeControl,
+            trailingHeader || closeControl
+              ? toolbarActions([
+                  ...(Array.isArray(trailingHeader) ? trailingHeader : [trailingHeader]),
+                  closeControl,
+                ])
+              : null,
           ],
         )
       : null;
@@ -1836,7 +1838,7 @@ function segments(options, value, onChange, group, compact = false) {
           selected,
           h: tabSize,
           ...(compact
-            ? { px: 9, shrink: false }
+            ? { px: 10, shrink: false }
             : group
               ? { grow: 1, px: 5 }
               : { px: 11, shrink: false }),

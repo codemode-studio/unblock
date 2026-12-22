@@ -227,7 +227,7 @@ fn live_inbox_lists_marks_refreshes_and_starts_linked_threads() {
     let filters = rect(&rt, "inbox-filters");
     let refresh = rect(&rt, "inbox-refresh");
     assert_eq!(filter[3], 28.);
-    assert_eq!(active_tab[3], 24.);
+    assert_eq!(active_tab[3], 22.);
     assert_eq!(sort[3], 28.);
     assert_eq!(filters[3], 28.);
     assert_eq!(filters[0], sort[0] + sort[2] + 4.);

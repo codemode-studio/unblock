@@ -10314,7 +10314,7 @@ diff --git a/unresolved "b/\377"
         }
         let rail = control("model-rail");
         let tab = control("rail-presets");
-        assert_eq!((rail.rect[2], tab.rect[2], tab.rect[3]), (32., 28., 28.));
+        assert_eq!((rail.rect[2], tab.rect[2], tab.rect[3]), (32., 26., 26.));
         assert_eq!(
             focused(&rt).as_deref(),
             Some("model-search-0"),
@@ -10582,9 +10582,9 @@ diff --git a/unresolved "b/\377"
         assert_eq!(rect(&rt, "panel-header")[3], 48.);
         assert_eq!(rect(&rt, "panel-tabs")[3], 32.);
         let [x, y, w, h] = rect(&rt, "surface-terminal");
-        assert_eq!([w, h], [316., 28.]);
-        assert_eq!(rect(&rt, "surface-folder"), [x, y + 30., w, h]);
-        assert_eq!(rect(&rt, "surface-diff"), [x, y + 90., w, h]);
+        assert_eq!([w, h], [314., 26.]);
+        assert_eq!(rect(&rt, "surface-folder"), [x, y + 28., w, h]);
+        assert_eq!(rect(&rt, "surface-diff"), [x, y + 84., w, h]);
         press(&mut rt, rune::Key::Enter);
         assert!(
             rt.find("surface-diff").is_some(),
