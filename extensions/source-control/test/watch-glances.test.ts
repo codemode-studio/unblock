@@ -20,11 +20,12 @@ it("reads a watched pull request in full when its fingerprint moves, while check
       const glances = WatchGlances.make<Effect.Success<typeof full>>();
       const fullReads = (fresh = false) =>
         Effect.gen(function* () {
-          const before = asked.full;
+          const before = { ...asked };
           const { read } = yield* glances.read({ key: "unblock#1", fresh, fingerprint, full });
           expect(read.status).toBe(host.status);
           yield* TestClock.adjust("1 minute");
-          return asked.full - before;
+          expect(asked.glances - before.glances).toBe(1);
+          return asked.full - before.full;
         });
       const first = yield* fullReads();
       const quiet = [yield* fullReads(), yield* fullReads()];

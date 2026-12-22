@@ -212,7 +212,7 @@ const Comments = Command.make("source-control.issueComments", {
   title: "Read earlier issue comments",
   description: "Loads an earlier page of comments on an issue using commentsCursor.",
   access: "read",
-  expose: human,
+  expose: agents,
   input: Schema.Struct({
     folder: Folder,
     issue: IssueName,

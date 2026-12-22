@@ -9,7 +9,7 @@ import * as Schema from "effect/Schema";
 const REQUEST_TIMEOUT_MS = 15_000;
 const DOWNLOAD_TIMEOUT_MS = 60_000;
 const MAX_DOWNLOAD_BYTES = 200 * 1024 * 1024;
-const MAX_RUNS = 5;
+const RUNS_AT_ONCE = 5;
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
 
 const RawRun = Schema.Struct({
@@ -80,77 +80,45 @@ export const listArtifacts = (
         reason: `Unrecognized GitHub repository "${repository}".`,
       });
     }
-    const base = apiUrl.replace(/\/+$/, "");
+    const root = `${apiUrl.replace(/\/+$/, "")}/repos/${slug.owner}/${slug.repo}/actions/runs`;
     const token = yield* account.token;
-    const runsUrl = `${base}/repos/${slug.owner}/${slug.repo}/actions/runs?head_sha=${encodeURIComponent(headSha)}&per_page=20`;
-    const runsResponse = yield* Effect.tryPromise({
-      try: async (signal) => {
-        const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
-        const result = await fetch(runsUrl, {
-          headers: authHeaders(token),
-          signal: AbortSignal.any([signal, timeout]),
-        });
-        return {
-          ok: result.ok,
-          status: result.status,
-          body: result.ok ? await result.json() : null,
-        };
-      },
-      catch: () =>
-        new Provider.Unavailable({
-          reason:
-            "Could not read GitHub Actions workflow runs. Check the connection and try again.",
-        }),
-    });
-    if (!runsResponse.ok) {
-      return yield* new Provider.Unavailable({
-        reason:
-          runsResponse.status === 401 || runsResponse.status === 403
-            ? `GitHub rejected reading Actions runs for ${account.login} (HTTP ${runsResponse.status}).`
-            : `GitHub returned HTTP ${runsResponse.status} while listing workflow runs.`,
-      });
-    }
-    let runs: ReadonlyArray<typeof RawRun.Type>;
-    try {
-      runs = decodeRuns(runsResponse.body).workflow_runs.slice(0, MAX_RUNS);
-    } catch {
-      return yield* new Provider.Unavailable({
-        reason: "GitHub returned an unexpected workflow run format.",
-      });
-    }
-    if (runs.length === 0) return [];
-
+    const read = <A>(url: string, decode: (body: unknown) => A) =>
+      Effect.tryPromise({
+        try: async (signal) => {
+          const response = await fetch(url, {
+            headers: authHeaders(token),
+            signal: AbortSignal.any([signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]),
+          });
+          if (!response.ok) return { status: response.status };
+          return { found: decode(await response.json()) };
+        },
+        catch: () =>
+          new Provider.Unavailable({
+            reason: "Could not read GitHub Actions artifacts. Check the connection and try again.",
+          }),
+      }).pipe(
+        Effect.flatMap((answer) =>
+          "found" in answer
+            ? Effect.succeed(answer.found)
+            : Effect.fail(
+                new Provider.Unavailable({
+                  reason:
+                    answer.status === 401 || answer.status === 403
+                      ? `GitHub refused ${account.login} reading Actions artifacts (HTTP ${answer.status}).`
+                      : `GitHub returned HTTP ${answer.status} while listing Actions artifacts.`,
+                }),
+              ),
+        ),
+      );
+    const { workflow_runs: runs } = yield* read(
+      `${root}?head_sha=${encodeURIComponent(headSha)}&per_page=100`,
+      decodeRuns,
+    );
     const pages = yield* Effect.forEach(
       runs,
       (run) =>
-        Effect.gen(function* () {
-          const url = `${base}/repos/${slug.owner}/${slug.repo}/actions/runs/${run.id}/artifacts?per_page=50`;
-          const response = yield* Effect.tryPromise({
-            try: async (signal) => {
-              const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
-              const result = await fetch(url, {
-                headers: authHeaders(token),
-                signal: AbortSignal.any([signal, timeout]),
-              });
-              return {
-                ok: result.ok,
-                status: result.status,
-                body: result.ok ? await result.json() : null,
-              };
-            },
-            catch: () =>
-              new Provider.Unavailable({
-                reason: "Could not read workflow run artifacts from GitHub.",
-              }),
-          });
-          if (!response.ok) return [] as ReadonlyArray<Provider.WorkflowArtifact>;
-          let decoded: ReadonlyArray<typeof RawArtifact.Type>;
-          try {
-            decoded = decodeArtifacts(response.body).artifacts;
-          } catch {
-            return [] as ReadonlyArray<Provider.WorkflowArtifact>;
-          }
-          return decoded.map((artifact): Provider.WorkflowArtifact => ({
+        Effect.map(read(`${root}/${run.id}/artifacts?per_page=100`, decodeArtifacts), (page) =>
+          page.artifacts.map((artifact): Provider.WorkflowArtifact => ({
             id: String(artifact.id),
             name: artifact.name,
             sizeBytes: Math.max(0, Math.trunc(artifact.size_in_bytes)),
@@ -160,21 +128,11 @@ export const listArtifacts = (
             workflowName: run.name ?? null,
             runId: String(run.id),
             url: run.html_url ?? null,
-          }));
-        }),
-      { concurrency: MAX_RUNS },
+          })),
+        ),
+      { concurrency: RUNS_AT_ONCE },
     );
-
-    const seen = new Set<string>();
-    const out: Provider.WorkflowArtifact[] = [];
-    for (const page of pages) {
-      for (const item of page) {
-        if (seen.has(item.id)) continue;
-        seen.add(item.id);
-        out.push(item);
-      }
-    }
-    return out;
+    return pages.flat();
   });
 
 export const downloadArtifact = (

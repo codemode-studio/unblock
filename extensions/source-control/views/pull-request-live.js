@@ -86,6 +86,7 @@ function session({ threadId, cwd, tab }, call, interrupt) {
   const downloadedArtifacts = new Map();
   let form = null;
   let loadingDiff = null;
+  let onUpdated = null;
 
   function invoke(command, input, done) {
     const id = call("command.invoke", command, input);
@@ -276,6 +277,7 @@ function session({ threadId, cwd, tab }, call, interrupt) {
         artifactHead = head;
         request = next;
         rememberRequest(folder, number, named, next);
+        onUpdated?.(next);
         unavailable = null;
         mismatch = null;
       } else if (item?._tag === "unavailable") {
@@ -413,11 +415,18 @@ function session({ threadId, cwd, tab }, call, interrupt) {
       },
       canReady: open && request.isDraft && permissions?.actions?.includes("ready") !== false,
       canDraft: open && !request.isDraft && permissions?.actions?.includes("draft") !== false,
-      canEdit: open && permissions?.actions?.includes("edit") !== false,
+      canEdit:
+        open &&
+        permissions?.editChangeRequest !== false &&
+        permissions?.actions?.includes("ready") !== false,
       verdicts: open ? (permissions?.verdicts ?? ["comment"]) : [],
       canComment: !viaIssue && !!request && permissions?.comment !== false,
       canResolve: !viaIssue && permissions?.resolve !== false,
-      refresh: viaIssue ? retry : () => act("refresh", "source-control.refresh", { force: true }),
+      refresh() {
+        artifactState = null;
+        if (viaIssue) retry();
+        else act("refresh", "source-control.refresh", { force: true });
+      },
       update: viaIssue
         ? null
         : (changes, done) => act("update", "source-control.update", changes, done),
@@ -460,9 +469,11 @@ function session({ threadId, cwd, tab }, call, interrupt) {
               body: text,
             }))
           : [];
+        const expectedHeadSha =
+          comments?.[0]?.headSha ?? (verdict === "approve" ? request.headSha : undefined);
         const input = {
           verdict,
-          ...(verdict === "approve" ? { expectedHeadSha: request.headSha } : {}),
+          ...(expectedHeadSha ? { expectedHeadSha } : {}),
           ...(body.trim() ? { body: body.trim() } : {}),
           ...(inline.length ? { comments: inline } : {}),
         };
@@ -522,6 +533,7 @@ function session({ threadId, cwd, tab }, call, interrupt) {
       return true;
     },
     render(input, open) {
+      onUpdated = input.onPullRequestUpdated ?? null;
       const next = folderFor(tab.link?.projectId, input, cwd);
       if (next !== folder) {
         follow(null);

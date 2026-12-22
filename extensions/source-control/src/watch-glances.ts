@@ -34,21 +34,23 @@ export const make = <A extends { readonly open: boolean; readonly running: boole
       Effect.gen(function* () {
         const last = glances.get(input.key);
         const now = yield* Clock.currentTimeMillis;
+        let asked: Fingerprint | null | undefined;
         if (
           last !== undefined &&
           !input.fresh &&
           !last.read.running &&
           now - last.readAt < FULL_READ_MS
         ) {
-          const current = yield* input.fingerprint;
-          if (current?.status === last.status && current.remarks === last.remarks) {
+          asked = yield* input.fingerprint;
+          if (asked?.status === last.status && asked.remarks === last.remarks) {
             return { read: last.read, glanced: true };
           }
         }
         // Asked for before the read is back, so a change made meanwhile moves the next fingerprint.
-        const [current, read] = yield* Effect.all([input.fingerprint, input.full], {
-          concurrency: 2,
-        });
+        const [current, read] = yield* Effect.all(
+          [asked === undefined ? input.fingerprint : Effect.succeed(asked), input.full],
+          { concurrency: 2 },
+        );
         glances.delete(input.key);
         if (current !== null && read.open) {
           glances.set(input.key, { ...current, readAt: now, read });

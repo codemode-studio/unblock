@@ -16,6 +16,15 @@ export interface FakeCheck {
   readonly log?: string;
 }
 
+/** An archive a workflow run kept, with the run it belongs to. */
+export interface FakeArtifact {
+  readonly id: number;
+  readonly run: { readonly id: number; readonly name: string; readonly headSha: string };
+  readonly name: string;
+  readonly content: string;
+  readonly expired?: boolean;
+}
+
 export interface FakeReview {
   readonly id: string;
   readonly author: string;
@@ -42,7 +51,8 @@ export interface FakeThread {
 export interface FakeFile {
   readonly filename: string;
   readonly status: "added" | "modified" | "removed" | "renamed";
-  readonly patch: string;
+  /** Absent for a binary file, a pure rename and a patch too large to show. */
+  readonly patch?: string;
   readonly previous_filename?: string;
 }
 
@@ -118,6 +128,9 @@ export interface FakeRepository {
   readonly defaultBranch: string;
   readonly pulls: Array<FakePull>;
   readonly issues: Array<FakeIssue>;
+  readonly artifacts: Array<FakeArtifact>;
+  /** The labels issues may take, beside those they carry. */
+  readonly labels: Array<string>;
   /** The only logins that can see a private repository; everyone else gets it as missing. */
   readonly members?: ReadonlyArray<string>;
 }
@@ -431,6 +444,15 @@ const connection = <A>(nodes: ReadonlyArray<A>) => ({
   pageInfo: { hasNextPage: false, endCursor: null },
 });
 
+const countsBy = (states: ReadonlyArray<string>) =>
+  [...new Set(states)].map((state) => ({
+    state,
+    count: states.filter((each) => each === state).length,
+  }));
+
+/** A workflow run holds many jobs, so its id is never one of theirs. */
+const runOf = (check: FakeCheck) => 50_000_000 + check.job;
+
 /** One page of `nodes` as GitHub pages a connection: `first` after a cursor, or `last` before one. */
 const page = <A>(nodes: ReadonlyArray<A>, args: Record<string, unknown>) => {
   const backward = typeof args.last === "number";
@@ -514,7 +536,7 @@ export const makeFakeGitHub = async () => {
     conclusion: check.conclusion,
     startedAt: pull.createdAt,
     completedAt: check.status === "COMPLETED" ? pull.updatedAt : null,
-    detailsUrl: `https://github.com/${repository.owner}/${repository.name}/actions/runs/${check.job}/job/${check.job}`,
+    detailsUrl: `https://github.com/${repository.owner}/${repository.name}/actions/runs/${runOf(check)}/job/${check.job}`,
     isRequired: false,
     checkSuite: {
       workflowRun: {
@@ -586,7 +608,7 @@ export const makeFakeGitHub = async () => {
     baseRef: { compare: { behindBy: 0 } },
     author: user(pull.author),
     autoMergeRequest: null,
-    timelineItems: connection([]),
+    timelineItems: { ...connection([]), filteredCount: 0 },
     viewerCanUpdate: true,
     viewerDidAuthor: pull.author === viewer,
     viewerCanUpdateBranch: false,
@@ -617,7 +639,13 @@ export const makeFakeGitHub = async () => {
             state: pull.checks.some((check) => check.conclusion === "FAILURE")
               ? "FAILURE"
               : "SUCCESS",
-            contexts: connection(pull.checks.map((check) => checkNode(pull, check, repository))),
+            contexts: {
+              ...connection(pull.checks.map((check) => checkNode(pull, check, repository))),
+              checkRunCountsByState: countsBy(
+                pull.checks.map((check) => check.conclusion ?? check.status),
+              ),
+              statusContextCountsByState: [],
+            },
           },
         },
       },
@@ -903,6 +931,22 @@ export const makeFakeGitHub = async () => {
   const root = (viewer: string) => ({
     ...mutations(viewer),
     viewer: user(viewer),
+    nodes: ({ ids }: Node) =>
+      (ids as ReadonlyArray<string>).map((id) => {
+        const pull = [...repositories.values()]
+          .filter((each) => repositoryOf(each.owner, each.name, viewer) !== undefined)
+          .flatMap((each) => each.pulls)
+          .find((each) => `C_${each.headSha}` === id);
+        return pull === undefined
+          ? null
+          : {
+              __typename: "Commit",
+              oid: pull.headSha,
+              additions: 3,
+              deletions: 1,
+              changedFilesIfAvailable: 1,
+            };
+      }),
     node: ({ id }: Node) => {
       const pull = pullById(id, viewer);
       if (pull !== undefined) return pullNode(pull.repository, pull.pull, viewer);
@@ -940,6 +984,23 @@ export const makeFakeGitHub = async () => {
         viewerPermission: "WRITE",
         defaultBranchRef: { name: repository.defaultBranch },
         planningStatuses: connection([]),
+        labels: (args: Node) =>
+          page(
+            [
+              ...new Set([
+                ...repository.labels,
+                ...repository.issues.flatMap((issue) => issue.labels),
+              ]),
+            ].map((title) => ({
+              __typename: "Label",
+              name: title,
+              color: "ededed",
+              description: null,
+            })),
+            args,
+          ),
+        assignableUsers: (args: Node) =>
+          page((repository.members ?? [...new Set(viewers.values())]).map(user), args),
         issue: ({ number }: Node) => {
           const issue = repository.issues.find((each) => each.number === number);
           return issue === undefined ? null : issueNode(repository, issue);
@@ -1095,9 +1156,24 @@ export const makeFakeGitHub = async () => {
             const from = file.previous_filename ?? file.filename;
             return [
               `diff --git a/${from} b/${file.filename}`,
-              `--- ${file.status === "added" ? "/dev/null" : `a/${from}`}`,
-              `+++ ${file.status === "removed" ? "/dev/null" : `b/${file.filename}`}`,
-              file.patch,
+              ...(file.status === "added" ? ["new file mode 100644"] : []),
+              ...(file.status === "removed" ? ["deleted file mode 100644"] : []),
+              ...(file.status === "renamed"
+                ? [
+                    `similarity index ${file.patch === undefined ? 100 : 90}%`,
+                    `rename from ${from}`,
+                    `rename to ${file.filename}`,
+                  ]
+                : []),
+              ...(file.patch === undefined
+                ? file.status === "renamed"
+                  ? []
+                  : [`Binary files a/${from} and b/${file.filename} differ`]
+                : [
+                    `--- ${file.status === "added" ? "/dev/null" : `a/${from}`}`,
+                    `+++ ${file.status === "removed" ? "/dev/null" : `b/${file.filename}`}`,
+                    file.patch,
+                  ]),
               "",
             ].join("\n");
           })
@@ -1112,7 +1188,7 @@ export const makeFakeGitHub = async () => {
         response,
         200,
         reviewed.files.slice(start, start + perPage).map((file) => {
-          const lines = file.patch.split("\n");
+          const lines = (file.patch ?? "").split("\n");
           const additions = lines.filter((line) => line.startsWith("+")).length;
           const deletions = lines.filter((line) => line.startsWith("-")).length;
           return Object.assign({}, file, { additions, deletions, changes: additions + deletions });
@@ -1196,6 +1272,10 @@ export const makeFakeGitHub = async () => {
         issue.stateReason = "REOPENED";
         issue.closedAt = null;
       }
+      if (typeof body.title === "string") issue.title = body.title;
+      if (typeof body.body === "string") issue.body = body.body;
+      if (Array.isArray(body.labels)) issue.labels = body.labels.map(String);
+      if (Array.isArray(body.assignees)) issue.assignees = body.assignees.map(String);
       issue.updatedAt = now;
       return json(response, 200, {
         number: issue.number,
@@ -1204,7 +1284,53 @@ export const makeFakeGitHub = async () => {
       });
     }
     if (method === "GET" && below === "/actions/runs") {
-      return json(response, 200, { total_count: 0, workflow_runs: [] });
+      const sha = query.get("head_sha");
+      const wanted = query.get("status");
+      const runs = new Map(
+        repository.artifacts
+          .filter(({ run }) => sha === null || run.headSha === sha)
+          .filter(() => wanted === null || wanted === "completed" || wanted === "success")
+          .map(({ run }) => [run.id, run]),
+      );
+      return json(response, 200, {
+        total_count: runs.size,
+        workflow_runs: [...runs.values()]
+          .slice(0, Number(query.get("per_page") ?? 30))
+          .map((run) => ({
+            id: run.id,
+            name: run.name,
+            head_sha: run.headSha,
+            event: "pull_request",
+            pull_requests: [],
+            html_url: `https://github.com/${repository.owner}/${repository.name}/actions/runs/${run.id}`,
+            status: "completed",
+            conclusion: "success",
+          })),
+      });
+    }
+    const runArtifacts = /^\/actions\/runs\/(\d+)\/artifacts$/.exec(below);
+    if (method === "GET" && runArtifacts !== null) {
+      const kept = repository.artifacts.filter(({ run }) => String(run.id) === runArtifacts[1]);
+      return json(response, 200, {
+        total_count: kept.length,
+        artifacts: kept.map((artifact) => ({
+          id: artifact.id,
+          name: artifact.name,
+          size_in_bytes: artifact.content.length,
+          expired: artifact.expired ?? false,
+          created_at: "2026-12-20T10:00:00Z",
+          expires_at: "2027-03-20T10:00:00Z",
+        })),
+      });
+    }
+    const archive = /^\/actions\/artifacts\/(\d+)\/zip$/.exec(below);
+    if (method === "GET" && archive !== null) {
+      const artifact = repository.artifacts.find((each) => String(each.id) === archive[1]);
+      if (artifact === undefined) return json(response, 404, { message: "Not Found" });
+      if (artifact.expired) return json(response, 410, { message: "Artifact has expired" });
+      response.writeHead(302, { location: `${storageUrl}/artifacts/${artifact.id}` });
+      response.end();
+      return;
     }
     const job = /^\/actions\/jobs\/(\d+)(\/rerun)?$/.exec(below);
     if (job !== null) {
@@ -1213,7 +1339,7 @@ export const makeFakeGitHub = async () => {
         .find((each) => String(each.job) === job[1]);
       if (check === undefined) return json(response, 404, { message: "Not Found" });
       if (method === "GET" && job[2] === undefined) {
-        return json(response, 200, { id: check.job, run_id: check.job });
+        return json(response, 200, { id: check.job, run_id: runOf(check) });
       }
       if (method === "POST" && job[2] !== undefined) {
         check.status = "QUEUED";
@@ -1292,6 +1418,15 @@ export const makeFakeGitHub = async () => {
       token: /^(?:bearer|token) (.+)$/i.exec(authorization)?.[1] ?? null,
       operations: [],
     });
+    const archived = /^\/artifacts\/(\d+)$/.exec(request.url ?? "")?.[1];
+    const artifact = [...repositories.values()]
+      .flatMap((repository) => repository.artifacts)
+      .find((each) => String(each.id) === archived);
+    if (artifact !== undefined) {
+      response.writeHead(200, { "content-type": "application/zip" });
+      response.end(artifact.content);
+      return;
+    }
     const job = /^\/job-logs\/(\d+)$/.exec(request.url ?? "")?.[1];
     const check = [...repositories.values()]
       .flatMap((repository) => repository.pulls.flatMap((pull) => pull.checks))
@@ -1317,7 +1452,7 @@ export const makeFakeGitHub = async () => {
     reviewSubmissions,
     /** The check jobs re-run, with the login that asked. */
     reruns,
-    /** Requests to the log storage GitHub redirects a check's log to, on another origin. */
+    /** Requests to the storage GitHub redirects a check's log or an artifact to, on another origin. */
     storageRequests,
     /** Makes GitHub accept `token` as `login`'s. */
     account: (login: string, token: string) => viewers.set(token, login),
@@ -1337,6 +1472,8 @@ export const makeFakeGitHub = async () => {
         defaultBranch,
         pulls: [],
         issues: [],
+        artifacts: [],
+        labels: [],
         ...(members === undefined ? {} : { members }),
       };
       repositories.set(`${owner}/${name}`.toLowerCase(), repository);

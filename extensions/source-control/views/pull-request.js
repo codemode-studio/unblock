@@ -4,6 +4,8 @@ const items = require("./review-items");
 const { attach, empty, divider } = items;
 const reviewActions = require("./review-actions");
 const states = new Map();
+let pendingSerial = 0;
+let codeRender = 0;
 
 const TABS = [
   { key: "summary", title: "Summary" },
@@ -1234,24 +1236,18 @@ function diffLine(key, line, { canInlineComment, onStartComment } = {}) {
   );
 }
 
-function inlineCommentEditor(input, state) {
+function queueInlineDraft(state) {
+  const { text = "", ...at } = state.inlineDraft ?? {};
+  state.inlineDraft = null;
+  if (!text.trim()) return;
+  state.pendingComments = [
+    ...state.pendingComments,
+    { ...at, id: "pending-" + ++pendingSerial, body: text.trim() },
+  ];
+}
+
+function inlineCommentEditor(state) {
   const draft = state.inlineDraft;
-  if (!draft) return null;
-  const submit = (text) => {
-    const body = (text ?? draft.text).trim();
-    if (!body) return;
-    state.pendingComments = [
-      ...state.pendingComments,
-      {
-        id: "pending-" + Date.now() + "-" + state.pendingComments.length,
-        path: draft.path,
-        line: draft.line,
-        side: draft.side,
-        body,
-      },
-    ];
-    state.inlineDraft = null;
-  };
   return col(
     {
       key: "pr-inline-comment-editor",
@@ -1288,7 +1284,7 @@ function inlineCommentEditor(input, state) {
         onEscape: () => {
           state.inlineDraft = null;
         },
-        onSubmit: ({ text }) => submit(text),
+        onSubmit: () => queueInlineDraft(state),
       }),
       row({ w: "full", gap: 6, justify: "end", align: "center", shrink: false }, [
         button({
@@ -1306,11 +1302,30 @@ function inlineCommentEditor(input, state) {
           compact: true,
           primary: true,
           disabled: !draft.text.trim(),
-          onPress: () => submit(),
+          onPress: () => queueInlineDraft(state),
         }),
       ]),
     ],
   );
+}
+
+function cardRow({ top, bottom, children }, gap) {
+  return box({ w: "full", pb: bottom ? gap : 0, shrink: false }, [
+    col({ w: "full", clip: true, fill: "bg-base", shrink: false }, [
+      ...children(),
+      box({
+        pin: {
+          left: 0,
+          right: 0,
+          top: top ? 0 : -radius.lg,
+          bottom: bottom ? 0 : -radius.lg,
+        },
+        radius: radius.lg,
+        border: "border-base",
+        borderWidth: 0.5,
+      }),
+    ]),
+  ]);
 }
 
 function code(input, state, request) {
@@ -1373,160 +1388,144 @@ function code(input, state, request) {
     !!input.review.submitReview;
 
   let budget = OPEN_DIFF_LINES;
-  const anyExpanded = files.some((file) => {
+  const shown = files.map((file) => {
     const auto = budget > 0;
     budget -= file.lines.length;
-    return state.toggled.get(file.path) ?? auto;
+    return { file, open: state.toggled.get(file.path) ?? auto };
   });
+  const anyExpanded = shown.some(({ open }) => open);
 
-  budget = OPEN_DIFF_LINES;
-  const cards = files.map((file, index) => {
-    const auto = budget > 0;
-    budget -= file.lines.length;
-    const open = state.toggled.get(file.path) ?? auto;
-    const split = file.path.lastIndexOf("/") + 1;
-    const truncatedFile =
-      file.lines.length > MAX_INLINE_FILE_LINES && !state.fullFiles.has(file.path);
-    const shownLines = truncatedFile ? file.lines.slice(0, MAX_INLINE_FILE_LINES) : file.lines;
-    const lineNodes = [];
-    if (open) {
-      if (!file.lines.length) {
-        lineNodes.push(label("No text changes", "control", { pad: 12 }));
-      } else {
-        for (let i = 0; i < shownLines.length; i++) {
-          const line = shownLines[i];
-          const loc = line.header ? null : lineNumberAndSide(line);
-          lineNodes.push(
-            diffLine("pr-line-" + index + "-" + i, line, {
-              canInlineComment,
-              onStartComment: (lineNum, side) => {
-                state.inlineDraft = { path: file.path, line: lineNum, side, text: "" };
-              },
-            }),
-          );
-          if (!loc?.line) continue;
-          const locKey = file.path + "\n" + loc.side + "\n" + loc.line;
-          const inlineThreads = threadsByLoc.get(locKey);
-          if (inlineThreads?.length) {
-            for (let t = 0; t < inlineThreads.length; t++) {
-              lineNodes.push(
-                box({ key: "pr-inline-thread-" + inlineThreads[t].id, w: "full", pad: 8 }, [
-                  discussion(input, state, inlineThreads[t], index * 1000 + t),
-                ]),
-              );
-            }
-          }
-          const queued = pendingByLoc.get(locKey);
-          if (queued?.length) {
-            for (const item of queued) {
-              lineNodes.push(
-                row(
-                  {
-                    key: "pr-pending-inline-" + item.id,
-                    w: "full",
-                    px: 10,
-                    py: 8,
-                    gap: 8,
-                    align: "center",
-                    fill: "surface-1",
-                    shrink: false,
-                  },
-                  [
-                    ui.chip({ text: "Pending", tone: "subtle" }),
-                    label(item.body, "control", { grow: 1, minW: 0, wrap: true }),
-                    iconButton({
-                      key: "pr-pending-remove-" + item.id,
-                      symbol: "delete",
-                      title: "Remove pending comment",
-                      size: 24,
-                      iconSize: 12,
-                      onPress: () => {
-                        state.pendingComments = state.pendingComments.filter(
-                          (pending) => pending.id !== item.id,
-                        );
-                      },
-                    }),
-                  ],
-                ),
-              );
-            }
-          }
-          if (
-            state.inlineDraft &&
-            state.inlineDraft.path === file.path &&
-            state.inlineDraft.line === loc.line &&
-            state.inlineDraft.side === loc.side
-          ) {
-            lineNodes.push(inlineCommentEditor(input, state));
-          }
-        }
-        if (truncatedFile) {
-          lineNodes.push(
-            row({ key: "pr-file-more-" + index, w: "full", pad: 8, justify: "center" }, [
-              button({
-                key: "pr-file-show-all-" + index,
-                title: "Show remaining " + (file.lines.length - MAX_INLINE_FILE_LINES) + " lines",
-                compact: true,
-                quiet: true,
-                onPress: () => state.fullFiles.add(file.path),
-              }),
-            ]),
-          );
-        }
-      }
-    }
-    return col(
-      {
-        key: "pr-file-" + index,
-        w: "full",
-        radius: radius.lg,
-        shadow: "ring",
-        clip: true,
-        fill: "bg-base",
-        shrink: false,
-      },
-      [
+  const attachments = (file, line, id) => {
+    const loc = lineNumberAndSide(line);
+    const at = file.path + "\n" + loc.side + "\n" + loc.line;
+    const draft = state.inlineDraft;
+    return [
+      ...(threadsByLoc.get(at) ?? []).map((thread) =>
+        box({ key: "pr-inline-thread-" + thread.id, w: "full", pad: 8 }, [
+          discussion(input, state, thread, id + "-" + thread.id),
+        ]),
+      ),
+      ...(pendingByLoc.get(at) ?? []).map((item) =>
         row(
           {
-            key: "pr-file-toggle-" + index,
-            role: "button",
-            label: file.path,
-            focusable: true,
+            key: "pr-pending-inline-" + item.id,
             w: "full",
-            h: 36,
             px: 10,
+            py: 8,
             gap: 8,
             align: "center",
-            shrink: false,
             fill: "surface-1",
-            hover: "surface-hover",
-            onPress: () => state.toggled.set(file.path, !open),
+            shrink: false,
           },
           [
-            icon(open ? "down" : "right", "icon-weak", 11),
-            label(file.path.slice(split), "control", {
-              color: "text-strong",
-              weight: 500,
-              truncate: true,
-              shrink: true,
+            ui.chip({ text: "Pending", tone: "subtle" }),
+            label(item.body, "control", { grow: 1, minW: 0, wrap: true }),
+            iconButton({
+              key: "pr-pending-remove-" + item.id,
+              symbol: "delete",
+              title: "Remove pending comment",
+              size: 24,
+              iconSize: 12,
+              onPress: () => {
+                state.pendingComments = state.pendingComments.filter((each) => each !== item);
+              },
             }),
-            label(split ? file.path.slice(0, split - 1) : "", "meta", {
-              grow: 1,
-              minW: 0,
-              truncate: true,
-            }),
-            file.additions
-              ? label("+" + file.additions, "reference", { color: "status-success" })
-              : null,
-            file.deletions
-              ? label("−" + file.deletions, "reference", { color: "status-danger" })
-              : null,
           ],
         ),
-        ...lineNodes,
+      ),
+      draft?.path === file.path && draft.line === loc.line && draft.side === loc.side
+        ? inlineCommentEditor(state)
+        : null,
+    ];
+  };
+
+  const fileHeader = ({ file, open }, index) => {
+    const split = file.path.lastIndexOf("/") + 1;
+    return row(
+      {
+        key: "pr-file-toggle-" + index,
+        role: "button",
+        label: file.path,
+        focusable: true,
+        w: "full",
+        h: 36,
+        px: 10,
+        gap: 8,
+        align: "center",
+        shrink: false,
+        hover: "surface-hover",
+        onPress: () => state.toggled.set(file.path, !open),
+      },
+      [
+        icon(open ? "down" : "right", "icon-weak", 11),
+        label(file.path.slice(split), "control", {
+          color: "text-strong",
+          weight: 500,
+          truncate: true,
+          shrink: true,
+        }),
+        label(split ? file.path.slice(0, split - 1) : "", "meta", {
+          grow: 1,
+          minW: 0,
+          truncate: true,
+        }),
+        file.additions
+          ? label("+" + file.additions, "reference", { color: "status-success" })
+          : null,
+        file.deletions
+          ? label("−" + file.deletions, "reference", { color: "status-danger" })
+          : null,
       ],
     );
+  };
+
+  const rows = [];
+  shown.forEach((shownFile, index) => {
+    const { file, open } = shownFile;
+    const add = (key, children) => rows.push({ key: file.path + "\n" + key, children });
+    const first = rows.length;
+    add("header", () => [fileHeader(shownFile, index), open ? divider() : null]);
+    if (open) {
+      const most = state.fullFiles.has(file.path) ? file.lines.length : MAX_INLINE_FILE_LINES;
+      if (!file.lines.length) add("none", () => [label("No text changes", "control", { pad: 12 })]);
+      file.lines.slice(0, most).forEach((line, i) =>
+        add(i, () => {
+          const id = index + "-" + i;
+          return [
+            diffLine("pr-line-" + id, line, {
+              canInlineComment,
+              onStartComment: (number, side) => {
+                queueInlineDraft(state);
+                state.inlineDraft = {
+                  path: file.path,
+                  line: number,
+                  side,
+                  headSha: request.headSha,
+                  text: "",
+                };
+              },
+            }),
+            ...(line.header ? [] : attachments(file, line, id)),
+          ];
+        }),
+      );
+      if (file.lines.length > most)
+        add("more", () => [
+          row({ key: "pr-file-more-" + index, w: "full", pad: 8, justify: "center" }, [
+            button({
+              key: "pr-file-show-all-" + index,
+              title: "Show remaining " + (file.lines.length - most) + " lines",
+              compact: true,
+              quiet: true,
+              onPress: () => state.fullFiles.add(file.path),
+            }),
+          ]),
+        ]);
+    }
+    rows[first].top = true;
+    rows.at(-1).bottom = true;
   });
+
   return [
     row({ key: "pr-code-header", w: "full", align: "center", gap: 8, shrink: false }, [
       label(
@@ -1571,7 +1570,6 @@ function code(input, state, request) {
           symbol: needle ? "find" : "diff",
           title: needle ? "No matching files" : "No changes",
         }),
-    ...cards,
     entry.error
       ? ui.feedback("pr-diff-error", entry.error, {
           action: button({
@@ -1595,6 +1593,21 @@ function code(input, state, request) {
               })
             : null,
         ])
+      : null,
+    files.length
+      ? ui.virtualRows(
+          { instantHeight: true },
+          {
+            key: "pr-code-" + state.key,
+            scrollY: false,
+            shrink: false,
+            count: rows.length,
+            estimatedRowHeight: 22,
+            version: [++codeRender],
+            rowKey: (i) => rows[i].key,
+            renderRow: (i) => cardRow(rows[i], i === rows.length - 1 ? 64 : 18),
+          },
+        )
       : null,
   ];
 }
@@ -1802,6 +1815,17 @@ function artifacts(input, request) {
         key: "request-artifacts-empty",
         symbol: "globe",
         title: "No CI artifacts, deployments or previews",
+        action:
+          ci?.supported && input.review.loadArtifacts
+            ? button({
+                key: "pr-artifacts-refresh",
+                title: "Refresh",
+                symbol: "reload",
+                showTitle: true,
+                compact: true,
+                onPress: () => input.review.loadArtifacts(true),
+              })
+            : null,
       }),
     ];
   }
@@ -2399,6 +2423,7 @@ function view(input) {
         : state.tab === "artifacts"
           ? artifacts(input, request)
           : summary(input, state, request);
+  const ownsScroll = state.tab === "code" && !!input.review.diff?.loaded;
   return col({ key: "request-view", w: "full", grow: 1, minH: 0 }, [
     header(input, state, request, trigger, wide),
     divider(),
@@ -2411,11 +2436,9 @@ function view(input) {
           w: "full",
           grow: 1,
           minH: 0,
-          scrollY: true,
           px: pad,
           pt: 14,
-          pb: modes.length ? 64 : 18,
-          gap: 18,
+          ...(ownsScroll ? { gap: 14 } : { scrollY: true, pb: modes.length ? 64 : 18, gap: 18 }),
         },
         [
           error

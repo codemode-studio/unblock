@@ -356,10 +356,22 @@ fn live_pull_request_inline_review_checks_edit_merge_method_and_ci_artifacts() {
         &stream,
         detail(
             7,
+            json!({"viewerPermissions": {"comment": true, "resolve": false, "verdicts": ["comment", "approve", "request-changes"], "actions": []}}),
+        ),
+    );
+    assert!(
+        rt.find("pr-edit-start").is_none(),
+        "someone who may not update a pull request is not offered to edit it"
+    );
+    deliver(
+        &mut rt,
+        &stream,
+        detail(
+            7,
             json!({
                 "headSha": "abc123",
                 "mergeCapabilities": {"merge": true, "squash": true, "rebase": false},
-                "viewerPermissions": {"comment": true, "resolve": true, "verdicts": ["comment", "approve", "request-changes"], "actions": ["merge", "edit"]},
+                "viewerPermissions": {"comment": true, "resolve": true, "verdicts": ["comment", "approve", "request-changes"], "actions": ["merge", "ready", "draft"]},
                 "checks": [
                     {"name": "CI", "status": "failure", "required": true, "description": "failed", "url": "https://github.com/donnes/monodrive/runs/1"},
                     {"name": "Lint", "status": "success", "description": "ok", "url": "https://github.com/donnes/monodrive/runs/2"}
@@ -422,12 +434,30 @@ fn live_pull_request_inline_review_checks_edit_merge_method_and_ci_artifacts() {
             "nextCursor": null
         }),
     );
+    rt.click("pr-line-0-1-comment");
+    rt.frame(0.1);
+    rt.paste("Why a?");
+    rt.frame(0.1);
     rt.click("pr-line-0-2-comment");
     rt.frame(0.1);
+    assert!(
+        shows(&rt, "Why a?"),
+        "starting another comment keeps the one being written"
+    );
     rt.paste("Please rename b");
     rt.frame(0.1);
     rt.click("pr-inline-comment-add");
     rt.frame(0.1);
+    // The author pushes before the review is sent.
+    deliver(
+        &mut rt,
+        &stream,
+        detail(
+            7,
+            json!({"headSha": "def456", "mergeCapabilities": {"merge": true, "squash": true, "rebase": false}, "viewerPermissions": {"comment": true, "resolve": true, "verdicts": ["comment", "approve", "request-changes"], "actions": ["merge", "ready", "draft"]}}),
+        ),
+    );
+    invoked(&rx, "source-control.diff");
     rt.click("pr-compose");
     rt.frame(0.2);
     assert!(shows(&rt, "src/app.ts:2"));
@@ -436,12 +466,23 @@ fn live_pull_request_inline_review_checks_edit_merge_method_and_ci_artifacts() {
     let review = invoked(&rx, "source-control.review");
     assert_eq!(
         review["params"]["input"]["comments"],
-        json!([{"path": "src/app.ts", "line": 2, "side": "new", "body": "Please rename b"}])
+        json!([
+            {"path": "src/app.ts", "line": 1, "side": "new", "body": "Why a?"},
+            {"path": "src/app.ts", "line": 2, "side": "new", "body": "Please rename b"}
+        ])
+    );
+    assert_eq!(
+        review["params"]["input"]["expectedHeadSha"], "abc123",
+        "comments belong to the commit they were written on"
     );
     reply(&mut rt, &review, json!({"number": 7}));
 
     // Artifacts tab loads CI workflow artifacts and downloads one.
     rt.click("pr-tab-artifacts");
+    rt.frame(0.2);
+    let none = invoked(&rx, "source-control.artifacts");
+    reply(&mut rt, &none, json!({"supported": true, "artifacts": []}));
+    rt.click("pr-artifacts-refresh");
     rt.frame(0.2);
     let arts = invoked(&rx, "source-control.artifacts");
     reply(

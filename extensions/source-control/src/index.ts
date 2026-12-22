@@ -450,7 +450,7 @@ const DownloadArtifact = Command.make("source-control.downloadArtifact", {
   title: "Download a pull request CI artifact",
   description: "Downloads a workflow run artifact archive into Unblock's artifacts folder.",
   access: "write",
-  expose: human,
+  expose: agents,
   input: Schema.Struct({
     folder: Folder,
     number: Schema.optional(Number),

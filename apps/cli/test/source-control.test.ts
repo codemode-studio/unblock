@@ -1582,6 +1582,12 @@ export default Extension.make({
       author: "donnes-personal",
       checks: [{ name: "test", status: "COMPLETED", conclusion: "FAILURE", job: 72 }],
     });
+    repository.artifacts.push({
+      id: 950,
+      run: { id: 5_950, name: "CI", headSha: pull.headSha },
+      name: "held",
+      content: "held",
+    });
     const actions = (folder: string) =>
       [
         ["source-control.respond", { folder, number: pull.number, body: "Held." }],
@@ -1591,6 +1597,11 @@ export default Extension.make({
           { folder, number: pull.number, verdict: "comment", body: "Held." },
         ],
         ["source-control.update", { folder, number: pull.number, title: "Hold agents here" }],
+        ["source-control.artifacts", { folder, number: pull.number }],
+        [
+          "source-control.downloadArtifact",
+          { folder, number: pull.number, artifactId: "950", name: "held" },
+        ],
         ["source-control.merge", { folder, number: pull.number, expectedHeadSha: pull.headSha }],
       ] as const;
     const seen = await kernel.run(
@@ -1633,8 +1644,8 @@ export default Extension.make({
     for (const reason of [...seen.neighbours, ...seen.project]) {
       expect(reason).toContain("runs Git only in its own thread's folder");
     }
-    expect(seen.neighbours).toHaveLength(5);
-    expect(seen.project).toHaveLength(5);
+    expect(seen.neighbours).toHaveLength(7);
+    expect(seen.project).toHaveLength(7);
     expect(seen.reached).toEqual([
       { replied: true, resolved: null },
       [{ name: "test", rerun: true, detail: null }],
@@ -1643,6 +1654,8 @@ export default Extension.make({
         url: `https://github.com/donnes-personal/unblock-held/pull/${pull.number}`,
       },
       expect.objectContaining({ number: pull.number, title: "Hold agents here" }),
+      { artifacts: [expect.objectContaining({ id: "950" })], supported: true },
+      expect.objectContaining({ id: "950", sizeBytes: 4 }),
       { number: pull.number, state: "merged" },
     ]);
   });
@@ -1935,6 +1948,128 @@ export default Extension.make({
     expect(tokensSeen(from)).toEqual(new Set([PERSONAL]));
   });
 
+  it("edits an issue's title, body, labels and assignees, and offers the ones it may take", async () => {
+    const repository = github.repository("donnes-personal", "vorea-edits");
+    repository.labels.push("bug", "maps");
+    const issue = github.issue(repository, {
+      title: "Tiles flicker",
+      body: "On zoom.",
+      author: "donnes-work",
+      labels: ["bug"],
+    });
+    const work = await checkout(kernel, "donnes-personal", "vorea-edits");
+    const target = { folder: work, issue: String(issue.number) };
+    const seen = await kernel.run(
+      Effect.gen(function* () {
+        const offered = yield* invoke("source-control.issueCandidates", { folder: work });
+        yield* invoke("source-control.updateIssue", { ...target, title: "Tiles flicker on zoom" });
+        yield* invoke("source-control.updateIssue", { ...target, body: "" });
+        yield* invoke("source-control.updateIssue", {
+          ...target,
+          labels: ["bug", "maps"],
+          assignees: ["donnes-work"],
+        });
+        return {
+          offered,
+          read: yield* invoke("source-control.issue", target),
+          nothing: yield* refusal("source-control.updateIssue", target),
+          blank: yield* refusal("source-control.updateIssue", { ...target, title: "  " }),
+          belowAuto: yield* refusal(
+            "source-control.updateIssue",
+            { ...target, title: "Held" },
+            { level: "auto-accept-edits" },
+          ),
+        };
+      }),
+    );
+    expect(seen.offered).toMatchObject({
+      labels: [{ name: "bug" }, { name: "maps" }],
+      assignees: expect.arrayContaining([{ login: "donnes-work", name: null }]),
+      truncated: false,
+    });
+    expect(seen.read).toMatchObject({
+      title: "Tiles flicker on zoom",
+      body: "",
+      labels: ["bug", "maps"],
+      assignees: ["donnes-work"],
+    });
+    expect(seen.nothing).toContain("Provide at least one of title, body, labels or assignees");
+    expect(seen.blank).toContain("title");
+    expect(seen.belowAuto).toContain("needs the auto level");
+  });
+
+  it("lists the artifacts of every workflow run on a pull request's head, and saves one without sending GitHub's token to its storage", async () => {
+    const repository = github.repository("donnes-personal", "monodrive-builds");
+    const pull = github.pull(repository, {
+      title: "Build archives",
+      head: "archives",
+      author: "donnes-personal",
+      headSha: "a".repeat(40),
+    });
+    for (let n = 1; n <= 7; n++) {
+      repository.artifacts.push({
+        id: 900 + n,
+        run: { id: 5_000 + n, name: `Workflow ${n}`, headSha: pull.headSha },
+        name: `build ${n}`,
+        content: `archive ${n}`,
+        ...(n === 7 ? { expired: true } : {}),
+      });
+    }
+    repository.artifacts.push({
+      id: 999,
+      run: { id: 5_999, name: "Older", headSha: "b".repeat(40) },
+      name: "older",
+      content: "older",
+    });
+    const work = await checkout(kernel, "donnes-personal", "monodrive-builds");
+    const target = { folder: work, number: pull.number };
+    const from = github.storageRequests.length;
+    const seen = await kernel.run(
+      Effect.gen(function* () {
+        return {
+          listed: (yield* invoke("source-control.artifacts", target)) as {
+            supported: boolean;
+            artifacts: ReadonlyArray<{ id: string; workflowName: string; expired: boolean }>;
+          },
+          saved: (yield* invoke("source-control.downloadArtifact", {
+            ...target,
+            artifactId: "901",
+            name: "../../build 1",
+          })) as { path: string; sizeBytes: number },
+          expired: yield* refusal("source-control.downloadArtifact", {
+            ...target,
+            artifactId: "907",
+            name: "build 7",
+          }),
+          readOnly: yield* refusal(
+            "source-control.downloadArtifact",
+            { ...target, artifactId: "901", name: "build 1" },
+            { level: "read-only" },
+          ),
+          missing: yield* refusal("source-control.downloadArtifact", {
+            ...target,
+            artifactId: "12",
+            name: "gone",
+          }),
+        };
+      }),
+    );
+    expect(seen.listed.supported).toBe(true);
+    expect(seen.listed.artifacts.map(({ id }) => id)).toEqual(
+      Array.from({ length: 7 }, (_, n) => String(901 + n)),
+    );
+    expect(seen.listed.artifacts.at(-1)).toMatchObject({
+      workflowName: "Workflow 7",
+      expired: true,
+    });
+    expect(NodeFS.readFileSync(seen.saved.path, "utf8")).toBe("archive 1");
+    expect(NodePath.relative(kernel.home, seen.saved.path)).not.toMatch(/^\.\./);
+    expect(seen.expired).toContain("has expired");
+    expect(seen.missing).toContain("HTTP 404");
+    expect(seen.readOnly).toContain("needs the auto-accept-edits level");
+    expect(github.storageRequests.slice(from).map((each) => each.token)).toEqual([null]);
+  });
+
   it("reads the newest hundred comments of an issue with more, and says older ones were left out", async () => {
     const repository = github.repository("donnes-personal", "vorea-comments");
     const issue = github.issue(repository, {
@@ -1950,13 +2085,27 @@ export default Extension.make({
     const work = await checkout(kernel, "donnes-personal", "vorea-comments");
     const read = (await kernel.run(
       invoke("source-control.issue", { folder: work, issue: String(issue.number) }),
-    )) as IssueRead & { readonly commentsTruncated: boolean };
+    )) as IssueRead & {
+      readonly commentsTruncated: boolean;
+      readonly commentsCursor: string;
+    };
     expect({
       count: read.comments.length,
       first: read.comments[0]?.body,
       last: read.comments.at(-1)?.body,
       truncated: read.commentsTruncated,
     }).toEqual({ count: 100, first: "Comment 21", last: "Comment 120", truncated: true });
+    const earlier = await kernel.run(
+      invoke("source-control.issueComments", {
+        folder: work,
+        issue: String(issue.number),
+        cursor: read.commentsCursor,
+      }),
+    );
+    expect(earlier).toMatchObject({ nextCursor: null });
+    expect((earlier as IssueRead).comments.map(({ body }) => body)).toEqual(
+      Array.from({ length: 20 }, (_, n) => `Comment ${n + 1}`),
+    );
   });
 
   it("refuses an issue that does not exist, one of another repository, and a host no extension reaches", async () => {
@@ -2054,6 +2203,10 @@ export default Extension.make({
           "source-control.setIssueState",
           { folder, issue: String(issue.number), state: "Completed" },
         ],
+        [
+          "source-control.updateIssue",
+          { folder, issue: String(issue.number), title: "Tile cache grows forever" },
+        ],
         ["source-control.createIssue", { folder, title: "From the agent" }],
       ] as const;
     const seen = await kernel.run(
@@ -2127,10 +2280,11 @@ export default Extension.make({
     for (const reason of [...seen.neighbours, ...seen.project]) {
       expect(reason).toContain("runs Git only in its own thread's folder");
     }
-    expect(seen.neighbours).toHaveLength(4);
-    expect(seen.project).toHaveLength(4);
+    expect(seen.neighbours).toHaveLength(5);
+    expect(seen.project).toHaveLength(5);
     expect(seen.reached).toMatchObject([
       { title: "Tile cache grows" },
+      { key: String(issue.number) },
       { key: String(issue.number) },
       { key: String(issue.number) },
       { displayKey: expect.stringMatching(/^#\d+$/) },
@@ -2138,7 +2292,7 @@ export default Extension.make({
     expect(issue.state).toBe("CLOSED");
     expect(issue.comments.map((comment) => comment.author)).toEqual(["donnes-work"]);
     expect(seen.overMcp).toMatchObject({
-      title: "Tile cache grows",
+      title: "Tile cache grows forever",
       state: { category: "closed" },
     });
     expect(seen.tokens).toEqual([WORK]);
