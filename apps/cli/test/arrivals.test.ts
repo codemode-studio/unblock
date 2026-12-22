@@ -1,6 +1,7 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeReadline from "node:readline";
 import * as NodeURL from "node:url";
@@ -521,8 +522,13 @@ describe("receiving a moved thread", () => {
         fenced: {
           targets: [{ projectId: `project:${listed}`, folder: listed, title: "monodrive" }],
           agent: { available: true, modelListed: true },
+          load: { runs: 0, cpus: NodeOS.availableParallelism() },
         },
-        unknown: { targets: [], agent: { available: true, modelListed: true } },
+        unknown: {
+          targets: [],
+          agent: { available: true, modelListed: true },
+          load: { runs: 0, cpus: NodeOS.availableParallelism() },
+        },
         full: [listed, NodePath.join(outside(), "monodrive")].toSorted(),
         nested: [NodePath.join(listed, "src")],
         upward: [listed],

@@ -54,13 +54,13 @@ const Candidate = Schema.Struct({
 type Candidate = typeof Candidate.Type;
 
 const MachineChoice = Schema.String.check(Schema.isMaxLength(64)).annotate({
-  description: '"auto" to let placement choose, "here", or a link\'s name from machines.links.',
+  description: "auto, here, or a link name.",
 });
 
 const Options = Command.make("threads.placeOptions", {
   title: "See where a new thread would run",
   description:
-    "Every machine a thread in folder with this model could start on, whether Auto may use it, and why one can't. Starts nothing.",
+    "Which machines could start this thread, which one Auto picks and why. Starts nothing.",
   access: "read",
   expose: ["palette", "cli", "agent"],
   input: Schema.Struct({
@@ -78,7 +78,7 @@ const Options = Command.make("threads.placeOptions", {
 const Place = Command.make("threads.place", {
   title: "Start a thread where it fits",
   description:
-    'threads.create on the machine machine names, or with "auto" or no machine, on the one with the most free room that Auto may use and that has this repository and agent. Retry with the same requestId and input after a lost answer: it goes to the same machine and returns the same thread, never a second one elsewhere. Follow a thread elsewhere with machines.call.',
+    "threads.create on machine, or with auto on the least busy machine Auto may use that has the repository and agent. Retry a lost answer with the same requestId: same machine, same thread.",
   access: "write",
   expose: ["palette", "cli", "agent"],
   input: Schema.Struct({

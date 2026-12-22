@@ -1129,6 +1129,8 @@ describe("the threads extension", () => {
             "threads_moveQueued",
             "threads_olderSettled",
             "threads_pin",
+            "threads_place",
+            "threads_placeOptions",
             "threads_providers",
             "threads_pullRequests",
             "threads_queue",
@@ -1576,7 +1578,7 @@ describe("the threads extension", () => {
           ),
         },
       }).toEqual({
-        tools: { threads: 64, search: [] },
+        tools: { threads: 66, search: [] },
         shortTools: [
           "callTool",
           "mcp-servers_tools",
