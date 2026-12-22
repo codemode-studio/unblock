@@ -53,9 +53,9 @@ const link = async (from: Machine, to: Machine, level = "full-access") => {
   await from.run(invoke("machines.link", { link: invitation, name: to.name }));
 };
 
-const call = (machine: string, command: string, input: object) =>
+const call = (name: string, command: string, input: object) =>
   Effect.map(
-    invoke("machines.call", { machine, command, input }),
+    invoke("machines.call", { machine: name, command, input }),
     (answer) => (answer as { output: unknown }).output,
   );
 
