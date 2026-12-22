@@ -1027,7 +1027,7 @@ describe("the threads extension", () => {
           yield* complete(turn);
           const ended = yield* Fiber.join(ending);
           yield* thread.waitFor(
-            event("run.updated", (ended) => ended.id === runId && ended.checkpointId != null),
+            event("run.updated", (update) => update.id === runId && update.checkpointId != null),
           );
           const settled = yield* wait({ timeoutSeconds: 0 });
           const unchanged = yield* wait({ afterSequence: settled.sequence, timeoutSeconds: 0 });
