@@ -9,6 +9,7 @@ Every rule here is written so it can be checked against a screenshot. When you a
 - **Covered:** the desktop and web app's window, every view an extension draws in it, the Paper screens, and prototypes of them.
 - **Not covered:** the phone app, which has its own screens (the tokens, icons and words below still apply to it); the app icon, which has its own projects and script in `assets/app-icons/`; the Cover and Showcase pages in Paper, which are announcements; documents and reports about the project.
 - **Each built-in theme pairs light and dark palettes.** Unblock is the default for both appearances. Choosing a theme in System sets both variants. Light and Dark change only their respective theme. Changing the scheme alone preserves both choices. Resolve colors through tokens across the whole window.
+- **Omarchy is a theme only on a machine that runs it.** It takes the desktop’s colors, its one font for both faces and its window corners, and follows each switch while the window is open. Background, sidebar and accent are Omarchy’s own. Text and status colors move toward the foreground only until they read at 4.5:1.
 
 ## Who uses it, and for what
 
@@ -111,7 +112,7 @@ Use Geist for interface text and Geist Mono for references, branches, paths, com
 ### Space, shape and elevation
 
 - **Space** is a 4px base: 4, 8, 12, 16, 24, 32.
-- **Radius** tokens: `xs` 2, `sm` 4, `md` 6, `lg` 8, `xl` 10, `panel` 12. Every corner is a token or, for a circle or pill, half its height; no other value.
+- **Radius** tokens: `xs` 2, `sm` 4, `md` 6, `lg` 8, `xl` 10, `panel` 12. Every corner is a token or, for a circle or pill, half its height; no other value. These are the default theme’s. A theme can set its own while a window is open, so read a token as you draw and never keep one in a constant.
   - `panel` 12: a panel, a card (tool, plan, code block, page card), the composer, a message bubble, and every floating surface (menu, popover, dialog, toast).
   - `xl` 10: a card in the sidebar, and nothing else.
   - `lg` 8: a button or icon button at any size, a select, an input, a tab track, a row, a menu row.

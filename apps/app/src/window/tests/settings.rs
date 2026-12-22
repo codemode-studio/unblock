@@ -531,9 +531,9 @@ fn live_settings_matches_paper_geometry_and_handles_real_settings() {
     assert_eq!(user_list["params"]["input"], json!({"layer":"user"}));
     reply(&mut rt, &user_list, user_settings);
 
-    let initial = next_page_rpc(&rx, "themes.resolve");
+    let initial = next_theme(&rx);
     assert_eq!(initial["params"]["input"]["id"], "dark");
-    reply(&mut rt, &initial, json!({"colors":{}}));
+    deliver_theme(&mut rt, &initial, json!({"colors":{}}));
     assert!(rt.find("settings-nav-shortcuts").is_none());
     assert!(rt.find("settings-nav-notifications").is_none());
     assert!(rt.find("settings-nav-settings-sync").is_none());

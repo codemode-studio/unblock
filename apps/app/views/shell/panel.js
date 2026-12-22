@@ -179,7 +179,7 @@ function picker(
           px: 10,
           gap: 6,
           align: "center",
-          radius: ui.tabRadius,
+          radius: ui.tabRadius(),
           ...(enabled
             ? {
                 role: "button",
@@ -269,7 +269,7 @@ function tabButton(panel, tab, maxW, onClose) {
       maxW,
       shrink: false,
       align: "center",
-      radius: ui.tabRadius,
+      radius: ui.tabRadius(),
       pr: closeInset,
 
       hover: "surface-hover",
@@ -309,7 +309,7 @@ function tabButton(panel, tab, maxW, onClose) {
         title: "Close " + title,
         symbol: "close",
         size: ui.tabSize - 2 * closeInset,
-        corner: ui.tabRadius - closeInset,
+        corner: Math.max(0, ui.tabRadius() - closeInset),
         onPress: () => close(panel, tab, onClose),
       }),
     ],
@@ -340,7 +340,7 @@ function tabs(panel, width, onClose) {
       key: "panel-new",
       title: "Open a surface",
       symbol: "plus",
-      corner: ui.tabRadius,
+      corner: ui.tabRadius(),
       onPress: () => activate(panel, "picker"),
     }),
   ]);

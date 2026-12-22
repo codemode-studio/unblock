@@ -1,5 +1,5 @@
 use rune::{Color, HelpKey, HelpLook, Shadow, Side, TextStyle};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, sync::LazyLock};
 
 pub(crate) const FONTS: &[&[u8]; 2] = &[
@@ -7,14 +7,32 @@ pub(crate) const FONTS: &[&[u8]; 2] = &[
     include_bytes!("../fonts/GeistMono-Variable.ttf"),
 ];
 
-pub(crate) mod radius {
-    pub(crate) const SM: f32 = 4.;
-    pub(crate) const MD: f32 = 6.;
-    pub(crate) const LG: f32 = 8.;
-    pub(crate) const PANEL: f32 = 12.;
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+pub(crate) struct Radius {
+    pub(crate) xs: f32,
+    pub(crate) sm: f32,
+    pub(crate) md: f32,
+    pub(crate) lg: f32,
+    pub(crate) xl: f32,
+    pub(crate) panel: f32,
 }
 
-pub(crate) fn help_look(palette: &HashMap<String, Color>) -> HelpLook {
+/// A theme's colors by token, and the corners drawn with them.
+#[derive(Clone, PartialEq)]
+pub(crate) struct Palette {
+    pub(crate) colors: HashMap<String, Color>,
+    pub(crate) radius: Radius,
+}
+
+impl std::ops::Deref for Palette {
+    type Target = HashMap<String, Color>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.colors
+    }
+}
+
+pub(crate) fn help_look(palette: &Palette) -> HelpLook {
     let light = palette["bg-base"].luminance() > palette["text-strong"].luminance();
     let fill = palette["surface-inverse"];
     let ink = palette["text-on-inverse"];
@@ -22,7 +40,7 @@ pub(crate) fn help_look(palette: &HashMap<String, Color>) -> HelpLook {
         .fill(fill)
         .ink(ink)
         .ring(0., Color::TRANSPARENT)
-        .radius(radius::MD)
+        .radius(palette.radius.md)
         .padding(10., 5.)
         .font(TextStyle::new(12., 500.).lh(16.))
         .max_width(Some(280.))
@@ -52,13 +70,13 @@ pub(crate) fn help_look(palette: &HashMap<String, Color>) -> HelpLook {
         }])
 }
 
-pub(crate) type Colors = std::rc::Rc<std::cell::RefCell<HashMap<String, Color>>>;
+pub(crate) type Colors = std::rc::Rc<std::cell::RefCell<Palette>>;
 
 #[derive(Deserialize)]
 pub struct Theme {
     pub fonts: HashMap<String, String>,
     pub colors: HashMap<String, String>,
-    pub radius: HashMap<String, f32>,
+    pub(crate) radius: Radius,
 }
 
 impl Theme {
@@ -69,24 +87,14 @@ impl Theme {
         });
         &THEME
     }
-    pub fn palette(&self) -> HashMap<String, Color> {
-        self.colors
-            .iter()
-            .map(|(key, value)| (key.clone(), rune::color::hex(value).expect("theme color")))
-            .collect()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{Theme, radius};
-
-    #[test]
-    fn radius_constants_match_the_theme() {
-        let scale = &Theme::fixture().radius;
-        assert_eq!(
-            [radius::SM, radius::LG, radius::PANEL],
-            [scale["sm"], scale["lg"], scale["panel"]]
-        );
+    pub(crate) fn palette(&self) -> Palette {
+        Palette {
+            colors: self
+                .colors
+                .iter()
+                .map(|(key, value)| (key.clone(), rune::color::hex(value).expect("theme color")))
+                .collect(),
+            radius: self.radius,
+        }
     }
 }

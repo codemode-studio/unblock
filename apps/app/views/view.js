@@ -13,16 +13,44 @@ const type = {
   meta: { size: 12, lineHeight: 16, weight: 400, color: "text-weaker" },
 };
 
-const sidebarCard = { pad: 2, radius: radius.xl };
+const sidebarCard = {
+  pad: 2,
+  get radius() {
+    return radius.xl;
+  },
+};
 const inner = 8;
-const control = { h: 32, radius: radius.lg, shadow: "button", px: 12, gap: 6, align: "center" };
-const track = { pad: 2, fill: "bg-weak", radius: control.radius, shadow: "track" };
+const control = {
+  h: 32,
+  get radius() {
+    return radius.lg;
+  },
+  shadow: "button",
+  px: 12,
+  gap: 6,
+  align: "center",
+};
+const track = {
+  pad: 2,
+  fill: "bg-weak",
+  get radius() {
+    return control.radius;
+  },
+  shadow: "track",
+};
 const tabSize = control.h - 2 * track.pad;
-const tabRadius = track.radius - track.pad;
+const inside = (outer, inset) => Math.max(0, outer - inset);
+const tabRadius = () => inside(track.radius, track.pad);
 const toolbarLayout = { size: 28, gap: 4, groupGap: 8 };
 const settingsControlGap = toolbarLayout.groupGap;
 const menuPad = 4;
-const menuLayout = { pad: menuPad, rowPad: 6, rowRadius: radius.panel - menuPad };
+const menuLayout = {
+  pad: menuPad,
+  rowPad: 6,
+  get rowRadius() {
+    return inside(radius.panel, menuPad);
+  },
+};
 const sidebarLayout = {
   edge: 10,
   inner,
@@ -30,9 +58,18 @@ const sidebarLayout = {
   axis: toolbarLayout.size / 2,
   rowPad: 1,
   card: sidebarCard,
-  groupCard: { radius: sidebarCard.radius - sidebarCard.pad, pad: inner - sidebarCard.pad },
+  groupCard: {
+    get radius() {
+      return inside(sidebarCard.radius, sidebarCard.pad);
+    },
+    pad: inner - sidebarCard.pad,
+  },
   gap: { status: 2, projects: 4 },
 };
+
+function setRadius(scale) {
+  Object.assign(radius, scale);
+}
 
 let sansOffset = 0,
   monoOffset = 0;
@@ -1741,7 +1778,7 @@ const accessLevels = {
   "full-access": { title: "Full access", symbol: "full-access", warning: true },
 };
 
-function selection(group, selected, corner = tabRadius, raised = true) {
+function selection(group, selected, corner = tabRadius(), raised = true) {
   if (!selected) {
     return ui.box({
       pin: { left: 0, top: 0, right: 0, bottom: 0 },
@@ -1800,7 +1837,7 @@ function segments(options, value, onChange, group, compact = false) {
           gap: symbol ? 6 : count ? 5 : 0,
           center: true,
           focusable: true,
-          radius: tabRadius,
+          radius: tabRadius(),
           press: "surface-press",
           hoverGroup: true,
           hoverTransition: 0.075,
@@ -1810,7 +1847,7 @@ function segments(options, value, onChange, group, compact = false) {
         },
         [
           selection(group || options[0].key, selected),
-          ...face(id, pin, tabRadius, false),
+          ...face(id, pin, tabRadius(), false),
           symbol ? icon(symbol, iconTone, 14) : null,
           compact && symbol && !selected
             ? null
@@ -2247,6 +2284,7 @@ module.exports = {
   hoverIntent: ui.hoverIntent,
   contextMenu: ui.contextMenu,
   row: ui.row,
+  setRadius,
   setTypography,
   rich: (spans, props = {}) => ui.rich(spans, sized(props)),
   markdown: ui.markdown,

@@ -1828,7 +1828,7 @@ fn tooltips_use_shadcn_look_auto_flip_and_cover_composer_and_header_buttons() {
     let look = crate::theme::help_look(&palette);
     assert_eq!(look.fill, palette["surface-inverse"]);
     assert_eq!(look.ink, palette["text-on-inverse"]);
-    assert_eq!(look.radius, crate::theme::radius::MD);
+    assert_eq!(look.radius, palette.radius.md);
     assert_eq!(look.side, rune::Side::Top);
     assert!(look.arrow > 0.);
     assert!(look.skip > 0.);

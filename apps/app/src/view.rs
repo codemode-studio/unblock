@@ -1,7 +1,7 @@
 use crate::{
     icons, images,
     markdown::{self, LightboxImage, MarkdownState},
-    theme::{Theme, radius},
+    theme::{Palette, Radius, Theme},
     views::app_view,
     web_surface,
     window::Window,
@@ -2066,10 +2066,11 @@ struct ComposerMarkdownTheme {
     marker: rune::Color,
     fence_lang: rune::Color,
     syntax: rune_kit::syntax::SyntaxTheme,
+    radius: Radius,
 }
 
 impl ComposerMarkdownTheme {
-    fn from_colors(colors: &HashMap<String, rune::Color>) -> Self {
+    fn from_colors(colors: &Palette) -> Self {
         let get = |k: &str, fallback: rune::Color| colors.get(k).copied().unwrap_or(fallback);
         let hex = |s: &str| rune::color::hex(s).unwrap_or(rune::Color::WHITE);
         let text_strong = get("text-strong", rune::Color::WHITE);
@@ -2100,6 +2101,7 @@ impl ComposerMarkdownTheme {
             marker: text_weaker,
             fence_lang: text_weak,
             syntax: markdown::syntax_theme_for_colors(colors),
+            radius: colors.radius,
         }
     }
 }
@@ -2277,7 +2279,7 @@ fn emit_code_fence(
         out.line_fills.push(
             rune::LineFill::new(fence.block_start, block_end)
                 .bg(theme.code_block_bg)
-                .radius(radius::LG),
+                .radius(theme.radius.lg),
         );
         out.spans.push(
             rune::Span::new(fence.block_start, block_end)
@@ -2940,7 +2942,7 @@ fn code_editor(
         .gap(4.)
         .px(4.)
         .h(22.)
-        .radius(radius::LG)
+        .radius(theme.radius.lg)
         .hover_fill(theme.hover)
         .child(icons::render("file", 12., theme.fence_lang).unwrap())
         .child(
@@ -2968,7 +2970,7 @@ fn code_editor(
             rune::col()
                 .w(176.)
                 .max_h(220.)
-                .radius(radius::PANEL)
+                .radius(theme.radius.panel)
                 .fill(theme.floating)
                 .border(1., theme.border),
         )
@@ -2980,7 +2982,7 @@ fn code_editor(
                 .h(28.)
                 .center_y()
                 .px(8.)
-                .radius(radius::PANEL - menu_pad)
+                .radius((theme.radius.panel - menu_pad).max(0.))
                 .hover_fill(theme.hover)
                 .child(
                     rune::text(option.label)
@@ -3020,7 +3022,7 @@ fn code_editor(
         .gap(4.)
         .px(10.)
         .py(8.)
-        .radius(radius::LG)
+        .radius(theme.radius.lg)
         .fill(theme.code_block_bg)
         .border(1., theme.border)
         .child(picker)
@@ -3422,6 +3424,10 @@ fn submit_field(fields: TextFields) -> HostNode {
     .props(|p| p == "field")
 }
 
+fn radius_data(radius: Radius) -> Data {
+    Data::from_json(&serde_json::to_value(radius).expect("radius"))
+}
+
 impl View {
     pub fn load(
         name: &str,
@@ -3733,14 +3739,26 @@ impl View {
         }
     }
 
-    pub(crate) fn restore_typography(&self) -> Result<(), rune_psychoscript::ScriptError> {
+    /// Gives a script that just reloaded the corners and type sizes the one before it had.
+    pub(crate) fn restore_theme(&self) -> Result<(), rune_psychoscript::ScriptError> {
+        let radius = self.colors.borrow().radius;
+        if radius != Theme::fixture().radius {
+            self.script.query("setRadius", [radius_data(radius)])?;
+        }
         match self.typography.borrow().clone() {
             Some(fonts) => self.script.query("setTypography", [fonts]).map(drop),
             None => Ok(()),
         }
     }
 
-    pub(crate) fn apply_colors(&self, colors: &HashMap<String, rune::Color>) {
+    pub(crate) fn apply_palette(
+        &self,
+        colors: &Palette,
+    ) -> Result<(), rune_psychoscript::ScriptError> {
+        if self.colors.borrow().radius != colors.radius {
+            self.script
+                .call("setRadius", [radius_data(colors.radius)])?;
+        }
         self.colors.replace(colors.clone());
         self.composer_colors
             .set(ComposerMarkdownTheme::from_colors(colors));
@@ -3750,7 +3768,9 @@ impl View {
         let palette = self.colors.clone();
         self.script
             .set_palette(Rc::new(move |key, _| palette.borrow().get(key).copied()));
+        self.markdown.repaint();
         self.motion.invalidate();
+        Ok(())
     }
 
     fn export_fn(&self, entry: &str) -> Option<JsFn> {

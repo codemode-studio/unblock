@@ -624,15 +624,15 @@ fn space_views_unload_and_late_theme_replies_cannot_revert_the_window() {
         .try_iter()
         .find(|rpc| rpc["method"] == "extension.watch")
         .unwrap();
-    let old = next_page_rpc(&rx, "themes.resolve");
+    let old = next_theme(&rx);
     deliver(
         &mut rt,
         stream,
         json!({"_tag":"Changed","setting":theme("second")}),
     );
-    let new = next_page_rpc(&rx, "themes.resolve");
-    reply(&mut rt, &new, json!({"colors":{"bg-base":"#184960"}}));
-    reply(&mut rt, &old, json!({"colors":{"bg-base":"#000001"}}));
+    let new = next_theme(&rx);
+    deliver_theme(&mut rt, &new, json!({"colors":{"bg-base":"#184960"}}));
+    deliver_theme(&mut rt, &old, json!({"colors":{"bg-base":"#000001"}}));
     let event = |rt: &mut Runtime<Window>, status: Value| {
         receive(
             rt,

@@ -553,7 +553,7 @@ function createView({
               gap: 5,
               center: true,
               shrink: false,
-              radius: tabRadius,
+              radius: tabRadius(),
               hover: selected ? undefined : "surface-hover",
               press: "surface-press",
               hoverTransition: 0.075,
@@ -592,7 +592,7 @@ function createView({
               size: toolbarTabH,
               iconSize: 12,
               color: "text-weaker",
-              corner: tabRadius,
+              corner: tabRadius(),
               onPress: () => {
                 openMenu = null;
                 openExtensions();

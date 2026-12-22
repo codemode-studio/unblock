@@ -1,9 +1,11 @@
 import { Appearance, ResolvedTheme, Theme as ThemeSchema, ThemeId } from "@unblock/contracts/theme";
-import { Command, Extension, Setting, Theme } from "@unblock/sdk";
+import { Command, Extension, Setting, Stream, Theme } from "@unblock/sdk";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import * as EffectStream from "effect/Stream";
 
 import { dark } from "./dark.ts";
+import * as Omarchy from "./omarchy.ts";
 import {
   dawn,
   forest,
@@ -31,6 +33,15 @@ const Resolve = Command.make("themes.resolve", {
   output: ResolvedTheme,
   access: "read",
   expose: ["palette", "cli", "agent"],
+});
+
+const Resolved = Stream.make("themes.resolved", {
+  title: "A resolved theme and its changes",
+  description:
+    "What themes.resolve answers, again each time the theme changes. Waits for a theme that is not there yet.",
+  input: Schema.Struct({ id: ThemeId, appearance: Appearance }),
+  item: ResolvedTheme,
+  access: "read",
 });
 
 class ThemeNotFound extends Schema.TaggedError<ThemeNotFound>()("ThemeNotFound", {
@@ -90,6 +101,15 @@ const Selected = Setting.make("themes.selected", {
   },
 });
 
+const retired = new Set<string>(["themes.harbor", "themes.paper-light", "themes.dark"]);
+
+const find = (themes: Effect.Success<typeof Theme.all>, id: ThemeId) => {
+  const current = retired.has(id) ? unblock.id : id;
+  return themes.find((contribution) => contribution.descriptor.id === current)?.descriptor;
+};
+
+const same = Schema.toEquivalence(ResolvedTheme);
+
 const failure = (error: { readonly message: string }) =>
   new Command.Failure({ reason: error.message });
 
@@ -122,16 +142,29 @@ export default Extension.make({
     );
     yield* Command.handle(Resolve, ({ id, appearance }) =>
       Effect.gen(function* () {
-        const themes = yield* Theme.all;
-        const current = ["themes.harbor", "themes.paper-light", "themes.dark"].includes(id)
-          ? unblock.id
-          : id;
-        const theme = themes.find(
-          (contribution) => contribution.descriptor.id === current,
-        )?.descriptor;
+        const theme = find(yield* Theme.all, id);
         if (theme === undefined) return yield* new ThemeNotFound({ id });
         return yield* Effect.fromResult(Theme.resolve(theme, appearance, dark));
       }).pipe(Effect.mapError(failure)),
+    );
+    yield* Stream.handle(Resolved, ({ id, appearance }) =>
+      Theme.changes.pipe(
+        EffectStream.map((themes) => find(themes, id)),
+        EffectStream.filter((theme) => theme !== undefined),
+        EffectStream.mapEffect((theme) =>
+          Effect.fromResult(Theme.resolve(theme, appearance, dark)),
+        ),
+        EffectStream.changesWith(same),
+        EffectStream.zipWithIndex,
+        EffectStream.map(([item, index]) => ({ sequence: index + 1, item })),
+      ),
+    );
+    yield* Omarchy.themes.pipe(
+      EffectStream.switchMap((theme) =>
+        EffectStream.unwrap(Effect.as(Theme.provide(theme), EffectStream.never)),
+      ),
+      EffectStream.runDrain,
+      Effect.forkScoped,
     );
   }),
 });

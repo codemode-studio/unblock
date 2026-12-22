@@ -2128,6 +2128,7 @@ function liveFallback(threadId, modelSelection, defaultModel, fallbackModel) {
 }
 
 module.exports = {
+  setRadius: require("./view").setRadius,
   setTypography: require("./view").setTypography,
   shortcuts: keymap.receive,
   render(view, input) {

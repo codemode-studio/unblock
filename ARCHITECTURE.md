@@ -103,7 +103,7 @@ Cache renders by version and keep the last good drawing on failure. Native nodes
 
 ### Themes
 
-A theme supplies light or dark variants or both. Resolve fallbacks before drawing so every view gets complete colors, fonts and radii. The app draws the shadow for each named elevation. Add a reusable node, slot or token when the contract falls short. See [DESIGN.md](DESIGN.md).
+A theme supplies light or dark variants or both. Resolve fallbacks before drawing so every view gets complete colors, fonts and radii. The app draws the shadow for each named elevation. A window follows `themes.resolved`, so a theme that changes redraws it in place. On Omarchy, the themes extension offers the desktop's look as `themes.omarchy` and replaces it on each switch. Add a reusable node, slot or token when the contract falls short. See [DESIGN.md](DESIGN.md).
 
 ## Where new code goes
 

@@ -1,4 +1,4 @@
-use crate::{icons, images, theme::radius, window::Window};
+use crate::{icons, images, theme, window::Window};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use rune::{
     Color, Cursor, Drag, El, Key, KeyEvent, Phase, Pixels, TextStyle, WheelEvent, col, el, row,
@@ -467,7 +467,7 @@ pub fn shutdown() {
 
 pub fn render_surface_card(
     spec: SurfaceSpec,
-    palette: &HashMap<String, Color>,
+    palette: &theme::Palette,
     expanded: bool,
 ) -> El {
     let get = |k: &str, fallback: &str| {
@@ -498,7 +498,7 @@ pub fn render_surface_card(
         .h(18.0)
         .px(6.0)
         .center()
-        .radius(radius::SM)
+        .radius(palette.radius.sm)
         .fill(surface_2)
         .child(
             text(spec.kind.badge())
@@ -537,6 +537,7 @@ pub fn render_surface_card(
                 "reload",
                 text_weak,
                 surface_hover,
+                palette.radius.lg,
             )
             .on_press(move |_: &mut Window, tx: &mut rune::Tx| {
                 STORE.with(|store| {
@@ -558,6 +559,7 @@ pub fn render_surface_card(
                     "open-file",
                     text_weak,
                     surface_hover,
+                    palette.radius.lg,
                 )
                 .on_press(move |_: &mut Window, tx: &mut rune::Tx| {
                     let _ = tx.open_url(&url);
@@ -571,6 +573,7 @@ pub fn render_surface_card(
                     "open-file",
                     text_weak,
                     surface_hover,
+                    palette.radius.lg,
                 )
                 .on_press(move |_: &mut Window, tx: &mut rune::Tx| {
                     let _ = tx.open_path(&path);
@@ -587,6 +590,7 @@ pub fn render_surface_card(
                 "close",
                 text_weak,
                 surface_hover,
+                palette.radius.lg,
             )
             .on_press(|window: &mut Window, tx: &mut rune::Tx| {
                 window.close_expanded_surface(tx);
@@ -601,6 +605,7 @@ pub fn render_surface_card(
                 "expand",
                 text_weak,
                 surface_hover,
+                palette.radius.lg,
             )
             .on_press(move |window: &mut Window, tx: &mut rune::Tx| {
                 window.open_expanded_surface(expand_spec.clone(), tx);
@@ -619,6 +624,7 @@ pub fn render_surface_card(
                     "play",
                     text_strong,
                     surface_hover,
+                    palette.radius.lg,
                 )
                 .fill(surface_2)
                 .on_press(move |_: &mut Window, tx: &mut rune::Tx| {
@@ -726,9 +732,9 @@ pub fn render_surface_card(
         .key(card)
         .w(w)
         .fill(bg_weak)
-        .radius(radius::PANEL)
+        .radius(palette.radius.panel)
         .border(0.5, border_base)
-        .clip_rounded(radius::PANEL)
+        .clip_rounded(palette.radius.panel)
         .child(header)
         .child(el().w_full().h(1.0).fill(border_weak))
         .child(body)
@@ -740,6 +746,7 @@ fn small_action(
     icon_name: &str,
     color: Color,
     hover_fill: Color,
+    radius: f32,
 ) -> El {
     let mut r = row()
         .key(key)
@@ -751,7 +758,7 @@ fn small_action(
         .px(7.0)
         .gap(5.0)
         .center_y()
-        .radius(radius::LG)
+        .radius(radius)
         .cursor(Cursor::Pointer)
         .hover_fill(hover_fill);
     if let Some(glyph) = icons::render(icon_name, 12.0, color) {
@@ -787,7 +794,7 @@ fn key_to_cdp(event: &KeyEvent) -> Option<(String, String, Option<String>, i32)>
 
 fn render_full_surface(
     spec: SurfaceSpec,
-    palette: &HashMap<String, Color>,
+    palette: &theme::Palette,
     on_state: Option<Press>,
 ) -> El {
     let get = |k: &str, fallback: &str| {
@@ -953,7 +960,7 @@ fn render_full_surface(
         .child(body)
 }
 
-pub fn node(palette_map: crate::theme::Colors) -> HostNode {
+pub fn node(palette_map: theme::Colors) -> HostNode {
     HostNode::new("webSurface", move |args| {
         let id = args
             .string("id")
@@ -1030,7 +1037,7 @@ pub fn node(palette_map: crate::theme::Colors) -> HostNode {
 
 pub fn render_expanded_modal(
     spec: &SurfaceSpec,
-    palette_map: &HashMap<String, Color>,
+    palette_map: &theme::Palette,
     window_size: (f32, f32),
 ) -> El {
     let scrim = palette_map

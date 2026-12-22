@@ -164,6 +164,7 @@ module.exports = function createThemesSettings(host) {
   let catalog = null;
   let request = null;
   let error = null;
+  let listedEdits = 0;
   let query = "";
 
   function reset() {
@@ -362,6 +363,7 @@ module.exports = function createThemesSettings(host) {
         preview(mode, width, palette(theme, mode)),
       ]);
     }
+    const fonts = (current ?? selected(state.appearance))?.fonts;
     const [sansPreview, monoPreview] = typographySamples();
     const modes = system ? ["light", "dark"] : [scheme];
     const assignments = (get) => Object.fromEntries(modes.map((mode) => [mode, get(mode)]));
@@ -415,10 +417,10 @@ module.exports = function createThemesSettings(host) {
       row({ h: 46, align: "end", pb: 8, shrink: false }, [
         label("Typography", "control", { weight: 500 }),
       ]),
-      fontRow("sans", "Interface font", 14, "Geist"),
+      fontRow("sans", "Interface font", 14, fonts?.sans ?? "Geist"),
       sansPreview,
       box({ h: 8, shrink: false }),
-      fontRow("mono", "Monospace font", 13, "Geist Mono"),
+      fontRow("mono", "Monospace font", 13, fonts?.mono ?? "Geist Mono"),
       monoPreview,
     ];
   }
@@ -426,8 +428,10 @@ module.exports = function createThemesSettings(host) {
   return {
     "themes.settings": {
       onShow(state) {
-        if (!state.disabled && !request && !catalog && !error && state.byId.has("themes.selected"))
-          request = host.invoke("themes.list", {});
+        if (state.disabled || request || error || !state.byId.has("themes.selected")) return;
+        if (catalog && listedEdits === state.themeEdits) return;
+        listedEdits = state.themeEdits;
+        request = host.invoke("themes.list", {});
       },
       receive(frame, unwrap) {
         if (!request || frame.id !== request) return false;

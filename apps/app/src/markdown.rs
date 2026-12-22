@@ -1,4 +1,4 @@
-use crate::{icons, images, theme::radius, view::Motion, window::Window};
+use crate::{icons, images, theme, view::Motion, window::Window};
 use rune::{Color, Cursor, El, Image, TextStyle, col, el, row, text};
 use rune_kit::{
     Markdown, MarkdownStyle,
@@ -26,6 +26,7 @@ pub struct MarkdownState {
     copied: RefCell<HashMap<String, f64>>,
     blocks: RefCell<HashMap<String, BlockStarts>>,
     epochs: Cell<u64>,
+    palettes: Cell<u64>,
 }
 
 struct BlockStarts {
@@ -116,6 +117,11 @@ impl MarkdownState {
         self.copied.borrow_mut().insert(key, until);
     }
 
+    /// Rebuilds the frames around code and diagrams, which are kept until their key changes.
+    pub(crate) fn repaint(&self) {
+        self.palettes.set(self.palettes.get().wrapping_add(1));
+    }
+
     fn copy_digest(&self, prefix: &str) -> u64 {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -173,10 +179,11 @@ struct Palette {
     md_quote: Color,
     md_code: Color,
     scrim: Color,
+    radius: theme::Radius,
 }
 
 impl Palette {
-    fn from_map(map: &HashMap<String, Color>) -> Self {
+    fn from_map(map: &theme::Palette) -> Self {
         let get = |k: &str, fallback: Color| map.get(k).copied().unwrap_or(fallback);
         let hex = |s: &str| rune::color::hex(s).unwrap_or(Color::WHITE);
         let text_strong = get("text-strong", Color::WHITE);
@@ -227,6 +234,7 @@ impl Palette {
             md_quote: get("markdown-quote", text_weak),
             md_code: get("markdown-code", text_interactive),
             scrim: get("scrim", Color::BLACK.alpha(0.6)),
+            radius: map.radius,
         }
     }
 
@@ -235,7 +243,7 @@ impl Palette {
     }
 }
 
-pub(crate) fn syntax_theme_for_colors(colors: &HashMap<String, Color>) -> SyntaxTheme {
+pub(crate) fn syntax_theme_for_colors(colors: &theme::Palette) -> SyntaxTheme {
     syntax_theme(&Palette::from_map(colors))
 }
 
@@ -350,6 +358,7 @@ fn header_button(
     icon_color: Color,
     text_color: Color,
     (hover_fill, active_fill): (Color, Option<Color>),
+    radius: f32,
 ) -> El {
     let mut r = row()
         .key(key)
@@ -361,7 +370,7 @@ fn header_button(
         .px(7.0)
         .gap(5.0)
         .center_y()
-        .radius(radius::LG)
+        .radius(radius)
         .cursor(Cursor::Pointer)
         .hover_fill(hover_fill);
     if let Some(fill) = active_fill {
@@ -388,9 +397,9 @@ fn frame_card(key: String, title: &str, p: Palette, actions: Vec<El>, body: El) 
         .key(key)
         .w_full()
         .fill(p.surface_1)
-        .radius(radius::PANEL)
+        .radius(p.radius.panel)
         .border(0.5, p.border_base)
-        .clip_rounded(radius::PANEL)
+        .clip_rounded(p.radius.panel)
         .child(header.child(crate::view::toolbar_actions().children(actions)))
         .child(el().w_full().h(1.0).fill(p.border_weak))
         .child(body)
@@ -529,7 +538,7 @@ fn top_level_block_starts(src: &str) -> Vec<usize> {
 }
 
 pub fn node(
-    palette_map: crate::theme::Colors,
+    palette_map: theme::Colors,
     motion: Rc<Motion>,
     state: Rc<MarkdownState>,
     sizes: Rc<std::cell::Cell<(f32, f32)>>,
@@ -701,7 +710,7 @@ pub fn node(
                 let alt_owned = frame.alt.to_owned();
                 let img_owned = frame.image.clone();
                 img_el
-                    .radius(radius::LG)
+                    .radius(palette.radius.lg)
                     .border(0.5, palette.border_base)
                     .on_press(move |window: &mut Window, tx: &mut rune::Tx| {
                         window.open_lightbox(
@@ -726,6 +735,7 @@ pub fn node(
         // Code block card header (language + optional HTML preview + wrap + copy)
         let copy_prefix = format!("{doc_id}:copy:");
         let frame_key = (
+            state.palettes.get(),
             state.copy_digest(&copy_prefix),
             state.wrap_digest(&wrap_prefix),
             on_preview_html.is_some(),
@@ -756,6 +766,7 @@ pub fn node(
                     palette.text_interactive,
                     palette.text_interactive,
                     (palette.surface_hover, None),
+                    palette.radius.lg,
                 )
                 .on_press(move |window: &mut Window, tx: &mut rune::Tx| {
                     preview_cb.run(
@@ -793,6 +804,7 @@ pub fn node(
                         palette.surface_hover,
                         is_wrapped.then_some(palette.surface_2),
                     ),
+                    palette.radius.lg,
                 )
                 .on_press(move |_: &mut Window, tx: &mut rune::Tx| {
                     st.toggle_wrap(wk.clone());
@@ -822,6 +834,7 @@ pub fn node(
                         palette.text_weak
                     },
                     (palette.surface_hover, None),
+                    palette.radius.lg,
                 )
                 .on_press(move |_: &mut Window, tx: &mut rune::Tx| {
                     tx.copy(source.clone());
@@ -867,6 +880,7 @@ pub fn node(
                     palette.text_weak
                 },
                 (palette.surface_hover, None),
+                palette.radius.lg,
             )
             .on_press(move |_: &mut Window, tx: &mut rune::Tx| {
                 tx.copy(source.clone());
@@ -889,7 +903,7 @@ pub fn node(
         let diag_motion = motion.clone();
         let diag_doc_id = doc_id.clone();
         md = md
-            .diagram_frame_key(state.copy_digest(&copy_prefix))
+            .diagram_frame_key((state.palettes.get(), state.copy_digest(&copy_prefix)))
             .diagram_frame(move |card, frame| {
                 let copy_key = format!("{diag_doc_id}:copy:diagram:{}", frame.index);
                 let is_copied = diag_state.is_copied(&copy_key);
@@ -911,6 +925,7 @@ pub fn node(
                         palette.text_weak
                     },
                     (palette.surface_hover, None),
+                    palette.radius.lg,
                 )
                 .on_press(move |_: &mut Window, tx: &mut rune::Tx| {
                     tx.copy(source.clone());
@@ -989,7 +1004,7 @@ pub fn node(
 
 pub fn render_lightbox(
     lightbox: &LightboxImage,
-    palette_map: &HashMap<String, Color>,
+    palette_map: &theme::Palette,
     window_size: (f32, f32),
 ) -> El {
     let p = Palette::from_map(palette_map);
@@ -1043,6 +1058,7 @@ pub fn render_lightbox(
                 p.text_weak,
                 p.text_weak,
                 (p.surface_hover, None),
+                p.radius.lg,
             )
             .on_press(move |_: &mut Window, tx: &mut rune::Tx| {
                 let _ = tx.open_path(&path);
@@ -1060,7 +1076,7 @@ pub fn render_lightbox(
         .w(26.0)
         .h(26.0)
         .center()
-        .radius(radius::LG)
+        .radius(p.radius.lg)
         .cursor(Cursor::Pointer)
         .hover_fill(p.surface_hover)
         .on_press(|window: &mut Window, tx: &mut rune::Tx| {
@@ -1075,14 +1091,14 @@ pub fn render_lightbox(
     let picture = el()
         .size(disp_w, disp_h)
         .pixels(lightbox.image.pixels())
-        .radius(radius::LG);
+        .radius(p.radius.lg);
 
     let dialog = col()
         .key("image-lightbox")
         .fill(p.bg_base)
-        .radius(radius::PANEL)
+        .radius(p.radius.panel)
         .border(0.5, p.border_base)
-        .clip_rounded(radius::PANEL)
+        .clip_rounded(p.radius.panel)
         .child(header)
         .child(el().w_full().h(1.0).fill(p.border_weak))
         .child(col().px(16.0).py(16.0).center().child(picture))

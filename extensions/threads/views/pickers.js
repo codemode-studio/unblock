@@ -531,7 +531,7 @@ function railButton(key, child, selected, title) {
       w: tabSize,
       h: tabSize,
       center: true,
-      radius: tabRadius,
+      radius: tabRadius(),
 
       hover: selected ? undefined : "surface-hover",
     },

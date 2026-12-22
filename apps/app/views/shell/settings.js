@@ -324,7 +324,7 @@ function settingsTabs({ key, options, value, disabled = false, onChange }) {
           px: 10,
           center: true,
           shrink: false,
-          radius: tabRadius,
+          radius: tabRadius(),
 
           hover: selected || disabled ? undefined : "surface-hover",
           press: "surface-press",
@@ -1802,6 +1802,7 @@ module.exports = function createView({
       kernelVersion: chrome.kernelVersion,
       extensionStates: ctx.extensionStates,
       appearance: ctx.appearance ?? "dark",
+      themeEdits: ctx.themeEdits ?? 0,
       settings: items,
       byId,
       connected: ctx.connected,

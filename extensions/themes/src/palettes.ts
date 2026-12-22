@@ -3,7 +3,7 @@ import * as Schema from "effect/Schema";
 
 const theme = Schema.decodeUnknownSync(Theme);
 
-function variant(
+export function variant(
   [canvas, sidebar, card, control, track]: [string, string, string, string, string],
   [ink, muted, quiet]: [string, string, string],
   [accent, link, code]: [string, string, string],

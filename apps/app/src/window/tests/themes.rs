@@ -28,9 +28,9 @@ fn themes_choose_both_in_system_and_override_only_the_explicit_appearance() {
         {"id":"themes","extensionId":"themes","title":"Appearance","view":"themes.settings","order":20}
     ],"sections":[]}),
     );
-    let initial = next_page_rpc(&rx, "themes.resolve");
+    let initial = next_theme(&rx);
     assert_eq!(initial["params"]["input"]["id"], "themes.unblock");
-    reply(&mut rt, &initial, json!({"colors":{}}));
+    deliver_theme(&mut rt, &initial, json!({"colors":{}}));
     rt.click("settings-nav-themes");
     rt.frame(0.2);
     let catalog = next_page_rpc(&rx, "themes.list");
@@ -60,12 +60,12 @@ fn themes_choose_both_in_system_and_override_only_the_explicit_appearance() {
     setting["layer"] = json!("user");
     reply(&mut rt, &choose, setting.clone());
     rt.frame(0.2);
-    let resolve = next_page_rpc(&rx, "themes.resolve");
+    let resolve = next_theme(&rx);
     assert_eq!(
         resolve["params"]["input"],
         json!({"id":"local.pine","appearance":"dark"})
     );
-    reply(&mut rt, &resolve, json!({"colors":{"bg-base":"#12221E"}}));
+    deliver_theme(&mut rt, &resolve, json!({"colors":{"bg-base":"#12221E"}}));
     rt.frame(0.2);
     assert_eq!(
         rt.elements()
@@ -103,12 +103,12 @@ fn themes_choose_both_in_system_and_override_only_the_explicit_appearance() {
     setting["value"] = light["params"]["input"]["value"].clone();
     reply(&mut rt, &light, setting.clone());
     rt.frame(0.2);
-    let resolve = next_page_rpc(&rx, "themes.resolve");
+    let resolve = next_theme(&rx);
     assert_eq!(
         resolve["params"]["input"],
         json!({"id":"local.pine","appearance":"light"})
     );
-    reply(&mut rt, &resolve, json!({"colors":{}}));
+    deliver_theme(&mut rt, &resolve, json!({"colors":{}}));
     rt.frame(0.2);
     rt.click("theme-reset");
     rt.frame(0.2);
@@ -120,11 +120,7 @@ fn themes_choose_both_in_system_and_override_only_the_explicit_appearance() {
     setting["value"] = reset["params"]["input"]["value"].clone();
     reply(&mut rt, &reset, setting.clone());
     rt.frame(0.2);
-    reply(
-        &mut rt,
-        &next_page_rpc(&rx, "themes.resolve"),
-        json!({"colors":{}}),
-    );
+    deliver_theme(&mut rt, &next_theme(&rx), json!({"colors":{}}));
     rt.frame(0.2);
     for slot in ["sans", "mono"] {
         let key = format!("theme-{slot}");
@@ -166,6 +162,76 @@ fn themes_choose_both_in_system_and_override_only_the_explicit_appearance() {
         fonts["params"]["input"]["value"],
         json!({"light":"themes.unblock","dark":"local.pine","scheme":"light","sansSize":15})
     );
+}
+
+/// Corners that are neither a circle's nor a pill's, outside the miniatures in Appearance.
+fn rounded_corners(rt: &Runtime<Window>) -> Vec<(String, f32)> {
+    rt.elements()
+        .iter()
+        .filter(|e| !e.exiting && e.radius > 0. && !e.path.contains("theme-"))
+        .filter(|e| e.radius * 2. + 0.5 < e.rect[2].min(e.rect[3]))
+        .map(|e| (e.path.clone(), e.radius))
+        .collect()
+}
+
+#[test]
+fn an_edited_theme_moves_every_corner_font_and_color_of_an_open_window() {
+    let (mut rt, rx) = live_runtime();
+    let stream = connect_thread(&mut rt, &rx);
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","projection":{
+            "runs":[{"id":"r","ordinal":1,"status":"completed","startedAt":"2026-01-01T00:00:00.000Z"}],
+            "visibleTurnItems":[
+                {"item":{"id":"u","runId":"r","type":"user_message","text":"Show me"}},
+                {"item":{"id":"a","messageId":"m","runId":"r","type":"assistant_message","text":"```ts\nconst a = 1\n```"}}
+            ]
+        }}),
+    );
+    let settings = rx
+        .try_iter()
+        .find(|call| call["params"]["id"] == "settings.changes")
+        .expect("the window follows settings");
+    deliver(
+        &mut rt,
+        settings["id"].as_str().unwrap(),
+        json!({"_tag":"Snapshot","settings":[{
+            "id":"themes.selected","value":{"dark":"themes.omarchy","light":"themes.omarchy","scheme":"dark"}
+        }]}),
+    );
+    let theme = next_theme(&rx);
+    assert_eq!(
+        theme["params"]["input"],
+        json!({"id":"themes.omarchy","appearance":"dark"})
+    );
+    let look = |background: &str, scale: [f32; 6]| {
+        let [xs, sm, md, lg, xl, panel] = scale;
+        json!({
+            "colors":{"bg-base":background},
+            "fonts":{"sans":"Geist Mono","mono":"Geist Mono"},
+            "radius":{"xs":xs,"sm":sm,"md":md,"lg":lg,"xl":xl,"panel":panel}
+        })
+    };
+    let composer = |rt: &Runtime<Window>| element(rt, "composer").radius;
+    deliver_theme(&mut rt, &theme, look("#101112", [2., 5., 7., 9., 12., 14.]));
+    rt.frame(0.3);
+    assert_eq!(composer(&rt), 14.);
+    assert!(rounded_corners(&rt).len() > 5);
+
+    deliver_theme(&mut rt, &theme, look("#201112", [0.; 6]));
+    rt.frame(0.3);
+    assert_eq!(rounded_corners(&rt), [], "square corners reach every shape");
+    rt.update(|s, _| {
+        assert_eq!(
+            s.lightbox_palette["bg-base"],
+            rune::color::hex("#201112").unwrap()
+        );
+        assert_eq!(s.lightbox_palette.radius.panel, 0.);
+    });
+    rt.click("spaces");
+    rt.frame(0.3);
+    assert_eq!(rounded_corners(&rt), [], "and a menu opened after it");
 }
 
 #[test]

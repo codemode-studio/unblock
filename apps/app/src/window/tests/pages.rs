@@ -40,6 +40,17 @@ fn next_page_rpc(rx: &Receiver<Value>, expected_command: &str) -> Value {
     call
 }
 
+/// The next subscription to the selected theme, past the interrupt of the one before it.
+fn next_theme(rx: &Receiver<Value>) -> Value {
+    rx.try_iter()
+        .find(|call| call["params"]["id"] == "themes.resolved")
+        .expect("expected a themes.resolved subscription")
+}
+
+fn deliver_theme(rt: &mut Runtime<Window>, subscription: &Value, theme: Value) {
+    deliver(rt, subscription["id"].as_str().unwrap(), theme);
+}
+
 #[test]
 fn live_sidebar_exposes_only_real_surfaces_with_prefetched_bots() {
     let (mut rt, rx) = live_header();

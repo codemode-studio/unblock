@@ -638,6 +638,7 @@ function toasts(draft, chrome, panel) {
 }
 
 module.exports = {
+  setRadius: require("./view").setRadius,
   setTypography: require("./view").setTypography,
   systemAppearance: pages.systemAppearance,
   windowFocused(focused) {

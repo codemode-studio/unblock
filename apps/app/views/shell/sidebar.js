@@ -112,7 +112,9 @@ function buckets(entries, key) {
 
 const cardFrame = {
   fill: "bg-base",
-  radius: sidebarLayout.card.radius,
+  get radius() {
+    return sidebarLayout.card.radius;
+  },
   border: "border-base",
   borderWidth: 0.5,
 };

@@ -2,7 +2,7 @@ use crate::kernel::{Event, Kernel, is_sidebar};
 use crate::keymap::Keymap;
 use crate::{
     markdown::{self, LightboxImage},
-    theme::Theme,
+    theme::{Palette, Theme},
     view::{Reach, View},
     views::{Source, ViewSources, app_view, extension_view},
     web_surface::{self, SurfaceSpec},
@@ -311,7 +311,7 @@ pub struct Window {
     patched: std::cell::Cell<(u64, f64)>,
     lightbox: Option<LightboxImage>,
     expanded_surface: Option<SurfaceSpec>,
-    lightbox_palette: HashMap<String, rune::Color>,
+    lightbox_palette: Palette,
     image_revision: u64,
     web_surface_revision: u64,
     dispatch_region: rune::RetainedRegion,
@@ -1379,7 +1379,7 @@ impl Window {
         navigation: &Data,
     ) -> Result<(), rune_psychoscript::ScriptError> {
         let script = &self.view(loaded).script;
-        self.view(loaded).restore_typography()?;
+        self.view(loaded).restore_theme()?;
         match (loaded, &self.fixture) {
             (Loaded::Shell, Some(fixture)) => script.query("initialize", fixture.shell.clone()),
             (Loaded::Rows, Some(fixture)) => script.query("initialize", fixture.rows.clone()),
@@ -1474,10 +1474,13 @@ impl Window {
                 }
             }
             if let Data::Map(tokens) = result.get("palette") {
-                let mut colors = Theme::fixture().palette();
+                let mut palette = Theme::fixture().palette();
+                if let Ok(radius) = serde_json::from_value(result.get("radius").to_json()) {
+                    palette.radius = radius;
+                }
                 for (name, value) in tokens {
                     if let Some(color) = value.as_str().and_then(rune::color::hex) {
-                        colors.insert(name.clone(), color);
+                        palette.colors.insert(name.clone(), color);
                     }
                 }
                 let fonts = result.get("typography");
@@ -1490,11 +1493,11 @@ impl Window {
                         resized |= view.apply_typography(fonts)?;
                     }
                 }
-                if resized || self.lightbox_palette != colors {
+                if resized || self.lightbox_palette != palette {
                     for view in self.views() {
-                        view.apply_colors(&colors);
+                        view.apply_palette(&palette)?;
                     }
-                    self.lightbox_palette = colors;
+                    self.lightbox_palette = palette;
                 }
             }
             let space = result.get("openSpace");

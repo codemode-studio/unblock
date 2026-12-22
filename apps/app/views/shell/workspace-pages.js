@@ -220,12 +220,12 @@ let extensionWatch;
 const assets = new Map();
 let iconsKey, viewsKey;
 let appearance = "dark",
-  themeKey,
-  appliedTheme;
+  themeStream,
+  followedTheme;
 function localSetting(id) {
   return settings.local.find((entry) => entry.id === id);
 }
-function resolveTheme() {
+function followTheme() {
   const selected = localSetting("themes.selected")?.value;
   const scheme =
     selected?.scheme === "light" || selected?.scheme === "dark" ? selected.scheme : appearance;
@@ -239,14 +239,15 @@ function resolveTheme() {
     selected.sansSize,
     selected.monoSize,
   ]);
-  if (appliedTheme === key) return;
-  appliedTheme = key;
-  themeKey = invoke("themes.resolve", { id, appearance: scheme });
+  if (followedTheme === key) return;
+  followedTheme = key;
+  unsubscribe(themeStream);
+  themeStream = subscribe("themes.resolved", { id, appearance: scheme });
 }
 function systemAppearance(value) {
   appearance = value;
   ctx.appearance = value;
-  resolveTheme();
+  followTheme();
 }
 function loadAssets(kind) {
   const needed = Array.from(assets.values()).some((status) =>
@@ -299,15 +300,9 @@ function extensionChanges(events) {
     }
   }
   ctx.extensionStates = extensionStates;
-  const selected = localSetting("themes.selected")?.value;
-  if (
-    events.some((event) => {
-      const owner = event.status?.id ?? event.id;
-      return owner && [selected?.light, selected?.dark].some((id) => id?.startsWith(owner + "."));
-    })
-  ) {
-    appliedTheme = null;
-    resolveTheme();
+  if (events.some((event) => event._tag === "Updated" && event.status.id === "themes")) {
+    followedTheme = null;
+    followTheme();
   }
   iconsKey = loadAssets("icons");
   viewsKey = loadAssets("views");
@@ -1729,18 +1724,20 @@ function togglePalette(available) {
 function receive(frame) {
   if (!frame?.id?.startsWith("pages:")) return false;
 
-  if (frame.id === themeKey) {
-    themeKey = null;
-    if (!frame.result?.colors) {
-      appliedTheme = null;
+  if (frame.id === themeStream) {
+    if (!frame.chunk) {
+      themeStream = followedTheme = null;
       return true;
     }
+    const { sequence, item: theme } = frame.result.at(-1);
+    if (sequence > 1) ctx.themeEdits = (ctx.themeEdits ?? 0) + 1;
     const selected = localSetting("themes.selected")?.value;
     return {
-      palette: frame.result.colors,
+      palette: theme.colors,
+      radius: theme.radius,
       typography: {
-        sans: selected?.sans ?? frame.result.fonts?.sans ?? "Geist",
-        mono: selected?.mono ?? frame.result.fonts?.mono ?? "Geist Mono",
+        sans: selected?.sans ?? theme.fonts?.sans ?? "Geist",
+        mono: selected?.mono ?? theme.fonts?.mono ?? "Geist Mono",
         sansSize: selected?.sansSize ?? 14,
         monoSize: selected?.monoSize ?? 13,
       },
@@ -2209,7 +2206,7 @@ function receive(frame) {
         settings.scope.listKey = null;
       }
     }
-    resolveTheme();
+    followTheme();
     return true;
   }
   if (frame.id === settings.linksKey) {
@@ -2259,7 +2256,7 @@ function receive(frame) {
           settings.scope.listKey = null;
         }
       }
-      resolveTheme();
+      followTheme();
     }
     return true;
   }
@@ -2318,7 +2315,7 @@ function receive(frame) {
         !target?.remote &&
         id === "themes.selected"
       )
-        resolveTheme();
+        followTheme();
       settingsView.saved(id);
     }
     return true;
@@ -2402,7 +2399,7 @@ function disconnect() {
   ctx.icons = [];
   setExtensionIcons([]);
   ctx.views = [];
-  themeKey = appliedTheme = iconsKey = viewsKey = null;
+  themeStream = followedTheme = iconsKey = viewsKey = null;
   extensionWatch = null;
   ctx.extensionStates = null;
   updates.key = updates.state = null;
