@@ -794,6 +794,33 @@ fn inbox_offers_each_sources_sorts_and_filters_and_keeps_them_per_source() {
 }
 
 #[test]
+fn a_window_too_narrow_for_two_panes_shows_the_inbox_list_then_one_item() {
+    let (mut rt, rx) = live_header();
+    rt.set_viewport((820., 700.), 1.);
+    rt.frame(0.2);
+    open_inbox(&mut rt, &rx, json!([inbox_pull_request()]));
+    rt.frame(0.2);
+    let page = rect(&rt, "page-inbox");
+    let inside = |rt: &Runtime<Window>, key: &str| {
+        let [x, _, w, _] = rect(rt, key);
+        x >= page[0] && x + w <= page[0] + page[2]
+    };
+    assert!(inside(&rt, "inbox-list") && inside(&rt, "inbox-refresh"));
+    assert!(rt.find("inbox-detail").is_none());
+
+    rt.click("inbox-item-0");
+    rt.frame(0.2);
+    next_page_stream(&rx, "source-control.pullRequest");
+    assert!(rt.find("inbox-list").is_none());
+    assert!(inside(&rt, "inbox-detail") && inside(&rt, "inbox-more"));
+
+    rt.click("inbox-back");
+    rt.frame(0.2);
+    assert!(rt.find("inbox-detail").is_none());
+    assert!(rt.find("inbox-item-0").is_some());
+}
+
+#[test]
 fn dragging_the_inbox_split_resizes_the_list_down_to_its_minimum() {
     let (mut rt, rx) = live_header();
     open_inbox(&mut rt, &rx, json!([inbox_pull_request()]));

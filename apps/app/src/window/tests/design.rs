@@ -21,13 +21,6 @@ const TYPE: &[(f32, f32)] = &[
     (11., 14.),
 ];
 
-/// Titles, check logs and share routes still off the scale, by the views that draw them.
-const TO_FIX: &[&str] = &[
-    "/request-heading/",
-    "/issue-intro/",
-    "/check-log-",
-];
-
 /// Drawings of something else: a letter on an avatar, an emoji, a theme's thumbnail, a web page.
 fn is_drawing(text: &ElementInfo) -> bool {
     let words = text.text.as_deref().unwrap_or_default();
@@ -36,7 +29,6 @@ fn is_drawing(text: &ElementInfo) -> bool {
         .any(|key| text.path.contains(key))
         || words.chars().count() == 1
         || words.chars().any(|c| c as u32 > 0x1F000)
-        || TO_FIX.iter().any(|key| text.path.contains(key))
 }
 
 fn off_scale(elements: &[ElementInfo]) -> Vec<String> {

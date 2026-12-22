@@ -250,6 +250,7 @@ function header(input, state, request, trigger, wide) {
         ? col({ key: "pr-edit-form", w: "full", gap: 8, shrink: false }, [
             ui.textField({
               id: "pr-edit-title",
+              maxLines: 1,
               name: "Pull request title",
               placeholder: "Pull request title",
               value: state.editTitle,
@@ -307,8 +308,6 @@ function header(input, state, request, trigger, wide) {
               minW: 0,
               wrap: true,
               selectable: true,
-              size: 16,
-              lineHeight: 22,
             }),
             input.review.canEdit && input.review.update
               ? iconButton({
@@ -622,7 +621,6 @@ function checkRow(input, state, check, index) {
                   [
                     label(details, "reference", {
                       w: "full",
-                      lineHeight: 19,
                       wrap: true,
                       selectable: true,
                       color: "text-weak",
@@ -1310,6 +1308,7 @@ function inlineCommentEditor(state) {
 }
 
 function cardRow({ top, bottom, children }, gap) {
+  const past = -Math.max(1, radius.lg);
   return box({ w: "full", pb: bottom ? gap : 0, shrink: false }, [
     col({ w: "full", clip: true, fill: "bg-base", shrink: false }, [
       ...children(),
@@ -1317,8 +1316,8 @@ function cardRow({ top, bottom, children }, gap) {
         pin: {
           left: 0,
           right: 0,
-          top: top ? 0 : -radius.lg,
-          bottom: bottom ? 0 : -radius.lg,
+          top: top ? 0 : past,
+          bottom: bottom ? 0 : past,
         },
         radius: radius.lg,
         border: "border-base",

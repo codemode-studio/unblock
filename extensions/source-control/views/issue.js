@@ -552,6 +552,7 @@ function render(input, model) {
             ? col({ key: "issue-edit-form", w: "full", gap: 8, shrink: false }, [
                 textField({
                   id: "issue-edit-title",
+                  maxLines: 1,
                   name: "Issue title",
                   placeholder: "Issue title",
                   value: view.editTitle ?? "",
@@ -609,8 +610,6 @@ function render(input, model) {
                   minW: 0,
                   wrap: true,
                   selectable: true,
-                  size: 16,
-                  lineHeight: 22,
                 }),
                 model.canEdit && model.updateIssue
                   ? iconButton({
