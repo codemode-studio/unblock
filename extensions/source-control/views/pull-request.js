@@ -2213,7 +2213,7 @@ function merge(input, state) {
     : [];
   const chosenMethod = methods.includes(state.mergeMethod)
     ? state.mergeMethod
-    : (methods[0] ?? null);
+    : (request.mergeMethod ?? null);
   return row(
     { key: "merge-actions", w: "full", minH: 60, shrink: false, align: "center", gap: 8, pad: 14 },
     [
@@ -2247,6 +2247,7 @@ function merge(input, state) {
               },
               onSelect: (next) => {
                 state.mergeMethod = next;
+                input.review.preferMergeMethod?.(next);
                 state.mergeMethodOpen = false;
               },
             })

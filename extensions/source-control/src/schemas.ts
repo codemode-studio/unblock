@@ -7,6 +7,7 @@ import {
   PullRequestLabel,
   PullRequestMergeability,
   PullRequestMergeCapabilities,
+  PullRequestMergeMethod,
   PullRequestReviewDecision,
   PullRequestReviewThread,
   PullRequestState,
@@ -59,6 +60,11 @@ export const Detail = Schema.Struct({
   commits: Schema.Array(PullRequestCommit),
   commentCount: Schema.Int,
   mergeCapabilities: Schema.optional(PullRequestMergeCapabilities),
+  mergeMethod: Schema.optional(
+    PullRequestMergeMethod.annotate({
+      description: "The method source-control.merge uses unless it is given one.",
+    }),
+  ),
   viewerPermissions: Schema.optional(PullRequestViewerPermissions),
   mergeBlocked: Schema.optional(
     Schema.String.annotate({

@@ -58,6 +58,7 @@ import * as AgentDeadline from "./agent-deadline.ts";
 import * as Follower from "./follower.ts";
 import * as Inbox from "./inbox.ts";
 import * as Issues from "./issues.ts";
+import * as MergeMethod from "./merge-method.ts";
 import * as Provider from "./provider.ts";
 import * as PullRequestReads from "./pull-request-reads.ts";
 import * as Schedule from "./schedule.ts";
@@ -574,6 +575,8 @@ export default Extension.make({
     yield* Setting.declare(Accounts.HostAccounts);
     yield* Setting.declare(Accounts.ProjectAccounts);
     yield* Setting.declare(Accounts.SavedToken);
+    yield* Setting.declare(MergeMethod.Preferred);
+    yield* Setting.declare(MergeMethod.RepositoryDefaults);
     const settings = yield* Setting.Settings;
     const scope = yield* Effect.scope;
     const { path: dataFolder } = yield* DataDirectory;
@@ -1608,10 +1611,29 @@ export default Extension.make({
       }),
     );
 
+    const mergeMethodFor = (
+      repository: Repository,
+      { mergeCapabilities }: Pick<ProviderChangeRequestDetail, "mergeCapabilities">,
+    ) =>
+      withSettings(
+        MergeMethod.preselected(
+          repository.key,
+          PullRequestMergeMethod.literals.filter((method) => mergeCapabilities[method]),
+        ),
+      );
+    const withMergeMethod = (repository: Repository, detail: Detail) =>
+      detail.mergeCapabilities === undefined
+        ? Effect.succeed(detail)
+        : Effect.map(
+            mergeMethodFor(repository, { mergeCapabilities: detail.mergeCapabilities }),
+            (mergeMethod) => (mergeMethod === undefined ? detail : { ...detail, mergeMethod }),
+          );
+
     yield* Command.handle(Read, (input, caller) =>
       Effect.gen(function* () {
         const { repository, number } = yield* readablePull(input, caller);
-        return yield* readDetail(directly(repository, number));
+        const detail = yield* readDetail(directly(repository, number));
+        return yield* withMergeMethod(repository, detail);
       }),
     );
 
@@ -1911,13 +1933,19 @@ export default Extension.make({
       Effect.gen(function* () {
         const repository = yield* repositoryAt(folder, caller);
         const target = yield* targetOf(repository, number, url);
+        const mergeMethod =
+          method ??
+          (yield* directly(repository, target).detail.pipe(
+            Effect.mapError(explain),
+            Effect.flatMap((detail) => mergeMethodFor(repository, detail)),
+          ));
         yield* repository.connection.pullRequests
           .runAction({
             ...ref(repository),
             number: target,
             action: "merge",
             expectedHeadSha,
-            ...(method === undefined ? {} : { mergeMethod: method }),
+            ...(mergeMethod === undefined ? {} : { mergeMethod }),
           })
           .pipe(Effect.mapError(explain));
         const after = yield* acted(repository, target);
@@ -2248,7 +2276,17 @@ export default Extension.make({
                 Effect.provideService(Registry, registry),
               ),
             })
-            .pipe(EffectStream.map((item) => ({ sequence: ++sequence, item })));
+            .pipe(
+              EffectStream.mapEffect((item): Effect.Effect<Followed> =>
+                item._tag === "unavailable"
+                  ? Effect.succeed(item)
+                  : Effect.map(withMergeMethod(repository, item.pullRequest), (pullRequest) => ({
+                      ...item,
+                      pullRequest,
+                    })),
+              ),
+              EffectStream.map((item) => ({ sequence: ++sequence, item })),
+            );
         }),
       ),
     );

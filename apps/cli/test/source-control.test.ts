@@ -226,6 +226,37 @@ const checkout = async (
   return work;
 };
 
+const githubOverride = (home: string) =>
+  NodePath.join(home, "spaces", "default", "extensions", "github");
+
+/** Replaces the github extension with one that does nothing, until `turnOnGithub`. */
+const turnOffGithub = (home: string) =>
+  Effect.suspend(() => {
+    const off = githubOverride(home);
+    NodeFS.mkdirSync(NodePath.join(off, "src"), { recursive: true });
+    NodeFS.writeFileSync(
+      NodePath.join(off, "src", "index.ts"),
+      'import { Extension } from "@unblock/sdk";\nimport * as Effect from "effect/Effect";\n\nexport default Extension.make({ activate: Effect.void });\n',
+    );
+    NodeFS.writeFileSync(
+      NodePath.join(off, "extension.json"),
+      JSON.stringify({ name: "GitHub, turned off", version: "0.1.0" }),
+    );
+    return until((all) => all.get("github")?.name === "GitHub, turned off");
+  });
+
+const turnOnGithub = (home: string) =>
+  Effect.suspend(() => {
+    NodeFS.rmSync(githubOverride(home), { recursive: true, force: true });
+    return until((all) => all.get("github")?.name === "GitHub" && active(all, "github"));
+  });
+
+const preselectedMethod = (folder: string, pull: { number: number }) =>
+  Effect.map(
+    invoke("source-control.read", { folder, number: pull.number }),
+    (read) => (read as { mergeMethod?: string }).mergeMethod,
+  );
+
 const agentEnvironment = (folder: string) =>
   Effect.gen(function* () {
     const { threadId } = (yield* invoke("threads.create", {
@@ -1023,7 +1054,6 @@ export default Extension.make({
     });
     const work = await checkout(kernel, "donnes-personal", "unblock");
     const target = { folder: work, number: pull.number };
-    const off = NodePath.join(kernel.home, "spaces", "default", "extensions", "github");
 
     let result: {
       first: string;
@@ -1045,16 +1075,7 @@ export default Extension.make({
             Effect.forkScoped,
           );
           const first = yield* Queue.take(items);
-          NodeFS.mkdirSync(NodePath.join(off, "src"), { recursive: true });
-          NodeFS.writeFileSync(
-            NodePath.join(off, "src", "index.ts"),
-            'import { Extension } from "@unblock/sdk";\nimport * as Effect from "effect/Effect";\n\nexport default Extension.make({ activate: Effect.void });\n',
-          );
-          NodeFS.writeFileSync(
-            NodePath.join(off, "extension.json"),
-            JSON.stringify({ name: "GitHub, turned off", version: "0.1.0" }),
-          );
-          yield* until((all) => all.get("github")?.name === "GitHub, turned off");
+          yield* turnOffGithub(kernel.home);
           let last = yield* Queue.take(items);
           while (last._tag !== "unavailable") {
             last = yield* Queue.take(items);
@@ -1072,10 +1093,7 @@ export default Extension.make({
         }),
       );
     } finally {
-      NodeFS.rmSync(off, { recursive: true, force: true });
-      await kernel.run(
-        until((all) => all.get("github")?.name === "GitHub" && active(all, "github")),
-      );
+      await kernel.run(turnOnGithub(kernel.home));
     }
 
     expect(result).toMatchObject({
@@ -1570,6 +1588,69 @@ export default Extension.make({
     expect(github.merges.slice(mergesBefore)).toEqual([
       { number: pull.number, method: "SQUASH", by: "donnes-work" },
     ]);
+  });
+
+  it("merges by the repository's default, then the user's last choice, then squash, each only where it is allowed", async () => {
+    const repository = github.repository("donnes-personal", "monodrive-methods");
+    const strict = github.repository("donnes-personal", "monodrive-strict", {
+      mergeMethods: ["merge", "rebase"],
+    });
+    const open = (to: typeof repository, head: string) =>
+      github.pull(to, { title: head, head, author: "donnes-personal" });
+    const work = await checkout(kernel, "donnes-personal", "monodrive-methods");
+    const strictWork = await checkout(kernel, "donnes-personal", "monodrive-strict");
+    const set = (id: string, value: unknown) =>
+      invoke("settings.set", { id: `source-control.${id}`, value });
+    const from = github.merges.length;
+    const seen = await kernel.run(
+      Effect.gen(function* () {
+        const pulls = ["one", "two"].map((head) => open(repository, head));
+        const first = open(strict, "strict");
+        const plain = [
+          yield* preselectedMethod(work, pulls[0]!),
+          yield* preselectedMethod(strictWork, first),
+        ];
+        yield* set("mergeMethod", "rebase");
+        const preferred = [
+          yield* preselectedMethod(work, pulls[0]!),
+          yield* preselectedMethod(strictWork, first),
+        ];
+        yield* set("projectMergeMethods", {
+          "github.com/donnes-personal/monodrive-methods": "merge",
+          "github.com/donnes-personal/monodrive-strict": "squash",
+        });
+        const project = [
+          yield* preselectedMethod(work, pulls[0]!),
+          yield* preselectedMethod(strictWork, first),
+        ];
+        const merge = (pull: { number: number; headSha: string }, method?: string) =>
+          invoke("source-control.merge", {
+            folder: work,
+            number: pull.number,
+            expectedHeadSha: pull.headSha,
+            ...(method === undefined ? {} : { method }),
+          });
+        yield* merge(pulls[0]!);
+        yield* set("projectMergeMethods", {});
+        yield* merge(pulls[1]!, "squash");
+        return { plain, preferred, project };
+      }).pipe(
+        Effect.ensuring(
+          Effect.ignore(
+            Effect.all([
+              invoke("settings.reset", { id: "source-control.mergeMethod" }),
+              invoke("settings.reset", { id: "source-control.projectMergeMethods" }),
+            ]),
+          ),
+        ),
+      ),
+    );
+    expect(seen).toEqual({
+      plain: ["squash", "merge"],
+      preferred: ["rebase", "rebase"],
+      project: ["merge", "rebase"],
+    });
+    expect(github.merges.slice(from).map(({ method }) => method)).toEqual(["MERGE", "SQUASH"]);
   });
 
   it("lets a thread's agent act on pull requests only in its own thread's folder", async () => {
@@ -2068,6 +2149,34 @@ export default Extension.make({
     expect(seen.missing).toContain("HTTP 404");
     expect(seen.readOnly).toContain("needs the auto-accept-edits level");
     expect(github.storageRequests.slice(from).map((each) => each.token)).toEqual([null]);
+
+    const folder = NodePath.dirname(seen.saved.path);
+    const day = 24 * 60 * 60;
+    const now = Date.now() / 1_000;
+    const save = (name: string, daysAgo: number) => {
+      const path = NodePath.join(folder, name);
+      NodeFS.writeFileSync(path, name);
+      NodeFS.utimesSync(path, now, now - daysAgo * day);
+    };
+    save("forgotten-1.zip", 31);
+    save("half-saved-2.zip.0b9c1f0e-6c1e-4b7e-9f3a-0d6f1a2b3c4d.tmp", 31);
+    save("recent-3.zip", 29);
+    save("my-notes.txt", 90);
+    save("still-open-4.zip", 90);
+    const reader = NodeFS.openSync(NodePath.join(folder, "still-open-4.zip"), "r");
+    const logged = kernel.log.length;
+    await kernel.run(turnOffGithub(kernel.home));
+    await kernel.run(turnOnGithub(kernel.home));
+    await kernel.logged("artifacts downloaded over thirty days ago", logged);
+    NodeFS.closeSync(reader);
+    expect(NodeFS.readdirSync(folder).toSorted()).toEqual(
+      [
+        NodePath.basename(seen.saved.path),
+        "my-notes.txt",
+        "recent-3.zip",
+        "still-open-4.zip",
+      ].toSorted(),
+    );
   });
 
   it("reads the newest hundred comments of an issue with more, and says older ones were left out", async () => {
@@ -3094,6 +3203,7 @@ describe("pull requests on threads", () => {
         folder: work,
         number: pull.number,
         expectedHeadSha: pull.headSha,
+        method: "merge",
       }),
     );
     await second.logged(readFresh, from);

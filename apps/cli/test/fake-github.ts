@@ -129,6 +129,8 @@ export interface FakeRepository {
   readonly pulls: Array<FakePull>;
   readonly issues: Array<FakeIssue>;
   readonly artifacts: Array<FakeArtifact>;
+  /** The merge methods its settings allow. */
+  readonly mergeMethods: ReadonlyArray<"merge" | "squash" | "rebase">;
   /** The labels issues may take, beside those they carry. */
   readonly labels: Array<string>;
   /** The only logins that can see a private repository; everyone else gets it as missing. */
@@ -977,9 +979,9 @@ export const makeFakeGitHub = async () => {
         id: `R_${repository.name}`,
         name: repository.name,
         nameWithOwner: `${repository.owner}/${repository.name}`,
-        mergeCommitAllowed: true,
-        squashMergeAllowed: true,
-        rebaseMergeAllowed: true,
+        mergeCommitAllowed: repository.mergeMethods.includes("merge"),
+        squashMergeAllowed: repository.mergeMethods.includes("squash"),
+        rebaseMergeAllowed: repository.mergeMethods.includes("rebase"),
         autoMergeAllowed: false,
         viewerPermission: "WRITE",
         defaultBranchRef: { name: repository.defaultBranch },
@@ -1464,7 +1466,12 @@ export const makeFakeGitHub = async () => {
       {
         defaultBranch = "main",
         members,
-      }: { defaultBranch?: string; members?: ReadonlyArray<string> } = {},
+        mergeMethods = ["merge", "squash", "rebase"],
+      }: {
+        defaultBranch?: string;
+        members?: ReadonlyArray<string>;
+        mergeMethods?: FakeRepository["mergeMethods"];
+      } = {},
     ) => {
       const repository: FakeRepository = {
         owner,
@@ -1473,6 +1480,7 @@ export const makeFakeGitHub = async () => {
         pulls: [],
         issues: [],
         artifacts: [],
+        mergeMethods,
         labels: [],
         ...(members === undefined ? {} : { members }),
       };

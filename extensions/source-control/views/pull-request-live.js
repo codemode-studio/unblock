@@ -481,6 +481,10 @@ function session({ threadId, cwd, tab }, call, interrupt) {
         else act("review", "source-control.review", input, done);
       },
       setReady: (ready) => act("ready", "source-control.update", { ready }),
+      preferMergeMethod: (value) =>
+        invoke("settings.set", { id: "source-control.mergeMethod", value }, (_, error) => {
+          if (error) failure = rpc.reason(error, "The merge method could not be saved.");
+        }),
       merge: (method) =>
         act("merge", "source-control.merge", {
           expectedHeadSha: request.headSha,

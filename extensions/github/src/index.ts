@@ -8,6 +8,7 @@ import type * as FileSystem from "effect/FileSystem";
 import type * as Path from "effect/Path";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Redacted from "effect/Redacted";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 
 import * as Artifacts from "./artifacts.ts";
@@ -77,6 +78,10 @@ export default Extension.make({
     const platform = yield* Effect.context<
       ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path
     >();
+    const artifacts = NodePath.join(dataFolder, "artifacts");
+    yield* Effect.forkScoped(
+      Effect.repeat(Artifacts.deleteOld(artifacts), Schedule.spaced("1 day")),
+    );
     const signedOut = NodePath.join(dataFolder, "signed-out");
     const emptyConfig = yield* Effect.cached(
       Effect.promise(async () => {
@@ -142,14 +147,7 @@ export default Extension.make({
           ),
         downloadArtifact: (account, repository, artifactId, name) =>
           Effect.flatMap(apiUrl, (url) =>
-            Artifacts.downloadArtifact(
-              account,
-              url,
-              repository,
-              artifactId,
-              name,
-              NodePath.join(dataFolder, "artifacts"),
-            ),
+            Artifacts.downloadArtifact(account, url, repository, artifactId, name, artifacts),
           ),
       },
     });

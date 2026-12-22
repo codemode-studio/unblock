@@ -459,7 +459,7 @@ fn live_pull_request_inline_review_checks_edit_merge_method_and_ci_artifacts() {
         &stream,
         detail(
             7,
-            json!({"headSha": "def456", "mergeCapabilities": {"merge": true, "squash": true, "rebase": false}, "viewerPermissions": {"comment": true, "resolve": true, "verdicts": ["comment", "approve", "request-changes"], "actions": ["merge", "ready", "draft"]}}),
+            json!({"headSha": "def456", "mergeMethod": "squash", "mergeCapabilities": {"merge": true, "squash": true, "rebase": false}, "viewerPermissions": {"comment": true, "resolve": true, "verdicts": ["comment", "approve", "request-changes"], "actions": ["merge", "ready", "draft"]}}),
         ),
     );
     invoked(&rx, "source-control.diff");
@@ -520,16 +520,21 @@ fn live_pull_request_inline_review_checks_edit_merge_method_and_ci_artifacts() {
     );
     assert!(shows(&rt, "Saved to /tmp/linux-build-901.zip"));
 
-    // Merge confirmation exposes boolean mergeCapabilities and lets the user choose Squash.
+    // Merging starts from the method the kernel resolved, and remembers another one the user picks.
     rt.click("merge");
     rt.frame(0.1);
-    assert!(rt.find("merge-method").is_some());
+    assert!(shows(&rt, "Squash and merge"));
     rt.click("merge-method");
     rt.frame(0.1);
-    rt.click("merge-method-squash");
+    rt.click("merge-method-merge");
     rt.frame(0.1);
+    let saved = invoked(&rx, "settings.set");
+    assert_eq!(
+        saved["params"]["input"],
+        json!({"id": "source-control.mergeMethod", "value": "merge"})
+    );
     rt.click("merge-confirm");
     rt.frame(0.2);
     let merged = invoked(&rx, "source-control.merge");
-    assert_eq!(merged["params"]["input"]["method"], "squash");
+    assert_eq!(merged["params"]["input"]["method"], "merge");
 }
