@@ -4717,3 +4717,53 @@ fn a_thread_started_as_the_connection_drops_is_asked_for_again_by_the_same_reque
         .unwrap();
     assert_send(&send, json!({"threadId":"made","text":"Start here"}));
 }
+
+#[test]
+fn a_diff_cut_at_its_limit_loads_the_files_it_left_out() {
+    let patch = |path: &str, text: &str| {
+        format!(
+            "diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n@@ -1 +1 @@\n-old\n+{text}\n"
+        )
+    };
+    let file = |path: &str| json!({"path":path,"previousPath":null,"changeType":"change","additions":1,"deletions":1});
+    let cut = json!({"sources":[{
+        "id":"working-tree","kind":"working-tree","title":"Uncommitted","baseRef":null,"truncated":true,
+        "diff":patch("a.ts", "first") + &patch("b.ts", "sec"),
+        "files":[file("a.ts"),file("b.ts"),file("c.ts")]
+    }]});
+    for answered in [true, false] {
+        let (mut rt, rx) = live_header();
+        open_surface(&mut rt, "surface-diff");
+        let read = rx.try_recv().unwrap();
+        reply(&mut rt, &read, cut.clone());
+        rt.frame(0.3);
+        let rest = rx.try_recv().expect("read the files left out");
+        assert_eq!(rest["params"]["id"], "git.diff");
+        assert_eq!(
+            rest["params"]["input"]["files"],
+            json!([
+                {"path":"b.ts","previousPath":null,"sourceKind":"working-tree","changeType":"change"},
+                {"path":"c.ts","previousPath":null,"sourceKind":"working-tree","changeType":"change"}
+            ])
+        );
+        if answered {
+            let source = |path: &str, text: &str| json!({"id":path,"kind":"working-tree","title":"Uncommitted","truncated":false,"diff":patch(path, text)});
+            reply(
+                &mut rt,
+                &rest,
+                json!({"sources":[source("b.ts", "second"),source("c.ts", "third")]}),
+            );
+        } else {
+            receive(
+                &mut rt,
+                Data::from_json(&json!({"id":rest["id"],"error":{"message":"Git stopped"}})),
+            );
+        }
+        rt.frame(0.3);
+        assert!(shows(&rt, "first"));
+        assert_eq!(shows(&rt, "sec"), !answered);
+        assert_eq!(shows(&rt, "second") && shows(&rt, "third"), answered);
+        assert_eq!(shows(&rt, "This diff was truncated."), !answered);
+        assert!(rx.try_recv().is_err());
+    }
+}

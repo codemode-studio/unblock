@@ -396,6 +396,51 @@ describe("git", () => {
     });
   });
 
+  it("reads the files a diff past its limit leaves out in one call, each whole", async () => {
+    const { work } = repositories(kernel.home);
+    const names = Array.from({ length: 6 }, (_, index) => `part-${index}.txt`);
+    for (const name of names) {
+      const lines = Array.from({ length: 1_500 }, (_, line) => `${name} line ${line} of the index`);
+      NodeFS.writeFileSync(NodePath.join(work, name), `${lines.join("\n")}\n`);
+    }
+    interface Source {
+      readonly kind: string;
+      readonly diff: string;
+      readonly truncated: boolean;
+      readonly files?: ReadonlyArray<{
+        readonly path: string;
+        readonly previousPath: string | null;
+        readonly changeType?: string;
+      }>;
+    }
+    const read = (input: object) =>
+      Effect.map(
+        invoke("git.diff", { folder: work, ...input }),
+        (result) => (result as { readonly sources: ReadonlyArray<Source> }).sources,
+      );
+    const { cut, rest } = await kernel.run(
+      Effect.gen(function* () {
+        const cut = (yield* read({})).find((source) => source.kind === "working-tree");
+        const left = (cut?.files ?? []).filter(
+          ({ path }) => !cut?.diff.includes(`${path} line 1499 `),
+        );
+        const files = left.map(({ path, previousPath, changeType }) => ({
+          path,
+          previousPath,
+          sourceKind: "working-tree",
+          ...(changeType === undefined ? {} : { changeType }),
+        }));
+        return { cut, rest: yield* read({ files }) };
+      }),
+    );
+    expect(cut?.truncated).toBe(true);
+    expect(cut?.files?.map((file) => file.path)).toEqual(expect.arrayContaining(names));
+    const shown = [cut!, ...rest].map((source) => source.diff).join("\n");
+    expect(names.filter((name) => !shown.includes(`${name} line 1499 `))).toEqual([]);
+    expect(rest.map((source) => source.truncated)).toEqual(rest.map(() => false));
+    expect(rest.length).toBeGreaterThan(1);
+  });
+
   it("refuses what it must, saying what to do", async () => {
     const { root, work } = repositories(kernel.home);
     const plain = NodePath.join(root, "notes");

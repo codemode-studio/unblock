@@ -91,6 +91,41 @@ function parse(source) {
   return files;
 }
 
+const FILES_PER_READ = 32;
+const FILES_MOST = 640;
+
+/** The next files a cut patch leaves out, counting the last one it shows, which may end early. */
+function missing(source) {
+  if (!source.truncated || source.partial || !source.files) return [];
+  const parsed = source.parsed ?? parse(source);
+  source.whole ??= new Set(parsed.slice(0, -1).map((file) => file.path));
+  if (source.whole.size >= FILES_MOST) return [];
+  return source.files.filter(({ path }) => !source.whole.has(path)).slice(0, FILES_PER_READ);
+}
+
+/** `source` with the patches of the `asked` files, or marked partial when they could not be read. */
+function grown(source, asked, answers) {
+  if (!answers?.length) return { ...source, partial: true };
+  const kept = source.parsed.filter((file) => source.whole.has(file.path));
+  const added = answers.flatMap((answer) => parse({ ...answer, files: source.files }));
+  const parsed = [...kept, ...added];
+  const whole = new Set([...source.whole, ...asked.map(({ path }) => path)]);
+  const totals = { additions: 0, deletions: 0 };
+  for (const { additions, deletions } of source.files) {
+    totals.additions += additions;
+    totals.deletions += deletions;
+  }
+  const cut = answers.some((answer) => answer.truncated) || added.length < asked.length;
+  return {
+    ...source,
+    parsed,
+    whole,
+    totals,
+    lost: source.lost || cut,
+    truncated: source.lost || cut || whole.size < source.files.length,
+  };
+}
+
 function reviewOf(threadId) {
   if (!reviews.has(threadId)) {
     const { preview, lastTurn } = fixtures[threadId] ?? {};
@@ -541,6 +576,8 @@ module.exports = {
     reviews.clear();
   },
   counts,
+  missing,
+  grown,
   render(input) {
     const { threadId } = input;
     const state = input.state ?? reviewOf(threadId);

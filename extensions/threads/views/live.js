@@ -653,11 +653,43 @@ function loadDiff(state) {
   state.menu = false;
   state.error = null;
   state.git = null;
+  state.rest = null;
   state.key = call("command.invoke", "git.diff", { folder: state.folder, baseRef: state.baseRef });
   state.turnKey =
     state.turn == null
       ? null
       : call("command.invoke", "threads.diff", { threadId: state.threadId, turn: state.turn });
+}
+
+function loadRest(state) {
+  const { source } = state;
+  if (state.rest || state.key || !source || source.kind === "turn") return;
+  const files = diff.missing(source);
+  if (!files.length) return;
+  const baseRef = state.baseRef ?? source.baseRef;
+  state.rest = {
+    source,
+    files,
+    key: call("command.invoke", "git.diff", {
+      folder: state.folder,
+      ...(baseRef && { baseRef }),
+      ...(source.mergeBase && { mergeBase: source.mergeBase }),
+      files: files.map(({ path, previousPath, changeType }) => ({
+        path,
+        previousPath: previousPath ?? null,
+        sourceKind: source.kind,
+        ...(changeType && { changeType }),
+      })),
+    }),
+  };
+}
+
+function loadedRest(state, frame) {
+  const { source, files } = state.rest;
+  state.rest = null;
+  const next = diff.grown(source, files, frame.result?.sources);
+  state.sources = state.sources.map((each) => (each === source ? next : each));
+  if (state.source === source) state.source = next;
 }
 
 function reloadChanges(threadId, turn) {
@@ -895,6 +927,7 @@ function panel(view, input) {
     loadDiff(comparison);
   }
   const state = comparison;
+  loadRest(state);
   return motion({ w: "full", grow: 1, minH: 0 }, [
     diff.render({ ...input, state, open, refresh: () => loadDiff(state) }),
   ]);
@@ -1273,6 +1306,7 @@ function receive(frame) {
         : null;
     return settleDiff(comparison);
   }
+  if (comparison?.rest && frame.id === comparison.rest.key) return loadedRest(comparison, frame);
   if (comparison?.key && frame.id === comparison.key) {
     const sources = frame.result?.sources;
     comparison.git =
