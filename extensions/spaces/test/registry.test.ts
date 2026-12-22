@@ -15,8 +15,8 @@ import * as SpaceRegistry from "../src/registry.ts";
 import type { SocketState } from "../src/socket.ts";
 
 const files = FileSystem.layerNoop({
-  makeDirectory: (path) => Effect.sync(() => void NodeFS.mkdirSync(path, { recursive: true })),
-  watch: (path) =>
+  makeDirectory: (path, options) => Effect.sync(() => void NodeFS.mkdirSync(path, options)),
+  watch: (path, options) =>
     Stream.callback((queue) =>
       Effect.acquireRelease(
         Effect.sync(() =>
@@ -25,7 +25,7 @@ const files = FileSystem.layerNoop({
           }),
         ),
         (watcher) => Effect.sync(() => watcher.close()),
-      ),
+      ).pipe(Effect.tap(() => Effect.sync(() => options?.onReady?.()))),
     ),
 });
 

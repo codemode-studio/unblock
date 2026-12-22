@@ -4,6 +4,7 @@ import * as NodePath from "node:path";
 
 import type { Collection, Stream as SdkStream } from "@unblock/sdk";
 import * as Clock from "effect/Clock";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -424,17 +425,24 @@ export const make = Effect.fnUntraced(function* (options: {
   const fs = yield* FileSystem.FileSystem;
   const socketDir = NodePath.dirname(socketForSpace(options.home, options.currentSpace));
   const refreshOn = (directory: string, changed: (path: string) => boolean) =>
-    fs.makeDirectory(directory, { recursive: true, mode: 0o700 }).pipe(
-      Effect.andThen(
-        Stream.runForEach(fs.watch(directory), ({ path }) =>
-          Effect.sync(() => {
-            if (changed(path)) Queue.offerUnsafe(refreshQueue, undefined);
-          }),
+    Effect.gen(function* () {
+      const settled = yield* Deferred.make<void>();
+      yield* fs.makeDirectory(directory, { recursive: true, mode: 0o700 }).pipe(
+        Effect.andThen(
+          Stream.runForEach(
+            fs.watch(directory, { onReady: () => Deferred.doneUnsafe(settled, Effect.void) }),
+            ({ path }) =>
+              Effect.sync(() => {
+                if (changed(path)) Queue.offerUnsafe(refreshQueue, undefined);
+              }),
+          ),
         ),
-      ),
-      Effect.ignore,
-      Effect.forkScoped,
-    );
+        Effect.ignore,
+        Effect.ensuring(Deferred.succeed(settled, undefined)),
+        Effect.forkScoped,
+      );
+      yield* Deferred.await(settled);
+    });
   yield* refreshOn(options.home, (path) => path === "spaces.json");
   yield* refreshOn(socketDir, (path) => path.endsWith(".sock"));
 
