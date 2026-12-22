@@ -156,6 +156,7 @@ interface Payload {
   readonly creationSource?: string;
   readonly failure?: { readonly message: string };
   readonly appRunOrdinal?: number | null;
+  readonly checkpointId?: string | null;
   readonly files?: ReadonlyArray<{ readonly path: string }>;
 }
 
@@ -1025,7 +1026,11 @@ describe("the threads extension", () => {
           const ending = yield* Effect.forkScoped(wait({ afterSequence: asked.sequence }));
           yield* complete(turn);
           const ended = yield* Fiber.join(ending);
-          const unchanged = yield* wait({ afterSequence: ended.sequence, timeoutSeconds: 0 });
+          yield* thread.waitFor(
+            event("run.updated", (ended) => ended.id === runId && ended.checkpointId != null),
+          );
+          const settled = yield* wait({ timeoutSeconds: 0 });
+          const unchanged = yield* wait({ afterSequence: settled.sequence, timeoutSeconds: 0 });
           return { runId, requestId, idle, peek, asked, ended, unchanged };
         }),
       );
