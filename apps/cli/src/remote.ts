@@ -15,7 +15,6 @@ import {
   Reply,
 } from "@unblock/contracts/machine";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
-import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -213,6 +212,8 @@ const decodeReply = Schema.decodeUnknownEffect(Schema.fromJsonString(Reply));
 
 export type Accepted = Extract<Reply, { readonly _tag: "Accepted" }>;
 
+/** How long an address has to take the WebSocket, since one that is off may say nothing at all. */
+export const REACH_EACH = "3 seconds";
 /** How long a machine has to take the connection, prove its key and answer the opening. */
 const DEADLINE = "10 seconds";
 
@@ -223,8 +224,8 @@ const DEADLINE = "10 seconds";
  * key, and choosing none closes the channel with nothing written, as
  * `Declined`. Gives the kernel's proven key, the opening sent, its answer and
  * a client for its protocol, all for as long as the scope stays open. The
- * machine has `DEADLINE` to answer, and `reachWithin`, when given, to take
- * the WebSocket; only the wait for a person's decision after `Waiting` is longer.
+ * machine has `REACH_EACH` to take the WebSocket and `DEADLINE` to answer; only
+ * the wait for a person's decision after `Waiting` is longer.
  * With `claim`, nothing is written, and no answer comes, unless it says this is
  * the connection to use. With `answerLimit`, an answer line longer than that ends the connection,
  * and `cut` says so afterwards.
@@ -234,7 +235,6 @@ export const connect = Effect.fnUntraced(function* (options: {
   readonly key: KeyPair;
   readonly pin: Pin;
   readonly open: Open | ((kernel: KeyId) => Open | undefined);
-  readonly reachWithin?: Duration.Input | undefined;
   readonly claim?: () => boolean;
   readonly waiting?: (phrase: PairingPhrase) => Effect.Effect<void>;
   readonly answerLimit?: number | undefined;
@@ -248,14 +248,11 @@ export const connect = Effect.fnUntraced(function* (options: {
       Effect.mapError(() => lost),
     );
   let reached = false;
-  const unreached =
-    options.reachWithin === undefined
-      ? Effect.never
-      : Effect.sleep(options.reachWithin).pipe(
-          Effect.andThen(
-            Effect.suspend(() => (reached ? Effect.never : Effect.fail(new CantReach({ url })))),
-          ),
-        );
+  const unreached = Effect.sleep(REACH_EACH).pipe(
+    Effect.andThen(
+      Effect.suspend(() => (reached ? Effect.never : Effect.fail(new CantReach({ url })))),
+    ),
+  );
   const { tls, kernel, opened, first } = yield* Effect.gen(function* () {
     const channel = yield* secure(url, context, options.pin, () => {
       reached = true;
@@ -273,7 +270,7 @@ export const connect = Effect.fnUntraced(function* (options: {
     Effect.raceFirst(unreached),
     Effect.timeoutOrElse({
       duration: DEADLINE,
-      orElse: () => Effect.fail(reached ? new NoAnswer({ url }) : new CantReach({ url })),
+      orElse: () => Effect.fail(new NoAnswer({ url })),
     }),
   );
   const phrase = phraseOf(Tls.binding(tls));
@@ -308,14 +305,11 @@ export const connect = Effect.fnUntraced(function* (options: {
   };
 });
 
-/** How long each address but the last gets to take the WebSocket when several are tried. */
-export const REACH_EACH = "3 seconds";
 /** How long an address has to prove its key before the next one is tried beside it. */
 export const HEAD_START = "250 millis";
 
 /** What `firstOf` gives each attempt, for `connect`. */
 export interface Turn {
-  readonly reachWithin: Duration.Input | undefined;
   /** Whether this attempt is the one that may write its opening: only the first to ask is. */
   readonly claim: () => boolean;
 }
@@ -352,7 +346,6 @@ export const firstOf = <A, E, R>(
       const scope = yield* Scope.fork(outer);
       open.add(scope);
       yield* attempt(urls[index]!, {
-        reachWithin: index < urls.length - 1 ? REACH_EACH : undefined,
         claim: () => {
           claimed ??= index;
           return claimed === index;

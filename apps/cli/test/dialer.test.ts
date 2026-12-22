@@ -11,6 +11,7 @@ import { LinksFile } from "@unblock/contracts/link";
 import { LinkCode, MachineId } from "@unblock/contracts/machine";
 import * as Kernel from "@unblock/kernel";
 import { Command, ExtensionContext, Registry as SdkRegistry } from "@unblock/sdk";
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -441,6 +442,56 @@ describe("the dialer", () => {
     );
 
     expect(result).toBe(true);
+  });
+
+  it("gives up on a machine that is off once each of its addresses has had three seconds, the last one too", async () => {
+    const result = await run(
+      Effect.gen(function* () {
+        const taken = yield* Queue.unbounded<void>();
+        const silent = yield* Effect.forEach([1, 2], () =>
+          Effect.map(
+            Effect.acquireRelease(
+              Effect.promise(async () => {
+                const server = NodeNet.createServer((socket) => {
+                  socket.on("error", () => undefined);
+                  socket.resume();
+                  Queue.offerUnsafe(taken, undefined);
+                });
+                server.listen(0, "127.0.0.1");
+                await once(server, "listening");
+                return server;
+              }),
+              (server) => Effect.sync(() => server.close()),
+            ),
+            (server) => `ws://127.0.0.1:${(server.address() as NodeNet.AddressInfo).port}/ws`,
+          ),
+        );
+        return yield* Effect.gen(function* () {
+          const dialing = yield* Effect.forkScoped(
+            Effect.flatMap(dialer(), (each) =>
+              each.dial({
+                urls: silent,
+                pin: { _tag: "Code", fingerprint: "none" },
+                open: { _tag: "Connect" },
+              }),
+            ).pipe(
+              Effect.flip,
+              Effect.flatMap(({ reason }) =>
+                Effect.map(Clock.currentTimeMillis, (after) => ({ reason, after })),
+              ),
+            ),
+          );
+          yield* Queue.take(taken);
+          yield* TestClock.adjust(Remote.HEAD_START);
+          yield* Queue.take(taken);
+          yield* TestClock.adjust(Remote.REACH_EACH);
+          yield* TestClock.adjust("10 seconds");
+          return yield* Fiber.join(dialing);
+        }).pipe(Effect.provide(TestClock.layer()));
+      }),
+    );
+
+    expect(result).toEqual({ reason: "cant-reach", after: 3_250 });
   });
 
   it("lets only the first address to prove its key write an opening, and waits for its answer however another ends", async () => {
