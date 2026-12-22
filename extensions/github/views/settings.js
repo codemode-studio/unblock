@@ -275,34 +275,28 @@ module.exports = function createGithubSettingsViews(host, folder) {
       ];
       if (accounts.length) items.push(menuDivider());
       accounts.forEach((account, index) => {
-        const detail =
-          account.source === "saved" ? "Saved token" : account.active ? "Current" : "Use account";
-        const visible = entry.visibleOption === account;
+        const name = "account " + (index + 1);
         items.push(
-          row(
-            { key: "github-account-" + index, w: "full", h: 36, gap: 6, align: "center", pl: 6 },
-            [
-              col({ grow: 1, minW: 0 }, [
-                privateText({
-                  key: "github-account-name-" + index,
-                  title: "account " + (index + 1),
-                  text: "@" + account.login,
-                  revealed: visible,
-                  onPress() {
-                    entry.visibleOption = visible ? null : account;
-                  },
-                }),
-              ]),
-              col({ w: 136, shrink: false }, [
-                menuItem({
-                  key: "github-account-option-" + index,
-                  title: detail,
-                  marked: pinnedLogin === account.login,
-                  onPress: () => chooseAccount(entry, account.login, state),
-                }),
-              ]),
-            ],
-          ),
+          menuItem({
+            key: "github-account-option-" + index,
+            title: "Use " + name,
+            titleNode:
+              entry.visibleOption === account
+                ? label("@" + account.login, "control", { color: "text-strong", truncate: true })
+                : privateText({
+                    key: "github-account-name-" + index,
+                    title: name,
+                    text: "@" + account.login,
+                    revealed: false,
+                    onPress() {
+                      entry.visibleOption = account;
+                    },
+                  }),
+            trailing:
+              account.source === "saved" ? [label("Saved token", "meta", { shrink: false })] : null,
+            marked: pinnedLogin === account.login,
+            onPress: () => chooseAccount(entry, account.login, state),
+          }),
         );
       });
       dropdown = anchored(

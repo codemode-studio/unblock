@@ -287,6 +287,7 @@ function menuItem({
   key,
   symbol,
   title,
+  titleNode,
   detail,
   titleStyle = "control",
   readOnly,
@@ -344,12 +345,14 @@ function menuItem({
             label(title, titleStyle, { truncate: true, color: ink, weight: marked ? 500 : 400 }),
             label(detail, "meta", wrapDetail ? { wrap: true } : { truncate: true }),
           ])
-        : label(title, titleStyle, {
-            grow: 1,
-            truncate: true,
-            color: ink,
-            weight: marked ? 500 : 400,
-          }),
+        : titleNode
+          ? ui.row({ grow: 1, minW: 0, align: "center" }, [titleNode])
+          : label(title, titleStyle, {
+              grow: 1,
+              truncate: true,
+              color: ink,
+              weight: marked ? 500 : 400,
+            }),
       ...(trailing ?? []),
       marked ? icon("check", "text-interactive", 13) : null,
     ],
