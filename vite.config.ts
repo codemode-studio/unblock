@@ -1,4 +1,5 @@
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import { ignoreInput, ignoreOutput } from "@voidzero-dev/vite-task-client";
 import { defineConfig } from "vite-plus";
@@ -50,9 +51,11 @@ const PORT_TESTS = process.env.UNBLOCK_PORT_TESTS === "1";
 const positiveInt = (value: string | undefined) =>
   value !== undefined && /^[1-9]\d*$/.test(value) ? Number.parseInt(value, 10) : undefined;
 
+// Each test runs a kernel with threads of its own: on 32 vCPUs, 31 workers took twice as long a test.
+const CI_WORKERS = Math.min(16, os.availableParallelism() - 1);
 const TEST_WORKERS =
   positiveInt(process.env.UNBLOCK_TEST_WORKERS) ??
-  (process.env.CI ? undefined : PORT_TESTS ? 6 : 4);
+  (process.env.CI ? CI_WORKERS : PORT_TESTS ? 6 : 4);
 
 export default defineConfig({
   // Tests list the other packages' folders, so a cache in each would be an input of theirs.
@@ -228,7 +231,7 @@ export default defineConfig({
       ...(PORT_TESTS ? [] : PORT_ONLY),
     ],
     retry: 0,
-    ...(TEST_WORKERS === undefined ? {} : { maxWorkers: TEST_WORKERS }),
+    maxWorkers: TEST_WORKERS,
     // Ported tests run real git and SQLite; upstream gives them two minutes under parallel load.
     testTimeout: 120_000,
     hookTimeout: 120_000,
