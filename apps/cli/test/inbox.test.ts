@@ -533,7 +533,9 @@ describe("the inbox", () => {
     const { snapshot, change, first } = await kernel.run(
       Effect.gen(function* () {
         const client = yield* KernelClient.KernelClient;
+        yield* invoke("inbox.refresh", {});
         const top = (yield* listed()).items[0]!;
+        yield* invoke("inbox.markSeen", { ids: [top.id] });
         const received = yield* Queue.unbounded<{ readonly item: unknown }>();
         yield* client["stream.subscribe"]({ id: "inbox.all", input: { changesOnly: true } }).pipe(
           Stream.runForEach((each) => Queue.offer(received, each)),

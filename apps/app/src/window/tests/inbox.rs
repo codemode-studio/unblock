@@ -1554,6 +1554,35 @@ fn an_item_you_are_reading_stays_put_when_another_arrives_above_it() {
 }
 
 #[test]
+fn load_more_reached_while_a_search_runs_works_once_the_answer_is_in() {
+    let (mut rt, rx) = live_header();
+    let items: Vec<_> =
+        (1..=50).map(|number| inbox_issue_in(number, "donnes/unblock", "p", "Older")).collect();
+    let page = json!({"items": items, "unread": 0, "next": "more", "sources": []});
+    open_inbox(&mut rt, &rx, json!([]));
+    rt.click("inbox-refresh");
+    let read = next_page_rpc(&rx, "inbox.refresh");
+    reply(&mut rt, &read, json!({"read": true, "sources": []}));
+    let sent_list = || rx.try_iter().find(|call| call["params"]["id"] == "inbox.list");
+    reply(&mut rt, &sent_list().unwrap(), page.clone());
+
+    rt.click("inbox-search");
+    rt.paste("older");
+    rt.frame(0.1);
+    let search = sent_list().unwrap();
+    let [x, y, ..] = rect(&rt, "inbox-item-0");
+    rt.wheel(x + 200., y + 200., -20_000.);
+    rt.frame(1.);
+    assert!(rt.find("inbox-load-more").is_some());
+    reply(&mut rt, &search, page);
+    rt.frame(0.2);
+
+    rt.click("inbox-load-more");
+    let more = sent_list().expect("Load more lists a page more");
+    assert_eq!(more["params"]["input"]["limit"], 100);
+}
+
+#[test]
 fn inbox_menus_and_answers_redraw_the_page_and_nothing_around_it() {
     let (mut rt, rx) = live_header();
     let items = json!([

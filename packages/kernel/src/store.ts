@@ -85,13 +85,16 @@ export const memory = (): Storage => {
       Effect.sync(() => void documents(collection).set(key, document)),
     delete: (collection, key) => Effect.sync(() => void documents(collection).delete(key)),
     query,
-    watch: (collection, where) =>
+    watch: (collection, where, _after, changesOnly) =>
       EffectStream.concat(
         EffectStream.fromEffect(
-          Effect.map(query(collection, where), (snapshot): Item => ({
-            sequence: 0,
-            item: { _tag: "Snapshot", documents: snapshot },
-          })),
+          Effect.map(
+            changesOnly ? Effect.succeed([]) : query(collection, where),
+            (snapshot): Item => ({
+              sequence: 0,
+              item: { _tag: "Snapshot", documents: snapshot },
+            }),
+          ),
         ),
         EffectStream.never,
       ),
@@ -242,7 +245,7 @@ export const layer = Layer.effect(
           undefined,
         ).pipe(storeError),
       query: (collection, where) => select(extensionId, collection, where).pipe(storeError),
-      watch: (collection, where, after) =>
+      watch: (collection, where, after, changesOnly) =>
         EffectStream.unwrap(
           Effect.gen(function* () {
             const watchedKey = watchKey(extensionId, collection);
@@ -260,7 +263,9 @@ export const layer = Layer.effect(
             return changes.subscribe({
               snapshot: writes.withPermit(
                 Effect.all({
-                  documents: select(extensionId, collection, where),
+                  documents: changesOnly
+                    ? Effect.succeed([])
+                    : select(extensionId, collection, where),
                   sequence: currentSequence(extensionId, collection),
                 }),
               ),

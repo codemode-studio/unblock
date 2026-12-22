@@ -572,16 +572,12 @@ export default Extension.make({
         : engine.followed(
             EffectStream.unwrap(
               Effect.map(Store.collection(Items), (stored) =>
-                stored.watch(after === undefined ? {} : { after }),
+                stored.watch({
+                  ...(after === undefined ? {} : { after }),
+                  ...(changesOnly === undefined ? {} : { changesOnly }),
+                }),
               ),
-            ).pipe(
-              EffectStream.map((change) =>
-                changesOnly && change.item._tag === "Snapshot"
-                  ? { ...change, item: { ...change.item, documents: [] } }
-                  : change,
-              ),
-              EffectStream.mapError(storeFailure),
-            ),
+            ).pipe(EffectStream.mapError(storeFailure)),
           ),
     );
   }),

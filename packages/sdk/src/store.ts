@@ -44,6 +44,7 @@ export class Storage extends Context.Service<
       collection: string,
       where: Where,
       after: number | undefined,
+      changesOnly?: boolean,
     ) => EffectStream.Stream<Sequenced<Change<unknown>>, StoreError>;
     readonly getValue: (key: string) => Effect.Effect<unknown, StoreError>;
     readonly setValue: (key: string, value: unknown) => Effect.Effect<void, StoreError>;
@@ -99,27 +100,36 @@ export const collection = Effect.fnUntraced(function* <
     delete: (id: string) => storage.delete(name, id),
     query: (where: WhereOf<Document, Index> = {}) =>
       Effect.flatMap(storage.query(name, definedOnly(where)), decodeAll),
-    watch: (options: { readonly where?: WhereOf<Document, Index>; readonly after?: number } = {}) =>
-      storage.watch(name, definedOnly(options.where ?? {}), options.after).pipe(
-        EffectStream.mapEffect(
-          ({ sequence, item }): Effect.Effect<Sequenced<Change<Document>>, StoreError> => {
-            switch (item._tag) {
-              case "Snapshot":
-                return Effect.map(decodeAll(item.documents), (documents) => ({
-                  sequence,
-                  item: { _tag: "Snapshot", documents },
-                }));
-              case "Put":
-                return Effect.map(decode(item.document), (document) => ({
-                  sequence,
-                  item: { _tag: "Put", document },
-                }));
-              case "Deleted":
-                return Effect.succeed({ sequence, item });
-            }
-          },
+    watch: (
+      options: {
+        readonly where?: WhereOf<Document, Index>;
+        readonly after?: number;
+        /** Leaves every snapshot empty, and the stored documents unread. */
+        readonly changesOnly?: boolean;
+      } = {},
+    ) =>
+      storage
+        .watch(name, definedOnly(options.where ?? {}), options.after, options.changesOnly)
+        .pipe(
+          EffectStream.mapEffect(
+            ({ sequence, item }): Effect.Effect<Sequenced<Change<Document>>, StoreError> => {
+              switch (item._tag) {
+                case "Snapshot":
+                  return Effect.map(decodeAll(item.documents), (documents) => ({
+                    sequence,
+                    item: { _tag: "Snapshot", documents },
+                  }));
+                case "Put":
+                  return Effect.map(decode(item.document), (document) => ({
+                    sequence,
+                    item: { _tag: "Put", document },
+                  }));
+                case "Deleted":
+                  return Effect.succeed({ sequence, item });
+              }
+            },
+          ),
         ),
-      ),
   };
 });
 

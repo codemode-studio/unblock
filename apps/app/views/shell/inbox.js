@@ -1719,6 +1719,7 @@ function createView({
     visible = true;
     const sources = sourceChoices();
     const visibleItems = inbox.items;
+    const canLoadMore = ctx.connected && !inbox.listKey;
     const selected =
       visibleItems.find((entry) => entry.id === inbox.selectedId) ?? visibleItems[0] ?? null;
     if (!selected || selected.id !== menuItemId) {
@@ -2059,7 +2060,7 @@ function createView({
                                   (id === selected?.id ? 2 : 0) +
                                   (inbox.selectedIds.has(id) ? 1 : 0),
                               ),
-                              ...(inbox.more ? [ctx.connected && !inbox.listKey ? 1 : 0] : []),
+                              ...(inbox.more ? [canLoadMore ? 1 : 0] : []),
                             ],
                             renderRow: (index) =>
                               index < visibleItems.length
@@ -2076,7 +2077,7 @@ function createView({
                                       title: "Load more",
                                       compact: true,
                                       quiet: true,
-                                      disabled: !ctx.connected || !!inbox.listKey,
+                                      disabled: !canLoadMore,
                                       onPress: loadMoreInbox,
                                     }),
                                   ]),

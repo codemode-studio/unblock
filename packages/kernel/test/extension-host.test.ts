@@ -1424,6 +1424,21 @@ describe("ExtensionHost", () => {
     );
   });
 
+  it("starts a collection watch that only wants changes with an empty snapshot", async () => {
+    setup();
+
+    const result = await run(
+      Effect.gen(function* () {
+        const storage = (yield* Store.Store).forExtension(Schema.decodeSync(ExtensionId)("keeper"));
+        yield* storage.declare("docs", []);
+        yield* storage.put("docs", "a", 1, { id: "a" });
+        return yield* Stream.runHead(storage.watch("docs", {}, undefined, true));
+      }),
+    );
+
+    expect(result).toEqual(Option.some({ sequence: 1, item: { _tag: "Snapshot", documents: [] } }));
+  });
+
   it("gives a watcher of extensions, of a collection or of settings that falls behind a fresh snapshot instead of an ever longer queue", async () => {
     setup();
     write(space(), "counter", "counter");
