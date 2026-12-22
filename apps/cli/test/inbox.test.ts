@@ -480,6 +480,28 @@ describe("the inbox", () => {
     },
   );
 
+  it("marks everything that matches a filter seen, and nothing else", SLOW, async () => {
+    const result = await kernel.run(
+      Effect.gen(function* () {
+        const before = (yield* listed()).items.filter((item) => item.seenAt === null);
+        const answer = yield* invoke<{ marked: number }>("inbox.markAllSeen", { kind: "issue" });
+        const after = (yield* listed()).items.filter((item) => item.seenAt === null);
+        const again = yield* invoke<{ marked: number }>("inbox.markAllSeen", { kind: "issue" });
+        const unknown = yield* refusal("inbox.markAllSeen", { filters: { colour: "red" } });
+        const ids = before.filter((item) => item.kind === "issue").map((item) => item.id);
+        yield* invoke("inbox.markUnread", { ids });
+        const undone = (yield* listed()).items.filter((item) => item.seenAt === null);
+        return { before, answer, after, again, unknown, ids, undone };
+      }),
+    );
+    expect(result.ids.length).toBeGreaterThan(0);
+    expect(result.answer).toEqual({ marked: result.ids.length });
+    expect(result.after).toEqual(result.before.filter((item) => item.kind !== "issue"));
+    expect(result.again).toEqual({ marked: 0 });
+    expect(result.unknown).toContain("The inbox has no filter colour");
+    expect(result.undone).toEqual(result.before);
+  });
+
   it("streams a snapshot, then a marked item as one change", SLOW, async () => {
     const { snapshot, change, first } = await kernel.run(
       Effect.gen(function* () {
@@ -555,6 +577,8 @@ describe("the inbox", () => {
           const marksOverMcp = (yield* Effect.promise(() =>
             mcp.call("inbox_markSeen", { ids: [one] }),
           )).text;
+          const marksAllOverMcp = (yield* Effect.promise(() => mcp.call("inbox_markAllSeen", {})))
+            .text;
           const startsOverMcp = (yield* Effect.promise(() =>
             mcp.call("inbox_startThread", {
               id: issue.id,
@@ -592,6 +616,7 @@ describe("the inbox", () => {
             countMatchesProject:
               overMcp.unread === overMcp.items.filter((item) => item.seenAt === null).length,
             marksOverMcp,
+            marksAllOverMcp,
             startsOverMcp,
             otherProject,
             agentRefreshesOwn,
@@ -614,6 +639,7 @@ describe("the inbox", () => {
         agentSeesLink: true,
         agentSources: [],
         marksOverMcp: onlyLists("inbox.markSeen"),
+        marksAllOverMcp: onlyLists("inbox.markAllSeen"),
         startsOverMcp: onlyLists("inbox.startThread"),
         otherProject:
           "inbox.list failed: A thread's agent can list inbox items only for its own project.",

@@ -70,6 +70,7 @@ const emptyStates = {
   },
 };
 
+const PAGE = 50;
 const LIST_WIDTH = 440;
 const MIN_LIST_WIDTH = 320;
 const MIN_DETAIL_WIDTH = 400;
@@ -105,14 +106,19 @@ function inboxStatus(inbox) {
   return chosenFilters(inbox).status ?? "active";
 }
 
-function listInput(inbox) {
-  const input = { limit: 50, ...scopeOf(inbox.source) };
-  const sort = chosenSort(inbox);
-  if (sort && sort !== inbox.choices.sorts[0].id) input.sort = sort;
+function narrowedBy(inbox) {
+  const input = scopeOf(inbox.source);
   const filters = chosenFilters(inbox);
   if (Object.keys(filters).length) input.filters = filters;
   const query = inbox.query?.trim();
   if (query) input.query = query;
+  return input;
+}
+
+function listInput(inbox) {
+  const input = { limit: inbox.most, ...narrowedBy(inbox) };
+  const sort = chosenSort(inbox);
+  if (sort && sort !== inbox.choices.sorts[0].id) input.sort = sort;
   return input;
 }
 
@@ -287,39 +293,33 @@ function createView({
   let detailStack = [];
   let cachedProjectsKey = null;
   let cachedProjects = [];
-  const rowSignatures = new Map();
   let rowVersionSeq = 0;
+  let versioned = { items: null, versions: new Map() };
 
-  function rowVersionFor(entry, selected, checked) {
-    const sig =
-      entry.updatedAt +
-      "\0" +
-      entry.title +
-      "\0" +
-      entry.state +
-      "\0" +
-      (entry.seenAt ?? "") +
-      "\0" +
-      (entry.doneAt ?? "") +
-      "\0" +
-      (entry.snoozedUntil ?? "") +
-      "\0" +
-      (entry.threadId ?? "") +
-      "\0" +
-      (selected ? 1 : 0) +
-      "\0" +
-      (checked ? 1 : 0);
-    const prev = rowSignatures.get(entry.id);
-    if (prev && prev.sig === sig) return prev.ver;
-    const ver = ++rowVersionSeq;
-    rowSignatures.set(entry.id, { sig, ver });
-    if (rowSignatures.size > 1000) rowSignatures.delete(rowSignatures.keys().next().value);
-    return ver;
+  function versionsFor(items) {
+    if (versioned.items === items) return versioned.versions;
+    const versions = new Map();
+    items.forEach((entry, index) => {
+      const signature = JSON.stringify([index, entry]);
+      const last = versioned.versions.get(entry.id);
+      versions.set(
+        entry.id,
+        last?.signature === signature ? last : { signature, version: ++rowVersionSeq * 4 },
+      );
+    });
+    versioned = { items, versions };
+    return versions;
   }
 
   function act(command, input, meta = null) {
     if (runInboxAction) runInboxAction(command, input, meta);
     else inbox.actionKey = invoke(command, input);
+  }
+
+  function updateRow({ url, title, updatedAt }, state) {
+    inbox.items = inbox.items.map((entry) =>
+      issueView.sameUrl(entry.url, url) ? { ...entry, title, state, updatedAt } : entry,
+    );
   }
 
   function detachSession() {
@@ -1510,20 +1510,10 @@ function createView({
             height: bodyHeight,
             projects: projectList(),
             standalone: true,
-            onIssueUpdated: (updatedIssue) => {
-              if (!updatedIssue?.url) return;
-              const nextState = updatedIssue.state?.category === "closed" ? "closed" : "open";
-              inbox.items = inbox.items.map((entry) =>
-                issueView.sameUrl(entry.url, updatedIssue.url)
-                  ? {
-                      ...entry,
-                      title: updatedIssue.title ?? entry.title,
-                      state: nextState,
-                      updatedAt: updatedIssue.updatedAt ?? entry.updatedAt,
-                    }
-                  : entry,
-              );
-            },
+            onIssueUpdated: (issue) =>
+              updateRow(issue, issue.state?.category === "closed" ? "closed" : "open"),
+            onPullRequestUpdated: (pull) =>
+              updateRow(pull, pull.state === "open" && pull.isDraft ? "draft" : pull.state),
             ...(detailStack.length ? { back: popDetail } : {}),
           },
           openFrom(current, root),
@@ -1740,9 +1730,7 @@ function createView({
     const busy = !!inbox.actionKey || !!inbox.startKey || !!inbox.linkRetryKey;
     const filterCount = Object.keys(chosenFilters(inbox)).length;
     const hasQuery = !!inbox.query?.trim();
-    const unseenVisibleIds = visibleItems
-      .filter((entry) => !entry.seenAt && !entry.doneAt)
-      .map((entry) => entry.id);
+    const versions = versionsFor(visibleItems);
     const selectedBulkIds = [...(inbox.selectedIds ?? [])];
     const registered = inbox.choices?.sources;
     const empty =
@@ -1952,14 +1940,13 @@ function createView({
                           : null,
                       }),
                     ]),
-                    unseenVisibleIds.length > 1 && selectedBulkIds.length === 0
+                    inbox.matchingUnread > 1 && selectedBulkIds.length === 0
                       ? button({
                           key: "inbox-mark-all-read",
                           title: "Mark all read",
                           quiet: true,
                           disabled: !ctx.connected || busy,
-                          onPress: () =>
-                            act("inbox.markSeen", { ids: unseenVisibleIds.slice(0, 100) }),
+                          onPress: () => act("inbox.markAllSeen", narrowedBy(inbox)),
                         })
                       : null,
                   ],
@@ -2027,46 +2014,38 @@ function createView({
                         key: "inbox-rows",
                         scrollY: false,
                         shrink: false,
-                        count: visibleItems.length,
+                        count: visibleItems.length + (inbox.more ? 1 : 0),
                         estimatedRowHeight: 88,
-                        version: [
-                          inbox.source,
-                          inbox.query,
-                          inbox.selectedId,
-                          selectedBulkIds.length,
-                          visibleItems.length,
-                          busy,
-                        ],
-                        rowKey: (index) => visibleItems[index].id,
-                        rowVersions: visibleItems.map((entry) =>
-                          rowVersionFor(
-                            entry,
-                            entry.id === selected?.id,
-                            inbox.selectedIds.has(entry.id),
+                        rowKey: (index) => visibleItems[index]?.id ?? "load-more",
+                        rowVersions: [
+                          ...visibleItems.map(
+                            ({ id }) =>
+                              versions.get(id).version +
+                              (id === selected?.id ? 2 : 0) +
+                              (inbox.selectedIds.has(id) ? 1 : 0),
                           ),
-                        ),
+                          ...(inbox.more ? [ctx.connected && !inbox.listKey ? 1 : 0] : []),
+                        ],
                         renderRow: (index) =>
-                          box({ w: "full", px: 10, py: 1, shrink: false }, [
-                            inboxRow(
-                              visibleItems[index],
-                              index,
-                              visibleItems[index].id === selected?.id,
-                            ),
-                          ]),
+                          index < visibleItems.length
+                            ? box({ w: "full", px: 10, py: 1, shrink: false }, [
+                                inboxRow(
+                                  visibleItems[index],
+                                  index,
+                                  visibleItems[index].id === selected?.id,
+                                ),
+                              ])
+                            : row({ w: "full", py: 8, justify: "center", shrink: false }, [
+                                button({
+                                  key: "inbox-load-more",
+                                  title: "Load more",
+                                  compact: true,
+                                  quiet: true,
+                                  disabled: !ctx.connected || !!inbox.listKey,
+                                  onPress: loadMoreInbox,
+                                }),
+                              ]),
                       },
-                      [],
-                      inbox.next && loadMoreInbox
-                        ? row({ key: "inbox-load-more-row", w: "full", py: 8, justify: "center" }, [
-                            button({
-                              key: "inbox-load-more",
-                              title: "Load more",
-                              compact: true,
-                              quiet: true,
-                              disabled: !ctx.connected || !!inbox.moreKey,
-                              onPress: loadMoreInbox,
-                            }),
-                          ])
-                        : undefined,
                     )
                   : col(
                       {
@@ -2161,4 +2140,4 @@ function createView({
   return { render: renderInbox, receive, disconnect, hide };
 }
 
-module.exports = Object.assign(createView, { scopeOf, sourceKey, listInput, inboxStatus });
+module.exports = Object.assign(createView, { PAGE, scopeOf, sourceKey, listInput, inboxStatus });

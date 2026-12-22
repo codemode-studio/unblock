@@ -19,7 +19,7 @@ import * as EffectStream from "effect/Stream";
 
 import * as Choices from "./choices.ts";
 import * as Engine from "./engine.ts";
-import { Item, Items, listed, ListedItem, SourceStatus, Status } from "./model.ts";
+import { Item, Items, listed, ListedItem, MAX_ITEMS, SourceStatus, Status } from "./model.ts";
 import * as Source from "./source.ts";
 import * as InboxTrigger from "./trigger.ts";
 
@@ -52,13 +52,12 @@ const PollInterval = Setting.make("inbox.pollInterval", {
   },
 });
 
-const MAX_IDS = 100;
 const YEAR_MS = 365 * 24 * 60 * 60 * 1_000;
 const everyone = ["palette", "cli", "agent"] as const;
 
 const Ids = Schema.Array(Schema.String.check(Schema.isMaxLength(1_024))).check(
   Schema.isMinLength(1),
-  Schema.isMaxLength(MAX_IDS),
+  Schema.isMaxLength(MAX_ITEMS),
 );
 const Marked = Schema.Struct({
   items: Schema.Array(ListedItem),
@@ -76,6 +75,25 @@ const Scope = {
   ),
 };
 
+const Narrowed = {
+  ...Scope,
+  filters: Schema.optional(
+    Schema.Record(Schema.String, Schema.String).annotate({
+      description: "Filter ids from inbox.filters, each with one of its values.",
+    }),
+  ),
+  kind: Schema.optional(Source.Kind),
+  reason: Schema.optional(Source.Reason),
+  state: Schema.optional(Source.State),
+  repository: Schema.optional(Schema.String.annotate({ description: "Such as donnes/unblock." })),
+  query: Schema.optional(
+    Schema.String.check(Schema.isMaxLength(200)).annotate({
+      description: "Case-insensitive search across title, repository, number, author and labels.",
+    }),
+  ),
+  project: Schema.optional(Schema.String),
+};
+
 const List = Command.make("inbox.list", {
   title: "List the inbox",
   description:
@@ -83,26 +101,11 @@ const List = Command.make("inbox.list", {
   access: "read",
   expose: everyone,
   input: Schema.Struct({
-    ...Scope,
+    ...Narrowed,
     sort: Schema.optional(Schema.String.annotate({ description: "A sort id from inbox.filters." })),
-    filters: Schema.optional(
-      Schema.Record(Schema.String, Schema.String).annotate({
-        description: "Filter ids from inbox.filters, each with one of its values.",
-      }),
-    ),
-    kind: Schema.optional(Source.Kind),
-    reason: Schema.optional(Source.Reason),
-    state: Schema.optional(Source.State),
-    repository: Schema.optional(Schema.String.annotate({ description: "Such as donnes/unblock." })),
-    query: Schema.optional(
-      Schema.String.check(Schema.isMaxLength(200)).annotate({
-        description: "Case-insensitive search across title, repository, number, author and labels.",
-      }),
-    ),
-    project: Schema.optional(Schema.String),
     done: Schema.optional(Schema.Boolean.annotate({ description: "Include done ones." })),
     snoozed: Schema.optional(Schema.Boolean.annotate({ description: "Include snoozed ones." })),
-    limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))),
+    limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: MAX_ITEMS }))),
     cursor: Schema.optional(Schema.String),
   }),
   output: Schema.Struct({
@@ -170,6 +173,16 @@ const MarkSeen = Command.make("inbox.markSeen", {
   acceptsAutomations: true,
   input: Schema.Struct({ ids: Ids }),
   output: Marked,
+});
+
+const MarkAllSeen = Command.make("inbox.markAllSeen", {
+  title: "Mark every matching inbox item seen",
+  description: "Takes inbox.list's filters; without any, marks the whole active inbox.",
+  access: "write",
+  expose: everyone,
+  acceptsAutomations: true,
+  input: Schema.Struct(Narrowed),
+  output: Schema.Struct({ marked: Schema.Int }),
 });
 
 const MarkUnread = Command.make("inbox.markUnread", {
@@ -380,44 +393,44 @@ export default Extension.make({
       ([offer]) => offer?.implementation,
     ).pipe(Effect.provideContext(context));
 
+    const narrowing = Effect.fnUntraced(function* (
+      input: typeof MarkAllSeen.input.Type,
+      own: string | undefined,
+    ) {
+      if (own !== undefined && input.project !== undefined && input.project !== own) {
+        return yield* refuse(OTHER_PROJECT);
+      }
+      const { status, ...facets } = input.filters ?? {};
+      if (own !== undefined && facets.project !== undefined && facets.project !== own) {
+        return yield* refuse(OTHER_PROJECT);
+      }
+      const sources = yield* contributions;
+      const unknown = Object.keys(input.filters ?? {}).find(
+        (id) => !Choices.knownFilter(sources, id),
+      );
+      if (unknown !== undefined) {
+        return yield* refuse(`The inbox has no filter ${unknown}. inbox.filters lists them.`);
+      }
+      if (status !== undefined && !isStatus(status)) {
+        return yield* refuse("The status filter takes active, snoozed or done.");
+      }
+      return { ...input, project: own ?? input.project, facets, status };
+    });
+
     yield* Command.handle(List, (input, caller) =>
       Effect.gen(function* () {
         const offer = yield* workspaces;
         const own = yield* projectOf(caller, offer);
-        if (own !== undefined && input.project !== undefined && input.project !== own) {
-          return yield* refuse(OTHER_PROJECT);
-        }
-        const { status, ...facets } = input.filters ?? {};
-        if (own !== undefined && facets.project !== undefined && facets.project !== own) {
-          return yield* refuse(OTHER_PROJECT);
-        }
-        const sources = yield* contributions;
-        const unknown = Object.keys(input.filters ?? {}).find(
-          (id) => !Choices.knownFilter(sources, id),
-        );
-        if (unknown !== undefined) {
-          return yield* refuse(`The inbox has no filter ${unknown}. inbox.filters lists them.`);
-        }
-        if (status !== undefined && !isStatus(status)) {
-          return yield* refuse("The status filter takes active, snoozed or done.");
-        }
-        const order = Choices.orderOf(sources, input.sort);
+        const narrowed = yield* narrowing(input, own);
+        const order = Choices.orderOf(yield* contributions, input.sort);
         if (order === null) {
           return yield* refuse(`The inbox has no sort ${input.sort}. inbox.filters lists them.`);
         }
-        const project = own ?? input.project;
         const page = yield* engine
-          .list({
-            ...input,
-            project,
-            facets,
-            order,
-            status,
-            limit: input.limit ?? 50,
-          })
+          .list({ ...input, ...narrowed, order, limit: input.limit ?? 50 })
           .pipe(Effect.mapError(storeFailure));
         return {
-          items: yield* listedItems(page.items, offer, project),
+          items: yield* listedItems(page.items, offer, narrowed.project),
           unread: page.unread,
           counts: page.counts,
           next: page.next,
@@ -510,6 +523,18 @@ export default Extension.make({
           });
 
     yield* Command.handle(MarkSeen, ({ ids }, caller) => marking(caller, ids, { _tag: "seen" }));
+    yield* Command.handle(MarkAllSeen, (input, caller) =>
+      Effect.gen(function* () {
+        if (threadAgent(caller)) return yield* refuse(ONLY_LISTS);
+        const narrowed = yield* narrowing(input, undefined);
+        const { items } = yield* engine
+          .list({ ...narrowed, limit: MAX_ITEMS })
+          .pipe(Effect.mapError(storeFailure));
+        const unseen = items.filter((item) => item.seenAt === null).map((item) => item.id);
+        yield* engine.mark(unseen, { _tag: "seen" }).pipe(Effect.mapError(storeFailure));
+        return { marked: unseen.length };
+      }),
+    );
     yield* Command.handle(MarkUnread, ({ ids }, caller) =>
       marking(caller, ids, { _tag: "unread" }),
     );

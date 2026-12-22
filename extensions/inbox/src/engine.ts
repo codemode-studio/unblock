@@ -147,21 +147,13 @@ export const valuesOf = (
 const matchesQuery = (item: Item, query: string | undefined) => {
   const needle = query?.trim().toLowerCase();
   if (!needle) return true;
-  if (
-    item.title.toLowerCase().includes(needle) ||
-    item.repository.toLowerCase().includes(needle) ||
-    item.account.toLowerCase().includes(needle) ||
-    `#${item.number}`.includes(needle) ||
-    item.reason.toLowerCase().includes(needle)
-  ) {
-    return true;
-  }
-  if (item.facets) {
-    for (const values of Object.values(item.facets)) {
-      if (values.some((value) => value.toLowerCase().includes(needle))) return true;
-    }
-  }
-  return false;
+  return [
+    item.title,
+    item.repository,
+    `#${item.number}`,
+    ...(item.facets?.author ?? []),
+    ...(item.facets?.labels ?? []),
+  ].some((text) => text.toLowerCase().includes(needle));
 };
 
 const matchesBase = (

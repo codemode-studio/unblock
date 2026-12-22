@@ -553,6 +553,10 @@ fn adding_an_inbox_source_opens_extensions() {
 }
 
 fn empty_workspace() -> (Runtime<Window>, Receiver<Value>) {
+    empty_workspace_with(json!([]))
+}
+
+fn empty_workspace_with(extensions: Value) -> (Runtime<Window>, Receiver<Value>) {
     let (mut rt, rx) = live_runtime();
     sidebar_change(
         &mut rt,
@@ -564,7 +568,7 @@ fn empty_workspace() -> (Runtime<Window>, Receiver<Value>) {
             receive(
                 &mut rt,
                 Data::from_json(
-                    &json!({"id":call["id"],"chunk":true,"result":[{"_tag":"Snapshot","extensions":[]}]}),
+                    &json!({"id":call["id"],"chunk":true,"result":[{"_tag":"Snapshot","extensions":extensions}]}),
                 ),
             );
             continue;
@@ -1239,6 +1243,15 @@ fn inbox_skeleton_cached_revisit_search_pagination_bulk_undo_and_unread() {
         json!({"_tag": "pullRequest", "pullRequest": pull_request_detail(pr_url, 48, "Tighten sidebar spacing", "Cached PR body")}),
     );
     assert!(shows(&rt, "Cached PR body"));
+    deliver(
+        &mut rt,
+        pr_stream["id"].as_str().unwrap(),
+        json!({"_tag": "pullRequest", "pullRequest": pull_request_detail(pr_url, 48, "Tighten sidebar gaps", "Cached PR body")}),
+    );
+    assert!(
+        element(&rt, "inbox-item-0").label.as_deref() == Some("unblock#48 Tighten sidebar gaps"),
+        "an edited pull request's row takes its new title"
+    );
 
     // Switch to issue (cold load shows issue skeleton) then switch back to PR: instant from cache!
     rt.click("inbox-item-1");
@@ -1269,15 +1282,15 @@ fn inbox_skeleton_cached_revisit_search_pagination_bulk_undo_and_unread() {
         "revisiting a PR must render its cached detail immediately before the stream replies"
     );
 
-    // Pagination appends the next page.
+    // Load more lists the inbox again with a page more.
     rt.click("inbox-load-more");
     rt.frame(0.2);
     let more = next_page_rpc(&rx, "inbox.list");
-    assert_eq!(more["params"]["input"]["cursor"], "cursor-2");
+    assert_eq!(more["params"]["input"], json!({"limit": 100}));
     reply(
         &mut rt,
         &more,
-        json!({"items": [third_item.clone()], "unread": 2, "counts": {"active": 3, "snoozed": 0, "done": 0}, "next": null, "sources": []}),
+        json!({"items": [pr_item.clone(), issue_item.clone(), third_item.clone()], "unread": 2, "counts": {"active": 3, "snoozed": 0, "done": 0}, "next": null, "sources": []}),
     );
     assert!(shows(&rt, "Third paged item"));
 
@@ -1324,4 +1337,60 @@ fn inbox_skeleton_cached_revisit_search_pagination_bulk_undo_and_unread() {
     );
     assert!(shows(&rt, "Tighten sidebar spacing"));
     assert!(rt.find("inbox-undo-banner").is_none());
+}
+
+#[test]
+fn inbox_lists_again_for_changes_that_arrive_while_it_lists_and_marks_all_that_match() {
+    let (mut rt, rx) = empty_workspace_with(json!([{"id":"inbox","state":"active"}]));
+    rx.try_iter().for_each(drop);
+    rt.click("Inbox");
+    rt.frame(0.2);
+    let opened: Vec<_> = rx.try_iter().collect();
+    let sent = |id: &str| {
+        opened
+            .iter()
+            .find(|frame| frame["params"]["id"] == id)
+            .unwrap_or_else(|| panic!("expected {id}"))
+    };
+    let changes = sent("inbox.all")["id"].as_str().unwrap().to_string();
+    let items = json!([
+        inbox_issue_in(1, "donnes/unblock", "p", "First"),
+        inbox_issue_in(2, "donnes/unblock", "p", "Second")
+    ]);
+    let page = json!({"items": items, "unread": 70, "next": "cursor",
+        "counts": {"active": 70, "snoozed": 0, "done": 0}, "sources": []});
+    reply(&mut rt, sent("inbox.filters"), inbox_choices(&[], json!([])));
+    deliver(&mut rt, &changes, json!({"_tag":"Snapshot","documents":[]}));
+    deliver(&mut rt, &changes, json!({"_tag":"Put","document":{}}));
+    let first = sent("inbox.list").clone();
+    assert!(rx.try_iter().all(|frame| frame["params"]["id"] != "inbox.list"));
+    reply(&mut rt, &first, page.clone());
+    let again = rx
+        .try_iter()
+        .find(|frame| frame["params"]["id"] == "inbox.list")
+        .expect("a change that arrived during the read lists the inbox again");
+    reply(&mut rt, &again, page.clone());
+
+    rt.click("inbox-load-more");
+    rt.frame(0.1);
+    let longer = rx
+        .try_iter()
+        .find(|frame| frame["params"]["id"] == "inbox.list")
+        .unwrap();
+    assert_eq!(longer["params"]["input"], json!({"limit": 100}));
+    reply(&mut rt, &longer, page);
+    deliver(&mut rt, &changes, json!({"_tag":"Put","document":{}}));
+    let live = rx
+        .try_iter()
+        .find(|frame| frame["params"]["id"] == "inbox.list")
+        .expect("a longer list still follows changes");
+    assert_eq!(live["params"]["input"], json!({"limit": 100}));
+
+    rt.click("inbox-mark-all-read");
+    rt.frame(0.1);
+    let marked = rx
+        .try_iter()
+        .find(|frame| frame["params"]["id"] == "inbox.markAllSeen")
+        .expect("Mark all read marks more than the loaded items");
+    assert_eq!(marked["params"]["input"], json!({}));
 }

@@ -97,8 +97,6 @@ const inbox = {
   listedInput: null,
   allCount: null,
   items: [],
-  next: null,
-  moreKey: null,
   query: "",
   queryVersion: 0,
   selectedIds: new Set(),
@@ -106,6 +104,11 @@ const inbox = {
   unreadStream: null,
   allStream: null,
   allStreamSynced: false,
+  stale: false,
+  narrowed: null,
+  most: inboxView.PAGE,
+  more: false,
+  matchingUnread: 0,
   counts: { active: 0, snoozed: 0, done: 0 },
   sources: [],
   selectedId: null,
@@ -1000,7 +1003,10 @@ function fetchInbox() {
 function listInbox() {
   if (!ctx.connected) return;
   inbox.error = null;
-  inbox.moreKey = null;
+  inbox.stale = false;
+  const narrowed = JSON.stringify({ ...inboxView.listInput(inbox), limit: 0 });
+  if (narrowed !== inbox.narrowed) inbox.most = inboxView.PAGE;
+  inbox.narrowed = narrowed;
   const input = inboxView.listInput(inbox);
   inbox.global = Object.keys(input).length === 1;
   inbox.listedSource = inbox.source;
@@ -1009,10 +1015,12 @@ function listInbox() {
 }
 
 function loadMoreInbox() {
-  if (!ctx.connected || !inbox.next || inbox.moreKey || inbox.listKey) return;
-  inbox.error = null;
-  const input = { ...inboxView.listInput(inbox), cursor: inbox.next };
-  inbox.moreKey = invoke("inbox.list", input);
+  inbox.most += inboxView.PAGE;
+  listInbox();
+}
+
+function listChangedInbox() {
+  if (inbox.stale && currentPage === "inbox" && !inbox.listKey && !inbox.actionKey) listInbox();
 }
 
 function runInboxAction(command, input, meta = null) {
@@ -1816,22 +1824,12 @@ function receive(frame) {
 
   if (frame.id === inbox.allStream) {
     if (frame.chunk && Array.isArray(frame.result)) {
-      let changed = false;
       for (const entry of frame.result) {
         const tag = entry?.item?._tag;
         if (tag === "Snapshot") inbox.allStreamSynced = true;
-        else if (inbox.allStreamSynced && (tag === "Put" || tag === "Deleted")) changed = true;
+        else if (inbox.allStreamSynced && (tag === "Put" || tag === "Deleted")) inbox.stale = true;
       }
-      if (
-        changed &&
-        currentPage === "inbox" &&
-        !inbox.listKey &&
-        !inbox.actionKey &&
-        !inbox.moreKey &&
-        inbox.items.length <= 50
-      ) {
-        listInbox();
-      }
+      listChangedInbox();
     } else if (frame.done || frame.error) {
       inbox.allStream = null;
       inbox.allStreamSynced = false;
@@ -1846,27 +1844,6 @@ function receive(frame) {
     return true;
   }
 
-  if (frame.id === inbox.moreKey) {
-    inbox.moreKey = null;
-    if (frame.error) {
-      inbox.error = rpc.reason(frame.error, "Unable to load more inbox items.");
-    } else {
-      inbox.error = null;
-      const incoming = frame.result?.items ?? [];
-      const seen = new Set(inbox.items.map((entry) => entry.id));
-      const merged = [...inbox.items];
-      for (const entry of incoming) {
-        if (!seen.has(entry.id)) {
-          seen.add(entry.id);
-          merged.push(entry);
-        }
-      }
-      inbox.items = merged;
-      inbox.next = frame.result?.next ?? null;
-    }
-    return true;
-  }
-
   if (frame.id === inbox.listKey) {
     inbox.listKey = null;
     if (frame.error) {
@@ -1875,7 +1852,8 @@ function receive(frame) {
       inbox.error = null;
       inbox.loaded = true;
       inbox.items = frame.result?.items ?? [];
-      inbox.next = frame.result?.next ?? null;
+      inbox.more = frame.result?.next != null;
+      inbox.matchingUnread = frame.result?.unread ?? 0;
       if (inbox.global && typeof frame.result?.unread === "number") {
         inbox.unread = frame.result.unread;
       }
@@ -1911,6 +1889,7 @@ function receive(frame) {
         fetchInbox();
       }
     }
+    listChangedInbox();
     return true;
   }
 
@@ -1988,8 +1967,9 @@ function receive(frame) {
       } else if (meta?.clearUndo) {
         inbox.undo = null;
       }
-      if (restored) listInbox();
+      if (restored || !frame.result?.items) inbox.stale = true;
     }
+    listChangedInbox();
     return true;
   }
 
@@ -2418,7 +2398,6 @@ function disconnect() {
   paletteView.disconnect();
 
   inbox.listKey = null;
-  inbox.moreKey = null;
   inbox.choicesKey = null;
   inbox.refreshKey = null;
   inbox.unreadStream = null;

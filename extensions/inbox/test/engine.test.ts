@@ -773,11 +773,11 @@ describe("inbox engine", () => {
         source.lists([
           found(11, "2026-12-15T10:00:00Z", {
             title: "Fix macOS tooltip alignment",
-            facets: { label: ["ui"] },
+            facets: { labels: ["ui"], review: ["review-required"] },
           }),
           found(22, "2026-12-15T09:00:00Z", {
             title: "Upgrade database pool",
-            facets: { label: ["backend"] },
+            facets: { labels: ["backend"] },
           }),
         ]);
         const { engine } = yield* setup({ sources: [source.contribution], background: 0 });
@@ -788,6 +788,8 @@ describe("inbox engine", () => {
         expect(byFacet.items.map((item) => item.number)).toEqual([22]);
         const byNumber = yield* engine.list({ query: "#11", limit: 10 });
         expect(byNumber.items.map((item) => item.number)).toEqual([11]);
+        expect((yield* engine.list({ query: "github", limit: 10 })).items).toEqual([]);
+        expect((yield* engine.list({ query: "review", limit: 10 })).items).toEqual([]);
 
         const id = byTitle.items[0]!.id;
         yield* engine.mark([id], { _tag: "seen" });
