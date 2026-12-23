@@ -121,6 +121,10 @@ export const ViewImage = Schema.Struct({
 });
 export type ViewImage = typeof ViewImage.Type;
 
+/** Sweeps a highlight across its single keyed label while work goes on; still under reduced motion. */
+export const ViewShimmer = Schema.Struct({});
+export type ViewShimmer = typeof ViewShimmer.Type;
+
 /** Fades its single child out while the nearest hover group is under the pointer. */
 export const ViewHideOnHover = Schema.Struct({});
 export type ViewHideOnHover = typeof ViewHideOnHover.Type;

@@ -34,6 +34,7 @@ const {
   row,
   toolbarActions,
   scrollToBottom,
+  shimmer,
   submitField,
   textField,
   tile,
@@ -49,8 +50,10 @@ const checkpointsUi = require("./checkpoints");
 const dock = require("./dock");
 
 const column = 744;
+const botColumn = 640;
 const itemGap = 20;
 const timerGap = 4;
+const bubbleGap = 12;
 let transcripts = {};
 
 const opened = new Set();
@@ -1736,9 +1739,9 @@ function timeline(detail, messages, request, bot) {
   return { rows, streams };
 }
 
-function centered(child, props = {}) {
+function centered(child, props = {}, width = column) {
   return row({ w: "full", justify: "center", px: 24, ...props }, [
-    col({ w: "full", maxW: column }, [child]),
+    col({ w: "full", maxW: width }, [child]),
   ]);
 }
 
@@ -1932,6 +1935,8 @@ function renderActivityRow(activity, threadId, showTime = true) {
         ],
       ),
     ]),
+    {},
+    botColumn,
   );
 }
 
@@ -2125,10 +2130,12 @@ function workingSince(threadId, { startedAt, requestedAt, userMessageId }) {
 }
 
 function drawRow(entry, first, last, threadId, links) {
-  const gap = entry.answered && !opened.has(entry.key) ? timerGap : itemGap;
+  const width = links.bot ? botColumn : column;
+  const place = (child, props) => centered(child, props, width);
+  const gap = links.bot ? bubbleGap : entry.answered && !opened.has(entry.key) ? timerGap : itemGap;
   const frame = { w: "full", pt: first ? 32 - itemGap : 0, pb: last ? 16 : gap };
   const bumpRow = () => bumpRowKey(threadId, entry.key);
-  if (entry.agent) return fold(frame, [centered(drawBlock(entry, links, bumpRow))]);
+  if (entry.agent) return fold(frame, [place(drawBlock(entry, links, bumpRow))]);
   if (entry.working) {
     const open = opened.has(entry.key);
     const thought = entry.fold?.findLast((item) => item.type === "reasoning");
@@ -2170,7 +2177,7 @@ function drawRow(entry, first, last, threadId, links) {
       !open && latest ? toolsLine([latest]) : null,
     ]);
     const key = "working-indicator";
-    if (!entry.fold) return fold(frame, [centered(current, { key })]);
+    if (!entry.fold) return fold(frame, [place(current, { key })]);
     return fold(
       {
         ...frame,
@@ -2182,7 +2189,7 @@ function drawRow(entry, first, last, threadId, links) {
         },
       },
       [
-        centered(current, {
+        place(current, {
           key,
           role: "button",
           focusable: true,
@@ -2314,7 +2321,7 @@ function drawRow(entry, first, last, threadId, links) {
             py: 10,
             px: 14,
             gap: fromBot || mentions?.length ? 8 : 0,
-            fill: fromBot ? "surface-hover" : isBotChat ? "surface-2" : "surface-1",
+            fill: fromBot ? "surface-hover" : isBotChat ? "surface-3" : "surface-1",
             border: fromBot ? "border-weak" : undefined,
             borderWidth: fromBot ? 1 : 0,
             radius: radius.panel,
@@ -2359,7 +2366,7 @@ function drawRow(entry, first, last, threadId, links) {
       ? row(
           {
             key: "user-footer-" + msgKey,
-            w: "full",
+            w: isBotChat ? undefined : "full",
             h: 24,
             shrink: false,
             justify: fromBot ? "start" : "end",
@@ -2425,9 +2432,13 @@ function drawRow(entry, first, last, threadId, links) {
               : null,
           ],
         )
-      : box({ h: 24, shrink: false });
+      : isBotChat
+        ? null
+        : box({ h: 24, shrink: false });
+    const carried =
+      bubble && launch ? flight("prompt-" + launch, { maxW: 460, minW: 0 }, bubble) : bubble;
     return fold(frame, [
-      centered(
+      place(
         col(
           {
             key: entry.key,
@@ -2441,22 +2452,25 @@ function drawRow(entry, first, last, threadId, links) {
             imageGrid,
             fileChips,
             bubble
-              ? row({ w: "full", justify: fromBot ? "start" : "end" }, [
-                  launch ? flight("prompt-" + launch, { maxW: 460, minW: 0 }, bubble) : bubble,
-                ])
-              : null,
-            userFooter,
+              ? row(
+                  { w: "full", justify: fromBot ? "start" : "end", align: "end", gap: 6 },
+                  isBotChat && !fromBot
+                    ? [userFooter, carried]
+                    : [carried, isBotChat && userFooter],
+                )
+              : isBotChat && userFooter,
+            isBotChat ? null : userFooter,
           ],
         ),
       ),
     ]);
   }
   if (entry.plan) {
-    return fold(frame, [centered(planCard(entry.plan, links, bumpRow))]);
+    return fold(frame, [place(planCard(entry.plan, links, bumpRow))]);
   }
   if (entry.surface) {
     return fold(frame, [
-      centered(
+      place(
         webSurface({
           id: "tool-surface-" + entry.surface.item.id,
           kind: entry.surface.spec.kind,
@@ -2464,7 +2478,7 @@ function drawRow(entry, first, last, threadId, links) {
           html: entry.surface.spec.html,
           src: entry.surface.spec.src,
           cwd: links.cwd,
-          width: column,
+          width,
           height: entry.surface.spec.height,
         }),
       ),
@@ -2497,7 +2511,7 @@ function drawRow(entry, first, last, threadId, links) {
         : row(
             {
               key: "assistant-footer-" + entry.message.id,
-              w: "full",
+              w: links.bot ? undefined : "full",
               h: 24,
               shrink: false,
               justify: "start",
@@ -2563,7 +2577,7 @@ function drawRow(entry, first, last, threadId, links) {
           );
     if (links.bot) {
       return fold(frame, [
-        centered(
+        place(
           col(
             {
               key: "assistant-msg-" + entry.message.id,
@@ -2573,40 +2587,41 @@ function drawRow(entry, first, last, threadId, links) {
               hoverTransition: 0.1,
             },
             [
-              row({ key: "bot-bubble-" + entry.message.id + "-0", w: "full", justify: "start" }, [
-                col(
-                  {
-                    maxW: 480,
-                    minW: 0,
-                    shrink: true,
-                    py: 10,
-                    px: 14,
-                    fill: "surface-hover",
-                    border: "border-weak",
-                    borderWidth: 1,
-                    radius: radius.panel,
-                  },
-                  [
-                    renderMarkdown(
-                      entry.message.id,
-                      entry.message.text,
-                      links,
-                      entry.message.streaming,
-                      452,
-                      null,
-                      bumpRow,
-                    ),
-                  ],
-                ),
-              ]),
-              assistantFooter,
+              row(
+                { key: "bot-bubble-" + entry.message.id + "-0", w: "full", align: "end", gap: 6 },
+                [
+                  col(
+                    {
+                      maxW: 480,
+                      minW: 0,
+                      shrink: true,
+                      py: 10,
+                      px: 14,
+                      fill: "surface-1",
+                      radius: radius.panel,
+                    },
+                    [
+                      renderMarkdown(
+                        entry.message.id,
+                        entry.message.text,
+                        links,
+                        entry.message.streaming,
+                        452,
+                        null,
+                        bumpRow,
+                      ),
+                    ],
+                  ),
+                  assistantFooter,
+                ],
+              ),
             ],
           ),
         ),
       ]);
     }
     return fold(frame, [
-      centered(
+      place(
         col(
           {
             key: "assistant-msg-" + entry.message.id,
@@ -2631,13 +2646,13 @@ function drawRow(entry, first, last, threadId, links) {
     ]);
   }
   if (entry.thought)
-    return links.bot ? null : fold(frame, [centered(thoughtRow(entry.thought, links, bumpRow))]);
+    return links.bot ? null : fold(frame, [place(thoughtRow(entry.thought, links, bumpRow))]);
   if (links.bot) {
     const artifacts = botArtifacts(entry.tools ?? entry.fold);
     const rendered = renderBotArtifacts(artifacts, threadId);
-    return rendered ? fold(frame, [centered(rendered)]) : null;
+    return rendered ? fold(frame, [place(rendered)]) : null;
   }
-  if (entry.notice) return fold(frame, [centered(noticeRow(entry.tools, links, bumpRow))]);
+  if (entry.notice) return fold(frame, [place(noticeRow(entry.tools, links, bumpRow))]);
   const open = opened.has(entry.key);
   const title = entry.tools
     ? summarizeWork(entry.tools).text
@@ -2646,7 +2661,7 @@ function drawRow(entry, first, last, threadId, links) {
       : "Work";
   if (!entry.fold && !entry.tools)
     return fold(frame, [
-      centered(label(title, "control", { key: entry.key, color: "text-weaker", h: 24 })),
+      place(label(title, "control", { key: entry.key, color: "text-weaker", h: 24 })),
     ]);
   return fold(
     {
@@ -2661,7 +2676,7 @@ function drawRow(entry, first, last, threadId, links) {
       },
     },
     [
-      centered(
+      place(
         entry.tools
           ? toolsLine(entry.tools, open)
           : row({ gap: 4, h: 22, align: "center", shrink: false }, [
@@ -2718,6 +2733,7 @@ function composerFrame(
   isCentered = false,
   scrollList = null,
   launch = null,
+  status = null,
 ) {
   const jumpToBottom = scrollList
     ? box({ w: "full", maxW: props.maxW ?? column, h: 0, shrink: false }, [
@@ -2778,6 +2794,7 @@ function composerFrame(
       pb: isCentered ? 16 : 0,
     },
     [
+      status,
       jumpToBottom,
       dockNode,
       flight(
@@ -2798,6 +2815,51 @@ function composerFrame(
     inner,
     isCentered ? null : box({ w: "full", h: 16, shrink: false }),
   ]);
+}
+
+function botStatus(bot, launch, isCentered, working) {
+  const text = working?.agent?.text ?? "Mulling it over";
+  return motion(
+    {
+      key: "bot-status",
+      ...(launch ? { matched: "status-" + launch, matchedCrop: true } : {}),
+      slide: true,
+      w: "full",
+      maxW: botColumn,
+      h: 40,
+      mt: isCentered ? -40 : 0,
+      shrink: false,
+      align: "start",
+    },
+    [
+      working
+        ? backdrop(
+            {
+              key: "bot-working",
+              role: "status",
+              label: bot.name + ": " + text,
+              ml: 13,
+              h: 36,
+              maxW: botColumn - 26,
+              tint: "bg-base",
+              tintOpacity: 0.78,
+              sigma: 12,
+              radius: 18,
+              enter: "fade slide-up:6 spring:0.22",
+              exit: "none",
+            },
+            [
+              row({ h: "full", pl: 4, pr: 12, gap: 10, align: "center", minW: 0 }, [
+                avatar(bot.name, bot.avatar?.color ?? "blue", 28),
+                shimmer({ minW: 0, shrink: true }, [
+                  label(text, "body", { key: "bot-working-label", truncate: true, minW: 0 }),
+                ]),
+              ]),
+            ],
+          )
+        : null,
+    ],
+  );
 }
 
 function rowDrawn(entry, index, count, detail) {
@@ -4243,12 +4305,20 @@ function composer(thread, request, providers, actions, draftControls, failure, i
       picked.floating,
       mentionPopover,
     ],
-    bot ? { maxW: 640 } : {},
+    bot ? { maxW: botColumn } : {},
     draftControls?.toolbar ?? fallbackStrip(actions?.fallbackNotice),
     composerDock(threadId, actions, failure),
     isCentered,
     !isCentered && !draftControls ? "transcript-" + threadId : null,
     launch,
+    bot
+      ? botStatus(
+          bot,
+          launch,
+          isCentered,
+          isCentered || actions.answering ? null : transcripts[threadId]?.working,
+        )
+      : null,
   );
 }
 
@@ -4347,7 +4417,6 @@ module.exports = {
       const entry = allRows[i];
       if (
         actions?.bot &&
-        !entry.working &&
         !entry.user &&
         !entry.message &&
         !entry.plan &&

@@ -2960,6 +2960,7 @@ function renderBots(chrome) {
             bot: {
               id: selected.id,
               name: selected.name,
+              avatar: selected.avatar,
               instructions: selected.instructions,
               modelSelection: selected.modelSelection,
               index: bots.details.get(selected.id)?.index,

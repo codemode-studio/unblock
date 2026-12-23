@@ -707,7 +707,13 @@ fn a_message_to_a_bot_shows_with_its_work_at_once_and_lands_in_place() {
         rt.click("send");
         rt.frame(1. / 60.);
         assert_eq!(bubbles(rt), 1, "{id}");
-        assert!(rt.find("working-elapsed").is_some(), "{id}");
+        assert!(rt.find("bot-working").is_some(), "{id}");
+        let [status, composer] =
+            ["bot-working", "composer"].map(|key| rt.presented(key).unwrap().0);
+        assert!(
+            (status[1] + status[3] + 4. - composer[1]).abs() < 0.5,
+            "{id}: the status left the composer: {status:?} {composer:?}"
+        );
         assert!(shows(rt, "Starting scripted"), "{id}");
         next("bots.send")
     };
@@ -732,12 +738,12 @@ fn a_message_to_a_bot_shows_with_its_work_at_once_and_lands_in_place() {
     );
     rt.frame(0.3);
     assert_eq!(bubbles(&rt), 0);
-    assert!(rt.find("working-elapsed").is_none());
+    assert!(rt.find("bot-working").is_none());
     assert!(shows(&rt, "Radar is paused") && rt.find("copy-unsent").is_some());
     rt.click("command-error-dismiss");
 
     let sent = send(&mut rt, "radar");
-    let timer = rect(&rt, "working-elapsed");
+    let timer = element(&rt, "bot-working").target;
     reply(&mut rt, &sent, answer("t-radar"));
     for (kind, payload) in [("turn-item.updated", &landed), ("run.created", &run)] {
         assert_eq!(bubbles(&rt), 1, "before {kind}");
@@ -748,13 +754,20 @@ fn a_message_to_a_bot_shows_with_its_work_at_once_and_lands_in_place() {
         );
         assert_eq!(bubbles(&rt), 1, "after {kind}");
         assert_eq!(
-            rect(&rt, "working-elapsed")[..2],
+            element(&rt, "bot-working").target[..2],
             timer[..2],
             "after {kind}"
         );
     }
     assert!(rt.find("user-bubble-m").is_some());
     assert!(shows(&rt, "Starting scripted"));
+    rt.frame(0.5);
+    let composer = rect(&rt, "composer");
+    let status = rect(&rt, "bot-working");
+    assert_eq!(status[1] + status[3] + 4., composer[1]);
+    let bubble = rect(&rt, "user-bubble-m");
+    assert_eq!(bubble[0] + bubble[2], composer[0] + composer[2]);
+    assert!(rt.find("working-indicator").is_none());
     for (kind, payload) in [
         (
             "provider-session.attached",
@@ -777,7 +790,21 @@ fn a_message_to_a_bot_shows_with_its_work_at_once_and_lands_in_place() {
         for hidden in ["Starting scripted", "Private thought", "git status"] {
             assert!(!shows(&rt, hidden), "{hidden} after {kind}");
         }
-        assert!(rt.find("working-elapsed").is_some());
+        assert!(shows(&rt, "Mulling it over"));
+    }
+    for (streaming, waiting) in [(true, false), (false, true)] {
+        deliver(
+            &mut rt,
+            &stream,
+            json!({"kind":"event","event":{"type":"turn-item.updated","payload":{
+                "id":"a","type":"assistant_message","runId":"run","streaming":streaming,"text":"Two failures"}}}),
+        );
+        assert_eq!(
+            rt.find("bot-working").is_some(),
+            waiting,
+            "streaming: {streaming}"
+        );
+        assert_eq!(rect(&rt, "bot-bubble-a-0")[0], composer[0]);
     }
 
     rt.click("fresh");
@@ -787,7 +814,7 @@ fn a_message_to_a_bot_shows_with_its_work_at_once_and_lands_in_place() {
     reply(&mut rt, &sent, answer("t-fresh"));
     rt.frame(0.2);
     assert_eq!(bubbles(&rt), 1, "while its new thread loads");
-    assert!(rt.find("working-elapsed").is_some());
+    assert!(rt.find("bot-working").is_some());
     let stream = next("stream.subscribe")["id"].as_str().unwrap().to_owned();
     deliver(
         &mut rt,
@@ -795,7 +822,7 @@ fn a_message_to_a_bot_shows_with_its_work_at_once_and_lands_in_place() {
         json!({"kind":"snapshot","projection":{"thread":{"id":"t-fresh"},"runs":[run],"visibleTurnItems":[{"item":landed}]}}),
     );
     assert_eq!(bubbles(&rt), 1);
-    assert!(rt.find("user-bubble-m").is_some() && rt.find("working-elapsed").is_some());
+    assert!(rt.find("user-bubble-m").is_some() && rt.find("bot-working").is_some());
 }
 
 include!("settings.rs");

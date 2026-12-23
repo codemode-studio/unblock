@@ -82,6 +82,7 @@ const STARTS = new Set(["threads.create", "threads.place"]);
 const pendings = new Map();
 let awaitingRun;
 let activeBot;
+let drawnAnswering = false;
 let buildingIssue = null;
 let loadError;
 const commandErrors = new Map();
@@ -534,6 +535,13 @@ const WORK = new Set([
 
 function isWork(record) {
   return WORK.has(record.type) && !record.requestId && record.status !== "waiting";
+}
+
+function botAnswering() {
+  if (!activeBot) return false;
+  let last;
+  for (const item of items.values()) last = item;
+  return last?.type === "assistant_message" && !!last.streaming;
 }
 
 function updatesWork(item) {
@@ -1718,6 +1726,7 @@ function receive(answer) {
         full = true;
         if (
           !work ||
+          botAnswering() !== drawnAnswering ||
           meter?.usage !== usage ||
           selectedThread !== thread ||
           checkpointStore.version !== checkpointed
@@ -2289,8 +2298,10 @@ function content(view, input, drawing) {
   const rewindBusy = unavailable || !!pending || !!running || !!rewinding;
   const shown = { thread: { ...current, modelSelection }, cwd };
   if (jump?.hit) jump.drawn = true;
+  drawnAnswering = botAnswering();
   const actions = {
     drawing,
+    answering: drawnAnswering,
     refreshModels,
     allProviders: orderedProviders,
     presets: currentPresets,

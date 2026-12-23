@@ -78,6 +78,7 @@ pub(crate) struct Motion {
     now: Cell<f64>,
     epoch: std::cell::OnceCell<f64>,
     timers: RefCell<Vec<Elapsed>>,
+    sweeps: RefCell<Vec<rune::RetainedRegion>>,
     entrance: RefCell<Option<Entrance>>,
     tick: Rc<Cell<u64>>,
     reduced: Cell<bool>,
@@ -324,6 +325,32 @@ fn elapsed(motion: Rc<Motion>) -> HostNode {
     .props(|p| p == "since")
 }
 
+fn sweep(motion: Rc<Motion>) -> HostNode {
+    HostNode::new("shimmer", move |args| {
+        let label = args.children.pop().ok_or("Expected a label")?;
+        let colors = args.palette("text-weaker").zip(args.palette("text-strong"));
+        let Some((base, peak)) = colors.filter(|_| !args.reduced_motion()) else {
+            return Ok(label);
+        };
+        let tick = motion.tick.clone();
+        let region = rune::RetainedRegion::new();
+        let node = rune::row().retained(&region, move |_: &Window, cx| {
+            let label = label.clone();
+            let Some([width, _]) = label.key_ref().and_then(|key| cx.layout_size(key)) else {
+                return label;
+            };
+            let phase = (tick.get() % SHIMMER_FRAMES) as f32 / SHIMMER_FRAMES as f32;
+            let center = (width + 2. * SHIMMER_RADIUS) * phase - SHIMMER_RADIUS;
+            shimmer(label, width, center, base, peak)
+        });
+        motion.sweeps.borrow_mut().push(region);
+        Ok(node.on_mount(|_: &mut Window, tx| {
+            tx.wake_after(Duration::from_secs_f64(1. / MOTION_FPS));
+            tx.live_only();
+        }))
+    })
+}
+
 #[derive(Default)]
 struct RowHeights {
     width: Cell<f32>,
@@ -473,6 +500,14 @@ impl Motion {
             }
             tx.wake_at(timer.start + seconds as f64 + 1.);
             true
+        });
+        self.sweeps.borrow_mut().retain(|region| {
+            let mounted = region.is_mounted();
+            animating |= mounted;
+            if mounted && advance {
+                tx.invalidate_region(region.token());
+            }
+            mounted
         });
         if animating && !self.reduced.get() {
             tx.wake_at((tick + 1) as f64 / MOTION_FPS);
@@ -3697,6 +3732,7 @@ impl View {
             .node(dot_grid())
             .node(connector())
             .node(elapsed(animations.clone()))
+            .node(sweep(animations.clone()))
             .node(redacted())
             .node(backdrop(animations.clone()))
             .node(virtual_rows(animations.clone()))

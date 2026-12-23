@@ -2307,6 +2307,7 @@ module.exports = {
   scrollOrigin: ui.scrollOrigin,
   scrollStrip: ui.scrollStrip,
   fadeScroll: ui.fadeScroll,
+  shimmer: ui.shimmer,
   reveal: ui.reveal,
   hoverIntent: ui.hoverIntent,
   contextMenu: ui.contextMenu,
