@@ -4,6 +4,7 @@ import * as NodePath from "node:path";
 
 import * as Effect from "effect/Effect";
 
+import * as SessionProjects from "./session-projects.ts";
 import * as Source from "./source.ts";
 
 const MAX_SESSION_FILES = 2_000;
@@ -114,6 +115,7 @@ const parseRolloutFile = (file: string, oversized: Array<string>) => {
   const lines = raw.split("\n");
   let sessionId = NodePath.basename(file, ".jsonl");
   let cwd: string | undefined;
+  let remote: string | undefined;
   let model: string | undefined;
   const responseMessages: Array<Source.SourceMessage> = [];
   const eventMessages: Array<Source.SourceMessage> = [];
@@ -140,6 +142,13 @@ const parseRolloutFile = (file: string, oversized: Array<string>) => {
 
     if (row.type === "session_meta" && payload !== undefined) {
       if (typeof payload.id === "string" && payload.id.length > 0) sessionId = payload.id;
+      const git =
+        payload.git !== null && typeof payload.git === "object"
+          ? (payload.git as Record<string, unknown>)
+          : undefined;
+      if (remote === undefined && typeof git?.repository_url === "string") {
+        remote = git.repository_url;
+      }
       if (cwd === undefined && typeof payload.cwd === "string" && payload.cwd.length > 0) {
         cwd = payload.cwd;
       }
@@ -172,6 +181,7 @@ const parseRolloutFile = (file: string, oversized: Array<string>) => {
   return {
     sourceId: sessionId,
     cwd,
+    remote,
     model: model ?? "default",
     title: titleFrom(messages, "Codex session"),
     messages,
@@ -184,11 +194,9 @@ const readCodexSessions = (options: {
   readonly threadIds?: ReadonlyArray<string> | undefined;
 }): Source.Payload => {
   const root = resolveRoot(options.from);
-  const projectFilter = options.projectIds ? new Set(options.projectIds) : undefined;
   const threadFilter = options.threadIds ? new Set(options.threadIds) : undefined;
   const { files, omittedCount } = collectJsonl(root, threadFilter);
-  const projectsByFolder = new Map<string, Source.SourceProject>();
-  const threads: Array<Source.SourceThread> = [];
+  const sessions: Array<SessionProjects.Session> = [];
   const seenSessions = new Set<string>();
   const oversized: Array<string> = [];
   const warnings: Array<string> = [];
@@ -198,30 +206,7 @@ const readCodexSessions = (options: {
     if (parsed === undefined) continue;
     if (seenSessions.has(parsed.sourceId)) continue;
     seenSessions.add(parsed.sourceId);
-
-    const projectSourceId = parsed.cwd;
-    if (projectFilter !== undefined && !projectFilter.has(projectSourceId)) continue;
-    if (!projectsByFolder.has(projectSourceId)) {
-      projectsByFolder.set(projectSourceId, {
-        sourceId: projectSourceId,
-        title: NodePath.basename(parsed.cwd) || parsed.cwd,
-        folder: parsed.cwd,
-        pinned: false,
-        exists: NodeFS.existsSync(parsed.cwd),
-      });
-    }
-    if (threadFilter !== undefined && !threadFilter.has(parsed.sourceId)) continue;
-    threads.push({
-      sourceId: parsed.sourceId,
-      projectSourceId,
-      title: parsed.title,
-      modelSelection: { instanceId: "codex", model: parsed.model },
-      accessMode: "approval-required",
-      pinned: false,
-      settled: false,
-      messageCount: parsed.messages.length,
-      messages: parsed.messages,
-    });
+    sessions.push(parsed);
   }
 
   if (omittedCount > 0) {
@@ -235,12 +220,17 @@ const readCodexSessions = (options: {
     );
   }
 
+  const grouped = SessionProjects.groupByProject(sessions, {
+    instanceId: "codex",
+    projectIds: options.projectIds,
+    threadIds: options.threadIds,
+  });
   return {
     from: root,
-    projects: [...projectsByFolder.values()].toSorted((a, b) => a.folder.localeCompare(b.folder)),
-    threads,
+    projects: grouped.projects,
+    threads: grouped.threads,
     schedules: [],
-    warnings,
+    warnings: [...warnings, ...grouped.warnings],
   };
 };
 
