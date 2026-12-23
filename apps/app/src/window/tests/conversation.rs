@@ -1417,6 +1417,77 @@ fn a_tool_update_redraws_its_row_and_no_settled_answer() {
 }
 
 #[test]
+fn a_starting_turn_redraws_no_settled_answer() {
+    let redrawn = |answers: usize| {
+        let (mut rt, rx) = live_runtime();
+        let stream = connect(&mut rt, &rx);
+        let mut rows = vec![
+            json!({"item":{"id":"u","runId":"r","type":"user_message","text":"Check the upload"}}),
+        ];
+        rows.extend((0..answers).map(|i| {
+            json!({"item":{"id":format!("a{i}"),"runId":"r","type":"assistant_message","status":"completed","text":format!("Step {i} is done.")}})
+        }));
+        deliver(
+            &mut rt,
+            &stream,
+            json!({"kind":"snapshot","projection":{
+                "runs":[{"id":"r","ordinal":1,"status":"completed","startedAt":"2026-01-01T00:00:00.000Z"}],
+                "visibleTurnItems": rows
+            }}),
+        );
+        assert!(shows(&rt, "Step 0 is done."));
+        let calls = rt.state.rows.script.metrics().vm_calls;
+        deliver(
+            &mut rt,
+            &stream,
+            json!({"kind":"event","event":{"type":"run.created","payload":{
+                "id":"r2","ordinal":2,"status":"running","startedAt":"2026-01-01T00:01:00.000Z"
+            }}}),
+        );
+        assert!(rt.find("working-indicator").is_some());
+        rt.state.rows.script.metrics().vm_calls - calls
+    };
+    assert_eq!(redrawn(1), redrawn(5));
+}
+
+#[test]
+fn an_answer_drawn_while_a_command_is_pending_can_be_forked_after_it() {
+    let (mut rt, rx) = live_runtime();
+    let stream = connect(&mut rt, &rx);
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","projection":{
+            "runs":[{"id":"r","ordinal":1,"status":"completed","startedAt":"2026-01-01T00:00:00.000Z"}],
+            "visibleTurnItems":[
+                {"item":{"id":"u","runId":"r","type":"user_message","text":"Check the upload"}}
+            ]
+        }}),
+    );
+    rt.click("model");
+    rt.frame(0.2);
+    rt.click("model-demo");
+    rt.frame(0.2);
+    let set_model = rx
+        .try_iter()
+        .find(|f| f["params"]["id"] == "threads.setModel")
+        .expect("pending setModel");
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"event","event":{"type":"turn-item.updated","payload":{
+            "id":"a","runId":"r","type":"assistant_message","status":"completed","text":"The upload works."
+        }}}),
+    );
+    reply(&mut rt, &set_model, json!({}));
+    rt.click("fork-msg-a");
+    assert!(
+        rx.try_iter().any(|f| f["params"]["id"] == "threads.fork"),
+        "the fork goes out once the model change is done"
+    );
+}
+
+#[test]
 fn a_long_answer_arrives_without_mounting_the_rows_far_above_it() {
     let (mut rt, rx) = live_runtime();
     let stream = connect(&mut rt, &rx);
@@ -2555,7 +2626,7 @@ fn inline_html_render_and_fenced_html_preview_mount_web_surface_cards() {
                         "type": "assistant_message",
                         "phase": "final_answer",
                         "runId": "r1",
-                        "text": "Here is an HTML snippet:\n\n```html\n<button>Click me</button>\n```\n\nAnd a scene: [demo.blend](/tmp/nonexistent-demo.blend)",
+                        "text": "Here is an HTML snippet:\n\n```html\n<button>Click me</button>\n```\n\nAnd a scene: [demo.blend](/tmp/nonexistent-demo.blend \"The scene\")",
                         "streaming": false
                     } }
                 ]
@@ -4631,6 +4702,37 @@ fn transcript_rail_jumps_to_the_selected_prompt() {
     settle(&mut rt);
     let latest = rect(&rt, "user-bubble-u16");
     assert!(latest[1] + latest[3] <= rect(&rt, "composer-area")[1]);
+}
+
+#[test]
+fn the_rail_of_a_fork_jumps_to_its_own_copy_of_the_prompts() {
+    let (mut rt, rx) = live_runtime();
+    let stream = connect(&mut rt, &rx);
+    other_thread(&mut rt);
+    let items: Vec<_> = (0..16)
+        .flat_map(|i| [
+            json!({"item":{"id":format!("u{i}"),"runId":format!("r{i}"),"type":"user_message","text":format!("Review change {i}")}}),
+            json!({"item":{"id":format!("a{i}"),"runId":format!("r{i}"),"type":"assistant_message","text":"Changes reviewed.\n\nTests passed."}}),
+        ])
+        .collect();
+    deliver(&mut rt, &stream, transcript(json!(items)));
+    rt.frame(0.3);
+    rx.try_iter().for_each(drop);
+    rt.click("other");
+    let fork = rx
+        .try_iter()
+        .find(|frame| frame["params"]["id"] == "threads.thread")
+        .expect("the fork's stream");
+    deliver(
+        &mut rt,
+        fork["id"].as_str().unwrap(),
+        transcript(json!(items)),
+    );
+    rt.click("jump-u1");
+    for _ in 0..10 {
+        rt.frame(0.05);
+    }
+    assert!(element(&rt, "user-bubble-u1").visible[3] > 5.);
 }
 
 #[test]

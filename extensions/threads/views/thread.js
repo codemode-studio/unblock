@@ -244,6 +244,8 @@ function stateOf(threadId) {
       version: 0,
       received: 0,
       listVersion: 0,
+      prompts: [],
+      promptsVersion: 0,
       sent: 0,
       derived: null,
     };
@@ -366,15 +368,28 @@ function stripFencedCode(content) {
   return String(content ?? "").replace(/```[\s\S]*?```|~~~[\s\S]*?~~~/g, "");
 }
 
+function linkPath(destination) {
+  return destination.trim().replace(/^<|>$/g, "").split(/\s+/)[0];
+}
+
+function linksToPreview(content) {
+  for (let at = content.indexOf("]("); at >= 0; at = content.indexOf("](", at + 2)) {
+    const end = content.indexOf(")", at);
+    if (end < 0) return false;
+    if (previewKindForPath(linkPath(content.slice(at + 2, end)))) return true;
+  }
+  return false;
+}
+
 function extractMarkdownPreviews(content) {
-  if (!content) return [];
+  if (!content || !linksToPreview(content)) return [];
   const body = stripFencedCode(content);
   const found = [];
   const seen = new Set();
   for (const match of body.matchAll(/(!)?\[([^\]\n]*)\]\(([^()\n]+)\)/g)) {
     const isEmbed = !!match[1];
     const alt = (match[2] ?? "").trim();
-    const rawDest = (match[3] ?? "").trim().replace(/^<|>$/g, "").split(/\s+/)[0];
+    const rawDest = linkPath(match[3] ?? "");
     if (!rawDest || seen.has(rawDest)) continue;
     const kind = previewKindForPath(rawDest);
     if (!kind) continue;
@@ -1094,9 +1109,15 @@ function noteText(item) {
 }
 
 function summarizeWork(all) {
-  const items = all.filter(workKind);
-  if (!items.length) return { symbol: "info", text: noteText(all.at(-1)) };
-  const running = items.findLast((item) => item.tracking || item.status === "running");
+  const counts = new Map();
+  let running = null;
+  for (const item of all) {
+    const kind = workKind(item);
+    if (!kind) continue;
+    counts.set(kind, (counts.get(kind) ?? 0) + 1);
+    if (item.tracking || item.status === "running") running = item;
+  }
+  if (!counts.size) return { symbol: "info", text: noteText(all.at(-1)) };
   if (running) {
     const name =
       running.title || (typeof running.input === "string" ? running.input : running.toolName);
@@ -1105,8 +1126,6 @@ function summarizeWork(all) {
       text: typeof name === "string" ? "Running · " + name.split("\n", 1)[0] : "Running",
     };
   }
-  const counts = new Map();
-  for (const item of items) counts.set(workKind(item), (counts.get(workKind(item)) ?? 0) + 1);
   const parts = Array.from(counts, ([kind, count]) => {
     const { title, verb, noun } = workWords[kind];
     return title ?? verb + " " + count + " " + noun + (count === 1 ? "" : "s");
@@ -1117,6 +1136,10 @@ function summarizeWork(all) {
     symbol: counts.size === 1 ? workWords[counts.keys().next().value].symbol : "hammer",
     text: text[0].toUpperCase() + text.slice(1),
   };
+}
+
+function summaryOf(entry) {
+  return (entry.summary ??= summarizeWork(entry.tools));
 }
 
 function workLine(props, symbol, children, expanded) {
@@ -1131,8 +1154,7 @@ function workLine(props, symbol, children, expanded) {
   ]);
 }
 
-function toolsLine(items, open, props) {
-  const { symbol, text } = summarizeWork(items);
+function toolsLine(items, open, props, { symbol, text } = summarizeWork(items)) {
   return workLine(
     { label: text, ...props },
     symbol,
@@ -1383,22 +1405,33 @@ function commandKey(item) {
 }
 
 function withApprovals(items, working) {
+  const asked = items.filter((item) => item.type === "approval_request");
   const commands = new Map();
+  if (asked.length)
+    for (const item of items) {
+      const key = item.type === "command_execution" ? commandKey(item) : null;
+      if (key) commands.set(key, item);
+    }
+  const approvals = new Map();
   const skip = new Set();
-  for (const item of items) {
-    if (item.type !== "command_execution") continue;
-    const key = commandKey(item);
-    if (key) commands.set(key, item);
-    if (item.status === "running" && item.runId === working?.id && working) item.tracking = true;
-  }
-  for (const item of items) {
-    if (item.type !== "approval_request") continue;
+  for (const item of asked) {
     const command = commands.get(commandKey(item));
     if (!command) continue;
-    command.approval = item;
+    approvals.set(command, item);
     skip.add(item);
   }
-  return items.filter((item) => !skip.has(item));
+  const shown = [];
+  for (const item of items) {
+    if (skip.has(item)) continue;
+    const tracking =
+      !!working &&
+      item.type === "command_execution" &&
+      item.status === "running" &&
+      item.runId === working.id;
+    const asking = approvals.get(item);
+    shown.push(tracking || asking ? { ...item, tracking, approval: asking } : item);
+  }
+  return shown;
 }
 
 function renderMarkdown(
@@ -1644,42 +1677,71 @@ function changesByRun(changes, runs) {
   return found;
 }
 
-function timeline(detail, messages, request, bot, changes) {
-  const byRun = changesByRun(changes, detail.runs);
-  const items = withApprovals(
-    messages.map((item) => (item.type === "command_execution" ? { ...item } : item)),
-    detail.working,
+function isSettled(item) {
+  return (
+    !item.streaming &&
+    item.status !== "running" &&
+    item.status !== "waiting" &&
+    !item.requestId &&
+    !item.approval
   );
+}
+
+function timeline(detail, messages, request, bot, changes, settled) {
+  const byRun = changesByRun(changes, detail.runs);
+  const items = withApprovals(messages, detail.working);
   const runs = [];
   const lastByRun = new Map();
+  let current = null;
   for (const item of items) {
-    if (hidden.has(item.type)) continue;
-    if (isBackgroundCompaction(item, detail)) continue;
-    if (item.runId && detail.runs?.get(item.runId)?.status === "rolled_back") continue;
-    if (
-      item.type === "user_message" &&
-      ((item.inputIntent === "queued_turn" &&
-        (item.status === "pending" || item.status === "cancelled")) ||
-        (item.runId && detail.runs?.get(item.runId)?.status === "queued"))
-    )
+    const { type, runId } = item;
+    if (hidden.has(type)) continue;
+    const asks = type === "user_message";
+    if (!asks && current && current.runId === runId) {
+      current.items.push(item);
       continue;
-    const last = runs.at(-1);
-    if (last && last.runId === item.runId && item.type !== "user_message") last.items.push(item);
-    else {
-      const segment = { runId: item.runId, items: [item] };
-      runs.push(segment);
-      lastByRun.set(item.runId, segment);
     }
+    const status = runId && detail.runs?.get(runId)?.status;
+    if (status === "rolled_back") continue;
+    if (asks) {
+      const held =
+        item.inputIntent === "queued_turn" &&
+        (item.status === "pending" || item.status === "cancelled");
+      if (held || status === "queued" || isBackgroundCompaction(item, detail)) continue;
+    }
+    current = { runId, items: [item] };
+    runs.push(current);
+    lastByRun.set(runId, current);
   }
   const rows = [];
   const streams = new Map();
+  const kept = new Map();
+  function addChanges(runId, last) {
+    for (const change of (last && byRun.get(runId)) || [])
+      rows.push({ key: "change-" + change.id, change });
+  }
   let working = request ? null : detail.working;
   for (const run of runs) {
+    const [{ id }] = run.items;
+    const summary = detail.runs?.get(run.runId);
+    const last = lastByRun.get(run.runId) === run;
+    const idle = detail.working?.id !== run.runId;
+    const known = idle && settled?.get(id);
+    if (
+      known &&
+      known.summary === summary &&
+      known.last === last &&
+      sameValues(known.items, run.items)
+    ) {
+      rows.push(...known.rows);
+      kept.set(id, known);
+      addChanges(run.runId, last);
+      continue;
+    }
+    const from = rows.length;
     const ask = run.items.find((item) => item.type === "user_message");
     if (ask) rows.push({ key: "user-" + ask.id, user: ask });
     const rest = run.items.filter((item) => item !== ask);
-    const summary = detail.runs?.get(run.runId);
-    const last = lastByRun.get(run.runId) === run;
     const completed = last && summary?.status === "completed";
     const answerAt = answerIndex(rest, completed);
     const live =
@@ -1750,15 +1812,15 @@ function timeline(detail, messages, request, bot, changes) {
       }
     }
     if (active && working) addWorking();
-    if (last)
-      for (const change of byRun.get(run.runId) ?? [])
-        rows.push({ key: "change-" + change.id, change });
+    if (idle && run.items.every(isSettled))
+      kept.set(id, { items: run.items, summary, last, rows: rows.slice(from) });
+    addChanges(run.runId, last);
   }
   if (detail.submitted) rows.push({ key: "user-pending", user: detail.submitted });
   if (working) rows.push({ key: "working-" + working.id, working });
   for (const [index, entry] of rows.entries())
-    if ((entry.working || entry.worked) && rows[index + 1]?.message) entry.answered = true;
-  return { rows, streams };
+    if (entry.working || entry.worked) entry.answered = !!rows[index + 1]?.message;
+  return { rows, streams, settled: kept };
 }
 
 function centered(child, props = {}, width = column) {
@@ -2089,11 +2151,22 @@ function changesHeight(entry) {
   return !!entry.working || !!entry.message?.streaming || entry.message?.status === "running";
 }
 
+function heightsOf(rows) {
+  const ids = [];
+  const estimates = [];
+  for (const entry of rows) {
+    const changes = changesHeight(entry);
+    ids.push(changes ? "" : entry.key);
+    estimates.push(changes ? 0 : leastHeight(entry));
+  }
+  return { ids, estimates };
+}
+
 const leastHeights = new Map();
 
 function leastHeight(entry) {
   const text = entry.message?.text;
-  if (!text || changesHeight(entry)) return 0;
+  if (!text) return 0;
   const known = leastHeights.get(entry.key);
   if (known?.length === text.length) return known.height;
   let lines = 0;
@@ -2678,7 +2751,7 @@ function drawRow(entry, first, last, threadId, links) {
   if (entry.notice) return fold(frame, [place(noticeRow(entry.tools, links, bumpRow))]);
   const open = opened.has(entry.key);
   const title = entry.tools
-    ? summarizeWork(entry.tools).text
+    ? summaryOf(entry).text
     : entry.worked
       ? "Worked for " + entry.worked
       : "Work";
@@ -2701,7 +2774,7 @@ function drawRow(entry, first, last, threadId, links) {
     [
       place(
         entry.tools
-          ? toolsLine(entry.tools, open)
+          ? toolsLine(entry.tools, open, undefined, summaryOf(entry))
           : row({ gap: 4, h: 22, align: "center", shrink: false }, [
               label(title, "control", { color: "text-weaker" }),
               row({ w: 12, h: 12, center: true, rotate: open ? 90 : 0 }, [
@@ -2715,37 +2788,44 @@ function drawRow(entry, first, last, threadId, links) {
   );
 }
 
-function promptRail(rows, state) {
-  const prompts = rows.filter((entry) => entry.user?.id);
+function promptRail(view, threadId, rows, state) {
+  const prompts = [];
+  for (const { user } of rows) if (user?.id) prompts.push(user);
   if (prompts.length < 3) return null;
-  return col({ pin: { right: 4, top: 28, bottom: 140 }, w: 20, justify: "center" }, [
-    col(
-      { key: "prompt-rail", w: "full", maxH: 280, scrollY: true },
-      prompts.map(({ user }) => {
-        const text = replyPreview(user.text || user.attachments?.[0]?.name || "Message");
-        return tooltip({ text, side: "left" }, [
-          row(
-            {
-              key: "jump-" + user.id,
-              role: "button",
-              label: "Jump to " + text,
-              focusable: true,
-              w: 20,
-              h: 16,
-              shrink: false,
-              center: true,
-              hover: "surface-hover",
-              radius: radius.sm,
-              onPress() {
-                state.jumpPrompt = user.id;
+  if (!sameValues(state.prompts, prompts)) {
+    state.prompts = prompts;
+    state.promptsVersion++;
+  }
+  return view.Memo("prompt-rail", [threadId, state.promptsVersion], () =>
+    col({ pin: { right: 4, top: 28, bottom: 140 }, w: 20, justify: "center" }, [
+      col(
+        { key: "prompt-rail", w: "full", maxH: 280, scrollY: true },
+        prompts.map((user) => {
+          const text = replyPreview(user.text || user.attachments?.[0]?.name || "Message");
+          return tooltip({ text, side: "left" }, [
+            row(
+              {
+                key: "jump-" + user.id,
+                role: "button",
+                label: "Jump to " + text,
+                focusable: true,
+                w: 20,
+                h: 16,
+                shrink: false,
+                center: true,
+                hover: "surface-hover",
+                radius: radius.sm,
+                onPress() {
+                  state.jumpPrompt = user.id;
+                },
               },
-            },
-            [box({ w: 12, h: 2, radius: 1, fill: "border-strong" })],
-          ),
-        ]);
-      }),
-    ),
-  ]);
+              [box({ w: 12, h: 2, radius: 1, fill: "border-strong" })],
+            ),
+          ]);
+        }),
+      ),
+    ]),
+  );
 }
 
 function composerFrame(
@@ -2976,7 +3056,7 @@ function rowDrawn(entry, index, count, detail) {
     const current = entry.tools.find((item) => item.tracking);
     return [
       "tools",
-      summarizeWork(entry.tools).text,
+      summaryOf(entry).text,
       current?.id ?? null,
       current?.startedAt ?? null,
       first,
@@ -3002,6 +3082,12 @@ function keepsRows(previous, rows, find, edits) {
   );
 }
 
+function sameValues(before, after) {
+  if (before?.length !== after?.length) return false;
+  for (let at = 0; at < before.length; at++) if (before[at] !== after[at]) return false;
+  return true;
+}
+
 function derive(threadId, find, bot = false) {
   const state = stateOf(threadId);
   if (
@@ -3023,12 +3109,13 @@ function derive(threadId, find, bot = false) {
     : detail?.older?.size
       ? [...detail.older.values(), ...items]
       : items;
-  const { rows, streams } = timeline(
+  const { rows, streams, settled } = timeline(
     find?.history ? {} : (detail ?? {}),
     messages,
     request,
     bot,
     extensionChanges.filter(({ by }) => by.thread === threadId),
+    previous?.settled,
   );
   const edits = state.version - state.received;
   const kept = keepsRows(previous, rows, find, edits) ? previous : null;
@@ -3047,12 +3134,12 @@ function derive(threadId, find, bot = false) {
     rowVersions: rows.map((entry, index) => {
       const drawn = drawnRowsSnapshot[index];
       const was = drawn ? keptAt?.get(entry.key) : undefined;
-      const before = was === undefined ? null : kept.drawnAnswers[was];
-      return before?.length === drawn?.length && before?.every((value, at) => value === drawn[at])
+      return was !== undefined && sameValues(kept.drawnAnswers[was], drawn)
         ? kept.rowVersions[was]
         : ++drawnRows;
     }),
     streams,
+    settled,
     live: !!detail?.working || items.some(isLive),
     failure: items.findLast((item) => item.type === "error"),
     request,
@@ -4459,6 +4546,8 @@ module.exports = {
     const { rows: allRows, live, request, hit, failure, rowVersions: allVersions } = derived;
     const rows = [];
     const rowVersions = [];
+    const rewind = actions?.rewind;
+    const rewindVersion = rewind ? ":" + rewind.version + (rewind.busy ? ":busy" : "") : "";
     for (let i = 0; i < allRows.length; i++) {
       const entry = allRows[i];
       if (
@@ -4472,7 +4561,7 @@ module.exports = {
         continue;
       }
       rows.push(entry);
-      rowVersions.push(allVersions[i]);
+      rowVersions.push(entry.user ? allVersions[i] + rewindVersion : allVersions[i]);
     }
     const activities = actions?.bot && Array.isArray(actions.activities) ? actions.activities : [];
     if (activities.length > 0) {
@@ -4553,10 +4642,7 @@ module.exports = {
             scrollY: false,
             count: rows.length,
             estimatedRowHeight: 60,
-            rowHeights: {
-              ids: rows.map((entry) => (changesHeight(entry) ? "" : entry.key)),
-              estimates: rows.map(leastHeight),
-            },
+            rowHeights: heightsOf(rows),
             version: [
               threadId,
               derived.list,
@@ -4568,8 +4654,6 @@ module.exports = {
               !!actions?.bot?.index,
               !!actions?.forking,
               !!actions?.unavailable,
-              !!actions?.rewind?.busy,
-              actions?.rewind?.version ?? 0,
               activities.length,
               activities[activities.length - 1]?.id ?? "",
             ],
@@ -4621,7 +4705,7 @@ module.exports = {
     const dropOver = dropTarget && dropOverTarget === threadId;
     const root = col({ key: "thread-" + threadId, w: "full", grow: 1, minH: 0 }, [
       body,
-      !actions?.bot && !find && !hit ? promptRail(rows, state) : null,
+      !actions?.bot && !find && !hit ? promptRail(view, threadId, rows, state) : null,
       jump
         ? afterFrame({
             key: "jumped-" + jump,

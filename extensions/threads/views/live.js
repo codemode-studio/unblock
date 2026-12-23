@@ -710,6 +710,16 @@ function landed(submission) {
   return false;
 }
 
+function rewindPoints() {
+  let derived;
+  return {
+    rewindTo(item) {
+      derived ??= checkpoints.derive({ thread: selectedThread, runs, store: checkpointStore });
+      return derived.rewindTo(item);
+    },
+  };
+}
+
 function refresh() {
   if (awaitingRun && runs.has(awaitingRun)) awaitingRun = null;
   const current = shownThread();
@@ -749,7 +759,7 @@ function refresh() {
     older?.items,
     runtimeRequests,
     messages,
-    checkpoints.derive({ thread: selectedThread, runs, store: checkpointStore }),
+    rewindPoints(),
     media?.files,
   );
   if (received) {
@@ -2413,7 +2423,7 @@ function content(view, input, drawing) {
     fork: bot
       ? null
       : (runId) => {
-          if (unavailable || pending || !runId) return;
+          if (unavailable || pendings.has(threadId) || !runId) return;
           command("threads.fork", { threadId, runId });
         },
     forking: pending?.id === "threads.fork",
