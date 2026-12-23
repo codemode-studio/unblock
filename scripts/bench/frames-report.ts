@@ -19,6 +19,11 @@ export const FRAME_SCENARIOS = [
   "inbox-filter",
   "inbox-sort",
   "inbox-diff",
+  "automations-open",
+  "automations-scroll",
+  "automations-select",
+  "automations-runs",
+  "automations-new",
 ] as const;
 
 export type FrameScenarioName = (typeof FRAME_SCENARIOS)[number];

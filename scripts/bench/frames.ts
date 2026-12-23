@@ -26,6 +26,7 @@ import {
   summarizeScenario,
   TARGET_HZ,
 } from "./frames-report.ts";
+import { fillAutomations } from "./automations-fixture.ts";
 import { fillInbox } from "./inbox-fixture.ts";
 import { RUN_MARKER, watchMachine } from "./machine.ts";
 import { loadWarnings, round } from "./report.ts";
@@ -228,7 +229,9 @@ const runSingle = async (
     );
     Object.assign(env, launched.env);
 
-    await invoke("projects.add", { folder: repo, title: "Monodrive" });
+    const { project } = (await invoke("projects.add", { folder: repo, title: "Monodrive" })) as {
+      project: { id: string };
+    };
     await invoke("projects.writeFile", {
       cwd: repo,
       relativePath: "src/sync-engine.ts",
@@ -290,6 +293,9 @@ const runSingle = async (
       inbox = await fillInbox(folder, home, env, invoke);
       console.error(`  the inbox holds ${inbox.items} items`);
     }
+    const busyAutomation = selected.some((scenario) => scenario.startsWith("automations-"))
+      ? await fillAutomations(project.id, MODEL_SELECTION, invoke)
+      : undefined;
 
     const appEnv: NodeJS.ProcessEnv = {
       ...process.env,
@@ -548,6 +554,63 @@ const runSingle = async (
             await input([{ type: "wheel", x: 1100, y: 700, dy: -160, precise: true }]);
           });
           await sleep(200);
+        });
+      }
+
+      if (busyAutomation !== undefined) {
+        const wheel = (x: number, dy: number) =>
+          inSequence(indexes(40), async () => {
+            await input([{ type: "wheel", x, y: 500, dy, precise: true }]);
+          });
+        await measure("automations-open", async () => {
+          await tap("Automations");
+          await wait({ key: "automation-title", idle: true });
+          await sleep(300);
+        });
+        if (!want.has("automations-open")) await tap("Automations");
+        await wait({ key: "automation-title", idle: true });
+
+        await measure("automations-scroll", async () => {
+          await input([{ type: "move", x: 500, y: 500 }]);
+          await wheel(500, -120);
+          await wheel(500, 120);
+          await sleep(200);
+        });
+
+        await wheel(500, -120);
+        await measure("automations-select", async () => {
+          const shown = (await call("tree")) as {
+            tree: { elements: ReadonlyArray<TreeElement> };
+          };
+          const rows = shown.tree.elements.filter(
+            ({ key, rect }) =>
+              /^automation-[0-9a-f-]{36}$/.test(key ?? "") &&
+              rect !== undefined &&
+              rect[1] > 60 &&
+              rect[1] < 700,
+          );
+          await inSequence(rows.slice(-6), async ({ key }) => {
+            await tap(key ?? "");
+            await sleep(250);
+          });
+        });
+
+        await tap(busyAutomation);
+        await tap("automation-tab-runs");
+        await wait({ text: "Show 25 more", idle: true });
+        await input([{ type: "move", x: 1100, y: 500 }]);
+        await wheel(1100, -120);
+        await tap("automation-runs-more");
+        await measure("automations-runs", async () => {
+          await wheel(1100, -120);
+          await wheel(1100, 120);
+          await sleep(200);
+        });
+
+        await measure("automations-new", async () => {
+          await tap("automation-new");
+          await wait({ key: "automation-template-nightly-e2e", idle: true });
+          await sleep(300);
         });
       }
 
