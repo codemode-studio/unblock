@@ -112,10 +112,12 @@ export type ViewHideOnHover = typeof ViewHideOnHover.Type;
 /**
  * Animates layout changes inside it on one short spring; under reduced motion it only fades.
  * `moveFrame` moves its own frame too, `instantEntrances` shows new children at once, and
- * `directionalFocus` moves focus between its children with the arrow keys.
+ * `directionalFocus` moves focus between its children with the arrow keys. `slide` takes 0.3
+ * seconds instead, for something that crosses much of the window.
  */
 export const ViewMotion = Schema.Struct({
   moveFrame: Schema.optionalKey(Schema.Boolean),
+  slide: Schema.optionalKey(Schema.Boolean),
   matchedInPlace: Schema.optionalKey(Schema.Boolean),
   instantEntrances: Schema.optionalKey(Schema.Boolean),
   directionalFocus: Schema.optionalKey(Schema.Boolean),

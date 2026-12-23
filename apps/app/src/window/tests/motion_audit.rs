@@ -1068,3 +1068,131 @@ fn working_sidebar_updated_at_ticks_skip_shell_and_thread_redraws() {
     );
     assert!(shows(&rt, "Renamed task"));
 }
+
+fn receive_frame(rt: &mut Runtime<Window>, frame: Value) {
+    rt.update(|s, _| s.thread_frame(Data::from_json(&frame)).unwrap());
+}
+
+#[test]
+fn sending_a_new_thread_carries_the_prompt_and_composer_and_shows_work_at_once() {
+    for reduced in [false, true] {
+        let (mut rt, rx) = live_draft();
+        rt.set_system_reduced_motion(reduced);
+        rt.click("composer-new");
+        rt.paste("First prompt");
+        rt.frame(0.3);
+        let before = rect(&rt, "composer");
+        rt.click("send");
+        rt.frame(1. / 60.);
+        let timer = rect(&rt, "working-elapsed");
+        let landing = element(&rt, "composer").target;
+        assert!(landing[1] > before[1] + 200.);
+
+        let mut composer = vec![before[1]];
+        let mut prompt = Vec::new();
+        for frame in 0..40 {
+            if frame == 2 {
+                let create = rx.try_iter().next().unwrap();
+                receive_frame(
+                    &mut rt,
+                    json!({"id":create["id"],"result":{"threadId":"fresh"}}),
+                );
+            }
+            if frame == 5 {
+                let calls: Vec<_> = rx.try_iter().collect();
+                let call = |name: &str| {
+                    calls
+                        .iter()
+                        .find(|c| c["params"]["id"] == name || c["method"] == name)
+                        .unwrap()
+                };
+                let (send, stream) = (call("threads.send"), call("stream.subscribe"));
+                let stream = stream["id"].as_str().unwrap();
+                let id = &send["params"]["input"]["messageId"];
+                receive_frame(
+                    &mut rt,
+                    json!({"id":send["id"],"result":{"messageId":id,"runId":"run","delivery":"started","status":"starting"}}),
+                );
+                for item in [
+                    json!({"kind":"snapshot","projection":{"runs":[],"visibleTurnItems":[]}}),
+                    json!({"kind":"event","event":{"type":"turn-item.updated","payload":{
+                        "id":"m","messageId":id,"type":"user_message","runId":"run","text":"First prompt"}}}),
+                    json!({"kind":"event","event":{"type":"run.created","payload":{
+                        "id":"run","ordinal":1,"status":"running","userMessageId":id,"startedAt":"2020-01-01T00:00:00Z"}}}),
+                ] {
+                    rt.update(|s, _| s.thread_frame(chunk(stream, item)).unwrap());
+                }
+            }
+            rt.frame(1. / 60.);
+            assert_eq!(
+                rect(&rt, "working-elapsed")[..2],
+                timer[..2],
+                "frame {frame}"
+            );
+            composer.push(rect(&rt, "composer")[1]);
+            let bubble = rt
+                .find("user-bubble-m")
+                .map_or("user-bubble-user-pending", |_| "user-bubble-m");
+            prompt.push(rt.presented(bubble).unwrap().0);
+        }
+        assert!(rt.find("user-bubble-m").is_some());
+        let time = element(&rt, "working-elapsed").text.unwrap();
+        assert!(
+            time.ends_with('s') && !time.contains('m'),
+            "counted from the run: {time}"
+        );
+        let last = prompt.last().unwrap();
+        if reduced {
+            assert!(composer[1..].iter().all(|y| *y == landing[1]));
+            assert!(prompt.iter().all(|at| at == last));
+            continue;
+        }
+        let steps = |line: &[f32]| line.windows(2).map(|w| w[1] - w[0]).collect::<Vec<_>>();
+        let rises = prompt.iter().map(|at| -at[1]).collect::<Vec<_>>();
+        for line in [steps(&composer), steps(&rises)] {
+            assert!(
+                line.iter().all(|step| (-0.5..120.).contains(step)),
+                "{line:?}"
+            );
+        }
+        assert!(
+            prompt[0][0] + 200. < last[0],
+            "the prompt starts by the text field"
+        );
+        assert!((composer.last().unwrap() - landing[1]).abs() < 1.);
+    }
+}
+
+#[test]
+fn a_follow_up_flies_from_the_composer_and_changing_threads_never_does() {
+    let (mut rt, rx, stream) = active_thread();
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","projection":{"runs":[{"id":"run","ordinal":1,"status":"completed"}],"visibleTurnItems":[
+            {"item":{"id":"u","type":"user_message","runId":"run","text":"Question"}},
+            {"item":{"id":"a","type":"assistant_message","runId":"run","text":"Answer"}}
+        ]}}),
+    );
+    let _ = rx.try_iter().count();
+    rt.click("new-thread");
+    assert!(
+        rt.matched_handovers().is_empty(),
+        "the composer flew into a draft"
+    );
+    rt.frame(0.3);
+    rt.click("t");
+    assert!(
+        rt.matched_handovers().is_empty(),
+        "the composer flew into a thread"
+    );
+    rt.frame(0.3);
+    rt.click("composer-t");
+    rt.paste("And one more thing");
+    rt.click("send");
+    rt.frame(1. / 60.);
+    let bubble = element(&rt, "user-bubble-user-pending");
+    let start = rt.presented("user-bubble-user-pending").unwrap().0;
+    assert!(start[0] + 200. < bubble.target[0] && start[1] > bubble.target[1]);
+    assert!(rt.find("working-elapsed").is_some());
+}

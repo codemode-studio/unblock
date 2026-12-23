@@ -220,7 +220,7 @@ fn an_edited_theme_moves_every_corner_font_and_color_of_an_open_window() {
     assert!(rounded_corners(&rt).len() > 5);
 
     deliver_theme(&mut rt, &theme, look("#201112", [0.; 6]));
-    rt.frame(0.3);
+    rt.frame(0.6);
     assert_eq!(rounded_corners(&rt), [], "square corners reach every shape");
     rt.update(|s, _| {
         assert_eq!(

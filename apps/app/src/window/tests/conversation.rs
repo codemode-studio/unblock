@@ -2351,6 +2351,7 @@ fn composer_centers_in_empty_draft_and_empty_thread_and_pins_bottom_after_first_
     rt.paste("First message");
     press(&mut rt, rune::Key::Enter);
     let send = rx.try_recv().expect("threads.send first message");
+    rt.frame(0.5);
     let pending_composer = rect(&rt, "composer");
     let bottom_gap =
         (thread_pane[1] + thread_pane[3]) - (pending_composer[1] + pending_composer[3]);

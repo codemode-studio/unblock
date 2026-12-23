@@ -3491,48 +3491,6 @@ mod tests {
     }
 
     #[test]
-    fn live_first_prompt_fades_once_at_full_height_and_respects_reduced_motion() {
-        for reduced in [false, true] {
-            let (mut rt, rx) = live_draft();
-            rt.set_system_reduced_motion(reduced);
-            rt.frame(0.3);
-            rt.click("composer-new");
-            rt.paste("First prompt");
-            rt.click("send");
-            let mut alpha = Vec::new();
-            let mut position = None;
-            for frame in 0..18 {
-                if frame == 4 {
-                    let create = rx.try_recv().unwrap();
-                    rt.update(|s, _| {
-                        s.thread_frame(Data::from_json(
-                            &json!({"id":create["id"],"result":{"threadId":"fresh"}}),
-                        ))
-                        .unwrap()
-                    });
-                }
-                rt.frame(1. / 60.);
-                let prompt = element(&rt, "user-pending");
-                assert!(prompt.visible[3] >= prompt.target[3] - 0.5);
-                assert_eq!(*position.get_or_insert(prompt.visible), prompt.visible);
-                alpha.push(prompt.opacity);
-            }
-            assert!(
-                alpha.windows(2).all(|w| w[0] <= w[1]) && alpha[13] > 0.99,
-                "{alpha:?}"
-            );
-            if reduced {
-                assert!(alpha[0] > 0.99);
-            } else {
-                assert!(
-                    (0.54..0.7).contains(&alpha[0]) && alpha[5] > alpha[0] && alpha[5] < 0.99,
-                    "{alpha:?}"
-                );
-            }
-        }
-    }
-
-    #[test]
     fn live_first_send_keeps_the_composer_and_reconciles_before_the_sidebar_row() {
         let (mut rt, rx) = live_draft();
         rt.click("composer-new");
@@ -4536,6 +4494,7 @@ mod tests {
         );
         assert!(rt.find("user-pending").is_some() && rt.find("send-warning").is_none());
         refuse_resend(&mut rt, &rx, &send);
+        rt.frame(0.5);
         let [x, y, w, h] = rect(&rt, "send-warning");
         let composer = rect(&rt, "composer");
         assert_eq!([x, w], [composer[0] + 20., composer[2] - 40.]);
@@ -5339,7 +5298,7 @@ mod tests {
             &send,
             json!({"delivery":"started","runId":"r","messageId":"m"}),
         );
-        assert!(rt.find("working-indicator").is_none());
+        assert!(rt.find("working-indicator").is_some());
         let run =
             json!({"id":"r","ordinal":1,"status":"running","startedAt":"2026-12-15T10:00:00Z"});
         rt.frame(0.4);

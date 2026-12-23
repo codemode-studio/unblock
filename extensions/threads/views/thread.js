@@ -11,6 +11,7 @@ const {
   findBar,
   image,
   markdown,
+  motion,
   openFolder,
   openUrl,
   pickFiles,
@@ -50,6 +51,7 @@ let transcripts = {};
 const opened = new Set();
 const openedTools = new Set();
 const collapsedPlans = new Set();
+let launches = 0;
 const previewedHtml = new Map();
 const copiedTimers = new Map();
 let answers = new Map();
@@ -1961,6 +1963,33 @@ function leastHeight(entry) {
   return height;
 }
 
+function flight(id, props, child) {
+  return motion(
+    { ...(id ? { matched: id, matchedCrop: true } : {}), slide: true, shrink: true, ...props },
+    [child],
+  );
+}
+
+function nextLaunch(threadId) {
+  return threadId + "-" + (launches + 1);
+}
+
+function launchOf(threadId, message) {
+  const { launched } = stateOf(threadId);
+  if (!launched?.launch) return null;
+  const same =
+    message === launched ||
+    (!!message.messageId &&
+      (message.messageId === launched.messageId || message.messageId === launched.clientId));
+  return same ? launched.launch : null;
+}
+
+function workingSince(threadId, { startedAt, requestedAt, userMessageId }) {
+  const { launched } = stateOf(threadId);
+  const sent = userMessageId && launchOf(threadId, { messageId: userMessageId });
+  return sent ? launched.sentAt : (startedAt ?? requestedAt);
+}
+
 function drawRow(entry, first, last, threadId, links) {
   const frame = { w: "full", pt: first ? 32 - itemGap : 0, pb: last ? 16 : itemGap };
   const bumpRow = () => bumpRowKey(threadId, entry.key);
@@ -1968,7 +1997,7 @@ function drawRow(entry, first, last, threadId, links) {
     return fold(frame, [
       centered(
         row({ key: "working-indicator", align: "center", h: 24 }, [
-          elapsed("working-elapsed", entry.working.startedAt ?? entry.working.requestedAt, "body", {
+          elapsed("working-elapsed", workingSince(threadId, entry.working), "body", {
             shimmer: label("Working for", "body", { key: "working-label" }),
           }),
         ]),
@@ -2097,6 +2126,7 @@ function drawRow(entry, first, last, threadId, links) {
         )
       : null;
     const hasBubble = !!(fromBot || mentions?.length || (message && message.trim()));
+    const launch = launchOf(threadId, entry.user);
     const userHit = links.hit?.item.id && links.hit.item.id === entry.user.id ? links.hit : null;
     const bubble = hasBubble
       ? col(
@@ -2219,8 +2249,8 @@ function drawRow(entry, first, last, threadId, links) {
               : null,
           ],
         )
-      : null;
-    return fold(first ? { ...frame, fadeIn: stateOf(threadId).entrance } : frame, [
+      : box({ h: 24, shrink: false });
+    return fold(frame, [
       centered(
         col(
           {
@@ -2234,7 +2264,11 @@ function drawRow(entry, first, last, threadId, links) {
           [
             imageGrid,
             fileChips,
-            bubble ? row({ w: "full", justify: fromBot ? "start" : "end" }, [bubble]) : null,
+            bubble
+              ? row({ w: "full", justify: fromBot ? "start" : "end" }, [
+                  launch ? flight("prompt-" + launch, { maxW: 460, minW: 0 }, bubble) : bubble,
+                ])
+              : null,
             userFooter,
           ],
         ),
@@ -2485,6 +2519,7 @@ function composerFrame(
   dockNode = null,
   isCentered = false,
   scrollList = null,
+  launch = null,
 ) {
   const jumpToBottom = scrollList
     ? box({ w: "full", maxW: props.maxW ?? column, h: 0, shrink: false }, [
@@ -2514,6 +2549,26 @@ function composerFrame(
         ]),
       ])
     : null;
+  const card = backdrop(
+    {
+      key: "composer",
+      w: "full",
+      minH: 0,
+      shrink: true,
+      maxW: column,
+      tint: "surface-1",
+      tintOpacity: 0.78,
+      sigma: 12,
+      radius: radius.panel,
+      pt: 14,
+      pl: 16,
+      pr: 10,
+      pb: 10,
+      gap: 12,
+      ...props,
+    },
+    children,
+  );
   const inner = col(
     {
       w: "full",
@@ -2527,26 +2582,16 @@ function composerFrame(
     [
       jumpToBottom,
       dockNode,
-      backdrop(
+      flight(
+        launch && "composer-" + launch,
         {
-          key: "composer",
           w: "full",
           minH: 0,
-          shrink: true,
-          maxW: column,
-          tint: "surface-1",
-          tintOpacity: 0.78,
-          sigma: 12,
+          maxW: props.maxW ?? column,
           radius: radius.panel,
           shadow: "raised",
-          pt: 14,
-          pl: 16,
-          pr: 10,
-          pb: 10,
-          gap: 12,
-          ...props,
         },
-        children,
+        card,
       ),
       below,
     ],
@@ -2984,7 +3029,6 @@ function startThread(project, title, selection, { group = null, worktree = true,
   drafting.started++;
   const threadId = "thread-new-" + drafting.started;
   stateOf(threadId).draft = initial;
-  if (!initial) stateOf(threadId).entrance = drafting.started;
   patch(threadId, {
     created: true,
     threadId,
@@ -3666,6 +3710,8 @@ function composer(thread, request, providers, actions, draftControls, failure, i
       !actions.busy &&
       (!draftControls || (thread.modelSelection && draftControls.listed)));
 
+  const launch = isCentered ? nextLaunch(threadId) : state.launched?.launch;
+
   const mentionCandidates = bot
     ? buildMentionCandidates(actions?.mentionTargets, state.mentionQuery, state.mentions)
     : [];
@@ -3819,6 +3865,11 @@ function composer(thread, request, providers, actions, draftControls, failure, i
       bot ? composerMentions(state) : null,
       commentChips(threadId),
       actions ? commentChips(threadId, actions.attachments, actions.removeAttachment) : null,
+      box({
+        key: "prompt-" + nextLaunch(threadId),
+        matched: "prompt-" + nextLaunch(threadId),
+        pin: { top: 4, left: 2, right: 2, bottom: 40 },
+      }),
       textField({
         id: field,
         focusId: bot ? composerId : actions?.draftId ? "composer-new" : undefined,
@@ -3909,6 +3960,7 @@ function composer(thread, request, providers, actions, draftControls, failure, i
     composerDock(threadId, actions, failure),
     isCentered,
     !isCentered && !draftControls ? "transcript-" + threadId : null,
+    launch,
   );
 }
 
@@ -3927,6 +3979,11 @@ module.exports = {
     now = timestamp;
   },
   patch,
+  launch(threadId) {
+    const launch = nextLaunch(threadId);
+    launches++;
+    return launch;
+  },
   replyTarget: (threadId) => local.get(threadId)?.replyTo,
   restoreReply(threadId, target) {
     const state = stateOf(threadId);
@@ -3948,6 +4005,7 @@ module.exports = {
     items,
     decisions,
     working,
+    starting,
     runs,
     submitted,
     older,
@@ -3956,10 +4014,10 @@ module.exports = {
     checkpointsData,
     files,
   ) {
-    if (submitted && (threadId === "new" || submitted.entrance)) {
-      submitted.entrance ??= ++drafting.started;
-      stateOf(threadId).entrance = submitted.entrance;
-    }
+    const state = stateOf(threadId);
+    if (submitted?.sentAt) state.launched = submitted;
+    if (!working && starting && state.launched?.launch)
+      working = { id: "starting", startedAt: state.launched.sentAt };
     answers = decisions;
     runtimeRequests = requests ?? new Map();
     const activeIds = new Set();
@@ -3982,7 +4040,6 @@ module.exports = {
         files,
       },
     };
-    const state = stateOf(threadId);
     state.version++;
     state.received++;
   },

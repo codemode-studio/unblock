@@ -621,6 +621,7 @@ function refresh() {
     list,
     decisions,
     activeRun(),
+    submissions.has(current) || !!awaitingRun,
     runs,
     preview,
     older?.items,
@@ -683,7 +684,16 @@ function submit(threadId, text, primary, reply) {
   find = null;
   const before = new Set();
   for (const item of items.values()) if (item.type === "user_message") before.add(item.id);
-  const submission = { threadId, text, reply, before, attachments: attachments.take(key) };
+  const queued = !!primary && !!activeRun();
+  const submission = {
+    threadId,
+    text,
+    reply,
+    before,
+    attachments: attachments.take(key),
+    launch: queued ? null : timeline.launch(threadId),
+    sentAt: new Date().toISOString(),
+  };
   submissions.set(threadId, submission);
   if (threadId === "new") {
     submission.draftVersion = activeDraft;
@@ -691,7 +701,7 @@ function submit(threadId, text, primary, reply) {
     submission.choiceKey = created.choiceKey;
     command("threads.create", created.input, text);
   } else {
-    sendSubmitted(submission, primary && activeRun());
+    sendSubmitted(submission, queued);
   }
   refresh();
 }
@@ -1661,6 +1671,7 @@ function receive(frame) {
       if (delivery === "started" || delivery === "steered" || delivery === "queued")
         markOccupied(submission.threadId);
       if (delivery === "started" && active === submission.threadId) awaitingRun = runId;
+      if (delivery === "queued") submission.launch = null;
       if (messageId && delivery !== "queued") {
         submission.messageId = messageId;
       } else submissions.delete(owner);
