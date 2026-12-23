@@ -82,7 +82,7 @@ const STARTS = new Set(["threads.create", "threads.place"]);
 const pendings = new Map();
 let awaitingRun;
 let activeBot;
-let drawnAnswering = false;
+let drawnAnswered = false;
 let buildingIssue = null;
 let loadError;
 const commandErrors = new Map();
@@ -537,11 +537,12 @@ function isWork(record) {
   return WORK.has(record.type) && !record.requestId && record.status !== "waiting";
 }
 
-function botAnswering() {
-  if (!activeBot) return false;
+function botAnswered() {
+  const working = activeBot && activeRun();
+  if (!working) return false;
   let last;
   for (const item of items.values()) last = item;
-  return last?.type === "assistant_message" && !!last.streaming;
+  return last?.type === "assistant_message" && last.runId === working.id;
 }
 
 function updatesWork(item) {
@@ -1726,7 +1727,7 @@ function receive(answer) {
         full = true;
         if (
           !work ||
-          botAnswering() !== drawnAnswering ||
+          botAnswered() !== drawnAnswered ||
           meter?.usage !== usage ||
           selectedThread !== thread ||
           checkpointStore.version !== checkpointed
@@ -2298,10 +2299,10 @@ function content(view, input, drawing) {
   const rewindBusy = unavailable || !!pending || !!running || !!rewinding;
   const shown = { thread: { ...current, modelSelection }, cwd };
   if (jump?.hit) jump.drawn = true;
-  drawnAnswering = botAnswering();
+  drawnAnswered = botAnswered();
   const actions = {
     drawing,
-    answering: drawnAnswering,
+    answered: drawnAnswered,
     refreshModels,
     allProviders: orderedProviders,
     presets: currentPresets,

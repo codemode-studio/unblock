@@ -790,22 +790,53 @@ fn a_message_to_a_bot_shows_with_its_work_at_once_and_lands_in_place() {
         for hidden in ["Starting scripted", "Private thought", "git status"] {
             assert!(!shows(&rt, hidden), "{hidden} after {kind}");
         }
-        assert!(shows(&rt, "Mulling it over"));
+        assert!(shows(&rt, "Thinking"));
     }
-    for (streaming, waiting) in [(true, false), (false, true)] {
+    for streaming in [true, false] {
         deliver(
             &mut rt,
             &stream,
             json!({"kind":"event","event":{"type":"turn-item.updated","payload":{
                 "id":"a","type":"assistant_message","runId":"run","streaming":streaming,"text":"Two failures"}}}),
         );
-        assert_eq!(
-            rt.find("bot-working").is_some(),
-            waiting,
-            "streaming: {streaming}"
+        assert!(
+            rt.find("bot-working").is_none(),
+            "back after the answer, streaming: {streaming}"
         );
         assert_eq!(rect(&rt, "bot-bubble-a-0")[0], composer[0]);
     }
+    let mut change = |kind: &str, payload: Value| {
+        deliver(
+            &mut rt,
+            &stream,
+            json!({"kind":"event","event":{"type":kind,"payload":payload}}),
+        );
+        rt.find("bot-working").is_some()
+    };
+    assert!(
+        change(
+            "turn-item.updated",
+            json!({"id":"more","type":"command_execution","runId":"run","status":"running","input":"git log"}),
+        ),
+        "hidden while the bot works on after a message"
+    );
+    assert!(!change(
+        "turn-item.updated",
+        json!({"id":"b","type":"assistant_message","runId":"run","text":"Both are old"}),
+    ));
+    assert!(!change(
+        "run.updated",
+        json!({"id":"run","ordinal":1,"status":"completed","providerInstanceId":"scripted"}),
+    ));
+    rt.click("composer-radar");
+    rt.paste("And now?");
+    rt.click("send");
+    rt.frame(1. / 60.);
+    assert!(
+        rt.find("bot-working").is_some(),
+        "hidden after a new message"
+    );
+    next("bots.send");
 
     rt.click("fresh");
     rt.frame(0.2);

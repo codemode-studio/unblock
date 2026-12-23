@@ -2818,7 +2818,7 @@ function composerFrame(
 }
 
 function botStatus(bot, launch, isCentered, working) {
-  const text = working?.agent?.text ?? "Mulling it over";
+  const text = working?.agent?.text ?? "Thinking";
   return motion(
     {
       key: "bot-status",
@@ -4316,7 +4316,7 @@ function composer(thread, request, providers, actions, draftControls, failure, i
           bot,
           launch,
           isCentered,
-          isCentered || actions.answering ? null : transcripts[threadId]?.working,
+          isCentered || actions.answered ? null : transcripts[threadId]?.working,
         )
       : null,
   );
