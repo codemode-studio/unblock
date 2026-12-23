@@ -98,6 +98,7 @@ await there.verify(async () => {
           await shot("1-sidebar");
 
           await tap(old.threadId);
+          await wait({ key: "thread-empty-" + old.threadId });
           await tap("composer-" + old.threadId);
           await input({ type: "type", text: "Where is the time going?", every: 0 });
           await tap("send");

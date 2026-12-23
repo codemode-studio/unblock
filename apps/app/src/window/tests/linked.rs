@@ -280,3 +280,31 @@ fn interrupted_there(call: &Value) -> Data {
         }}]}}),
     )
 }
+
+#[test]
+fn text_typed_before_a_thread_elsewhere_loads_stays_and_goes_on() {
+    let (mut rt, rx, _) = linked();
+    rt.click("far");
+    rt.frame(0.3);
+    let opened = there(&rx, "threads.thread");
+    rt.click("composer-far");
+    rt.paste("Where is the time");
+    press(&mut rt, rune::Key::Enter);
+    rt.frame(0.1);
+    assert!(
+        rx.try_iter()
+            .all(|f| !f.to_string().contains("threads.send"))
+    );
+    deliver(
+        &mut rt,
+        opened["id"].as_str().unwrap(),
+        json!({"item":{"kind":"snapshot","projection":{"runs":[],"visibleTurnItems":[]}}}),
+    );
+    rt.paste(" going?");
+    rt.frame(0.5);
+    assert!(shows(&rt, "Where is the time going?"));
+    rt.click("send");
+    rt.frame(0.3);
+    let send = there(&rx, "threads.send");
+    assert_eq!(send["params"]["input"]["input"]["text"], "Where is the time going?");
+}
