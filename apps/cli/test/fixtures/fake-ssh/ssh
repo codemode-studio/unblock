@@ -1,11 +1,13 @@
 #!/bin/sh
 # ssh for tests: each host is a folder under $FAKE_SSH_HOMES, used as its HOME.
 # Every call goes to $FAKE_SSH_HOMES/calls.log, so a test can read every command line.
+port=""
 forward=""
 control=""
 while [ $# -gt 0 ]; do
   case "$1" in
-    -o | -F | -i | -p | -l) shift 2 ;;
+    -p) port=$2; shift 2 ;;
+    -o | -F | -i | -l) shift 2 ;;
     -W) forward=$2; shift 2 ;;
     -O) control=$2; shift 2 ;;
     -*) shift ;;
@@ -14,7 +16,7 @@ while [ $# -gt 0 ]; do
 done
 host=$1
 shift
-printf '%s\n' "$host ${forward:+-W $forward }${control:+-O $control }$*" >>"${FAKE_SSH_HOMES:?}/calls.log"
+printf '%s\n' "$host ${port:+-p $port }${forward:+-W $forward }${control:+-O $control }$*" >>"${FAKE_SSH_HOMES:?}/calls.log"
 [ -n "$control" ] && exit 0
 home="$FAKE_SSH_HOMES/$host"
 if [ ! -d "$home" ]; then

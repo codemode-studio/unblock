@@ -75,12 +75,12 @@ const Hosts = Collection.make("hosts", { schema: HostRecord, key: "host" });
 const Provision = Command.make("ssh.provision", {
   title: "Set up a machine over SSH",
   description:
-    "Installs this machine's Unblock on host through your own ssh, starts its kernel, and links this machine to it at level. Running it again repairs or updates it. Only a person at this machine can set one up.",
+    "Installs this machine's Unblock on host through your own ssh, starts its kernel, and links this machine to it. Unless you specify a level, new links get full access and existing links keep their access. Only a person at this machine can set one up.",
   access: "admin",
   expose: ["palette", "cli"],
   input: Schema.Struct({
     host: Ssh.Host,
-    level: LinkLevel,
+    level: Schema.optional(LinkLevel),
     name: Schema.optional(LinkName),
   }),
   output: Schema.Struct({
@@ -254,7 +254,7 @@ export default Extension.make({
       yield* startForward(record);
     }
 
-    yield* Command.handle(Provision, ({ host, level, name }, caller) =>
+    yield* Command.handle(Provision, ({ host, level: requested, name }, caller) =>
       Effect.gen(function* () {
         yield* personOnly(caller, "set up another machine");
         if (busy.has(host)) {
@@ -268,7 +268,7 @@ export default Extension.make({
           ...kept,
           host,
           name: name ?? before?.name ?? nameFor(host),
-          level,
+          level: requested ?? before?.level ?? "full-access",
           step: "check",
           run: [{ step: "check", startedAt: started }],
           updatedAt: started,
@@ -346,6 +346,13 @@ export default Extension.make({
           yield* startForward(record);
           const url = `ws://127.0.0.1:${localPort}/ws`;
           const current = (yield* links.list).find((each) => each.machine === there.machine);
+          const level = requested ?? current?.level ?? record.level;
+          if (!Schema.is(LinkLevel)(level)) {
+            return yield* new Command.Failure({
+              reason: "Auto access is only available for devices.",
+            });
+          }
+          record = { ...record, level };
           const reached =
             current !== undefined &&
             current.status !== "expired" &&

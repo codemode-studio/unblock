@@ -7,9 +7,14 @@ import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-/** An alias from the user's SSH config, or `user@host`: never an option. */
+/** An alias from the user's SSH config, or `user@host`, optionally followed by a port. */
 export const Host = Schema.String.pipe(
-  Schema.check(Schema.isPattern(/^[A-Za-z0-9_][A-Za-z0-9._@-]{0,252}$/)),
+  Schema.check(
+    Schema.isPattern(/^[A-Za-z0-9_][A-Za-z0-9._@-]{0,252}(?::[1-9]\d{0,4})?$/),
+    Schema.makeFilter((host) => Number(host.split(":")[1] ?? 22) <= 65535, {
+      message: "Enter a port from 1 to 65535.",
+    }),
+  ),
 );
 export type Host = typeof Host.Type;
 
@@ -76,11 +81,16 @@ const options = (control: string, host: Host) => [
   "ControlPersist=600",
 ];
 
+const destination = (host: Host) => {
+  const colon = host.indexOf(":");
+  return colon < 0 ? [host] : ["-p", host.slice(colon + 1), host.slice(0, colon)];
+};
+
 /** The arguments that run `command` on `host`; `-W` forwards for a dial instead. */
 export const args = (host: Host, command: ReadonlyArray<string>) => [
   ...options(controlDirectory(), host),
   ...command,
-  host,
+  ...destination(host),
 ];
 
 /** What a failed `ssh` said, as the user can act on it. */
@@ -90,14 +100,14 @@ export const explain = (host: string, stderr: string): SshFailed => {
     return new SshFailed({
       host,
       problem: "host-key",
-      message: `SSH doesn't know ${host}'s host key yet, or it changed. Run \`ssh ${host}\` once in a terminal and check the fingerprint it shows, then try again.`,
+      message: `SSH doesn't know ${host}'s host key yet, or it changed. Run \`ssh ${destination(host).join(" ")}\` once in a terminal and check the fingerprint it shows, then try again.`,
     });
   }
   if (said(/Permission denied|Too many authentication failures/)) {
     return new SshFailed({
       host,
       problem: "auth",
-      message: `${host} refused your SSH key. Make sure \`ssh ${host}\` signs in without a password prompt, with a key in your agent or SSH config, then try again.`,
+      message: `${host} refused your SSH key. Make sure \`ssh ${destination(host).join(" ")}\` signs in without a password prompt, with a key in your agent or SSH config, then try again.`,
     });
   }
   if (said(/Could not resolve hostname|Name or service not known/)) {

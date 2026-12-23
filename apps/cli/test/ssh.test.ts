@@ -112,10 +112,8 @@ describe("setting up a machine over SSH", () => {
       started.push(vps.home);
       const here = await startKernel("here");
 
-      const first = (await here.run(
-        invoke("ssh.provision", { host: "vps", level: "full-access" }),
-      )) as Provisioned;
-      expect(first).toMatchObject({ link: "vps", linked: true });
+      const first = (await here.run(invoke("ssh.provision", { host: "vps" }))) as Provisioned;
+      expect(first).toMatchObject({ link: "vps", linked: true, level: "full-access" });
       const seen = await here.run(
         Effect.gen(function* () {
           const client = yield* KernelClient.KernelClient;
@@ -208,7 +206,9 @@ describe("setting up a machine over SSH", () => {
     NodeFS.symlinkSync("releases/0ld", NodePath.join(older.root, "current"));
     NodeFS.writeFileSync(NodePath.join(older.root, "install.json"), "{}");
     const here = await startKernel("updating");
-    await here.run(invoke("ssh.provision", { host: "older", level: "full-access" }));
+    await here.run(invoke("ssh.provision", { host: "older", level: "read-only" }));
+    const repaired = await here.run(invoke("ssh.provision", { host: "older" }));
+    expect(repaired).toMatchObject({ level: "read-only", linked: false });
     expect(NodeFS.readlinkSync(NodePath.join(older.root, "current"))).toBe(`releases/${head}`);
   });
 
@@ -292,18 +292,19 @@ describe("setting up a machine over SSH", () => {
   );
 
   it("says why a host refused the key and keeps nothing it can't remove", SLOW, async () => {
-    const locked = host("locked");
+    const locked = host("alex@locked");
     NodeFS.writeFileSync(NodePath.join(locked.home, ".refuse-key"), "");
     const here = await startKernel("locked-out");
     const refused = await here.run(
-      why(invoke("ssh.provision", { host: "locked", level: "auto-accept-edits" })),
+      why(invoke("ssh.provision", { host: "alex@locked:2222", level: "auto-accept-edits" })),
     );
+    expect(calls()).toContain("alex@locked -p 2222 ");
     expect(refused).toContain(
-      "locked refused your SSH key. Make sure `ssh locked` signs in without a password prompt, with a key in your agent or SSH config, then try again.",
+      "alex@locked:2222 refused your SSH key. Make sure `ssh -p 2222 alex@locked` signs in without a password prompt, with a key in your agent or SSH config, then try again.",
     );
-    await here.run(invoke("ssh.remove", { host: "locked" }));
-    expect(await here.run(why(invoke("ssh.remove", { host: "locked" })))).toContain(
-      "locked wasn't set up from this machine.",
+    await here.run(invoke("ssh.remove", { host: "alex@locked:2222" }));
+    expect(await here.run(why(invoke("ssh.remove", { host: "alex@locked:2222" })))).toContain(
+      "alex@locked:2222 wasn't set up from this machine.",
     );
   });
 
