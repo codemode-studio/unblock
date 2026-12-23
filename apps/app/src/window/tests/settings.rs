@@ -5,7 +5,7 @@ fn standard_settings_ui() -> Value {
             {"id":"themes","extensionId":"themes","title":"Themes","icon":"theme","order":20},
             {"id":"threads","extensionId":"threads","title":"Threads","icon":"comment","navGroup":"Workspace","order":100},
             {"id":"bots","extensionId":"bots","title":"Bots","icon":"agent","navGroup":"Workspace","order":105},
-            {"id":"providers","extensionId":"threads","view":"threads.settings.providers","title":"Providers","icon":"agent","navGroup":"Workspace","order":25},
+            {"id":"providers","extensionId":"threads","view":"threads.settings.providers","title":"Providers","icon":"circuitry","navGroup":"Workspace","order":25},
             {"id":"source-control","extensionId":"source-control","title":"Source control","icon":"branch","navGroup":"Code","order":200},
             {"id":"machines","extensionId":"machines","title":"Machines","icon":"machines","navGroup":"Connections","order":310}
         ],
@@ -597,6 +597,12 @@ fn live_settings_matches_paper_geometry_and_handles_real_settings() {
     assert!(rt.find("settings-nav-demo-ext").is_some());
 
     assert!(shows(&rt, "Group threads by"));
+    setup_click(&mut rt, "setting-choice-threads.sidebarGrouping-by-status");
+    assert!(rt.find("setting-reset-threads.sidebarGrouping").is_none());
+    assert!(
+        rx.try_recv().is_err(),
+        "reselecting the default sent a write"
+    );
     rt.click("setting-choice-threads.sidebarGrouping-by-project");
     rt.frame(0.2);
     let layout = next_page_rpc(&rx, "settings.set");
@@ -1116,6 +1122,65 @@ fn settings_machine_picker_scopes_reads_and_writes_and_discards_late_replies() {
     rt.click("settings-machine-all");
     rt.frame(0.2);
     assert!(shows(&rt, "All machines") && !shows(&rt, "/remote"));
+}
+
+#[test]
+fn settings_keep_other_switches_lit_while_refreshing_defaults() {
+    let (mut rt, rx) = live_runtime();
+    connect_thread(&mut rt, &rx);
+    let watch = rx
+        .try_iter()
+        .find(|r| r["params"]["id"] == "settings.changes")
+        .unwrap();
+    let stream = watch["id"].as_str().unwrap();
+    let toggle = json!({
+        "id":"settings.developerTools","extensionId":"settings","title":"Show developer tools",
+        "schema":{"type":"boolean"},"layer":"user","value":true,"default":false,
+        "ui":{"page":"general","section":"Developer"}
+    });
+    let mut grouping = json!({
+        "id":"threads.sidebarGrouping","extensionId":"threads","title":"Group threads by",
+        "schema":{"type":"string","enum":["by-status","by-project"]},
+        "layer":"default","value":"by-status","default":"by-status","ui":{"page":"general"}
+    });
+    let shell = json!({"id":"terminal.shell","value":"zsh","layer":"space"});
+    let mut snapshot = standard_settings_ui();
+    snapshot["_tag"] = json!("Snapshot");
+    snapshot["settings"] = json!([toggle, grouping, shell]);
+    deliver(&mut rt, stream, snapshot);
+    workspace_action(&mut rt, "open-settings");
+    rt.frame(0.2);
+    let requests: Vec<_> = rx.try_iter().collect();
+    let read = requests
+        .iter()
+        .find(|r| r["params"]["id"] == "settings.list")
+        .unwrap();
+    let defaults = json!([toggle, grouping]);
+    reply(&mut rt, read, defaults.clone());
+    let switch = "setting-toggle-settings.developerTools";
+    assert_eq!(element(&rt, switch).opacity, 1.);
+    deliver(&mut rt, stream, json!({"_tag":"Changed","setting":shell}));
+    let pending = next_page_rpc(&rx, "settings.list");
+    assert_eq!(element(&rt, switch).opacity, 1.);
+    grouping["value"] = json!("by-project");
+    grouping["layer"] = json!("user");
+    deliver(
+        &mut rt,
+        stream,
+        json!({"_tag":"Changed","setting":grouping}),
+    );
+    assert_eq!(
+        element(&rt, switch).opacity,
+        1.,
+        "a grouping change dimmed Developer tools"
+    );
+    let reset = "setting-reset-threads.sidebarGrouping";
+    assert!(rt.find(reset).is_some());
+    reply(&mut rt, &pending, defaults);
+    assert!(
+        rt.find(reset).is_some(),
+        "a stale read reverted the grouping"
+    );
 }
 
 #[test]

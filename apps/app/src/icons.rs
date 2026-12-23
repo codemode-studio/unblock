@@ -1,178 +1,263 @@
-use rune::{Icon, icon};
+use rune::{Anim, Curve, Easing, Icon, Spring, el, icon, row};
 use rune_psychoscript::HostNode;
 
-static ICONS: &[Icon] = &[
-    Icon::svg("steer", include_str!("../icons/steer.svg")),
-    Icon::svg("queue", include_str!("../icons/queue.svg")),
-    Icon::svg("sort", include_str!("../icons/sort.svg")),
-    Icon::svg("filter", include_str!("../icons/filter.svg")),
-    Icon::svg("accept-edits", include_str!("../icons/accept-edits.svg")),
-    Icon::svg("ask", include_str!("../icons/ask.svg")),
-    Icon::svg("check", include_str!("../icons/check.svg")),
-    Icon::svg("full-access", include_str!("../icons/full-access.svg")),
-    Icon::svg("mode", include_str!("../icons/mode.svg")),
-    Icon::svg("preset", include_str!("../icons/preset.svg")),
-    Icon::svg("fast", include_str!("../icons/fast.svg")),
-    Icon::svg("ultrafast", include_str!("../icons/ultrafast.svg")),
-    Icon::svg("ultracode", include_str!("../icons/ultracode.svg")),
-    Icon::svg("grip", include_str!("../icons/grip.svg")),
-    Icon::svg("hash", include_str!("../icons/hash.svg")),
-    Icon::svg("extensions", include_str!("../icons/extensions.svg")),
-    Icon::svg(
-        "opencode",
-        include_str!("../../../assets/providers/opencode.svg"),
-    ),
-    Icon::svg("codex", include_str!("../../../assets/providers/codex.svg")),
-    Icon::svg(
-        "grokBuild",
-        include_str!("../../../assets/providers/grok-build.svg"),
-    ),
-    Icon::svg(
-        "gemini",
-        include_str!("../../../assets/providers/gemini.svg"),
-    ),
-    Icon::svg("goose", include_str!("../../../assets/providers/goose.svg")),
-    Icon::svg("qwen", include_str!("../../../assets/providers/qwen.svg")),
-    Icon::svg("kimi", include_str!("../../../assets/providers/kimi.svg")),
-    Icon::svg(
-        "mistral-vibe",
-        include_str!("../../../assets/providers/mistral-vibe.svg"),
-    ),
-    Icon::svg(
-        "auggie",
-        include_str!("../../../assets/providers/auggie.svg"),
-    ),
-    Icon::svg(
-        "copilot",
-        include_str!("../../../assets/providers/copilot.svg"),
-    ),
-    Icon::svg("kiro", include_str!("../../../assets/providers/kiro.svg")),
-    Icon::svg("fx", include_str!("../../../assets/providers/fx.svg")),
-    Icon::svg("pi", include_str!("../../../assets/providers/pi.svg")),
-    Icon::svg("muse", include_str!("../../../assets/providers/muse.svg")),
-    Icon::svg(
-        "ollama",
-        include_str!("../../../assets/providers/ollama.svg"),
-    ),
-    Icon::svg(
-        "openrouter",
-        include_str!("../../../assets/providers/openrouter.svg"),
-    ),
-    Icon::svg("acp", include_str!("../../../assets/providers/acp.svg")),
-    Icon::svg("unread", include_str!("../icons/unread.svg")),
-    Icon::svg("agent", include_str!("../icons/agent.svg")),
-    Icon::svg("close", include_str!("../icons/close.svg")),
-    Icon::svg("expand", include_str!("../icons/expand.svg")),
-    Icon::svg("restore", include_str!("../icons/restore.svg")),
-    Icon::svg("grid", include_str!("../icons/grid.svg")),
-    Icon::svg("globe", include_str!("../icons/globe.svg")),
-    Icon::svg("link", include_str!("../icons/link.svg")),
-    Icon::svg("phone", include_str!("../icons/phone.svg")),
-    Icon::svg("comment", include_str!("../icons/comment.svg")),
-    Icon::svg("commit", include_str!("../icons/commit.svg")),
-    Icon::svg("copy", include_str!("../icons/copy.svg")),
-    Icon::svg("delete", include_str!("../icons/delete.svg")),
-    Icon::svg("diff", include_str!("../icons/diff.svg")),
-    Icon::svg("find", include_str!("../icons/find.svg")),
-    Icon::svg("handoff", include_str!("../icons/handoff.svg")),
-    Icon::svg("laptop", include_str!("../icons/laptop.svg")),
-    Icon::svg("merge", include_str!("../icons/merge.svg")),
-    Icon::svg("move", include_str!("../icons/move.svg")),
-    Icon::svg("passed", include_str!("../icons/passed.svg")),
-    Icon::svg("pin", include_str!("../icons/pin.svg")),
-    Icon::svg("issue", include_str!("../icons/issue.svg")),
-    Icon::svg("issue-closed", include_str!("../icons/issue-closed.svg")),
-    Icon::svg("pull-request", include_str!("../icons/pull-request.svg")),
-    Icon::svg("regenerate", include_str!("../icons/regenerate.svg")),
-    Icon::svg("rename", include_str!("../icons/rename.svg")),
-    Icon::svg("theme", include_str!("../icons/theme.svg")),
-    Icon::svg("thought", include_str!("../icons/thought.svg")),
-    Icon::svg("account", include_str!("../icons/account.svg")),
-    Icon::svg("settings", include_str!("../icons/settings.svg")),
-    Icon::svg("bell", include_str!("../icons/bell.svg")),
-    Icon::svg("keyboard", include_str!("../icons/keyboard.svg")),
-    Icon::svg("terminal", include_str!("../icons/terminal.svg")),
-    Icon::svg("access", include_str!("../icons/access.svg")),
-    Icon::svg("attach", include_str!("../icons/attach.svg")),
-    Icon::svg("context", include_str!("../icons/context.svg")),
-    Icon::svg("done", include_str!("../icons/done.svg")),
-    Icon::svg("failed", include_str!("../icons/failed.svg")),
-    Icon::svg("send", include_str!("../icons/send.svg")),
-    Icon::svg("arrow-down", include_str!("../icons/arrow-down.svg")),
-    Icon::svg("attention", include_str!("../icons/attention.svg")),
-    Icon::svg("automations", include_str!("../icons/automations.svg")),
-    Icon::svg("branch", include_str!("../icons/branch.svg")),
-    Icon::svg("clock", include_str!("../icons/clock.svg")),
-    Icon::svg("compose", include_str!("../icons/compose.svg")),
-    Icon::svg("details", include_str!("../icons/details.svg")),
-    Icon::svg("down", include_str!("../icons/down.svg")),
-    Icon::svg("up", include_str!("../icons/up.svg")),
-    Icon::svg("eye", include_str!("../icons/eye.svg")),
-    Icon::svg("file", include_str!("../icons/file.svg")),
-    Icon::svg("code", include_str!("../icons/code.svg")),
-    Icon::svg("image", include_str!("../icons/image.svg")),
-    Icon::svg("markdown", include_str!("../icons/markdown.svg")),
-    Icon::svg("collapse-all", include_str!("../icons/collapse-all.svg")),
-    Icon::svg("left", include_str!("../icons/left.svg")),
-    Icon::svg("reload", include_str!("../icons/reload.svg")),
-    Icon::svg("info", include_str!("../icons/info.svg")),
-    Icon::svg("book", include_str!("../icons/book.svg")),
-    Icon::svg("hammer", include_str!("../icons/hammer.svg")),
-    Icon::svg("revert", include_str!("../icons/revert.svg")),
-    Icon::svg("open-file", include_str!("../icons/open-file.svg")),
-    Icon::svg("lock", include_str!("../icons/lock.svg")),
-    Icon::svg("forward", include_str!("../icons/forward.svg")),
-    Icon::svg("github", include_str!("../../../assets/brands/github.svg")),
-    Icon::svg("gitlab", include_str!("../../../assets/brands/gitlab.svg")),
-    Icon::svg("jira", include_str!("../../../assets/brands/jira.svg")),
-    Icon::svg("linear", include_str!("../../../assets/brands/linear.svg")),
-    Icon::svg("t3code", include_str!("../../../assets/brands/t3code.svg")),
-    Icon::svg("play", include_str!("../icons/play.svg")),
-    Icon::svg("pause", include_str!("../icons/pause.svg")),
-    Icon::svg("audio", include_str!("../icons/audio.svg")),
-    Icon::svg("test", include_str!("../icons/test.svg")),
-    Icon::svg("folder", include_str!("../icons/folder.svg")),
-    Icon::svg("group", include_str!("../icons/group.svg")),
-    Icon::svg("inbox", include_str!("../icons/inbox.svg")),
-    Icon::svg("machines", include_str!("../icons/machines.svg")),
-    Icon::svg("more", include_str!("../icons/more.svg")),
-    Icon::svg("panel", include_str!("../icons/panel.svg")),
-    Icon::svg("plus", include_str!("../icons/plus.svg")),
-    Icon::svg("right", include_str!("../icons/right.svg")),
-    Icon::svg("search", include_str!("../icons/search.svg")),
-    Icon::svg("settled", include_str!("../icons/settled.svg")),
-    Icon::svg("sidebar", include_str!("../icons/sidebar.svg")),
-    Icon::svg("snoozed", include_str!("../icons/snoozed.svg")),
-    Icon::svg("update", include_str!("../icons/update.svg")),
-    Icon::svg("usage", include_str!("../icons/usage.svg")),
-    Icon::svg("gauge", include_str!("../icons/gauge.svg")),
-    Icon::svg("working", include_str!("../icons/working.svg")),
-    Icon::svg(
-        "claude",
-        include_str!("../../../assets/providers/claude.svg"),
-    ),
+const WORKING_DOT_SCALE: f32 = 0.62;
+const ACTIVE_INACTIVE_SCALE: f32 = 0.88;
+
+struct IconEntry {
+    name: &'static str,
+    regular: Icon,
+    solid: Option<Icon>,
+}
+
+macro_rules! myna_icon {
+    ($name:literal) => {
+        IconEntry {
+            name: $name,
+            regular: Icon::svg($name, include_str!(concat!("../icons/regular/", $name, ".svg"))),
+            solid: Some(Icon::svg(
+                concat!($name, "-solid"),
+                include_str!(concat!("../icons/solid/", $name, ".svg")),
+            )),
+        }
+    };
+}
+
+macro_rules! myna_solid {
+    ($name:literal) => {
+        IconEntry {
+            name: $name,
+            regular: Icon::svg($name, include_str!(concat!("../icons/solid/", $name, ".svg"))),
+            solid: None,
+        }
+    };
+}
+
+macro_rules! brand_icon {
+    ($name:literal, $path:literal) => {
+        IconEntry {
+            name: $name,
+            regular: Icon::svg($name, include_str!($path)),
+            solid: None,
+        }
+    };
+}
+
+static ICONS: &[IconEntry] = &[
+    myna_icon!("steer"),
+    myna_icon!("queue"),
+    myna_icon!("sort"),
+    myna_icon!("filter"),
+    myna_icon!("accept-edits"),
+    myna_icon!("ask"),
+    myna_icon!("check"),
+    myna_icon!("full-access"),
+    myna_icon!("mode"),
+    myna_icon!("preset"),
+    myna_icon!("fast"),
+    myna_icon!("ultrafast"),
+    myna_icon!("ultracode"),
+    myna_icon!("grip"),
+    myna_icon!("hash"),
+    myna_icon!("extensions"),
+    brand_icon!("opencode", "../../../assets/providers/opencode.svg"),
+    brand_icon!("codex", "../../../assets/providers/codex.svg"),
+    brand_icon!("grokBuild", "../../../assets/providers/grok-build.svg"),
+    brand_icon!("gemini", "../../../assets/providers/gemini.svg"),
+    brand_icon!("goose", "../../../assets/providers/goose.svg"),
+    brand_icon!("qwen", "../../../assets/providers/qwen.svg"),
+    brand_icon!("kimi", "../../../assets/providers/kimi.svg"),
+    brand_icon!("mistral-vibe", "../../../assets/providers/mistral-vibe.svg"),
+    brand_icon!("auggie", "../../../assets/providers/auggie.svg"),
+    brand_icon!("copilot", "../../../assets/providers/copilot.svg"),
+    brand_icon!("kiro", "../../../assets/providers/kiro.svg"),
+    brand_icon!("fx", "../../../assets/providers/fx.svg"),
+    brand_icon!("pi", "../../../assets/providers/pi.svg"),
+    brand_icon!("muse", "../../../assets/providers/muse.svg"),
+    brand_icon!("ollama", "../../../assets/providers/ollama.svg"),
+    brand_icon!("openrouter", "../../../assets/providers/openrouter.svg"),
+    brand_icon!("acp", "../../../assets/providers/acp.svg"),
+    myna_icon!("unread"),
+    myna_icon!("agent"),
+    myna_icon!("bot"),
+    myna_icon!("circuitry"),
+    myna_icon!("close"),
+    myna_icon!("expand"),
+    myna_icon!("restore"),
+    myna_icon!("grid"),
+    myna_icon!("globe"),
+    myna_icon!("link"),
+    myna_icon!("phone"),
+    myna_icon!("comment"),
+    myna_icon!("chat"),
+    myna_icon!("commit"),
+    myna_icon!("copy"),
+    myna_icon!("delete"),
+    myna_icon!("diff"),
+    myna_icon!("find"),
+    myna_icon!("handoff"),
+    myna_icon!("laptop"),
+    myna_icon!("merge"),
+    myna_icon!("move"),
+    myna_icon!("passed"),
+    myna_icon!("pin"),
+    myna_icon!("issue"),
+    myna_icon!("issue-closed"),
+    myna_icon!("pull-request"),
+    myna_icon!("regenerate"),
+    myna_icon!("rename"),
+    myna_icon!("edit"),
+    myna_solid!("theme"),
+    myna_icon!("palette"),
+    myna_icon!("thought"),
+    myna_icon!("account"),
+    myna_icon!("settings"),
+    myna_icon!("bell"),
+    myna_icon!("keyboard"),
+    myna_icon!("terminal"),
+    myna_icon!("access"),
+    myna_icon!("attach"),
+    myna_icon!("context"),
+    myna_icon!("done"),
+    myna_icon!("failed"),
+    myna_icon!("send"),
+    myna_icon!("stop"),
+    myna_icon!("arrow-down"),
+    myna_solid!("attention"),
+    myna_icon!("automations"),
+    myna_icon!("branch"),
+    myna_icon!("clock"),
+    myna_icon!("compose"),
+    myna_icon!("details"),
+    myna_icon!("down"),
+    myna_icon!("up"),
+    myna_icon!("eye"),
+    myna_icon!("file"),
+    myna_icon!("code"),
+    myna_icon!("image"),
+    myna_icon!("markdown"),
+    myna_icon!("collapse-all"),
+    myna_icon!("left"),
+    myna_icon!("reload"),
+    myna_icon!("info"),
+    myna_icon!("book"),
+    myna_icon!("hammer"),
+    myna_icon!("build"),
+    myna_icon!("configure"),
+    myna_icon!("debug"),
+    myna_icon!("lint"),
+    myna_icon!("revert"),
+    myna_icon!("open-file"),
+    myna_icon!("lock"),
+    myna_icon!("forward"),
+    brand_icon!("github", "../../../assets/brands/github.svg"),
+    brand_icon!("gitlab", "../../../assets/brands/gitlab.svg"),
+    brand_icon!("jira", "../../../assets/brands/jira.svg"),
+    brand_icon!("linear", "../../../assets/brands/linear.svg"),
+    brand_icon!("t3code", "../../../assets/brands/t3code.svg"),
+    myna_icon!("play"),
+    myna_icon!("pause"),
+    myna_icon!("audio"),
+    myna_icon!("test"),
+    myna_icon!("folder"),
+    myna_icon!("group"),
+    myna_icon!("inbox"),
+    myna_icon!("machines"),
+    myna_icon!("more"),
+    myna_icon!("panel"),
+    myna_icon!("minus"),
+    myna_icon!("plus"),
+    myna_icon!("right"),
+    myna_icon!("search"),
+    myna_icon!("settled"),
+    myna_icon!("sidebar"),
+    myna_icon!("snoozed"),
+    myna_icon!("snooze"),
+    myna_icon!("update"),
+    myna_icon!("usage"),
+    myna_icon!("gauge"),
+    myna_solid!("working"),
+    brand_icon!("claude", "../../../assets/providers/claude.svg"),
 ];
 
+fn glyph_el(
+    entry: &'static IconEntry,
+    size: f32,
+    color: rune::Color,
+    hover_group_color: Option<rune::Color>,
+    active: Option<bool>,
+    reduced: bool,
+) -> rune::El {
+    if entry.name == "working" {
+        let mut dot = icon(&entry.regular, (size * WORKING_DOT_SCALE).round()).color(color);
+        if let Some(hover) = hover_group_color {
+            dot = dot.group_color(hover);
+        }
+        return row().w(size).h(size).center().shrink_by(0.).child(dot);
+    }
+    if let (Some(active), Some(solid)) = (active, &entry.solid) {
+        let fade: Anim = if reduced {
+            Anim::INSTANT
+        } else {
+            Curve::tween(0.16, Easing::EASE_OUT).into()
+        };
+        let pop: Anim = if reduced {
+            Anim::INSTANT
+        } else {
+            Spring::new(0.22, 0.12).into()
+        };
+        let mut regular_layer = icon(&entry.regular, size)
+            .color(color)
+            .absolute(0., 0.)
+            .opacity(if active { 0. } else { 1. })
+            .opacity_motion(fade)
+            .scale(if active { ACTIVE_INACTIVE_SCALE } else { 1. })
+            .scale_motion(pop);
+        let mut solid_layer = icon(solid, size)
+            .role("presentation")
+            .color(color)
+            .absolute(0., 0.)
+            .opacity(if active { 1. } else { 0. })
+            .opacity_motion(fade)
+            .scale(if active { 1. } else { ACTIVE_INACTIVE_SCALE })
+            .scale_motion(pop);
+        if let Some(hover) = hover_group_color {
+            regular_layer = regular_layer.group_color(hover);
+            solid_layer = solid_layer.group_color(hover);
+        }
+        return el()
+            .w(size)
+            .h(size)
+            .shrink_by(0.)
+            .children([regular_layer, solid_layer]);
+    }
+    let mut glyph = icon(&entry.regular, size).color(color);
+    if let Some(hover) = hover_group_color {
+        glyph = glyph.group_color(hover);
+    }
+    glyph
+}
+
 pub fn icon_names() -> impl Iterator<Item = &'static str> {
-    ICONS.iter().map(|icon| icon.name)
+    ICONS.iter().map(|entry| entry.name)
 }
 
 pub fn render(name: &str, size: f32, color: rune::Color) -> Option<rune::El> {
     ICONS
         .iter()
-        .find(|glyph| glyph.name == name)
-        .map(|glyph| icon(glyph, size).color(color))
+        .find(|entry| entry.name == name)
+        .map(|entry| glyph_el(entry, size, color, None, None, false))
 }
 
 pub fn node() -> HostNode {
     HostNode::new("icon", |args| {
         let name = args.string("name").ok_or("Missing icon name")?;
-        let glyph = ICONS
+        let entry = ICONS
             .iter()
-            .find(|icon| icon.name == name)
+            .find(|entry| entry.name == name)
             .or_else(|| {
                 args.string("fallback")
-                    .and_then(|name| ICONS.iter().find(|icon| icon.name == name))
+                    .and_then(|name| ICONS.iter().find(|entry| entry.name == name))
             })
             .ok_or_else(|| format!("Unknown icon {name}"))?;
         let size = args.number("size").ok_or("Missing icon size")? as f32;
@@ -183,7 +268,119 @@ pub fn node() -> HostNode {
             .string("color")
             .and_then(|name| args.palette(name))
             .ok_or("Unknown icon color")?;
-        Ok(icon(glyph, size).color(color))
+        let hover_group_color = args
+            .string("hoverGroupColor")
+            .and_then(|name| args.palette(name));
+        let active = args.data("active").and_then(|d| d.as_bool());
+        Ok(glyph_el(
+            entry,
+            size,
+            color,
+            hover_group_color,
+            active,
+            args.reduced_motion(),
+        ))
     })
-    .props(|key| matches!(key, "name" | "size" | "color" | "fallback"))
+    .props(|key| matches!(key, "name" | "size" | "color" | "fallback" | "active"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ICONS, glyph_el};
+    use rune::{Color, Env, Runtime};
+    use std::collections::HashSet;
+
+    #[test]
+    fn icons_have_unique_names_and_valid_view_boxes() {
+        let mut names = HashSet::new();
+        for entry in ICONS {
+            assert!(names.insert(entry.name), "duplicate icon {}", entry.name);
+            assert!(
+                entry.regular.view_box().is_some(),
+                "icon {} has missing or invalid viewBox",
+                entry.name
+            );
+            assert!(
+                !entry.regular.body.is_empty(),
+                "icon {} has empty regular body",
+                entry.name
+            );
+            if let Some(solid) = &entry.solid {
+                assert!(
+                    solid.view_box().is_some(),
+                    "solid icon {} has missing or invalid viewBox",
+                    entry.name
+                );
+                assert!(
+                    !solid.body.is_empty(),
+                    "solid icon {} has empty body",
+                    entry.name
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn active_icon_crossfades_from_regular_to_solid_and_respects_reduced_motion() {
+        let entry = ICONS.iter().find(|e| e.name == "inbox").unwrap();
+        let mut rt = Runtime::new(
+            (entry, false, false),
+            |&(entry, active, reduced), _| glyph_el(entry, 16., Color::WHITE, None, Some(active), reduced),
+            (64., 64.),
+            Env::new(true, 1.),
+        );
+        rt.frame(0.);
+        let icon_roles = rt
+            .elements()
+            .into_iter()
+            .filter(|e| e.role == "icon")
+            .count();
+        assert_eq!(icon_roles, 1, "active icon stack must expose one icon role");
+
+        rt.update(|state, _| state.1 = true);
+        rt.frame(0.05);
+        let mid: Vec<_> = rt
+            .elements()
+            .into_iter()
+            .filter(|e| matches!(e.role, "icon" | "presentation"))
+            .collect();
+        assert_eq!(mid.len(), 2);
+        assert!(
+            mid[0].opacity > 0. && mid[0].opacity < 1.,
+            "regular icon should crossfade mid-transition, got {}",
+            mid[0].opacity
+        );
+        assert!(
+            mid[1].opacity > 0. && mid[1].opacity < 1.,
+            "solid icon should fade in mid-transition, got {}",
+            mid[1].opacity
+        );
+
+        rt.frame(0.4);
+        let end: Vec<_> = rt
+            .elements()
+            .into_iter()
+            .filter(|e| matches!(e.role, "icon" | "presentation"))
+            .collect();
+        assert_eq!(end[0].opacity, 0.);
+        assert_eq!(end[1].opacity, 1.);
+
+        // Reduced motion snaps immediately.
+        let mut reduced = Runtime::new(
+            (entry, false, true),
+            |&(entry, active, reduced), _| glyph_el(entry, 16., Color::WHITE, None, Some(active), reduced),
+            (64., 64.),
+            Env::new(true, 1.),
+        );
+        reduced.frame(0.);
+        reduced.update(|state, _| state.1 = true);
+        reduced.frame(0.016);
+        let snapped: Vec<_> = reduced
+            .elements()
+            .into_iter()
+            .filter(|e| matches!(e.role, "icon" | "presentation"))
+            .collect();
+        assert_eq!(snapped[0].opacity, 0.);
+        assert_eq!(snapped[1].opacity, 1.);
+    }
 }

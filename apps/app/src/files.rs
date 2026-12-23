@@ -30,8 +30,27 @@ pub fn open_folder() -> HostNode {
 }
 
 const OPENABLE: [&str; 21] = [
-    "aac", "aiff", "avi", "flac", "m2t", "m2ts", "m4a", "m4v", "mkv", "mov", "mp3", "mp4", "oga",
-    "ogg", "ogv", "opus", "pdf", "wav", "weba", "webm", "webm-audio",
+    "aac",
+    "aiff",
+    "avi",
+    "flac",
+    "m2t",
+    "m2ts",
+    "m4a",
+    "m4v",
+    "mkv",
+    "mov",
+    "mp3",
+    "mp4",
+    "oga",
+    "ogg",
+    "ogv",
+    "opus",
+    "pdf",
+    "wav",
+    "weba",
+    "webm",
+    "webm-audio",
 ];
 
 pub fn open_media() -> HostNode {
@@ -159,7 +178,12 @@ pub fn pick_file() -> HostNode {
             },
         ))
     })
-    .props(|p| matches!(p, "onPick" | "title" | "directory" | "extensions" | "filterName"))
+    .props(|p| {
+        matches!(
+            p,
+            "onPick" | "title" | "directory" | "extensions" | "filterName"
+        )
+    })
 }
 
 pub fn pick_folder() -> HostNode {
@@ -197,9 +221,15 @@ pub fn pick_folder() -> HostNode {
     .props(|p| p == "onPick")
 }
 
+#[derive(Clone)]
+enum PickedItem {
+    Path(PathBuf),
+    Image { name: String, png: Vec<u8> },
+}
+
 #[derive(Default)]
 struct Batch {
-    paths: Vec<PathBuf>,
+    items: Vec<PickedItem>,
     bytes: Vec<u8>,
     generation: u64,
 }
@@ -207,7 +237,54 @@ struct Batch {
 #[derive(Clone, Default)]
 pub struct Picker(Arc<Mutex<Batch>>);
 
+pub fn clipboard_has_attachment(content: &rune::ClipboardContent) -> bool {
+    !content.files().is_empty() || clipboard_image_attachment(content).is_some()
+}
+
+fn clipboard_image_attachment(content: &rune::ClipboardContent) -> Option<&rune::ClipboardImage> {
+    let image = content.image()?;
+    let trimmed = content.text().trim();
+    if trimmed.is_empty() || content.url().is_some_and(|url| url == trimmed) {
+        Some(image)
+    } else {
+        None
+    }
+}
+
 impl Picker {
+    pub fn stage_paths(&self, paths: Vec<PathBuf>) -> (&'static str, Data) {
+        if paths.len() <= 100 {
+            let mut batch = self.0.lock().unwrap();
+            batch.generation += 1;
+            batch.items = paths.into_iter().map(PickedItem::Path).collect();
+            batch.bytes = vec![];
+            ("count", Data::Integer(batch.items.len() as i64))
+        } else {
+            (
+                "error",
+                Data::String("Choose up to 100 files at a time.".into()),
+            )
+        }
+    }
+
+    pub fn stage_clipboard(
+        &self,
+        content: &rune::ClipboardContent,
+    ) -> Option<(&'static str, Data)> {
+        if !content.files().is_empty() {
+            return Some(self.stage_paths(content.files().to_vec()));
+        }
+        let image = clipboard_image_attachment(content)?;
+        let mut batch = self.0.lock().unwrap();
+        batch.generation += 1;
+        batch.items = vec![PickedItem::Image {
+            name: "pasted-image.png".into(),
+            png: image.png().to_vec(),
+        }];
+        batch.bytes = vec![];
+        Some(("count", Data::Integer(1)))
+    }
+
     pub fn node(self) -> HostNode {
         HostNode::new("pickFiles", move |args| {
             let [child]: [El; 1] = std::mem::take(&mut args.children)
@@ -230,17 +307,7 @@ impl Picker {
                         move |window: &mut Window, answer, tx| {
                             let field = match answer {
                                 Ok(None) => return,
-                                Ok(Some(paths)) if paths.len() <= 100 => {
-                                    let mut batch = picker.0.lock().unwrap();
-                                    batch.generation += 1;
-                                    batch.paths = paths;
-                                    batch.bytes = vec![];
-                                    ("count", Data::Integer(batch.paths.len() as i64))
-                                }
-                                Ok(Some(_)) => (
-                                    "error",
-                                    Data::String("Choose up to 100 files at a time.".into()),
-                                ),
+                                Ok(Some(paths)) => picker.stage_paths(paths),
                                 Err(_) => (
                                     "error",
                                     Data::String("Could not open the file picker.".into()),
@@ -255,6 +322,37 @@ impl Picker {
         .props(|p| p == "onPick")
     }
 
+    pub fn drop_node(self) -> HostNode {
+        HostNode::new("dropFiles", move |args| {
+            let [child]: [El; 1] = std::mem::take(&mut args.children)
+                .try_into()
+                .map_err(|_| "Expected one child")?;
+            let Some(on_drop) = args.press_later("onDrop") else {
+                return Ok(child);
+            };
+            let on_hover = args.press_later("onHover");
+            let picker = self.clone();
+            let mut node = child.on_drop_files(
+                move |window: &mut Window, paths: &[PathBuf], tx: &mut rune::Tx| {
+                    if paths.is_empty() {
+                        return;
+                    }
+                    let field = picker.stage_paths(paths.to_vec());
+                    on_drop.run(window, tx, vec![field]);
+                },
+            );
+            if let Some(on_hover) = on_hover {
+                node = node.on_drop_hover(
+                    move |window: &mut Window, over: bool, tx: &mut rune::Tx| {
+                        on_hover.run(window, tx, vec![("active", Data::Bool(over))]);
+                    },
+                );
+            }
+            Ok(node)
+        })
+        .props(|p| matches!(p, "onDrop" | "onHover"))
+    }
+
     pub fn register(&self, host: &mut Host<'_>) -> JsResult<()> {
         let picker = self.clone();
         let read = host.async_function("readPicked", move |_, args, done| {
@@ -263,16 +361,20 @@ impl Picker {
                 .and_then(|v| v.as_f64())
                 .unwrap_or(f64::INFINITY) as usize;
             let picker = picker.clone();
-            let (path, generation) = {
+            let (item, generation) = {
                 let mut batch = picker.0.lock().unwrap();
                 batch.bytes = vec![];
-                (batch.paths.get(index).cloned(), batch.generation)
+                (batch.items.get(index).cloned(), batch.generation)
             };
             spawn_blocking(move || {
-                let result = path
-                    .as_deref()
+                let result = item
                     .ok_or("Choose the file again.".to_string())
-                    .and_then(read_file);
+                    .and_then(|item| match item {
+                        PickedItem::Path(path) => read_file(&path),
+                        PickedItem::Image { name, png } => {
+                            encode_attachment(&name, "image/png", png)
+                        }
+                    });
                 match result {
                     Ok((info, bytes)) => {
                         let mut batch = picker.0.lock().unwrap();
@@ -296,7 +398,7 @@ impl Picker {
             let Some(offset) = args.get(0).as_f64() else {
                 batch.generation += 1;
                 batch.bytes = vec![];
-                batch.paths.clear();
+                batch.items.clear();
                 return Ok(Val::UNDEFINED);
             };
             let start = offset as usize;
@@ -309,6 +411,29 @@ impl Picker {
         host.register_module("@unblock/pickedChunk", chunk);
         Ok(())
     }
+}
+
+fn encode_attachment(name: &str, mime: &str, bytes: Vec<u8>) -> Result<(Data, Vec<u8>), String> {
+    let (kind, limit) = if mime.starts_with("image/") {
+        ("image", 10)
+    } else {
+        ("file", 50)
+    };
+    let max = limit * 1024 * 1024;
+    if bytes.is_empty() || bytes.len() as u64 > max {
+        return Err(format!("Choose a nonempty {kind} up to {limit} MiB."));
+    }
+    use std::fmt::Write;
+    let mut digest = String::with_capacity(64);
+    for byte in Sha256::digest(&bytes) {
+        write!(digest, "{byte:02x}").unwrap();
+    }
+    Ok((
+        Data::from_json(
+            &serde_json::json!({"name":name,"mimeType":mime,"size":bytes.len(),"sha256":digest}),
+        ),
+        bytes,
+    ))
 }
 
 fn read_file(path: &Path) -> Result<(Data, Vec<u8>), String> {
@@ -360,20 +485,7 @@ fn read_file(path: &Path) -> Result<(Data, Vec<u8>), String> {
     }
     let mut bytes = Vec::with_capacity(opened.len() as usize);
     file.take(max + 1).read_to_end(&mut bytes).map_err(failed)?;
-    if bytes.is_empty() || bytes.len() as u64 > max {
-        return Err(invalid());
-    }
-    use std::fmt::Write;
-    let mut digest = String::with_capacity(64);
-    for byte in Sha256::digest(&bytes) {
-        write!(digest, "{byte:02x}").unwrap();
-    }
-    Ok((
-        Data::from_json(
-            &serde_json::json!({"name":name,"mimeType":mime,"size":bytes.len(),"sha256":digest}),
-        ),
-        bytes,
-    ))
+    encode_attachment(name, mime, bytes)
 }
 
 #[cfg(test)]
@@ -437,5 +549,75 @@ mod tests {
         }
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stage_clipboard_prefers_files_over_image_and_text_and_validates_limits() {
+        let picker = Picker::default();
+        let image = rune::ClipboardImage::from_rgba(1, 1, &[255, 0, 0, 255]).unwrap();
+
+        let with_files = rune::ClipboardContent::new("ignored.txt")
+            .with_files([PathBuf::from("/tmp/a.txt"), PathBuf::from("/tmp/b.txt")])
+            .with_image(image.clone());
+        assert!(clipboard_has_attachment(&with_files));
+        assert_eq!(
+            picker.stage_clipboard(&with_files),
+            Some(("count", Data::Integer(2)))
+        );
+
+        let too_many =
+            rune::ClipboardContent::new("").with_files(vec![PathBuf::from("/tmp/x"); 101]);
+        assert!(clipboard_has_attachment(&too_many));
+        assert_eq!(
+            picker.stage_clipboard(&too_many),
+            Some((
+                "error",
+                Data::String("Choose up to 100 files at a time.".into())
+            ))
+        );
+
+        let screenshot = rune::ClipboardContent::new("").with_image(image.clone());
+        assert!(clipboard_has_attachment(&screenshot));
+        assert_eq!(
+            picker.stage_clipboard(&screenshot),
+            Some(("count", Data::Integer(1)))
+        );
+
+        let url_image = rune::ClipboardContent::new("https://example.com/shot.png")
+            .with_url("https://example.com/shot.png")
+            .with_image(image.clone());
+        assert!(clipboard_has_attachment(&url_image));
+        assert_eq!(
+            picker.stage_clipboard(&url_image),
+            Some(("count", Data::Integer(1)))
+        );
+
+        let spreadsheet = rune::ClipboardContent::new("a\tb\n1\t2")
+            .with_html("<table><tr><td>a</td></tr></table>")
+            .with_image(image.clone());
+        assert!(!clipboard_has_attachment(&spreadsheet));
+        assert_eq!(picker.stage_clipboard(&spreadsheet), None);
+
+        let plain = rune::ClipboardContent::new("just text");
+        assert!(!clipboard_has_attachment(&plain));
+        assert_eq!(picker.stage_clipboard(&plain), None);
+
+        let (info, bytes) =
+            encode_attachment("pasted-image.png", "image/png", image.png().to_vec()).unwrap();
+        assert_eq!(bytes, image.png());
+        assert_eq!(info.get("name").as_str(), Some("pasted-image.png"));
+        assert_eq!(info.get("mimeType").as_str(), Some("image/png"));
+        assert_eq!(info.get("sha256").as_str().map(str::len), Some(64));
+
+        let empty_err = encode_attachment("pasted-image.png", "image/png", vec![]).unwrap_err();
+        assert!(empty_err.contains("nonempty image"), "got: {empty_err}");
+
+        let huge_err = encode_attachment(
+            "pasted-image.png",
+            "image/png",
+            vec![0u8; 10 * 1024 * 1024 + 1],
+        )
+        .unwrap_err();
+        assert!(huge_err.contains("up to 10 MiB"), "got: {huge_err}");
     }
 }

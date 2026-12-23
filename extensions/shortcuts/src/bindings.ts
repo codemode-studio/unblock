@@ -10,13 +10,11 @@ import {
   KeybindingWhenNode,
   MAX_KEYBINDINGS_COUNT,
   MODEL_PICKER_JUMP_KEYBINDING_COMMANDS,
-  type ResolvedKeybindingRule,
   THREAD_JUMP_KEYBINDING_COMMANDS,
 } from "@unblock/orchestration-contracts/keybindings";
 import {
   compileResolvedKeybindingRule,
   DEFAULT_KEYBINDINGS,
-  mergeWithDefaultKeybindings,
   parseKeybindingShortcut,
 } from "@unblock/orchestration-shared/keybindings";
 import * as Effect from "effect/Effect";
@@ -26,24 +24,29 @@ import * as Schema from "effect/Schema";
 export const Group = Schema.Literals(["navigation", "threads", "composer", "panel"]);
 export type Group = typeof Group.Type;
 
+type ExtraCommand = "inbox.toggle" | "machines.toggle";
+type ShortcutCommand = KeybindingCommand | ExtraCommand;
+
 interface Entry {
-  readonly id: KeybindingCommand;
+  readonly id: ShortcutCommand;
   readonly group: Group;
   readonly titleKey: string;
   readonly number?: number;
 }
 
-const entry = (id: KeybindingCommand, group: Group): Entry => ({
+const entry = (id: ShortcutCommand, group: Group): Entry => ({
   id,
   group,
   titleKey: `command.${id}`,
 });
 
-/** The T3 Code commands the desktop has an action for, in the order Settings lists them. */
+/** The commands the desktop has a shortcut action for, in the order Settings lists them. */
 export const catalog: ReadonlyArray<Entry> = [
   entry("commandPalette.toggle", "navigation"),
   entry("projectSearch.toggle", "navigation"),
   entry("sidebar.toggle", "navigation"),
+  entry("inbox.toggle", "navigation"),
+  entry("machines.toggle", "navigation"),
   entry("chat.new", "threads"),
   entry("chat.find", "threads"),
   entry("thread.previous", "threads"),
@@ -149,21 +152,32 @@ const keyText = (shortcut: KeybindingShortcut) =>
     shortcut.key === " " ? "space" : shortcut.key,
   ].join("+");
 
+interface ResolvedRule {
+  readonly command: string;
+  readonly shortcut: KeybindingShortcut;
+  readonly whenAst?: KeybindingWhenNode | undefined;
+}
+
 interface Compiled {
-  readonly command: KeybindingCommand;
+  readonly command: string;
   readonly key: string;
   readonly when: string | undefined;
-  readonly resolved: ResolvedKeybindingRule;
+  readonly resolved: ResolvedRule;
 }
 
 const decodeRule = Schema.decodeUnknownOption(KeybindingRule);
 
-const compiled = (resolved: ResolvedKeybindingRule): Compiled => ({
+const compiled = (resolved: ResolvedRule): Compiled => ({
   command: resolved.command,
   key: keyText(resolved.shortcut),
   when: resolved.whenAst === undefined ? undefined : whenText(resolved.whenAst),
   resolved,
 });
+
+const EXTRA_DEFAULTS: ReadonlyArray<StoredRule> = [
+  { key: "mod+i", command: "inbox.toggle", when: "!terminalFocus" },
+  { key: "mod+alt+m", command: "machines.toggle", when: "!terminalFocus" },
+];
 
 const unknownCommand = (command: string) =>
   `No command named ${command} takes a shortcut. List them with \`un run shortcuts.list\`.`;
@@ -191,11 +205,11 @@ const readByDesktop = (key: string) => [...key].length === 1 || NAMED_KEYS.inclu
 
 const compile = (rule: StoredRule): Compiled | string => {
   if (!supported.has(rule.command)) return unknownCommand(rule.command);
-  const decoded = decodeRule(rule);
+  const decoded = decodeRule({ ...rule, command: "sidebar.toggle" });
   const resolved = Option.isSome(decoded) ? compileResolvedKeybindingRule(decoded.value) : null;
   if (resolved !== null) {
     return readByDesktop(resolved.shortcut.key)
-      ? compiled(resolved)
+      ? compiled({ ...resolved, command: rule.command })
       : `${JSON.stringify(rule.key)} ends in a key the desktop cannot read. End it in a letter, a digit, a symbol or a key such as enter, escape, space, arrowup or f5.`;
   }
   return parseKeybindingShortcut(rule.key) === null
@@ -203,10 +217,16 @@ const compile = (rule: StoredRule): Compiled | string => {
     : `${JSON.stringify(rule.when)} is not a condition. Write one like !terminalFocus, or leave it out.`;
 };
 
-const defaults: ReadonlyArray<Compiled> = DEFAULT_KEYBINDINGS.flatMap((rule) => {
-  const resolved = supported.has(rule.command) ? compileResolvedKeybindingRule(rule) : null;
-  return resolved === null ? [] : [compiled(resolved)];
-});
+const defaults: ReadonlyArray<Compiled> = [
+  ...DEFAULT_KEYBINDINGS.flatMap((rule) => {
+    const resolved = supported.has(rule.command) ? compileResolvedKeybindingRule(rule) : null;
+    return resolved === null ? [] : [compiled(resolved)];
+  }),
+  ...EXTRA_DEFAULTS.flatMap((rule) => {
+    const result = compile(rule);
+    return typeof result === "string" ? [] : [result];
+  }),
+];
 
 const same = (left: Compiled, right: Compiled) =>
   left.command === right.command && left.key === right.key && left.when === right.when;
@@ -217,7 +237,7 @@ const stored = (rule: Compiled): StoredRule => ({
   ...(rule.when === undefined ? {} : { when: rule.when }),
 });
 
-const chord = ({ shortcut }: ResolvedKeybindingRule, mac: boolean) =>
+const chord = ({ shortcut }: ResolvedRule, mac: boolean) =>
   [
     shortcut.key,
     shortcut.metaKey || (shortcut.modKey && mac),
@@ -285,10 +305,10 @@ export const snapshot = (
   options: { readonly mac: boolean; readonly text: (key: string, number?: number) => string },
 ): Snapshot => {
   const { custom, issues } = split(rules);
-  const effective = mergeWithDefaultKeybindings(custom.map((rule) => rule.resolved))
-    .filter((rule) => supported.has(rule.command))
-    .map(compiled);
   const customized = new Set(custom.map((rule) => rule.command));
+  const effective = [...defaults.filter((rule) => !customized.has(rule.command)), ...custom].slice(
+    -MAX_KEYBINDINGS_COUNT,
+  );
   return {
     bindings: effective.map((rule) => ({
       ...stored(rule),

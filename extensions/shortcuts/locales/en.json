@@ -7,6 +7,8 @@
   "command.commandPalette.toggle": "Open command palette",
   "command.projectSearch.toggle": "Search threads",
   "command.sidebar.toggle": "Toggle sidebar",
+  "command.inbox.toggle": "Open inbox",
+  "command.machines.toggle": "Open machines",
   "command.rightPanel.toggle": "Toggle right panel",
   "command.chat.new": "New thread",
   "command.chat.find": "Find",

@@ -125,4 +125,55 @@ mod tests {
                 && e.text.as_deref() == Some("Focus works anywhere")
         }));
     }
+
+    #[test]
+    fn all_icons_render_visible_pixels() {
+        let spec = spec();
+        let mut rt = Runtime::new((spec.init)(), spec.view, (1200., 2800.), Env::new(true, 1.));
+        rt.poll = spec.poll;
+        rt.on_key = spec.on_key;
+        rt.frame(0.);
+        rt.click("docs-icons");
+        rt.frame(0.3);
+        let (w, h, rgba) = rt
+            .capture_subtree_pixels("window")
+            .expect("capture")
+            .to_rgba()
+            .expect("rgba");
+        let mut blank = Vec::new();
+        for name in unblock_app::icon_names() {
+            let key = format!("glyph-{name}");
+            let Some(tile) = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(&key)) else {
+                blank.push(format!("{name}: no tile"));
+                continue;
+            };
+            let prefix = format!("{}/", tile.path);
+            let Some(ic) = rt.elements().into_iter().find(|e| e.path.starts_with(&prefix) && e.role == "icon") else {
+                blank.push(format!("{name}: no icon element"));
+                continue;
+            };
+            let x0 = (ic.rect[0].floor().max(0.) as u32).min(w);
+            let y0 = (ic.rect[1].floor().max(0.) as u32).min(h);
+            let x1 = (ic.rect[0] + ic.rect[2]).ceil().min(w as f32) as u32;
+            let y1 = (ic.rect[1] + ic.rect[3]).ceil().min(h as f32) as u32;
+            let bg = {
+                let idx = (y0 as usize * w as usize + x0 as usize) * 4;
+                [rgba[idx], rgba[idx + 1], rgba[idx + 2]]
+            };
+            let mut lit = 0usize;
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    let idx = (y as usize * w as usize + x as usize) * 4;
+                    let diff = rgba[idx].abs_diff(bg[0]).max(rgba[idx + 1].abs_diff(bg[1])).max(rgba[idx + 2].abs_diff(bg[2]));
+                    if diff > 12 {
+                        lit += 1;
+                    }
+                }
+            }
+            if lit == 0 {
+                blank.push(format!("{name}: 0 lit pixels in rect {:?}", ic.rect));
+            }
+        }
+        assert!(blank.is_empty(), "blank icons: {blank:#?}");
+    }
 }

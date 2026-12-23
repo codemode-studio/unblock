@@ -387,7 +387,11 @@ fn live_pull_request_inline_review_checks_edit_merge_method_and_ci_artifacts() {
     rt.click("pr-edit-title");
     rt.paste(" and a title that goes on".repeat(12));
     rt.frame(0.1);
-    assert_eq!(element(&rt, "pr-edit-title").rect[3], one_line, "a long title stays on one line");
+    assert_eq!(
+        element(&rt, "pr-edit-title").rect[3],
+        one_line,
+        "a long title stays on one line"
+    );
     rt.click("pr-edit-save");
     rt.frame(0.2);
     let edit = invoked(&rx, "source-control.update");

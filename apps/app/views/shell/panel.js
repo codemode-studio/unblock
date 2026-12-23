@@ -17,10 +17,10 @@ const surfaces = [
   { kind: "browser", title: "Browser", symbol: "globe", key: "B" },
   { kind: "terminal", title: "Terminal", symbol: "terminal", key: "T" },
   { kind: "files", title: "Files", symbol: "folder", key: "F" },
-  { kind: "gallery", title: "Gallery", symbol: "image", key: "G" },
-  { kind: "diff", title: "Diff", symbol: "diff", key: "D" },
+  { kind: "diff", title: "Review", symbol: "diff", key: "R" },
   { kind: "pull-request", title: "Pull request", symbol: "pull-request", key: "P" },
   { kind: "linked", title: "Linked items", symbol: "link", key: "L" },
+  { kind: "gallery", title: "Gallery", symbol: "image", key: "G" },
   { title: "Device", symbol: "phone", key: "M" },
   { title: "Side chat", symbol: "comment", key: "S" },
 ];
@@ -296,7 +296,7 @@ function tabButton(panel, tab, maxW, onClose) {
             onPress: () => select(panel, tab),
           },
           [
-            icon(symbol, color, 14),
+            icon(symbol, color, 14, "grid", undefined, active),
             label(title, "control", {
               truncate: true,
               minW: 0,
@@ -603,6 +603,7 @@ function layout(
               key: "toggle",
               title: sidebar ? "Hide sidebar" : "Show sidebar",
               symbol: "sidebar",
+              active: sidebar,
               onPress: toggleSidebar,
             }),
           ]),

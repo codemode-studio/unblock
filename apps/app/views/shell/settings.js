@@ -316,7 +316,9 @@ function settingsTabs({ key, options, value, disabled = false, onChange }) {
           ...(disabled
             ? { disabled: true }
             : {
-                onPress: () => onChange(option.key),
+                onPress: () => {
+                  if (!selected) onChange(option.key);
+                },
                 focusable: true,
                 hoverTransition: 0.075,
               }),
@@ -364,7 +366,7 @@ function settingsNavItem({ key, title, symbol, active, onPress }) {
       press: "surface-press",
     },
     [
-      icon(symbol, active ? "text-strong" : "icon-base", 15),
+      icon(symbol, active ? "text-strong" : "icon-base", 15, "grid", undefined, active),
       label(title, "settingGroup", {
         weight: active ? 500 : 400,
         color: active ? "text-strong" : "text-weak",
@@ -589,7 +591,8 @@ module.exports = function createView({
     if (settings.remoteKey || settings.requested) return true;
     if (settings.target?.remote) return !settings.remote;
     if (!settings.scope) return false;
-    if (settings.scope.space === null) return !!settings.scope.listKey || !!settings.scope.failed;
+    if (settings.scope.space === null)
+      return !settings.userLocal && (!!settings.userRead || !!settings.scope.failed);
     return !settings.scope.items || !settings.scope.stream;
   }
 

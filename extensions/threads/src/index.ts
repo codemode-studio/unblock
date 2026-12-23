@@ -637,7 +637,7 @@ export default Extension.make({
       id: "providers",
       view: "threads.settings.providers",
       titleKey: "page.providers.title",
-      icon: "agent",
+      icon: "circuitry",
       navGroupKey: "navGroup.workspace",
       order: 25,
       scopes: ["user", "space", "machine"],

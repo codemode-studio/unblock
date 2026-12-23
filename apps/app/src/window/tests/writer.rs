@@ -20,7 +20,7 @@ fn open_writer() -> (Runtime<Window>, Receiver<Value>) {
         json!({
             "pages": [
                 {"id":"general","extensionId":"settings","title":"General","icon":"settings","order":10},
-                {"id":"providers","extensionId":"threads","title":"Providers","icon":"agent","navGroup":"Workspace","order":120}
+                {"id":"providers","extensionId":"threads","title":"Providers","icon":"circuitry","navGroup":"Workspace","order":120}
             ],
             "sections": [
                 {

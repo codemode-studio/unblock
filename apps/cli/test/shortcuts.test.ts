@@ -95,6 +95,18 @@ describe("keyboard shortcuts", () => {
     expect(of(listed, "commandPalette.toggle")).toEqual([
       { key: "mod+k", when: "!terminalFocus", source: "default", unassigned: false, conflicts: [] },
     ]);
+    expect(of(listed, "inbox.toggle")).toEqual([
+      { key: "mod+i", when: "!terminalFocus", source: "default", unassigned: false, conflicts: [] },
+    ]);
+    expect(of(listed, "machines.toggle")).toEqual([
+      {
+        key: "mod+alt+m",
+        when: "!terminalFocus",
+        source: "default",
+        unassigned: false,
+        conflicts: [],
+      },
+    ]);
     expect(of(listed, "projectSearch.toggle").map((each) => each.key)).toEqual(["mod+shift+f"]);
     expect(of(listed, "thread.jump.3")).toEqual([
       {

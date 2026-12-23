@@ -1022,11 +1022,16 @@ function composerDock() {
 }
 
 let glyphSize = "16";
+let glyphState = "Regular";
 let glyphQuery = "";
 function icons() {
   const matches = glyphs.filter((name) => name.toLowerCase().includes(glyphQuery.toLowerCase()));
+  const solid = glyphState === "Solid";
   return [
-    intro("Icons", "Click an icon to copy its view code."),
+    intro(
+      "Icons",
+      "Click an icon to copy its view code. Toggle Regular / Solid to preview the active transition.",
+    ),
     strip([
       col({ grow: 1 }, [
         ui.input({
@@ -1038,6 +1043,7 @@ function icons() {
           onChange: ({ text }) => (glyphQuery = text),
         }),
       ]),
+      choices("state", ["Regular", "Solid"], glyphState, (value) => (glyphState = value)),
       choices("size", ["14", "16", "20", "24"], glyphSize, (value) => (glyphSize = value)),
     ]),
     matches.length
@@ -1059,7 +1065,7 @@ function icons() {
                 radius: radius.lg,
               },
               [
-                icon(name, "icon-strong", Number(glyphSize)),
+                icon(name, "icon-strong", Number(glyphSize), "grid", undefined, solid),
                 label(name, "meta", { color: "text-weak", truncate: true }),
               ],
             ),

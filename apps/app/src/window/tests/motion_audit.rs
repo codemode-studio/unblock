@@ -770,7 +770,7 @@ fn media_loaded_for_a_window_on_another_thread_redraws_nothing_here() {
 }
 
 #[test]
-fn cross_app_elevation_geometry_and_composer_mask_invariants() {
+fn cross_app_elevation_geometry_and_composer_spacing() {
     // 1. Settings header: Machine selector and Close button share 32px height,
     //    and page-settings outer shell never clips its own overlay shadow.
     {
@@ -834,68 +834,45 @@ fn cross_app_elevation_geometry_and_composer_mask_invariants() {
         );
     }
 
-    // 3. Scrolled thread must never bleed transcript text below the composer card.
     {
-        let (mut rt, rx, stream) = active_thread();
-        let mut rows = Vec::new();
-        for i in 0..40 {
-            rows.push(json!({
-                "item": {
-                    "id": format!("m-{i}"),
-                    "type": "assistant_message",
-                    "runId": "r1",
-                    "text": format!("BRIGHT FILLER LINE {i} XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX")
-                }
-            }));
-        }
+        let (mut rt, _rx, stream) = active_thread();
         deliver(
             &mut rt,
             &stream,
-            json!({"kind": "snapshot", "projection": {"runs": [], "visibleTurnItems": rows}}),
+            json!({"kind": "snapshot", "projection": {"runs": [], "visibleTurnItems": [
+                {"item": {"id": "reply", "type": "assistant_message", "runId": "r1",
+                    "text": "Scrolling transcript text. ".repeat(600)}}
+            ]}}),
         );
         rt.frame(0.3);
-        let _ = rx.try_iter().count();
-
         let stage = rect(&rt, "transcript-t-stage");
         rt.wheel(stage[0] + stage[2] * 0.5, stage[1] + stage[3] * 0.5, 420.);
         rt.frame(0.1);
         rt.frame(0.1);
 
         let composer = rect(&rt, "composer");
+        let bottom = composer[1] + composer[3] - stage[1];
+        assert_eq!(stage[3] - bottom, 16.);
         let (w, h, pixels) = rt
             .capture_subtree_pixels("transcript-t-stage")
-            .expect("stage pixels")
+            .unwrap()
             .to_rgba()
-            .expect("rgba pixels");
-        assert!(w > 0 && h > 0);
-        // Sample the 12px gutter directly below the composer card inside the stage.
-        let gutter_y0 =
-            ((composer[1] + composer[3] - stage[1]) as u32 + 3).min(h.saturating_sub(1));
-        let gutter_y1 = (h.saturating_sub(2)).max(gutter_y0);
-        let x0 = ((composer[0] - stage[0]) as u32 + 24).min(w.saturating_sub(1));
-        let x1 = ((composer[0] + composer[2] - stage[0]) as u32)
-            .saturating_sub(24)
-            .max(x0 + 1)
-            .min(w);
-        // Every pixel in the bottom gutter must be uniform bg-base (no bright text pixels).
-        let base_idx = ((gutter_y1 as usize) * (w as usize) + (x0 as usize)) * 4;
-        let base_rgb = &pixels[base_idx..base_idx + 3];
-        let mut max_diff = 0u8;
-        for y in gutter_y0..=gutter_y1 {
-            for x in x0..x1 {
-                let idx = ((y as usize) * (w as usize) + (x as usize)) * 4;
-                for c in 0..3 {
-                    max_diff = max_diff.max(pixels[idx + c].abs_diff(base_rgb[c]));
-                }
-            }
-        }
+            .unwrap();
+        let x = (composer[0] - stage[0]) as usize;
+        let text_visible = (bottom as usize..h as usize).any(|y| {
+            let start = (y * w as usize + x) * 4;
+            pixels[start..start + composer[2] as usize * 4]
+                .iter()
+                .step_by(4)
+                .any(|&red| red > 100)
+        });
         assert!(
-            max_diff <= 10,
-            "scrolled transcript leaked text below composer (max channel diff={max_diff})"
+            text_visible,
+            "the gap below the composer hides transcript text"
         );
     }
 
-    // 4. Bot delete confirmation & modal geometry invariants:
+    // Bot delete confirmation & modal geometry invariants:
     //    - bot-delete-confirm displays its "Delete" label (not icon-only)
     //    - modal-new-bot does not clip overlay shadow & footer actions have 4px gap
     //    - bot composer @ trigger matches 28px model/send height

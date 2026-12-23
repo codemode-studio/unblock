@@ -844,6 +844,52 @@
       "source": "default",
       "unassigned": false,
       "conflicts": []
+    },
+    {
+      "key": "mod+i",
+      "command": "inbox.toggle",
+      "when": "!terminalFocus",
+      "shortcut": {
+        "key": "i",
+        "metaKey": false,
+        "ctrlKey": false,
+        "shiftKey": false,
+        "altKey": false,
+        "modKey": true
+      },
+      "whenAst": {
+        "type": "not",
+        "node": {
+          "type": "identifier",
+          "name": "terminalFocus"
+        }
+      },
+      "source": "default",
+      "unassigned": false,
+      "conflicts": []
+    },
+    {
+      "key": "mod+alt+m",
+      "command": "machines.toggle",
+      "when": "!terminalFocus",
+      "shortcut": {
+        "key": "m",
+        "metaKey": false,
+        "ctrlKey": false,
+        "shiftKey": false,
+        "altKey": true,
+        "modKey": true
+      },
+      "whenAst": {
+        "type": "not",
+        "node": {
+          "type": "identifier",
+          "name": "terminalFocus"
+        }
+      },
+      "source": "default",
+      "unassigned": false,
+      "conflicts": []
     }
   ],
   "commands": [
@@ -860,6 +906,16 @@
     {
       "id": "sidebar.toggle",
       "title": "Toggle sidebar",
+      "group": "navigation"
+    },
+    {
+      "id": "inbox.toggle",
+      "title": "Open inbox",
+      "group": "navigation"
+    },
+    {
+      "id": "machines.toggle",
+      "title": "Open machines",
       "group": "navigation"
     },
     {

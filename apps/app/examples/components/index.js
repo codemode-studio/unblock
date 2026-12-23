@@ -169,7 +169,7 @@ function navigation(chrome) {
     const selected = current === page;
     items.push(
       ui.item(page.key, page.title, selected, () => open(page), [
-        icon(page.symbol, selected ? "text-strong" : "icon-base", 15),
+        icon(page.symbol, selected ? "text-strong" : "icon-base", 15, "grid", undefined, selected),
         label(page.title, "body", {
           color: selected ? "text-strong" : "text-weak",
           weight: selected ? 500 : 400,

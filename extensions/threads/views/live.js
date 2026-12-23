@@ -483,7 +483,6 @@ function apply(item) {
     record.streaming = false;
     record.status = "completed";
   }
-  if (record.type === "reasoning") return false;
   return item.done ? true : { delta: id };
 }
 
@@ -2199,11 +2198,6 @@ function content(view, input, drawing) {
           dialog: rollbackDialog?.threadId === threadId ? rollbackDialog : null,
           notice: rollbackNotice?.threadId === threadId ? rollbackNotice : null,
           version: checkpointStore.version,
-          openDiff(turn) {
-            if (unavailable || !cwd) return;
-            requestedTurnDiff = { threadId, turn };
-            timeline.patch(threadId, { openPanel: "diff" });
-          },
           edit(target) {
             if (rewindBusy) return;
             rollbackDialog = { threadId, ...target, focusReturn: "rewind-" + target.messageItemId };
@@ -2552,10 +2546,22 @@ module.exports = {
       deletion = null;
     if (idle && !deletion && !edits.get(threadId)?.key) checkDelete(input.thread, folder, true);
     const check = deletion;
+    const latestChanges = ready
+      ? checkpoints.derive({ thread: selectedThread, runs, store: checkpointStore }).latest
+      : null;
+    const openDiff =
+      connected && folder
+        ? (turn) => {
+            requestedTurnDiff = { threadId, turn };
+            timeline.patch(threadId, { openPanel: "diff" });
+          }
+        : undefined;
     return header(view, { ...input, project }, machine, {
       details,
       scripts: input.terminal !== false && project?.scripts?.length ? project.scripts : [],
       notice: headerFeedback(threadId, connected),
+      changes: latestChanges,
+      onOpenDiff: openDiff,
       context: ready ? meter?.usage : null,
       canDelete: idle && !check?.deleted,
       deletion: check,

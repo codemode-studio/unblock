@@ -465,11 +465,7 @@ pub fn shutdown() {
     }
 }
 
-pub fn render_surface_card(
-    spec: SurfaceSpec,
-    palette: &theme::Palette,
-    expanded: bool,
-) -> El {
+pub fn render_surface_card(spec: SurfaceSpec, palette: &theme::Palette, expanded: bool) -> El {
     let get = |k: &str, fallback: &str| {
         palette
             .get(k)
@@ -792,11 +788,7 @@ fn key_to_cdp(event: &KeyEvent) -> Option<(String, String, Option<String>, i32)>
     }
 }
 
-fn render_full_surface(
-    spec: SurfaceSpec,
-    palette: &theme::Palette,
-    on_state: Option<Press>,
-) -> El {
+fn render_full_surface(spec: SurfaceSpec, palette: &theme::Palette, on_state: Option<Press>) -> El {
     let get = |k: &str, fallback: &str| {
         palette
             .get(k)

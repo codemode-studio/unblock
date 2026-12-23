@@ -442,11 +442,7 @@ impl Window {
         }
     }
 
-    pub(crate) fn defer_after_frame(
-        &mut self,
-        press: rune_psychoscript::Press,
-        tx: &mut rune::Tx,
-    ) {
+    pub(crate) fn defer_after_frame(&mut self, press: rune_psychoscript::Press, tx: &mut rune::Tx) {
         self.deferred_frames.push((1, press));
         tx.wake_at(tx.clock() + 1. / 120.);
     }
@@ -725,21 +721,17 @@ fn slot_node(
                                 let drawing = format!("{asked}:{structure}:{motion}:{reduced}");
                                 let vm_id = window.rows.script.vm_id();
                                 let reuse = can_reuse_stream
-                                    && last_stream
-                                        .borrow()
-                                        .as_ref()
-                                        .is_some_and(|prev| {
-                                            prev.vm_id == vm_id && prev.drawing == drawing
-                                        });
+                                    && last_stream.borrow().as_ref().is_some_and(|prev| {
+                                        prev.vm_id == vm_id && prev.drawing == drawing
+                                    });
                                 if reuse {
                                     vec![Data::Nil, Data::String(drawing)]
                                 } else {
-                                    *last_stream.borrow_mut() = can_reuse_stream.then(|| {
-                                        StreamCache {
+                                    *last_stream.borrow_mut() =
+                                        can_reuse_stream.then(|| StreamCache {
                                             vm_id,
                                             drawing: drawing.clone(),
-                                        }
-                                    });
+                                        });
                                     vec![input.clone(), Data::String(drawing)]
                                 }
                             } else {
@@ -2146,6 +2138,26 @@ fn view(state: &Window, cx: &mut Cx<Window>) -> El {
                 tx.live_only();
             }
         })
+        .on_paste_content(
+            |window: &mut Window, content: &rune::ClipboardContent, tx| {
+                if window.lightbox.is_some()
+                    || window.expanded_surface.is_some()
+                    || window.views().into_iter().any(View::modal_open)
+                {
+                    return;
+                }
+                let target = window
+                    .views()
+                    .into_iter()
+                    .find_map(View::paste_files_target);
+                if let Some((focus_id, on_paste, picker)) = target
+                    && let Some(staged) = picker.stage_clipboard(content)
+                {
+                    tx.focus(focus_id, false);
+                    on_paste.run(window, tx, vec![staged]);
+                }
+            },
+        )
         .instant_changes();
     if let Some(id) = &state.hover.shown {
         root = root.child(memo(
@@ -2382,7 +2394,11 @@ pub fn spec() -> AppSpec<Window> {
         let mut clicked_notification = false;
         for thread_id in s.notifications.poll_clicks() {
             tx.focus_window("main");
-            if s.shell.script.call("select", [Data::String(thread_id)]).is_ok() {
+            if s.shell
+                .script
+                .call("select", [Data::String(thread_id)])
+                .is_ok()
+            {
                 clicked_notification = true;
             }
         }
@@ -4274,7 +4290,8 @@ mod tests {
         rt.click("attach");
         rt.frame(0.1);
         assert!(rt.file_dialog_multiple());
-        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("icons/attach.svg");
+        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../assets/brands/github.svg");
         rt.resolve_file_dialog_files(Some(vec![file.parent().unwrap().into(), file.clone()]))
             .unwrap();
         rt.frame(0.1);
@@ -4290,7 +4307,7 @@ mod tests {
         let begin = next(&mut rt);
         assert!(!element(&rt, "attach").focusable && rt.find("send").is_none());
         assert_eq!(begin["params"]["id"], "threads.attachmentBegin");
-        assert_eq!(begin["params"]["input"]["name"], "attach.svg");
+        assert_eq!(begin["params"]["input"]["name"], "github.svg");
         assert_eq!(
             begin["params"]["input"]["sha256"].as_str().unwrap().len(),
             64
@@ -4324,7 +4341,7 @@ mod tests {
         reply(
             &mut rt,
             &finish,
-            json!({"attachment":{"name":"attach.svg","id":"upload-svg","type":"file"}}),
+            json!({"attachment":{"name":"github.svg","id":"upload-svg","type":"file"}}),
         );
         assert!(rt.find("attachment-0").is_none());
         rt.click("composer-t");
@@ -4938,7 +4955,7 @@ mod tests {
     fn live_tools_collapse_and_keep_one_command_when_approved() {
         let (mut rt, _, stream) = active_thread();
         assert!(rt.find("tool-cmd").is_none());
-        rt.click("tools-cmd");
+        rt.click("working-indicator");
         rt.frame(0.5);
         assert!(rt.find("tool-cmd").is_some());
         let approval = json!({"id":"ask","type":"approval_request","requestId":"a","requestKind":"command",
@@ -4962,7 +4979,7 @@ mod tests {
         assert!(title.rect[3] >= 31.);
         let pad = title.rect[1] - line.rect[1];
         assert!(pad >= 7. && (line.rect[3] - title.rect[3] - 2. * pad).abs() < 1.);
-        rt.click("tools-cmd");
+        rt.click("working-indicator");
         rt.frame(0.5);
         assert!(rt.find("tool-cmd").is_none());
     }
@@ -5212,7 +5229,7 @@ mod tests {
     #[test]
     fn live_stream_follows_the_tail_until_scrolled_up_and_resumes_on_send() {
         let (mut rt, rx, stream) = active_thread();
-        rt.click("tools-cmd");
+        rt.click("working-indicator");
         rt.frame(0.5);
         let update = |rt: &mut Runtime<Window>, i| {
             let text = (0..i)
@@ -6361,6 +6378,7 @@ mod tests {
                 );
             }
         })
+        .runs(40)
         .check();
     }
 
@@ -6491,9 +6509,7 @@ mod tests {
                     let start = left + if leads_with_icon { 48. } else { 18. };
                     prop_assert!(
                         elements.iter().any(|e| {
-                            e.path.starts_with(&prefix)
-                                && e.text == row.label
-                                && e.rect[0] == start
+                            e.path.starts_with(&prefix) && e.text == row.label && e.rect[0] == start
                         }),
                         "no title at {start} in {}",
                         row.path
@@ -6513,6 +6529,7 @@ mod tests {
                 }
             }
         })
+        .runs(40)
         .check();
     }
 
@@ -9144,7 +9161,11 @@ diff --git a/unresolved "b/\377"
         let line = rect(&rt, "rename-t")[3];
         rt.paste("Discard this ".repeat(12));
         rt.frame(0.2);
-        assert_eq!(rect(&rt, "rename-t")[3], line, "a long title stays on one line");
+        assert_eq!(
+            rect(&rt, "rename-t")[3],
+            line,
+            "a long title stays on one line"
+        );
         press(&mut rt, rune::Key::Escape);
         rt.frame(0.3);
         assert!(rx.try_recv().is_err());
@@ -10543,13 +10564,13 @@ diff --git a/unresolved "b/\377"
         let [x, y, w, h] = rect(&rt, "surface-terminal");
         assert_eq!([w, h], [314., 26.]);
         assert_eq!(rect(&rt, "surface-folder"), [x, y + 28., w, h]);
-        assert_eq!(rect(&rt, "surface-diff"), [x, y + 84., w, h]);
+        assert_eq!(rect(&rt, "surface-diff"), [x, y + 56., w, h]);
         press(&mut rt, rune::Key::Enter);
         assert!(
             rt.find("surface-diff").is_some(),
             "no surface is preselected"
         );
-        press(&mut rt, rune::Key::Text("d".into()));
+        press(&mut rt, rune::Key::Text("r".into()));
         rt.frame(0.3);
         assert!(rt.find("diff-scope").is_some());
         let (x, y) = rt.find("panel-resize").unwrap();

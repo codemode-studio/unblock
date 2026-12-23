@@ -279,7 +279,8 @@ fn next_upload(rt: &mut Runtime<Window>, rx: &Receiver<Value>, ready: &Receiver<
 }
 
 fn attach_svg(rt: &mut Runtime<Window>, rx: &Receiver<Value>, ready: &Receiver<()>) {
-    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("icons/attach.svg");
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../assets/brands/github.svg");
     rt.click("attach");
     rt.frame(0.1);
     rt.resolve_file_dialog_files(Some(vec![file])).unwrap();
@@ -292,7 +293,7 @@ fn attach_svg(rt: &mut Runtime<Window>, rx: &Receiver<Value>, ready: &Receiver<(
     reply(
         rt,
         &finish,
-        json!({"attachment":{"name":"attach.svg","id":"att-1","type":"file"}}),
+        json!({"attachment":{"name":"github.svg","id":"att-1","type":"file"}}),
     );
     assert!(rt.find("attachment-0").is_some());
     assert!(element(rt, "remove-attachment-0").focusable);
@@ -337,7 +338,8 @@ fn attachment_chips_stay_visible_while_busy() {
 
     rt.click("attach");
     rt.frame(0.1);
-    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("icons/attach.svg");
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../assets/brands/github.svg");
     rt.resolve_file_dialog_files(Some(vec![file])).unwrap();
     rt.frame(0.1);
     let begin2 = next_upload(&mut rt, &rx, &ready);
@@ -355,7 +357,7 @@ fn attachment_chips_stay_visible_while_busy() {
     reply(
         &mut rt,
         &finish2,
-        json!({"attachment":{"name":"attach.svg","id":"att-2","type":"file"}}),
+        json!({"attachment":{"name":"github.svg","id":"att-2","type":"file"}}),
     );
     assert!(rt.find("attachment-0").is_some() && rt.find("attachment-1").is_some());
 }
@@ -444,7 +446,8 @@ fn steer_and_queue_disable_when_composer_is_busy() {
             let _ = wake.send(());
         }))
     });
-    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("icons/attach.svg");
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../assets/brands/github.svg");
     rt.click("attach");
     rt.frame(0.1);
     rt.resolve_file_dialog_files(Some(vec![file])).unwrap();
@@ -479,7 +482,7 @@ fn steer_and_queue_disable_when_composer_is_busy() {
     reply(
         &mut rt,
         &finish,
-        json!({"attachment":{"name":"attach.svg","id":"att-run","type":"file"}}),
+        json!({"attachment":{"name":"github.svg","id":"att-run","type":"file"}}),
     );
     assert!(element(&rt, "send").focusable);
 }
@@ -2469,10 +2472,7 @@ flowchart LR
     // Toggle Wrap and Copy on the code block
     rt.click("a1-wrap-0");
     rt.frame(0.1);
-    assert_eq!(
-        element(&rt, "a1-wrap-0").label.as_deref(),
-        Some("Wrapped")
-    );
+    assert_eq!(element(&rt, "a1-wrap-0").label.as_deref(), Some("Wrapped"));
     assert_eq!(rect(&rt, "a1-wrap-0"), wrap);
 
     rt.click("a1-copy-code-0");
@@ -3614,7 +3614,12 @@ fn scroll_to_bottom_mid_stream_hides_button_and_resumes_following_without_bounci
     let (mut rt, _rx, stream) = active_thread();
     let update = |rt: &mut Runtime<Window>, count: usize| {
         let text = (1..=count)
-            .map(|n| format!("Paragraph {n}. {}", "Streaming details arrive continuously. ".repeat(5)))
+            .map(|n| {
+                format!(
+                    "Paragraph {n}. {}",
+                    "Streaming details arrive continuously. ".repeat(5)
+                )
+            })
             .collect::<Vec<_>>()
             .join("\n\n");
         deliver(
@@ -3641,7 +3646,10 @@ fn scroll_to_bottom_mid_stream_hides_button_and_resumes_following_without_bounci
     );
 
     let btn_rect = rect(&rt, "scroll-to-bottom");
-    let (bx, by) = (btn_rect[0] + btn_rect[2] * 0.5, btn_rect[1] + btn_rect[3] * 0.5);
+    let (bx, by) = (
+        btn_rect[0] + btn_rect[2] * 0.5,
+        btn_rect[1] + btn_rect[3] * 0.5,
+    );
     rt.pointer_down(bx, by);
     rt.pointer_up(bx, by);
     // Stream chunks arriving every ~112 ms at real 60 Hz frame steps (without click()'s synthetic settle).
@@ -3651,7 +3659,12 @@ fn scroll_to_bottom_mid_stream_hides_button_and_resumes_following_without_bounci
     for step in 0..15 {
         paragraphs += 3;
         let text = (1..=paragraphs)
-            .map(|n| format!("Paragraph {n}. {}", "Streaming details arrive continuously. ".repeat(5)))
+            .map(|n| {
+                format!(
+                    "Paragraph {n}. {}",
+                    "Streaming details arrive continuously. ".repeat(5)
+                )
+            })
             .collect::<Vec<_>>()
             .join("\n\n");
         let event = chunk(
@@ -3687,7 +3700,10 @@ fn scroll_to_bottom_mid_stream_hides_button_and_resumes_following_without_bounci
     rt.frame(0.5);
     assert!(element(&rt, "scroll-to-bottom").opacity > 0.99);
     let btn_rect = rect(&rt, "scroll-to-bottom");
-    let (bx, by) = (btn_rect[0] + btn_rect[2] * 0.5, btn_rect[1] + btn_rect[3] * 0.5);
+    let (bx, by) = (
+        btn_rect[0] + btn_rect[2] * 0.5,
+        btn_rect[1] + btn_rect[3] * 0.5,
+    );
     rt.pointer_down(bx, by);
     rt.pointer_up(bx, by);
     rt.frame(0.016);
@@ -3942,7 +3958,7 @@ fn persistent_drafts_validate_uploads_and_reconcile_sends_after_reopening() {
     reply(
         &mut rt,
         &check,
-        json!({"attachment":{"name":"attach.svg","id":"att-1","type":"file"}}),
+        json!({"attachment":{"name":"github.svg","id":"att-1","type":"file"}}),
     );
     assert!(rt.find("attachment-0").is_some());
     rt.click("send");
@@ -4188,7 +4204,7 @@ fn interrupted_upload_validation_keeps_the_draft_for_reconnect() {
     reply(
         &mut rt,
         &retry,
-        json!({"attachment":{"name":"attach.svg","id":"att-1"}}),
+        json!({"attachment":{"name":"github.svg","id":"att-1"}}),
     );
     assert!(rt.find("attachment-0").is_some() && rt.find("send").is_some());
 }
@@ -4314,7 +4330,19 @@ fn rewind_snapshot(rolled_back: bool) -> Value {
     json!({
         "kind": "snapshot",
         "projection": {
-            "thread": { "id": "t", "worktreePath": "/repo/.worktrees/t" },
+            "thread": {
+                "id": "t",
+                "worktreePath": "/repo/.worktrees/t",
+                "activeProviderThreadId": "pt1",
+                "providerInstanceId": "p1"
+            },
+            "providerThreads": [{
+                "id": "pt1",
+                "appThreadId": "t",
+                "providerInstanceId": "p1",
+                "updatedAt": "2026-12-23T12:00:00Z",
+                "contextUsage": { "usedTokens": 120000, "maxTokens": 200000 }
+            }],
             "runs": [
                 { "id": "r1", "ordinal": 1, "status": "completed" },
                 { "id": "r2", "ordinal": 2, "status": second }
@@ -4344,11 +4372,27 @@ fn a_turn_shows_its_changes_and_edit_from_here_confirms_before_rewinding() {
     rt.frame(0.3);
     let _ = rx.try_iter().collect::<Vec<_>>();
 
-    assert_eq!(
-        element(&rt, "checkpoint-diff-r1").label.as_deref(),
-        Some("View Turn 1 diff")
+    assert!(
+        rt.find("checkpoint-diff-r1").is_none() && rt.find("checkpoint-diff-r2").is_none(),
+        "turn changes belong in the header, not the transcript"
     );
-    assert!(shows(&rt, "1 file changed") && shows(&rt, "+2"));
+    let header_diff = element(&rt, "header-diff");
+    assert_eq!(header_diff.label.as_deref(), Some("View Turn 2 diff"));
+    assert!(!header_diff.raised, "header diff button must be ghosted");
+    assert!(!shows(&rt, "1 file changed"));
+    assert!(shows(&rt, "+1") && shows(&rt, "−1"));
+    let diff = rect(&rt, "header-diff");
+    let context = rect(&rt, "context");
+    let details = rect(&rt, "thread-details");
+    let panel = rect(&rt, "right-panel");
+    assert_eq!(diff[3], 28.);
+    let context_gap = diff[0] - (context[0] + context[2]);
+    let diff_gap = details[0] - (diff[0] + diff[2]);
+    let button_gap = panel[0] - (details[0] + details[2]);
+    assert!(
+        (context_gap - button_gap).abs() < 0.5 && (diff_gap - button_gap).abs() < 0.5,
+        "header spacing should match the buttons ({button_gap}): context={context_gap}, diff={diff_gap}"
+    );
 
     rt.click("rewind-u2");
     rt.frame(0.2);
@@ -4405,6 +4449,11 @@ fn a_turn_shows_its_changes_and_edit_from_here_confirms_before_rewinding() {
     assert!(rt.find("user-bubble-u2").is_none() && !shows(&rt, "Rewrote notes."));
     assert!(shows(&rt, "Wrote notes."));
     assert_eq!(
+        element(&rt, "header-diff").label.as_deref(),
+        Some("View Turn 1 diff")
+    );
+    assert!(shows(&rt, "+2"));
+    assert_eq!(
         element(&rt, "rollback-notice").label.as_deref(),
         Some("Rewound to Turn 1. Files restored")
     );
@@ -4433,6 +4482,155 @@ fn a_turn_shows_its_changes_and_edit_from_here_confirms_before_rewinding() {
         element(&rt, "rollback-notice").label.as_deref(),
         Some("Put back the files from before the rewind")
     );
+
+    rt.set_viewport((1280., 800.), 1.);
+    rt.click("right-panel");
+    rt.frame(0.5);
+    assert!(
+        rt.find("context").is_none() && rt.find("header-diff").is_some(),
+        "the changes stay one press away in the narrow header beside a panel"
+    );
+}
+
+#[test]
+fn live_work_keeps_progress_visible_and_scrolls_with_the_transcript() {
+    let (mut rt, _rx, stream) = active_thread();
+    let mut items: Vec<_> = (0..14).map(|i| json!({"item":{"id":format!("prior{i}"),"type":"assistant_message","runId":format!("old{i}"),"text":"Previous answer."}})).collect();
+    items.extend([
+        json!({"item":{"id":"u","type":"user_message","runId":"r","text":"Check the project"}}),
+        json!({"item":{"id":"a","type":"assistant_message","runId":"r","text":"I’ll check the build."}}),
+        json!({"item":{"id":"old","type":"reasoning","runId":"r","text":"Earlier thought"}}),
+    ]);
+    for i in 0..12 {
+        items.push(json!({"item":{"id":format!("cmd{i}"),"type":"command_execution","runId":"r","input":format!("cat file{i}"),"status":"completed"}}));
+    }
+    items.extend([
+        json!({"item":{"id":"new","type":"reasoning","runId":"r","text":"Checking dependencies"}}),
+        json!({"item":{"id":"test","type":"command_execution","runId":"r","input":"vp test","status":"running","startedAt":"2026-01-01T00:00:00Z"}}),
+    ]);
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","projection":{"thread":{"id":"t"},"runs":[{"id":"r","status":"running","startedAt":"2026-01-01T00:00:00Z"}],"visibleTurnItems":items}}),
+    );
+    rt.frame(0.3);
+    assert!(shows(&rt, "I’ll check the build."));
+    assert!(!shows(&rt, "Earlier thought"));
+    assert!(shows(&rt, "Checking dependencies"));
+    assert!(shows(&rt, "Running · vp test"));
+    rt.click("working-indicator");
+    rt.frame(0.2);
+    let log = rect(&rt, "work-log-working-r");
+    let composer = rect(&rt, "composer-area");
+    assert!(log[3] > 300.);
+    rt.wheel(log[0] + 50., composer[1] - 60., -2000.);
+    rt.frame(0.3);
+    let last = rect(&rt, "tool-test");
+    assert!(last[1] + last[3] <= composer[1]);
+    let heading = rect(&rt, "working-indicator");
+    rt.wheel(log[0] + 50., composer[1] - 60., 200.);
+    rt.frame(0.3);
+    let offset = rect(&rt, "working-indicator")[1] - heading[1];
+    assert!(offset > 5.);
+    assert!((rect(&rt, "tool-test")[1] - last[1] - offset).abs() < 1.);
+    assert!(rect(&rt, "tool-test")[1] > composer[1]);
+    assert_eq!(rect(&rt, "composer-area"), composer);
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"event","event":{"type":"turn-item.updated","payload":{"id":"test","type":"command_execution","runId":"r","input":"vp test","exitCode":1,"status":"completed","output":"test failed"}}}),
+    );
+    rt.frame(0.2);
+    assert!(rt.find("work-log-working-r").is_some());
+    rt.click("working-indicator");
+    rt.frame(0.2);
+    assert!(rt.find("tool-test").is_none());
+    assert!(rt.find("tool-cmd0").is_none());
+    rt.click("working-indicator");
+    rt.frame(0.2);
+    assert!(rt.find("tool-test").is_some());
+    assert!(shows(&rt, "exit 1"));
+}
+
+#[test]
+fn live_subagent_updates_and_opens_its_child_thread() {
+    let (mut rt, rx, stream) = active_thread();
+    let mut agent = json!({"id":"agent","type":"subagent","runId":"r","subagentId":"review","status":"running","prompt":"Review the changes","childThreadId":null});
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","projection":{"thread":{"id":"t"},"runs":[{"id":"r","status":"running","startedAt":"2026-01-01T00:00:00Z"}],"visibleTurnItems":[{"item":agent}]}}),
+    );
+    rt.frame(0.2);
+    assert!(!element(&rt, "subagent-agent").focusable);
+    agent["childThreadId"] = json!("child");
+    agent["status"] = json!("waiting");
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"event","event":{"type":"turn-item.updated","payload":agent}}),
+    );
+    rt.frame(0.2);
+    assert!(shows(&rt, "Waiting"));
+    rt.click("subagent-agent");
+    rt.frame(0.1);
+    rt.frame(0.1);
+    assert!(
+        rx.try_iter()
+            .any(|f| f["method"] == "stream.subscribe"
+                && f["params"]["input"]["threadId"] == "child")
+    );
+}
+
+#[test]
+fn transcript_rail_jumps_to_the_selected_prompt() {
+    let (mut rt, _rx, stream) = active_thread();
+    let items:Vec<_>=(0..16).flat_map(|i| [
+        json!({"item":{"id":format!("u{i}"),"runId":format!("r{i}"),"type":"user_message","text":format!("Review change {i}")}}),
+        json!({"item":{"id":format!("a{i}"),"runId":format!("r{i}"),"type":"assistant_message","text":"Changes reviewed.\n\nTests passed."}})
+    ]).collect();
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","projection":{"thread":{"id":"t"},"runs":[],"visibleTurnItems":items}}),
+    );
+    rt.frame(0.3);
+    let [x, y, w, h] = rect(&rt, "jump-u1");
+    rt.pointer_move(x + w / 2., y + h / 2.);
+    rt.frame(0.);
+    rt.frame(0.4);
+    assert_eq!(rt.help_tooltip().unwrap().0, "Review change 1");
+    let settle = |rt: &mut Runtime<Window>| {
+        for _ in 0..10 {
+            rt.frame(0.05);
+        }
+    };
+    for i in [1, 6, 1, 14, 1] {
+        rt.click(&format!("jump-u{i}"));
+        settle(&mut rt);
+        let bubble = element(&rt, &format!("user-bubble-u{i}"));
+        assert!(bubble.visible[3] > 5.);
+        assert!(bubble.rect[1] + bubble.rect[3] <= rect(&rt, "composer-area")[1]);
+    }
+    rt.click("scroll-to-bottom");
+    settle(&mut rt);
+    assert!(element(&rt, "user-bubble-u15").visible[3] > 5.);
+    rt.click("jump-u1");
+    settle(&mut rt);
+    assert!(element(&rt, "user-bubble-u1").visible[3] > 5.);
+    rt.wheel(800., 400., -5000.);
+    settle(&mut rt);
+    assert!(element(&rt, "user-bubble-u15").visible[3] > 5.);
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"event","event":{"type":"turn-item.updated","payload":{
+            "id":"u16","type":"user_message","runId":"r16","text":"Review the latest changes"
+        }}}),
+    );
+    settle(&mut rt);
+    let latest = rect(&rt, "user-bubble-u16");
+    assert!(latest[1] + latest[3] <= rect(&rt, "composer-area")[1]);
 }
 
 #[test]
@@ -4462,6 +4660,8 @@ fn a_finished_run_folds_its_work_and_shows_thoughts_outside_tool_cards() {
                 item("no","approval_request",json!({"requestId":"q","requestKind":"command","prompt":"Run `rm -rf dist`?"})),
                 item("c3","command_execution",json!({"input":"rm -rf build","providerTurnId":"turn","nativeItemRef":{"driver":"claude","nativeId":"c3","strength":"strong"}})),
                 item("a3","approval_request",json!({"requestId":"q3","requestKind":"command","prompt":"Run `rm -rf build`?","providerTurnId":"turn","nativeItemRef":{"driver":"claude","nativeId":"c3","strength":"strong"}})),
+                item("bad","command_execution",json!({"input":"vp lint","exitCode":1,"output":"lint failed"})),
+                item("bad-read","dynamic_tool",json!({"title":"Read MISSING.md","status":"failed","input":{"file_path":"MISSING.md"}})),
                 item("t2","reasoning",json!({"title":"Thinking","text":"Keep it brief.\n\nThen mention the phone app."})),
                 item("m2","assistant_message",json!({"text":"Unblock is a development environment."}))
             ]
@@ -4471,6 +4671,10 @@ fn a_finished_run_folds_its_work_and_shows_thoughts_outside_tool_cards() {
     assert!(shows(&rt, "Worked for 17s"));
     assert!(shows(&rt, "Unblock is a development environment."));
     assert!(!shows(&rt, "Reading the main docs."));
+    assert!(
+        rt.find("tool-bad").is_none() && rt.find("tool-bad-read").is_none(),
+        "failed commands and tool calls fold inside Worked for"
+    );
     for (id, command) in [("no", "rm -rf dist"), ("c3", "rm -rf build")] {
         assert_eq!(
             element(&rt, &format!("work-verb-{id}")).text.as_deref(),
@@ -4493,7 +4697,7 @@ fn a_finished_run_folds_its_work_and_shows_thoughts_outside_tool_cards() {
             .all(|e| !e.path.contains("/tool-card-") || !e.path.contains("thought-")),
         "a thought sits outside the tool card"
     );
-    assert!(shows(&rt, "Ran 1 command and read 1 file"));
+    assert!(shows(&rt, "Ran 2 commands and read 2 files"));
     assert!(shows(&rt, "Read the docs first."));
     let icon_and_text = |row: &str| {
         let inside = format!("/{row}/");
@@ -4511,7 +4715,13 @@ fn a_finished_run_folds_its_work_and_shows_thoughts_outside_tool_cards() {
     }
     rt.click("tools-c1");
     rt.frame(0.5);
-    assert!(rt.find("tool-c1").is_some() && rt.find("tool-c2").is_some());
+    assert!(
+        rt.find("tool-c1").is_some()
+            && rt.find("tool-c2").is_some()
+            && rt.find("tool-bad").is_some()
+            && rt.find("tool-bad-read").is_some()
+    );
+    assert!(shows(&rt, "exit 1"));
     assert!(!shows(&rt, "Then mention the phone app."));
     rt.click("thought-t2");
     rt.frame(0.5);
@@ -4527,7 +4737,10 @@ fn a_finished_run_folds_its_work_and_shows_thoughts_outside_tool_cards() {
         .filter(|e| e.text.is_some() && e.opacity > 0.01 && e.visible[3] > 0.)
         .filter_map(|e| e.text)
         .collect();
-    assert!(ghosts.is_empty(), "closed work covers the answer: {ghosts:?}");
+    assert!(
+        ghosts.is_empty(),
+        "closed work covers the answer: {ghosts:?}"
+    );
 }
 
 #[test]
@@ -4755,16 +4968,14 @@ fn a_diff_cut_at_its_limit_loads_the_files_it_left_out() {
                 json!({"sources":[source("b.ts", "second")]}),
             );
             rt.frame(0.3);
-            let last = rx.try_recv().expect("ask again for the file that did not fit");
+            let last = rx
+                .try_recv()
+                .expect("ask again for the file that did not fit");
             assert_eq!(
                 last["params"]["input"]["files"],
                 json!([{"path":"c.ts","previousPath":null,"sourceKind":"working-tree","changeType":"change"}])
             );
-            reply(
-                &mut rt,
-                &last,
-                json!({"sources":[source("c.ts", "third")]}),
-            );
+            reply(&mut rt, &last, json!({"sources":[source("c.ts", "third")]}));
         } else {
             receive(
                 &mut rt,
@@ -4844,4 +5055,293 @@ fn a_lost_message_refused_after_a_newer_one_was_sent_keeps_its_text() {
     rt.frame(0.1);
     assert_eq!(clipboard.content().unwrap().text(), "First message");
     assert!(rt.find("send-warning").is_none());
+}
+
+fn finish_upload(
+    rt: &mut Runtime<Window>,
+    rx: &Receiver<Value>,
+    ready: &Receiver<()>,
+    id: &str,
+    expected_name: &str,
+    expected_mime: &str,
+    expected_bytes: &[u8],
+) {
+    use base64::Engine;
+    let kind = if expected_mime.starts_with("image/") {
+        "image"
+    } else {
+        "file"
+    };
+    let begin = next_upload(rt, rx, ready);
+    assert_eq!(begin["params"]["id"], "threads.attachmentBegin");
+    assert_eq!(begin["params"]["input"]["name"], expected_name);
+    assert_eq!(begin["params"]["input"]["mimeType"], expected_mime);
+    assert_eq!(
+        begin["params"]["input"]["size"].as_u64(),
+        Some(expected_bytes.len() as u64)
+    );
+    reply(rt, &begin, json!({"attachmentId":id,"missing":[0]}));
+    let chunk_req = next_upload(rt, rx, ready);
+    assert_eq!(chunk_req["params"]["id"], "threads.attachmentChunk");
+    assert_eq!(
+        chunk_req["params"]["input"]["data"],
+        base64::engine::general_purpose::STANDARD.encode(expected_bytes)
+    );
+    reply(rt, &chunk_req, json!({"missing":0}));
+    let finish = next_upload(rt, rx, ready);
+    assert_eq!(finish["params"]["id"], "threads.attachmentFinish");
+    reply(
+        rt,
+        &finish,
+        json!({"attachment":{"name":expected_name,"id":id,"type":kind,"mimeType":expected_mime}}),
+    );
+}
+
+#[test]
+fn live_pasted_files_and_images_upload_from_focused_and_unfocused_composer() {
+    let (mut rt, rx) = live_runtime();
+    let (wake, ready) = channel();
+    rt.update(|s, _| {
+        s.rows.script.set_waker(Arc::new(move || {
+            let _ = wake.send(());
+        }))
+    });
+    let stream = connect(&mut rt, &rx);
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","projection":{"runs":[],"visibleTurnItems":[]}}),
+    );
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../assets/brands/github.svg");
+    let file_bytes = std::fs::read(&file).unwrap();
+
+    rt.click("composer-t");
+    rt.frame(0.1);
+    rt.paste_content(rune::ClipboardContent::new("github.svg").with_files([file.clone()]));
+    rt.frame(0.1);
+    finish_upload(
+        &mut rt,
+        &rx,
+        &ready,
+        "att-file",
+        "github.svg",
+        "application/octet-stream",
+        &file_bytes,
+    );
+    assert!(rt.find("attachment-0").is_some());
+    assert_eq!(
+        rt.state
+            .text_fields
+            .get("composer-t")
+            .map(|e| e.text.as_str())
+            .unwrap_or(""),
+        "",
+        "pasting a file must not paste its filename text"
+    );
+
+    rt.paste_content(rune::ClipboardContent::new("Please inspect these"));
+    rt.frame(0.1);
+    assert_eq!(
+        rt.state
+            .text_fields
+            .get("composer-t")
+            .map(|e| e.text.as_str()),
+        Some("Please inspect these")
+    );
+
+    let png = rune::ClipboardImage::from_rgba(
+        2,
+        2,
+        &[
+            255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 0, 255,
+        ],
+    )
+    .unwrap();
+    rt.paste_content(rune::ClipboardContent::new("").with_image(png.clone()));
+    rt.frame(0.1);
+    finish_upload(
+        &mut rt,
+        &rx,
+        &ready,
+        "att-img",
+        "pasted-image.png",
+        "image/png",
+        png.png(),
+    );
+    assert!(rt.find("attachment-0").is_some() && rt.find("attachment-1").is_some());
+
+    // Unfocused paste while viewing the thread attaches to the composer and focuses it.
+    rt.click("thread-options");
+    rt.frame(0.1);
+    rt.key(rune::Key::Escape.into());
+    rt.frame(0.1);
+    rt.update(|_, tx| tx.blur());
+    rt.frame(0.1);
+    rt.paste_content(rune::ClipboardContent::new("").with_files([file.clone()]));
+    rt.frame(0.1);
+    finish_upload(
+        &mut rt,
+        &rx,
+        &ready,
+        "att-unfocused",
+        "github.svg",
+        "application/octet-stream",
+        &file_bytes,
+    );
+    assert!(rt.find("attachment-2").is_some());
+
+    // Plain-text paste while unfocused does not hijack paste or call attachmentBegin.
+    rt.update(|_, tx| tx.blur());
+    rt.frame(0.1);
+    rt.paste_content(rune::ClipboardContent::new("stray text"));
+    rt.frame(0.1);
+    assert!(rx.try_recv().is_err());
+
+    // Open a modal (Settings): root paste must not attach files behind the modal.
+    workspace_action(&mut rt, "open-settings");
+    rt.frame(0.2);
+    rx.try_iter().for_each(drop);
+    rt.update(|_, tx| tx.blur());
+    rt.frame(0.1);
+    rt.paste_content(rune::ClipboardContent::new("").with_files([file]));
+    rt.frame(0.1);
+    assert!(
+        rx.try_recv().is_err(),
+        "modal must block unfocused file paste"
+    );
+    rt.key(rune::Key::Escape.into());
+    rt.frame(0.2);
+
+    rt.click("send");
+    rt.frame(0.1);
+    let send = rx.try_recv().unwrap();
+    assert_eq!(send["params"]["id"], "threads.send");
+    assert_eq!(send["params"]["input"]["text"], "Please inspect these");
+    assert_eq!(
+        send["params"]["input"]["attachments"],
+        json!(["att-file", "att-img", "att-unfocused"])
+    );
+}
+
+#[test]
+fn live_drag_and_drop_files_shows_overlay_and_attaches_on_draft_and_thread() {
+    let (mut rt, rx) = live_draft();
+    let (wake, ready) = channel();
+    rt.update(|s, _| {
+        s.rows.script.set_waker(Arc::new(move || {
+            let _ = wake.send(());
+        }))
+    });
+    rt.frame(0.016);
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../assets/brands/github.svg");
+    let file_bytes = std::fs::read(&file).unwrap();
+    let dir = file.parent().unwrap().to_path_buf();
+
+    let [dx, dy, dw, dh] = rect(&rt, "draft");
+    let draft_center = Some((dx + dw * 0.5, dy + dh * 0.5));
+    rt.drag_files(vec![file.clone()], draft_center);
+    rt.frame(0.1);
+    assert!(
+        rt.find("file-drop-overlay").is_some() && shows(&rt, "Drop files to attach"),
+        "dragging files over draft should show drop overlay"
+    );
+    rt.drag_files_leave();
+    rt.frame(0.1);
+    assert!(
+        rt.find("file-drop-overlay").is_none(),
+        "leaving window should hide drop overlay"
+    );
+
+    rt.drag_files(vec![file.clone()], draft_center);
+    rt.frame(0.1);
+    assert!(rt.find("file-drop-overlay").is_some());
+    rt.drop_files(vec![file.clone()], draft_center);
+    rt.frame(0.1);
+    assert!(
+        rt.find("file-drop-overlay").is_none(),
+        "dropping files should hide drop overlay"
+    );
+    finish_upload(
+        &mut rt,
+        &rx,
+        &ready,
+        "att-draft",
+        "github.svg",
+        "application/octet-stream",
+        &file_bytes,
+    );
+    assert!(rt.find("attachment-0").is_some());
+
+    // Switch to existing live thread and drop a folder + valid file together.
+    rt.click("t");
+    rt.frame(0.3);
+    let opened = rx
+        .try_iter()
+        .find(|v| v["method"] == "stream.subscribe")
+        .unwrap();
+    checkout_read(&rx, "/repo");
+    deliver(
+        &mut rt,
+        opened["id"].as_str().unwrap(),
+        json!({"kind":"snapshot","projection":{"runs":[],"visibleTurnItems":[]}}),
+    );
+    let [tx, ty, tw, th] = rect(&rt, "thread-t");
+    let thread_center = Some((tx + tw * 0.5, ty + th * 0.5));
+    rt.drag_files(vec![dir.clone(), file.clone()], thread_center);
+    rt.frame(0.1);
+    assert!(rt.find("file-drop-overlay").is_some());
+    rt.drop_files(vec![dir, file.clone()], thread_center);
+    rt.frame(0.1);
+    assert!(rt.find("file-drop-overlay").is_none());
+    finish_upload(
+        &mut rt,
+        &rx,
+        &ready,
+        "att-thread",
+        "github.svg",
+        "application/octet-stream",
+        &file_bytes,
+    );
+    assert!(rt.find("attachment-0").is_some());
+    assert_local_feedback(
+        &rt,
+        "attachment-error",
+        "Choose a regular file instead of brands",
+    );
+
+    // Dropping > 100 files reports an error in the dock and preserves existing attachments.
+    rt.drop_files(vec![file.clone(); 101], thread_center);
+    rt.frame(0.1);
+    assert_local_feedback(&rt, "attachment-error", "Choose up to 100 files at a time");
+    assert!(rt.find("attachment-0").is_some());
+
+    // A pending approval request replaces the composer and refuses drops.
+    let stream_id = opened["id"].as_str().unwrap();
+    deliver(
+        &mut rt,
+        stream_id,
+        json!({"kind":"event","event":{"type":"run.updated","payload":{"id":"r","ordinal":1,"status":"waiting"}}}),
+    );
+    deliver(
+        &mut rt,
+        stream_id,
+        json!({"kind":"event","event":{"type":"turn-item.updated","payload":{
+            "id":"ask-1",
+            "type":"approval_request",
+            "requestId":"req-1",
+            "requestKind":"command",
+            "prompt":"Run `git status`?",
+            "status":"waiting",
+            "runId":"r"
+        }}}),
+    );
+    assert!(rt.find("decide-accept").is_some());
+    rt.drag_files(vec![file.clone()], thread_center);
+    rt.frame(0.1);
+    assert!(rt.find("file-drop-overlay").is_none());
+    rt.drop_files(vec![file], thread_center);
+    rt.frame(0.1);
+    assert!(rx.try_recv().is_err());
 }

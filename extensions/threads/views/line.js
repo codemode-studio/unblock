@@ -55,6 +55,7 @@ module.exports = function render(
         grow: 1,
         truncate: true,
         color: selected ? "text-strong" : "text-weak",
+        hoverGroupColor: "text-strong",
       }),
       trailing && !actionsOpen ? hideOnHover([trailing]) : null,
     ],

@@ -152,7 +152,7 @@ const bots = {
 const settings = {
   local: [],
   userLocal: null,
-  userListKey: null,
+  userRead: null,
   localUi: { pages: [], sections: [] },
   links: [],
   target: null,
@@ -596,7 +596,7 @@ function pageActions() {
     pageAction("new-space", "New space", "plus", "spaces"),
     pageAction("spaces", "Manage spaces", "group"),
     pageAction("setup", "Open setup", "book"),
-    settingsAction("settings-providers", "Open providers", "cpu", "providers"),
+    settingsAction("settings-providers", "Open providers", "circuitry", "providers"),
     settingsAction("settings-appearance", "Open appearance", "palette", "themes"),
     settingsAction("settings-shortcuts", "Open keyboard shortcuts", "keyboard", "shortcuts"),
     settingsAction("settings-notifications", "Open notification settings", "bell", "notifications"),
@@ -1120,10 +1120,14 @@ function localHasSpaceOverride() {
 }
 
 function ensureUserLocal(force = false) {
-  if (!ctx.connected || settings.userListKey) return;
+  if (!ctx.connected || settings.userRead) return;
   if (!force && settings.userLocal) return;
   if (!force && !localHasSpaceOverride()) return;
-  settings.userListKey = invoke("settings.list", { layer: "user" });
+  settings.userRead = {
+    key: invoke("settings.list", { layer: "user" }),
+    local: settings.local,
+    defaults: settings.userLocal,
+  };
 }
 
 const MACHINE_LOCAL_SETTINGS = new Set([
@@ -1257,7 +1261,7 @@ function clearSettingsScope() {
   settings.remoteWriteFailed = false;
   settings.pageScopes.clear();
   settings.userLocal = null;
-  settings.userListKey = null;
+  settings.userRead = null;
   if (settings.scope?.stream) unsubscribe(settings.scope.stream, settings.scope.stream);
   settings.scope = null;
   settings.target = null;
@@ -1283,7 +1287,7 @@ function resetSettingsSession() {
   settings.remoteWriteFailed = false;
   settings.pageScopes.clear();
   settings.userLocal = null;
-  settings.userListKey = null;
+  settings.userRead = null;
   settings.scope = null;
   settings.target = null;
   settings.remote = null;
@@ -1365,7 +1369,6 @@ function applyPageScope(pageId, { forceUserLocal = false, prevScope } = {}) {
     settings.scope = {
       space: null,
       items: settings.userLocal ?? settings.local,
-      listKey: settings.userListKey,
     };
   } else {
     stopOtherSpaceStream(space.id);
@@ -1407,9 +1410,13 @@ function selectSettingsSpace(space) {
 
 function receiveSettingsScope(frame) {
   if (!frame.id) return false;
-  if (frame.id === settings.userListKey) {
-    settings.userListKey = null;
-    if (settings.scope?.space === null) settings.scope.listKey = null;
+  if (frame.id === settings.userRead?.key) {
+    const read = settings.userRead;
+    settings.userRead = null;
+    if (read.local !== settings.local || read.defaults !== settings.userLocal) {
+      ensureUserLocal(true);
+      return true;
+    }
     if (!Array.isArray(frame.result) || frame.result.some((entry) => entry.layer === "space")) {
       settings.error = rpc.reason(frame.error, "Unable to read settings for all spaces.");
       if (settings.scope?.space === null && !settings.userLocal) settings.scope.failed = true;
@@ -1613,7 +1620,6 @@ function applyMachineDefault(setting, target = settings.target) {
     }
   } else if (settings.scope?.space === null) {
     ensureUserLocal(true);
-    if (settings.scope) settings.scope.listKey = settings.userListKey;
   }
 }
 
@@ -2191,12 +2197,13 @@ function receive(frame) {
     }
     if (settings.scope?.space === null) {
       if (localHasSpaceOverride()) {
-        ensureUserLocal(true);
+        const needsDefaults = frame.result.some(
+          ({ item }) => item._tag === "Snapshot" || item.setting.layer === "space",
+        );
+        ensureUserLocal(needsDefaults);
         settings.scope.items = settings.userLocal ?? settings.local;
-        settings.scope.listKey = settings.userListKey;
       } else {
         settings.scope.items = settings.userLocal;
-        settings.scope.listKey = null;
       }
     }
     followTheme();
@@ -2243,10 +2250,8 @@ function receive(frame) {
         if (localHasSpaceOverride()) {
           settings.scope.items = settings.userLocal ?? settings.local;
           ensureUserLocal();
-          settings.scope.listKey = settings.userListKey;
         } else {
           settings.scope.items = settings.local;
-          settings.scope.listKey = null;
         }
       }
       followTheme();
@@ -2280,7 +2285,6 @@ function receive(frame) {
       } else if (originScope?.space === null) {
         if (result.layer === "space") {
           ensureUserLocal(true);
-          if (settings.scope?.space === null) settings.scope.listKey = settings.userListKey;
         } else {
           if (settings.userLocal) settings.userLocal = updateSetting(settings.userLocal, result);
           if (originScope.items) originScope.items = updateSetting(originScope.items, result);
@@ -2448,14 +2452,14 @@ function disconnect() {
   settings.stream = null;
   settings.subscribed = false;
   settings.userLocal = null;
-  settings.userListKey = null;
+  settings.userRead = null;
   settings.spaceCache.clear();
   settings.remoteCache.clear();
   settings.remoteWrites.clear();
   settings.remoteWriteFailed = false;
   if (settings.scope) {
     settings.editingId = null;
-    settings.scope.items = settings.scope.stream = settings.scope.listKey = null;
+    settings.scope.items = settings.scope.stream = null;
     settings.scope.reconnecting = true;
   }
   settings.listKey = null;

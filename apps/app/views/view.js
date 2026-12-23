@@ -105,9 +105,16 @@ function setExtensionIcons(icons) {
     icons.map(({ name, svg }) => [name, "data:image/svg+xml," + encodeURIComponent(svg)]),
   );
 }
-function icon(name, color = "icon-base", size = 16, fallback = "grid") {
+function icon(name, color = "icon-base", size = 16, fallback = "grid", hoverGroupColor, active) {
   const src = extensionIcons.get(name);
-  const glyph = ui.icon({ name, color, size, fallback });
+  const glyph = ui.icon({
+    name,
+    color,
+    size,
+    fallback,
+    ...(hoverGroupColor ? { hoverGroupColor } : {}),
+    ...(typeof active === "boolean" ? { active } : {}),
+  });
   return src ? ui.image({ src, size, radius: 0 }, [glyph]) : glyph;
 }
 
@@ -275,6 +282,10 @@ const shortcuts = {
   },
   snapshot: () => keymap.snapshot,
   keycaps,
+  caps(command) {
+    const shortcut = keymap.shortcuts.get(command);
+    return shortcut ? keycaps(shortcut) : [];
+  },
   label(command) {
     const shortcut = keymap.shortcuts.get(command);
     return shortcut ? keycaps(shortcut).join(platform.mac ? "" : " ") : "";
@@ -620,6 +631,7 @@ function iconButton({
   symbol,
   onPress,
   pressed,
+  active,
   color = pressed ? "icon-strong" : "icon-base",
   size = toolbarLayout.size,
   iconSize = size < 28 ? 14 : 16,
@@ -634,6 +646,8 @@ function iconButton({
   tooltipSide,
   tooltipKeys,
 }) {
+  const iconActive =
+    typeof active === "boolean" ? active : typeof pressed === "boolean" ? pressed : undefined;
   const node = ui.row(
     {
       key,
@@ -652,7 +666,7 @@ function iconButton({
       border,
       borderWidth,
     },
-    [icon(symbol, color, iconSize)],
+    [icon(symbol, color, iconSize, "grid", undefined, iconActive)],
   );
   const tipText = tip === false ? null : (tip ?? title);
   return withTooltip(node, tipText, { side: tooltipSide, keys: tooltipKeys });
@@ -1733,7 +1747,7 @@ function disclosureTitle(title, open) {
     open === undefined
       ? null
       : ui.row({ w: 10, h: 10, center: true, shrink: false, rotate: open ? 90 : 0 }, [
-          icon("right", "icon-weak", 10),
+          icon("right", "icon-weak", 10, "grid", "text-strong"),
         ]),
   ]);
 }
@@ -1752,7 +1766,10 @@ function sidebarHeading({ title, open, leading, trailing, end }, props = {}) {
     },
     [
       leading ? lead(leading) : null,
-      disclosureTitle(label(title, "section", { truncate: true }), open),
+      disclosureTitle(
+        label(title, "section", { truncate: true, hoverGroupColor: "text-strong" }),
+        open,
+      ),
       trailing,
       end,
     ],
@@ -1767,6 +1784,8 @@ function disclosure(key, title, count, open, leading) {
       enter: "none",
       exit: "none",
       focusable: true,
+      hoverGroup: true,
+      hoverTransition: 0.075,
       role: "button",
       label: title,
       radius: radius.lg,
@@ -2328,6 +2347,8 @@ module.exports = {
   menuItem,
   menuItems,
   menuDivider,
+  dotGrid: ui.dotGrid,
+  connector: ui.connector,
   progressRing: ui.progressRing,
   elapsed,
   fieldAction: ui.fieldAction,
@@ -2335,6 +2356,7 @@ module.exports = {
   copyText: ui.copyText,
   wrapAnywhere: ui.wrapAnywhere,
   pickFiles: ui.pickFiles,
+  dropFiles: ui.dropFiles,
   pickFile: ui.pickFile,
   pickFolder: ui.pickFolder,
   openFolder: ui.openFolder,

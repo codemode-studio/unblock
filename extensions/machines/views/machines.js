@@ -13,6 +13,8 @@ const {
   dialog,
   dialogActions,
   divider,
+  dotGrid,
+  connector,
   feedback,
   fieldError,
   icon,
@@ -48,11 +50,54 @@ const errors = {
   unlink: "Couldn’t remove the link.",
 };
 
+function pairingLink(urls, code) {
+  return (
+    "unblock://pair?" + urls.map((url) => "url=" + encodeURIComponent(url)).join("&") + "#" + code
+  );
+}
+
+function parseInvitation(text) {
+  const match = /^unblock:\/\/pair\?(url=[^&#\s]+(?:&url=[^&#\s]+)*)#([a-z0-9-]+)$/.exec(
+    text.trim(),
+  );
+  if (!match) return;
+  try {
+    const [url, ...alternates] = match[1]
+      .split("&")
+      .map((part) => decodeURIComponent(part.slice(4)));
+    return { url, alternates, code: match[2] };
+  } catch {
+    return;
+  }
+}
+
 function routeName(route) {
   if (route === "tailscale") return "Tailscale";
   if (route === "ssh") return "SSH";
   return route ? route[0].toUpperCase() + route.slice(1) : null;
 }
+
+function pairingMethod(address) {
+  if (!address) return "Linked";
+  const { route, url } = address;
+  if (route === "ssh") return "SSH";
+  const match = /^(wss?):\/\/(\[[^\]]+\]|[^/:]+)/i.exec(url);
+  if (!match) return route === "given" ? "Pairing link" : routeName(route);
+  const protocol = match[1].toLowerCase() === "wss" ? "HTTPS" : "HTTP";
+  const host = match[2].toLowerCase();
+  if (
+    route === "tailscale" ||
+    (route === "given" &&
+      (host.endsWith(".ts.net") ||
+        /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+$/.test(host) ||
+        host.startsWith("[fd7a:115c:a1e0:")))
+  )
+    return "Tailscale " + protocol;
+  return route === "given" || route === "direct" ? protocol : routeName(route);
+}
+
+const line = (left, top, w, tint, arrow, dashed = false) =>
+  connector({ pin: { left, top }, w, h: 1, tint, arrow, dashed });
 
 function count(n, noun) {
   return n + " " + noun + (n === 1 ? "" : "s");
@@ -97,7 +142,7 @@ function identityText(key, data, style = "card") {
 
 function addressRows(addresses) {
   return (addresses ?? []).map(({ url }, index) =>
-    label(url, "reference", { key: "machine-address-" + index, wrap: true }),
+    label(url, "reference", { key: "machine-address-" + index, wrap: true, w: "full" }),
   );
 }
 
@@ -118,10 +163,23 @@ function identity(item, inMap = false) {
           icon(accessMeta.symbol, accessMeta.warning ? "status-warning" : "icon-weak", 12),
           label(item.subtitle, "meta", { truncate: true, color: subColor }),
         ])
-      : label(inMap ? item.activity : item.subtitle, "meta", {
-          truncate: true,
-          color: item.expired ? "status-warning" : "text-weaker",
-        }),
+      : label(
+          inMap
+            ? [
+                item.type === "link" && !item.data.status && !item.expired
+                  ? item.route
+                  : item.activity,
+                item.last,
+              ]
+                .filter(Boolean)
+                .join(" · ")
+            : item.subtitle,
+          "meta",
+          {
+            truncate: true,
+            color: item.expired ? "status-warning" : "text-weaker",
+          },
+        ),
   ]);
 }
 
@@ -205,7 +263,7 @@ function stepRow(id, name, doing, entry, state, record, form) {
     found ? row({ w: "full", pl: 26, minW: 0 }, [found]) : null,
     failed
       ? row({ w: "full", pl: 26, pt: 3 }, [
-          label(record.problem?.message ?? form.error ?? "", "control", {
+          label(record?.problem?.message ?? form.error ?? "", "control", {
             key: "machines-ssh-error",
             wrap: true,
             grow: 1,
@@ -231,6 +289,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
   let shared = null;
   let error = null;
   let tab = "machines-list";
+  let zoom = null;
   let panel = null;
   let options = null;
   let removing = null;
@@ -459,7 +518,6 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
     options = null;
     panel =
       panel?.anchor === anchor ? null : { anchor, item, level: "read-only", visible: new Set() };
-    if (panel && anchor === "machines-ssh") panel.level = "full-access";
     if (panel && anchor === "machines-pair" && shared?.expiresAt > Date.now()) {
       panel.pairing = shared;
       panel.level = shared.level;
@@ -514,7 +572,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
         const { title, symbol, warning } = accessLevels[key];
         return { key, title, symbol, warning };
       });
-    return row({ w: "full", align: "center", gap: 10, shrink: false }, [
+    return col({ key: "machines-access", w: "full", align: "start", gap: 6, shrink: false }, [
       label("Access", "meta"),
       segments(
         choices,
@@ -567,12 +625,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
   }
 
   function shareDialog(chrome) {
-    const adding = panel.anchor === "machines-add";
-    const title = !adding
-      ? "Share " + machine.name
-      : panel.name
-        ? "Link " + panel.name
-        : "Add machine";
+    const title = "Share " + machine.name;
     const busy = !!pending || !!panel.enabling || !ctx.connected;
     const close = () => {
       if (!pending) dismiss();
@@ -614,18 +667,8 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
         ? []
         : entries.filter((r) => r.address && r.id !== "host" && r.id !== current.id);
     const urls = [endpoint, ...others.map((r) => r.address.url)].slice(0, SHARED_ADDRESSES);
-    const link =
-      valid && !changed && endpoint
-        ? "unblock://pair?" +
-          urls.map((url) => "url=" + encodeURIComponent(url)).join("&") +
-          "#" +
-          invitation.code
-        : null;
+    const link = valid && !changed && endpoint ? pairingLink(urls, invitation.code) : null;
     const waiting = endpoint && !link && !form.error && !form.stopped;
-    function connect() {
-      if (busy) return;
-      run("link", { link: (form.text ?? "").trim() });
-    }
     const copy = (id, name, text, look) =>
       copyText({ text }, [
         button({
@@ -773,7 +816,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
         modalKey: "machines-share",
         key: "machine-popover",
         title,
-        width: adding ? Math.min(width, 460) : width,
+        width,
         maxH: chrome.height - 40,
         focusReturn: form.anchor,
         closeKey: "machine-close",
@@ -793,45 +836,14 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
               })
             : null,
         scrollY: true,
-        footer: adding
-          ? [
-              button({
-                key: "machines-connect",
-                title: "Connect",
-                primary: true,
-                compact: true,
-                disabled: busy || !form.text,
-                onPress: connect,
-              }),
-            ]
-          : undefined,
       },
-      adding
-        ? [
-            textInput({
-              id: "machine-invite",
-              name: "Pairing link",
-              placeholder: "Paste a pairing link",
-              transient: true,
-              value: form.text ?? "",
-              autoFocus: true,
-              keepText: true,
-              error: form.error,
-              onChange: ({ text }) => {
-                form.text = text;
-                form.error = null;
-              },
-              onSubmit: connect,
-              onEscape: close,
-            }),
-          ]
-        : [
-            accessFact(undefined, true),
-            width < 510
-              ? col({ w: "full", gap: 10, align: "center" }, [routes, qr])
-              : row({ w: "full", gap: 16, align: "center", shrink: false }, [routes, qr]),
-            fieldError("machines-share-error", form.error),
-          ],
+      [
+        accessFact(undefined, true),
+        width < 510
+          ? col({ w: "full", gap: 10, align: "center" }, [routes, qr])
+          : row({ w: "full", gap: 16, align: "center", shrink: false }, [routes, qr]),
+        fieldError("machines-share-error", form.error),
+      ],
     );
   }
 
@@ -843,72 +855,211 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
   ];
   const DONE_WORD = { fresh: "is linked", update: "is updated", current: "is current" };
 
-  function sshDialog(chrome) {
+  function setupDialog(chrome) {
     const form = panel;
-    const host = (form.text ?? "").trim();
-    const running = !!pending && pending.panel === form;
-    const busy = running || !ctx.connected;
-    const latest = form.host ? hosts.get(form.host) : undefined;
-    const record = latest && latest.updatedAt >= (form.startedAt ?? 0) ? latest : undefined;
-    function setUp() {
-      if (busy || !host || pending) return;
-      form.host = host;
-      form.done = null;
+    const ssh = !!form.ssh;
+    const running = pending?.panel === form;
+    const busy = !!pending || !ctx.connected;
+    const width = Math.min(560, chrome.width - 40);
+    const address = (form.host ?? "").trim();
+    const username = (form.user ?? "").trim();
+    const port = (form.port ?? "").trim();
+    const host = (username ? username + "@" : "") + address + (port ? ":" + port : "");
+    const url = (form.url ?? "").trim();
+    const code = (form.code ?? "").trim();
+    const ready = ssh ? address : url && code;
+    function close() {
+      if (!running || ssh) dismiss();
+    }
+    function submit() {
+      if (busy || !ready) return;
+      if (!ssh) {
+        const link = pairingLink([url, ...(form.alternates ?? [])], code);
+        run("link", form.relink ? { link, name: form.name } : { link });
+        return;
+      }
+      if (port && (!/^[1-9]\d{0,4}$/.test(port) || Number(port) > 65535)) {
+        form.error = "Enter a port from 1 to 65535.";
+        return;
+      }
+      if (username && (!/^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/.test(username) || address.includes("@"))) {
+        form.error = "Enter the username separately from the SSH host.";
+        return;
+      }
       form.error = null;
       form.startedAt = Date.now();
       if (!hostsKey) hostsKey = subscribe("ssh.hosts", {});
       pending = {
-        id: invoke("ssh.provision", { host, level: form.level }),
+        id: invoke("ssh.provision", { host }),
         action: "provision",
         panel: form,
       };
     }
-    const started = running || form.done || form.error;
+    function field(key, id, name, placeholder, layout = { w: "full" }) {
+      return col({ key: id + "-group", ...layout, gap: 6, shrink: false }, [
+        label(name, "meta"),
+        textInput({
+          id,
+          name,
+          placeholder,
+          transient: true,
+          value: form[key] ?? "",
+          valueVersion: ssh ? undefined : (form.version ?? 0),
+          autoFocus: key === "host" || key === "url",
+          keepText: true,
+          onChange: ({ text }) => {
+            form.error = null;
+            const invitation = !ssh && parseInvitation(text);
+            if (invitation) {
+              Object.assign(form, invitation);
+              form.version = (form.version ?? 0) + 1;
+            } else {
+              form[key] = text;
+              if (key === "url") form.alternates = [];
+            }
+          },
+          onSubmit: submit,
+          onEscape: close,
+        }),
+      ]);
+    }
+    function pairingFields() {
+      const narrow = width < 460;
+      const layout = narrow ? col : row;
+      return layout({ key: "machines-pairing-fields", w: "full", gap: 12, shrink: false }, [
+        field(
+          "url",
+          "machine-invite",
+          "URL",
+          "ws://studio.example.com:7300/ws",
+          narrow ? undefined : { w: 0, grow: 1 },
+        ),
+        field("code", "machines-code", "Pairing code", "ui1-…", narrow ? undefined : { w: 160 }),
+      ]);
+    }
+    function method(id, title, symbol) {
+      const selected = (id === "ssh") === ssh;
+      return row(
+        {
+          key: "machines-method-" + id,
+          role: "radio",
+          label: title,
+          selected,
+          focusable: !busy,
+          grow: 1,
+          w: 0,
+          h: 56,
+          px: 12,
+          align: "center",
+          gap: 10,
+          radius: radius.lg,
+          border: selected ? "border-focus" : "border-base",
+          borderWidth: 1,
+          fill: selected ? "surface-2" : undefined,
+          hover: "surface-hover",
+          onPress: busy
+            ? undefined
+            : () => {
+                form.ssh = id === "ssh";
+                form.error = null;
+              },
+        },
+        [
+          tile(symbol),
+          label(title, "control", { grow: 1, truncate: true }),
+          selected ? icon("check", "text-interactive", 14) : null,
+        ],
+      );
+    }
+    const base = {
+      modalKey: "machines-setup",
+      key: "machine-popover",
+      width,
+      maxH: chrome.height - 40,
+      focusReturn: form.anchor,
+      closeKey: "machine-close",
+      onDismiss: close,
+      scrollY: true,
+    };
+    if (!form.startedAt) {
+      return dialog(
+        {
+          ...base,
+          title: form.name ? "Link " + form.name : "Set up machine",
+          footer: [
+            button({
+              key: ssh ? "machines-ssh-start" : "machines-connect",
+              title: ssh ? "Set up" : "Connect",
+              primary: true,
+              compact: true,
+              disabled: busy || !ready,
+              onPress: submit,
+            }),
+          ],
+        },
+        [
+          form.name
+            ? null
+            : row({ w: "full", gap: 10, shrink: false }, [
+                method("link", "Pairing link", "link"),
+                method("ssh", "SSH", "terminal"),
+              ]),
+          label(
+            ssh
+              ? "New SSH links give this computer full access to the remote machine."
+              : "Paste a link from Machines → Share to fill both fields.",
+            "hint",
+            { wrap: true },
+          ),
+          ssh
+            ? field("host", "machines-ssh-host", "SSH host or alias", "studio.example.com")
+            : null,
+          ssh
+            ? row({ key: "machines-ssh-login", w: "full", gap: 12, shrink: false }, [
+                field("user", "machines-ssh-user", "Username", "alex", { w: 0, grow: 1 }),
+                field("port", "machines-ssh-port", "Port", "22", { w: 104 }),
+              ])
+            : pairingFields(),
+          fieldError("machines-setup-error", form.error),
+        ],
+      );
+    }
+    const latest = hosts.get(host);
+    const record = latest && latest.updatedAt >= form.startedAt ? latest : undefined;
     const ran = record?.run ?? [];
     const failedStep =
       !running && !form.done ? (record?.problem?.step ?? (form.error ? "check" : null)) : null;
     const change = record?.change;
     const title = form.done
-      ? form.host + " " + (DONE_WORD[change] ?? "is linked")
+      ? host + " " + (DONE_WORD[change] ?? "is linked")
       : running
-        ? (change === "update" ? "Updating " : "Setting up ") + form.host
-        : form.error
-          ? (change === "update" ? "Update " : "Set up ") + form.host
-          : "Set up over SSH";
+        ? (change === "update" ? "Updating " : "Setting up ") + host
+        : (change === "update" ? "Update " : "Set up ") + host;
     const final = record?.problem?.reason === "platform";
-    const steps = started
-      ? col(
-          { key: "machines-ssh-steps", w: "full", shrink: false },
-          SETUP_STEPS.map(([id, name, doing]) => {
-            const entry = ran.find((each) => each.step === id);
-            const state =
-              failedStep === id
-                ? "failed"
-                : entry?.endedAt !== undefined
-                  ? "done"
-                  : entry
-                    ? running
-                      ? "doing"
-                      : "todo"
-                    : running && !record && id === "check"
-                      ? "doing"
-                      : "todo";
-            return stepRow(id, name, doing, entry, state, record ?? { level: form.level }, form);
-          }),
-        )
-      : null;
+    const steps = col(
+      { key: "machines-ssh-steps", w: "full", shrink: false },
+      SETUP_STEPS.map(([id, name, doing]) => {
+        const entry = ran.find((each) => each.step === id);
+        const state =
+          failedStep === id
+            ? "failed"
+            : entry?.endedAt !== undefined
+              ? "done"
+              : entry
+                ? running
+                  ? "doing"
+                  : "todo"
+                : running && !record && id === "check"
+                  ? "doing"
+                  : "todo";
+        return stepRow(id, name, doing, entry, state, record, form);
+      }),
+    );
     return dialog(
       {
-        modalKey: "machines-ssh",
-        key: "machine-popover",
+        ...base,
         title,
         leadingHeader: form.done ? icon("passed", "status-success", 14) : undefined,
-        width: Math.min(460, chrome.width - 40),
-        maxH: chrome.height - 40,
-        focusReturn: form.anchor,
-        closeKey: "machine-close",
-        onDismiss: dismiss,
-        scrollY: true,
         footer: [
           form.done
             ? button({
@@ -918,54 +1069,24 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
                 compact: true,
                 onPress: dismiss,
               })
-            : running
+            : running || final
               ? button({
                   key: "machines-ssh-close",
                   title: "Close",
                   compact: true,
                   onPress: dismiss,
                 })
-              : final
-                ? button({
-                    key: "machines-ssh-close",
-                    title: "Close",
-                    compact: true,
-                    onPress: dismiss,
-                  })
-                : button({
-                    key: "machines-ssh-start",
-                    title: form.error ? "Try again" : "Set up",
-                    primary: true,
-                    compact: true,
-                    disabled: busy || !host,
-                    onPress: setUp,
-                  }),
+              : button({
+                  key: "machines-ssh-start",
+                  title: "Try again",
+                  primary: true,
+                  compact: true,
+                  disabled: busy,
+                  onPress: submit,
+                }),
         ],
       },
-      [
-        started
-          ? running
-            ? row({ w: "full", pb: 4 }, [levelFact(form.level, "machines-ssh-level")])
-            : null
-          : textInput({
-              id: "machines-ssh-host",
-              name: "SSH host",
-              placeholder: "A host from your SSH config, or user@address",
-              transient: true,
-              value: form.text ?? "",
-              autoFocus: true,
-              keepText: true,
-              onChange: ({ text }) => {
-                form.text = text;
-                form.error = null;
-              },
-              onSubmit: setUp,
-              onEscape: dismiss,
-            }),
-        started ? null : accessFact(undefined, true),
-        steps,
-        !started ? fieldError("machines-ssh-error", form.error) : null,
-      ],
+      [steps],
     );
   }
 
@@ -1032,28 +1153,36 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
     const busy = !!pending || !ctx.connected;
     return [
       row({ w: "full", align: "center", gap: 8 }, [
-        col({ grow: 1, minW: 0, gap: 4 }, [
-          label(data.name, "card", { key: "machine-details-name", color: "text-strong" }),
-          link && data.label !== data.name
-            ? label(data.label, "meta", { key: "machine-label" })
-            : null,
-        ]),
+        label(data.name, "control", {
+          key: "machine-details-name",
+          weight: 500,
+          color: "text-strong",
+          grow: 1,
+          truncate: true,
+        }),
+        box({ w: 6, h: 6, shrink: false, radius: 3, fill: item.color }),
+        label(item.activity, "meta", {
+          truncate: true,
+          color: item.expired ? "status-warning" : "text-weak",
+        }),
       ]),
-      ...addressRows(data.addresses),
-      data.level
-        ? (() => {
-            const accessMeta = accessLevels[data.level];
-            return row({ align: "center", gap: 6 }, [
-              accessMeta
-                ? icon(accessMeta.symbol, accessMeta.warning ? "status-warning" : "icon-base", 14)
-                : null,
-              label(levels[data.level], "control", {
-                color: accessMeta?.warning ? "status-warning" : "text-weak",
-              }),
-            ]);
-          })()
-        : null,
-      item.activity ? label(item.activity, "meta") : null,
+      col({ w: "full", shrink: false }, [
+        link && data.label && data.label !== data.name
+          ? fact("Name", [label(data.label, "meta", { key: "machine-label", truncate: true })])
+          : null,
+        item.route ? fact("Route", [label(item.route, "meta", { color: "text-strong" })]) : null,
+        data.level
+          ? fact("Access", [label(levels[data.level], "meta", { color: "text-strong" })])
+          : null,
+        data.pairedAt || data.linkedAt
+          ? fact("Paired", [
+              label(ago(data.pairedAt ?? data.linkedAt), "meta", { color: "text-strong" }),
+            ])
+          : null,
+        data.addresses?.length
+          ? col({ w: "full", gap: 6, shrink: false }, [rule(), ...addressRows(data.addresses)])
+          : null,
+      ]),
       device && data.level !== "read-only" && data.status === "active"
         ? [
             accessFact(data.level, data.kind === "link"),
@@ -1088,22 +1217,25 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
     const height = chrome.height;
     if (!panel) return null;
     const { anchor, item } = panel;
-    if (!item) return anchor === "machines-ssh" ? sshDialog(chrome) : shareDialog(chrome);
+    if (!item) return anchor === "machines-add" ? setupDialog(chrome) : shareDialog(chrome);
     const request = item.type === "request";
-    const title = request
-      ? "Pairing request"
-      : item.type === "device"
-        ? "Device details"
-        : item.type === "link"
-          ? "Machine link"
-          : "This computer";
+    const routes = tab === "machines-list" && !request && item.type !== "device";
+    const title = routes
+      ? "Routes"
+      : request
+        ? "Pairing request"
+        : item.type === "device"
+          ? "Device details"
+          : item.type === "link"
+            ? "Machine link"
+            : "This computer";
     return sharedPopover(
       {
         key: "machine-popover",
         anchor,
-        side: tab === "machines-map" && item ? "right" : "bottom",
-        align: "end",
-        width: 372,
+        side: tab === "machines-map" ? "right" : "bottom",
+        align: tab === "machines-map" ? "start" : "end",
+        width: tab === "machines-map" && item.type !== "device" ? 302 : 372,
         maxH: height - 96,
         scrollY: true,
         label: title,
@@ -1111,7 +1243,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
         onDismiss: dismiss,
       },
       [
-        request
+        request || tab === "machines-map"
           ? null
           : row({ key: "machine-title", w: "full", align: "center" }, [
               label(title, "card", { grow: 1 }),
@@ -1124,12 +1256,16 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
             ]),
         col(
           {
-            key: panel.pairing ? "pairing" : anchor,
+            key: "machine-popover-content",
             gap: 10,
             w: "full",
             shrink: false,
           },
-          request ? requestContent(item.data) : details(item),
+          routes
+            ? addressRows(item.data.addresses)
+            : request
+              ? requestContent(item.data)
+              : details(item),
         ),
       ],
     );
@@ -1242,6 +1378,11 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
     const key = item.key + "-options";
     if (options !== key) return null;
     const remove = removalOf(item);
+    const local = item.type === "local";
+    const link = item.type === "link";
+    const routes = !item.expired && !!item.data.addresses?.length;
+    const canReduce =
+      item.type === "device" && item.data.status === "active" && item.data.level !== "read-only";
     return anchored(
       {
         anchor: key,
@@ -1255,15 +1396,52 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
       },
       [
         menu({ key: "machine-menu", width: 172, label: "Connection options" }, [
-          menuItem({
-            key: "machine-details",
-            title: "Details",
-            symbol: "details",
-            height: 28,
-            onPress: () => select(key, item),
-          }),
-          ...(item.type === "link" ? placementItems(item.data.name) : []),
-          remove ? menuDivider() : null,
+          routes
+            ? menuItem({
+                key: "machine-menu-routes",
+                title: "Routes",
+                symbol: "globe",
+                height: 28,
+                onPress: () => select(key, item),
+              })
+            : null,
+          local
+            ? menuItem({
+                key: "machine-menu-network",
+                title: "Network settings",
+                symbol: "settings",
+                height: 28,
+                onPress: () => {
+                  dismiss();
+                  openSettings("machines", machine);
+                },
+              })
+            : null,
+          link && item.expired
+            ? menuItem({
+                key: "machine-menu-relink",
+                title: "Relink",
+                symbol: "reload",
+                height: 28,
+                disabled: !!pending || !ctx.connected,
+                onPress: () => {
+                  select("machines-add");
+                  panel.name = item.data.name;
+                  panel.relink = true;
+                },
+              })
+            : null,
+          canReduce
+            ? menuItem({
+                key: "machine-menu-access",
+                title: "Reduce access",
+                symbol: "lock",
+                height: 28,
+                onPress: () => select(key, item),
+              })
+            : null,
+          ...(link && !item.expired ? placementItems(item.data.name) : []),
+          remove && (routes || canReduce) ? menuDivider() : null,
           remove
             ? menuItem({
                 key: "machine-menu-remove",
@@ -1298,9 +1476,14 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
           row({ w: "full", h: 35, gap: 10, align: "center" }, [
             label(item.activity, "meta", {
               color: item.expired ? "status-warning" : "text-strong",
+              grow: 1,
               truncate: true,
             }),
-            item.last ? label(item.last, "meta", { truncate: true }) : null,
+            width < 280
+              ? chip({ text: item.route, tone: "subtle" })
+              : item.last
+                ? label(item.last, "meta", { truncate: true })
+                : null,
           ]),
         ]),
       ]),
@@ -1379,157 +1562,214 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
     );
   }
 
-  function mapNode(item, width) {
+  function mapNode(item, left, top) {
     const key = item.key + "-node";
-    return card(
+    const selected = panel?.anchor === key;
+    return row(
       {
         key,
-        w: width,
-        label: "Connection details",
+        pin: { left, top },
+        w: 220,
+        h: 56,
+        px: 12,
+        gap: 10,
+        align: "center",
+        role: "button",
+        label: item.data.name,
+        focusable: true,
+        radius: radius.xl,
+        fill: "surface-1",
+        shadow: "raised",
+        hover: "surface-2",
+        border: selected ? "text-interactive" : undefined,
+        borderWidth: selected ? 1 : 0,
         onPress: () => select(key, item),
       },
-      [
-        row({ w: "full", h: 56, px: 12, gap: 10, align: "center" }, [
-          icon(item.icon),
-          identity(item, true),
-        ]),
-      ],
+      [icon(item.icon), identity(item, true)],
     );
   }
 
-  function map(local, peers, width) {
-    const stacked = width < 620;
-    const wide = width >= 1080;
-    const nodeWidth = stacked ? 220 : Math.min(220, Math.floor((width - 216) / 2));
-    const root = [
-      row(
-        {
-          w: 150,
-          h: 48,
-          radius: 24,
-          fill: "surface-1",
-          shadow: "raised",
-          shrink: false,
-          px: 16,
-          gap: 10,
-          align: "center",
-        },
-        [icon("panel"), label("This app", "card")],
-      ),
-      row({ w: Math.min(294, Math.max(124, width - 420)), center: true }, [
-        box({ grow: 1, h: 1, fill: "status-success" }),
-        row(
-          {
-            w: 124,
-            h: 24,
-            center: true,
-            radius: 12,
-            border: "status-success",
-            borderWidth: 1,
-            fill: "bg-weak",
-          },
-          [label("This computer", "meta", { color: "text-strong" })],
-        ),
-        box({ grow: 1, h: 1, fill: "status-success" }),
-      ]),
-    ];
-    const branch = (item, index) => {
-      const color = item.expired
+  function map(local, peers, width, height) {
+    const gap = peers.length ? Math.min(294, Math.max(160, width - 880)) : 294;
+    const localX = 150 + gap;
+    const peerX = localX + 220 + 226;
+    const graphW = (peers.length ? peerX : localX) + 220;
+    const graphH = Math.max(1, peers.length) * 100;
+    const fit = Math.min(1, (width - 48) / graphW, (height - 160) / graphH);
+    const scale = Math.max(0.55, zoom ?? fit);
+    const mid = graphH / 2;
+    const surface = {
+      h: 36,
+      radius: radius.xl,
+      fill: "surface-1",
+      shadow: "raised",
+      align: "center",
+    };
+    const branch = (peer, index) => {
+      const y = index * 100 + 50;
+      const key = peer.key + "-edge";
+      const outgoing = peer.type === "link";
+      const color = peer.expired
         ? "status-warning"
-        : item.offline
+        : peer.offline
           ? "text-weaker"
           : "text-interactive";
-      const single = peers.length === 1;
-      const key = item.key + "-edge";
-      return row({ w: "full", h: 100, align: "center", shrink: false }, [
-        !single
-          ? box({
-              pin: {
-                left: 0,
-                top: index === 0 ? 50 : 0,
-                bottom: index === peers.length - 1 ? 50 : 0,
-              },
-              w: 1,
-              fill: "border-strong",
-            })
-          : null,
-        box({ w: 20, h: 1, fill: color }),
+      const originX = localX + 220;
+      const bend = 82;
+      return [
+        connector({
+          pin: { left: originX, top: Math.min(mid, y) },
+          w: bend,
+          h: Math.abs(y - mid) + 1,
+          rising: y < mid,
+          dashed: peer.offline,
+          tint: color,
+          arrow: outgoing ? undefined : "left",
+        }),
+        line(
+          originX + bend,
+          y,
+          peerX - originX - bend,
+          color,
+          outgoing ? "right" : undefined,
+          peer.offline,
+        ),
         row(
           {
-            key,
+            pin: { left: originX + bend, top: y - 11 },
+            w: peerX - originX - bend - 12,
             h: 22,
-            px: 8,
-            gap: 4,
-            radius: 11,
-            border: color,
-            borderWidth: 1,
-            fill: "bg-weak",
             center: true,
-            focusable: true,
-            role: "button",
-            label: "Access details",
-            onPress: () => select(key, item),
           },
           [
-            accessLevels[item.data.level]
-              ? icon(accessLevels[item.data.level].symbol, color, 11)
-              : null,
-            label(levels[item.data.level], "meta", { color, size: 11, lineHeight: 14 }),
+            row(
+              {
+                key,
+                h: 22,
+                px: 8,
+                center: true,
+                radius: 11,
+                border: color,
+                borderWidth: 1,
+                fill: panel?.anchor === key ? "surface-3" : "bg-weak",
+                hover: "surface-2",
+                role: "button",
+                label: "Access details",
+                focusable: true,
+                onPress: () => select(key, peer),
+              },
+              [label(levels[peer.data.level], "count", { color })],
+            ),
           ],
         ),
-        box({ grow: 1, minW: 4, h: 1, fill: color }),
-        icon(item.type === "link" ? "right" : "left", color, 12),
-        mapNode(item, nodeWidth),
-      ]);
+        mapNode(peer, peerX, y - 28),
+      ];
     };
+    const graph = local
+      ? row(
+          {
+            key: "machines-graph",
+            w: graphW,
+            h: graphH,
+            scale,
+            shrink: false,
+            pin: { left: ((scale - 1) * graphW) / 2, top: ((scale - 1) * graphH) / 2 },
+          },
+          [
+            line(150, mid, gap, "status-success"),
+            row(
+              {
+                pin: { left: 0, top: mid - 24 },
+                w: 150,
+                h: 48,
+                radius: 24,
+                fill: "surface-1",
+                shadow: "raised",
+                px: 16,
+                gap: 10,
+                align: "center",
+              },
+              [icon("panel"), label("This app", "control", { weight: 500, color: "text-strong" })],
+            ),
+            row(
+              {
+                pin: { left: 150 + (gap - 124) / 2, top: mid - 12 },
+                w: 124,
+                h: 24,
+                center: true,
+                radius: 12,
+                border: "status-success",
+                borderWidth: 1,
+                fill: "bg-weak",
+              },
+              [label("This computer", "meta", { color: "text-strong" })],
+            ),
+            mapNode(local, localX, mid - 28),
+            ...peers.flatMap(branch),
+          ],
+        )
+      : null;
+    const legend = (title, tint, arrow, dashed = false) =>
+      row({ gap: 6, align: "center" }, [
+        connector({ w: 18, h: 1, tint, arrow, dashed }),
+        label(title, "meta", { color: "text-weak" }),
+      ]);
+    function resize(next) {
+      dismiss();
+      zoom = next;
+    }
     return col(
       {
         key: "machines-network",
         w: "full",
         grow: 1,
         minH: 0,
-        scrollY: true,
-        align: "center",
-        py: 16,
+        clip: true,
         enter: "none",
         exit: "none",
       },
       [
-        box({ grow: 1 }),
-        local
-          ? stacked
-            ? col({ w: "full", align: "center", shrink: false }, [
-                mapNode(local, nodeWidth),
-                peers.length ? box({ w: 1, h: 24, fill: "border-strong" }) : null,
-                ...peers.map((item) =>
-                  col({ align: "center", shrink: false, gap: 6, pb: 16 }, [
-                    row({ align: "center", gap: 4 }, [
-                      accessLevels[item.data.level]
-                        ? icon(
-                            accessLevels[item.data.level].symbol,
-                            item.expired ? "status-warning" : "text-interactive",
-                            12,
-                          )
-                        : null,
-                      label(levels[item.data.level], "meta", {
-                        color: item.expired ? "status-warning" : "text-interactive",
-                      }),
-                    ]),
-                    icon(item.type === "link" ? "down" : "link", "icon-base", 12),
-                    mapNode(item, nodeWidth),
-                  ]),
-                ),
+        dotGrid({ pin: { left: 0, right: 0, top: 0, bottom: 0 }, spacing: 24 }),
+        row({ w: "full", grow: 1, minH: 0, scrollX: true, scrollY: true, px: 16, py: 16 }, [
+          box({ grow: 1 }),
+          col({ w: graphW * scale, minH: Math.max(0, height - 150), shrink: false }, [
+            box({ grow: 1 }),
+            box({ w: graphW * scale, h: graphH * scale, shrink: false }, [graph]),
+            box({ grow: 1 }),
+          ]),
+          box({ grow: 1 }),
+        ]),
+        row({ w: "full", shrink: false, px: 16, pb: 16, align: "center" }, [
+          width >= 680
+            ? row({ ...surface, px: 12, gap: 16 }, [
+                legend("In use", "status-success"),
+                legend("Offline", "text-weaker", undefined, true),
+                legend("Link between machines", "text-interactive", "right"),
+                legend("Expired link", "status-warning", "right"),
               ])
-            : row({ align: "center", shrink: false }, [
-                ...(wide || !peers.length ? root : []),
-                mapNode(local, nodeWidth),
-                peers.length ? box({ w: 24, h: 1, fill: "border-strong" }) : null,
-                peers.length
-                  ? col({ w: nodeWidth + 156, align: "start" }, peers.map(branch))
-                  : null,
-              ])
-          : null,
-        box({ grow: 1 }),
+            : null,
+          box({ grow: 1 }),
+          row({ ...surface, px: 5, gap: 4 }, [
+            iconButton({
+              key: "machines-zoom-out",
+              symbol: "minus",
+              title: "Zoom out",
+              onPress: scale > 0.55 ? () => resize(Math.max(0.55, scale - 0.15)) : undefined,
+            }),
+            iconButton({
+              key: "machines-zoom-in",
+              symbol: "plus",
+              title: "Zoom in",
+              onPress: scale < 1.6 ? () => resize(Math.min(1.6, scale + 0.15)) : undefined,
+            }),
+            iconButton({
+              key: "machines-zoom-fit",
+              symbol: "expand",
+              title: "Fit to window",
+              onPress: () => resize(null),
+            }),
+          ]),
+        ]),
       ],
     );
   }
@@ -1555,7 +1795,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
       : null;
     const remote = links.map((link, index) => {
       const expired = link.status === "expired" || !!link.ended;
-      const route = link.addresses?.[0]?.route;
+      const route = pairingMethod(link.addresses?.[0]);
       return {
         key: "machine-link-" + index,
         type: "link",
@@ -1568,7 +1808,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
           : link.status === "reachable"
             ? "status-success"
             : "icon-weaker",
-        route: route === "tailscale" ? "Tailscale" : route === "ssh" ? "SSH" : "Linked",
+        route,
         subtitle: levels[link.level],
         activity: expired
           ? "Link expired"
@@ -1587,6 +1827,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
         type: "device",
         data,
         icon: data.kind === "link" ? "machines" : "phone",
+        route: routeName(data.lastRoute),
         expired,
         color: expired ? "status-warning" : data.connections ? "status-success" : "icon-weaker",
         activity: expired ? "Expired" : data.connections ? "Active now" : ago(data.lastUsedAt),
@@ -1647,14 +1888,6 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
                     },
                   })
                 : null,
-              button({
-                key: "machines-ssh",
-                title: "Set up over SSH",
-                symbol: "terminal",
-                showTitle: !compact,
-                disabled: !!pending || !ctx.connected,
-                onPress: () => select("machines-ssh"),
-              }),
               iconTextButton({
                 key: "machines-pair",
                 title: "Share",
@@ -1665,7 +1898,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
               }),
               button({
                 key: "machines-add",
-                title: "Add machine",
+                title: "Set up machine",
                 symbol: "plus",
                 showTitle: !compact,
                 disabled: !!pending || !ctx.connected,
@@ -1693,7 +1926,7 @@ module.exports = function createPage({ invoke, subscribe, ctx, openSettings }) {
           : null,
         tab === "machines-list"
           ? list(local ? [local, ...remote] : remote, clients, width)
-          : map(local, [...remote, ...clients], width),
+          : map(local, [...remote, ...clients], width, chrome.height),
         popover(chrome),
         removal(),
       ],

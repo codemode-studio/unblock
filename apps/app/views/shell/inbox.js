@@ -575,7 +575,16 @@ function createView({
             },
             [
               selection("inbox-filter", selected),
-              tab.symbol ? icon(tab.symbol, selected ? "icon-strong" : "icon-base", 12) : null,
+              tab.symbol
+                ? icon(
+                    tab.symbol,
+                    selected ? "icon-strong" : "icon-base",
+                    12,
+                    "grid",
+                    undefined,
+                    selected,
+                  )
+                : null,
               label(tab.title, "control", {
                 color: selected ? "text-strong" : "text-weak",
                 weight: 500,

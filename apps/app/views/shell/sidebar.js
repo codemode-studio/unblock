@@ -7,6 +7,7 @@ const {
   box,
   copyText,
   iconButton,
+  keycap,
   keymap,
   row,
   windowDrag,
@@ -145,9 +146,9 @@ function botStatus(state) {
         ]),
       );
     case "watching":
-      return quietStatus(icon("eye", "icon-weak", 14), state.subject, true);
+      return quietStatus(icon("eye", "icon-weak", 14, "grid", "text-strong"), state.subject, true);
     case "scheduled":
-      return quietStatus(icon("clock", "icon-weak", 13), state.nextRun);
+      return quietStatus(icon("clock", "icon-weak", 13, "grid", "text-strong"), state.nextRun);
     default:
       return null;
   }
@@ -207,6 +208,7 @@ function botRow(bot, selected, onPress, options) {
         grow: 1,
         truncate: true,
         color: selected ? "text-strong" : "text-weak",
+        hoverGroupColor: "text-strong",
       }),
       botStatus(bot.state),
     ],
@@ -926,7 +928,10 @@ function rowList(model, drawRow, drawBot, switching, expanding, live) {
         );
       if (entry.section) {
         const { key, count, open, gap } = entry;
-        const leading = key === "snoozed" || key === "settled" ? icon(key, "icon-weak", 13) : null;
+        const leading =
+          key === "snoozed" || key === "settled"
+            ? icon(key, "icon-weak", 13, "grid", "text-strong")
+            : null;
         const heading = entry.bots
           ? botsHeading(entry)
           : key === "projects"
@@ -987,6 +992,8 @@ function rowList(model, drawRow, drawBot, switching, expanding, live) {
               {
                 key: liveBots ? "Bots" : "bots",
                 focusable: true,
+                hoverGroup: true,
+                hoverTransition: 0.075,
                 role: "button",
                 label: "Bots",
                 w: "full",
@@ -1313,8 +1320,17 @@ function navigation(snapshot, selection, select) {
       ? {
           "projectSearch.toggle": ({ available }) => pages.togglePalette(available),
           "commandPalette.toggle": ({ available }) => pages.togglePalette(available),
+          ...(pages.enabled("inbox") ? { "inbox.toggle": () => pages.toggle("inbox") } : {}),
+          ...(pages.enabled("machines")
+            ? { "machines.toggle": () => pages.toggle("machines") }
+            : {}),
         }
-      : {}),
+      : !snapshot.live
+        ? {
+            "inbox.toggle": () => select("Inbox"),
+            "machines.toggle": () => select("Machines"),
+          }
+        : {}),
   };
   threadJumps.forEach((command, index) => {
     run[command] = () => open(threads[index]);
@@ -1516,7 +1532,11 @@ function render(
         false,
         live.connected && !live.paging ? live.moreSettled : undefined,
         [
-          label(title, "body", { color: "text-weak", shrink: false }),
+          label(title, "body", {
+            color: "text-weak",
+            hoverGroupColor: "text-strong",
+            shrink: false,
+          }),
           live.settledError
             ? label(live.settledError, "meta", { color: "status-danger", truncate: true, minW: 0 })
             : null,
@@ -1687,7 +1707,7 @@ function render(
         selected,
         () => toggle(key, open),
         [
-          lead(icon("group", "icon-base", 14)),
+          lead(icon("group", "icon-base", 14, "grid", "text-strong")),
           disclosureTitle(
             label(title, "body", { color: "text-strong", weight: 500, truncate: true }),
             open,
@@ -1738,6 +1758,7 @@ function render(
           label(project.title, "body", {
             truncate: true,
             color: open ? "text-strong" : "text-weak",
+            hoverGroupColor: "text-strong",
           }),
           members.length ? open : undefined,
         ),
@@ -1753,17 +1774,45 @@ function render(
     const id = name.toLowerCase();
     const selected = live ? activePage === id : selection === name;
     const open = () => (live ? live.pages.toggle(id) : select(name));
+    const caps = keymap.caps(id + ".toggle");
+    const unread =
+      id === "inbox" && inboxUnread > 0 ? row({ key: "inbox-count" }, [badge(inboxUnread)]) : null;
+    const shortcutCaps = caps.length
+      ? row(
+          {
+            key: "nav-shortcut-" + id,
+            ...(unread ? { pin: { right: 0, top: 0, bottom: 0 } } : {}),
+            gap: 3,
+            align: "center",
+            shrink: false,
+            revealOnHover: true,
+            hoverTransition: 0.075,
+          },
+          caps.map((text) => keycap(text, 20)),
+        )
+      : null;
+    const trailing =
+      unread && shortcutCaps
+        ? row({ h: 20, shrink: false, align: "center", justify: "end" }, [
+            hideOnHover([unread]),
+            shortcutCaps,
+          ])
+        : (unread ?? shortcutCaps);
     return item(
       name,
       name,
       selected,
       live && !live.connected ? undefined : open,
       [
-        lead(icon(id)),
-        label(name, "body", { grow: 1, color: selected ? "text-strong" : "text-weak" }),
-        id === "inbox" && inboxUnread > 0
-          ? row({ key: "inbox-count" }, [badge(inboxUnread)])
-          : null,
+        lead(icon(id, selected ? "text-strong" : "icon-base", 16, "grid", "text-strong", selected)),
+        label(name, "body", {
+          grow: 1,
+          minW: 0,
+          truncate: true,
+          color: selected ? "text-strong" : "text-weak",
+          hoverGroupColor: "text-strong",
+        }),
+        trailing,
       ],
       { height: navigationRowHeight, top: 0, bottom: 0 },
     );

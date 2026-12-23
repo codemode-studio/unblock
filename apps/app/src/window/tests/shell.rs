@@ -909,7 +909,11 @@ fn sidebar_thread_right_click_opens_exact_header_thread_options_menu() {
     let line = rect(&rt, "rename-other")[3];
     rt.paste("A long title ".repeat(12));
     rt.frame(0.2);
-    assert_eq!(rect(&rt, "rename-other")[3], line, "a long title stays on one line");
+    assert_eq!(
+        rect(&rt, "rename-other")[3],
+        line,
+        "a long title stays on one line"
+    );
     chord(&mut rt, 'a', rune::Mods::default());
     rt.paste("Renamed from menu");
     press(&mut rt, rune::Key::Enter);
@@ -1918,4 +1922,69 @@ fn tooltips_use_shadcn_look_auto_flip_and_cover_composer_and_header_buttons() {
         "titlebar tooltip near top edge must auto-flip below ({new_tip:?} vs bottom={})",
         ny + nh
     );
+}
+
+#[test]
+fn sidebar_hover_brightens_text_and_icons_and_shows_navigation_shortcuts_only() {
+    let mut rt = desktop_runtime();
+    let palette = crate::theme::Theme::fixture().palette();
+    let strong = palette["text-strong"];
+    let weak = palette["text-weak"];
+    let icon_base = palette["icon-base"];
+    let child_color = |rt: &Runtime<Window>, parent: &str, role: &str| {
+        let needle = format!("/{parent}/");
+        rt.elements()
+            .into_iter()
+            .find(|e| e.path.contains(&needle) && e.role == role && e.text_color.is_some())
+            .and_then(|e| e.text_color)
+    };
+
+    // At rest: muted text & icons, Inbox count visible, shortcut keycaps hidden.
+    assert_eq!(child_color(&rt, "Inbox", "text"), Some(weak));
+    assert_eq!(child_color(&rt, "Inbox", "icon"), Some(icon_base));
+    assert!(element(&rt, "inbox-count").opacity > 0.99);
+    assert!(element(&rt, "nav-shortcut-inbox").opacity < 0.01);
+    assert!(element(&rt, "nav-shortcut-machines").opacity < 0.01);
+
+    // Hovering Inbox brightens icon + text, hides unread count, and shows its shortcut.
+    let [ix, iy, iw, ih] = rect(&rt, "Inbox");
+    rt.pointer_move(ix + iw * 0.5, iy + ih * 0.5);
+    rt.frame(0.2);
+    assert_eq!(child_color(&rt, "Inbox", "text"), Some(strong));
+    assert_eq!(child_color(&rt, "Inbox", "icon"), Some(strong));
+    assert!(element(&rt, "inbox-count").opacity < 0.01);
+    assert!(element(&rt, "nav-shortcut-inbox").opacity > 0.99);
+
+    // Hovering Machines brightens icon + text and reveals its shortcut; Inbox resets.
+    let [mx, my, mw, mh] = rect(&rt, "Machines");
+    rt.pointer_move(mx + mw * 0.5, my + mh * 0.5);
+    rt.frame(0.2);
+    assert_eq!(child_color(&rt, "Machines", "text"), Some(strong));
+    assert_eq!(child_color(&rt, "Machines", "icon"), Some(strong));
+    assert!(element(&rt, "nav-shortcut-machines").opacity > 0.99);
+    assert!(element(&rt, "inbox-count").opacity > 0.99);
+    assert!(element(&rt, "nav-shortcut-inbox").opacity < 0.01);
+
+    // Hovering a thread row brightens its title without showing shortcut keycaps.
+    let [tx, ty, tw, th] = rect(&rt, "thread-003");
+    rt.pointer_move(tx + tw * 0.5, ty + th * 0.5);
+    rt.frame(0.2);
+    assert_eq!(child_color(&rt, "thread-003", "text"), Some(strong));
+    assert!(
+        rt.elements()
+            .into_iter()
+            .all(|e| !e.path.contains("/thread-003/") || !e.path.contains("nav-shortcut-")),
+        "thread rows must not show shortcut keycaps"
+    );
+    assert!(
+        rt.elements()
+            .into_iter()
+            .all(|e| !e.path.contains("/footer/") || !e.path.contains("nav-shortcut-")),
+        "sidebar footer must not show shortcut keycaps"
+    );
+
+    // Pressing the Inbox shortcut opens Inbox.
+    chord(&mut rt, 'i', rune::Mods::default());
+    rt.frame(0.2);
+    assert!(rt.find("selection-Inbox").is_some());
 }

@@ -21,9 +21,11 @@ const {
   shortcuts,
   textField,
   tile,
+  toolbarActions,
   tooltip,
 } = require("./view");
 const { snoozeTimes } = require("./time");
+const { turnChanges } = require("./checkpoints");
 const { git, patch, usage } = require("./thread");
 
 let open = null;
@@ -672,7 +674,7 @@ function contextMeter(context) {
           role: "meter",
           label: "Context used: " + usedTokens + " of " + maxTokens + " tokens",
           h: 28,
-          px: 8,
+          px: 6,
           gap: 6,
           align: "center",
           shrink: false,
@@ -708,6 +710,8 @@ module.exports = function header(
     notice,
     loadDetails,
     find,
+    changes,
+    onOpenDiff,
     context,
     autoSettle,
     canDelete = !thread.working,
@@ -753,20 +757,23 @@ module.exports = function header(
         : optionsButton,
     ]),
     notice ?? box({ grow: 1 }),
-    compact ? null : contextMeter(invoke ? context : usage(thread.threadId)),
-    row({ key: "details-anchor", shrink: false }, [
-      iconButton({
-        key: "thread-details",
-        title: "Thread details",
-        symbol: "details",
-        pressed: open === "details",
-        onPress: busy
-          ? undefined
-          : () => {
-              toggle("details");
-              if (open === "details") loadDetails?.();
-            },
-      }),
+    toolbarActions([
+      compact ? null : contextMeter(invoke ? context : usage(thread.threadId)),
+      turnChanges({ checkpoint: changes, onOpenDiff }),
+      row({ key: "details-anchor", shrink: false }, [
+        iconButton({
+          key: "thread-details",
+          title: "Thread details",
+          symbol: "details",
+          pressed: open === "details",
+          onPress: busy
+            ? undefined
+            : () => {
+                toggle("details");
+                if (open === "details") loadDetails?.();
+              },
+        }),
+      ]),
     ]),
     open === "options"
       ? optionsPopover(

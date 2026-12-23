@@ -299,10 +299,21 @@ module.exports = function createPalette({
   }
 
   function actions(searching) {
+    const pages = pageActions().map((page) =>
+      Object.assign(page, {
+        key: "palette-page-" + page.id,
+        shortcut: page.shortcut ?? (keymap.label(page.id + ".toggle") || undefined),
+      }),
+    );
+    const pageCommands = new Set(pages.map((page) => page.id + ".toggle"));
     const local = keymap
       .snapshot()
       .commands.filter(
-        ({ id }) => state.available.has(id) && !OPENERS.has(id) && !NUMBERED.test(id),
+        ({ id }) =>
+          state.available.has(id) &&
+          !OPENERS.has(id) &&
+          !NUMBERED.test(id) &&
+          !pageCommands.has(id),
       )
       .map(({ id, title }) => ({
         key: "palette-" + id,
@@ -311,9 +322,6 @@ module.exports = function createPalette({
         symbol: ACTION_ICONS[id],
         run: () => keymap.run(id),
       }));
-    const pages = pageActions().map((page) =>
-      Object.assign(page, { key: "palette-page-" + page.id }),
-    );
     const contextual = (contextActions?.(invokeKernel, openSubmenu) ?? [])
       .filter((item) => searching || !item.searchOnly)
       .map((item) => Object.assign(item, { key: "palette-" + item.id }));

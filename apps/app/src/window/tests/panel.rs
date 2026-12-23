@@ -693,8 +693,14 @@ fn live_project_script_runs_in_a_new_terminal_tab_and_claims_control_when_done()
             _ => {}
         }
     }
-    assert!(!extra_open, "returning to a script tab must not open a second terminal");
-    assert!(!extra_script, "returning to a script tab must not re-run the script");
+    assert!(
+        !extra_open,
+        "returning to a script tab must not open a second terminal"
+    );
+    assert!(
+        !extra_script,
+        "returning to a script tab must not re-run the script"
+    );
     if let Some(reopen_list) = reopen_list {
         reply(&mut rt, &reopen_list, json!({"terminals":[started]}));
     }
@@ -765,7 +771,11 @@ fn live_project_script_runs_in_a_new_terminal_tab_and_claims_control_when_done()
         }
     }
     if let Some(back_list) = back_list {
-        reply(&mut rt, &back_list, json!({"terminals":[started, preview_term]}));
+        reply(
+            &mut rt,
+            &back_list,
+            json!({"terminals":[started, preview_term]}),
+        );
     }
     let browser_tabs_after = rt
         .elements()
@@ -1450,7 +1460,10 @@ fn live_issue_detail_edits_title_body_labels_and_loads_earlier_comments() {
     rt.click("issue-label-opt-urgent");
     rt.frame(0.2);
     let label_edit = next_call(&rx, "source-control.updateIssue");
-    assert_eq!(label_edit["params"]["input"]["labels"], json!(["bug", "urgent"]));
+    assert_eq!(
+        label_edit["params"]["input"]["labels"],
+        json!(["bug", "urgent"])
+    );
     reply(
         &mut rt,
         &label_edit,
@@ -2054,7 +2067,8 @@ fn panel_strips_picker_on_direct_open_expands_on_narrow_window_and_persists_tabs
         });
         browser_rt.frame(0.05);
     }
-    let Some(Ok(Data::String(after_empty_json))) = browser_rt.state.shell.eval("session", &[]) else {
+    let Some(Ok(Data::String(after_empty_json))) = browser_rt.state.shell.eval("session", &[])
+    else {
         panic!("expected session JSON");
     };
     let after_empty: Value = serde_json::from_str(&after_empty_json).unwrap();
@@ -2399,12 +2413,20 @@ fn gallery_plays_a_recording_in_place_and_stops_it_when_left() {
         json!({"kind":"event","event":{"type":"thread.updated","payload":{"id":"t","title":"Renamed"}}}),
     );
     rt.frame(0.3);
-    assert_eq!(button(&rt), "Pause", "a change in the thread must not stop it");
+    assert_eq!(
+        button(&rt),
+        "Pause",
+        "a change in the thread must not stop it"
+    );
 
     for leave in ["gallery-back", "right-panel"] {
         rt.click(leave);
         rt.frame(0.6);
-        rt.click(if leave == "gallery-back" { tile.as_str() } else { leave });
+        rt.click(if leave == "gallery-back" {
+            tile.as_str()
+        } else {
+            leave
+        });
         rt.frame(0.6);
         rt.frame(0.1);
         assert_eq!(button(&rt), "Play", "{leave} must stop it");
@@ -2486,7 +2508,9 @@ fn gallery_goes_to_an_image_the_agent_only_viewed() {
     let read = |rt: &Runtime<Window>| {
         rt.elements().iter().any(|e| {
             e.path.contains("/transcript-t/")
-                && e.text.as_deref().is_some_and(|text| text.starts_with("Read"))
+                && e.text
+                    .as_deref()
+                    .is_some_and(|text| text.starts_with("Read"))
         })
     };
     assert!(shows(&rt, "Taken.") && !read(&rt));

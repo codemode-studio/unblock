@@ -198,6 +198,9 @@ catalogs:
     '@effect/vitest':
       specifier: 4.2.1
       version: 4.2.1
+    '@mynaui/icons':
+      specifier: 0.4.12
+      version: 0.4.12
     '@opencode/pty':
       specifier: 0.6.0
       version: 0.6.0
@@ -1868,6 +1871,9 @@ importers:
       '@effect/sql-sqlite-node':
         specifier: 'catalog:'
         version: 4.2.1(effect@4.2.1)
+      '@mynaui/icons':
+        specifier: 'catalog:'
+        version: 0.4.12
       '@types/node':
         specifier: 'catalog:'
         version: 24.12.4
@@ -2133,6 +2139,9 @@ packages:
     peerDependenciesMeta:
       '@cfworker/json-schema':
         optional: true
+
+  '@mynaui/icons@0.4.12':
+    resolution: {integrity: sha512-TTP2GFcFOWbcuOnxGlK0tZPVt/j2ISRbPKd2LXQhYE7iGmGRw+56wsAbBdX9P+d5/RVUj+2Gvf80h7/jOzZPJQ==}
 
   '@noble/hashes@2.5.0':
     resolution: {integrity: sha512-SJV8dKyHXdSX3YveupF9LGoP5fzCZVsB0uC9m30zc0b3/K6yElQq4VKAaCnw06yr2/sznoE7FrBBFRVtiUi7nA==}
@@ -4203,6 +4212,8 @@ snapshots:
       zod-to-json-schema: 3.25.2(zod@4.6.7)
     transitivePeerDependencies:
       - supports-color
+
+  '@mynaui/icons@0.4.12': {}
 
   '@noble/hashes@2.5.0': {}
 

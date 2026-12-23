@@ -21,6 +21,7 @@ const {
   row,
   settingsSwitch,
   tabRadius,
+  track,
   textarea,
   emptyState,
 } = require("./view");
@@ -1256,13 +1257,10 @@ module.exports = function createRoutineModal({ invoke, onSaved, onDeleted, onOpe
           editing
             ? row(
                 {
-                  pad: 2,
+                  ...track,
                   gap: 2,
-                  h: 28,
+                  h: 24 + 2 * track.pad,
                   align: "center",
-                  radius: radius.lg,
-                  fill: "bg-weak",
-                  shadow: "track",
                   shrink: false,
                 },
                 [

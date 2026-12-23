@@ -10,12 +10,28 @@ export const ViewExtensionView = Schema.Struct({
 export type ViewExtensionView = typeof ViewExtensionView.Type;
 
 export const ViewIcon = Schema.Struct({
+  active: Schema.optionalKey(Schema.Boolean),
   fallback: Schema.optionalKey(Schema.NonEmptyString),
   name: Schema.NonEmptyString,
   size: Schema.Finite.check(Schema.isGreaterThan(0)),
   color: Schema.Literals(Struct.keys(ThemeColors.fields)),
 });
 export type ViewIcon = typeof ViewIcon.Type;
+
+/** A regular background of dots with the given center-to-center spacing. */
+export const ViewDotGrid = Schema.Struct({
+  spacing: Schema.Finite.check(Schema.isBetween({ minimum: 12, maximum: 96 })),
+});
+export type ViewDotGrid = typeof ViewDotGrid.Type;
+
+/** A curved line between opposite corners, horizontal at both ends. */
+export const ViewConnector = Schema.Struct({
+  tint: Schema.Literals(Struct.keys(ThemeColors.fields)),
+  rising: Schema.optionalKey(Schema.Boolean),
+  dashed: Schema.optionalKey(Schema.Boolean),
+  arrow: Schema.optionalKey(Schema.Literals(["left", "right"])),
+});
+export type ViewConnector = typeof ViewConnector.Type;
 
 /** Draws a clockwise arc from the top of a ring, from empty (0) to full (1). */
 export const ViewProgressRing = Schema.Struct({
@@ -210,7 +226,8 @@ export type ViewHoverIntent = typeof ViewHoverIntent.Type;
  * Backspace at the end of an empty field (or after a trailing `/` when `backspaceBoundary` is
  * set) calls `onBackspace` instead of editing. With `autoFocus`, the field takes focus the first
  * time it shows. Change `focusRequest` to focus an existing field without replacing it or
- * resetting the text.
+ * resetting the text. With `pasteFiles`, pasting files or an image into the field stages them
+ * and calls `onPasteFiles` with `{ count }` or `{ error }`, leaving plain-text paste unchanged.
  */
 export const ViewTextField = Schema.Struct({
   id: Schema.NonEmptyString,
@@ -222,6 +239,7 @@ export const ViewTextField = Schema.Struct({
   value: Schema.optionalKey(Schema.String),
   valueVersion: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
   backspaceBoundary: Schema.optionalKey(Schema.Boolean),
+  pasteFiles: Schema.optionalKey(Schema.Boolean),
 });
 export type ViewTextField = typeof ViewTextField.Type;
 
@@ -247,6 +265,14 @@ export type ViewFieldAction = typeof ViewFieldAction.Type;
  */
 export const ViewPickFiles = Schema.Struct({});
 export type ViewPickFiles = typeof ViewPickFiles.Type;
+
+/**
+ * Accepts files dropped onto its single child from another application. `onDrop` receives the
+ * number of dropped files as `count` or an `error` message, matching `ViewPickFiles`. `onHover`
+ * receives `{ active }` as a file drag enters or leaves the target.
+ */
+export const ViewDropFiles = Schema.Struct({});
+export type ViewDropFiles = typeof ViewDropFiles.Type;
 
 /**
  * Opens the system folder picker when its child is pressed. `onPick` receives the absolute

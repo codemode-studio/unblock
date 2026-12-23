@@ -1,4 +1,5 @@
 const {
+  afterFrame,
   agentIcon,
   anchored,
   avatar,
@@ -6,6 +7,7 @@ const {
   box,
   col,
   copyText,
+  dropFiles,
   elapsed,
   feedback,
   fieldAction,
@@ -53,6 +55,42 @@ const opened = new Set();
 const openedTools = new Set();
 const collapsedPlans = new Set();
 let launches = 0;
+let dropOverTarget = null;
+
+function fileDropOverlay() {
+  return col(
+    {
+      key: "file-drop-overlay",
+      role: "status",
+      label: "Drop files to attach",
+      pin: { top: 4, right: 4, bottom: 4, left: 4 },
+      center: true,
+      radius: Math.max(0, radius.panel - 4),
+      border: "border-focus",
+      borderWidth: 1.5,
+      fill: "surface-hover",
+      enter: "none",
+      exit: "none",
+    },
+    [
+      row(
+        {
+          px: 16,
+          py: 10,
+          gap: 8,
+          align: "center",
+          radius: radius.panel,
+          fill: "surface-floating",
+          shadow: "floating",
+        },
+        [
+          icon("attach", "text-interactive", 16),
+          label("Drop files to attach", "card", { color: "text-strong" }),
+        ],
+      ),
+    ],
+  );
+}
 const previewedHtml = new Map();
 const copiedTimers = new Map();
 let answers = new Map();
@@ -727,11 +765,16 @@ function toolDetail(item, links) {
   }
 }
 
+function toolFailed(item) {
+  return (
+    item.status === "failed" ||
+    (item.type === "command_execution" && typeof item.exitCode === "number" && item.exitCode !== 0)
+  );
+}
+
 function toolRow(item, links, onToggle) {
   const running = item.status === "running" || item.status === "pending";
-  const failed =
-    item.status === "failed" ||
-    (item.type === "command_execution" && item.exitCode !== undefined && item.exitCode !== 0);
+  const failed = toolFailed(item);
   const resolution = item.requestId ? answers.get(item.requestId) : undefined;
   const linked = item.approval;
   const stopped =
@@ -1019,7 +1062,6 @@ const workWords = {
   search: { symbol: "find", title: "searched files" },
   web: { symbol: "globe", title: "searched the web" },
   plan: { symbol: "details", title: "updated the plan" },
-  agent: { symbol: "agent", verb: "started", noun: "agent" },
   thread: { symbol: "comment", verb: "created", noun: "thread" },
   tool: { symbol: "hammer", verb: "used", noun: "tool" },
 };
@@ -1029,7 +1071,6 @@ const workKinds = {
   file_search: "search",
   web_search: "web",
   todo_list: "plan",
-  subagent: "agent",
   thread_created: "thread",
 };
 
@@ -1050,7 +1091,8 @@ function summarizeWork(all) {
   if (!items.length) return { symbol: "info", text: noteText(all.at(-1)) };
   const running = items.findLast((item) => item.tracking || item.status === "running");
   if (running) {
-    const name = running.title ?? running.input ?? running.toolName;
+    const name =
+      running.title || (typeof running.input === "string" ? running.input : running.toolName);
     return {
       symbol: workWords[workKind(running)].symbol,
       text: typeof name === "string" ? "Running · " + name.split("\n", 1)[0] : "Running",
@@ -1113,16 +1155,19 @@ function toolGroup(items, links, onToggle) {
   ]);
 }
 
+function thoughtTitle(item) {
+  return firstLine(item.text.trim())
+    .replaceAll(/[*_`#]/g, "")
+    .trim();
+}
+
 function thoughtRow(item, links, onToggle) {
   const thinking = item.streaming || item.status === "running";
   const text = item.text.trim();
   const expanded = openedTools.has(item.id);
   const took = item.startedAt && item.completedAt ? seconds(item.startedAt, item.completedAt) : 0;
   const title = thinking ? "Thinking" : "Thought";
-  const line = text
-    .split("\n", 1)[0]
-    .replaceAll(/[*_`#]/g, "")
-    .trim();
+  const line = thoughtTitle(item);
   return col({ key: "thought-block-" + item.id, w: "full", gap: 8, shrink: false }, [
     workLine(
       {
@@ -1436,6 +1481,47 @@ function renderMarkdown(
   ]);
 }
 
+function agentRow(item, threadId) {
+  const child = item.childThreadId;
+  const title = item.title || item.prompt || item.driver || "Subagent";
+  const status = item.status ?? "pending";
+  const text = status[0].toUpperCase() + status.slice(1);
+  const color =
+    status === "failed"
+      ? "status-danger"
+      : status === "waiting"
+        ? "status-warning"
+        : status === "running"
+          ? "text-interactive"
+          : "text-weaker";
+  return row(
+    {
+      key: "subagent-" + item.id,
+      w: "full",
+      minH: 28,
+      gap: 8,
+      align: "center",
+      role: child ? "button" : undefined,
+      focusable: !!child,
+      label: child ? "Open subagent thread · " + title : title,
+      hover: child ? "surface-hover" : undefined,
+      radius: radius.md,
+      onPress: child ? () => patch(threadId, { openThread: child }) : undefined,
+    },
+    [
+      icon("agent", color, 14),
+      col({ grow: 1, minW: 0, gap: 2 }, [
+        label(firstLine(title), "control", { truncate: true }),
+        item.progress && isLive(item)
+          ? label(firstLine(item.progress), "meta", { truncate: true })
+          : null,
+      ]),
+      label(text, "meta", { color, shrink: false }),
+      child ? icon("right", "text-weaker", 12) : null,
+    ],
+  );
+}
+
 function workBlocks(items) {
   const blocks = [];
   let tools = [];
@@ -1445,7 +1531,10 @@ function workBlocks(items) {
   };
   for (const item of items) {
     if (item.requestId && waitsOn(item)) continue;
-    if (item.type === "reasoning") {
+    if (item.type === "subagent") {
+      flush();
+      blocks.push({ agent: item });
+    } else if (item.type === "reasoning") {
       if (!item.text?.trim()) continue;
       flush();
       blocks.push({ thought: item });
@@ -1470,6 +1559,7 @@ function workBlocks(items) {
 }
 
 function drawBlock(block, links, onToggle) {
+  if (block.agent) return agentRow(block.agent, links.threadId);
   if (block.notice) return noticeRow(block.tools, links, onToggle);
   if (block.tools) return toolGroup(block.tools, links, onToggle);
   if (block.thought) return thoughtRow(block.thought, links, onToggle);
@@ -1522,7 +1612,16 @@ function answerIndex(items, completed) {
   return at;
 }
 
-function timeline(detail, messages, request) {
+function staysVisible(item) {
+  return (
+    item.type === "proposed_plan" ||
+    inlineSurfaceForTool(item) ||
+    isDeclined(item) ||
+    item.type === "subagent"
+  );
+}
+
+function timeline(detail, messages, request, bot) {
   const items = withApprovals(
     messages.map((item) => (item.type === "command_execution" ? { ...item } : item)),
     detail.working,
@@ -1559,15 +1658,16 @@ function timeline(detail, messages, request) {
     const last = lastByRun.get(run.runId) === run;
     const completed = last && summary?.status === "completed";
     const answerAt = answerIndex(rest, completed);
-    const live = (detail.working && detail.working.id === run.runId) || rest.some(isLive);
+    const live =
+      (detail.working && detail.working.id === run.runId) ||
+      rest.some((item) => item.type !== "subagent" && isLive(item));
     const foldWork = last && !live && answerAt >= 0;
     const surfaced = [];
     if (foldWork || completed) {
       const rawWork = foldWork ? rest.slice(0, answerAt) : [];
       const work = [];
       for (const item of rawWork) {
-        if (item.type === "proposed_plan" || inlineSurfaceForTool(item) || isDeclined(item))
-          surfaced.push(item);
+        if (staysVisible(item)) surfaced.push(item);
         else work.push(item);
       }
       const timed = rawWork.filter((item) => item.startedAt);
@@ -1577,19 +1677,37 @@ function timeline(detail, messages, request) {
       if (workBlocks(work).length) rows.push({ key: "fold-" + run.runId, fold: work, worked });
       else if (completed && worked) rows.push({ key: "worked-" + run.runId, worked });
     }
-    const visible = foldWork ? [...surfaced, ...rest.slice(answerAt)] : rest;
+    let visible = foldWork ? [...surfaced, ...rest.slice(answerAt)] : rest;
+    const activity = [];
+    const active = working && working.id === run.runId && last;
+    if (!bot && detail.working && detail.working.id === run.runId) {
+      visible = rest.filter((item) => {
+        if (
+          isMessage(item) ||
+          item.requestId ||
+          staysVisible(item) ||
+          (item.type !== "reasoning" && !workKind(item))
+        )
+          return true;
+        if (item.type !== "reasoning" || item.text?.trim()) activity.push(item);
+        return false;
+      });
+    }
+    if (!active && activity.length) {
+      rows.push({ key: "segment-" + activity[0].id, fold: activity });
+    }
+    function addWorking() {
+      rows.push({
+        key: "working-" + working.id,
+        working,
+        fold: activity.length ? activity : undefined,
+      });
+      working = null;
+    }
     for (const block of workBlocks(visible)) {
-      if (
-        working &&
-        last &&
-        working.id === run.runId &&
-        block.message &&
-        block.message === rest[answerAt]
-      ) {
-        rows.push({ key: "working-" + working.id, working });
-        working = null;
-      }
-      if (block.tools) rows.push({ key: "tools-" + block.tools[0].id, ...block });
+      if (active && block.message && block.message === rest[answerAt]) addWorking();
+      if (block.agent) rows.push({ key: "agent-" + block.agent.id, ...block });
+      else if (block.tools) rows.push({ key: "tools-" + block.tools[0].id, ...block });
       else if (block.thought)
         rows.push({ key: "thought-row-" + block.thought.id, thought: block.thought });
       else if (block.surface) {
@@ -1607,9 +1725,7 @@ function timeline(detail, messages, request) {
         }
       }
     }
-    if (last && !live && run.runId && detail.checkpoints?.byRunId?.get(run.runId)?.fileCount > 0) {
-      rows.push({ key: "checkpoint-" + run.runId, checkpointRunId: run.runId });
-    }
+    if (active && working) addWorking();
   }
   if (detail.submitted) rows.push({ key: "user-pending", user: detail.submitted });
   if (working) rows.push({ key: "working-" + working.id, working });
@@ -1964,6 +2080,19 @@ function leastHeight(entry) {
   return height;
 }
 
+function activityLog(entry, links, bumpRow) {
+  const content = entry.tools
+    ? [toolCard(entry.tools, links, bumpRow)]
+    : workBlocks(entry.fold).map((block) =>
+        entry.working && block.tools
+          ? toolCard(block.tools, links, bumpRow)
+          : drawBlock(block, links, bumpRow),
+      );
+  return centered(
+    col({ key: "work-log-" + entry.key, w: "full", gap: 12, pt: 8, shrink: false }, content),
+  );
+}
+
 function flight(id, props, child) {
   return motion(
     { ...(id ? { matched: id, matchedCrop: true } : {}), slide: true, shrink: true, ...props },
@@ -1994,44 +2123,72 @@ function workingSince(threadId, { startedAt, requestedAt, userMessageId }) {
 function drawRow(entry, first, last, threadId, links) {
   const frame = { w: "full", pt: first ? 32 - itemGap : 0, pb: last ? 16 : itemGap };
   const bumpRow = () => bumpRowKey(threadId, entry.key);
-  if (entry.working)
-    return fold(frame, [
-      centered(
-        col({ key: "working-indicator", w: "full", gap: 4 }, [
-          row({ align: "center", h: 24 }, [
-            elapsed("working-elapsed", workingSince(threadId, entry.working), "body", {
-              shimmer: label("Working for", "body", { key: "working-label" }),
-            }),
-          ]),
-          entry.working.agent && !links.bot
-            ? row({ key: "starting-agent", h: 22, gap: 6, align: "center", shrink: false }, [
-                agentIcon(
-                  entry.working.agent.driver,
-                  14,
-                  entry.working.agent.id,
-                  entry.working.agent.accentColor,
-                ),
-                label(entry.working.agent.text, "control", { color: "text-weak" }),
-              ])
-            : null,
-        ]),
-      ),
+  if (entry.agent) return fold(frame, [centered(drawBlock(entry, links, bumpRow))]);
+  if (entry.working) {
+    const open = opened.has(entry.key);
+    const thought = entry.fold?.findLast((item) => item.type === "reasoning");
+    const latest =
+      entry.fold?.findLast((item) => item.status === "running" && workKind(item)) ??
+      entry.fold?.findLast(workKind);
+    const line = row({ align: "center", gap: 5, h: 24 }, [
+      elapsed("working-elapsed", workingSince(threadId, entry.working), "body", {
+        shimmer: label("Working for", "body", { key: "working-label" }),
+      }),
+      entry.fold
+        ? row({ w: 12, h: 12, center: true, rotate: open ? 90 : 0 }, [
+            icon("right", "text-weaker", 12),
+          ])
+        : null,
     ]);
+    const current = col({ w: "full", gap: 4 }, [
+      line,
+      entry.working.agent && !links.bot
+        ? row({ key: "starting-agent", h: 22, gap: 6, align: "center", shrink: false }, [
+            agentIcon(
+              entry.working.agent.driver,
+              14,
+              entry.working.agent.id,
+              entry.working.agent.accentColor,
+            ),
+            label(entry.working.agent.text, "control", { color: "text-weak" }),
+          ])
+        : null,
+      !open && thought
+        ? workLine({}, "thought", [
+            label(thoughtTitle(thought), "control", {
+              truncate: true,
+              minW: 0,
+              color: "text-weak",
+            }),
+          ])
+        : null,
+      !open && latest ? toolsLine([latest]) : null,
+    ]);
+    const key = "working-indicator";
+    if (!entry.fold) return fold(frame, [centered(current, { key })]);
+    return fold(
+      {
+        ...frame,
+        instant: true,
+        onPress() {
+          if (open) opened.delete(entry.key);
+          else opened.add(entry.key);
+          bumpRow();
+        },
+      },
+      [
+        centered(current, {
+          key,
+          role: "button",
+          focusable: true,
+          label: open ? "Hide work" : "Show work",
+        }),
+        ...(open ? [activityLog(entry, links, bumpRow)] : []),
+      ],
+    );
+  }
   if (entry.activity) {
     return fold(frame, [renderActivityRow(entry.activity, threadId, entry.showTime !== false)]);
-  }
-  if (entry.checkpointRunId) {
-    const checkpoint = links.detail?.checkpoints?.byRunId.get(entry.checkpointRunId);
-    if (!checkpoint) return null;
-    return fold(frame, [
-      centered(
-        checkpointsUi.turnChanges({
-          runId: entry.checkpointRunId,
-          checkpoint,
-          onOpenDiff: links.rewind?.openDiff,
-        }),
-      ),
-    ]);
   }
   if (entry.user) {
     const parsed = botMessage(entry.user.text, links.bot);
@@ -2510,20 +2667,42 @@ function drawRow(entry, first, last, threadId, links) {
             ]),
         { key: entry.key, role: "button", focusable: true, label: title },
       ),
-      ...(open
-        ? [
-            centered(
-              col(
-                { w: "full", gap: 12, pt: entry.tools ? 8 : 12 },
-                entry.tools
-                  ? [toolCard(entry.tools, links, bumpRow)]
-                  : workBlocks(entry.fold).map((b) => drawBlock(b, links, bumpRow)),
-              ),
-            ),
-          ]
-        : []),
+      ...(open ? [activityLog(entry, links, bumpRow)] : []),
     ],
   );
+}
+
+function promptRail(rows, state) {
+  const prompts = rows.filter((entry) => entry.user?.id);
+  if (prompts.length < 3) return null;
+  return col({ pin: { right: 4, top: 28, bottom: 140 }, w: 20, justify: "center" }, [
+    col(
+      { key: "prompt-rail", w: "full", maxH: 280, scrollY: true },
+      prompts.map(({ user }) => {
+        const text = replyPreview(user.text || user.attachments?.[0]?.name || "Message");
+        return tooltip({ text, side: "left" }, [
+          row(
+            {
+              key: "jump-" + user.id,
+              role: "button",
+              label: "Jump to " + text,
+              focusable: true,
+              w: 20,
+              h: 16,
+              shrink: false,
+              center: true,
+              hover: "surface-hover",
+              radius: radius.sm,
+              onPress() {
+                state.jumpPrompt = user.id;
+              },
+            },
+            [box({ w: 12, h: 2, radius: 1, fill: "border-strong" })],
+          ),
+        ]);
+      }),
+    ),
+  ]);
 }
 
 function composerFrame(
@@ -2612,7 +2791,7 @@ function composerFrame(
   );
   return col({ key: "composer-area", w: "full", minH: 0, shrink: false, align: "center" }, [
     inner,
-    isCentered ? null : box({ w: "full", h: 16, fill: "bg-base", shrink: false }),
+    isCentered ? null : box({ w: "full", h: 16, shrink: false }),
   ]);
 }
 
@@ -2664,24 +2843,13 @@ function rowDrawn(entry, index, count, detail) {
       last,
     ];
   }
+  if (entry.agent || (entry.working && entry.fold)) return null;
   if (entry.working) {
     return [
       "working",
       entry.working.id,
       entry.working.startedAt ?? entry.working.requestedAt,
       entry.working.agent?.text,
-      first,
-      last,
-    ];
-  }
-  if (entry.checkpointRunId) {
-    const cp = detail?.checkpoints?.byRunId.get(entry.checkpointRunId);
-    return [
-      "checkpoint",
-      entry.checkpointRunId,
-      cp?.fileCount ?? 0,
-      cp?.additions ?? 0,
-      cp?.deletions ?? 0,
       first,
       last,
     ];
@@ -2743,9 +2911,13 @@ function keepsRows(previous, rows, find, edits) {
   );
 }
 
-function derive(threadId, find) {
+function derive(threadId, find, bot = false) {
   const state = stateOf(threadId);
-  if (state.derived?.version === state.version && state.derived.hit === find?.hit)
+  if (
+    state.derived?.version === state.version &&
+    state.derived.hit === find?.hit &&
+    state.derived.bot === bot
+  )
     return state.derived;
   const previous = state.derived;
   const detail = transcripts[threadId];
@@ -2759,17 +2931,13 @@ function derive(threadId, find) {
     : detail?.older?.size
       ? [...detail.older.values(), ...items]
       : items;
-  const { rows, streams } = timeline(
-    find?.history ? {} : (detail ?? {}),
-    messages,
-    request,
-    find?.hit,
-  );
+  const { rows, streams } = timeline(find?.history ? {} : (detail ?? {}), messages, request, bot);
   const edits = state.version - state.received;
   const kept = keepsRows(previous, rows, find, edits) ? previous : null;
   const keptAt = kept && new Map(kept.rows.map((entry, index) => [entry.key, index]));
   const drawnRowsSnapshot = rows.map((entry, index) => rowDrawn(entry, index, rows.length, detail));
   state.derived = {
+    bot,
     hit: find?.hit,
     history: !!find?.history,
     version: state.version,
@@ -3238,7 +3406,10 @@ function draft(view, input, providers, actions) {
                 }),
               ])
             : null;
-  return col({ key: "draft", w: "full", grow: 1, minH: 0 }, [
+  const draftKey = actions?.draftId ?? "draft";
+  const dropTarget = !!actions?.pick;
+  const dropOver = dropTarget && dropOverTarget === draftKey;
+  const root = col({ key: "draft", w: "full", grow: 1, minH: 0 }, [
     box({ grow: 1, minH: 0 }),
     composer(
       thread,
@@ -3254,6 +3425,7 @@ function draft(view, input, providers, actions) {
       true,
     ),
     box({ grow: 1, minH: 0 }),
+    dropOver ? fileDropOverlay() : null,
     overlay
       ? anchored(
           {
@@ -3268,6 +3440,24 @@ function draft(view, input, providers, actions) {
         )
       : null,
   ]);
+  return dropTarget
+    ? dropFiles(
+        {
+          onDrop: (result) => {
+            if (dropOverTarget === draftKey) dropOverTarget = null;
+            actions.pick(result);
+          },
+          onHover: ({ active }) => {
+            dropOverTarget = active
+              ? draftKey
+              : dropOverTarget === draftKey
+                ? null
+                : dropOverTarget;
+          },
+        },
+        [root],
+      )
+    : root;
 }
 
 function commentChips(threadId, attachments, removeAttachment) {
@@ -3944,6 +4134,8 @@ function composer(thread, request, providers, actions, draftControls, failure, i
           !!draftControls || state.draft !== undefined || (bot && state.composerVersion > 0),
         follow: actions && !draftControls ? "transcript-" + threadId + "-viewport" : undefined,
         maxLines: 8,
+        pasteFiles: !bot && !!actions,
+        onPasteFiles: !bot ? actions?.pick : undefined,
         onSubmit: canSubmit ? submit : undefined,
         onSubmitBlank:
           canSubmit && (hasFiles || state.comments.length > 0)
@@ -4066,7 +4258,7 @@ module.exports = {
     const threadId = thread.threadId;
     const find = actions?.find;
     const older = find?.result?.history ? null : actions?.older;
-    const derived = derive(threadId, find?.result ?? actions?.jump);
+    const derived = derive(threadId, find?.result ?? actions?.jump, !!actions?.bot);
     const { rows: allRows, live, request, hit, failure, rowVersions: allVersions } = derived;
     const rows = [];
     const rowVersions = [];
@@ -4131,6 +4323,8 @@ module.exports = {
     }
     const list = "transcript-" + threadId;
     const state = stateOf(threadId);
+    const jump = state.jumpPrompt;
+    const target = jump ? rows.findIndex((entry) => entry.user?.id === jump) : selected;
     const activeRequest = actions?.unavailable ? null : request;
     const emptyPane =
       rows.length === 0 &&
@@ -4183,7 +4377,7 @@ module.exports = {
               activities.length,
               activities[activities.length - 1]?.id ?? "",
             ],
-            ...(selected >= 0 ? { scrollToIndex: selected } : {}),
+            ...(target >= 0 ? { scrollToIndex: target } : {}),
             rowVersions,
             rowKey: (index) => "row-" + rows[index].key,
             renderRow(index) {
@@ -4225,8 +4419,21 @@ module.exports = {
               )
             : drawComposer(),
         );
-    return col({ key: "thread-" + threadId, w: "full", grow: 1, minH: 0 }, [
+    const dropTarget =
+      !actions?.bot && !activeRequest && thread.move?.state !== "departed" && !!actions?.pick;
+    const dropOver = dropTarget && dropOverTarget === threadId;
+    const root = col({ key: "thread-" + threadId, w: "full", grow: 1, minH: 0 }, [
       body,
+      !actions?.bot && !find && !hit ? promptRail(rows, state) : null,
+      jump
+        ? afterFrame({
+            key: "jumped-" + jump,
+            onFrame() {
+              if (state.jumpPrompt === jump) state.jumpPrompt = null;
+            },
+          })
+        : null,
+      dropOver ? fileDropOverlay() : null,
       find
         ? anchored({ anchor: "options-anchor", side: "bottom", align: "start", gap: 6 }, [
             findBar("thread", find, null, find.dismiss),
@@ -4238,5 +4445,23 @@ module.exports = {
         onConfirm: actions?.rewind?.confirm,
       }),
     ]);
+    return dropTarget
+      ? dropFiles(
+          {
+            onDrop: (result) => {
+              if (dropOverTarget === threadId) dropOverTarget = null;
+              actions.pick(result);
+            },
+            onHover: ({ active }) => {
+              dropOverTarget = active
+                ? threadId
+                : dropOverTarget === threadId
+                  ? null
+                  : dropOverTarget;
+            },
+          },
+          [root],
+        )
+      : root;
   },
 };

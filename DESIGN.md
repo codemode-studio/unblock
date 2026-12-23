@@ -27,7 +27,7 @@ A person who works through coding agents, with several threads running at once a
 | The colors                          | `themes.unblock` in `extensions/themes/src/palettes.ts`, its dark side equal to the Paper file's tokens; `dark.ts` beside it fills in what a theme leaves out |
 | Components and exact measurements   | Paper, Components page                                                                                                                                        |
 | Screens                             | Paper pages Setup, Spaces, Threads, Bots, Inbox, Automations, Machines, Extensions, Settings and Project entry points                                         |
-| Icons                               | Paper, Foundations › Icons; brand files in `assets/brands/`; agent files in `assets/providers/`                                                               |
+| Icons                               | MynaUI (`@mynaui/icons` synced via `scripts/mynaui-icons.ts` into `apps/app/icons/`); brand files in `assets/brands/`; agent files in `assets/providers/`     |
 | How views, slots and themes work    | `ARCHITECTURE.md`, Views and Themes                                                                                                                           |
 | Judgment, decisions, what to refuse | this file                                                                                                                                                     |
 
@@ -207,7 +207,7 @@ Keep the gap when space runs out. Move actions to a second row before they clip.
 
 ### Right panel
 
-- The right panel holds surfaces: Browser, Terminal, Files, Gallery, Diff, Pull request and Linked items. **Paper only:** Device, Side chat and Computer. Code changes are read there, never as a card in the thread.
+- The right panel holds surfaces: Browser, Terminal, Files, Review, Pull request, Linked items and Gallery. **Paper only:** Device, Side chat and Computer. Code changes are read there, never as a card in the thread.
 - Let a preview or player fill the pane. Keep it on the panel background and align the first toolbar target with the tabs above. Play supported media in place.
 - Panel tabs keep their width and scroll horizontally with a wheel or trackpad. Fade the clipped edges and hide the scrollbar. Keep the new tab, expand and collapse buttons fixed. Reveal the active tab and its close button on selection, rename and resize.
 - Disable Pull request and Linked items along with their shortcuts when the thread has no corresponding link. Keep the list tab open when a detail opens. Reuse an open tab for the same URL. Different repositories can have the same issue or pull request number.
@@ -219,7 +219,7 @@ Copy the artboard "Sidebar · one line" on the Components page, then mark the op
 
 - **Titlebar:** traffic lights, the sidebar toggle, then Search and New thread on the right. Both are 28px icon buttons with no fill at rest. New thread uses the square-and-pen icon.
 - With the sidebar hidden, its toggle shows at the left of the page header, after the traffic lights.
-- **Navigation:** Inbox and Machines, each 30 high and 4 apart, with a count badge when it has one. **Paper only:** Automations sits between them.
+- **Navigation:** Inbox and Machines, each 30 high and 4 apart, with a count badge when it has one. Hovering any sidebar row brightens its text and monochrome icon to `text-strong`. Hovering a navigation row reveals its shortcut keycaps on the right (replacing any unread count badge); thread rows and the sidebar footer never show shortcut keycaps. **Paper only:** Automations sits between them.
 - **Bots:** rows when expanded (a 22 avatar, the name, a status icon), a stack of avatars when collapsed. Always visible. Collapsing flies each avatar from its row into the stack while the names fade and the block closes; expanding flies them back.
 - **Sections:** Pinned, Active, Working, Snoozed, Settled, in that order, each with a count. From Working down they sit at the bottom. Snoozed (moon) and Settled (check in a circle) collapse to one line at the bottom.
 - **Edges.** Three vertical lines run down each side of the sidebar. Shapes and text start or end on an edge, and icons center on a line, whatever the size of the box around them:
@@ -262,7 +262,7 @@ Copy the artboard "Sidebar · one line" on the Components page, then mark the op
 ## Thread
 
 - Keep app errors out of the conversation. Put file validation and send failures in the composer's dock, catalog failures inside the model picker and retries next to the affected control. Preserve the draft and valid files.
-- **Header:** the project's tile and name, a slash, the title, and "⋯" for the thread's options right after it. At the right, a thread-details icon and the right-panel toggle. Details open in a popover from the header. The header never repeats the thread's machine.
+- **Header:** the project's tile and name, a slash, the title, and "⋯" for the thread's options right after it. At the right, in one `toolbarActions` group (4px gaps, 6px horizontal insets): the context usage meter, the ghosted files-changed button (`<icon> XX | +XX −XX`, 28px, opening the Diff panel), the thread-details icon, and the right-panel toggle. Details open in a popover from the header. The header never repeats the thread's machine.
 - The composer has a compact model picker with the agent’s icon, an access picker and one 28×28 rounded-square action with `radius.lg` and the primary shadow. Keep 12px between the model text and that action. No Build or Plan modes and no microphone.
 - Send becomes a red Stop with a white square during a run. Typing a nonblank follow-up shows a blue Steer with a bent arrow. Holding Ctrl on Linux or ⌘ on macOS previews Queue with a list-plus icon. Clicking and pressing Enter use the same action. A blank Enter does nothing.
 - **The dock** holds every state and action that belongs to the next message, one row each, on a surface docked to the top of the composer (Components › Composer · Dock). Request cards still replace the composer, and the moved-thread line stays a line.
@@ -274,11 +274,13 @@ Copy the artboard "Sidebar · one line" on the Components page, then mark the op
   - Past 190px the dock scrolls with no scrollbar, fades its clipped edge and opens at the bottom, so the urgent rows show.
 - The fallback-model notice is not in the dock. It is a strip below the composer ("Using {fallback}", "{provider} is out of usage · resets {time}", Use {default}, close) on a new thread while the default's provider is out of usage, and on a live thread that runs on the fallback model meanwhile.
 - A resolved approval or question is a work row lined up with thoughts: a 14px icon on the column’s edge, a 6px gap, the outcome verb in `text-weaker` ("Ran", "Declined", "Asked"), then the command or question in `text-weak`. No card, border or "Approved" label. An interrupted run is a divider: hairlines on both sides of "Run interrupted · {reason}" in 12px `text-weaker`.
-- When a run finishes, its thoughts, tool calls and interim messages fold under “Worked for”, and only the answer and any declined commands stay open. The answer is the message the agent marked as final, or else its last one.
+- When a run finishes, its thoughts, tool calls (including failed commands and tool calls) and interim messages fold under “Worked for”, and the answer, declined commands, subagents, plans and interactive results stay visible. The answer is the message the agent marked as final, or else its last one.
 - Tool calls between messages are one row that says what they did, such as “Read 2 files and ran 1 command”, or “Running ·” and the current step. It opens to the card of calls. Thoughts, tool groups and resolved approvals share one row: a 14px icon on the column’s edge, a 6px gap, then 13px text.
 - A thought is its own row, never inside a tool card: the thought icon and its first line, which opens to the full text.
 - Transcript folds open and close at once. The rows below move immediately, so an exit animation would draw over them.
-- Show “Working for” and elapsed seconds at the end of the transcript without an icon. Sweep a subtle highlight from left to right across the text. With reduced motion, keep the text still and update the time. Count “Working for” from Send for a message sent here, otherwise from the run's start. “Worked for” uses the run's timestamps. Under the timer, the agent's logo with its account's color dot and “Starting {agent}”, named as in Settings → Providers, or the startup step it reports, show until its session is up or its first output arrives. A bot's chat omits that line. Follow new output until the reader scrolls up. Resume when they return to the bottom or send a message.
+- Show “Working for” and elapsed seconds above a preview of the latest thought and tool activity. Keep progress messages in the conversation. Expand the timer to inspect the work. Expanded work scrolls behind the composer with the rest of the conversation. Sweep a subtle highlight from left to right across the text. With reduced motion, keep the text still and update the time. Count “Working for” from Send for a message sent here, otherwise from the run's start. “Worked for” uses the run's timestamps. Under the timer, the agent's logo with its account's color dot and “Starting {agent}”, named as in Settings → Providers, or the startup step it reports, show until its session is up or its first output arrives. A bot's chat omits that line. Follow new output until the reader scrolls up. Resume when they return to the bottom or send a message.
+- Show each subagent’s task and status. Open its thread when one is available.
+- With three or more prompts, show a narrow rail in the right margin. Hover to preview a prompt and select it to return to that message.
 - Tool groups start collapsed. Preserve the reader’s choice as updates arrive. Expanded rows fit up to two lines with 10px above and below. Show each linked command once with its approval decision and duration. Keep pending approvals actionable in the composer.
 - Center the composer in an empty conversation. In New thread, center it together with the project and checkout controls below it. Omit checkout controls for No project. On Send, the composer moves to the bottom and the message flies from the text field to its bubble as one 0.3s motion, unbroken when the kernel's reply arrives. “Working for” shows in the same frame. A follow-up flies the same way. A queued message doesn't, and neither does the composer when the selected thread changes. With reduced motion, everything lands at once. Disable repeat submission until the kernel replies.
 - When the selected thread is deleted, open New thread with No project selected. Preserve unsent text alongside any existing draft. A disconnect or a thread moving off the current sidebar page must keep the conversation open.
@@ -309,7 +311,7 @@ Copy the artboard "Sidebar · one line" on the Components page, then mark the op
 
 ## Icons
 
-- Reuse a path from Foundations › Icons. Draw a new icon only when none fits, in the same 16px box and line weight, and add it to that sheet.
+- UI icons come from MynaUI (`@mynaui/icons`, synced via `scripts/mynaui-icons.ts` into `apps/app/icons/`), using regular (outline) at rest and animating to solid when active (with instant swap under Reduce Motion). Pick a matching MynaUI glyph rather than hand-drawing an SVG.
 - Prefer an icon to status text: the agent's logo for a model, a status icon for a state.
 - **Status** uses a static 7px `text-interactive` dot for working, an eye for watching and a clock for scheduled. Needs you uses an exclamation mark inside a filled `status-warning` circle. Passed and failed use a circled check in `status-success` and a circled exclamation mark in `status-danger`, respectively.
 - **Meaning is fixed:** the sparkle is an agent action (in `text-interactive` inside a describe box, plain elsewhere); the lightning bolt is Automations and nothing else; the moon is Snooze; the clock is a schedule.

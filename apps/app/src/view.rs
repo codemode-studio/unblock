@@ -31,6 +31,7 @@ pub struct View {
     modals: Mounted,
     released: Released,
     fields: TextFields,
+    picker: crate::files::Picker,
     drawings: RefCell<HashMap<String, Drawing>>,
     exports: RefCell<(Option<u64>, HashMap<String, JsFn>)>,
     generation: Cell<u64>,
@@ -113,6 +114,77 @@ fn ring_canvas(fraction: f32, track: rune::Color, arc: rune::Color) -> El {
             ring
         }
     })
+}
+
+fn dot_grid() -> HostNode {
+    HostNode::new("dotGrid", |args| {
+        let ink = args.palette("border-base").ok_or("Missing grid color")?;
+        let step = args
+            .number("spacing")
+            .filter(|v| (12.0..=96.0).contains(v))
+            .ok_or("Expected a grid spacing between 12 and 96")? as f32;
+        Ok(rune::canvas_with(move |[w, h], _| {
+            let mut grid = rune::Shape::new();
+            for row in 0..(h / step).ceil() as u32 {
+                for column in 0..(w / step).ceil() as u32 {
+                    let x = (column as f32 + 0.5) * step;
+                    let y = (row as f32 + 0.5) * step;
+                    grid = grid.rect([x - 1., y - 1., 2., 2.], ink);
+                }
+            }
+            grid
+        }))
+    })
+    .props(|p| p == "spacing")
+}
+
+fn connector() -> HostNode {
+    HostNode::new("connector", |args| {
+        let ink = args
+            .string("tint")
+            .and_then(|name| args.palette(name))
+            .ok_or("Missing connector color")?;
+        let rising = args.flag("rising");
+        let dashed = args.flag("dashed");
+        let arrow = args.string("arrow");
+        let left = arrow == Some("left");
+        let right = arrow == Some("right");
+        Ok(rune::canvas_with(move |[w, h], _| {
+            let (a, b) = if rising {
+                (h - 0.5, 0.5)
+            } else {
+                (0.5, h - 0.5)
+            };
+            let point = |t: f32| {
+                let u = 1. - t;
+                let y = t * t * (3. - 2. * t);
+                [w * (t * t * t + 1.5 * u * t), a + (b - a) * y]
+            };
+            let mut line = rune::Shape::new();
+            if dashed {
+                let n = (w.hypot(h) / 8.).ceil() as u32;
+                for i in 0..n {
+                    line = line.stroke(
+                        [
+                            point(i as f32 / n as f32),
+                            point((i as f32 + 0.55) / n as f32),
+                        ],
+                        1.,
+                        ink,
+                    );
+                }
+            } else {
+                let points = (0..=32).map(|i| point(i as f32 / 32.)).collect::<Vec<_>>();
+                line = line.stroke(points, 1.5, ink);
+            }
+            if left || right {
+                let (x, y, dx) = if left { (1., a, 6.) } else { (w - 1., b, -6.) };
+                line = line.stroke([[x + dx, y - 4.], [x, y], [x + dx, y + 4.]], 1.5, ink);
+            }
+            line
+        }))
+    })
+    .props(|p| matches!(p, "tint" | "rising" | "dashed" | "arrow"))
 }
 
 fn progress_ring() -> HostNode {
@@ -691,45 +763,44 @@ fn virtual_rows(motion: Rc<Motion>) -> HostNode {
             let max_seen = motion.scroll_max(id);
             let returning = motion.scroll_returning(id);
             let viewport_key = key.clone();
-            viewport =
-                viewport
-                    .key(&key)
-                    .on_scroll_offset_handler(move |_, p, tx| {
-                        offset.set(p.offset[1]);
-                        max_seen.set(p.max[1]);
-                        let dist = (p.max[1] - p.offset[1]).max(0.0);
-                        if !matches!(
-                            p.source,
-                            rune::ScrollSource::Programmatic | rune::ScrollSource::None
-                        ) {
+            viewport = viewport
+                .key(&key)
+                .on_scroll_offset_handler(move |_, p, tx| {
+                    offset.set(p.offset[1]);
+                    max_seen.set(p.max[1]);
+                    let dist = (p.max[1] - p.offset[1]).max(0.0);
+                    if !matches!(
+                        p.source,
+                        rune::ScrollSource::Programmatic | rune::ScrollSource::None
+                    ) {
+                        returning.set(None);
+                    }
+                    if let Some(target_max) = returning.get() {
+                        away.set(0.0);
+                        at_bottom.set(stick_bottom);
+                        if p.max[1] <= 1.0 {
                             returning.set(None);
-                        }
-                        if let Some(target_max) = returning.get() {
-                            away.set(0.0);
-                            at_bottom.set(stick_bottom);
-                            if p.max[1] <= 1.0 {
-                                returning.set(None);
-                            } else if dist <= 16.0
-                                || (target_max > 0.0 && p.offset[1] >= target_max - 16.0)
-                            {
-                                returning.set(None);
-                                if stick_bottom {
-                                    tx.scroll_to_bottom_instant(viewport_key.clone());
-                                }
+                        } else if dist <= 16.0
+                            || (target_max > 0.0 && p.offset[1] >= target_max - 16.0)
+                        {
+                            returning.set(None);
+                            if stick_bottom {
+                                tx.scroll_to_bottom_instant(viewport_key.clone());
                             }
-                        } else {
-                            at_bottom.set(stick_bottom && (p.max[1] <= 1.0 || dist <= 16.0));
-                            let next = if p.max[1] > 1.0 && dist > 48.0 {
-                                1.0
-                            } else if dist <= 16.0 || p.max[1] <= 1.0 {
-                                0.0
-                            } else {
-                                away.get()
-                            };
-                            away.set(next);
                         }
-                        tx.live_only();
-                    });
+                    } else {
+                        at_bottom.set(stick_bottom && (p.max[1] <= 1.0 || dist <= 16.0));
+                        let next = if p.max[1] > 1.0 && dist > 48.0 {
+                            1.0
+                        } else if dist <= 16.0 || p.max[1] <= 1.0 {
+                            0.0
+                        } else {
+                            away.get()
+                        };
+                        away.set(next);
+                    }
+                    tx.live_only();
+                });
             if let Some(saved) = motion.offsets.borrow_mut().remove(id).filter(|y| *y > 0.) {
                 let restore = Cell::new(true);
                 viewport = viewport.on_layout_tx(move |_: &mut Window, _, tx| {
@@ -2776,6 +2847,7 @@ struct TextField {
     on_escape: Option<Press>,
     on_history: Option<Press>,
     on_backspace: Option<Press>,
+    on_paste_files: Option<Press>,
     keep_text: bool,
     backspace_boundary: bool,
     focus_request: Option<f64>,
@@ -3067,6 +3139,7 @@ fn code_editor(
 fn text_field(
     fields: TextFields,
     released: Released,
+    picker: crate::files::Picker,
     md_theme: Rc<Cell<ComposerMarkdownTheme>>,
     sizes: Rc<Cell<(f32, f32)>>,
 ) -> HostNode {
@@ -3115,6 +3188,8 @@ fn text_field(
         field.on_escape = args.press_later("onEscape");
         field.on_history = args.press_later("onHistory");
         field.on_backspace = args.press_later("onBackspace");
+        field.on_paste_files = args.press_later("onPasteFiles");
+        let paste_files = args.flag("pasteFiles");
         field.keep_text = args.flag("keepText");
         field.backspace_boundary = args.flag("backspaceBoundary");
         let focus = args.flag("autoFocus");
@@ -3143,6 +3218,7 @@ fn text_field(
         let language_menu = field.language_menu.clone();
         let md_theme = md_theme.get();
         let fields = fields.clone();
+        let picker = picker.clone();
         let blank = rune::TextEdit::default();
         let container = rune::col().key(format!("{id}-field")).w_full();
         let mounting = id.clone();
@@ -3304,6 +3380,30 @@ fn text_field(
                             None => false,
                         }
                     });
+                if paste_files {
+                    let paste_fields = editor_fields.clone();
+                    let paste_id = id.clone();
+                    let picker = picker.clone();
+                    input = input.on_input_paste(
+                        move |window: &mut Window,
+                              content: &rune::ClipboardContent,
+                              tx: &mut rune::Tx| {
+                            if !crate::files::clipboard_has_attachment(content) {
+                                return false;
+                            }
+                            let handler = paste_fields
+                                .borrow()
+                                .get(&paste_id)
+                                .and_then(|f| f.on_paste_files.clone());
+                            if let Some(handler) = handler
+                                && let Some(field) = picker.stage_clipboard(content)
+                            {
+                                handler.run(window, tx, vec![field]);
+                            }
+                            true
+                        },
+                    );
+                }
                 if let Some(decorations) = decorations {
                     if !decorations.spans.is_empty() {
                         input = input
@@ -3383,6 +3483,8 @@ fn text_field(
                 | "onSubmitBlank"
                 | "onHistory"
                 | "onBackspace"
+                | "onPasteFiles"
+                | "pasteFiles"
                 | "keepText"
                 | "backspaceBoundary"
                 | "value"
@@ -3592,6 +3694,8 @@ impl View {
             .node(motion())
             .node(layer())
             .node(progress_ring())
+            .node(dot_grid())
+            .node(connector())
             .node(elapsed(animations.clone()))
             .node(redacted())
             .node(backdrop(animations.clone()))
@@ -3617,6 +3721,7 @@ impl View {
             .node(text_field(
                 fields.clone(),
                 released.clone(),
+                picker.clone(),
                 md_theme.clone(),
                 sizes.clone(),
             ))
@@ -3628,7 +3733,8 @@ impl View {
             .node(wrap_anywhere())
             .node(copy_text())
             .node(tooltip())
-            .node(picker.node())
+            .node(picker.clone().node())
+            .node(picker.clone().drop_node())
             .node(crate::files::pick_file())
             .node(crate::files::pick_folder())
             .node(crate::files::open_folder())
@@ -3672,6 +3778,7 @@ impl View {
             modals,
             released,
             fields,
+            picker,
             colors: current,
             composer_colors: md_theme,
             sizes,
@@ -3879,6 +3986,20 @@ impl View {
     /// Whether one of this view's modals is open.
     pub(crate) fn modal_open(&self) -> bool {
         self.modals.borrow().iter().any(|m| m.region.is_mounted())
+    }
+
+    pub(crate) fn paste_files_target(&self) -> Option<(String, Press, crate::files::Picker)> {
+        self.fields
+            .borrow()
+            .iter()
+            .find(|(_, field)| field.region.is_mounted() && field.on_paste_files.is_some())
+            .map(|(id, field)| {
+                (
+                    field.focus_id.clone().unwrap_or_else(|| id.clone()),
+                    field.on_paste_files.clone().unwrap(),
+                    self.picker.clone(),
+                )
+            })
     }
 
     /// The first thing `find` makes of a shortcut region within `reach`, newest first.

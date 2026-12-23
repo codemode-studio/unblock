@@ -307,7 +307,7 @@ fn management_machines_with(status_result: Value) -> (Runtime<Window>, Receiver<
     reply(
         &mut rt,
         &links,
-        json!({"links":[{"machine":"private-sample-remote","name":"private-sample-link","label":"private-sample-label","level":"read-only","status":"expired","addresses":[{"route":"tailscale","url":"private-sample-endpoint"}]}]}),
+        json!({"links":[{"machine":"private-sample-remote","name":"private-sample-link","label":"private-sample-label","level":"read-only","status":"expired","addresses":[{"route":"tailscale","url":"wss://private-sample-endpoint:443/ws"},{"route":"direct","url":"ws://192.168.1.2:7300/ws"}]}]}),
     );
     deliver(
         &mut rt,
@@ -327,6 +327,7 @@ fn management_machines_mask_both_layouts_and_confirm_before_unlinking() {
         330.
     );
     assert!(shows(&rt, "private-sample-local") && shows(&rt, "private-sample-phone"));
+    assert!(shows(&rt, "Tailscale HTTPS"));
     rt.click("machine-link-0-options");
     rt.frame(0.2);
     assert_eq!(rect(&rt, "machine-menu")[2], 172.);
@@ -345,7 +346,9 @@ fn management_machines_mask_both_layouts_and_confirm_before_unlinking() {
     );
     rt.click("machine-link-0-edge");
     rt.frame(0.2);
-    assert!(shows(&rt, "private-sample-link") && shows(&rt, "private-sample-endpoint"));
+    assert!(
+        shows(&rt, "private-sample-link") && shows(&rt, "wss://private-sample-endpoint:443/ws")
+    );
     rt.click("machine-remove");
     rt.frame(0.2);
     assert!(rx.try_recv().is_err());
@@ -496,12 +499,49 @@ fn management_machines_share_offers_every_address_another_machine_can_dial() {
     };
     let lan = "url=ws%3A%2F%2F192.168.1.20%3A7300%2Fws";
     let name = "url=ws%3A%2F%2Funblock.example.ts.net%3A7300%2Fws";
-    assert_eq!(copied(&mut rt, "lan"), format!("unblock://pair?{lan}&{name}#sample-code"));
-    assert_eq!(copied(&mut rt, "dns"), format!("unblock://pair?{name}&{lan}#sample-code"));
+    assert_eq!(
+        copied(&mut rt, "lan"),
+        format!("unblock://pair?{lan}&{name}#sample-code")
+    );
+    assert_eq!(
+        copied(&mut rt, "dns"),
+        format!("unblock://pair?{name}&{lan}#sample-code")
+    );
     assert_eq!(
         copied(&mut rt, "host"),
         "unblock://pair?url=ws%3A%2F%2F127.0.0.1%3A7300%2Fws#sample-code"
     );
+}
+
+#[test]
+fn management_machines_setup_keeps_the_invitation_out_of_ssh() {
+    let (mut rt, rx, _) = management_machines();
+    setup_click(&mut rt, "machines-add");
+    rt.click("machine-invite");
+    rt.paste("unblock://pair?url=ws%3A%2F%2Fstudio%3A7300%2Fws#private-sample-invite");
+    rt.frame(0.2);
+    setup_click(&mut rt, "machines-method-ssh");
+    assert_eq!(rt.state.text_fields["machines-ssh-host"].text, "");
+    rt.click("machines-ssh-host");
+    rt.paste("studio");
+    rt.frame(0.2);
+    setup_click(&mut rt, "machines-method-link");
+    assert_eq!(
+        rt.state.text_fields["machines-code"].text,
+        "private-sample-invite"
+    );
+    setup_click(&mut rt, "machines-method-ssh");
+    setup_click(&mut rt, "machines-ssh-user");
+    rt.paste("alex");
+    rt.frame(0.2);
+    setup_click(&mut rt, "machines-ssh-port");
+    rt.paste("2222");
+    rt.frame(0.2);
+    assert!(rt.find("machines-level").is_none());
+    setup_click(&mut rt, "machines-ssh-start");
+    management_stream(&rx, "ssh.hosts");
+    let setup = next_page_rpc(&rx, "ssh.provision");
+    assert_eq!(setup["params"]["input"], json!({"host":"alex@studio:2222"}));
 }
 
 #[test]
@@ -510,18 +550,28 @@ fn management_machines_add_sends_the_pasted_link_and_shows_why_it_was_refused() 
     rt.click("machines-add");
     rt.frame(0.2);
     rt.click("machine-invite");
-    let pasted = "unblock://pair?url=ws%3A%2F%2F127.0.0.1%3A7311%2Fws#ui1-abcdefghijklmnopqrstuvwxyz-abcdefghijklmnop";
+    let pasted = "unblock://pair?url=ws%3A%2F%2F127.0.0.1%3A7311%2Fws&url=wss%3A%2F%2Fstudio.ts.net%3A443%2Fws#ui1-abcdefghijklmnopqrstuvwxyz-abcdefghijklmnop";
     rt.paste(pasted);
     rt.frame(0.2);
+    assert_eq!(
+        rt.state.text_fields["machine-invite"].text,
+        "ws://127.0.0.1:7311/ws"
+    );
+    assert_eq!(
+        rt.state.text_fields["machines-code"].text,
+        "ui1-abcdefghijklmnopqrstuvwxyz-abcdefghijklmnop"
+    );
     rt.click("machines-connect");
     let link = next_page_rpc(&rx, "machines.link");
     assert_eq!(link["params"]["input"], json!({"link":pasted}));
     let reason = "Nothing was sent to 127.0.0.1: This pairing code isn't valid. Make a new one with `un pair` on the machine.";
     receive(
         &mut rt,
-        Data::from_json(&json!({"id":link["id"],"error":{"data":[{"_tag":"Fail","error":{
-            "_tag":"CommandFailed","reason":reason
-        }}]}})),
+        Data::from_json(
+            &json!({"id":link["id"],"error":{"data":[{"_tag":"Fail","error":{
+                "_tag":"CommandFailed","reason":reason
+            }}]}}),
+        ),
     );
     rt.frame(0.2);
     assert!(shows(&rt, reason));
