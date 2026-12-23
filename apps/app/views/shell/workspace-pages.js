@@ -81,9 +81,17 @@ const ctx = {
   spaceKey: null,
   localSetting,
   get preferences() {
-    return Object.fromEntries(settings.local.map(({ id, value }) => [id, value]));
+    const { local } = settings;
+    if (preferences.from !== local) {
+      preferences = {
+        from: local,
+        values: Object.fromEntries(local.map(({ id, value }) => [id, value])),
+      };
+    }
+    return preferences.values;
   },
 };
+let preferences = { from: null, values: {} };
 
 let providers = null;
 let providersKey = null;

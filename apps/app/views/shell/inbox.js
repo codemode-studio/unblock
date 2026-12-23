@@ -308,14 +308,13 @@ function createView({
   function versionsFor(items) {
     if (versioned.items === items) return versioned.versions;
     const versions = new Map();
-    items.forEach((entry) => {
-      const signature = JSON.stringify(entry);
+    for (const entry of items) {
       const last = versioned.versions.get(entry.id);
-      versions.set(
-        entry.id,
-        last?.signature === signature ? last : { signature, version: ++rowVersionSeq * 4 },
-      );
-    });
+      const same =
+        last?.entry === entry ||
+        (last?.drawn && JSON.stringify(last.entry) === JSON.stringify(entry));
+      versions.set(entry.id, same ? last : { entry, drawn: false, version: ++rowVersionSeq * 4 });
+    }
     versioned = { items, versions };
     return versions;
   }
@@ -533,7 +532,11 @@ function createView({
       });
     };
     for (const source of inbox.sources ?? []) register(source);
-    for (const entry of inbox.items ?? []) register(entry);
+    let last;
+    for (const entry of inbox.items ?? []) {
+      if (entry.source !== last?.source || entry.account !== last.account) register(entry);
+      last = entry;
+    }
     return [...seen.values()];
   }
 
@@ -908,7 +911,7 @@ function createView({
                   label(wake, "meta", { size: 11, lineHeight: 14 }),
                 ])
               : null,
-            box({ grow: 1 }),
+            item.threadId ? box({ grow: 1 }) : null,
             item.threadId
               ? row({ align: "center", gap: 4, shrink: false }, [
                   icon("comment", "text-interactive", 11),
@@ -2077,11 +2080,11 @@ function createView({
                                       chrome.memo(
                                         "inbox-row-" + visibleItems[index].id,
                                         [minute, itemVersion(visibleItems[index].id)],
-                                        () =>
-                                          inboxRow(
-                                            visibleItems[index],
-                                            visibleItems[index].id === selected?.id,
-                                          ),
+                                        () => {
+                                          const item = visibleItems[index];
+                                          versions.get(item.id).drawn = true;
+                                          return inboxRow(item, item.id === selected?.id);
+                                        },
                                       ),
                                     ]),
                                   ])
