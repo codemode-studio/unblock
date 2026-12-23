@@ -1,0 +1,232 @@
+const rpc = require("./rpc");
+const { dayAndTime } = require("./automation-triggers");
+const { button, col, divider, emptyState, icon, label, radius, row, box } = require("./view");
+
+const PAGE = 25;
+const MOST = 100;
+
+const STATES = {
+  pending: { title: "Waiting to start", symbol: "working", color: "text-interactive" },
+  running: { title: "Running", symbol: "working", color: "text-interactive" },
+  succeeded: { title: "Passed", symbol: "passed", color: "status-success", past: "Ran" },
+  failed: { title: "Failed", symbol: "failed", color: "status-danger" },
+  waiting: { title: "Needs you", symbol: "attention", color: "status-warning" },
+  missed: { title: "Missed", symbol: "clock", color: "icon-weak" },
+  skipped: { title: "Skipped", symbol: "minus", color: "icon-weak" },
+};
+
+const stateOf = (run) => STATES[run.status] ?? STATES.pending;
+const over = new Set(["failed", "missed", "skipped"]);
+
+function took(run) {
+  if (!run.startedAt || !run.finishedAt) return "";
+  const seconds = Math.round((run.finishedAt - run.startedAt) / 1000);
+  if (seconds < 1) return "";
+  if (seconds < 60) return seconds + "s";
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return minutes + "m " + String(seconds % 60).padStart(2, "0") + "s";
+  return Math.floor(minutes / 60) + "h " + (minutes % 60) + "m";
+}
+
+/** What set the run off, as its trigger reported it. */
+function causeOf(run, kinds) {
+  const event = run.data?.ref ?? run.data?.topic;
+  return typeof event === "string" ? event : (kinds.of(run.triggerKind)?.title ?? null);
+}
+
+/** An automation's run history. `prefix` starts every key. */
+function createRunHistory({ prefix, invoke, openThread }) {
+  let automationId = null;
+  let runs = null;
+  let runsKey = null;
+  let stale = false;
+  let retry = null;
+  let error = null;
+  let most = PAGE;
+
+  function fetch() {
+    if (runsKey) {
+      stale = true;
+      return;
+    }
+    stale = false;
+    runsKey = invoke("automations.runs", { automationId, limit: MOST });
+  }
+
+  function follow(id) {
+    if (automationId !== id) {
+      automationId = id;
+      runs = runsKey = retry = error = null;
+      most = PAGE;
+    }
+    if (id) fetch();
+  }
+
+  function receive(frame) {
+    if (frame.id === runsKey) {
+      runsKey = null;
+      if (frame.error) error = rpc.reason(frame.error, "Couldn’t load the runs.");
+      else runs = frame.result?.runs ?? [];
+      if (stale) fetch();
+      return true;
+    }
+    if (retry && frame.id === retry.key) {
+      retry = null;
+      if (frame.error) error = rpc.reason(frame.error, "Couldn’t start the run.");
+      else fetch();
+      return true;
+    }
+    return false;
+  }
+
+  function runAgain(run) {
+    if (retry) return;
+    error = null;
+    retry = { runId: run.id, key: invoke("automations.retry", { automationId, runId: run.id }) };
+  }
+
+  function runRow(run, index, { now, connected, kinds }) {
+    const state = stateOf(run);
+    const cause = causeOf(run, kinds);
+    const again = over.has(run.status);
+    const open = run.threadId ? () => openThread(run.threadId) : undefined;
+    return col({ w: "full", shrink: false }, [
+      index ? divider() : null,
+      row(
+        {
+          key: prefix + "-run-" + run.id,
+          ...(open
+            ? {
+                role: "button",
+                label: "Open thread",
+                focusable: true,
+                hover: "surface-hover",
+                onPress: open,
+              }
+            : {}),
+          w: "full",
+          minH: 40,
+          px: 12,
+          py: run.error ? 8 : 4,
+          gap: 10,
+          align: "center",
+        },
+        [
+          box({ ...(run.error ? { h: "full", pt: 1 } : {}), shrink: false }, [
+            icon(state.symbol, state.color, 14),
+          ]),
+          col({ grow: 1, minW: 0, gap: 2 }, [
+            row({ w: "full", gap: 10, align: "center" }, [
+              label(dayAndTime(run.startedAt ?? run.createdAt, now), "control", {
+                color: "text-strong",
+                shrink: false,
+              }),
+              label(
+                [state.title, cause, run.retryOf && "run again"].filter(Boolean).join(" · "),
+                "meta",
+                {
+                  minW: 0,
+                  truncate: true,
+                },
+              ),
+            ]),
+            run.error
+              ? label(run.error, "meta", {
+                  key: prefix + "-run-error-" + run.id,
+                  color: "text-weak",
+                  wrap: true,
+                })
+              : null,
+          ]),
+          again
+            ? button({
+                key: prefix + "-run-again-" + run.id,
+                title: "Run again",
+                quiet: true,
+                compact: true,
+                tooltip: false,
+                disabled: !connected || !!retry,
+                onPress: () => runAgain(run),
+              })
+            : null,
+          open && run.status === "failed"
+            ? label("Open thread", "meta", { color: "text-interactive", shrink: false })
+            : took(run)
+              ? label(took(run), "reference", { shrink: false })
+              : null,
+          open
+            ? icon("right", run.status === "failed" ? "text-interactive" : "icon-weak", 10)
+            : null,
+        ],
+      ),
+    ]);
+  }
+
+  /** The latest runs in one card, and a way to the rest. */
+  function render(state) {
+    if (!runs) return null;
+    if (!runs.length) return emptyState({ symbol: "clock", title: "No runs yet" });
+    const shown = runs.slice(0, most);
+    const shared = [
+      Math.floor(state.now / 60000),
+      state.connected,
+      state.kinds.version(),
+      retry?.runId ?? "",
+    ].join();
+    const more = Math.min(PAGE, runs.length - shown.length);
+    const memo = state.memo ?? ((_key, _versions, draw) => draw());
+    const runsCard = box(
+      { w: "full", radius: radius.panel, fill: "surface-1", shadow: "raised", shrink: false },
+      [
+        col({ w: "full", radius: radius.panel, clip: true }, [
+          ...shown.map((run, index) =>
+            memo(
+              prefix + "-run-" + run.id,
+              [shared, index === 0, run.status, run.threadId, run.error, run.finishedAt],
+              () => runRow(run, index, state),
+            ),
+          ),
+          more > 0 ? divider() : null,
+          more > 0
+            ? row(
+                {
+                  key: prefix + "-runs-more",
+                  role: "button",
+                  label: "Show " + more + " more",
+                  focusable: true,
+                  hover: "surface-hover",
+                  w: "full",
+                  h: 40,
+                  center: true,
+                  onPress: () => {
+                    most += PAGE;
+                  },
+                },
+                [label("Show " + more + " more", "control")],
+              )
+            : null,
+        ]),
+      ],
+    );
+    return state.title
+      ? col({ w: "full", gap: 8, shrink: false }, [label(state.title, "section"), runsCard])
+      : runsCard;
+  }
+
+  return {
+    follow,
+    receive,
+    render,
+    error: () => error,
+    dismiss: () => {
+      error = null;
+    },
+    disconnect: () => {
+      if (retry) error = "Connection lost. Check the runs before trying again.";
+      runsKey = retry = null;
+      stale = false;
+    },
+  };
+}
+
+module.exports = { createRunHistory, stateOf };

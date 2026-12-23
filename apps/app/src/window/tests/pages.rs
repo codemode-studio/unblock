@@ -60,16 +60,14 @@ fn live_sidebar_exposes_only_real_surfaces_with_prefetched_bots() {
     );
     assert!(rt.find("Inbox").is_some(), "live sidebar should show Inbox");
     assert!(rt.find("Bots").is_some(), "live sidebar should show Bots");
-    assert!(
-        rt.find("Automations").is_none(),
-        "unwired Automations must not appear in live sidebar"
-    );
     let inbox = rect(&rt, "Inbox");
-    let machines = rect(&rt, "Machines");
-    assert_eq!(
-        machines,
-        [inbox[0], inbox[1] + inbox[3] + 4., inbox[2], inbox[3]]
-    );
+    for (at, page) in ["Automations", "Machines"].into_iter().enumerate() {
+        let below = (at + 1) as f32 * (inbox[3] + 4.);
+        assert_eq!(
+            rect(&rt, page),
+            [inbox[0], inbox[1] + below, inbox[2], inbox[3]]
+        );
+    }
     assert!(
         rt.find("Pull requests").is_none(),
         "Pull requests live in Inbox, not as a standalone sidebar row"

@@ -1877,7 +1877,7 @@ function segments(options, value, onChange, group, compact = false) {
       h: control.h,
       ...(group ? { key: group, grow: compact ? 0 : 1, role: "radiogroup" } : {}),
     },
-    options.map(({ key, title, symbol, count, warning }, index) => {
+    options.map(({ key, title, symbol, count, warning, alert }, index) => {
       const selected = key === value;
       const id = group ? group + "-" + key : key;
       const pin = {
@@ -1900,7 +1900,7 @@ function segments(options, value, onChange, group, compact = false) {
             : group
               ? { grow: 1, px: 5 }
               : { px: 11, shrink: false }),
-          gap: symbol ? 6 : count ? 5 : 0,
+          gap: symbol || alert ? 6 : count ? 5 : 0,
           center: true,
           focusable: true,
           radius: tabRadius(),
@@ -1922,6 +1922,7 @@ function segments(options, value, onChange, group, compact = false) {
                 weight: 500,
               }),
           count ? label(String(count), "count", { tabular: true }) : null,
+          alert ? ui.box({ w: 6, h: 6, radius: 3, shrink: false, fill: "status-danger" }) : null,
         ],
       );
       const wrapped = withTooltip(tab, title);

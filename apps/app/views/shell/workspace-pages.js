@@ -210,7 +210,7 @@ const handoff = {
 };
 
 const pages = new Map();
-const inlinePages = new Set(["inbox", "bots", "machines", "extensions"]);
+const inlinePages = new Set(["inbox", "bots", "automations", "machines", "extensions"]);
 let external;
 
 function openExternal(url) {
@@ -227,6 +227,7 @@ function externalLink() {
 const loaders = {
   setup: () => require("./setup"),
   machines: () => require("./machines"),
+  automations: () => require("./automations"),
   extensions: () => require("./extensions"),
 };
 const spaceManager = require("./spaces")({ ctx, invoke, open });
@@ -326,6 +327,7 @@ function extensionChanges(events) {
     if (settings.target || settings.requested) selectMachine(null);
   }
   pages.get("extensions")?.updateStatuses(events);
+  pages.get("automations")?.extensionsChanged();
   const inboxSources = new Set([
     "inbox",
     "source-control",
@@ -617,6 +619,7 @@ function pageActions() {
     pageAction("inbox", "Open inbox", "inbox"),
     pageAction("settings", "Open settings", "settings"),
     pageAction("extensions", "Open extensions", "extensions"),
+    pageAction("automations", "Open automations", "automations"),
     pageAction("machines", "Open machines", "machines"),
     pageAction("new-space", "New space", "plus", "spaces"),
     pageAction("spaces", "Manage spaces", "group"),
@@ -1779,6 +1782,7 @@ function open(page, target) {
           ctx,
           open,
           openSettings,
+          openThread: activateThread,
           close: (result) => {
             if (active() === page) close(result);
           },

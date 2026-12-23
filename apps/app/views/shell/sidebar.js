@@ -1303,6 +1303,8 @@ function adjacentRow(snapshot, id, direction) {
   return order[index + direction]?.target ?? null;
 }
 
+const navigationPages = ["Inbox", "Automations", "Machines"];
+
 const threadJumps = Array.from({ length: 9 }, (_, index) => "thread.jump." + (index + 1));
 
 function navigation(snapshot, selection, select) {
@@ -1398,8 +1400,8 @@ function render(
   const live = snapshot.live;
   const liveBotsEnabled = !!live?.pages?.enabled("bots");
   const pageNames = live
-    ? ["Inbox", "Machines"].filter((name) => live.pages?.enabled(name.toLowerCase()))
-    : ["Inbox", "Automations", "Machines"];
+    ? navigationPages.filter((name) => live.pages?.enabled(name.toLowerCase()))
+    : navigationPages;
   const navigationHeight = pageNames.length
     ? pageNames.length * navigationRowHeight +
       (pageNames.length - 1) * navigationRowGap +

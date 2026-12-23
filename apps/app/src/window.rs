@@ -1126,6 +1126,22 @@ fn connected_window(kernel: Kernel, checkout: Option<Arc<Path>>) -> Window {
             extension_view!("extensions/views/extensions.js"),
         )
         .with("machines.js", extension_view!("machines/views/machines.js"))
+        .with(
+            "automations.js",
+            extension_view!("automations/views/automations.js"),
+        )
+        .with(
+            "automation-triggers.js",
+            extension_view!("automations/views/triggers.js"),
+        )
+        .with(
+            "automation-runs.js",
+            extension_view!("automations/views/runs.js"),
+        )
+        .with(
+            "automation-templates.js",
+            extension_view!("automations/views/templates.js"),
+        )
         .with("spaces.js", extension_view!("spaces/views/spaces.js"))
         .with("new-bot.js", extension_view!("bots/views/new-bot.js"))
         .with(
@@ -2512,6 +2528,7 @@ mod tests {
     use design::Runtime;
     use tear_pbt::prelude::*;
 
+    mod automations;
     mod conversation;
     mod design;
     mod dock;
