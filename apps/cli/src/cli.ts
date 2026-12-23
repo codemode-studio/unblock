@@ -38,7 +38,7 @@ import { Argument, CliOutput, Command, Flag } from "effect/cli";
 
 import { DEFAULT_SPACE, InvalidSpaceId, isSpaceId } from "./home.ts";
 import * as Identity from "./identity.ts";
-import { chosenMachine, kernelClient, lost } from "./kernel.ts";
+import { chosenMachine, following, kernelClient, lost } from "./kernel.ts";
 import * as KnownMachines from "./known-machines.ts";
 import * as Lifecycle from "./lifecycle.ts";
 import { chosenLevel, LEVELS } from "./log-file.ts";
@@ -295,24 +295,40 @@ const watchCommand = Command.make("watch", {
   Command.withDescription(
     "Subscribe to a stream and print each item as one line of JSON with its sequence.",
   ),
-  Command.withHandler(({ id, input, after, machine, space }) =>
-    Effect.gen(function* () {
-      const kernel = yield* KernelClient.KernelClient;
-      if (Option.isNone(id)) {
+  Command.withHandler(({ id, input, after, machine, space }) => {
+    if (Option.isNone(id)) {
+      return Effect.gen(function* () {
+        const kernel = yield* KernelClient.KernelClient;
         const streams = yield* kernel["stream.list"]();
         for (const stream of streams.toSorted((a, b) => a.id.localeCompare(b.id))) {
           yield* Console.log(oneLine(`${stream.id}  ${stream.title}`));
         }
-        return;
-      }
+      }).pipe(withKernel(machine, space));
+    }
+    let printed = Option.getOrUndefined(after);
+    const items = Effect.gen(function* () {
+      const kernel = yield* KernelClient.KernelClient;
       const parsed = yield* parseInput(input);
       yield* kernel["stream.subscribe"]({
         id: id.value,
         input: parsed,
-        ...(Option.isSome(after) ? { after: after.value } : {}),
-      }).pipe(Stream.runForEach((item) => Console.log(printable(JSON.stringify(item)))));
-    }).pipe(withKernel(machine, space)),
-  ),
+        ...(printed === undefined ? {} : { after: printed }),
+      }).pipe(
+        Stream.runForEach((item) =>
+          Effect.andThen(
+            Console.log(printable(JSON.stringify(item))),
+            Effect.sync(() => {
+              printed = item.sequence;
+            }),
+          ),
+        ),
+      );
+    });
+    const target = chosenMachine(machine);
+    return Option.isNone(target)
+      ? items.pipe(withKernel(machine, space))
+      : following(target.value, Option.getOrUndefined(space), items).pipe(reported);
+  }),
 );
 
 const extListCommand = Command.make("list", { machine: machineFlag, space: spaceFlag }).pipe(

@@ -16,6 +16,7 @@ import { WebSocketServer } from "ws";
 
 import * as Identity from "../src/identity.ts";
 import { terminating } from "./relay.ts";
+import { steadyPort } from "./steady-port.ts";
 import {
   newHome,
   startKernel,
@@ -41,6 +42,9 @@ const UNPAIRED =
   "This device isn't paired with this machine. Pair it with a code from `un pair` there, or `un connect <address> --request`.\n";
 
 const modeOf = (path: string) => NodeFS.statSync(path).mode & 0o777;
+
+/** Changes a setting to `value`, for a watch of settings.changes to show. */
+const mark = (value: string) => invoke("settings.set", { id: "tailscale.program", value });
 
 describe("the un command as a remote client", () => {
   it("pairs with a code, then runs and watches the machine's commands as a local run prints them", async () => {
@@ -247,6 +251,58 @@ describe("the un command as a remote client", () => {
       after: { code: 1, stdout: "", stderr: UNPAIRED },
     });
   });
+
+  it(
+    "keeps a device's watch through a network that goes away and a kernel that restarts, resuming where it was",
+    { timeout: 60_000 },
+    async () => {
+      const port = await steadyPort(26_000);
+      const a = await startKernel("a");
+      await a.run(listenOn(port));
+      const pairing = await un(a.home, "pair", "--level", "full-access");
+      const b = newHome("b");
+      const url = `ws://127.0.0.1:${port}/ws`;
+      await connectWith(b, url, pairing.stdout.split("\n")[0] ?? "", "--as", "a");
+
+      const watch = running(b, "watch", "--machine", "a", "settings.changes");
+      const ended = watch.exited.then((code) => `the watch ended with ${code}`);
+      const seen: Array<number> = [];
+      const until = async (value: string) => {
+        for (;;) {
+          const line = await Promise.race([watch.stdout(), ended]);
+          if (!line.startsWith("{")) return line;
+          seen.push((JSON.parse(line) as { sequence: number }).sequence);
+          if (line.includes(value)) return value;
+        }
+      };
+      await a.run(mark("/before"));
+      const before = await until("/before");
+
+      await a.run(listenOn(port, false));
+      const gone = await Promise.race([watch.stderr(), ended]);
+      await a.run(mark("/while-away"));
+      await a.run(listenOn(port));
+      const back = await Promise.race([watch.stderr(), ended]);
+      const missed = await until("/while-away");
+      const repeated = seen.length - new Set(seen).size;
+
+      const stopped = new Promise((resolve) => a.process.once("exit", resolve));
+      a.process.kill();
+      await stopped;
+      const again = await startKernel("a", a.home);
+      await again.run(mark("/after-restart"));
+      const restarted = await until("/after-restart");
+
+      expect({ before, gone, back, missed, repeated, restarted }).toEqual({
+        before: "/before",
+        gone: "Lost the connection to a. Trying again until it answers.",
+        back: "Connected to a again.",
+        missed: "/while-away",
+        repeated: 0,
+        restarted: "/after-restart",
+      });
+    },
+  );
 
   it("tells a device unused for thirty days that its link expired", async () => {
     const day = 24 * 60 * 60 * 1000;

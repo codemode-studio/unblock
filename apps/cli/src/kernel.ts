@@ -8,8 +8,10 @@ import {
   THREAD_SOCKET_ENV,
 } from "@unblock/contracts/kernel";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
+import * as Cause from "effect/Cause";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -248,23 +250,90 @@ const threadBelongsToHome = (space?: string) => {
   return issuingSocket === paths.socket || threadMatchesHome(paths.home, issuingSocket);
 };
 
+/** Connects to the paired machine `target`, which a thread's shell reaches only through links. */
+const connectToPaired = (target: string, space?: string) =>
+  Effect.gen(function* () {
+    if (threadBelongsToHome(space)) return yield* new ThreadShellElsewhere();
+    return yield* connectTo(target, space);
+  });
+
 /** A client for this machine's kernel, or for the paired machine `target` names. */
 export const kernelClient = (
   target: Option.Option<string>,
   space?: string,
 ): Layer.Layer<
   KernelClient.KernelClient,
-  | Layer.Error<ReturnType<typeof local>>
-  | Effect.Error<ReturnType<typeof connectTo>>
-  | ThreadShellElsewhere
+  Layer.Error<ReturnType<typeof local>> | Effect.Error<ReturnType<typeof connectToPaired>>
 > =>
   Option.isNone(target)
     ? local(space)
-    : threadBelongsToHome(space)
-      ? Layer.unwrap(Effect.fail(new ThreadShellElsewhere()))
-      : Layer.unwrap(
-          Effect.map(connectTo(target.value, space), ({ client }) => Layer.succeedContext(client)),
+    : Layer.unwrap(
+        Effect.map(connectToPaired(target.value, space), ({ client }) =>
+          Layer.succeedContext(client),
+        ),
+      );
+
+/** How long `following` waits after a connection ends, and between dials while nothing answers. */
+const REDIAL = "1 second";
+
+/** Whether the same machine may answer, or answer differently, when it is dialed again. */
+const passing = (error: { readonly _tag: string }) => {
+  switch (error._tag) {
+    case "RpcClientError":
+    case "KernelStopping":
+    case "CantReach":
+    case "NoAnswer":
+    case "ConnectionLost":
+    case "NoSavedAddressAnswers":
+    case "StreamEnded":
+      return true;
+    default:
+      return false;
+  }
+};
+
+/**
+ * Runs `self`, which reads a stream from where it left off, against the paired machine `target`,
+ * and again on a new connection each time one ends: a laptop slept, a network changed or the
+ * kernel there restarted. It ends when the first dial fails, the machine refuses this device, or
+ * the device's access there changed.
+ */
+export const following = <E extends { readonly _tag: string }, R>(
+  target: string,
+  space: string | undefined,
+  self: Effect.Effect<void, E, R>,
+) =>
+  Effect.gen(function* () {
+    let met: { readonly machine: string; readonly level: string } | undefined;
+    let connected = false;
+    let said = false;
+    const once = Effect.gen(function* () {
+      const { machine, accepted, client } = yield* connectToPaired(target, space);
+      if (met !== undefined && met.level !== accepted.level) {
+        return yield* new ConnectionEnded({ machine: machine.alias, level: accepted.level });
+      }
+      met = { machine: machine.alias, level: accepted.level };
+      connected = true;
+      if (said) yield* Console.error(printable(`Connected to ${machine.alias} again.`));
+      said = false;
+      return yield* Effect.provide(self, client);
+    }).pipe(Effect.scoped);
+    for (;;) {
+      connected = false;
+      const exit = yield* Effect.exit(once);
+      if (Exit.isSuccess(exit)) return;
+      const error = Option.getOrUndefined(Exit.findErrorOption(exit));
+      const lost = error === undefined ? Cause.hasInterruptsOnly(exit.cause) : passing(error);
+      if (met === undefined || !lost) return yield* Effect.failCause(exit.cause);
+      if (!connected && !said) {
+        said = true;
+        yield* Console.error(
+          printable(`Lost the connection to ${met.machine}. Trying again until it answers.`),
         );
+      }
+      yield* Effect.sleep(REDIAL);
+    }
+  });
 
 /**
  * Why the kernel stopped answering. A paired machine ends a connection when
