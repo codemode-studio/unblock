@@ -19,7 +19,8 @@ const SCRIPTED = NodeURL.fileURLToPath(new URL("./fixtures/scripted", import.met
 const SLOW = { timeout: 120_000 };
 
 const hosts = newHome("ssh-hosts");
-process.env.PATH = `${FAKE_SSH}${NodePath.delimiter}${process.env.PATH ?? ""}`;
+const REAL_NODE = NodePath.dirname(process.execPath);
+process.env.PATH = [FAKE_SSH, REAL_NODE, process.env.PATH ?? ""].join(NodePath.delimiter);
 process.env.FAKE_SSH_HOMES = hosts;
 
 const calls = () => {
