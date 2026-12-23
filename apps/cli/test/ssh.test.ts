@@ -184,7 +184,7 @@ describe("setting up a machine over SSH", () => {
         links: ReadonlyArray<{ name: string }>;
       };
       expect(links.map((link) => link.name)).not.toContain("vps");
-      expect(NodeFS.existsSync(vps.root)).toBe(false);
+      expect(NodeFS.readdirSync(NodePath.join(vps.home, ".local/share"))).toEqual([]);
       expect(NodeFS.existsSync(vps.kernelHome)).toBe(true);
       expect(unThere(vps.home, "status").status).not.toBe(0);
 
@@ -324,6 +324,10 @@ describe("setting up a machine over SSH", () => {
       expect(NodeFS.existsSync(NodePath.join(release, "node_modules/.modules.yaml"))).toBe(true);
       expect(NodeFS.readlinkSync(NodePath.join(bare.root, "current"))).toBe(`releases/${head}`);
       await here.run(invoke("ssh.remove", { host: "bare", data: true }));
+      expect(NodeFS.readdirSync(bare.home, { recursive: true })).toEqual([
+        ".local",
+        ".local/share",
+      ]);
     },
   );
 
@@ -360,6 +364,6 @@ describe("setting up a machine over SSH", () => {
     expect(refused).toContain("half didn't start its kernel");
     expect(NodeFS.existsSync(half.root)).toBe(true);
     await here.run(invoke("ssh.remove", { host: "half" }));
-    expect(NodeFS.existsSync(half.root)).toBe(false);
+    expect(NodeFS.readdirSync(NodePath.join(half.home, ".local/share"))).toEqual([]);
   });
 });

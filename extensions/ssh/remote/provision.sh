@@ -173,9 +173,11 @@ receive() {
   rm "$STAGING/release.tar.gz"
   ensure_node
   STAGING="$ROOT/releases/.staging-$commit"
+  own="$ROOT/cache/pnpm-home"
   (
     cd "$STAGING/tree"
     PATH="$ROOT/node/$NODE_VERSION/bin:$PATH" npm_config_cache="$ROOT/cache/npm" npm_config_update_notifier=false \
+      XDG_CACHE_HOME="$own" XDG_DATA_HOME="$own" XDG_STATE_HOME="$own" \
       "$ROOT/node/$NODE_VERSION/bin/npx" --yes "pnpm@$PNPM_VERSION" install --frozen-lockfile --prod \
       --store-dir "$ROOT/cache/pnpm" --config.ignore-scripts=true >"$ROOT/install.log" 2>&1
   ) || {
@@ -269,6 +271,14 @@ owner() {
   printf '{"machine":"%s"}\n' "$(cat "$ROOT/machine" 2>/dev/null || echo none)"
 }
 
+# Deletes what the setup installed, and the folder around it when nothing else is there.
+uninstall() {
+  rm -rf "$ROOT.removing"
+  mv "$ROOT" "$ROOT.removing"
+  rm -rf "$ROOT.removing"
+  rmdir "${ROOT%/*}" 2>/dev/null || true
+}
+
 # remove MACHINE [data]: stops the kernel this installed and deletes what it installed, ~/.un too
 # with data, when that kernel is MACHINE. MACHINE "none" removes a setup that never got as far
 # as its kernel, and never its data.
@@ -276,9 +286,7 @@ remove() {
   lock
   if [ ! -e "$ROOT/install.json" ]; then
     [ "$1" = none ] || refuse missing "has no Unblock installed by a setup."
-    rm -rf "$ROOT.removing"
-    mv "$ROOT" "$ROOT.removing"
-    rm -rf "$ROOT.removing"
+    uninstall
     printf '{"removed":true}\n'
     return 0
   fi
@@ -286,9 +294,7 @@ remove() {
   [ "$claimed" = "$1" ] ||
     refuse other "runs another machine's Unblock than the one set up from here, so nothing was removed. Point the host back at that machine, or forget it here with machines.unlink."
   if running; then stop_kernel || still_running; fi
-  rm -rf "$ROOT.removing"
-  mv "$ROOT" "$ROOT.removing"
-  rm -rf "$ROOT.removing"
+  uninstall
   if [ "${2:-}" = data ] && [ "$1" != none ]; then rm -rf "$KERNEL_HOME"; fi
   printf '{"removed":true}\n'
 }
