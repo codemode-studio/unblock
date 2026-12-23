@@ -39,7 +39,7 @@ const Browse = Command.make("threads.browse", {
   title: "Browse folders",
   description: `The folders in path, or in the home folder when it is left out, up to ${BROWSE_MAX}, hidden ones last, each with whether it is a Git repository; a symbolic link to a folder is listed under its own path, except to work from a link. recent lists up to ${RECENT_MAX} project folders threads already work in, most recently used first. For choosing the folder of a new thread.`,
   access: "write",
-  expose: ["palette", "cli", "agent"],
+  expose: ["cli", "agent"],
   acceptsLinks: true,
   input: Schema.Struct({ path: Schema.optional(TrimmedNonEmptyString) }),
   output: Schema.Struct({

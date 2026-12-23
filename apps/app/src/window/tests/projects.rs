@@ -615,3 +615,47 @@ fn add_project_disconnect_discards_inflight_answers_and_fits_small_viewport() {
         "stale OS picker result after disconnect must not fire projects.add"
     );
 }
+
+#[test]
+fn the_palette_adds_a_project_while_the_sidebar_groups_by_status() {
+    let (mut rt, rx) = live_header();
+    assert!(rt.find("add-project").is_none(), "the sidebar groups by status");
+    chord(&mut rt, 'k', rune::Mods::default());
+    let listing = rx.try_recv().expect("list the kernel's commands");
+    reply(&mut rt, &listing, json!([]));
+    rt.paste(">new pro");
+    rt.frame(0.2);
+    assert!(shows(&rt, "Add project"));
+    rt.click("palette-page-add-project");
+    rt.frame(0.2);
+    assert!(rt.find("page-palette").is_none());
+    assert!(rt.find("add-project-dialog").is_some());
+
+    choose_project_in_files(&mut rt, &rx);
+    rt.resolve_file_dialog(Some("/work/monodrive".into())).unwrap();
+    rt.frame(0.2);
+    let add = rx
+        .try_iter()
+        .find(|call| call["params"]["id"] == "projects.add")
+        .expect("projects.add");
+    assert_eq!(add["params"]["input"], json!({"folder": "/work/monodrive"}));
+    let added = json!({"id": "monodrive", "title": "monodrive", "workspaceRoot": "/work/monodrive"});
+    reply(&mut rt, &add, json!({"project": added}));
+    rt.frame(0.2);
+    let list = rx
+        .try_iter()
+        .filter(|call| call["params"]["id"] == "projects.list")
+        .last()
+        .expect("read the projects again");
+    reply(&mut rt, &list, json!({"projects": [added]}));
+    rt.frame(0.2);
+    assert_eq!(
+        element(&rt, "header-title").text.as_deref(),
+        Some("New thread")
+    );
+    assert_eq!(
+        element(&rt, "draft-project").label.as_deref(),
+        Some("monodrive"),
+        "adding it opens a new thread there"
+    );
+}

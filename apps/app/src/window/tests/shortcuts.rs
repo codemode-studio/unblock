@@ -172,9 +172,15 @@ fn the_palette_lists_what_can_run_now_filters_and_runs_it() {
     assert!(rt.find("page-palette").is_some(), "it stays until the kernel answers");
     fail_page_rpc(&mut rt, &refresh, "No code host is signed in.");
     assert!(shows(&rt, "No code host is signed in."));
+    rt.frame(0.2);
+    let failed = rect(&rt, "page-palette");
     rt.click("palette-inbox.refresh");
     rt.frame(0.2);
     let again = next_page_rpc(&rx, "inbox.refresh");
+    assert!(
+        shows(&rt, "No code host is signed in.") && rect(&rt, "page-palette") == failed,
+        "running it again keeps the last error in place until the kernel answers"
+    );
     reply(&mut rt, &again, json!({}));
     assert!(rt.find("page-palette").is_none());
 }

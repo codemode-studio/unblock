@@ -63,7 +63,7 @@ const Add = Command.make("projects.add", {
   description:
     "Makes an existing folder a project, or answers with the project it already is. Threads started in it belong to it.",
   access: "write",
-  expose: ["palette", "cli"],
+  expose: ["cli"],
   input: Schema.Struct({ folder: Folder, title: Schema.optional(TrimmedNonEmptyString) }),
   output: Schema.Struct({ project: Store.Project }),
 });
@@ -73,7 +73,7 @@ const Create = Command.make("projects.create", {
   description:
     "Makes a new folder, a Git repository in it with one empty commit, and a project of it. The folder must not exist yet, or be empty.",
   access: "write",
-  expose: ["palette", "cli"],
+  expose: ["cli"],
   input: Schema.Struct({ folder: Folder, title: Schema.optional(TrimmedNonEmptyString) }),
   output: Schema.Struct({
     project: Store.Project,
@@ -86,7 +86,7 @@ const Update = Command.make("projects.update", {
   description:
     "Changes a project's title, icon, default model, where new threads work (local folder or worktree), added folders, scripts or pin. What is left out stays as it is.",
   access: "write",
-  expose: ["palette", "cli"],
+  expose: ["cli"],
   input: Schema.Struct({
     projectId: ProjectId,
     title: Schema.optionalKey(TrimmedNonEmptyString),

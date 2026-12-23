@@ -114,8 +114,9 @@ function strong(group) {
   return group.id !== "messages" && group.items.some((item) => item.strong);
 }
 
-function trailing(item) {
+function trailing(item, running) {
   return [
+    running ? icon("working", "text-interactive", 11) : null,
     item.status === "attention"
       ? tooltip({ text: "Needs attention" }, [icon("attention", "status-warning", 13)])
       : null,
@@ -174,6 +175,7 @@ module.exports = function createPalette({
     kernel: [],
     listKey: null,
     runKey: null,
+    running: null,
     error: null,
     searchKey: null,
     searching: null,
@@ -223,7 +225,6 @@ module.exports = function createPalette({
 
   /** Runs a command, on the machine of the open thread when it is about that thread or its folder. */
   function invokeKernel(id, input) {
-    state.error = null;
     const about = input.threadId ?? input.folder ?? input.cwd;
     state.runKey = invoke(id, input, undefined, about && ctx.activeThread?.machine);
   }
@@ -489,6 +490,7 @@ module.exports = function createPalette({
           item.detail,
           item.description,
           item.extensionId,
+          item.terms,
         ]),
       },
     ];
@@ -537,6 +539,7 @@ module.exports = function createPalette({
     if (!item || state.runKey) return;
     const beforeSubmenu = state.submenu;
     item.run();
+    state.running = state.runKey ? item.key : null;
     if (!state.runKey && !item.stayOpen && state.submenu === beforeSubmenu) close();
   }
 
@@ -605,9 +608,8 @@ module.exports = function createPalette({
                   title: item.title,
                   detail: item.detail,
                   danger: item.danger,
-                  trailing: trailing(item),
+                  trailing: trailing(item, !!state.runKey && state.running === item.key),
                   active: item === active,
-                  disabled: !!state.runKey,
                   onPress: () => run(item),
                 }),
               ),
