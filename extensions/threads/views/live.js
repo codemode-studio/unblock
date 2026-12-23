@@ -314,7 +314,12 @@ function startingAgent() {
     for (const item of items.values())
       if (item.runId === working.id && item.type !== "user_message") return null;
   const describe = STARTUP_STEPS[step] ?? ((name) => "Starting " + name);
-  return { id, driver: provider.driver, text: describe(provider.name) };
+  return {
+    id,
+    driver: provider.driver,
+    accentColor: provider.accentColor,
+    text: describe(provider.name),
+  };
 }
 
 function markOccupied(threadId) {

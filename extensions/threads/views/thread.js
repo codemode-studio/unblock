@@ -1,4 +1,5 @@
 const {
+  agentIcon,
   anchored,
   avatar,
   backdrop,
@@ -16,7 +17,6 @@ const {
   openUrl,
   pickFiles,
   popover,
-  providerIcon,
   dialogActions,
   divider,
   fold,
@@ -2005,10 +2005,11 @@ function drawRow(entry, first, last, threadId, links) {
           ]),
           entry.working.agent && !links.bot
             ? row({ key: "starting-agent", h: 22, gap: 6, align: "center", shrink: false }, [
-                providerIcon(
-                  { providerInstanceId: entry.working.agent.id },
+                agentIcon(
                   entry.working.agent.driver,
                   14,
+                  entry.working.agent.id,
+                  entry.working.agent.accentColor,
                 ),
                 label(entry.working.agent.text, "control", { color: "text-weak" }),
               ])

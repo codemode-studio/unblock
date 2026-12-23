@@ -1321,3 +1321,41 @@ fn an_empty_thread_centers_its_composer_on_load_without_a_flight() {
     assert!(flights.is_empty(), "{flights:?}");
     assert!(rect(&rt, "composer")[1] + 200. < loading);
 }
+
+#[test]
+fn a_starting_agent_shows_which_of_its_accounts_runs() {
+    let (mut rt, rx) = live_runtime();
+    let (stream, agents) = follow_thread(&mut rt, &rx);
+    deliver(
+        &mut rt,
+        &agents,
+        json!([
+            {"id":"claude","driver":"claudeAgent","name":"Claude Code","available":true,"models":[{"slug":"m","name":"M"}]},
+            {"id":"claude_work","driver":"claudeAgent","name":"Claude Code (Work)","accentColor":"orange","available":true,"models":[{"slug":"m","name":"M"}]}
+        ]),
+    );
+    deliver(
+        &mut rt,
+        &stream,
+        json!({"kind":"snapshot","projection":{
+            "thread":{"id":"t","modelSelection":{"instanceId":"claude_work","model":"m"}},
+            "runs":[],"visibleTurnItems":[]}}),
+    );
+    rt.click("composer-t");
+    rt.paste("Check the queue");
+    rt.click("send");
+    rt.frame(1. / 60.);
+    let elements = rt.elements();
+    let line: Vec<_> = elements
+        .iter()
+        .filter(|e| e.path.contains("starting-agent"))
+        .collect();
+    assert!(
+        line.iter()
+            .any(|e| e.text.as_deref() == Some("Starting Claude Code (Work)"))
+    );
+    assert!(
+        line.iter().any(|e| e.rect[2..] == [6., 6.]),
+        "the account's color dot is missing"
+    );
+}
