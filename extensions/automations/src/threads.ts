@@ -36,10 +36,15 @@ const ENDED_BADLY = new Set(["failed", "interrupted", "cancelled", "rolled_back"
 const WAIT_SECONDS = 300;
 const THREADS_BACK_WITHIN = Duration.seconds(60);
 
-const endedAs = (status: string) =>
-  ENDED_WELL.has(status)
-    ? Effect.succeed("succeeded" as const)
-    : Effect.fail(new RunFailed({ message: `The thread's run ended ${status}.` }));
+const Activity = Schema.Struct({
+  items: Schema.Array(
+    Schema.Struct({
+      type: Schema.String,
+      runId: Schema.NullOr(Schema.String),
+      text: Schema.NullOr(Schema.String),
+    }),
+  ),
+});
 
 export const make = (
   calls: Calls.Calls["Service"],
@@ -97,11 +102,19 @@ export const make = (
 
   const newThread = (automation: Automation) =>
     Effect.gen(function* () {
-      const { project } = yield* call(
-        automation,
-        "projects.get",
-        { projectId: automation.projectId },
-        Project,
+      const { project } = yield* reach(automation, "projects.get", {
+        projectId: automation.projectId,
+      }).pipe(
+        Effect.flatMap(Schema.decodeUnknownEffect(Project)),
+        Effect.mapError(
+          (error) =>
+            new RunFailed({
+              message:
+                error._tag === "CallFailed" && error.error === "CommandFailed"
+                  ? "Its project was removed. Choose another project in its settings."
+                  : `projects.get: ${error.message}`,
+            }),
+        ),
       );
       const created = yield* call(
         automation,
@@ -151,6 +164,36 @@ export const make = (
       (read) => read.recentRuns.find((each) => each.runId === started.runId)?.status ?? null,
     );
 
+  /** What the agent's run failed with, as its thread shows it. */
+  const failureOf = (automation: Automation, threadId: string, runId: string) =>
+    call(
+      automation,
+      "threads.read",
+      { threadId, view: "activity", limit: 20, runLimit: 1, maxCharsPerItem: 500 },
+      Activity,
+      "reloads",
+    ).pipe(
+      Effect.map(
+        ({ items }) =>
+          items.findLast((item) => item.type === "error" && item.runId === runId)?.text ?? null,
+      ),
+      Effect.orElseSucceed(() => null),
+    );
+
+  const endedAs = (
+    automation: Automation,
+    threadId: string,
+    ended: { readonly runId: string; readonly status: string },
+  ) =>
+    Effect.gen(function* () {
+      if (ENDED_WELL.has(ended.status)) return "succeeded" as const;
+      const failure =
+        ended.status === "failed" ? yield* failureOf(automation, threadId, ended.runId) : null;
+      return yield* new RunFailed({
+        message: failure ?? `The thread's run ended ${ended.status}.`,
+      });
+    });
+
   return {
     start: (automation, run, text, created) =>
       Effect.gen(function* () {
@@ -195,7 +238,9 @@ export const make = (
             Followed,
             "reloads",
           );
-          if (followed.resultRun !== undefined) return yield* endedAs(followed.resultRun.status);
+          if (followed.resultRun !== undefined) {
+            return yield* endedAs(automation, started.threadId, followed.resultRun);
+          }
           if (waited.pendingRequestIds.length > 0) return "waiting" as const;
         }
       }),

@@ -132,6 +132,8 @@ export const Run = Schema.Struct({
   threadId: Schema.NullOr(Schema.String),
   error: Schema.NullOr(Schema.String),
   eventKey: Schema.NullOr(Schema.String),
+  /** The run this one does over, with that run's trigger and data. */
+  retryOf: Schema.optional(RunId),
   depth: Depth,
   /** What the trigger reported, given to the run's prompt as data. */
   data: Schema.optional(Schema.Json),

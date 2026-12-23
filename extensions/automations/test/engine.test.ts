@@ -999,6 +999,56 @@ describe("automations", () => {
     expect(result.text).toContain('<trigger-data kind="hooks.odd&#34;&#62;&#60;x">');
   });
 
+  it("does an ended run over with its trigger, data and depth, under the settings of now", async () => {
+    const data = { body: { action: "opened", number: 154 } };
+    const result = await test(
+      Effect.gen(function* () {
+        const fake = yield* fakeThreads();
+        const hook: Engine.Kind = {
+          extensionId: automations,
+          descriptor: { kind: "webhook", title: "Webhook", description: "A webhook." },
+          implementation: { check: Effect.succeed },
+        };
+        const { engine } = yield* engineOn(memoryStorage(), fake.threads, 4, noCommands, [hook]);
+        const automation = yield* engine.create(
+          settings({ triggers: [{ kind: "webhook", id: "hook" }] }),
+          { who: "person" },
+        );
+        const event = { automationId: automation.id, triggerId: "hook", eventKey: "webhook:1" };
+        yield* engine.fire({ ...event, data, runDepth: 0 });
+        yield* Queue.take(fake.started);
+        const [delivered] = yield* engine.runs(automation.id, 1);
+        const tooSoon = yield* outcome(engine.retry(automation.id, delivered!.id));
+        yield* fake.end("thread-1");
+        yield* engine.update(
+          automation.id,
+          { prompt: "Review it again.", triggers: [{ kind: "manual" }] },
+          { who: "person" },
+        );
+        yield* TestClock.adjust(1);
+        const retried = yield* engine.retry(automation.id, delivered!.id);
+        const { text } = yield* Queue.take(fake.started);
+        yield* fake.end("thread-2");
+        const [kept] = yield* engine.runs(automation.id, 1);
+        return { delivered, tooSoon, retried, text, kept };
+      }),
+    );
+
+    expect(result.tooSoon).toContain("has not ended yet");
+    expect(result.kept).toMatchObject({
+      id: result.retried.id,
+      status: "succeeded",
+      triggerId: "hook",
+      triggerKind: "webhook",
+      eventKey: "webhook:1",
+      retryOf: result.delivered?.id,
+      depth: 1,
+      data,
+    });
+    expect(result.text).toContain("Review it again.");
+    expect(result.text).toContain('"number": 154');
+  });
+
   it("refuses a trigger kind nobody contributes and a schedule that names two times", async () => {
     const result = await test(
       Effect.gen(function* () {

@@ -15,6 +15,7 @@ import {
   DEFAULT_GRACE_MINUTES,
   ModelSelection,
   Run,
+  RunId,
   ThreadMode,
   TriggerId,
   TriggerInput,
@@ -143,6 +144,19 @@ const RunNow = Command.make("automations.run", {
   access: "write",
   expose: ["palette", "cli", "agent"],
   input: Id,
+  output: Schema.Struct({ run: Run }),
+});
+
+const Retry = Command.make("automations.retry", {
+  title: "Run an automation's run again",
+  description:
+    "Runs one that ended again, with what its trigger reported, under the current settings; automations.run carries no trigger data. Only a person runs one that is turned off.",
+  access: "write",
+  expose: ["palette", "cli", "agent"],
+  input: Schema.Struct({
+    automationId: AutomationId,
+    runId: RunId.annotate({ description: "A run's id from automations.runs." }),
+  }),
   output: Schema.Struct({ run: Run }),
 });
 
@@ -415,6 +429,16 @@ export const register = Effect.fnUntraced(function* (options: {
       yield* existing(caller, automationId, "Running");
       const run = yield* (yield* engine)
         .runNow(automationId, { level: caller.level, evenIfOff: isPerson(caller) })
+        .pipe(Effect.mapError(explain));
+      return { run };
+    }),
+  );
+
+  yield* Command.handle(Retry, ({ automationId, runId }, caller) =>
+    Effect.gen(function* () {
+      yield* existing(caller, automationId, "Running");
+      const run = yield* (yield* engine)
+        .retry(automationId, runId, { level: caller.level, evenIfOff: isPerson(caller) })
         .pipe(Effect.mapError(explain));
       return { run };
     }),

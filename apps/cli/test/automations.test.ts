@@ -946,31 +946,59 @@ describe("automations", () => {
     },
   );
 
-  it("lets a person try an automation that is off, and not an agent", SLOW, async () => {
-    const result = await run(
-      Effect.gen(function* () {
-        const { automation: off } = yield* automation({ name: "Not yet", enabled: false });
-        const byAgent = yield* why(
-          invokeAs(
-            { who: "agent", level: "full-access", thread: "thread-parent" },
-            "automations.run",
-            {
-              automationId: off.id,
-            },
-          ),
-        );
-        const { run: tried } = yield* invoke<{ run: Run }>("automations.run", {
-          automationId: off.id,
-        });
-        yield* complete((yield* turnOfRun(off.id, (each) => each.id === tried.id)).turn);
-        const done = yield* untilAutomation(off.id, (each) => each.lastRun?.status === "succeeded");
-        return { byAgent, tried: tried.status, done: done?.lastRun?.id === tried.id };
-      }),
-    );
+  it(
+    "lets a person run and retry an automation that is off, and not an agent or a caller below it",
+    SLOW,
+    async () => {
+      const result = await run(
+        Effect.gen(function* () {
+          const { automation: off } = yield* automation({
+            name: "Not yet",
+            enabled: false,
+            accessMode: "auto",
+          });
+          const automationId = off.id;
+          const agent = { who: "agent", level: "full-access", thread: "thread-parent" } as const;
+          const byAgent = yield* why(invokeAs(agent, "automations.run", { automationId }));
+          const { run: tried } = yield* invoke<{ run: Run }>("automations.run", { automationId });
+          yield* complete((yield* turnOfRun(automationId, (each) => each.id === tried.id)).turn);
+          const done = yield* untilAutomation(
+            automationId,
+            (each) => each.lastRun?.status === "succeeded",
+          );
+          const again = { automationId, runId: tried.id };
+          const retriedByAgent = yield* why(invokeAs(agent, "automations.retry", again));
+          const retriedBelow = yield* why(
+            invokeAs({ level: "auto-accept-edits" }, "automations.retry", again),
+          );
+          const readOnly = yield* why(invokeAs({ level: "read-only" }, "automations.retry", again));
+          const { run: retried } = yield* invoke<{ run: Run }>("automations.retry", again);
+          yield* complete((yield* turnOfRun(automationId, (each) => each.id === retried.id)).turn);
+          yield* untilAutomation(
+            automationId,
+            (each) => each.lastRun?.id === retried.id && each.lastRun.status === "succeeded",
+          );
+          return {
+            byAgent,
+            tried: tried.status,
+            done: done?.lastRun?.id === tried.id,
+            retriedByAgent,
+            retriedBelow,
+            readOnly,
+            retried,
+            runs: (yield* runsOf(automationId)).length,
+          };
+        }),
+      );
 
-    expect(result.byAgent).toContain("turned off");
-    expect(result).toMatchObject({ tried: "pending", done: true });
-  });
+      expect(result.byAgent).toContain("turned off");
+      expect(result.retriedByAgent).toContain("turned off");
+      expect(result.retriedBelow).toContain("works at auto, which needs that level");
+      expect(result.readOnly).toContain("needs the auto-accept-edits level");
+      expect(result).toMatchObject({ tried: "pending", done: true, runs: 2 });
+      expect(result.retried).toMatchObject({ status: "pending" });
+    },
+  );
 
   it(
     "keeps its automations when it unloads and loads again, and waits on a run whose thread still works",

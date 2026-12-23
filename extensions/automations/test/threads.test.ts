@@ -12,6 +12,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
 import { describe, expect, it } from "vite-plus/test";
 
+import { RunFailed } from "../src/engine.ts";
 import { Automation } from "../src/model.ts";
 import * as Threads from "../src/threads.ts";
 
@@ -24,6 +25,7 @@ interface Thread {
   readonly runs: Readonly<Record<string, string>>;
   readonly pendingRequestIds: ReadonlyArray<string>;
   readonly resultRun?: { readonly runId: string; readonly status: string };
+  readonly items?: ReadonlyArray<{ type: string; runId: string | null; text: string | null }>;
 }
 
 const WaitInput = Schema.Struct({
@@ -113,6 +115,7 @@ const fakeThreads = (first: Thread) =>
             const each = yield* SubscriptionRef.get(thread);
             return {
               recentRuns: Object.entries(each.runs).map(([runId, status]) => ({ runId, status })),
+              items: each.items ?? [],
             };
           }
           if (command !== "threads.wait") return yield* notFound(command);
@@ -247,5 +250,28 @@ describe("following an automation's thread", () => {
       }),
     );
     expect(exit).toEqual(Exit.succeed("waiting"));
+  });
+
+  it("fails with what the agent's own run failed with, not an earlier run's error", async () => {
+    const { exit } = await run(
+      Effect.gen(function* () {
+        const fake = yield* fakeThreads({ ...running, sequence: 1 });
+        const fiber = yield* Effect.forkChild(fake.threads.finish(automation, started));
+        yield* fake.change({
+          status: "failed",
+          latestRunId: "run-1",
+          runs: { "run-1": "failed" },
+          pendingRequestIds: [],
+          resultRun: { runId: "run-1", status: "failed" },
+          items: [
+            { type: "error", runId: "run-0", text: "The API is overloaded." },
+            { type: "error", runId: "run-1", text: "Usage limit reached until 18:00." },
+            { type: "assistant_message", runId: "run-1", text: "I will stop here." },
+          ],
+        });
+        return yield* settle(fiber);
+      }),
+    );
+    expect(exit).toEqual(Exit.fail(new RunFailed({ message: "Usage limit reached until 18:00." })));
   });
 });

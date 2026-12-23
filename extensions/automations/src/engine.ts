@@ -109,6 +109,12 @@ export interface Settings {
   readonly missedGraceMinutes: number;
 }
 
+/** Who asks for a run by hand, and whether they may run an automation that is off. */
+interface ByHand {
+  readonly level?: AccessLevel;
+  readonly evenIfOff?: boolean;
+}
+
 const MAX_SLEEP_MS = 86_400_000;
 const STOPPED = "It stopped before its thread was made.";
 const COMMAND_STOPPED =
@@ -145,7 +151,7 @@ const executionConfigDigest = (automation: Automation, triggerId: string) =>
   });
 
 const webhookRunValid = (automation: Automation, run: Run) => {
-  if (run.triggerKind !== "webhook") return true;
+  if (run.triggerKind !== "webhook" || run.retryOf !== undefined) return true;
   if (!automation.enabled) return false;
   if (!automation.triggers.some((each) => each.id === run.triggerId && each.kind === "webhook")) {
     return false;
@@ -513,6 +519,7 @@ export const make = Effect.fnUntraced(function* (options: {
       readonly eventKey?: string | undefined;
       readonly data?: Schema.Json | undefined;
       readonly level?: AccessLevel | undefined;
+      readonly retryOf?: RunId | undefined;
     },
     depth: Depth = 0,
   ) =>
@@ -532,10 +539,11 @@ export const make = Effect.fnUntraced(function* (options: {
         threadId: null,
         error: skipped ? BUSY : null,
         eventKey: firing.eventKey ?? null,
+        ...(firing.retryOf === undefined ? {} : { retryOf: firing.retryOf }),
         depth,
         ...(firing.data === undefined ? {} : { data: keptData(firing.data) }),
         ...(firing.level === undefined ? {} : { level: firing.level }),
-        ...(trigger.kind === "webhook" && !skipped
+        ...(trigger.kind === "webhook" && !skipped && firing.retryOf === undefined
           ? { configDigest: executionConfigDigest(automation, trigger.id) }
           : {}),
       };
@@ -825,6 +833,17 @@ export const make = Effect.fnUntraced(function* (options: {
         : Effect.succeed(automation),
     );
 
+  const foundToRun = (id: string, by: ByHand) =>
+    Effect.flatMap(foundWithin(id, by.level), (automation) =>
+      automation.enabled || by.evenIfOff === true
+        ? Effect.succeed(automation)
+        : Effect.fail(
+            new Refused({
+              message: `Automation ${id} is turned off. A person can run it by hand to try it, or turn it on with automations.update.`,
+            }),
+          ),
+    );
+
   return {
     start,
     fire,
@@ -952,20 +971,47 @@ export const make = Effect.fnUntraced(function* (options: {
      * Runs it now for a caller at `level`, refused below the automation's. One that is off runs
      * only `evenIfOff`, as a person trying it before turning it on.
      */
-    runNow: (id: string, by: { readonly level?: AccessLevel; readonly evenIfOff?: boolean } = {}) =>
+    runNow: (id: string, by: ByHand = {}) =>
       lock.withPermit(
         Effect.gen(function* () {
-          const automation = yield* foundWithin(id, by.level);
-          if (!automation.enabled && by.evenIfOff !== true) {
-            return yield* new Refused({
-              message: `Automation ${id} is turned off. A person can run it by hand to try it, or turn it on with automations.update.`,
-            });
-          }
+          const automation = yield* foundToRun(id, by);
           const trigger = automation.triggers.find((each) => each.kind === "manual") ?? {
             id: "manual",
             kind: "manual",
           };
           return yield* fireLocked(automation, trigger, { level: by.level });
+        }),
+      ),
+    /**
+     * Does an ended run over for a caller at `level`: a new run with the same trigger and data,
+     * under what the automation is set to by now. It keeps the run's depth, so doing over what
+     * another run caused starts no longer chain.
+     */
+    retry: (id: string, runId: RunId, by: ByHand = {}) =>
+      lock.withPermit(
+        Effect.gen(function* () {
+          const automation = yield* foundToRun(id, by);
+          const kept = yield* Effect.orDie(runs.get(runId));
+          if (kept._tag === "None" || kept.value.automationId !== automation.id) {
+            return yield* new Refused({
+              message: `${automation.name} has no run ${runId}. automations.runs lists the last ${RUNS_KEPT}.`,
+            });
+          }
+          const before = kept.value;
+          if (before.status === "pending" || before.status === "running") {
+            return yield* new Refused({ message: `Run ${runId} has not ended yet.` });
+          }
+          return yield* fireLocked(
+            automation,
+            { id: before.triggerId, kind: before.triggerKind },
+            {
+              data: before.data,
+              level: by.level,
+              retryOf: before.id,
+              ...(before.eventKey === null ? {} : { eventKey: before.eventKey }),
+            },
+            before.depth,
+          );
         }),
       ),
   };
